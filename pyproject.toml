@@ -1,0 +1,104 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/shibui_runtime"]
+
+[project]
+name = "shibui-runtime"
+version = "0.1.0"
+description = "Infrastructure runtime for headless Claude Code workers with RabbitMQ messaging"
+authors = [{name = "Richter"}]
+readme = "README.md"
+requires-python = ">=3.12"
+
+dependencies = [
+    "aio-pika==9.6.1",
+    "pika==1.3.2",
+    "coolname==2.2.0",
+]
+
+[project.optional-dependencies]
+tui = [
+    "textual>=1.0",
+    "prompt-toolkit>=3.0",
+    "rich>=13.0",
+]
+dev = [
+    "pytest==9.0.2",
+    "pytest-asyncio==1.3.0",
+    "pytest-cov==7.0.0",
+    "ruff==0.15.2",
+    "mypy==1.19.1",
+]
+
+[project.scripts]
+srt = "shibui_runtime.client.cli:main"
+srt-watcher = "shibui_runtime.watcher:main_sync"
+
+# Ruff configuration
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = [
+    "E",    # pycodestyle errors
+    "W",    # pycodestyle warnings
+    "F",    # pyflakes
+    "I",    # isort
+    "C4",   # flake8-comprehensions
+    "B",    # flake8-bugbear
+    "N",    # pep8-naming
+    "UP",   # pyupgrade
+    "ANN",  # flake8-annotations
+    "S",    # flake8-bandit
+    "PT",   # flake8-pytest-style
+    "RUF",  # ruff-specific rules
+]
+ignore = [
+    "E501",    # line too long
+    "ANN401",  # dynamically typed expressions (Any)
+    "S101",    # use of assert
+]
+
+[tool.ruff.lint.per-file-ignores]
+"__init__.py" = ["F401"]
+"tests/*" = ["S101", "S108", "ANN"]
+
+[tool.ruff.format]
+quote-style = "single"
+
+[tool.ruff.lint.isort]
+force-single-line = true
+
+# MyPy configuration
+[tool.mypy]
+python_version = "3.12"
+check_untyped_defs = true
+disallow_incomplete_defs = true
+disallow_untyped_defs = true
+no_implicit_optional = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+strict_equality = true
+ignore_missing_imports = false
+mypy_path = "src"
+explicit_package_bases = true
+exclude = ["build/", "dist/"]
+
+[[tool.mypy.overrides]]
+module = ["aio_pika.*", "pika.*", "aiormq.*", "pamqp.*", "textual.*", "coolname.*"]
+ignore_missing_imports = true
+
+# Pytest configuration
+[tool.pytest.ini_options]
+minversion = "6.0"
+addopts = "-ra -q --cov=shibui_runtime --cov-report=term-missing"
+asyncio_mode = "auto"
+testpaths = ["tests"]
+
+[tool.coverage.run]
+source = ["src"]
+omit = ["*/tests/*", "*/test_*.py"]
