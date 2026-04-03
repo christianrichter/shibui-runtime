@@ -1,4 +1,4 @@
- #!/bin/bash
+#!/bin/bash
 set -e
 
 if [ -z "$GITHUB_TOKEN" ]; then
@@ -24,7 +24,7 @@ declare -A REPO_URLS=(
     [shibuihq]="https://github.com/Shibui-Finance/shibuihq.git"
     [gamble]="https://gitlab.com/chrrichter/gamble.git"
     [gamble2sql]="https://gitlab.com/stock2market/gamble2sql.git"
-    [runtime]="https://github.com/Shibui-Finance/runtime.git"
+    [runtime]="https://gitlab.com/stock2market/runtime.git"
 )
 
 for repo in shibuihq gamble gamble2sql runtime; do

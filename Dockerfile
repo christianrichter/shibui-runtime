@@ -59,9 +59,15 @@ RUN --mount=type=secret,id=env,uid=1000 \
     git clone https://github.com/Shibui-Finance/shibuihq.git /home/richter/work/shibui/shibuihq && \
     git clone https://gitlab.com/chrrichter/gamble.git /home/richter/work/shibui/gamble && \
     git clone https://gitlab.com/stock2market/gamble2sql.git /home/richter/work/shibui/gamble2sql && \
-    git clone https://github.com/Shibui-Finance/runtime.git /home/richter/work/shibui/runtime && \
+    git clone https://gitlab.com/stock2market/runtime.git /home/richter/work/shibui/runtime && \
     git config --global --remove-section "url.https://x-access-token:${GITHUB_TOKEN}@github.com/" && \
     git config --global --remove-section "url.https://oauth2:${GITLAB_TOKEN}@gitlab.com/"
+
+# Pre-install Python dependencies (entrypoint re-runs make init for deltas only)
+RUN make -C /home/richter/work/shibui/shibuihq init && \
+    make -C /home/richter/work/shibui/gamble init && \
+    make -C /home/richter/work/shibui/gamble2sql init && \
+    make -C /home/richter/work/shibui/runtime init
 
 # Worker files (copied into image so it works without repo clone)
 COPY --chown=richter:richter src/shibui_runtime/worker.py docker/mcp.json /home/richter/worker/
