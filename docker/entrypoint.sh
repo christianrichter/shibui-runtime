@@ -1,4 +1,4 @@
-#!/bin/bash
+ #!/bin/bash
 set -e
 
 if [ -z "$GITHUB_TOKEN" ]; then
@@ -24,9 +24,10 @@ declare -A REPO_URLS=(
     [shibuihq]="https://github.com/Shibui-Finance/shibuihq.git"
     [gamble]="https://gitlab.com/chrrichter/gamble.git"
     [gamble2sql]="https://gitlab.com/stock2market/gamble2sql.git"
+    [runtime]="https://github.com/Shibui-Finance/runtime.git"
 )
 
-for repo in shibuihq gamble gamble2sql; do
+for repo in shibuihq gamble gamble2sql runtime; do
     repo_path="$WORK_DIR/$repo"
     if [ -d "$repo_path/.git" ]; then
         echo "Pulling $repo..." >&2
@@ -35,6 +36,10 @@ for repo in shibuihq gamble gamble2sql; do
     else
         echo "Cloning $repo (not pre-cloned in image)..." >&2
         git clone --depth 1 --progress "${REPO_URLS[$repo]}" "$repo_path" >&2
+    fi
+    if [ -f "$repo_path/Makefile" ]; then
+        echo "Running make init for $repo..." >&2
+        make -C "$repo_path" init >&2
     fi
 done
 
