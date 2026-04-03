@@ -59,6 +59,7 @@ RUN --mount=type=secret,id=env,uid=1000 \
     git clone https://github.com/Shibui-Finance/shibuihq.git /home/richter/work/shibui/shibuihq && \
     git clone https://gitlab.com/chrrichter/gamble.git /home/richter/work/shibui/gamble && \
     git clone https://gitlab.com/stock2market/gamble2sql.git /home/richter/work/shibui/gamble2sql && \
+    git clone https://github.com/Shibui-Finance/runtime.git /home/richter/work/shibui/runtime && \
     git config --global --remove-section "url.https://x-access-token:${GITHUB_TOKEN}@github.com/" && \
     git config --global --remove-section "url.https://oauth2:${GITLAB_TOKEN}@gitlab.com/"
 
