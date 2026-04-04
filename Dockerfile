@@ -72,6 +72,7 @@ RUN make -C /home/richter/work/shibui/shibuihq init && \
 # Worker files (copied into image so it works without repo clone)
 COPY --chown=richter:richter src/shibui_runtime/worker.py docker/mcp.json /home/richter/worker/
 COPY --chown=richter:richter docker/claude.json /home/richter/.claude.json
+COPY --chown=richter:richter docker/settings.json /home/richter/.claude/settings.json
 
 WORKDIR /home/richter/worker
 
