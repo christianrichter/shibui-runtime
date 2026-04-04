@@ -68,7 +68,6 @@ echo "Nextcloud mounted (${MOUNT_ELAPSED} attempts)"
 
 echo "Linking Nextcloud Claude config..."
 ln -sf /home/richter/Nextcloud/claude/projects /home/richter/.claude/projects
-ln -sf /home/richter/Nextcloud/claude/settings.json /home/richter/.claude/settings.json
 
 echo "Installing Claude plugins..."
 claude plugin marketplace add Shibui-Finance/shibui-workflow
