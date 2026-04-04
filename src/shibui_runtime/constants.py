@@ -12,6 +12,6 @@ DEFAULT_HOST = 'localhost'
 DEFAULT_USER = 'admin'
 DEFAULT_PASS = 'admin'  # noqa: S105
 
-REPOS = ['shibuihq', 'gamble', 'gamble2sql']
+REPOS = ['shibuihq', 'gamble', 'gamble2sql', 'runtime']
 
 STATE_FILE = os.path.expanduser('~/.claude_repl_agents.json')

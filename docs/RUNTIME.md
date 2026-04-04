@@ -4,10 +4,11 @@ Docker image for running Claude Code with access to all Shibui repos, Nextcloud 
 
 ## What the entrypoint does
 
-1. Clones three repos into `/home/richter/work/shibui/`:
+1. Clones repos into `/home/richter/work/shibui/`:
    - `shibuihq` from GitHub
    - `gamble` from GitLab
    - `gamble2sql` from GitLab
+   - `runtime` from GitLab
 2. Mounts the Nextcloud `/claude` folder via WebDAV (rclone FUSE) at `/home/richter/Nextcloud/claude`
 3. Runs the provided command
 
@@ -35,7 +36,6 @@ docker build --network=host --secret id=env,src=.env.docker -t shibui-runtime .
 ```bash
 docker run -it --init --env-file .env.docker \
     --cap-add SYS_ADMIN --security-opt apparmor:unconfined --device /dev/fuse \
-    -v /home/richter/.claude.json:/home/richter/.claude.json \
     shibui-runtime claude
 ```
 
@@ -44,7 +44,6 @@ docker run -it --init --env-file .env.docker \
 ```bash
 docker run --env-file .env.docker \
     --cap-add SYS_ADMIN --security-opt apparmor:unconfined --device /dev/fuse \
-    -v /home/richter/.claude.json:/home/richter/.claude.json \
     shibui-runtime claude -p "your prompt here"
 ```
 
@@ -53,7 +52,6 @@ docker run --env-file .env.docker \
 ```bash
 docker run -it --env-file .env.docker \
     --cap-add SYS_ADMIN --security-opt apparmor:unconfined --device /dev/fuse \
-    -v /home/richter/.claude.json:/home/richter/.claude.json \
     shibui-runtime /bin/bash
 ```
 
