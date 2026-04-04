@@ -44,8 +44,6 @@ async def run_claude(
         '--dangerously-skip-permissions',
         '--mcp-config',
         os.path.join(WORKER_DIR, 'mcp.json'),
-        '--allowedTools',
-        'mcp__shibui-finance__*',
         '--include-partial-messages',
     ]
     if session_id:

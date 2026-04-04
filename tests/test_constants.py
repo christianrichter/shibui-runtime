@@ -16,3 +16,4 @@ def test_repos_list():
     assert 'shibuihq' in REPOS
     assert 'gamble' in REPOS
     assert 'gamble2sql' in REPOS
+    assert 'runtime' in REPOS

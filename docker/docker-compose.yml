@@ -32,5 +32,3 @@ services:
       - apparmor:unconfined
     devices:
       - /dev/fuse:/dev/fuse
-    volumes:
-      - /home/richter/.claude.json:/home/richter/.claude.json
