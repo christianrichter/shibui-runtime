@@ -71,6 +71,7 @@ ln -sf /home/richter/Nextcloud/claude/projects /home/richter/.claude/projects
 
 echo "Installing Claude plugins..."
 claude plugin marketplace add Shibui-Finance/shibui-workflow
+claude plugin install --scope user shibui-workflow@shibui-workflow
 
 # Ensure rclone sync + unmount runs on any exit (error, signal, normal)
 CMD_EXIT=0
