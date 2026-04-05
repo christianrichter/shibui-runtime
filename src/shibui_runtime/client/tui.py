@@ -282,6 +282,7 @@ class PipelineTUI(App[None]):
         del self.pipeline_tasks[task_id]
         if self.selected_task_id == task_id:
             self.selected_task_id = None
+            self.query_one('#detail', RichLog).clear()
         save_pipeline_state(PIPELINE_STATE_FILE, self.pipeline_tasks)
         self._refresh_task_table()
         self._emit_detail(f'Deleted task {task_id}')
@@ -608,6 +609,7 @@ class PipelineTUI(App[None]):
                     del self.pipeline_tasks[tid]
                 if self.selected_task_id and self.selected_task_id not in self.pipeline_tasks:
                     self.selected_task_id = None
+                    self.query_one('#detail', RichLog).clear()
                 save_pipeline_state(PIPELINE_STATE_FILE, self.pipeline_tasks)
                 self._refresh_task_table()
             return
