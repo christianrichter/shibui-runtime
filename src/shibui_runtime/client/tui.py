@@ -148,6 +148,7 @@ class PipelineTUI(App[None]):
     #detail {
         height: 2fr;
         border: solid $accent;
+        padding-bottom: 1;
     }
     RichLog:focus {
         border: solid $success;
@@ -278,6 +279,10 @@ class PipelineTUI(App[None]):
         for stage_name, result_data in task.results.items():
             detail.write(Text(f'\n--- {stage_name} ---', style='bold'))
             self._format_stage_result(detail, stage_name, result_data)
+
+        # Defer scroll_end until after Textual has finished re-rendering the content,
+        # so the viewport correctly shows the last line rather than clipping it.
+        self.call_after_refresh(detail.scroll_end)
 
     def _format_stage_result(self, log: RichLog, stage: str, data: dict[str, Any]) -> None:
         """Format stage result data into the detail log."""
