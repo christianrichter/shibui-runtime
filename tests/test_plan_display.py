@@ -68,8 +68,8 @@ def test_format_stage_result_full_spec():
 
     assert log.write.call_count >= 1
     written_text = log.written[0]
-    assert written_text == long_spec
-    assert '...' not in written_text
+    assert written_text.markup == long_spec
+    assert '...' not in written_text.markup
 
 
 def test_format_stage_result_no_truncation_marker():

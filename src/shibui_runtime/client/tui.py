@@ -13,6 +13,7 @@ from typing import ClassVar
 from uuid import uuid4
 
 import aio_pika
+from rich.markdown import Markdown
 from rich.text import Text
 from textual import events as textual_events
 from textual.app import App
@@ -311,7 +312,7 @@ class PipelineTUI(App[None]):
     def _format_stage_result(self, log: RichLog, stage: str, data: dict[str, Any]) -> None:
         """Format stage result data into the detail log."""
         if 'spec' in data:
-            log.write(data['spec'])
+            log.write(Markdown(data['spec']))
         if 'pr_url' in data:
             log.write(f'PR: {data["pr_url"]}')
         if 'branch' in data:
@@ -323,7 +324,7 @@ class PipelineTUI(App[None]):
             style = {'approved': 'bold green', 'rework': 'bold yellow', 'rejected': 'bold red'}.get(verdict, '')
             log.write(Text(f'Verdict: {verdict}', style=style))
         if 'summary' in data:
-            log.write(data['summary'])
+            log.write(Markdown(data['summary']))
         if 'issues' in data:
             for issue in data['issues']:
                 log.write(f'  - {issue}')
