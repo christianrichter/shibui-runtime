@@ -43,52 +43,10 @@ for repo in shibuihq gamble gamble2sql runtime; do
     fi
 done
 
-echo "Mounting Nextcloud..."
-mkdir -p /home/richter/Nextcloud/claude
-OBSCURED_PASS=$(rclone obscure "$NEXTCLOUD_PASS")
-sudo rclone mount :webdav:/claude /home/richter/Nextcloud/claude \
-    --webdav-url "https://api.crichter.io/remote.php/dav/files/$NEXTCLOUD_USER" \
-    --webdav-user "$NEXTCLOUD_USER" \
-    --webdav-pass "$OBSCURED_PASS" \
-    --vfs-cache-mode full --vfs-write-back 0s --rc \
-    --allow-other --uid 1000 --gid 1000 &
-
-echo "Waiting for Nextcloud mount..."
-MOUNT_TIMEOUT=30
-MOUNT_ELAPSED=0
-while ! mountpoint -q /home/richter/Nextcloud/claude; do
-    if [ "$MOUNT_ELAPSED" -ge "$MOUNT_TIMEOUT" ]; then
-        echo "Error: Nextcloud mount timed out after ${MOUNT_TIMEOUT}s"
-        exit 1
-    fi
-    sleep 0.5
-    MOUNT_ELAPSED=$((MOUNT_ELAPSED + 1))
-done
-echo "Nextcloud mounted (${MOUNT_ELAPSED} attempts)"
-
-echo "Linking Nextcloud Claude config..."
-ln -sf /home/richter/Nextcloud/claude/projects /home/richter/.claude/projects
-
 echo "Installing Claude plugins..."
 claude plugin marketplace add Shibui-Finance/shibui-workflow
 claude plugin install --scope user shibui-workflow@shibui-workflow
 
-# Ensure rclone sync + unmount runs on any exit (error, signal, normal)
-CMD_EXIT=0
-cleanup() {
-    echo "Waiting for rclone uploads to complete..."
-    while true; do
-        stats=$(rclone rc vfs/stats 2>/dev/null) || break
-        in_progress=$(echo "$stats" | jq '.diskCache.uploadsInProgress // 0')
-        queued=$(echo "$stats" | jq '.diskCache.uploadsQueued // 0')
-        [ "$in_progress" -eq 0 ] && [ "$queued" -eq 0 ] && break
-        echo "  uploads: in_progress=$in_progress queued=$queued"
-        sleep 1
-    done
-    fusermount -u /home/richter/Nextcloud/claude 2>/dev/null || true
-    echo "Done."
-    exit $CMD_EXIT
-}
-trap cleanup EXIT
+mkdir -p /home/richter/.claude/projects
 
-"$@" || CMD_EXIT=$?
+exec "$@"

@@ -21,8 +21,7 @@ RUN apt-get update && \
         glab gh \
         nodejs \
         kubectl \
-        python3-pip python3-dev python3-venv \
-        rclone fuse3 && \
+        python3-pip python3-dev python3-venv && \
     apt-get clean && rm -rf /var/lib/apt/lists/*
 
 # Install standalone tools (pip, uv)

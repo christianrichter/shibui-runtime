@@ -26,9 +26,5 @@ services:
     env_file: ../.env.docker
     depends_on:
       - rabbitmq
-    cap_add:
-      - SYS_ADMIN
-    security_opt:
-      - apparmor:unconfined
-    devices:
-      - /dev/fuse:/dev/fuse
+    volumes:
+      - ${CLAUDE_PROJECTS_HOST_PATH:-${HOME}/.claude/projects}:/home/richter/.claude/projects

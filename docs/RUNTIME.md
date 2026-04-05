@@ -1,6 +1,6 @@
 # Claude Code Runtime
 
-Docker image for running Claude Code with access to all Shibui repos, Nextcloud config sync, and development tooling.
+Docker image for running Claude Code with access to all Shibui repos and development tooling.
 
 ## What the entrypoint does
 
@@ -9,8 +9,7 @@ Docker image for running Claude Code with access to all Shibui repos, Nextcloud 
    - `gamble` from GitLab
    - `gamble2sql` from GitLab
    - `runtime` from GitLab
-2. Mounts the Nextcloud `/claude` folder via WebDAV (rclone FUSE) at `/home/richter/Nextcloud/claude`
-3. Runs the provided command
+2. Runs the provided command
 
 ## Environment variables
 
@@ -20,8 +19,6 @@ Stored in `.env.docker` (not committed):
 |---|---|---|
 | `GITHUB_TOKEN` | GitHub PAT | Clone shibuihq |
 | `GITLAB_TOKEN` | GitLab PAT | Clone gamble, gamble2sql |
-| `NEXTCLOUD_USER` | Nextcloud app password | WebDAV auth |
-| `NEXTCLOUD_PASS` | Nextcloud app password | WebDAV auth |
 
 ## Build
 
@@ -35,7 +32,7 @@ docker build --network=host --secret id=env,src=.env.docker -t shibui-runtime .
 
 ```bash
 docker run -it --init --env-file .env.docker \
-    --cap-add SYS_ADMIN --security-opt apparmor:unconfined --device /dev/fuse \
+    -v ${HOME}/.claude/projects:/home/richter/.claude/projects \
     shibui-runtime claude
 ```
 
@@ -43,7 +40,7 @@ docker run -it --init --env-file .env.docker \
 
 ```bash
 docker run --env-file .env.docker \
-    --cap-add SYS_ADMIN --security-opt apparmor:unconfined --device /dev/fuse \
+    -v ${HOME}/.claude/projects:/home/richter/.claude/projects \
     shibui-runtime claude -p "your prompt here"
 ```
 
@@ -51,16 +48,14 @@ docker run --env-file .env.docker \
 
 ```bash
 docker run -it --env-file .env.docker \
-    --cap-add SYS_ADMIN --security-opt apparmor:unconfined --device /dev/fuse \
+    -v ${HOME}/.claude/projects:/home/richter/.claude/projects \
     shibui-runtime /bin/bash
 ```
 
 ### Flags explained
 
 - `--init` -- required for interactive mode (proper signal handling as PID 1)
-- `--cap-add SYS_ADMIN` -- required for FUSE mount (Nextcloud WebDAV)
-- `--security-opt apparmor:unconfined` -- allows FUSE inside the container
-- `--device /dev/fuse` -- exposes the FUSE device
+- `-v .claude/projects:...` -- bind-mounts host conversation history and memory into the container
 - `.claude.json` -- Claude Code session state (must be writable for interactive mode)
 
 ## Run with Docker Compose (RabbitMQ worker)
@@ -95,7 +90,7 @@ Manifest at `k8s/pod.yaml`. Fill in the Secret values first:
 kubectl apply -f k8s/pod.yaml
 ```
 
-Requires `SYS_ADMIN` capability and `/dev/fuse` hostPath volume for the Nextcloud FUSE mount.
+Requires a volume mount for `/home/richter/.claude/projects` (hostPath or PVC).
 
 ## Installed tooling
 
@@ -104,6 +99,5 @@ Requires `SYS_ADMIN` capability and `/dev/fuse` hostPath volume for the Nextclou
 - uv (Astral)
 - Node.js 22
 - kubectl
-- rclone + fuse3
 - ripgrep, jq, git, curl, zsh, sudo, build-essential
 - ubuntu-standard meta package
