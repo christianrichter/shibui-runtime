@@ -250,7 +250,7 @@ async def main() -> None:
         log.info('stage %s result: %s (session=%s)', envelope.stage, json.dumps(mcp_result)[:200], session_id)
 
         # Notify: stage completed
-        snippet = {k: v for k, v in mcp_result.items() if k in ('verdict', 'summary', 'pr_url', 'pr_number')}
+        snippet = {k: v for k, v in mcp_result.items() if k in ('verdict', 'summary', 'pr_url', 'pr_number', 'spec')}
         await _publish_progress(exchange, envelope, 'stage_completed', snippet)
 
         # Route to next stage

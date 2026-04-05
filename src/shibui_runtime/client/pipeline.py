@@ -87,3 +87,69 @@ def pipeline(args: argparse.Namespace) -> None:
     print(f'Workflow: {workflow}')
     print(f'Stages: {" -> ".join(stages)}')
     print(f'Routing: {routing_key}')
+
+
+def show(args: argparse.Namespace) -> None:
+    """Print stage results for a task from persisted state to stdout."""
+    import sys
+
+    from shibui_runtime.constants import PIPELINE_STATE_FILE
+    from shibui_runtime.pipeline_task import load_pipeline_state
+
+    tasks = load_pipeline_state(PIPELINE_STATE_FILE)
+    if not tasks:
+        print('No tasks found in persisted state.')
+        sys.exit(1)
+
+    task_id = args.task_id
+    matches = [tid for tid in tasks if tid.startswith(task_id)]
+    if not matches:
+        print(f'No task found matching: {task_id!r}')
+        print('Known tasks:')
+        for tid in sorted(tasks):
+            t = tasks[tid]
+            print(f'  {tid}  [{t.status}]  {t.original_prompt[:60]}')
+        sys.exit(1)
+    if len(matches) > 1:
+        print(f'Ambiguous prefix {task_id!r}, matches:')
+        for tid in matches:
+            print(f'  {tid}')
+        sys.exit(1)
+
+    task = tasks[matches[0]]
+    print(f'Task:     {task.task_id}')
+    print(f'Workflow: {task.workflow}')
+    print(f'Status:   {task.status}')
+    print(f'Prompt:   {task.original_prompt}')
+    if task.repo:
+        print(f'Repo:     {task.repo}')
+    if task.error:
+        print(f'Error:    {task.error}')
+
+    stages_to_show = [args.stage] if getattr(args, 'stage', None) else list(task.results.keys())
+
+    for stage_name in stages_to_show:
+        data = task.results.get(stage_name)
+        print(f'\n{"=" * 60}')
+        print(f'STAGE: {stage_name}')
+        print('=' * 60)
+        if data is None:
+            print('(no result yet)')
+            continue
+        if 'spec' in data:
+            print(data['spec'])
+        if 'pr_url' in data:
+            print(f'PR: {data["pr_url"]}')
+        if 'branch' in data:
+            print(f'Branch: {data["branch"]}')
+        if 'pr_number' in data:
+            print(f'PR #{data["pr_number"]}')
+        if 'verdict' in data:
+            print(f'Verdict: {data["verdict"]}')
+        if 'summary' in data:
+            print(f'Summary: {data["summary"]}')
+        if 'issues' in data:
+            for issue in data['issues']:
+                print(f'  - {issue}')
+        if 'error' in data:
+            print(f'Error: {data["error"]}')

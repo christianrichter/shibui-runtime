@@ -282,12 +282,7 @@ class PipelineTUI(App[None]):
     def _format_stage_result(self, log: RichLog, stage: str, data: dict[str, Any]) -> None:
         """Format stage result data into the detail log."""
         if 'spec' in data:
-            spec = data['spec']
-            lines = spec.split('\n')
-            preview = '\n'.join(lines[:30])
-            if len(lines) > 30:
-                preview += f'\n... ({len(lines) - 30} more lines)'
-            log.write(preview)
+            log.write(data['spec'])
         if 'pr_url' in data:
             log.write(f'PR: {data["pr_url"]}')
         if 'branch' in data:
