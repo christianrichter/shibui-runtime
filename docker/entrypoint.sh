@@ -13,6 +13,7 @@ fi
 
 # Configure git credentials and identity
 git config --global url."https://x-access-token:${GITHUB_TOKEN}@github.com/".insteadOf "https://github.com/"
+git config --global --add url."https://x-access-token:${GITHUB_TOKEN}@github.com/".insteadOf "git@github.com:"
 git config --global url."https://oauth2:${GITLAB_TOKEN}@gitlab.com/".insteadOf "https://gitlab.com/"
 git config --global user.name "Claude"
 git config --global user.email "claude@shibui.finance"

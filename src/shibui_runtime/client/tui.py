@@ -1,14 +1,16 @@
-"""Textual TUI with split panes for agents, stream, output, and input."""
+"""Textual TUI for pipeline task monitoring and submission."""
 
 from __future__ import annotations
 
+import asyncio
 import os
 import re
-import time
 from argparse import Namespace
 from datetime import UTC
 from datetime import datetime
+from typing import Any
 from typing import ClassVar
+from uuid import uuid4
 
 import aio_pika
 from rich.text import Text
@@ -19,25 +21,32 @@ from textual.suggester import Suggester
 from textual.widgets import DataTable
 from textual.widgets import Input
 from textual.widgets import RichLog
+from textual.widgets import Static
 
-from shibui_runtime.agent import Agent
-from shibui_runtime.agent import load_state
-from shibui_runtime.agent import save_state
+from shibui_runtime.constants import DEFAULT_MAX_ITERATIONS
 from shibui_runtime.constants import DEFAULT_PASS
 from shibui_runtime.constants import DEFAULT_USER
-from shibui_runtime.constants import INPUT_QUEUE
-from shibui_runtime.constants import OUTPUT_QUEUE
+from shibui_runtime.constants import PIPELINE_STATE_FILE
 from shibui_runtime.constants import REPOS
-from shibui_runtime.constants import STATE_FILE
-from shibui_runtime.constants import TEXT_QUEUE
-from shibui_runtime.constants import THINKING_QUEUE
+from shibui_runtime.envelope import WORKFLOWS
+from shibui_runtime.envelope import TaskEnvelope
+from shibui_runtime.management_api import get_queue_depth
+from shibui_runtime.pipeline_task import PipelineTask
+from shibui_runtime.pipeline_task import load_pipeline_state
+from shibui_runtime.pipeline_task import save_pipeline_state
+from shibui_runtime.progress import ProgressEvent
+from shibui_runtime.topology import build_queue_bindings
+from shibui_runtime.topology import declare_topology
 
 HISTORY_FILE = os.path.expanduser('~/.claude_repl_history')
-COMMANDS = ['/list', '/repos', '/new ', '/delete ', '/prune ']
+THINKING_QUEUE = 'claude.thinking'
+TEXT_QUEUE = 'claude.text'
+COMMANDS = ['/run ', '/pipeline ', '/tasks', '/task ', '/prune ']
+DEPTH_POLL_INTERVAL = 5.0
 
 
 def _age_str(created_at: str | None) -> str:
-    """Format agent age as a human-readable string."""
+    """Format age as a human-readable string."""
     if not created_at:
         return 'unknown'
     try:
@@ -52,37 +61,41 @@ def _age_str(created_at: str | None) -> str:
         return 'unknown'
 
 
-class ReplSuggester(Suggester):
-    """Suggest @agents, #repos, and /commands."""
+def _stage_display(workflow: str, current_stage: str) -> str:
+    """Format stage progress: plan > [implement] > review."""
+    stages = WORKFLOWS.get(workflow, [])
+    parts = []
+    for s in stages:
+        if s == current_stage:
+            parts.append(f'[{s}]')
+        else:
+            parts.append(s)
+    return ' > '.join(parts)
 
-    def __init__(self, app_ref: ClaudeTUI) -> None:
+
+STATUS_ICONS = {
+    'pending': '...',
+    'running': '>>>',
+    'complete': ' OK',
+    'failed': ' XX',
+}
+
+
+class TuiSuggester(Suggester):
+    """Suggest /commands and #repos."""
+
+    def __init__(self, app_ref: PipelineTUI) -> None:
         super().__init__(use_cache=False)
         self.app_ref = app_ref
 
     async def get_suggestion(self, value: str) -> str | None:
         if not value:
             return None
-        # /commands
         if value.startswith('/'):
             for cmd in COMMANDS:
                 if cmd.startswith(value) and cmd != value:
                     return cmd
-            # /delete @agent completion
-            m = re.match(r'^/delete\s+@?([\w-]*)$', value)
-            if m:
-                partial = m.group(1)
-                for name in self.app_ref.agents_by_name:
-                    if name.startswith(partial) and name != partial:
-                        return f'/delete @{name}'
             return None
-        # @agent
-        if value.startswith('@'):
-            partial = value[1:]
-            for name in self.app_ref.agents_by_name:
-                if name.startswith(partial) and name != partial:
-                    return f'@{name} '
-            return None
-        # #repo
         if value.startswith('#'):
             partial = value[1:]
             for r in REPOS:
@@ -101,7 +114,6 @@ class HistoryInput(Input):
         self.history_index = len(history)
 
     def _on_key(self, event: textual_events.Key) -> None:
-        # ctrl+space (terminal sends NUL = ctrl+@) accepts the completion suggestion
         if event.key == 'ctrl+@' and self._suggestion:
             self.value = self._suggestion
             self.cursor_position = len(self.value)
@@ -122,23 +134,28 @@ class HistoryInput(Input):
         super()._on_key(event)
 
 
-class ClaudeTUI(App[None]):
+class PipelineTUI(App[None]):
     CSS = """
-    #agents {
+    #tasks {
         height: auto;
-        max-height: 8;
+        max-height: 10;
         border: solid $primary;
     }
     #stream {
         height: 1fr;
         border: solid $secondary;
     }
-    #output {
+    #detail {
         height: 2fr;
         border: solid $accent;
     }
     RichLog:focus {
         border: solid $success;
+    }
+    #queue-depths {
+        height: 1;
+        background: $surface;
+        color: $text-muted;
     }
     #prompt {
         dock: bottom;
@@ -152,35 +169,31 @@ class ClaudeTUI(App[None]):
     def __init__(self, host: str) -> None:
         super().__init__()
         self.host = host
-        self.agents: dict[str, Agent] = {}
-        self.agents_by_name: dict[str, Agent] = {}
-        self.active_name: str | None = None
+        self.pipeline_tasks: dict[str, PipelineTask] = {}
+        self.selected_task_id: str | None = None
         self.amqp_conn: aio_pika.abc.AbstractRobustConnection | None = None
         self.channel: aio_pika.abc.AbstractChannel | None = None
+        self.exchange: aio_pika.abc.AbstractExchange | None = None
         self.history: list[str] = []
-        self.history_index = 0
 
     def compose(self) -> ComposeResult:
-        yield DataTable(id='agents')
+        yield DataTable(id='tasks')
         yield RichLog(id='stream', markup=True)
-        yield RichLog(id='output', markup=True)
-        yield HistoryInput(self.history, id='prompt', placeholder='> ', suggester=ReplSuggester(self))
+        yield RichLog(id='detail', markup=True)
+        yield Static('', id='queue-depths')
+        yield HistoryInput(self.history, id='prompt', placeholder='> ', suggester=TuiSuggester(self))
 
     async def on_mount(self) -> None:
-        # Load agent state
-        self.agents, self.agents_by_name = load_state(STATE_FILE)
-        if self.agents_by_name:
-            latest = max(self.agents_by_name.values(), key=lambda a: a.created_at or '')
-            self.active_name = latest.name
+        # Load persisted pipeline tasks
+        self.pipeline_tasks = load_pipeline_state(PIPELINE_STATE_FILE)
 
-        # Set up agents table
-        table = self.query_one('#agents', DataTable)
-        table.add_columns('', 'Agent', 'Repo', 'Status', 'Age')
-        table.show_cursor = False
-        table.can_focus = True
-        self.refresh_agents_table()
+        # Set up task table
+        table = self.query_one('#tasks', DataTable)
+        table.add_columns('', 'Task ID', 'Workflow', 'Repo', 'Stage', 'Iter', 'Age')
+        table.cursor_type = 'row'
+        self._refresh_task_table()
 
-        # Load history (extend in place -- HistoryInput holds a ref to this list)
+        # Load history
         try:
             with open(HISTORY_FILE) as f:
                 self.history.extend(line.rstrip('\n') for line in f if line.strip())
@@ -192,120 +205,308 @@ class ClaudeTUI(App[None]):
         # Connect to RabbitMQ
         self.amqp_conn = await aio_pika.connect_robust(f'amqp://{DEFAULT_USER}:{DEFAULT_PASS}@{self.host}/')
         self.channel = await self.amqp_conn.channel()
-        await self.channel.declare_queue(INPUT_QUEUE, durable=True)
-        output_q = await self.channel.declare_queue(OUTPUT_QUEUE, durable=True)
-        text_q = await self.channel.declare_queue(TEXT_QUEUE, durable=True)
-        thinking_q = await self.channel.declare_queue(THINKING_QUEUE, durable=True)
 
-        # Start consumers (push-based, no polling)
+        # Declare pipeline topology
+        self.exchange = await declare_topology(self.channel)
+
+        # Exclusive auto-delete queues for TUI-local consumption (results, failures, progress)
+        tui_results_q = await self.channel.declare_queue('', exclusive=True, auto_delete=True)
+        await tui_results_q.bind(self.exchange, routing_key='task.complete')
+        await tui_results_q.consume(self._on_result)
+
+        tui_failures_q = await self.channel.declare_queue('', exclusive=True, auto_delete=True)
+        await tui_failures_q.bind(self.exchange, routing_key='task.failed')
+        await tui_failures_q.consume(self._on_failure)
+
+        tui_progress_q = await self.channel.declare_queue('', exclusive=True, auto_delete=True)
+        await tui_progress_q.bind(self.exchange, routing_key='pipeline.progress')
+        await tui_progress_q.consume(self._on_progress)
+
+        # Thinking/text stream consumers
+        thinking_q = await self.channel.declare_queue(THINKING_QUEUE, durable=True)
+        text_q = await self.channel.declare_queue(TEXT_QUEUE, durable=True)
         await thinking_q.consume(self._on_thinking_msg)
         await text_q.consume(self._on_text_msg)
-        await output_q.consume(self._on_output_msg)
+
+        # Queue depth polling
+        self.set_interval(DEPTH_POLL_INTERVAL, self._poll_queue_depths)
 
         # Welcome
-        self.emit_output('Claude TUI (Ctrl+C to quit)')
-        self.emit_output('Commands: /list, /repos, /new <msg>, /delete <name>, /prune [days]')
-        if self.agents_by_name:
-            n = len(self.agents_by_name)
-            note = f' Active: @{self.active_name}.' if self.active_name else ''
-            self.emit_output(f'Restored {n} agent(s).{note}')
-        self.update_prompt()
+        self._emit_detail('Pipeline TUI (Ctrl+Q to quit)')
+        self._emit_detail('Commands: /run <msg>, /pipeline <msg>, /tasks, /task <id>, /prune [days]')
+        self._emit_detail('Prefix with #repo: #shibuihq do something')
+        workflows = ', '.join(WORKFLOWS.keys())
+        self._emit_detail(f'Workflows: {workflows}')
+        if self.pipeline_tasks:
+            self._emit_detail(f'Restored {len(self.pipeline_tasks)} task(s).')
         self.query_one('#prompt', Input).focus()
 
-    def refresh_agents_table(self) -> None:
-        table = self.query_one('#agents', DataTable)
+    # -- Table --
+
+    def _refresh_task_table(self) -> None:
+        table = self.query_one('#tasks', DataTable)
         table.clear()
-        for name in sorted(self.agents_by_name):
-            a = self.agents_by_name[name]
-            status = f'pending {a.pending}' if a.pending else 'idle'
-            repo = a.repo or '-'
-            age = _age_str(a.created_at)
-            marker = '*' if name == self.active_name else ' '
-            table.add_row(marker, name, repo, status, age)
+        for tid in sorted(self.pipeline_tasks, key=lambda t: self.pipeline_tasks[t].created_at, reverse=True):
+            t = self.pipeline_tasks[tid]
+            icon = STATUS_ICONS.get(t.status, '?')
+            short_id = tid if len(tid) <= 30 else tid[:27] + '...'
+            repo = t.repo or '-'
+            stage = _stage_display(t.workflow, t.current_stage)
+            age = _age_str(t.created_at)
+            table.add_row(icon, short_id, t.workflow, repo, stage, str(t.iteration), age, key=tid)
 
-    def update_prompt(self) -> None:
-        inp = self.query_one('#prompt', Input)
-        if self.active_name:
-            inp.placeholder = f'[@{self.active_name}]> '
-        else:
-            inp.placeholder = '> '
+    def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+        """When a task row is selected, show its detail."""
+        if event.row_key and event.row_key.value:
+            self.selected_task_id = event.row_key.value
+            self._show_task_detail(self.selected_task_id)
 
-    def emit_output(self, msg: str) -> None:
-        self.query_one('#output', RichLog).write(msg)
+    def _show_task_detail(self, task_id: str) -> None:
+        task = self.pipeline_tasks.get(task_id)
+        if not task:
+            return
+        detail = self.query_one('#detail', RichLog)
+        detail.clear()
+        detail.write(Text(f'Task: {task.task_id}', style='bold'))
+        detail.write(f'Workflow: {task.workflow}  |  Status: {task.status}  |  Iteration: {task.iteration}')
+        detail.write(f'Prompt: {task.original_prompt[:200]}')
+        if task.repo:
+            detail.write(f'Repo: {task.repo}')
+        if task.error:
+            detail.write(Text(f'Error: {task.error}', style='bold red'))
+
+        for stage_name, result_data in task.results.items():
+            detail.write(Text(f'\n--- {stage_name} ---', style='bold'))
+            self._format_stage_result(detail, stage_name, result_data)
+
+    def _format_stage_result(self, log: RichLog, stage: str, data: dict[str, Any]) -> None:
+        """Format stage result data into the detail log."""
+        if 'spec' in data:
+            spec = data['spec']
+            lines = spec.split('\n')
+            preview = '\n'.join(lines[:30])
+            if len(lines) > 30:
+                preview += f'\n... ({len(lines) - 30} more lines)'
+            log.write(preview)
+        if 'pr_url' in data:
+            log.write(f'PR: {data["pr_url"]}')
+        if 'branch' in data:
+            log.write(f'Branch: {data["branch"]}')
+        if 'pr_number' in data:
+            log.write(f'PR #{data["pr_number"]}')
+        if 'verdict' in data:
+            verdict = data['verdict']
+            style = {'approved': 'bold green', 'rework': 'bold yellow', 'rejected': 'bold red'}.get(verdict, '')
+            log.write(Text(f'Verdict: {verdict}', style=style))
+        if 'summary' in data:
+            log.write(data['summary'])
+        if 'issues' in data:
+            for issue in data['issues']:
+                log.write(f'  - {issue}')
+        if 'error' in data:
+            log.write(Text(f'Error: {data["error"]}', style='red'))
+
+    # -- Output helpers --
+
+    def _emit_detail(self, msg: str | Text) -> None:
+        self.query_one('#detail', RichLog).write(msg)
 
     # -- Queue consumers --
 
     async def _on_thinking_msg(self, msg: aio_pika.IncomingMessage) -> None:
         async with msg.process():
+            cid = (msg.headers or {}).get('correlation_id')
+            if self.selected_task_id and cid and cid != self.selected_task_id:
+                return
             chunk = msg.body.decode(errors='replace')
             self.query_one('#stream', RichLog).write(Text(chunk, style='dim'))
 
     async def _on_text_msg(self, msg: aio_pika.IncomingMessage) -> None:
         async with msg.process():
+            cid = (msg.headers or {}).get('correlation_id')
+            if self.selected_task_id and cid and cid != self.selected_task_id:
+                return
             chunk = msg.body.decode(errors='replace')
             self.query_one('#stream', RichLog).write(chunk)
 
-    async def _on_output_msg(self, msg: aio_pika.IncomingMessage) -> None:
+    async def _on_progress(self, msg: aio_pika.IncomingMessage) -> None:
         async with msg.process():
-            cid = msg.correlation_id
-            session = (msg.headers or {}).get('session_id')
-            text = msg.body.decode(errors='replace')
-            received_at = time.time()
+            try:
+                event = ProgressEvent.model_validate_json(msg.body)
+            except Exception:
+                return
 
-            agent = self.agents.get(cid) if cid else None
-            if agent:
-                agent.messages += 1
-                agent.pending = max(agent.pending - 1, 0)
-                elapsed = (received_at - agent.sent_at) if agent.sent_at else None
-                if session and agent.session_id != session:
-                    agent.session_id = session
-                    save_state(STATE_FILE, self.agents_by_name)
-                tag = agent.name
-                self.active_name = tag
-            else:
-                tag = cid or 'unknown'
-                elapsed = None
+            task = self.pipeline_tasks.get(event.correlation_id)
+            if not task:
+                # Task submitted outside TUI -- create a tracking entry
+                task = PipelineTask(
+                    task_id=event.correlation_id,
+                    workflow=event.workflow,
+                    original_prompt='(submitted externally)',
+                    current_stage=event.stage,
+                    iteration=event.iteration,
+                    status='running',
+                )
+                self.pipeline_tasks[event.correlation_id] = task
 
-            elapsed_str = f' ({elapsed:.1f}s)' if elapsed is not None else ''
-            out = self.query_one('#output', RichLog)
-            out.write(Text(f'\n\u2501\u2501\u2501 {tag} \u2501\u2501\u2501', style='bold'))
-            out.write(text)
-            if session:
-                out.write(f'[session: {session}]')
-            out.write(Text(f'\u2501\u2501\u2501 {tag}{elapsed_str} \u2501\u2501\u2501', style='bold'))
+            if event.event_type == 'stage_started':
+                task.current_stage = event.stage
+                task.iteration = event.iteration
+                task.status = 'running'
+            elif event.event_type == 'stage_completed':
+                task.current_stage = event.stage
+                task.iteration = event.iteration
+                if event.data:
+                    task.results[event.stage] = event.data
 
-            self.refresh_agents_table()
-            self.update_prompt()
+            self._refresh_task_table()
+            save_pipeline_state(PIPELINE_STATE_FILE, self.pipeline_tasks)
 
-    # -- Publishing --
+            # Notification in detail pane
+            self._emit_detail(
+                f'[{event.correlation_id[:20]}] {event.event_type}: {event.stage} (iter {event.iteration})'
+            )
 
-    async def publish(self, body: str, correlation_id: str, headers: dict[str, str] | None = None) -> None:
-        assert self.channel is not None
-        await self.channel.default_exchange.publish(
-            aio_pika.Message(
-                body=body.encode(),
-                correlation_id=correlation_id,
-                headers=headers or {},
-            ),
-            routing_key=INPUT_QUEUE,
-        )
+            # Refresh detail if this is the selected task
+            if self.selected_task_id == event.correlation_id:
+                self._show_task_detail(event.correlation_id)
 
-    async def spawn_agent(self, repo: str | None = None, prompt: str = '') -> str:
+    async def _on_result(self, msg: aio_pika.IncomingMessage) -> None:
+        async with msg.process():
+            try:
+                envelope = TaskEnvelope.model_validate_json(msg.body)
+            except Exception:
+                return
+
+            task = self.pipeline_tasks.get(envelope.correlation_id)
+            if not task:
+                task = PipelineTask(
+                    task_id=envelope.correlation_id,
+                    workflow=envelope.workflow,
+                    original_prompt=envelope.original_prompt,
+                    current_stage=envelope.stage,
+                    repo=envelope.repo,
+                )
+                self.pipeline_tasks[envelope.correlation_id] = task
+
+            task.status = 'complete'
+            task.completed_at = datetime.now(UTC).isoformat()
+            for stage_name, sr in envelope.results.items():
+                task.results[stage_name] = sr.data
+
+            self._refresh_task_table()
+            save_pipeline_state(PIPELINE_STATE_FILE, self.pipeline_tasks)
+            self._emit_detail(Text(f'COMPLETE: {envelope.correlation_id}', style='bold green'))
+
+            if self.selected_task_id == envelope.correlation_id:
+                self._show_task_detail(envelope.correlation_id)
+
+    async def _on_failure(self, msg: aio_pika.IncomingMessage) -> None:
+        async with msg.process():
+            try:
+                envelope = TaskEnvelope.model_validate_json(msg.body)
+            except Exception:
+                return
+
+            task = self.pipeline_tasks.get(envelope.correlation_id)
+            if not task:
+                task = PipelineTask(
+                    task_id=envelope.correlation_id,
+                    workflow=envelope.workflow,
+                    original_prompt=envelope.original_prompt,
+                    current_stage=envelope.stage,
+                    repo=envelope.repo,
+                )
+                self.pipeline_tasks[envelope.correlation_id] = task
+
+            task.status = 'failed'
+            task.completed_at = datetime.now(UTC).isoformat()
+            for stage_name, sr in envelope.results.items():
+                task.results[stage_name] = sr.data
+            # Extract error from last stage result
+            last_result = envelope.results.get(envelope.stage)
+            if last_result:
+                task.error = last_result.data.get('error') or last_result.data.get('summary', 'failed')
+
+            self._refresh_task_table()
+            save_pipeline_state(PIPELINE_STATE_FILE, self.pipeline_tasks)
+            self._emit_detail(Text(f'FAILED: {envelope.correlation_id}', style='bold red'))
+
+            if self.selected_task_id == envelope.correlation_id:
+                self._show_task_detail(envelope.correlation_id)
+
+    # -- Queue depth polling --
+
+    async def _poll_queue_depths(self) -> None:
+        bindings = build_queue_bindings()
+        queue_names = list(bindings.keys())
+
+        depths = await asyncio.to_thread(self._fetch_depths, queue_names)
+
+        parts = []
+        for qname, depth in depths.items():
+            short = qname.replace('.work', '').replace('.queue', '')
+            parts.append(f'{short}: {depth}')
+        text = ' | '.join(parts)
+        self.query_one('#queue-depths', Static).update(text)
+
+    @staticmethod
+    def _fetch_depths(queue_names: list[str]) -> dict[str, int]:
+        result: dict[str, int] = {}
+        for qname in queue_names:
+            result[qname] = get_queue_depth(qname)
+        return result
+
+    # -- Task submission --
+
+    async def _submit_task(
+        self,
+        prompt: str,
+        workflow: str = 'plan-implement-review',
+        repo: str | None = None,
+        max_iterations: int = DEFAULT_MAX_ITERATIONS,
+    ) -> str:
         import coolname
 
-        name = coolname.generate_slug(2)
-        agent = Agent(name, repo=repo)
-        agent.pending = 1
-        agent.sent_at = time.time()
-        self.agents[name] = agent
-        self.agents_by_name[name] = agent
-        self.active_name = name
-        save_state(STATE_FILE, self.agents_by_name)
-        headers = {'repo': repo} if repo else {}
-        await self.publish(prompt, correlation_id=name, headers=headers)
-        self.refresh_agents_table()
-        self.update_prompt()
-        return name
+        assert self.exchange is not None
+
+        if workflow not in WORKFLOWS:
+            self._emit_detail(f'Unknown workflow: {workflow}. Available: {", ".join(WORKFLOWS)}')
+            return ''
+
+        stages = WORKFLOWS[workflow]
+        first_stage = stages[0]
+        task_id = f'task-{coolname.generate_slug(2)}-{uuid4().hex[:8]}'
+
+        envelope = TaskEnvelope(
+            correlation_id=task_id,
+            workflow=workflow,
+            stage=first_stage,
+            original_prompt=prompt,
+            repo=repo,
+            max_iterations=max_iterations,
+        )
+
+        await self.exchange.publish(
+            aio_pika.Message(
+                body=envelope.model_dump_json().encode(),
+                content_type='application/json',
+                correlation_id=task_id,
+            ),
+            routing_key=f'task.{first_stage}',
+        )
+
+        task = PipelineTask(
+            task_id=task_id,
+            workflow=workflow,
+            original_prompt=prompt,
+            current_stage=first_stage,
+            repo=repo,
+        )
+        self.pipeline_tasks[task_id] = task
+        save_pipeline_state(PIPELINE_STATE_FILE, self.pipeline_tasks)
+        self._refresh_task_table()
+        return task_id
 
     # -- Command dispatch --
 
@@ -313,52 +514,47 @@ class ClaudeTUI(App[None]):
         if not line:
             return
 
-        if line == '/list':
-            if not self.agents_by_name:
-                self.emit_output('No agents yet')
+        if line == '/tasks':
+            if not self.pipeline_tasks:
+                self._emit_detail('No tasks.')
             else:
-                for name in sorted(self.agents_by_name):
-                    a = self.agents_by_name[name]
-                    status = f'pending {a.pending}' if a.pending else 'idle'
-                    sess = a.session_id[:8] + '...' if a.session_id else 'new'
-                    repo = a.repo or '-'
-                    age = _age_str(a.created_at)
-                    marker = '* ' if name == self.active_name else '  '
-                    self.emit_output(
-                        f'{marker}{name}: repo={repo}, {a.messages} responses, session {sess}, {status}, created {age}'
-                    )
+                for tid in sorted(self.pipeline_tasks, key=lambda t: self.pipeline_tasks[t].created_at, reverse=True):
+                    t = self.pipeline_tasks[tid]
+                    icon = STATUS_ICONS.get(t.status, '?')
+                    stage = _stage_display(t.workflow, t.current_stage)
+                    self._emit_detail(f'  {icon} {tid}: {t.workflow} {stage} iter={t.iteration} ({t.status})')
             return
 
-        if line == '/repos':
-            for r in REPOS:
-                self.emit_output(f'  #{r}')
-            return
-
-        m = re.match(r'^/new\s+(.+)', line, re.DOTALL)
+        m = re.match(r'^/task\s+(\S+)$', line)
         if m:
-            name = await self.spawn_agent(prompt=m.group(1))
-            self.emit_output(f'[{name}] sent (new agent)')
-            return
-
-        m = re.match(r'^/delete\s+@?([\w-]+)$', line)
-        if m:
-            target = m.group(1)
-            if target not in self.agents_by_name:
-                self.emit_output(f"No agent '{target}'. Use /list.")
+            task_id = m.group(1)
+            # Allow partial match
+            matches = [tid for tid in self.pipeline_tasks if tid.startswith(task_id)]
+            if len(matches) == 1:
+                self.selected_task_id = matches[0]
+                self._show_task_detail(matches[0])
+            elif len(matches) > 1:
+                self._emit_detail(f'Ambiguous ID, matches: {", ".join(matches[:5])}')
             else:
-                del self.agents_by_name[target]
-                self.agents.pop(target, None)
-                if self.active_name == target:
-                    remaining = list(self.agents_by_name.values())
-                    if remaining:
-                        latest = max(remaining, key=lambda a: a.created_at or '')
-                        self.active_name = latest.name
-                    else:
-                        self.active_name = None
-                self.emit_output(f"Deleted '{target}'.")
-                save_state(STATE_FILE, self.agents_by_name)
-                self.refresh_agents_table()
-                self.update_prompt()
+                self._emit_detail(f'No task matching: {task_id}')
+            return
+
+        # /run <message> [--repo <repo>]
+        m = re.match(r'^/run\s+(.+)', line, re.DOTALL)
+        if m:
+            prompt, repo = self._parse_repo_flag(m.group(1))
+            task_id = await self._submit_task(prompt, workflow='direct', repo=repo)
+            if task_id:
+                self._emit_detail(f'Submitted: {task_id} (direct)')
+            return
+
+        # /pipeline <message> [--repo <repo>]
+        m = re.match(r'^/pipeline\s+(.+)', line, re.DOTALL)
+        if m:
+            prompt, repo = self._parse_repo_flag(m.group(1))
+            task_id = await self._submit_task(prompt, workflow='plan-implement-review', repo=repo)
+            if task_id:
+                self._emit_detail(f'Submitted: {task_id} (plan-implement-review)')
             return
 
         if line.startswith('/prune'):
@@ -366,91 +562,59 @@ class ClaudeTUI(App[None]):
             try:
                 days = int(parts[1]) if len(parts) > 1 else 7
             except ValueError:
-                self.emit_output('Usage: /prune [days]')
+                self._emit_detail('Usage: /prune [days]')
                 return
             now = datetime.now(UTC)
             to_delete = []
-            for name, a in self.agents_by_name.items():
-                if a.pending:
+            for tid, t in self.pipeline_tasks.items():
+                if t.status in ('running', 'pending'):
                     continue
                 try:
-                    created = datetime.fromisoformat(a.created_at)
+                    created = datetime.fromisoformat(t.created_at)
                 except (ValueError, TypeError):
                     continue
                 age_days = (now - created).total_seconds() / 86400
                 if age_days >= days:
-                    to_delete.append((name, age_days))
+                    to_delete.append((tid, age_days))
             if not to_delete:
-                self.emit_output(f'No idle agents older than {days} day(s).')
+                self._emit_detail(f'No completed/failed tasks older than {days} day(s).')
             else:
-                pruned = set()
-                for name, age_days in to_delete:
-                    self.emit_output(f'  Deleted {name} ({age_days:.1f}d old)')
-                    del self.agents_by_name[name]
-                    self.agents.pop(name, None)
-                    pruned.add(name)
-                if self.active_name in pruned:
-                    remaining = list(self.agents_by_name.values())
-                    if remaining:
-                        latest = max(remaining, key=lambda a: a.created_at or '')
-                        self.active_name = latest.name
-                    else:
-                        self.active_name = None
-                save_state(STATE_FILE, self.agents_by_name)
-                self.refresh_agents_table()
-                self.update_prompt()
+                for tid, age_days in to_delete:
+                    self._emit_detail(f'  Deleted {tid} ({age_days:.1f}d old)')
+                    del self.pipeline_tasks[tid]
+                if self.selected_task_id and self.selected_task_id not in self.pipeline_tasks:
+                    self.selected_task_id = None
+                save_pipeline_state(PIPELINE_STATE_FILE, self.pipeline_tasks)
+                self._refresh_task_table()
             return
 
-        # @name message
-        m = re.match(r'^@([\w-]+)\s+(.+)', line, re.DOTALL)
-        if m:
-            target, prompt = m.group(1), m.group(2)
-            agent = self.agents_by_name.get(target)
-            if not agent:
-                self.emit_output(f"No agent '{target}'. Use /list.")
-                return
-            headers: dict[str, str] = {}
-            if agent.session_id:
-                headers['session_id'] = agent.session_id
-            if agent.repo:
-                headers['repo'] = agent.repo
-            await self.publish(prompt, correlation_id=target, headers=headers)
-            agent.pending += 1
-            agent.sent_at = time.time()
-            self.active_name = target
-            self.emit_output(f'[@{target}] sent')
-            self.refresh_agents_table()
-            self.update_prompt()
-            return
-
-        # #repo message
+        # #repo message -> direct workflow
         repo_match = re.match(r'^#([\w-]+)\s+(.+)', line, re.DOTALL)
         if repo_match and repo_match.group(1) in REPOS:
             repo, prompt = repo_match.group(1), repo_match.group(2)
-            name = await self.spawn_agent(repo=repo, prompt=prompt)
-            self.emit_output(f'[{name}] sent (repo: {repo})')
+            task_id = await self._submit_task(prompt, workflow='direct', repo=repo)
+            if task_id:
+                self._emit_detail(f'Submitted: {task_id} (direct, repo: {repo})')
             return
 
         if line.startswith('/'):
-            self.emit_output(f'Unknown command: {line}')
+            self._emit_detail(f'Unknown command: {line}')
             return
 
-        # Plain text -> active agent or new
-        if self.active_name and self.active_name in self.agents_by_name:
-            agent = self.agents_by_name[self.active_name]
-            headers = {}
-            if agent.session_id:
-                headers['session_id'] = agent.session_id
-            if agent.repo:
-                headers['repo'] = agent.repo
-            await self.publish(line, correlation_id=self.active_name, headers=headers)
-            agent.pending += 1
-            agent.sent_at = time.time()
-            self.emit_output(f'[@{self.active_name}] sent')
-            self.refresh_agents_table()
-        else:
-            name = await self.spawn_agent(prompt=line)
-            self.emit_output(f'[{name}] sent (new agent)')
+        # Plain text -> direct workflow
+        task_id = await self._submit_task(line, workflow='direct')
+        if task_id:
+            self._emit_detail(f'Submitted: {task_id} (direct)')
+
+    @staticmethod
+    def _parse_repo_flag(text: str) -> tuple[str, str | None]:
+        """Extract --repo <repo> from command text."""
+        m = re.search(r'--repo\s+(\S+)', text)
+        if m:
+            repo = m.group(1)
+            prompt = text[: m.start()].strip() + ' ' + text[m.end() :].strip()
+            return prompt.strip(), repo
+        return text.strip(), None
 
     # -- Input handling --
 
@@ -460,7 +624,6 @@ class ClaudeTUI(App[None]):
         if not line:
             return
         self.history.append(line)
-        self.history_index = len(self.history)
         inp = self.query_one('#prompt', HistoryInput)
         inp.history_index = len(self.history)
         await self.dispatch(line)
@@ -471,6 +634,7 @@ class ClaudeTUI(App[None]):
     # -- Cleanup --
 
     async def on_unmount(self) -> None:
+        save_pipeline_state(PIPELINE_STATE_FILE, self.pipeline_tasks)
         try:
             with open(HISTORY_FILE, 'w') as f:
                 for line in self.history[-1000:]:
@@ -483,5 +647,5 @@ class ClaudeTUI(App[None]):
 
 def tui(args: Namespace) -> None:
     """Launch the Textual TUI."""
-    app = ClaudeTUI(host=args.host)
+    app = PipelineTUI(host=args.host)
     app.run()

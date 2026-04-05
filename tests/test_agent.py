@@ -1,58 +1,50 @@
-"""Tests for Agent model and state persistence."""
+"""Tests for PipelineTask model and state persistence."""
 
 import tempfile
 
-from shibui_runtime.agent import Agent
-from shibui_runtime.agent import load_state
-from shibui_runtime.agent import save_state
+from shibui_runtime.pipeline_task import PipelineTask
+from shibui_runtime.pipeline_task import load_pipeline_state
+from shibui_runtime.pipeline_task import save_pipeline_state
 
 
-def test_agent_to_dict_roundtrip():
-    agent = Agent('test-agent', repo='shibuihq')
-    agent.session_id = 'sess-123'
-    agent.messages = 5
+def test_pipeline_task_roundtrip():
+    task = PipelineTask(
+        task_id='task-gentle-moose-abc123',
+        workflow='plan-implement-review',
+        original_prompt='add hello endpoint',
+        current_stage='plan',
+        repo='shibuihq',
+    )
+    task.status = 'running'
+    task.iteration = 2
+    task.results['plan'] = {'spec': 'do the thing'}
 
-    d = agent.to_dict()
-    restored = Agent.from_dict(d)
-
-    assert restored.name == 'test-agent'
-    assert restored.repo == 'shibuihq'
-    assert restored.session_id == 'sess-123'
-    assert restored.messages == 5
-    assert restored.pending == 0  # always reset on load
-
-
-def test_save_and_load_state():
-    agents_by_name = {
-        'alpha': Agent('alpha', repo='gamble'),
-        'beta': Agent('beta'),
-    }
-    agents_by_name['alpha'].session_id = 'sess-abc'
-    agents_by_name['alpha'].messages = 3
-
+    tasks = {'task-gentle-moose-abc123': task}
     with tempfile.NamedTemporaryFile(suffix='.json', delete=False) as f:
         path = f.name
 
-    save_state(path, agents_by_name)
+    save_pipeline_state(path, tasks)
+    loaded = load_pipeline_state(path)
 
-    _loaded_agents, loaded_by_name = load_state(path)
-    assert set(loaded_by_name.keys()) == {'alpha', 'beta'}
-    assert loaded_by_name['alpha'].session_id == 'sess-abc'
-    assert loaded_by_name['alpha'].messages == 3
-    assert loaded_by_name['beta'].repo is None
-
-
-def test_load_state_missing_file():
-    agents, agents_by_name = load_state('/tmp/nonexistent_state_file.json')
-    assert agents == {}
-    assert agents_by_name == {}
+    assert 'task-gentle-moose-abc123' in loaded
+    t = loaded['task-gentle-moose-abc123']
+    assert t.task_id == 'task-gentle-moose-abc123'
+    assert t.workflow == 'plan-implement-review'
+    assert t.repo == 'shibuihq'
+    assert t.status == 'running'
+    assert t.iteration == 2
+    assert t.results['plan'] == {'spec': 'do the thing'}
 
 
-def test_load_state_corrupt_json():
+def test_load_pipeline_state_missing_file():
+    loaded = load_pipeline_state('/tmp/nonexistent_pipeline_state.json')
+    assert loaded == {}
+
+
+def test_load_pipeline_state_corrupt_json():
     with tempfile.NamedTemporaryFile(suffix='.json', delete=False, mode='w') as f:
         f.write('not valid json{{{')
         path = f.name
 
-    agents, agents_by_name = load_state(path)
-    assert agents == {}
-    assert agents_by_name == {}
+    loaded = load_pipeline_state(path)
+    assert loaded == {}

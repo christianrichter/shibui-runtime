@@ -23,3 +23,7 @@ FAILURES_QUEUE = 'failures.queue'
 RK_COMPLETE = 'task.complete'
 RK_FAILED = 'task.failed'
 DEFAULT_MAX_ITERATIONS = 3
+
+# Progress / TUI state
+PROGRESS_QUEUE = 'pipeline.progress'
+PIPELINE_STATE_FILE = os.path.expanduser('~/.claude_pipeline_tasks.json')
