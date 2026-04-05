@@ -19,6 +19,10 @@ def main() -> None:
     p.add_argument('--workflow', default='plan-implement-review', help='Workflow name (default: plan-implement-review)')
     p.add_argument('--max-iterations', type=int, default=3, help='Max rework iterations (default: 3)')
 
+    p_show = sub.add_parser('show', help='Show stage results for a pipeline task')
+    p_show.add_argument('task_id', help='Task ID or unique prefix')
+    p_show.add_argument('--stage', help='Only show results for this stage (e.g. plan)')
+
     args = parser.parse_args()
     if args.cmd == 'tui':
         from shibui_runtime.client.tui import tui
@@ -28,3 +32,7 @@ def main() -> None:
         from shibui_runtime.client.pipeline import pipeline
 
         pipeline(args)
+    elif args.cmd == 'show':
+        from shibui_runtime.client.pipeline import show
+
+        show(args)
