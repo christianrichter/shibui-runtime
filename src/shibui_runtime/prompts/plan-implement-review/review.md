@@ -25,14 +25,19 @@ This is iteration {iteration} of {max_iterations}.
 ## Instructions
 
 1. Check out the PR branch and review the changes.
-2. Run the test suite: `python -m pytest -v`
-3. Verify the implementation matches the plan.
-4. Check for correctness, code quality, and test coverage.
-5. Decide on a verdict:
+2. Run the `/code-review` skill on the PR to perform a thorough multi-agent review and post a comment on GitHub:
+   ```
+   /code-review {pr_url}
+   ```
+   This will launch parallel review agents that check for bugs, CLAUDE.md compliance, and historical context, then post a detailed comment on the PR.
+3. Run the test suite: `python -m pytest -v`
+4. Verify the implementation matches the plan.
+5. Check for correctness, code quality, and test coverage. Incorporate any issues surfaced by `/code-review` into your verdict.
+6. Decide on a verdict:
    - **approved** — tests pass, implementation matches the plan, ready to merge
    - **rework** — specific issues found, list them so the implementer can fix them
    - **rejected** — fundamentally wrong approach, cannot be fixed with iteration
-6. Call the `report_result` MCP tool with your verdict. This is mandatory.
+7. Call the `report_result` MCP tool with your verdict. This is mandatory.
 
 ## How to submit your verdict
 

@@ -47,6 +47,7 @@ done
 echo "Installing Claude plugins..."
 claude plugin marketplace add Shibui-Finance/shibui-workflow
 claude plugin install --scope user shibui-workflow@shibui-workflow
+claude plugin install --scope user code-review
 
 mkdir -p /home/richter/.claude/projects
 
