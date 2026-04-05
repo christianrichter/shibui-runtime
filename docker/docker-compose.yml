@@ -28,3 +28,12 @@ services:
       - rabbitmq
     volumes:
       - ${CLAUDE_PROJECTS_HOST_PATH:-${HOME}/.claude/projects}:/home/richter/.claude/projects
+
+  claude-pipeline:
+    image: shibui-runtime
+    env_file: ../.env.docker
+    depends_on:
+      - rabbitmq
+    volumes:
+      - ${CLAUDE_PROJECTS_HOST_PATH:-${HOME}/.claude/projects}:/home/richter/.claude/projects
+    command: ["python3", "-m", "shibui_runtime.pipeline_worker"]

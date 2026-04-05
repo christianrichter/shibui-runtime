@@ -15,3 +15,11 @@ DEFAULT_PASS = 'admin'  # noqa: S105
 REPOS = ['shibuihq', 'gamble', 'gamble2sql', 'runtime']
 
 STATE_FILE = os.path.expanduser('~/.claude_repl_agents.json')
+
+# Pipeline
+AGENT_EXCHANGE = 'agent.exchange'
+RESULTS_QUEUE = 'results.queue'
+FAILURES_QUEUE = 'failures.queue'
+RK_COMPLETE = 'task.complete'
+RK_FAILED = 'task.failed'
+DEFAULT_MAX_ITERATIONS = 3

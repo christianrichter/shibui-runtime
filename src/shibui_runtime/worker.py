@@ -32,7 +32,12 @@ logging.getLogger('pamqp').setLevel(logging.WARNING)
 
 
 async def run_claude(
-    prompt: str, session_id: str | None, repo: str | None, channel: aio_pika.abc.AbstractChannel
+    prompt: str,
+    session_id: str | None,
+    repo: str | None,
+    channel: aio_pika.abc.AbstractChannel,
+    suffix: str = PROMPT_SUFFIX,
+    mcp_config: str = os.path.join(WORKER_DIR, 'mcp.json'),
 ) -> tuple[dict, str | None]:
     """Run claude -p, stream thinking to queue, return (result, session_id)."""
     cmd = [
@@ -43,12 +48,12 @@ async def run_claude(
         '--verbose',
         '--dangerously-skip-permissions',
         '--mcp-config',
-        os.path.join(WORKER_DIR, 'mcp.json'),
+        mcp_config,
         '--include-partial-messages',
     ]
     if session_id:
         cmd += ['--resume', session_id]
-    cmd.append(prompt + PROMPT_SUFFIX)
+    cmd.append(prompt + suffix)
 
     cwd = None
     if repo:

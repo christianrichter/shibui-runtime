@@ -1,0 +1,247 @@
+"""Stage-aware pipeline worker: fetch one envelope, run claude with a
+stage-specific prompt, parse the MCP result, route to the next stage.
+
+Each container runs with a STAGE env var (plan, implement, review) that
+determines which queue to consume from and which system prompt to load.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import sys
+from pathlib import Path
+
+import aio_pika
+
+from shibui_runtime.constants import RK_COMPLETE
+from shibui_runtime.constants import RK_FAILED
+from shibui_runtime.envelope import WORKFLOWS
+from shibui_runtime.envelope import StageResult
+from shibui_runtime.envelope import TaskEnvelope
+from shibui_runtime.topology import declare_topology
+
+AMQP_URL = os.environ.get('AMQP_URL', 'amqp://admin:admin@rabbitmq/')
+STAGE = os.environ.get('STAGE', 'plan')
+WORKER_DIR = os.environ.get('WORKER_DIR', '/home/richter/worker')
+MCP_PIPELINE_CONFIG = os.path.join(WORKER_DIR, 'mcp-pipeline.json')
+RESULT_PATH = Path('/tmp/pipeline_result.json')  # noqa: S108
+PROMPTS_DIR = os.path.join(os.path.dirname(__file__), 'prompts')
+
+logging.basicConfig(
+    level=logging.DEBUG,
+    format='%(asctime)s [%(levelname)s] %(message)s',
+    handlers=[logging.StreamHandler(sys.stderr)],
+)
+log = logging.getLogger('pipeline-worker')
+logging.getLogger('aio_pika').setLevel(logging.WARNING)
+logging.getLogger('aiormq').setLevel(logging.WARNING)
+logging.getLogger('pamqp').setLevel(logging.WARNING)
+
+
+def load_prompt(workflow: str, stage: str) -> str:
+    """Load the system prompt template for a given workflow and stage."""
+    path = os.path.join(PROMPTS_DIR, workflow, f'{stage}.md')
+    with open(path) as f:
+        return f.read()
+
+
+def build_prompt(envelope: TaskEnvelope) -> str:
+    """Assemble the full prompt from the template and envelope context."""
+    template = load_prompt(envelope.workflow, envelope.stage)
+
+    # Gather context from accumulated results
+    plan_spec = ''
+    if 'plan' in envelope.results:
+        plan_spec = envelope.results['plan'].data.get('spec', '')
+
+    pr_url = ''
+    branch = ''
+    if 'implement' in envelope.results:
+        pr_url = envelope.results['implement'].data.get('pr_url', '')
+        branch = envelope.results['implement'].data.get('branch', '')
+
+    review_feedback = ''
+    if 'review' in envelope.results and envelope.iteration > 1:
+        review = envelope.results['review']
+        issues = review.data.get('issues', [])
+        summary = review.data.get('summary', '')
+        review_feedback = f'## Review Feedback (from iteration {envelope.iteration - 1})\n\n'
+        review_feedback += f'{summary}\n\n'
+        if issues:
+            review_feedback += 'Issues to address:\n'
+            for issue in issues:
+                review_feedback += f'- {issue}\n'
+
+    return template.format(
+        original_prompt=envelope.original_prompt,
+        repo=envelope.repo or '(not specified)',
+        correlation_id=envelope.correlation_id,
+        plan_spec=plan_spec or '(no plan yet)',
+        pr_url=pr_url or '(no PR yet)',
+        branch=branch or f'agent/{envelope.correlation_id}',
+        iteration=envelope.iteration,
+        max_iterations=envelope.max_iterations,
+        review_feedback=review_feedback,
+    )
+
+
+def read_mcp_result() -> dict[str, object] | None:
+    """Read and parse the result file written by the MCP report_result tool."""
+    if not RESULT_PATH.exists():
+        return None
+    try:
+        data = json.loads(RESULT_PATH.read_text())
+        RESULT_PATH.unlink()
+        return data
+    except (json.JSONDecodeError, OSError) as e:
+        log.error('failed to read MCP result: %s', e)
+        return None
+
+
+def determine_next_route(envelope: TaskEnvelope) -> str:
+    """Determine the next routing key based on the current stage and result."""
+    stage_result = envelope.results.get(envelope.stage)
+    verdict = stage_result.data.get('verdict') if stage_result else None
+
+    if verdict == 'approved':
+        return RK_COMPLETE
+    if verdict == 'rejected':
+        return RK_FAILED
+    if verdict == 'rework':
+        if envelope.iteration >= envelope.max_iterations:
+            log.warning('max iterations (%d) reached, failing task', envelope.max_iterations)
+            return RK_FAILED
+        prev = envelope.prev_stage()
+        if prev:
+            envelope.iteration += 1
+            envelope.stage = prev
+            return f'task.{prev}'
+        return RK_FAILED
+
+    # No verdict — advance to next stage
+    next_stage = envelope.next_stage()
+    if next_stage:
+        envelope.stage = next_stage
+        return f'task.{next_stage}'
+
+    # Last stage, no verdict — treat as complete
+    return RK_COMPLETE
+
+
+async def main() -> None:
+    from shibui_runtime.worker import run_claude
+
+    conn = await aio_pika.connect_robust(AMQP_URL)
+    channel = await conn.channel()
+
+    exchange = await declare_topology(channel)
+
+    queue_name = f'{STAGE}.work'
+    queue = await channel.declare_queue(queue_name, durable=True, passive=True)
+
+    log.info('pipeline worker starting (stage=%s, queue=%s)', STAGE, queue_name)
+
+    msg = await queue.get(fail=False)
+    if msg is None:
+        log.info('no message in %s, exiting', queue_name)
+        await conn.close()
+        return
+
+    async with msg.process():
+        try:
+            envelope = TaskEnvelope.model_validate_json(msg.body)
+        except Exception:
+            log.exception('failed to parse envelope from %s', queue_name)
+            await conn.close()
+            return
+
+        log.info(
+            'processing task %s (workflow=%s, stage=%s, iteration=%d)',
+            envelope.correlation_id,
+            envelope.workflow,
+            envelope.stage,
+            envelope.iteration,
+        )
+
+        # Validate workflow exists
+        if envelope.workflow not in WORKFLOWS:
+            log.error('unknown workflow: %s', envelope.workflow)
+            await conn.close()
+            return
+
+        # Clean up any stale result file
+        if RESULT_PATH.exists():
+            RESULT_PATH.unlink()
+
+        # Resume previous session if this is a rework iteration
+        session_id = None
+        if envelope.iteration > 1:
+            prev = envelope.results.get(envelope.stage)
+            if prev and prev.session_id:
+                session_id = prev.session_id
+                log.info('resuming session %s from previous %s iteration', session_id, envelope.stage)
+
+        # Build prompt and run Claude
+        prompt = build_prompt(envelope)
+        result, session_id = await run_claude(
+            prompt,
+            session_id=session_id,
+            repo=envelope.repo,
+            channel=channel,
+            suffix='',
+            mcp_config=MCP_PIPELINE_CONFIG,
+        )
+
+        # Read structured result from MCP tool
+        mcp_result = read_mcp_result()
+        if mcp_result is None:
+            log.warning('MCP report_result tool was not called, routing to failures')
+            raw_output = result.get('result', json.dumps(result))
+            envelope.results[envelope.stage] = StageResult(
+                stage=envelope.stage,
+                data={'error': 'report_result tool not called', 'raw_output': raw_output[:2000]},
+            )
+            await exchange.publish(
+                aio_pika.Message(
+                    body=envelope.model_dump_json().encode(),
+                    content_type='application/json',
+                    correlation_id=envelope.correlation_id,
+                ),
+                routing_key=RK_FAILED,
+            )
+            log.info('published to %s (tool not called)', RK_FAILED)
+            await conn.close()
+            return
+
+        # Store result in envelope (with session ID for potential resume on rework)
+        envelope.results[envelope.stage] = StageResult(
+            stage=envelope.stage, data=mcp_result, session_id=session_id
+        )
+        log.info('stage %s result: %s (session=%s)', envelope.stage, json.dumps(mcp_result)[:200], session_id)
+
+        # Route to next stage
+        routing_key = determine_next_route(envelope)
+        await exchange.publish(
+            aio_pika.Message(
+                body=envelope.model_dump_json().encode(),
+                content_type='application/json',
+                correlation_id=envelope.correlation_id,
+            ),
+            routing_key=routing_key,
+        )
+        log.info(
+            'published to %s (task=%s, stage=%s, iteration=%d)',
+            routing_key,
+            envelope.correlation_id,
+            envelope.stage,
+            envelope.iteration,
+        )
+
+    await conn.close()
+
+
+if __name__ == '__main__':
+    asyncio.run(main())

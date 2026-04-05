@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "shibui-finance": {
+      "type": "http",
+      "url": "https://mcp.shibui.finance/mcp"
+    },
+    "pipeline-result": {
+      "type": "stdio",
+      "command": "python3",
+      "args": ["-m", "shibui_runtime.mcp_pipeline_result"]
+    }
+  }
+}
