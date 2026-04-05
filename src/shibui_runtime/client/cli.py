@@ -20,6 +20,12 @@ def main() -> None:
     sub.add_parser('stream', help='Stream claude.text queue to stdout (run in a separate tmux pane)')
     sub.add_parser('tui', help='Interactive TUI with split panes (agents, stream, output, input)')
 
+    p = sub.add_parser('pipeline', help='Submit a task to the plan-implement-review pipeline')
+    p.add_argument('message', help='Task description')
+    p.add_argument('--repo', help='Target repository')
+    p.add_argument('--workflow', default='plan-implement-review', help='Workflow name (default: plan-implement-review)')
+    p.add_argument('--max-iterations', type=int, default=3, help='Max rework iterations (default: 3)')
+
     args = parser.parse_args()
     if args.cmd == 'send':
         from shibui_runtime.client.send import send
@@ -41,3 +47,7 @@ def main() -> None:
         from shibui_runtime.client.tui import tui
 
         tui(args)
+    elif args.cmd == 'pipeline':
+        from shibui_runtime.client.pipeline import pipeline
+
+        pipeline(args)

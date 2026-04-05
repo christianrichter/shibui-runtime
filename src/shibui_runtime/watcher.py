@@ -1,9 +1,8 @@
-"""Long-running RabbitMQ watcher: monitors claude.input queue via the
+"""Long-running RabbitMQ watcher: monitors work queues via the
 RabbitMQ management API and spawns Docker containers to process messages.
 
-Instead of running claude directly, it starts a container per message.
-The container's worker.py handles consumption, Claude execution, and
-result publishing.
+Watches both the legacy claude.input queue (single-shot worker) and
+pipeline stage queues (plan.work, implement.work, review.work).
 """
 
 import asyncio
@@ -15,9 +14,14 @@ import time
 import urllib.error
 import urllib.request
 
+import aio_pika
+
+from shibui_runtime.constants import DEFAULT_AMQP_URL
 from shibui_runtime.constants import DEFAULT_PASS
 from shibui_runtime.constants import DEFAULT_USER
 from shibui_runtime.constants import INPUT_QUEUE
+from shibui_runtime.envelope import WORKFLOWS
+from shibui_runtime.topology import declare_topology
 
 RABBITMQ_API_URL = 'http://localhost:15672/api'
 COMPOSE_FILE = 'docker/docker-compose.yml'
@@ -37,9 +41,21 @@ logging.basicConfig(
 log = logging.getLogger('docker-bridge')
 
 
-def get_queue_depth() -> int:
+def build_queue_stage_map() -> dict[str, str | None]:
+    """Build mapping of queue names to stage names (None for legacy)."""
+    mapping: dict[str, str | None] = {INPUT_QUEUE: None}
+    for stages in WORKFLOWS.values():
+        for stage in stages:
+            mapping[f'{stage}.work'] = stage
+    return mapping
+
+
+QUEUE_STAGE_MAP = build_queue_stage_map()
+
+
+def get_queue_depth(queue_name: str) -> int:
     """Check messages_ready via RabbitMQ management HTTP API."""
-    url = f'{RABBITMQ_API_URL}/queues/%2F/{INPUT_QUEUE}'
+    url = f'{RABBITMQ_API_URL}/queues/%2F/{queue_name}'
     credentials = base64.b64encode(f'{DEFAULT_USER}:{DEFAULT_PASS}'.encode()).decode()
     req = urllib.request.Request(url)  # noqa: S310
     req.add_header('Authorization', f'Basic {credentials}')
@@ -49,33 +65,37 @@ def get_queue_depth() -> int:
             return data.get('messages_ready', 0)
     except urllib.error.HTTPError as e:
         if e.code == 404:
-            # Queue doesn't exist yet -- nothing to process
             return 0
-        log.warning('management API error: %s', e)
+        log.warning('management API error for %s: %s', queue_name, e)
         return 0
     except (urllib.error.URLError, json.JSONDecodeError) as e:
-        log.warning('failed to check queue depth: %s', e)
+        log.warning('failed to check queue depth for %s: %s', queue_name, e)
         return 0
 
 
 container_counter = 0
 
 
-async def run_container(cid: int) -> int:
-    """Start a Docker container to process one message. Returns exit code."""
+async def run_container(cid: int, stage: str | None = None) -> int:
+    """Start a Docker container to process one message. Returns exit code.
+
+    If stage is None, runs the legacy 'claude' service.
+    If stage is set, runs 'claude-pipeline' with the STAGE env var.
+    """
     tag = f'container-{cid}'
+    if stage:
+        tag = f'{stage}-{cid}'
     started = time.monotonic()
     log.info('[%s] spawning', tag)
 
+    cmd = ['docker', 'compose', '-f', COMPOSE_FILE, 'run', '--rm', '--remove-orphans']
+    if stage:
+        cmd += ['-e', f'STAGE={stage}', 'claude-pipeline']
+    else:
+        cmd.append('claude')
+
     proc = await asyncio.create_subprocess_exec(
-        'docker',
-        'compose',
-        '-f',
-        COMPOSE_FILE,
-        'run',
-        '--rm',
-        '--remove-orphans',
-        'claude',
+        *cmd,
         stdout=asyncio.subprocess.DEVNULL,
         stderr=asyncio.subprocess.PIPE,
         limit=10 * 1024 * 1024,  # 10MB line buffer (Claude JSON can be large)
@@ -129,49 +149,75 @@ async def run_container(cid: int) -> int:
     return proc.returncode
 
 
+async def ensure_topology() -> None:
+    """Connect to RabbitMQ and declare the pipeline topology."""
+    try:
+        conn = await aio_pika.connect_robust(DEFAULT_AMQP_URL.replace('rabbitmq', 'localhost'))
+        channel = await conn.channel()
+        await declare_topology(channel)
+        await conn.close()
+        log.info('pipeline topology declared')
+    except Exception:
+        log.exception('failed to declare topology (will retry on next startup)')
+
+
 async def main() -> None:
     global container_counter
 
     log.info(
-        'Docker RabbitMQ watcher starting (compose: %s, poll: %ds, max: %d, timeout: %ds)',
+        'Docker RabbitMQ watcher starting (compose: %s, poll: %ds, max: %d, timeout: %ds, queues: %s)',
         COMPOSE_FILE,
         POLL_INTERVAL,
         MAX_CONTAINERS,
         CONTAINER_TIMEOUT,
+        list(QUEUE_STAGE_MAP.keys()),
     )
 
-    running: set[asyncio.Task[int]] = set()
+    await ensure_topology()
+
+    running: dict[str, set[asyncio.Task[int]]] = {q: set() for q in QUEUE_STAGE_MAP}
     polls_since_log = 0
 
     while True:
-        # Reap finished tasks
-        done = {t for t in running if t.done()}
-        for t in done:
-            running.discard(t)
-            try:
-                t.result()  # surface exceptions
-            except Exception:
-                log.exception('container task failed')
+        # Reap finished tasks across all queues
+        for queue_name in QUEUE_STAGE_MAP:
+            done = {t for t in running[queue_name] if t.done()}
+            for t in done:
+                running[queue_name].discard(t)
+                try:
+                    t.result()  # surface exceptions
+                except Exception:
+                    log.exception('container task failed')
 
-        available = MAX_CONTAINERS - len(running)
+        total_running = sum(len(s) for s in running.values())
+        available = MAX_CONTAINERS - total_running
+
         if available > 0:
-            depth = get_queue_depth()
-            # Subtract running containers -- they've already claimed a message
-            # but the management API still reports it until ack
-            effective = max(depth - len(running), 0)
-            to_launch = min(effective, available)
-            if to_launch > 0:
-                log.info('queue depth: %d, running: %d, launching: %d', depth, len(running), to_launch)
-                for _ in range(to_launch):
-                    container_counter += 1
-                    task = asyncio.create_task(run_container(container_counter))
-                    running.add(task)
-                polls_since_log = 0
+            for queue_name, stage in QUEUE_STAGE_MAP.items():
+                if available <= 0:
+                    break
+                depth = get_queue_depth(queue_name)
+                effective = max(depth - len(running[queue_name]), 0)
+                to_launch = min(effective, available)
+                if to_launch > 0:
+                    log.info(
+                        '[%s] depth=%d, running=%d, launching=%d',
+                        queue_name,
+                        depth,
+                        len(running[queue_name]),
+                        to_launch,
+                    )
+                    for _ in range(to_launch):
+                        container_counter += 1
+                        task = asyncio.create_task(run_container(container_counter, stage))
+                        running[queue_name].add(task)
+                        available -= 1
+                    polls_since_log = 0
 
         # Log idle status every ~60s so the log isn't completely silent
         polls_since_log += 1
         if polls_since_log >= 120:
-            log.info('idle: queue empty, %d container(s) running', len(running))
+            log.info('idle: all queues empty, %d container(s) running', total_running)
             polls_since_log = 0
 
         await asyncio.sleep(POLL_INTERVAL)

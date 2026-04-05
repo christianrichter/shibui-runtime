@@ -24,9 +24,8 @@ RUN apt-get update && \
         python3-pip python3-dev python3-venv && \
     apt-get clean && rm -rf /var/lib/apt/lists/*
 
-# Install standalone tools (pip, uv)
-RUN pip install --break-system-packages aio-pika && \
-    curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh
+# Install uv
+RUN curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh
 
 # User setup
 COPY docker/entrypoint.sh /entrypoint.sh
@@ -68,12 +67,18 @@ RUN make -C /home/richter/work/shibui/shibuihq init && \
     make -C /home/richter/work/shibui/gamble2sql init && \
     make -C /home/richter/work/shibui/runtime init
 
-# Worker files (copied into image so it works without repo clone)
-COPY --chown=richter:richter src/shibui_runtime/worker.py docker/mcp.json /home/richter/worker/
+# Install shibui-runtime package (system-wide so it works outside venvs)
+COPY --chown=richter:richter . /tmp/runtime-pkg/
+RUN sudo uv pip install --system --break-system-packages /tmp/runtime-pkg/ && rm -rf /tmp/runtime-pkg/
+
+# MCP configs (Claude needs file paths to these)
+COPY --chown=richter:richter docker/mcp.json docker/mcp-pipeline.json /home/richter/worker/
+
+# Claude config
 COPY --chown=richter:richter docker/claude.json /home/richter/.claude.json
 COPY --chown=richter:richter docker/settings.json /home/richter/.claude/settings.json
 
-WORKDIR /home/richter/worker
+WORKDIR /home/richter
 
 ENTRYPOINT ["/entrypoint.sh"]
-CMD ["python3", "worker.py"]
+CMD ["python3", "-m", "shibui_runtime.worker"]
