@@ -285,7 +285,6 @@ class PipelineTUI(App[None]):
             self.query_one('#detail', RichLog).clear()
         save_pipeline_state(PIPELINE_STATE_FILE, self.pipeline_tasks)
         self._refresh_task_table()
-        self._emit_detail(f'Deleted task {task_id}')
 
     def _show_task_detail(self, task_id: str) -> None:
         task = self.pipeline_tasks.get(task_id)
