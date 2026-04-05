@@ -165,6 +165,7 @@ class PipelineTUI(App[None]):
     BINDINGS: ClassVar[list[tuple[str, str, str]]] = [
         ('ctrl+q', 'quit', 'Quit'),
         ('escape', 'focus_input', 'Focus input'),
+        ('ctrl+d', 'delete_task', 'Delete task'),
     ]
 
     def __init__(self, host: str) -> None:
@@ -234,7 +235,7 @@ class PipelineTUI(App[None]):
 
         # Welcome
         self._emit_detail('Pipeline TUI (Ctrl+Q to quit)')
-        self._emit_detail('Commands: /run <msg>, /pipeline <msg>, /tasks, /task <id>, /prune [days]')
+        self._emit_detail('Commands: /run <msg>, /pipeline <msg>, /tasks, /task <id>, /prune [days]  |  Ctrl+D: delete task')
         self._emit_detail('Prefix with #repo: #shibuihq do something')
         workflows = ', '.join(WORKFLOWS.keys())
         self._emit_detail(f'Workflows: {workflows}')
@@ -261,6 +262,29 @@ class PipelineTUI(App[None]):
         if event.row_key and event.row_key.value:
             self.selected_task_id = event.row_key.value
             self._show_task_detail(self.selected_task_id)
+
+    def action_delete_task(self) -> None:
+        """Delete the task at the current DataTable cursor position."""
+        table = self.query_one('#tasks', DataTable)
+        if table.row_count == 0:
+            return
+
+        task_id: str | None = None
+        try:
+            cell_key = table.coordinate_to_cell_key(table.cursor_coordinate)
+            task_id = cell_key.row_key.value
+        except Exception:
+            task_id = self.selected_task_id
+
+        if not task_id or task_id not in self.pipeline_tasks:
+            return
+
+        del self.pipeline_tasks[task_id]
+        if self.selected_task_id == task_id:
+            self.selected_task_id = None
+        save_pipeline_state(PIPELINE_STATE_FILE, self.pipeline_tasks)
+        self._refresh_task_table()
+        self._emit_detail(f'Deleted task {task_id}')
 
     def _show_task_detail(self, task_id: str) -> None:
         task = self.pipeline_tasks.get(task_id)
