@@ -44,6 +44,7 @@ THINKING_QUEUE = 'claude.thinking'
 TEXT_QUEUE = 'claude.text'
 COMMANDS = ['/run ', '/pipeline ', '/tasks', '/task ', '/prune ']
 DEPTH_POLL_INTERVAL = 5.0
+MAX_STREAM_BUFFER_SIZE = 500
 
 
 def _age_str(created_at: str | None) -> str:
@@ -178,6 +179,7 @@ class PipelineTUI(App[None]):
         self.channel: aio_pika.abc.AbstractChannel | None = None
         self.exchange: aio_pika.abc.AbstractExchange | None = None
         self.history: list[str] = []
+        self.task_stream_buffers: dict[str, list[tuple[str, str]]] = {}
 
     def compose(self) -> ComposeResult:
         yield DataTable(id='tasks')
@@ -262,6 +264,7 @@ class PipelineTUI(App[None]):
         """When a task row is selected, show its detail."""
         if event.row_key and event.row_key.value:
             self.selected_task_id = event.row_key.value
+            self._refresh_stream_pane()
             self._show_task_detail(self.selected_task_id)
 
     def action_delete_task(self) -> None:
@@ -281,8 +284,10 @@ class PipelineTUI(App[None]):
             return
 
         del self.pipeline_tasks[task_id]
+        self.task_stream_buffers.pop(task_id, None)
         if self.selected_task_id == task_id:
             self.selected_task_id = None
+            self.query_one('#stream', RichLog).clear()
             self.query_one('#detail', RichLog).clear()
         save_pipeline_state(PIPELINE_STATE_FILE, self.pipeline_tasks)
         self._refresh_task_table()
@@ -331,6 +336,17 @@ class PipelineTUI(App[None]):
         if 'error' in data:
             log.write(Text(f'Error: {data["error"]}', style='red'))
 
+    def _refresh_stream_pane(self) -> None:
+        stream = self.query_one('#stream', RichLog)
+        stream.clear()
+        if not self.selected_task_id:
+            return
+        for chunk_type, content in self.task_stream_buffers.get(self.selected_task_id, []):
+            if chunk_type == 'thinking':
+                stream.write(Text(content, style='dim'))
+            else:
+                stream.write(content)
+
     # -- Output helpers --
 
     def _emit_detail(self, msg: str | Text) -> None:
@@ -340,19 +356,29 @@ class PipelineTUI(App[None]):
 
     async def _on_thinking_msg(self, msg: aio_pika.IncomingMessage) -> None:
         async with msg.process():
-            cid = (msg.headers or {}).get('correlation_id')
-            if self.selected_task_id and cid and cid != self.selected_task_id:
-                return
+            cid_raw = (msg.headers or {}).get('correlation_id')
+            cid: str | None = str(cid_raw) if cid_raw is not None else None
             chunk = msg.body.decode(errors='replace')
-            self.query_one('#stream', RichLog).write(Text(chunk, style='dim'))
+            if cid:
+                buf = self.task_stream_buffers.setdefault(cid, [])
+                buf.append(('thinking', chunk))
+                if len(buf) > MAX_STREAM_BUFFER_SIZE:
+                    buf.pop(0)
+            if cid == self.selected_task_id:
+                self.query_one('#stream', RichLog).write(Text(chunk, style='dim'))
 
     async def _on_text_msg(self, msg: aio_pika.IncomingMessage) -> None:
         async with msg.process():
-            cid = (msg.headers or {}).get('correlation_id')
-            if self.selected_task_id and cid and cid != self.selected_task_id:
-                return
+            cid_raw = (msg.headers or {}).get('correlation_id')
+            cid: str | None = str(cid_raw) if cid_raw is not None else None
             chunk = msg.body.decode(errors='replace')
-            self.query_one('#stream', RichLog).write(chunk)
+            if cid:
+                buf = self.task_stream_buffers.setdefault(cid, [])
+                buf.append(('text', chunk))
+                if len(buf) > MAX_STREAM_BUFFER_SIZE:
+                    buf.pop(0)
+            if cid == self.selected_task_id:
+                self.query_one('#stream', RichLog).write(chunk)
 
     async def _on_progress(self, msg: aio_pika.IncomingMessage) -> None:
         async with msg.process():
@@ -557,6 +583,7 @@ class PipelineTUI(App[None]):
             matches = [tid for tid in self.pipeline_tasks if tid.startswith(task_id)]
             if len(matches) == 1:
                 self.selected_task_id = matches[0]
+                self._refresh_stream_pane()
                 self._show_task_detail(matches[0])
             elif len(matches) > 1:
                 self._emit_detail(f'Ambiguous ID, matches: {", ".join(matches[:5])}')
@@ -607,8 +634,10 @@ class PipelineTUI(App[None]):
                 for tid, age_days in to_delete:
                     self._emit_detail(f'  Deleted {tid} ({age_days:.1f}d old)')
                     del self.pipeline_tasks[tid]
+                    self.task_stream_buffers.pop(tid, None)
                 if self.selected_task_id and self.selected_task_id not in self.pipeline_tasks:
                     self.selected_task_id = None
+                    self.query_one('#stream', RichLog).clear()
                     self.query_one('#detail', RichLog).clear()
                 save_pipeline_state(PIPELINE_STATE_FILE, self.pipeline_tasks)
                 self._refresh_task_table()
