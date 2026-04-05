@@ -12,6 +12,8 @@ import json
 import logging
 import os
 import sys
+from datetime import UTC
+from datetime import datetime
 from pathlib import Path
 
 import aio_pika
@@ -21,6 +23,7 @@ from shibui_runtime.constants import RK_FAILED
 from shibui_runtime.envelope import WORKFLOWS
 from shibui_runtime.envelope import StageResult
 from shibui_runtime.envelope import TaskEnvelope
+from shibui_runtime.progress import ProgressEvent
 from shibui_runtime.topology import declare_topology
 
 AMQP_URL = os.environ.get('AMQP_URL', 'amqp://admin:admin@rabbitmq/')
@@ -131,8 +134,30 @@ def determine_next_route(envelope: TaskEnvelope) -> str:
     return RK_COMPLETE
 
 
+async def _publish_progress(
+    exchange: aio_pika.abc.AbstractExchange,
+    envelope: TaskEnvelope,
+    event_type: str,
+    data: dict[str, object] | None = None,
+) -> None:
+    """Publish a progress event to the progress queue (fire-and-forget)."""
+    event = ProgressEvent(
+        correlation_id=envelope.correlation_id,
+        workflow=envelope.workflow,
+        stage=envelope.stage,
+        event_type=event_type,
+        iteration=envelope.iteration,
+        timestamp=datetime.now(UTC).isoformat(),
+        data=data or {},
+    )
+    await exchange.publish(
+        aio_pika.Message(body=event.model_dump_json().encode(), content_type='application/json'),
+        routing_key='pipeline.progress',
+    )
+
+
 async def main() -> None:
-    from shibui_runtime.worker import run_claude
+    from shibui_runtime.claude import run_claude
 
     conn = await aio_pika.connect_robust(AMQP_URL)
     channel = await conn.channel()
@@ -184,6 +209,9 @@ async def main() -> None:
                 session_id = prev.session_id
                 log.info('resuming session %s from previous %s iteration', session_id, envelope.stage)
 
+        # Notify: stage started
+        await _publish_progress(exchange, envelope, 'stage_started')
+
         # Build prompt and run Claude
         prompt = build_prompt(envelope)
         result, session_id = await run_claude(
@@ -193,6 +221,7 @@ async def main() -> None:
             channel=channel,
             suffix='',
             mcp_config=MCP_PIPELINE_CONFIG,
+            correlation_id=envelope.correlation_id,
         )
 
         # Read structured result from MCP tool
@@ -217,10 +246,12 @@ async def main() -> None:
             return
 
         # Store result in envelope (with session ID for potential resume on rework)
-        envelope.results[envelope.stage] = StageResult(
-            stage=envelope.stage, data=mcp_result, session_id=session_id
-        )
+        envelope.results[envelope.stage] = StageResult(stage=envelope.stage, data=mcp_result, session_id=session_id)
         log.info('stage %s result: %s (session=%s)', envelope.stage, json.dumps(mcp_result)[:200], session_id)
+
+        # Notify: stage completed
+        snippet = {k: v for k, v in mcp_result.items() if k in ('verdict', 'summary', 'pr_url', 'pr_number')}
+        await _publish_progress(exchange, envelope, 'stage_completed', snippet)
 
         # Route to next stage
         routing_key = determine_next_route(envelope)

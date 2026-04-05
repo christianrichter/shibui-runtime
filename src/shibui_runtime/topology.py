@@ -13,6 +13,7 @@ import aio_pika
 
 from shibui_runtime.constants import AGENT_EXCHANGE
 from shibui_runtime.constants import FAILURES_QUEUE
+from shibui_runtime.constants import PROGRESS_QUEUE
 from shibui_runtime.constants import RESULTS_QUEUE
 from shibui_runtime.constants import RK_COMPLETE
 from shibui_runtime.constants import RK_FAILED
@@ -34,6 +35,7 @@ def build_queue_bindings() -> dict[str, str]:
     bindings: dict[str, str] = {
         RESULTS_QUEUE: RK_COMPLETE,
         FAILURES_QUEUE: RK_FAILED,
+        PROGRESS_QUEUE: 'pipeline.progress',
     }
     for stages in WORKFLOWS.values():
         for stage in stages:

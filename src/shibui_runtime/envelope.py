@@ -11,6 +11,7 @@ from pydantic import BaseModel
 # this to determine which queue to route to next.
 WORKFLOWS: dict[str, list[str]] = {
     'plan-implement-review': ['plan', 'implement', 'review'],
+    'direct': ['execute'],
 }
 
 

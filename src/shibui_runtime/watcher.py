@@ -6,24 +6,17 @@ pipeline stage queues (plan.work, implement.work, review.work).
 """
 
 import asyncio
-import base64
-import json
 import logging
 import sys
 import time
-import urllib.error
-import urllib.request
 
 import aio_pika
 
 from shibui_runtime.constants import DEFAULT_AMQP_URL
-from shibui_runtime.constants import DEFAULT_PASS
-from shibui_runtime.constants import DEFAULT_USER
-from shibui_runtime.constants import INPUT_QUEUE
 from shibui_runtime.envelope import WORKFLOWS
+from shibui_runtime.management_api import get_queue_depth
 from shibui_runtime.topology import declare_topology
 
-RABBITMQ_API_URL = 'http://localhost:15672/api'
 COMPOSE_FILE = 'docker/docker-compose.yml'
 POLL_INTERVAL = 0.5  # seconds between queue checks
 CONTAINER_TIMEOUT = 3600  # max seconds per container run
@@ -41,9 +34,9 @@ logging.basicConfig(
 log = logging.getLogger('docker-bridge')
 
 
-def build_queue_stage_map() -> dict[str, str | None]:
-    """Build mapping of queue names to stage names (None for legacy)."""
-    mapping: dict[str, str | None] = {INPUT_QUEUE: None}
+def build_queue_stage_map() -> dict[str, str]:
+    """Build mapping of queue names to stage names."""
+    mapping: dict[str, str] = {}
     for stages in WORKFLOWS.values():
         for stage in stages:
             mapping[f'{stage}.work'] = stage
@@ -53,46 +46,17 @@ def build_queue_stage_map() -> dict[str, str | None]:
 QUEUE_STAGE_MAP = build_queue_stage_map()
 
 
-def get_queue_depth(queue_name: str) -> int:
-    """Check messages_ready via RabbitMQ management HTTP API."""
-    url = f'{RABBITMQ_API_URL}/queues/%2F/{queue_name}'
-    credentials = base64.b64encode(f'{DEFAULT_USER}:{DEFAULT_PASS}'.encode()).decode()
-    req = urllib.request.Request(url)  # noqa: S310
-    req.add_header('Authorization', f'Basic {credentials}')
-    try:
-        with urllib.request.urlopen(req, timeout=5) as resp:  # noqa: S310
-            data = json.loads(resp.read())
-            return data.get('messages_ready', 0)
-    except urllib.error.HTTPError as e:
-        if e.code == 404:
-            return 0
-        log.warning('management API error for %s: %s', queue_name, e)
-        return 0
-    except (urllib.error.URLError, json.JSONDecodeError) as e:
-        log.warning('failed to check queue depth for %s: %s', queue_name, e)
-        return 0
-
-
 container_counter = 0
 
 
-async def run_container(cid: int, stage: str | None = None) -> int:
-    """Start a Docker container to process one message. Returns exit code.
-
-    If stage is None, runs the legacy 'claude' service.
-    If stage is set, runs 'claude-pipeline' with the STAGE env var.
-    """
-    tag = f'container-{cid}'
-    if stage:
-        tag = f'{stage}-{cid}'
+async def run_container(cid: int, stage: str) -> int:
+    """Start a Docker container to process one message. Returns exit code."""
+    tag = f'{stage}-{cid}'
     started = time.monotonic()
     log.info('[%s] spawning', tag)
 
     cmd = ['docker', 'compose', '-f', COMPOSE_FILE, 'run', '--rm', '--remove-orphans']
-    if stage:
-        cmd += ['-e', f'STAGE={stage}', 'claude-pipeline']
-    else:
-        cmd.append('claude')
+    cmd += ['-e', f'STAGE={stage}', 'claude-pipeline']
 
     proc = await asyncio.create_subprocess_exec(
         *cmd,
