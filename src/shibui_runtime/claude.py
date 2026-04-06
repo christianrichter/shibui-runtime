@@ -66,10 +66,15 @@ async def run_claude(
         limit=10 * 1024 * 1024,  # 10MB line buffer for large stream-json events
     )
 
+    assert proc.stdout is not None
+    assert proc.stderr is not None
+    stderr_stream = proc.stderr
+    stdout_stream = proc.stdout
+
     stderr_chunks: list[bytes] = []
 
     async def drain_stderr() -> None:
-        async for chunk in proc.stderr:
+        async for chunk in stderr_stream:
             stderr_chunks.append(chunk)
             text = chunk.decode(errors='replace').rstrip()
             if text:
@@ -77,14 +82,14 @@ async def run_claude(
 
     stderr_task = asyncio.create_task(drain_stderr())
 
-    headers: dict[str, str] = {}
+    headers: dict[str, aio_pika.abc.FieldValue] = {}
     if correlation_id:
         headers['correlation_id'] = correlation_id
 
     result = {}
     thinking_count = 0
     text_count = 0
-    async for raw_line in proc.stdout:
+    async for raw_line in stdout_stream:
         line = raw_line.decode(errors='replace').strip()
         if not line:
             continue

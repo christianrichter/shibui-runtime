@@ -65,6 +65,8 @@ async def run_container(cid: int, stage: str) -> int:
         limit=10 * 1024 * 1024,  # 10MB line buffer (Claude JSON can be large)
     )
     log.info('[%s] pid=%s', tag, proc.pid)
+    assert proc.stderr is not None
+    stderr_stream = proc.stderr
 
     lines_seen = 0
     last_output = time.monotonic()
@@ -72,7 +74,7 @@ async def run_container(cid: int, stage: str) -> int:
     # Stream stderr to host terminal in real time
     async def stream_and_wait() -> None:
         nonlocal lines_seen, last_output
-        async for line in proc.stderr:
+        async for line in stderr_stream:
             text = line.decode(errors='replace').rstrip()
             if text:
                 lines_seen += 1
@@ -110,7 +112,7 @@ async def run_container(cid: int, stage: str) -> int:
     else:
         log.info('[%s] finished successfully in %ds (%d stderr lines)', tag, elapsed, lines_seen)
 
-    return proc.returncode
+    return proc.returncode or 0
 
 
 async def ensure_topology() -> None:
