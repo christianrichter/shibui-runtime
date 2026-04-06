@@ -4,46 +4,45 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-shibui-runtime is the infrastructure layer for headless Claude Code workers. It provides a RabbitMQ-based messaging system with two modes:
+shibui-runtime is the infrastructure layer for headless Claude Code workers. It provides a RabbitMQ-based messaging system where tasks flow through configurable multi-stage workflows (e.g. Plan → Implement → Review) with automatic rework loops and structured output via MCP tools.
 
-1. **Single-shot worker** — prompts published to a queue, picked up by Docker containers running Claude Code, results streamed back.
-2. **Multi-stage pipeline** — tasks flow through configurable workflows (e.g. Plan → Implement → Review) with automatic rework loops and structured output via MCP tools.
-
-Four main components: worker (single-shot, runs inside Docker), pipeline worker (stage-aware, runs inside Docker), client (runs on host), and watcher (spawns Docker containers on demand).
+Three main components: pipeline worker (stage-aware, runs inside Docker), client (runs on host), and watcher (spawns Docker containers on demand).
 
 ## Repository Structure
 
 ```
 src/shibui_runtime/       Python package (src-layout, hatchling)
   constants.py            Queue names, AMQP defaults, pipeline constants
-  agent.py                Agent model + state persistence
-  worker.py               Single-shot RabbitMQ worker (async, aio-pika)
-  pipeline_worker.py      Stage-aware pipeline worker (envelope routing)
   envelope.py             TaskEnvelope model, WORKFLOWS config, StageResult
+  claude.py               Shared Claude execution: run claude -p, stream to queues
+  pipeline_worker.py      Stage-aware pipeline worker (envelope routing)
+  pipeline_task.py        PipelineTask model + JSON state persistence
   topology.py             RabbitMQ exchange/queue declarations (from WORKFLOWS)
   mcp_pipeline_result.py  MCP server: report_result tool for structured output
+  progress.py             ProgressEvent model for stage lifecycle events
+  management_api.py       RabbitMQ management HTTP API helpers (queue depths)
   watcher.py              Long-running queue poller, spawns Docker containers
+  worker.py               Backwards-compat re-export of claude.run_claude
   prompts/                System prompt templates per workflow/stage
     plan-implement-review/
       plan.md             Planner prompt template
       implement.md        Implementer prompt template
       review.md           Reviewer prompt template
-  client/                 CLI client with 6 subcommands
-    cli.py                Argparse entry point (srt command)
-    send.py, read.py      Simple queue publish/consume
-    stream.py             Stream thinking/text queues to stdout
-    repl.py               Interactive multiplexed REPL (prompt-toolkit)
+    direct/
+      execute.md          Single-pass execution prompt template
+  client/                 CLI client (srt command)
+    cli.py                Argparse entry point (3 subcommands: tui, pipeline, show)
+    pipeline.py           Submit tasks + show stage results
     tui.py                Textual TUI with split panes
-    pipeline.py           Submit tasks to the multi-stage pipeline
 docker/                   Docker support files
-  docker-compose.yml      RabbitMQ + claude + claude-pipeline services
+  docker-compose.yml      RabbitMQ + claude-pipeline services
   entrypoint.sh           Repo clone/pull, plugin install
   rabbitmq.conf           RabbitMQ config
   mcp.json                MCP config for legacy worker
   mcp-pipeline.json       MCP config for pipeline worker (adds report_result)
   claude.json             Claude Code session config
   settings.json           Claude Code settings
-k8s/                      Kubernetes manifests
+k8s/                      Kubernetes manifests (pod.yaml)
 docs/                     RUNTIME.md (build/run), STREAM-JSON.md (protocol)
 Dockerfile                Ubuntu 24.04 image with Claude Code + tooling
 ```
@@ -62,18 +61,13 @@ pytest                      # Run tests
 ## CLI Usage
 
 ```bash
-# Single-shot flow
-srt send "prompt"           # Publish a prompt to the input queue
-srt read                    # Read the next output message
-srt repl                    # Interactive multiplexed REPL with agent management
-srt stream                  # Stream thinking/text queues to stdout
-srt tui                     # Textual TUI with split panes
-
-# Multi-stage pipeline
+srt tui                     # Interactive TUI for pipeline task monitoring and submission
 srt pipeline "task description" --repo shibuihq   # Submit to plan-implement-review pipeline
 srt pipeline "task" --workflow plan-implement-review --max-iterations 3
+srt show <task-id>          # Show stage results for a pipeline task
+srt show <task-id> --stage plan  # Show only plan results
 
-# Watcher (spawns containers for both flows)
+# Watcher (spawns containers)
 srt-watcher                 # Long-running queue poller, spawns containers
 ```
 
@@ -82,19 +76,10 @@ srt-watcher                 # Long-running queue poller, spawns containers
 ```bash
 docker build --network=host --secret id=env,src=.env.docker -t shibui-runtime .
 docker compose -f docker/docker-compose.yml up rabbitmq -d
-docker compose -f docker/docker-compose.yml run claude           # single-shot worker
 docker compose -f docker/docker-compose.yml run -e STAGE=plan claude-pipeline  # pipeline worker
 ```
 
 ## Architecture
-
-### Single-shot flow (legacy)
-
-```
-srt send → claude.input → watcher → Docker (claude service) → worker.py → claude -p
-claude stdout → worker.py → claude.output → srt read
-Streaming: thinking/text deltas → claude.thinking/claude.text → srt stream/tui
-```
 
 ### Multi-stage pipeline flow
 
@@ -112,9 +97,13 @@ srt pipeline → agent.exchange (topic) → task.plan → plan.work
 ### Key concepts
 
 - **TaskEnvelope** — JSON message that accumulates context as it flows through stages. Contains workflow name, current stage, iteration count, and results from each completed stage.
-- **WORKFLOWS** — config dict mapping workflow names to ordered stage lists. Adding a new workflow = new entry + new prompt files.
-- **report_result** — MCP tool that Claude calls to submit structured output. Pipeline worker reads the result file after Claude exits.
+- **WORKFLOWS** — config dict in `envelope.py` mapping workflow names to ordered stage lists. Two workflows: `plan-implement-review` (3 stages) and `direct` (single-pass). Adding a new workflow = new entry + new prompt files.
+- **report_result** — MCP tool that Claude calls to submit structured output. Pipeline worker reads the result file after Claude exits. Each task gets its own result file via `PIPELINE_RESULT_PATH` env var.
 - **Session resume** — on rework iterations, the pipeline worker passes `--resume` with the previous session ID so Claude retains full conversation context.
+
+## Prompt Templates
+
+Templates in `src/shibui_runtime/prompts/` are rendered with `str.format()` — do NOT use literal curly braces `{}` (e.g. JSON examples) in templates. Use `{variable}` only for known placeholders. If literal braces become necessary, switch `build_prompt()` in `pipeline_worker.py` to `string.Template`.
 
 ## Code Style
 
