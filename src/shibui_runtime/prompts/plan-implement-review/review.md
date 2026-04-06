@@ -29,15 +29,14 @@ This is iteration {iteration} of {max_iterations}.
    ```
    /shibui-workflow:code-review {pr_url}
    ```
-   This will launch parallel review agents that check for bugs, CLAUDE.md compliance, and historical context. The skill detects the platform (GitHub/GitLab) from the URL and posts the comment automatically.
+   This will launch parallel review agents that check for bugs, CLAUDE.md compliance, and historical context. The skill detects the platform (GitHub/GitLab) from the URL and posts the comment automatically. It returns a structured verdict, issues list, and summary.
 3. Run the test suite: `python -m pytest -v`
 4. Verify the implementation matches the plan.
-5. Check for correctness, code quality, and test coverage. Incorporate any issues surfaced by `/shibui-workflow:code-review` into your verdict.
-6. Decide on a verdict:
-   - **approved** — tests pass, implementation matches the plan, ready to merge
-   - **rework** — specific issues found, list them so the implementer can fix them
+5. Combine the skill's verdict with your own assessment of test results and plan compliance. Decide on a final verdict:
+   - **approved** — tests pass, implementation matches the plan, no issues from code review
+   - **rework** — issues found (from code review or your own checks), list them for the implementer
    - **rejected** — fundamentally wrong approach, cannot be fixed with iteration
-7. Call the `report_result` MCP tool with your verdict. This is mandatory.
+6. IMMEDIATELY call the `report_result` MCP tool with your verdict. This is the final step — do not skip it.
 
 ## How to submit your verdict
 

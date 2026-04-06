@@ -30,6 +30,7 @@ from shibui_runtime.constants import DEFAULT_PASS
 from shibui_runtime.constants import DEFAULT_USER
 from shibui_runtime.constants import PIPELINE_STATE_FILE
 from shibui_runtime.constants import REPOS
+from shibui_runtime.constants import RK_CHAT_RESPONSE
 from shibui_runtime.envelope import WORKFLOWS
 from shibui_runtime.envelope import TaskEnvelope
 from shibui_runtime.management_api import get_queue_depth
@@ -43,7 +44,7 @@ from shibui_runtime.topology import declare_topology
 HISTORY_FILE = os.path.expanduser('~/.claude_repl_history')
 THINKING_QUEUE = 'claude.thinking'
 TEXT_QUEUE = 'claude.text'
-COMMANDS = ['/run ', '/pipeline ', '/tasks', '/task ', '/prune ']
+COMMANDS = ['/run ', '/pipeline ', '/brainstorm ', '/submit', '/tasks', '/task ', '/prune ']
 DEPTH_POLL_INTERVAL = 5.0
 MAX_STREAM_BUFFER_SIZE = 500
 
@@ -176,6 +177,7 @@ class PipelineTUI(App[None]):
         self.host = host
         self.pipeline_tasks: dict[str, PipelineTask] = {}
         self.selected_task_id: str | None = None
+        self.active_brainstorm_id: str | None = None
         self.amqp_conn: aio_pika.abc.AbstractRobustConnection | None = None
         self.channel: aio_pika.abc.AbstractChannel | None = None
         self.exchange: aio_pika.abc.AbstractExchange | None = None
@@ -228,6 +230,10 @@ class PipelineTUI(App[None]):
         await tui_progress_q.bind(self.exchange, routing_key='pipeline.progress')
         await tui_progress_q.consume(self._on_progress)
 
+        tui_chat_q = await self.channel.declare_queue('', exclusive=True, auto_delete=True)
+        await tui_chat_q.bind(self.exchange, routing_key=RK_CHAT_RESPONSE)
+        await tui_chat_q.consume(self._on_chat_response)
+
         # Thinking/text stream consumers
         thinking_q = await self.channel.declare_queue(THINKING_QUEUE, durable=True)
         text_q = await self.channel.declare_queue(TEXT_QUEUE, durable=True)
@@ -239,7 +245,7 @@ class PipelineTUI(App[None]):
 
         # Welcome
         self._emit_detail('Pipeline TUI (Ctrl+Q to quit)')
-        self._emit_detail('Commands: /run <msg>, /pipeline <msg>, /tasks, /task <id>, /prune [days]  |  Ctrl+D: delete task')
+        self._emit_detail('Commands: /run, /pipeline, /brainstorm, /submit, /tasks, /task <id>, /prune [days]  |  Ctrl+D: delete task')
         self._emit_detail('Prefix with #repo: #shibuihq do something')
         workflows = ', '.join(WORKFLOWS.keys())
         self._emit_detail(f'Workflows: {workflows}')
@@ -342,6 +348,20 @@ class PipelineTUI(App[None]):
         stream.clear()
         if not self.selected_task_id:
             return
+
+        # For brainstorm tasks, show chat history
+        task = self.pipeline_tasks.get(self.selected_task_id)
+        if task and task.chat_history:
+            for entry in task.chat_history:
+                role = entry.get('role', 'unknown')
+                content = entry.get('content', '')
+                if role == 'user':
+                    stream.write(Text(f'\nYou: {content}', style='bold'))
+                else:
+                    stream.write(Text('\nClaude:', style='bold'))
+                    stream.write(Markdown(content))
+            return
+
         for chunk_type, content in self.task_stream_buffers.get(self.selected_task_id, []):
             if chunk_type == 'thinking':
                 stream.write(Text(content, style='dim'))
@@ -352,6 +372,14 @@ class PipelineTUI(App[None]):
 
     def _emit_detail(self, msg: str | Text) -> None:
         self.query_one('#detail', RichLog).write(msg)
+
+    def _update_prompt_placeholder(self) -> None:
+        inp = self.query_one('#prompt', Input)
+        if self.active_brainstorm_id:
+            short = self.active_brainstorm_id[:20]
+            inp.placeholder = f'> (brainstorm: {short}) '
+        else:
+            inp.placeholder = '> '
 
     # -- Queue consumers --
 
@@ -422,6 +450,36 @@ class PipelineTUI(App[None]):
             # Refresh detail if this is the selected task
             if self.selected_task_id == event.correlation_id:
                 self._show_task_detail(event.correlation_id)
+
+    async def _on_chat_response(self, msg: aio_pika.abc.AbstractIncomingMessage) -> None:
+        async with msg.process():
+            try:
+                envelope = TaskEnvelope.model_validate_json(msg.body)
+            except Exception:
+                return
+
+            task = self.pipeline_tasks.get(envelope.correlation_id)
+            if not task:
+                return
+
+            response_text = ''
+            chat_result = envelope.results.get('chat')
+            if chat_result:
+                response_text = chat_result.data.get('response', '')
+
+            task.session_id = envelope.session_id
+            task.status = 'running'
+            task.chat_history.append({'role': 'assistant', 'content': response_text})
+            save_pipeline_state(PIPELINE_STATE_FILE, self.pipeline_tasks)
+
+            # Display response in stream pane if this is the selected task
+            if self.selected_task_id == envelope.correlation_id:
+                stream = self.query_one('#stream', RichLog)
+                stream.write(Text('\nClaude:', style='bold'))
+                stream.write(Markdown(response_text))
+
+            self._emit_detail(f'[{envelope.correlation_id[:20]}] chat response received')
+            self._update_prompt_placeholder()
 
     async def _on_result(self, msg: aio_pika.abc.AbstractIncomingMessage) -> None:
         async with msg.process():
@@ -592,6 +650,21 @@ class PipelineTUI(App[None]):
                 self._emit_detail(f'No task matching: {task_id}')
             return
 
+        # /brainstorm <message> [--repo <repo>]
+        m = re.match(r'^/brainstorm\s+(.+)', line, re.DOTALL)
+        if m:
+            prompt, repo = self._parse_repo_flag(m.group(1))
+            task_id = await self._start_brainstorm(prompt, repo=repo)
+            if task_id:
+                self._emit_detail(f'Brainstorm started: {task_id}')
+            return
+
+        # /submit [summary message]
+        if line == '/submit' or line.startswith('/submit '):
+            summary = line[len('/submit'):].strip() or None
+            await self._submit_brainstorm(summary)
+            return
+
         # /run <message> [--repo <repo>]
         m = re.match(r'^/run\s+(.+)', line, re.DOTALL)
         if m:
@@ -657,10 +730,152 @@ class PipelineTUI(App[None]):
             self._emit_detail(f'Unknown command: {line}')
             return
 
-        # Plain text -> direct workflow
+        # Plain text -> active brainstorm follow-up, or direct workflow
+        if self.active_brainstorm_id:
+            await self._send_brainstorm_message(line)
+            return
+
         task_id = await self._submit_task(line, workflow='direct')
         if task_id:
             self._emit_detail(f'Submitted: {task_id} (direct)')
+
+    async def _start_brainstorm(
+        self,
+        prompt: str,
+        repo: str | None = None,
+    ) -> str:
+        """Start a new brainstorm session."""
+        import coolname
+
+        assert self.exchange is not None
+
+        task_id = f'task-{coolname.generate_slug(2)}-{uuid4().hex[:8]}'
+        envelope = TaskEnvelope(
+            correlation_id=task_id,
+            workflow='brainstorm-pipeline',
+            stage='chat',
+            original_prompt=prompt,
+            repo=repo,
+        )
+
+        await self.exchange.publish(
+            aio_pika.Message(
+                body=envelope.model_dump_json().encode(),
+                content_type='application/json',
+                correlation_id=task_id,
+            ),
+            routing_key='task.chat',
+        )
+
+        task = PipelineTask(
+            task_id=task_id,
+            workflow='brainstorm-pipeline',
+            original_prompt=prompt,
+            current_stage='chat',
+            repo=repo,
+            status='running',
+            chat_history=[{'role': 'user', 'content': prompt}],
+        )
+        self.pipeline_tasks[task_id] = task
+        self.active_brainstorm_id = task_id
+        self.selected_task_id = task_id
+        save_pipeline_state(PIPELINE_STATE_FILE, self.pipeline_tasks)
+        self._refresh_task_table()
+        self._refresh_stream_pane()
+        self._update_prompt_placeholder()
+        return task_id
+
+    async def _send_brainstorm_message(self, message: str) -> None:
+        """Send a follow-up message to the active brainstorm session."""
+        assert self.exchange is not None
+        assert self.active_brainstorm_id is not None
+
+        task = self.pipeline_tasks.get(self.active_brainstorm_id)
+        if not task:
+            self._emit_detail('Brainstorm task not found')
+            self.active_brainstorm_id = None
+            self._update_prompt_placeholder()
+            return
+
+        envelope = TaskEnvelope(
+            correlation_id=self.active_brainstorm_id,
+            workflow='brainstorm-pipeline',
+            stage='chat',
+            original_prompt=message,
+            repo=task.repo,
+            session_id=task.session_id,
+        )
+
+        await self.exchange.publish(
+            aio_pika.Message(
+                body=envelope.model_dump_json().encode(),
+                content_type='application/json',
+                correlation_id=self.active_brainstorm_id,
+            ),
+            routing_key='task.chat',
+        )
+
+        task.chat_history.append({'role': 'user', 'content': message})
+        save_pipeline_state(PIPELINE_STATE_FILE, self.pipeline_tasks)
+
+        # Show the user message in the stream pane
+        if self.selected_task_id == self.active_brainstorm_id:
+            stream = self.query_one('#stream', RichLog)
+            stream.write(Text(f'\nYou: {message}', style='bold'))
+
+        self._emit_detail(f'[{self.active_brainstorm_id[:20]}] message sent')
+
+    async def _submit_brainstorm(self, summary: str | None = None) -> None:
+        """Transition the active brainstorm to pipeline mode (plan stage)."""
+        if not self.active_brainstorm_id:
+            self._emit_detail('No active brainstorm session. Use /brainstorm first.')
+            return
+
+        assert self.exchange is not None
+
+        task = self.pipeline_tasks.get(self.active_brainstorm_id)
+        if not task:
+            self._emit_detail('Brainstorm task not found')
+            self.active_brainstorm_id = None
+            self._update_prompt_placeholder()
+            return
+
+        # Format chat history into the prompt so the plan stage gets
+        # brainstorm context as text (no session resume — plan starts fresh)
+        parts = []
+        for entry in task.chat_history:
+            role = 'User' if entry['role'] == 'user' else 'Claude'
+            parts.append(f'{role}: {entry["content"]}')
+        brainstorm_context = '\n\n'.join(parts)
+        prompt = f'{task.original_prompt}\n\n## Brainstorm Discussion\n\n{brainstorm_context}'
+        if summary:
+            prompt += f'\n\n## Additional Context\n\n{summary}'
+
+        envelope = TaskEnvelope(
+            correlation_id=self.active_brainstorm_id,
+            workflow='brainstorm-pipeline',
+            stage='plan',
+            original_prompt=prompt,
+            repo=task.repo,
+        )
+
+        await self.exchange.publish(
+            aio_pika.Message(
+                body=envelope.model_dump_json().encode(),
+                content_type='application/json',
+                correlation_id=self.active_brainstorm_id,
+            ),
+            routing_key='task.plan',
+        )
+
+        task.current_stage = 'plan'
+        task.status = 'running'
+        save_pipeline_state(PIPELINE_STATE_FILE, self.pipeline_tasks)
+        self._refresh_task_table()
+
+        self._emit_detail(f'Brainstorm submitted to pipeline: {self.active_brainstorm_id}')
+        self.active_brainstorm_id = None
+        self._update_prompt_placeholder()
 
     @staticmethod
     def _parse_repo_flag(text: str) -> tuple[str, str | None]:
