@@ -1,6 +1,7 @@
 """Shared Claude execution: run claude -p, stream thinking/text to queues."""
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -143,6 +144,8 @@ async def run_claude(
         await proc.wait()
 
     stderr_task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await stderr_task
 
     if thinking_count:
         log.info('streamed %d thinking chunks to %s', thinking_count, THINKING_QUEUE)
