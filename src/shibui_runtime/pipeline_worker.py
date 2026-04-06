@@ -51,7 +51,12 @@ def load_prompt(workflow: str, stage: str) -> str:
 
 
 def build_prompt(envelope: TaskEnvelope) -> str:
-    """Assemble the full prompt from the template and envelope context."""
+    """Assemble the full prompt from the template and envelope context.
+
+    NOTE: uses str.format() — prompt templates in prompts/ must not contain
+    literal curly braces (e.g. JSON examples). If that becomes necessary,
+    switch to string.Template ($var syntax) to avoid KeyError/ValueError.
+    """
     template = load_prompt(envelope.workflow, envelope.stage)
 
     # Gather context from accumulated results
