@@ -8,11 +8,12 @@ a JSON file that the pipeline worker reads after Claude exits.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
 
-RESULT_PATH = Path('/tmp/pipeline_result.json')  # noqa: S108
+RESULT_PATH = Path(os.environ.get('PIPELINE_RESULT_PATH', '/tmp/pipeline_result.json'))  # noqa: S108
 
 mcp = FastMCP('pipeline-result')
 

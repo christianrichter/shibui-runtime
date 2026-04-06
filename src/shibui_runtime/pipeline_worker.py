@@ -30,7 +30,6 @@ AMQP_URL = os.environ.get('AMQP_URL', 'amqp://admin:admin@rabbitmq/')
 STAGE = os.environ.get('STAGE', 'plan')
 WORKER_DIR = os.environ.get('WORKER_DIR', '/home/richter/worker')
 MCP_PIPELINE_CONFIG = os.path.join(WORKER_DIR, 'mcp-pipeline.json')
-RESULT_PATH = Path('/tmp/pipeline_result.json')  # noqa: S108
 PROMPTS_DIR = os.path.join(os.path.dirname(__file__), 'prompts')
 
 logging.basicConfig(
@@ -91,13 +90,13 @@ def build_prompt(envelope: TaskEnvelope) -> str:
     )
 
 
-def read_mcp_result() -> dict[str, object] | None:
+def read_mcp_result(path: Path) -> dict[str, object] | None:
     """Read and parse the result file written by the MCP report_result tool."""
-    if not RESULT_PATH.exists():
+    if not path.exists():
         return None
     try:
-        data = json.loads(RESULT_PATH.read_text())
-        RESULT_PATH.unlink()
+        data = json.loads(path.read_text())
+        path.unlink()
         return data
     except (json.JSONDecodeError, OSError) as e:
         log.error('failed to read MCP result: %s', e)
@@ -197,9 +196,13 @@ async def main() -> None:
             await conn.close()
             return
 
+        # Task-specific result path — avoids races when multiple workers run concurrently
+        result_path = Path(f'/tmp/pipeline_result_{envelope.correlation_id}.json')  # noqa: S108
+        os.environ['PIPELINE_RESULT_PATH'] = str(result_path)
+
         # Clean up any stale result file
-        if RESULT_PATH.exists():
-            RESULT_PATH.unlink()
+        if result_path.exists():
+            result_path.unlink()
 
         # Resume previous session if this is a rework iteration
         session_id = None
@@ -225,7 +228,7 @@ async def main() -> None:
         )
 
         # Read structured result from MCP tool
-        mcp_result = read_mcp_result()
+        mcp_result = read_mcp_result(result_path)
         if mcp_result is None:
             log.warning('MCP report_result tool was not called, routing to failures')
             raw_output = result.get('result', json.dumps(result))
