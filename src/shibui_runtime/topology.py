@@ -61,7 +61,7 @@ async def declare_topology(channel: aio_pika.abc.AbstractChannel) -> aio_pika.ab
     # Per-stage and terminal queues
     bindings = build_queue_bindings()
     for queue_name, routing_key in bindings.items():
-        args: dict[str, object] = {}
+        args: dict[str, aio_pika.abc.FieldValue] = {}
         if queue_name.endswith('.work'):
             args['x-dead-letter-exchange'] = DLX_EXCHANGE
             args['x-message-ttl'] = MESSAGE_TTL

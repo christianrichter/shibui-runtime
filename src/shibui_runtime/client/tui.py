@@ -18,6 +18,7 @@ from rich.text import Text
 from textual import events as textual_events
 from textual.app import App
 from textual.app import ComposeResult
+from textual.binding import BindingType
 from textual.suggester import Suggester
 from textual.widgets import DataTable
 from textual.widgets import Input
@@ -110,12 +111,12 @@ class TuiSuggester(Suggester):
 class HistoryInput(Input):
     """Input widget with Up/Down command history."""
 
-    def __init__(self, history: list[str], **kwargs: object) -> None:
+    def __init__(self, history: list[str], **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self.history = history
         self.history_index = len(history)
 
-    def _on_key(self, event: textual_events.Key) -> None:
+    async def _on_key(self, event: textual_events.Key) -> None:
         if event.key == 'ctrl+@' and self._suggestion:
             self.value = self._suggestion
             self.cursor_position = len(self.value)
@@ -133,7 +134,7 @@ class HistoryInput(Input):
             self.cursor_position = len(self.value)
             event.stop()
             return
-        super()._on_key(event)
+        await super()._on_key(event)
 
 
 class PipelineTUI(App[None]):
@@ -164,7 +165,7 @@ class PipelineTUI(App[None]):
         dock: bottom;
     }
     """
-    BINDINGS: ClassVar[list[tuple[str, str, str]]] = [
+    BINDINGS: ClassVar[list[BindingType]] = [
         ('ctrl+q', 'quit', 'Quit'),
         ('escape', 'focus_input', 'Focus input'),
         ('ctrl+d', 'delete_task', 'Delete task'),
@@ -354,7 +355,7 @@ class PipelineTUI(App[None]):
 
     # -- Queue consumers --
 
-    async def _on_thinking_msg(self, msg: aio_pika.IncomingMessage) -> None:
+    async def _on_thinking_msg(self, msg: aio_pika.abc.AbstractIncomingMessage) -> None:
         async with msg.process():
             cid_raw = (msg.headers or {}).get('correlation_id')
             cid: str | None = str(cid_raw) if cid_raw is not None else None
@@ -367,7 +368,7 @@ class PipelineTUI(App[None]):
             if cid == self.selected_task_id:
                 self.query_one('#stream', RichLog).write(Text(chunk, style='dim'))
 
-    async def _on_text_msg(self, msg: aio_pika.IncomingMessage) -> None:
+    async def _on_text_msg(self, msg: aio_pika.abc.AbstractIncomingMessage) -> None:
         async with msg.process():
             cid_raw = (msg.headers or {}).get('correlation_id')
             cid: str | None = str(cid_raw) if cid_raw is not None else None
@@ -380,7 +381,7 @@ class PipelineTUI(App[None]):
             if cid == self.selected_task_id:
                 self.query_one('#stream', RichLog).write(chunk)
 
-    async def _on_progress(self, msg: aio_pika.IncomingMessage) -> None:
+    async def _on_progress(self, msg: aio_pika.abc.AbstractIncomingMessage) -> None:
         async with msg.process():
             try:
                 event = ProgressEvent.model_validate_json(msg.body)
@@ -422,7 +423,7 @@ class PipelineTUI(App[None]):
             if self.selected_task_id == event.correlation_id:
                 self._show_task_detail(event.correlation_id)
 
-    async def _on_result(self, msg: aio_pika.IncomingMessage) -> None:
+    async def _on_result(self, msg: aio_pika.abc.AbstractIncomingMessage) -> None:
         async with msg.process():
             try:
                 envelope = TaskEnvelope.model_validate_json(msg.body)
@@ -452,7 +453,7 @@ class PipelineTUI(App[None]):
             if self.selected_task_id == envelope.correlation_id:
                 self._show_task_detail(envelope.correlation_id)
 
-    async def _on_failure(self, msg: aio_pika.IncomingMessage) -> None:
+    async def _on_failure(self, msg: aio_pika.abc.AbstractIncomingMessage) -> None:
         async with msg.process():
             try:
                 envelope = TaskEnvelope.model_validate_json(msg.body)
