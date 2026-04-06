@@ -12,6 +12,11 @@ from io import StringIO
 from unittest.mock import MagicMock
 from unittest.mock import patch
 
+import pytest
+
+from shibui_runtime.client.pipeline import show
+from shibui_runtime.client.tui import PipelineTUI
+
 # --- pipeline_worker snippet ---
 
 
@@ -56,8 +61,6 @@ def _make_rich_log() -> MagicMock:
 
 def test_format_stage_result_full_spec():
     """Full spec is written without any truncation."""
-    from shibui_runtime.client.tui import PipelineTUI
-
     app = PipelineTUI.__new__(PipelineTUI)
     log = _make_rich_log()
 
@@ -74,8 +77,6 @@ def test_format_stage_result_full_spec():
 
 def test_format_stage_result_no_truncation_marker():
     """The '... (N more lines)' marker no longer appears."""
-    from shibui_runtime.client.tui import PipelineTUI
-
     app = PipelineTUI.__new__(PipelineTUI)
     log = _make_rich_log()
 
@@ -118,8 +119,6 @@ def _sample_tasks(task_id: str = 'task-clever-walrus-abc12345') -> dict:
 
 def test_show_prints_full_spec(tmp_path):
     """srt show prints the full plan spec to stdout."""
-    from shibui_runtime.client.pipeline import show
-
     task_id = 'task-clever-walrus-abc12345'
     state_path = _make_state_file(tmp_path, _sample_tasks(task_id))
 
@@ -138,8 +137,6 @@ def test_show_prints_full_spec(tmp_path):
 
 def test_show_stage_filter(tmp_path):
     """--stage plan shows only plan results."""
-    from shibui_runtime.client.pipeline import show
-
     task_id = 'task-clever-walrus-abc12345'
     tasks = _sample_tasks(task_id)
     tasks[task_id]['results']['implement'] = {'pr_url': 'https://example.com/pr/1', 'pr_number': 1}
@@ -159,8 +156,6 @@ def test_show_stage_filter(tmp_path):
 
 def test_show_prefix_match(tmp_path):
     """Prefix matching resolves to the correct task."""
-    from shibui_runtime.client.pipeline import show
-
     task_id = 'task-clever-walrus-abc12345'
     state_path = _make_state_file(tmp_path, _sample_tasks(task_id))
 
@@ -178,10 +173,6 @@ def test_show_prefix_match(tmp_path):
 
 def test_show_no_match_lists_tasks(tmp_path):
     """When no task matches, known task IDs are listed."""
-    import pytest
-
-    from shibui_runtime.client.pipeline import show
-
     task_id = 'task-clever-walrus-abc12345'
     state_path = _make_state_file(tmp_path, _sample_tasks(task_id))
 
@@ -198,10 +189,6 @@ def test_show_no_match_lists_tasks(tmp_path):
 
 def test_show_ambiguous_prefix(tmp_path):
     """Ambiguous prefix prints matching task IDs."""
-    import pytest
-
-    from shibui_runtime.client.pipeline import show
-
     tasks = {
         **_sample_tasks('task-clever-walrus-abc12345'),
         **_sample_tasks('task-clever-ferret-def67890'),
@@ -223,10 +210,6 @@ def test_show_ambiguous_prefix(tmp_path):
 
 def test_show_empty_state(tmp_path):
     """When no tasks exist, show prints a helpful message."""
-    import pytest
-
-    from shibui_runtime.client.pipeline import show
-
     state_path = str(tmp_path / 'empty.json')  # file doesn't exist
 
     args = argparse.Namespace(task_id='task-anything', stage=None)
