@@ -18,6 +18,7 @@ from pathlib import Path
 
 import aio_pika
 
+from shibui_runtime.constants import RK_CHAT_RESPONSE
 from shibui_runtime.constants import RK_COMPLETE
 from shibui_runtime.constants import RK_FAILED
 from shibui_runtime.envelope import WORKFLOWS
@@ -44,8 +45,14 @@ logging.getLogger('pamqp').setLevel(logging.WARNING)
 
 
 def load_prompt(workflow: str, stage: str) -> str:
-    """Load the system prompt template for a given workflow and stage."""
+    """Load the system prompt template for a given workflow and stage.
+
+    Falls back to plan-implement-review templates for shared stages
+    (e.g. brainstorm-pipeline reuses plan/implement/review prompts).
+    """
     path = os.path.join(PROMPTS_DIR, workflow, f'{stage}.md')
+    if not os.path.exists(path):
+        path = os.path.join(PROMPTS_DIR, 'plan-implement-review', f'{stage}.md')
     with open(path) as f:
         return f.read()
 
@@ -57,6 +64,10 @@ def build_prompt(envelope: TaskEnvelope) -> str:
     literal curly braces (e.g. JSON examples). If that becomes necessary,
     switch to string.Template ($var syntax) to avoid KeyError/ValueError.
     """
+    # Chat stage: pass user message directly, no template wrapping
+    if envelope.stage == 'chat':
+        return envelope.original_prompt
+
     template = load_prompt(envelope.workflow, envelope.stage)
 
     # Gather context from accumulated results
@@ -110,6 +121,10 @@ def read_mcp_result(path: Path) -> dict[str, object] | None:
 
 def determine_next_route(envelope: TaskEnvelope) -> str:
     """Determine the next routing key based on the current stage and result."""
+    # Chat stage: route response back to TUI (don't auto-advance)
+    if envelope.stage == 'chat':
+        return RK_CHAT_RESPONSE
+
     stage_result = envelope.results.get(envelope.stage)
     verdict = stage_result.data.get('verdict') if stage_result else None
 
@@ -209,13 +224,17 @@ async def main() -> None:
         if result_path.exists():
             result_path.unlink()
 
-        # Resume previous session if this is a rework iteration
+        # Resume previous session: rework iteration takes priority,
+        # then fall back to envelope-level session (brainstorm carry-forward)
         session_id = None
         if envelope.iteration > 1:
             prev = envelope.results.get(envelope.stage)
             if prev and prev.session_id:
                 session_id = prev.session_id
                 log.info('resuming session %s from previous %s iteration', session_id, envelope.stage)
+        if session_id is None and envelope.session_id and STAGE == 'chat':
+            session_id = envelope.session_id
+            log.info('resuming session %s from envelope (chat continuation)', session_id)
 
         # Notify: stage started
         await _publish_progress(exchange, envelope, 'stage_started')
@@ -232,8 +251,16 @@ async def main() -> None:
             correlation_id=envelope.correlation_id,
         )
 
-        # Read structured result from MCP tool
+        # Persist session at envelope level (enables brainstorm carry-forward)
+        envelope.session_id = session_id
+
+        # Read structured result from MCP tool (chat stage won't have one)
         mcp_result = read_mcp_result(result_path)
+        if mcp_result is None and STAGE == 'chat':
+            # Chat stage: use Claude's text output as the result
+            response_text = result.get('result', '')
+            mcp_result = {'response': response_text}
+
         if mcp_result is None:
             log.warning('MCP report_result tool was not called, routing to failures')
             raw_output = result.get('result', json.dumps(result))
@@ -250,34 +277,32 @@ async def main() -> None:
                 routing_key=RK_FAILED,
             )
             log.info('published to %s (tool not called)', RK_FAILED)
-            await conn.close()
-            return
+        else:
+            # Store result in envelope (with session ID for potential resume on rework)
+            envelope.results[envelope.stage] = StageResult(stage=envelope.stage, data=mcp_result, session_id=session_id)
+            log.info('stage %s result: %s (session=%s)', envelope.stage, json.dumps(mcp_result)[:200], session_id)
 
-        # Store result in envelope (with session ID for potential resume on rework)
-        envelope.results[envelope.stage] = StageResult(stage=envelope.stage, data=mcp_result, session_id=session_id)
-        log.info('stage %s result: %s (session=%s)', envelope.stage, json.dumps(mcp_result)[:200], session_id)
+            # Notify: stage completed
+            snippet = {k: v for k, v in mcp_result.items() if k in ('verdict', 'summary', 'pr_url', 'pr_number', 'spec')}
+            await _publish_progress(exchange, envelope, 'stage_completed', snippet)
 
-        # Notify: stage completed
-        snippet = {k: v for k, v in mcp_result.items() if k in ('verdict', 'summary', 'pr_url', 'pr_number', 'spec')}
-        await _publish_progress(exchange, envelope, 'stage_completed', snippet)
-
-        # Route to next stage
-        routing_key = determine_next_route(envelope)
-        await exchange.publish(
-            aio_pika.Message(
-                body=envelope.model_dump_json().encode(),
-                content_type='application/json',
-                correlation_id=envelope.correlation_id,
-            ),
-            routing_key=routing_key,
-        )
-        log.info(
-            'published to %s (task=%s, stage=%s, iteration=%d)',
-            routing_key,
-            envelope.correlation_id,
-            envelope.stage,
-            envelope.iteration,
-        )
+            # Route to next stage
+            routing_key = determine_next_route(envelope)
+            await exchange.publish(
+                aio_pika.Message(
+                    body=envelope.model_dump_json().encode(),
+                    content_type='application/json',
+                    correlation_id=envelope.correlation_id,
+                ),
+                routing_key=routing_key,
+            )
+            log.info(
+                'published to %s (task=%s, stage=%s, iteration=%d)',
+                routing_key,
+                envelope.correlation_id,
+                envelope.stage,
+                envelope.iteration,
+            )
 
     await conn.close()
 

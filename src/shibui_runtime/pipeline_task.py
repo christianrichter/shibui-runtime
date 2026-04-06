@@ -29,6 +29,8 @@ class PipelineTask:
     completed_at: str | None = None
     results: dict[str, dict[str, Any]] = field(default_factory=dict)
     error: str | None = None
+    session_id: str | None = None
+    chat_history: list[dict[str, str]] = field(default_factory=list)
 
 
 def save_pipeline_state(path: str, tasks: dict[str, PipelineTask]) -> None:
@@ -47,6 +49,8 @@ def save_pipeline_state(path: str, tasks: dict[str, PipelineTask]) -> None:
             'completed_at': t.completed_at,
             'results': t.results,
             'error': t.error,
+            'session_id': t.session_id,
+            'chat_history': t.chat_history,
         }
     try:
         with open(path, 'w') as f:
@@ -79,5 +83,7 @@ def load_pipeline_state(path: str) -> dict[str, PipelineTask]:
             completed_at=d.get('completed_at'),
             results=d.get('results', {}),
             error=d.get('error'),
+            session_id=d.get('session_id'),
+            chat_history=d.get('chat_history', []),
         )
     return tasks

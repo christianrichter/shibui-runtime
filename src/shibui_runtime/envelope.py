@@ -11,6 +11,7 @@ from pydantic import BaseModel
 # this to determine which queue to route to next.
 WORKFLOWS: dict[str, list[str]] = {
     'plan-implement-review': ['plan', 'implement', 'review'],
+    'brainstorm-pipeline': ['chat', 'plan', 'implement', 'review'],
     'direct': ['execute'],
 }
 
@@ -33,6 +34,7 @@ class TaskEnvelope(BaseModel):
     max_iterations: int = 3
     original_prompt: str
     repo: str | None = None
+    session_id: str | None = None
     results: dict[str, StageResult] = {}
 
     def next_stage(self) -> str | None:

@@ -22,6 +22,7 @@ RESULTS_QUEUE = 'results.queue'
 FAILURES_QUEUE = 'failures.queue'
 RK_COMPLETE = 'task.complete'
 RK_FAILED = 'task.failed'
+RK_CHAT_RESPONSE = 'task.chat.response'
 DEFAULT_MAX_ITERATIONS = 3
 
 # Progress / TUI state
