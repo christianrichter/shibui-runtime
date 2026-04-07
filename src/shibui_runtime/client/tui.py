@@ -333,7 +333,7 @@ class PipelineTUI(App[None]):
             log.write(f'PR #{data["pr_number"]}')
         if 'verdict' in data:
             verdict = data['verdict']
-            style = {'approved': 'bold green', 'rework': 'bold yellow', 'rejected': 'bold red'}.get(verdict, '')
+            style = {'complete': 'bold green', 'prev': 'bold yellow', 'fail': 'bold red'}.get(verdict, '')
             log.write(Text(f'Verdict: {verdict}', style=style))
         if 'summary' in data:
             log.write(Markdown(data['summary']))

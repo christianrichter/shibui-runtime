@@ -18,7 +18,6 @@ from pathlib import Path
 
 import aio_pika
 
-from shibui_runtime.constants import RK_CHAT_RESPONSE
 from shibui_runtime.constants import RK_COMPLETE
 from shibui_runtime.constants import RK_FAILED
 from shibui_runtime.envelope import WORKFLOWS
@@ -64,10 +63,6 @@ def build_prompt(envelope: TaskEnvelope) -> str:
     literal curly braces (e.g. JSON examples). If that becomes necessary,
     switch to string.Template ($var syntax) to avoid KeyError/ValueError.
     """
-    # Chat stage: pass user message directly, no template wrapping
-    if envelope.stage == 'chat':
-        return envelope.original_prompt
-
     template = load_prompt(envelope.workflow, envelope.stage)
 
     # Gather context from accumulated results
@@ -121,18 +116,16 @@ def read_mcp_result(path: Path) -> dict[str, object] | None:
 
 def determine_next_route(envelope: TaskEnvelope) -> str:
     """Determine the next routing key based on the current stage and result."""
-    # Chat stage: route response back to TUI (don't auto-advance)
-    if envelope.stage == 'chat':
-        return RK_CHAT_RESPONSE
-
     stage_result = envelope.results.get(envelope.stage)
     verdict = stage_result.data.get('verdict') if stage_result else None
 
-    if verdict == 'approved':
+    if verdict == 'complete':
         return RK_COMPLETE
-    if verdict == 'rejected':
+    if verdict == 'fail':
         return RK_FAILED
-    if verdict == 'rework':
+    if verdict == 'respond':
+        return f'task.{envelope.stage}.response'
+    if verdict == 'prev':
         if envelope.iteration >= envelope.max_iterations:
             log.warning('max iterations (%d) reached, failing task', envelope.max_iterations)
             return RK_FAILED
@@ -232,9 +225,9 @@ async def main() -> None:
             if prev and prev.session_id:
                 session_id = prev.session_id
                 log.info('resuming session %s from previous %s iteration', session_id, envelope.stage)
-        if session_id is None and envelope.session_id and STAGE == 'chat':
+        if session_id is None and envelope.session_id:
             session_id = envelope.session_id
-            log.info('resuming session %s from envelope (chat continuation)', session_id)
+            log.info('resuming session %s from envelope (continuation)', session_id)
 
         # Notify: stage started
         await _publish_progress(exchange, envelope, 'stage_started')
@@ -254,13 +247,8 @@ async def main() -> None:
         # Persist session at envelope level (enables brainstorm carry-forward)
         envelope.session_id = session_id
 
-        # Read structured result from MCP tool (chat stage won't have one)
+        # Read structured result from MCP tool
         mcp_result = read_mcp_result(result_path)
-        if mcp_result is None and STAGE == 'chat':
-            # Chat stage: use Claude's text output as the result
-            response_text = result.get('result', '')
-            mcp_result = {'response': response_text}
-
         if mcp_result is None:
             log.warning('MCP report_result tool was not called, routing to failures')
             raw_output = result.get('result', json.dumps(result))
@@ -283,7 +271,11 @@ async def main() -> None:
             log.info('stage %s result: %s (session=%s)', envelope.stage, json.dumps(mcp_result)[:200], session_id)
 
             # Notify: stage completed
-            snippet = {k: v for k, v in mcp_result.items() if k in ('verdict', 'summary', 'pr_url', 'pr_number', 'spec')}
+            snippet = {
+                k: v
+                for k, v in mcp_result.items()
+                if k in ('verdict', 'summary', 'pr_url', 'pr_number', 'spec', 'response')
+            }
             await _publish_progress(exchange, envelope, 'stage_completed', snippet)
 
             # Route to next stage
