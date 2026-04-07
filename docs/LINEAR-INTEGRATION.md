@@ -43,24 +43,51 @@ On `/submit`, the TUI publishes a new envelope directly to `task.plan`, advancin
 
 ## How Linear would work
 
-Linear plays the same role as the TUI — it is a client adapter that bridges between the pipeline (RabbitMQ) and the user (Linear UI).
+Linear plays the same role as the TUI — it is a client adapter that bridges between the pipeline (RabbitMQ) and the user (Linear UI). The adapter is a standalone service that uses the Linear API (not the Linear MCP server, which is designed for interactive Claude Code sessions).
+
+### Trigger mechanism: labels
+
+The adapter triggers on a **label**, not on ticket creation or updates. This avoids webhook noise from intermediate saves while writing a ticket.
+
+Workflow:
+1. User creates/edits a ticket in Linear — saves as many times as needed
+2. When ready, user attaches the **"brainstorm"** label
+3. Linear webhook fires with a `label_added` event
+4. Adapter checks if the added label matches the trigger — if not, ignores
+5. Adapter reads the ticket description and publishes to `task.chat`
+
+Why labels over custom status:
+- Zero Linear workflow configuration — labels work out of the box
+- Doesn't interfere with the existing status flow (ticket stays in Backlog/Todo/etc.)
+- Easy to cancel — remove the label before the adapter picks it up
+- A custom "Brainstorm" status is also viable (Settings → Workflow → Add State) if board visibility is preferred, but requires team workflow changes
 
 ### Inbound: Linear -> pipeline
 
-A Linear webhook fires when a relevant event occurs (ticket created, comment added). A webhook handler translates this into a pipeline message:
+The webhook handler acts on two event types:
 
+**Label added ("brainstorm")** — starts a new brainstorm session:
 ```
-Linear ticket created / comment added
-  -> webhook fires
-    -> handler creates TaskEnvelope(stage='chat', original_prompt=...)
-    -> publishes to task.chat
+Linear webhook (label_added, label="brainstorm")
+  -> handler reads ticket title + description
+  -> creates TaskEnvelope(stage='chat', original_prompt=ticket_content)
+  -> publishes to task.chat
+  -> records mapping: correlation_id <-> Linear ticket ID
+```
+
+**Comment added** — sends a follow-up message in an active session:
+```
+Linear webhook (comment_created)
+  -> handler checks if ticket has an active brainstorm session
+  -> creates TaskEnvelope(stage='chat', original_prompt=comment_text, session_id=...)
+  -> publishes to task.chat
 ```
 
 For follow-up messages, the handler includes the `session_id` from the previous response so Claude resumes the conversation with full context.
 
 ### Outbound: pipeline -> Linear
 
-A consumer service listens on `task.chat.response` and posts Claude's response back to Linear:
+A consumer loop in the same adapter service listens on `task.chat.response` and posts Claude's response back to Linear via the API:
 
 ```
 task.chat.response message arrives
@@ -71,11 +98,22 @@ task.chat.response message arrives
 
 ### Advancing to plan stage
 
-When the user signals readiness (e.g., changes ticket status to "Ready", adds a label, or uses a specific command in a comment), the adapter:
+When the user signals readiness (e.g., adds a "submit" label, or uses a `/submit` command in a comment), the adapter:
 
 1. Formats the chat history into the prompt (same as the TUI's `/submit`)
 2. Publishes a new envelope to `task.plan`
 3. The automated pipeline takes over (plan -> implement -> review)
+
+### Linear status flow
+
+The adapter can optionally update the ticket status as the pipeline progresses:
+
+```
+[Backlog] + "brainstorm" label -> chat loop starts
+  -> adapter moves ticket to [In Progress] when submitted to plan
+    -> pipeline completes -> adapter moves ticket to [Done]
+    -> pipeline fails -> adapter moves ticket to [Cancelled] or adds error comment
+```
 
 ### Architecture diagram
 
@@ -119,9 +157,10 @@ A brainstorm started via the TUI is invisible to the Linear adapter, and vice ve
 
 ## Linear adapter components
 
-A minimal Linear adapter would need:
+A minimal Linear adapter is a single service with:
 
-1. **Webhook endpoint** — receives Linear events (ticket created, comment added), publishes to `task.chat`
-2. **Response consumer** — listens on `task.chat.response`, posts comments to Linear tickets
+1. **Webhook endpoint** — receives Linear events (label added, comment created), publishes to `task.chat`
+2. **Response consumer** — RabbitMQ consumer loop on `task.chat.response`, posts comments to Linear tickets via the API
 3. **Ticket mapping** — maps `correlation_id` <-> Linear ticket ID (could be stored in the ticket metadata itself or a lightweight store)
-4. **Advance trigger** — detects when the user wants to move to the plan stage (status change, label, command)
+4. **Advance trigger** — detects when the user wants to move to the plan stage (e.g., "submit" label or `/submit` in a comment)
+5. **Status updater** — optionally moves tickets through Linear statuses as the pipeline progresses
