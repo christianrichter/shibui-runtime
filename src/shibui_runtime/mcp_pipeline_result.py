@@ -27,10 +27,14 @@ def report_result(
     verdict: str | None = None,
     issues: list[str] | None = None,
     summary: str | None = None,
+    response: str | None = None,
 ) -> str:
     """Report the result of your current pipeline stage.
 
     Pass the fields relevant to your stage:
+
+    Chat stage:
+        report_result(response="your conversational response...", verdict="respond")
 
     Plan stage:
         report_result(spec="the implementation plan...")
@@ -39,8 +43,8 @@ def report_result(
         report_result(pr_url="https://...", pr_number=42, branch="agent/task-123")
 
     Review stage:
-        report_result(verdict="approved", issues=[], summary="Looks good")
-        verdict must be exactly one of: approved, rework, rejected
+        report_result(verdict="complete", issues=[], summary="Looks good")
+        verdict must be exactly one of: complete, fail, prev, respond
     """
     data = {
         k: v
@@ -52,6 +56,7 @@ def report_result(
             'verdict': verdict,
             'issues': issues,
             'summary': summary,
+            'response': response,
         }.items()
         if v is not None
     }
