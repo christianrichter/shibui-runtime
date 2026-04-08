@@ -1,0 +1,185 @@
+# Pipeline Architecture
+
+The pipeline system is built from composable primitives: workflows, stages, verdicts, and session resume. New workflows are assembled by wiring these components together.
+
+## Workflows
+
+A workflow is an ordered list of stage names. Defined in `src/shibui_runtime/envelope.py`:
+
+```python
+WORKFLOWS = {
+    'plan-implement-review': ['plan', 'implement', 'review'],
+    'brainstorm-pipeline':   ['chat', 'plan', 'implement', 'review'],
+    'direct':                ['execute'],
+}
+```
+
+Adding a workflow = new entry here + prompt files for any novel stages. Shared stages (like `plan`, `implement`, `review`) fall back to existing templates automatically.
+
+## Stages
+
+A stage is a name paired with a prompt template. The pipeline worker loads prompts from `src/shibui_runtime/prompts/{workflow}/{stage}.md`, falling back to `prompts/plan-implement-review/{stage}.md` if the workflow doesn't override it. This is how `brainstorm-pipeline` reuses `plan.md`, `implement.md`, and `review.md` without duplicating them.
+
+Template variables are populated by `build_prompt()` in `pipeline_worker.py` from the envelope's accumulated results:
+
+| Variable | Source | Available to |
+|----------|--------|--------------|
+| `{original_prompt}` | User's request | All stages |
+| `{repo}` | Target repository | All stages |
+| `{correlation_id}` | Task ID | All stages |
+| `{plan_spec}` | `results['plan'].data['response']` | implement, review |
+| `{pr_url}` | `results['implement'].data['pr_url']` | review |
+| `{branch}` | `results['implement'].data['branch']` | review |
+| `{iteration}` | Current iteration number | All stages |
+| `{max_iterations}` | Max allowed iterations | All stages |
+| `{review_feedback}` | Formatted issues from previous review | implement (on rework) |
+
+## Verdicts
+
+A verdict is a routing decision returned by Claude via `report_result(verdict=...)`. The pipeline worker's `determine_next_route()` handles all verdicts uniformly across workflows:
+
+| Verdict | Routing key | Effect |
+|---------|-------------|--------|
+| *(absent)* | `task.{next_stage}` | Advance to next stage; `task.complete` if last stage |
+| `complete` | `task.complete` | Terminal success -> `results.queue` |
+| `fail` | `task.failed` | Terminal failure -> `failures.queue` |
+| `prev` | `task.{prev_stage}` | Rework loop: `iteration++`, fails if `max_iterations` reached |
+| `respond` | `task.{stage}.response` | Conversational reply back to TUI (not to another worker) |
+
+Stages don't need to return a verdict. Plan and implement stages typically omit it (advance automatically). Review uses `complete`/`prev`/`fail`. Chat uses `respond`.
+
+## report_result fields
+
+Claude calls the `report_result` MCP tool to submit structured output. Only the relevant fields need to be passed:
+
+| Field | Used by | Purpose |
+|-------|---------|---------|
+| `response` | plan, chat, execute | Main text output (plan spec, chat reply, execution summary) |
+| `summary` | review, execute | Short one-liner description |
+| `verdict` | review, chat | Routing decision (see table above) |
+| `issues` | review | List of problems found |
+| `pr_url` | implement | Pull/merge request URL |
+| `pr_number` | implement | PR number |
+| `branch` | implement | Branch name |
+
+## TaskEnvelope
+
+The envelope is the message that flows through stages, accumulating context:
+
+```
+TaskEnvelope
+  correlation_id   Unique task ID
+  workflow          Which workflow (key into WORKFLOWS)
+  stage             Current stage name
+  iteration         Rework iteration count (1-based)
+  max_iterations    Failure threshold for 'prev' verdict
+  original_prompt   User's request text
+  repo              Target repository (optional)
+  session_id        Claude session for continuation (see below)
+  results           dict[str, StageResult] — output from each completed stage
+```
+
+`StageResult` holds `stage`, `data` (the report_result fields), and `session_id` (Claude session from that run).
+
+Navigation: `envelope.next_stage()` and `envelope.prev_stage()` return the adjacent stage in the workflow's stage list, or `None` at the boundaries.
+
+## Session resume
+
+Both rework and chat continuation use the same underlying mechanism: Claude's `--resume <session_id>` flag, which continues a previous conversation with full context.
+
+**Rework resume** — When review returns `verdict='prev'`, the envelope routes back to the previous stage with `iteration++`. The worker looks up `StageResult.session_id` from that stage's previous run and resumes the session. Claude sees everything it did before, plus the new prompt with review feedback.
+
+```
+Review: verdict='prev', issues=[...]
+  -> envelope.iteration++, route to task.implement
+  -> worker reads results['implement'].session_id from previous run
+  -> claude --resume <session_id> (with review feedback in prompt)
+```
+
+**Chat continuation** — After each chat run, the worker sets `envelope.session_id` to the session from that run. The TUI receives the response via `task.chat.response`, stores the session ID on the task, and passes it back on the next message. The worker falls through to the envelope-level session when `iteration == 1`.
+
+```
+Chat worker runs -> sets envelope.session_id
+  -> routes to task.chat.response -> TUI receives, stores task.session_id
+  -> user types next message -> TUI creates envelope with session_id=task.session_id
+  -> worker: iteration==1, no stage-result session -> uses envelope.session_id
+  -> claude --resume <session_id> (conversation continues)
+```
+
+The priority logic in `pipeline_worker.py`: check for a stage-result session first (rework case), then fall back to envelope-level session (chat case). These are semantically different sources but the same resume mechanism.
+
+## RabbitMQ topology
+
+All routing goes through a single topic exchange: `agent.exchange`.
+
+Work queues are auto-generated from `WORKFLOWS` in `topology.py`:
+
+| Queue | Binding key | Source |
+|-------|-------------|--------|
+| `{stage}.work` | `task.{stage}` | Generated for each unique stage across all workflows |
+| `results.queue` | `task.complete` | Terminal: successful tasks |
+| `failures.queue` | `task.failed` | Terminal: failed tasks |
+| `pipeline.progress` | `pipeline.progress` | Stage lifecycle events |
+
+Work queues have a 1-hour TTL and dead-letter to `agent.dlx`.
+
+Response routing keys like `task.chat.response` are consumed directly by the TUI (exclusive queues), not through persistent work queues.
+
+## Flow diagram
+
+```
+User (TUI or CLI)
+  |
+  v
+TaskEnvelope(workflow, stage=first_stage, original_prompt, repo)
+  |
+  |  published to agent.exchange with routing_key = task.{stage}
+  v
+{stage}.work queue
+  |
+  |  consumed by pipeline worker (STAGE env var)
+  v
+Pipeline Worker
+  1. load_prompt(workflow, stage) -- with fallback
+  2. build_prompt(envelope) -- inject accumulated context
+  3. run claude --resume <session_id?> -p <prompt>
+  4. Claude calls report_result(...) -> writes JSON file
+  5. Worker reads result, stores in envelope.results[stage]
+  6. determine_next_route(envelope):
+     |
+     +-- verdict=None ----> task.{next_stage} (or task.complete if last)
+     +-- verdict=complete -> task.complete -> results.queue
+     +-- verdict=fail -----> task.failed -> failures.queue
+     +-- verdict=prev -----> task.{prev_stage}, iteration++
+     +-- verdict=respond --> task.{stage}.response -> TUI
+     |
+  7. Publish envelope to next routing key
+  v
+Next worker picks up from {next_stage}.work
+  ... repeat until terminal state
+```
+
+## Adding a new workflow
+
+1. Add entry to `WORKFLOWS` in `envelope.py`
+2. Create prompt templates in `prompts/{workflow}/` for novel stages (shared stages use fallback)
+3. Rebuild Docker image -- queues, bindings, and watcher polling are auto-generated
+4. Submit: `srt pipeline "task" --workflow {name}`
+
+If the new workflow's stages produce novel output fields, `build_prompt()` in `pipeline_worker.py` may need updating to extract them as template variables for downstream stages.
+
+## Known limitations
+
+### build_prompt() coupling
+
+`build_prompt()` in `pipeline_worker.py` has hard-coded knowledge of stage output shapes. It manually extracts fields from previous stage results and maps them to template variables:
+
+```python
+plan_spec = envelope.results['plan'].data.get('response', '')
+pr_url = envelope.results['implement'].data.get('pr_url', '')
+# ... review feedback formatted from issues + summary
+```
+
+Templates reference these as `{plan_spec}`, `{pr_url}`, etc. — names that don't match the actual data path. Every new stage that produces output consumed by a downstream template requires a new extraction line in `build_prompt()`.
+
+**Future fix:** Switch from `str.format()` to a template engine that supports dot-access into results (e.g. `{results.plan.response}`). This would make `build_prompt()` generic — it passes the envelope's results dict to the template, and templates pull what they need directly. The one exception is `review_feedback`, which is formatted markdown assembled from `issues` + `summary` — that logic would move into the template itself or a helper filter.

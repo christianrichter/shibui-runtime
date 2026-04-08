@@ -30,7 +30,7 @@ This is iteration {iteration} of {max_iterations}.
    /shibui-workflow:code-review {pr_url}
    ```
    This will launch parallel review agents that check for bugs, CLAUDE.md compliance, and historical context. The skill detects the platform (GitHub/GitLab) from the URL and posts the comment automatically. It returns a structured verdict, issues list, and summary.
-3. Run the test suite: `python -m pytest -v`
+3. Run the test suite: `uv run pytest -v`
 4. Verify the implementation matches the plan.
 5. Combine the skill's verdict with your own assessment of test results and plan compliance. Decide on a final verdict:
    - **complete** — tests pass, implementation matches the plan, no issues from code review

@@ -68,7 +68,7 @@ def build_prompt(envelope: TaskEnvelope) -> str:
     # Gather context from accumulated results
     plan_spec = ''
     if 'plan' in envelope.results:
-        plan_spec = envelope.results['plan'].data.get('spec', '')
+        plan_spec = envelope.results['plan'].data.get('response', '')
 
     pr_url = ''
     branch = ''
@@ -274,7 +274,7 @@ async def main() -> None:
             snippet = {
                 k: v
                 for k, v in mcp_result.items()
-                if k in ('verdict', 'summary', 'pr_url', 'pr_number', 'spec', 'response')
+                if k in ('verdict', 'summary', 'pr_url', 'pr_number', 'response')
             }
             await _publish_progress(exchange, envelope, 'stage_completed', snippet)
 

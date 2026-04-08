@@ -136,8 +136,8 @@ def show(args: argparse.Namespace) -> None:
         if data is None:
             print('(no result yet)')
             continue
-        if 'spec' in data:
-            print(data['spec'])
+        if 'response' in data:
+            print(data['response'])
         if 'pr_url' in data:
             print(f'PR: {data["pr_url"]}')
         if 'branch' in data:
