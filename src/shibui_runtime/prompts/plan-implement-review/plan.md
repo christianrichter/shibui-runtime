@@ -23,14 +23,14 @@ CRITICAL: You MUST call the `report_result` MCP tool to submit your plan. Text o
    - Acceptance criteria (when is this done?)
 4. Be explicit about details. The implementer should not need to guess.
 5. If the request is ambiguous, state your interpretation.
-6. When your plan is ready, call the `report_result` MCP tool with your plan as the `spec` argument. This is mandatory.
+6. When your plan is ready, call the `report_result` MCP tool with your plan as the `response` argument. This is mandatory.
 
 ## How to submit your plan
 
 Call the MCP tool `report_result` with your complete plan:
 
 ```
-report_result(spec="## Plan\n\n### Files to modify\n- ...\n\n### Approach\n- ...\n\n### Tests\n- ...\n\n### Acceptance criteria\n- ...")
+report_result(response="## Plan\n\n### Files to modify\n- ...\n\n### Approach\n- ...\n\n### Tests\n- ...\n\n### Acceptance criteria\n- ...")
 ```
 
-Do NOT write your plan as text output. You MUST call `report_result(spec=...)` or your plan will be lost.
+Do NOT write your plan as text output. You MUST call `report_result(response=...)` or your plan will be lost.

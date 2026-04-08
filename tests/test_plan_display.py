@@ -1,6 +1,6 @@
 """Tests for plan display fixes:
-- pipeline_worker: spec included in stage_completed snippet
-- tui: _format_stage_result writes full spec without truncation
+- pipeline_worker: response included in stage_completed snippet
+- tui: _format_stage_result writes full response without truncation
 - pipeline: show() command reads and prints persisted state
 """
 
@@ -20,31 +20,31 @@ from shibui_runtime.client.tui import PipelineTUI
 # --- pipeline_worker snippet ---
 
 
-def test_snippet_includes_spec():
-    """spec is included in the stage_completed progress snippet."""
+def test_snippet_includes_response():
+    """response is included in the stage_completed progress snippet."""
     mcp_result = {
         'verdict': 'approved',
         'summary': 'Looks good',
         'pr_url': 'https://example.com/pr/1',
         'pr_number': 1,
-        'spec': '# Plan\n\nDo the thing.\n' + 'line\n' * 50,
+        'response': '# Plan\n\nDo the thing.\n' + 'line\n' * 50,
         'irrelevant': 'should be excluded',
     }
-    allowed = ('verdict', 'summary', 'pr_url', 'pr_number', 'spec')
+    allowed = ('verdict', 'summary', 'pr_url', 'pr_number', 'response')
     snippet = {k: v for k, v in mcp_result.items() if k in allowed}
 
-    assert 'spec' in snippet
-    assert snippet['spec'] == mcp_result['spec']
+    assert 'response' in snippet
+    assert snippet['response'] == mcp_result['response']
     assert 'irrelevant' not in snippet
 
 
 def test_snippet_excludes_unknown_keys():
     """Keys not in the allowed set are excluded from the snippet."""
-    mcp_result = {'spec': 'plan', 'session_id': 'abc', 'raw_output': 'lots of text'}
-    allowed = ('verdict', 'summary', 'pr_url', 'pr_number', 'spec')
+    mcp_result = {'response': 'plan', 'session_id': 'abc', 'raw_output': 'lots of text'}
+    allowed = ('verdict', 'summary', 'pr_url', 'pr_number', 'response')
     snippet = {k: v for k, v in mcp_result.items() if k in allowed}
 
-    assert 'spec' in snippet
+    assert 'response' in snippet
     assert 'session_id' not in snippet
     assert 'raw_output' not in snippet
 
@@ -59,19 +59,19 @@ def _make_rich_log() -> MagicMock:
     return log
 
 
-def test_format_stage_result_full_spec():
-    """Full spec is written without any truncation."""
+def test_format_stage_result_full_response():
+    """Full response is written without any truncation."""
     app = PipelineTUI.__new__(PipelineTUI)
     log = _make_rich_log()
 
-    long_spec = '\n'.join(f'line {i}' for i in range(100))
-    data = {'spec': long_spec}
+    long_response = '\n'.join(f'line {i}' for i in range(100))
+    data = {'response': long_response}
 
     app._format_stage_result(log, 'plan', data)
 
     assert log.write.call_count >= 1
     written_text = log.written[0]
-    assert written_text.markup == long_spec
+    assert written_text.markup == long_response
     assert '...' not in written_text.markup
 
 
@@ -80,8 +80,8 @@ def test_format_stage_result_no_truncation_marker():
     app = PipelineTUI.__new__(PipelineTUI)
     log = _make_rich_log()
 
-    spec = '\n'.join(f'line {i}' for i in range(200))
-    data = {'spec': spec}
+    response = '\n'.join(f'line {i}' for i in range(200))
+    data = {'response': response}
 
     app._format_stage_result(log, 'plan', data)
 
@@ -111,7 +111,7 @@ def _sample_tasks(task_id: str = 'task-clever-walrus-abc12345') -> dict:
             'status': 'running',
             'created_at': '2026-04-05T10:00:00+00:00',
             'completed_at': None,
-            'results': {'plan': {'spec': '# Implementation Plan\n\nStep 1: do A\nStep 2: do B\n' + 'detail\n' * 50}},
+            'results': {'plan': {'response': '# Implementation Plan\n\nStep 1: do A\nStep 2: do B\n' + 'detail\n' * 50}},
             'error': None,
         }
     }

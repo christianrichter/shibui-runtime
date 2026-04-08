@@ -89,7 +89,7 @@ srt read
 
 ### Multi-stage pipeline
 
-The pipeline routes tasks through configurable workflows (default: Plan → Implement → Review). Each stage runs in a separate container with a stage-specific system prompt.
+The pipeline routes tasks through configurable workflows (default: Plan → Implement → Review). Each stage runs in a separate container with a stage-specific system prompt. See [ARCHITECTURE.md](ARCHITECTURE.md) for the full component model (workflows, stages, verdicts, session resume).
 
 ```bash
 # Start RabbitMQ
@@ -116,7 +116,7 @@ The watcher detects messages across all queues and spawns the right container:
 ```
 srt pipeline "task" --repo X
   → agent.exchange (topic exchange) → task.plan → plan.work queue
-    → Planner explores repo, produces plan, calls report_result(spec=...)
+    → Planner explores repo, produces plan, calls report_result(response=...)
       → task.implement → implement.work queue
         → Implementer writes code, opens PR, calls report_result(pr_url=..., branch=...)
           → task.review → review.work queue

@@ -18,11 +18,11 @@ def test_result_path_from_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -
 
     importlib.reload(mod)
 
-    mod.report_result(spec='the plan')
+    mod.report_result(response='the plan')
 
     assert result_file.exists()
     data = json.loads(result_file.read_text())
-    assert data == {'spec': 'the plan'}
+    assert data == {'response': 'the plan'}
 
     # Clean up: restore module with default path
     monkeypatch.delenv('PIPELINE_RESULT_PATH')

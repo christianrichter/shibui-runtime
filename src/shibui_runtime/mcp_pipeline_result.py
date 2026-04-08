@@ -20,7 +20,6 @@ mcp = FastMCP('pipeline-result')
 
 @mcp.tool()
 def report_result(
-    spec: str | None = None,
     pr_url: str | None = None,
     pr_number: int | None = None,
     branch: str | None = None,
@@ -37,7 +36,7 @@ def report_result(
         report_result(response="your conversational response...", verdict="respond")
 
     Plan stage:
-        report_result(spec="the implementation plan...")
+        report_result(response="the implementation plan...")
 
     Implement stage:
         report_result(pr_url="https://...", pr_number=42, branch="agent/task-123")
@@ -45,11 +44,13 @@ def report_result(
     Review stage:
         report_result(verdict="complete", issues=[], summary="Looks good")
         verdict must be exactly one of: complete, fail, prev, respond
+
+    Execute stage:
+        report_result(response="Completed: ...", summary="short description")
     """
     data = {
         k: v
         for k, v in {
-            'spec': spec,
             'pr_url': pr_url,
             'pr_number': pr_number,
             'branch': branch,

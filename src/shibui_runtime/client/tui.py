@@ -323,8 +323,8 @@ class PipelineTUI(App[None]):
 
     def _format_stage_result(self, log: RichLog, stage: str, data: dict[str, Any]) -> None:
         """Format stage result data into the detail log."""
-        if 'spec' in data:
-            log.write(Markdown(data['spec']))
+        if 'response' in data:
+            log.write(Markdown(data['response']))
         if 'pr_url' in data:
             log.write(f'PR: {data["pr_url"]}')
         if 'branch' in data:
@@ -879,12 +879,15 @@ class PipelineTUI(App[None]):
 
     @staticmethod
     def _parse_repo_flag(text: str) -> tuple[str, str | None]:
-        """Extract --repo <repo> from command text."""
+        """Extract --repo <repo> or #repo from command text."""
         m = re.search(r'--repo\s+(\S+)', text)
         if m:
             repo = m.group(1)
             prompt = text[: m.start()].strip() + ' ' + text[m.end() :].strip()
             return prompt.strip(), repo
+        m = re.match(r'^#([\w-]+)\s+(.+)', text, re.DOTALL)
+        if m and m.group(1) in REPOS:
+            return m.group(2).strip(), m.group(1)
         return text.strip(), None
 
     # -- Input handling --

@@ -20,16 +20,16 @@ CRITICAL: You MUST call the `report_result` MCP tool when you are done. Text out
 
 ## How to submit your result
 
-Call the MCP tool `report_result` with a summary:
+Call the MCP tool `report_result` with your result:
 
 ```
-report_result(summary="Completed: ...")
+report_result(response="Completed: detailed description of what was done...", summary="Short one-liner")
 ```
 
 If you opened a PR, include the URL:
 
 ```
-report_result(summary="...", pr_url="https://...", branch="feature/...")
+report_result(response="...", summary="...", pr_url="https://...", branch="feature/...")
 ```
 
 Do NOT write your result as text output. You MUST call `report_result(...)` or your work will be lost.
