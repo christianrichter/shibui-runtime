@@ -36,4 +36,5 @@ services:
       - rabbitmq
     volumes:
       - ${CLAUDE_PROJECTS_HOST_PATH:-${HOME}/.claude/projects}:/home/richter/.claude/projects
+      - ${HOME}/Nextcloud/shared_local:/local
     command: ["python3", "-m", "shibui_runtime.pipeline_worker"]

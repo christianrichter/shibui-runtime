@@ -14,7 +14,7 @@ on the host. A k8s operator gives us:
 - Built-in Job retry via `backoffLimit`, timeout via `activeDeadlineSeconds`
 - TTL-based cleanup of completed Jobs (`ttlSecondsAfterFinished`)
 - Observability via `kubectl logs`, `kubectl describe`, Events
-- Leader election for the operator itself (via kopf)
+- Leader election for the operator itself
 - Visibility of workflows, instances, and stage runs in kubectl and k9s
 
 ## Architecture
@@ -133,20 +133,41 @@ async def reconcile():
 Also consumes `pipeline.progress` events from RabbitMQ to update `PipelineTask` CR
 status as stages complete.
 
-### Framework: kopf (Kubernetes Operator Pythonic Framework)
+### Framework: Kotlin + JOSDK + Quarkus
 
-Keeps the codebase homogeneous (all Python). kopf provides:
-- Leader election for the operator Deployment
-- Structured logging and metrics endpoint
-- Timer-based handlers for the poll loop
-- Event-driven handlers for CRD create/update/delete
+The operator is written in Kotlin using the Java Operator SDK (JOSDK) with Quarkus runtime.
+This deliberately differs from the Python worker — the language boundary enforces clean
+separation between operator and worker, preventing accidental coupling through shared imports.
 
-### Worker config discovery
+Why JOSDK over kopf (Python) or Go operator-sdk:
+- Existing Kotlin/Java experience; no Go learning curve
+- Build infrastructure already in place (microk8s, GitLab CI, docker registry, etc.)
+- JOSDK is production-proven (Keycloak operator, Red Hat ecosystem)
+- Dependent resources pattern maps directly to PipelineTask → Job ownership
+- Quarkus provides dev mode with live reload and native image compilation
+- kopf's single-maintainer risk avoided; Go operator-sdk rejected due to language unfamiliarity
 
-`pipeline_worker.py` currently imports `WORKFLOWS` statically. With CRD-defined
-workflows, the controller injects the workflow stage list into the Job via the task
-envelope (adding a `stages` field). The worker reads stage order from the envelope,
-not from the local config. No k8s API access required inside the worker pod.
+### Component Boundaries
+
+The Kotlin/Python split forces three explicit, language-agnostic interfaces between
+operator and worker. Neither side can import shared modules, so contracts stay clean.
+If either component is ever swapped, only the implementation behind these interfaces changes.
+
+**Env vars (operator → worker):** The operator injects queue names and task metadata
+into the Job as environment variables: `CONSUME_QUEUE`, `PUBLISH_EXCHANGE`, `STAGE`,
+`TASK_ID`, etc. The worker has zero routing knowledge — it reads where to consume
+and publish from its environment. `topology.py` logic moves entirely to the operator;
+the Python side no longer declares RabbitMQ topology.
+
+**Envelope JSON (wire format):** The operator creates the initial envelope and models
+only the fields it needs: `correlation_id`, `workflow`, `stage`, `iteration`,
+`max_iterations`, `original_prompt`, `repo`. The worker owns the full envelope model
+including `session_id`, `results` (stage outputs), and verdict routing. The operator
+passes through fields it doesn't understand.
+
+**Progress events (worker → operator):** The worker publishes `ProgressEvent` messages
+to `pipeline.progress` with `stage_started`/`stage_completed` event types. The operator
+consumes these to update `PipelineTask` CR status (phase, current stage, iteration).
 
 ### Prompt templates (open question)
 
@@ -186,7 +207,7 @@ Current watcher: global limit of 3 concurrent containers. Operator approach:
 
 ## Migration Path
 
-1. **Phase 1** — Thin operator: replace `watcher.py` poll loop with kopf controller
+1. **Phase 1** — Thin operator: replace `watcher.py` poll loop with JOSDK controller
    that creates Jobs instead of `docker compose run`. No CRDs yet. RabbitMQ unchanged.
    `srt pipeline` CLI unchanged.
 
