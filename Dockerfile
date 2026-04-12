@@ -31,8 +31,8 @@ RUN curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/b
 COPY docker/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh && userdel -r ubuntu && useradd -m -u 1000 -s /bin/zsh richter && \
     usermod -aG sudo richter && echo "richter ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/richter && \
-    mkdir -p /home/richter/.claude /home/richter/.local/bin /home/richter/.local/share /local && \
-    chown -R richter:richter /home/richter/.claude /home/richter/.local /local
+    mkdir -p /home/richter/.claude /home/richter/.local/bin /home/richter/.local/share /shared_runner && \
+    chown -R richter:richter /home/richter/.claude /home/richter/.local /shared_runner
 
 USER richter
 

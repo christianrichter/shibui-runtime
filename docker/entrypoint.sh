@@ -38,6 +38,9 @@ for repo in shibuihq gamble gamble2sql runtime; do
         echo "Cloning $repo (not pre-cloned in image)..." >&2
         git clone --depth 1 --progress "${REPO_URLS[$repo]}" "$repo_path" >&2
     fi
+    shared_repo_dir="/shared_runner/$repo"
+    mkdir -p "$shared_repo_dir"
+    ln -sfn "$shared_repo_dir" "$repo_path/local_state"
     if [ -f "$repo_path/Makefile" ]; then
         echo "Running make init for $repo..." >&2
         make -C "$repo_path" init >&2

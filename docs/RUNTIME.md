@@ -42,7 +42,7 @@ The `shibui-runtime` Python package is installed system-wide via `uv pip install
 ```bash
 docker run -it --init --env-file .env.docker \
     -v ${HOME}/.claude/projects:/home/richter/.claude/projects \
-    -v ${HOME}/Nextcloud/shared_local:/local \
+    -v ${HOME}/Nextcloud/shared_runner:/shared_runner \
     shibui-runtime claude
 ```
 
@@ -51,7 +51,7 @@ docker run -it --init --env-file .env.docker \
 ```bash
 docker run --env-file .env.docker \
     -v ${HOME}/.claude/projects:/home/richter/.claude/projects \
-    -v ${HOME}/Nextcloud/shared_local:/local \
+    -v ${HOME}/Nextcloud/shared_runner:/shared_runner \
     shibui-runtime claude -p "your prompt here"
 ```
 
@@ -60,7 +60,7 @@ docker run --env-file .env.docker \
 ```bash
 docker run -it --env-file .env.docker \
     -v ${HOME}/.claude/projects:/home/richter/.claude/projects \
-    -v ${HOME}/Nextcloud/shared_local:/local \
+    -v ${HOME}/Nextcloud/shared_runner:/shared_runner \
     shibui-runtime /bin/bash
 ```
 
@@ -68,7 +68,7 @@ docker run -it --env-file .env.docker \
 
 - `--init` -- required for interactive mode (proper signal handling as PID 1)
 - `-v .claude/projects:...` -- bind-mounts host conversation history and memory into the container
-- `-v Nextcloud/shared_local:/local` -- bind-mounts local assets (not tracked in git) into the container at `/local`
+- `-v Nextcloud/shared_runner:/shared_runner` -- per-project scratch space for workflow stages. `entrypoint.sh` symlinks `local_state` inside each cloned repo (e.g. `runtime/local_state → /shared_runner/runtime`), giving workflow stages a gitignored working dir that persists across runs.
 - `.claude.json` -- Claude Code session state (must be writable for interactive mode)
 
 ## Run with Docker Compose
