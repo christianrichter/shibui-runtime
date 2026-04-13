@@ -126,10 +126,11 @@ def show(args: argparse.Namespace) -> None:
     if task.error:
         print(f'Error:    {task.error}')
 
-    stages_to_show = [args.stage] if getattr(args, 'stage', None) else list(task.results.keys())
+    stages = task.display_results()
+    stages_to_show = [args.stage] if getattr(args, 'stage', None) else list(stages.keys())
 
     for stage_name in stages_to_show:
-        data = task.results.get(stage_name)
+        data = stages.get(stage_name)
         print(f'\n{"=" * 60}')
         print(f'STAGE: {stage_name}')
         print('=' * 60)

@@ -20,15 +20,27 @@ WORKFLOWS: dict[str, WorkflowDef] = {
         name='plan-implement-review',
         stages=('plan', 'implement', 'review'),
         slash_command='/pipeline',
+        description='Plan -> Implement -> Review with rework loop',
     ),
     'brainstorm-pipeline': WorkflowDef(
         name='brainstorm-pipeline',
         stages=('chat', 'plan', 'implement', 'review'),
         slash_command='/brainstorm',
+        description='Conversational refinement, then plan/implement/review',
         interactive=True,
     ),
-    'direct': WorkflowDef(name='direct', stages=('execute',), slash_command='/run'),
-    'twitter-pipeline': WorkflowDef(name='twitter-pipeline', stages=('post-tweet',), slash_command='/tweet'),
+    'direct': WorkflowDef(
+        name='direct',
+        stages=('execute',),
+        slash_command='/run',
+        description='Single-pass execution',
+    ),
+    'twitter-pipeline': WorkflowDef(
+        name='twitter-pipeline',
+        stages=('post-tweet',),
+        slash_command='/tweet',
+        description='Post a tweet via the tweet-next skill',
+    ),
 }
 ```
 
@@ -84,6 +96,7 @@ TaskEnvelope
   original_prompt   User's request text
   repo              Target repository (optional)
   session_id        Claude session for continuation (see below)
+  user_reply        User's message during a respond-verdict continuation (see below)
   results           dict[str, StageResult] — output from each completed stage
 ```
 
