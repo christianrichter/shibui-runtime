@@ -2,8 +2,6 @@
 
 import os
 
-INPUT_QUEUE = 'claude.input'
-OUTPUT_QUEUE = 'claude.output'
 THINKING_QUEUE = 'claude.thinking'
 TEXT_QUEUE = 'claude.text'
 

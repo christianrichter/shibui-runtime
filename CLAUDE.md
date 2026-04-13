@@ -22,7 +22,6 @@ src/shibui_runtime/       Python package (src-layout, hatchling)
   progress.py             ProgressEvent model for stage lifecycle events
   management_api.py       RabbitMQ management HTTP API helpers (queue depths)
   watcher.py              Long-running queue poller, spawns Docker containers
-  worker.py               Backwards-compat re-export of claude.run_claude
   prompts/                System prompt templates per workflow/stage
     plan-implement-review/
       plan.md             Planner prompt template
@@ -38,8 +37,7 @@ docker/                   Docker support files
   docker-compose.yml      RabbitMQ + claude-pipeline services
   entrypoint.sh           Repo clone/pull, plugin install
   rabbitmq.conf           RabbitMQ config
-  mcp.json                MCP config for legacy worker
-  mcp-pipeline.json       MCP config for pipeline worker (adds report_result)
+  mcp-pipeline.json       MCP config for pipeline worker (exposes report_result)
   claude.json             Claude Code session config
   settings.json           Claude Code settings
 k8s/                      Kubernetes manifests (pod.yaml)
@@ -51,7 +49,7 @@ Dockerfile                Ubuntu 24.04 image with Claude Code + tooling
 
 ```bash
 uv sync --all-extras        # Install all dependencies (including TUI + dev)
-uv sync                     # Install base dependencies only (worker/watcher)
+uv sync                     # Install base dependencies only (pipeline worker/watcher)
 ruff check src tests        # Lint
 ruff format src tests       # Format
 mypy src                    # Type check

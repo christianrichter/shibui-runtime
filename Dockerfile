@@ -71,8 +71,8 @@ RUN make -C /home/richter/work/shibui/shibuihq init && \
 COPY --chown=richter:richter . /tmp/runtime-pkg/
 RUN sudo uv pip install --system --break-system-packages /tmp/runtime-pkg/ && rm -rf /tmp/runtime-pkg/
 
-# MCP configs (Claude needs file paths to these)
-COPY --chown=richter:richter docker/mcp.json docker/mcp-pipeline.json /home/richter/worker/
+# MCP config (Claude needs a file path to this)
+COPY --chown=richter:richter docker/mcp-pipeline.json /home/richter/worker/
 
 # Claude config
 COPY --chown=richter:richter docker/claude.json /home/richter/.claude.json
@@ -81,4 +81,4 @@ COPY --chown=richter:richter docker/settings.json /home/richter/.claude/settings
 WORKDIR /home/richter
 
 ENTRYPOINT ["/entrypoint.sh"]
-CMD ["python3", "-m", "shibui_runtime.worker"]
+CMD ["python3", "-m", "shibui_runtime.pipeline_worker"]
