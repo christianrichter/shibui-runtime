@@ -12,43 +12,42 @@ from pydantic import BaseModel
 class WorkflowDef:
     """Registry entry describing a workflow's stages and client-facing metadata.
 
-    Adding a new workflow = one entry in WORKFLOWS below. The TUI's slash
-    command dispatch, welcome text, and autocomplete all derive from these
-    entries — no other code changes required.
+    Adding a new workflow = one entry in WORKFLOWS below. The TUI's
+    `/workflow` command picks it up automatically via prefix match on the
+    `name` field — no other code changes required.
     """
 
     name: str
     stages: tuple[str, ...]
-    slash_command: str | None = None
     description: str = ''
     interactive: bool = False
+    requires_repo: bool = False
 
 
 WORKFLOWS: dict[str, WorkflowDef] = {
     'plan-implement-review': WorkflowDef(
         name='plan-implement-review',
         stages=('plan', 'implement', 'review'),
-        slash_command='/pipeline',
         description='Plan -> Implement -> Review with rework loop',
+        requires_repo=True,
     ),
     'brainstorm-pipeline': WorkflowDef(
         name='brainstorm-pipeline',
         stages=('chat', 'plan', 'implement', 'review'),
-        slash_command='/brainstorm',
         description='Conversational refinement, then plan/implement/review',
         interactive=True,
+        requires_repo=True,
     ),
     'direct': WorkflowDef(
         name='direct',
         stages=('execute',),
-        slash_command='/run',
         description='Single-pass execution',
     ),
     'twitter-pipeline': WorkflowDef(
         name='twitter-pipeline',
         stages=('post-tweet',),
-        slash_command='/tweet',
         description='Post a tweet via the tweet-next skill',
+        requires_repo=True,
     ),
 }
 

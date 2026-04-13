@@ -32,9 +32,15 @@ def pipeline(args: argparse.Namespace) -> None:
     if workflow not in WORKFLOWS:
         print(f'Unknown workflow: {workflow}')
         print(f'Available: {", ".join(WORKFLOWS)}')
-        return
+        sys.exit(2)
 
-    stages = WORKFLOWS[workflow].stages
+    wf = WORKFLOWS[workflow]
+    repo = getattr(args, 'repo', None)
+    if wf.requires_repo and not repo:
+        print(f"error: workflow '{workflow}' requires --repo")
+        sys.exit(2)
+
+    stages = wf.stages
     first_stage = stages[0]
 
     task_id = f'task-{coolname.generate_slug(2)}-{uuid4().hex[:8]}'
@@ -43,7 +49,7 @@ def pipeline(args: argparse.Namespace) -> None:
         workflow=workflow,
         stage=first_stage,
         original_prompt=args.message,
-        repo=getattr(args, 'repo', None),
+        repo=repo,
         max_iterations=getattr(args, 'max_iterations', DEFAULT_MAX_ITERATIONS),
     )
 

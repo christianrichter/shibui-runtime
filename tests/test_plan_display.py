@@ -15,7 +15,7 @@ from unittest.mock import patch
 import pytest
 
 from shibui_runtime.client.pipeline import show
-from shibui_runtime.client.tui import PipelineTUI
+from shibui_runtime.client.tui.format import format_stage_result
 
 # --- pipeline_worker snippet ---
 
@@ -61,13 +61,12 @@ def _make_rich_log() -> MagicMock:
 
 def test_format_stage_result_full_response():
     """Full response is written without any truncation."""
-    app = PipelineTUI.__new__(PipelineTUI)
     log = _make_rich_log()
 
     long_response = '\n'.join(f'line {i}' for i in range(100))
     data = {'response': long_response}
 
-    app._format_stage_result(log, 'plan', data)
+    format_stage_result(log, data)
 
     assert log.write.call_count >= 1
     written_text = log.written[0]
@@ -77,15 +76,14 @@ def test_format_stage_result_full_response():
 
 def test_format_stage_result_no_truncation_marker():
     """The '... (N more lines)' marker no longer appears."""
-    app = PipelineTUI.__new__(PipelineTUI)
     log = _make_rich_log()
 
     response = '\n'.join(f'line {i}' for i in range(200))
     data = {'response': response}
 
-    app._format_stage_result(log, 'plan', data)
+    format_stage_result(log, data)
 
-    all_written = ' '.join(str(w) for w in log.written)
+    all_written = ' '.join(getattr(w, 'markup', str(w)) for w in log.written)
     assert 'more lines' not in all_written
 
 
