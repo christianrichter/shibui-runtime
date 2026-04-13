@@ -334,7 +334,7 @@ class PipelineTUI(App[None]):
         if task.error:
             detail.write(Text(f'Error: {task.error}', style='bold red'))
 
-        for stage_name, result_data in task.results.items():
+        for stage_name, result_data in task.display_results().items():
             detail.write(Text(f'\n--- {stage_name} ---', style='bold'))
             self._format_stage_result(detail, stage_name, result_data)
 
@@ -447,25 +447,25 @@ class PipelineTUI(App[None]):
             task = self.pipeline_tasks.get(event.correlation_id)
             if not task:
                 # Task submitted outside TUI -- create a tracking entry
-                task = PipelineTask(
-                    task_id=event.correlation_id,
+                stub = TaskEnvelope(
+                    correlation_id=event.correlation_id,
                     workflow=event.workflow,
-                    original_prompt='(submitted externally)',
-                    current_stage=event.stage,
+                    stage=event.stage,
                     iteration=event.iteration,
-                    status='running',
+                    original_prompt='(submitted externally)',
                 )
+                task = PipelineTask(envelope=stub, status='running')
                 self.pipeline_tasks[event.correlation_id] = task
 
             if event.event_type == 'stage_started':
-                task.current_stage = event.stage
-                task.iteration = event.iteration
+                task.envelope.stage = event.stage
+                task.envelope.iteration = event.iteration
                 task.status = 'running'
             elif event.event_type == 'stage_completed':
-                task.current_stage = event.stage
-                task.iteration = event.iteration
+                task.envelope.stage = event.stage
+                task.envelope.iteration = event.iteration
                 if event.data:
-                    task.results[event.stage] = event.data
+                    task.progress_snippets[event.stage] = event.data
 
             self._refresh_task_table()
             save_pipeline_state(PIPELINE_STATE_FILE, self.pipeline_tasks)
@@ -501,8 +501,7 @@ class PipelineTUI(App[None]):
             if not task.chat_history:
                 task.chat_history.append({'role': 'user', 'content': task.original_prompt})
 
-            task.session_id = envelope.session_id
-            task.current_stage = envelope.stage
+            task.envelope = envelope
             task.awaiting_input = True
             task.status = 'running'
             task.chat_history.append(
@@ -535,20 +534,14 @@ class PipelineTUI(App[None]):
 
             task = self.pipeline_tasks.get(envelope.correlation_id)
             if not task:
-                task = PipelineTask(
-                    task_id=envelope.correlation_id,
-                    workflow=envelope.workflow,
-                    original_prompt=envelope.original_prompt,
-                    current_stage=envelope.stage,
-                    repo=envelope.repo,
-                )
+                task = PipelineTask(envelope=envelope)
                 self.pipeline_tasks[envelope.correlation_id] = task
+            else:
+                task.envelope = envelope
 
             task.status = 'complete'
             task.awaiting_input = False
             task.completed_at = datetime.now(UTC).isoformat()
-            for stage_name, sr in envelope.results.items():
-                task.results[stage_name] = sr.data
 
             self._refresh_task_table()
             save_pipeline_state(PIPELINE_STATE_FILE, self.pipeline_tasks)
@@ -567,20 +560,14 @@ class PipelineTUI(App[None]):
 
             task = self.pipeline_tasks.get(envelope.correlation_id)
             if not task:
-                task = PipelineTask(
-                    task_id=envelope.correlation_id,
-                    workflow=envelope.workflow,
-                    original_prompt=envelope.original_prompt,
-                    current_stage=envelope.stage,
-                    repo=envelope.repo,
-                )
+                task = PipelineTask(envelope=envelope)
                 self.pipeline_tasks[envelope.correlation_id] = task
+            else:
+                task.envelope = envelope
 
             task.status = 'failed'
             task.awaiting_input = False
             task.completed_at = datetime.now(UTC).isoformat()
-            for stage_name, sr in envelope.results.items():
-                task.results[stage_name] = sr.data
             # Extract error from last stage result
             last_result = envelope.results.get(envelope.stage)
             if last_result:
@@ -654,13 +641,7 @@ class PipelineTUI(App[None]):
             routing_key=f'task.{first_stage}',
         )
 
-        task = PipelineTask(
-            task_id=task_id,
-            workflow=workflow,
-            original_prompt=prompt,
-            current_stage=first_stage,
-            repo=repo,
-        )
+        task = PipelineTask(envelope=envelope)
         self.pipeline_tasks[task_id] = task
         save_pipeline_state(PIPELINE_STATE_FILE, self.pipeline_tasks)
         self._refresh_task_table()
@@ -801,16 +782,7 @@ class PipelineTUI(App[None]):
             self._emit_detail('Task not found')
             return
 
-        envelope = TaskEnvelope(
-            correlation_id=task_id,
-            workflow=task.workflow,
-            stage=task.current_stage,
-            iteration=task.iteration,
-            original_prompt=task.original_prompt,
-            user_reply=message,
-            repo=task.repo,
-            session_id=task.session_id,
-        )
+        envelope = task.envelope.model_copy(update={'user_reply': message})
 
         await self.exchange.publish(
             aio_pika.Message(
@@ -878,12 +850,14 @@ class PipelineTUI(App[None]):
             prompt += f'\n\n## Additional Context\n\n{summary}'
 
         assert self.exchange is not None
-        envelope = TaskEnvelope(
-            correlation_id=task.task_id,
-            workflow=task.workflow,
-            stage=next_stage,
-            original_prompt=prompt,
-            repo=task.repo,
+        envelope = task.envelope.model_copy(
+            update={
+                'stage': next_stage,
+                'iteration': 1,
+                'original_prompt': prompt,
+                'user_reply': None,
+                'session_id': None,
+            }
         )
         await self.exchange.publish(
             aio_pika.Message(
@@ -894,7 +868,7 @@ class PipelineTUI(App[None]):
             routing_key=f'task.{next_stage}',
         )
 
-        task.current_stage = next_stage
+        task.envelope = envelope
         task.awaiting_input = False
         task.status = 'running'
         save_pipeline_state(PIPELINE_STATE_FILE, self.pipeline_tasks)

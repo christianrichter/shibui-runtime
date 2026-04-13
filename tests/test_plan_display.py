@@ -102,18 +102,30 @@ def _make_state_file(tmp_path, tasks_data: dict) -> str:
 def _sample_tasks(task_id: str = 'task-clever-walrus-abc12345') -> dict:
     return {
         task_id: {
-            'task_id': task_id,
-            'workflow': 'plan-implement-review',
-            'original_prompt': 'add health check endpoint',
-            'current_stage': 'implement',
-            'repo': 'shibuihq',
-            'iteration': 1,
+            'envelope': {
+                'correlation_id': task_id,
+                'workflow': 'plan-implement-review',
+                'stage': 'implement',
+                'iteration': 1,
+                'max_iterations': 3,
+                'original_prompt': 'add health check endpoint',
+                'repo': 'shibuihq',
+                'session_id': None,
+                'user_reply': None,
+                'results': {
+                    'plan': {
+                        'stage': 'plan',
+                        'data': {'response': '# Implementation Plan\n\nStep 1: do A\nStep 2: do B\n' + 'detail\n' * 50},
+                        'session_id': None,
+                    }
+                },
+            },
             'status': 'running',
+            'awaiting_input': False,
+            'chat_history': [],
+            'progress_snippets': {},
             'created_at': '2026-04-05T10:00:00+00:00',
             'completed_at': None,
-            'results': {
-                'plan': {'response': '# Implementation Plan\n\nStep 1: do A\nStep 2: do B\n' + 'detail\n' * 50}
-            },
             'error': None,
         }
     }
@@ -141,7 +153,11 @@ def test_show_stage_filter(tmp_path):
     """--stage plan shows only plan results."""
     task_id = 'task-clever-walrus-abc12345'
     tasks = _sample_tasks(task_id)
-    tasks[task_id]['results']['implement'] = {'pr_url': 'https://example.com/pr/1', 'pr_number': 1}
+    tasks[task_id]['envelope']['results']['implement'] = {
+        'stage': 'implement',
+        'data': {'pr_url': 'https://example.com/pr/1', 'pr_number': 1},
+        'session_id': None,
+    }
     state_path = _make_state_file(tmp_path, tasks)
 
     args = argparse.Namespace(task_id=task_id, stage='plan')
@@ -195,8 +211,6 @@ def test_show_ambiguous_prefix(tmp_path):
         **_sample_tasks('task-clever-walrus-abc12345'),
         **_sample_tasks('task-clever-ferret-def67890'),
     }
-    # Fix second task to be distinct
-    tasks['task-clever-ferret-def67890']['task_id'] = 'task-clever-ferret-def67890'
 
     state_path = _make_state_file(tmp_path, tasks)
     args = argparse.Namespace(task_id='task-clever', stage=None)
