@@ -37,8 +37,8 @@ log = logging.getLogger('docker-bridge')
 def build_queue_stage_map() -> dict[str, str]:
     """Build mapping of queue names to stage names."""
     mapping: dict[str, str] = {}
-    for stages in WORKFLOWS.values():
-        for stage in stages:
+    for wf in WORKFLOWS.values():
+        for stage in wf.stages:
             mapping[f'{stage}.work'] = stage
     return mapping
 

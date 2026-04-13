@@ -56,6 +56,20 @@ def load_prompt(workflow: str, stage: str) -> str:
         return f.read()
 
 
+def load_reply_prompt(workflow: str, stage: str) -> str:
+    """Load the continuation prompt for a user reply to a respond verdict.
+
+    Tries workflow/stage-specific override first, falls back to the shared
+    template. Temporary: this branch goes away once build_prompt() switches
+    to jinja templates that can conditionally render on user_reply.
+    """
+    path = os.path.join(PROMPTS_DIR, workflow, f'{stage}.reply.md')
+    if not os.path.exists(path):
+        path = os.path.join(PROMPTS_DIR, '_shared', 'reply.md')
+    with open(path) as f:
+        return f.read()
+
+
 def build_prompt(envelope: TaskEnvelope) -> str:
     """Assemble the full prompt from the template and envelope context.
 
@@ -63,6 +77,10 @@ def build_prompt(envelope: TaskEnvelope) -> str:
     literal curly braces (e.g. JSON examples). If that becomes necessary,
     switch to string.Template ($var syntax) to avoid KeyError/ValueError.
     """
+    if envelope.user_reply is not None:
+        template = load_reply_prompt(envelope.workflow, envelope.stage)
+        return template.format(user_reply=envelope.user_reply)
+
     template = load_prompt(envelope.workflow, envelope.stage)
 
     # Gather context from accumulated results
@@ -272,9 +290,7 @@ async def main() -> None:
 
             # Notify: stage completed
             snippet = {
-                k: v
-                for k, v in mcp_result.items()
-                if k in ('verdict', 'summary', 'pr_url', 'pr_number', 'response')
+                k: v for k, v in mcp_result.items() if k in ('verdict', 'summary', 'pr_url', 'pr_number', 'response')
             }
             await _publish_progress(exchange, envelope, 'stage_completed', snippet)
 
