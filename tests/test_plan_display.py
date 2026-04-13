@@ -111,7 +111,9 @@ def _sample_tasks(task_id: str = 'task-clever-walrus-abc12345') -> dict:
             'status': 'running',
             'created_at': '2026-04-05T10:00:00+00:00',
             'completed_at': None,
-            'results': {'plan': {'response': '# Implementation Plan\n\nStep 1: do A\nStep 2: do B\n' + 'detail\n' * 50}},
+            'results': {
+                'plan': {'response': '# Implementation Plan\n\nStep 1: do A\nStep 2: do B\n' + 'detail\n' * 50}
+            },
             'error': None,
         }
     }

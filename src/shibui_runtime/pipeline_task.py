@@ -31,6 +31,7 @@ class PipelineTask:
     error: str | None = None
     session_id: str | None = None
     chat_history: list[dict[str, str]] = field(default_factory=list)
+    awaiting_input: bool = False
 
 
 def save_pipeline_state(path: str, tasks: dict[str, PipelineTask]) -> None:
@@ -51,6 +52,7 @@ def save_pipeline_state(path: str, tasks: dict[str, PipelineTask]) -> None:
             'error': t.error,
             'session_id': t.session_id,
             'chat_history': t.chat_history,
+            'awaiting_input': t.awaiting_input,
         }
     try:
         with open(path, 'w') as f:
@@ -85,5 +87,6 @@ def load_pipeline_state(path: str) -> dict[str, PipelineTask]:
             error=d.get('error'),
             session_id=d.get('session_id'),
             chat_history=d.get('chat_history', []),
+            awaiting_input=d.get('awaiting_input', False),
         )
     return tasks

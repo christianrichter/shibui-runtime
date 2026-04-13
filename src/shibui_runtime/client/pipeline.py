@@ -31,7 +31,7 @@ def pipeline(args: argparse.Namespace) -> None:
         print(f'Available: {", ".join(WORKFLOWS)}')
         return
 
-    stages = WORKFLOWS[workflow]
+    stages = WORKFLOWS[workflow].stages
     first_stage = stages[0]
 
     task_id = f'task-{coolname.generate_slug(2)}-{uuid4().hex[:8]}'

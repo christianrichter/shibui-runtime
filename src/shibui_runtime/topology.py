@@ -37,8 +37,8 @@ def build_queue_bindings() -> dict[str, str]:
         FAILURES_QUEUE: RK_FAILED,
         PROGRESS_QUEUE: 'pipeline.progress',
     }
-    for stages in WORKFLOWS.values():
-        for stage in stages:
+    for wf in WORKFLOWS.values():
+        for stage in wf.stages:
             bindings[f'{stage}.work'] = f'task.{stage}'
     return bindings
 

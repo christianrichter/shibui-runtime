@@ -30,7 +30,7 @@ from shibui_runtime.constants import DEFAULT_PASS
 from shibui_runtime.constants import DEFAULT_USER
 from shibui_runtime.constants import PIPELINE_STATE_FILE
 from shibui_runtime.constants import REPOS
-from shibui_runtime.constants import RK_CHAT_RESPONSE
+from shibui_runtime.constants import RK_RESPONSE_WILDCARD
 from shibui_runtime.envelope import WORKFLOWS
 from shibui_runtime.envelope import TaskEnvelope
 from shibui_runtime.management_api import get_queue_depth
@@ -44,9 +44,20 @@ from shibui_runtime.topology import declare_topology
 HISTORY_FILE = os.path.expanduser('~/.claude_repl_history')
 THINKING_QUEUE = 'claude.thinking'
 TEXT_QUEUE = 'claude.text'
-COMMANDS = ['/run ', '/pipeline ', '/brainstorm ', '/tweet ', '/submit', '/tasks', '/task ', '/prune ']
 DEPTH_POLL_INTERVAL = 5.0
 MAX_STREAM_BUFFER_SIZE = 500
+
+
+def _build_commands() -> list[str]:
+    """Build the slash-command autocomplete list from the workflow registry."""
+    cmds = {'/tasks', '/task ', '/prune ', '/advance', '/submit'}
+    for wf in WORKFLOWS.values():
+        if wf.slash_command:
+            cmds.add(wf.slash_command + ' ')
+    return sorted(cmds)
+
+
+COMMANDS = _build_commands()
 
 
 def _age_str(created_at: str | None) -> str:
@@ -67,13 +78,10 @@ def _age_str(created_at: str | None) -> str:
 
 def _stage_display(workflow: str, current_stage: str) -> str:
     """Format stage progress: plan > [implement] > review."""
-    stages = WORKFLOWS.get(workflow, [])
-    parts = []
-    for s in stages:
-        if s == current_stage:
-            parts.append(f'[{s}]')
-        else:
-            parts.append(s)
+    wf = WORKFLOWS.get(workflow)
+    if wf is None:
+        return current_stage
+    parts = [f'[{s}]' if s == current_stage else s for s in wf.stages]
     return ' > '.join(parts)
 
 
@@ -82,6 +90,7 @@ STATUS_ICONS = {
     'running': '>>>',
     'complete': ' OK',
     'failed': ' XX',
+    'awaiting': '<--',
 }
 
 
@@ -177,7 +186,6 @@ class PipelineTUI(App[None]):
         self.host = host
         self.pipeline_tasks: dict[str, PipelineTask] = {}
         self.selected_task_id: str | None = None
-        self.active_brainstorm_id: str | None = None
         self.amqp_conn: aio_pika.abc.AbstractRobustConnection | None = None
         self.channel: aio_pika.abc.AbstractChannel | None = None
         self.exchange: aio_pika.abc.AbstractExchange | None = None
@@ -230,9 +238,9 @@ class PipelineTUI(App[None]):
         await tui_progress_q.bind(self.exchange, routing_key='pipeline.progress')
         await tui_progress_q.consume(self._on_progress)
 
-        tui_chat_q = await self.channel.declare_queue('', exclusive=True, auto_delete=True)
-        await tui_chat_q.bind(self.exchange, routing_key=RK_CHAT_RESPONSE)
-        await tui_chat_q.consume(self._on_chat_response)
+        tui_response_q = await self.channel.declare_queue('', exclusive=True, auto_delete=True)
+        await tui_response_q.bind(self.exchange, routing_key=RK_RESPONSE_WILDCARD)
+        await tui_response_q.consume(self._on_response)
 
         # Thinking/text stream consumers
         thinking_q = await self.channel.declare_queue(THINKING_QUEUE, durable=True)
@@ -245,22 +253,34 @@ class PipelineTUI(App[None]):
 
         # Welcome
         self._emit_detail('Pipeline TUI (Ctrl+Q to quit)')
-        self._emit_detail('Commands: /run, /pipeline, /brainstorm, /tweet, /submit, /tasks, /task <id>, /prune [days]  |  Ctrl+D: delete task')
+        workflow_cmds = sorted({wf.slash_command for wf in WORKFLOWS.values() if wf.slash_command})
+        self._emit_detail(
+            f'Commands: {", ".join(workflow_cmds)}, /advance, /submit, /tasks, /task <id>, /prune [days]'
+            '  |  Ctrl+D: delete task'
+        )
         self._emit_detail('Prefix with #repo: #shibuihq do something')
-        workflows = ', '.join(WORKFLOWS.keys())
-        self._emit_detail(f'Workflows: {workflows}')
+        self._emit_detail('Workflows:')
+        for wf in WORKFLOWS.values():
+            cmd = wf.slash_command or '(no cmd)'
+            self._emit_detail(f'  {cmd:12}  {wf.name} — {wf.description}')
         if self.pipeline_tasks:
             self._emit_detail(f'Restored {len(self.pipeline_tasks)} task(s).')
         self.query_one('#prompt', Input).focus()
 
     # -- Table --
 
+    def _task_icon(self, t: PipelineTask) -> str:
+        """Derive the display icon for a task — awaiting_input overrides status."""
+        if t.awaiting_input and t.status == 'running':
+            return STATUS_ICONS['awaiting']
+        return STATUS_ICONS.get(t.status, '?')
+
     def _refresh_task_table(self) -> None:
         table = self.query_one('#tasks', DataTable)
         table.clear()
         for tid in sorted(self.pipeline_tasks, key=lambda t: self.pipeline_tasks[t].created_at, reverse=True):
             t = self.pipeline_tasks[tid]
-            icon = STATUS_ICONS.get(t.status, '?')
+            icon = self._task_icon(t)
             short_id = tid if len(tid) <= 30 else tid[:27] + '...'
             repo = t.repo or '-'
             stage = _stage_display(t.workflow, t.current_stage)
@@ -273,6 +293,7 @@ class PipelineTUI(App[None]):
             self.selected_task_id = event.row_key.value
             self._refresh_stream_pane()
             self._show_task_detail(self.selected_task_id)
+            self._update_prompt_placeholder()
 
     def action_delete_task(self) -> None:
         """Delete the task at the current DataTable cursor position."""
@@ -333,7 +354,12 @@ class PipelineTUI(App[None]):
             log.write(f'PR #{data["pr_number"]}')
         if 'verdict' in data:
             verdict = data['verdict']
-            style = {'complete': 'bold green', 'prev': 'bold yellow', 'fail': 'bold red'}.get(verdict, '')
+            style = {
+                'complete': 'bold green',
+                'prev': 'bold yellow',
+                'fail': 'bold red',
+                'respond': 'bold cyan',
+            }.get(verdict, '')
             log.write(Text(f'Verdict: {verdict}', style=style))
         if 'summary' in data:
             log.write(Markdown(data['summary']))
@@ -375,11 +401,13 @@ class PipelineTUI(App[None]):
 
     def _update_prompt_placeholder(self) -> None:
         inp = self.query_one('#prompt', Input)
-        if self.active_brainstorm_id:
-            short = self.active_brainstorm_id[:20]
-            inp.placeholder = f'> (brainstorm: {short}) '
-        else:
-            inp.placeholder = '> '
+        if self.selected_task_id:
+            t = self.pipeline_tasks.get(self.selected_task_id)
+            if t and t.awaiting_input:
+                short = self.selected_task_id[:20]
+                inp.placeholder = f'> (reply to {short} @{t.current_stage}) '
+                return
+        inp.placeholder = '> '
 
     # -- Queue consumers --
 
@@ -451,7 +479,8 @@ class PipelineTUI(App[None]):
             if self.selected_task_id == event.correlation_id:
                 self._show_task_detail(event.correlation_id)
 
-    async def _on_chat_response(self, msg: aio_pika.abc.AbstractIncomingMessage) -> None:
+    async def _on_response(self, msg: aio_pika.abc.AbstractIncomingMessage) -> None:
+        """Handle a respond-verdict envelope from any stage (task.*.response)."""
         async with msg.process():
             try:
                 envelope = TaskEnvelope.model_validate_json(msg.body)
@@ -462,23 +491,39 @@ class PipelineTUI(App[None]):
             if not task:
                 return
 
+            stage_result = envelope.results.get(envelope.stage)
             response_text = ''
-            chat_result = envelope.results.get('chat')
-            if chat_result:
-                response_text = chat_result.data.get('response', '')
+            if stage_result:
+                response_text = stage_result.data.get('response') or ''
+            if not response_text:
+                response_text = '(empty response)'
+
+            if not task.chat_history:
+                task.chat_history.append({'role': 'user', 'content': task.original_prompt})
 
             task.session_id = envelope.session_id
+            task.current_stage = envelope.stage
+            task.awaiting_input = True
             task.status = 'running'
-            task.chat_history.append({'role': 'assistant', 'content': response_text})
+            task.chat_history.append(
+                {
+                    'role': 'assistant',
+                    'stage': envelope.stage,
+                    'content': response_text,
+                }
+            )
             save_pipeline_state(PIPELINE_STATE_FILE, self.pipeline_tasks)
+            self._refresh_task_table()
 
-            # Display response in stream pane if this is the selected task
             if self.selected_task_id == envelope.correlation_id:
                 stream = self.query_one('#stream', RichLog)
-                stream.write(Text('\nClaude:', style='bold'))
+                stream.write(Text(f'\nClaude ({envelope.stage}):', style='bold'))
                 stream.write(Markdown(response_text))
 
-            self._emit_detail(f'[{envelope.correlation_id[:20]}] chat response received')
+            self._emit_detail(
+                f'[{envelope.correlation_id[:20]}] {envelope.stage} awaiting reply — '
+                'type a message + Enter, or /advance'
+            )
             self._update_prompt_placeholder()
 
     async def _on_result(self, msg: aio_pika.abc.AbstractIncomingMessage) -> None:
@@ -500,6 +545,7 @@ class PipelineTUI(App[None]):
                 self.pipeline_tasks[envelope.correlation_id] = task
 
             task.status = 'complete'
+            task.awaiting_input = False
             task.completed_at = datetime.now(UTC).isoformat()
             for stage_name, sr in envelope.results.items():
                 task.results[stage_name] = sr.data
@@ -510,6 +556,7 @@ class PipelineTUI(App[None]):
 
             if self.selected_task_id == envelope.correlation_id:
                 self._show_task_detail(envelope.correlation_id)
+                self._update_prompt_placeholder()
 
     async def _on_failure(self, msg: aio_pika.abc.AbstractIncomingMessage) -> None:
         async with msg.process():
@@ -530,6 +577,7 @@ class PipelineTUI(App[None]):
                 self.pipeline_tasks[envelope.correlation_id] = task
 
             task.status = 'failed'
+            task.awaiting_input = False
             task.completed_at = datetime.now(UTC).isoformat()
             for stage_name, sr in envelope.results.items():
                 task.results[stage_name] = sr.data
@@ -544,6 +592,7 @@ class PipelineTUI(App[None]):
 
             if self.selected_task_id == envelope.correlation_id:
                 self._show_task_detail(envelope.correlation_id)
+                self._update_prompt_placeholder()
 
     # -- Queue depth polling --
 
@@ -584,8 +633,7 @@ class PipelineTUI(App[None]):
             self._emit_detail(f'Unknown workflow: {workflow}. Available: {", ".join(WORKFLOWS)}')
             return ''
 
-        stages = WORKFLOWS[workflow]
-        first_stage = stages[0]
+        first_stage = WORKFLOWS[workflow].stages[0]
         task_id = f'task-{coolname.generate_slug(2)}-{uuid4().hex[:8]}'
 
         envelope = TaskEnvelope(
@@ -650,47 +698,36 @@ class PipelineTUI(App[None]):
                 self._emit_detail(f'No task matching: {task_id}')
             return
 
-        # /brainstorm <message> [--repo <repo>]
-        m = re.match(r'^/brainstorm\s+(.+)', line, re.DOTALL)
-        if m:
-            prompt, repo = self._parse_repo_flag(m.group(1))
-            task_id = await self._start_brainstorm(prompt, repo=repo)
-            if task_id:
-                self._emit_detail(f'Brainstorm started: {task_id}')
+        # /advance [summary] — move the selected awaiting-input task to its next stage.
+        # /submit is kept as an alias for the old brainstorm workflow.
+        if line in ('/advance', '/submit') or line.startswith('/advance ') or line.startswith('/submit '):
+            parts = line.split(' ', 1)
+            summary = parts[1].strip() if len(parts) > 1 else None
+            await self._advance_selected_task(summary)
             return
 
-        # /submit [summary message]
-        if line == '/submit' or line.startswith('/submit '):
-            summary = line[len('/submit'):].strip() or None
-            await self._submit_brainstorm(summary)
-            return
-
-        # /run <message> [--repo <repo>]
-        m = re.match(r'^/run\s+(.+)', line, re.DOTALL)
-        if m:
-            prompt, repo = self._parse_repo_flag(m.group(1))
-            task_id = await self._submit_task(prompt, workflow='direct', repo=repo)
-            if task_id:
-                self._emit_detail(f'Submitted: {task_id} (direct)')
-            return
-
-        # /pipeline <message> [--repo <repo>]
-        m = re.match(r'^/pipeline\s+(.+)', line, re.DOTALL)
-        if m:
-            prompt, repo = self._parse_repo_flag(m.group(1))
-            task_id = await self._submit_task(prompt, workflow='plan-implement-review', repo=repo)
-            if task_id:
-                self._emit_detail(f'Submitted: {task_id} (plan-implement-review)')
-            return
-
-        # /tweet <message> [--repo <repo>]
-        m = re.match(r'^/tweet\s+(.+)', line, re.DOTALL)
-        if m:
-            prompt, repo = self._parse_repo_flag(m.group(1))
-            task_id = await self._submit_task(prompt, workflow='twitter-pipeline', repo=repo)
-            if task_id:
-                self._emit_detail(f'Submitted: {task_id} (twitter-pipeline)')
-            return
+        # Workflow slash commands — driven from the WORKFLOWS registry.
+        for wf in WORKFLOWS.values():
+            if not wf.slash_command:
+                continue
+            if line == wf.slash_command or line.startswith(wf.slash_command + ' '):
+                body = line[len(wf.slash_command) :].strip()
+                if not body:
+                    self._emit_detail(f'Usage: {wf.slash_command} <message> [--repo X]')
+                    return
+                prompt, repo = self._parse_repo_flag(body)
+                task_id = await self._submit_task(prompt, workflow=wf.name, repo=repo)
+                if task_id:
+                    self._emit_detail(f'Submitted: {task_id} ({wf.name})')
+                    if wf.interactive:
+                        t = self.pipeline_tasks[task_id]
+                        t.chat_history.append({'role': 'user', 'content': prompt})
+                        t.status = 'running'
+                        save_pipeline_state(PIPELINE_STATE_FILE, self.pipeline_tasks)
+                        self.selected_task_id = task_id
+                        self._refresh_stream_pane()
+                        self._update_prompt_placeholder()
+                return
 
         if line.startswith('/prune'):
             parts = line.split()
@@ -739,78 +776,38 @@ class PipelineTUI(App[None]):
             self._emit_detail(f'Unknown command: {line}')
             return
 
-        # Plain text -> active brainstorm follow-up, or direct workflow
-        if self.active_brainstorm_id:
-            await self._send_brainstorm_message(line)
-            return
+        # Plain text -> reply to selected awaiting-input task, or direct workflow
+        if self.selected_task_id:
+            selected = self.pipeline_tasks.get(self.selected_task_id)
+            if selected and selected.awaiting_input:
+                await self._reply_to_task(self.selected_task_id, line)
+                return
 
         task_id = await self._submit_task(line, workflow='direct')
         if task_id:
             self._emit_detail(f'Submitted: {task_id} (direct)')
 
-    async def _start_brainstorm(
-        self,
-        prompt: str,
-        repo: str | None = None,
-    ) -> str:
-        """Start a new brainstorm session."""
-        import coolname
+    async def _reply_to_task(self, task_id: str, message: str) -> None:
+        """Send a user reply to a task that is awaiting input.
 
+        Publishes a new envelope back to the task's current stage with
+        ``user_reply`` set. The worker resumes the session and renders the
+        reply template instead of the normal stage prompt.
+        """
         assert self.exchange is not None
 
-        task_id = f'task-{coolname.generate_slug(2)}-{uuid4().hex[:8]}'
-        envelope = TaskEnvelope(
-            correlation_id=task_id,
-            workflow='brainstorm-pipeline',
-            stage='chat',
-            original_prompt=prompt,
-            repo=repo,
-        )
-
-        await self.exchange.publish(
-            aio_pika.Message(
-                body=envelope.model_dump_json().encode(),
-                content_type='application/json',
-                correlation_id=task_id,
-            ),
-            routing_key='task.chat',
-        )
-
-        task = PipelineTask(
-            task_id=task_id,
-            workflow='brainstorm-pipeline',
-            original_prompt=prompt,
-            current_stage='chat',
-            repo=repo,
-            status='running',
-            chat_history=[{'role': 'user', 'content': prompt}],
-        )
-        self.pipeline_tasks[task_id] = task
-        self.active_brainstorm_id = task_id
-        self.selected_task_id = task_id
-        save_pipeline_state(PIPELINE_STATE_FILE, self.pipeline_tasks)
-        self._refresh_task_table()
-        self._refresh_stream_pane()
-        self._update_prompt_placeholder()
-        return task_id
-
-    async def _send_brainstorm_message(self, message: str) -> None:
-        """Send a follow-up message to the active brainstorm session."""
-        assert self.exchange is not None
-        assert self.active_brainstorm_id is not None
-
-        task = self.pipeline_tasks.get(self.active_brainstorm_id)
+        task = self.pipeline_tasks.get(task_id)
         if not task:
-            self._emit_detail('Brainstorm task not found')
-            self.active_brainstorm_id = None
-            self._update_prompt_placeholder()
+            self._emit_detail('Task not found')
             return
 
         envelope = TaskEnvelope(
-            correlation_id=self.active_brainstorm_id,
-            workflow='brainstorm-pipeline',
-            stage='chat',
-            original_prompt=message,
+            correlation_id=task_id,
+            workflow=task.workflow,
+            stage=task.current_stage,
+            iteration=task.iteration,
+            original_prompt=task.original_prompt,
+            user_reply=message,
             repo=task.repo,
             session_id=task.session_id,
         )
@@ -819,72 +816,92 @@ class PipelineTUI(App[None]):
             aio_pika.Message(
                 body=envelope.model_dump_json().encode(),
                 content_type='application/json',
-                correlation_id=self.active_brainstorm_id,
+                correlation_id=task_id,
             ),
-            routing_key='task.chat',
+            routing_key=f'task.{task.current_stage}',
         )
 
         task.chat_history.append({'role': 'user', 'content': message})
-        save_pipeline_state(PIPELINE_STATE_FILE, self.pipeline_tasks)
-
-        # Show the user message in the stream pane
-        if self.selected_task_id == self.active_brainstorm_id:
-            stream = self.query_one('#stream', RichLog)
-            stream.write(Text(f'\nYou: {message}', style='bold'))
-
-        self._emit_detail(f'[{self.active_brainstorm_id[:20]}] message sent')
-
-    async def _submit_brainstorm(self, summary: str | None = None) -> None:
-        """Transition the active brainstorm to pipeline mode (plan stage)."""
-        if not self.active_brainstorm_id:
-            self._emit_detail('No active brainstorm session. Use /brainstorm first.')
-            return
-
-        assert self.exchange is not None
-
-        task = self.pipeline_tasks.get(self.active_brainstorm_id)
-        if not task:
-            self._emit_detail('Brainstorm task not found')
-            self.active_brainstorm_id = None
-            self._update_prompt_placeholder()
-            return
-
-        # Format chat history into the prompt so the plan stage gets
-        # brainstorm context as text (no session resume — plan starts fresh)
-        parts = []
-        for entry in task.chat_history:
-            role = 'User' if entry['role'] == 'user' else 'Claude'
-            parts.append(f'{role}: {entry["content"]}')
-        brainstorm_context = '\n\n'.join(parts)
-        prompt = f'{task.original_prompt}\n\n## Brainstorm Discussion\n\n{brainstorm_context}'
-        if summary:
-            prompt += f'\n\n## Additional Context\n\n{summary}'
-
-        envelope = TaskEnvelope(
-            correlation_id=self.active_brainstorm_id,
-            workflow='brainstorm-pipeline',
-            stage='plan',
-            original_prompt=prompt,
-            repo=task.repo,
-        )
-
-        await self.exchange.publish(
-            aio_pika.Message(
-                body=envelope.model_dump_json().encode(),
-                content_type='application/json',
-                correlation_id=self.active_brainstorm_id,
-            ),
-            routing_key='task.plan',
-        )
-
-        task.current_stage = 'plan'
+        task.awaiting_input = False
         task.status = 'running'
         save_pipeline_state(PIPELINE_STATE_FILE, self.pipeline_tasks)
         self._refresh_task_table()
 
-        self._emit_detail(f'Brainstorm submitted to pipeline: {self.active_brainstorm_id}')
-        self.active_brainstorm_id = None
+        if self.selected_task_id == task_id:
+            stream = self.query_one('#stream', RichLog)
+            stream.write(Text(f'\nYou: {message}', style='bold'))
+
+        self._emit_detail(f'[{task_id[:20]}] reply sent to {task.current_stage}')
         self._update_prompt_placeholder()
+
+    async def _advance_selected_task(self, summary: str | None = None) -> None:
+        """Advance the selected awaiting-input task to its next workflow stage.
+
+        Packages the conversation history into the prompt so the next stage
+        has full context (no session resume — the next stage starts fresh).
+        """
+        if not self.selected_task_id:
+            self._emit_detail('No task selected. Click a task in the table first.')
+            return
+
+        task = self.pipeline_tasks.get(self.selected_task_id)
+        if not task:
+            self._emit_detail('Selected task not found')
+            return
+        if not task.awaiting_input:
+            self._emit_detail('Selected task is not awaiting input.')
+            return
+
+        wf = WORKFLOWS.get(task.workflow)
+        if not wf:
+            self._emit_detail(f'Unknown workflow: {task.workflow}')
+            return
+        try:
+            idx = wf.stages.index(task.current_stage)
+        except ValueError:
+            self._emit_detail(f'Stage {task.current_stage} not in workflow {wf.name}')
+            return
+        if idx + 1 >= len(wf.stages):
+            self._emit_detail('Task already at last stage; cannot advance.')
+            return
+        next_stage = wf.stages[idx + 1]
+
+        # Package conversation history into the prompt. Next stage starts fresh
+        # (no session resume) so everything it needs to know must be in the text.
+        parts = []
+        for entry in task.chat_history:
+            role = 'User' if entry.get('role') == 'user' else f'Claude ({entry.get("stage", "")})'
+            parts.append(f'{role}: {entry.get("content", "")}')
+        context = '\n\n'.join(parts)
+        prompt = f'{task.original_prompt}\n\n## Conversation\n\n{context}' if context else task.original_prompt
+        if summary:
+            prompt += f'\n\n## Additional Context\n\n{summary}'
+
+        assert self.exchange is not None
+        envelope = TaskEnvelope(
+            correlation_id=task.task_id,
+            workflow=task.workflow,
+            stage=next_stage,
+            original_prompt=prompt,
+            repo=task.repo,
+        )
+        await self.exchange.publish(
+            aio_pika.Message(
+                body=envelope.model_dump_json().encode(),
+                content_type='application/json',
+                correlation_id=task.task_id,
+            ),
+            routing_key=f'task.{next_stage}',
+        )
+
+        task.current_stage = next_stage
+        task.awaiting_input = False
+        task.status = 'running'
+        save_pipeline_state(PIPELINE_STATE_FILE, self.pipeline_tasks)
+        self._refresh_task_table()
+        self._update_prompt_placeholder()
+
+        self._emit_detail(f'[{task.task_id[:20]}] advanced to {next_stage}')
 
     @staticmethod
     def _parse_repo_flag(text: str) -> tuple[str, str | None]:

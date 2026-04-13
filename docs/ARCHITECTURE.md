@@ -4,17 +4,35 @@ The pipeline system is built from composable primitives: workflows, stages, verd
 
 ## Workflows
 
-A workflow is an ordered list of stage names. Defined in `src/shibui_runtime/envelope.py`:
+A workflow is a named, ordered list of stage names plus client-facing metadata. Defined in `src/shibui_runtime/envelope.py`:
 
 ```python
-WORKFLOWS = {
-    'plan-implement-review': ['plan', 'implement', 'review'],
-    'brainstorm-pipeline':   ['chat', 'plan', 'implement', 'review'],
-    'direct':                ['execute'],
+@dataclass(frozen=True)
+class WorkflowDef:
+    name: str
+    stages: tuple[str, ...]
+    slash_command: str | None = None   # e.g. '/pipeline' — auto-registered in the TUI
+    description: str = ''
+    interactive: bool = False           # first stage expects a user dialog (e.g. brainstorm)
+
+WORKFLOWS: dict[str, WorkflowDef] = {
+    'plan-implement-review': WorkflowDef(
+        name='plan-implement-review',
+        stages=('plan', 'implement', 'review'),
+        slash_command='/pipeline',
+    ),
+    'brainstorm-pipeline': WorkflowDef(
+        name='brainstorm-pipeline',
+        stages=('chat', 'plan', 'implement', 'review'),
+        slash_command='/brainstorm',
+        interactive=True,
+    ),
+    'direct': WorkflowDef(name='direct', stages=('execute',), slash_command='/run'),
+    'twitter-pipeline': WorkflowDef(name='twitter-pipeline', stages=('post-tweet',), slash_command='/tweet'),
 }
 ```
 
-Adding a workflow = new entry here + prompt files for any novel stages. Shared stages (like `plan`, `implement`, `review`) fall back to existing templates automatically.
+Adding a workflow = new entry here + prompt files for any novel stages. The TUI's autocomplete, welcome text, and dispatch loop are driven from this registry — no TUI code changes required. Shared stages (like `plan`, `implement`, `review`) fall back to existing templates automatically.
 
 ## Stages
 
@@ -44,9 +62,11 @@ A verdict is a routing decision returned by Claude via `report_result(verdict=..
 | `complete` | `task.complete` | Terminal success -> `results.queue` |
 | `fail` | `task.failed` | Terminal failure -> `failures.queue` |
 | `prev` | `task.{prev_stage}` | Rework loop: `iteration++`, fails if `max_iterations` reached |
-| `respond` | `task.{stage}.response` | Conversational reply back to TUI (not to another worker) |
+| `respond` | `task.{stage}.response` | Conversational reply back to the TUI — any stage can use this |
 
-Stages don't need to return a verdict. Plan and implement stages typically omit it (advance automatically). Review uses `complete`/`prev`/`fail`. Chat uses `respond`.
+Stages don't need to return a verdict. Plan and implement stages typically omit it (advance automatically). Review uses `complete`/`prev`/`fail` — or `respond` when the reviewer wants to ask a clarifying question. Chat uses `respond`.
+
+The `respond` verdict is a generic bidirectional checkpoint: when a stage emits it, the worker publishes the envelope to `task.{stage}.response`, the TUI displays the response, and the user can either type a reply (which the TUI re-publishes to `task.{stage}` with `user_reply` set and the session resumed) or call `/advance` to package the conversation and move on to the next stage.
 
 ## report_result fields
 
@@ -96,17 +116,17 @@ Review: verdict='prev', issues=[...]
   -> claude --resume <session_id> (with review feedback in prompt)
 ```
 
-**Chat continuation** — After each chat run, the worker sets `envelope.session_id` to the session from that run. The TUI receives the response via `task.chat.response`, stores the session ID on the task, and passes it back on the next message. The worker falls through to the envelope-level session when `iteration == 1`.
+**Respond continuation** — After any stage run that emits `verdict='respond'`, the worker sets `envelope.session_id` to the session from that run and routes to `task.{stage}.response`. The TUI (bound to wildcard `task.*.response`) stores the session ID on the task, marks it `awaiting_input=True`, and displays the response. The user can then type a reply: the TUI re-publishes an envelope to `task.{stage}` with `user_reply` set and the session ID preserved. The worker detects `user_reply` and loads a minimal reply template (`prompts/_shared/reply.md`) instead of the full stage prompt — Claude has the full prior context via `--resume`.
 
 ```
-Chat worker runs -> sets envelope.session_id
-  -> routes to task.chat.response -> TUI receives, stores task.session_id
-  -> user types next message -> TUI creates envelope with session_id=task.session_id
-  -> worker: iteration==1, no stage-result session -> uses envelope.session_id
+Stage worker runs -> emits respond -> sets envelope.session_id
+  -> routes to task.{stage}.response -> TUI receives, stores task.session_id
+  -> user types next message -> TUI creates envelope with user_reply + session_id
+  -> worker: user_reply set -> loads reply template (not stage template)
   -> claude --resume <session_id> (conversation continues)
 ```
 
-The priority logic in `pipeline_worker.py`: check for a stage-result session first (rework case), then fall back to envelope-level session (chat case). These are semantically different sources but the same resume mechanism.
+The priority logic in `pipeline_worker.py`: check for a stage-result session first (rework case), then fall back to envelope-level session (respond case). These are semantically different sources but the same resume mechanism.
 
 ## RabbitMQ topology
 
@@ -123,7 +143,7 @@ Work queues are auto-generated from `WORKFLOWS` in `topology.py`:
 
 Work queues have a 1-hour TTL and dead-letter to `agent.dlx`.
 
-Response routing keys like `task.chat.response` are consumed directly by the TUI (exclusive queues), not through persistent work queues.
+Response routing keys like `task.chat.response`, `task.review.response`, etc. are consumed directly by the TUI via an exclusive queue bound to the wildcard `task.*.response`, not through persistent work queues. Any stage that emits `verdict='respond'` is captured by this single binding.
 
 ## Flow diagram
 
@@ -161,10 +181,10 @@ Next worker picks up from {next_stage}.work
 
 ## Adding a new workflow
 
-1. Add entry to `WORKFLOWS` in `envelope.py`
+1. Add a `WorkflowDef` entry to `WORKFLOWS` in `envelope.py` (set `slash_command` so the TUI picks it up automatically)
 2. Create prompt templates in `prompts/{workflow}/` for novel stages (shared stages use fallback)
-3. Rebuild Docker image -- queues, bindings, and watcher polling are auto-generated
-4. Submit: `srt pipeline "task" --workflow {name}`
+3. Rebuild Docker image -- queues, bindings, watcher polling, TUI autocomplete, and dispatch are all auto-generated
+4. Submit: `srt pipeline "task" --workflow {name}` or use the slash command in the TUI
 
 If the new workflow's stages produce novel output fields, `build_prompt()` in `pipeline_worker.py` may need updating to extract them as template variables for downstream stages.
 

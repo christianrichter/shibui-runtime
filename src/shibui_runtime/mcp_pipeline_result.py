@@ -32,9 +32,6 @@ def report_result(
 
     Pass the fields relevant to your stage:
 
-    Chat stage:
-        report_result(response="your conversational response...", verdict="respond")
-
     Plan stage:
         report_result(response="the implementation plan...")
 
@@ -47,6 +44,15 @@ def report_result(
 
     Execute stage:
         report_result(response="Completed: ...", summary="short description")
+
+    Conversational response (any stage):
+        report_result(response="your message to the user...", verdict="respond")
+
+        Returns control to the user and waits for a reply. The user's reply is
+        routed back to this same stage with a resumed session. Use this when
+        you need clarification before continuing — review stages can ask
+        questions, plan stages can confirm assumptions, etc. Chat stages in
+        brainstorm-pipeline use respond by default.
     """
     data = {
         k: v
