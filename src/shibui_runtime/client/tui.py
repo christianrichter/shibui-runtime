@@ -44,7 +44,7 @@ from shibui_runtime.topology import declare_topology
 HISTORY_FILE = os.path.expanduser('~/.claude_repl_history')
 THINKING_QUEUE = 'claude.thinking'
 TEXT_QUEUE = 'claude.text'
-COMMANDS = ['/run ', '/pipeline ', '/brainstorm ', '/submit', '/tasks', '/task ', '/prune ']
+COMMANDS = ['/run ', '/pipeline ', '/brainstorm ', '/tweet ', '/submit', '/tasks', '/task ', '/prune ']
 DEPTH_POLL_INTERVAL = 5.0
 MAX_STREAM_BUFFER_SIZE = 500
 
@@ -245,7 +245,7 @@ class PipelineTUI(App[None]):
 
         # Welcome
         self._emit_detail('Pipeline TUI (Ctrl+Q to quit)')
-        self._emit_detail('Commands: /run, /pipeline, /brainstorm, /submit, /tasks, /task <id>, /prune [days]  |  Ctrl+D: delete task')
+        self._emit_detail('Commands: /run, /pipeline, /brainstorm, /tweet, /submit, /tasks, /task <id>, /prune [days]  |  Ctrl+D: delete task')
         self._emit_detail('Prefix with #repo: #shibuihq do something')
         workflows = ', '.join(WORKFLOWS.keys())
         self._emit_detail(f'Workflows: {workflows}')
@@ -683,6 +683,15 @@ class PipelineTUI(App[None]):
                 self._emit_detail(f'Submitted: {task_id} (plan-implement-review)')
             return
 
+        # /tweet <message> [--repo <repo>]
+        m = re.match(r'^/tweet\s+(.+)', line, re.DOTALL)
+        if m:
+            prompt, repo = self._parse_repo_flag(m.group(1))
+            task_id = await self._submit_task(prompt, workflow='twitter-pipeline', repo=repo)
+            if task_id:
+                self._emit_detail(f'Submitted: {task_id} (twitter-pipeline)')
+            return
+
         if line.startswith('/prune'):
             parts = line.split()
             try:
@@ -885,9 +894,9 @@ class PipelineTUI(App[None]):
             repo = m.group(1)
             prompt = text[: m.start()].strip() + ' ' + text[m.end() :].strip()
             return prompt.strip(), repo
-        m = re.match(r'^#([\w-]+)\s+(.+)', text, re.DOTALL)
+        m = re.match(r'^#([\w-]+)(?:\s+(.+))?$', text, re.DOTALL)
         if m and m.group(1) in REPOS:
-            return m.group(2).strip(), m.group(1)
+            return (m.group(2) or '').strip(), m.group(1)
         return text.strip(), None
 
     # -- Input handling --
