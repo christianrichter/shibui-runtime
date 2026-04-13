@@ -1,0 +1,394 @@
+"""Tests for the tui/ subpackage.
+
+Covers:
+- Pure helpers in tui.format (age_str, stage_display)
+- Pure helper in tui.commands (parse_repo_flag)
+- Command router tui.commands.dispatch (routing branches + state transitions)
+- Stage-advance state machine tui.commands.advance_selected_task (edge cases + happy path)
+- External-task stub creation branch in tui.messages.on_progress
+
+Widget rendering (app.py display methods), Textual-glue (widgets.py),
+and trivial buffer-append handlers (on_thinking_msg, on_text_msg) are
+intentionally not covered — see plans/fluffy-prancing-ember.md.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC
+from datetime import datetime
+from datetime import timedelta
+from unittest.mock import AsyncMock
+from unittest.mock import MagicMock
+
+import pytest
+
+from shibui_runtime.client.pipeline_task import PipelineTask
+from shibui_runtime.client.tui import commands
+from shibui_runtime.client.tui import messages
+from shibui_runtime.client.tui.format import age_str
+from shibui_runtime.client.tui.format import stage_display
+from shibui_runtime.common.envelope import TaskEnvelope
+from shibui_runtime.common.progress import ProgressEvent
+
+# ---------------------------------------------------------------------------
+# Fixtures
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def _isolate_state_file(tmp_path, monkeypatch):
+    """Redirect PIPELINE_STATE_FILE writes into tmp_path for every test.
+
+    Both tui.commands and tui.messages import the constant directly, so
+    each module's reference needs to be patched.
+    """
+    state_path = str(tmp_path / 'pipeline_state.json')
+    monkeypatch.setattr('shibui_runtime.client.tui.commands.PIPELINE_STATE_FILE', state_path)
+    monkeypatch.setattr('shibui_runtime.client.tui.messages.PIPELINE_STATE_FILE', state_path)
+
+
+# ---------------------------------------------------------------------------
+# Tier 1 — pure functions
+# ---------------------------------------------------------------------------
+
+# --- format.age_str ---
+
+
+def test_age_str_just_now():
+    """An ISO timestamp created moments ago renders as 'just now'."""
+    ts = datetime.now(UTC).isoformat()
+    assert age_str(ts) == 'just now'
+
+
+def test_age_str_hours():
+    """Same-day timestamps render as 'Nh ago'."""
+    ts = (datetime.now(UTC) - timedelta(hours=3)).isoformat()
+    assert age_str(ts) == '3h ago'
+
+
+def test_age_str_days():
+    """Multi-day timestamps render as 'Nd ago'."""
+    ts = (datetime.now(UTC) - timedelta(days=5)).isoformat()
+    assert age_str(ts) == '5d ago'
+
+
+def test_age_str_none_or_malformed():
+    """None and unparseable strings return 'unknown'."""
+    assert age_str(None) == 'unknown'
+    assert age_str('not-a-date') == 'unknown'
+
+
+# --- format.stage_display ---
+
+
+def test_stage_display_known_workflow():
+    """Known workflow brackets the current stage between the siblings."""
+    assert stage_display('plan-implement-review', 'implement') == 'plan > [implement] > review'
+
+
+def test_stage_display_unknown_workflow():
+    """Unknown workflow falls back to the raw current stage."""
+    assert stage_display('nonexistent', 'plan') == 'plan'
+
+
+# --- commands.parse_repo_flag ---
+
+
+def test_parse_repo_flag_with_flag():
+    """`--repo X` is extracted and stripped from the prompt."""
+    prompt, repo = commands.parse_repo_flag('do something --repo shibuihq')
+    assert repo == 'shibuihq'
+    assert prompt == 'do something'
+
+
+def test_parse_repo_flag_with_hash():
+    """`#repo message` form assigns repo and strips the prefix."""
+    prompt, repo = commands.parse_repo_flag('#shibuihq add health check')
+    assert repo == 'shibuihq'
+    assert prompt == 'add health check'
+
+
+def test_parse_repo_flag_hash_not_in_repos():
+    """`#unknown` is left in the prompt — only known repos are extracted."""
+    prompt, repo = commands.parse_repo_flag('#nonexistent do something')
+    assert repo is None
+    assert '#nonexistent' in prompt
+
+
+def test_parse_repo_flag_plain_text():
+    """Plain text without markers returns the input unchanged and repo None."""
+    prompt, repo = commands.parse_repo_flag('just a plain prompt')
+    assert prompt == 'just a plain prompt'
+    assert repo is None
+
+
+# ---------------------------------------------------------------------------
+# Tier 2 — FakeApp stub for dispatch & advance tests
+# ---------------------------------------------------------------------------
+
+
+class FakeApp:
+    """Minimal stub exposing the attrs tui.commands / tui.messages touch.
+
+    This works because the free-function split means the module-level
+    handlers take `app` as a parameter — we don't need a real PipelineTUI
+    or a Textual widget tree.
+    """
+
+    def __init__(self):
+        self.pipeline_tasks: dict[str, PipelineTask] = {}
+        self.selected_task_id: str | None = None
+        self.task_stream_buffers: dict[str, list] = {}
+        self.exchange = AsyncMock()
+        self.emitted: list = []
+
+    def _emit_detail(self, msg):
+        self.emitted.append(msg)
+
+    def _refresh_task_table(self):
+        pass
+
+    def _refresh_stream_pane(self):
+        pass
+
+    def _show_task_detail(self, task_id):
+        pass
+
+    def _update_prompt_placeholder(self):
+        pass
+
+    def query_one(self, *args, **kwargs):
+        return MagicMock()
+
+
+def _emitted_text(app: FakeApp) -> str:
+    """Join all emitted messages into one string for substring assertions."""
+    return '\n'.join(str(m) for m in app.emitted)
+
+
+def _make_task(
+    task_id: str = 'task-abc-123',
+    workflow: str = 'plan-implement-review',
+    stage: str = 'plan',
+    awaiting: bool = False,
+) -> PipelineTask:
+    envelope = TaskEnvelope(
+        correlation_id=task_id,
+        workflow=workflow,
+        stage=stage,
+        original_prompt='do something',
+    )
+    return PipelineTask(envelope=envelope, status='running', awaiting_input=awaiting)
+
+
+# --- commands.dispatch — routing branches ---
+
+
+async def test_dispatch_tasks_empty():
+    """/tasks on an empty registry emits a 'No tasks' notice."""
+    app = FakeApp()
+    await commands.dispatch(app, '/tasks')
+    assert 'No tasks' in _emitted_text(app)
+
+
+async def test_dispatch_task_prefix_unique_match():
+    """/task <prefix> with one match selects that task."""
+    app = FakeApp()
+    app.pipeline_tasks['task-alpha-111'] = _make_task('task-alpha-111')
+    await commands.dispatch(app, '/task task-alp')
+    assert app.selected_task_id == 'task-alpha-111'
+
+
+async def test_dispatch_task_prefix_ambiguous():
+    """/task <prefix> with multiple matches reports ambiguity and selects nothing."""
+    app = FakeApp()
+    app.pipeline_tasks['task-alpha-111'] = _make_task('task-alpha-111')
+    app.pipeline_tasks['task-alpha-222'] = _make_task('task-alpha-222')
+    await commands.dispatch(app, '/task task-alpha')
+    assert 'Ambiguous' in _emitted_text(app)
+    assert app.selected_task_id is None
+
+
+async def test_dispatch_task_prefix_no_match():
+    """/task <prefix> with zero matches emits 'No task matching'."""
+    app = FakeApp()
+    await commands.dispatch(app, '/task task-xyz')
+    assert 'No task matching' in _emitted_text(app)
+
+
+async def test_dispatch_workflow_slash_command():
+    """/pipeline <prompt> --repo X submits a task to the first stage."""
+    app = FakeApp()
+    await commands.dispatch(app, '/pipeline add health check --repo shibuihq')
+
+    assert app.exchange.publish.await_count == 1
+    assert len(app.pipeline_tasks) == 1
+    task = next(iter(app.pipeline_tasks.values()))
+    assert task.workflow == 'plan-implement-review'
+    assert task.current_stage == 'plan'
+    assert task.repo == 'shibuihq'
+
+    routing_key = app.exchange.publish.call_args.kwargs['routing_key']
+    assert routing_key == 'task.plan'
+
+
+async def test_dispatch_hash_repo_submits_direct():
+    """'#repo message' submits to the direct workflow with repo set."""
+    app = FakeApp()
+    await commands.dispatch(app, '#shibuihq add a health check endpoint')
+
+    assert app.exchange.publish.await_count == 1
+    task = next(iter(app.pipeline_tasks.values()))
+    assert task.workflow == 'direct'
+    assert task.repo == 'shibuihq'
+
+
+async def test_dispatch_unknown_slash_command():
+    """Unknown slash commands emit an error and submit nothing."""
+    app = FakeApp()
+    await commands.dispatch(app, '/nopenotreal')
+    assert 'Unknown command' in _emitted_text(app)
+    assert app.exchange.publish.await_count == 0
+    assert len(app.pipeline_tasks) == 0
+
+
+async def test_dispatch_plain_text_replies_to_awaiting_task():
+    """Plain text with a selected awaiting-input task routes to reply_to_task."""
+    app = FakeApp()
+    task = _make_task('task-xyz', awaiting=True)
+    app.pipeline_tasks['task-xyz'] = task
+    app.selected_task_id = 'task-xyz'
+
+    await commands.dispatch(app, 'please elaborate')
+
+    assert app.exchange.publish.await_count == 1
+    assert task.awaiting_input is False
+    assert task.chat_history[-1] == {'role': 'user', 'content': 'please elaborate'}
+
+
+async def test_dispatch_plain_text_submits_direct():
+    """Plain text with no selected task creates a direct-workflow task."""
+    app = FakeApp()
+    await commands.dispatch(app, 'just do this thing')
+
+    assert app.exchange.publish.await_count == 1
+    task = next(iter(app.pipeline_tasks.values()))
+    assert task.workflow == 'direct'
+    assert task.original_prompt == 'just do this thing'
+
+
+# --- commands.advance_selected_task — state machine ---
+
+
+async def test_advance_no_selection():
+    """advance_selected_task with no selection warns and publishes nothing."""
+    app = FakeApp()
+    await commands.advance_selected_task(app)
+    assert 'No task selected' in _emitted_text(app)
+    assert app.exchange.publish.await_count == 0
+
+
+async def test_advance_task_not_awaiting():
+    """advance_selected_task on a non-awaiting task is a no-op."""
+    app = FakeApp()
+    app.pipeline_tasks['t1'] = _make_task('t1', awaiting=False)
+    app.selected_task_id = 't1'
+
+    await commands.advance_selected_task(app)
+
+    assert 'not awaiting input' in _emitted_text(app)
+    assert app.exchange.publish.await_count == 0
+
+
+async def test_advance_already_at_last_stage():
+    """advance_selected_task refuses when already at the last workflow stage."""
+    app = FakeApp()
+    # 'review' is the last stage in plan-implement-review
+    app.pipeline_tasks['t1'] = _make_task('t1', stage='review', awaiting=True)
+    app.selected_task_id = 't1'
+
+    await commands.advance_selected_task(app)
+
+    assert 'last stage' in _emitted_text(app)
+    assert app.exchange.publish.await_count == 0
+
+
+async def test_advance_happy_path_packages_conversation():
+    """advance_selected_task moves to next stage, resets session, and packages history."""
+    app = FakeApp()
+    task = _make_task('t1', stage='plan', awaiting=True)
+    task.envelope.session_id = 'old-session-xyz'
+    task.chat_history = [
+        {'role': 'user', 'content': 'initial request'},
+        {'role': 'assistant', 'stage': 'plan', 'content': 'draft plan from claude'},
+    ]
+    app.pipeline_tasks['t1'] = task
+    app.selected_task_id = 't1'
+
+    await commands.advance_selected_task(app)
+
+    # Published to the next stage
+    assert app.exchange.publish.await_count == 1
+    routing_key = app.exchange.publish.call_args.kwargs['routing_key']
+    assert routing_key == 'task.implement'
+
+    # Envelope advanced & session cleared so next stage starts fresh
+    assert task.current_stage == 'implement'
+    assert task.iteration == 1
+    assert task.envelope.session_id is None
+    assert task.envelope.user_reply is None
+
+    # Chat history packaged into the new prompt
+    assert 'initial request' in task.envelope.original_prompt
+    assert 'draft plan from claude' in task.envelope.original_prompt
+
+    # Task state reset
+    assert task.awaiting_input is False
+    assert task.status == 'running'
+
+
+# ---------------------------------------------------------------------------
+# Tier 3 — messages.on_progress stub-task branch
+# ---------------------------------------------------------------------------
+
+
+class _AsyncContextManager:
+    """Minimal async-context-manager stand-in for aio_pika msg.process()."""
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb):
+        return None
+
+
+def _fake_message(body: bytes, headers: dict | None = None) -> MagicMock:
+    """Build a stub AbstractIncomingMessage whose process() is an async CM."""
+    msg = MagicMock()
+    msg.body = body
+    msg.headers = headers or {}
+    msg.process.return_value = _AsyncContextManager()
+    return msg
+
+
+async def test_on_progress_creates_stub_for_unknown_task():
+    """Progress events for task IDs the TUI didn't submit create a tracking stub."""
+    app = FakeApp()
+    event = ProgressEvent(
+        correlation_id='ext-task-999',
+        workflow='plan-implement-review',
+        stage='plan',
+        event_type='stage_started',
+        iteration=1,
+        timestamp=datetime.now(UTC).isoformat(),
+    )
+    msg = _fake_message(event.model_dump_json().encode())
+
+    await messages.on_progress(app, msg)
+
+    assert 'ext-task-999' in app.pipeline_tasks
+    stub = app.pipeline_tasks['ext-task-999']
+    assert stub.status == 'running'
+    assert stub.original_prompt == '(submitted externally)'
+    assert stub.current_stage == 'plan'
+    assert stub.workflow == 'plan-implement-review'
