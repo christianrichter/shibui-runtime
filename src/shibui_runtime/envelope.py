@@ -13,6 +13,7 @@ WORKFLOWS: dict[str, list[str]] = {
     'plan-implement-review': ['plan', 'implement', 'review'],
     'brainstorm-pipeline': ['chat', 'plan', 'implement', 'review'],
     'direct': ['execute'],
+    'twitter-pipeline': ['post-tweet'],
 }
 
 
