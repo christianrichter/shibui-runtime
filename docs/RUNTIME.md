@@ -90,9 +90,9 @@ The watcher detects messages across all stage queues and spawns the right contai
 
 | Queue | Service | Command |
 |---|---|---|
-| `plan.work` | `claude-pipeline` (STAGE=plan) | `python3 -m shibui_runtime.pipeline_worker` |
-| `implement.work` | `claude-pipeline` (STAGE=implement) | `python3 -m shibui_runtime.pipeline_worker` |
-| `review.work` | `claude-pipeline` (STAGE=review) | `python3 -m shibui_runtime.pipeline_worker` |
+| `plan.work` | `claude-pipeline` (STAGE=plan) | `python3 -m shibui_runtime.server.pipeline_worker` |
+| `implement.work` | `claude-pipeline` (STAGE=implement) | `python3 -m shibui_runtime.server.pipeline_worker` |
+| `review.work` | `claude-pipeline` (STAGE=review) | `python3 -m shibui_runtime.server.pipeline_worker` |
 
 ### Pipeline workflow
 
@@ -113,7 +113,7 @@ srt pipeline "task" --repo X
 
 Adding a workflow requires no changes to the pipeline worker, watcher, or MCP server — only config and prompt files.
 
-1. Add an entry to `WORKFLOWS` in `src/shibui_runtime/envelope.py`:
+1. Add an entry to `WORKFLOWS` in `src/shibui_runtime/common/envelope.py`:
    ```python
    WORKFLOWS = {
        'plan-implement-review': ['plan', 'implement', 'review'],
@@ -121,7 +121,7 @@ Adding a workflow requires no changes to the pipeline worker, watcher, or MCP se
    }
    ```
 
-2. Create prompt templates in `src/shibui_runtime/prompts/<workflow-name>/`:
+2. Create prompt templates in `src/shibui_runtime/server/prompts/<workflow-name>/`:
    ```
    prompts/tweet/research.md
    prompts/tweet/draft.md
@@ -189,7 +189,7 @@ Work queues have a 1-hour TTL and dead-letter to `agent.dlx`. Topology is declar
 
 Pipeline containers include a `pipeline-result` MCP server that exposes the `report_result` tool. Claude calls this to submit structured output (plan spec, PR details, review verdict). The pipeline worker reads the result file (`/tmp/pipeline_result.json`) after Claude exits.
 
-The MCP server is invoked as a module (`python3 -m shibui_runtime.mcp_pipeline_result`), configured in `docker/mcp-pipeline.json`.
+The MCP server is invoked as a module (`python3 -m shibui_runtime.server.mcp_pipeline_result`), configured in `docker/mcp-pipeline.json`.
 
 ## Run on Kubernetes (microk8s)
 

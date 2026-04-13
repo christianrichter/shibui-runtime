@@ -29,4 +29,4 @@ services:
     volumes:
       - ${CLAUDE_PROJECTS_HOST_PATH:-${HOME}/.claude/projects}:/home/richter/.claude/projects
       - ${HOME}/Nextcloud/shared_runner:/shared_runner
-    command: ["python3", "-m", "shibui_runtime.pipeline_worker"]
+    command: ["python3", "-m", "shibui_runtime.server.pipeline_worker"]

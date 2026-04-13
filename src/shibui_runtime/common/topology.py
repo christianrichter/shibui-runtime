@@ -11,13 +11,13 @@ import logging
 
 import aio_pika
 
-from shibui_runtime.constants import AGENT_EXCHANGE
-from shibui_runtime.constants import FAILURES_QUEUE
-from shibui_runtime.constants import PROGRESS_QUEUE
-from shibui_runtime.constants import RESULTS_QUEUE
-from shibui_runtime.constants import RK_COMPLETE
-from shibui_runtime.constants import RK_FAILED
-from shibui_runtime.envelope import WORKFLOWS
+from shibui_runtime.common.constants import AGENT_EXCHANGE
+from shibui_runtime.common.constants import FAILURES_QUEUE
+from shibui_runtime.common.constants import PROGRESS_QUEUE
+from shibui_runtime.common.constants import RESULTS_QUEUE
+from shibui_runtime.common.constants import RK_COMPLETE
+from shibui_runtime.common.constants import RK_FAILED
+from shibui_runtime.common.envelope import WORKFLOWS
 
 log = logging.getLogger(__name__)
 

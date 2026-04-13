@@ -12,27 +12,29 @@ Three main components: pipeline worker (stage-aware, runs inside Docker), client
 
 ```
 src/shibui_runtime/       Python package (src-layout, hatchling)
-  constants.py            Queue names, AMQP defaults, pipeline constants
-  envelope.py             TaskEnvelope model, WORKFLOWS config, StageResult
-  claude.py               Shared Claude execution: run claude -p, stream to queues
-  pipeline_worker.py      Stage-aware pipeline worker (envelope routing)
-  pipeline_task.py        PipelineTask model + JSON state persistence
-  topology.py             RabbitMQ exchange/queue declarations (from WORKFLOWS)
-  mcp_pipeline_result.py  MCP server: report_result tool for structured output
-  progress.py             ProgressEvent model for stage lifecycle events
-  management_api.py       RabbitMQ management HTTP API helpers (queue depths)
-  watcher.py              Long-running queue poller, spawns Docker containers
-  prompts/                System prompt templates per workflow/stage
-    plan-implement-review/
-      plan.md             Planner prompt template
-      implement.md        Implementer prompt template
-      review.md           Reviewer prompt template
-    direct/
-      execute.md          Single-pass execution prompt template
-  client/                 CLI client (srt command)
+  common/                 Shared contract: both client and server import from here
+    constants.py          Queue names, AMQP defaults, pipeline constants
+    envelope.py           TaskEnvelope model, WORKFLOWS config, StageResult
+    topology.py           RabbitMQ exchange/queue declarations (from WORKFLOWS)
+    progress.py           ProgressEvent model for stage lifecycle events
+    management_api.py     RabbitMQ management HTTP API helpers (queue depths)
+  client/                 CLI client (srt command, runs on host)
     cli.py                Argparse entry point (3 subcommands: tui, pipeline, show)
     pipeline.py           Submit tasks + show stage results
     tui.py                Textual TUI with split panes
+    pipeline_task.py      PipelineTask model + JSON state persistence (TUI-only)
+  server/                 Worker-side code (runs inside Docker container)
+    claude.py             Shared Claude execution: run claude -p, stream to queues
+    pipeline_worker.py    Stage-aware pipeline worker (envelope routing)
+    watcher.py            Long-running queue poller, spawns Docker containers
+    mcp_pipeline_result.py  MCP server: report_result tool for structured output
+    prompts/              System prompt templates per workflow/stage
+      plan-implement-review/
+        plan.md           Planner prompt template
+        implement.md      Implementer prompt template
+        review.md         Reviewer prompt template
+      direct/
+        execute.md        Single-pass execution prompt template
 docker/                   Docker support files
   docker-compose.yml      RabbitMQ + claude-pipeline services
   entrypoint.sh           Repo clone/pull, plugin install
@@ -48,8 +50,8 @@ Dockerfile                Ubuntu 24.04 image with Claude Code + tooling
 ## Development Commands
 
 ```bash
-uv sync --all-extras        # Install all dependencies (including TUI + dev)
-uv sync                     # Install base dependencies only (pipeline worker/watcher)
+uv sync                     # Install all runtime dependencies (TUI included)
+uv sync --extra dev         # Add dev tooling (pytest, ruff, mypy)
 ruff check src tests        # Lint
 ruff format src tests       # Format
 mypy src                    # Type check
@@ -97,14 +99,14 @@ srt pipeline → agent.exchange (topic) → task.plan → plan.work
 ### Key concepts
 
 - **TaskEnvelope** — JSON message that accumulates context as it flows through stages. Contains workflow name, current stage, iteration count, and results from each completed stage.
-- **WORKFLOWS** — config dict in `envelope.py` mapping workflow names to ordered stage lists. Three workflows: `plan-implement-review` (3 stages), `brainstorm-pipeline` (4 stages: chat + plan-implement-review), and `direct` (single-pass). Adding a new workflow = new entry + new prompt files.
+- **WORKFLOWS** — config dict in `common/envelope.py` mapping workflow names to ordered stage lists. Three workflows: `plan-implement-review` (3 stages), `brainstorm-pipeline` (4 stages: chat + plan-implement-review), and `direct` (single-pass). Adding a new workflow = new entry + new prompt files.
 - **Verdicts** — routing decisions (`complete`, `fail`, `prev`, `respond`, or absent) that control how the envelope moves through the workflow.
 - **report_result** — MCP tool that Claude calls to submit structured output. Pipeline worker reads the result file after Claude exits. Each task gets its own result file via `PIPELINE_RESULT_PATH` env var.
 - **Session resume** — on rework iterations and chat continuation, the pipeline worker passes `--resume` with the previous session ID so Claude retains full conversation context.
 
 ## Prompt Templates
 
-Templates in `src/shibui_runtime/prompts/` are rendered with jinja2. The reserved sequences are `{{ var }}` for substitution and `{% tag %}` for control flow — single `{` and `}` characters are safe (e.g. JSON examples need no escaping). Templates receive `envelope.model_dump()` as context, so any `TaskEnvelope` field is a top-level variable and accumulated stage outputs use dot-access (`{{ results.plan.data.response }}`). To embed a literal `{{` use `{{ '{{' }}`.
+Templates in `src/shibui_runtime/server/prompts/` are rendered with jinja2. The reserved sequences are `{{ var }}` for substitution and `{% tag %}` for control flow — single `{` and `}` characters are safe (e.g. JSON examples need no escaping). Templates receive `envelope.model_dump()` as context, so any `TaskEnvelope` field is a top-level variable and accumulated stage outputs use dot-access (`{{ results.plan.data.response }}`). To embed a literal `{{` use `{{ '{{' }}`.
 
 ## Code Style
 

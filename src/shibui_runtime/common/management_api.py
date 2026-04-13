@@ -6,8 +6,8 @@ import logging
 import urllib.error
 import urllib.request
 
-from shibui_runtime.constants import DEFAULT_PASS
-from shibui_runtime.constants import DEFAULT_USER
+from shibui_runtime.common.constants import DEFAULT_PASS
+from shibui_runtime.common.constants import DEFAULT_USER
 
 RABBITMQ_API_URL = 'http://localhost:15672/api'
 

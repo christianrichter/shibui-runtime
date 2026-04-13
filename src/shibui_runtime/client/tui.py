@@ -25,21 +25,21 @@ from textual.widgets import Input
 from textual.widgets import RichLog
 from textual.widgets import Static
 
-from shibui_runtime.constants import DEFAULT_MAX_ITERATIONS
-from shibui_runtime.constants import DEFAULT_PASS
-from shibui_runtime.constants import DEFAULT_USER
-from shibui_runtime.constants import PIPELINE_STATE_FILE
-from shibui_runtime.constants import REPOS
-from shibui_runtime.constants import RK_RESPONSE_WILDCARD
-from shibui_runtime.envelope import WORKFLOWS
-from shibui_runtime.envelope import TaskEnvelope
-from shibui_runtime.management_api import get_queue_depth
-from shibui_runtime.pipeline_task import PipelineTask
-from shibui_runtime.pipeline_task import load_pipeline_state
-from shibui_runtime.pipeline_task import save_pipeline_state
-from shibui_runtime.progress import ProgressEvent
-from shibui_runtime.topology import build_queue_bindings
-from shibui_runtime.topology import declare_topology
+from shibui_runtime.client.pipeline_task import PipelineTask
+from shibui_runtime.client.pipeline_task import load_pipeline_state
+from shibui_runtime.client.pipeline_task import save_pipeline_state
+from shibui_runtime.common.constants import DEFAULT_MAX_ITERATIONS
+from shibui_runtime.common.constants import DEFAULT_PASS
+from shibui_runtime.common.constants import DEFAULT_USER
+from shibui_runtime.common.constants import PIPELINE_STATE_FILE
+from shibui_runtime.common.constants import REPOS
+from shibui_runtime.common.constants import RK_RESPONSE_WILDCARD
+from shibui_runtime.common.envelope import WORKFLOWS
+from shibui_runtime.common.envelope import TaskEnvelope
+from shibui_runtime.common.management_api import get_queue_depth
+from shibui_runtime.common.progress import ProgressEvent
+from shibui_runtime.common.topology import build_queue_bindings
+from shibui_runtime.common.topology import declare_topology
 
 HISTORY_FILE = os.path.expanduser('~/.claude_repl_history')
 THINKING_QUEUE = 'claude.thinking'

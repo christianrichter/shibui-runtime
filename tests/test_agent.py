@@ -3,11 +3,11 @@
 import json
 import tempfile
 
-from shibui_runtime.envelope import StageResult
-from shibui_runtime.envelope import TaskEnvelope
-from shibui_runtime.pipeline_task import PipelineTask
-from shibui_runtime.pipeline_task import load_pipeline_state
-from shibui_runtime.pipeline_task import save_pipeline_state
+from shibui_runtime.client.pipeline_task import PipelineTask
+from shibui_runtime.client.pipeline_task import load_pipeline_state
+from shibui_runtime.client.pipeline_task import save_pipeline_state
+from shibui_runtime.common.envelope import StageResult
+from shibui_runtime.common.envelope import TaskEnvelope
 
 
 def test_pipeline_task_roundtrip():

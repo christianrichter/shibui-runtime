@@ -20,13 +20,14 @@ import aio_pika
 from jinja2 import Environment
 from jinja2 import FileSystemLoader
 
-from shibui_runtime.constants import RK_COMPLETE
-from shibui_runtime.constants import RK_FAILED
-from shibui_runtime.envelope import WORKFLOWS
-from shibui_runtime.envelope import StageResult
-from shibui_runtime.envelope import TaskEnvelope
-from shibui_runtime.progress import ProgressEvent
-from shibui_runtime.topology import declare_topology
+from shibui_runtime.common.constants import RK_COMPLETE
+from shibui_runtime.common.constants import RK_FAILED
+from shibui_runtime.common.envelope import WORKFLOWS
+from shibui_runtime.common.envelope import StageResult
+from shibui_runtime.common.envelope import TaskEnvelope
+from shibui_runtime.common.progress import ProgressEvent
+from shibui_runtime.common.topology import declare_topology
+from shibui_runtime.server.claude import run_claude
 
 AMQP_URL = os.environ.get('AMQP_URL', 'amqp://admin:admin@rabbitmq/')
 STAGE = os.environ.get('STAGE', 'plan')
@@ -135,8 +136,6 @@ async def _publish_progress(
 
 
 async def main() -> None:
-    from shibui_runtime.claude import run_claude
-
     conn = await aio_pika.connect_robust(AMQP_URL)
     channel = await conn.channel()
 

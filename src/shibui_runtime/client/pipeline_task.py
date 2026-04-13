@@ -11,8 +11,8 @@ from datetime import UTC
 from datetime import datetime
 from typing import Any
 
-from shibui_runtime.envelope import StageResult
-from shibui_runtime.envelope import TaskEnvelope
+from shibui_runtime.common.envelope import StageResult
+from shibui_runtime.common.envelope import TaskEnvelope
 
 log = logging.getLogger(__name__)
 

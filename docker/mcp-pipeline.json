@@ -7,7 +7,7 @@
     "pipeline-result": {
       "type": "stdio",
       "command": "python3",
-      "args": ["-m", "shibui_runtime.mcp_pipeline_result"]
+      "args": ["-m", "shibui_runtime.server.mcp_pipeline_result"]
     }
   }
 }
