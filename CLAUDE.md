@@ -21,8 +21,13 @@ src/shibui_runtime/       Python package (src-layout, hatchling)
   client/                 CLI client (srt command, runs on host)
     cli.py                Argparse entry point (3 subcommands: tui, pipeline, show)
     pipeline.py           Submit tasks + show stage results
-    tui.py                Textual TUI with split panes
     pipeline_task.py      PipelineTask model + JSON state persistence (TUI-only)
+    tui/                  Textual TUI subpackage
+      app.py              PipelineTUI App class + tui() entry
+      commands.py         Command dispatch / submit / reply / advance
+      messages.py         AMQP consumer callbacks (progress/response/result/failure)
+      widgets.py          HistoryInput, TuiSuggester
+      format.py           Pure display helpers (age_str, stage_display, STATUS_ICONS)
   server/                 Worker-side code (runs inside Docker container)
     claude.py             Shared Claude execution: run claude -p, stream to queues
     pipeline_worker.py    Stage-aware pipeline worker (envelope routing)
