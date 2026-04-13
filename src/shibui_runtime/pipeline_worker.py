@@ -17,6 +17,8 @@ from datetime import datetime
 from pathlib import Path
 
 import aio_pika
+from jinja2 import Environment
+from jinja2 import FileSystemLoader
 
 from shibui_runtime.constants import RK_COMPLETE
 from shibui_runtime.constants import RK_FAILED
@@ -43,80 +45,26 @@ logging.getLogger('aiormq').setLevel(logging.WARNING)
 logging.getLogger('pamqp').setLevel(logging.WARNING)
 
 
-def load_prompt(workflow: str, stage: str) -> str:
-    """Load the system prompt template for a given workflow and stage.
-
-    Falls back to plan-implement-review templates for shared stages
-    (e.g. brainstorm-pipeline reuses plan/implement/review prompts).
-    """
-    path = os.path.join(PROMPTS_DIR, workflow, f'{stage}.md')
-    if not os.path.exists(path):
-        path = os.path.join(PROMPTS_DIR, 'plan-implement-review', f'{stage}.md')
-    with open(path) as f:
-        return f.read()
-
-
-def load_reply_prompt(workflow: str, stage: str) -> str:
-    """Load the continuation prompt for a user reply to a respond verdict.
-
-    Tries workflow/stage-specific override first, falls back to the shared
-    template. Temporary: this branch goes away once build_prompt() switches
-    to jinja templates that can conditionally render on user_reply.
-    """
-    path = os.path.join(PROMPTS_DIR, workflow, f'{stage}.reply.md')
-    if not os.path.exists(path):
-        path = os.path.join(PROMPTS_DIR, '_shared', 'reply.md')
-    with open(path) as f:
-        return f.read()
+_jinja_env = Environment(
+    loader=FileSystemLoader(PROMPTS_DIR),
+    autoescape=False,  # noqa: S701
+    trim_blocks=True,
+    lstrip_blocks=True,
+    keep_trailing_newline=True,
+)
 
 
 def build_prompt(envelope: TaskEnvelope) -> str:
-    """Assemble the full prompt from the template and envelope context.
+    """Render the stage prompt template with the envelope as context.
 
-    NOTE: uses str.format() — prompt templates in prompts/ must not contain
-    literal curly braces (e.g. JSON examples). If that becomes necessary,
-    switch to string.Template ($var syntax) to avoid KeyError/ValueError.
+    Templates pull what they need from `envelope.model_dump()` directly
+    (e.g. `{{ results.plan.data.response }}`). Falls back from the
+    workflow-specific template to plan-implement-review for shared stages.
     """
-    if envelope.user_reply is not None:
-        template = load_reply_prompt(envelope.workflow, envelope.stage)
-        return template.format(user_reply=envelope.user_reply)
-
-    template = load_prompt(envelope.workflow, envelope.stage)
-
-    # Gather context from accumulated results
-    plan_spec = ''
-    if 'plan' in envelope.results:
-        plan_spec = envelope.results['plan'].data.get('response', '')
-
-    pr_url = ''
-    branch = ''
-    if 'implement' in envelope.results:
-        pr_url = envelope.results['implement'].data.get('pr_url', '')
-        branch = envelope.results['implement'].data.get('branch', '')
-
-    review_feedback = ''
-    if 'review' in envelope.results and envelope.iteration > 1:
-        review = envelope.results['review']
-        issues = review.data.get('issues', [])
-        summary = review.data.get('summary', '')
-        review_feedback = f'## Review Feedback (from iteration {envelope.iteration - 1})\n\n'
-        review_feedback += f'{summary}\n\n'
-        if issues:
-            review_feedback += 'Issues to address:\n'
-            for issue in issues:
-                review_feedback += f'- {issue}\n'
-
-    return template.format(
-        original_prompt=envelope.original_prompt,
-        repo=envelope.repo or '(not specified)',
-        correlation_id=envelope.correlation_id,
-        plan_spec=plan_spec or '(no plan yet)',
-        pr_url=pr_url or '(no PR yet)',
-        branch=branch or f'agent/{envelope.correlation_id}',
-        iteration=envelope.iteration,
-        max_iterations=envelope.max_iterations,
-        review_feedback=review_feedback,
+    template = _jinja_env.select_template(
+        [f'{envelope.workflow}/{envelope.stage}.md', f'plan-implement-review/{envelope.stage}.md']
     )
+    return template.render(envelope.model_dump())
 
 
 def read_mcp_result(path: Path) -> dict[str, object] | None:

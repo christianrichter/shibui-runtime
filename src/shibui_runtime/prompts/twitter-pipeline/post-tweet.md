@@ -10,11 +10,11 @@ do any of that yourself.
 
 ## Task
 
-{original_prompt}
+{{ original_prompt }}
 
 ## Target Repository
 
-{repo}
+{{ repo or '(not specified)' }}
 
 ## Instructions
 
