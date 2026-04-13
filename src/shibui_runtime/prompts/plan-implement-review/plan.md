@@ -6,11 +6,11 @@ CRITICAL: You MUST call the `report_result` MCP tool to submit your plan. Text o
 
 ## Task
 
-{original_prompt}
+{{ original_prompt }}
 
 ## Target Repository
 
-{repo}
+{{ repo or '(not specified)' }}
 
 ## Instructions
 

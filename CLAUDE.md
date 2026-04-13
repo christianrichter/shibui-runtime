@@ -106,7 +106,7 @@ srt pipeline → agent.exchange (topic) → task.plan → plan.work
 
 ## Prompt Templates
 
-Templates in `src/shibui_runtime/prompts/` are rendered with `str.format()` — do NOT use literal curly braces `{}` (e.g. JSON examples) in templates. Use `{variable}` only for known placeholders. If literal braces become necessary, switch `build_prompt()` in `pipeline_worker.py` to `string.Template`.
+Templates in `src/shibui_runtime/prompts/` are rendered with jinja2. The reserved sequences are `{{ var }}` for substitution and `{% tag %}` for control flow — single `{` and `}` characters are safe (e.g. JSON examples need no escaping). Templates receive `envelope.model_dump()` as context, so any `TaskEnvelope` field is a top-level variable and accumulated stage outputs use dot-access (`{{ results.plan.data.response }}`). To embed a literal `{{` use `{{ '{{' }}`.
 
 ## Code Style
 

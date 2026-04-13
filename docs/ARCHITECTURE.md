@@ -38,19 +38,7 @@ Adding a workflow = new entry here + prompt files for any novel stages. The TUI'
 
 A stage is a name paired with a prompt template. The pipeline worker loads prompts from `src/shibui_runtime/prompts/{workflow}/{stage}.md`, falling back to `prompts/plan-implement-review/{stage}.md` if the workflow doesn't override it. This is how `brainstorm-pipeline` reuses `plan.md`, `implement.md`, and `review.md` without duplicating them.
 
-Template variables are populated by `build_prompt()` in `pipeline_worker.py` from the envelope's accumulated results:
-
-| Variable | Source | Available to |
-|----------|--------|--------------|
-| `{original_prompt}` | User's request | All stages |
-| `{repo}` | Target repository | All stages |
-| `{correlation_id}` | Task ID | All stages |
-| `{plan_spec}` | `results['plan'].data['response']` | implement, review |
-| `{pr_url}` | `results['implement'].data['pr_url']` | review |
-| `{branch}` | `results['implement'].data['branch']` | review |
-| `{iteration}` | Current iteration number | All stages |
-| `{max_iterations}` | Max allowed iterations | All stages |
-| `{review_feedback}` | Formatted issues from previous review | implement (on rework) |
+Templates are rendered with jinja2. `build_prompt()` in `pipeline_worker.py` passes `envelope.model_dump()` as the rendering context, so any field on `TaskEnvelope` is available as a top-level variable (`{{ original_prompt }}`, `{{ iteration }}`, `{{ user_reply }}`, etc.) and accumulated stage outputs are reachable via dot-access (`{{ results.plan.data.response }}`, `{% for issue in results.review.data.issues %}…{% endfor %}`). New downstream fields require no Python changes — templates pull them directly. Use `{% if results.plan %}` guards for optional results, since undefined access is permissive.
 
 ## Verdicts
 
@@ -116,13 +104,13 @@ Review: verdict='prev', issues=[...]
   -> claude --resume <session_id> (with review feedback in prompt)
 ```
 
-**Respond continuation** — After any stage run that emits `verdict='respond'`, the worker sets `envelope.session_id` to the session from that run and routes to `task.{stage}.response`. The TUI (bound to wildcard `task.*.response`) stores the session ID on the task, marks it `awaiting_input=True`, and displays the response. The user can then type a reply: the TUI re-publishes an envelope to `task.{stage}` with `user_reply` set and the session ID preserved. The worker detects `user_reply` and loads a minimal reply template (`prompts/_shared/reply.md`) instead of the full stage prompt — Claude has the full prior context via `--resume`.
+**Respond continuation** — After any stage run that emits `verdict='respond'`, the worker sets `envelope.session_id` to the session from that run and routes to `task.{stage}.response`. The TUI (bound to wildcard `task.*.response`) stores the session ID on the task, marks it `awaiting_input=True`, and displays the response. The user can then type a reply: the TUI re-publishes an envelope to `task.{stage}` with `user_reply` set and the session ID preserved. Interactive stage templates wrap their body in `{% if user_reply %}{% include '_shared/reply.md' %}{% else %}…{% endif %}`, so a reply-bearing envelope renders the minimal continuation snippet — Claude has the full prior context via `--resume`.
 
 ```
 Stage worker runs -> emits respond -> sets envelope.session_id
   -> routes to task.{stage}.response -> TUI receives, stores task.session_id
   -> user types next message -> TUI creates envelope with user_reply + session_id
-  -> worker: user_reply set -> loads reply template (not stage template)
+  -> worker: same template, user_reply branch renders _shared/reply.md include
   -> claude --resume <session_id> (conversation continues)
 ```
 
@@ -160,12 +148,11 @@ TaskEnvelope(workflow, stage=first_stage, original_prompt, repo)
   |  consumed by pipeline worker (STAGE env var)
   v
 Pipeline Worker
-  1. load_prompt(workflow, stage) -- with fallback
-  2. build_prompt(envelope) -- inject accumulated context
-  3. run claude --resume <session_id?> -p <prompt>
-  4. Claude calls report_result(...) -> writes JSON file
-  5. Worker reads result, stores in envelope.results[stage]
-  6. determine_next_route(envelope):
+  1. build_prompt(envelope) -- jinja render with envelope.model_dump() as context
+  2. run claude --resume <session_id?> -p <prompt>
+  3. Claude calls report_result(...) -> writes JSON file
+  4. Worker reads result, stores in envelope.results[stage]
+  5. determine_next_route(envelope):
      |
      +-- verdict=None ----> task.{next_stage} (or task.complete if last)
      +-- verdict=complete -> task.complete -> results.queue
@@ -173,7 +160,7 @@ Pipeline Worker
      +-- verdict=prev -----> task.{prev_stage}, iteration++
      +-- verdict=respond --> task.{stage}.response -> TUI
      |
-  7. Publish envelope to next routing key
+  6. Publish envelope to next routing key
   v
 Next worker picks up from {next_stage}.work
   ... repeat until terminal state
@@ -186,20 +173,4 @@ Next worker picks up from {next_stage}.work
 3. Rebuild Docker image -- queues, bindings, watcher polling, TUI autocomplete, and dispatch are all auto-generated
 4. Submit: `srt pipeline "task" --workflow {name}` or use the slash command in the TUI
 
-If the new workflow's stages produce novel output fields, `build_prompt()` in `pipeline_worker.py` may need updating to extract them as template variables for downstream stages.
-
-## Known limitations
-
-### build_prompt() coupling
-
-`build_prompt()` in `pipeline_worker.py` has hard-coded knowledge of stage output shapes. It manually extracts fields from previous stage results and maps them to template variables:
-
-```python
-plan_spec = envelope.results['plan'].data.get('response', '')
-pr_url = envelope.results['implement'].data.get('pr_url', '')
-# ... review feedback formatted from issues + summary
-```
-
-Templates reference these as `{plan_spec}`, `{pr_url}`, etc. — names that don't match the actual data path. Every new stage that produces output consumed by a downstream template requires a new extraction line in `build_prompt()`.
-
-**Future fix:** Switch from `str.format()` to a template engine that supports dot-access into results (e.g. `{results.plan.response}`). This would make `build_prompt()` generic — it passes the envelope's results dict to the template, and templates pull what they need directly. The one exception is `review_feedback`, which is formatted markdown assembled from `issues` + `summary` — that logic would move into the template itself or a helper filter.
+If the new workflow's stages produce novel output fields, downstream templates can reach them directly via `{{ results.<stage>.data.<field> }}` — no `build_prompt()` changes needed.
