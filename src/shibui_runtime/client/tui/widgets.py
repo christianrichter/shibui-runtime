@@ -2,68 +2,72 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
 from typing import Any
+from typing import ClassVar
 
-from textual import events as textual_events
-from textual.suggester import Suggester
-from textual.widgets import Input
-
-from shibui_runtime.client.tui.format import COMMANDS
-from shibui_runtime.common.constants import REPOS
-
-if TYPE_CHECKING:
-    from shibui_runtime.client.tui.app import PipelineTUI
+from textual.binding import Binding
+from textual.binding import BindingType
+from textual.message import Message
+from textual.widgets import TextArea
 
 
-class TuiSuggester(Suggester):
-    """Suggest /commands and #repos."""
+class HistoryTextArea(TextArea):
+    """Multi-line text area with Ctrl+Enter submit and Ctrl+Up/Down history.
 
-    def __init__(self, app_ref: PipelineTUI) -> None:
-        super().__init__(use_cache=False)
-        self.app_ref = app_ref
+    Enter inserts a newline (default TextArea behavior). Ctrl+Enter (aka
+    ctrl+j in most terminals) submits, clears the buffer, and posts a
+    :class:`Submitted` message. Soft wrap is on so long lines wrap at the
+    widget width instead of scrolling horizontally.
+    """
 
-    async def get_suggestion(self, value: str) -> str | None:
-        if not value:
-            return None
-        if value.startswith('/'):
-            for cmd in COMMANDS:
-                if cmd.startswith(value) and cmd != value:
-                    return cmd
-            return None
-        if value.startswith('#'):
-            partial = value[1:]
-            for r in REPOS:
-                if r.startswith(partial) and r != partial:
-                    return f'#{r} '
-            return None
-        return None
+    BINDINGS: ClassVar[list[BindingType]] = [
+        Binding('ctrl+j', 'submit', 'Submit', show=False, priority=True),
+        Binding('ctrl+enter', 'submit', 'Submit', show=False, priority=True),
+        Binding('ctrl+up', 'history_prev', 'History prev', show=False, priority=True),
+        Binding('ctrl+down', 'history_next', 'History next', show=False, priority=True),
+    ]
 
+    class Submitted(Message):
+        """Posted when the user presses Ctrl+Enter."""
 
-class HistoryInput(Input):
-    """Input widget with Up/Down command history."""
+        def __init__(self, text_area: HistoryTextArea, value: str) -> None:
+            super().__init__()
+            self.text_area = text_area
+            self.value = value
+
+        @property
+        def control(self) -> HistoryTextArea:
+            return self.text_area
 
     def __init__(self, history: list[str], **kwargs: Any) -> None:
         super().__init__(**kwargs)
-        self.history = history
-        self.history_index = len(history)
+        self.cmd_history = history
+        self.cmd_history_index = len(history)
 
-    async def _on_key(self, event: textual_events.Key) -> None:
-        if event.key == 'ctrl+@' and self._suggestion:
-            self.value = self._suggestion
-            self.cursor_position = len(self.value)
-            event.stop()
+    def _cursor_to_end(self) -> None:
+        self.move_cursor(self.document.end)
+
+    def action_submit(self) -> None:
+        value = self.text
+        if not value.strip():
             return
-        if event.key == 'up' and self.history:
-            self.history_index = max(0, self.history_index - 1)
-            self.value = self.history[self.history_index]
-            self.cursor_position = len(self.value)
-            event.stop()
+        self.post_message(self.Submitted(self, value))
+        self.text = ''
+        self.cmd_history_index = len(self.cmd_history)
+
+    def action_history_prev(self) -> None:
+        if not self.cmd_history:
             return
-        if event.key == 'down':
-            self.history_index = min(len(self.history), self.history_index + 1)
-            self.value = self.history[self.history_index] if self.history_index < len(self.history) else ''
-            self.cursor_position = len(self.value)
-            event.stop()
+        self.cmd_history_index = max(0, self.cmd_history_index - 1)
+        self.text = self.cmd_history[self.cmd_history_index]
+        self._cursor_to_end()
+
+    def action_history_next(self) -> None:
+        if not self.cmd_history:
             return
-        await super()._on_key(event)
+        self.cmd_history_index = min(len(self.cmd_history), self.cmd_history_index + 1)
+        if self.cmd_history_index < len(self.cmd_history):
+            self.text = self.cmd_history[self.cmd_history_index]
+            self._cursor_to_end()
+        else:
+            self.text = ''

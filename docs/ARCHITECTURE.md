@@ -11,40 +11,37 @@ A workflow is a named, ordered list of stage names plus client-facing metadata. 
 class WorkflowDef:
     name: str
     stages: tuple[str, ...]
-    slash_command: str | None = None   # e.g. '/pipeline' — auto-registered in the TUI
     description: str = ''
     interactive: bool = False           # first stage expects a user dialog (e.g. brainstorm)
+    requires_repo: bool = False         # client rejects submission if no #repo is set
 
 WORKFLOWS: dict[str, WorkflowDef] = {
     'plan-implement-review': WorkflowDef(
         name='plan-implement-review',
         stages=('plan', 'implement', 'review'),
-        slash_command='/pipeline',
         description='Plan -> Implement -> Review with rework loop',
+        requires_repo=True,
     ),
     'brainstorm-pipeline': WorkflowDef(
         name='brainstorm-pipeline',
         stages=('chat', 'plan', 'implement', 'review'),
-        slash_command='/brainstorm',
         description='Conversational refinement, then plan/implement/review',
         interactive=True,
     ),
     'direct': WorkflowDef(
         name='direct',
         stages=('execute',),
-        slash_command='/run',
         description='Single-pass execution',
     ),
     'twitter-pipeline': WorkflowDef(
         name='twitter-pipeline',
         stages=('post-tweet',),
-        slash_command='/tweet',
         description='Post a tweet via the tweet-next skill',
     ),
 }
 ```
 
-Adding a workflow = new entry here + prompt files for any novel stages. The TUI's autocomplete, welcome text, and dispatch loop are driven from this registry — no TUI code changes required. Shared stages (like `plan`, `implement`, `review`) fall back to existing templates automatically.
+Adding a workflow = new entry here + prompt files for any novel stages. The TUI's `/workflow` command picks it up automatically via prefix match on the `name` field — no TUI code changes required. Shared stages (like `plan`, `implement`, `review`) fall back to existing templates automatically.
 
 ## Stages
 
@@ -181,9 +178,9 @@ Next worker picks up from {next_stage}.work
 
 ## Adding a new workflow
 
-1. Add a `WorkflowDef` entry to `WORKFLOWS` in `envelope.py` (set `slash_command` so the TUI picks it up automatically)
+1. Add a `WorkflowDef` entry to `WORKFLOWS` in `envelope.py` — the TUI's `/workflow` command picks it up automatically via prefix match on the name
 2. Create prompt templates in `prompts/{workflow}/` for novel stages (shared stages use fallback)
-3. Rebuild Docker image -- queues, bindings, watcher polling, TUI autocomplete, and dispatch are all auto-generated
-4. Submit: `srt pipeline "task" --workflow {name}` or use the slash command in the TUI
+3. Rebuild Docker image -- queues, bindings, watcher polling, and dispatch are all auto-generated
+4. Submit: `srt pipeline "task" --workflow {name}` from the CLI, or `/workflow {name-prefix} [#repo] <task>` in the TUI
 
 If the new workflow's stages produce novel output fields, downstream templates can reach them directly via `{{ results.<stage>.data.<field> }}` — no `build_prompt()` changes needed.

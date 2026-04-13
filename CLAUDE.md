@@ -26,7 +26,7 @@ src/shibui_runtime/       Python package (src-layout, hatchling)
       app.py              PipelineTUI App class + tui() entry
       commands.py         Command dispatch / submit / reply / advance
       messages.py         AMQP consumer callbacks (progress/response/result/failure)
-      widgets.py          HistoryInput, TuiSuggester
+      widgets.py          HistoryTextArea (multi-line input with history)
       format.py           Pure display helpers (age_str, stage_display, STATUS_ICONS)
   server/                 Worker-side code (runs inside Docker container)
     claude.py             Shared Claude execution: run claude -p, stream to queues

@@ -21,6 +21,7 @@ from shibui_runtime.common.constants import PIPELINE_STATE_FILE
 from shibui_runtime.common.constants import REPOS
 from shibui_runtime.common.envelope import WORKFLOWS
 from shibui_runtime.common.envelope import TaskEnvelope
+from shibui_runtime.common.envelope import WorkflowDef
 
 if TYPE_CHECKING:
     from shibui_runtime.client.tui.app import PipelineTUI
@@ -41,7 +42,13 @@ async def submit_task(
         app._emit_detail(f'Unknown workflow: {workflow}. Available: {", ".join(WORKFLOWS)}')
         return ''
 
-    first_stage = WORKFLOWS[workflow].stages[0]
+    wf = WORKFLOWS[workflow]
+    if wf.requires_repo and not repo:
+        repos_hint = ', '.join(f'#{r}' for r in REPOS)
+        app._emit_detail(f'{workflow} requires a repo. Prefix with #<name> ({repos_hint}).')
+        return ''
+
+    first_stage = wf.stages[0]
     task_id = f'task-{coolname.generate_slug(2)}-{uuid4().hex[:8]}'
 
     envelope = TaskEnvelope(
@@ -70,20 +77,63 @@ async def submit_task(
 
 
 def parse_repo_flag(text: str) -> tuple[str, str | None]:
-    """Extract --repo <repo> or #repo from command text."""
-    m = re.search(r'--repo\s+(\S+)', text)
-    if m:
-        repo = m.group(1)
-        prompt = text[: m.start()].strip() + ' ' + text[m.end() :].strip()
-        return prompt.strip(), repo
-    m = re.match(r'^#([\w-]+)(?:\s+(.+))?$', text, re.DOTALL)
-    if m and m.group(1) in REPOS:
-        return (m.group(2) or '').strip(), m.group(1)
+    """Extract a `#<repo>` token from anywhere in the line.
+
+    The first `#<name>` token (at start or preceded by whitespace, followed
+    by whitespace or end-of-string) whose name is in ``REPOS`` is stripped
+    out and returned. Unknown `#<name>` tokens are left as literal text.
+    """
+    for m in re.finditer(r'(?:^|(?<=\s))#([\w-]+)(?=\s|$)', text):
+        if m.group(1) in REPOS:
+            cleaned = text[: m.start()] + text[m.end() :]
+            return re.sub(r'\s+', ' ', cleaned).strip(), m.group(1)
     return text.strip(), None
+
+
+def resolve_workflow(query: str, registry: dict[str, WorkflowDef] | None = None) -> tuple[str | None, list[str]]:
+    """Prefix-match ``query`` against workflow names.
+
+    Returns ``(match, candidates)``. An exact match always wins over a
+    prefix match. Otherwise, ``match`` is the unique key whose name starts
+    with ``query``, or ``None`` if zero or multiple keys match;
+    ``candidates`` is the full list of matching keys (for error messages).
+    ``registry`` defaults to ``WORKFLOWS`` — override only in tests.
+    """
+    reg = registry if registry is not None else WORKFLOWS
+    if query in reg:
+        return query, [query]
+    matches = [name for name in reg if name.startswith(query)]
+    if len(matches) == 1:
+        return matches[0], matches
+    return None, matches
+
+
+def help_lines() -> list[str]:
+    """Command reference + workflow list.
+
+    Shared between the TUI welcome text and the `/help` command so they
+    never drift.
+    """
+    lines = [
+        'Pipeline TUI (Ctrl+Q to quit) — Enter: newline, Ctrl+J: submit',
+        'Commands: /workflow <name> [#repo] <msg>, /advance [summary], /tasks, /task <id>, /prune [days], /help',
+        '  |  Ctrl+D: delete task  |  Ctrl+Up/Down: history',
+        f'Repo selector (anywhere in line): {", ".join(f"#{r}" for r in REPOS)}',
+        'Workflows (prefix-match allowed):',
+    ]
+    for wf in WORKFLOWS.values():
+        repo_marker = ' [requires #repo]' if wf.requires_repo else ''
+        lines.append(f'  {wf.name:24}  {wf.description}{repo_marker}')
+    return lines
 
 
 async def dispatch(app: PipelineTUI, line: str) -> None:
     if not line:
+        return
+
+    if line == '/help':
+        for ln in help_lines():
+            app._emit_detail(ln)
         return
 
     if line == '/tasks':
@@ -113,35 +163,11 @@ async def dispatch(app: PipelineTUI, line: str) -> None:
         return
 
     # /advance [summary] — move the selected awaiting-input task to its next stage.
-    # /submit is kept as an alias for the old brainstorm workflow.
-    if line in ('/advance', '/submit') or line.startswith('/advance ') or line.startswith('/submit '):
+    if line == '/advance' or line.startswith('/advance '):
         parts = line.split(' ', 1)
         summary = parts[1].strip() if len(parts) > 1 else None
         await advance_selected_task(app, summary)
         return
-
-    # Workflow slash commands — driven from the WORKFLOWS registry.
-    for wf in WORKFLOWS.values():
-        if not wf.slash_command:
-            continue
-        if line == wf.slash_command or line.startswith(wf.slash_command + ' '):
-            body = line[len(wf.slash_command) :].strip()
-            if not body:
-                app._emit_detail(f'Usage: {wf.slash_command} <message> [--repo X]')
-                return
-            prompt, repo = parse_repo_flag(body)
-            task_id = await submit_task(app, prompt, workflow=wf.name, repo=repo)
-            if task_id:
-                app._emit_detail(f'Submitted: {task_id} ({wf.name})')
-                if wf.interactive:
-                    t = app.pipeline_tasks[task_id]
-                    t.chat_history.append({'role': 'user', 'content': prompt})
-                    t.status = 'running'
-                    save_pipeline_state(PIPELINE_STATE_FILE, app.pipeline_tasks)
-                    app.selected_task_id = task_id
-                    app._refresh_stream_pane()
-                    app._update_prompt_placeholder()
-            return
 
     if line.startswith('/prune'):
         parts = line.split()
@@ -177,29 +203,65 @@ async def dispatch(app: PipelineTUI, line: str) -> None:
             app._refresh_task_table()
         return
 
-    # #repo message -> direct workflow
-    repo_match = re.match(r'^#([\w-]+)\s+(.+)', line, re.DOTALL)
-    if repo_match and repo_match.group(1) in REPOS:
-        repo, prompt = repo_match.group(1), repo_match.group(2)
-        task_id = await submit_task(app, prompt, workflow='direct', repo=repo)
-        if task_id:
-            app._emit_detail(f'Submitted: {task_id} (direct, repo: {repo})')
+    # Everything below this point accepts a `#repo` token anywhere in the
+    # line. Parse it once so slash commands and plain text share the same
+    # repo-resolution path — `#runtime /pipeline foo` and
+    # `/pipeline #runtime foo` are equivalent.
+    cleaned, repo = parse_repo_flag(line)
+    if not cleaned:
+        app._emit_detail('Provide a message after the repo name.')
         return
 
-    if line.startswith('/'):
-        app._emit_detail(f'Unknown command: {line}')
+    # /workflow <name> [#repo] <prompt> — unified workflow entry point.
+    # Name resolution is prefix-matched against WORKFLOWS.keys().
+    if cleaned == '/workflow' or cleaned.startswith('/workflow '):
+        rest = cleaned[len('/workflow') :].strip()
+        if not rest:
+            for ln in help_lines():
+                app._emit_detail(ln)
+            return
+        parts = rest.split(None, 1)
+        query = parts[0]
+        body = parts[1].strip() if len(parts) > 1 else ''
+        match, candidates = resolve_workflow(query)
+        if match is None and not candidates:
+            app._emit_detail(f'Unknown workflow: {query}. Available: {", ".join(WORKFLOWS)}')
+            return
+        if match is None:
+            app._emit_detail(f'Ambiguous workflow prefix {query!r}: {", ".join(candidates)}')
+            return
+        if not body:
+            app._emit_detail(f'Usage: /workflow {match} [#repo] <message>')
+            return
+        task_id = await submit_task(app, body, workflow=match, repo=repo)
+        if task_id:
+            app._emit_detail(f'Submitted: {task_id} ({match})')
+            wf = WORKFLOWS[match]
+            if wf.interactive:
+                t = app.pipeline_tasks[task_id]
+                t.chat_history.append({'role': 'user', 'content': body})
+                t.status = 'running'
+                save_pipeline_state(PIPELINE_STATE_FILE, app.pipeline_tasks)
+                app.selected_task_id = task_id
+                app._refresh_stream_pane()
+                app._update_prompt_placeholder()
+        return
+
+    if cleaned.startswith('/'):
+        app._emit_detail(f'Unknown command: {cleaned}')
         return
 
     # Plain text -> reply to selected awaiting-input task, or direct workflow
     if app.selected_task_id:
         selected = app.pipeline_tasks.get(app.selected_task_id)
         if selected and selected.awaiting_input:
-            await reply_to_task(app, app.selected_task_id, line)
+            await reply_to_task(app, app.selected_task_id, cleaned)
             return
 
-    task_id = await submit_task(app, line, workflow='direct')
+    task_id = await submit_task(app, cleaned, workflow='direct', repo=repo)
     if task_id:
-        app._emit_detail(f'Submitted: {task_id} (direct)')
+        suffix = f', repo: {repo}' if repo else ''
+        app._emit_detail(f'Submitted: {task_id} (direct{suffix})')
 
 
 async def reply_to_task(app: PipelineTUI, task_id: str, message: str) -> None:

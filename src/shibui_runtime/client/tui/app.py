@@ -6,7 +6,6 @@ import asyncio
 import os
 from argparse import Namespace
 from functools import partial
-from typing import Any
 from typing import ClassVar
 
 import aio_pika
@@ -16,7 +15,6 @@ from textual.app import App
 from textual.app import ComposeResult
 from textual.binding import BindingType
 from textual.widgets import DataTable
-from textual.widgets import Input
 from textual.widgets import RichLog
 from textual.widgets import Static
 
@@ -27,14 +25,13 @@ from shibui_runtime.client.tui import commands
 from shibui_runtime.client.tui import messages
 from shibui_runtime.client.tui.format import STATUS_ICONS
 from shibui_runtime.client.tui.format import age_str
+from shibui_runtime.client.tui.format import format_stage_result
 from shibui_runtime.client.tui.format import stage_display
-from shibui_runtime.client.tui.widgets import HistoryInput
-from shibui_runtime.client.tui.widgets import TuiSuggester
+from shibui_runtime.client.tui.widgets import HistoryTextArea
 from shibui_runtime.common.constants import DEFAULT_PASS
 from shibui_runtime.common.constants import DEFAULT_USER
 from shibui_runtime.common.constants import PIPELINE_STATE_FILE
 from shibui_runtime.common.constants import RK_RESPONSE_WILDCARD
-from shibui_runtime.common.envelope import WORKFLOWS
 from shibui_runtime.common.management_api import get_queue_depth
 from shibui_runtime.common.topology import build_queue_bindings
 from shibui_runtime.common.topology import declare_topology
@@ -71,6 +68,13 @@ class PipelineTUI(App[None]):
     }
     #prompt {
         dock: bottom;
+        height: auto;
+        min-height: 1;
+        max-height: 10;
+        border: solid $primary;
+    }
+    #prompt:focus {
+        border: solid $success;
     }
     """
     BINDINGS: ClassVar[list[BindingType]] = [
@@ -89,13 +93,14 @@ class PipelineTUI(App[None]):
         self.exchange: aio_pika.abc.AbstractExchange | None = None
         self.history: list[str] = []
         self.task_stream_buffers: dict[str, list[tuple[str, str]]] = {}
+        self._queue_depths_text: str = ''
 
     def compose(self) -> ComposeResult:
         yield DataTable(id='tasks')
         yield RichLog(id='stream', markup=True)
         yield RichLog(id='detail', markup=True)
         yield Static('', id='queue-depths')
-        yield HistoryInput(self.history, id='prompt', placeholder='> ', suggester=TuiSuggester(self))
+        yield HistoryTextArea(self.history, id='prompt', soft_wrap=True)
 
     async def on_mount(self) -> None:
         # Load persisted pipeline tasks
@@ -113,8 +118,8 @@ class PipelineTUI(App[None]):
                 self.history.extend(line.rstrip('\n') for line in f if line.strip())
         except FileNotFoundError:
             pass
-        inp = self.query_one('#prompt', HistoryInput)
-        inp.history_index = len(self.history)
+        inp = self.query_one('#prompt', HistoryTextArea)
+        inp.cmd_history_index = len(self.history)
 
         # Connect to RabbitMQ
         self.amqp_conn = await aio_pika.connect_robust(f'amqp://{DEFAULT_USER}:{DEFAULT_PASS}@{self.host}/')
@@ -149,21 +154,12 @@ class PipelineTUI(App[None]):
         # Queue depth polling
         self.set_interval(DEPTH_POLL_INTERVAL, self._poll_queue_depths)
 
-        # Welcome
-        self._emit_detail('Pipeline TUI (Ctrl+Q to quit)')
-        workflow_cmds = sorted({wf.slash_command for wf in WORKFLOWS.values() if wf.slash_command})
-        self._emit_detail(
-            f'Commands: {", ".join(workflow_cmds)}, /advance, /submit, /tasks, /task <id>, /prune [days]'
-            '  |  Ctrl+D: delete task'
-        )
-        self._emit_detail('Prefix with #repo: #shibuihq do something')
-        self._emit_detail('Workflows:')
-        for wf in WORKFLOWS.values():
-            cmd = wf.slash_command or '(no cmd)'
-            self._emit_detail(f'  {cmd:12}  {wf.name} — {wf.description}')
+        # Welcome — shared source of truth with /help
+        for line in commands.help_lines():
+            self._emit_detail(line)
         if self.pipeline_tasks:
             self._emit_detail(f'Restored {len(self.pipeline_tasks)} task(s).')
-        self.query_one('#prompt', Input).focus()
+        self.query_one('#prompt', HistoryTextArea).focus()
 
     # -- Table --
 
@@ -231,43 +227,14 @@ class PipelineTUI(App[None]):
         detail.write(f'Prompt: {task.original_prompt[:200]}')
         if task.repo:
             detail.write(f'Repo: {task.repo}')
-        if task.error:
-            detail.write(Text(f'Error: {task.error}', style='bold red'))
 
         for stage_name, result_data in task.display_results().items():
             detail.write(Text(f'\n--- {stage_name} ---', style='bold'))
-            self._format_stage_result(detail, stage_name, result_data)
+            format_stage_result(detail, result_data)
 
         # Defer scroll_end until after Textual has finished re-rendering the content,
         # so the viewport correctly shows the last line rather than clipping it.
         self.call_after_refresh(detail.scroll_end)
-
-    def _format_stage_result(self, log: RichLog, stage: str, data: dict[str, Any]) -> None:
-        """Format stage result data into the detail log."""
-        if 'response' in data:
-            log.write(Markdown(data['response']))
-        if 'pr_url' in data:
-            log.write(f'PR: {data["pr_url"]}')
-        if 'branch' in data:
-            log.write(f'Branch: {data["branch"]}')
-        if 'pr_number' in data:
-            log.write(f'PR #{data["pr_number"]}')
-        if 'verdict' in data:
-            verdict = data['verdict']
-            style = {
-                'complete': 'bold green',
-                'prev': 'bold yellow',
-                'fail': 'bold red',
-                'respond': 'bold cyan',
-            }.get(verdict, '')
-            log.write(Text(f'Verdict: {verdict}', style=style))
-        if 'summary' in data:
-            log.write(Markdown(data['summary']))
-        if 'issues' in data:
-            for issue in data['issues']:
-                log.write(f'  - {issue}')
-        if 'error' in data:
-            log.write(Text(f'Error: {data["error"]}', style='red'))
 
     def _refresh_stream_pane(self) -> None:
         stream = self.query_one('#stream', RichLog)
@@ -298,14 +265,14 @@ class PipelineTUI(App[None]):
         self.query_one('#detail', RichLog).write(msg)
 
     def _update_prompt_placeholder(self) -> None:
-        inp = self.query_one('#prompt', Input)
+        """Refresh the status footer (queue depths + awaiting-reply hint)."""
+        parts = [self._queue_depths_text] if self._queue_depths_text else []
         if self.selected_task_id:
             t = self.pipeline_tasks.get(self.selected_task_id)
             if t and t.awaiting_input:
                 short = self.selected_task_id[:20]
-                inp.placeholder = f'> (reply to {short} @{t.current_stage}) '
-                return
-        inp.placeholder = '> '
+                parts.append(f'reply to {short} @{t.current_stage}')
+        self.query_one('#queue-depths', Static).update(' | '.join(parts))
 
     # -- Queue depth polling --
 
@@ -319,8 +286,8 @@ class PipelineTUI(App[None]):
         for qname, depth in depths.items():
             short = qname.replace('.work', '').replace('.queue', '')
             parts.append(f'{short}: {depth}')
-        text = ' | '.join(parts)
-        self.query_one('#queue-depths', Static).update(text)
+        self._queue_depths_text = ' | '.join(parts)
+        self._update_prompt_placeholder()
 
     @staticmethod
     def _fetch_depths(queue_names: list[str]) -> dict[str, int]:
@@ -331,18 +298,16 @@ class PipelineTUI(App[None]):
 
     # -- Input handling --
 
-    async def on_input_submitted(self, event: Input.Submitted) -> None:
+    async def on_history_text_area_submitted(self, event: HistoryTextArea.Submitted) -> None:
         line = event.value.strip()
-        event.input.value = ''
         if not line:
             return
         self.history.append(line)
-        inp = self.query_one('#prompt', HistoryInput)
-        inp.history_index = len(self.history)
+        event.text_area.cmd_history_index = len(self.history)
         await commands.dispatch(self, line)
 
     def action_focus_input(self) -> None:
-        self.query_one('#prompt', Input).focus()
+        self.query_one('#prompt', HistoryTextArea).focus()
 
     # -- Cleanup --
 

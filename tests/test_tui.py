@@ -26,6 +26,7 @@ from shibui_runtime.client.pipeline_task import PipelineTask
 from shibui_runtime.client.tui import commands
 from shibui_runtime.client.tui import messages
 from shibui_runtime.client.tui.format import age_str
+from shibui_runtime.client.tui.format import format_stage_result
 from shibui_runtime.client.tui.format import stage_display
 from shibui_runtime.common.envelope import TaskEnvelope
 from shibui_runtime.common.progress import ProgressEvent
@@ -91,21 +92,134 @@ def test_stage_display_unknown_workflow():
     assert stage_display('nonexistent', 'plan') == 'plan'
 
 
+# --- format.format_stage_result ---
+
+
+class _LogStub:
+    """Duck-typed RichLog: collects whatever was passed to .write()."""
+
+    def __init__(self) -> None:
+        self.lines: list = []
+
+    def write(self, msg) -> None:
+        self.lines.append(msg)
+
+
+def _rendered(log: _LogStub) -> str:
+    """Join every written item to one string for substring assertions.
+
+    Rich Markdown objects don't stringify to their source, so reach into
+    `.markup` when present. Text objects stringify cleanly already.
+    """
+    parts = []
+    for line in log.lines:
+        markup = getattr(line, 'markup', None)
+        parts.append(str(markup) if markup is not None else str(line))
+    return '\n'.join(parts)
+
+
+def test_format_stage_result_error_only():
+    """Error with no success fields renders only the error line."""
+    log = _LogStub()
+    format_stage_result(log, {'error': 'report_result tool not called'})
+    text = _rendered(log)
+    assert 'report_result tool not called' in text
+    assert 'Verdict' not in text
+
+
+def test_format_stage_result_error_renders_raw_output_preview():
+    """When raw_output is present alongside an error, show a truncated preview."""
+    log = _LogStub()
+    format_stage_result(
+        log,
+        {
+            'error': 'report_result tool not called',
+            'raw_output': 'Verdict: approved\nIssues: []\nSummary: all good',
+        },
+    )
+    text = _rendered(log)
+    assert 'Error: report_result tool not called' in text
+    assert 'Claude output:' in text
+    assert 'Verdict: approved' in text  # inside the raw_output preview
+
+
+def test_format_stage_result_error_shadows_success_fields():
+    """Contradictory state: error wins, verdict/summary/issues are skipped.
+
+    Prevents the 'Verdict: approved AND Error: tool not called' regression.
+    """
+    log = _LogStub()
+    format_stage_result(
+        log,
+        {
+            'error': 'report_result tool not called',
+            'verdict': 'complete',
+            'summary': 'should not appear',
+            'issues': ['should not appear either'],
+        },
+    )
+    text = _rendered(log)
+    assert 'Error: report_result tool not called' in text
+    assert 'Verdict' not in text
+    assert 'should not appear' not in text
+
+
+def test_format_stage_result_success_path_unchanged():
+    """Success-field rendering works as before when no error is present."""
+    log = _LogStub()
+    format_stage_result(
+        log,
+        {
+            'verdict': 'complete',
+            'summary': 'All tests pass.',
+            'issues': ['minor nit'],
+        },
+    )
+    text = _rendered(log)
+    assert 'Verdict: complete' in text
+    assert 'All tests pass' in text
+    assert 'minor nit' in text
+
+
+def test_format_stage_result_pr_fields():
+    """Implement-stage success fields render PR URL / branch / PR number."""
+    log = _LogStub()
+    format_stage_result(
+        log,
+        {
+            'pr_url': 'https://example.com/pr/42',
+            'branch': 'agent/task-xyz',
+            'pr_number': 42,
+        },
+    )
+    text = _rendered(log)
+    assert 'https://example.com/pr/42' in text
+    assert 'agent/task-xyz' in text
+    assert '42' in text
+
+
 # --- commands.parse_repo_flag ---
 
 
-def test_parse_repo_flag_with_flag():
-    """`--repo X` is extracted and stripped from the prompt."""
-    prompt, repo = commands.parse_repo_flag('do something --repo shibuihq')
-    assert repo == 'shibuihq'
-    assert prompt == 'do something'
-
-
-def test_parse_repo_flag_with_hash():
+def test_parse_repo_flag_hash_at_start():
     """`#repo message` form assigns repo and strips the prefix."""
     prompt, repo = commands.parse_repo_flag('#shibuihq add health check')
     assert repo == 'shibuihq'
     assert prompt == 'add health check'
+
+
+def test_parse_repo_flag_hash_in_middle():
+    """`#repo` anywhere in the line is extracted."""
+    prompt, repo = commands.parse_repo_flag('/workflow plan #shibuihq add health check')
+    assert repo == 'shibuihq'
+    assert prompt == '/workflow plan add health check'
+
+
+def test_parse_repo_flag_hash_at_end():
+    """`#repo` at the end of the line is extracted."""
+    prompt, repo = commands.parse_repo_flag('fix the bug #runtime')
+    assert repo == 'runtime'
+    assert prompt == 'fix the bug'
 
 
 def test_parse_repo_flag_hash_not_in_repos():
@@ -115,11 +229,76 @@ def test_parse_repo_flag_hash_not_in_repos():
     assert '#nonexistent' in prompt
 
 
+def test_parse_repo_flag_double_dash_repo_no_longer_parsed():
+    """`--repo X` is no longer a TUI syntax — left untouched in the prompt."""
+    prompt, repo = commands.parse_repo_flag('do something --repo shibuihq')
+    assert repo is None
+    assert '--repo shibuihq' in prompt
+
+
 def test_parse_repo_flag_plain_text():
     """Plain text without markers returns the input unchanged and repo None."""
     prompt, repo = commands.parse_repo_flag('just a plain prompt')
     assert prompt == 'just a plain prompt'
     assert repo is None
+
+
+def test_parse_repo_flag_hash_only():
+    """A bare `#repo` with no message extracts the repo and leaves empty text."""
+    prompt, repo = commands.parse_repo_flag('#shibuihq')
+    assert repo == 'shibuihq'
+    assert prompt == ''
+
+
+# --- commands.resolve_workflow ---
+
+
+def test_resolve_workflow_exact_match_wins():
+    """An exact workflow name always resolves to itself."""
+    match, candidates = commands.resolve_workflow('direct')
+    assert match == 'direct'
+    assert candidates == ['direct']
+
+
+def test_resolve_workflow_unique_prefix():
+    """A unique prefix resolves to the full name."""
+    match, candidates = commands.resolve_workflow('brain')
+    assert match == 'brainstorm-pipeline'
+    assert candidates == ['brainstorm-pipeline']
+
+    match, candidates = commands.resolve_workflow('twit')
+    assert match == 'twitter-pipeline'
+    assert candidates == ['twitter-pipeline']
+
+
+def test_resolve_workflow_no_match():
+    """An unknown prefix returns (None, []) for caller to surface 'available' list."""
+    match, candidates = commands.resolve_workflow('nonexistent-xyz')
+    assert match is None
+    assert candidates == []
+
+
+def test_resolve_workflow_ambiguous():
+    """Prefixes matching 2+ keys return None + candidate list."""
+    stub = {
+        'direct': None,  # value unused by resolve_workflow
+        'direct-alt': None,
+        'other': None,
+    }
+    match, candidates = commands.resolve_workflow('direc', registry=stub)  # type: ignore[arg-type]
+    assert match is None
+    assert sorted(candidates) == ['direct', 'direct-alt']
+
+
+def test_resolve_workflow_exact_beats_prefix_collision():
+    """An exact match wins even when the same query is also a prefix of other names."""
+    stub = {
+        'plan': None,
+        'plan-implement-review': None,
+    }
+    match, candidates = commands.resolve_workflow('plan', registry=stub)  # type: ignore[arg-type]
+    assert match == 'plan'
+    assert candidates == ['plan']
 
 
 # ---------------------------------------------------------------------------
@@ -216,10 +395,10 @@ async def test_dispatch_task_prefix_no_match():
     assert 'No task matching' in _emitted_text(app)
 
 
-async def test_dispatch_workflow_slash_command():
-    """/pipeline <prompt> --repo X submits a task to the first stage."""
+async def test_dispatch_workflow_command():
+    """/workflow <name> #repo <prompt> submits a task to the first stage."""
     app = FakeApp()
-    await commands.dispatch(app, '/pipeline add health check --repo shibuihq')
+    await commands.dispatch(app, '/workflow plan-implement-review #shibuihq add health check')
 
     assert app.exchange.publish.await_count == 1
     assert len(app.pipeline_tasks) == 1
@@ -227,13 +406,108 @@ async def test_dispatch_workflow_slash_command():
     assert task.workflow == 'plan-implement-review'
     assert task.current_stage == 'plan'
     assert task.repo == 'shibuihq'
+    assert task.original_prompt == 'add health check'
 
     routing_key = app.exchange.publish.call_args.kwargs['routing_key']
     assert routing_key == 'task.plan'
 
 
+async def test_dispatch_workflow_without_repo_errors():
+    """/workflow plan-implement-review without a #repo rejects with a clear error."""
+    app = FakeApp()
+    await commands.dispatch(app, '/workflow plan-implement-review fix the flaky test')
+
+    assert app.exchange.publish.await_count == 0
+    assert len(app.pipeline_tasks) == 0
+    text = _emitted_text(app)
+    assert 'plan-implement-review requires a repo' in text
+    assert '#shibuihq' in text
+
+
+async def test_dispatch_hash_repo_before_workflow_command():
+    """'#repo /workflow name msg' works identically to '/workflow name #repo msg'."""
+    app = FakeApp()
+    await commands.dispatch(app, '#runtime /workflow plan-implement-review refactor tui widgets')
+
+    assert app.exchange.publish.await_count == 1
+    task = next(iter(app.pipeline_tasks.values()))
+    assert task.workflow == 'plan-implement-review'
+    assert task.repo == 'runtime'
+    assert task.original_prompt == 'refactor tui widgets'
+
+
+async def test_dispatch_workflow_prefix_match():
+    """/workflow with a unique prefix resolves to the full workflow name."""
+    app = FakeApp()
+    await commands.dispatch(app, '/workflow brain #shibuihq refine my idea')
+
+    assert app.exchange.publish.await_count == 1
+    task = next(iter(app.pipeline_tasks.values()))
+    assert task.workflow == 'brainstorm-pipeline'
+    assert task.repo == 'shibuihq'
+    assert task.original_prompt == 'refine my idea'
+
+
+async def test_dispatch_workflow_interactive_autoselect():
+    """Interactive workflows (brainstorm) auto-select the task after submit."""
+    app = FakeApp()
+    await commands.dispatch(app, '/workflow brain #shibuihq refine my idea')
+
+    task_id = next(iter(app.pipeline_tasks))
+    assert app.selected_task_id == task_id
+    task = app.pipeline_tasks[task_id]
+    assert task.chat_history == [{'role': 'user', 'content': 'refine my idea'}]
+
+
+async def test_dispatch_workflow_unknown_name():
+    """/workflow with an unknown name errors and publishes nothing."""
+    app = FakeApp()
+    await commands.dispatch(app, '/workflow nonexistent do something')
+
+    text = _emitted_text(app)
+    assert 'Unknown workflow' in text
+    assert 'plan-implement-review' in text
+    assert app.exchange.publish.await_count == 0
+
+
+async def test_dispatch_workflow_no_args_prints_help():
+    """Bare /workflow prints the workflow list (discovery)."""
+    app = FakeApp()
+    await commands.dispatch(app, '/workflow')
+
+    text = _emitted_text(app)
+    assert 'plan-implement-review' in text
+    assert 'brainstorm-pipeline' in text
+    assert 'direct' in text
+    assert 'twitter-pipeline' in text
+    assert app.exchange.publish.await_count == 0
+
+
+async def test_dispatch_workflow_name_only_prints_usage():
+    """/workflow <name> with no body prints a usage hint for that workflow."""
+    app = FakeApp()
+    await commands.dispatch(app, '/workflow direct')
+
+    text = _emitted_text(app)
+    assert 'Usage: /workflow direct' in text
+    assert app.exchange.publish.await_count == 0
+
+
+async def test_dispatch_help_command():
+    """/help prints the command reference and workflow list."""
+    app = FakeApp()
+    await commands.dispatch(app, '/help')
+
+    text = _emitted_text(app)
+    assert '/workflow' in text
+    assert '/advance' in text
+    assert '/tasks' in text
+    assert 'plan-implement-review' in text
+    assert app.exchange.publish.await_count == 0
+
+
 async def test_dispatch_hash_repo_submits_direct():
-    """'#repo message' submits to the direct workflow with repo set."""
+    """'#repo message' (no slash command) submits to the default direct workflow."""
     app = FakeApp()
     await commands.dispatch(app, '#shibuihq add a health check endpoint')
 
@@ -241,6 +515,7 @@ async def test_dispatch_hash_repo_submits_direct():
     task = next(iter(app.pipeline_tasks.values()))
     assert task.workflow == 'direct'
     assert task.repo == 'shibuihq'
+    assert task.original_prompt == 'add a health check endpoint'
 
 
 async def test_dispatch_unknown_slash_command():

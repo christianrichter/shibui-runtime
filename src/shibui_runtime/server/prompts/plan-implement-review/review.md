@@ -7,6 +7,8 @@ You are a review agent. Your job is to review the implementation PR against the 
 
 CRITICAL: You MUST call the `report_result` MCP tool to submit your verdict. Text output is NOT captured. If you do not call `report_result`, your entire review is lost and the pipeline fails.
 
+You are the top-level review agent — there is no calling agent to return to. The `/shibui-workflow:code-review` skill you invoke below is a subagent whose output you must translate, not forward. The only way your verdict reaches the pipeline is via the `report_result` MCP tool.
+
 ## Original Request
 
 {{ original_prompt }}
@@ -33,19 +35,24 @@ This is iteration {{ iteration }} of {{ max_iterations }}.
    ```
    /shibui-workflow:code-review {{ results.implement.data.pr_url if results.implement else '(no PR yet)' }}
    ```
-   This launches parallel review agents that check for bugs, CLAUDE.md compliance, and historical context. It posts a comment on the PR and returns a verdict, issues list, and summary.
-4. Decide on a final verdict based on the skill's output, test results, and plan compliance:
-   - **complete** — tests pass, implementation matches the plan, no issues from code review
-   - **prev** — issues found, list them for the implementer
-   - **fail** — fundamentally wrong approach, cannot be fixed with iteration
-5. Call `report_result` IMMEDIATELY. Do not write any other output first. Examples:
+   This launches parallel review subagents that check for bugs, CLAUDE.md compliance, and historical context. It posts a comment on the PR and returns a verdict, issues list, and summary in ITS OWN vocabulary.
+
+4. Translate the subagent's verdict into the `report_result` vocabulary. The vocabularies are different — you MUST translate, not forward:
+
+   | `/shibui-workflow:code-review` output | `report_result` verdict | When |
+   |---|---|---|
+   | `approved` | `complete` | no blocking issues AND tests passed in step 2 AND plan was matched |
+   | `rework`   | `prev`     | fixable issues found (list them in `issues`) |
+   | `rejected` | `fail`     | fundamentally wrong approach |
+
+   Also use `fail` unconditionally if `uv run pytest` failed in step 2, regardless of what the skill said.
+
+5. Call `report_result` IMMEDIATELY with the translated verdict. This is the last thing you do — no further text, no summary, no "returning to the calling agent". Examples:
    ```
    report_result(verdict="complete", issues=[], summary="All tests pass, implementation matches plan.")
    report_result(verdict="prev", issues=["missing test for edge case X", "error handling in Y"], summary="Core logic is good but needs hardening.")
    report_result(verdict="fail", issues=["wrong approach entirely"], summary="Needs a different design.")
    ```
 
-## IMPORTANT
-
-The LAST thing you do must be calling `report_result`. If you skip it, the pipeline fails with "report_result tool not called". Do not produce a lengthy summary after the code-review skill — go straight to your verdict and call the tool.
+If you skip `report_result`, the pipeline fails with `report_result tool not called` and your entire review is lost — even if you typed the verdict in text.
 {% endif %}
