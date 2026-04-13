@@ -1,8 +1,8 @@
 """Tests for shared constants."""
 
-from shibui_runtime.constants import REPOS
-from shibui_runtime.constants import TEXT_QUEUE
-from shibui_runtime.constants import THINKING_QUEUE
+from shibui_runtime.common.constants import REPOS
+from shibui_runtime.common.constants import TEXT_QUEUE
+from shibui_runtime.common.constants import THINKING_QUEUE
 
 
 def test_queue_names_are_prefixed():

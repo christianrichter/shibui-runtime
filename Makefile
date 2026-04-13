@@ -27,7 +27,7 @@ endif
 
 .PHONY: init
 init:
-	uv sync --all-extras
+	uv sync --extra dev
 
 .PHONY: lint
 lint:

@@ -10,10 +10,10 @@ import time
 
 import aio_pika
 
-from shibui_runtime.constants import DEFAULT_AMQP_URL
-from shibui_runtime.envelope import WORKFLOWS
-from shibui_runtime.management_api import get_queue_depth
-from shibui_runtime.topology import declare_topology
+from shibui_runtime.common.constants import DEFAULT_AMQP_URL
+from shibui_runtime.common.envelope import WORKFLOWS
+from shibui_runtime.common.management_api import get_queue_depth
+from shibui_runtime.common.topology import declare_topology
 
 COMPOSE_FILE = 'docker/docker-compose.yml'
 POLL_INTERVAL = 0.5  # seconds between queue checks

@@ -4,7 +4,7 @@ The pipeline system is built from composable primitives: workflows, stages, verd
 
 ## Workflows
 
-A workflow is a named, ordered list of stage names plus client-facing metadata. Defined in `src/shibui_runtime/envelope.py`:
+A workflow is a named, ordered list of stage names plus client-facing metadata. Defined in `src/shibui_runtime/common/envelope.py`:
 
 ```python
 @dataclass(frozen=True)
@@ -48,7 +48,7 @@ Adding a workflow = new entry here + prompt files for any novel stages. The TUI'
 
 ## Stages
 
-A stage is a name paired with a prompt template. The pipeline worker loads prompts from `src/shibui_runtime/prompts/{workflow}/{stage}.md`, falling back to `prompts/plan-implement-review/{stage}.md` if the workflow doesn't override it. This is how `brainstorm-pipeline` reuses `plan.md`, `implement.md`, and `review.md` without duplicating them.
+A stage is a name paired with a prompt template. The pipeline worker loads prompts from `src/shibui_runtime/server/prompts/{workflow}/{stage}.md`, falling back to `prompts/plan-implement-review/{stage}.md` if the workflow doesn't override it. This is how `brainstorm-pipeline` reuses `plan.md`, `implement.md`, and `review.md` without duplicating them.
 
 Templates are rendered with jinja2. `build_prompt()` in `pipeline_worker.py` passes `envelope.model_dump()` as the rendering context, so any field on `TaskEnvelope` is available as a top-level variable (`{{ original_prompt }}`, `{{ iteration }}`, `{{ user_reply }}`, etc.) and accumulated stage outputs are reachable via dot-access (`{{ results.plan.data.response }}`, `{% for issue in results.review.data.issues %}…{% endfor %}`). New downstream fields require no Python changes — templates pull them directly. Use `{% if results.plan %}` guards for optional results, since undefined access is permissive.
 

@@ -171,7 +171,7 @@ consumes these to update `PipelineTask` CR status (phase, current stage, iterati
 
 ### Prompt templates (open question)
 
-Currently baked into the container image under `src/shibui_runtime/prompts/`. For
+Currently baked into the container image under `src/shibui_runtime/server/prompts/`. For
 truly self-service workflow registration (new workflow without a new image build), prompts
 would need to live in ConfigMaps — one per workflow/stage — referenced by the
 `PipelineWorkflow` spec. This is deferred from the initial implementation; new workflows

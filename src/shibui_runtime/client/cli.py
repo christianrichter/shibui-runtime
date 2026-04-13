@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import argparse
 
+from shibui_runtime.client.pipeline import pipeline
+from shibui_runtime.client.pipeline import show
+from shibui_runtime.client.tui import tui
+
 
 def main() -> None:
     """Parse arguments and dispatch to the appropriate subcommand."""
@@ -25,14 +29,8 @@ def main() -> None:
 
     args = parser.parse_args()
     if args.cmd == 'tui':
-        from shibui_runtime.client.tui import tui
-
         tui(args)
     elif args.cmd == 'pipeline':
-        from shibui_runtime.client.pipeline import pipeline
-
         pipeline(args)
     elif args.cmd == 'show':
-        from shibui_runtime.client.pipeline import show
-
         show(args)

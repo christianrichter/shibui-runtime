@@ -81,4 +81,4 @@ COPY --chown=richter:richter docker/settings.json /home/richter/.claude/settings
 WORKDIR /home/richter
 
 ENTRYPOINT ["/entrypoint.sh"]
-CMD ["python3", "-m", "shibui_runtime.pipeline_worker"]
+CMD ["python3", "-m", "shibui_runtime.server.pipeline_worker"]

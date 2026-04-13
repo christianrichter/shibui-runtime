@@ -138,7 +138,7 @@ def test_show_prints_full_spec(tmp_path):
 
     args = argparse.Namespace(task_id=task_id, stage=None)
 
-    with patch('shibui_runtime.constants.PIPELINE_STATE_FILE', state_path):
+    with patch('shibui_runtime.client.pipeline.PIPELINE_STATE_FILE', state_path):
         captured = StringIO()
         with patch('sys.stdout', captured):
             show(args)
@@ -162,7 +162,7 @@ def test_show_stage_filter(tmp_path):
 
     args = argparse.Namespace(task_id=task_id, stage='plan')
 
-    with patch('shibui_runtime.constants.PIPELINE_STATE_FILE', state_path):
+    with patch('shibui_runtime.client.pipeline.PIPELINE_STATE_FILE', state_path):
         captured = StringIO()
         with patch('sys.stdout', captured):
             show(args)
@@ -179,7 +179,7 @@ def test_show_prefix_match(tmp_path):
 
     args = argparse.Namespace(task_id='task-clever', stage=None)
 
-    with patch('shibui_runtime.constants.PIPELINE_STATE_FILE', state_path):
+    with patch('shibui_runtime.client.pipeline.PIPELINE_STATE_FILE', state_path):
         captured = StringIO()
         with patch('sys.stdout', captured):
             show(args)
@@ -196,7 +196,7 @@ def test_show_no_match_lists_tasks(tmp_path):
 
     args = argparse.Namespace(task_id='task-unknown-prefix', stage=None)
 
-    with patch('shibui_runtime.constants.PIPELINE_STATE_FILE', state_path):
+    with patch('shibui_runtime.client.pipeline.PIPELINE_STATE_FILE', state_path):
         captured = StringIO()
         with patch('sys.stdout', captured), pytest.raises(SystemExit):
             show(args)
@@ -215,7 +215,7 @@ def test_show_ambiguous_prefix(tmp_path):
     state_path = _make_state_file(tmp_path, tasks)
     args = argparse.Namespace(task_id='task-clever', stage=None)
 
-    with patch('shibui_runtime.constants.PIPELINE_STATE_FILE', state_path):
+    with patch('shibui_runtime.client.pipeline.PIPELINE_STATE_FILE', state_path):
         captured = StringIO()
         with patch('sys.stdout', captured), pytest.raises(SystemExit):
             show(args)
@@ -230,7 +230,7 @@ def test_show_empty_state(tmp_path):
 
     args = argparse.Namespace(task_id='task-anything', stage=None)
 
-    with patch('shibui_runtime.constants.PIPELINE_STATE_FILE', state_path):
+    with patch('shibui_runtime.client.pipeline.PIPELINE_STATE_FILE', state_path):
         captured = StringIO()
         with patch('sys.stdout', captured), pytest.raises(SystemExit):
             show(args)

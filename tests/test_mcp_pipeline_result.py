@@ -14,7 +14,7 @@ def test_result_path_from_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -
     result_file = tmp_path / 'pipeline_result_task-abc123.json'
     monkeypatch.setenv('PIPELINE_RESULT_PATH', str(result_file))
 
-    import shibui_runtime.mcp_pipeline_result as mod
+    import shibui_runtime.server.mcp_pipeline_result as mod
 
     importlib.reload(mod)
 

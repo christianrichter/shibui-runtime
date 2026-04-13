@@ -5,10 +5,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from shibui_runtime.envelope import StageResult
-from shibui_runtime.envelope import TaskEnvelope
-from shibui_runtime.pipeline_worker import build_prompt
-from shibui_runtime.pipeline_worker import read_mcp_result
+from shibui_runtime.common.envelope import StageResult
+from shibui_runtime.common.envelope import TaskEnvelope
+from shibui_runtime.server.pipeline_worker import build_prompt
+from shibui_runtime.server.pipeline_worker import read_mcp_result
 
 
 def test_read_mcp_result_valid(tmp_path: Path) -> None:
