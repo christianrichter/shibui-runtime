@@ -1,8 +1,6 @@
-"""Long-running RabbitMQ watcher: monitors work queues via the
-RabbitMQ management API and spawns Docker containers to process messages.
-
-Watches both the legacy claude.input queue (single-shot worker) and
-pipeline stage queues (plan.work, implement.work, review.work).
+"""Long-running RabbitMQ watcher: monitors pipeline stage queues
+(plan.work, implement.work, review.work, ...) via the RabbitMQ
+management API and spawns Docker containers to process messages.
 """
 
 import asyncio

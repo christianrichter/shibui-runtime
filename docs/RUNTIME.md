@@ -1,6 +1,6 @@
 # Claude Code Runtime
 
-Docker image for running Claude Code with access to all Shibui repos and development tooling. Supports two modes: single-shot worker (ad-hoc prompts) and multi-stage pipeline (Plan → Implement → Review workflows).
+Docker image for running Claude Code with access to all Shibui repos and development tooling. Tasks flow through configurable multi-stage pipelines (default: Plan → Implement → Review) with automatic rework loops and structured output via MCP tools.
 
 ## What the entrypoint does
 
@@ -73,44 +73,23 @@ docker run -it --env-file .env.docker \
 
 ## Run with Docker Compose
 
-### Single-shot worker (legacy)
-
-The default CMD runs `python3 -m shibui_runtime.worker`, which fetches one message from RabbitMQ, runs Claude, publishes the result, and exits.
+The pipeline routes tasks through configurable workflows (default: Plan → Implement → Review). Each stage runs in a separate container with a stage-specific system prompt. See [ARCHITECTURE.md](ARCHITECTURE.md) for the full component model (workflows, stages, verdicts, session resume).
 
 ```bash
 # Start RabbitMQ (management UI at http://localhost:15672, admin/admin)
 docker compose -f docker/docker-compose.yml up rabbitmq -d
 
-# Send a prompt via the CLI client
-srt send "What are the top 5 S&P 500 stocks by dividend yield?"
-
-# Start the watcher (detects messages, spawns containers)
-srt-watcher
-
-# Read the result
-srt read
-```
-
-### Multi-stage pipeline
-
-The pipeline routes tasks through configurable workflows (default: Plan → Implement → Review). Each stage runs in a separate container with a stage-specific system prompt. See [ARCHITECTURE.md](ARCHITECTURE.md) for the full component model (workflows, stages, verdicts, session resume).
-
-```bash
-# Start RabbitMQ
-docker compose -f docker/docker-compose.yml up rabbitmq -d
-
 # Submit a pipeline task
 srt pipeline "Add a /health endpoint to serve.py" --repo shibuihq
 
-# Start the watcher (handles both legacy and pipeline queues)
+# Start the watcher (detects messages on stage queues, spawns containers)
 srt-watcher
 ```
 
-The watcher detects messages across all queues and spawns the right container:
+The watcher detects messages across all stage queues and spawns the right container:
 
 | Queue | Service | Command |
 |---|---|---|
-| `claude.input` | `claude` | `python3 -m shibui_runtime.worker` |
 | `plan.work` | `claude-pipeline` (STAGE=plan) | `python3 -m shibui_runtime.pipeline_worker` |
 | `implement.work` | `claude-pipeline` (STAGE=implement) | `python3 -m shibui_runtime.pipeline_worker` |
 | `review.work` | `claude-pipeline` (STAGE=review) | `python3 -m shibui_runtime.pipeline_worker` |

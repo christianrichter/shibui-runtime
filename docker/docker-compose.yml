@@ -21,14 +21,6 @@ services:
     depends_on:
       - rabbitmq
 
-  claude:
-    image: shibui-runtime
-    env_file: ../.env.docker
-    depends_on:
-      - rabbitmq
-    volumes:
-      - ${CLAUDE_PROJECTS_HOST_PATH:-${HOME}/.claude/projects}:/home/richter/.claude/projects
-
   claude-pipeline:
     image: shibui-runtime
     env_file: ../.env.docker

@@ -9,8 +9,6 @@ import os
 import aio_pika
 
 WORK_DIR = os.environ.get('WORK_DIR', '/home/richter/work/shibui')
-WORKER_DIR = os.environ.get('WORKER_DIR', '/home/richter/worker')
-DEFAULT_MCP_CONFIG = os.path.join(WORKER_DIR, 'mcp.json')
 
 THINKING_QUEUE = 'claude.thinking'
 TEXT_QUEUE = 'claude.text'
@@ -23,8 +21,8 @@ async def run_claude(
     session_id: str | None,
     repo: str | None,
     channel: aio_pika.abc.AbstractChannel,
+    mcp_config: str,
     suffix: str = '',
-    mcp_config: str = DEFAULT_MCP_CONFIG,
     correlation_id: str | None = None,
 ) -> tuple[dict, str | None]:
     """Run claude -p, stream thinking/text to queues, return (result, session_id).

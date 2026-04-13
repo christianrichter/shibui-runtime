@@ -2,16 +2,16 @@
 
 Infrastructure runtime for headless Claude Code workers with RabbitMQ messaging.
 
-Prompts go into a RabbitMQ queue, Docker containers pick them up, run Claude Code, and stream results back. Three components:
+Tasks are submitted to a RabbitMQ-based pipeline, routed through multi-stage workflows (default: Plan → Implement → Review), and executed by Docker containers running Claude Code. Three components:
 
-- **Worker** (`worker.py`) -- runs inside Docker, processes one message and exits
-- **Client** (`srt` CLI) -- sends prompts, reads results, interactive REPL and TUI
-- **Watcher** (`srt-watcher`) -- monitors the queue, spawns Docker containers on demand
+- **Pipeline worker** (`pipeline_worker.py`) -- stage-aware, runs inside Docker, reads one envelope, runs Claude with the stage prompt, routes the envelope to the next stage
+- **Client** (`srt` CLI) -- submits pipeline tasks, inspects stage results, runs the TUI
+- **Watcher** (`srt-watcher`) -- monitors stage queues and spawns Docker containers on demand
 
 ## Install
 
 ```bash
-uv sync --extra tui    # includes textual, prompt-toolkit, rich
+uv sync --all-extras    # includes textual TUI + dev tooling
 ```
 
 ## Usage
@@ -20,17 +20,16 @@ uv sync --extra tui    # includes textual, prompt-toolkit, rich
 # Start RabbitMQ
 docker compose -f docker/docker-compose.yml up rabbitmq -d
 
-# Send a prompt and read the result
-srt send "What are the top 5 S&P 500 stocks by dividend yield?"
-srt read
+# Submit a pipeline task
+srt pipeline "Add a /health endpoint to serve.py" --repo shibuihq
 
-# Interactive REPL with multi-agent support
-srt repl
+# Show stage results for a task
+srt show <task-id>
 
-# TUI with split panes (agents, thinking stream, output, input)
+# Interactive TUI for monitoring and submitting tasks
 srt tui
 
-# Auto-spawn containers when messages arrive
+# Auto-spawn containers when messages arrive on stage queues
 srt-watcher
 ```
 
@@ -38,7 +37,7 @@ srt-watcher
 
 ```bash
 docker build --network=host --secret id=env,src=.env.docker -t shibui-runtime .
-docker compose -f docker/docker-compose.yml run claude
+docker compose -f docker/docker-compose.yml run -e STAGE=plan claude-pipeline
 ```
 
-See [docs/RUNTIME.md](docs/RUNTIME.md) for full build/run instructions and [docs/STREAM-JSON.md](docs/STREAM-JSON.md) for the stream-json protocol design.
+See [docs/RUNTIME.md](docs/RUNTIME.md) for full build/run instructions and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the pipeline component model.

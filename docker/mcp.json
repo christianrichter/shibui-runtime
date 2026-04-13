@@ -1,8 +1,0 @@
-{
-  "mcpServers": {
-    "shibui-finance": {
-      "type": "http",
-      "url": "https://mcp.shibui.finance/mcp"
-    }
-  }
-}
