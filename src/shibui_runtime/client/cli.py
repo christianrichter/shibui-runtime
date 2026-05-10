@@ -22,6 +22,7 @@ def main() -> None:
     p.add_argument('--repo', help='Target repository')
     p.add_argument('--workflow', default='plan-implement-review', help='Workflow name (default: plan-implement-review)')
     p.add_argument('--max-iterations', type=int, default=3, help='Max rework iterations (default: 3)')
+    p.add_argument('--tag', action='append', default=[], help='Tag for the task (repeatable)')
 
     p_show = sub.add_parser('show', help='Show stage results for a pipeline task')
     p_show.add_argument('task_id', help='Task ID or unique prefix')

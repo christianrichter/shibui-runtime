@@ -43,12 +43,6 @@ WORKFLOWS: dict[str, WorkflowDef] = {
         stages=('execute',),
         description='Single-pass execution',
     ),
-    'twitter-pipeline': WorkflowDef(
-        name='twitter-pipeline',
-        stages=('post-tweet',),
-        description='Post a tweet via the tweet-next skill',
-        requires_repo=True,
-    ),
     'ask': WorkflowDef(
         name='ask',
         stages=('ask',),
@@ -78,6 +72,7 @@ class TaskEnvelope(BaseModel):
     session_id: str | None = None
     user_reply: str | None = None
     results: dict[str, StageResult] = {}
+    tags: list[str] = []
 
     def next_stage(self) -> str | None:
         """Return the next stage name in the workflow, or None if at the end."""

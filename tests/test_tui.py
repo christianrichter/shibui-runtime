@@ -271,6 +271,33 @@ def test_parse_repo_flag_hash_only():
     assert prompt == ''
 
 
+# --- commands.parse_tag_flags ---
+
+
+def test_parse_tag_flags_single():
+    text, tags = commands.parse_tag_flags('+tweet post about top movers')
+    assert text == 'post about top movers'
+    assert tags == ['tweet']
+
+
+def test_parse_tag_flags_multiple():
+    text, tags = commands.parse_tag_flags('do something +urgent +backend')
+    assert text == 'do something'
+    assert tags == ['urgent', 'backend']
+
+
+def test_parse_tag_flags_none():
+    text, tags = commands.parse_tag_flags('no tags here')
+    assert text == 'no tags here'
+    assert tags == []
+
+
+def test_parse_tag_flags_mixed_position():
+    text, tags = commands.parse_tag_flags('+first middle +second end')
+    assert text == 'middle end'
+    assert tags == ['first', 'second']
+
+
 # --- commands.resolve_workflow ---
 
 
@@ -286,10 +313,6 @@ def test_resolve_workflow_unique_prefix():
     match, candidates = commands.resolve_workflow('brain')
     assert match == 'brainstorm-pipeline'
     assert candidates == ['brainstorm-pipeline']
-
-    match, candidates = commands.resolve_workflow('twit')
-    assert match == 'twitter-pipeline'
-    assert candidates == ['twitter-pipeline']
 
 
 def test_resolve_workflow_no_match():
@@ -635,7 +658,7 @@ async def test_dispatch_workflow_no_args_prints_help():
     assert 'plan-implement-review' in text
     assert 'brainstorm-pipeline' in text
     assert 'direct' in text
-    assert 'twitter-pipeline' in text
+    assert 'ask' in text
     assert app.exchange.publish.await_count == 0
 
 

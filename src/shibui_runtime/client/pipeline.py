@@ -53,6 +53,7 @@ def pipeline(args: argparse.Namespace) -> None:
         original_prompt=args.message,
         repo=repo,
         max_iterations=getattr(args, 'max_iterations', DEFAULT_MAX_ITERATIONS),
+        tags=getattr(args, 'tag', []),
     )
 
     conn = pika.BlockingConnection(
@@ -138,6 +139,8 @@ def show(args: argparse.Namespace) -> None:
     print(f'Prompt:   {task.original_prompt}')
     if task.repo:
         print(f'Repo:     {task.repo}')
+    if task.tags:
+        print(f'Tags:     {", ".join(task.tags)}')
     if task.error:
         print(f'Error:    {task.error}')
 

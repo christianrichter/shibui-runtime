@@ -110,7 +110,7 @@ class PipelineTUI(App[None]):
 
         # Set up task table
         table = self.query_one('#tasks', DataTable)
-        table.add_columns('', 'Task ID', 'Workflow', 'Repo', 'Stage', 'Iter', 'Age', 'Session')
+        table.add_columns('', 'Task ID', 'Workflow', 'Repo', 'Stage', 'Iter', 'Age', 'Tags', 'Session')
         table.cursor_type = 'row'
         self._refresh_task_table()
 
@@ -182,8 +182,11 @@ class PipelineTUI(App[None]):
             repo = t.repo or '-'
             stage = stage_display(t.workflow, t.current_stage)
             age = age_str(t.created_at)
+            tags = ', '.join(t.tags) if t.tags else '-'
             session = t.session_id[:8] if t.session_id else '-'
-            table.add_row(f'{marker}{icon}', short_id, t.workflow, repo, stage, str(t.iteration), age, session, key=tid)
+            table.add_row(
+                f'{marker}{icon}', short_id, t.workflow, repo, stage, str(t.iteration), age, tags, session, key=tid
+            )
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
         """When a task row is selected, show its detail."""
@@ -233,6 +236,8 @@ class PipelineTUI(App[None]):
         detail.write(f'Prompt: {task.original_prompt[:200]}')
         if task.repo:
             detail.write(f'Repo: {task.repo}')
+        if task.tags:
+            detail.write(f'Tags: {", ".join(task.tags)}')
 
         for stage_name, result_data in task.display_results().items():
             detail.write(Text(f'\n--- {stage_name} ---', style='bold'))

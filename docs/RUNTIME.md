@@ -117,59 +117,20 @@ Adding a workflow requires no changes to the pipeline worker, watcher, or MCP se
    ```python
    WORKFLOWS = {
        'plan-implement-review': ['plan', 'implement', 'review'],
-       'tweet': ['research', 'draft', 'review', 'post'],  # new
+       'my-workflow': ['analyse', 'execute', 'verify'],  # new
    }
    ```
 
 2. Create prompt templates in `src/shibui_runtime/server/prompts/<workflow-name>/`:
    ```
-   prompts/tweet/research.md
-   prompts/tweet/draft.md
-   prompts/tweet/review.md
-   prompts/tweet/post.md
+   prompts/my-workflow/analyse.md
+   prompts/my-workflow/execute.md
+   prompts/my-workflow/verify.md
    ```
 
 3. Rebuild the Docker image. Queues, bindings, and watcher polling are auto-generated from `WORKFLOWS`.
 
-4. Submit: `srt pipeline "tweet about today's top movers" --workflow tweet`
-
-#### Example: tweet workflow
-
-The existing `shibui-workflow:tweet-next` skill (research trending topics, run a Shibui query, draft and post a tweet) can be decomposed into a multi-stage pipeline. This enables review before posting and automatic rework if the draft isn't good enough.
-
-**Stages:**
-
-| Stage | Queue | What Claude does | report_result fields |
-|---|---|---|---|
-| `research` | `research.work` | Query Shibui Finance MCP for trending data, identify an angle | `topic`, `data_summary`, `angle` |
-| `draft` | `draft.work` | Write tweet text + optionally generate a data card image | `tweet_text`, `image_path` (optional) |
-| `review` | `review.work` | Check tone, accuracy, character count, engagement potential | `verdict`, `issues`, `summary` |
-| `post` | `post.work` | Post via X API using `scripts/post-to-x.py` | `tweet_id`, `tweet_url` |
-
-**Flow:**
-```
-srt pipeline "tweet about today's top movers" --workflow tweet
-  → research.work: Claude queries Shibui Finance MCP, finds top movers
-    → draft.work: Claude drafts tweet, generates card image
-      → review.work: Claude reviews draft for quality
-        → approved: post.work → Claude posts to X → results.queue
-        → rework: back to draft.work (iteration++)
-```
-
-**Prompt templates would instruct Claude to:**
-
-- `research.md` — Use the `stock_data_query` and `load_screening_workflow` MCP tools to find interesting data. Call `report_result(topic=..., data_summary=..., angle=...)`.
-- `draft.md` — Write a tweet under 280 chars based on the research. Use `scripts/generate_card.py` for data cards if applicable. Call `report_result(tweet_text=..., image_path=...)`.
-- `review.md` — Check character count, factual accuracy against the data, tone consistency with @shibui_finance voice. Call `report_result(verdict=..., issues=..., summary=...)`.
-- `post.md` — Run `python3 scripts/post-to-x.py "tweet text" --image path` and report the tweet URL. Call `report_result(tweet_id=..., tweet_url=...)`.
-
-**What's shared with plan-implement-review:**
-
-- The `review` stage uses the same `review.work` queue — both workflows have a review stage. The pipeline worker distinguishes them by the `workflow` field on the envelope, which selects the prompt from `prompts/tweet/review.md` vs `prompts/plan-implement-review/review.md`.
-- The `report_result` MCP tool is generic — it accepts any keyword arguments, so tweet-specific fields (`tweet_text`, `tweet_url`) work without MCP server changes.
-- The rework loop works identically — reviewer returns `verdict: rework`, envelope goes back to the previous stage with `iteration++` and session resumed.
-
-**Both workflows can run in parallel.** They share the same `agent.exchange` and `MAX_CONTAINERS` pool but use separate queues for non-overlapping stages. A plan-implement-review task in `implement.work` and a tweet task in `draft.work` run simultaneously in different containers.
+4. Submit: `srt pipeline "do the thing" --workflow my-workflow`
 
 ### RabbitMQ topology
 

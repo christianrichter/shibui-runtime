@@ -70,6 +70,10 @@ class PipelineTask:
     def results(self) -> dict[str, StageResult]:
         return self.envelope.results
 
+    @property
+    def tags(self) -> list[str]:
+        return self.envelope.tags
+
     def display_results(self) -> dict[str, dict[str, Any]]:
         """Unified view of stage outputs for UI display.
 
@@ -95,5 +99,3 @@ def row_to_pipeline_task(row: _Row) -> PipelineTask:
         completed_at=row['completed_at'].isoformat() if row['completed_at'] else None,
         error=row['error'],
     )
-
-
