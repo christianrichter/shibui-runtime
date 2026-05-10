@@ -49,6 +49,11 @@ WORKFLOWS: dict[str, WorkflowDef] = {
         description='Post a tweet via the tweet-next skill',
         requires_repo=True,
     ),
+    'ask': WorkflowDef(
+        name='ask',
+        stages=('ask',),
+        description='Post-mortem Q&A on a completed session',
+    ),
 }
 
 

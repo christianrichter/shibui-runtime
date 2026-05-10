@@ -8,6 +8,17 @@ services:
       - RABBITMQ_DEFAULT_USER=admin
       - RABBITMQ_DEFAULT_PASS=admin
 
+  postgres:
+    image: postgres:16
+    ports:
+      - "5433:5432"
+    environment:
+      - POSTGRES_USER=shibui
+      - POSTGRES_PASSWORD=shibui
+      - POSTGRES_DB=shibui_runtime
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
   rabbitscout:
     image: ghcr.io/ralve-org/rabbitscout:latest
     ports:
@@ -24,9 +35,15 @@ services:
   claude-pipeline:
     image: shibui-runtime
     env_file: ../.env.docker
+    environment:
+      - DATABASE_URL=postgresql://shibui:shibui@postgres:5432/shibui_runtime
     depends_on:
       - rabbitmq
+      - postgres
     volumes:
       - ${CLAUDE_PROJECTS_HOST_PATH:-${HOME}/.claude/projects}:/home/richter/.claude/projects
       - ${HOME}/Nextcloud/shared_runner:/shared_runner
     command: ["python3", "-m", "shibui_runtime.server.pipeline_worker"]
+
+volumes:
+  pgdata:

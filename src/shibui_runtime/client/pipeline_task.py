@@ -1,10 +1,9 @@
-"""Pipeline task model and state persistence for the TUI."""
+"""Pipeline task model and DB state reconstruction for the TUI."""
 
 from __future__ import annotations
 
 import json
 import logging
-import os
 from dataclasses import dataclass
 from dataclasses import field
 from datetime import UTC
@@ -13,6 +12,9 @@ from typing import Any
 
 from shibui_runtime.common.envelope import StageResult
 from shibui_runtime.common.envelope import TaskEnvelope
+
+# asyncpg.Record duck-typed as a Mapping for the helper below
+_Row = Any
 
 log = logging.getLogger(__name__)
 
@@ -80,66 +82,18 @@ class PipelineTask:
         return merged
 
 
-def save_pipeline_state(path: str, tasks: dict[str, PipelineTask]) -> None:
-    """Persist pipeline tasks to a JSON file."""
-    data = {}
-    for tid, t in tasks.items():
-        data[tid] = {
-            'envelope': t.envelope.model_dump(mode='json'),
-            'status': t.status,
-            'awaiting_input': t.awaiting_input,
-            'chat_history': t.chat_history,
-            'progress_snippets': t.progress_snippets,
-            'created_at': t.created_at,
-            'completed_at': t.completed_at,
-            'error': t.error,
-        }
-    try:
-        with open(path, 'w') as f:
-            json.dump(data, f, indent=2)
-    except OSError as e:
-        log.warning('failed to save pipeline state: %s', e)
+def row_to_pipeline_task(row: _Row) -> PipelineTask:
+    """Reconstruct a PipelineTask from a DB row."""
+    envelope = TaskEnvelope.model_validate(json.loads(row['envelope_json']))
+    chat_history = json.loads(row['chat_history']) if isinstance(row['chat_history'], str) else row['chat_history']
+    return PipelineTask(
+        envelope=envelope,
+        status=row['status'],
+        awaiting_input=row['awaiting_input'],
+        chat_history=chat_history,
+        created_at=row['created_at'].isoformat() if hasattr(row['created_at'], 'isoformat') else str(row['created_at']),
+        completed_at=row['completed_at'].isoformat() if row['completed_at'] else None,
+        error=row['error'],
+    )
 
 
-def load_pipeline_state(path: str) -> dict[str, PipelineTask]:
-    """Load pipeline tasks from a JSON file.
-
-    Old-format files (missing the top-level `envelope` key on entries) are
-    discarded wholesale — the refactor that introduced the envelope wrapper
-    intentionally dropped migration support.
-    """
-    if not os.path.exists(path):
-        return {}
-    try:
-        with open(path) as f:
-            data = json.load(f)
-    except (OSError, json.JSONDecodeError) as e:
-        log.warning('failed to load pipeline state: %s', e)
-        return {}
-
-    if not isinstance(data, dict) or not data:
-        return {}
-
-    first = next(iter(data.values()))
-    if not isinstance(first, dict) or 'envelope' not in first:
-        log.warning('pipeline state file is in old format; discarding %d entries', len(data))
-        return {}
-
-    tasks: dict[str, PipelineTask] = {}
-    for tid, d in data.items():
-        try:
-            envelope = TaskEnvelope.model_validate(d['envelope'])
-        except Exception as e:
-            log.warning('failed to parse envelope for task %s: %s', tid, e)
-            continue
-        tasks[tid] = PipelineTask(
-            envelope=envelope,
-            status=d.get('status', 'pending'),
-            awaiting_input=d.get('awaiting_input', False),
-            chat_history=d.get('chat_history', []),
-            progress_snippets=d.get('progress_snippets', {}),
-            created_at=d.get('created_at', ''),
-            completed_at=d.get('completed_at'),
-            error=d.get('error'),
-        )
-    return tasks

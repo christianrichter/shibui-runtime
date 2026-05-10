@@ -22,6 +22,7 @@ from jinja2 import FileSystemLoader
 
 from shibui_runtime.common.constants import RK_COMPLETE
 from shibui_runtime.common.constants import RK_FAILED
+from shibui_runtime.common.db import TaskStore
 from shibui_runtime.common.envelope import WORKFLOWS
 from shibui_runtime.common.envelope import StageResult
 from shibui_runtime.common.envelope import TaskEnvelope
@@ -138,6 +139,7 @@ async def _publish_progress(
 async def main() -> None:
     conn = await aio_pika.connect_robust(AMQP_URL)
     channel = await conn.channel()
+    store = await TaskStore.create()
 
     exchange = await declare_topology(channel)
 
@@ -173,6 +175,8 @@ async def main() -> None:
             log.error('unknown workflow: %s', envelope.workflow)
             await conn.close()
             return
+
+        await store.update_stage_started(envelope.correlation_id, envelope.stage, envelope.iteration)
 
         # Task-specific result path — avoids races when multiple workers run concurrently
         result_path = Path(f'/tmp/pipeline_result_{envelope.correlation_id}.json')  # noqa: S108
@@ -221,6 +225,7 @@ async def main() -> None:
                 stage=envelope.stage,
                 data={'error': 'report_result tool not called', 'raw_output': raw_output[:2000]},
             )
+            await store.update_failed(envelope.correlation_id, envelope, error='report_result tool not called')
             await exchange.publish(
                 aio_pika.Message(
                     body=envelope.model_dump_json().encode(),
@@ -243,6 +248,14 @@ async def main() -> None:
 
             # Route to next stage
             routing_key = determine_next_route(envelope)
+            if routing_key == RK_COMPLETE:
+                await store.update_completed(envelope.correlation_id, envelope)
+            elif routing_key == RK_FAILED:
+                await store.update_failed(
+                    envelope.correlation_id, envelope, error='max iterations reached'
+                )
+            else:
+                await store.update_stage_completed(envelope.correlation_id, envelope)
             await exchange.publish(
                 aio_pika.Message(
                     body=envelope.model_dump_json().encode(),
@@ -259,6 +272,7 @@ async def main() -> None:
                 envelope.iteration,
             )
 
+    await store.close()
     await conn.close()
 
 

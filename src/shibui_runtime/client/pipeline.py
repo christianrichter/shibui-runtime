@@ -3,23 +3,25 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import sys
 from uuid import uuid4
 
 import coolname
 import pika
 
-from shibui_runtime.client.pipeline_task import load_pipeline_state
+from shibui_runtime.client.pipeline_task import PipelineTask
+from shibui_runtime.client.pipeline_task import row_to_pipeline_task
 from shibui_runtime.common.constants import AGENT_EXCHANGE
 from shibui_runtime.common.constants import DEFAULT_HOST
 from shibui_runtime.common.constants import DEFAULT_MAX_ITERATIONS
 from shibui_runtime.common.constants import DEFAULT_PASS
 from shibui_runtime.common.constants import DEFAULT_USER
 from shibui_runtime.common.constants import FAILURES_QUEUE
-from shibui_runtime.common.constants import PIPELINE_STATE_FILE
 from shibui_runtime.common.constants import RESULTS_QUEUE
 from shibui_runtime.common.constants import RK_COMPLETE
 from shibui_runtime.common.constants import RK_FAILED
+from shibui_runtime.common.db import TaskStore
 from shibui_runtime.common.envelope import WORKFLOWS
 from shibui_runtime.common.envelope import TaskEnvelope
 
@@ -92,35 +94,44 @@ def pipeline(args: argparse.Namespace) -> None:
 
     conn.close()
 
+    asyncio.run(_insert_task(envelope))
+
     print(f'Pipeline task submitted: {task_id}')
     print(f'Workflow: {workflow}')
     print(f'Stages: {" -> ".join(stages)}')
     print(f'Routing: {routing_key}')
 
 
+async def _insert_task(envelope: TaskEnvelope) -> None:
+    store = await TaskStore.create()
+    try:
+        await store.create_task(envelope)
+    finally:
+        await store.close()
+
+
+async def _fetch_task(task_id_prefix: str) -> PipelineTask | None:
+    store = await TaskStore.create()
+    try:
+        rows = await store.find_by_prefix(task_id_prefix)
+    finally:
+        await store.close()
+    if not rows:
+        print(f'No task found matching: {task_id_prefix!r}')
+        return None
+    if len(rows) > 1:
+        print(f'Ambiguous prefix {task_id_prefix!r}, matches:')
+        for r in rows:
+            print(f'  {r["correlation_id"]}')
+        return None
+    return row_to_pipeline_task(rows[0])
+
+
 def show(args: argparse.Namespace) -> None:
-    """Print stage results for a task from persisted state to stdout."""
-    tasks = load_pipeline_state(PIPELINE_STATE_FILE)
-    if not tasks:
-        print('No tasks found in persisted state.')
+    """Print stage results for a task from the database."""
+    task = asyncio.run(_fetch_task(args.task_id))
+    if task is None:
         sys.exit(1)
-
-    task_id = args.task_id
-    matches = [tid for tid in tasks if tid.startswith(task_id)]
-    if not matches:
-        print(f'No task found matching: {task_id!r}')
-        print('Known tasks:')
-        for tid in sorted(tasks):
-            t = tasks[tid]
-            print(f'  {tid}  [{t.status}]  {t.original_prompt[:60]}')
-        sys.exit(1)
-    if len(matches) > 1:
-        print(f'Ambiguous prefix {task_id!r}, matches:')
-        for tid in matches:
-            print(f'  {tid}')
-        sys.exit(1)
-
-    task = tasks[matches[0]]
     print(f'Task:     {task.task_id}')
     print(f'Workflow: {task.workflow}')
     print(f'Status:   {task.status}')
