@@ -8,10 +8,11 @@ import os
 
 import aio_pika
 
-WORK_DIR = os.environ.get('WORK_DIR', '/home/richter/work/shibui')
+from shibui_runtime.common.constants import AGENT_EXCHANGE
+from shibui_runtime.common.constants import RK_TEXT
+from shibui_runtime.common.constants import RK_THINKING
 
-THINKING_QUEUE = 'claude.thinking'
-TEXT_QUEUE = 'claude.text'
+WORK_DIR = os.environ.get('WORK_DIR', '/home/richter/work/shibui')
 
 log = logging.getLogger(__name__)
 
@@ -30,6 +31,7 @@ async def run_claude(
     If *correlation_id* is provided it is included in the headers of every
     thinking/text message so consumers can filter by task.
     """
+    exchange = await channel.get_exchange(AGENT_EXCHANGE, ensure=False)
     cmd = [
         'claude',
         '-p',
@@ -108,24 +110,24 @@ async def run_claude(
             delta_type = delta.get('type')
 
             if delta_type == 'thinking_delta':
-                await channel.default_exchange.publish(
+                await exchange.publish(
                     aio_pika.Message(
                         body=delta['thinking'].encode(),
                         content_type='text/plain',
                         headers=headers or None,
                     ),
-                    routing_key=THINKING_QUEUE,
+                    routing_key=RK_THINKING,
                 )
                 thinking_count += 1
 
             elif delta_type == 'text_delta':
-                await channel.default_exchange.publish(
+                await exchange.publish(
                     aio_pika.Message(
                         body=delta['text'].encode(),
                         content_type='text/plain',
                         headers=headers or None,
                     ),
-                    routing_key=TEXT_QUEUE,
+                    routing_key=RK_TEXT,
                 )
                 text_count += 1
 
@@ -146,9 +148,9 @@ async def run_claude(
         await stderr_task
 
     if thinking_count:
-        log.info('streamed %d thinking chunks to %s', thinking_count, THINKING_QUEUE)
+        log.info('streamed %d thinking chunks to %s', thinking_count, RK_THINKING)
     if text_count:
-        log.info('streamed %d text chunks to %s', text_count, TEXT_QUEUE)
+        log.info('streamed %d text chunks to %s', text_count, RK_TEXT)
 
     if proc.returncode != 0:
         err = b''.join(stderr_chunks).decode(errors='replace').strip()

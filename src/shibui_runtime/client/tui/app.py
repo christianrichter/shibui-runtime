@@ -30,14 +30,14 @@ from shibui_runtime.client.tui.widgets import HistoryTextArea
 from shibui_runtime.common.constants import DEFAULT_PASS
 from shibui_runtime.common.constants import DEFAULT_USER
 from shibui_runtime.common.constants import RK_RESPONSE_WILDCARD
+from shibui_runtime.common.constants import RK_TEXT
+from shibui_runtime.common.constants import RK_THINKING
 from shibui_runtime.common.db import TaskStore
 from shibui_runtime.common.management_api import get_queue_depth
 from shibui_runtime.common.topology import build_queue_bindings
 from shibui_runtime.common.topology import declare_topology
 
 HISTORY_FILE = os.path.expanduser('~/.claude_repl_history')
-THINKING_QUEUE = 'claude.thinking'
-TEXT_QUEUE = 'claude.text'
 DEPTH_POLL_INTERVAL = 5.0
 
 
@@ -147,11 +147,14 @@ class PipelineTUI(App[None]):
         await tui_response_q.bind(self.exchange, routing_key=RK_RESPONSE_WILDCARD)
         await tui_response_q.consume(partial(messages.on_response, self))
 
-        # Thinking/text stream consumers
-        thinking_q = await self.channel.declare_queue(THINKING_QUEUE, durable=True)
-        text_q = await self.channel.declare_queue(TEXT_QUEUE, durable=True)
-        await thinking_q.consume(partial(messages.on_thinking_msg, self))
-        await text_q.consume(partial(messages.on_text_msg, self))
+        # Thinking/text stream consumers (exclusive per TUI — fan-out, not competing)
+        tui_thinking_q = await self.channel.declare_queue('', exclusive=True, auto_delete=True)
+        await tui_thinking_q.bind(self.exchange, routing_key=RK_THINKING)
+        await tui_thinking_q.consume(partial(messages.on_thinking_msg, self))
+
+        tui_text_q = await self.channel.declare_queue('', exclusive=True, auto_delete=True)
+        await tui_text_q.bind(self.exchange, routing_key=RK_TEXT)
+        await tui_text_q.consume(partial(messages.on_text_msg, self))
 
         # Queue depth polling
         self.set_interval(DEPTH_POLL_INTERVAL, self._poll_queue_depths)
@@ -174,6 +177,8 @@ class PipelineTUI(App[None]):
     def _refresh_task_table(self) -> None:
         table = self.query_one('#tasks', DataTable)
         table.clear()
+        row_index = 0
+        selected_row = 0
         for tid in sorted(self.pipeline_tasks, key=lambda t: self.pipeline_tasks[t].created_at, reverse=True):
             t = self.pipeline_tasks[tid]
             icon = self._task_icon(t)
@@ -187,6 +192,11 @@ class PipelineTUI(App[None]):
             table.add_row(
                 f'{marker}{icon}', short_id, t.workflow, repo, stage, str(t.iteration), age, tags, session, key=tid
             )
+            if tid == self.selected_task_id:
+                selected_row = row_index
+            row_index += 1
+        if self.selected_task_id and table.row_count > 0:
+            table.move_cursor(row=selected_row)
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
         """When a task row is selected, show its detail."""
