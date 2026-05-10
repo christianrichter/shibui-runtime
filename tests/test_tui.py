@@ -20,8 +20,6 @@ from datetime import timedelta
 from unittest.mock import AsyncMock
 from unittest.mock import MagicMock
 
-import pytest
-
 from shibui_runtime.client.pipeline_task import PipelineTask
 from shibui_runtime.client.tui import commands
 from shibui_runtime.client.tui import messages
@@ -36,16 +34,39 @@ from shibui_runtime.common.progress import ProgressEvent
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture(autouse=True)
-def _isolate_state_file(tmp_path, monkeypatch):
-    """Redirect PIPELINE_STATE_FILE writes into tmp_path for every test.
+class FakeStore:
+    """Mock TaskStore — records calls but does nothing."""
 
-    Both tui.commands and tui.messages import the constant directly, so
-    each module's reference needs to be patched.
-    """
-    state_path = str(tmp_path / 'pipeline_state.json')
-    monkeypatch.setattr('shibui_runtime.client.tui.commands.PIPELINE_STATE_FILE', state_path)
-    monkeypatch.setattr('shibui_runtime.client.tui.messages.PIPELINE_STATE_FILE', state_path)
+    def __init__(self):
+        self.calls: list[tuple[str, tuple]] = []
+
+    async def create_task(self, envelope, status='pending'):
+        self.calls.append(('create_task', (envelope.correlation_id,)))
+
+    async def update_stage_started(self, cid, stage, iteration):
+        self.calls.append(('update_stage_started', (cid, stage, iteration)))
+
+    async def update_stage_completed(self, cid, envelope):
+        self.calls.append(('update_stage_completed', (cid,)))
+
+    async def update_completed(self, cid, envelope):
+        self.calls.append(('update_completed', (cid,)))
+
+    async def update_failed(self, cid, envelope, error=None):
+        self.calls.append(('update_failed', (cid, error)))
+
+    async def update_response(self, cid, envelope, chat_entry):
+        self.calls.append(('update_response', (cid,)))
+
+    async def update_reply_sent(self, cid, envelope, chat_entry):
+        self.calls.append(('update_reply_sent', (cid,)))
+
+    async def delete_task(self, cid):
+        self.calls.append(('delete_task', (cid,)))
+
+    async def prune_tasks(self, older_than_days):
+        self.calls.append(('prune_tasks', (older_than_days,)))
+        return []
 
 
 # ---------------------------------------------------------------------------
@@ -84,7 +105,7 @@ def test_age_str_none_or_malformed():
 
 def test_stage_display_known_workflow():
     """Known workflow brackets the current stage between the siblings."""
-    assert stage_display('plan-implement-review', 'implement') == 'plan > [implement] > review'
+    assert stage_display('plan-implement-review', 'implement') == 'plan > \\[implement] > review'
 
 
 def test_stage_display_unknown_workflow():
@@ -319,6 +340,7 @@ class FakeApp:
         self.selected_task_id: str | None = None
         self.task_stream_buffers: dict[str, list] = {}
         self.exchange = AsyncMock()
+        self.store = FakeStore()
         self.emitted: list = []
 
     def _emit_detail(self, msg):
@@ -393,6 +415,140 @@ async def test_dispatch_task_prefix_no_match():
     app = FakeApp()
     await commands.dispatch(app, '/task task-xyz')
     assert 'No task matching' in _emitted_text(app)
+
+
+# --- commands.dispatch — /ask (post-mortem Q&A) ---
+
+
+def _make_completed_task(
+    task_id: str = 'task-done-111',
+    session_id: str | None = 'sess-abc',
+    repo: str | None = 'shibuihq',
+    status: str = 'complete',
+) -> PipelineTask:
+    envelope = TaskEnvelope(
+        correlation_id=task_id,
+        workflow='plan-implement-review',
+        stage='review',
+        original_prompt='original task',
+        repo=repo,
+        session_id=session_id,
+    )
+    return PipelineTask(envelope=envelope, status=status)
+
+
+async def test_dispatch_ask_selected_task_publishes_resume_envelope():
+    """/ask <question> on a selected complete task publishes to task.ask with session_id carried over."""
+    app = FakeApp()
+    app.pipeline_tasks['task-done-111'] = _make_completed_task()
+    app.selected_task_id = 'task-done-111'
+
+    await commands.dispatch(app, '/ask why did you choose that approach')
+
+    assert app.exchange.publish.await_count == 1
+    routing_key = app.exchange.publish.call_args.kwargs['routing_key']
+    assert routing_key == 'task.ask'
+    # A new task was created alongside the target
+    assert len(app.pipeline_tasks) == 2
+    new_task = next(t for tid, t in app.pipeline_tasks.items() if tid != 'task-done-111')
+    assert new_task.workflow == 'ask'
+    assert new_task.current_stage == 'ask'
+    assert new_task.envelope.session_id == 'sess-abc'
+    assert new_task.envelope.repo == 'shibuihq'
+    assert new_task.original_prompt == 'why did you choose that approach'
+
+
+async def test_dispatch_ask_explicit_prefix_resolves_target():
+    """/ask <prefix> <question> uses partial-prefix lookup independent of selection."""
+    app = FakeApp()
+    app.pipeline_tasks['task-done-111'] = _make_completed_task('task-done-111', session_id='sess-111')
+    app.pipeline_tasks['task-other-222'] = _make_completed_task('task-other-222', session_id='sess-222')
+    # No selection — prefix must resolve on its own
+    app.selected_task_id = None
+
+    await commands.dispatch(app, '/ask task-done what did you change')
+
+    assert app.exchange.publish.await_count == 1
+    new_task = next(t for tid, t in app.pipeline_tasks.items() if tid not in ('task-done-111', 'task-other-222'))
+    assert new_task.envelope.session_id == 'sess-111'
+    assert new_task.original_prompt == 'what did you change'
+
+
+async def test_dispatch_ask_no_selection_no_id_errors():
+    """/ask <question> with nothing selected and no explicit ID emits usage."""
+    app = FakeApp()
+    await commands.dispatch(app, '/ask why did it fail')
+    assert 'Usage: /ask' in _emitted_text(app)
+    assert app.exchange.publish.await_count == 0
+
+
+async def test_dispatch_ask_bare_command_errors():
+    """/ask with no arguments at all emits a usage hint."""
+    app = FakeApp()
+    await commands.dispatch(app, '/ask')
+    assert 'Usage: /ask' in _emitted_text(app)
+    assert app.exchange.publish.await_count == 0
+
+
+async def test_dispatch_ask_on_running_task_rejects():
+    """/ask on a non-terminal task emits 'only works on complete/failed'."""
+    app = FakeApp()
+    task = _make_completed_task('task-busy-111', status='running')
+    app.pipeline_tasks['task-busy-111'] = task
+    app.selected_task_id = 'task-busy-111'
+
+    await commands.dispatch(app, '/ask why')
+
+    assert 'complete/failed' in _emitted_text(app)
+    assert app.exchange.publish.await_count == 0
+
+
+async def test_dispatch_ask_without_session_id_rejects():
+    """/ask on a terminal task with session_id=None emits a clear error."""
+    app = FakeApp()
+    task = _make_completed_task('task-nosess-111', session_id=None)
+    app.pipeline_tasks['task-nosess-111'] = task
+    app.selected_task_id = 'task-nosess-111'
+
+    await commands.dispatch(app, '/ask why')
+
+    assert 'no session_id' in _emitted_text(app)
+    assert app.exchange.publish.await_count == 0
+
+
+async def test_dispatch_ask_ambiguous_prefix():
+    """/ask with a prefix matching multiple tasks reports ambiguity and publishes nothing."""
+    app = FakeApp()
+    app.pipeline_tasks['task-alpha-111'] = _make_completed_task('task-alpha-111')
+    app.pipeline_tasks['task-alpha-222'] = _make_completed_task('task-alpha-222')
+
+    await commands.dispatch(app, '/ask task-alpha why')
+
+    assert 'Ambiguous' in _emitted_text(app)
+    assert app.exchange.publish.await_count == 0
+
+
+async def test_dispatch_ask_chains_from_follow_up_session():
+    """/ask on a completed follow-up task resumes the follow-up's session, not the original's."""
+    app = FakeApp()
+    # Original task with session A
+    app.pipeline_tasks['task-orig-111'] = _make_completed_task('task-orig-111', session_id='sess-original')
+    # A prior /ask follow-up has landed and been overwritten by the worker with a new session B
+    followup = TaskEnvelope(
+        correlation_id='task-ask-222',
+        workflow='ask',
+        stage='ask',
+        original_prompt='earlier question',
+        session_id='sess-followup',
+    )
+    app.pipeline_tasks['task-ask-222'] = PipelineTask(envelope=followup, status='complete')
+    app.selected_task_id = 'task-ask-222'
+
+    await commands.dispatch(app, '/ask and what about this edge case')
+
+    assert app.exchange.publish.await_count == 1
+    new_task = next(t for tid, t in app.pipeline_tasks.items() if tid not in ('task-orig-111', 'task-ask-222'))
+    assert new_task.envelope.session_id == 'sess-followup'
 
 
 async def test_dispatch_workflow_command():

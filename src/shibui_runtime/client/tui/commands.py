@@ -13,11 +13,9 @@ from rich.text import Text
 from textual.widgets import RichLog
 
 from shibui_runtime.client.pipeline_task import PipelineTask
-from shibui_runtime.client.pipeline_task import save_pipeline_state
 from shibui_runtime.client.tui.format import STATUS_ICONS
 from shibui_runtime.client.tui.format import stage_display
 from shibui_runtime.common.constants import DEFAULT_MAX_ITERATIONS
-from shibui_runtime.common.constants import PIPELINE_STATE_FILE
 from shibui_runtime.common.constants import REPOS
 from shibui_runtime.common.envelope import WORKFLOWS
 from shibui_runtime.common.envelope import TaskEnvelope
@@ -71,7 +69,8 @@ async def submit_task(
 
     task = PipelineTask(envelope=envelope)
     app.pipeline_tasks[task_id] = task
-    save_pipeline_state(PIPELINE_STATE_FILE, app.pipeline_tasks)
+    if app.store:
+        await app.store.create_task(envelope)
     app._refresh_task_table()
     return task_id
 
@@ -116,7 +115,7 @@ def help_lines() -> list[str]:
     """
     lines = [
         'Pipeline TUI (Ctrl+Q to quit) — Enter: newline, Ctrl+J: submit',
-        'Commands: /workflow <name> [#repo] <msg>, /advance [summary], /tasks, /task <id>, /prune [days], /help',
+        'Commands: /workflow <name> [#repo] <msg>, /advance [summary], /ask [task-id] <question>, /tasks, /task <id>, /prune [days], /help',
         '  |  Ctrl+D: delete task  |  Ctrl+Up/Down: history',
         f'Repo selector (anywhere in line): {", ".join(f"#{r}" for r in REPOS)}',
         'Workflows (prefix-match allowed):',
@@ -169,6 +168,34 @@ async def dispatch(app: PipelineTUI, line: str) -> None:
         await advance_selected_task(app, summary)
         return
 
+    # /ask [task-prefix] <question> — post-mortem Q&A on a terminated task's session.
+    if line == '/ask' or line.startswith('/ask '):
+        rest = line[len('/ask') :].strip()
+        if not rest:
+            app._emit_detail('Usage: /ask [task-id] <question>. Select a task first or provide an ID.')
+            return
+        tokens = rest.split(None, 1)
+        if tokens[0].startswith('task-'):
+            if len(tokens) < 2 or not tokens[1].strip():
+                app._emit_detail('Usage: /ask [task-id] <question>')
+                return
+            prefix = tokens[0]
+            question = tokens[1].strip()
+            matches = [tid for tid in app.pipeline_tasks if tid.startswith(prefix)]
+            if len(matches) == 0:
+                app._emit_detail(f'No task matching: {prefix}')
+                return
+            if len(matches) > 1:
+                app._emit_detail(f'Ambiguous ID, matches: {", ".join(matches[:5])}')
+                return
+            await ask_task(app, matches[0], question)
+            return
+        if not app.selected_task_id:
+            app._emit_detail('Usage: /ask [task-id] <question>. Select a task first or provide an ID.')
+            return
+        await ask_task(app, app.selected_task_id, rest)
+        return
+
     if line.startswith('/prune'):
         parts = line.split()
         try:
@@ -199,7 +226,9 @@ async def dispatch(app: PipelineTUI, line: str) -> None:
                 app.selected_task_id = None
                 app.query_one('#stream', RichLog).clear()
                 app.query_one('#detail', RichLog).clear()
-            save_pipeline_state(PIPELINE_STATE_FILE, app.pipeline_tasks)
+            if app.store:
+                for tid, _ in to_delete:
+                    await app.store.delete_task(tid)
             app._refresh_task_table()
         return
 
@@ -241,7 +270,6 @@ async def dispatch(app: PipelineTUI, line: str) -> None:
                 t = app.pipeline_tasks[task_id]
                 t.chat_history.append({'role': 'user', 'content': body})
                 t.status = 'running'
-                save_pipeline_state(PIPELINE_STATE_FILE, app.pipeline_tasks)
                 app.selected_task_id = task_id
                 app._refresh_stream_pane()
                 app._update_prompt_placeholder()
@@ -289,10 +317,12 @@ async def reply_to_task(app: PipelineTUI, task_id: str, message: str) -> None:
         routing_key=f'task.{task.current_stage}',
     )
 
-    task.chat_history.append({'role': 'user', 'content': message})
+    chat_entry = {'role': 'user', 'content': message}
+    task.chat_history.append(chat_entry)
     task.awaiting_input = False
     task.status = 'running'
-    save_pipeline_state(PIPELINE_STATE_FILE, app.pipeline_tasks)
+    if app.store:
+        await app.store.update_reply_sent(task_id, envelope, chat_entry)
     app._refresh_task_table()
 
     if app.selected_task_id == task_id:
@@ -301,6 +331,55 @@ async def reply_to_task(app: PipelineTUI, task_id: str, message: str) -> None:
 
     app._emit_detail(f'[{task_id[:20]}] reply sent to {task.current_stage}')
     app._update_prompt_placeholder()
+
+
+async def ask_task(app: PipelineTUI, target_id: str, question: str) -> None:
+    """Publish a follow-up question resuming the target task's Claude session.
+
+    Creates a new `ask`-workflow task that `--resume`s the target's session_id,
+    letting the user poke at a finished (complete or failed) task with the full
+    prior context still loaded.
+    """
+    import coolname
+
+    assert app.exchange is not None
+
+    target = app.pipeline_tasks.get(target_id)
+    if target is None:
+        app._emit_detail(f'Task not found: {target_id}')
+        return
+    if target.status not in ('complete', 'failed'):
+        app._emit_detail(f'/ask only works on complete/failed tasks (status={target.status})')
+        return
+    if target.envelope.session_id is None:
+        app._emit_detail(f'Task {target_id[:20]} has no session_id to resume (claude may have crashed before init).')
+        return
+
+    task_id = f'task-{coolname.generate_slug(2)}-{uuid4().hex[:8]}'
+    envelope = TaskEnvelope(
+        correlation_id=task_id,
+        workflow='ask',
+        stage='ask',
+        original_prompt=question,
+        session_id=target.envelope.session_id,
+        repo=target.envelope.repo,
+    )
+
+    await app.exchange.publish(
+        aio_pika.Message(
+            body=envelope.model_dump_json().encode(),
+            content_type='application/json',
+            correlation_id=task_id,
+        ),
+        routing_key='task.ask',
+    )
+
+    task = PipelineTask(envelope=envelope)
+    app.pipeline_tasks[task_id] = task
+    if app.store:
+        await app.store.create_task(envelope)
+    app._refresh_task_table()
+    app._emit_detail(f'Submitted: {task_id} (ask on {target_id[:20]})')
 
 
 async def advance_selected_task(app: PipelineTUI, summary: str | None = None) -> None:
@@ -368,7 +447,8 @@ async def advance_selected_task(app: PipelineTUI, summary: str | None = None) ->
     task.envelope = envelope
     task.awaiting_input = False
     task.status = 'running'
-    save_pipeline_state(PIPELINE_STATE_FILE, app.pipeline_tasks)
+    if app.store:
+        await app.store.update_stage_completed(task.task_id, envelope)
     app._refresh_task_table()
     app._update_prompt_placeholder()
 

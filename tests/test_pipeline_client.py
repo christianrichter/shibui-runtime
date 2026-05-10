@@ -46,13 +46,8 @@ def test_pipeline_unknown_workflow_errors(capsys):
     assert 'Unknown workflow' in out
 
 
-def test_pipeline_direct_workflow_no_repo_ok(monkeypatch):
-    """`direct` workflow has requires_repo=False, so missing --repo passes validation.
-
-    The publish path is stubbed out because it would otherwise open a
-    RabbitMQ connection.
-    """
-    published: list[tuple[str, bytes]] = []
+def _stub_pika_and_db(monkeypatch, published):
+    """Patch pika + asyncio.run (DB insert) so pipeline() doesn't need live services."""
 
     class FakeChannel:
         def exchange_declare(self, **kwargs):
@@ -75,6 +70,17 @@ def test_pipeline_direct_workflow_no_repo_ok(monkeypatch):
             pass
 
     monkeypatch.setattr(pipeline_mod.pika, 'BlockingConnection', lambda *a, **kw: FakeConn())
+    monkeypatch.setattr(pipeline_mod.asyncio, 'run', lambda coro: None)
+
+
+def test_pipeline_direct_workflow_no_repo_ok(monkeypatch):
+    """`direct` workflow has requires_repo=False, so missing --repo passes validation.
+
+    The publish path is stubbed out because it would otherwise open a
+    RabbitMQ connection.
+    """
+    published: list[tuple[str, bytes]] = []
+    _stub_pika_and_db(monkeypatch, published)
 
     pipeline_mod.pipeline(_ns(workflow='direct', repo=None))
 
@@ -87,28 +93,7 @@ def test_pipeline_direct_workflow_no_repo_ok(monkeypatch):
 def test_pipeline_requires_repo_passes_with_repo(monkeypatch):
     """plan-implement-review with --repo publishes successfully."""
     published: list[tuple[str, bytes]] = []
-
-    class FakeChannel:
-        def exchange_declare(self, **kwargs):
-            pass
-
-        def queue_declare(self, **kwargs):
-            pass
-
-        def queue_bind(self, **kwargs):
-            pass
-
-        def basic_publish(self, *, exchange, routing_key, body, properties):
-            published.append((routing_key, body))
-
-    class FakeConn:
-        def channel(self):
-            return FakeChannel()
-
-        def close(self):
-            pass
-
-    monkeypatch.setattr(pipeline_mod.pika, 'BlockingConnection', lambda *a, **kw: FakeConn())
+    _stub_pika_and_db(monkeypatch, published)
 
     pipeline_mod.pipeline(_ns(workflow='plan-implement-review', repo='runtime'))
 

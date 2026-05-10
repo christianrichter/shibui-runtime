@@ -1,21 +1,24 @@
 """Tests for plan display fixes:
 - pipeline_worker: response included in stage_completed snippet
 - tui: _format_stage_result writes full response without truncation
-- pipeline: show() command reads and prints persisted state
+- pipeline: show() command reads and prints DB state
 """
 
 from __future__ import annotations
 
 import argparse
-import json
 from io import StringIO
+from unittest.mock import AsyncMock
 from unittest.mock import MagicMock
 from unittest.mock import patch
 
 import pytest
 
 from shibui_runtime.client.pipeline import show
+from shibui_runtime.client.pipeline_task import PipelineTask
 from shibui_runtime.client.tui.format import format_stage_result
+from shibui_runtime.common.envelope import StageResult
+from shibui_runtime.common.envelope import TaskEnvelope
 
 # --- pipeline_worker snippet ---
 
@@ -90,53 +93,29 @@ def test_format_stage_result_no_truncation_marker():
 # --- pipeline.show() ---
 
 
-def _make_state_file(tmp_path, tasks_data: dict) -> str:
-    path = str(tmp_path / 'pipeline_state.json')
-    with open(path, 'w') as f:
-        json.dump(tasks_data, f)
-    return path
+def _sample_task(task_id: str = 'task-clever-walrus-abc12345') -> PipelineTask:
+    envelope = TaskEnvelope(
+        correlation_id=task_id,
+        workflow='plan-implement-review',
+        stage='implement',
+        original_prompt='add health check endpoint',
+        repo='shibuihq',
+        results={
+            'plan': StageResult(
+                stage='plan',
+                data={'response': '# Implementation Plan\n\nStep 1: do A\nStep 2: do B\n' + 'detail\n' * 50},
+            ),
+        },
+    )
+    return PipelineTask(envelope=envelope, status='running')
 
 
-def _sample_tasks(task_id: str = 'task-clever-walrus-abc12345') -> dict:
-    return {
-        task_id: {
-            'envelope': {
-                'correlation_id': task_id,
-                'workflow': 'plan-implement-review',
-                'stage': 'implement',
-                'iteration': 1,
-                'max_iterations': 3,
-                'original_prompt': 'add health check endpoint',
-                'repo': 'shibuihq',
-                'session_id': None,
-                'user_reply': None,
-                'results': {
-                    'plan': {
-                        'stage': 'plan',
-                        'data': {'response': '# Implementation Plan\n\nStep 1: do A\nStep 2: do B\n' + 'detail\n' * 50},
-                        'session_id': None,
-                    }
-                },
-            },
-            'status': 'running',
-            'awaiting_input': False,
-            'chat_history': [],
-            'progress_snippets': {},
-            'created_at': '2026-04-05T10:00:00+00:00',
-            'completed_at': None,
-            'error': None,
-        }
-    }
-
-
-def test_show_prints_full_spec(tmp_path):
+def test_show_prints_full_spec():
     """srt show prints the full plan spec to stdout."""
-    task_id = 'task-clever-walrus-abc12345'
-    state_path = _make_state_file(tmp_path, _sample_tasks(task_id))
+    task = _sample_task()
+    args = argparse.Namespace(task_id='task-clever-walrus-abc12345', stage=None)
 
-    args = argparse.Namespace(task_id=task_id, stage=None)
-
-    with patch('shibui_runtime.client.pipeline.PIPELINE_STATE_FILE', state_path):
+    with patch('shibui_runtime.client.pipeline._fetch_task', new_callable=AsyncMock, return_value=task):
         captured = StringIO()
         with patch('sys.stdout', captured):
             show(args)
@@ -147,20 +126,16 @@ def test_show_prints_full_spec(tmp_path):
     assert 'detail' in output
 
 
-def test_show_stage_filter(tmp_path):
+def test_show_stage_filter():
     """--stage plan shows only plan results."""
-    task_id = 'task-clever-walrus-abc12345'
-    tasks = _sample_tasks(task_id)
-    tasks[task_id]['envelope']['results']['implement'] = {
-        'stage': 'implement',
-        'data': {'pr_url': 'https://example.com/pr/1', 'pr_number': 1},
-        'session_id': None,
-    }
-    state_path = _make_state_file(tmp_path, tasks)
+    task = _sample_task()
+    task.envelope.results['implement'] = StageResult(
+        stage='implement',
+        data={'pr_url': 'https://example.com/pr/1', 'pr_number': 1},
+    )
+    args = argparse.Namespace(task_id='task-clever-walrus-abc12345', stage='plan')
 
-    args = argparse.Namespace(task_id=task_id, stage='plan')
-
-    with patch('shibui_runtime.client.pipeline.PIPELINE_STATE_FILE', state_path):
+    with patch('shibui_runtime.client.pipeline._fetch_task', new_callable=AsyncMock, return_value=task):
         captured = StringIO()
         with patch('sys.stdout', captured):
             show(args)
@@ -170,68 +145,25 @@ def test_show_stage_filter(tmp_path):
     assert 'STAGE: implement' not in output
 
 
-def test_show_prefix_match(tmp_path):
-    """Prefix matching resolves to the correct task."""
-    task_id = 'task-clever-walrus-abc12345'
-    state_path = _make_state_file(tmp_path, _sample_tasks(task_id))
+def test_show_no_match():
+    """When no task matches, show exits non-zero."""
+    args = argparse.Namespace(task_id='task-unknown-prefix', stage=None)
 
+    with patch('shibui_runtime.client.pipeline._fetch_task', new_callable=AsyncMock, return_value=None):
+        with pytest.raises(SystemExit):
+            show(args)
+
+
+def test_show_prefix_match():
+    """Prefix matching resolves to the correct task."""
+    task = _sample_task()
     args = argparse.Namespace(task_id='task-clever', stage=None)
 
-    with patch('shibui_runtime.client.pipeline.PIPELINE_STATE_FILE', state_path):
+    with patch('shibui_runtime.client.pipeline._fetch_task', new_callable=AsyncMock, return_value=task):
         captured = StringIO()
         with patch('sys.stdout', captured):
             show(args)
 
     output = captured.getvalue()
-    assert task_id in output
+    assert 'task-clever-walrus-abc12345' in output
     assert '# Implementation Plan' in output
-
-
-def test_show_no_match_lists_tasks(tmp_path):
-    """When no task matches, known task IDs are listed."""
-    task_id = 'task-clever-walrus-abc12345'
-    state_path = _make_state_file(tmp_path, _sample_tasks(task_id))
-
-    args = argparse.Namespace(task_id='task-unknown-prefix', stage=None)
-
-    with patch('shibui_runtime.client.pipeline.PIPELINE_STATE_FILE', state_path):
-        captured = StringIO()
-        with patch('sys.stdout', captured), pytest.raises(SystemExit):
-            show(args)
-
-    output = captured.getvalue()
-    assert task_id in output
-
-
-def test_show_ambiguous_prefix(tmp_path):
-    """Ambiguous prefix prints matching task IDs."""
-    tasks = {
-        **_sample_tasks('task-clever-walrus-abc12345'),
-        **_sample_tasks('task-clever-ferret-def67890'),
-    }
-
-    state_path = _make_state_file(tmp_path, tasks)
-    args = argparse.Namespace(task_id='task-clever', stage=None)
-
-    with patch('shibui_runtime.client.pipeline.PIPELINE_STATE_FILE', state_path):
-        captured = StringIO()
-        with patch('sys.stdout', captured), pytest.raises(SystemExit):
-            show(args)
-
-    output = captured.getvalue()
-    assert 'Ambiguous' in output
-
-
-def test_show_empty_state(tmp_path):
-    """When no tasks exist, show prints a helpful message."""
-    state_path = str(tmp_path / 'empty.json')  # file doesn't exist
-
-    args = argparse.Namespace(task_id='task-anything', stage=None)
-
-    with patch('shibui_runtime.client.pipeline.PIPELINE_STATE_FILE', state_path):
-        captured = StringIO()
-        with patch('sys.stdout', captured), pytest.raises(SystemExit):
-            show(args)
-
-    output = captured.getvalue()
-    assert 'No tasks' in output

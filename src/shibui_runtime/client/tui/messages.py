@@ -12,8 +12,6 @@ from rich.text import Text
 from textual.widgets import RichLog
 
 from shibui_runtime.client.pipeline_task import PipelineTask
-from shibui_runtime.client.pipeline_task import save_pipeline_state
-from shibui_runtime.common.constants import PIPELINE_STATE_FILE
 from shibui_runtime.common.envelope import TaskEnvelope
 from shibui_runtime.common.progress import ProgressEvent
 
@@ -82,7 +80,6 @@ async def on_progress(app: PipelineTUI, msg: aio_pika.abc.AbstractIncomingMessag
                 task.progress_snippets[event.stage] = event.data
 
         app._refresh_task_table()
-        save_pipeline_state(PIPELINE_STATE_FILE, app.pipeline_tasks)
 
         # Notification in detail pane
         app._emit_detail(f'[{event.correlation_id[:20]}] {event.event_type}: {event.stage} (iter {event.iteration})')
@@ -117,14 +114,14 @@ async def on_response(app: PipelineTUI, msg: aio_pika.abc.AbstractIncomingMessag
         task.envelope = envelope
         task.awaiting_input = True
         task.status = 'running'
-        task.chat_history.append(
-            {
-                'role': 'assistant',
-                'stage': envelope.stage,
-                'content': response_text,
-            }
-        )
-        save_pipeline_state(PIPELINE_STATE_FILE, app.pipeline_tasks)
+        chat_entry = {
+            'role': 'assistant',
+            'stage': envelope.stage,
+            'content': response_text,
+        }
+        task.chat_history.append(chat_entry)
+        if app.store:
+            await app.store.update_response(envelope.correlation_id, envelope, chat_entry)
         app._refresh_task_table()
 
         if app.selected_task_id == envelope.correlation_id:
@@ -157,7 +154,6 @@ async def on_result(app: PipelineTUI, msg: aio_pika.abc.AbstractIncomingMessage)
         task.completed_at = datetime.now(UTC).isoformat()
 
         app._refresh_task_table()
-        save_pipeline_state(PIPELINE_STATE_FILE, app.pipeline_tasks)
         app._emit_detail(Text(f'COMPLETE: {envelope.correlation_id}', style='bold green'))
 
         if app.selected_task_id == envelope.correlation_id:
@@ -188,7 +184,6 @@ async def on_failure(app: PipelineTUI, msg: aio_pika.abc.AbstractIncomingMessage
             task.error = last_result.data.get('error') or last_result.data.get('summary', 'failed')
 
         app._refresh_task_table()
-        save_pipeline_state(PIPELINE_STATE_FILE, app.pipeline_tasks)
         app._emit_detail(Text(f'FAILED: {envelope.correlation_id}', style='bold red'))
 
         if app.selected_task_id == envelope.correlation_id:

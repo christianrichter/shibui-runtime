@@ -14,14 +14,16 @@ Three main components: pipeline worker (stage-aware, runs inside Docker), client
 src/shibui_runtime/       Python package (src-layout, hatchling)
   common/                 Shared contract: both client and server import from here
     constants.py          Queue names, AMQP defaults, pipeline constants
+    db.py                 TaskStore: async PostgreSQL task state (shared by worker + clients)
     envelope.py           TaskEnvelope model, WORKFLOWS config, StageResult
     topology.py           RabbitMQ exchange/queue declarations (from WORKFLOWS)
     progress.py           ProgressEvent model for stage lifecycle events
     management_api.py     RabbitMQ management HTTP API helpers (queue depths)
+    migrations/           SQL schema files (run by TaskStore.ensure_schema)
   client/                 CLI client (srt command, runs on host)
     cli.py                Argparse entry point (3 subcommands: tui, pipeline, show)
     pipeline.py           Submit tasks + show stage results
-    pipeline_task.py      PipelineTask model + JSON state persistence (TUI-only)
+    pipeline_task.py      PipelineTask model + row_to_pipeline_task DB helper
     tui/                  Textual TUI subpackage
       app.py              PipelineTUI App class + tui() entry
       commands.py         Command dispatch / submit / reply / advance
@@ -41,7 +43,7 @@ src/shibui_runtime/       Python package (src-layout, hatchling)
       direct/
         execute.md        Single-pass execution prompt template
 docker/                   Docker support files
-  docker-compose.yml      RabbitMQ + claude-pipeline services
+  docker-compose.yml      RabbitMQ + PostgreSQL + claude-pipeline services
   entrypoint.sh           Repo clone/pull, plugin install
   rabbitmq.conf           RabbitMQ config
   mcp-pipeline.json       MCP config for pipeline worker (exposes report_result)
@@ -80,7 +82,7 @@ srt-watcher                 # Long-running queue poller, spawns containers
 
 ```bash
 docker build --network=host --secret id=env,src=.env.docker -t shibui-runtime .
-docker compose -f docker/docker-compose.yml up rabbitmq -d
+docker compose -f docker/docker-compose.yml up rabbitmq postgres -d
 docker compose -f docker/docker-compose.yml run -e STAGE=plan claude-pipeline  # pipeline worker
 ```
 
@@ -108,6 +110,7 @@ srt pipeline → agent.exchange (topic) → task.plan → plan.work
 - **Verdicts** — routing decisions (`complete`, `fail`, `prev`, `respond`, or absent) that control how the envelope moves through the workflow.
 - **report_result** — MCP tool that Claude calls to submit structured output. Pipeline worker reads the result file after Claude exits. Each task gets its own result file via `PIPELINE_RESULT_PATH` env var.
 - **Session resume** — on rework iterations and chat continuation, the pipeline worker passes `--resume` with the previous session ID so Claude retains full conversation context.
+- **TaskStore** — async PostgreSQL store (`common/db.py`) that centralises task state. The worker writes state transitions (stage started, completed, failed); clients read from the DB. Connection via `DATABASE_URL` env var (default `postgresql://shibui:shibui@localhost:5433/shibui_runtime`). Schema auto-created on first connect.
 
 ## Prompt Templates
 

@@ -41,7 +41,7 @@ def stage_display(workflow: str, current_stage: str) -> str:
     wf = WORKFLOWS.get(workflow)
     if wf is None:
         return current_stage
-    parts = [f'[{s}]' if s == current_stage else s for s in wf.stages]
+    parts = [f'\\[{s}]' if s == current_stage else s for s in wf.stages]
     return ' > '.join(parts)
 
 

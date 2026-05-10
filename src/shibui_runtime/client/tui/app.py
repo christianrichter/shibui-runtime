@@ -19,8 +19,7 @@ from textual.widgets import RichLog
 from textual.widgets import Static
 
 from shibui_runtime.client.pipeline_task import PipelineTask
-from shibui_runtime.client.pipeline_task import load_pipeline_state
-from shibui_runtime.client.pipeline_task import save_pipeline_state
+from shibui_runtime.client.pipeline_task import row_to_pipeline_task
 from shibui_runtime.client.tui import commands
 from shibui_runtime.client.tui import messages
 from shibui_runtime.client.tui.format import STATUS_ICONS
@@ -30,8 +29,8 @@ from shibui_runtime.client.tui.format import stage_display
 from shibui_runtime.client.tui.widgets import HistoryTextArea
 from shibui_runtime.common.constants import DEFAULT_PASS
 from shibui_runtime.common.constants import DEFAULT_USER
-from shibui_runtime.common.constants import PIPELINE_STATE_FILE
 from shibui_runtime.common.constants import RK_RESPONSE_WILDCARD
+from shibui_runtime.common.db import TaskStore
 from shibui_runtime.common.management_api import get_queue_depth
 from shibui_runtime.common.topology import build_queue_bindings
 from shibui_runtime.common.topology import declare_topology
@@ -91,6 +90,7 @@ class PipelineTUI(App[None]):
         self.amqp_conn: aio_pika.abc.AbstractRobustConnection | None = None
         self.channel: aio_pika.abc.AbstractChannel | None = None
         self.exchange: aio_pika.abc.AbstractExchange | None = None
+        self.store: TaskStore | None = None
         self.history: list[str] = []
         self.task_stream_buffers: dict[str, list[tuple[str, str]]] = {}
         self._queue_depths_text: str = ''
@@ -103,12 +103,14 @@ class PipelineTUI(App[None]):
         yield HistoryTextArea(self.history, id='prompt', soft_wrap=True)
 
     async def on_mount(self) -> None:
-        # Load persisted pipeline tasks
-        self.pipeline_tasks = load_pipeline_state(PIPELINE_STATE_FILE)
+        # Load tasks from DB
+        self.store = await TaskStore.create()
+        rows = await self.store.list_tasks()
+        self.pipeline_tasks = {r['correlation_id']: row_to_pipeline_task(r) for r in rows}
 
         # Set up task table
         table = self.query_one('#tasks', DataTable)
-        table.add_columns('', 'Task ID', 'Workflow', 'Repo', 'Stage', 'Iter', 'Age')
+        table.add_columns('', 'Task ID', 'Workflow', 'Repo', 'Stage', 'Iter', 'Age', 'Session')
         table.cursor_type = 'row'
         self._refresh_task_table()
 
@@ -175,21 +177,24 @@ class PipelineTUI(App[None]):
         for tid in sorted(self.pipeline_tasks, key=lambda t: self.pipeline_tasks[t].created_at, reverse=True):
             t = self.pipeline_tasks[tid]
             icon = self._task_icon(t)
+            marker = '>' if tid == self.selected_task_id else ' '
             short_id = tid if len(tid) <= 30 else tid[:27] + '...'
             repo = t.repo or '-'
             stage = stage_display(t.workflow, t.current_stage)
             age = age_str(t.created_at)
-            table.add_row(icon, short_id, t.workflow, repo, stage, str(t.iteration), age, key=tid)
+            session = t.session_id[:8] if t.session_id else '-'
+            table.add_row(f'{marker}{icon}', short_id, t.workflow, repo, stage, str(t.iteration), age, session, key=tid)
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
         """When a task row is selected, show its detail."""
         if event.row_key and event.row_key.value:
             self.selected_task_id = event.row_key.value
+            self._refresh_task_table()
             self._refresh_stream_pane()
             self._show_task_detail(self.selected_task_id)
             self._update_prompt_placeholder()
 
-    def action_delete_task(self) -> None:
+    async def action_delete_task(self) -> None:
         """Delete the task at the current DataTable cursor position."""
         table = self.query_one('#tasks', DataTable)
         if table.row_count == 0:
@@ -211,7 +216,8 @@ class PipelineTUI(App[None]):
             self.selected_task_id = None
             self.query_one('#stream', RichLog).clear()
             self.query_one('#detail', RichLog).clear()
-        save_pipeline_state(PIPELINE_STATE_FILE, self.pipeline_tasks)
+        if self.store:
+            await self.store.delete_task(task_id)
         self._refresh_task_table()
 
     # -- Display --
@@ -312,7 +318,8 @@ class PipelineTUI(App[None]):
     # -- Cleanup --
 
     async def on_unmount(self) -> None:
-        save_pipeline_state(PIPELINE_STATE_FILE, self.pipeline_tasks)
+        if self.store:
+            await self.store.close()
         try:
             with open(HISTORY_FILE, 'w') as f:
                 for line in self.history[-1000:]:

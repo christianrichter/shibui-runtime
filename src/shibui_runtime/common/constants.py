@@ -25,4 +25,6 @@ DEFAULT_MAX_ITERATIONS = 3
 
 # Progress / TUI state
 PROGRESS_QUEUE = 'pipeline.progress'
-PIPELINE_STATE_FILE = os.path.expanduser('~/.claude_pipeline_tasks.json')
+
+# Database
+DATABASE_URL = os.environ.get('DATABASE_URL', 'postgresql://shibui:shibui@localhost:5433/shibui_runtime')
