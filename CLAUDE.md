@@ -106,7 +106,7 @@ srt pipeline → agent.exchange (topic) → task.plan → plan.work
 ### Key concepts
 
 - **TaskEnvelope** — JSON message that accumulates context as it flows through stages. Contains workflow name, current stage, iteration count, and results from each completed stage.
-- **WORKFLOWS** — config dict in `common/envelope.py` mapping workflow names to ordered stage lists. Three workflows: `plan-implement-review` (3 stages), `brainstorm-pipeline` (4 stages: chat + plan-implement-review), and `direct` (single-pass). Adding a new workflow = new entry + new prompt files.
+- **WORKFLOWS** — config dict in `common/envelope.py` mapping workflow names to ordered stage lists. Four workflows: `plan-implement-review` (3 stages), `brainstorm-pipeline` (4 stages: chat + plan-implement-review), `direct` (single-pass), and `ask` (post-mortem Q&A). Adding a new workflow = new entry + new prompt files.
 - **Verdicts** — routing decisions (`complete`, `fail`, `prev`, `respond`, or absent) that control how the envelope moves through the workflow.
 - **report_result** — MCP tool that Claude calls to submit structured output. Pipeline worker reads the result file after Claude exits. Each task gets its own result file via `PIPELINE_RESULT_PATH` env var.
 - **Session resume** — on rework iterations and chat continuation, the pipeline worker passes `--resume` with the previous session ID so Claude retains full conversation context.

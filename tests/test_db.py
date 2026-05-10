@@ -195,9 +195,10 @@ async def test_ensure_schema_reads_migration_file():
 
     await store.ensure_schema()
 
-    conn.execute.assert_awaited_once()
-    sql = conn.execute.call_args.args[0]
-    assert 'CREATE TABLE IF NOT EXISTS tasks' in sql
+    assert conn.execute.await_count == 2
+    sqls = [call.args[0] for call in conn.execute.call_args_list]
+    assert any('CREATE TABLE IF NOT EXISTS tasks' in s for s in sqls)
+    assert any('ADD COLUMN IF NOT EXISTS tags' in s for s in sqls)
 
 
 async def test_create_factory():
@@ -211,4 +212,4 @@ async def test_create_factory():
         store = await TaskStore.create('postgresql://test:test@localhost/test')
 
     assert store._pool is mock_pool
-    mock_conn.execute.assert_awaited_once()
+    assert mock_conn.execute.await_count == 2

@@ -33,11 +33,6 @@ WORKFLOWS: dict[str, WorkflowDef] = {
         stages=('execute',),
         description='Single-pass execution',
     ),
-    'twitter-pipeline': WorkflowDef(
-        name='twitter-pipeline',
-        stages=('post-tweet',),
-        description='Post a tweet via the tweet-next skill',
-    ),
 }
 ```
 

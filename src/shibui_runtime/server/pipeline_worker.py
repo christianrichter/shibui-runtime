@@ -251,9 +251,7 @@ async def main() -> None:
             if routing_key == RK_COMPLETE:
                 await store.update_completed(envelope.correlation_id, envelope)
             elif routing_key == RK_FAILED:
-                await store.update_failed(
-                    envelope.correlation_id, envelope, error='max iterations reached'
-                )
+                await store.update_failed(envelope.correlation_id, envelope, error='max iterations reached')
             else:
                 await store.update_stage_completed(envelope.correlation_id, envelope)
             await exchange.publish(

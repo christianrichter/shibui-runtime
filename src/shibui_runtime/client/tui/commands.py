@@ -25,12 +25,28 @@ if TYPE_CHECKING:
     from shibui_runtime.client.tui.app import PipelineTUI
 
 
+def parse_tag_flags(text: str) -> tuple[str, list[str]]:
+    """Extract ``+tag`` tokens from anywhere in the line.
+
+    Returns ``(cleaned_text, tags)``.
+    """
+    tags: list[str] = []
+
+    def _collect(m: re.Match[str]) -> str:
+        tags.append(m.group(1))
+        return ''
+
+    cleaned = re.sub(r'(?:^|(?<=\s))\+([\w-]+)(?=\s|$)', _collect, text)
+    return re.sub(r'\s+', ' ', cleaned).strip(), tags
+
+
 async def submit_task(
     app: PipelineTUI,
     prompt: str,
     workflow: str = 'plan-implement-review',
     repo: str | None = None,
     max_iterations: int = DEFAULT_MAX_ITERATIONS,
+    tags: list[str] | None = None,
 ) -> str:
     import coolname
 
@@ -56,6 +72,7 @@ async def submit_task(
         original_prompt=prompt,
         repo=repo,
         max_iterations=max_iterations,
+        tags=tags or [],
     )
 
     await app.exchange.publish(
@@ -143,7 +160,8 @@ async def dispatch(app: PipelineTUI, line: str) -> None:
                 t = app.pipeline_tasks[tid]
                 icon = STATUS_ICONS.get(t.status, '?')
                 stage = stage_display(t.workflow, t.current_stage)
-                app._emit_detail(f'  {icon} {tid}: {t.workflow} {stage} iter={t.iteration} ({t.status})')
+                tags_str = f' [{", ".join(t.tags)}]' if t.tags else ''
+                app._emit_detail(f'  {icon} {tid}: {t.workflow} {stage} iter={t.iteration} ({t.status}){tags_str}')
         return
 
     m = re.match(r'^/task\s+(\S+)$', line)
@@ -237,11 +255,12 @@ async def dispatch(app: PipelineTUI, line: str) -> None:
     # repo-resolution path — `#runtime /pipeline foo` and
     # `/pipeline #runtime foo` are equivalent.
     cleaned, repo = parse_repo_flag(line)
+    cleaned, tags = parse_tag_flags(cleaned)
     if not cleaned:
-        app._emit_detail('Provide a message after the repo name.')
+        app._emit_detail('Provide a message after the repo/tag tokens.')
         return
 
-    # /workflow <name> [#repo] <prompt> — unified workflow entry point.
+    # /workflow <name> [#repo] [+tag] <prompt> — unified workflow entry point.
     # Name resolution is prefix-matched against WORKFLOWS.keys().
     if cleaned == '/workflow' or cleaned.startswith('/workflow '):
         rest = cleaned[len('/workflow') :].strip()
@@ -260,9 +279,9 @@ async def dispatch(app: PipelineTUI, line: str) -> None:
             app._emit_detail(f'Ambiguous workflow prefix {query!r}: {", ".join(candidates)}')
             return
         if not body:
-            app._emit_detail(f'Usage: /workflow {match} [#repo] <message>')
+            app._emit_detail(f'Usage: /workflow {match} [#repo] [+tag] <message>')
             return
-        task_id = await submit_task(app, body, workflow=match, repo=repo)
+        task_id = await submit_task(app, body, workflow=match, repo=repo, tags=tags)
         if task_id:
             app._emit_detail(f'Submitted: {task_id} ({match})')
             wf = WORKFLOWS[match]
@@ -286,9 +305,11 @@ async def dispatch(app: PipelineTUI, line: str) -> None:
             await reply_to_task(app, app.selected_task_id, cleaned)
             return
 
-    task_id = await submit_task(app, cleaned, workflow='direct', repo=repo)
+    task_id = await submit_task(app, cleaned, workflow='direct', repo=repo, tags=tags)
     if task_id:
         suffix = f', repo: {repo}' if repo else ''
+        if tags:
+            suffix += f', tags: {", ".join(tags)}'
         app._emit_detail(f'Submitted: {task_id} (direct{suffix})')
 
 

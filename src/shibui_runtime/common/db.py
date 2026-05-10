@@ -34,9 +34,12 @@ class TaskStore:
         await self._pool.close()
 
     async def ensure_schema(self) -> None:
-        sql = resources.files('shibui_runtime.common.migrations').joinpath('001_create_tasks.sql').read_text()
+        migrations = resources.files('shibui_runtime.common.migrations')
+        filenames = sorted(f.name for f in migrations.iterdir() if f.name.endswith('.sql'))
         async with self._pool.acquire() as conn:
-            await conn.execute(sql)
+            for filename in filenames:
+                sql = migrations.joinpath(filename).read_text()
+                await conn.execute(sql)
 
     # -- writes --
 
@@ -46,13 +49,14 @@ class TaskStore:
                 """
                 INSERT INTO tasks (
                     correlation_id, workflow, stage, status, iteration, max_iterations,
-                    original_prompt, repo, session_id, envelope_json, created_at
-                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11)
+                    original_prompt, repo, session_id, envelope_json, tags, created_at
+                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::jsonb, $12)
                 ON CONFLICT (correlation_id) DO UPDATE SET
                     stage = EXCLUDED.stage,
                     status = EXCLUDED.status,
                     iteration = EXCLUDED.iteration,
                     envelope_json = EXCLUDED.envelope_json,
+                    tags = EXCLUDED.tags,
                     updated_at = now()
                 """,
                 envelope.correlation_id,
@@ -65,6 +69,7 @@ class TaskStore:
                 envelope.repo,
                 envelope.session_id,
                 envelope.model_dump_json(),
+                _json_str(envelope.tags),
                 datetime.now(UTC),
             )
 
