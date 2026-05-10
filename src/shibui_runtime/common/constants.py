@@ -2,8 +2,8 @@
 
 import os
 
-THINKING_QUEUE = 'claude.thinking'
-TEXT_QUEUE = 'claude.text'
+RK_THINKING = 'claude.thinking'
+RK_TEXT = 'claude.text'
 
 DEFAULT_AMQP_URL = 'amqp://admin:admin@rabbitmq/'
 DEFAULT_HOST = 'localhost'
