@@ -4,13 +4,15 @@ Docker image for running Claude Code with access to all Shibui repos and develop
 
 ## What the entrypoint does
 
-1. Clones/pulls repos into `/home/richter/work/shibui/`:
+1. Updates the repos pre-cloned into `/home/richter/work/shibui/` at build time (`git fetch` + `git reset --hard FETCH_HEAD`, or a shallow clone if one is missing):
    - `shibuihq` from GitHub
    - `gamble` from GitLab
    - `gamble2sql` from GitLab
    - `runtime` from GitLab
-2. Installs Claude plugins
-3. Runs the provided command
+2. For each repo: symlinks `local_state` to `/shared_runner/<repo>` and runs `make init`
+3. Links `/home/richter/work/shibui/CLAUDE.md` to `shibuihq/WORKSPACE.md`, so every repo loads the workspace rules as on the host
+4. Installs the `shibui-workflow` Claude plugin from its GitHub marketplace
+5. Runs the provided command
 
 ## Environment variables
 
@@ -18,11 +20,13 @@ Stored in `.env.docker` (not committed):
 
 | Variable | Source | Purpose |
 |---|---|---|
-| `GITHUB_TOKEN` | GitHub PAT | Clone shibuihq |
-| `GITLAB_TOKEN` | GitLab PAT | Clone gamble, gamble2sql |
+| `GITHUB_TOKEN` | GitHub PAT | Clone shibuihq and the shibui-workflow plugin; push/PR (required) |
+| `GITLAB_TOKEN` | GitLab PAT | Clone gamble, gamble2sql, runtime; push/MR (required) |
 | `CLAUDE_CODE_OAUTH_TOKEN` | Anthropic | Claude Code auth |
 
-Pipeline containers also receive `STAGE` (plan/implement/review) from the watcher.
+The file also carries X API and email-server credentials; nothing in this repo reads them.
+
+Pipeline containers also receive `STAGE` (any stage in `WORKFLOWS`) from the watcher and `DATABASE_URL` from `docker/docker-compose.yml`.
 
 ## Build
 
@@ -76,17 +80,17 @@ docker run -it --env-file .env.docker \
 The pipeline routes tasks through configurable workflows (default: Plan → Implement → Review). Each stage runs in a separate container with a stage-specific system prompt. See [ARCHITECTURE.md](ARCHITECTURE.md) for the full component model (workflows, stages, verdicts, session resume).
 
 ```bash
-# Start RabbitMQ (management UI at http://localhost:15672, admin/admin)
-docker compose -f docker/docker-compose.yml up rabbitmq -d
+# Start RabbitMQ (management UI at http://localhost:15672, admin/admin) and Postgres (task state, port 5433)
+docker compose -f docker/docker-compose.yml up rabbitmq postgres -d
 
 # Submit a pipeline task
 srt pipeline "Add a /health endpoint to serve.py" --repo shibuihq
 
-# Start the watcher (detects messages on stage queues, spawns containers)
+# Start the watcher from the repo root (detects messages on stage queues, spawns containers)
 srt-watcher
 ```
 
-The watcher detects messages across all stage queues and spawns the right container:
+The watcher polls every `{stage}.work` queue (one per stage in `WORKFLOWS`: `plan`, `implement`, `review`, `chat`, `execute`, `ask`) and spawns `claude-pipeline` with `STAGE=<stage>`, which runs `python3 -m shibui_runtime.server.pipeline_worker`. For example:
 
 | Queue | Service | Command |
 |---|---|---|
@@ -104,21 +108,22 @@ srt pipeline "task" --repo X
         → Implementer writes code, opens PR, calls report_result(pr_url=..., branch=...)
           → task.review → review.work queue
             → Reviewer checks PR, runs tests, calls report_result(verdict=...)
-              → approved: results.queue
-              → rework: back to implement (iteration++, session resumed)
-              → rejected: failures.queue
+              → complete: results.queue
+              → prev: back to implement (iteration++, session resumed)
+              → fail: failures.queue
 ```
 
 ### Adding a new workflow
 
 Adding a workflow requires no changes to the pipeline worker, watcher, or MCP server — only config and prompt files.
 
-1. Add an entry to `WORKFLOWS` in `src/shibui_runtime/common/envelope.py`:
+1. Add a `WorkflowDef` entry to `WORKFLOWS` in `src/shibui_runtime/common/envelope.py` (see [ARCHITECTURE.md](ARCHITECTURE.md) for the fields):
    ```python
-   WORKFLOWS = {
-       'plan-implement-review': ['plan', 'implement', 'review'],
-       'my-workflow': ['analyse', 'execute', 'verify'],  # new
-   }
+   'my-workflow': WorkflowDef(
+       name='my-workflow',
+       stages=('analyse', 'execute', 'verify'),
+       description='Analyse, execute, verify',
+   ),
    ```
 
 2. Create prompt templates in `src/shibui_runtime/server/prompts/<workflow-name>/`:
@@ -141,20 +146,22 @@ The pipeline uses a topic exchange (`agent.exchange`) with per-stage queues:
 | `plan.work` | `task.plan` | Planning tasks |
 | `implement.work` | `task.implement` | Implementation tasks (incl. rework) |
 | `review.work` | `task.review` | Review tasks |
+| `chat.work`, `execute.work`, `ask.work` | `task.chat`, `task.execute`, `task.ask` | Other workflows' stages |
 | `results.queue` | `task.complete` | Successfully completed tasks |
 | `failures.queue` | `task.failed` | Failed / rejected tasks |
+| `pipeline.progress` | `pipeline.progress` | Stage started/completed events |
 
-Work queues have a 1-hour TTL and dead-letter to `agent.dlx`. Topology is declared automatically by the watcher on startup and by the `srt pipeline` client on first use.
+Work queues have a 1-hour TTL and dead-letter to `agent.dlx`. Topology is declared automatically by the watcher, the worker and the TUI on startup and by the `srt pipeline` client on first use. Clients don't read these durable queues: each TUI binds its own exclusive queues, including `claude.thinking` and `claude.text` for the streamed output (see [ARCHITECTURE.md](ARCHITECTURE.md#rabbitmq-topology)).
 
 ### MCP result server
 
-Pipeline containers include a `pipeline-result` MCP server that exposes the `report_result` tool. Claude calls this to submit structured output (plan spec, PR details, review verdict). The pipeline worker reads the result file (`/tmp/pipeline_result.json`) after Claude exits.
+Pipeline containers include a `pipeline-result` MCP server that exposes the `report_result` tool. Claude calls this to submit structured output (plan spec, PR details, review verdict). The worker passes a per-task path in `PIPELINE_RESULT_PATH` (`/tmp/pipeline_result_<task-id>.json`) and reads that file after Claude exits.
 
 The MCP server is invoked as a module (`python3 -m shibui_runtime.server.mcp_pipeline_result`), configured in `docker/mcp-pipeline.json`.
 
 ## Run on Kubernetes (microk8s)
 
-Manifest at `k8s/pod.yaml`. Fill in the Secret values first:
+`k8s/pod.yaml` is a stub: a single pod (image `test`) that runs one fixed `claude -p` prompt, not the pipeline worker. [K8S-OPERATOR.md](K8S-OPERATOR.md) is the design for running the pipeline on Kubernetes; it isn't built. Fill in the Secret values first:
 
 ```bash
 kubectl apply -f k8s/pod.yaml
@@ -170,5 +177,6 @@ Requires a volume mount for `/home/richter/.claude/projects` (hostPath or PVC).
 - uv (Astral)
 - Node.js 22
 - kubectl
-- ripgrep, jq, git, curl, zsh, sudo, build-essential
+- ripgrep, jq, git, curl, zsh, sudo, build-essential, gh, glab
+- Pre-cached MCP server packages (server-postgres, gemini-mcp-tool, context7-mcp, mcp-email-server, mcp-atlassian)
 - ubuntu-standard meta package

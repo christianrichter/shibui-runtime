@@ -11,14 +11,14 @@ Tasks are submitted to a RabbitMQ-based pipeline, routed through multi-stage wor
 ## Install
 
 ```bash
-uv sync --all-extras    # includes textual TUI + dev tooling
+uv sync --all-extras    # runtime deps (TUI included) + dev tooling; same as make init
 ```
 
 ## Usage
 
 ```bash
-# Start RabbitMQ
-docker compose -f docker/docker-compose.yml up rabbitmq -d
+# Start RabbitMQ and Postgres (task state)
+docker compose -f docker/docker-compose.yml up rabbitmq postgres -d
 
 # Submit a pipeline task
 srt pipeline "Add a /health endpoint to serve.py" --repo shibuihq

@@ -27,14 +27,22 @@ WORKFLOWS: dict[str, WorkflowDef] = {
         stages=('chat', 'plan', 'implement', 'review'),
         description='Conversational refinement, then plan/implement/review',
         interactive=True,
+        requires_repo=True,
     ),
     'direct': WorkflowDef(
         name='direct',
         stages=('execute',),
         description='Single-pass execution',
     ),
+    'ask': WorkflowDef(
+        name='ask',
+        stages=('ask',),
+        description='Post-mortem Q&A on a completed session',
+    ),
 }
 ```
+
+`ask` is submitted by the TUI's `/ask` command: a new task whose envelope carries the session ID of a complete or failed task, so the `ask` stage resumes that session and answers a follow-up question.
 
 Adding a workflow = new entry here + prompt files for any novel stages. The TUI's `/workflow` command picks it up automatically via prefix match on the `name` field — no TUI code changes required. Shared stages (like `plan`, `implement`, `review`) fall back to existing templates automatically.
 
@@ -90,6 +98,7 @@ TaskEnvelope
   session_id        Claude session for continuation (see below)
   user_reply        User's message during a respond-verdict continuation (see below)
   results           dict[str, StageResult] — output from each completed stage
+  tags              Free-form labels (srt pipeline --tag, +tag in the TUI)
 ```
 
 `StageResult` holds `stage`, `data` (the report_result fields), and `session_id` (Claude session from that run).
@@ -134,9 +143,11 @@ Work queues are auto-generated from `WORKFLOWS` in `topology.py`:
 | `failures.queue` | `task.failed` | Terminal: failed tasks |
 | `pipeline.progress` | `pipeline.progress` | Stage lifecycle events |
 
-Work queues have a 1-hour TTL and dead-letter to `agent.dlx`.
+Work queues have a 1-hour TTL and dead-letter to `agent.dlx` (fanout), which feeds `agent.dead-letters`. The terminal queues and `pipeline.progress` have no consumer and no TTL; clients read their own copies (below).
 
 Response routing keys like `task.chat.response`, `task.review.response`, etc. are consumed directly by the TUI via an exclusive queue bound to the wildcard `task.*.response`, not through persistent work queues. Any stage that emits `verdict='respond'` is captured by this single binding.
+
+Claude's streamed output goes to the same exchange: `run_claude()` publishes every thinking delta with routing key `claude.thinking` and every text delta with `claude.text`, each with a `correlation_id` header. Like results, failures, progress and responses, these are consumed through exclusive auto-delete queues that each TUI binds for itself, so every connected client gets a full copy instead of competing for messages.
 
 ## Flow diagram
 
