@@ -47,6 +47,10 @@ for repo in shibuihq gamble gamble2sql runtime; do
     fi
 done
 
+# Workspace rules: same layout as the host, where work/shibui/CLAUDE.md links to
+# shibuihq's WORKSPACE.md and loads as the ancestor CLAUDE.md in every repo.
+ln -sfn shibuihq/WORKSPACE.md "$WORK_DIR/CLAUDE.md"
+
 echo "Installing Claude plugins..."
 claude plugin marketplace add Shibui-Finance/shibui-workflow
 claude plugin install --scope user shibui-workflow@shibui-workflow
