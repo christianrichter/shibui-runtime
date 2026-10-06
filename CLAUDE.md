@@ -21,8 +21,7 @@ Claude Code loads the launch directory's CLAUDE.md, the workspace `../CLAUDE.md`
 ## Working conventions
 
 - **Worktrees.** Never switch branches or edit files in `/home/richter/work/shibui/runtime`: it stays on master. Work in `git -C /home/richter/work/shibui/runtime worktree add -b <branch> ../runtime-<name> origin/master` (then `make init` there), and remove the worktree and the branch after the merge.
-- **`uv run` in worktrees.** The Makefile calls bare `ruff`, `mypy` and `pytest`, which resolve to whatever venv is on `PATH`. If that is the main checkout's `.venv`, a bare `make test` in a worktree tests the main checkout's code. Use `uv run make lint typecheck test`.
-- **No CI.** Run `uv run make lint typecheck test` and `uv run ruff format --check src tests` before every MR. All were clean on master on Oct 4 2026 (92 tests; no RabbitMQ or Postgres needed, the DB tests mock asyncpg).
+- **No CI.** Run `make lint typecheck test` and `uv run ruff format --check src tests` before every MR. All were clean on master on Oct 4 2026 (92 tests; no RabbitMQ or Postgres needed, the DB tests mock asyncpg).
 - **Submit** with `/shibui-workflow:submit`. GitLab squashes with the template `fix: %{title}`, so MR titles are plain imperatives without a `fix:`/`feat:` prefix (a prefixed title gives `fix: feat: ...`, as in 8d71718).
 - **Workers run the image, not this checkout.** The package (prompts included), `docker/entrypoint.sh` and the `docker/*.json` configs reach workers only after `docker build`. The target repos are the exception: the entrypoint re-pulls them at every container start.
 - **The repos workers can target are listed in three places** that must agree: `REPOS` in `common/constants.py` (the TUI's `#repo`), the `git clone` list in `Dockerfile`, and `REPO_URLS` plus the loop in `docker/entrypoint.sh`. Each target repo keeps a `make init` target (a workspace rule; the image runs it) and gitignores `local_state`.
@@ -80,10 +79,10 @@ Makefile                  init/lint/format/typecheck/test, image build/upload/re
 
 ```bash
 make init                   # = uv sync --extra dev (runtime deps, TUI included, + pytest/ruff/mypy)
-uv run make lint            # ruff check src tests
-uv run make format          # ruff format src tests
-uv run make typecheck       # mypy src
-uv run make test            # pytest (coverage on by default)
+make lint                   # ruff check src tests
+make format                 # ruff format src tests
+make typecheck              # mypy src
+make test                   # pytest (coverage on by default)
 ```
 
 `make build` tags the image `shibui/shibui-runtime:latest` and `:<commit>`, but compose and the watcher run `shibui-runtime`, so build with the `docker build` command under Docker. `make upload`/`release` push to `registry.matheplus.ninja`; `make deploy env=dev|prod` needs `deploy/envs/<env>.env`, which doesn't exist in this repo.

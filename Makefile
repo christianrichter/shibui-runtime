@@ -31,19 +31,19 @@ init:
 
 .PHONY: lint
 lint:
-	ruff check src tests
+	uv run ruff check src tests
 
 .PHONY: format
 format:
-	ruff format src tests
+	uv run ruff format src tests
 
 .PHONY: typecheck
 typecheck:
-	mypy src
+	uv run mypy src
 
 .PHONY: test
 test:
-	pytest
+	uv run pytest
 
 .PHONY: build
 build:
