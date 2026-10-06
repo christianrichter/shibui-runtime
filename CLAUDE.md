@@ -78,7 +78,7 @@ Makefile                  init/lint/format/typecheck/test, image build/upload/re
 ## Development Commands
 
 ```bash
-make init                   # = uv sync --extra dev (runtime deps, TUI included, + pytest/ruff/mypy)
+make init                   # = uv sync (runtime deps, TUI included, + the dev group: pytest/ruff/mypy)
 make lint                   # ruff check src tests
 make format                 # ruff format src tests
 make typecheck              # mypy src

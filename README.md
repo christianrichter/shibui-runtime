@@ -11,7 +11,7 @@ Tasks are submitted to a RabbitMQ-based pipeline, routed through multi-stage wor
 ## Install
 
 ```bash
-uv sync --all-extras    # runtime deps (TUI included) + dev tooling; same as make init
+uv sync                 # runtime deps (TUI included) + dev tooling; same as make init
 ```
 
 ## Usage
