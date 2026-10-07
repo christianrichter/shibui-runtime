@@ -79,6 +79,8 @@ docker run -it --env-file .env.docker \
 
 The pipeline routes tasks through configurable workflows (default: Plan → Implement → Review). Each stage runs in a separate container with a stage-specific system prompt. See [ARCHITECTURE.md](ARCHITECTURE.md) for the full component model (workflows, stages, verdicts, session resume).
 
+On the host, `srt` and `srt-watcher` come from a uv tool: `uv tool install --python 3.12 --editable .`, once, in the main checkout (see the README).
+
 ```bash
 # Start RabbitMQ (management UI at http://localhost:15672, admin/admin) and Postgres (task state, port 5433)
 docker compose -f docker/docker-compose.yml up rabbitmq postgres -d

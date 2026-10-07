@@ -89,6 +89,8 @@ make test                   # pytest (coverage on by default)
 
 ## CLI Usage
 
+`srt` and `srt-watcher` come from a uv tool installed from the main checkout: `uv tool install --python 3.12 --editable /home/richter/work/shibui/runtime`. It is editable, so after a pull they run master's code; rerun it with `--reinstall` when the dependencies change. Without the tool, `uv run srt ...` works inside the repo.
+
 ```bash
 srt tui                     # Interactive TUI for pipeline task monitoring and submission
 srt pipeline "task description" --repo gamble2sql            # plan-implement-review (default)

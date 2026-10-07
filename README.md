@@ -12,7 +12,10 @@ Tasks are submitted to a RabbitMQ-based pipeline, routed through multi-stage wor
 
 ```bash
 uv sync                 # runtime deps (TUI included) + dev tooling; same as make init
+uv tool install --python 3.12 --editable .    # srt and srt-watcher on PATH; once, in the main checkout
 ```
+
+The tool is editable, so `srt` runs the main checkout's current code. Rerun the install with `--reinstall` after a dependency change.
 
 ## Usage
 
