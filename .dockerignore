@@ -1,0 +1,8 @@
+# Allowlist: only what the Dockerfile reads. Everything else stays out of the build context, .env.docker above all
+# (it reaches the build only as --secret). A new file the build reads must be added here.
+*
+!docker
+!pyproject.toml
+!README.md
+!src
+**/__pycache__

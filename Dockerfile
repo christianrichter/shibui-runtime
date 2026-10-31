@@ -1,4 +1,4 @@
-# Build: docker build --network=host --secret id=env,src=.env.docker -t shibui-runtime .
+# Build: docker build --secret id=env,src=.env.docker -t shibui-runtime .
 FROM ubuntu:24.04
 
 # Add external repos (Node.js, Kubernetes, GitHub CLI)
@@ -24,8 +24,8 @@ RUN apt-get update && \
         python3-pip python3-dev python3-venv && \
     apt-get clean && rm -rf /var/lib/apt/lists/*
 
-# Install uv
-RUN curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh
+# uv, the version of the CI builder image (disco-builder); it meets the target repos' required-version floors
+COPY --from=ghcr.io/astral-sh/uv:0.12.21 /uv /uvx /usr/local/bin/
 
 # User setup
 COPY docker/entrypoint.sh /entrypoint.sh
@@ -55,7 +55,7 @@ RUN --mount=type=secret,id=env,uid=1000 \
     git config --global url."https://oauth2:${GITLAB_TOKEN}@gitlab.com/".insteadOf "https://gitlab.com/" && \
     mkdir -p /home/richter/work/shibui && \
     git clone https://github.com/Shibui-Finance/shibuihq.git /home/richter/work/shibui/shibuihq && \
-    git clone https://gitlab.com/chrrichter/gamble.git /home/richter/work/shibui/gamble && \
+    git clone https://gitlab.com/stock2market/gamble.git /home/richter/work/shibui/gamble && \
     git clone https://gitlab.com/stock2market/gamble2sql.git /home/richter/work/shibui/gamble2sql && \
     git clone https://gitlab.com/stock2market/runtime.git /home/richter/work/shibui/runtime && \
     git config --global --remove-section "url.https://x-access-token:${GITHUB_TOKEN}@github.com/" && \
@@ -67,8 +67,10 @@ RUN make -C /home/richter/work/shibui/shibuihq init && \
     make -C /home/richter/work/shibui/gamble2sql init && \
     make -C /home/richter/work/shibui/runtime init
 
-# Install shibui-runtime package (system-wide so it works outside venvs)
-COPY --chown=richter:richter . /tmp/runtime-pkg/
+# Install shibui-runtime package (system-wide so it works outside venvs). Only the files the package build reads:
+# never `COPY .`, which would bake .env.docker and the checkout into a layer (.dockerignore is the other guard)
+COPY --chown=richter:richter pyproject.toml README.md /tmp/runtime-pkg/
+COPY --chown=richter:richter src /tmp/runtime-pkg/src
 RUN sudo uv pip install --system --break-system-packages /tmp/runtime-pkg/ && rm -rf /tmp/runtime-pkg/
 
 # MCP config (Claude needs a file path to this)

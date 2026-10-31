@@ -39,7 +39,7 @@ srt-watcher
 ## Docker
 
 ```bash
-docker build --network=host --secret id=env,src=.env.docker -t shibui-runtime .
+docker build --secret id=env,src=.env.docker -t shibui-runtime .
 docker compose -f docker/docker-compose.yml run -e STAGE=plan claude-pipeline
 ```
 

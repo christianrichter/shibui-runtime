@@ -31,7 +31,7 @@ Pipeline containers also receive `STAGE` (any stage in `WORKFLOWS`) from the wat
 ## Build
 
 ```bash
-docker build --network=host --secret id=env,src=.env.docker -t shibui-runtime .
+docker build --secret id=env,src=.env.docker -t shibui-runtime .
 ```
 
 The `shibui-runtime` Python package is installed system-wide via `uv pip install --system` during the build. This provides:

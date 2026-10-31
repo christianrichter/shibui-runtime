@@ -23,7 +23,7 @@ mkdir -p "$WORK_DIR"
 
 declare -A REPO_URLS=(
     [shibuihq]="https://github.com/Shibui-Finance/shibuihq.git"
-    [gamble]="https://gitlab.com/chrrichter/gamble.git"
+    [gamble]="https://gitlab.com/stock2market/gamble.git"
     [gamble2sql]="https://gitlab.com/stock2market/gamble2sql.git"
     [runtime]="https://gitlab.com/stock2market/runtime.git"
 )
