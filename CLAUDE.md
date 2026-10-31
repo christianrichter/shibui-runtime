@@ -72,6 +72,7 @@ docs/                     ARCHITECTURE.md (component model), RUNTIME.md (build/r
                           design docs, not current behavior: STREAM-JSON.md (persistent-worker
                           research, Mar 2026), K8S-OPERATOR.md, LINEAR-INTEGRATION.md
 Dockerfile                Ubuntu 24.04 + Claude Code + tooling; pre-clones the target repos
+.dockerignore             Allowlist of the files the image build reads (keeps .env.docker out)
 Makefile                  init/lint/format/typecheck/test, image build/upload/release/deploy
 ```
 
@@ -115,12 +116,14 @@ TUI (Enter: newline, Ctrl+J or Ctrl+Enter: submit, Ctrl+Up/Down: history, Ctrl+D
 ## Docker
 
 ```bash
-docker build --network=host --secret id=env,src=.env.docker -t shibui-runtime .
+docker build --secret id=env,src=.env.docker -t shibui-runtime .
 docker compose -f docker/docker-compose.yml up rabbitmq postgres -d    # both needed by srt, the TUI and workers
 docker compose -f docker/docker-compose.yml run -e STAGE=plan claude-pipeline  # one worker run by hand
 ```
 
 `.env.docker` (gitignored) is the build secret and the workers' env file: `GITHUB_TOKEN` and `GITLAB_TOKEN` (required by the entrypoint), `CLAUDE_CODE_OAUTH_TOKEN`, plus X API and email-server credentials that nothing in this repo reads.
+
+The image holds clones of the four private target repos, so it stays on the workstation: never push it to registry.matheplus.ninja (it serves pulls without credentials) or any other registry. `.dockerignore` is an allowlist and the Dockerfile copies named files, not `.`: before Nov 2026 `COPY .` baked `.env.docker`, `.git` and `.venv` into a layer. A new file the build reads goes into both.
 
 ## Architecture
 
