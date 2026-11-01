@@ -40,6 +40,10 @@ dev = [
     "mypy==1.19.1",
 ]
 
+# the uv of the CI builder image (disco-builder) and of the Dockerfile; a floor, so a newer local uv works
+[tool.uv]
+required-version = ">=0.12.21"
+
 # Ruff configuration
 [tool.ruff]
 line-length = 120
