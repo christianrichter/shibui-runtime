@@ -43,4 +43,4 @@ docker build --secret id=env,src=.env.docker -t shibui-runtime .
 docker compose -f docker/docker-compose.yml run -e STAGE=plan claude-pipeline
 ```
 
-See [docs/RUNTIME.md](docs/RUNTIME.md) for full build/run instructions and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the pipeline component model.
+See [docs/RUNTIME.md](docs/RUNTIME.md) for full build/run instructions and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the pipeline component model. [docs/DESIGN.md](docs/DESIGN.md) is the planned rebuild as a software factory.

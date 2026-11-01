@@ -68,9 +68,9 @@ docker/                   Docker support files
   claude.json             Claude Code account/onboarding state (copied to ~/.claude.json)
   settings.json           Claude Code settings for workers (max effort, thinking on)
 k8s/pod.yaml              Stub pod manifest (image `test`, fixed prompt); not used by the pipeline
-docs/                     ARCHITECTURE.md (component model), RUNTIME.md (build/run);
-                          design docs, not current behavior: STREAM-JSON.md (persistent-worker
-                          research, Mar 2026), K8S-OPERATOR.md, LINEAR-INTEGRATION.md
+docs/                     ARCHITECTURE.md (today's pipeline, deleted when M2 replaces it), RUNTIME.md
+                          (build/run); DESIGN.md: the software factory, the planned rebuild (Nov 2026, not
+                          current behavior), drawn in factory-architecture.excalidraw/.svg
 Dockerfile                Ubuntu 24.04 + Claude Code + tooling; pre-clones the target repos
 .dockerignore             Allowlist of the files the image build reads (keeps .env.docker out)
 Makefile                  init/lint/format/typecheck/test, the CI checks (check), image build/upload/release/pull,
