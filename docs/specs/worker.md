@@ -48,6 +48,8 @@ database. Until the API and the orchestrator exist (M2), a dev tool starts jobs 
   (`docker/mcp-servers.json`); a repo's `.mcp.json` is ignored (from the spec check; Christian, Nov 2 2026).
 - **D16** Effort is set per job (`effort`, passed as `--effort`). Without it the image's setting holds, today `max`
   with thinking always on (`docker/settings.json`) (from the spec check; Christian, Nov 2 2026).
+- **D17** The S3 bucket and the workers' AWS identity are created once by hand, with AWS CLI commands documented in the
+  repo; there is no make target for them (Christian, Nov 2 2026).
 
 ## Requirements
 
@@ -165,6 +167,23 @@ database. Until the API and the orchestrator exist (M2), a dev tool starts jobs 
   `.env.docker` plus the R1 variables. Running it on Kubernetes (tini, a Job) is M5's.
 - **R25** The worker never connects to Postgres: its environment has no `DATABASE_URL`.
 
+### The S3 bucket and the workers' identity
+
+- **R27** One bucket per environment, its name including the environment (for Compose, for example
+  `shibui-factory-dev`), in eu-central-1, with:
+  - all four Block Public Access settings on, and ACLs disabled (bucket owner enforced);
+  - default encryption (SSE-S3);
+  - a lifecycle rule that expires every object 90 days after it was written, and aborts incomplete multipart uploads
+    after 7 days.
+- **R28** The workers' identity: an IAM user per environment (for example `shibui-factory-worker-dev`) whose only policy
+  allows `s3:ListBucket` on the bucket and `s3:GetObject` and `s3:PutObject` on its objects; nothing else, not even
+  deleting, which the lifecycle rule does. Its access keys go into `.env.docker` as `AWS_ACCESS_KEY_ID` and
+  `AWS_SECRET_ACCESS_KEY`. On x500 the same policy serves the cluster's identity (M5).
+- **R29** The policy is versioned as `docker/factory-s3-policy.json`, with the bucket name as the one thing to replace.
+  The AWS CLI commands that create the bucket, apply R27's settings, create the user, attach the policy and make the
+  keys are documented in `docs/RUNTIME.md` (D17). They are run with the `richter` profile, by Christian or with his
+  go.
+
 ### The dev tool (until M2)
 
 - **R26** `python -m shibui_runtime.factory.devtool`:
@@ -176,7 +195,8 @@ database. Until the API and the orchestrator exist (M2), a dev tool starts jobs 
   - both read `factory.results`, which has no other consumer before M2, and acknowledge every message they read: they
     print another task's messages marked as such, since M1 runs one task at a time;
   - `session pull <session id> <repo>` downloads a transcript to `~/.claude/projects/<project_dir_name(repo path)>/`,
-    so `claude -r <session id>` opens it on the host.
+    so `claude -r <session id>` opens it on the host. It uses the host's AWS profile (`richter`), not the workers'
+    identity.
 
 ## Not in scope
 
@@ -244,6 +264,9 @@ Integration runs with Haiku in Compose, by hand, each recorded in the MR:
 - **I9** No workspace rules: a job in runtime, asked for a fact that only shibuihq's `WORKSPACE.md` holds (the
   market-cap floors for showcase queries), doesn't know it.
 - **I10** A job spec with `version` 2 lands in `factory.dead-letters` ([contracts](contracts.md) I1).
+- **I11** Before I1, the bucket and identity (R27 to R29): with the workers' keys, `head-bucket` answers and a
+  `put-object` into another bucket is refused; `get-public-access-block`, `get-bucket-encryption` and
+  `get-bucket-lifecycle-configuration` show R27's settings.
 
 ## Stops
 
