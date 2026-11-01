@@ -1,5 +1,9 @@
 # Pipeline Architecture
 
+> **Current system, on its way out.** This describes the pipeline that runs today: the `TaskEnvelope`, verdict routing
+> and per-stage queues. The software factory in [DESIGN.md](DESIGN.md) replaces it over milestones M2 and M3; this file
+> is deleted when M2 switches the old system off.
+
 The pipeline system is built from composable primitives: workflows, stages, verdicts, and session resume. New workflows are assembled by wiring these components together.
 
 ## Workflows
