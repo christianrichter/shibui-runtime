@@ -1,0 +1,67 @@
+---
+default:
+  image: registry.matheplus.ninja/discoemail/disco-builder:0.0.13
+
+stages:
+  - test
+  - build
+  - upload
+  - release
+
+# make check (Makefile), on every pipeline; as the first stage it gates the build, the uploads and the release. The
+# reports show in the pipeline's Tests tab and the MR (test summary, coverage).
+test:
+  stage: test
+  script:
+    - make check
+  coverage: '/TOTAL.*? (100(?:\.0+)?\%|[1-9]?\d(?:\.\d+)?\%)$/'
+  artifacts:
+    when: always
+    reports:
+      junit: reports/junit.xml
+      coverage_report:
+        coverage_format: cobertura
+        path: reports/coverage.xml
+
+# The worker image. Its clones need the masked project variables GITHUB_TOKEN and GITLAB_TOKEN (Makefile, ci-build).
+build:
+  stage: build
+  script:
+    - make ci-build
+
+# Branch images go to registry.matheplus.ninja, as gamble's do. It serves pulls without credentials and the image holds
+# clones of the four private target repos (accepted Nov 1 2026). Releases go to ECR only.
+upload:
+  stage: upload
+  script:
+    - make upload
+  except:
+    - tags
+
+upload-prod:
+  stage: upload
+  script:
+    - make upload registry=123456789012.dkr.ecr.eu-central-1.amazonaws.com
+  only:
+    - tags
+
+version:
+  stage: release
+  image: registry.gitlab.com/juhani/go-semrel-gitlab:v0.21.1
+  variables:
+    GIT_DEPTH: 0
+  only:
+    - master
+  script:
+    - release next-version
+    - release tag
+  when: manual
+
+release:
+  stage: release
+  only:
+    - tags
+  script:
+    - make release version=$(echo $CI_COMMIT_TAG | tr -d '[:alpha:]') registry=123456789012.dkr.ecr.eu-central-1.amazonaws.com
+
+# No deploy job: the workers run on the workstation, which takes a release with `make pull`.

@@ -1,5 +1,5 @@
-TARGET_IMAGE_NAME = shibui-runtime
-PROJECT_SCOPE = shibui
+TARGET_IMAGE_NAME = runtime
+PROJECT_SCOPE = stock2market
 
 COMMIT_HASH = $(shell git describe --match=NeVeRmAtCh --always --abbrev=8)
 version ?= $(COMMIT_HASH)
@@ -9,9 +9,21 @@ TARGET_DOCKER_REGISTRY = $(registry)
 
 envfile ?= deploy/envs/$(env).env
 
+# the image build's secret: GITHUB_TOKEN and GITLAB_TOKEN for the clones (Docker section of CLAUDE.md). A worktree has
+# none, so pass the main checkout's: make build build_env=/home/richter/work/shibui/runtime/.env.docker
+build_env ?= .env.docker
+
 password = $(PASSWORD)
 
-ACCOUNT_ID = $(shell aws sts get-caller-identity --query Account --output text)
+# AWS: locally the profile richter; CI has the group's AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
+ifdef CI
+AWS = aws
+else
+AWS = aws --profile richter
+endif
+
+ACCOUNT_ID = $(shell $(AWS) sts get-caller-identity --query Account --output text)
+ECR_REGISTRY = $(ACCOUNT_ID).dkr.ecr.eu-central-1.amazonaws.com
 
 # Available environments
 SUPPORTED_ENVS = dev prod
@@ -37,26 +49,50 @@ lint:
 format:
 	uv run ruff format src tests
 
+.PHONY: format-check
+format-check:
+	uv run ruff format --check src tests
+
 .PHONY: typecheck
 typecheck:
 	uv run mypy src
 
+# the reports are for GitLab (the test job's artifacts: the MR's test summary and coverage of the changed lines)
 .PHONY: test
 test:
-	uv run pytest
+	uv run pytest --junitxml=reports/junit.xml --cov-report=xml:reports/coverage.xml
 
+.PHONY: lock-check
+lock-check:
+	uv lock --check
+
+# what the CI test job runs. lock-check first: uv sync and uv run rewrite a stale uv.lock, so after them it would pass
+.PHONY: check
+check: lock-check init lint format-check typecheck test
+
+# shibui-runtime is the name compose and the watcher run; the other two tags are what upload and release push
 .PHONY: build
 build:
 	docker build \
-	--network=host \
-	--secret id=env,src=.env.docker \
+	--secret id=env,src=$(build_env) \
 	-f Dockerfile \
+	-t shibui-runtime \
 	-t $(PROJECT_SCOPE)/$(TARGET_IMAGE_NAME):latest \
 	-t $(PROJECT_SCOPE)/$(TARGET_IMAGE_NAME):$(COMMIT_HASH) .
 
+# the CI build job. CI has no .env.docker: write the build secret from the masked GITHUB_TOKEN and GITLAB_TOKEN project
+# variables to a file outside the build context, and remove it after the build
+CI_BUILD_ENV = /tmp/runtime-build.env
+
+.PHONY: ci-build
+ci-build:
+	@test -n "$$GITHUB_TOKEN" && test -n "$$GITLAB_TOKEN" || { echo 'ci-build: the CI variables GITHUB_TOKEN and GITLAB_TOKEN are required' >&2; exit 1; }
+	@umask 077 && printf 'GITHUB_TOKEN=%s\nGITLAB_TOKEN=%s\n' "$$GITHUB_TOKEN" "$$GITLAB_TOKEN" > $(CI_BUILD_ENV)
+	$(MAKE) build build_env=$(CI_BUILD_ENV); status=$$?; rm -f $(CI_BUILD_ENV); exit $$status
+
 .PHONY: login
 login:
-	aws ecr get-login-password --region eu-central-1 | docker login --username AWS --password-stdin $(ACCOUNT_ID).dkr.ecr.eu-central-1.amazonaws.com
+	$(AWS) ecr get-login-password --region eu-central-1 | docker login --username AWS --password-stdin $(ECR_REGISTRY)
 
 .PHONY: upload
 upload: login
@@ -70,6 +106,15 @@ release: login
 	docker tag $(TARGET_DOCKER_REGISTRY)/$(PROJECT_SCOPE)/$(TARGET_IMAGE_NAME):$(COMMIT_HASH) $(TARGET_DOCKER_REGISTRY)/$(PROJECT_SCOPE)/$(TARGET_IMAGE_NAME):$(version)
 	docker push $(TARGET_DOCKER_REGISTRY)/$(PROJECT_SCOPE)/$(TARGET_IMAGE_NAME):latest
 	docker push $(TARGET_DOCKER_REGISTRY)/$(PROJECT_SCOPE)/$(TARGET_IMAGE_NAME):$(version)
+
+# The workers on the workstation run the local image shibui-runtime (compose, the watcher): fetch a release from ECR
+# and tag it so. tag=latest is the newest release; tag=<version> (e.g. 0.1.0) pins one
+tag ?= latest
+
+.PHONY: pull
+pull: login
+	docker pull $(ECR_REGISTRY)/$(PROJECT_SCOPE)/$(TARGET_IMAGE_NAME):$(tag)
+	docker tag $(ECR_REGISTRY)/$(PROJECT_SCOPE)/$(TARGET_IMAGE_NAME):$(tag) shibui-runtime
 
 
 ifdef keyfile
@@ -101,4 +146,4 @@ all: build upload release
 
 .PHONY: clean
 clean:
-	rm -fr dist/ build/ *.egg-info
+	rm -fr dist/ build/ *.egg-info reports/

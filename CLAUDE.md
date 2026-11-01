@@ -21,9 +21,9 @@ Claude Code loads the launch directory's CLAUDE.md, the workspace `../CLAUDE.md`
 ## Working conventions
 
 - **Worktrees.** Never switch branches or edit files in `/home/richter/work/shibui/runtime`: it stays on master. Work in `git -C /home/richter/work/shibui/runtime worktree add -b <branch> ../runtime-<name> origin/master` (then `make init` there), and remove the worktree and the branch after the merge.
-- **No CI.** Run `make lint typecheck test` and `uv run ruff format --check src tests` before every MR. All were clean on master on Oct 4 2026 (92 tests; no RabbitMQ or Postgres needed, the DB tests mock asyncpg).
+- **Run `make check` before pushing:** a push runs it as the CI `test` job ("CI"). Check the branch's pipeline is green before asking for a merge (`glab api 'projects/stock2market%2Fruntime/pipelines?ref=<branch>' | cat`); GitLab merges only on a green pipeline. Keep the suite free of RabbitMQ, Postgres and the network (the DB tests mock asyncpg).
 - **Submit** with `/shibui-workflow:submit`. GitLab squashes with the template `fix: %{title}`, so MR titles are plain imperatives without a `fix:`/`feat:` prefix (a prefixed title gives `fix: feat: ...`, as in 8d71718).
-- **Workers run the image, not this checkout.** The package (prompts included), `docker/entrypoint.sh` and the `docker/*.json` configs reach workers only after `docker build`. The target repos are the exception: the entrypoint re-pulls them at every container start.
+- **Workers run the image, not this checkout.** The package (prompts included), `docker/entrypoint.sh` and the `docker/*.json` configs reach workers only after `make build` (or `make pull` of a release). The target repos are the exception: the entrypoint re-pulls them at every container start.
 - **The repos workers can target are listed in three places** that must agree: `REPOS` in `common/constants.py` (the TUI's `#repo`), the `git clone` list in `Dockerfile`, and `REPO_URLS` plus the loop in `docker/entrypoint.sh`. Each target repo keeps a `make init` target (a workspace rule; the image runs it) and gitignores `local_state`.
 - **Stage prompts are a contract** with `report_result` (field names, verdicts) and with the `/shibui-workflow:code-review` skill: `review.md` translates that skill's `approved`/`rework`/`rejected` into `complete`/`prev`/`fail`. A change to the skill's output is a change here. `review.md` runs `uv run pytest -v` in every target repo.
 
@@ -73,7 +73,9 @@ docs/                     ARCHITECTURE.md (component model), RUNTIME.md (build/r
                           research, Mar 2026), K8S-OPERATOR.md, LINEAR-INTEGRATION.md
 Dockerfile                Ubuntu 24.04 + Claude Code + tooling; pre-clones the target repos
 .dockerignore             Allowlist of the files the image build reads (keeps .env.docker out)
-Makefile                  init/lint/format/typecheck/test, image build/upload/release/deploy
+Makefile                  init/lint/format/typecheck/test, the CI checks (check), image build/upload/release/pull,
+                          deploy (copied from gamble; deploy/envs/ doesn't exist)
+.gitlab-ci.yml            CI: test → build → upload → release, each job one make target
 ```
 
 ## Development Commands
@@ -83,10 +85,27 @@ make init                   # = uv sync (runtime deps, TUI included, + the dev g
 make lint                   # ruff check src tests
 make format                 # ruff format src tests
 make typecheck              # mypy src
-make test                   # pytest (coverage on by default)
+make test                   # pytest (coverage on by default), JUnit + coverage XML into reports/
+make format-check           # ruff format --check src tests
+make lock-check             # uv.lock up to date with pyproject.toml
+make check                  # what the CI test job runs: lock-check init lint format-check typecheck test
+make build                  # the worker image: shibui-runtime + stock2market/runtime:{latest,<commit>} (Docker)
+make pull                   # newest release from ECR, tagged shibui-runtime (tag=<version> pins one)
 ```
 
-`make build` tags the image `shibui/shibui-runtime:latest` and `:<commit>`, but compose and the watcher run `shibui-runtime`, so build with the `docker build` command under Docker. `make upload`/`release` push to `registry.matheplus.ninja`; `make deploy env=dev|prod` needs `deploy/envs/<env>.env`, which doesn't exist in this repo.
+`make upload` and `make release` are the CI's ("CI"). All AWS calls use the profile `richter` locally (`AWS` in the Makefile); CI has the group's AWS keys. `make deploy` is gamble's, unchanged: it needs `deploy/envs/<env>.env`, which doesn't exist, and CI doesn't run it.
+
+## CI
+
+GitLab CI (`.gitlab-ci.yml`) has gamble's and gamble2sql's stages, test → build → upload → release, without a deploy, every job one make target in the builder image `disco-builder` (the `default: image`, with uv, a Python 3.12, Docker and the AWS CLI):
+
+- **`test`**, on every pipeline: `make check` runs `uv lock --check` first (`uv sync` and `uv run` would rewrite a stale lock), then `make init`, `lint`, `format-check`, `typecheck` and `test`. Its JUnit and Cobertura reports (`reports/`) and coverage show in the pipeline's Tests tab and the MR. A failing `test` stops the pipeline, and the project merges an MR only on a green pipeline.
+- **`build`**: `make ci-build`, the image on x500's Docker (the group runner). The clones need the masked project variables `GITHUB_TOKEN` and `GITLAB_TOKEN` (copies of `.env.docker`'s); `ci-build` writes them to a temp file for `--secret` and removes it.
+- **`upload`**, branches and master: `stock2market/runtime:<commit>` to registry.matheplus.ninja, as gamble's branch images. That registry serves pulls without credentials and the image holds the four private clones; accepted on Nov 1 2026.
+- **`version`** (manual, master) tags the next semver with go-semrel (the squash template's `fix:` gives a patch). The tag's pipeline runs `upload-prod` (`:<commit>` to ECR `stock2market/runtime`) and `release` (`:<version>` and `:latest` there). ECR keeps the newest 10 images, like gamble's.
+- **No deploy job**: the workers run on the workstation (tp2), which CI on x500 doesn't reach. Take a release with `make pull`; a local `make build` serves too.
+
+uv's version is set in three places, moved together: the builder image (`disco-builder`'s Dockerfile, then the `default: image` here), the `Dockerfile`'s `COPY --from=ghcr.io/astral-sh/uv:<version>`, and `[tool.uv] required-version` in `pyproject.toml` (a floor).
 
 ## CLI Usage
 
@@ -116,14 +135,16 @@ TUI (Enter: newline, Ctrl+J or Ctrl+Enter: submit, Ctrl+Up/Down: history, Ctrl+D
 ## Docker
 
 ```bash
-docker build --secret id=env,src=.env.docker -t shibui-runtime .
+make build                  # docker build --secret id=env,src=.env.docker, tagged shibui-runtime and stock2market/runtime
+                            # (in a worktree: build_env=/home/richter/work/shibui/runtime/.env.docker)
+make pull                   # or take a release from ECR (see CI)
 docker compose -f docker/docker-compose.yml up rabbitmq postgres -d    # both needed by srt, the TUI and workers
 docker compose -f docker/docker-compose.yml run -e STAGE=plan claude-pipeline  # one worker run by hand
 ```
 
 `.env.docker` (gitignored) is the build secret and the workers' env file: `GITHUB_TOKEN` and `GITLAB_TOKEN` (required by the entrypoint), `CLAUDE_CODE_OAUTH_TOKEN`, plus X API and email-server credentials that nothing in this repo reads.
 
-The image holds clones of the four private target repos, so it stays on the workstation: never push it to registry.matheplus.ninja (it serves pulls without credentials) or any other registry. `.dockerignore` is an allowlist and the Dockerfile copies named files, not `.`: before Nov 2026 `COPY .` baked `.env.docker`, `.git` and `.venv` into a layer. A new file the build reads goes into both.
+The image holds clones of the four private target repos. CI pushes branch builds to registry.matheplus.ninja (which serves pulls without credentials; accepted Nov 1 2026) and releases to ECR ("CI"); push it nowhere else. `.dockerignore` is an allowlist and the Dockerfile copies named files, not `.`: before Nov 2026 `COPY .` baked `.env.docker`, `.git` and `.venv` into a layer. A new file the build reads goes into both.
 
 ## Architecture
 
