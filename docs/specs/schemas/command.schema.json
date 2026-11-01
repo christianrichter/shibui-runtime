@@ -1,0 +1,266 @@
+{
+  "$defs": {
+    "Approval": {
+      "description": "Christian approves or rejects what the task waits for (the plan, while plans are approved by hand).",
+      "properties": {
+        "approved": {
+          "title": "Approved",
+          "type": "boolean"
+        },
+        "command_id": {
+          "description": "Unique per command; a command seen twice is ignored.",
+          "format": "uuid",
+          "title": "Command Id",
+          "type": "string"
+        },
+        "sent_at": {
+          "format": "date-time",
+          "title": "Sent At",
+          "type": "string"
+        },
+        "source": {
+          "enum": [
+            "tui",
+            "web",
+            "linear",
+            "api"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "task_id": {
+          "format": "uuid",
+          "title": "Task Id",
+          "type": "string"
+        },
+        "type": {
+          "const": "approval",
+          "default": "approval",
+          "title": "Type",
+          "type": "string"
+        },
+        "user_message_id": {
+          "description": "The stored message that carries the approval and any note.",
+          "format": "uuid",
+          "title": "User Message Id",
+          "type": "string"
+        },
+        "version": {
+          "const": 1,
+          "default": 1,
+          "description": "Contract version; a breaking change raises it.",
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "command_id",
+        "task_id",
+        "sent_at",
+        "source",
+        "user_message_id",
+        "approved"
+      ],
+      "title": "Approval",
+      "type": "object"
+    },
+    "Cancel": {
+      "properties": {
+        "command_id": {
+          "description": "Unique per command; a command seen twice is ignored.",
+          "format": "uuid",
+          "title": "Command Id",
+          "type": "string"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reason"
+        },
+        "sent_at": {
+          "format": "date-time",
+          "title": "Sent At",
+          "type": "string"
+        },
+        "source": {
+          "enum": [
+            "tui",
+            "web",
+            "linear",
+            "api"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "task_id": {
+          "format": "uuid",
+          "title": "Task Id",
+          "type": "string"
+        },
+        "type": {
+          "const": "cancel",
+          "default": "cancel",
+          "title": "Type",
+          "type": "string"
+        },
+        "version": {
+          "const": 1,
+          "default": 1,
+          "description": "Contract version; a breaking change raises it.",
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "command_id",
+        "task_id",
+        "sent_at",
+        "source"
+      ],
+      "title": "Cancel",
+      "type": "object"
+    },
+    "TaskCreated": {
+      "description": "The API has stored a new task and its first message; the orchestrator starts its playbook.",
+      "properties": {
+        "command_id": {
+          "description": "Unique per command; a command seen twice is ignored.",
+          "format": "uuid",
+          "title": "Command Id",
+          "type": "string"
+        },
+        "sent_at": {
+          "format": "date-time",
+          "title": "Sent At",
+          "type": "string"
+        },
+        "source": {
+          "enum": [
+            "tui",
+            "web",
+            "linear",
+            "api"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "task_id": {
+          "format": "uuid",
+          "title": "Task Id",
+          "type": "string"
+        },
+        "type": {
+          "const": "task_created",
+          "default": "task_created",
+          "title": "Type",
+          "type": "string"
+        },
+        "version": {
+          "const": 1,
+          "default": 1,
+          "description": "Contract version; a breaking change raises it.",
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "command_id",
+        "task_id",
+        "sent_at",
+        "source"
+      ],
+      "title": "TaskCreated",
+      "type": "object"
+    },
+    "UserMessage": {
+      "description": "The API has stored a message from Christian (a reply, an answer to a question).",
+      "properties": {
+        "command_id": {
+          "description": "Unique per command; a command seen twice is ignored.",
+          "format": "uuid",
+          "title": "Command Id",
+          "type": "string"
+        },
+        "sent_at": {
+          "format": "date-time",
+          "title": "Sent At",
+          "type": "string"
+        },
+        "source": {
+          "enum": [
+            "tui",
+            "web",
+            "linear",
+            "api"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "task_id": {
+          "format": "uuid",
+          "title": "Task Id",
+          "type": "string"
+        },
+        "type": {
+          "const": "message",
+          "default": "message",
+          "title": "Type",
+          "type": "string"
+        },
+        "user_message_id": {
+          "description": "The stored message (the messages table), not an AMQP message ID.",
+          "format": "uuid",
+          "title": "User Message Id",
+          "type": "string"
+        },
+        "version": {
+          "const": 1,
+          "default": 1,
+          "description": "Contract version; a breaking change raises it.",
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "command_id",
+        "task_id",
+        "sent_at",
+        "source",
+        "user_message_id"
+      ],
+      "title": "UserMessage",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "discriminator": {
+    "mapping": {
+      "approval": "#/$defs/Approval",
+      "cancel": "#/$defs/Cancel",
+      "message": "#/$defs/UserMessage",
+      "task_created": "#/$defs/TaskCreated"
+    },
+    "propertyName": "type"
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/TaskCreated"
+    },
+    {
+      "$ref": "#/$defs/UserMessage"
+    },
+    {
+      "$ref": "#/$defs/Approval"
+    },
+    {
+      "$ref": "#/$defs/Cancel"
+    }
+  ]
+}

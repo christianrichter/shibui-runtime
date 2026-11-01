@@ -1,0 +1,428 @@
+{
+  "$defs": {
+    "JobStatus": {
+      "description": "From the orchestrator, in the task's status stream (routing key task.<task>.status): a job's state changed.",
+      "properties": {
+        "attempt": {
+          "minimum": 1,
+          "title": "Attempt",
+          "type": "integer"
+        },
+        "job_id": {
+          "format": "uuid",
+          "title": "Job Id",
+          "type": "string"
+        },
+        "kind": {
+          "const": "job_status",
+          "default": "job_status",
+          "title": "Kind",
+          "type": "string"
+        },
+        "sent_at": {
+          "format": "date-time",
+          "title": "Sent At",
+          "type": "string"
+        },
+        "seq": {
+          "description": "Starts at 0 and grows by one within its stream: a job attempt's events from its worker, or a task's status events from the orchestrator.",
+          "minimum": 0,
+          "title": "Seq",
+          "type": "integer"
+        },
+        "state": {
+          "enum": [
+            "queued",
+            "running",
+            "finished",
+            "failed",
+            "lost"
+          ],
+          "title": "State",
+          "type": "string"
+        },
+        "task_id": {
+          "format": "uuid",
+          "title": "Task Id",
+          "type": "string"
+        },
+        "template": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Template"
+        },
+        "version": {
+          "const": 1,
+          "default": 1,
+          "description": "Contract version; a breaking change raises it.",
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "task_id",
+        "seq",
+        "sent_at",
+        "job_id",
+        "attempt",
+        "state"
+      ],
+      "title": "JobStatus",
+      "type": "object"
+    },
+    "ResultDelta": {
+      "description": "A piece of the structured result as it is written (the StructuredOutput tool's input).",
+      "properties": {
+        "attempt": {
+          "minimum": 1,
+          "title": "Attempt",
+          "type": "integer"
+        },
+        "job_id": {
+          "format": "uuid",
+          "title": "Job Id",
+          "type": "string"
+        },
+        "kind": {
+          "const": "result_delta",
+          "default": "result_delta",
+          "title": "Kind",
+          "type": "string"
+        },
+        "partial_json": {
+          "title": "Partial Json",
+          "type": "string"
+        },
+        "sent_at": {
+          "format": "date-time",
+          "title": "Sent At",
+          "type": "string"
+        },
+        "seq": {
+          "description": "Starts at 0 and grows by one within its stream: a job attempt's events from its worker, or a task's status events from the orchestrator.",
+          "minimum": 0,
+          "title": "Seq",
+          "type": "integer"
+        },
+        "task_id": {
+          "format": "uuid",
+          "title": "Task Id",
+          "type": "string"
+        },
+        "version": {
+          "const": 1,
+          "default": 1,
+          "description": "Contract version; a breaking change raises it.",
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "task_id",
+        "seq",
+        "sent_at",
+        "job_id",
+        "attempt",
+        "partial_json"
+      ],
+      "title": "ResultDelta",
+      "type": "object"
+    },
+    "TaskStatus": {
+      "description": "From the orchestrator, in the task's status stream: the task's state or phase changed.",
+      "properties": {
+        "kind": {
+          "const": "task_status",
+          "default": "task_status",
+          "title": "Kind",
+          "type": "string"
+        },
+        "phase": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A phase name from the task's playbook.",
+          "title": "Phase"
+        },
+        "question": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "When waiting: what the factory asks.",
+          "title": "Question"
+        },
+        "sent_at": {
+          "format": "date-time",
+          "title": "Sent At",
+          "type": "string"
+        },
+        "seq": {
+          "description": "Starts at 0 and grows by one within its stream: a job attempt's events from its worker, or a task's status events from the orchestrator.",
+          "minimum": 0,
+          "title": "Seq",
+          "type": "integer"
+        },
+        "state": {
+          "enum": [
+            "running",
+            "waiting",
+            "done",
+            "failed",
+            "cancelled"
+          ],
+          "title": "State",
+          "type": "string"
+        },
+        "task_id": {
+          "format": "uuid",
+          "title": "Task Id",
+          "type": "string"
+        },
+        "version": {
+          "const": 1,
+          "default": 1,
+          "description": "Contract version; a breaking change raises it.",
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "task_id",
+        "seq",
+        "sent_at",
+        "state"
+      ],
+      "title": "TaskStatus",
+      "type": "object"
+    },
+    "TextDelta": {
+      "properties": {
+        "attempt": {
+          "minimum": 1,
+          "title": "Attempt",
+          "type": "integer"
+        },
+        "job_id": {
+          "format": "uuid",
+          "title": "Job Id",
+          "type": "string"
+        },
+        "kind": {
+          "const": "text",
+          "default": "text",
+          "title": "Kind",
+          "type": "string"
+        },
+        "sent_at": {
+          "format": "date-time",
+          "title": "Sent At",
+          "type": "string"
+        },
+        "seq": {
+          "description": "Starts at 0 and grows by one within its stream: a job attempt's events from its worker, or a task's status events from the orchestrator.",
+          "minimum": 0,
+          "title": "Seq",
+          "type": "integer"
+        },
+        "task_id": {
+          "format": "uuid",
+          "title": "Task Id",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "version": {
+          "const": 1,
+          "default": 1,
+          "description": "Contract version; a breaking change raises it.",
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "task_id",
+        "seq",
+        "sent_at",
+        "job_id",
+        "attempt",
+        "text"
+      ],
+      "title": "TextDelta",
+      "type": "object"
+    },
+    "ThinkingDelta": {
+      "properties": {
+        "attempt": {
+          "minimum": 1,
+          "title": "Attempt",
+          "type": "integer"
+        },
+        "job_id": {
+          "format": "uuid",
+          "title": "Job Id",
+          "type": "string"
+        },
+        "kind": {
+          "const": "thinking",
+          "default": "thinking",
+          "title": "Kind",
+          "type": "string"
+        },
+        "sent_at": {
+          "format": "date-time",
+          "title": "Sent At",
+          "type": "string"
+        },
+        "seq": {
+          "description": "Starts at 0 and grows by one within its stream: a job attempt's events from its worker, or a task's status events from the orchestrator.",
+          "minimum": 0,
+          "title": "Seq",
+          "type": "integer"
+        },
+        "task_id": {
+          "format": "uuid",
+          "title": "Task Id",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "version": {
+          "const": 1,
+          "default": 1,
+          "description": "Contract version; a breaking change raises it.",
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "task_id",
+        "seq",
+        "sent_at",
+        "job_id",
+        "attempt",
+        "text"
+      ],
+      "title": "ThinkingDelta",
+      "type": "object"
+    },
+    "ToolUse": {
+      "properties": {
+        "attempt": {
+          "minimum": 1,
+          "title": "Attempt",
+          "type": "integer"
+        },
+        "input_preview": {
+          "description": "The tool's input as JSON, cut at 2,000 characters.",
+          "maxLength": 2000,
+          "title": "Input Preview",
+          "type": "string"
+        },
+        "job_id": {
+          "format": "uuid",
+          "title": "Job Id",
+          "type": "string"
+        },
+        "kind": {
+          "const": "tool_use",
+          "default": "tool_use",
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "sent_at": {
+          "format": "date-time",
+          "title": "Sent At",
+          "type": "string"
+        },
+        "seq": {
+          "description": "Starts at 0 and grows by one within its stream: a job attempt's events from its worker, or a task's status events from the orchestrator.",
+          "minimum": 0,
+          "title": "Seq",
+          "type": "integer"
+        },
+        "task_id": {
+          "format": "uuid",
+          "title": "Task Id",
+          "type": "string"
+        },
+        "version": {
+          "const": 1,
+          "default": 1,
+          "description": "Contract version; a breaking change raises it.",
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "task_id",
+        "seq",
+        "sent_at",
+        "job_id",
+        "attempt",
+        "name",
+        "input_preview"
+      ],
+      "title": "ToolUse",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "discriminator": {
+    "mapping": {
+      "job_status": "#/$defs/JobStatus",
+      "result_delta": "#/$defs/ResultDelta",
+      "task_status": "#/$defs/TaskStatus",
+      "text": "#/$defs/TextDelta",
+      "thinking": "#/$defs/ThinkingDelta",
+      "tool_use": "#/$defs/ToolUse"
+    },
+    "propertyName": "kind"
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/ThinkingDelta"
+    },
+    {
+      "$ref": "#/$defs/TextDelta"
+    },
+    {
+      "$ref": "#/$defs/ToolUse"
+    },
+    {
+      "$ref": "#/$defs/ResultDelta"
+    },
+    {
+      "$ref": "#/$defs/JobStatus"
+    },
+    {
+      "$ref": "#/$defs/TaskStatus"
+    }
+  ]
+}

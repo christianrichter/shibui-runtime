@@ -60,6 +60,9 @@ src/shibui_runtime/       Python package (src-layout, hatchling)
       direct/                 execute.md
       ask/                    ask.md
       _shared/                reply.md (included when user_reply is set)
+  factory/                The software factory (docs/DESIGN.md), built next to the pipeline until M2 replaces it
+    contracts.py          The messages (job spec, results, events, commands), broker names, S3 keys
+    schemas.py            make schemas: docs/specs/schemas/ from contracts.py
 docker/                   Docker support files
   docker-compose.yml      rabbitmq, postgres, rabbitscout (queue UI, :3000), claude-pipeline
   entrypoint.sh           Pull target repos, make init, local_state + workspace symlinks, plugin install
@@ -70,7 +73,8 @@ docker/                   Docker support files
 k8s/pod.yaml              Stub pod manifest (image `test`, fixed prompt); not used by the pipeline
 docs/                     ARCHITECTURE.md (today's pipeline, deleted when M2 replaces it), RUNTIME.md
                           (build/run); DESIGN.md: the software factory, the planned rebuild (Nov 2026, not
-                          current behavior), drawn in factory-architecture.excalidraw/.svg
+                          current behavior), drawn in factory-architecture.excalidraw/.svg; specs/: what each
+                          factory part does, per milestone (README.md: the rules and the template)
 Dockerfile                Ubuntu 24.04 + Claude Code + tooling; pre-clones the target repos
 .dockerignore             Allowlist of the files the image build reads (keeps .env.docker out)
 Makefile                  init/lint/format/typecheck/test, the CI checks (check), image build/upload/release/pull,
@@ -89,6 +93,7 @@ make test                   # pytest (coverage on by default), JUnit + coverage 
 make format-check           # ruff format --check src tests
 make lock-check             # uv.lock up to date with pyproject.toml
 make check                  # what the CI test job runs: lock-check init lint format-check typecheck test
+make schemas                # docs/specs/schemas/ from factory/contracts.py (a test fails when they are stale)
 make build                  # the worker image: shibui-runtime + stock2market/runtime:{latest,<commit>} (Docker)
 make pull                   # newest release from ECR, tagged shibui-runtime (tag=<version> pins one)
 ```

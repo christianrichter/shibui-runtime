@@ -1,0 +1,253 @@
+# Worker
+
+- **Milestone:** M1, Linear GAM-212.
+- **Status:** draft, Nov 2 2026; checked by a fresh session the same day, its findings fixed.
+- **Code:** `src/shibui_runtime/factory/worker/` (new; it ports the stream parsing of `server/claude.py`) and the dev tool
+  `src/shibui_runtime/factory/devtool.py`. Contracts: [contracts.md](contracts.md).
+
+## The task
+
+The worker runs one job spec in one container and exits. It takes the spec from `factory.jobs.<pool>`, checks out the
+repo, restores the session it continues, runs Claude Code headless with the job's result schema, streams what happens,
+uploads the session and the job's files to S3, and reports the result. It keeps nothing: no mounts, no memory, no
+database. Until the API and the orchestrator exist (M2), a dev tool starts jobs and shows what they do.
+
+## Decisions
+
+- **D1** The worker wraps the Claude Code CLI (`claude -p`), not the Agent SDK (Christian, Nov 1 2026).
+- **D2** The result comes through `--json-schema`; the `report_result` MCP server is not used (Christian, Nov 1 2026).
+- **D3** The session ID is set from outside (Christian, Nov 1 2026).
+- **D4** Sessions and artifacts live in AWS S3, eu-central-1 (Christian, Nov 1 2026).
+- **D5** No mounts, no Claude Code memory, no database access (Christian, Nov 1 2026; DESIGN.md principle 6).
+- **D6** The job message is acknowledged at the start ([contracts](contracts.md) D2).
+- **D7** The repo sits at the host's path, `/home/richter/work/shibui/<repo>`, so a session can be pulled to the host and
+  opened there with `claude -r` (DESIGN.md "Worker").
+- **D8** Claude Code's config directory is the container's own `~/.claude`: one container runs one job, so it is per job
+  already. `CLAUDE_CONFIG_DIR` would only matter for a worker that runs several jobs (proposed with this spec;
+  Christian, Nov 2 2026).
+- **D9** No pre-cloned repos for the factory worker: each job makes a partial clone of its own repo only, and `make
+  init` installs from a uv package cache built into the image. The cache holds only public packages, so the factory
+  needs no private code in the image, the clones can't go stale, and nothing is rebuilt when a target repo changes
+  (Christian, Nov 2 2026; measured that day: a partial clone of gamble2sql takes 3.5 seconds, a `uv sync` without a
+  cache 4.6 seconds; the four repos' environments would add about 1.3 GB to the image).
+- **D10** In M1 jobs are started by hand with the dev tool; the API and a minimal orchestrator take over in M2 (proposed
+  with this spec; Christian, Nov 2 2026).
+- **D11** The factory worker has its own entrypoint, not `docker/entrypoint.sh`. That script resets all four repos, runs
+  `make init` in each, links `local_state` to the shared `/shared_runner` and installs plugins at every start; the
+  factory wants none of it (from the spec check; Christian, Nov 2 2026).
+- **D12** No workspace rules in M1: a job loads its repo's CLAUDE.md and nothing from the workspace. shibuihq's
+  `WORKSPACE.md` is written for sessions on the host (`local_state`, worktrees, `.local` credentials) and would
+  contradict the factory. Before M3 it is split (GAM-202): the rules that hold for every session move to their own file
+  in shibuihq, which the factory's own workspace file imports, at a shibuihq commit pinned per task (Christian, Nov 2
+  2026).
+- **D13** Plugins are installed when the image is built, not when a container starts, so a job sees the plugins of its
+  image and nothing that changed since (from the spec check; Christian, Nov 2 2026).
+- **D14** A target repo's hooks don't run in a job. They are conveniences for interactive sessions (shibuihq's
+  SessionEnd hook commits and pushes to master), and the factory has its own guards (from the spec check; Christian, Nov 2 2026).
+- **D15** A job gets only the MCP servers its tool policy names, from a catalog in the image
+  (`docker/mcp-servers.json`); a repo's `.mcp.json` is ignored (from the spec check; Christian, Nov 2 2026).
+- **D16** Effort is set per job (`effort`, passed as `--effort`). Without it the image's setting holds, today `max`
+  with thinking always on (`docker/settings.json`) (from the spec check; Christian, Nov 2 2026).
+
+## Requirements
+
+### Start
+
+- **R1** The configuration comes from the environment: `AMQP_URL`, `FACTORY_POOL` (default `default`),
+  `FACTORY_S3_BUCKET`, `AWS_REGION` (default `eu-central-1`), AWS credentials (variables, or the pod's identity on
+  x500), `GITHUB_TOKEN`, `GITLAB_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `FACTORY_HEARTBEAT_S` (default 60),
+  `FACTORY_STOP_GRACE_S` (default 30) and `FACTORY_WORKER_NAME` (default: the host name).
+- **R2** Before it takes a message, the worker checks that every required variable is set and that the S3 bucket
+  answers (a `HeadBucket`, which proves the AWS credentials however they are provided). A failure exits with 3 and
+  takes no message.
+- **R3** `ANTHROPIC_API_KEY` is removed from the environment Claude Code runs in: it would take precedence over the OAuth
+  token.
+- **R4** Git gets credentials for github.com and gitlab.com from `GITHUB_TOKEN` and `GITLAB_TOKEN`, in the container's
+  global git config (never in a repo's `.git/config`), and the identity `Claude` / `claude@shibui.finance`.
+- **R5** The worker takes one message from `factory.jobs.<pool>`. An empty queue: it exits with 0.
+- **R6** A message that doesn't validate as a job spec is rejected without requeue ([contracts](contracts.md) R8); the
+  worker exits with 2.
+- **R7** The worker publishes `started`, with its `heartbeat_s`, and waits up to 30 seconds for the broker's confirm.
+  Confirmed: it acknowledges the job message. Not confirmed: it rejects the job message with requeue and exits with 4
+  ([contracts](contracts.md) R11).
+- **R8** Heartbeats run from right after the confirm, before the preparation, which can take minutes, until the final
+  message is out, from a background task ([contracts](contracts.md) R12). A lost broker connection is re-established
+  and the heartbeats resume; the run goes on meanwhile.
+
+### Prepare
+
+- **R9** The repo (D9): a partial clone, `git clone --filter=blob:none --no-checkout <url>
+  /home/richter/work/shibui/<repo>`, with the URL from the worker's repo map (shibuihq on GitHub, gamble, gamble2sql and
+  runtime on GitLab, as `docker/entrypoint.sh`'s `REPO_URLS` today). The ref resolves as `origin/<ref>` (a branch) if
+  that exists, otherwise as `<ref>` (a tag or a commit), each tried with `git rev-parse --verify --end-of-options
+  <candidate>^{commit}`; then `git checkout --detach <commit>` and `make init`, with uv's cache from the image. Only the
+  job's repo is cloned. A repo the map doesn't hold, a failing clone, a ref that doesn't resolve, or a failing `make
+  init`: `failed` with reason `setup`.
+- **R10** No workspace rules (D12): the container has no `/home/richter/work/shibui/CLAUDE.md`, so a job loads only its
+  repo's CLAUDE.md.
+- **R11** The prompt is the spec's `prompt`, or the S3 object at `prompt_key`.
+- **R12** For `resume` and `fork`, the source session is restored: `sessions/<source>.jsonl`, and every object under
+  `sessions/<source>/`, downloaded to `~/.claude/projects/<project_dir_name(repo path)>/`. A missing transcript:
+  `failed` with reason `session_restore`.
+- **R13** The artifact `context.json` records the repo, the ref and the commit it resolved to, the Claude Code version
+  and the worker's name.
+
+### Run
+
+- **R14** The command is `claude -p --output-format stream-json --verbose --include-partial-messages --json-schema
+  <result_schema as JSON> --permission-mode <mode> --strict-mcp-config`, plus:
+  - for `new`: `--session-id <session_id>`; for `resume`: `--resume <source>`; for `fork`: `--resume <source>
+    --fork-session`, and `--session-id <session_id>` when the spec gives one (O3);
+  - `--allowedTools` and `--disallowedTools` when their lists aren't empty; `--max-turns`, `--max-budget-usd`,
+    `--model` and `--effort` when set;
+  - `--mcp-config <file>` with exactly the servers the tool policy names, taken from `docker/mcp-servers.json`, when it
+    names any. A name that isn't in the catalog: `failed` with reason `setup`;
+  - what keeps the repo's hooks from running (D14; how: O7).
+
+  The prompt goes on stdin, never into the arguments: an option that takes a list swallows a prompt that follows it.
+- **R15** Claude Code runs in the repo's directory with `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, `DISABLE_AUTOUPDATER=1`
+  and the OAuth token.
+- **R16** Each line on stdout is one JSON event. A line that isn't JSON, or is longer than 10 MB, is skipped, logged,
+  and named in the final message's warnings or detail. The worker publishes, each with the job's `attempt`
+  ([contracts](contracts.md) R16 to R18):
+  - `thinking_delta` as `thinking`, `text_delta` as `text`;
+  - the `input_json_delta` of the `StructuredOutput` tool as `result_delta`;
+  - each other `tool_use` block of an assistant message as `tool_use`.
+- **R17** The session ID in the stream's `system`/`init` event must be the expected one (`new`, `resume`, and `fork`
+  with a given ID); a different one fails the job with `claude_error`, since nobody could find that session. For a
+  `fork` without a given ID, the init event's ID is the job's session.
+- **R18** The wall-clock limit is `limits.timeout_s` from the start of the run. At the limit the worker stops the run.
+  How is O5; until O5 is answered: SIGINT, then SIGTERM after `FACTORY_STOP_GRACE_S`, then SIGKILL after the same
+  again.
+
+### End
+
+- **R19** The outcome comes from the last `result` event, whatever the exit code:
+  - subtype `success` with a `structured_output` that is valid against `result_schema`: `finished`, even if it came
+    after the limit;
+  - otherwise, if the worker stopped the run at the limit (R18): `failed`, `timeout`;
+  - `success` with a `structured_output` that isn't valid: `failed`, `invalid_result`;
+  - `success` without `structured_output`, or `error_max_structured_output_retries`: `failed`, `no_structured_output`;
+  - `error_max_turns`: `failed`, `max_turns`; `error_max_budget_usd`: `failed`, `max_budget`;
+  - `error_during_execution`, an unknown subtype, or no `result` event: `failed`, `claude_error`.
+
+  After a `result` event the worker waits up to `FACTORY_STOP_GRACE_S` for Claude Code to exit, then kills it; that
+  doesn't change the outcome. `detail` carries the subtype, the exit code and the last 2,000 characters of stderr.
+- **R20** Uploads, after a failure too: the job's own session (`session_id`, or for a `fork` the init event's ID),
+  meaning its transcript and its directory when they exist, and never the source session; and the artifacts
+  `prompt.md`, `context.json`, `result.json` (the `result` event) and `stderr.log`. Each upload is tried three times.
+  One that still fails becomes a warning on `finished`, or part of `detail` on `failed`; it doesn't turn a finished
+  job into a failed one.
+- **R21** `finished` or `failed` is published persistently with a confirm, retried for up to 5 minutes. Still not
+  confirmed: the worker exits with 4; the orchestrator finds the job by its lease, and the uploaded session lets a retry
+  resume.
+- **R22** Exit codes:
+
+  | Code | Meaning |
+  |---|---|
+  | 0 | `finished` sent, or the queue was empty |
+  | 1 | `failed` sent |
+  | 2 | the job spec didn't validate and was dead-lettered |
+  | 3 | the configuration check failed (R2); no message was taken |
+  | 4 | the broker didn't confirm `started` or the final message |
+
+  Kubernetes never retries the Job; retrying is the orchestrator's.
+
+### Image and Compose
+
+- **R23** The image pins the Claude Code version (a build argument), sets `DISABLE_AUTOUPDATER=1`, installs the plugins
+  at build time (D13), and holds the MCP catalog `docker/mcp-servers.json` (D15) and a uv package cache (D9). The build
+  fills the cache by cloning the target repos and installing their dependencies, then deletes the clones and their
+  environments in the same build step, so no layer keeps them. Until M2 the image also keeps the old pipeline's
+  pre-clones; the factory worker doesn't use them.
+- **R24** The Compose service `factory-worker` runs the runtime image with the entrypoint `python3 -m
+  shibui_runtime.factory.worker`, not `/entrypoint.sh` (D11), with `init: true` and no volumes. Its environment is
+  `.env.docker` plus the R1 variables. Running it on Kubernetes (tini, a Job) is M5's.
+- **R25** The worker never connects to Postgres: its environment has no `DATABASE_URL`.
+
+### The dev tool (until M2)
+
+- **R26** `python -m shibui_runtime.factory.devtool`:
+  - `submit <job.json> [--follow] [--run]` publishes a job spec, filling in missing IDs and `created_at`. With
+    `--follow` it binds its own queue to `factory.events` for the task (`task.<task id>.#`) before it publishes, then
+    prints the task's events and result messages. With `--run` it starts one container with `docker compose -f
+    docker/docker-compose.yml run --rm factory-worker`;
+  - `follow <task id>` does the same printing for a task that is already running;
+  - both read `factory.results`, which has no other consumer before M2, and acknowledge every message they read: they
+    print another task's messages marked as such, since M1 runs one task at a time;
+  - `session pull <session id> <repo>` downloads a transcript to `~/.claude/projects/<project_dir_name(repo path)>/`,
+    so `claude -r <session id>` opens it on the host.
+
+## Not in scope
+
+- The API, a minimal orchestrator and Postgres (M2); the router, templates and playbooks (M3).
+- `command` jobs and pools other than `default` (M6); KEDA and Kubernetes Jobs (M5).
+- Today's `server/pipeline_worker.py` and `docker/entrypoint.sh`, which keep running until M2.
+
+## Open checks
+
+Each one is answered by an integration run (below); the answer goes into this spec and, where it changes the design,
+into DESIGN.md.
+
+- **O1** What a schema the model can't satisfy produces (the docs: `error_max_structured_output_retries`). Can change
+  R19.
+- **O2** Whether a session resumes in a fresh container from a downloaded `.jsonl`, or needs more files. Can change R12
+  and R20.
+- **O3** Whether `--session-id` works together with `--fork-session`. Can change R14, R17 and the contracts'
+  `SessionSpec`.
+- **O4** What `/code-review <effort> <commit>` reviews: only the commits after it? It concerns M3's review template;
+  it's checked here because the setup is the same.
+- **O5** How to stop a run at the limit. The current docs say SIGINT ends the turn cleanly and SIGTERM exits without a
+  result; research on CLI 2.1.81 (Mar 2026) found that every signal exits at once in `--print` mode. Can change R18.
+- **O6** Whether a session stopped as in O5 can be resumed by a later job (it failed in Mar 2026). Can change R18, and
+  the retry rules of M2 and M3.
+- **O7** How to keep a repo's hooks from running while its CLAUDE.md still loads: the `disableAllHooks` setting passed
+  with `--settings`, or `--setting-sources user`. Can change R14.
+- **O8** Whether `--strict-mcp-config` keeps the servers of a repo's `.mcp.json` out. Can change R14.
+
+## Acceptance
+
+Offline, in CI:
+
+- **A1** The command line for each session mode, tool policy, effort and MCP selection, exactly; the prompt is never in
+  it.
+- **A2** A recorded stream (I1's, trimmed) gives the expected events, each with `attempt` and `seq` from 0, and the
+  expected result message.
+- **A3** Each case of R19 gives its message and reason, a `success` after the stop and a non-zero exit after a `success`
+  included.
+- **A4** With a stubbed broker: `started` is confirmed before the acknowledgement; without the confirm there's no
+  acknowledgement and the exit code is 4; heartbeats start before the preparation and come at the interval; they resume
+  after a reconnect; exactly one final message goes out.
+- **A5** With a stub `claude` that ignores signals and `FACTORY_STOP_GRACE_S` of 1: `failed` with `timeout` within the
+  limit plus two grace periods plus 30 seconds.
+- **A6** With a stubbed S3: the restore's keys and local paths; after a fork, only the job's own session is uploaded;
+  a failing upload becomes a warning.
+- **A7** A missing variable or a bucket that doesn't answer exits with 3 before a message is taken; `ANTHROPIC_API_KEY`
+  doesn't reach Claude Code.
+- **A8** The ref resolves for a branch, a tag and a commit, and the first matching candidate wins.
+- **A9** The clone is partial, of the job's repo only, from the repo map's URL; an unknown repo fails with `setup`.
+
+Integration runs with Haiku in Compose, by hand, each recorded in the MR:
+
+- **I1** A `new` job in the `factory-worker` container, without volumes, that reads a file with a tool and is told a code
+  word: `finished`, a valid result, the transcript in S3, the events in `devtool submit --follow`. Its stream, with
+  `tool_use` and `result_delta`, becomes A2's fixture.
+- **I2** A `resume` job in a new container: the model recalls I1's code word, under the same session ID (O2).
+- **I3** A `fork` job: the copy's session ID (O3), and the source unchanged in S3.
+- **I4** A job stopped at a 20-second limit (O5), then a job that resumes it (O6).
+- **I5** A job with a schema the model can't satisfy (O1).
+- **I6** `/code-review` against a commit in a test repo (O4).
+- **I7** No memory: a `MEMORY.md` with a code word is planted in the repo's project directory in the container; the job
+  asks for the code word, and the model can't name it.
+- **I8** In a test repo with a SessionEnd hook that writes a marker file and a `.mcp.json` with a server: the marker
+  doesn't appear (O7), and the server isn't available to the job (O8).
+- **I9** No workspace rules: a job in runtime, asked for a fact that only shibuihq's `WORKSPACE.md` holds (the
+  market-cap floors for showcase queries), doesn't know it.
+- **I10** A job spec with `version` 2 lands in `factory.dead-letters` ([contracts](contracts.md) I1).
+
+## Stops
+
+- An open check whose answer breaks a decision, for example a session that doesn't resume from its `.jsonl` alone (D3,
+  D4).
+- A contract change beyond an added optional field ([contracts](contracts.md) Stops).
+- Anything that needs the database, the API or the router.

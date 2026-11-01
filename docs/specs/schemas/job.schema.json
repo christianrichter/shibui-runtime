@@ -1,0 +1,289 @@
+{
+  "$defs": {
+    "Limits": {
+      "properties": {
+        "max_budget_usd": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Passed as --max-budget-usd (an estimate).",
+          "title": "Max Budget Usd"
+        },
+        "max_turns": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Passed as --max-turns.",
+          "title": "Max Turns"
+        },
+        "timeout_s": {
+          "description": "Wall-clock limit of the run, enforced by the worker.",
+          "exclusiveMinimum": 0,
+          "title": "Timeout S",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "timeout_s"
+      ],
+      "title": "Limits",
+      "type": "object"
+    },
+    "SessionSpec": {
+      "description": "Which Claude Code session a run writes to, and which session it continues.",
+      "properties": {
+        "mode": {
+          "description": "new: a new session; resume: continue a session; fork: continue a copy of a session.",
+          "enum": [
+            "new",
+            "resume",
+            "fork"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "format": "uuid",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The session this run writes to: required for new, equal to the source for resume, and for fork the copy (only if Claude Code takes --session-id with --fork-session, an M1 check).",
+          "title": "Session Id"
+        },
+        "source_session_id": {
+          "anyOf": [
+            {
+              "format": "uuid",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The session to resume or fork.",
+          "title": "Source Session Id"
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "title": "SessionSpec",
+      "type": "object"
+    },
+    "ToolPolicy": {
+      "description": "The tools a run may use. Never --dangerously-skip-permissions.",
+      "properties": {
+        "allowed_tools": {
+          "default": [],
+          "description": "Passed as --allowedTools.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Allowed Tools",
+          "type": "array"
+        },
+        "disallowed_tools": {
+          "default": [],
+          "description": "Passed as --disallowedTools.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Disallowed Tools",
+          "type": "array"
+        },
+        "mcp_servers": {
+          "default": [],
+          "description": "MCP servers from the image's catalog the run may use; no others (--strict-mcp-config).",
+          "items": {
+            "type": "string"
+          },
+          "title": "Mcp Servers",
+          "type": "array"
+        },
+        "permission_mode": {
+          "default": "default",
+          "enum": [
+            "default",
+            "acceptEdits",
+            "plan",
+            "auto"
+          ],
+          "title": "Permission Mode",
+          "type": "string"
+        }
+      },
+      "title": "ToolPolicy",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "One run of Claude Code: everything a worker needs, nothing more (the worker has no database access).",
+  "properties": {
+    "attempt": {
+      "description": "1 for the first run of this job, 2 for its retry.",
+      "minimum": 1,
+      "title": "Attempt",
+      "type": "integer"
+    },
+    "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    },
+    "effort": {
+      "anyOf": [
+        {
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Passed as --effort; the image default if empty.",
+      "title": "Effort"
+    },
+    "job_id": {
+      "format": "uuid",
+      "title": "Job Id",
+      "type": "string"
+    },
+    "kind": {
+      "const": "claude",
+      "default": "claude",
+      "title": "Kind",
+      "type": "string"
+    },
+    "limits": {
+      "$ref": "#/$defs/Limits"
+    },
+    "model": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Passed as --model; the image default if empty.",
+      "title": "Model"
+    },
+    "pool": {
+      "default": "default",
+      "pattern": "^[a-z0-9][a-z0-9-]*$",
+      "title": "Pool",
+      "type": "string"
+    },
+    "prompt": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The rendered prompt, sent on stdin.",
+      "title": "Prompt"
+    },
+    "prompt_key": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "S3 key of the prompt, instead of prompt when it is large.",
+      "title": "Prompt Key"
+    },
+    "ref": {
+      "description": "The branch, tag or commit the repo is checked out at; never starts with \"-\" (git would read an option).",
+      "pattern": "^[^-\\s]\\S*$",
+      "title": "Ref",
+      "type": "string"
+    },
+    "repo": {
+      "description": "A repo the worker image knows, e.g. runtime or gamble2sql.",
+      "pattern": "^[a-z0-9][a-z0-9-]*$",
+      "title": "Repo",
+      "type": "string"
+    },
+    "result_schema": {
+      "additionalProperties": true,
+      "description": "JSON Schema of the result, passed as --json-schema.",
+      "title": "Result Schema",
+      "type": "object"
+    },
+    "session": {
+      "$ref": "#/$defs/SessionSpec"
+    },
+    "task_id": {
+      "format": "uuid",
+      "title": "Task Id",
+      "type": "string"
+    },
+    "tools": {
+      "$ref": "#/$defs/ToolPolicy",
+      "default": {
+        "allowed_tools": [],
+        "disallowed_tools": [],
+        "mcp_servers": [],
+        "permission_mode": "default"
+      }
+    },
+    "version": {
+      "const": 1,
+      "default": 1,
+      "description": "Contract version; a breaking change raises it.",
+      "title": "Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "job_id",
+    "task_id",
+    "attempt",
+    "repo",
+    "ref",
+    "session",
+    "result_schema",
+    "limits",
+    "created_at"
+  ],
+  "title": "ClaudeJob",
+  "type": "object"
+}

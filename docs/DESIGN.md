@@ -9,6 +9,9 @@ the envelope, a long-running stream-json worker), which were deleted with it; gi
 The drawing's source is [factory-architecture.excalidraw](factory-architecture.excalidraw): open it on excalidraw.com
 (menu, Open), edit it, save it back here and export the SVG next to it.
 
+This document says why, and how the parts fit. What exactly each part does is in [specs/](specs/README.md), written per
+milestone; the messages' fields are code, `src/shibui_runtime/factory/contracts.py`.
+
 ## Goal
 
 Unattended planning, implementation and review sessions that end in an MR for Christian to check and merge.
@@ -57,6 +60,8 @@ FastAPI: REST for tasks, replies, approvals and cancels; server-sent events (SSE
 | `results` | durable queue | worker | orchestrator | a job's lifecycle: `started`, `heartbeat`, `finished` with the structured result, `failed` |
 | `events` | topic exchange | worker, orchestrator | each API instance's own queue | thinking and text deltas, tool calls, status changes |
 
+- On the broker the names carry a `factory.` prefix, and `jobs` is one queue per pool (`factory.jobs.default`), so the
+  factory can share a broker with today's pipeline until M2 ([specs/contracts.md](specs/contracts.md)).
 - Routing keys on `events`: `task.<task id>.job.<job id>.<kind>` from workers, `task.<task id>.status` from the
   orchestrator.
 - Events are live only, never stored. A running job is visible as it runs; once it ends, its transcript in S3 is the
@@ -90,9 +95,10 @@ The wrapper around `claude -p`: one job per container, then it exits.
 
 1. Takes one message from `jobs`, publishes `started` to `results`, and acknowledges the job message once RabbitMQ has
    confirmed `started` ("Acknowledgements and leases").
-2. Clones the target repo at the job's ref into `/home/richter/work/shibui/<repo>`, the host's path, so that a session
-   can be pulled to the host and opened there with `claude -r`.
-3. For a resumed job, downloads the session from S3 to `$CLAUDE_CONFIG_DIR/projects/<encoded cwd>/<session id>.jsonl`.
+2. Makes a partial clone of the target repo at the job's ref, at `/home/richter/work/shibui/<repo>`, the host's path,
+   so that a session can be pulled to the host and opened there with `claude -r`. Its dependencies install from a uv
+   cache in the image, which holds no private code.
+3. For a resumed job, downloads the session from S3 to `~/.claude/projects/<encoded cwd>/<session id>.jsonl`.
 4. Runs Claude Code ("Running Claude Code" below), publishes its stream to `events`, and a `heartbeat` to `results`
    about every minute.
 5. Uploads the session and the job's artifacts to S3, also when the run failed.
@@ -138,8 +144,8 @@ produced.
 
   ```json
   {"job_id": "…", "task_id": "…", "attempt": 1, "repo": "gamble2sql", "ref": "origin/master",
-   "session": {"mode": "resume", "id": "…"}, "prompt": "…rendered…",
-   "schema": {"…": "…"}, "tools": {"…": "…"}, "limits": {"max_turns": 200, "timeout_s": 3600}}
+   "session": {"mode": "resume", "source_session_id": "…"}, "prompt": "…rendered…",
+   "result_schema": {"…": "…"}, "tools": {"…": "…"}, "limits": {"max_turns": 200, "timeout_s": 3600}}
   ```
 
   The prompt holds whatever history the template takes from earlier results. A prompt above a size limit goes to S3,
@@ -192,9 +198,10 @@ Checked on Claude Code 2.1.316 (Nov 1 2026, with Haiku runs):
 | A structured result | `--json-schema <schema>`. Claude Code adds a `StructuredOutput` tool whose input schema is the job's schema; the model ends by calling it, and the `result` event carries `structured_output`. The fields' `description`s reach the model with the tool's schema. |
 | Streaming | `--output-format stream-json --verbose --include-partial-messages`: `thinking_delta`, `text_delta`, `input_json_delta` (also for `StructuredOutput`, so a client can watch the result being written), tool calls, and the final `result` with the cost and the session ID. |
 | No memory | `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` |
-| A config dir per job | `CLAUDE_CONFIG_DIR` |
+| A config dir per job | The container's own `~/.claude`, since a container runs one job; `CLAUDE_CONFIG_DIR` if a worker ever runs several. |
 | Limits | `--max-turns`, `--max-budget-usd` (an estimate that can overshoot); the wall clock in the wrapper. |
 | Tools per job kind | `--disallowedTools` (a reviewer: no edits, no push, no merge) and a permission mode, never `--dangerously-skip-permissions`. |
+| What else a job gets | No repo hooks; only the MCP servers its tool policy names (`--strict-mcp-config`); `--effort` per job ([specs/worker.md](specs/worker.md) D14 to D16). |
 
 What the wrapper has to handle:
 
@@ -212,16 +219,9 @@ What the wrapper has to handle:
 - **The container runs with an init process** (`--init`, tini): a `claude` process can outlive its parent when a
   container dies (seen in Mar 2026, CLI 2.1.81).
 
-Not checked yet (M1):
-
-- The schema failure path (the docs: the model is asked again, then `error_max_structured_output_retries`).
-- A resume in a fresh container from a downloaded `.jsonl`.
-- `--session-id` together with `--fork-session`.
-- `/code-review` against a commit as the base.
-- How to stop a run at the wall-clock limit. The current docs say SIGINT ends the turn cleanly and SIGTERM exits with
-  no result; research on CLI 2.1.81 (Mar 2026) found that every signal exits at once in `--print` mode.
-- A `--resume` of a session that was interrupted: it failed in Mar 2026 (an Agent SDK issue), and a timed-out job may
-  want to resume.
+Not checked yet: the open checks of [specs/worker.md](specs/worker.md), answered in M1. Among them the schema failure
+path, a resume in a fresh container, `--session-id` with `--fork-session`, how to stop a run at the limit (the current
+docs and research on CLI 2.1.81 disagree), and whether a stopped session can be resumed.
 
 ## The router
 
@@ -279,6 +279,12 @@ doesn't change.
 A target repo's rules stay in that repo: its CLAUDE.md, and a `.factory/` folder for what the factory needs (the
 reviewer's prompt fragment, the commands a reviewer may not run, the check command, the number of review rounds).
 gamble's would carry the data-quality bar and the comment rule from `TASK_PROMPT.md` and `REVIEW_LOOP.md`.
+
+The workspace rules reach jobs from M3 on, not before (decided Nov 2 2026). shibuihq's `WORKSPACE.md` is written for
+sessions on the host, so it is split first (GAM-202): the rules that hold for every session (the MR rule on Linear IDs,
+the make targets, the SQL rules, the pointer to the content rules) move to their own file in shibuihq, which
+`WORKSPACE.md` imports for the host and the factory's own workspace file imports for jobs. All jobs of a task read it at
+one shibuihq commit, which the orchestrator pins when the task starts.
 
 ## Job kinds
 
@@ -377,8 +383,8 @@ The `software-change` playbook's templates:
 | | What | Done when |
 |---|---|---|
 | M1 | The worker: the wrapper changes above, sessions in S3, no memory, no mounts | A job resumes in a new container from S3, results match their schema, and the open checks under "Running Claude Code" are answered |
-| M2 | The API, Postgres, the four RabbitMQ parts, the starter and SSE; `srt` and the TUI over HTTP; one `claude` job kind | Two clients stream the same job independently, and today's system is switched off |
-| M3 | The orchestrator, the router, the guards and the `software-change` playbook | A task on runtime itself goes from spec to MR through the review loop, with the approval step on |
+| M2 | The API, Postgres, the four RabbitMQ parts, the starter and SSE; a minimal orchestrator (a command starts one job, results and leases are kept); `srt` and the TUI over HTTP; one `claude` job kind | Two clients stream the same job independently, and today's system is switched off |
+| M3 | The full orchestrator: the router, the guards and the `software-change` playbook | A task on runtime itself goes from spec to MR through the review loop, with the approval step on |
 | M4 | The Linear adapter, with the Funnel route | A Linear issue goes through shape, questions and answers as comments |
 | M5 | x500 | The same task runs on the cluster |
 | M6 | gamble's balance-sheet work: the data as services, the lock, the 5950x pool, gamble's `.factory/` | One balance-sheet MR goes through the factory with every approval step on |

@@ -1,0 +1,230 @@
+"""The factory's contracts (docs/specs/contracts.md): validation rules, names, and the generated schemas."""
+
+from datetime import UTC
+from datetime import datetime
+from pathlib import Path
+from uuid import UUID
+from uuid import uuid4
+
+import pytest
+from pydantic import TypeAdapter
+from pydantic import ValidationError
+
+from shibui_runtime.factory import contracts as c
+from shibui_runtime.factory import schemas
+
+SCHEMA_DIR = Path(__file__).resolve().parents[1] / 'docs' / 'specs' / 'schemas'
+NOW = datetime(2026, 11, 2, 9, 0, tzinfo=UTC)
+RESULT_SCHEMA = {'type': 'object', 'properties': {'verdict': {'type': 'string'}}, 'required': ['verdict']}
+
+
+def job(**overrides: object) -> dict:
+    spec: dict = {
+        'job_id': str(uuid4()),
+        'task_id': str(uuid4()),
+        'attempt': 1,
+        'repo': 'runtime',
+        'ref': 'origin/master',
+        'session': {'mode': 'new', 'session_id': str(uuid4())},
+        'prompt': 'Say hello.',
+        'result_schema': RESULT_SCHEMA,
+        'limits': {'timeout_s': 3600, 'max_turns': 50},
+        'created_at': NOW.isoformat(),
+    }
+    spec.update(overrides)
+    return spec
+
+
+def test_schema_files_are_current() -> None:
+    rendered = schemas.render()
+    committed = {p.name: p.read_text() for p in SCHEMA_DIR.glob('*.schema.json')}
+    assert committed == rendered, 'docs/specs/schemas/ is stale: run `make schemas`'
+
+
+def test_job_spec_round_trip() -> None:
+    spec = c.ClaudeJob.model_validate(job())
+    assert c.ClaudeJob.model_validate_json(spec.model_dump_json()) == spec
+    assert spec.pool == c.DEFAULT_POOL
+    assert spec.tools.permission_mode == 'default'
+
+
+@pytest.mark.parametrize(
+    'session',
+    [
+        {'mode': 'new'},
+        {'mode': 'new', 'session_id': str(uuid4()), 'source_session_id': str(uuid4())},
+        {'mode': 'resume'},
+        {'mode': 'resume', 'session_id': str(uuid4()), 'source_session_id': str(uuid4())},
+        {'mode': 'fork'},
+    ],
+)
+def test_invalid_sessions(session: dict) -> None:
+    with pytest.raises(ValidationError):
+        c.SessionSpec.model_validate(session)
+
+
+def test_fork_cannot_write_to_its_source() -> None:
+    source = str(uuid4())
+    with pytest.raises(ValidationError):
+        c.SessionSpec.model_validate({'mode': 'fork', 'session_id': source, 'source_session_id': source})
+
+
+def test_valid_sessions() -> None:
+    source = uuid4()
+    assert c.SessionSpec(mode='resume', source_session_id=source).session_id is None
+    assert c.SessionSpec(mode='resume', session_id=source, source_session_id=source).session_id == source
+    assert c.SessionSpec(mode='fork', source_session_id=source).session_id is None
+
+
+@pytest.mark.parametrize(
+    'overrides',
+    [
+        {'prompt': None},
+        {'prompt_key': 'artifacts/x/y/prompt.md'},
+        {'result_schema': {'type': 'string'}},
+        {'repo': 'Runtime'},
+        {'ref': '--upload-pack=touch /tmp/x'},
+        {'ref': 'main branch'},
+        {'effort': 'extreme'},
+        {'attempt': 0},
+        {'limits': {'timeout_s': 0}},
+        {'version': 2},
+        {'tools': {'permission_mode': 'bypassPermissions'}},
+    ],
+)
+def test_invalid_job_specs(overrides: dict) -> None:
+    with pytest.raises(ValidationError):
+        c.ClaudeJob.model_validate(job(**overrides))
+
+
+def test_prompt_key_instead_of_prompt() -> None:
+    spec = c.ClaudeJob.model_validate(job(prompt=None, prompt_key='artifacts/t/j/prompt.md'))
+    assert spec.prompt is None
+
+
+def test_unknown_fields_are_ignored() -> None:
+    assert c.ClaudeJob.model_validate(job(added_later='x')).repo == 'runtime'
+
+
+def ids() -> dict:
+    return {'message_id': uuid4(), 'job_id': uuid4(), 'task_id': uuid4(), 'attempt': 1, 'sent_at': NOW}
+
+
+def test_result_messages_by_type() -> None:
+    adapter: TypeAdapter = TypeAdapter(c.ResultMessage)
+    messages = [
+        c.JobStarted(**ids(), worker='factory-worker-1', claude_version='2.1.316', heartbeat_s=60),
+        c.JobHeartbeat(**ids()),
+        c.JobFinished(**ids(), result={'verdict': 'ok'}, session_id=uuid4(), cost_usd=0.01, num_turns=2, duration_s=9),
+        c.JobFailed(**ids(), reason='timeout', detail='stopped after 3600 s'),
+    ]
+    for message in messages:
+        assert adapter.validate_json(message.model_dump_json()) == message
+
+
+def test_failure_reason_is_closed() -> None:
+    with pytest.raises(ValidationError):
+        c.JobFailed(**ids(), reason='oops', detail='')  # type: ignore[arg-type]
+
+
+def test_events_by_kind() -> None:
+    adapter: TypeAdapter = TypeAdapter(c.Event)
+    task, job_id = uuid4(), uuid4()
+    events = [
+        c.ThinkingDelta(task_id=task, job_id=job_id, attempt=1, seq=0, sent_at=NOW, text='hm'),
+        c.TextDelta(task_id=task, job_id=job_id, attempt=1, seq=1, sent_at=NOW, text='hi'),
+        c.ToolUse(
+            task_id=task, job_id=job_id, attempt=1, seq=2, sent_at=NOW, name='Bash', input_preview='{"command": "ls"}'
+        ),
+        c.ResultDelta(task_id=task, job_id=job_id, attempt=1, seq=3, sent_at=NOW, partial_json='{"verd'),
+        c.JobStatus(task_id=task, job_id=job_id, attempt=1, seq=0, sent_at=NOW, state='running', template='plan'),
+        c.TaskStatus(task_id=task, seq=1, sent_at=NOW, state='waiting', phase='plan', question='Approve the plan?'),
+    ]
+    for event in events:
+        assert adapter.validate_json(event.model_dump_json()) == event
+
+
+def test_tool_input_preview_is_capped() -> None:
+    with pytest.raises(ValidationError):
+        c.ToolUse(
+            task_id=uuid4(), job_id=uuid4(), attempt=1, seq=0, sent_at=NOW, name='Write', input_preview='x' * 2001
+        )
+
+
+def test_commands_by_type() -> None:
+    adapter: TypeAdapter = TypeAdapter(c.Command)
+    base = {'command_id': uuid4(), 'task_id': uuid4(), 'sent_at': NOW, 'source': 'tui'}
+    commands = [
+        c.TaskCreated(**base),
+        c.UserMessage(**base, user_message_id=uuid4()),
+        c.Approval(**base, user_message_id=uuid4(), approved=True),
+        c.Cancel(**base, reason='not needed'),
+    ]
+    for command in commands:
+        assert adapter.validate_json(command.model_dump_json()) == command
+
+
+def test_broker_names() -> None:
+    task = UUID('00000000-0000-4000-8000-000000000001')
+    job_id = UUID('00000000-0000-4000-8000-000000000002')
+    assert c.jobs_queue() == 'factory.jobs.default'
+    assert c.jobs_queue('5950x') == 'factory.jobs.5950x'
+    assert c.job_event_key(task, job_id, 'text') == f'task.{task}.job.{job_id}.text'
+    assert c.task_status_key(task) == f'task.{task}.status'
+    with pytest.raises(ValueError, match='pool'):
+        c.jobs_queue('Bad Pool')
+
+
+def test_s3_keys() -> None:
+    session = UUID('f4bef325-30b4-402f-a28c-fc4873cc3d03')
+    task, job_id = uuid4(), uuid4()
+    assert c.session_key(session) == f'sessions/{session}.jsonl'
+    assert c.session_dir_prefix(session) == f'sessions/{session}/'
+    assert c.artifact_key(task, job_id, 'logs/stderr.log') == f'artifacts/{task}/{job_id}/logs/stderr.log'
+    for bad in ('', '/etc/passwd', '../x', 'a/../b'):
+        with pytest.raises(ValueError, match='artifact'):
+            c.artifact_key(task, job_id, bad)
+
+
+def test_project_dir_name_matches_claude_code() -> None:
+    # The rule matched all 21 session directories Claude Code had created on the host (Nov 2 2026), underscores and
+    # spaces included: every character but a letter or digit becomes '-'.
+    assert c.project_dir_name('/home/richter/work/shibui/runtime') == '-home-richter-work-shibui-runtime'
+    assert (
+        c.project_dir_name('/tmp/claude-1000/-home-richter-work-shibui-runtime/abc_1/scratchpad')
+        == '-tmp-claude-1000--home-richter-work-shibui-runtime-abc-1-scratchpad'
+    )
+
+
+def test_job_spec_options() -> None:
+    spec = c.ClaudeJob.model_validate(
+        job(ref='3e1f2a9', effort='medium', tools={'permission_mode': 'auto', 'mcp_servers': ['shibui-finance']})
+    )
+    assert spec.effort == 'medium'
+    assert spec.tools.mcp_servers == ('shibui-finance',)
+
+
+def test_durable_queue_arguments() -> None:
+    assert c.DURABLE_QUEUE_ARGUMENTS == {'x-queue-type': 'classic', 'x-dead-letter-exchange': c.DEAD_LETTER_EXCHANGE}
+
+
+def test_amqp_properties() -> None:
+    spec = c.ClaudeJob.model_validate(job())
+    assert c.amqp_properties(spec) == {
+        'content_type': 'application/json',
+        'type': 'claude',
+        'message_id': f'{spec.job_id}:1',
+    }
+    started = c.JobStarted(**ids(), worker='w', claude_version='2.1.316', heartbeat_s=60)
+    assert c.amqp_properties(started)['message_id'] == str(started.message_id)
+    assert c.amqp_properties(started)['type'] == 'started'
+    cancel = c.Cancel(command_id=uuid4(), task_id=uuid4(), sent_at=NOW, source='api')
+    assert c.amqp_properties(cancel) == {
+        'content_type': 'application/json',
+        'type': 'cancel',
+        'message_id': str(cancel.command_id),
+    }
+    event = c.TextDelta(task_id=uuid4(), job_id=uuid4(), attempt=1, seq=0, sent_at=NOW, text='x')
+    assert c.amqp_properties(event) == {'content_type': 'application/json', 'type': 'text'}
+    with pytest.raises(TypeError):
+        c.amqp_properties(c.Limits(timeout_s=1))
