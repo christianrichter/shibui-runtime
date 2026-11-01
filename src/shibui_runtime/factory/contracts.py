@@ -1,0 +1,374 @@
+"""The factory's contracts: the messages between the API, the orchestrator and the workers, and the names they use.
+
+docs/specs/contracts.md holds the rules (acknowledgements, ordering, versions, dead letters); the fields are defined
+here, and docs/specs/schemas/ holds the JSON Schemas generated from these models (`make schemas`, checked by the tests).
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import datetime
+from typing import Annotated
+from typing import Any
+from typing import Literal
+from typing import Self
+from uuid import UUID
+
+from pydantic import BaseModel
+from pydantic import ConfigDict
+from pydantic import Field
+from pydantic import model_validator
+
+CONTRACT_VERSION = 1
+
+# --- Broker names. The `factory.` prefix lets the factory share a broker with today's pipeline until M2. ---
+
+COMMANDS_QUEUE = 'factory.commands'
+RESULTS_QUEUE = 'factory.results'
+EVENTS_EXCHANGE = 'factory.events'
+DEAD_LETTER_EXCHANGE = 'factory.dlx'
+DEAD_LETTER_QUEUE = 'factory.dead-letters'
+DEFAULT_POOL = 'default'
+
+# The arguments of every durable queue but the dead-letter queue itself (contracts.md R2): classic queues that
+# dead-letter to factory.dlx, with no TTL and no length limit. Every component declares with exactly these.
+DURABLE_QUEUE_ARGUMENTS: dict[str, str] = {
+    'x-queue-type': 'classic',
+    'x-dead-letter-exchange': DEAD_LETTER_EXCHANGE,
+}
+
+_NAME = re.compile(r'^[a-z0-9][a-z0-9-]*$')
+
+
+def jobs_queue(pool: str = DEFAULT_POOL) -> str:
+    """The queue a pool's workers take their jobs from."""
+    if not _NAME.match(pool):
+        raise ValueError(f'invalid pool name: {pool!r}')
+    return f'factory.jobs.{pool}'
+
+
+def job_event_key(task_id: UUID, job_id: UUID, kind: str) -> str:
+    """Routing key of a job's event on the events exchange."""
+    return f'task.{task_id}.job.{job_id}.{kind}'
+
+
+def task_status_key(task_id: UUID) -> str:
+    """Routing key of the orchestrator's status events of a task (the task's and its jobs')."""
+    return f'task.{task_id}.status'
+
+
+# --- S3 keys, in the bucket named by FACTORY_S3_BUCKET. ---
+
+
+def session_key(session_id: UUID) -> str:
+    """The transcript of a session."""
+    return f'sessions/{session_id}.jsonl'
+
+
+def session_dir_prefix(session_id: UUID) -> str:
+    """The session's own directory (tool results, subagent transcripts), when it has one."""
+    return f'sessions/{session_id}/'
+
+
+def artifact_key(task_id: UUID, job_id: UUID, name: str) -> str:
+    """A file a job stores with its results; `name` is a relative path without `..`."""
+    if not name or name.startswith('/') or '..' in name.split('/'):
+        raise ValueError(f'invalid artifact name: {name!r}')
+    return f'artifacts/{task_id}/{job_id}/{name}'
+
+
+def project_dir_name(cwd: str) -> str:
+    """The directory under `~/.claude/projects/` where Claude Code keeps the sessions started in `cwd`."""
+    return re.sub(r'[^A-Za-z0-9]', '-', cwd)
+
+
+# --- Shared parts ---
+
+
+class _Model(BaseModel):
+    # Unknown fields are ignored, so a new optional field doesn't break an older consumer.
+    model_config = ConfigDict(frozen=True, extra='ignore')
+
+
+class _Message(_Model):
+    version: Literal[1] = Field(default=1, description='Contract version; a breaking change raises it.')
+
+
+# --- jobs: the job spec (orchestrator -> worker, queue factory.jobs.<pool>) ---
+
+
+class SessionSpec(_Model):
+    """Which Claude Code session a run writes to, and which session it continues."""
+
+    mode: Literal['new', 'resume', 'fork'] = Field(
+        description='new: a new session; resume: continue a session; fork: continue a copy of a session.'
+    )
+    session_id: UUID | None = Field(
+        default=None,
+        description='The session this run writes to: required for new, equal to the source for resume, and for fork '
+        'the copy (only if Claude Code takes --session-id with --fork-session, an M1 check).',
+    )
+    source_session_id: UUID | None = Field(default=None, description='The session to resume or fork.')
+
+    @model_validator(mode='after')
+    def _check_mode(self) -> Self:
+        if self.mode == 'new':
+            if self.session_id is None or self.source_session_id is not None:
+                raise ValueError('a new session needs session_id and no source_session_id')
+        elif self.source_session_id is None:
+            raise ValueError(f'{self.mode} needs source_session_id')
+        elif self.mode == 'resume' and self.session_id not in (None, self.source_session_id):
+            raise ValueError('resume writes to its source session: session_id must be empty or equal the source')
+        elif self.mode == 'fork' and self.session_id == self.source_session_id:
+            raise ValueError('a fork must not write to its source session')
+        return self
+
+
+class ToolPolicy(_Model):
+    """The tools a run may use. Never --dangerously-skip-permissions."""
+
+    permission_mode: Literal['default', 'acceptEdits', 'plan', 'auto'] = 'default'
+    allowed_tools: tuple[str, ...] = Field(default=(), description='Passed as --allowedTools.')
+    disallowed_tools: tuple[str, ...] = Field(default=(), description='Passed as --disallowedTools.')
+    mcp_servers: tuple[str, ...] = Field(
+        default=(),
+        description="MCP servers from the image's catalog the run may use; no others (--strict-mcp-config).",
+    )
+
+
+class Limits(_Model):
+    timeout_s: int = Field(gt=0, description='Wall-clock limit of the run, enforced by the worker.')
+    max_turns: int | None = Field(default=None, gt=0, description='Passed as --max-turns.')
+    max_budget_usd: float | None = Field(default=None, gt=0, description='Passed as --max-budget-usd (an estimate).')
+
+
+class ClaudeJob(_Message):
+    """One run of Claude Code: everything a worker needs, nothing more (the worker has no database access)."""
+
+    kind: Literal['claude'] = 'claude'
+    job_id: UUID
+    task_id: UUID
+    attempt: int = Field(ge=1, description='1 for the first run of this job, 2 for its retry.')
+    pool: str = Field(default=DEFAULT_POOL, pattern=_NAME.pattern)
+    repo: str = Field(pattern=_NAME.pattern, description='A repo the worker image knows, e.g. runtime or gamble2sql.')
+    ref: str = Field(
+        pattern=r'^[^-\s]\S*$',
+        description='The branch, tag or commit the repo is checked out at; never starts with "-" (git would read an '
+        'option).',
+    )
+    session: SessionSpec
+    prompt: str | None = Field(default=None, description='The rendered prompt, sent on stdin.')
+    prompt_key: str | None = Field(
+        default=None, description='S3 key of the prompt, instead of prompt when it is large.'
+    )
+    result_schema: dict[str, Any] = Field(description='JSON Schema of the result, passed as --json-schema.')
+    tools: ToolPolicy = ToolPolicy()
+    model: str | None = Field(default=None, description='Passed as --model; the image default if empty.')
+    effort: Literal['low', 'medium', 'high', 'xhigh', 'max'] | None = Field(
+        default=None, description='Passed as --effort; the image default if empty.'
+    )
+    limits: Limits
+    created_at: datetime
+
+    @model_validator(mode='after')
+    def _check(self) -> Self:
+        if (self.prompt is None) == (self.prompt_key is None):
+            raise ValueError('exactly one of prompt and prompt_key')
+        if self.result_schema.get('type') != 'object':
+            raise ValueError('result_schema must describe an object')
+        return self
+
+
+# One variant until command jobs come (5950x pool, M6); adding a variant is an additive change.
+JobSpec = ClaudeJob
+
+
+# --- results: a job's lifecycle (worker -> orchestrator, queue factory.results) ---
+
+
+class _JobMessage(_Message):
+    message_id: UUID = Field(description='Unique per message; a message seen twice is ignored.')
+    job_id: UUID
+    task_id: UUID
+    attempt: int = Field(ge=1)
+    sent_at: datetime
+
+
+class JobStarted(_JobMessage):
+    """Published, and confirmed by the broker, before the worker acknowledges the job message."""
+
+    type: Literal['started'] = 'started'
+    worker: str = Field(description='The container or pod running the job.')
+    claude_version: str
+    heartbeat_s: int = Field(gt=0, description="The worker's heartbeat interval; the lease is at least three of them.")
+
+
+class JobHeartbeat(_JobMessage):
+    """Published at the interval from `started` until the final message; each one extends the job's lease."""
+
+    type: Literal['heartbeat'] = 'heartbeat'
+
+
+class JobFinished(_JobMessage):
+    type: Literal['finished'] = 'finished'
+    result: dict[str, Any] = Field(description="The run's structured_output, valid against the job's result_schema.")
+    session_id: UUID
+    cost_usd: float = Field(ge=0)
+    num_turns: int = Field(ge=0)
+    duration_s: float = Field(ge=0)
+    artifact_keys: tuple[str, ...] = ()
+    warnings: tuple[str, ...] = Field(default=(), description='Problems that did not fail the job, e.g. an upload.')
+
+
+FailureReason = Literal[
+    'setup',  # the repo, the prompt or the environment couldn't be prepared
+    'session_restore',  # the session to resume or fork isn't in S3
+    'timeout',  # the wall-clock limit
+    'max_turns',  # result subtype error_max_turns
+    'max_budget',  # result subtype error_max_budget_usd
+    'no_structured_output',  # no structured_output, or error_max_structured_output_retries
+    'invalid_result',  # structured_output that doesn't match the result_schema
+    'claude_error',  # error_during_execution, no result event, or a crash
+]
+
+
+class JobFailed(_JobMessage):
+    type: Literal['failed'] = 'failed'
+    reason: FailureReason
+    detail: str = Field(description='What happened, e.g. the result subtype and the end of stderr.')
+    session_id: UUID | None = None
+    cost_usd: float | None = Field(default=None, ge=0)
+    artifact_keys: tuple[str, ...] = ()
+
+
+ResultMessage = Annotated[JobStarted | JobHeartbeat | JobFinished | JobFailed, Field(discriminator='type')]
+
+
+# --- events: the live stream (workers and orchestrator -> exchange factory.events), never stored ---
+
+
+class _Event(_Message):
+    task_id: UUID
+    seq: int = Field(
+        ge=0,
+        description="Starts at 0 and grows by one within its stream: a job attempt's events from its worker, or a "
+        "task's status events from the orchestrator.",
+    )
+    sent_at: datetime
+
+
+class _JobEvent(_Event):
+    """From the worker running the job: routing key task.<task>.job.<job>.<kind>."""
+
+    job_id: UUID
+    attempt: int = Field(ge=1)
+
+
+class ThinkingDelta(_JobEvent):
+    kind: Literal['thinking'] = 'thinking'
+    text: str
+
+
+class TextDelta(_JobEvent):
+    kind: Literal['text'] = 'text'
+    text: str
+
+
+class ToolUse(_JobEvent):
+    kind: Literal['tool_use'] = 'tool_use'
+    name: str
+    input_preview: str = Field(max_length=2000, description="The tool's input as JSON, cut at 2,000 characters.")
+
+
+class ResultDelta(_JobEvent):
+    """A piece of the structured result as it is written (the StructuredOutput tool's input)."""
+
+    kind: Literal['result_delta'] = 'result_delta'
+    partial_json: str
+
+
+JobState = Literal['queued', 'running', 'finished', 'failed', 'lost']
+TaskState = Literal['running', 'waiting', 'done', 'failed', 'cancelled']
+
+
+class JobStatus(_Event):
+    """From the orchestrator, in the task's status stream (routing key task.<task>.status): a job's state changed."""
+
+    kind: Literal['job_status'] = 'job_status'
+    job_id: UUID
+    attempt: int = Field(ge=1)
+    state: JobState
+    template: str | None = None
+
+
+class TaskStatus(_Event):
+    """From the orchestrator, in the task's status stream: the task's state or phase changed."""
+
+    kind: Literal['task_status'] = 'task_status'
+    state: TaskState
+    phase: str | None = Field(default=None, description="A phase name from the task's playbook.")
+    question: str | None = Field(default=None, description='When waiting: what the factory asks.')
+
+
+Event = Annotated[
+    ThinkingDelta | TextDelta | ToolUse | ResultDelta | JobStatus | TaskStatus,
+    Field(discriminator='kind'),
+]
+
+
+# --- commands: what clients ask for (API -> orchestrator, queue factory.commands) ---
+
+
+class _Command(_Message):
+    command_id: UUID = Field(description='Unique per command; a command seen twice is ignored.')
+    task_id: UUID
+    sent_at: datetime
+    source: Literal['tui', 'web', 'linear', 'api']
+
+
+class TaskCreated(_Command):
+    """The API has stored a new task and its first message; the orchestrator starts its playbook."""
+
+    type: Literal['task_created'] = 'task_created'
+
+
+class UserMessage(_Command):
+    """The API has stored a message from Christian (a reply, an answer to a question)."""
+
+    type: Literal['message'] = 'message'
+    user_message_id: UUID = Field(description='The stored message (the messages table), not an AMQP message ID.')
+
+
+class Approval(_Command):
+    """Christian approves or rejects what the task waits for (the plan, while plans are approved by hand)."""
+
+    type: Literal['approval'] = 'approval'
+    user_message_id: UUID = Field(description='The stored message that carries the approval and any note.')
+    approved: bool
+
+
+class Cancel(_Command):
+    type: Literal['cancel'] = 'cancel'
+    reason: str | None = None
+
+
+Command = Annotated[TaskCreated | UserMessage | Approval | Cancel, Field(discriminator='type')]
+
+
+# --- AMQP properties (contracts.md R6) ---
+
+
+def amqp_properties(message: BaseModel) -> dict[str, str]:
+    """The AMQP `type` and `message_id` of a message; `content_type` is always application/json."""
+    props = {'content_type': 'application/json'}
+    if isinstance(message, ClaudeJob):
+        props |= {'type': message.kind, 'message_id': f'{message.job_id}:{message.attempt}'}
+    elif isinstance(message, _JobMessage):
+        props |= {'type': message.type, 'message_id': str(message.message_id)}  # type: ignore[attr-defined]
+    elif isinstance(message, _Command):
+        props |= {'type': message.type, 'message_id': str(message.command_id)}  # type: ignore[attr-defined]
+    elif isinstance(message, _Event):
+        props |= {'type': message.kind}  # type: ignore[attr-defined]
+    else:
+        raise TypeError(f'not a factory message: {type(message).__name__}')
+    return props

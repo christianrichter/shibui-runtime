@@ -66,6 +66,11 @@ test:
 lock-check:
 	uv lock --check
 
+# the factory's contract schemas (docs/specs/schemas/), generated from factory/contracts.py; a test fails when stale
+.PHONY: schemas
+schemas:
+	uv run python -m shibui_runtime.factory.schemas docs/specs/schemas
+
 # what the CI test job runs. lock-check first: uv sync and uv run rewrite a stale uv.lock, so after them it would pass
 .PHONY: check
 check: lock-check init lint format-check typecheck test

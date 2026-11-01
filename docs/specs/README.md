@@ -1,0 +1,53 @@
+# Specs
+
+The specs say exactly what each part of the software factory does. [DESIGN.md](../DESIGN.md) says why, and how the
+parts fit together; a spec adds precision and doesn't repeat the design.
+
+## Where each fact lives
+
+| Fact | Its one home |
+|---|---|
+| Why, and how the parts fit | [DESIGN.md](../DESIGN.md) |
+| What a component must do | Its spec here: numbered requirements and acceptance tests |
+| The fields of a message | The code, `src/shibui_runtime/factory/contracts.py`, with the JSON Schemas generated from it in [schemas/](schemas/) |
+| Scope, order and status | The Linear issue. It points to the spec and repeats none of it. |
+
+- **A spec stays true.** When an implementation has to deviate from its spec, the same MR changes the spec. A spec
+  describes what is built or about to be built, never what was once planned.
+- **Requirements have numbers,** and commits, tests and reviews cite them: "worker R9".
+- **A spec is written when its milestone is next,** not earlier, so what the previous milestone taught goes into it.
+- **A fresh session checks a new spec** before its implementation starts: against DESIGN.md, the contracts and the
+  other specs, for contradictions, open decisions and requirements that can't be tested. Not for style.
+
+## The template
+
+Every spec has these sections. They are the parts of the factory's own task spec, the Shape phase's output
+(DESIGN.md, "Job kinds"), so building the factory also tests that format.
+
+1. **Header:** the milestone, the Linear issue, the status (draft, agreed, implemented) and its date, the code it
+   governs.
+2. **The task:** a paragraph.
+3. **Decisions:** D1, D2, …, each with who decided it and when. A decision taken while implementing is added here
+   and marked as such.
+4. **Requirements:** R1, R2, …, each one testable.
+5. **Not in scope.**
+6. **Open checks:** O1, O2, …: what isn't known yet, how to find out, and which requirements the answer can change.
+7. **Acceptance:** A1, A2, … are offline tests that run in CI; I1, I2, … are integration runs, by hand or in a test
+   environment, each with what it must show.
+8. **Stops:** when an implementing session stops and asks instead of deciding.
+
+## The specs
+
+| Spec | Milestone | Status |
+|---|---|---|
+| [contracts.md](contracts.md) | every milestone, first used by M1 | draft, Nov 2 2026 |
+| [worker.md](worker.md) | M1, GAM-212 | draft, Nov 2 2026 |
+| The API, the store (Postgres), the starter, the clients | M2, GAM-213 | written once M1 is done |
+| The orchestrator, the router, playbooks and templates | M3, GAM-214 | written once M2 is done |
+| The Linear adapter, x500, the 5950x pool | M4 to M6 | Linear issues only, for now |
+
+## Implementing a spec before M3
+
+The factory can't build itself before M3. Until then a spec is implemented the way gamble's balance-sheet work runs:
+the spec is the task prompt (the decisions are answered, the stops are named), one session implements it alone and
+opens the MR, and a review loop with a fresh reviewer each round follows (gamble's `tools/xbrl_mirror/REVIEW_LOOP.md`).
