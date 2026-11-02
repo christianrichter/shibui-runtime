@@ -1,15 +1,24 @@
 # The software factory on Compose (docs/DESIGN.md "Deployment"). `docker compose -f docker/docker-compose.yml up -d`
 # starts every service but `factory-worker`, which the starter runs, one container per waiting job (starter D4).
-# Every host port is published on 127.0.0.1 only (api D2, R22).
+# Every host port is published on 127.0.0.1 only (api D2, R22). The project, its containers and its volumes have fixed
+# names from this file, not from its directory (api D13).
+name: factory
+
 services:
+  # RabbitMQ's data on a named volume, under a fixed hostname: it keeps its node's data in rabbit@<hostname>, so a
+  # recreated container finds its queues and messages again (api R22)
   rabbitmq:
     image: rabbitmq:4-management
+    container_name: factory-rabbitmq
+    hostname: rabbitmq
     ports:
       - "127.0.0.1:5672:5672"
       - "127.0.0.1:15672:15672"
     environment:
       - RABBITMQ_DEFAULT_USER=admin
       - RABBITMQ_DEFAULT_PASS=admin
+    volumes:
+      - factory-rabbitmq:/var/lib/rabbitmq
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 10s
@@ -21,6 +30,7 @@ services:
   # The factory's record (docs/specs/store.md R16), on its own volume (D5)
   postgres:
     image: postgres:16
+    container_name: factory-postgres
     ports:
       - "127.0.0.1:5433:5432"
     environment:
@@ -39,6 +49,7 @@ services:
   # A queue UI on 3001: another project's container holds 3000 on the workstation (api D10)
   rabbitscout:
     image: ghcr.io/ralve-org/rabbitscout:latest
+    container_name: factory-rabbitscout
     ports:
       - "127.0.0.1:3001:3000"
     environment:
@@ -53,6 +64,7 @@ services:
   # The API (docs/specs/api.md R21): the clients' only way in. No .env.docker: it needs none of its secrets (D9)
   api:
     image: shibui-runtime
+    container_name: factory-api
     entrypoint: ["python3", "-m", "shibui_runtime.factory.api"]
     ports:
       - "127.0.0.1:8000:8000"
@@ -76,6 +88,7 @@ services:
   # The minimal orchestrator (docs/specs/orchestrator.md R23): no ports, no .env.docker (api D9)
   orchestrator:
     image: shibui-runtime
+    container_name: factory-orchestrator
     entrypoint: ["python3", "-m", "shibui_runtime.factory.orchestrator"]
     environment:
       - DATABASE_URL=postgresql://factory:factory@postgres/factory
@@ -91,6 +104,7 @@ services:
   # service with the Docker socket; this directory and .env.docker at their host paths, read-only (D1)
   starter:
     image: shibui-runtime
+    container_name: factory-starter
     entrypoint: ["python3", "-m", "shibui_runtime.factory.starter"]
     init: true
     group_add:
@@ -109,7 +123,8 @@ services:
 
   # The software factory's worker (docs/specs/worker.md R24): one job per container, the factory worker as its
   # entrypoint (D11), no volumes, no DATABASE_URL (R25). The profile keeps `up` from starting it; the starter's
-  # `docker compose run` names it, which enables the profile (starter D4)
+  # `docker compose run` names it, which enables the profile (starter D4). No `container_name`: the starter names each
+  # worker's container (starter R4)
   factory-worker:
     image: shibui-runtime
     profiles: ["worker"]
@@ -123,5 +138,9 @@ services:
     depends_on:
       - rabbitmq
 
+# Named as they are, not after the project (api D13)
 volumes:
   factory-pgdata:
+    name: factory-pgdata
+  factory-rabbitmq:
+    name: factory-rabbitmq

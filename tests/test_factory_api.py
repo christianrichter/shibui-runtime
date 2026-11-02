@@ -635,3 +635,22 @@ def test_the_api_and_the_orchestrator_services() -> None:
     assert services['rabbitmq']['restart'] == 'unless-stopped'
     assert 'pg_isready' in services['postgres']['healthcheck']['test'][1]
     assert services['postgres']['volumes'] == ['factory-pgdata:/var/lib/postgresql/data']
+
+
+def test_the_project_its_containers_and_volumes_have_fixed_names() -> None:
+    """R22, D13: the names come from the file, not from its directory (`docker`); RabbitMQ's fixed hostname lets a
+    recreated container find its queues, and its named volume keeps them across a `down`."""
+    file = compose()
+    assert file['name'] == 'factory'
+    services = file['services']
+    for name, service in services.items():
+        if name == 'factory-worker':
+            assert 'container_name' not in service  # the starter names each worker's container (starter R4)
+        else:
+            assert service['container_name'] == f'factory-{name}', name
+    assert file['volumes'] == {
+        'factory-pgdata': {'name': 'factory-pgdata'},
+        'factory-rabbitmq': {'name': 'factory-rabbitmq'},
+    }
+    assert services['rabbitmq']['hostname'] == 'rabbitmq'
+    assert services['rabbitmq']['volumes'] == ['factory-rabbitmq:/var/lib/rabbitmq']

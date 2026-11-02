@@ -22,8 +22,8 @@ from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.management import ManagementClient
 from shibui_runtime.factory.starter.docker import Container
 from shibui_runtime.factory.starter.docker import DockerCli
+from shibui_runtime.factory.starter.docker import config_command
 from shibui_runtime.factory.starter.docker import parse_time
-from shibui_runtime.factory.starter.docker import project_name
 from shibui_runtime.factory.starter.docker import run_command
 from shibui_runtime.factory.starter.main import Config
 from shibui_runtime.factory.starter.main import Starter
@@ -252,7 +252,21 @@ def test_the_command_line() -> None:
         'factory-worker-0a1b2c3d',
         'factory-worker',
     ]
-    assert project_name(COMPOSE_FILE) == 'docker'
+
+
+def test_the_project_name_is_composes() -> None:
+    """R3: Compose's own view of the file names the project, without the services' env files (`.env.docker`); the
+    project's `.env`, if there is one, is read, as `run` reads it."""
+    assert config_command(COMPOSE_FILE) == [
+        'docker',
+        'compose',
+        '-f',
+        COMPOSE_FILE,
+        'config',
+        '--no-env-resolution',
+        '--format',
+        'json',
+    ]
 
 
 async def test_a_launch_is_named_with_8_hex_digits() -> None:
@@ -343,6 +357,14 @@ elif args[0] == 'inspect':
             print(line, file=sys.stderr)
     if missing:
         sys.exit(1)
+elif args[:1] == ['compose'] and 'config' in args:
+    if state.get('config_code'):
+        print('no configuration file provided: not found', file=sys.stderr)
+        sys.exit(state['config_code'])
+    if 'config_out' in state:  # what Compose printed, as is
+        print(state['config_out'])
+    else:
+        print(json.dumps({'name': state.get('project', 'factory'), 'services': {}}))
 elif args[0] == 'compose':
     for line in state.get('lines', []):
         print(line, flush=True)
@@ -394,13 +416,14 @@ async def test_the_workers_by_composes_labels(stub: StubDocker) -> None:
     )
     containers = await DockerCli(COMPOSE_FILE).workers()
     assert stub.calls() == [
+        config_command(COMPOSE_FILE)[1:],
         [
             'ps',
             '--all',
             '--quiet',
             '--no-trunc',
             '--filter',
-            'label=com.docker.compose.project=docker',
+            'label=com.docker.compose.project=factory',
             '--filter',
             'label=com.docker.compose.service=factory-worker',
         ],
@@ -461,6 +484,8 @@ async def test_an_inspect_error_is_taken_only_when_every_line_names_a_missing_ob
 
 
 async def test_a_failed_listing_starts_nothing(caplog: pytest.LogCaptureFixture) -> None:
+    """R3: a listing that fails (a failing `docker compose config` among its causes) starts nothing that poll and is
+    logged; the next poll asks again."""
     h = Harness(3)
 
     async def failing() -> list[Container]:
@@ -475,10 +500,54 @@ async def test_a_failed_listing_starts_nothing(caplog: pytest.LogCaptureFixture)
 async def test_no_workers_and_a_failing_docker(stub: StubDocker) -> None:
     cli = DockerCli(COMPOSE_FILE)
     assert await cli.workers() == []
-    assert [call[0] for call in stub.calls()] == ['ps']  # no inspect without containers
+    assert [call[0] for call in stub.calls()] == ['compose', 'ps']  # no inspect without containers
     stub.set(ps_code=1)
     with pytest.raises(RuntimeError, match='exited 1: Cannot connect to the Docker daemon'):
         await cli.workers()
+
+
+async def test_the_project_is_asked_once_and_named_by_compose(stub: StubDocker) -> None:
+    """R3: the label filter takes the name Compose gives (here not the directory's, `docker`), asked at the first
+    listing only; a `docker compose config` that fails raises and keeps nothing (the poll logs it and starts nothing:
+    test_a_failed_listing_starts_nothing), and the next listing asks again."""
+    stub.set(project='factory-2')
+    cli = DockerCli(COMPOSE_FILE)
+    await cli.workers()
+    await cli.workers()
+    calls = stub.calls()
+    assert [call[:2] for call in calls] == [['compose', '-f'], ['ps', '--all'], ['ps', '--all']]
+    assert all('label=com.docker.compose.project=factory-2' in call for call in calls[1:])
+    failing = DockerCli(COMPOSE_FILE)
+    stub.set(config_code=1)
+    with pytest.raises(RuntimeError, match='exited 1: no configuration file provided'):
+        await failing.workers()
+    stub.set()
+    await failing.workers()
+    assert sum(1 for call in stub.calls() if call[:1] == ['compose']) == 3
+
+
+@pytest.mark.parametrize(
+    ('printed', 'error'),
+    [
+        ('{}', 'names no project'),
+        ('{"name": ""}', 'names no project'),
+        ('{"name": null}', 'names no project'),
+        ('[]', 'names no project'),
+        ('WARN[0000] not json', 'printed no JSON'),
+    ],
+)
+async def test_an_answer_that_names_no_project_raises_and_keeps_nothing(
+    stub: StubDocker, printed: str, error: str
+) -> None:
+    """R3: no label filter without a name (`project=None` would match no worker and exit 0, R7 and R8 lost unseen)."""
+    cli = DockerCli(COMPOSE_FILE)
+    stub.set(config_out=printed)
+    with pytest.raises(RuntimeError, match=error):
+        await cli.workers()
+    assert [call[0] for call in stub.calls()] == ['compose']  # no listing without a name
+    stub.set()
+    await cli.workers()
+    assert 'label=com.docker.compose.project=factory' in stub.calls()[-1]
 
 
 async def test_the_launch_runs_the_command_line_and_its_output(stub: StubDocker) -> None:

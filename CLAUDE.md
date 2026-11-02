@@ -119,7 +119,8 @@ uv's version is set in three places, moved together: the builder image (`disco-b
 
 ## Running the factory
 
-`docker compose up` starts the whole factory but the worker: RabbitMQ, Postgres (`factory-pgdata`), the API on
+`docker compose up` starts the whole factory but the worker, as the project `factory` (containers `factory-<service>`,
+volumes `factory-pgdata` and `factory-rabbitmq`, from whichever checkout): RabbitMQ, Postgres, the API on
 127.0.0.1:8000, the orchestrator, and the starter, which runs one `factory-worker` container per waiting job (at most
 three, starter D2). The API, the orchestrator and the starter run the image (`make build` or `make pull`), as the
 workers do. In a worktree, link `.env.docker` from the main checkout first (`ln -s
@@ -146,6 +147,10 @@ FACTORY_S3_BUCKET=shibui-factory-dev srt session pull <session id> <repo>   # th
   the transcripts under `sessions/` (`artifact_key`, `session_key` in `factory/contracts.py`).
 - The record is Postgres (127.0.0.1:5433, database and user `factory`); the store suite runs against a database of its
   own with `FACTORY_TEST_DATABASE_URL=postgresql://factory:factory@127.0.0.1:5433/factory_test` (store I2).
+- RabbitMQ keeps its queues on the volume `factory-rabbitmq` (api R22). So its user is the one of its first start
+  (`RABBITMQ_DEFAULT_USER` and `_PASS` apply only then), and before a newer `rabbitmq:4-management` image takes it over,
+  enable the stored node's feature flags (`docker exec factory-rabbitmq rabbitmqctl enable_feature_flag all`); removing
+  the volume loses the queued jobs (orchestrator "Not in scope").
 - M1's integration runs, what each job did and showed: the descriptions of !62 and !63; on the host, the run book and
   the records in `local_state/factory-design/mr-b/` (`RUNS.md`, `RESULTS.md`). M2's: the description of !67; on the
   host, `local_state/factory-design/m2-mr-b/` (`RUNS.md`, the logs in `runs/`, the scripts in `tools/`).

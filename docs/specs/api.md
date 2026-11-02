@@ -50,6 +50,11 @@ events (SSE). In M2 it runs in Compose on the workstation and is reachable from 
 - **D12** The API's queue for events is named `factory.api.<8 random hex digits>`, so the management API shows whose it
   is (I4); FastAPI's keep-alive comment is `: ping` (taken while implementing, by the implementing session, Nov 2
   2026).
+- **D13** The Compose file names its project `factory`, each container but the workers' `factory-<service>`, and its
+  volumes by fixed names, as gamble2sql's compose file does, so the names come from the file, not from its directory,
+  `docker`, which any compose file in a `docker/` directory shares. RabbitMQ gets a fixed hostname, so a recreated
+  container finds its queues (its data lives under its node's name, `rabbit@<hostname>`), and a named volume, so they
+  outlast a `down` too (Christian, Nov 2 2026, after M2's runs).
 
 ## Requirements
 
@@ -139,7 +144,10 @@ events (SSE). In M2 it runs in Compose on the workstation and is reachable from 
   health check on `/health`, started once `postgres` and `rabbitmq` are healthy. No `.env.docker` (D9).
 - **R22** Every host port of the Compose file is published on 127.0.0.1 only (D2): RabbitMQ's 5672 and 15672,
   Postgres's 5433, rabbitscout's 3001 (D10) and the API's 8000. `rabbitmq` gets a health check
-  (`rabbitmq-diagnostics ping`) and `restart: unless-stopped`.
+  (`rabbitmq-diagnostics ping`) and `restart: unless-stopped`. The file's top-level `name` is `factory`; every service
+  but `factory-worker` has the `container_name` `factory-<service>` (the starter names each worker, starter R4); the
+  volumes are named `factory-pgdata` (store R16) and `factory-rabbitmq`, RabbitMQ's `/var/lib/rabbitmq`, with the
+  hostname `rabbitmq`, since RabbitMQ keeps its data under its node's name, `rabbit@<hostname>` (D13).
 
 ## Not in scope
 
@@ -174,8 +182,9 @@ returns a response only after the app has finished (httpx 0.28.1), and a stream 
   disconnects is noticed and the binding goes after the last stream; a restored connection sends `state` again; an
   invalid event is dropped.
 - **A5** R3 and R14 with a stubbed management API.
-- **A6** The Compose file: every published port on 127.0.0.1; `api` without `env_file` (a test reads
-  `docker/docker-compose.yml`).
+- **A6** The Compose file: every published port on 127.0.0.1; `api` without `env_file`; R22's names: the project
+  `factory`, every container but the workers' `factory-<service>`, the named volumes, RabbitMQ's volume and hostname (a
+  test reads `docker/docker-compose.yml`).
 
 Integration runs with Haiku, in Compose:
 
