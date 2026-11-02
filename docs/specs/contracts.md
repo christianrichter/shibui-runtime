@@ -107,7 +107,8 @@ can't express: how messages move, when they are acknowledged, how they may chang
 ## Open checks
 
 - **O1** Whether one event per delta is too chatty with several clients on a long run. If it is, workers batch deltas
-  per 100 ms (changes R18). Checked in M2 with two clients.
+  per 100 ms (changes R18). Checked in M2 with two clients. **Answered ([clients](clients.md) O1, I1, Nov 2 2026): it
+  isn't;** R18 stays.
 
 ## Acceptance
 

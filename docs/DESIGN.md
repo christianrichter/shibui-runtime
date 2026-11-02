@@ -1,7 +1,8 @@
 # Software factory design
 
-The rebuild of runtime, written Nov 1 2026. Built so far: M1, the worker ([specs/worker.md](specs/worker.md)); the rest
-is planned. The pipeline it replaces was deleted after M1 (Nov 2 2026, unused); its code and its ARCHITECTURE.md are at
+The rebuild of runtime, written Nov 1 2026. Built so far: M1, the worker ([specs/worker.md](specs/worker.md)), and M2,
+the API, Postgres, a minimal orchestrator, the starter and the clients ([specs/README.md](specs/README.md)); the rest is
+planned. The pipeline it replaces was deleted after M1 (Nov 2 2026, unused); its code and its ARCHITECTURE.md are at
 commit `945bbc7` ("The old pipeline's code", below). This document replaces the earlier design notes (a Kubernetes
 operator, a Linear integration on the envelope, a long-running stream-json worker), which were deleted with it; git
 history keeps them.
@@ -419,6 +420,9 @@ The `software-change` playbook's templates:
   cancel ends the task at once and lets its job run to its end ([specs/orchestrator.md](specs/orchestrator.md) D4).
   Compose and k8s differ: the worker could listen for its task's `cancelled` status and stop as at its limit, or the
   starter, or Kubernetes, could stop the container. Found in M2's spec, Nov 2 2026.
+- **A stream client whose host vanishes** (once a stream client runs off the API's host): whether the API needs a send
+  timeout or TCP keepalive on its streams, or R18 a weaker bound, for a client host that vanishes without closing its
+  connection ([specs/api.md](specs/api.md) O1). Found in M2's runs, Nov 2 2026.
 
 ## The old pipeline's code
 

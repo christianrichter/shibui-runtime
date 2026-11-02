@@ -268,7 +268,20 @@ async def test_show_labels_both_sessions(fake: FakeApi) -> None:
     assert '    {\n      "answer": "heron"\n    }' in out
     assert 'prompt from api' in out
     assert '-> job 1234abcd' in out
+    assert '  $0.0100, 3 turns, 4 s\n' in out
     assert fake.requests[0][1] == '/tasks?limit=20&id_prefix=abcd'  # R3
+
+
+async def test_show_a_failed_job_without_turns_and_duration(fake: FakeApi) -> None:
+    """R2: a `failed` carries a cost but no turns and no duration (contracts' JobFailed); they aren't shown as 0
+    (found by orchestrator I8's run, where `srt show` said "0 turns, 0 s")."""
+    fake.details = [
+        task('failed', jobs=[job('failed', failure_reason='no_structured_output', failure_detail='x', cost_usd=0.0081)])
+    ]
+    code, out, _ = await srt(fake, 'show', 'abcd')
+    assert code == 0
+    assert '  $0.0081\n' in out
+    assert 'turns' not in out
 
 
 async def test_a_prefix_that_matches_none_or_several(fake: FakeApi) -> None:

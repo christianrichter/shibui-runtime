@@ -2,8 +2,9 @@
 
 - **Milestone:** M2 (the minimal orchestrator), Linear GAM-213. M3 (GAM-214) extends this spec with the router, the
   guards and the playbooks.
-- **Status:** draft, Nov 2 2026 (M2's part).
-- **Code (to build):** `src/shibui_runtime/factory/orchestrator/` (`python -m shibui_runtime.factory.orchestrator`). The
+- **Status:** implemented, Nov 2 2026 (M2's part: the code with !66; R19a's consumer channels fixed and I1 to I10b
+  run with !67 the same day). The draft of that day was checked by a fresh session, its findings fixed.
+- **Code:** `src/shibui_runtime/factory/orchestrator/` (`python -m shibui_runtime.factory.orchestrator`). The
   store: [store.md](store.md); the contracts: [contracts.md](contracts.md); the worker: [worker.md](worker.md).
 
 ## The task

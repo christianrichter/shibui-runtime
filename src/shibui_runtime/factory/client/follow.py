@@ -206,9 +206,13 @@ def show_lines(task: dict[str, Any]) -> list[str]:
         if times:
             lines.append(f'  {times}')
         if job.get('cost_usd') is not None:
-            lines.append(
-                f'  ${job["cost_usd"]:.4f}, {job.get("num_turns") or 0} turns, {job.get("duration_s") or 0:.0f} s'
-            )
+            # a `failed` carries a cost but no turns and no duration (contracts' JobFailed): none are shown, not 0
+            parts = [f'${job["cost_usd"]:.4f}']
+            if job.get('num_turns') is not None:
+                parts.append(f'{job["num_turns"]} turns')
+            if job.get('duration_s') is not None:
+                parts.append(f'{job["duration_s"]:.0f} s')
+            lines.append('  ' + ', '.join(parts))
         if job.get('result') is not None:
             lines.append('  result:')
             lines += ['    ' + line for line in json.dumps(job['result'], indent=2).splitlines()]

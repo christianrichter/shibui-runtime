@@ -311,6 +311,16 @@ def test_the_worker_service() -> None:
     assert worker['init'] is True
 
 
+def test_the_image_has_the_docker_cli_and_its_compose_plugin() -> None:
+    """R11: from Docker's apt repository, installed with the other apt packages."""
+    dockerfile = (ROOT / 'Dockerfile').read_text()
+    assert 'https://download.docker.com/linux/ubuntu' in dockerfile
+    install = dockerfile[dockerfile.index('apt-get install -y --no-install-recommends \\') :]
+    packages = install[: install.index('apt-get clean')].split()
+    assert 'docker-ce-cli' in packages
+    assert 'docker-compose-plugin' in packages
+
+
 # --- A4, R3 to R8: the Docker CLI as DockerCli calls it, through a stub `docker` on PATH ---
 
 STUB_DOCKER = """#!{python}

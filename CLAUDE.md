@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 runtime (older docs: shibui-runtime) is the software factory: headless Claude Code jobs, one per container, started through RabbitMQ, with their sessions and artifacts in S3, ending in MRs for Christian. The design is [docs/DESIGN.md](docs/DESIGN.md); what each part does is in [docs/specs/](docs/specs/), one spec per milestone.
 
-Built so far are M1, the worker ([docs/specs/worker.md](docs/specs/worker.md)): it takes one job spec from `factory.jobs.<pool>`, clones the job's repo, runs `claude -p` with the job's result schema, streams what happens, uploads the session and the artifacts to S3, reports the result and exits; and M2's code: Postgres as the record ([store.md](docs/specs/store.md)), the API ([api.md](docs/specs/api.md)), a minimal orchestrator that turns a task into one job and a reply into a resume ([orchestrator.md](docs/specs/orchestrator.md)), the starter, which runs a worker container per waiting job ([starter.md](docs/specs/starter.md)), and `srt` with its TUI ([clients.md](docs/specs/clients.md)). M3 adds the router, the guards and the playbooks.
+Built so far are M1, the worker ([docs/specs/worker.md](docs/specs/worker.md)): it takes one job spec from `factory.jobs.<pool>`, clones the job's repo, runs `claude -p` with the job's result schema, streams what happens, uploads the session and the artifacts to S3, reports the result and exits; and M2: Postgres as the record ([store.md](docs/specs/store.md)), the API ([api.md](docs/specs/api.md)), a minimal orchestrator that turns a task into one job and a reply into a resume ([orchestrator.md](docs/specs/orchestrator.md)), the starter, which runs a worker container per waiting job ([starter.md](docs/specs/starter.md)), and `srt` with its TUI ([clients.md](docs/specs/clients.md)). M3 adds the router, the guards and the playbooks.
 
 The old pipeline (the `srt` CLI and TUI, the Plan → Implement → Review stages, the watcher) was deleted after M1, on Nov 2 2026; nobody used it. Its code is at commit `945bbc7`, and DESIGN.md ("The old pipeline's code") names what M2 and M3 port from it.
 
@@ -76,10 +76,11 @@ docker/                   Docker support files
   claude.json             Claude Code account/onboarding state (copied to ~/.claude.json)
   settings.json           Claude Code settings for jobs (max effort, thinking on; worker D16)
 k8s/pod.yaml              Stub pod manifest (image `test`, fixed prompt); Kubernetes is M5
-docs/                     DESIGN.md: the software factory (M1 built, M2 to M6 planned), drawn in
+docs/                     DESIGN.md: the software factory (M1 and M2 built, M3 to M6 planned), drawn in
                           factory-architecture.excalidraw/.svg; specs/: what each part does, per milestone
                           (README.md: the rules and the template; schemas/: generated); RUNTIME.md: the image
-Dockerfile                Ubuntu 24.04 + Claude Code (pinned) + tooling, the plugin, the MCP catalog, uv's cache
+Dockerfile                Ubuntu 24.04 + Claude Code (pinned) + tooling (the Docker CLI for the starter), the plugin,
+                          the MCP catalog, uv's cache
 .dockerignore             Allowlist of the files the image build reads (keeps .env.docker out)
 Makefile                  init/lint/format/typecheck/test, the CI checks (check), schemas, image
                           build/upload/release/pull, deploy (copied from gamble; deploy/envs/ doesn't exist)
@@ -146,7 +147,8 @@ FACTORY_S3_BUCKET=shibui-factory-dev srt session pull <session id> <repo>   # th
 - The record is Postgres (127.0.0.1:5433, database and user `factory`); the store suite runs against a database of its
   own with `FACTORY_TEST_DATABASE_URL=postgresql://factory:factory@127.0.0.1:5433/factory_test` (store I2).
 - M1's integration runs, what each job did and showed: the descriptions of !62 and !63; on the host, the run book and
-  the records in `local_state/factory-design/mr-b/` (`RUNS.md`, `RESULTS.md`). M2's: `local_state/factory-design/`.
+  the records in `local_state/factory-design/mr-b/` (`RUNS.md`, `RESULTS.md`). M2's: the description of !67; on the
+  host, `local_state/factory-design/m2-mr-b/` (`RUNS.md`, the logs in `runs/`, the scripts in `tools/`).
 
 ## Docker
 
