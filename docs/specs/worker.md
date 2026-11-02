@@ -3,8 +3,8 @@
 - **Milestone:** M1, Linear GAM-212.
 - **Status:** implemented, Nov 2 2026; O1 to O8 answered by the integration runs the same day. The draft of that day
   was checked by a fresh session, its findings fixed.
-- **Code:** `src/shibui_runtime/factory/worker/` (new; it ports the stream parsing of `server/claude.py`), the dev tool
-  `src/shibui_runtime/factory/devtool.py`, and `src/shibui_runtime/factory/topology.py` (contracts R1 to R3's
+- **Code:** `src/shibui_runtime/factory/worker/` (it ported the old pipeline's stream parsing, `server/claude.py`), the
+  dev tool `src/shibui_runtime/factory/devtool.py`, and `src/shibui_runtime/factory/topology.py` (contracts R1 to R3's
   declarations, shared with M2). Contracts: [contracts.md](contracts.md).
 
 ## The task
@@ -36,7 +36,8 @@ database. Until the API and the orchestrator exist (M2), a dev tool starts jobs 
   with this spec; Christian, Nov 2 2026).
 - **D11** The factory worker has its own entrypoint, not `docker/entrypoint.sh`. That script resets all four repos, runs
   `make init` in each, links `local_state` to the shared `/shared_runner` and installs plugins at every start; the
-  factory wants none of it (from the spec check; Christian, Nov 2 2026).
+  factory wants none of it (from the spec check; Christian, Nov 2 2026). The script went with the old pipeline after
+  M1, and the factory worker became the image's entrypoint (Nov 2 2026).
 - **D12** No workspace rules in M1: a job loads its repo's CLAUDE.md and nothing from the workspace. shibuihq's
   `WORKSPACE.md` is written for sessions on the host (`local_state`, worktrees, `.local` credentials) and would
   contradict the factory. Before M3 it is split (GAM-202): the rules that hold for every session move to their own file
@@ -97,12 +98,12 @@ database. Until the API and the orchestrator exist (M2), a dev tool starts jobs 
 
 - **R9** The repo (D9): a partial clone, `git clone --filter=blob:none --no-checkout <url>
   /home/richter/work/shibui/<repo>`, with the URL from the worker's repo map (shibuihq on GitHub, gamble, gamble2sql and
-  runtime on GitLab, as `docker/entrypoint.sh`'s `REPO_URLS` today). The ref resolves as `origin/<ref>` (a branch) if
-  that exists, otherwise as `<ref>` (a tag or a commit), each tried with `git rev-parse --verify --end-of-options
-  <candidate>^{commit}`; then `git checkout --detach <commit>` and `make init`, with uv's cache from the image. Only the
-  job's repo is cloned. A repo the map doesn't hold, a failing clone, a ref that doesn't resolve, or a failing `make
-  init`: `failed` with reason `setup`. A directory already at that path (the old pipeline's pre-clone, R23) is removed
-  first.
+  runtime on GitLab; the same repos the image's uv cache step clones, R23). The ref resolves as `origin/<ref>` (a
+  branch) if that exists, otherwise as `<ref>` (a tag or a commit), each tried with `git rev-parse --verify
+  --end-of-options <candidate>^{commit}`; then `git checkout --detach <commit>` and `make init`, with uv's cache from
+  the image. Only the job's repo is cloned. A repo the map doesn't hold, a failing clone, a ref that doesn't resolve,
+  or a failing `make init`: `failed` with reason `setup`. A directory already at that path is removed first (the image
+  holds none since the old pipeline's pre-clones went, after M1).
 - **R10** No workspace rules (D12): the container has no `/home/richter/work/shibui/CLAUDE.md`, so a job loads only its
   repo's CLAUDE.md. The worker checks it: a `CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md` or a file under
   `.claude/rules/` in any directory above the repo fails the job with `setup`. Claude Code loads each of them from
@@ -208,10 +209,10 @@ database. Until the API and the orchestrator exist (M2), a dev tool starts jobs 
 - **R23** The image pins the Claude Code version (a build argument), sets `DISABLE_AUTOUPDATER=1`, installs the plugins
   at build time (D13), and holds the MCP catalog `docker/mcp-servers.json` (D15) and a uv package cache (D9). The build
   fills the cache by cloning the target repos and installing their dependencies, then deletes the clones and their
-  environments in the same build step, so no layer keeps them. Until M2 the image also keeps the old pipeline's
-  pre-clones; the factory worker doesn't use them.
+  environments in the same build step, so no layer keeps them. The image's entrypoint is the factory worker (D11); it
+  holds no clone of a target repo (the old pipeline's pre-clones went after M1).
 - **R24** The Compose service `factory-worker` runs the runtime image with the entrypoint `python3 -m
-  shibui_runtime.factory.worker`, not `/entrypoint.sh` (D11), with `init: true` and no volumes. Its environment is
+  shibui_runtime.factory.worker` (D11), with `init: true` and no volumes. Its environment is
   `.env.docker` plus the R1 variables. Running it on Kubernetes (tini, a Job) is M5's.
 - **R25** The worker never connects to Postgres: its environment has no `DATABASE_URL`.
 
@@ -251,7 +252,8 @@ database. Until the API and the orchestrator exist (M2), a dev tool starts jobs 
 
 - The API, a minimal orchestrator and Postgres (M2); the router, templates and playbooks (M3).
 - `command` jobs and pools other than `default` (M6); KEDA and Kubernetes Jobs (M5).
-- Today's `server/pipeline_worker.py` and `docker/entrypoint.sh`, which keep running until M2.
+- The old pipeline (`server/pipeline_worker.py`, `docker/entrypoint.sh`), which M1 left running; it was deleted after
+  M1, unused (Christian, Nov 2 2026), and its code is at `945bbc7`.
 
 ## Open checks
 

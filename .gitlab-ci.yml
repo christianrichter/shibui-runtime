@@ -23,14 +23,16 @@ test:
         coverage_format: cobertura
         path: reports/coverage.xml
 
-# The worker image. Its clones need the masked project variables GITHUB_TOKEN and GITLAB_TOKEN (Makefile, ci-build).
+# The worker image. Its uv cache clones and the plugin need the masked project variables GITHUB_TOKEN and GITLAB_TOKEN
+# (Makefile, ci-build).
 build:
   stage: build
   script:
     - make ci-build
 
-# Branch images go to registry.matheplus.ninja, as gamble's do. It serves pulls without credentials and the image holds
-# clones of the four private target repos (accepted Nov 1 2026). Releases go to ECR only.
+# Branch images go to registry.matheplus.ninja, as gamble's do. It serves pulls without credentials. The image held
+# clones of the four private target repos until Nov 2 2026 (accepted Nov 1 2026); since !63 it holds the private
+# shibui-workflow plugin, which that acceptance didn't name. Releases go to ECR only.
 upload:
   stage: upload
   script:

@@ -21,7 +21,8 @@ can't express: how messages move, when they are acknowledged, how they may chang
 - **D3** The fields are defined in code; the JSON Schemas are generated from it and a test keeps them current
   (Christian, Nov 1 2026, with the spec approach).
 - **D4** The names on the broker carry a `factory.` prefix, so the factory can share a broker with today's pipeline
-  until M2 switches that off (proposed with this spec; Christian, Nov 2 2026).
+  until M2 switches that off (proposed with this spec; Christian, Nov 2 2026). The old pipeline was deleted after M1,
+  the same day; the prefix stays.
 - **D5** One job kind for now, `claude`. `command` jobs come with the 5950x pool (M6) as an added variant (proposed with
   this spec; Christian, Nov 2 2026).
 - **D6** Classic queues, not quorum queues: one broker node, and a quorum queue's delivery limit would add a second

@@ -8,6 +8,7 @@ services:
       - RABBITMQ_DEFAULT_USER=admin
       - RABBITMQ_DEFAULT_PASS=admin
 
+  # For M2 (the API's record, docs/DESIGN.md); nothing uses it yet. Its volume still holds the old pipeline's tasks
   postgres:
     image: postgres:16
     ports:
@@ -32,21 +33,8 @@ services:
     depends_on:
       - rabbitmq
 
-  claude-pipeline:
-    image: shibui-runtime
-    env_file: ../.env.docker
-    environment:
-      - DATABASE_URL=postgresql://shibui:shibui@postgres:5432/shibui_runtime
-    depends_on:
-      - rabbitmq
-      - postgres
-    volumes:
-      - ${CLAUDE_PROJECTS_HOST_PATH:-${HOME}/.claude/projects}:/home/richter/.claude/projects
-      - ${HOME}/Nextcloud/shared_runner:/shared_runner
-    command: ["python3", "-m", "shibui_runtime.server.pipeline_worker"]
-
-  # The software factory's worker (docs/specs/worker.md R24): one job per container, its own entrypoint (not
-  # /entrypoint.sh, D11), no volumes, no DATABASE_URL (R25). Started by the dev tool (`devtool submit --run`) until M2
+  # The software factory's worker (docs/specs/worker.md R24): one job per container, the factory worker as its
+  # entrypoint (D11), no volumes, no DATABASE_URL (R25). Started by the dev tool (`devtool submit --run`) until M2
   factory-worker:
     image: shibui-runtime
     init: true

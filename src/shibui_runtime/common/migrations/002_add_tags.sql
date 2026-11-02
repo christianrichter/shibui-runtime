@@ -1,2 +1,0 @@
-ALTER TABLE tasks ADD COLUMN IF NOT EXISTS tags JSONB NOT NULL DEFAULT '[]'::jsonb;
-CREATE INDEX IF NOT EXISTS idx_tasks_tags ON tasks USING gin (tags);

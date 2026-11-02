@@ -1,4 +1,4 @@
-"""Claude Code's stream-json output: lines in, events out (worker R16, R17); ported from server/claude.py."""
+"""Claude Code's stream-json output: lines in, events out (worker R16, R17); ported from the old pipeline (945bbc7)."""
 
 from __future__ import annotations
 

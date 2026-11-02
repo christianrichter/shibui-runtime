@@ -21,7 +21,7 @@ from pydantic import model_validator
 
 CONTRACT_VERSION = 1
 
-# --- Broker names. The `factory.` prefix lets the factory share a broker with today's pipeline until M2. ---
+# --- Broker names. The `factory.` prefix (contracts D4) kept the factory apart from the old pipeline's names. ---
 
 COMMANDS_QUEUE = 'factory.commands'
 RESULTS_QUEUE = 'factory.results'

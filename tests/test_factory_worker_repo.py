@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 import time
@@ -122,10 +123,11 @@ async def test_the_clone_is_partial_of_the_jobs_repo_only(tmp_path: Path) -> Non
     ]
 
 
-def test_the_repo_map_matches_the_old_entrypoint() -> None:
-    entrypoint = (Path(__file__).resolve().parents[1] / 'docker' / 'entrypoint.sh').read_text()
-    for repo, url in REPO_URLS.items():
-        assert f'[{repo}]="{url}"' in entrypoint
+def test_the_repo_map_matches_the_images_uv_cache_clones() -> None:
+    """R9, R23: the image fills uv's cache from clones of exactly the repos a job can target."""
+    dockerfile = (Path(__file__).resolve().parents[1] / 'Dockerfile').read_text()
+    cloned = re.findall(r'git clone --depth 1 (\S+) "\$fill/([\w-]+)"', dockerfile)
+    assert {repo: url for url, repo in cloned} == REPO_URLS
 
 
 async def test_an_unknown_repo_fails_before_any_command(tmp_path: Path) -> None:
@@ -136,7 +138,7 @@ async def test_an_unknown_repo_fails_before_any_command(tmp_path: Path) -> None:
 
 
 async def test_a_pre_clone_at_the_path_is_replaced(tmp_path: Path) -> None:
-    """R23's old pre-clones sit at the host path; the factory clones afresh."""
+    """R9: a directory already at the repo path is replaced by a fresh clone."""
     old = tmp_path / 'runtime'
     (old / 'stale').mkdir(parents=True)
     await prepare_repo(FakeRunner(), 'runtime', 'master', work_root=tmp_path)

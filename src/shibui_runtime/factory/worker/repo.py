@@ -21,7 +21,7 @@ log = logging.getLogger(__name__)
 # The host's layout (D7): a session started here can be pulled to the host and opened with `claude -r`.
 WORK_ROOT = Path('/home/richter/work/shibui')
 
-# The repos a job can target, as docker/entrypoint.sh's REPO_URLS (R9).
+# The repos a job can target (R9); the Dockerfile's uv cache step clones the same ones (R23, a test checks it).
 REPO_URLS: dict[str, str] = {
     'shibuihq': 'https://github.com/Shibui-Finance/shibuihq.git',
     'gamble': 'https://gitlab.com/stock2market/gamble.git',
@@ -188,7 +188,7 @@ async def prepare_repo(
     path = repo_dir(repo, work_root)
     check_no_workspace_rules(path)
     if path.exists():
-        # the old pipeline's pre-clone (R23): the factory never uses it
+        # the image holds none; a guard, so a clone never lands on an older checkout
         log.info('removing %s before the clone', path)
         shutil.rmtree(path)
     path.parent.mkdir(parents=True, exist_ok=True)

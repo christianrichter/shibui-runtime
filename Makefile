@@ -9,8 +9,9 @@ TARGET_DOCKER_REGISTRY = $(registry)
 
 envfile ?= deploy/envs/$(env).env
 
-# the image build's secret: GITHUB_TOKEN and GITLAB_TOKEN for the clones (Docker section of CLAUDE.md). A worktree has
-# none, so pass the main checkout's: make build build_env=/home/richter/work/shibui/runtime/.env.docker
+# the image build's secret: GITHUB_TOKEN and GITLAB_TOKEN for the uv cache clones and the plugin (Docker section of
+# CLAUDE.md). A worktree has none, so pass the main checkout's:
+# make build build_env=/home/richter/work/shibui/runtime/.env.docker
 build_env ?= .env.docker
 
 password = $(PASSWORD)
@@ -75,7 +76,7 @@ schemas:
 .PHONY: check
 check: lock-check init lint format-check typecheck test
 
-# shibui-runtime is the name compose and the watcher run; the other two tags are what upload and release push
+# shibui-runtime is the name Compose runs; the other two tags are what upload and release push
 .PHONY: build
 build:
 	docker build \
@@ -112,7 +113,7 @@ release: login
 	docker push $(TARGET_DOCKER_REGISTRY)/$(PROJECT_SCOPE)/$(TARGET_IMAGE_NAME):latest
 	docker push $(TARGET_DOCKER_REGISTRY)/$(PROJECT_SCOPE)/$(TARGET_IMAGE_NAME):$(version)
 
-# The workers on the workstation run the local image shibui-runtime (compose, the watcher): fetch a release from ECR
+# The workers on the workstation run the local image shibui-runtime (Compose): fetch a release from ECR
 # and tag it so. tag=latest is the newest release; tag=<version> (e.g. 0.1.0) pins one
 tag ?= latest
 
