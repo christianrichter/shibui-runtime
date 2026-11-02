@@ -1,0 +1,414 @@
+"""One job, from the message to the exit code (worker R5 to R22)."""
+
+from __future__ import annotations
+
+import json
+import logging
+import shutil
+import tempfile
+from collections.abc import Mapping
+from dataclasses import dataclass
+from dataclasses import field
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+
+from pydantic import ValidationError
+
+from shibui_runtime.factory import contracts as c
+from shibui_runtime.factory.worker.broker import Broker
+from shibui_runtime.factory.worker.broker import Delivery
+from shibui_runtime.factory.worker.broker import EventSink
+from shibui_runtime.factory.worker.broker import Heartbeats
+from shibui_runtime.factory.worker.broker import PublishFailedError
+from shibui_runtime.factory.worker.broker import heartbeat_factory
+from shibui_runtime.factory.worker.broker import job_ids
+from shibui_runtime.factory.worker.command import MCP_CATALOG
+from shibui_runtime.factory.worker.command import build_command
+from shibui_runtime.factory.worker.command import expected_session_id
+from shibui_runtime.factory.worker.command import select_mcp_servers
+from shibui_runtime.factory.worker.config import Config
+from shibui_runtime.factory.worker.config import claude_env
+from shibui_runtime.factory.worker.config import job_env
+from shibui_runtime.factory.worker.config import redact
+from shibui_runtime.factory.worker.outcome import Outcome
+from shibui_runtime.factory.worker.outcome import decide
+from shibui_runtime.factory.worker.process import Control
+from shibui_runtime.factory.worker.process import run_claude
+from shibui_runtime.factory.worker.repo import WORK_ROOT
+from shibui_runtime.factory.worker.repo import Runner
+from shibui_runtime.factory.worker.repo import SetupError
+from shibui_runtime.factory.worker.repo import prepare_repo
+from shibui_runtime.factory.worker.repo import repo_dir
+from shibui_runtime.factory.worker.storage import Storage
+from shibui_runtime.factory.worker.storage import StorageError
+from shibui_runtime.factory.worker.stream import OversizedLine
+from shibui_runtime.factory.worker.stream import StreamParser
+
+log = logging.getLogger(__name__)
+
+# R22
+EXIT_FINISHED = 0  # `finished` sent, or the queue was empty
+EXIT_FAILED = 1  # `failed` sent
+EXIT_INVALID = 2  # the job spec didn't validate and was dead-lettered
+EXIT_CONFIG = 3  # the configuration check failed; no message was taken
+EXIT_BROKER = 4  # the broker didn't confirm `started` or the final message
+
+STARTED_CONFIRM_S = 30.0  # R7
+FINAL_PUBLISH_S = 300.0  # R21
+
+ARTIFACTS = ('prompt.md', 'context.json', 'result.json', 'stderr.log')  # R20
+
+
+@dataclass(frozen=True)
+class Paths:
+    """Where the worker puts things; the tests point them into a temporary directory."""
+
+    work_root: Path = WORK_ROOT
+    claude_home: Path = field(default_factory=lambda: Path.home() / '.claude')
+    mcp_catalog: Path = MCP_CATALOG
+    scratch: Path | None = None  # the job's own files (artifacts, the MCP config); a new temp dir when None
+
+
+class JobError(Exception):
+    def __init__(self, reason: c.FailureReason, detail: str) -> None:
+        super().__init__(detail)
+        self.reason: c.FailureReason = reason
+        self.detail = detail
+
+
+class JobRun:
+    """Prepare, run, end (R9 to R21's uploads) for one valid job spec. `execute()` never raises."""
+
+    def __init__(
+        self,
+        job: c.ClaudeJob,
+        *,
+        config: Config,
+        broker: Broker,
+        storage: Storage,
+        claude_version: str,
+        runner: Runner,
+        paths: Paths,
+        claude_bin: str = 'claude',
+        env: Mapping[str, str] | None = None,
+    ) -> None:
+        self.job = job
+        self.config = config
+        self.broker = broker
+        self.storage = storage
+        self.claude_version = claude_version
+        self.runner = runner
+        self.paths = paths
+        self.claude_bin = claude_bin
+        self.env = env
+        self.secrets = (config.github_token, config.gitlab_token, config.oauth_token)  # R19
+        self.repo_path = repo_dir(job.repo, paths.work_root)
+        self.project_dir = paths.claude_home / 'projects' / c.project_dir_name(str(self.repo_path))
+        self.prompt: str | None = job.prompt
+        self.context: dict[str, Any] = {
+            'repo': job.repo,
+            'ref': job.ref,
+            'commit': None,
+            'claude_version': claude_version,
+            'worker': config.worker_name,
+        }
+        self.events = EventSink(broker, job)
+        self.parser = StreamParser(
+            self.events.emit,
+            expected_session_id(job),
+            job.session.source_session_id if job.session.mode == 'fork' else None,
+            secrets=self.secrets,
+        )
+        self.stderr: bytes | None = None  # None: claude never ran
+        self.scratch = paths.scratch or Path(tempfile.mkdtemp(prefix=f'factory-{job.job_id}-'))
+
+    # --- the job's own session: R17, R20 ---
+
+    def own_session_id(self) -> UUID | None:
+        if self.parser.state.session_mismatch:
+            return expected_session_id(self.job)
+        return expected_session_id(self.job) or self.parser.state.init_session_id
+
+    # --- prepare: R9 to R13 ---
+
+    async def prepare(self) -> Path | None:
+        """Returns the `--mcp-config` file, if the job names MCP servers."""
+        self.context['commit'] = await prepare_repo(
+            self.runner,
+            self.job.repo,
+            self.job.ref,
+            work_root=self.paths.work_root,
+            env=job_env(self.env),
+            secrets=self.secrets,
+        )
+        if self.prompt is None:
+            assert self.job.prompt_key is not None
+            try:
+                self.prompt = await self.storage.read_text(self.job.prompt_key)
+            except StorageError as e:
+                raise SetupError(f'the prompt: {e}') from e
+        mcp_config = None
+        if self.job.tools.mcp_servers:
+            mcp_config = self.scratch / 'mcp-config.json'
+            mcp_config.write_text(json.dumps(select_mcp_servers(self.job.tools.mcp_servers, self.paths.mcp_catalog)))
+        if self.job.session.mode != 'new':
+            source = self.job.session.source_session_id
+            assert source is not None
+            try:
+                await self.storage.restore_session(source, self.project_dir)
+            except StorageError as e:
+                raise JobError('session_restore', str(e)) from e
+        return mcp_config
+
+    # --- run: R14 to R19 ---
+
+    async def on_line(self, line: bytes | OversizedLine, control: Control) -> None:
+        had_result = self.parser.state.result is not None
+        await self.parser.feed(line)
+        if self.parser.state.session_mismatch and not control.stop_requested.is_set():
+            log.error('%s: stopping the run', self.parser.state.session_mismatch)
+            control.stop_requested.set()
+        if self.parser.state.result is not None and not had_result:
+            control.result_seen.set()
+
+    async def run(self, mcp_config: Path | None) -> Outcome:
+        assert self.prompt is not None
+        cmd = build_command(self.job, mcp_config=mcp_config, claude_bin=self.claude_bin)
+        log.info('running claude in %s: %s', self.repo_path, ' '.join(cmd[:2] + cmd[3:]))
+        result = await run_claude(
+            cmd,
+            prompt=self.prompt,
+            cwd=self.repo_path,
+            env=claude_env(self.config, self.env),
+            timeout_s=self.job.limits.timeout_s,
+            grace_s=self.config.stop_grace_s,
+            on_line=self.on_line,
+            secrets=self.secrets,
+        )
+        self.stderr = result.stderr
+        log.info('claude exited %s after %.0f s', result.exit_code, result.duration_s)
+        return decide(
+            self.parser.state.result,
+            result_schema=self.job.result_schema,
+            stopped_at_limit=result.stopped_at_limit,
+            exit_code=result.exit_code,
+            stderr=result.stderr.decode(errors='replace'),
+            session_mismatch=self.session_problem(),
+            secrets=self.secrets,
+        )
+
+    def session_problem(self) -> str | None:
+        """R17: the init event's ID isn't the expected one, or a fork without a given ID had no init event, so the job
+        has no session of its own (the result event's ID is neither checked against the source nor uploaded)."""
+        if self.parser.state.session_mismatch:
+            return self.parser.state.session_mismatch
+        if self.own_session_id() is None:
+            return "the stream has no init event, so the fork's own session is unknown"
+        return None
+
+    # --- end: R20 ---
+
+    def write_artifacts(self) -> list[Path]:
+        out = self.scratch / 'artifacts'
+        out.mkdir(parents=True, exist_ok=True)
+        files = []
+        if self.prompt is not None:
+            files.append(out / 'prompt.md')
+            files[-1].write_text(self.prompt)
+        files.append(out / 'context.json')
+        files[-1].write_text(json.dumps(self.context, indent=2) + '\n')
+        if self.parser.state.result is not None:
+            files.append(out / 'result.json')
+            files[-1].write_text(json.dumps(self.parser.state.result, indent=2) + '\n')
+        if self.stderr is not None:
+            files.append(out / 'stderr.log')
+            files[-1].write_text(redact(self.stderr.decode(errors='replace'), self.secrets))
+        return files
+
+    async def upload(self) -> tuple[list[str], list[str]]:
+        """R20: the artifacts and the job's own session, never the source of a fork. Returns (keys, problems)."""
+        keys, problems = [], []
+        try:
+            files = self.write_artifacts()
+        except OSError as e:
+            files = []
+            problems.append(f'writing the artifacts: {e}')
+        for path in files:
+            key = c.artifact_key(self.job.task_id, self.job.job_id, path.name)
+            problem = await self.storage.upload(path, key)
+            if problem:
+                problems.append(problem)
+            else:
+                keys.append(key)
+        session_id = self.own_session_id()
+        if session_id is not None:
+            problems += await self.storage.upload_session(session_id, self.project_dir)
+        return keys, problems
+
+    async def execute(self) -> c.JobFinished | c.JobFailed:
+        stage = 'setup'
+        try:
+            mcp_config = await self.prepare()
+            stage = 'run'
+            outcome = await self.run(mcp_config)
+        except JobError as e:
+            outcome = Outcome(e.reason, None, e.detail)
+        except SetupError as e:
+            outcome = Outcome('setup', None, str(e))
+        except Exception as e:
+            log.exception('the job crashed in %s', stage)
+            outcome = Outcome('setup' if stage == 'setup' else 'claude_error', None, f'{stage} crashed: {e!r}')
+        await self.events.close()
+
+        keys, problems = await self.upload()
+        warnings = [redact(w, self.secrets) for w in self.parser.state.warnings + problems]
+        result_event = self.parser.state.result or {}
+        cost = result_event.get('total_cost_usd')
+        cost = float(cost) if isinstance(cost, int | float) and cost >= 0 else None
+        session_id = self.own_session_id()
+        if outcome.finished:
+            if session_id is not None:  # always, since session_problem() fails a run without its own session
+                assert outcome.result is not None
+                duration_ms = result_event.get('duration_ms')
+                return c.JobFinished(
+                    **job_ids(self.job),
+                    result=outcome.result,
+                    session_id=session_id,
+                    cost_usd=cost or 0.0,
+                    num_turns=max(0, int(result_event.get('num_turns') or 0)),
+                    duration_s=max(0.0, float(duration_ms) / 1000) if isinstance(duration_ms, int | float) else 0.0,
+                    artifact_keys=tuple(keys),
+                    warnings=tuple(warnings),
+                )
+            outcome = Outcome('claude_error', None, 'the run finished without a session ID')
+        transcript_exists = session_id is not None and (self.project_dir / f'{session_id}.jsonl').is_file()
+        detail = redact('\n'.join([outcome.detail, *warnings]), self.secrets)
+        assert outcome.reason is not None
+        return c.JobFailed(
+            **job_ids(self.job),
+            reason=outcome.reason,
+            detail=detail,
+            session_id=session_id if transcript_exists else None,
+            cost_usd=cost,
+            artifact_keys=tuple(keys),
+        )
+
+    def cleanup(self) -> None:
+        if self.paths.scratch is None:
+            shutil.rmtree(self.scratch, ignore_errors=True)
+
+
+class Worker:
+    """Takes one message and runs it (R5 to R8, R21, R22)."""
+
+    def __init__(
+        self,
+        config: Config,
+        broker: Broker,
+        storage: Storage,
+        *,
+        claude_version: str,
+        runner: Runner | None = None,
+        paths: Paths | None = None,
+        claude_bin: str = 'claude',
+        env: Mapping[str, str] | None = None,
+    ) -> None:
+        self.config = config
+        self.broker = broker
+        self.storage = storage
+        self.claude_version = claude_version
+        self.runner = runner or Runner()
+        self.paths = paths or Paths()
+        self.claude_bin = claude_bin
+        self.env = env
+        self.heartbeats: Heartbeats | None = None
+
+    async def take(self) -> tuple[Delivery, c.ClaudeJob] | int:
+        """R5, R6: the job, or the exit code."""
+        try:
+            delivery = await self.broker.get_job()
+        except Exception as e:
+            log.error('taking a job message failed: %r', e)  # R22: a broker failure, no message taken
+            return EXIT_BROKER
+        if delivery is None:
+            log.info('%s is empty', c.jobs_queue(self.config.pool))
+            return EXIT_FINISHED
+        try:
+            return delivery, c.ClaudeJob.model_validate_json(delivery.body)
+        except ValidationError as e:
+            # contracts R8: rejected without requeue, so it lands in factory.dead-letters; never retried
+            log.error('the job message does not validate, dead-lettering it: %s', e)
+            try:
+                await delivery.reject(requeue=False)
+            except Exception as reject_error:
+                # R22: the broker redelivers the unacknowledged message, and the next worker dead-letters it
+                log.error('the reject failed: %r', reject_error)
+                return EXIT_BROKER
+            return EXIT_INVALID
+
+    async def start(self, delivery: Delivery, job: c.ClaudeJob) -> bool:
+        """R7, contracts R11: `started` confirmed, then the acknowledgement; without the confirm, a requeue."""
+        started = c.JobStarted(
+            **job_ids(job),
+            worker=self.config.worker_name,
+            claude_version=self.claude_version,
+            heartbeat_s=self.config.heartbeat_s,
+        )
+        try:
+            await self.broker.publish_result(started, timeout_s=STARTED_CONFIRM_S, retry=False)
+        except PublishFailedError as e:
+            log.error('%s: requeueing the job', e)
+            try:
+                await delivery.reject(requeue=True)
+            except Exception as reject_error:
+                log.warning('the reject failed too (the broker requeues an unacknowledged message): %r', reject_error)
+            return False
+        try:
+            await delivery.ack()
+        except Exception as e:
+            # the broker requeues it and another worker may run it too: the orchestrator sees two `started` (R15)
+            log.error('acknowledging the job message failed after a confirmed started: %r', e)
+        return True
+
+    async def run(self) -> int:
+        taken = await self.take()
+        if isinstance(taken, int):
+            return taken
+        delivery, job = taken
+        log.info('job %s (task %s, attempt %d) in %s at %s', job.job_id, job.task_id, job.attempt, job.repo, job.ref)
+        if not await self.start(delivery, job):
+            return EXIT_BROKER
+        self.heartbeats = Heartbeats(self.broker, heartbeat_factory(job), self.config.heartbeat_s)
+        self.heartbeats.start()  # R8: before the preparation
+        run: JobRun | None = None
+        try:
+            try:
+                run = JobRun(
+                    job,
+                    config=self.config,
+                    broker=self.broker,
+                    storage=self.storage,
+                    claude_version=self.claude_version,
+                    runner=self.runner,
+                    paths=self.paths,
+                    claude_bin=self.claude_bin,
+                    env=self.env,
+                )
+                final = await run.execute()
+            except Exception as e:
+                # a bug in the worker, or no scratch dir: still exactly one final message (contracts R12)
+                log.exception('the job crashed')
+                reason: c.FailureReason = 'claude_error' if run is not None else 'setup'
+                final = c.JobFailed(**job_ids(job), reason=reason, detail=f'the worker crashed: {e!r}')
+            log.info('job %s: %s', job.job_id, final.type if isinstance(final, c.JobFinished) else final.reason)
+            try:
+                await self.broker.publish_result(final, timeout_s=FINAL_PUBLISH_S, retry=True)  # R21
+            except PublishFailedError as e:
+                log.error('%s: the orchestrator finds the job by its lease', e)
+                return EXIT_BROKER
+        finally:
+            await self.heartbeats.stop()
+            if run is not None:
+                run.cleanup()
+        return EXIT_FINISHED if isinstance(final, c.JobFinished) else EXIT_FAILED

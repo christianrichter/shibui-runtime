@@ -25,6 +25,8 @@ dependencies = [
     "prompt-toolkit>=3.0",
     "rich==15.0.0",
     "cryptography==48.0.0",
+    "boto3==1.43.123",
+    "jsonschema==4.26.0",
 ]
 
 [project.scripts]
@@ -96,7 +98,7 @@ explicit_package_bases = true
 exclude = ["build/", "dist/"]
 
 [[tool.mypy.overrides]]
-module = ["aio_pika.*", "pika.*", "aiormq.*", "pamqp.*", "textual.*", "coolname.*", "mcp.*", "asyncpg.*"]
+module = ["aio_pika.*", "pika.*", "aiormq.*", "pamqp.*", "textual.*", "coolname.*", "mcp.*", "asyncpg.*", "boto3.*", "botocore.*", "jsonschema.*"]
 ignore_missing_imports = true
 
 # Pytest configuration

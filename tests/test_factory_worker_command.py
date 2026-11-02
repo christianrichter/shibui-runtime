@@ -1,0 +1,145 @@
+"""Worker A1: the command line for each session mode, tool policy, effort and MCP selection (R14), exactly."""
+
+import json
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+
+from shibui_runtime.factory.worker.command import NO_HOOKS_SETTINGS
+from shibui_runtime.factory.worker.command import build_command
+from shibui_runtime.factory.worker.command import expected_session_id
+from shibui_runtime.factory.worker.command import select_mcp_servers
+from shibui_runtime.factory.worker.repo import SetupError
+from tests.factory_fakes import RESULT_SCHEMA
+from tests.factory_fakes import make_job
+
+SCHEMA = json.dumps(RESULT_SCHEMA, separators=(',', ':'))
+BASE = [
+    'claude',
+    '-p',
+    '--output-format',
+    'stream-json',
+    '--verbose',
+    '--include-partial-messages',
+    '--json-schema',
+    SCHEMA,
+    '--permission-mode',
+    'default',
+    '--strict-mcp-config',
+    '--settings',
+    NO_HOOKS_SETTINGS,
+]
+
+
+def test_new_session() -> None:
+    sid = uuid4()
+    job = make_job(session={'mode': 'new', 'session_id': str(sid)})
+    assert build_command(job, mcp_config=None) == [*BASE, '--session-id', str(sid)]
+    assert expected_session_id(job) == sid
+
+
+def test_resume_keeps_the_source_id() -> None:
+    source = uuid4()
+    job = make_job(session={'mode': 'resume', 'source_session_id': str(source)})
+    assert build_command(job, mcp_config=None) == [*BASE, '--resume', str(source)]
+    assert expected_session_id(job) == source
+
+
+def test_fork_with_and_without_an_id() -> None:
+    source, copy = uuid4(), uuid4()
+    job = make_job(session={'mode': 'fork', 'source_session_id': str(source), 'session_id': str(copy)})
+    assert build_command(job, mcp_config=None) == [
+        *BASE,
+        '--resume',
+        str(source),
+        '--fork-session',
+        '--session-id',
+        str(copy),
+    ]
+    assert expected_session_id(job) == copy
+    job = make_job(session={'mode': 'fork', 'source_session_id': str(source)})
+    assert build_command(job, mcp_config=None) == [*BASE, '--resume', str(source), '--fork-session']
+    assert expected_session_id(job) is None  # R17: the init event's ID is the job's session
+
+
+def test_tool_policy_limits_model_and_effort(tmp_path: Path) -> None:
+    sid = uuid4()
+    job = make_job(
+        session={'mode': 'new', 'session_id': str(sid)},
+        tools={
+            'permission_mode': 'acceptEdits',
+            'allowed_tools': ['Read', 'Bash(git log:*)'],
+            'disallowed_tools': ['Edit', 'Bash(git push:*)'],
+            'mcp_servers': ['shibui-finance'],
+        },
+        limits={'timeout_s': 600, 'max_turns': 40, 'max_budget_usd': 2.5},
+        model='haiku',
+        effort='medium',
+    )
+    mcp = tmp_path / 'mcp-config.json'
+    cmd = build_command(job, mcp_config=mcp)
+    expected_base = list(BASE)
+    expected_base[expected_base.index('default')] = 'acceptEdits'
+    assert cmd == [
+        *expected_base,
+        '--session-id',
+        str(sid),
+        '--allowedTools',
+        'Read',
+        'Bash(git log:*)',
+        '--disallowedTools',
+        'Edit',
+        'Bash(git push:*)',
+        '--max-turns',
+        '40',
+        '--max-budget-usd',
+        '2.5',
+        '--model',
+        'haiku',
+        '--effort',
+        'medium',
+        '--mcp-config',
+        str(mcp),
+    ]
+
+
+@pytest.mark.parametrize(
+    'overrides',
+    [
+        {},
+        {'session': {'mode': 'resume', 'source_session_id': str(uuid4())}},
+        {'session': {'mode': 'fork', 'source_session_id': str(uuid4())}},
+        {'tools': {'allowed_tools': ['Read'], 'disallowed_tools': ['Write']}},
+        {'model': 'haiku', 'effort': 'max'},
+    ],
+)
+def test_the_prompt_is_never_an_argument(overrides: dict) -> None:
+    job = make_job(prompt='SECRET PROMPT', **overrides)
+    cmd = build_command(job, mcp_config=None)
+    assert not any('SECRET PROMPT' in arg for arg in cmd)
+    assert cmd[-1] != ''  # nothing left for a list option to swallow
+
+
+def test_empty_lists_add_no_options() -> None:
+    cmd = build_command(make_job(), mcp_config=None)
+    for option in ('--allowedTools', '--disallowedTools', '--max-turns', '--max-budget-usd', '--model', '--effort'):
+        assert option not in cmd
+    assert '--mcp-config' not in cmd
+    assert '--dangerously-skip-permissions' not in cmd
+
+
+def test_mcp_selection_takes_only_the_named_servers(tmp_path: Path) -> None:
+    catalog = tmp_path / 'mcp-servers.json'
+    servers = {
+        'shibui-finance': {'type': 'http', 'url': 'https://mcp.shibui.finance/mcp'},
+        'context7': {'type': 'stdio', 'command': 'context7-mcp'},
+    }
+    catalog.write_text(json.dumps({'mcpServers': servers}))
+    assert select_mcp_servers(('shibui-finance',), catalog) == {
+        'mcpServers': {'shibui-finance': servers['shibui-finance']}
+    }
+    with pytest.raises(SetupError, match='not in the catalog: postgres'):
+        select_mcp_servers(('shibui-finance', 'postgres'), catalog)
+    with pytest.raises(SetupError, match='unreadable'):
+        select_mcp_servers(('x',), tmp_path / 'missing.json')

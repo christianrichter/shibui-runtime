@@ -1,0 +1,94 @@
+"""A run's outcome, from its last `result` event (worker R19)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+from jsonschema import exceptions as schema_errors
+from jsonschema import validators
+
+from shibui_runtime.factory.contracts import FailureReason
+from shibui_runtime.factory.worker.config import redact
+
+DETAIL_STDERR = 2000
+DETAIL_TEXT = 500
+
+FAILED_SUBTYPES: dict[str, FailureReason] = {
+    'error_max_structured_output_retries': 'no_structured_output',
+    'error_max_turns': 'max_turns',
+    'error_max_budget_usd': 'max_budget',
+}
+
+
+@dataclass(frozen=True)
+class Outcome:
+    reason: FailureReason | None  # None: finished
+    result: dict[str, Any] | None  # the structured_output, when finished
+    detail: str
+
+    @property
+    def finished(self) -> bool:
+        return self.reason is None
+
+
+def schema_errors_of(structured_output: object, schema: dict[str, Any]) -> list[str]:
+    """What's wrong with `structured_output` against the job's result_schema; empty when it's valid."""
+    cls = validators.validator_for(schema)
+    try:
+        cls.check_schema(schema)
+    except schema_errors.SchemaError as e:
+        return [f'the result_schema is not a valid JSON Schema: {e.message}']
+    validator = cls(schema)
+    return [
+        f'{"/".join(map(str, error.absolute_path)) or "(root)"}: {error.message}'
+        for error in validator.iter_errors(structured_output)
+    ]
+
+
+def decide(
+    result: dict[str, Any] | None,
+    *,
+    result_schema: dict[str, Any],
+    stopped_at_limit: bool,
+    exit_code: int | None,
+    stderr: str,
+    session_mismatch: str | None = None,
+    secrets: tuple[str, ...] = (),
+) -> Outcome:
+    """R19, in its order; R17's session mismatch fails the job whatever the result says.
+
+    `detail` carries the subtype, the exit code, the result's text when the run didn't succeed, and the end of stderr,
+    the `secrets` redacted before the texts are cut.
+    """
+    subtype = result.get('subtype') if result else None
+    structured = result.get('structured_output') if result else None
+    context = [f'subtype {subtype}' if result else 'no result event', f'exit code {exit_code}']
+    if stopped_at_limit:
+        context.append('stopped at the time limit')
+    text = result.get('result') if result else None
+    if isinstance(text, str) and text and (subtype != 'success' or bool(result and result.get('is_error'))):
+        context.append(f'result: {redact(text, secrets)[:DETAIL_TEXT]}')
+
+    def failed(reason: FailureReason, first: str | None = None) -> Outcome:
+        detail = '; '.join(([first] if first else []) + context)
+        tail = redact(stderr.strip(), secrets)[-DETAIL_STDERR:]
+        return Outcome(reason, None, f'{detail}\nstderr: {tail}' if tail else detail)
+
+    if session_mismatch:
+        return failed('claude_error', session_mismatch)
+    problems = schema_errors_of(structured, result_schema) if subtype == 'success' and structured is not None else None
+    if problems == []:
+        assert isinstance(structured, dict)
+        return Outcome(None, structured, '; '.join(context))
+    if stopped_at_limit:
+        return failed('timeout')
+    if problems:
+        return failed(
+            'invalid_result', 'structured_output does not match the result_schema: ' + '; '.join(problems[:10])
+        )
+    if subtype == 'success':
+        return failed('no_structured_output')
+    if subtype in FAILED_SUBTYPES:
+        return failed(FAILED_SUBTYPES[str(subtype)])
+    return failed('claude_error')

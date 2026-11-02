@@ -1,0 +1,141 @@
+"""S3: the bucket check (worker R2), the prompt (R11), the session restore (R12) and the uploads (R20).
+
+boto3 is synchronous; every call runs in a thread, so the heartbeats and the stream go on meanwhile.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+
+from shibui_runtime.factory.contracts import session_dir_prefix
+from shibui_runtime.factory.contracts import session_key
+
+log = logging.getLogger(__name__)
+
+UPLOAD_ATTEMPTS = 3
+
+
+class StorageError(Exception):
+    pass
+
+
+class MissingObjectError(StorageError):
+    pass
+
+
+def s3_client(region: str, profile: str | None = None) -> Any:
+    import boto3  # a slow import, only where S3 is used
+    from botocore.config import Config
+
+    session = boto3.Session(profile_name=profile, region_name=region)
+    return session.client('s3', config=Config(retries={'mode': 'standard'}))
+
+
+def _is_missing(error: Exception) -> bool:
+    response = getattr(error, 'response', None)
+    code = str((response or {}).get('Error', {}).get('Code', ''))
+    return code in ('404', 'NoSuchKey', 'NotFound')
+
+
+class Storage:
+    """The worker's view of the bucket, over a boto3 S3 client (a stub in the tests)."""
+
+    def __init__(self, client: Any, bucket: str, *, retry_pause_s: float = 1.0) -> None:
+        self.client = client
+        self.bucket = bucket
+        self.retry_pause_s = retry_pause_s
+
+    async def check(self) -> None:
+        """R2: HeadBucket proves the bucket answers and the credentials hold, however they are provided."""
+        try:
+            await asyncio.to_thread(self.client.head_bucket, Bucket=self.bucket)
+        except Exception as e:
+            raise StorageError(f'bucket {self.bucket} does not answer: {e}') from e
+
+    async def read_text(self, key: str) -> str:
+        """R11: the prompt at `prompt_key`."""
+        try:
+            response = await asyncio.to_thread(self.client.get_object, Bucket=self.bucket, Key=key)
+            body = await asyncio.to_thread(response['Body'].read)
+        except Exception as e:
+            if _is_missing(e):
+                raise MissingObjectError(f's3://{self.bucket}/{key} does not exist') from e
+            raise StorageError(f'reading s3://{self.bucket}/{key}: {e}') from e
+        return bytes(body).decode()
+
+    async def _list(self, prefix: str) -> list[str]:
+        keys: list[str] = []
+        token: str | None = None
+        while True:
+            kwargs: dict[str, Any] = {'Bucket': self.bucket, 'Prefix': prefix}
+            if token:
+                kwargs['ContinuationToken'] = token
+            page = await asyncio.to_thread(self.client.list_objects_v2, **kwargs)
+            keys += [obj['Key'] for obj in page.get('Contents', [])]
+            if not page.get('IsTruncated'):
+                return keys
+            token = page['NextContinuationToken']
+
+    async def _download(self, key: str, path: Path) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        await asyncio.to_thread(self.client.download_file, self.bucket, key, str(path))
+
+    async def restore_session(self, session_id: UUID, project_dir: Path) -> list[Path]:
+        """R12: the transcript and every object under the session's directory, into `project_dir`.
+
+        A missing transcript raises MissingObjectError (`session_restore`). Returns the files written.
+        """
+        transcript = project_dir / f'{session_id}.jsonl'
+        try:
+            await self._download(session_key(session_id), transcript)
+        except Exception as e:
+            if _is_missing(e):
+                raise MissingObjectError(f's3://{self.bucket}/{session_key(session_id)} does not exist') from e
+            raise StorageError(f'downloading s3://{self.bucket}/{session_key(session_id)}: {e}') from e
+        written = [transcript]
+        prefix = session_dir_prefix(session_id)
+        session_dir = (project_dir / str(session_id)).resolve()
+        for key in await self._list(prefix):
+            relative = key[len(prefix) :]
+            path = (session_dir / relative).resolve()
+            if not relative or key.endswith('/') or not path.is_relative_to(session_dir):
+                log.warning('skipping s3://%s/%s: not a file under the session directory', self.bucket, key)
+                continue
+            await self._download(key, path)
+            written.append(path)
+        return written
+
+    async def upload(self, path: Path, key: str) -> str | None:
+        """R20: one file, tried three times. Returns None on success, otherwise what went wrong."""
+        error = ''
+        for attempt in range(1, UPLOAD_ATTEMPTS + 1):
+            try:
+                await asyncio.to_thread(self.client.upload_file, str(path), self.bucket, key)
+                return None
+            except Exception as e:
+                error = str(e)
+                log.warning('upload of %s to %s failed (attempt %d): %s', path, key, attempt, e)
+                if attempt < UPLOAD_ATTEMPTS:
+                    await asyncio.sleep(self.retry_pause_s * attempt)
+        return f'upload of {key} failed {UPLOAD_ATTEMPTS} times: {error}'
+
+    async def upload_session(self, session_id: UUID, project_dir: Path) -> list[str]:
+        """R20: the job's own transcript and its directory, when they exist. Returns the problems."""
+        problems = []
+        transcript = project_dir / f'{session_id}.jsonl'
+        if transcript.is_file():
+            problem = await self.upload(transcript, session_key(session_id))
+            if problem:
+                problems.append(problem)
+        session_dir = project_dir / str(session_id)
+        if session_dir.is_dir():
+            for path in sorted(p for p in session_dir.rglob('*') if p.is_file()):
+                key = session_dir_prefix(session_id) + path.relative_to(session_dir).as_posix()
+                problem = await self.upload(path, key)
+                if problem:
+                    problems.append(problem)
+        return problems

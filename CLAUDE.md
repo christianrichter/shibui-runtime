@@ -63,6 +63,9 @@ src/shibui_runtime/       Python package (src-layout, hatchling)
   factory/                The software factory (docs/DESIGN.md), built next to the pipeline until M2 replaces it
     contracts.py          The messages (job spec, results, events, commands), broker names, S3 keys
     schemas.py            make schemas: docs/specs/schemas/ from contracts.py
+    topology.py           Declares the factory's queues and exchanges (contracts R1 to R3)
+    worker/               The factory worker (docs/specs/worker.md): python3 -m shibui_runtime.factory.worker
+    devtool.py            Starts jobs by hand until M2: submit, follow, session pull (worker R26)
 docker/                   Docker support files
   docker-compose.yml      rabbitmq, postgres, rabbitscout (queue UI, :3000), claude-pipeline
   entrypoint.sh           Pull target repos, make init, local_state + workspace symlinks, plugin install

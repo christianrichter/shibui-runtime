@@ -1,0 +1,265 @@
+"""Worker A8 (the ref, against real git), A9 (the partial clone), R4 (git's credentials), R10 (no workspace rules)."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from shibui_runtime.factory.worker import repo as repo_module
+from shibui_runtime.factory.worker.repo import REPO_URLS
+from shibui_runtime.factory.worker.repo import CmdResult
+from shibui_runtime.factory.worker.repo import Runner
+from shibui_runtime.factory.worker.repo import SetupError
+from shibui_runtime.factory.worker.repo import check_no_workspace_rules
+from shibui_runtime.factory.worker.repo import configure_git
+from shibui_runtime.factory.worker.repo import describe_failure
+from shibui_runtime.factory.worker.repo import prepare_repo
+from shibui_runtime.factory.worker.repo import resolve_ref
+from tests.factory_fakes import COMMIT
+from tests.factory_fakes import LONG_TOKEN
+from tests.factory_fakes import FakeRunner
+from tests.factory_fakes import ended
+from tests.factory_fakes import kill_if_alive
+
+GIT_ENV = {
+    'GIT_AUTHOR_NAME': 't',
+    'GIT_AUTHOR_EMAIL': 't@example.com',
+    'GIT_COMMITTER_NAME': 't',
+    'GIT_COMMITTER_EMAIL': 't@example.com',
+    'GIT_CONFIG_GLOBAL': '/dev/null',
+    'GIT_CONFIG_NOSYSTEM': '1',
+    'HOME': '/nonexistent',
+    'PATH': '/usr/bin:/bin:/usr/local/bin',
+}
+
+
+def git(cwd: Path, *args: str) -> str:
+    return subprocess.run(  # noqa: S603 (git from PATH, as the worker runs it)
+        ['git', *args],  # noqa: S607
+        cwd=cwd,
+        env=GIT_ENV,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+def commit(repo: Path, name: str) -> str:
+    (repo / name).write_text(name)
+    git(repo, 'add', name)
+    git(repo, 'commit', '-q', '-m', name)
+    return git(repo, 'rev-parse', 'HEAD')
+
+
+@pytest.fixture
+def clone(tmp_path: Path) -> tuple[Path, dict[str, str]]:
+    """An origin with a branch, a tag and a name that is both (pointing elsewhere), and a clone of it."""
+    origin = tmp_path / 'origin'
+    origin.mkdir()
+    git(origin, 'init', '-q', '-b', 'master')
+    first = commit(origin, 'a')
+    git(origin, 'tag', 'v1')
+    git(origin, 'tag', 'both')
+    git(origin, 'checkout', '-q', '-b', 'feature')
+    second = commit(origin, 'b')
+    git(origin, 'checkout', '-q', '-b', 'both')
+    third = commit(origin, 'c')
+    git(origin, 'checkout', '-q', 'master')
+    local = tmp_path / 'clone'
+    git(tmp_path, 'clone', '-q', '--no-checkout', str(origin), str(local))
+    return local, {'master': first, 'v1': first, 'feature': second, 'both-branch': third, 'both-tag': first}
+
+
+class GitRunner(Runner):
+    async def __call__(self, args, *, cwd=None, env=None, timeout_s=60):  # type: ignore[no-untyped-def]
+        return await super().__call__(args, cwd=cwd, env=GIT_ENV, timeout_s=timeout_s)
+
+
+async def test_a_branch_a_tag_and_a_commit_resolve(clone: tuple[Path, dict[str, str]]) -> None:
+    local, commits = clone
+    run = GitRunner()
+    assert await resolve_ref(run, local, 'feature') == commits['feature']
+    assert await resolve_ref(run, local, 'v1') == commits['v1']
+    assert await resolve_ref(run, local, commits['feature']) == commits['feature']
+    assert await resolve_ref(run, local, commits['feature'][:8]) == commits['feature']
+
+
+async def test_the_branch_wins_over_a_tag_of_the_same_name(clone: tuple[Path, dict[str, str]]) -> None:
+    local, commits = clone
+    assert await resolve_ref(GitRunner(), local, 'both') == commits['both-branch']
+
+
+async def test_a_ref_that_resolves_to_nothing_fails(clone: tuple[Path, dict[str, str]]) -> None:
+    local, _ = clone
+    with pytest.raises(SetupError, match="ref 'nope' resolves to no commit"):
+        await resolve_ref(GitRunner(), local, 'nope')
+
+
+async def test_the_first_matching_candidate_wins() -> None:
+    runner = FakeRunner({'origin/x': 'aaa', 'x': 'bbb'})
+    assert await resolve_ref(runner, Path('/r'), 'x') == 'aaa'
+    runner = FakeRunner({'x': 'bbb'})
+    assert await resolve_ref(runner, Path('/r'), 'x') == 'bbb'
+    assert [args[-1] for args in runner.commands()] == ['origin/x^{commit}', 'x^{commit}']
+    assert runner.commands()[0][:4] == ['git', 'rev-parse', '--verify', '--end-of-options']
+
+
+async def test_the_clone_is_partial_of_the_jobs_repo_only(tmp_path: Path) -> None:
+    """A9, R9."""
+    runner = FakeRunner()
+    work = tmp_path / 'work' / 'shibui'
+    assert await prepare_repo(runner, 'gamble2sql', 'master', work_root=work) == COMMIT
+    path = work / 'gamble2sql'
+    assert runner.calls == [
+        (['git', 'clone', '--filter=blob:none', '--no-checkout', REPO_URLS['gamble2sql'], str(path)], None),
+        (['git', 'rev-parse', '--verify', '--end-of-options', 'origin/master^{commit}'], path),
+        (['git', 'checkout', '--detach', COMMIT], path),
+        (['make', 'init'], path),
+    ]
+
+
+def test_the_repo_map_matches_the_old_entrypoint() -> None:
+    entrypoint = (Path(__file__).resolve().parents[1] / 'docker' / 'entrypoint.sh').read_text()
+    for repo, url in REPO_URLS.items():
+        assert f'[{repo}]="{url}"' in entrypoint
+
+
+async def test_an_unknown_repo_fails_before_any_command(tmp_path: Path) -> None:
+    runner = FakeRunner()
+    with pytest.raises(SetupError, match="unknown repo 'other'"):
+        await prepare_repo(runner, 'other', 'master', work_root=tmp_path)
+    assert runner.calls == []
+
+
+async def test_a_pre_clone_at_the_path_is_replaced(tmp_path: Path) -> None:
+    """R23's old pre-clones sit at the host path; the factory clones afresh."""
+    old = tmp_path / 'runtime'
+    (old / 'stale').mkdir(parents=True)
+    await prepare_repo(FakeRunner(), 'runtime', 'master', work_root=tmp_path)
+    assert not (old / 'stale').exists()
+    assert (old / '.git').is_dir()
+
+
+@pytest.mark.parametrize('step', ['clone', 'checkout', 'make'])
+async def test_a_failing_step_is_a_setup_failure(tmp_path: Path, step: str) -> None:
+    runner = FakeRunner()
+    runner.failing.add(step)
+    with pytest.raises(SetupError, match='exited 1'):
+        await prepare_repo(runner, 'runtime', 'master', work_root=tmp_path)
+
+
+@pytest.mark.parametrize('name', ['CLAUDE.md', 'CLAUDE.local.md', '.claude/CLAUDE.md', '.claude/rules/words.md'])
+async def test_workspace_rules_above_the_repo_fail_the_setup(tmp_path: Path, name: str) -> None:
+    """R10, D12: each file Claude Code loads from a directory above its working directory."""
+    (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / name).write_text('workspace rules')
+    with pytest.raises(SetupError, match='loads no workspace rules'):
+        await prepare_repo(FakeRunner(), 'runtime', 'master', work_root=tmp_path / 'work')
+    check_no_workspace_rules(Path('/nonexistent-root/work/shibui/runtime'))
+
+
+async def test_an_empty_rules_dir_above_the_repo_is_no_rule(tmp_path: Path) -> None:
+    (tmp_path / '.claude' / 'rules').mkdir(parents=True)
+    await prepare_repo(FakeRunner(), 'runtime', 'master', work_root=tmp_path / 'work')
+
+
+async def test_git_credentials_are_global(tmp_path: Path) -> None:
+    """R4: in the global config, never a repo's .git/config, with the identity Claude."""
+    runner = FakeRunner()
+    await configure_git(runner, 'GH', 'GL')
+    commands = runner.commands()
+    assert all(cmd[:3] == ['git', 'config', '--global'] for cmd in commands)
+    assert [cmd[3:] for cmd in commands] == [
+        ['--replace-all', 'url.https://x-access-token:GH@github.com/.insteadOf', 'https://github.com/'],
+        ['--add', 'url.https://x-access-token:GH@github.com/.insteadOf', 'git@github.com:'],
+        ['--replace-all', 'url.https://oauth2:GL@gitlab.com/.insteadOf', 'https://gitlab.com/'],
+        ['--replace-all', 'user.name', 'Claude'],
+        ['--replace-all', 'user.email', 'claude@shibui.finance'],
+    ]
+
+
+async def test_git_config_against_real_git(tmp_path: Path) -> None:
+    config = tmp_path / 'gitconfig'
+
+    class Global(Runner):
+        async def __call__(self, args, *, cwd=None, env=None, timeout_s=60):  # type: ignore[no-untyped-def]
+            return await super().__call__(args, cwd=cwd, env={**GIT_ENV, 'GIT_CONFIG_GLOBAL': str(config)})
+
+    await configure_git(Global(), 'GH', 'GL')
+    await configure_git(Global(), 'GH', 'GL')  # twice: still one value each, two for github
+    text = config.read_text()
+    assert text.count('git@github.com:') == 1
+    assert text.count('insteadOf = https://github.com/') == 1
+    assert 'name = Claude' in text
+    assert 'email = claude@shibui.finance' in text
+
+
+async def test_the_runner_reports_a_missing_binary_and_a_timeout(tmp_path: Path) -> None:
+    result = await Runner()(['/nonexistent/bin'])
+    assert result.returncode == 127
+    result = await Runner()(['sleep', '5'], timeout_s=0.2)
+    assert result.returncode == -9
+    assert 'killed after' in result.stderr
+
+
+async def test_the_setup_limit_ends_what_the_command_started(tmp_path: Path) -> None:
+    """D19: a child that holds the pipes (git's remote helper, make's uv) is killed with the command, and the limit
+    holds."""
+    pid_file = tmp_path / 'child.pid'
+    started = time.monotonic()
+    try:
+        result = await Runner()(['sh', '-c', f'sleep 30 & echo $! > {pid_file}; wait'], timeout_s=0.5)
+        assert time.monotonic() - started < 5
+        assert result.returncode == -9
+        assert ended(int(pid_file.read_text()))
+    finally:
+        kill_if_alive(pid_file)
+
+
+async def test_a_command_that_exits_while_its_child_holds_the_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D19: the command's exit counts, not the end of its pipes; what it left holding them is killed with the group
+    after PIPE_WAIT_S."""
+    monkeypatch.setattr(repo_module, 'PIPE_WAIT_S', 0.5)
+    pid_file = tmp_path / 'child.pid'
+    started = time.monotonic()
+    try:
+        result = await Runner()(['sh', '-c', f'sleep 30 & echo $! > {pid_file}; echo done; exit 0'], timeout_s=20)
+        assert time.monotonic() - started < 5
+        assert (result.returncode, result.stdout) == (0, 'done\n')
+        assert ended(int(pid_file.read_text()))
+    finally:
+        kill_if_alive(pid_file)
+
+
+async def test_the_runner_reads_output_larger_than_a_pipe_buffer() -> None:
+    """D19's runner reads both pipes while it waits for the exit, so a command with a lot of output doesn't block."""
+    script = 'import sys; sys.stdout.write("o" * 300_000); sys.stderr.write("e" * 300_000)'
+    result = await Runner()([sys.executable, '-c', script], timeout_s=20)
+    assert (result.returncode, len(result.stdout), len(result.stderr)) == (0, 300_000, 300_000)
+
+
+async def test_a_failing_git_config_names_no_token() -> None:
+    """R4: the URL keys hold the tokens; the error names a label instead, and the output is redacted."""
+    runner = FakeRunner()
+    runner.failing.add('config')
+    with pytest.raises(SetupError) as error:
+        await configure_git(runner, 'gh-secret', 'gl-secret')
+    message = str(error.value)
+    assert 'url.<github>.insteadOf' in message
+    assert 'gh-secret' not in message
+    assert 'gl-secret' not in message
+
+
+def test_a_secret_is_redacted_before_the_output_is_cut() -> None:
+    """R19: the tail of the output starts inside the token; the cut part must not stay in clear."""
+    token = LONG_TOKEN
+    result = CmdResult(2, '', token + 'y' * 1990)
+    message = describe_failure(['make', 'init'], result, (token,))
+    assert 'KLMNOP' not in message
+    assert message.endswith('***' + 'y' * 1990)
