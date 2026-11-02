@@ -92,7 +92,8 @@ async def run_claude(
     """Run the command until it exits.
 
     - At `timeout_s` from the start, or when the handler requests a stop: SIGINT, then SIGTERM after `grace_s`, then
-      SIGKILL to the process group after `grace_s` again (R18; how to stop is O5).
+      SIGKILL to the process group after `grace_s` again (R18). SIGINT is enough on 2.1.316: Claude Code ends the turn,
+      writes its result event and exits 0 within a second (O5); the rest is for a `claude` that hangs.
     - After a result event: up to `grace_s` for the exit, then SIGKILL (R19).
     - After the exit: up to `grace_s` for stdout and stderr to close, then SIGKILL to the process group, and up to
       `grace_s` again; a process that left the group and holds a pipe is left behind.

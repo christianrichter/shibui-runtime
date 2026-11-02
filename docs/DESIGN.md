@@ -190,38 +190,47 @@ sees two `started` for one attempt and flags the job.
 
 ## Running Claude Code
 
-Checked on Claude Code 2.1.316 (Nov 1 2026, with Haiku runs):
+Checked on Claude Code 2.1.316 (Nov 1 2026, with Haiku runs; the rest in M1's integration runs, Nov 2, in the worker's
+container, [specs/worker.md](specs/worker.md) O1 to O8):
 
 | Need | How |
 |---|---|
-| The session ID set from outside | `--session-id <uuid>` for a new session; `--resume <id>` keeps that ID. |
+| The session ID set from outside | `--session-id <uuid>` for a new session; `--resume <id>` keeps that ID; `--resume <id> --fork-session --session-id <uuid>` gives the copy that ID, and leaves the source as it was. |
+| A session in a new container | Its `.jsonl` downloaded into `~/.claude/projects/<project dir>/` is enough to resume it. The session's directory (`<id>/`, for example its subagents' transcripts) goes with it. |
 | A structured result | `--json-schema <schema>`. Claude Code adds a `StructuredOutput` tool whose input schema is the job's schema; the model ends by calling it, and the `result` event carries `structured_output`. The fields' `description`s reach the model with the tool's schema. |
-| Streaming | `--output-format stream-json --verbose --include-partial-messages`: `thinking_delta`, `text_delta`, `input_json_delta` (also for `StructuredOutput`, so a client can watch the result being written), tool calls, and the final `result` with the cost and the session ID. |
+| Streaming | `--output-format stream-json --verbose --include-partial-messages`: `thinking_delta`, `text_delta`, `input_json_delta` (also for `StructuredOutput`, so a client can watch the result being written), tool calls, and the final `result` with the cost and the session ID. In `-p` the `thinking_delta`s carry no text, only `estimated_tokens`, even with `showThinkingSummaries` (2.1.316, Haiku 5.5 and Sonnet 5.5). |
 | No memory | `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` |
 | A config dir per job | The container's own `~/.claude`, since a container runs one job; `CLAUDE_CONFIG_DIR` if a worker ever runs several. |
 | Limits | `--max-turns`, `--max-budget-usd` (an estimate that can overshoot); the wall clock in the wrapper. |
+| Stopping a run | SIGINT ends the turn, also inside a running tool, which is aborted: a `result` event (`error_during_execution`) follows at once and Claude Code exits 0. The session resumes later; the model sees the interrupted turn. |
 | Tools per job kind | `--disallowedTools` (a reviewer: no edits, no push, no merge) and a permission mode, never `--dangerously-skip-permissions`. |
-| What else a job gets | No repo hooks; only the MCP servers its tool policy names (`--strict-mcp-config`); `--effort` per job ([specs/worker.md](specs/worker.md) D14 to D16). |
+| What else a job gets | No repo hooks (`--settings '{"disableAllHooks": true}'`; the repo's CLAUDE.md still loads); only the MCP servers its tool policy names (`--strict-mcp-config` keeps a repo's `.mcp.json` out); the effort per job, as `--effort` and as `CLAUDE_CODE_EFFORT_LEVEL` in `--settings`, since the image's settings set that variable and it outranks `--effort` ([specs/worker.md](specs/worker.md) D14 to D16, R14). |
 
 What the wrapper has to handle:
 
 - **The prompt goes on stdin.** Options that take a list (`--disallowedTools`, `--tools`) swallow a prompt that follows
   them.
-- **A missing `structured_output` is a failed job,** whatever `subtype` says. A run whose prompt was only `/code-review`
-  ended with `success` and `structured_output: null`: the review ran as a subagent, and the main session never called
-  `StructuredOutput`. The prompt has to ask for the structured output.
+- **A missing `structured_output` is a failed job,** whatever `subtype` says. A schema the model can't satisfy ends
+  that way: Claude Code returns the schema error to the model, enforces one more `StructuredOutput` call, then ends with
+  `success` and no `structured_output`; the result's text says why.
+- **A forked skill takes the structured output.** Claude Code's built-in `/code-review` runs forked, in a subagent, and
+  that subagent sees the session's `StructuredOutput` tool and calls it itself, so its findings never reach the main
+  session's result. A prompt that starts with a slash command is that command's argument, whole: the main session takes
+  no turn, whatever else the prompt asks. Through the Skill tool the skill's result is only "Skill execution
+  completed". With a forked command as the prompt, nothing reaches stdout until it ends.
 - **Auth:** `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) for Christian's own use, with `ANTHROPIC_API_KEY`
   unset in the container, since it takes precedence. If others use the factory, an API key.
 - **The Claude Code version is pinned** in the image, and auto-update is off. The transcript format is internal, and a
   session resumes reliably only on the version that wrote it.
 - **Every `result` subtype but `success` fails the job,** with the subtype as the reason: `error_max_turns`,
-  `error_max_budget_usd`, `error_during_execution`, `error_max_structured_output_retries`.
+  `error_max_budget_usd`, `error_during_execution`, `error_max_structured_output_retries`. A run stopped at the limit
+  ends with `error_during_execution` and fails as `timeout`.
 - **The container runs with an init process** (`--init`, tini): a `claude` process can outlive its parent when a
   container dies (seen in Mar 2026, CLI 2.1.81).
 
-Not checked yet: the open checks of [specs/worker.md](specs/worker.md), answered in M1. Among them the schema failure
-path, a resume in a fresh container, `--session-id` with `--fork-session`, how to stop a run at the limit (the current
-docs and research on CLI 2.1.81 disagree), and whether a stopped session can be resumed.
+The open checks of [specs/worker.md](specs/worker.md) were answered in M1 (O1 to O8, Nov 2 2026); the table and the
+list above hold the answers. The research on CLI 2.1.81 (every signal exits at once, a stopped session doesn't resume)
+no longer holds on 2.1.316.
 
 ## The router
 
@@ -307,11 +316,14 @@ The `software-change` playbook's templates:
 | `research` | new | read-only | `answer`, `sources` |
 | `ask` | forks a finished job's session | none | `answer` |
 
-- **`review` runs Claude Code's built-in `/code-review`:** `Run /code-review <effort> <base>. When the review has
-  finished, return its findings as your structured output.` Round 1 reviews against `origin/master`, later rounds
-  against the previous round's commit. The effort comes from the repo's `.factory/`: `medium` by default, never `max` or
-  `ultra`, which start many reviewers. The skill takes no extra context, so the job's own session drops the findings
-  that match "Not findings" and returns them as `suppressed`.
+- **`review` runs Claude Code's built-in `/code-review`:** round 1 reviews the changes since `origin/master`, later
+  rounds the changes since the previous round's commit. The effort comes from the repo's `.factory/`: `medium` by
+  default, never `max` or `ultra`, which start many reviewers. The skill takes no extra context, so the job's own
+  session drops the findings that match "Not findings" and returns them as `suppressed`. The prompt planned here, `Run
+  /code-review <effort> <base>. When the review has finished, return its findings as your structured output.`, doesn't
+  work as written (M1, [specs/worker.md](specs/worker.md) O4): given a commit, the skill reviews that commit itself, not
+  the commits after it, and it runs forked and hands its findings to `StructuredOutput` instead of to the job's session
+  ("Running Claude Code"). How the template gets both right is an open decision (below).
 - **`proposals` replace memory writes:** doc or rule changes a job suggests, with the reason. Christian promotes them,
   as a doc MR.
 - **`ask` is gamble's "asking the previous session":** a question to the session that did earlier work, on a copy of it,
@@ -393,6 +405,9 @@ The `software-change` playbook's templates:
 
 - **`shibui-workflow:code-review`:** the factory no longer uses it; whether it stays for interactive sessions is decided
   in shibui-workflow.
+- **How `review` calls the built-in `/code-review`** (M3's spec): which target makes a round review the changes since
+  its base (a commit names only itself, M1's I6), and how its findings reach the job's structured result, since the
+  forked skill calls `StructuredOutput` itself (I6, I6b). Found in M1, Nov 2 2026.
 
 ## Today's code
 

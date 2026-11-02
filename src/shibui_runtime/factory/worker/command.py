@@ -13,9 +13,18 @@ from shibui_runtime.factory.worker.repo import SetupError
 # The image's catalog of MCP servers a job may name (D15, R23).
 MCP_CATALOG = Path('/home/richter/factory/mcp-servers.json')
 
-# Keeps the repo's hooks from running while its CLAUDE.md still loads (D14). O7 checks this against
-# `--setting-sources user`; until then the flag settings win over the project's.
+# Keeps the repo's hooks from running, SessionEnd included, while its CLAUDE.md still loads (D14; O7, checked by I8
+# and I9 on 2.1.316): the flag settings win over the project's.
 NO_HOOKS_SETTINGS = json.dumps({'disableAllHooks': True})
+
+
+def flag_settings(job: ClaudeJob) -> str:
+    """The `--settings` value (R14): no hooks, and the job's effort as CLAUDE_CODE_EFFORT_LEVEL (D16). The image's
+    settings set that variable to max, and it outranks `--effort` and the process's environment; the flag settings'
+    `env` outranks theirs (2.1.316, checked in the MR's review, Nov 2 2026)."""
+    if not job.effort:
+        return NO_HOOKS_SETTINGS
+    return json.dumps({'disableAllHooks': True, 'env': {'CLAUDE_CODE_EFFORT_LEVEL': job.effort}})
 
 
 def expected_session_id(job: ClaudeJob) -> UUID | None:
@@ -52,7 +61,7 @@ def build_command(job: ClaudeJob, *, mcp_config: Path | None, claude_bin: str = 
         job.tools.permission_mode,
         '--strict-mcp-config',
         '--settings',
-        NO_HOOKS_SETTINGS,
+        flag_settings(job),
     ]
     session = job.session
     if session.mode == 'new':

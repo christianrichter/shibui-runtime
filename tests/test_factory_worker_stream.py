@@ -1,9 +1,11 @@
-"""Worker R16 and R17 at the parser: the lines, the events, the init event's session ID."""
+"""Worker R16 and R17 at the parser: the lines, the events, the init event's session ID; R19 and R20 at
+stream.jsonl."""
 
 from __future__ import annotations
 
 import asyncio
 import json
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -11,6 +13,7 @@ import pytest
 
 from shibui_runtime.factory.worker.stream import MAX_WARNINGS
 from shibui_runtime.factory.worker.stream import OversizedLine
+from shibui_runtime.factory.worker.stream import StreamLog
 from shibui_runtime.factory.worker.stream import StreamParser
 from shibui_runtime.factory.worker.stream import read_lines
 from tests.factory_fakes import LONG_TOKEN
@@ -172,3 +175,93 @@ async def test_a_skipped_line_is_redacted_before_it_is_cut() -> None:
     parser = StreamParser(Collect(), uuid4(), secrets=(token,))
     await parser.feed(b'z' * 185 + token.encode())
     assert parser.state.warnings == [f'stdout line 1 skipped, not JSON: {"z" * 185}***']
+
+
+# --- stream.jsonl: a token in a content block's deltas (R19, R20) ---
+
+SECRET = 'ghp_abcdefghij0123456789'  # noqa: S105 (a fake)
+DELTA_FIELDS = {'text_delta': 'text', 'thinking_delta': 'thinking', 'input_json_delta': 'partial_json'}
+
+
+def stream_event(inner: dict[str, Any], parent: str | None = None) -> bytes:
+    event = {'type': 'stream_event', 'event': inner, 'session_id': 's', 'parent_tool_use_id': parent}
+    return json.dumps(event, separators=(',', ':')).encode()
+
+
+def delta(index: int, text: str, kind: str = 'text_delta', parent: str | None = None) -> bytes:
+    inner = {'type': 'content_block_delta', 'index': index, 'delta': {'type': kind, DELTA_FIELDS[kind]: text}}
+    return stream_event(inner, parent)
+
+
+def block_start(index: int) -> bytes:
+    return stream_event({'type': 'content_block_start', 'index': index, 'content_block': {'type': 'text', 'text': ''}})
+
+
+def written(log: StreamLog, tmp_path: Path) -> list[bytes]:
+    path = tmp_path / 'stream.jsonl'
+    log.write(path)
+    lines = path.read_bytes().splitlines()
+    assert log.size == sum(len(line) + 1 for line in lines)
+    return lines
+
+
+def block_text(lines: list[bytes], index: int, parent: str | None = None) -> str:
+    """The joined delta text of one block, as a reader of stream.jsonl would rebuild it."""
+    text = ''
+    for line in lines:
+        event = json.loads(line)
+        inner = event['event']
+        if inner['type'] == 'content_block_delta' and (inner['index'], event['parent_tool_use_id']) == (index, parent):
+            text += inner['delta'][DELTA_FIELDS[inner['delta']['type']]]
+    return text
+
+
+@pytest.mark.parametrize('kind', list(DELTA_FIELDS))
+def test_a_token_in_pieces_over_a_blocks_deltas_is_redacted(tmp_path: Path, kind: str) -> None:
+    """The model writes a token, streamed in three pieces; the other blocks' deltas and lines stay as read."""
+    log = StreamLog((SECRET, 'another-token'))
+    lines = [
+        block_start(1),
+        delta(1, 'git clone https://x-access-token:ghp_abc', kind),
+        delta(1, 'defghij0123', kind, parent='toolu_1'),  # a subagent's block with the same index, in between
+        delta(0, 'ghp_abc'),  # another block, in between
+        delta(1, 'defghij0123', kind),
+        delta(1, '456789@github.com/x and on', kind),
+    ]
+    for line in lines:
+        log.add(line)
+    out = written(log, tmp_path)
+    assert block_text(out, 1) == 'git clone https://x-access-token:***@github.com/x and on'
+    pieces = [json.loads(line)['event']['delta'][DELTA_FIELDS[kind]] for line in out[4:6]]
+    assert pieces == ['', '@github.com/x and on']
+    assert (out[0], out[2], out[3]) == (lines[0], lines[2], lines[3])
+    assert [i for i, line in enumerate(out) if b'defghij' in line or b'456789' in line] == [2]
+
+
+def test_the_cut_keeps_no_rest_of_a_token_whose_start_it_dropped(tmp_path: Path) -> None:
+    """The first piece's line is cut before the last piece arrives: the pieces still kept are emptied."""
+    first, middle, last = delta(1, 'a long first piece, ghp_abcdefg'), delta(1, 'hij012345'), delta(1, '6789 end')
+    log = StreamLog((SECRET,), keep=len(middle) + len(last) + 2)
+    for line in (first, middle, last):
+        log.add(line)
+    out = written(log, tmp_path)
+    assert len(out) == 2
+    assert block_text(out, 1) == ' end'
+
+
+def test_a_block_keeps_one_character_less_than_the_longest_token(tmp_path: Path) -> None:
+    """The longest token's first and last characters come alone, around a piece of all the others: the pieces kept
+    before the last one must hold one character less than the longest token, whatever the shorter tokens are."""
+    log = StreamLog(('another-token', SECRET))
+    for line in (delta(1, 'x g'), delta(1, SECRET[1:-1]), delta(1, SECRET[-1] + ' y')):
+        log.add(line)
+    assert block_text(written(log, tmp_path), 1) == 'x *** y'
+
+
+def test_a_new_block_starts_a_new_text(tmp_path: Path) -> None:
+    """A token's start at the end of one block and its rest at the start of the next aren't a token."""
+    log = StreamLog((SECRET,))
+    lines = [delta(1, 'x ghp_abcdefghij'), block_start(1), delta(1, '0123456789 y')]
+    for line in lines:
+        log.add(line)
+    assert written(log, tmp_path) == lines

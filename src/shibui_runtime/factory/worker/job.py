@@ -43,6 +43,7 @@ from shibui_runtime.factory.worker.repo import repo_dir
 from shibui_runtime.factory.worker.storage import Storage
 from shibui_runtime.factory.worker.storage import StorageError
 from shibui_runtime.factory.worker.stream import OversizedLine
+from shibui_runtime.factory.worker.stream import StreamLog
 from shibui_runtime.factory.worker.stream import StreamParser
 
 log = logging.getLogger(__name__)
@@ -57,7 +58,7 @@ EXIT_BROKER = 4  # the broker didn't confirm `started` or the final message
 STARTED_CONFIRM_S = 30.0  # R7
 FINAL_PUBLISH_S = 300.0  # R21
 
-ARTIFACTS = ('prompt.md', 'context.json', 'result.json', 'stderr.log')  # R20
+ARTIFACTS = ('prompt.md', 'context.json', 'result.json', 'stderr.log', 'stream.jsonl')  # R20
 
 
 @dataclass(frozen=True)
@@ -120,6 +121,7 @@ class JobRun:
             job.session.source_session_id if job.session.mode == 'fork' else None,
             secrets=self.secrets,
         )
+        self.stream_log = StreamLog(self.secrets)
         self.stderr: bytes | None = None  # None: claude never ran
         self.scratch = paths.scratch or Path(tempfile.mkdtemp(prefix=f'factory-{job.job_id}-'))
 
@@ -164,6 +166,8 @@ class JobRun:
     # --- run: R14 to R19 ---
 
     async def on_line(self, line: bytes | OversizedLine, control: Control) -> None:
+        if isinstance(line, bytes):
+            self.stream_log.add(line)
         had_result = self.parser.state.result is not None
         await self.parser.feed(line)
         if self.parser.state.session_mismatch and not control.stop_requested.is_set():
@@ -224,6 +228,9 @@ class JobRun:
         if self.stderr is not None:
             files.append(out / 'stderr.log')
             files[-1].write_text(redact(self.stderr.decode(errors='replace'), self.secrets))
+        if self.stderr is not None or self.stream_log.lines:  # the lines read before a crash, too
+            files.append(out / 'stream.jsonl')
+            self.stream_log.write(files[-1])
         return files
 
     async def upload(self) -> tuple[list[str], list[str]]:

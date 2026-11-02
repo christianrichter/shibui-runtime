@@ -93,6 +93,32 @@ def test_detail_carries_subtype_exit_code_and_the_end_of_stderr() -> None:
     assert len(tail) == 2000
 
 
+@pytest.mark.parametrize(
+    ('result', 'reason'),
+    [
+        (result_event(SID, structured_output=None, result='The bounds contradict each other.'), 'no_structured_output'),
+        (
+            result_event(SID, structured_output={'code_word': 7}, result='The bounds contradict each other.'),
+            'invalid_result',
+        ),
+    ],
+    ids=['no-structured-output', 'invalid-result'],
+)
+def test_a_failed_success_carries_the_result_text(result: dict, reason: str) -> None:
+    """R19, O1: a schema the model can't satisfy ends with `success` and no structured_output (I5); the text says why."""
+    o = decide(result, result_schema=RESULT_SCHEMA, stopped_at_limit=False, exit_code=0, stderr='')
+    assert o.reason == reason
+    assert 'result: The bounds contradict each other.' in o.detail
+
+
+def test_a_finished_job_carries_no_result_text() -> None:
+    o = decide(
+        result_event(SID, result='Done.'), result_schema=RESULT_SCHEMA, stopped_at_limit=False, exit_code=0, stderr=''
+    )
+    assert o.finished
+    assert 'Done.' not in o.detail
+
+
 def test_invalid_result_names_the_problem() -> None:
     o = decide(
         result_event(SID, structured_output={'code_word': 7}),

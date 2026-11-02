@@ -58,8 +58,8 @@ def decide(
 ) -> Outcome:
     """R19, in its order; R17's session mismatch fails the job whatever the result says.
 
-    `detail` carries the subtype, the exit code, the result's text when the run didn't succeed, and the end of stderr,
-    the `secrets` redacted before the texts are cut.
+    `detail` carries the subtype, the exit code, the result's text when the job fails, and the end of stderr, the
+    `secrets` redacted before the texts are cut.
     """
     subtype = result.get('subtype') if result else None
     structured = result.get('structured_output') if result else None
@@ -67,11 +67,12 @@ def decide(
     if stopped_at_limit:
         context.append('stopped at the time limit')
     text = result.get('result') if result else None
-    if isinstance(text, str) and text and (subtype != 'success' or bool(result and result.get('is_error'))):
-        context.append(f'result: {redact(text, secrets)[:DETAIL_TEXT]}')
+    # every failure, a `success` without a valid structured_output too: a schema the model can't satisfy ends that
+    # way, and the text says why (O1, I5)
+    failure_text = [f'result: {redact(text, secrets)[:DETAIL_TEXT]}'] if isinstance(text, str) and text else []
 
     def failed(reason: FailureReason, first: str | None = None) -> Outcome:
-        detail = '; '.join(([first] if first else []) + context)
+        detail = '; '.join(([first] if first else []) + context + failure_text)
         tail = redact(stderr.strip(), secrets)[-DETAIL_STDERR:]
         return Outcome(reason, None, f'{detail}\nstderr: {tail}' if tail else detail)
 

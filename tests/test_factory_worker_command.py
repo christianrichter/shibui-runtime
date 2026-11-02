@@ -81,6 +81,9 @@ def test_tool_policy_limits_model_and_effort(tmp_path: Path) -> None:
     cmd = build_command(job, mcp_config=mcp)
     expected_base = list(BASE)
     expected_base[expected_base.index('default')] = 'acceptEdits'
+    # D16: the image's CLAUDE_CODE_EFFORT_LEVEL outranks --effort, so the flag settings carry the job's level too
+    effort_settings = {'disableAllHooks': True, 'env': {'CLAUDE_CODE_EFFORT_LEVEL': 'medium'}}
+    expected_base[expected_base.index(NO_HOOKS_SETTINGS)] = json.dumps(effort_settings)
     assert cmd == [
         *expected_base,
         '--session-id',
@@ -125,6 +128,7 @@ def test_empty_lists_add_no_options() -> None:
     cmd = build_command(make_job(), mcp_config=None)
     for option in ('--allowedTools', '--disallowedTools', '--max-turns', '--max-budget-usd', '--model', '--effort'):
         assert option not in cmd
+    assert json.loads(cmd[cmd.index('--settings') + 1]) == {'disableAllHooks': True}  # the image's effort holds
     assert '--mcp-config' not in cmd
     assert '--dangerously-skip-permissions' not in cmd
 
