@@ -182,8 +182,9 @@ is marked lost. There is no router, no guard and no playbook yet; M3 adds them h
 
 - M3's part: the router and its `decisions`, the guards and the per-task limits, playbooks and templates, the retry of a
   lost job (DESIGN.md "Acknowledgements and leases"), stopping a running job on a cancel.
-- A RabbitMQ container that is recreated: Compose gives it no volume, so its queued jobs are gone, while their rows stay
-  `queued` and published. Restarting the container keeps them.
+- A RabbitMQ volume that is removed: its queued jobs are gone, while their rows stay `queued` and published. A
+  recreated container keeps them: its fixed hostname finds its node's data, on the named volume `factory-rabbitmq`
+  ([api](api.md) R22, D13).
 
 ## Open checks
 

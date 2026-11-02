@@ -98,9 +98,9 @@ M2's first migration creates them. Each holds at least:
 
 ### Compose
 
-- **R16** The Compose service `postgres` (`postgres:16`) has the volume `factory-pgdata`, the database, user and
-  password `factory`, the host port `127.0.0.1:5433`, and a health check (`pg_isready`) that the API and the
-  orchestrator wait on. Before its first run, the implementing session removes the stopped container
+- **R16** The Compose service `postgres` (`postgres:16`) has the volume named `factory-pgdata` ([api](api.md) D13),
+  the database, user and password `factory`, the host port `127.0.0.1:5433`, and a health check (`pg_isready`) that the
+  API and the orchestrator wait on. Before its first run, the implementing session removes the stopped container
   `docker-postgres-1` and the volume `docker_pgdata` (D5).
 
 ## Not in scope

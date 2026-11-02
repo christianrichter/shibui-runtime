@@ -51,10 +51,14 @@ only counts: each worker takes its message itself (DESIGN.md "Starter"). It is t
   `/home/richter/work/shibui/runtime/docker/docker-compose.yml`).
 - **R2** At each poll it reads the jobs queue's `messages_ready` from RabbitMQ's management API. A queue that doesn't
   exist counts 0; a management API that doesn't answer starts nothing, is logged, and is asked again at the next poll.
-- **R3** The workers it counts are the running containers of the Compose service `factory-worker`, found by Compose's
-  labels, whoever started them; the starting ones are those it started itself less than 60 seconds ago whose `docker
-  compose run` hasn't returned (D3: a worker that has exited no longer waits for a message). It starts
-  `min(ready − starting, max − running)` containers, or none when that is below 1.
+- **R3** The workers it counts are the running containers of the Compose service `factory-worker` of the project Compose
+  names for the compose file, as it names each `docker compose run`'s (`factory`, [api](api.md) D13), asked with `docker
+  compose config` without the services' env files (`.env.docker`; the project's `.env`, if there is one, is read, as
+  `run` reads it) and kept once Compose has named it. The workers are found by Compose's labels, whoever started them;
+  the starting ones are those it started itself less than 60 seconds ago whose `docker compose run` hasn't returned (D3:
+  a worker that has exited no longer waits for a message). It starts `min(ready − starting, max − running)` containers,
+  or none when that is below 1. A `docker compose config` that fails or names no project, or a listing that fails,
+  starts nothing that poll, is logged, and is asked again at the next poll.
 - **R4** A worker is started with `docker compose -f <FACTORY_COMPOSE_FILE> run --rm --no-deps --name
   factory-worker-<8 random hex digits> factory-worker`, so the starter knows each container's name.
   `--no-deps` keeps the starter from starting or recreating any other service, such as `rabbitmq` (D4).
@@ -103,8 +107,10 @@ Offline, in CI, with a fake Docker and a stubbed management API:
 - **A2** R6's pause after an exit with 3; R7's stop at the deadline; R8's takeover and the removal of exited
   containers.
 - **A3** R2: a missing queue counts 0; a management API that doesn't answer starts nothing.
-- **A4** R4's command line, exactly. The Compose file (a test reads `docker/docker-compose.yml`): only `starter` mounts
-  the socket; `factory-worker` has the profile `worker`, no socket and no `DATABASE_URL` (worker R25).
+- **A4** R4's command line, exactly; R3's project from `docker compose config`, kept once Compose has named it; a
+  failure or an answer without a name raised, nothing kept; a failing listing starts nothing and is logged. The Compose
+  file (a test reads `docker/docker-compose.yml`): only `starter` mounts the socket; `factory-worker` has the profile
+  `worker`, no socket and no `DATABASE_URL` (worker R25).
 
 Integration runs with Haiku, in Compose:
 

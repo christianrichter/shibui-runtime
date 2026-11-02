@@ -11,7 +11,6 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC
 from datetime import datetime
-from pathlib import Path
 from typing import Protocol
 
 log = logging.getLogger(__name__)
@@ -56,9 +55,10 @@ def run_command(compose_file: str, name: str) -> list[str]:
     return ['docker', 'compose', '-f', compose_file, 'run', '--rm', '--no-deps', '--name', name, SERVICE]
 
 
-def project_name(compose_file: str) -> str:
-    """Compose's default project name: the compose file's directory name, lower case, [a-z0-9_-] only."""
-    return re.sub(r'[^a-z0-9_-]', '', Path(compose_file).parent.name.lower())
+def config_command(compose_file: str) -> list[str]:
+    """R3: Compose's own view of the file, for the project's name. `--no-env-resolution` leaves out the services' env
+    files (`.env.docker`, the worker's secrets); the project's `.env`, if there is one, is read, as `run` reads it."""
+    return ['docker', 'compose', '-f', compose_file, 'config', '--no-env-resolution', '--format', 'json']
 
 
 def parse_time(value: str) -> datetime | None:
@@ -72,8 +72,26 @@ def parse_time(value: str) -> datetime | None:
 class DockerCli:
     def __init__(self, compose_file: str, project: str | None = None, *, timeout_s: float = DOCKER_TIMEOUT_S) -> None:
         self.compose_file = compose_file
-        self.project = project or project_name(compose_file)
+        self._project = project or None
         self.timeout_s = timeout_s
+
+    async def project(self) -> str:
+        """R3: the project whose workers it counts, as Compose names it for the compose file, the same way it names
+        the project of each `docker compose run` (`COMPOSE_PROJECT_NAME`, else the file's top-level `name`, `factory`,
+        api D13, else the directory), kept once Compose has named it. A failing `config`, or an answer that names no
+        project, raises and keeps nothing, so the poll that asked logs it and starts nothing, and the next poll asks
+        again."""
+        if self._project is None:
+            out = await self._run(*config_command(self.compose_file))
+            try:
+                answer = json.loads(out)
+            except ValueError:
+                raise RuntimeError(f'`docker compose config` printed no JSON: {out[:200]!r}') from None
+            name = answer.get('name') if isinstance(answer, dict) else None
+            if not isinstance(name, str) or not name:
+                raise RuntimeError(f'`docker compose config` of {self.compose_file} names no project')
+            self._project = name
+        return self._project
 
     async def _exec(self, *args: str) -> tuple[int, str, str]:
         """A Docker CLI call within `timeout_s`: one that hangs (a wedged dockerd, a container that can't be killed)
@@ -108,7 +126,7 @@ class DockerCli:
                 '--quiet',
                 '--no-trunc',
                 '--filter',
-                f'label=com.docker.compose.project={self.project}',
+                f'label=com.docker.compose.project={await self.project()}',
                 '--filter',
                 f'label=com.docker.compose.service={SERVICE}',
             )
