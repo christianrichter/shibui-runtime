@@ -3,16 +3,16 @@
 - **Milestone:** M1, Linear GAM-212.
 - **Status:** implemented, Nov 2 2026; O1 to O8 answered by the integration runs the same day. The draft of that day
   was checked by a fresh session, its findings fixed.
-- **Code:** `src/shibui_runtime/factory/worker/` (it ported the old pipeline's stream parsing, `server/claude.py`), the
-  dev tool `src/shibui_runtime/factory/devtool.py`, and `src/shibui_runtime/factory/topology.py` (contracts R1 to R3's
-  declarations, shared with M2). Contracts: [contracts.md](contracts.md).
+- **Code:** `src/shibui_runtime/factory/worker/` (it ported the old pipeline's stream parsing, `server/claude.py`) and
+  `src/shibui_runtime/factory/topology.py` (contracts R1 to R3's declarations, shared with M2). The dev tool of R26
+  (`devtool.py`) was replaced by `srt` in M2 ([clients](clients.md) D1). Contracts: [contracts.md](contracts.md).
 
 ## The task
 
 The worker runs one job spec in one container and exits. It takes the spec from `factory.jobs.<pool>`, checks out the
 repo, restores the session it continues, runs Claude Code headless with the job's result schema, streams what happens,
 uploads the session and the job's files to S3, and reports the result. It keeps nothing: no mounts, no memory, no
-database. Until the API and the orchestrator exist (M2), a dev tool starts jobs and shows what they do.
+database. In M1 a dev tool started jobs and showed what they do; since M2 the orchestrator does, and `srt` shows them.
 
 ## Decisions
 
@@ -111,8 +111,10 @@ database. Until the API and the orchestrator exist (M2), a dev tool starts jobs 
 - **R11** The prompt is the spec's `prompt`, or the S3 object at `prompt_key`.
 - **R12** For `resume` and `fork`, the source session is restored: `sessions/<source>.jsonl`, and every object under
   `sessions/<source>/`, downloaded to `~/.claude/projects/<project_dir_name(repo path)>/`. A missing transcript:
-  `failed` with reason `session_restore`. That is enough for a resume in a fresh container (O2); the directory holds
-  what the session made, such as its subagents' transcripts (`<id>/subagents/`, I6b).
+  `failed` with reason `session_restore`; any other storage error of the restore: `failed` with reason `setup`, since
+  the orchestrator passes over a session found missing ([orchestrator](orchestrator.md) R8, R8a; changed in M2). That
+  is enough for a resume in a fresh container (O2); the directory holds what the session made, such as its subagents'
+  transcripts (`<id>/subagents/`, I6b).
 - **R13** The artifact `context.json` records the repo, the ref and the commit it resolved to, the Claude Code version
   and the worker's name.
 
@@ -233,9 +235,11 @@ database. Until the API and the orchestrator exist (M2), a dev tool starts jobs 
   profile (D17); the repo holds no policy file and no commands for them. A change to them, and the resources of later
   environments, are Christian's or need his go, until gamble-infra's Terraform project manages them.
 
-### The dev tool (until M2)
+### The dev tool (M1; replaced in M2)
 
-- **R26** `python -m shibui_runtime.factory.devtool`:
+- **R26** Replaced by [clients.md](clients.md) (D1, R9): `srt` and the orchestrator came in one MR, which deleted
+  `devtool.py` and its tests; `srt session pull` took over its `session pull`. What it did in M1,
+  `python -m shibui_runtime.factory.devtool`:
   - `submit <job.json> [--follow] [--run]` publishes a job spec, filling in missing IDs (`job_id`, `task_id`, and
     `session_id` for a `new` session), `attempt` (1) and `created_at`. With
     `--follow` it binds its own queue to `factory.events` for the task (`task.<task id>.#`) before it publishes, then

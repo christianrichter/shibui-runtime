@@ -18,7 +18,16 @@ dependencies = [
     "pydantic==2.13.4",
     "boto3==1.43.123",
     "jsonschema==4.26.0",
+    "fastapi==0.162.0",
+    "uvicorn==0.54.0",
+    "asyncpg==0.32.0",
+    "httpx==0.28.1",
+    "textual==8.2.8",
 ]
+
+# clients R1: installed on the host with `uv tool install` from the checkout
+[project.scripts]
+srt = "shibui_runtime.factory.client.cli:main"
 
 [dependency-groups]
 dev = [
@@ -27,6 +36,7 @@ dev = [
     "pytest-cov==7.0.0",
     "ruff==0.15.2",
     "mypy==1.19.1",
+    "pyyaml==6.0.3",
 ]
 
 # the uv of the CI builder image (disco-builder) and of the Dockerfile; a floor, so a newer local uv works
@@ -53,6 +63,8 @@ select = [
     "PT",   # flake8-pytest-style
     "RUF",  # ruff-specific rules
 ]
+# the spec's own sign: the lease is 5 × heartbeat_s, and so says the question of orchestrator R13
+allowed-confusables = ["×"]
 ignore = [
     "E501",    # line too long
     "ANN401",  # dynamically typed expressions (Any)
@@ -85,7 +97,7 @@ explicit_package_bases = true
 exclude = ["build/", "dist/"]
 
 [[tool.mypy.overrides]]
-module = ["aio_pika.*", "aiormq.*", "pamqp.*", "boto3.*", "botocore.*", "jsonschema.*"]
+module = ["aio_pika.*", "aiormq.*", "pamqp.*", "boto3.*", "botocore.*", "jsonschema.*", "asyncpg.*"]
 ignore_missing_imports = true
 
 # Pytest configuration

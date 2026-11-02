@@ -157,6 +157,7 @@ class FakeS3:
         self.objects: dict[str, bytes] = dict(objects or {})
         self.head_fails = False
         self.failing_uploads: set[str] = set()
+        self.failing_downloads: set[str] = set()  # keys whose download fails with a 500
         self.calls: list[tuple[str, ...]] = []
 
     def head_bucket(self, Bucket: str) -> dict:  # noqa: N803 (boto3's names)
@@ -173,6 +174,8 @@ class FakeS3:
 
     def download_file(self, bucket: str, key: str, filename: str) -> None:
         self.calls.append(('download_file', key, filename))
+        if key in self.failing_downloads:
+            raise FakeS3Error('500')
         if key not in self.objects:
             raise FakeS3Error('404')
         Path(filename).write_bytes(self.objects[key])

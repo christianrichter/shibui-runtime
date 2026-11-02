@@ -1,0 +1,328 @@
+"""`srt`, the factory's command line (docs/specs/clients.md R1 to R4): an HTTP and SSE client of the API.
+
+    srt tasks [--state <state>]...
+    srt show <id>
+    srt submit [<repo> <prompt>] [--template <file>] [--ref <ref>] [--follow]
+    srt follow <id> [--forever]
+    srt reply <id> <text> [--follow]          (`-` reads the text from stdin)
+    srt approve <id> [<text>] | srt reject <id> [<text>] | srt cancel <id> [<reason>]
+    srt queues
+    srt session pull <session id> <repo>
+    srt tui
+
+Exit codes (R4): 0 done; 1 the API or the orchestrator refused; 2 a usage error; 3 the API doesn't answer, or answers
+500 or above; 4 a reply not taken within 30 seconds; for a command that follows a task: 5 failed, 6 cancelled,
+7 waiting.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import contextlib
+import json
+import os
+import sys
+import time
+from collections.abc import Awaitable
+from collections.abc import Callable
+from datetime import UTC
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+from typing import TextIO
+from uuid import UUID
+
+from shibui_runtime.factory import contracts as c
+from shibui_runtime.factory.client.api import ApiClient
+from shibui_runtime.factory.client.api import ApiError
+from shibui_runtime.factory.client.api import ApiUnavailableError
+from shibui_runtime.factory.client.api import ResolveError
+from shibui_runtime.factory.client.follow import RECONNECT_S
+from shibui_runtime.factory.client.follow import Printer
+from shibui_runtime.factory.client.follow import follow
+from shibui_runtime.factory.client.follow import short
+from shibui_runtime.factory.client.follow import show_lines
+from shibui_runtime.factory.client.template import default_template
+
+EXIT_OK = 0
+EXIT_REFUSED = 1
+EXIT_USAGE = 2
+EXIT_UNAVAILABLE = 3
+EXIT_NOT_TAKEN = 4
+REPLY_WAIT_S = 30.0  # R2: `reply --follow` waits up to 30 s for its message's job
+AWS_PROFILE = 'richter'  # clients D2: the host's profile, not the workers' identity
+WORK_ROOT = '/home/richter/work/shibui'
+STATES = ('running', 'waiting', 'done', 'failed', 'cancelled')
+
+
+class UsageError(Exception):
+    pass
+
+
+def age(created_at: str) -> str:
+    seconds = (datetime.now(UTC) - datetime.fromisoformat(created_at)).total_seconds()
+    if seconds < 60:
+        return f'{seconds:.0f}s ago'
+    if seconds < 3600:
+        return f'{seconds / 60:.0f}m ago'
+    if seconds < 86400:
+        return f'{seconds / 3600:.0f}h ago'
+    return f'{seconds / 86400:.0f}d ago'
+
+
+class Cli:
+    def __init__(
+        self,
+        api: ApiClient,
+        out: TextIO,
+        stdin: TextIO,
+        sleep: Callable[[float], Awaitable[None]],
+        reconnect_s: float = RECONNECT_S,
+    ) -> None:
+        self.api = api
+        self.out = out
+        self.stdin = stdin
+        self.sleep = sleep
+        self.reconnect_s = reconnect_s
+        self.printer = Printer(out)
+
+    def say(self, text: str) -> None:
+        self.out.write(text + '\n')
+        self.out.flush()
+
+    async def tasks(self, args: argparse.Namespace) -> int:
+        for task in await self.api.tasks(states=args.state, limit=args.limit):
+            line = f'{short(task["id"])}  {task["state"]:<9}  {task["repo"]:<10}  {age(task["created_at"]):>8}  '
+            line += f'${task["cost_usd"]:.4f}'
+            if task['state'] == 'waiting' and task.get('question'):
+                line += f'  {task["question"]}'
+            self.say(line)
+        return EXIT_OK
+
+    async def show(self, args: argparse.Namespace) -> int:
+        task = await self.api.task(await self.api.resolve(args.id))
+        for line in show_lines(task):
+            self.say(line)
+        return EXIT_OK
+
+    def template(self, args: argparse.Namespace) -> dict[str, Any]:
+        """R2: a template file (any template field, api R4) or the default template (D5); the arguments override."""
+        if args.template:
+            try:
+                template = json.loads(Path(args.template).read_text())
+            except (OSError, ValueError) as e:
+                raise UsageError(f'the template {args.template}: {e}') from e
+            if not isinstance(template, dict):
+                raise UsageError(f'the template {args.template} is not a JSON object')
+        elif args.repo is None:
+            raise UsageError('srt submit needs <repo> <prompt>, or --template <file>')
+        else:
+            template = default_template(args.repo, args.prompt)
+        if args.repo is not None:
+            template['repo'] = args.repo
+        if args.prompt is not None:
+            template['prompt'] = args.prompt
+        if args.ref:
+            template['ref'] = args.ref
+        return template
+
+    async def submit(self, args: argparse.Namespace) -> int:
+        if args.repo is not None and args.prompt is None:
+            raise UsageError('srt submit <repo> <prompt>: the prompt is missing')
+        task_id = await self.api.submit(self.template(args))
+        self.say(str(task_id))
+        if not args.follow:
+            return EXIT_OK
+        # the API creates a task `running`: a state that shows it ended came after the orchestrator or a cancel
+        return await follow(self.api, task_id, self.printer, reconnect_s=self.reconnect_s, sleep=self.sleep)
+
+    async def follow(self, args: argparse.Namespace) -> int:
+        task_id = await self.api.resolve(args.id)
+        return await follow(
+            self.api, task_id, self.printer, forever=args.forever, reconnect_s=self.reconnect_s, sleep=self.sleep
+        )
+
+    async def reply(self, args: argparse.Namespace) -> int:
+        task_id = await self.api.resolve(args.id)
+        text = self.stdin.read() if args.text == '-' else args.text
+        message_id = await self.api.reply(task_id, text)
+        self.say(f'reply {message_id}')
+        if not args.follow:
+            return EXIT_OK
+        # R2: the reply may not have reached the orchestrator yet: wait until its message records a job
+        deadline = time.monotonic() + REPLY_WAIT_S
+        while True:
+            task = await self.api.task(task_id)
+            message = next((m for m in task['messages'] if m['id'] == str(message_id)), None)
+            if message is not None and message.get('refused'):
+                self.say(f'the orchestrator refused the reply: task {short(task_id)} is {task["state"]}')
+                return EXIT_REFUSED
+            if message is not None and message.get('job_id'):
+                self.say(f'job {short(message["job_id"])}')
+                return await follow(self.api, task_id, self.printer, reconnect_s=self.reconnect_s, sleep=self.sleep)
+            if time.monotonic() >= deadline:
+                self.say(f'the reply has no job after {REPLY_WAIT_S:.0f} s: it may still run (is the orchestrator up?)')
+                return EXIT_NOT_TAKEN
+            await self.sleep(1.0)
+
+    async def approve(self, args: argparse.Namespace) -> int:
+        message_id = await self.api.approve(await self.api.resolve(args.id), args.command == 'approve', args.text or '')
+        self.say(f'{args.command} {message_id}')
+        return EXIT_OK
+
+    async def cancel(self, args: argparse.Namespace) -> int:
+        message_id = await self.api.cancel(await self.api.resolve(args.id), args.reason)
+        self.say(f'cancel {message_id}')
+        return EXIT_OK
+
+    async def queues(self, args: argparse.Namespace) -> int:
+        for queue in (await self.api.queues())['queues']:
+            if not queue['exists']:
+                self.say(f'{queue["name"]}: does not exist')
+                continue
+            self.say(
+                f'{queue["name"]}: {queue["messages_ready"]} ready, {queue["messages_unacknowledged"]} unacknowledged, '
+                f'{queue["consumers"]} consumer(s)'
+            )
+        return EXIT_OK
+
+    async def session_pull(self, args: argparse.Namespace) -> int:
+        """worker R26's, unchanged: the transcript where `claude -r <id>` finds it on the host (clients D2)."""
+        from shibui_runtime.factory.worker.storage import Storage
+        from shibui_runtime.factory.worker.storage import s3_client
+
+        if not args.bucket:
+            raise UsageError('no bucket: pass --bucket or set FACTORY_S3_BUCKET')
+        try:
+            session_id = UUID(args.session_id)
+        except ValueError as e:
+            raise UsageError(f'not a session ID: {args.session_id}') from e
+        project_dir = Path.home() / '.claude' / 'projects' / c.project_dir_name(f'{WORK_ROOT}/{args.repo}')
+        storage = Storage(s3_client(args.region, profile=args.profile), args.bucket)
+        for path in await storage.restore_session(session_id, project_dir):
+            self.say(str(path))
+        self.say(f'open it with: cd {WORK_ROOT}/{args.repo} && claude -r {session_id}')
+        return EXIT_OK
+
+
+def task_limit(value: str) -> int:
+    """api R7's limit: a value outside it is a usage error (R4: exit 2), not the API's 422."""
+    number = int(value)
+    if not 1 <= number <= 500:
+        raise argparse.ArgumentTypeError(f'{number} is not from 1 to 500')
+    return number
+
+
+def parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog='srt', description='The software factory from the command line.')
+    p.add_argument('--api-url', default=None, help='default: FACTORY_API_URL, or http://127.0.0.1:8000')
+    sub = p.add_subparsers(dest='command', required=True)
+
+    tasks = sub.add_parser('tasks', help='a line per task, newest first')
+    tasks.add_argument('--state', action='append', choices=STATES)
+    tasks.add_argument('--limit', type=task_limit, default=50, help='from 1 to 500 (default 50)')
+
+    show = sub.add_parser('show', help="a task's timeline")
+    show.add_argument('id', help='a task ID or a unique prefix')
+
+    submit = sub.add_parser('submit', help='a new task, from a template file or the default template')
+    submit.add_argument('repo', nargs='?')
+    submit.add_argument('prompt', nargs='?')
+    submit.add_argument('--template', help='a JSON file with template fields')
+    submit.add_argument('--ref')
+    submit.add_argument('--follow', action='store_true')
+
+    follow_ = sub.add_parser('follow', help="a task's stream, until it leaves running")
+    follow_.add_argument('id')
+    follow_.add_argument('--forever', action='store_true')
+
+    reply = sub.add_parser('reply', help='reply to a task (- reads stdin)')
+    reply.add_argument('id')
+    reply.add_argument('text')
+    reply.add_argument('--follow', action='store_true')
+
+    for name in ('approve', 'reject'):
+        approve = sub.add_parser(name, help=f'{name} what the task waits for')
+        approve.add_argument('id')
+        approve.add_argument('text', nargs='?')
+
+    cancel = sub.add_parser('cancel', help='cancel a task')
+    cancel.add_argument('id')
+    cancel.add_argument('reason', nargs='?')
+
+    sub.add_parser('queues', help='the queue depths')
+
+    session = sub.add_parser('session', help='sessions in S3')
+    session_sub = session.add_subparsers(dest='session_command', required=True)
+    pull = session_sub.add_parser('pull', help='download a session so `claude -r <id>` opens it on the host')
+    pull.add_argument('session_id')
+    pull.add_argument('repo', help='the repo the session ran in')
+    pull.add_argument('--bucket', default=os.environ.get('FACTORY_S3_BUCKET'))
+    pull.add_argument('--profile', default=AWS_PROFILE)
+    pull.add_argument('--region', default=os.environ.get('AWS_REGION', 'eu-central-1'))
+
+    sub.add_parser('tui', help='the interactive view')
+    return p
+
+
+async def run(
+    argv: list[str],
+    *,
+    api: ApiClient | None = None,
+    out: TextIO = sys.stdout,
+    err: TextIO = sys.stderr,
+    stdin: TextIO = sys.stdin,
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    reconnect_s: float = RECONNECT_S,
+) -> int:
+    try:
+        args = parser().parse_args(argv)
+    except SystemExit as e:
+        return EXIT_OK if e.code == 0 else EXIT_USAGE
+    client = api or ApiClient(args.api_url)
+    cli = Cli(client, out, stdin, sleep, reconnect_s)
+    commands: dict[str, Callable[[argparse.Namespace], Awaitable[int]]] = {
+        'tasks': cli.tasks,
+        'show': cli.show,
+        'submit': cli.submit,
+        'follow': cli.follow,
+        'reply': cli.reply,
+        'approve': cli.approve,
+        'reject': cli.approve,
+        'cancel': cli.cancel,
+        'queues': cli.queues,
+        'session': cli.session_pull,
+    }
+    try:
+        return await commands[args.command](args)
+    except UsageError as e:
+        err.write(f'srt: {e}\n')
+        return EXIT_USAGE
+    except ResolveError as e:
+        err.write(f'srt: {e}\n')
+        return EXIT_USAGE
+    except ApiError as e:
+        err.write(f'srt: the API refused ({e.status}): {e.detail}\n')
+        return EXIT_REFUSED
+    except ApiUnavailableError as e:
+        err.write(f'srt: {e}\n')
+        return EXIT_UNAVAILABLE
+    finally:
+        if api is None:
+            await client.close()
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    try:
+        args = parser().parse_args(argv)
+    except SystemExit as e:
+        return EXIT_OK if e.code == 0 else EXIT_USAGE
+    if args.command == 'tui':  # R5; Textual is imported only here
+        from shibui_runtime.factory.client.tui.app import run_tui
+
+        return run_tui(args.api_url)
+    with contextlib.suppress(KeyboardInterrupt):
+        return asyncio.run(run(argv))
+    return 130

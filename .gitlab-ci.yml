@@ -23,7 +23,7 @@ test:
         coverage_format: cobertura
         path: reports/coverage.xml
 
-# The worker image. Its uv cache clones and the plugin need the masked project variables GITHUB_TOKEN and GITLAB_TOKEN
+# The factory's image. Its uv cache clones and the plugin need the masked project variables GITHUB_TOKEN and GITLAB_TOKEN
 # (Makefile, ci-build).
 build:
   stage: build

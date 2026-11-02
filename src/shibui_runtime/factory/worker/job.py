@@ -40,6 +40,7 @@ from shibui_runtime.factory.worker.repo import Runner
 from shibui_runtime.factory.worker.repo import SetupError
 from shibui_runtime.factory.worker.repo import prepare_repo
 from shibui_runtime.factory.worker.repo import repo_dir
+from shibui_runtime.factory.worker.storage import MissingObjectError
 from shibui_runtime.factory.worker.storage import Storage
 from shibui_runtime.factory.worker.storage import StorageError
 from shibui_runtime.factory.worker.stream import OversizedLine
@@ -159,8 +160,12 @@ class JobRun:
             assert source is not None
             try:
                 await self.storage.restore_session(source, self.project_dir)
-            except StorageError as e:
+            except MissingObjectError as e:
                 raise JobError('session_restore', str(e)) from e
+            except StorageError as e:
+                # orchestrator R8a: `session_restore` means the transcript isn't there, which makes the next reply
+                # pass over the session; a passing S3 failure is the setup's
+                raise SetupError(f'restoring the session: {e}') from e
         return mcp_config
 
     # --- run: R14 to R19 ---

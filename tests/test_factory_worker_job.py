@@ -576,6 +576,19 @@ async def test_a_missing_transcript_fails_with_session_restore(tmp_path: Path) -
     assert final(broker).session_id is None
 
 
+async def test_another_storage_error_of_the_restore_fails_with_setup(tmp_path: Path) -> None:
+    """orchestrator R8a (A6): only a missing transcript is `session_restore`; any other storage error is `setup`."""
+    source = uuid4()
+    s3 = FakeS3({c.session_key(source): b'{"type":"user"}\n'})
+    s3.failing_downloads.add(c.session_key(source))
+    spec = job_spec(session={'mode': 'resume', 'source_session_id': str(source)})
+    code, broker, _, _ = await run(tmp_path, spec, s3=s3, write_transcript=False)
+    assert code == EXIT_FAILED
+    assert final(broker).reason == 'setup'
+    assert 'restoring the session' in final(broker).detail
+    assert final(broker).session_id is None
+
+
 async def test_after_a_fork_only_the_jobs_own_session_is_uploaded(tmp_path: Path) -> None:
     """R20: never the source session."""
     source, copy = uuid4(), uuid4()

@@ -1,29 +1,46 @@
+# The software factory on Compose (docs/DESIGN.md "Deployment"). `docker compose -f docker/docker-compose.yml up -d`
+# starts every service but `factory-worker`, which the starter runs, one container per waiting job (starter D4).
+# Every host port is published on 127.0.0.1 only (api D2, R22).
 services:
   rabbitmq:
     image: rabbitmq:4-management
     ports:
-      - "5672:5672"
-      - "15672:15672"
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"
     environment:
       - RABBITMQ_DEFAULT_USER=admin
       - RABBITMQ_DEFAULT_PASS=admin
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 6
+      start_period: 30s
+    restart: unless-stopped
 
-  # For M2 (the API's record, docs/DESIGN.md); nothing uses it yet. Its volume still holds the old pipeline's tasks
+  # The factory's record (docs/specs/store.md R16), on its own volume (D5)
   postgres:
     image: postgres:16
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     environment:
-      - POSTGRES_USER=shibui
-      - POSTGRES_PASSWORD=shibui
-      - POSTGRES_DB=shibui_runtime
+      - POSTGRES_USER=factory
+      - POSTGRES_PASSWORD=factory
+      - POSTGRES_DB=factory
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - factory-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U factory -d factory"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
 
+  # A queue UI on 3001: another project's container holds 3000 on the workstation (api D10)
   rabbitscout:
     image: ghcr.io/ralve-org/rabbitscout:latest
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3001:3000"
     environment:
       - NEXT_PUBLIC_RABBITMQ_HOST=rabbitmq
       - NEXT_PUBLIC_RABBITMQ_PORT=15672
@@ -33,10 +50,69 @@ services:
     depends_on:
       - rabbitmq
 
+  # The API (docs/specs/api.md R21): the clients' only way in. No .env.docker: it needs none of its secrets (D9)
+  api:
+    image: shibui-runtime
+    entrypoint: ["python3", "-m", "shibui_runtime.factory.api"]
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      - DATABASE_URL=postgresql://factory:factory@postgres/factory
+      - AMQP_URL=amqp://admin:admin@rabbitmq/
+      - RABBITMQ_MANAGEMENT_URL=http://admin:admin@rabbitmq:15672
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"]
+      interval: 10s
+      timeout: 10s
+      retries: 6
+      start_period: 20s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # The minimal orchestrator (docs/specs/orchestrator.md R23): no ports, no .env.docker (api D9)
+  orchestrator:
+    image: shibui-runtime
+    entrypoint: ["python3", "-m", "shibui_runtime.factory.orchestrator"]
+    environment:
+      - DATABASE_URL=postgresql://factory:factory@postgres/factory
+      - AMQP_URL=amqp://admin:admin@rabbitmq/
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # The starter (docs/specs/starter.md R10): one worker container per waiting job, by `docker compose run`. The only
+  # service with the Docker socket; this directory and .env.docker at their host paths, read-only (D1)
+  starter:
+    image: shibui-runtime
+    entrypoint: ["python3", "-m", "shibui_runtime.factory.starter"]
+    init: true
+    group_add:
+      - "${DOCKER_GID:-987}"
+    environment:
+      - RABBITMQ_MANAGEMENT_URL=http://admin:admin@rabbitmq:15672
+      - FACTORY_COMPOSE_FILE=/home/richter/work/shibui/runtime/docker/docker-compose.yml
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./:/home/richter/work/shibui/runtime/docker:ro
+      - ../.env.docker:/home/richter/work/shibui/runtime/.env.docker:ro
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
   # The software factory's worker (docs/specs/worker.md R24): one job per container, the factory worker as its
-  # entrypoint (D11), no volumes, no DATABASE_URL (R25). Started by the dev tool (`devtool submit --run`) until M2
+  # entrypoint (D11), no volumes, no DATABASE_URL (R25). The profile keeps `up` from starting it; the starter's
+  # `docker compose run` names it, which enables the profile (starter D4)
   factory-worker:
     image: shibui-runtime
+    profiles: ["worker"]
     init: true
     entrypoint: ["python3", "-m", "shibui_runtime.factory.worker"]
     env_file: ../.env.docker
@@ -48,4 +124,4 @@ services:
       - rabbitmq
 
 volumes:
-  pgdata:
+  factory-pgdata:

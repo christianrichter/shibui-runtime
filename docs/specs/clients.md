@@ -27,6 +27,9 @@ both are HTTP and SSE clients of the API and run on the host. They replace M1's 
 - **D6** httpx for HTTP and SSE, Textual for the TUI (proposed with this spec; Christian, Nov 2 2026).
 - **D7** A command that follows a task ends with an exit code per final state, so that a script can tell them apart: 0
   done, 5 failed, 6 cancelled, 7 waiting (after the spec check; Christian, Nov 2 2026).
+- **D8** `submit --follow` also ends at a `state` that shows the task ended: the API creates a task `running`, so such
+  a state came after the orchestrator or a cancel, and its `TaskStatus` may have gone by before the stream opened
+  (taken while implementing, by the implementing session, Nov 2 2026).
 
 ## Requirements
 
@@ -47,23 +50,27 @@ both are HTTP and SSE clients of the API and run on the host. They replace M1's 
   - `srt follow <id> [--forever]`: the task's stream ([api](api.md) R15): the `state` as a summary, then the deltas
     inline and every other event on its own line (the dev tool's `Printer`, ported). It ends when the task leaves
     `running`, with the exit code of its state (D7, R4): at a `TaskStatus` that isn't `running`, or at once when the
-    `state` shows a task that isn't `running`; never with `--forever`. A dropped connection is opened again after 2
-    seconds, and the new `state` printed (contracts R17). A gap in a stream's `seq` is named.
+    `state` shows a task that isn't `running`; never with `--forever`. A dropped connection, or an answer of 500 or
+    above, is opened again after 2 seconds, and the new `state` printed (contracts R17); a stream that never opened
+    ends with 3 (R4). A gap in a stream's `seq` is named.
   - `srt reply <id> <text> [--follow]` (`-` reads stdin), `srt approve <id> [<text>]`, `srt reject <id> [<text>]`,
-    `srt cancel <id> [<reason>]`. `submit --follow` and `reply --follow` don't end at the first `state`: their command
-    may not have reached the orchestrator yet. `submit --follow` ends at the first `TaskStatus` that isn't `running`.
-    `reply --follow` first waits, asking `GET /tasks/{id}` every second for up to 30 seconds, until its message records
-    a job, then follows until a `TaskStatus` after that job's start that isn't `running`; a reply the orchestrator
-    refused ([orchestrator](orchestrator.md) R6a) ends with 1 and says so; a reply that has neither after 30 seconds
-    ends with 4, saying it may still run (the orchestrator may be down).
+    `srt cancel <id> [<reason>]`. `submit --follow` and `reply --follow` don't end at a `state` from before their
+    command reached the orchestrator. `submit --follow` follows as `follow` does: the API creates the task `running`,
+    so a `state` that shows it ended came after the orchestrator or a cancel (D8). `reply --follow` first waits, asking
+    `GET /tasks/{id}` every second for up to 30 seconds, until its message records a job, then follows as `follow`
+    does: the orchestrator records that job and makes the task `running` in one transaction, so every `state` and
+    `TaskStatus` from then on comes after the reply; a reply the orchestrator refused
+    ([orchestrator](orchestrator.md) R6a) ends with 1 and says so; a reply that has neither after 30 seconds ends with
+    4, saying it may still run (the orchestrator may be down).
   - `srt queues`: [api](api.md) R14.
   - `srt session pull <session id> <repo>`: as the dev tool's (worker R26), with the profile `richter` (D2).
   - `srt tui`: R5.
 - **R3** An `<id>` is a full ID or a unique prefix ([store](store.md) D2); a prefix that matches no task, or several,
   fails and names the matches.
 - **R4** Exit codes: 0 done (and, for a command that follows, the task `done`); 1 the API or the orchestrator refused,
-  with the reason; 2 a usage error; 3 the API doesn't answer; 4 `reply --follow`'s reply not taken within 30 seconds;
-  for a command that follows (D7): 5 the task `failed`, 6 `cancelled`, 7 `waiting`.
+  with the reason (an answer from 400 to 499, or R2's refused reply); 2 a usage error; 3 the API doesn't answer, or
+  answers 500 or above (it is there but fails, without its database for example); 4 `reply --follow`'s reply not
+  taken within 30 seconds; for a command that follows (D7): 5 the task `failed`, 6 `cancelled`, 7 `waiting`.
 
 ### The TUI
 
@@ -72,7 +79,9 @@ both are HTTP and SSE clients of the API and run on the host. They replace M1's 
   one), the queue depths in the footer ([api](api.md) R14, every 5 seconds), and the input (`HistoryTextArea`,
   ported; Ctrl+Enter submits; the history in `~/.srt_history`).
 - **R6** The table comes from `GET /tasks` every 5 seconds (D4). The selected task's stream (`GET /tasks/{id}/events`)
-  opens when it is selected and closes when another one is; a dropped stream is opened again as R2's `follow` does.
+  opens when it is selected and closes when another one is. A dropped stream, one that never opened, or an answer of
+  500 or above is opened again after 2 seconds, as R2's `follow` opens a dropped one. While its task is selected, the
+  TUI's stream doesn't end at a final state; only the API's refusal (404: no such task) ends it.
 - **R7** The input: `#<repo> <prompt>` starts a task with the default template; other text replies to the selected
   task; `/approve [<text>]`, `/reject [<text>]`, `/cancel [<reason>]` and `/help`. The API's refusals (a reply while a
   job runs: 409) show in the detail pane. The TUI sends `source` `tui`.

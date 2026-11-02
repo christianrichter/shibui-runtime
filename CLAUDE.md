@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 runtime (older docs: shibui-runtime) is the software factory: headless Claude Code jobs, one per container, started through RabbitMQ, with their sessions and artifacts in S3, ending in MRs for Christian. The design is [docs/DESIGN.md](docs/DESIGN.md); what each part does is in [docs/specs/](docs/specs/), one spec per milestone.
 
-Built so far is M1, the worker ([docs/specs/worker.md](docs/specs/worker.md)): it takes one job spec from `factory.jobs.<pool>`, clones the job's repo, runs `claude -p` with the job's result schema, streams what happens, uploads the session and the artifacts to S3, reports the result and exits. Until M2 (the API, Postgres, a minimal orchestrator) a dev tool starts jobs by hand.
+Built so far are M1, the worker ([docs/specs/worker.md](docs/specs/worker.md)): it takes one job spec from `factory.jobs.<pool>`, clones the job's repo, runs `claude -p` with the job's result schema, streams what happens, uploads the session and the artifacts to S3, reports the result and exits; and M2's code: Postgres as the record ([store.md](docs/specs/store.md)), the API ([api.md](docs/specs/api.md)), a minimal orchestrator that turns a task into one job and a reply into a resume ([orchestrator.md](docs/specs/orchestrator.md)), the starter, which runs a worker container per waiting job ([starter.md](docs/specs/starter.md)), and `srt` with its TUI ([clients.md](docs/specs/clients.md)). M3 adds the router, the guards and the playbooks.
 
 The old pipeline (the `srt` CLI and TUI, the Plan → Implement → Review stages, the watcher) was deleted after M1, on Nov 2 2026; nobody used it. Its code is at commit `945bbc7`, and DESIGN.md ("The old pipeline's code") names what M2 and M3 port from it.
 
@@ -14,8 +14,8 @@ The old pipeline (the `srt` CLI and TUI, the Plan → Implement → Review stage
 
 Claude Code loads the launch directory's CLAUDE.md, the workspace `../CLAUDE.md` and the launch directory's auto-memory only (`~/.claude/projects/<launch-path>/memory/`, first 200 lines of MEMORY.md). A session started here does not load another repo's CLAUDE.md or memory.
 
-- Start here for the software factory: the worker, the dev tool, the contracts and specs, the image (`Dockerfile`, `docker/`), and the milestones still to build.
-- A job's change lands in its target repo, so review or fix that change from a session in that repo. Why a job behaved as it did (its spec, the image, the command line, what it loaded) is debugged here; its transcript and artifacts are in S3 ("Running the factory worker"). The full repo and skill table is in the workspace CLAUDE.md (`../shibuihq/WORKSPACE.md`).
+- Start here for the software factory: the worker, the API, the store, the orchestrator, the starter, `srt` and the TUI, the contracts and specs, the image (`Dockerfile`, `docker/`), and the milestones still to build.
+- A job's change lands in its target repo, so review or fix that change from a session in that repo. Why a job behaved as it did (its spec, the image, the command line, what it loaded) is debugged here; its transcript and artifacts are in S3 ("Running the factory"). The full repo and skill table is in the workspace CLAUDE.md (`../shibuihq/WORKSPACE.md`).
 - Launch in this main checkout, not in a `../runtime-<name>` worktree: the memory dir is keyed on the launch path. Create worktrees from the session.
 - Other repos' memory, read by path when a task touches them: `~/.claude/projects/-home-richter-work-shibui-shibuihq/memory/MEMORY.md` (product context, the repo standard), `~/.claude/projects/-home-richter-work-shibui-shibui-workflow/memory/MEMORY.md` (the skills, among them the plugin the image installs). Save a new memory into the dir of the repo it is about, even when the session started here.
 - Factory jobs load no memory and no workspace rules ("What a job loads"): a rule a job in a target repo must follow belongs in that repo's CLAUDE.md.
@@ -37,7 +37,24 @@ src/shibui_runtime/       Python package (src-layout, hatchling)
     contracts.py          The messages (job spec, results, events, commands), broker names, S3 keys
     schemas.py            make schemas: docs/specs/schemas/ from contracts.py
     topology.py           Declares the factory's queues and exchanges (contracts R1 to R3)
-    devtool.py            Starts jobs by hand until M2: submit, follow, session pull (worker R26)
+    template.py           A task's job template and the job spec rendered from it (api D3, orchestrator R7, R8)
+    management.py         RabbitMQ's management API: queue depths (api R14, starter R2)
+    store/                Postgres, the factory's record (docs/specs/store.md)
+      migrations/         NNNN_<name>.sql, the tables' one home (R1, R6 to R11)
+      migrate.py          The runner: in order, under an advisory lock, applied files never change (R1 to R4)
+      base.py             The rows and the store's interface; NUL replaced before every write (R12a)
+      postgres.py         asyncpg and plain SQL (D1); memory.py: the in-memory store the tests use (A3)
+    orchestrator/         The minimal orchestrator (docs/specs/orchestrator.md): python3 -m ...factory.orchestrator
+      core.py             One unit at a time: commands, results, the sweep, the fresh lease (R2 to R22)
+      main.py             The start (R1), jobs with confirms, events, the consumers, the broker's loss (R19a)
+    api/                  The API (docs/specs/api.md): python3 -m shibui_runtime.factory.api
+      app.py              The endpoints: tasks, replies, approvals, cancels, queues, health, the SSE stream
+      events.py           The event fan-out: a binding per followed task, a buffer per stream (R15 to R20)
+      outbox.py           The commands to factory.commands, with confirms (R13); broker.py: the API's AMQP
+    starter/              The starter (docs/specs/starter.md): one worker container per waiting job, by
+                          `docker compose run` (main.py; docker.py: the containers by Compose's labels)
+    client/               srt and the TUI (docs/specs/clients.md): cli.py (srt), api.py (HTTP, SSE),
+                          follow.py (a task's stream, srt show), template.py (the default template), tui/
     worker/               The factory worker (docs/specs/worker.md): python3 -m shibui_runtime.factory.worker
       main.py             The start: the configuration check (R1 to R4), then one job
       job.py              One job, from the message to the exit code (R5 to R22)
@@ -49,9 +66,11 @@ src/shibui_runtime/       Python package (src-layout, hatchling)
       outcome.py          The outcome from the last result event (R19)
       storage.py          S3: the bucket check, the prompt, the session restore, the uploads (R2, R11, R12, R20)
       config.py           The configuration and the environment Claude Code runs in (R1, R3, R15)
-tests/                    test_factory_*.py; factory_fakes.py (stub claude, fake broker, S3, git); fixtures/factory/
+tests/                    test_factory_*.py; factory_fakes.py (stub claude, fake broker, S3, git); factory_rows.py
+                          (rows, a clock); factory_http.py (uvicorn on 127.0.0.1:0 for the streams); fixtures/factory/
 docker/                   Docker support files
-  docker-compose.yml      rabbitmq, rabbitscout (queue UI, :3000), factory-worker; postgres for M2 (unused yet)
+  docker-compose.yml      The factory: rabbitmq, postgres, api, orchestrator, starter, rabbitscout (queue UI, :3001),
+                          factory-worker (profile worker: the starter runs it); host ports on 127.0.0.1 only
   rabbitmq.conf           RabbitMQ config (Compose doesn't mount it)
   mcp-servers.json        The factory's MCP catalog (worker D15): the servers a job's tool policy may name
   claude.json             Claude Code account/onboarding state (copied to ~/.claude.json)
@@ -79,7 +98,7 @@ make format-check           # ruff format --check src tests
 make lock-check             # uv.lock up to date with pyproject.toml
 make check                  # what the CI test job runs: lock-check init lint format-check typecheck test
 make schemas                # docs/specs/schemas/ from factory/contracts.py (a test fails when they are stale)
-make build                  # the worker image: shibui-runtime + stock2market/runtime:{latest,<commit>} (Docker)
+make build                  # the factory's image: shibui-runtime + stock2market/runtime:{latest,<commit>} (Docker)
 make pull                   # newest release from ECR, tagged shibui-runtime (tag=<version> pins one)
 ```
 
@@ -97,20 +116,37 @@ GitLab CI (`.gitlab-ci.yml`) has gamble's and gamble2sql's stages, test → buil
 
 uv's version is set in three places, moved together: the builder image (`disco-builder`'s Dockerfile, then the `default: image` here), the `Dockerfile`'s `COPY --from=ghcr.io/astral-sh/uv:<version>`, and `[tool.uv] required-version` in `pyproject.toml` (a floor).
 
-## Running the factory worker
+## Running the factory
 
-From the repo root, with RabbitMQ up; the worker never needs Postgres (worker R25). In a worktree, link `.env.docker` from the main checkout first (`ln -s /home/richter/work/shibui/runtime/.env.docker`): Compose's `factory-worker` reads it from the checkout it runs in, and without it `--run` fails after the job is published, which leaves the job in the queue for the next container.
+`docker compose up` starts the whole factory but the worker: RabbitMQ, Postgres (`factory-pgdata`), the API on
+127.0.0.1:8000, the orchestrator, and the starter, which runs one `factory-worker` container per waiting job (at most
+three, starter D2). The API, the orchestrator and the starter run the image (`make build` or `make pull`), as the
+workers do. In a worktree, link `.env.docker` from the main checkout first (`ln -s
+/home/richter/work/shibui/runtime/.env.docker`): the worker's `env_file` and the starter's mount read it from the
+checkout Compose runs in.
 
 ```bash
-docker compose -f docker/docker-compose.yml up rabbitmq -d   # management UI at http://localhost:15672 (admin/admin)
-uv run python -m shibui_runtime.factory.devtool submit job.json --follow --run   # publish, start one container, print
-uv run python -m shibui_runtime.factory.devtool follow <task id>                 # a task that is already running
-FACTORY_S3_BUCKET=shibui-factory-dev uv run python -m shibui_runtime.factory.devtool session pull <session id> <repo>
+docker compose -f docker/docker-compose.yml up -d     # every service but factory-worker; RabbitMQ's UI at :15672 (admin/admin)
+uv tool install --editable .                          # srt on the host (clients R1); FACTORY_API_URL, default :8000
+srt submit runtime 'What does the starter do?' --follow    # a task with the default template (read-only, {answer})
+srt submit --template job.json --follow               # any template fields (api R4); an M1 job spec serves as one
+srt tasks; srt show <id>; srt follow <id>             # an ID or a unique prefix of one
+srt reply <id> 'And the orchestrator?' --follow       # resumes the task's latest session (orchestrator R8)
+srt approve|reject <id> [text]; srt cancel <id> [reason]; srt queues; srt tui
+FACTORY_S3_BUCKET=shibui-factory-dev srt session pull <session id> <repo>   # then: claude -r <session id>
 ```
 
-- A job spec is `ClaudeJob` in `factory/contracts.py` (its JSON Schema in `docs/specs/schemas/`); `submit` fills in the IDs, `attempt` and `created_at`. `--run` runs `docker compose -f docker/docker-compose.yml run --rm factory-worker`, which takes one message and exits (0 on an empty queue).
-- `session pull` downloads a transcript to `~/.claude/projects/<project dir>/` with the host's AWS profile `richter`, so `claude -r <session id>` opens it in `/home/richter/work/shibui/<repo>`. A job's artifacts (`prompt.md`, `context.json`, `result.json`, `stderr.log`, `stream.jsonl`) are in the bucket under `artifacts/<task id>/<job id>/`, the transcripts under `sessions/` (`artifact_key`, `session_key` in `factory/contracts.py`).
-- M1's integration runs, what each job did and showed: the descriptions of !62 and !63; on the host, the run book and the records in `local_state/factory-design/mr-b/` (`RUNS.md`, `RESULTS.md`).
+- A task carries a job template (api D3): the fields of a `ClaudeJob` (`factory/contracts.py`) without the IDs, the
+  attempt and the session; the orchestrator renders its jobs from it. `srt` exits 0 for done, 5 failed, 6 cancelled,
+  7 waiting when it follows a task (clients D7, R4).
+- `session pull` downloads a transcript to `~/.claude/projects/<project dir>/` with the host's AWS profile `richter`,
+  so `claude -r <session id>` opens it in `/home/richter/work/shibui/<repo>`. A job's artifacts (`prompt.md`,
+  `context.json`, `result.json`, `stderr.log`, `stream.jsonl`) are in the bucket under `artifacts/<task id>/<job id>/`,
+  the transcripts under `sessions/` (`artifact_key`, `session_key` in `factory/contracts.py`).
+- The record is Postgres (127.0.0.1:5433, database and user `factory`); the store suite runs against a database of its
+  own with `FACTORY_TEST_DATABASE_URL=postgresql://factory:factory@127.0.0.1:5433/factory_test` (store I2).
+- M1's integration runs, what each job did and showed: the descriptions of !62 and !63; on the host, the run book and
+  the records in `local_state/factory-design/mr-b/` (`RUNS.md`, `RESULTS.md`). M2's: `local_state/factory-design/`.
 
 ## Docker
 

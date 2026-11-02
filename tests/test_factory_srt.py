@@ -1,0 +1,614 @@
+"""`srt` (docs/specs/clients.md A1, A2, A4): each command's requests, output and exit code, against a fake API on
+httpx's mock transport."""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import json
+from collections.abc import AsyncIterator
+from collections.abc import Callable
+from datetime import UTC
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+from uuid import uuid4
+
+import httpx
+import pytest
+
+from shibui_runtime.factory import contracts as c
+from shibui_runtime.factory.api.app import check_template
+from shibui_runtime.factory.api.models import NewTask
+from shibui_runtime.factory.client import cli
+from shibui_runtime.factory.client.api import ApiClient
+from shibui_runtime.factory.client.template import default_template
+from shibui_runtime.factory.template import JobTemplate
+
+NOW = datetime.now(UTC)
+TASK = UUID('abcd1234-0000-4000-8000-000000000001')
+JOB = UUID('1234abcd-0000-4000-8000-000000000002')
+SESSION = UUID('5e551011-0000-4000-8000-000000000003')
+COMMAND_TIMEOUT_S = 10.0
+
+
+def task(state: str = 'running', **fields: Any) -> dict[str, Any]:
+    values = {
+        'id': str(TASK),
+        'repo': 'runtime',
+        'ref': 'master',
+        'state': state,
+        'phase': None,
+        'question': None,
+        'cost_usd': 0.0123,
+        'status_seq': 2,
+        'source': 'api',
+        'created_at': NOW.isoformat(),
+        'updated_at': NOW.isoformat(),
+        'ended_at': None,
+        'latest_job': None,
+        'template': {},
+        'jobs': [],
+        'messages': [],
+    }
+    values.update(fields)
+    return values
+
+
+def job(state: str = 'running', **fields: Any) -> dict[str, Any]:
+    values = {
+        'id': str(JOB),
+        'kind': 'claude',
+        'template': None,
+        'state': state,
+        'attempt': 1,
+        'session_id': str(SESSION),
+        'reported_session_id': None,
+        'resumes_job_id': None,
+        'worker': 'w1',
+        'claude_version': '2.1.316',
+        'heartbeat_s': 60,
+        'created_at': NOW.isoformat(),
+        'published_at': None,
+        'started_at': NOW.isoformat(),
+        'ended_at': None,
+        'lease_until': NOW.isoformat(),
+        'last_heartbeat_at': None,
+        'result': None,
+        'failure_reason': None,
+        'failure_detail': None,
+        'cost_usd': None,
+        'num_turns': None,
+        'duration_s': None,
+        'artifact_keys': [],
+        'warnings': [],
+        'second_worker': None,
+        'second_run_ended': False,
+    }
+    values.update(fields)
+    return values
+
+
+def sse(*events: tuple[str, Any]) -> str:
+    return ''.join(
+        f'event: {name}\ndata: {data if isinstance(data, str) else json.dumps(data)}\n\n' for name, data in events
+    )
+
+
+def status(state: str, seq: int, **fields: Any) -> tuple[str, str]:
+    event = c.TaskStatus(task_id=TASK, seq=seq, sent_at=NOW, state=state, **fields)  # type: ignore[arg-type]
+    return 'task_status', event.model_dump_json()
+
+
+def delta(text: str, seq: int, kind: str = 'text') -> tuple[str, str]:
+    model = c.TextDelta if kind == 'text' else c.ThinkingDelta
+    return kind, model(task_id=TASK, job_id=JOB, attempt=1, seq=seq, sent_at=NOW, text=text).model_dump_json()
+
+
+class FakeApi:
+    """The API's endpoints srt uses; `streams` are the bodies of successive event connections (an exception fails one
+    at its start, a status answers it, a (body, exception) drops it mid-stream), `details` the successive answers of
+    GET /tasks/{id}."""
+
+    def __init__(self) -> None:
+        self.requests: list[tuple[str, str, Any]] = []
+        self.tasks = [task()]
+        self.details: list[dict[str, Any]] = [task()]
+        self.streams: list[str | Exception | int | tuple[str, Exception]] = []
+        self.refuse: dict[str, tuple[int, str]] = {}
+        self.down = False
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        if self.down:
+            raise httpx.ConnectError('connection refused', request=request)
+        body = json.loads(request.content) if request.content else None
+        path = request.url.path
+        self.requests.append(
+            (request.method, path + (f'?{request.url.query.decode()}' if request.url.query else ''), body)
+        )
+        for prefix, (code, detail) in self.refuse.items():
+            if path.startswith(prefix):
+                return httpx.Response(code, json={'detail': detail})
+        if request.method == 'GET' and path == '/tasks':
+            prefix = request.url.params.get('id_prefix')
+            states = request.url.params.get_list('state')
+            found = [
+                t
+                for t in self.tasks
+                if (not prefix or t['id'].startswith(prefix)) and (not states or t['state'] in states)
+            ]
+            return httpx.Response(200, json=found)
+        if path.endswith('/events'):
+            stream = self.streams.pop(0) if self.streams else ''
+            if isinstance(stream, Exception):
+                raise httpx.ReadError('the connection dropped', request=request)
+            if isinstance(stream, int):  # the API answers with this status
+                return httpx.Response(stream, json={'detail': 'the database does not answer'})
+            if isinstance(stream, tuple):  # a body, then the connection drops mid-stream
+                text, error = stream
+
+                async def dropping() -> AsyncIterator[bytes]:
+                    yield text.encode()
+                    raise error
+
+                return httpx.Response(200, content=dropping(), headers={'content-type': 'text/event-stream'})
+            return httpx.Response(200, text=stream, headers={'content-type': 'text/event-stream'})
+        if request.method == 'GET' and path.startswith('/tasks/'):
+            detail = self.details.pop(0) if len(self.details) > 1 else self.details[0]
+            return httpx.Response(200, json=detail)
+        if request.method == 'POST' and path == '/tasks':
+            return httpx.Response(201, json={'id': str(TASK)})
+        if request.method == 'POST':
+            return httpx.Response(202, json={'id': str(uuid4())})
+        if path == '/queues':
+            return httpx.Response(
+                200,
+                json={
+                    'queues': [
+                        {
+                            'name': c.jobs_queue(),
+                            'exists': True,
+                            'messages_ready': 2,
+                            'messages_unacknowledged': 0,
+                            'consumers': 0,
+                        },
+                        {
+                            'name': c.DEAD_LETTER_QUEUE,
+                            'exists': False,
+                            'messages_ready': 0,
+                            'messages_unacknowledged': 0,
+                            'consumers': 0,
+                        },
+                    ]
+                },
+            )
+        return httpx.Response(404, json={'detail': 'not found'})
+
+    def posted(self) -> list[tuple[str, Any]]:
+        return [(path, body) for method, path, body in self.requests if method == 'POST']
+
+
+async def srt(
+    fake: FakeApi, *argv: str, stdin: str = '', sleep: Callable[..., Any] | None = None
+) -> tuple[int, str, str]:
+    out, err = io.StringIO(), io.StringIO()
+
+    async def no_sleep(seconds: float) -> None:
+        await asyncio.sleep(0)  # yields, so a loop that never ends meets COMMAND_TIMEOUT_S
+
+    api = ApiClient('http://api', transport=httpx.MockTransport(fake.handler))
+    command = cli.run(
+        list(argv), api=api, out=out, err=err, stdin=io.StringIO(stdin), sleep=sleep or no_sleep, reconnect_s=0
+    )
+    code = await asyncio.wait_for(command, COMMAND_TIMEOUT_S)  # a broken end check fails instead of hanging
+    return code, out.getvalue(), err.getvalue()
+
+
+@pytest.fixture
+def fake() -> FakeApi:
+    return FakeApi()
+
+
+# --- A1: each command ---
+
+
+async def test_a_task_limit_outside_the_apis_is_a_usage_error(fake: FakeApi) -> None:
+    for limit in ('0', '501', 'many'):
+        code, _, _ = await srt(fake, 'tasks', '--limit', limit)
+        assert code == 2
+    assert fake.requests == []
+    code, _, _ = await srt(fake, 'tasks', '--limit', '500')
+    assert code == 0
+    assert fake.requests[0][1] == '/tasks?limit=500'
+
+
+async def test_tasks(fake: FakeApi) -> None:
+    fake.tasks = [task('waiting', question='Approve the plan?'), task('done', id=str(uuid4()))]
+    code, out, _ = await srt(fake, 'tasks', '--state', 'waiting', '--state', 'done')
+    assert code == 0
+    lines = out.splitlines()
+    assert lines[0].startswith('abcd1234  waiting    runtime')
+    assert '$0.0123' in lines[0]
+    assert lines[0].endswith('Approve the plan?')
+    assert fake.requests[0][1] == '/tasks?limit=50&state=waiting&state=done'
+
+
+async def test_show_labels_both_sessions(fake: FakeApi) -> None:
+    fake.details = [
+        task(
+            'done',
+            jobs=[
+                job(
+                    'finished',
+                    reported_session_id=str(SESSION),
+                    result={'answer': 'heron'},
+                    cost_usd=0.01,
+                    num_turns=3,
+                    duration_s=4,
+                )
+            ],
+            messages=[
+                {
+                    'id': str(uuid4()),
+                    'kind': 'prompt',
+                    'text': 'Read it.',
+                    'approved': None,
+                    'source': 'api',
+                    'job_id': str(JOB),
+                    'refused': False,
+                    'created_at': NOW.isoformat(),
+                }
+            ],
+        )
+    ]
+    code, out, _ = await srt(fake, 'show', 'abcd')
+    assert code == 0
+    assert f'  writes session {SESSION}' in out
+    assert f'  reported session {SESSION}' in out
+    assert '    {\n      "answer": "heron"\n    }' in out
+    assert 'prompt from api' in out
+    assert '-> job 1234abcd' in out
+    assert fake.requests[0][1] == '/tasks?limit=20&id_prefix=abcd'  # R3
+
+
+async def test_a_prefix_that_matches_none_or_several(fake: FakeApi) -> None:
+    code, _, err = await srt(fake, 'show', 'ffff')
+    assert (code, err) == (2, "srt: no task matches 'ffff'\n")
+    other = str(UUID('abcd5678-0000-4000-8000-000000000009'))
+    fake.tasks.append(task(id=other))
+    code, _, err = await srt(fake, 'show', 'abcd')
+    assert code == 2
+    assert str(TASK) in err
+    assert other in err
+    code, _, _ = await srt(fake, 'show', 'not-hex!')
+    assert code == 2
+
+
+async def test_submit_with_the_default_template(fake: FakeApi) -> None:
+    code, out, _ = await srt(fake, 'submit', 'runtime', 'What does the worker do?', '--ref', 'm2-impl')
+    assert (code, out) == (0, f'{TASK}\n')
+    [(path, body)] = fake.posted()
+    assert path == '/tasks'
+    assert body == default_template('runtime', 'What does the worker do?') | {'ref': 'm2-impl', 'source': 'api'}
+
+
+async def test_submit_from_a_template_file(fake: FakeApi, tmp_path: Any) -> None:
+    template = tmp_path / 'job.json'
+    template.write_text(
+        json.dumps(
+            {'repo': 'gamble', 'prompt': 'old', 'result_schema': {'type': 'object'}, 'limits': {'timeout_s': 60}}
+        )
+    )
+    code, _, _ = await srt(fake, 'submit', '--template', str(template))
+    assert code == 0
+    assert fake.posted()[0][1]['repo'] == 'gamble'
+    code, _, _ = await srt(fake, 'submit', 'runtime', 'new', '--template', str(template))
+    body = fake.posted()[1][1]
+    assert (body['repo'], body['prompt'], body['limits']) == ('runtime', 'new', {'timeout_s': 60})
+
+
+async def test_submit_usage_errors(fake: FakeApi, tmp_path: Any) -> None:
+    assert (await srt(fake, 'submit'))[0] == 2
+    assert (await srt(fake, 'submit', 'runtime'))[0] == 2
+    assert (await srt(fake, 'submit', '--template', str(tmp_path / 'missing.json')))[0] == 2
+    assert (await srt(fake, 'bogus'))[0] == 2
+    assert fake.posted() == []
+
+
+async def test_a_refusal_exits_1_with_the_reason(fake: FakeApi) -> None:
+    fake.refuse['/tasks/'] = (409, 'a job of task abcd1234 is queued or running')
+    code, _, err = await srt(fake, 'reply', str(TASK), 'go on')
+    assert code == 1
+    assert 'a job of task abcd1234 is queued or running' in err
+    fake.refuse = {'/tasks': (422, 'repo elsewhere is not one the worker knows')}
+    assert (await srt(fake, 'submit', 'elsewhere', 'hi'))[0] == 1
+
+
+async def test_approve_reject_cancel(fake: FakeApi) -> None:
+    assert (await srt(fake, 'approve', 'abcd', 'looks good'))[0] == 0
+    assert (await srt(fake, 'reject', 'abcd'))[0] == 0
+    assert (await srt(fake, 'cancel', 'abcd', 'not needed'))[0] == 0
+    assert fake.posted() == [
+        (f'/tasks/{TASK}/approvals', {'approved': True, 'text': 'looks good', 'source': 'api'}),
+        (f'/tasks/{TASK}/approvals', {'approved': False, 'text': '', 'source': 'api'}),
+        (f'/tasks/{TASK}/cancel', {'reason': 'not needed', 'source': 'api'}),
+    ]
+
+
+async def test_reply_reads_stdin(fake: FakeApi) -> None:
+    code, out, _ = await srt(fake, 'reply', str(TASK), '-', stdin='from stdin\n')
+    assert code == 0
+    assert out.startswith('reply ')
+    assert fake.posted() == [(f'/tasks/{TASK}/messages', {'text': 'from stdin\n', 'source': 'api'})]
+
+
+async def test_queues(fake: FakeApi) -> None:
+    code, out, _ = await srt(fake, 'queues')
+    assert code == 0
+    assert out == f'{c.jobs_queue()}: 2 ready, 0 unacknowledged, 0 consumer(s)\n{c.DEAD_LETTER_QUEUE}: does not exist\n'
+
+
+async def test_an_api_that_does_not_answer_exits_3(fake: FakeApi) -> None:
+    fake.down = True
+    code, _, err = await srt(fake, 'tasks')
+    assert code == 3
+    assert 'does not answer' in err
+
+
+async def test_an_api_that_fails_exits_3(fake: FakeApi) -> None:
+    """R4: an answer of 500 or above is an API that fails (its database, say), not a refusal."""
+    fake.refuse['/tasks/'] = (500, 'Internal Server Error')
+    code, _, err = await srt(fake, 'show', str(TASK))
+    assert code == 3
+    assert 'the API answered 500: Internal Server Error' in err
+    fake.refuse = {'/queues': (503, 'the management API does not answer')}
+    assert (await srt(fake, 'queues'))[0] == 3
+
+
+async def test_session_pull_needs_a_bucket(fake: FakeApi, monkeypatch: pytest.MonkeyPatch) -> None:
+    code, _, err = await srt(fake, 'session', 'pull', str(SESSION), 'runtime', '--bucket', '')
+    assert code == 2
+    assert 'no bucket' in err
+
+
+async def test_session_pull(fake: FakeApi, monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
+    from shibui_runtime.factory.worker import storage
+    from tests.factory_fakes import FakeS3
+
+    s3 = FakeS3({c.session_key(SESSION): b'{"type":"user"}\n'})
+    profiles = []
+
+    def client(region: str, profile: str | None = None) -> FakeS3:
+        profiles.append(profile)
+        return s3
+
+    monkeypatch.setattr(storage, 's3_client', client)
+    monkeypatch.setenv('HOME', str(tmp_path))
+    code, out, _ = await srt(fake, 'session', 'pull', str(SESSION), 'runtime', '--bucket', 'shibui-factory-dev')
+    assert code == 0
+    assert profiles == ['richter']  # clients D2
+    path = tmp_path / '.claude' / 'projects' / '-home-richter-work-shibui-runtime' / f'{SESSION}.jsonl'
+    assert path.read_text() == '{"type":"user"}\n'
+    assert f'claude -r {SESSION}' in out
+
+
+# --- A2: following a task ---
+
+
+@pytest.mark.parametrize(('state', 'code'), [('done', 0), ('failed', 5), ('cancelled', 6), ('waiting', 7)])
+async def test_follow_ends_with_the_code_of_the_final_state(fake: FakeApi, state: str, code: int) -> None:
+    fake.streams = [
+        sse(
+            ('state', task()),
+            delta('Hel', 0),
+            delta('lo', 1),
+            status(state, 2, question='?' if state == 'waiting' else None),
+        )
+    ]
+    result, out, _ = await srt(fake, 'follow', 'abcd')
+    assert result == code
+    assert '[state] task abcd1234 running (runtime@master), $0.0123, next status #2' in out
+    assert '[text] Hello\n' in out
+    assert f'[task_status #2] {state}' in out
+
+
+async def test_follow_ends_at_once_on_a_state_that_is_not_running(fake: FakeApi) -> None:
+    fake.streams = [sse(('state', task('failed')))]
+    assert (await srt(fake, 'follow', str(TASK)))[0] == 5
+
+
+async def test_follow_names_a_gap_and_passes_over_what_the_state_holds(fake: FakeApi) -> None:
+    fake.streams = [
+        sse(
+            ('state', task()),
+            status('running', 1),  # in the state already (status_seq 2)
+            delta('a', 0),
+            delta('b', 3),
+            (
+                'job_status',
+                c.JobStatus(
+                    task_id=TASK, seq=4, sent_at=NOW, job_id=JOB, attempt=1, state='finished'
+                ).model_dump_json(),
+            ),
+            status('done', 5),
+        )
+    ]
+    code, out, _ = await srt(fake, 'follow', 'abcd')
+    assert code == 0
+    assert '[task_status #1]' not in out
+    assert '[gap] 2 event(s) of job 1234abcd attempt 1 missed' in out
+    assert '[gap] 2 status event(s) of task abcd1234 missed' in out
+    assert '[job_status #4] job 1234abcd attempt 1: finished' in out
+
+
+async def test_follow_reconnects_and_prints_the_new_state(fake: FakeApi) -> None:
+    fake.streams = [
+        sse(('state', task()), delta('one', 0)),  # the API closes the stream
+        httpx.ReadError('reset'),  # type: ignore[list-item]
+        sse(('state', task('done', status_seq=5))),
+    ]
+    code, out, _ = await srt(fake, 'follow', 'abcd')
+    assert code == 0
+    assert out.count('[state]') == 2
+    assert '[the stream ended]' in out
+    assert '[disconnected]' in out
+
+
+class StopFollowingError(Exception):
+    pass
+
+
+async def test_follow_without_any_stream_exits_3(fake: FakeApi) -> None:
+    """R4: a stream that never opens is an API that doesn't answer, with a full ID (no request to resolve it) too."""
+    fake.down = True
+    for ident in (str(TASK), 'abcd'):
+        code, _, err = await srt(fake, 'follow', ident)
+        assert code == 3
+        assert 'does not answer' in err
+    fake.down = False
+    fake.streams = [503]
+    code, _, err = await srt(fake, 'follow', str(TASK))
+    assert code == 3
+    assert 'the API answered 503' in err
+
+
+async def test_follow_opens_a_stream_again_after_a_drop_or_a_5xx(fake: FakeApi) -> None:
+    """R2: once a stream was open, a drop mid-stream, a failed reconnect and an answer of 500 or above are opened
+    again; the new `state` is printed."""
+    fake.streams = [
+        (sse(('state', task()), delta('one', 0)), httpx.ReadError('reset')),  # dropped mid-stream
+        503,
+        httpx.ReadError('refused'),  # type: ignore[list-item]
+        sse(('state', task('done', status_seq=5))),
+    ]
+    code, out, _ = await srt(fake, 'follow', str(TASK))
+    assert code == 0
+    assert out.count('[state]') == 2
+    assert 'one' in out
+    assert out.count('[disconnected]') == 3
+    assert 'the API answered 503' in out
+
+
+async def test_follow_forever_does_not_end(fake: FakeApi) -> None:
+    """Neither a `state` nor a `TaskStatus` that isn't `running` ends it: the stream is opened again each time."""
+    fake.streams = [sse(('state', task('done')), status('done', 2))] * 3
+    calls = 0
+
+    async def stop_after_two(seconds: float) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise StopFollowingError
+
+    out = io.StringIO()
+    api = ApiClient('http://api', transport=httpx.MockTransport(fake.handler))
+    command = cli.run(['follow', 'abcd', '--forever'], api=api, out=out, sleep=stop_after_two, reconnect_s=0)
+    with pytest.raises(StopFollowingError):
+        await asyncio.wait_for(command, COMMAND_TIMEOUT_S)
+    assert calls == 2
+    assert out.getvalue().count('[state]') == 2
+    assert out.getvalue().count('[task_status #2] done') == 2  # each state's next status is #2 (api R15)
+
+
+async def test_submit_follow(fake: FakeApi) -> None:
+    fake.streams = [sse(('state', task()), status('done', 2))]
+    code, out, _ = await srt(fake, 'submit', 'runtime', 'hi', '--follow')
+    assert code == 0
+    assert out.startswith(f'{TASK}\n[state]')
+
+
+def reply_detail(message_id: str, **fields: Any) -> dict[str, Any]:
+    message = {
+        'id': message_id,
+        'kind': 'reply',
+        'text': 'go on',
+        'approved': None,
+        'source': 'api',
+        'job_id': None,
+        'refused': False,
+        'created_at': NOW.isoformat(),
+    }
+    return task('done', messages=[message | fields])
+
+
+async def test_reply_follow_waits_for_its_job_and_ignores_the_first_done(
+    fake: FakeApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    message_id = str(uuid4())
+    original = fake.handler
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == 'POST':
+            fake.requests.append(('POST', request.url.path, json.loads(request.content)))
+            return httpx.Response(202, json={'id': message_id})
+        return original(request)
+
+    fake.handler = handler  # type: ignore[method-assign]
+    fake.details = [reply_detail(message_id), reply_detail(message_id), reply_detail(message_id, job_id=str(JOB))]
+    fake.streams = [sse(('state', task('running')), delta('again', 0), status('done', 2))]
+    code, out, _ = await srt(fake, 'reply', 'abcd', 'go on', '--follow')
+    assert code == 0
+    assert 'job 1234abcd' in out
+    assert '[text] again' in out
+    assert sum(1 for method, path, _ in fake.requests if method == 'GET' and path == f'/tasks/{TASK}') == 3
+
+
+async def test_reply_follow_refused_exits_1(fake: FakeApi) -> None:
+    message_id = str(uuid4())
+    original = fake.handler
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == 'POST':
+            return httpx.Response(202, json={'id': message_id})
+        return original(request)
+
+    fake.handler = handler  # type: ignore[method-assign]
+    fake.details = [reply_detail(message_id, refused=True)]
+    code, out, _ = await srt(fake, 'reply', 'abcd', 'go on', '--follow')
+    assert code == 1
+    assert 'refused' in out
+
+
+async def test_reply_follow_without_a_job_after_30_seconds_exits_4(
+    fake: FakeApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cli, 'REPLY_WAIT_S', 0.05)
+    message_id = str(uuid4())
+    original = fake.handler
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == 'POST':
+            return httpx.Response(202, json={'id': message_id})
+        return original(request)
+
+    fake.handler = handler  # type: ignore[method-assign]
+    fake.details = [reply_detail(message_id)]
+
+    async def short_sleep(seconds: float) -> None:
+        import asyncio
+
+        await asyncio.sleep(0.01)
+
+    code, out, _ = await srt(fake, 'reply', 'abcd', 'go on', '--follow', sleep=short_sleep)
+    assert code == 4
+    assert 'may still run' in out
+
+
+# --- A4: the default template ---
+
+
+def test_the_default_template_is_a_template_the_api_takes() -> None:
+    template = default_template('runtime', 'What does the starter do?')
+    new = NewTask.model_validate(template)
+    check_template(JobTemplate.model_validate(new.model_dump(exclude={'source'})))
+    assert template['tools'] == {'disallowed_tools': ['Edit', 'Write', 'NotebookEdit']}  # D5: read-only
+    assert template['result_schema']['required'] == ['answer']
+    assert (template['effort'], template['limits']) == ('medium', {'timeout_s': 1800, 'max_turns': 50})
+
+
+def test_the_console_script() -> None:
+    import tomllib
+    from pathlib import Path
+
+    project = tomllib.loads((Path(__file__).resolve().parents[1] / 'pyproject.toml').read_text())
+    assert project['project']['scripts'] == {'srt': 'shibui_runtime.factory.client.cli:main'}

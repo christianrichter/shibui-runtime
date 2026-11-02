@@ -43,6 +43,12 @@ events (SSE). In M2 it runs in Compose on the workstation and is reachable from 
   spec; Christian, Nov 2 2026).
 - **D10** rabbitscout's host port moves from 3000 to 3001: another project's container holds 3000 on tp2, and a full
   `docker compose up` failed on it (Christian, Nov 2 2026).
+- **D11** A template ignores the fields it doesn't know, as the contracts' models do (contracts R9), so a job spec of
+  M1, which carries a `session`, serves as a template (orchestrator I1 submits M1's I1 job) (taken while implementing,
+  by the implementing session, Nov 2 2026).
+- **D12** The API's queue for events is named `factory.api.<8 random hex digits>`, so the management API shows whose it
+  is (I4); FastAPI's keep-alive comment is `: ping` (taken while implementing, by the implementing session, Nov 2
+  2026).
 
 ## Requirements
 
@@ -122,7 +128,8 @@ events (SSE). In M2 it runs in Compose on the workstation and is reachable from 
   its bindings), every open stream gets a new `state` event, since events were missed meanwhile (D8).
 - **R20** Each event is validated against the contracts' `Event` before it is sent; an invalid one is dropped and
   logged (contracts R8; events are transient, and the API's queue has no dead-letter exchange). A stream doesn't end on
-  its own: the client closes it.
+  its own: the client closes it, or a stop of the API (SIGTERM), which cuts the open streams after 3 seconds so that
+  it exits within Docker's 10 seconds; uvicorn's graceful shutdown would wait for every stream.
 
 ### Compose
 

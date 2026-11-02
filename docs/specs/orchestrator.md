@@ -51,6 +51,8 @@ is marked lost. There is no router, no guard and no playbook yet; M3 adds them h
   spec check, Nov 2 2026).
 - **D10** A reply to a task none of whose jobs reported a session (its first job failed in its setup, or was lost)
   starts a new session, with the reply as its prompt (proposed with this spec; Christian, Nov 2 2026).
+- **D11** A third `started` of the same attempt is handled as the second (R13): the job records the newest worker, and
+  that run counts as going (taken while implementing, by the implementing session, Nov 2 2026).
 
 ## Requirements
 

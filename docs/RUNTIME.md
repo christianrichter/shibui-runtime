@@ -1,8 +1,10 @@
-# The worker image
+# The factory's image
 
-The Docker image `shibui-runtime` runs the software factory's worker ([specs/worker.md](specs/worker.md)): one job
-spec per container, from `factory.jobs.<pool>`, then it exits. Its entrypoint is `python3 -m
-shibui_runtime.factory.worker`. How to start jobs: CLAUDE.md, "Running the factory worker".
+The Docker image `shibui-runtime` runs every part of the software factory. Its entrypoint is the worker's, `python3 -m
+shibui_runtime.factory.worker` ([specs/worker.md](specs/worker.md)): one job spec per container, from
+`factory.jobs.<pool>`, then it exits. The Compose services `api`, `orchestrator` and `starter` run the same image with
+their own entrypoints ([specs/api.md](specs/api.md) R21, [specs/orchestrator.md](specs/orchestrator.md) R23,
+[specs/starter.md](specs/starter.md) R10). How to run the factory: CLAUDE.md, "Running the factory".
 
 ## Environment variables
 
@@ -41,8 +43,8 @@ docker compose -f docker/docker-compose.yml run --rm factory-worker     # one jo
 docker run -it --rm --env-file .env.docker --entrypoint zsh shibui-runtime   # a shell in the image
 ```
 
-The dev tool's `submit --run` runs the second command; a container takes one message and exits with worker R22's code
-(0 on an empty queue).
+The starter runs the second command for each waiting job, with `--no-deps --name factory-worker-<8 hex>` (starter R4); a
+container takes one message and exits with worker R22's code (0 on an empty queue).
 
 ## Run on Kubernetes (microk8s)
 
@@ -59,7 +61,7 @@ kubectl apply -f k8s/pod.yaml
 - Claude Code (native installer, ~/.local/bin/claude), the version of `CLAUDE_CODE_VERSION`, auto-update off
 - The `shibui-workflow` plugin; the factory's MCP catalog at `/home/richter/factory/mcp-servers.json`; uv's package
   cache for the four repos
-- The shibui-runtime package (system-wide: the factory worker and the dev tool's modules)
+- The shibui-runtime package (system-wide: the factory worker, the API, the orchestrator, the starter and `srt`)
 - Python 3.12+ with pip, venv, dev headers
 - uv (Astral)
 - Node.js 22
