@@ -41,7 +41,7 @@ Every spec has these sections. They are the parts of the factory's own task spec
 | Spec | Milestone | Status |
 |---|---|---|
 | [contracts.md](contracts.md) | every milestone, first used by M1 | draft, Nov 2 2026 |
-| [worker.md](worker.md) | M1, GAM-212 | draft, Nov 2 2026 |
+| [worker.md](worker.md) | M1, GAM-212 | implemented, Nov 2 2026 |
 | The API, the store (Postgres), the starter, the clients | M2, GAM-213 | written once M1 is done |
 | The orchestrator, the router, playbooks and templates | M3, GAM-214 | written once M2 is done |
 | The Linear adapter, x500, the 5950x pool | M4 to M6 | Linear issues only, for now |

@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 import logging
+from collections import deque
 from collections.abc import AsyncIterator
 from collections.abc import Awaitable
 from collections.abc import Callable
 from dataclasses import dataclass
 from dataclasses import field
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -21,6 +23,7 @@ TOOL_INPUT_PREVIEW = 2000
 STRUCTURED_OUTPUT_TOOL = 'StructuredOutput'
 MAX_WARNINGS = 20
 CHUNK = 64 * 1024
+STREAM_KEEP = 5 * 1024 * 1024  # stream.jsonl keeps its newest lines within this many bytes, as stderr.log (R20)
 
 
 @dataclass(frozen=True)
@@ -62,6 +65,125 @@ async def read_lines(stream: Any, max_bytes: int = MAX_LINE_BYTES) -> AsyncItera
         yield OversizedLine(skipped)
     elif buf:
         yield bytes(buf)
+
+
+@dataclass(eq=False)
+class _LogLine:
+    data: bytes
+    kept: bool = True  # False once the cut dropped it
+
+
+@dataclass(eq=False)
+class _Piece:
+    """One delta of a content block: its line, the line parsed, and the delta's text field."""
+
+    line: _LogLine
+    event: dict[str, Any]
+    field: str
+
+    @property
+    def delta(self) -> dict[str, Any]:
+        delta: dict[str, Any] = self.event['event']['delta']
+        return delta
+
+    @property
+    def text(self) -> str:
+        text: str = self.delta[self.field]
+        return text
+
+
+DELTA_TEXT_FIELDS = {'text_delta': 'text', 'thinking_delta': 'thinking', 'input_json_delta': 'partial_json'}
+
+
+class StreamLog:
+    """The artifact stream.jsonl (R20): stdout's lines as read, each one redacted (R19), the newest whole lines within
+    STREAM_KEEP bytes. A line dropped unread (OversizedLine) isn't in it; the warnings name it (R16).
+
+    A content block streams its text, thinking or tool input as deltas, one line each, so a token the model writes can
+    come in pieces that no single line holds. Each block's delta text is redacted across its lines as well: the
+    token's piece in its first line becomes `***`, the other pieces are emptied, and those lines are written anew.
+    Both happen before the cut, so a cut never leaves the rest of a token whose start it dropped."""
+
+    def __init__(self, secrets: tuple[str, ...] = (), keep: int | None = None) -> None:
+        self.texts = tuple(secret for secret in secrets if secret)
+        self.secrets = tuple(secret.encode() for secret in self.texts)
+        # a block's last pieces that hold this many characters are enough to find a token the next delta completes
+        self.window = max((len(secret) for secret in self.texts), default=1) - 1
+        self.keep = STREAM_KEEP if keep is None else keep
+        self.lines: deque[_LogLine] = deque()
+        self.size = 0  # the kept lines' bytes, newlines included
+        self.blocks: dict[tuple[Any, Any], list[_Piece]] = {}  # (parent_tool_use_id, index) -> its last pieces
+
+    def add(self, line: bytes) -> None:
+        for secret in self.secrets:
+            line = line.replace(secret, b'***')
+        entry = _LogLine(line)
+        self.lines.append(entry)
+        self.size += len(line) + 1
+        if self.texts and b'"content_block_' in line:
+            self._redact_pieces(entry)
+        while self.size > self.keep and self.lines:  # whole lines, after the redaction
+            dropped = self.lines.popleft()
+            dropped.kept = False
+            self.size -= len(dropped.data) + 1
+
+    def _redact_pieces(self, entry: _LogLine) -> None:
+        try:
+            event = json.loads(entry.data)
+        except ValueError:
+            return
+        inner = event.get('event') if isinstance(event, dict) and event.get('type') == 'stream_event' else None
+        if not isinstance(inner, dict):
+            return
+        key = (event.get('parent_tool_use_id'), inner.get('index'))
+        if inner.get('type') in ('content_block_start', 'content_block_stop'):
+            self.blocks.pop(key, None)
+            return
+        delta = inner.get('delta')
+        if inner.get('type') != 'content_block_delta' or not isinstance(delta, dict):
+            return
+        field_name = DELTA_TEXT_FIELDS.get(str(delta.get('type')))
+        if field_name is None or not isinstance(delta.get(field_name), str) or not delta[field_name]:
+            return  # an empty delta holds no part of a token, and keeping it would let a block's pieces grow
+        pieces = self.blocks.setdefault(key, [])
+        pieces.append(_Piece(entry, event, field_name))
+        for piece in self._mask(pieces):
+            data = json.dumps(piece.event, ensure_ascii=False, separators=(',', ':'))
+            # a lone surrogate (read from a \ud800 escape) goes back as its escape
+            new = data.encode(errors='backslashreplace')
+            if piece.line.kept:
+                self.size += len(new) - len(piece.line.data)
+            piece.line.data = new
+        while len(pieces) > 1 and sum(len(piece.text) for piece in pieces[1:]) >= self.window:
+            pieces.pop(0)
+
+    def _mask(self, pieces: list[_Piece]) -> list[_Piece]:
+        """Replaces each token in the pieces' joined text, left to right; returns the pieces it changed."""
+        changed: list[_Piece] = []
+        start_at = 0
+        while True:
+            joined = ''.join(piece.text for piece in pieces)
+            hits = [(at, secret) for secret in self.texts if (at := joined.find(secret, start_at)) != -1]
+            if not hits:
+                return changed
+            start, secret = min(hits)
+            end = start + len(secret)
+            offset, first = 0, True
+            for piece in pieces:
+                text = piece.text
+                lo, hi = max(start - offset, 0), min(end - offset, len(text))  # the token's part in this piece
+                offset += len(text)
+                if lo < hi:
+                    piece.delta[piece.field] = text[:lo] + ('***' if first else '') + text[hi:]
+                    first = False
+                    if piece not in changed:
+                        changed.append(piece)
+            start_at = start + 3
+
+    def write(self, path: Path) -> None:
+        with path.open('wb') as f:
+            for line in self.lines:
+                f.write(line.data + b'\n')
 
 
 # emit(kind, fields): publishes one job event; the sink adds the IDs, `attempt` and `seq` (contracts R16)

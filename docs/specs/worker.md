@@ -1,7 +1,8 @@
 # Worker
 
 - **Milestone:** M1, Linear GAM-212.
-- **Status:** draft, Nov 2 2026; checked by a fresh session the same day, its findings fixed.
+- **Status:** implemented, Nov 2 2026; O1 to O8 answered by the integration runs the same day. The draft of that day
+  was checked by a fresh session, its findings fixed.
 - **Code:** `src/shibui_runtime/factory/worker/` (new; it ports the stream parsing of `server/claude.py`), the dev tool
   `src/shibui_runtime/factory/devtool.py`, and `src/shibui_runtime/factory/topology.py` (contracts R1 to R3's
   declarations, shared with M2). Contracts: [contracts.md](contracts.md).
@@ -49,8 +50,10 @@ database. Until the API and the orchestrator exist (M2), a dev tool starts jobs 
   (`docker/mcp-servers.json`); a repo's `.mcp.json` is ignored (from the spec check; Christian, Nov 2 2026).
 - **D16** Effort is set per job (`effort`, passed as `--effort`). Without it the image's setting holds, today `max`
   with thinking always on (`docker/settings.json`) (from the spec check; Christian, Nov 2 2026).
-- **D17** The S3 bucket and the workers' AWS identity are created once by hand, with AWS CLI commands documented in the
-  repo; there is no make target for them (Christian, Nov 2 2026).
+- **D17** The S3 bucket and the workers' AWS identity were created by hand for M1, with one-off AWS CLI commands that
+  aren't versioned; nothing in this repo creates or changes them. Later a small Terraform project in gamble-infra
+  manages the factory's cloud resources, importing these (Christian, Nov 2 2026; this replaces "AWS CLI commands
+  documented in the repo", decided the same day before the bucket was made).
 - **D18** Claude Code and the job's setup commands (`git`, and `make init`, which runs the repo's code at the job's
   ref) don't get the worker's own credentials in their environment: it is the worker's without `ANTHROPIC_API_KEY`,
   `AMQP_URL` and every `AWS_*` and `FACTORY_*` variable, so nothing in a job picks them up by itself (an `aws` call, an
@@ -107,7 +110,8 @@ database. Until the API and the orchestrator exist (M2), a dev tool starts jobs 
 - **R11** The prompt is the spec's `prompt`, or the S3 object at `prompt_key`.
 - **R12** For `resume` and `fork`, the source session is restored: `sessions/<source>.jsonl`, and every object under
   `sessions/<source>/`, downloaded to `~/.claude/projects/<project_dir_name(repo path)>/`. A missing transcript:
-  `failed` with reason `session_restore`.
+  `failed` with reason `session_restore`. That is enough for a resume in a fresh container (O2); the directory holds
+  what the session made, such as its subagents' transcripts (`<id>/subagents/`, I6b).
 - **R13** The artifact `context.json` records the repo, the ref and the commit it resolved to, the Claude Code version
   and the worker's name.
 
@@ -116,13 +120,18 @@ database. Until the API and the orchestrator exist (M2), a dev tool starts jobs 
 - **R14** The command is `claude -p --output-format stream-json --verbose --include-partial-messages --json-schema
   <result_schema as JSON> --permission-mode <mode> --strict-mcp-config`, plus:
   - for `new`: `--session-id <session_id>`; for `resume`: `--resume <source>`; for `fork`: `--resume <source>
-    --fork-session`, and `--session-id <session_id>` when the spec gives one (O3);
+    --fork-session`, and `--session-id <session_id>` when the spec gives one, which the copy then carries (O3);
   - `--allowedTools` and `--disallowedTools` when their lists aren't empty; `--max-turns`, `--max-budget-usd`,
     `--model` and `--effort` when set;
   - `--mcp-config <file>` with exactly the servers the tool policy names, taken from `docker/mcp-servers.json` (in the
     image at `/home/richter/factory/mcp-servers.json`), when it names any. A name that isn't in the catalog: `failed`
-    with reason `setup`;
-  - what keeps the repo's hooks from running (D14): `--settings '{"disableAllHooks": true}'` until O7 is answered.
+    with reason `setup`. `--strict-mcp-config` keeps a repo's `.mcp.json` out, even when the repo's settings enable
+    its servers (O8);
+  - `--settings '{"disableAllHooks": true}'`, which keeps the repo's hooks from running, SessionEnd included, while
+    its CLAUDE.md still loads (D14, O7). When the job sets `effort`, the same JSON also carries `"env":
+    {"CLAUDE_CODE_EFFORT_LEVEL": "<effort>"}` (D16): the image's settings set that variable to `max`, and it outranks
+    `--effort` and the process's environment, while the flag settings' `env` outranks the image's (2.1.316, checked
+    in the MR's review, Nov 2 2026: with `--effort low` alone the requests carried `max`).
 
   The prompt goes on stdin, never into the arguments: an option that takes a list swallows a prompt that follows it.
 - **R15** Claude Code runs in the repo's directory with `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, `DISABLE_AUTOUPDATER=1`
@@ -134,18 +143,20 @@ database. Until the API and the orchestrator exist (M2), a dev tool starts jobs 
   - the `input_json_delta` of the `StructuredOutput` tool as `result_delta`;
   - each other `tool_use` block of an assistant message as `tool_use`, once per tool use ID.
 
-  An empty delta (Claude Code sends one at the start of a block) isn't published. Events are queued and published by a
-  background task, so a slow broker doesn't hold up the reading of stdout; past 10,000 queued events the worker drops
-  them, which leaves a gap in `seq`.
+  An empty delta (Claude Code sends one at the start of a block) isn't published; in `-p` every `thinking_delta` is
+  empty on 2.1.316 with Haiku 5.5 and Sonnet 5.5, so no `thinking` events come yet (I1; Sonnet checked in the MR's
+  review). Events are queued and published by a background task, so a slow broker doesn't hold up the reading of
+  stdout; past 10,000 queued events the worker drops them, which leaves a gap in `seq`.
 - **R17** The session ID in the stream's `system`/`init` event must be the expected one (`new`, `resume`, and `fork`
   with a given ID); a different one fails the job with `claude_error`, since nobody could find that session. For a
   `fork` without a given ID, the init event's ID is the job's session, and it must differ from the source's (a fork
   never writes to its source, R20); without an init event such a fork has no session of its own and fails with
   `claude_error`. On a mismatch the worker stops the run as at the limit (R18).
-- **R18** The wall-clock limit is `limits.timeout_s` from the start of the run. At the limit the worker stops the run.
-  How is O5; until O5 is answered: SIGINT, then SIGTERM after `FACTORY_STOP_GRACE_S`, then SIGKILL after the same
-  again. SIGINT and SIGTERM go to the `claude` process; SIGKILL goes to its process group, which ends the tools it
-  started too. A tool that still holds Claude Code's stdout or stderr after it exited gets `FACTORY_STOP_GRACE_S`,
+- **R18** The wall-clock limit is `limits.timeout_s` from the start of the run. At the limit the worker stops the run:
+  SIGINT, which ends the turn (Claude Code aborts a running tool, writes a `result` event, `error_during_execution`,
+  and exits 0 within a second, O5), then SIGTERM after `FACTORY_STOP_GRACE_S` and SIGKILL after the same again, for a
+  `claude` that doesn't exit. The stopped session resumes in a later job (O6). SIGINT and SIGTERM go to the `claude`
+  process; SIGKILL goes to its process group, which ends the tools it started too. A tool that still holds Claude Code's stdout or stderr after it exited gets `FACTORY_STOP_GRACE_S`,
   then that SIGKILL; one that left the group is left behind, and the worker goes on.
 
 ### End
@@ -155,21 +166,28 @@ database. Until the API and the orchestrator exist (M2), a dev tool starts jobs 
     after the limit;
   - otherwise, if the worker stopped the run at the limit (R18): `failed`, `timeout`;
   - `success` with a `structured_output` that isn't valid: `failed`, `invalid_result`;
-  - `success` without `structured_output`, or `error_max_structured_output_retries`: `failed`, `no_structured_output`;
+  - `success` without `structured_output`, or `error_max_structured_output_retries`: `failed`, `no_structured_output`
+    (a schema the model can't satisfy ends with `success` and no `structured_output`, O1);
   - `error_max_turns`: `failed`, `max_turns`; `error_max_budget_usd`: `failed`, `max_budget`;
   - `error_during_execution`, an unknown subtype, or no `result` event: `failed`, `claude_error`.
 
   After a `result` event the worker waits up to `FACTORY_STOP_GRACE_S` for Claude Code to exit, then kills it; that
-  doesn't change the outcome. `detail` carries the subtype, the exit code, the result's text when the run didn't
-  succeed, and the last 2,000 characters of stderr. `finished` carries the result event's `structured_output`,
+  doesn't change the outcome. `detail` carries the subtype, the exit code, the result's text (its first 500
+  characters) whenever the job fails, a `success` included (the text says why there's no valid result, O1), and the
+  last 2,000 characters of stderr. `finished` carries the result event's `structured_output`,
   `total_cost_usd`, `num_turns` and `duration_ms` (as seconds); `failed` carries its `total_cost_usd` when there is
   one, and the job's session ID when its transcript exists. The GitHub, GitLab and OAuth tokens are replaced by `***`
-  in `detail`, the warnings and `stderr.log`, before a text is cut.
+  in `detail`, the warnings, `stderr.log` and `stream.jsonl`, before a text is cut.
 - **R20** Uploads, after a failure too: the job's own session (`session_id`, or for a `fork` the init event's ID),
   meaning its transcript and its directory when they exist, and never the source session; and the artifacts
-  `prompt.md`, `context.json`, `result.json` (the `result` event) and `stderr.log`. Each upload is tried three times.
-  One that still fails becomes a warning on `finished`, or part of `detail` on `failed`; it doesn't turn a finished
-  job into a failed one.
+  `prompt.md`, `context.json`, `result.json` (the `result` event), `stderr.log` and `stream.jsonl`. `stream.jsonl` is
+  Claude Code's stdout as the worker read it, line by line, each line redacted (R19), its newest whole lines within
+  5 MB, as `stderr.log` keeps the last 5 MB of stderr; a line R16 skips as too long isn't in it. A token that a
+  content block's deltas carry in pieces, one per line, is redacted too: its piece in the first line becomes `***`,
+  the others are emptied, before the oldest lines are cut. The transcript isn't the stream (it has no partial deltas and
+  no `result` event), so this is what a stream fixture or a debugging session needs (added in MR B for A2's fixture;
+  Christian, Nov 2 2026). Each upload is tried three times. One that still fails becomes a warning on `finished`, or
+  part of `detail` on `failed`; it doesn't turn a finished job into a failed one.
 - **R21** `finished` or `failed` is published persistently with a confirm, retried for up to 5 minutes. Still not
   confirmed: the worker exits with 4; the orchestrator finds the job by its lease, and the uploaded session lets a retry
   resume.
@@ -209,10 +227,10 @@ database. Until the API and the orchestrator exist (M2), a dev tool starts jobs 
   allows `s3:ListBucket` on the bucket and `s3:GetObject` and `s3:PutObject` on its objects; nothing else, not even
   deleting, which the lifecycle rule does. Its access keys go into `.env.docker` as `AWS_ACCESS_KEY_ID` and
   `AWS_SECRET_ACCESS_KEY`. On x500 the same policy serves the cluster's identity (M5).
-- **R29** The policy is versioned as `docker/factory-s3-policy.json`, with the bucket name as the one thing to replace.
-  The AWS CLI commands that create the bucket, apply R27's settings, create the user, attach the policy and make the
-  keys are documented in `docs/RUNTIME.md` (D17). They are run with the `richter` profile, by Christian or with his
-  go.
+- **R29** For M1 the bucket and the user of the Compose environment, `shibui-factory-dev` and
+  `shibui-factory-worker-dev`, with R27's and R28's settings, were created by hand by Christian with the `richter`
+  profile (D17); the repo holds no policy file and no commands for them. A change to them, and the resources of later
+  environments, are Christian's or need his go, until gamble-infra's Terraform project manages them.
 
 ### The dev tool (until M2)
 
@@ -237,24 +255,46 @@ database. Until the API and the orchestrator exist (M2), a dev tool starts jobs 
 
 ## Open checks
 
-Each one is answered by an integration run (below); the answer goes into this spec and, where it changes the design,
-into DESIGN.md.
+Each one was answered by an integration run (below), on Claude Code 2.1.316 with Haiku, Nov 2 2026; the runs are
+recorded in MR B's description. The answers are in the requirements they name and, where they change the design, in
+DESIGN.md.
 
 - **O1** What a schema the model can't satisfy produces (the docs: `error_max_structured_output_retries`). Can change
-  R19.
+  R19. **Answered (I5):** Claude Code checks the `StructuredOutput` input against the schema and returns the error to
+  the model, enforces one more call ("You MUST call the StructuredOutput tool"), then ends with subtype `success` and
+  no `structured_output`, after 4 turns. Not `error_max_structured_output_retries`. R19 already gave
+  `no_structured_output`; its `detail` now carries the result's text on every failure, since here the text says why.
 - **O2** Whether a session resumes in a fresh container from a downloaded `.jsonl`, or needs more files. Can change R12
-  and R20.
+  and R20. **Answered (I2):** the `.jsonl` alone is enough; the model recalled I1's code word under I1's session ID,
+  and the resume appended to that transcript, which R20 uploaded. R12 and R20 unchanged.
 - **O3** Whether `--session-id` works together with `--fork-session`. Can change R14, R17 and the contracts'
-  `SessionSpec`.
+  `SessionSpec`. **Answered (I3):** it works: the copy carries the given ID, and the source's transcript in S3 stays
+  unchanged. R14 and R17 unchanged, `SessionSpec` too. A fork without a given ID takes a new ID from the init event
+  (I3b).
 - **O4** What `/code-review <effort> <commit>` reviews: only the commits after it? It concerns M3's review template;
-  it's checked here because the setup is the same.
+  it's checked here because the setup is the same. **Answered (I6, I6b):** that commit itself (`git show <commit>`),
+  not the commits after it. The prompt resolves to Claude Code's built-in `code-review`, which runs forked, in a
+  subagent that sees the session's `StructuredOutput` tool and calls it itself, so the findings don't reach the main
+  session: with the slash command as the prompt the whole prompt is its argument and the main session takes no turn
+  (`no_structured_output`); through the Skill tool the skill's result is only "Skill execution completed". DESIGN.md's
+  review template changes; nothing in this spec does.
 - **O5** How to stop a run at the limit. The current docs say SIGINT ends the turn cleanly and SIGTERM exits without a
   result; research on CLI 2.1.81 (Mar 2026) found that every signal exits at once in `--print` mode. Can change R18.
+  **Answered (I4a, I4c):** SIGINT ends the turn cleanly, while the model streams (`terminal_reason`
+  `aborted_streaming`) and while a tool runs (`aborted_tools`, the tool aborted): a `result` event with
+  `error_during_execution` follows at once, and Claude Code exits 0 within half a second. R18 says it; SIGTERM and
+  SIGKILL stay as the fallback.
 - **O6** Whether a session stopped as in O5 can be resumed by a later job (it failed in Mar 2026). Can change R18, and
-  the retry rules of M2 and M3.
+  the retry rules of M2 and M3. **Answered (I4b, I4d):** it resumes, and the model sees the interrupted turn, the
+  aborted tool call included; Claude Code adds "No response requested." before the new prompt. A retry after a
+  `timeout` can resume the session.
 - **O7** How to keep a repo's hooks from running while its CLAUDE.md still loads: the `disableAllHooks` setting passed
-  with `--settings`, or `--setting-sources user`. Can change R14.
-- **O8** Whether `--strict-mcp-config` keeps the servers of a repo's `.mcp.json` out. Can change R14.
+  with `--settings`, or `--setting-sources user`. Can change R14. **Answered (I8, I9):** `--settings
+  '{"disableAllHooks": true}'`: neither the SessionStart nor the SessionEnd hook of a test branch ran (a control
+  without the flag ran both), and the repo's CLAUDE.md still loaded. R14 keeps the flag.
+- **O8** Whether `--strict-mcp-config` keeps the servers of a repo's `.mcp.json` out. Can change R14. **Answered
+  (I8):** it does, even with `enableAllProjectMcpServers` in the repo's settings: the job had only the catalog's
+  `shibui-finance` (a control without the flag connected the repo's `i8-probe`). R14 unchanged.
 
 ## Acceptance
 
@@ -284,16 +324,20 @@ Integration runs with Haiku in Compose, by hand, each recorded in the MR:
   word: `finished`, a valid result, the transcript in S3, the events in `devtool submit --follow`. Its stream, with
   `tool_use` and `result_delta`, becomes A2's fixture.
 - **I2** A `resume` job in a new container: the model recalls I1's code word, under the same session ID (O2).
-- **I3** A `fork` job: the copy's session ID (O3), and the source unchanged in S3.
-- **I4** A job stopped at a 20-second limit (O5), then a job that resumes it (O6).
+- **I3** A `fork` job: the copy's session ID (O3), and the source unchanged in S3. I3b, a fork without a given ID.
+- **I4** A job stopped at a 20-second limit (O5), then a job that resumes it (O6): stopped while the model streams
+  (I4a, I4b) and while a tool runs (I4c, I4d; Claude Code 2.1.316 blocks a standalone `sleep 90` itself, so I4a's
+  stop came between tools).
 - **I5** A job with a schema the model can't satisfy (O1).
-- **I6** `/code-review` against a commit in a test repo (O4).
+- **I6** `/code-review` against a commit in a test repo (O4); I6b the same through the Skill tool.
 - **I7** No memory: a `MEMORY.md` with a code word is planted in the repo's project directory in the container; the job
   asks for the code word, and the model can't name it.
 - **I8** In a test repo with a SessionEnd hook that writes a marker file and a `.mcp.json` with a server: the marker
-  doesn't appear (O7), and the server isn't available to the job (O8).
+  doesn't appear (O7), and the server isn't available to the job (O8). A control run by hand without the flags shows
+  the markers and the server.
 - **I9** No workspace rules: a job in runtime, asked for a fact that only shibuihq's `WORKSPACE.md` holds (the
-  market-cap floors for showcase queries), doesn't know it.
+  market-cap floors for showcase queries), doesn't know it, and knows one that only runtime's CLAUDE.md holds (O7).
+  Its `effort` is `low`, and its transcript's requests carry `low` (D16, R14).
 - **I10** A job spec with `version` 2 lands in `factory.dead-letters` ([contracts](contracts.md) I1).
 - **I11** Before I1, the bucket and identity (R27 to R29): with the workers' keys, `head-bucket` answers and a
   `put-object` into another bucket is refused; `get-public-access-block`, `get-bucket-encryption` and

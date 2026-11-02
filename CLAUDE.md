@@ -23,8 +23,8 @@ Claude Code loads the launch directory's CLAUDE.md, the workspace `../CLAUDE.md`
 - **Worktrees.** Never switch branches or edit files in `/home/richter/work/shibui/runtime`: it stays on master. Work in `git -C /home/richter/work/shibui/runtime worktree add -b <branch> ../runtime-<name> origin/master` (then `make init` there), and remove the worktree and the branch after the merge.
 - **Run `make check` before pushing:** a push runs it as the CI `test` job ("CI"). Check the branch's pipeline is green before asking for a merge (`glab api 'projects/stock2market%2Fruntime/pipelines?ref=<branch>' | cat`); GitLab merges only on a green pipeline. Keep the suite free of RabbitMQ, Postgres and the network (the DB tests mock asyncpg).
 - **Submit** with `/shibui-workflow:submit`. GitLab squashes with the template `fix: %{title}`, so MR titles are plain imperatives without a `fix:`/`feat:` prefix (a prefixed title gives `fix: feat: ...`, as in 8d71718).
-- **Workers run the image, not this checkout.** The package (prompts included), `docker/entrypoint.sh` and the `docker/*.json` configs reach workers only after `make build` (or `make pull` of a release). The target repos are the exception: the entrypoint re-pulls them at every container start.
-- **The repos workers can target are listed in three places** that must agree: `REPOS` in `common/constants.py` (the TUI's `#repo`), the `git clone` list in `Dockerfile`, and `REPO_URLS` plus the loop in `docker/entrypoint.sh`. Each target repo keeps a `make init` target (a workspace rule; the image runs it) and gitignores `local_state`.
+- **Workers run the image, not this checkout.** The package (prompts included), `docker/entrypoint.sh`, the `docker/*.json` configs and the `shibui-workflow` plugin reach workers only after `make build` (or `make pull` of a release). The target repos are the exception: the entrypoint re-pulls them at every container start.
+- **The repos workers can target are listed in four places** that must agree: `REPOS` in `common/constants.py` (the TUI's `#repo`), the two `git clone` lists in `Dockerfile` (the pre-clones and the factory's uv cache step), `REPO_URLS` plus the loop in `docker/entrypoint.sh`, and the factory worker's `REPO_URLS` in `factory/worker/repo.py`. Each target repo keeps a `make init` target (a workspace rule; the image runs it) and gitignores `local_state`.
 - **Stage prompts are a contract** with `report_result` (field names, verdicts) and with the `/shibui-workflow:code-review` skill: `review.md` translates that skill's `approved`/`rework`/`rejected` into `complete`/`prev`/`fail`. A change to the skill's output is a change here. `review.md` runs `uv run pytest -v` in every target repo.
 
 ## Repository Structure
@@ -67,10 +67,11 @@ src/shibui_runtime/       Python package (src-layout, hatchling)
     worker/               The factory worker (docs/specs/worker.md): python3 -m shibui_runtime.factory.worker
     devtool.py            Starts jobs by hand until M2: submit, follow, session pull (worker R26)
 docker/                   Docker support files
-  docker-compose.yml      rabbitmq, postgres, rabbitscout (queue UI, :3000), claude-pipeline
+  docker-compose.yml      rabbitmq, postgres, rabbitscout (queue UI, :3000), claude-pipeline, factory-worker
   entrypoint.sh           Pull target repos, make init, local_state + workspace symlinks, plugin install
   rabbitmq.conf           RabbitMQ config
   mcp-pipeline.json       Worker MCP config: shibui-finance (live MCP server) + pipeline-result
+  mcp-servers.json        The factory's MCP catalog (worker D15): the servers a job's tool policy may name
   claude.json             Claude Code account/onboarding state (copied to ~/.claude.json)
   settings.json           Claude Code settings for workers (max effort, thinking on)
 k8s/pod.yaml              Stub pod manifest (image `test`, fixed prompt); not used by the pipeline
@@ -204,7 +205,7 @@ A worker is a headless `claude -p` session in the target repo, so it loads what 
 - The target repo's committed CLAUDE.md, and the workspace rules: the entrypoint links `/home/richter/work/shibui/CLAUDE.md` to the shibuihq clone's committed `WORKSPACE.md`, as on the host.
 - The host's auto-memory for that repo (compose mounts `~/.claude/projects` and the launch path matches), so MEMORY.md written in interactive sessions reaches workers, and workers can write memory back.
 - The repo's committed `.claude/settings.json` and hooks. In shibuihq that includes the SessionStart pull and the SessionEnd hook that commits and pushes any uncommitted change to master.
-- The `shibui-workflow` plugin (installed from the marketplace at each container start), `docker/settings.json`, and the MCP servers in `docker/mcp-pipeline.json`.
+- The `shibui-workflow` plugin as of the image build: the build installs it (factory worker D13), and the entrypoint's install at each start finds it there and fetches nothing, so a change to the plugin reaches workers with the next `make build` or `make pull` (accepted by Christian, Nov 2 2026). Then `docker/settings.json`, and the MCP servers in `docker/mcp-pipeline.json`.
 
 ## Prompt Templates
 

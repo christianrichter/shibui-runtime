@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import json
 import signal
@@ -16,11 +17,14 @@ import pytest
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.worker import job as job_module
 from shibui_runtime.factory.worker import process as process_module
+from shibui_runtime.factory.worker import stream as stream_module
+from shibui_runtime.factory.worker.job import ARTIFACTS
 from shibui_runtime.factory.worker.job import EXIT_BROKER
 from shibui_runtime.factory.worker.job import EXIT_FAILED
 from shibui_runtime.factory.worker.job import EXIT_FINISHED
 from shibui_runtime.factory.worker.job import EXIT_INVALID
 from shibui_runtime.factory.worker.job import Worker
+from shibui_runtime.factory.worker.process import Control
 from shibui_runtime.factory.worker.storage import Storage
 from tests.factory_fakes import ENV
 from tests.factory_fakes import FIXTURES
@@ -41,7 +45,17 @@ from tests.factory_fakes import result_event
 from tests.factory_fakes import scenario_env
 from tests.factory_fakes import stub_claude
 
-FIXTURE_SESSION = UUID('f4bef325-30b4-402f-a28c-fc4873cc3d03')
+# I1's session and result schema (worker I1, Nov 2 2026): the stream fixture is that run's stream.jsonl
+FIXTURE_SESSION = UUID('b79457d3-be3d-4000-aa98-0d919afe3669')
+I1_RESULT_SCHEMA = {
+    'type': 'object',
+    'properties': {
+        'heading': {'type': 'string', 'description': 'The first heading of docs/specs/README.md, without the #'},
+        'code_word': {'type': 'string', 'description': 'The code word given in this prompt'},
+    },
+    'required': ['heading', 'code_word'],
+    'additionalProperties': False,
+}
 
 
 async def run(
@@ -99,39 +113,37 @@ def final(broker: FakeBroker) -> Any:
 
 
 async def test_recorded_stream_gives_events_and_result(tmp_path: Path) -> None:
-    """A2, R16: hand-made from a Haiku run on the host until MR B records I1's stream in the container."""
-    spec = job_spec(session={'mode': 'new', 'session_id': str(FIXTURE_SESSION)})
-    lines = (FIXTURES / 'stream_handmade.jsonl').read_text().splitlines()
+    """A2, R16: I1's stream (Claude Code 2.1.316, Haiku, in the factory-worker container), trimmed: no usage blobs or
+    signatures, short init lists and tool results. Its thinking deltas carry no text (I1: `-p` streams none, whatever
+    showThinkingSummaries says), so they publish nothing (R16's empty deltas); Haiku wrote no text."""
+    spec = job_spec(session={'mode': 'new', 'session_id': str(FIXTURE_SESSION)}, result_schema=I1_RESULT_SCHEMA)
+    lines = (FIXTURES / 'stream_i1.jsonl').read_text().splitlines()
     code, broker, s3, _ = await run(tmp_path, spec, lines=lines)
     assert code == EXIT_FINISHED
     task, job = UUID(spec['task_id']), UUID(spec['job_id'])
     kinds = [(e.kind, getattr(e, 'text', None) or getattr(e, 'partial_json', None) or e.name) for _, e in broker.events]
     assert kinds == [
-        ('thinking', 'The user wants the code word'),
-        ('thinking', ' from note.txt; I read the file first.'),
         ('tool_use', 'Read'),
-        ('text', 'The code word '),
-        ('text', 'is heron.'),
-        ('result_delta', '{"code_word": "heron'),
+        ('result_delta', '{"heading": "Specs'),
+        ('result_delta', '", "code_word": "osprey-27'),
         ('result_delta', '"}'),
     ]
-    assert [e.seq for _, e in broker.events] == list(range(7))
+    assert [e.seq for _, e in broker.events] == list(range(4))
     assert {(e.attempt, e.task_id, e.job_id) for _, e in broker.events} == {(1, task, job)}
     assert [key for key, _ in broker.events] == [c.job_event_key(task, job, e.kind) for _, e in broker.events]
-    tool_use = broker.events[2][1]
-    assert json.loads(tool_use.input_preview) == {'file_path': '/home/richter/work/shibui/runtime/note.txt'}
+    tool_use = broker.events[0][1]
+    assert json.loads(tool_use.input_preview) == {'file_path': '/home/richter/work/shibui/runtime/docs/specs/README.md'}
 
     finished = final(broker)
     assert isinstance(finished, c.JobFinished)
-    assert finished.result == {'code_word': 'heron'}
+    assert finished.result == {'heading': 'Specs', 'code_word': 'osprey-27'}
     assert finished.session_id == FIXTURE_SESSION
     assert finished.num_turns == 3
-    assert finished.cost_usd == pytest.approx(0.00618, abs=1e-5)
-    assert finished.duration_s == pytest.approx(3.813)
+    assert finished.cost_usd == pytest.approx(0.0062941)
+    assert finished.duration_s == pytest.approx(4.795)
     assert finished.warnings == ()
-    assert finished.artifact_keys == tuple(
-        c.artifact_key(task, job, name) for name in ('prompt.md', 'context.json', 'result.json', 'stderr.log')
-    )
+    assert finished.artifact_keys == tuple(c.artifact_key(task, job, name) for name in job_module.ARTIFACTS)
+    assert s3.objects[c.artifact_key(task, job, 'stream.jsonl')] == ''.join(f'{line}\n' for line in lines).encode()
     assert c.session_key(FIXTURE_SESSION) in s3.objects
 
 
@@ -357,6 +369,57 @@ async def test_stderr_log_is_redacted_before_its_tail_is_cut(
     assert code == EXIT_FINISHED
     log = s3.objects[c.artifact_key(UUID(spec['task_id']), UUID(spec['job_id']), 'stderr.log')]
     assert log == kept
+
+
+async def test_stream_jsonl_is_redacted_and_keeps_its_newest_lines(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R20: stdout's lines as read, each redacted (R19), the newest whole lines within STREAM_KEEP bytes; a line
+    dropped unread isn't in it."""
+    spec = job_spec()
+    sid = spec['session']['session_id']
+    init, result = json.dumps(init_event(sid)), json.dumps(result_event(sid))
+    kept = [init, 'not json, with *** in it', result]
+    # exactly the kept lines' redacted size: counting a line before its redaction would drop the init line too
+    monkeypatch.setattr(stream_module, 'STREAM_KEEP', sum(len(line) + 1 for line in kept))
+    old = 'not json, read first: ' + 'x' * 200
+    overlong = '{"type": "x", "pad": "' + 'y' * (10 * 1024 * 1024) + '"}'
+    code, broker, s3, _ = await run(
+        tmp_path,
+        spec,
+        lines=[old, init, f'not json, with {LONG_TOKEN} in it', overlong, result],
+        cfg=config(gitlab_token=LONG_TOKEN),
+    )
+    assert code == EXIT_FINISHED
+    log = s3.objects[c.artifact_key(UUID(spec['task_id']), UUID(spec['job_id']), 'stream.jsonl')].decode()
+    assert log.splitlines() == kept
+    assert len(final(broker).warnings) == 3  # the two non-JSON lines and the overlong one (R16)
+
+
+async def test_stream_jsonl_keeps_the_lines_read_before_a_crash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R20, after a failure too: the run raises after two lines were read, so there's no stderr, but stream.jsonl
+    holds the two lines."""
+    spec = job_spec()
+    lines = [json.dumps(init_event(spec['session']['session_id'])), '{"type": "system", "subtype": "status"}']
+
+    async def crash_after_two_lines(cmd: list[str], *, on_line: Any, **kwargs: Any) -> Any:
+        control = Control(asyncio.Event(), asyncio.Event())
+        for line in lines:
+            await on_line(line.encode(), control)
+        raise RuntimeError('a bug after two lines')
+
+    monkeypatch.setattr(job_module, 'run_claude', crash_after_two_lines)
+    code, broker, s3, _ = await run(tmp_path, spec)
+    assert code == EXIT_FAILED
+    failed = final(broker)
+    assert failed.reason == 'claude_error'
+    assert 'a bug after two lines' in failed.detail
+    key = {name: c.artifact_key(UUID(spec['task_id']), UUID(spec['job_id']), name) for name in ARTIFACTS}
+    assert s3.objects[key['stream.jsonl']].decode().splitlines() == lines
+    assert key['stderr.log'] not in s3.objects
+    assert key['stream.jsonl'] in failed.artifact_keys
 
 
 async def test_unexpected_session_id_fails_and_stops_the_run(tmp_path: Path) -> None:
