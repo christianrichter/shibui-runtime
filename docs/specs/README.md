@@ -42,8 +42,12 @@ Every spec has these sections. They are the parts of the factory's own task spec
 |---|---|---|
 | [contracts.md](contracts.md) | every milestone, first used by M1 | draft, Nov 2 2026 |
 | [worker.md](worker.md) | M1, GAM-212 | implemented, Nov 2 2026 |
-| The API, the store (Postgres), the starter, the clients | M2, GAM-213 | written once M1 is done |
-| The orchestrator, the router, playbooks and templates | M3, GAM-214 | written once M2 is done |
+| [store.md](store.md) | M2, GAM-213 | draft, Nov 2 2026 |
+| [api.md](api.md) | M2, GAM-213 | draft, Nov 2 2026 |
+| [orchestrator.md](orchestrator.md) | M2 (the minimal orchestrator), GAM-213 | draft, Nov 2 2026 |
+| [starter.md](starter.md) | M2, GAM-213 | draft, Nov 2 2026 |
+| [clients.md](clients.md) | M2, GAM-213 | draft, Nov 2 2026 |
+| orchestrator.md extended: the router, guards, playbooks and templates | M3, GAM-214 | written once M2 is done |
 | The Linear adapter, x500, the 5950x pool | M4 to M6 | Linear issues only, for now |
 
 ## Implementing a spec before M3

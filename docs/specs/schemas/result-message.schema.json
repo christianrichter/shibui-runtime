@@ -208,7 +208,7 @@
       "type": "object"
     },
     "JobHeartbeat": {
-      "description": "Extends the job's lease; sent until the final message is confirmed, so one can follow it and is then ignored.",
+      "description": "Extends the job's lease; sent until the final message is confirmed; one that follows it changes no state.",
       "properties": {
         "attempt": {
           "minimum": 1,
