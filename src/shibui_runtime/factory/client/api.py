@@ -1,0 +1,159 @@
+"""The API as the clients see it (clients D6): httpx for the requests and the event streams."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from collections.abc import AsyncIterator
+from typing import Any
+from uuid import UUID
+
+import httpx
+
+DEFAULT_URL = 'http://127.0.0.1:8000'
+_HEX = re.compile(r'^[0-9a-fA-F-]{1,36}$')
+
+
+class ApiError(Exception):
+    """The API refused (clients R4: exit 1), with its reason: an answer from 400 to 499."""
+
+    def __init__(self, status: int, detail: str) -> None:
+        super().__init__(f'{status}: {detail}')
+        self.status = status
+        self.detail = detail
+
+
+class ApiUnavailableError(Exception):
+    """The API doesn't answer, or answers 500 or above: it is there but fails, without its database for example
+    (clients R4: exit 3)."""
+
+
+class ResolveError(Exception):
+    """An ID prefix that matches no task, or several (clients R3)."""
+
+
+def _detail(response: httpx.Response) -> str:
+    try:
+        detail = response.json().get('detail', response.text)
+    except ValueError:
+        return response.text
+    if isinstance(detail, list):  # FastAPI's validation errors
+        return '; '.join(f'{".".join(str(p) for p in e.get("loc", []))}: {e.get("msg")}' for e in detail)
+    return str(detail)
+
+
+async def parse_sse(lines: AsyncIterator[str]) -> AsyncIterator[tuple[str, str]]:
+    """(event, data) for each event of a `text/event-stream`; comment lines (the keep-alive) are skipped."""
+    event, data = 'message', list[str]()
+    async for line in lines:
+        if line.startswith(':'):
+            continue
+        if not line:
+            if data:
+                yield event, '\n'.join(data)
+            event, data = 'message', list[str]()
+            continue
+        name, _, value = line.partition(':')
+        value = value.removeprefix(' ')
+        if name == 'event':
+            event = value
+        elif name == 'data':
+            data.append(value)
+
+
+class ApiClient:
+    def __init__(
+        self,
+        url: str | None = None,
+        *,
+        source: str = 'api',
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self.url = url or os.environ.get('FACTORY_API_URL') or DEFAULT_URL
+        self.source = source
+        self.http = httpx.AsyncClient(base_url=self.url, transport=transport, timeout=httpx.Timeout(30, read=60))
+
+    async def close(self) -> None:
+        await self.http.aclose()
+
+    async def _request(self, method: str, path: str, **kwargs: Any) -> Any:
+        try:
+            response = await self.http.request(method, path, **kwargs)
+        except httpx.TransportError as e:
+            raise ApiUnavailableError(f'the API at {self.url} does not answer: {e!r}') from e
+        if response.status_code >= 500:
+            raise ApiUnavailableError(f'the API answered {response.status_code}: {_detail(response)}')
+        if response.status_code >= 400:
+            raise ApiError(response.status_code, _detail(response))
+        return response.json()
+
+    async def tasks(self, states: list[str] | None = None, id_prefix: str | None = None, limit: int = 50) -> Any:
+        params: list[tuple[str, str | int]] = [('limit', limit)]
+        params += [('state', s) for s in states or []]
+        if id_prefix:
+            params.append(('id_prefix', id_prefix))
+        return await self._request('GET', '/tasks', params=params)
+
+    async def task(self, task_id: UUID) -> Any:
+        return await self._request('GET', f'/tasks/{task_id}')
+
+    async def submit(self, template: dict[str, Any]) -> UUID:
+        body = await self._request('POST', '/tasks', json={**template, 'source': self.source})
+        return UUID(body['id'])
+
+    async def reply(self, task_id: UUID, text: str) -> UUID:
+        body = await self._request('POST', f'/tasks/{task_id}/messages', json={'text': text, 'source': self.source})
+        return UUID(body['id'])
+
+    async def approve(self, task_id: UUID, approved: bool, text: str = '') -> UUID:
+        body = await self._request(
+            'POST', f'/tasks/{task_id}/approvals', json={'approved': approved, 'text': text, 'source': self.source}
+        )
+        return UUID(body['id'])
+
+    async def cancel(self, task_id: UUID, reason: str | None = None) -> UUID:
+        body = await self._request('POST', f'/tasks/{task_id}/cancel', json={'reason': reason, 'source': self.source})
+        return UUID(body['id'])
+
+    async def queues(self) -> Any:
+        return await self._request('GET', '/queues')
+
+    async def resolve(self, ident: str) -> UUID:
+        """clients R3: a full ID, or a unique prefix of one."""
+        try:
+            return UUID(ident)
+        except ValueError:
+            pass
+        if not _HEX.match(ident):
+            raise ResolveError(f'{ident!r} is not a task ID or a prefix of one')
+        matches = await self.tasks(id_prefix=ident.lower(), limit=20)
+        if len(matches) == 1:
+            return UUID(matches[0]['id'])
+        if not matches:
+            raise ResolveError(f'no task matches {ident!r}')
+        names = ', '.join(m['id'] for m in matches)
+        raise ResolveError(f'{ident!r} matches {len(matches)} tasks: {names}')
+
+    async def events(self, task_id: UUID) -> AsyncIterator[tuple[str, str]]:
+        """The task's stream (api R15): (event, data), until the API closes it. Raises ApiUnavailableError when the
+        connection fails or drops, or the API answers 500 or above (a follower asks again, clients R2, R6), ApiError
+        when the API refuses (404: no such task)."""
+        try:
+            async with self.http.stream('GET', f'/tasks/{task_id}/events', timeout=httpx.Timeout(30, read=None)) as r:
+                if r.status_code >= 500:
+                    await r.aread()
+                    raise ApiUnavailableError(f'the API answered {r.status_code}: {_detail(r)}')
+                if r.status_code >= 400:
+                    await r.aread()
+                    raise ApiError(r.status_code, _detail(r))
+                async for item in parse_sse(r.aiter_lines()):
+                    yield item
+        except (httpx.ConnectError, httpx.ConnectTimeout) as e:
+            raise ApiUnavailableError(f'the API at {self.url} does not answer: {e!r}') from e
+        except httpx.TransportError as e:
+            raise ApiUnavailableError(f'the stream of task {task_id} dropped: {e!r}') from e
+
+
+def loads(data: str) -> Any:
+    return json.loads(data)

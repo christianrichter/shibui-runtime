@@ -30,6 +30,9 @@ express.
 - **D5** Compose's Postgres starts on a new volume, `factory-pgdata`, with the database and user `factory`. The old
   volume `docker_pgdata`, which holds the deleted pipeline's task table, is dropped without a dump (Christian, Nov 2
   2026; the names proposed with this spec).
+- **D6** `jobs.second_final_at` records when the second final message of an attempt started twice arrived, so that
+  [orchestrator](orchestrator.md) R17 tells that message, whose cost still counts after R19b counted the run as ended,
+  from a third one, which changes nothing (taken while implementing, by the implementing session, Nov 2 2026).
 
 ## Requirements
 

@@ -1,0 +1,246 @@
+"""The store's rows and its interface, shared by the Postgres store and the in-memory one (store A3).
+
+The tables' one home is `migrations/`; the rows here hold the same columns. Who writes what: store R13 (the API) and
+R14 (the orchestrator).
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Sequence
+from contextlib import AbstractAsyncContextManager
+from datetime import datetime
+from typing import Any
+from typing import Literal
+from typing import Protocol
+from uuid import UUID
+
+from pydantic import BaseModel
+from pydantic import ConfigDict
+
+from shibui_runtime.factory.contracts import JobState
+from shibui_runtime.factory.contracts import TaskState
+
+Effect = Literal['applied', 'stale_attempt', 'after_end', 'unknown', 'refused']  # store R9
+MessageKind = Literal['prompt', 'reply', 'approval', 'cancel', 'question']  # store R8
+
+ACTIVE_JOB_STATES: tuple[JobState, ...] = ('queued', 'running')
+ENDED_JOB_STATES: tuple[JobState, ...] = ('finished', 'failed', 'lost')
+
+_PREFIX = re.compile(r'^[0-9a-f-]{1,36}$')
+
+
+class StoreUnavailableError(Exception):
+    """The database is unreachable, going away or out of resources (orchestrator D9): the work is tried again."""
+
+
+class _Row(BaseModel):
+    model_config = ConfigDict(extra='ignore', validate_assignment=False)
+
+
+class TaskRow(_Row):
+    """store R6."""
+
+    id: UUID
+    repo: str
+    ref: str
+    template: dict[str, Any]
+    state: TaskState
+    phase: str | None = None
+    question: str | None = None
+    status_seq: int = 0
+    cost_usd: float = 0.0
+    source: str
+    created_at: datetime
+    updated_at: datetime
+    ended_at: datetime | None = None
+
+
+class JobRow(_Row):
+    """store R7. `session_id` is the session the spec writes to; `reported_session_id` the one the job reported."""
+
+    id: UUID
+    task_id: UUID
+    kind: str = 'claude'
+    template: str | None = None
+    state: JobState
+    attempt: int = 1
+    spec: dict[str, Any]
+    session_id: UUID | None = None
+    resumes_job_id: UUID | None = None
+    reported_session_id: UUID | None = None
+    created_at: datetime
+    published_at: datetime | None = None
+    started_at: datetime | None = None
+    ended_at: datetime | None = None
+    lease_until: datetime | None = None
+    last_heartbeat_at: datetime | None = None
+    last_message_at: datetime | None = None
+    worker: str | None = None
+    claude_version: str | None = None
+    heartbeat_s: int | None = None
+    result: dict[str, Any] | None = None
+    failure_reason: str | None = None
+    failure_detail: str | None = None
+    cost_usd: float | None = None
+    num_turns: int | None = None
+    duration_s: float | None = None
+    artifact_keys: list[str] = []
+    warnings: list[str] = []
+    second_worker: str | None = None
+    second_run_ended: bool = False
+    second_final_at: datetime | None = None
+
+    @property
+    def second_run_going(self) -> bool:
+        """orchestrator R13: started twice, and the second run hasn't ended yet."""
+        return self.second_worker is not None and not self.second_run_ended
+
+
+class MessageRow(_Row):
+    """store R8."""
+
+    id: UUID
+    task_id: UUID
+    kind: MessageKind
+    text: str
+    approved: bool | None = None
+    source: str
+    job_id: UUID | None = None
+    refused: bool = False
+    created_at: datetime
+
+
+class ReceivedRow(_Row):
+    """store R9: a command or result message the orchestrator took, by its ID."""
+
+    id: UUID
+    queue: str
+    type: str
+    task_id: UUID | None = None
+    job_id: UUID | None = None
+    attempt: int | None = None
+    body: dict[str, Any]
+    effect: Effect = 'applied'
+    received_at: datetime
+
+
+class OutboxRow(_Row):
+    """store R10."""
+
+    command_id: UUID
+    task_id: UUID
+    type: str
+    body: dict[str, Any]
+    created_at: datetime
+    published_at: datetime | None = None
+
+
+TASK_COLUMNS = frozenset(TaskRow.model_fields)
+JOB_COLUMNS = frozenset(JobRow.model_fields)
+MESSAGE_COLUMNS = frozenset(MessageRow.model_fields)
+
+
+def scrub(value: Any) -> Any:
+    """store R12a: every NUL in a text, a JSON value or a JSON key becomes U+FFFD before it is written."""
+    if isinstance(value, str):
+        return value.replace('\x00', '�')
+    if isinstance(value, dict):
+        return {scrub(k): scrub(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [scrub(v) for v in value]
+    return value
+
+
+def check_prefix(prefix: str) -> str:
+    """store D2: a prefix of a UUID's text, lower case; anything else matches nothing a LIKE could widen."""
+    prefix = prefix.lower()
+    if not _PREFIX.match(prefix):
+        raise ValueError(f'not an ID prefix: {prefix!r}')
+    return prefix
+
+
+class Tx(Protocol):
+    """One transaction: what it reads, it reads as committed before it; what it writes, it commits together."""
+
+    # tasks
+    async def insert_task(self, row: TaskRow) -> None: ...
+    async def get_task(self, task_id: UUID) -> TaskRow | None: ...
+    async def update_task(self, task_id: UUID, **fields: Any) -> None: ...
+    async def list_tasks(
+        self, *, states: Sequence[str] = (), id_prefix: str | None = None, limit: int = 50
+    ) -> list[TaskRow]:
+        """Newest first (api R7)."""
+        ...
+
+    async def next_status_seq(self, task_id: UUID) -> int:
+        """store R15: the `seq` of the task's next status event, incremented in this transaction."""
+        ...
+
+    # jobs
+    async def insert_job(self, row: JobRow) -> None: ...
+    async def get_job(self, job_id: UUID) -> JobRow | None: ...
+    async def update_job(self, job_id: UUID, **fields: Any) -> None: ...
+    async def jobs_of_task(self, task_id: UUID) -> list[JobRow]:
+        """In the order they were created."""
+        ...
+
+    async def latest_jobs(self, task_ids: Sequence[UUID]) -> dict[UUID, JobRow]:
+        """Each task's newest job, by creation (api R7)."""
+        ...
+
+    async def running_jobs(self) -> list[JobRow]: ...
+    async def expired_jobs(self, now: datetime) -> list[JobRow]:
+        """The sweep's selection (orchestrator R19): running jobs whose lease has passed."""
+        ...
+
+    async def unpublished_jobs(self) -> list[JobRow]:
+        """Queued jobs not yet published, oldest first (orchestrator R21)."""
+        ...
+
+    async def ended_second_runs(self) -> list[JobRow]:
+        """Jobs that have ended while their second run still counts as going (orchestrator R13, R19b)."""
+        ...
+
+    async def silent_second_runs(self, now: datetime) -> list[JobRow]:
+        """R19b's selection: of those, the ones whose attempt's last message is older than 5 × `heartbeat_s`."""
+        ...
+
+    async def latest_session_job(self, task_id: UUID) -> JobRow | None:
+        """orchestrator R8: the newest job, by creation, that reported a session, passing over a session that a later
+        job of the task found missing (`session_restore`)."""
+        ...
+
+    # messages
+    async def insert_message(self, row: MessageRow) -> None: ...
+    async def get_message(self, message_id: UUID) -> MessageRow | None: ...
+    async def update_message(self, message_id: UUID, **fields: Any) -> None: ...
+    async def messages_of_task(self, task_id: UUID) -> list[MessageRow]:
+        """In the order they were written."""
+        ...
+
+    # received
+    async def insert_received(self, row: ReceivedRow) -> bool:
+        """orchestrator R4: an insert that does nothing on a conflict; False when the ID is there already."""
+        ...
+
+    async def set_received_effect(self, message_id: UUID, effect: Effect) -> None: ...
+    async def get_received(self, message_id: UUID) -> ReceivedRow | None: ...
+
+    # outbox
+    async def insert_outbox(self, row: OutboxRow) -> None: ...
+    async def unpublished_commands(self) -> list[OutboxRow]:
+        """The commands not yet published, oldest first (api R13)."""
+        ...
+
+    async def mark_published(self, command_id: UUID, at: datetime) -> None: ...
+
+
+class Store(Protocol):
+    def transaction(self) -> AbstractAsyncContextManager[Tx]: ...
+
+    async def ping(self) -> None:
+        """Raises when the database doesn't answer (api R3)."""
+        ...
+
+    async def close(self) -> None: ...

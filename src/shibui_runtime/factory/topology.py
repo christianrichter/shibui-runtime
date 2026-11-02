@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import aio_pika
 
+from shibui_runtime.factory.contracts import COMMANDS_QUEUE
 from shibui_runtime.factory.contracts import DEAD_LETTER_EXCHANGE
 from shibui_runtime.factory.contracts import DEAD_LETTER_QUEUE
 from shibui_runtime.factory.contracts import DURABLE_QUEUE_ARGUMENTS
@@ -39,3 +40,23 @@ async def declare_worker_topology(channel: aio_pika.abc.AbstractChannel, pool: s
     await declare_durable_queue(channel, RESULTS_QUEUE)
     await declare_events_exchange(channel)
     return queue
+
+
+async def declare_orchestrator_topology(
+    channel: aio_pika.abc.AbstractChannel,
+) -> tuple[aio_pika.abc.AbstractQueue, aio_pika.abc.AbstractQueue]:
+    """orchestrator R1: `factory.commands`, `factory.results`, `factory.jobs.default` and `factory.events`, and the
+    dead letters. Returns the commands and the results queue."""
+    await declare_dead_letters(channel)
+    commands = await declare_durable_queue(channel, COMMANDS_QUEUE)
+    results = await declare_durable_queue(channel, RESULTS_QUEUE)
+    await declare_durable_queue(channel, jobs_queue())
+    await declare_events_exchange(channel)
+    return commands, results
+
+
+async def declare_api_topology(channel: aio_pika.abc.AbstractChannel) -> aio_pika.abc.AbstractExchange:
+    """api R2: `factory.commands`, `factory.events` and the dead letters. Returns the events exchange."""
+    await declare_dead_letters(channel)
+    await declare_durable_queue(channel, COMMANDS_QUEUE)
+    return await declare_events_exchange(channel)

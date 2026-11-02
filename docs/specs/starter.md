@@ -31,6 +31,10 @@ only counts: each worker takes its message itself (DESIGN.md "Starter"). It is t
   `factory-worker` gets the Compose profile `worker`, so `docker compose up` doesn't start a worker outside the
   starter's count; `docker compose run` names it, which enables its profile (checked on Compose 5.6.1, Nov 2 2026)
   (proposed with this spec; Christian, Nov 2 2026).
+- **D5** An exited worker container that isn't one of its own running launches is removed at every poll, not only at
+  start, so a container whose `docker compose run` went with a stopped starter goes once it exits (R8, O1). The
+  `docker compose run` client runs in its own session, so a signal to the starter's process group doesn't reach it
+  (taken while implementing, by the implementing session, Nov 2 2026).
 
 ## Requirements
 
@@ -41,7 +45,8 @@ only counts: each worker takes its message itself (DESIGN.md "Starter"). It is t
 - **R2** At each poll it reads the jobs queue's `messages_ready` from RabbitMQ's management API. A queue that doesn't
   exist counts 0; a management API that doesn't answer starts nothing, is logged, and is asked again at the next poll.
 - **R3** The workers it counts are the running containers of the Compose service `factory-worker`, found by Compose's
-  labels, whoever started them; the starting ones are those it started itself less than 60 seconds ago (D3). It starts
+  labels, whoever started them; the starting ones are those it started itself less than 60 seconds ago whose `docker
+  compose run` hasn't returned (D3: a worker that has exited no longer waits for a message). It starts
   `min(ready − starting, max − running)` containers, or none when that is below 1.
 - **R4** A worker is started with `docker compose -f <FACTORY_COMPOSE_FILE> run --rm --no-deps --name
   factory-worker-<8 random hex digits> factory-worker`, so the starter knows each container's name.
