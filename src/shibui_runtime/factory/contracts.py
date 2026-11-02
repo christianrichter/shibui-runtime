@@ -204,7 +204,7 @@ class JobStarted(_JobMessage):
 
 
 class JobHeartbeat(_JobMessage):
-    """Published at the interval from `started` until the final message; each one extends the job's lease."""
+    """Extends the job's lease; sent until the final message is confirmed, so one can follow it and is then ignored."""
 
     type: Literal['heartbeat'] = 'heartbeat'
 

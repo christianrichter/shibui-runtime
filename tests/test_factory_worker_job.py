@@ -1,0 +1,684 @@
+"""The worker end to end, with a stubbed broker, S3, git and `claude` (worker A2 to A7)."""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import signal
+import time
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+from uuid import uuid4
+
+import pytest
+
+from shibui_runtime.factory import contracts as c
+from shibui_runtime.factory.worker import job as job_module
+from shibui_runtime.factory.worker import process as process_module
+from shibui_runtime.factory.worker.job import EXIT_BROKER
+from shibui_runtime.factory.worker.job import EXIT_FAILED
+from shibui_runtime.factory.worker.job import EXIT_FINISHED
+from shibui_runtime.factory.worker.job import EXIT_INVALID
+from shibui_runtime.factory.worker.job import Worker
+from shibui_runtime.factory.worker.storage import Storage
+from tests.factory_fakes import ENV
+from tests.factory_fakes import FIXTURES
+from tests.factory_fakes import LONG_TOKEN
+from tests.factory_fakes import FakeBroker
+from tests.factory_fakes import FakeDelivery
+from tests.factory_fakes import FakeRunner
+from tests.factory_fakes import FakeS3
+from tests.factory_fakes import config
+from tests.factory_fakes import ended
+from tests.factory_fakes import init_event
+from tests.factory_fakes import job_spec
+from tests.factory_fakes import kill_if_alive
+from tests.factory_fakes import paths
+from tests.factory_fakes import project_dir
+from tests.factory_fakes import recorded
+from tests.factory_fakes import result_event
+from tests.factory_fakes import scenario_env
+from tests.factory_fakes import stub_claude
+
+FIXTURE_SESSION = UUID('f4bef325-30b4-402f-a28c-fc4873cc3d03')
+
+
+async def run(
+    tmp_path: Path,
+    spec: dict[str, Any] | bytes,
+    *,
+    lines: list[Any] | None = None,
+    broker: FakeBroker | None = None,
+    s3: FakeS3 | None = None,
+    runner: FakeRunner | None = None,
+    catalog: dict[str, Any] | None = None,
+    write_transcript: bool = True,
+    cfg: Any = None,
+    **scenario: Any,
+) -> tuple[int, FakeBroker, FakeS3, FakeRunner]:
+    """One worker run on `spec`; the stub claude prints `lines` and does what `scenario` says (factory_fakes.STUB)."""
+    body = spec if isinstance(spec, bytes) else json.dumps(spec).encode()
+    if broker is None:
+        broker = FakeBroker(body)
+    else:
+        broker.bodies.append(body)
+    s3 = s3 or FakeS3()
+    runner = runner or FakeRunner()
+    p = paths(tmp_path, catalog)
+    if write_transcript and isinstance(spec, dict):
+        session = spec['session']
+        own = session.get('session_id') or session.get('source_session_id')
+        scenario.setdefault('write_files', {str(project_dir(p, spec['repo']) / f'{own}.jsonl'): '{"type":"user"}\n'})
+    env = scenario_env(tmp_path, lines=lines or [], **scenario)
+    worker = Worker(
+        cfg or config(),
+        broker,
+        Storage(s3, 'shibui-factory-test', retry_pause_s=0),
+        claude_version='2.1.316',
+        runner=runner,  # type: ignore[arg-type]
+        paths=p,
+        claude_bin=str(stub_claude(tmp_path)),
+        env=env,
+    )
+    code = await worker.run()
+    return code, broker, s3, runner
+
+
+def success(session_id: object) -> list[Any]:
+    return [init_event(session_id), result_event(session_id)]
+
+
+def final(broker: FakeBroker) -> Any:
+    finals = [m for m in broker.results if m.type in ('finished', 'failed')]
+    assert len(finals) == 1, 'exactly one final message (contracts R12)'
+    return finals[0]
+
+
+# --- A2: a recorded stream gives the expected events and result message ---
+
+
+async def test_recorded_stream_gives_events_and_result(tmp_path: Path) -> None:
+    """A2, R16: hand-made from a Haiku run on the host until MR B records I1's stream in the container."""
+    spec = job_spec(session={'mode': 'new', 'session_id': str(FIXTURE_SESSION)})
+    lines = (FIXTURES / 'stream_handmade.jsonl').read_text().splitlines()
+    code, broker, s3, _ = await run(tmp_path, spec, lines=lines)
+    assert code == EXIT_FINISHED
+    task, job = UUID(spec['task_id']), UUID(spec['job_id'])
+    kinds = [(e.kind, getattr(e, 'text', None) or getattr(e, 'partial_json', None) or e.name) for _, e in broker.events]
+    assert kinds == [
+        ('thinking', 'The user wants the code word'),
+        ('thinking', ' from note.txt; I read the file first.'),
+        ('tool_use', 'Read'),
+        ('text', 'The code word '),
+        ('text', 'is heron.'),
+        ('result_delta', '{"code_word": "heron'),
+        ('result_delta', '"}'),
+    ]
+    assert [e.seq for _, e in broker.events] == list(range(7))
+    assert {(e.attempt, e.task_id, e.job_id) for _, e in broker.events} == {(1, task, job)}
+    assert [key for key, _ in broker.events] == [c.job_event_key(task, job, e.kind) for _, e in broker.events]
+    tool_use = broker.events[2][1]
+    assert json.loads(tool_use.input_preview) == {'file_path': '/home/richter/work/shibui/runtime/note.txt'}
+
+    finished = final(broker)
+    assert isinstance(finished, c.JobFinished)
+    assert finished.result == {'code_word': 'heron'}
+    assert finished.session_id == FIXTURE_SESSION
+    assert finished.num_turns == 3
+    assert finished.cost_usd == pytest.approx(0.00618, abs=1e-5)
+    assert finished.duration_s == pytest.approx(3.813)
+    assert finished.warnings == ()
+    assert finished.artifact_keys == tuple(
+        c.artifact_key(task, job, name) for name in ('prompt.md', 'context.json', 'result.json', 'stderr.log')
+    )
+    assert c.session_key(FIXTURE_SESSION) in s3.objects
+
+
+# --- A4: started, the acknowledgement, heartbeats, one final message ---
+
+
+async def test_started_is_confirmed_before_the_ack(tmp_path: Path) -> None:
+    spec = job_spec()
+    code, broker, _, _ = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
+    assert code == EXIT_FINISHED
+    assert broker.log[:3] == ['get', 'confirmed started', 'ack']
+    started = broker.results[0]
+    assert isinstance(started, c.JobStarted)
+    assert (started.worker, started.claude_version, started.heartbeat_s) == ('factory-worker-test', '2.1.316', 60)
+    assert broker.log[-1] == 'confirmed finished'
+
+
+async def test_no_confirm_of_started_requeues_and_exits_4(tmp_path: Path) -> None:
+    broker = FakeBroker(fail=lambda m: m.type == 'started')
+    runner = FakeRunner()
+    code, broker, _, _ = await run(tmp_path, job_spec(), broker=broker, runner=runner)
+    assert code == EXIT_BROKER
+    assert 'ack' not in broker.log
+    assert broker.log[-1] == 'reject requeue=True'
+    assert runner.calls == []  # contracts R11: the job doesn't run
+
+
+async def test_heartbeats_start_before_the_preparation(tmp_path: Path) -> None:
+    """R8: from right after the confirm, at the interval reported in started."""
+    shared: list[str] = []
+    runner = FakeRunner(delay_s=2.4)
+    runner.log = shared
+    broker = FakeBroker()
+    broker.log = shared
+    spec = job_spec()
+    start = time.monotonic()
+    code, broker, _, _ = await run(
+        tmp_path,
+        spec,
+        broker=broker,
+        runner=runner,
+        cfg=config(heartbeat_s=1),
+        lines=success(spec['session']['session_id']),
+    )
+    assert code == EXIT_FINISHED
+    clone_done = shared.index('git rev-parse')
+    assert shared.index('confirmed heartbeat') < clone_done
+    beats = [t - start for t, kind in broker.result_times if kind == 'heartbeat']
+    assert len(beats) >= 2
+    assert beats[0] == pytest.approx(1.0, abs=0.3)
+    assert beats[1] - beats[0] == pytest.approx(1.0, abs=0.3)
+    assert broker.results[0].heartbeat_s == 1
+
+
+async def test_an_unconfirmed_final_message_exits_4(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(job_module, 'FINAL_PUBLISH_S', 0.2)
+    spec = job_spec()
+    broker = FakeBroker(fail=lambda m: m.type == 'finished')
+    code, broker, _, _ = await run(tmp_path, spec, broker=broker, lines=success(spec['session']['session_id']))
+    assert code == EXIT_BROKER
+    assert broker.log.count('unconfirmed finished') > 1  # R21: retried until the deadline
+
+
+async def test_empty_queue_exits_0(tmp_path: Path) -> None:
+    broker = FakeBroker()
+    worker = Worker(config(), broker, Storage(FakeS3(), 'b'), claude_version='2.1.316', paths=paths(tmp_path))
+    assert await worker.run() == EXIT_FINISHED
+    assert broker.results == []
+
+
+@pytest.mark.parametrize(
+    'body',
+    [
+        b'not json',
+        json.dumps(job_spec(version=2)).encode(),
+        json.dumps(job_spec(kind='command')).encode(),
+        json.dumps({**job_spec(), 'result_schema': {'type': 'array'}}).encode(),
+    ],
+)
+async def test_an_invalid_job_spec_is_dead_lettered(tmp_path: Path, body: bytes) -> None:
+    """R6, contracts R8: rejected without requeue, exit 2, nothing published."""
+    code, broker, _, _ = await run(tmp_path, body)
+    assert code == EXIT_INVALID
+    assert broker.log == ['get', 'reject requeue=False']
+    assert broker.results == []
+
+
+class BrokenBroker(FakeBroker):
+    """The connection drops when the job message is taken, or when an invalid one is rejected."""
+
+    def __init__(self, *bodies: bytes, fail_on: str) -> None:
+        super().__init__(*bodies)
+        self.fail_on = fail_on
+
+    async def get_job(self) -> FakeDelivery | None:
+        if self.fail_on == 'get':
+            raise ConnectionError('connection lost')
+        delivery = await super().get_job()
+        if delivery is not None and self.fail_on == 'reject':
+
+            async def reject(requeue: bool) -> None:
+                raise ConnectionError('connection lost')
+
+            delivery.reject = reject  # type: ignore[method-assign]
+        return delivery
+
+
+@pytest.mark.parametrize('fail_on', ['get', 'reject'])
+async def test_a_broker_failure_before_the_start_exits_4(tmp_path: Path, fail_on: str) -> None:
+    """R22: taking the message, or dead-lettering an invalid one, fails on the broker; nothing is published."""
+    code, broker, _, _ = await run(tmp_path, b'not json', broker=BrokenBroker(fail_on=fail_on))
+    assert code == EXIT_BROKER
+    assert broker.results == []
+
+
+async def test_no_scratch_dir_still_sends_one_failed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Contracts R12: the job's scratch dir can't be made (a full /tmp) after `started` was confirmed."""
+
+    def full(**kwargs: Any) -> str:
+        raise OSError(28, 'No space left on device')
+
+    monkeypatch.setattr(job_module.tempfile, 'mkdtemp', full)
+    broker = FakeBroker(json.dumps(job_spec()).encode())
+    worker = Worker(
+        config(),
+        broker,
+        Storage(FakeS3(), 'b'),
+        claude_version='2.1.316',
+        runner=FakeRunner(),  # type: ignore[arg-type]
+        paths=dataclasses.replace(paths(tmp_path), scratch=None),
+    )
+    assert await worker.run() == EXIT_FAILED
+    assert (final(broker).reason, 'No space left' in final(broker).detail) == ('setup', True)
+    assert worker.heartbeats is not None
+    assert worker.heartbeats._task is None  # stopped
+
+
+# --- R19 end to end (A3) ---
+
+
+async def test_non_zero_exit_after_a_success_finishes(tmp_path: Path) -> None:
+    spec = job_spec()
+    code, broker, _, _ = await run(tmp_path, spec, lines=success(spec['session']['session_id']), exit_code=3)
+    assert code == EXIT_FINISHED
+    assert isinstance(final(broker), c.JobFinished)
+
+
+async def test_a_failure_sends_failed_and_exits_1(tmp_path: Path) -> None:
+    spec = job_spec()
+    sid = spec['session']['session_id']
+    lines = [init_event(sid), result_event(sid, 'error_max_turns')]
+    code, broker, s3, _ = await run(tmp_path, spec, lines=lines, exit_code=1, stderr='boom')
+    assert code == EXIT_FAILED
+    failed = final(broker)
+    assert (failed.reason, failed.session_id, failed.cost_usd) == ('max_turns', UUID(sid), 0.0062)
+    for part in ('subtype error_max_turns', 'exit code 1', 'boom'):
+        assert part in failed.detail
+    assert c.session_key(UUID(sid)) in s3.objects  # R20: uploaded after a failure too
+
+
+async def test_no_result_event_is_a_claude_error(tmp_path: Path) -> None:
+    spec = job_spec()
+    code, broker, _, _ = await run(tmp_path, spec, lines=[init_event(spec['session']['session_id'])], exit_code=1)
+    assert code == EXIT_FAILED
+    assert final(broker).reason == 'claude_error'
+    assert 'no result event' in final(broker).detail
+
+
+async def test_a_token_cut_by_the_stderr_tail_is_redacted(tmp_path: Path) -> None:
+    """R19: the last 2,000 characters of stderr start inside the token."""
+    token = LONG_TOKEN
+    spec = job_spec()
+    lines = [init_event(spec['session']['session_id'])]
+    code, broker, _, _ = await run(
+        tmp_path, spec, lines=lines, exit_code=1, stderr=token + 'y' * 1990, cfg=config(gitlab_token=token)
+    )
+    assert code == EXIT_FAILED
+    assert 'KLMNOP' not in final(broker).detail
+
+
+@pytest.mark.parametrize('subtype', ['success', 'error_max_turns'])
+async def test_a_fork_without_an_init_event_fails(tmp_path: Path, subtype: str) -> None:
+    """R17: without the init event a fork without a given ID has no session of its own, however the run ends; the
+    result event's ID isn't taken, since it was neither checked against the source nor uploaded. R19's detail stays."""
+    source, copy = uuid4(), uuid4()
+    s3 = FakeS3({c.session_key(source): b'{"type":"user"}\n'})
+    spec = job_spec(session={'mode': 'fork', 'source_session_id': str(source)})
+    lines = [result_event(copy, subtype)]
+    code, broker, s3, _ = await run(
+        tmp_path, spec, s3=s3, lines=lines, write_transcript=False, exit_code=3, stderr='warning: X'
+    )
+    assert code == EXIT_FAILED
+    failed = final(broker)
+    assert failed.reason == 'claude_error'
+    for part in ('no init event', f'subtype {subtype}', 'exit code 3', 'warning: X'):
+        assert part in failed.detail
+    assert failed.session_id is None
+    assert not [key for key in s3.uploaded() if key.startswith('sessions/')]
+
+
+@pytest.mark.parametrize(
+    ('slack', 'lead', 'kept'),
+    [
+        (0, 50, b'a' * 7 + b'***' + b'b' * 90),  # cut back to 100 bytes, inside the token: redacted first
+        (100, 50, b'a' * 50 + b'***' + b'b' * 90),  # 162 bytes, within the slack: not cut yet
+        (100, 150, b'a' * 7 + b'***' + b'b' * 90),  # 262 bytes, past the slack: cut back to 100, not to 200
+    ],
+    ids=['cut', 'within-the-slack', 'past-the-slack'],
+)
+async def test_stderr_log_is_redacted_before_its_tail_is_cut(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, slack: int, lead: int, kept: bytes
+) -> None:
+    """R19: stderr.log keeps the last STDERR_KEEP bytes of stderr, cut back to them once it passes STDERR_KEEP +
+    STDERR_SLACK; the cut falls inside the token."""
+    monkeypatch.setattr(process_module, 'STDERR_KEEP', 100)
+    monkeypatch.setattr(process_module, 'STDERR_SLACK', slack)
+    token = LONG_TOKEN
+    spec = job_spec()
+    sid = spec['session']['session_id']
+    code, _, s3, _ = await run(
+        tmp_path, spec, lines=success(sid), stderr='a' * lead + token + 'b' * 90, cfg=config(gitlab_token=token)
+    )
+    assert code == EXIT_FINISHED
+    log = s3.objects[c.artifact_key(UUID(spec['task_id']), UUID(spec['job_id']), 'stderr.log')]
+    assert log == kept
+
+
+async def test_unexpected_session_id_fails_and_stops_the_run(tmp_path: Path) -> None:
+    """R17: nobody could find that session."""
+    spec = job_spec()
+    other = uuid4()
+    started = time.monotonic()
+    code, broker, _, _ = await run(tmp_path, spec, lines=[init_event(other)], sleep_s=20, on_stop=[result_event(other)])
+    assert time.monotonic() - started < 10
+    assert code == EXIT_FAILED
+    assert final(broker).reason == 'claude_error'
+    assert str(other) in final(broker).detail
+
+
+async def test_non_json_and_overlong_lines_are_skipped_and_named(tmp_path: Path) -> None:
+    """R16: skipped, logged and named in the final message's warnings."""
+    spec = job_spec()
+    sid = spec['session']['session_id']
+    lines = [init_event(sid), 'this is not json', '{"type": "x", "pad": "' + 'y' * (10 * 1024 * 1024) + '"}']
+    code, broker, _, _ = await run(tmp_path, spec, lines=[*lines, result_event(sid)])
+    assert code == EXIT_FINISHED
+    warnings = final(broker).warnings
+    assert any('line 2 skipped, not JSON: this is not json' in w for w in warnings)
+    assert any('line 3 skipped' in w and 'over the 10 MB limit' in w for w in warnings)
+
+
+# --- A5: the wall-clock limit ---
+
+
+async def test_a_claude_that_ignores_signals_is_killed_at_the_limit(tmp_path: Path) -> None:
+    """R18: SIGINT, SIGTERM after the grace, SIGKILL after it again: within the limit + 2 graces + 30 s. The SIGKILL
+    goes to the process group, so it ends the tool claude started too."""
+    spec = job_spec(limits={'timeout_s': 1})
+    pid_file = tmp_path / 'tool.pid'
+    started = time.monotonic()
+    try:
+        code, broker, _, _ = await run(
+            tmp_path,
+            spec,
+            lines=[init_event(spec['session']['session_id'])],
+            ignore_signals=True,
+            sleep_s=120,
+            spawn={'cmd': ['sleep', '60'], 'pid_file': str(pid_file)},
+        )
+        elapsed = time.monotonic() - started
+        assert code == EXIT_FAILED
+        assert final(broker).reason == 'timeout'
+        assert 1 <= elapsed < 1 + 2 * 1 + 30
+        signals = (tmp_path / 'record.json.signals').read_text().split()
+        assert signals == [str(int(signal.SIGINT)), str(int(signal.SIGTERM))]
+        assert ended(int(pid_file.read_text()))
+    finally:
+        kill_if_alive(pid_file)
+
+
+async def test_a_tool_that_holds_stdout_after_claude_exits(tmp_path: Path) -> None:
+    """R18, R19: claude exits without a result while a tool it started holds stdout open. The exit is seen at once
+    (not at the limit), the tool is killed with the group, and the job fails with claude_error, not timeout."""
+    spec = job_spec(limits={'timeout_s': 20})
+    pid_file = tmp_path / 'tool.pid'
+    started = time.monotonic()
+    try:
+        code, broker, _, _ = await run(
+            tmp_path,
+            spec,
+            lines=[init_event(spec['session']['session_id'])],
+            exit_code=1,
+            spawn={'cmd': ['sleep', '30'], 'pid_file': str(pid_file), 'hold_stdout': True},
+        )
+        assert time.monotonic() - started < 10
+        assert code == EXIT_FAILED
+        assert final(broker).reason == 'claude_error'
+        assert 'exit code 1' in final(broker).detail
+        assert ended(int(pid_file.read_text()))
+    finally:
+        kill_if_alive(pid_file)
+
+
+async def test_a_process_that_left_the_group_cannot_hold_the_worker(tmp_path: Path) -> None:
+    """R19: a tool in a session of its own holds stdout and outlives the SIGKILL to the group; the worker waits a
+    bounded time for the pipe and reports the result."""
+    spec = job_spec(limits={'timeout_s': 20})
+    pid_file = tmp_path / 'tool.pid'
+    started = time.monotonic()
+    try:
+        code, broker, _, _ = await run(
+            tmp_path,
+            spec,
+            lines=success(spec['session']['session_id']),
+            spawn={'cmd': ['sleep', '30'], 'pid_file': str(pid_file), 'hold_stdout': True, 'own_session': True},
+        )
+        assert time.monotonic() - started < 10
+        assert code == EXIT_FINISHED
+        assert final(broker).result == {'code_word': 'heron'}
+    finally:
+        kill_if_alive(pid_file)
+
+
+async def test_a_success_after_the_stop_finishes(tmp_path: Path) -> None:
+    """R19: the result decides, even after the limit."""
+    spec = job_spec(limits={'timeout_s': 1})
+    sid = spec['session']['session_id']
+    code, broker, _, _ = await run(tmp_path, spec, lines=[init_event(sid)], sleep_s=120, on_stop=[result_event(sid)])
+    assert code == EXIT_FINISHED
+    assert final(broker).result == {'code_word': 'heron'}
+
+
+async def test_claude_is_killed_when_it_lingers_after_its_result(tmp_path: Path) -> None:
+    """R19: up to FACTORY_STOP_GRACE_S after the result, then killed; the outcome stands."""
+    spec = job_spec()
+    started = time.monotonic()
+    code, _, _, _ = await run(
+        tmp_path, spec, lines=success(spec['session']['session_id']), ignore_signals=True, sleep_s=120
+    )
+    assert time.monotonic() - started < 10
+    assert code == EXIT_FINISHED
+
+
+# --- A6: the session in S3 ---
+
+
+async def test_resume_restores_keys_into_the_project_dir(tmp_path: Path) -> None:
+    """R12: the transcript and the session's directory, at project_dir_name(repo path)."""
+    source = uuid4()
+    s3 = FakeS3(
+        {
+            c.session_key(source): b'{"type":"user"}\n',
+            f'{c.session_dir_prefix(source)}subagents/agent-1.jsonl': b'{}\n',
+            f'{c.session_dir_prefix(source)}tool-results/r1.txt': b'out',
+            f'{c.session_dir_prefix(source)}../../escape': b'x',
+        }
+    )
+    spec = job_spec(session={'mode': 'resume', 'source_session_id': str(source)})
+    code, broker, s3, _ = await run(tmp_path, spec, s3=s3, lines=success(source), write_transcript=False)
+    assert code == EXIT_FINISHED
+    proj = project_dir(paths(tmp_path))
+    downloads = [(call[1], call[2]) for call in s3.calls if call[0] == 'download_file']
+    assert downloads == [
+        (c.session_key(source), str(proj / f'{source}.jsonl')),
+        (f'{c.session_dir_prefix(source)}subagents/agent-1.jsonl', str(proj / str(source) / 'subagents/agent-1.jsonl')),
+        (f'{c.session_dir_prefix(source)}tool-results/r1.txt', str(proj / str(source) / 'tool-results/r1.txt')),
+    ]
+    assert recorded(tmp_path)['cwd'] == str(paths(tmp_path).work_root / 'runtime')
+    # a resume writes to its source session, so that is the one uploaded
+    assert c.session_key(source) in s3.uploaded()
+    assert final(broker).session_id == source
+
+
+async def test_a_missing_transcript_fails_with_session_restore(tmp_path: Path) -> None:
+    spec = job_spec(session={'mode': 'resume', 'source_session_id': str(uuid4())})
+    code, broker, _, _ = await run(tmp_path, spec, write_transcript=False)
+    assert code == EXIT_FAILED
+    assert final(broker).reason == 'session_restore'
+    assert final(broker).session_id is None
+
+
+async def test_after_a_fork_only_the_jobs_own_session_is_uploaded(tmp_path: Path) -> None:
+    """R20: never the source session."""
+    source, copy = uuid4(), uuid4()
+    s3 = FakeS3({c.session_key(source): b'{"type":"user"}\n'})
+    proj = project_dir(paths(tmp_path))
+    spec = job_spec(session={'mode': 'fork', 'source_session_id': str(source)})  # no given ID: the init event's
+    code, broker, s3, _ = await run(
+        tmp_path,
+        spec,
+        s3=s3,
+        lines=success(copy),
+        write_files={str(proj / f'{copy}.jsonl'): 'copy\n', str(proj / str(copy) / 'tool-results' / 'a.txt'): 'a'},
+    )
+    assert code == EXIT_FINISHED
+    sessions = [key for key in s3.uploaded() if key.startswith('sessions/')]
+    assert sessions == [c.session_key(copy), f'{c.session_dir_prefix(copy)}tool-results/a.txt']
+    assert s3.objects[c.session_key(source)] == b'{"type":"user"}\n'
+    assert final(broker).session_id == copy
+
+
+async def test_a_fork_that_writes_to_its_source_fails(tmp_path: Path) -> None:
+    source = uuid4()
+    s3 = FakeS3({c.session_key(source): b'{"type":"user"}\n'})
+    spec = job_spec(session={'mode': 'fork', 'source_session_id': str(source)})
+    code, broker, s3, _ = await run(tmp_path, spec, s3=s3, lines=success(source), write_transcript=False)
+    assert code == EXIT_FAILED
+    assert final(broker).reason == 'claude_error'
+    assert not [key for key in s3.uploaded() if key.startswith('sessions/')]
+
+
+async def test_a_failing_upload_becomes_a_warning(tmp_path: Path) -> None:
+    spec = job_spec()
+    s3 = FakeS3()
+    key = c.artifact_key(UUID(spec['task_id']), UUID(spec['job_id']), 'stderr.log')
+    s3.failing_uploads.add(key)
+    code, broker, s3, _ = await run(tmp_path, spec, s3=s3, lines=success(spec['session']['session_id']))
+    assert code == EXIT_FINISHED
+    finished = final(broker)
+    assert finished.warnings == (f'upload of {key} failed 3 times: An error occurred (500)',)
+    assert key not in finished.artifact_keys
+    assert s3.uploaded().count(key) == 3
+
+
+async def test_the_prompt_from_prompt_key(tmp_path: Path) -> None:
+    """R11."""
+    s3 = FakeS3({'artifacts/t/j/prompt.md': b'the prompt from S3'})
+    spec = job_spec(prompt=None, prompt_key='artifacts/t/j/prompt.md')
+    code, _, _, _ = await run(tmp_path, spec, s3=s3, lines=success(spec['session']['session_id']))
+    assert code == EXIT_FINISHED
+    assert recorded(tmp_path)['stdin'] == 'the prompt from S3'
+    spec = job_spec(prompt=None, prompt_key='artifacts/t/j/missing.md')
+    code, broker, _, _ = await run(tmp_path, spec, s3=FakeS3())
+    assert (code, final(broker).reason) == (EXIT_FAILED, 'setup')
+
+
+# --- A7 (the environment), R13, R14, R15 ---
+
+
+async def test_claude_gets_the_prompt_on_stdin_and_a_clean_environment(tmp_path: Path) -> None:
+    """R14 (stdin), R15, D18 (no worker credentials)."""
+    spec = job_spec()
+    code, _, _, _ = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
+    assert code == EXIT_FINISHED
+    rec = recorded(tmp_path)
+    assert rec['stdin'] == spec['prompt']
+    assert spec['prompt'] not in rec['argv']
+    assert rec['cwd'] == str(paths(tmp_path).work_root / 'runtime')
+    assert rec['env']['CLAUDE_CODE_DISABLE_AUTO_MEMORY'] == '1'
+    assert rec['env']['DISABLE_AUTOUPDATER'] == '1'
+    assert rec['env']['CLAUDE_CODE_OAUTH_TOKEN'] == ENV['CLAUDE_CODE_OAUTH_TOKEN']
+    assert 'AMQP_URL' not in rec['env']
+    assert 'FACTORY_S3_BUCKET' not in rec['env']
+    assert rec['env']['GITLAB_TOKEN'] == ENV['GITLAB_TOKEN']  # glab and gh need them
+
+
+async def test_anthropic_api_key_does_not_reach_claude(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A7, R3."""
+    spec = job_spec()
+    sid = spec['session']['session_id']
+    original = scenario_env
+
+    def with_key(path: Path, **scenario: Any) -> dict[str, str]:
+        return {**original(path, **scenario), 'ANTHROPIC_API_KEY': 'sk-x', 'AWS_SECRET_ACCESS_KEY': 'aws-x'}
+
+    monkeypatch.setattr(f'{__name__}.scenario_env', with_key)
+    code, _, _, _ = await run(tmp_path, spec, lines=success(sid))
+    assert code == EXIT_FINISHED
+    env = recorded(tmp_path)['env']
+    assert 'ANTHROPIC_API_KEY' not in env
+    assert 'AWS_SECRET_ACCESS_KEY' not in env
+
+
+async def test_setup_commands_run_without_the_workers_credentials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D18: `make init` runs the repo's code at the job's ref, so the setup commands get the job's environment."""
+    spec = job_spec()
+    original = scenario_env
+
+    def with_credentials(path: Path, **scenario: Any) -> dict[str, str]:
+        return {**original(path, **scenario), 'AWS_SECRET_ACCESS_KEY': 'aws-x', 'ANTHROPIC_API_KEY': 'sk-x'}
+
+    monkeypatch.setattr(f'{__name__}.scenario_env', with_credentials)
+    runner = FakeRunner()
+    code, _, _, _ = await run(tmp_path, spec, runner=runner, lines=success(spec['session']['session_id']))
+    assert code == EXIT_FINISHED
+    assert [args[:2] for args in runner.commands()] == [
+        ['git', 'clone'],
+        ['git', 'rev-parse'],
+        ['git', 'checkout'],
+        ['make', 'init'],
+    ]
+    for env in runner.envs:
+        assert env is not None
+        assert env['GITLAB_TOKEN'] == ENV['GITLAB_TOKEN']  # git's credentials are in the global config; glab needs it
+        for name in ('AMQP_URL', 'FACTORY_S3_BUCKET', 'AWS_SECRET_ACCESS_KEY', 'ANTHROPIC_API_KEY'):
+            assert name not in env
+
+
+async def test_context_json_records_the_run(tmp_path: Path) -> None:
+    """R13."""
+    spec = job_spec(ref='feature-x')
+    runner = FakeRunner({'origin/feature-x': 'c0ffee' * 6 + 'abcd'})
+    code, _, s3, _ = await run(tmp_path, spec, runner=runner, lines=success(spec['session']['session_id']))
+    assert code == EXIT_FINISHED
+    key = c.artifact_key(UUID(spec['task_id']), UUID(spec['job_id']), 'context.json')
+    assert json.loads(s3.objects[key]) == {
+        'repo': 'runtime',
+        'ref': 'feature-x',
+        'commit': 'c0ffee' * 6 + 'abcd',
+        'claude_version': '2.1.316',
+        'worker': 'factory-worker-test',
+    }
+
+
+async def test_mcp_config_holds_only_the_named_servers(tmp_path: Path) -> None:
+    servers = {'shibui-finance': {'type': 'http', 'url': 'https://mcp.shibui.finance/mcp'}, 'other': {'type': 'http'}}
+    spec = job_spec(tools={'mcp_servers': ['shibui-finance']})
+    code, _, _, _ = await run(tmp_path, spec, catalog=servers, lines=success(spec['session']['session_id']))
+    assert code == EXIT_FINISHED
+    argv = recorded(tmp_path)['argv']
+    config_path = Path(argv[argv.index('--mcp-config') + 1])
+    assert json.loads(config_path.read_text()) == {'mcpServers': {'shibui-finance': servers['shibui-finance']}}
+
+
+async def test_an_unknown_mcp_server_fails_with_setup(tmp_path: Path) -> None:
+    code, broker, _, _ = await run(tmp_path, job_spec(tools={'mcp_servers': ['nope']}))
+    assert (code, final(broker).reason) == (EXIT_FAILED, 'setup')
+
+
+async def test_setup_failures_and_redaction(tmp_path: Path) -> None:
+    """R9: a failing clone is `setup`; the tokens never reach the result message."""
+    runner = FakeRunner()
+    runner.failing.add('clone')
+    code, broker, _, _ = await run(tmp_path, job_spec(), runner=runner)
+    assert (code, final(broker).reason) == (EXIT_FAILED, 'setup')
+    assert 'gl-secret' not in final(broker).detail
+    assert '***' in final(broker).detail
+
+
+async def test_a_crash_in_the_job_still_sends_one_failed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def crash(self: Any) -> Any:
+        raise RuntimeError('a bug')
+
+    monkeypatch.setattr(job_module.JobRun, 'execute', crash)
+    code, broker, _, _ = await run(tmp_path, job_spec())
+    assert code == EXIT_FAILED
+    assert final(broker).reason == 'claude_error'
+    assert 'a bug' in final(broker).detail

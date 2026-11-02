@@ -1,0 +1,41 @@
+"""Declaring the factory's queues and exchanges (contracts R1 to R3).
+
+Every component declares, at start, what it uses, plus the dead-letter exchange and queue. Declaring is idempotent; a
+queue that exists with other arguments fails the declaration, and that failure is wanted (contracts R3).
+"""
+
+from __future__ import annotations
+
+import aio_pika
+
+from shibui_runtime.factory.contracts import DEAD_LETTER_EXCHANGE
+from shibui_runtime.factory.contracts import DEAD_LETTER_QUEUE
+from shibui_runtime.factory.contracts import DURABLE_QUEUE_ARGUMENTS
+from shibui_runtime.factory.contracts import EVENTS_EXCHANGE
+from shibui_runtime.factory.contracts import RESULTS_QUEUE
+from shibui_runtime.factory.contracts import jobs_queue
+
+
+async def declare_dead_letters(channel: aio_pika.abc.AbstractChannel) -> None:
+    """`factory.dlx` (fanout) and `factory.dead-letters` bound to it; the queue itself dead-letters nowhere."""
+    dlx = await channel.declare_exchange(DEAD_LETTER_EXCHANGE, aio_pika.ExchangeType.FANOUT, durable=True)
+    queue = await channel.declare_queue(DEAD_LETTER_QUEUE, durable=True, arguments={'x-queue-type': 'classic'})
+    await queue.bind(dlx)
+
+
+async def declare_durable_queue(channel: aio_pika.abc.AbstractChannel, name: str) -> aio_pika.abc.AbstractQueue:
+    """A durable classic queue with the arguments every component uses (contracts R2)."""
+    return await channel.declare_queue(name, durable=True, arguments=dict(DURABLE_QUEUE_ARGUMENTS))
+
+
+async def declare_events_exchange(channel: aio_pika.abc.AbstractChannel) -> aio_pika.abc.AbstractExchange:
+    return await channel.declare_exchange(EVENTS_EXCHANGE, aio_pika.ExchangeType.TOPIC, durable=True)
+
+
+async def declare_worker_topology(channel: aio_pika.abc.AbstractChannel, pool: str) -> aio_pika.abc.AbstractQueue:
+    """What a worker uses: its pool's jobs queue, `factory.results` and `factory.events`. Returns the jobs queue."""
+    await declare_dead_letters(channel)
+    queue = await declare_durable_queue(channel, jobs_queue(pool))
+    await declare_durable_queue(channel, RESULTS_QUEUE)
+    await declare_events_exchange(channel)
+    return queue

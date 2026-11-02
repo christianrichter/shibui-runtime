@@ -2,8 +2,9 @@
 
 - **Milestone:** M1, Linear GAM-212.
 - **Status:** draft, Nov 2 2026; checked by a fresh session the same day, its findings fixed.
-- **Code:** `src/shibui_runtime/factory/worker/` (new; it ports the stream parsing of `server/claude.py`) and the dev tool
-  `src/shibui_runtime/factory/devtool.py`. Contracts: [contracts.md](contracts.md).
+- **Code:** `src/shibui_runtime/factory/worker/` (new; it ports the stream parsing of `server/claude.py`), the dev tool
+  `src/shibui_runtime/factory/devtool.py`, and `src/shibui_runtime/factory/topology.py` (contracts R1 to R3's
+  declarations, shared with M2). Contracts: [contracts.md](contracts.md).
 
 ## The task
 
@@ -50,6 +51,19 @@ database. Until the API and the orchestrator exist (M2), a dev tool starts jobs 
   with thinking always on (`docker/settings.json`) (from the spec check; Christian, Nov 2 2026).
 - **D17** The S3 bucket and the workers' AWS identity are created once by hand, with AWS CLI commands documented in the
   repo; there is no make target for them (Christian, Nov 2 2026).
+- **D18** Claude Code and the job's setup commands (`git`, and `make init`, which runs the repo's code at the job's
+  ref) don't get the worker's own credentials in their environment: it is the worker's without `ANTHROPIC_API_KEY`,
+  `AMQP_URL` and every `AWS_*` and `FACTORY_*` variable, so nothing in a job picks them up by itself (an `aws` call, an
+  SDK that reads `AWS_*`). It is no boundary: the job's commands run as the worker's user, so a tool that reads the
+  worker's `/proc/<pid>/environ` gets them, and with them could publish to the broker or overwrite objects in the
+  bucket (DESIGN.md "Security"). That risk is accepted for now; running the job's commands as a second user would close
+  it. `GITHUB_TOKEN` and `GITLAB_TOKEN` stay, for `gh` and `glab` (taken while implementing, by the implementing
+  session, Nov 2 2026; extended to the setup commands in the MR's review, and the risk accepted by Christian, the same
+  day).
+- **D19** Each setup command (`git`, `make init`) has a limit of 15 minutes; a hanging one would keep its job alive on
+  heartbeats forever. At the limit it is killed with what it started (it runs in its own process group), and the job
+  fails with `setup`. A command's exit ends it even while a process it started holds its output; that process is
+  killed with the group after 10 seconds (taken while implementing, by the implementing session, Nov 2 2026).
 
 ## Requirements
 
@@ -60,10 +74,10 @@ database. Until the API and the orchestrator exist (M2), a dev tool starts jobs 
   x500), `GITHUB_TOKEN`, `GITLAB_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `FACTORY_HEARTBEAT_S` (default 60),
   `FACTORY_STOP_GRACE_S` (default 30) and `FACTORY_WORKER_NAME` (default: the host name).
 - **R2** Before it takes a message, the worker checks that every required variable is set and that the S3 bucket
-  answers (a `HeadBucket`, which proves the AWS credentials however they are provided). A failure exits with 3 and
-  takes no message.
+  answers (a `HeadBucket`, which proves the AWS credentials however they are provided), then that `claude --version`
+  answers, that R4's git config is written and that the broker answers. A failure exits with 3 and takes no message.
 - **R3** `ANTHROPIC_API_KEY` is removed from the environment Claude Code runs in: it would take precedence over the OAuth
-  token.
+  token. So are the worker's own credentials (D18).
 - **R4** Git gets credentials for github.com and gitlab.com from `GITHUB_TOKEN` and `GITLAB_TOKEN`, in the container's
   global git config (never in a repo's `.git/config`), and the identity `Claude` / `claude@shibui.finance`.
 - **R5** The worker takes one message from `factory.jobs.<pool>`. An empty queue: it exits with 0.
@@ -84,9 +98,12 @@ database. Until the API and the orchestrator exist (M2), a dev tool starts jobs 
   that exists, otherwise as `<ref>` (a tag or a commit), each tried with `git rev-parse --verify --end-of-options
   <candidate>^{commit}`; then `git checkout --detach <commit>` and `make init`, with uv's cache from the image. Only the
   job's repo is cloned. A repo the map doesn't hold, a failing clone, a ref that doesn't resolve, or a failing `make
-  init`: `failed` with reason `setup`.
+  init`: `failed` with reason `setup`. A directory already at that path (the old pipeline's pre-clone, R23) is removed
+  first.
 - **R10** No workspace rules (D12): the container has no `/home/richter/work/shibui/CLAUDE.md`, so a job loads only its
-  repo's CLAUDE.md.
+  repo's CLAUDE.md. The worker checks it: a `CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md` or a file under
+  `.claude/rules/` in any directory above the repo fails the job with `setup`. Claude Code loads each of them from
+  there (2.1.316, checked Nov 2 2026).
 - **R11** The prompt is the spec's `prompt`, or the S3 object at `prompt_key`.
 - **R12** For `resume` and `fork`, the source session is restored: `sessions/<source>.jsonl`, and every object under
   `sessions/<source>/`, downloaded to `~/.claude/projects/<project_dir_name(repo path)>/`. A missing transcript:
@@ -102,9 +119,10 @@ database. Until the API and the orchestrator exist (M2), a dev tool starts jobs 
     --fork-session`, and `--session-id <session_id>` when the spec gives one (O3);
   - `--allowedTools` and `--disallowedTools` when their lists aren't empty; `--max-turns`, `--max-budget-usd`,
     `--model` and `--effort` when set;
-  - `--mcp-config <file>` with exactly the servers the tool policy names, taken from `docker/mcp-servers.json`, when it
-    names any. A name that isn't in the catalog: `failed` with reason `setup`;
-  - what keeps the repo's hooks from running (D14; how: O7).
+  - `--mcp-config <file>` with exactly the servers the tool policy names, taken from `docker/mcp-servers.json` (in the
+    image at `/home/richter/factory/mcp-servers.json`), when it names any. A name that isn't in the catalog: `failed`
+    with reason `setup`;
+  - what keeps the repo's hooks from running (D14): `--settings '{"disableAllHooks": true}'` until O7 is answered.
 
   The prompt goes on stdin, never into the arguments: an option that takes a list swallows a prompt that follows it.
 - **R15** Claude Code runs in the repo's directory with `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, `DISABLE_AUTOUPDATER=1`
@@ -114,13 +132,21 @@ database. Until the API and the orchestrator exist (M2), a dev tool starts jobs 
   ([contracts](contracts.md) R16 to R18):
   - `thinking_delta` as `thinking`, `text_delta` as `text`;
   - the `input_json_delta` of the `StructuredOutput` tool as `result_delta`;
-  - each other `tool_use` block of an assistant message as `tool_use`.
+  - each other `tool_use` block of an assistant message as `tool_use`, once per tool use ID.
+
+  An empty delta (Claude Code sends one at the start of a block) isn't published. Events are queued and published by a
+  background task, so a slow broker doesn't hold up the reading of stdout; past 10,000 queued events the worker drops
+  them, which leaves a gap in `seq`.
 - **R17** The session ID in the stream's `system`/`init` event must be the expected one (`new`, `resume`, and `fork`
   with a given ID); a different one fails the job with `claude_error`, since nobody could find that session. For a
-  `fork` without a given ID, the init event's ID is the job's session.
+  `fork` without a given ID, the init event's ID is the job's session, and it must differ from the source's (a fork
+  never writes to its source, R20); without an init event such a fork has no session of its own and fails with
+  `claude_error`. On a mismatch the worker stops the run as at the limit (R18).
 - **R18** The wall-clock limit is `limits.timeout_s` from the start of the run. At the limit the worker stops the run.
   How is O5; until O5 is answered: SIGINT, then SIGTERM after `FACTORY_STOP_GRACE_S`, then SIGKILL after the same
-  again.
+  again. SIGINT and SIGTERM go to the `claude` process; SIGKILL goes to its process group, which ends the tools it
+  started too. A tool that still holds Claude Code's stdout or stderr after it exited gets `FACTORY_STOP_GRACE_S`,
+  then that SIGKILL; one that left the group is left behind, and the worker goes on.
 
 ### End
 
@@ -134,7 +160,11 @@ database. Until the API and the orchestrator exist (M2), a dev tool starts jobs 
   - `error_during_execution`, an unknown subtype, or no `result` event: `failed`, `claude_error`.
 
   After a `result` event the worker waits up to `FACTORY_STOP_GRACE_S` for Claude Code to exit, then kills it; that
-  doesn't change the outcome. `detail` carries the subtype, the exit code and the last 2,000 characters of stderr.
+  doesn't change the outcome. `detail` carries the subtype, the exit code, the result's text when the run didn't
+  succeed, and the last 2,000 characters of stderr. `finished` carries the result event's `structured_output`,
+  `total_cost_usd`, `num_turns` and `duration_ms` (as seconds); `failed` carries its `total_cost_usd` when there is
+  one, and the job's session ID when its transcript exists. The GitHub, GitLab and OAuth tokens are replaced by `***`
+  in `detail`, the warnings and `stderr.log`, before a text is cut.
 - **R20** Uploads, after a failure too: the job's own session (`session_id`, or for a `fork` the init event's ID),
   meaning its transcript and its directory when they exist, and never the source session; and the artifacts
   `prompt.md`, `context.json`, `result.json` (the `result` event) and `stderr.log`. Each upload is tried three times.
@@ -151,7 +181,7 @@ database. Until the API and the orchestrator exist (M2), a dev tool starts jobs 
   | 1 | `failed` sent |
   | 2 | the job spec didn't validate and was dead-lettered |
   | 3 | the configuration check failed (R2); no message was taken |
-  | 4 | the broker didn't confirm `started` or the final message |
+  | 4 | the broker didn't confirm `started` or the final message, or failed while the job message was taken or rejected |
 
   Kubernetes never retries the Job; retrying is the orchestrator's.
 
@@ -187,7 +217,8 @@ database. Until the API and the orchestrator exist (M2), a dev tool starts jobs 
 ### The dev tool (until M2)
 
 - **R26** `python -m shibui_runtime.factory.devtool`:
-  - `submit <job.json> [--follow] [--run]` publishes a job spec, filling in missing IDs and `created_at`. With
+  - `submit <job.json> [--follow] [--run]` publishes a job spec, filling in missing IDs (`job_id`, `task_id`, and
+    `session_id` for a `new` session), `attempt` (1) and `created_at`. With
     `--follow` it binds its own queue to `factory.events` for the task (`task.<task id>.#`) before it publishes, then
     prints the task's events and result messages. With `--run` it starts one container with `docker compose -f
     docker/docker-compose.yml run --rm factory-worker`;

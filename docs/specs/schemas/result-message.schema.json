@@ -208,7 +208,7 @@
       "type": "object"
     },
     "JobHeartbeat": {
-      "description": "Published at the interval from `started` until the final message; each one extends the job's lease.",
+      "description": "Extends the job's lease; sent until the final message is confirmed, so one can follow it and is then ignored.",
       "properties": {
         "attempt": {
           "minimum": 1,
