@@ -30,9 +30,10 @@ build:
   script:
     - make ci-build
 
-# Branch images go to registry.matheplus.ninja, as gamble's do. It serves pulls without credentials. The image held
-# clones of the four private target repos until Nov 2 2026 (accepted Nov 1 2026); since !63 it holds the private
-# shibui-workflow plugin, which that acceptance didn't name. Releases go to ECR only.
+# Branch images go to registry.matheplus.ninja, as gamble's do. It serves pulls without credentials and is reachable
+# only on the local LAN, so private code in branch images is accepted: the clones of the four private target repos
+# until Nov 2 2026 (accepted Nov 1 2026), since !63 the private shibui-workflow plugin (accepted Nov 2 2026). Releases
+# go to ECR only.
 upload:
   stage: upload
   script:

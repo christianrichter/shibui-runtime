@@ -204,7 +204,7 @@ class JobStarted(_JobMessage):
 
 
 class JobHeartbeat(_JobMessage):
-    """Extends the job's lease; sent until the final message is confirmed, so one can follow it and is then ignored."""
+    """Extends the job's lease; sent until the final message is confirmed; one that follows it changes no state."""
 
     type: Literal['heartbeat'] = 'heartbeat'
 

@@ -1,0 +1,137 @@
+# Store
+
+- **Milestone:** M2, Linear GAM-213. M3 adds the router's table.
+- **Status:** draft, Nov 2 2026.
+- **Code (to build):** `src/shibui_runtime/factory/store/`: the migrations `migrations/NNNN_<name>.sql` (the tables'
+  one home), the runner, and the queries the API and the orchestrator share. Who uses it: [api.md](api.md),
+  [orchestrator.md](orchestrator.md). Contracts: [contracts.md](contracts.md).
+
+## The task
+
+Postgres is the only record of where a task stands (DESIGN.md, principle 1). This spec says which tables M2 creates, how
+the schema is created and changed, and who writes what. The exact columns and types live in the migration files, as
+the messages' fields live in `contracts.py`; this document holds what the tables must hold and the rules the SQL can't
+express.
+
+## Decisions
+
+- **D1** asyncpg and plain SQL, no ORM; the schema is numbered SQL files applied by a small runner. SQLAlchemy and
+  Alembic stay possible later: Alembic can take over an existing schema (Christian, Nov 2 2026, after asking whether
+  they were worth it: six tables and about one migration per milestone, queries that are Postgres-specific anyway, and
+  Alembic's autogenerate needs a live database, which the offline suite doesn't have).
+- **D2** UUIDs for tasks, jobs and messages, as the contracts use; clients show the first 8 hex digits and accept a
+  unique prefix (proposed with this spec; Christian, Nov 2 2026).
+- **D3** The tables in M2: `tasks`, `jobs` (one row per job, `attempt` its current attempt), `messages`, `received`
+  (every command and result message, by its ID) and `outbox` (the API's commands until the broker has them). The
+  router's `decisions` comes with M3's migration (proposed with this spec; Christian, Nov 2 2026).
+- **D4** The API inserts a new task, a message and the command that goes with it, in one transaction; every later
+  change of a task or a job is the orchestrator's, which owns every state change (DESIGN.md "Orchestrator") (proposed
+  with this spec; Christian, Nov 2 2026).
+- **D5** Compose's Postgres starts on a new volume, `factory-pgdata`, with the database and user `factory`. The old
+  volume `docker_pgdata`, which holds the deleted pipeline's task table, is dropped without a dump (Christian, Nov 2
+  2026; the names proposed with this spec).
+
+## Requirements
+
+### The schema
+
+- **R1** A migration is a file `migrations/NNNN_<name>.sql` in the package: four digits from `0001`, without gaps. The
+  runner applies the files not yet applied, in order, each in its own transaction together with its row in
+  `schema_migrations` (the number, the name, the file's SHA-256, when it was applied).
+- **R2** The runner holds a Postgres advisory lock, with one fixed key, while it checks and applies, so the API and the
+  orchestrator can both run it at start.
+- **R3** An applied migration never changes. The runner compares each applied file's SHA-256 with its row; a mismatch,
+  or a row whose file is missing, stops the component's start with an error that names the file. A change to the
+  schema is a new file.
+- **R4** The API and the orchestrator run the runner at start, before they serve or consume anything. A database that
+  doesn't answer within 60 seconds fails the start; Compose restarts the component.
+- **R5** The connection comes from `DATABASE_URL` (`postgresql://factory:factory@postgres/factory` in Compose), as an
+  asyncpg pool. The worker never gets it (worker R25).
+
+### The tables
+
+M2's first migration creates them. Each holds at least:
+
+- **R6** `tasks`: its ID (the `task_id` of every message about it), repo and ref, its template (the job template of
+  [api](api.md) R4, as JSON), its state (contracts' `TaskState`), its phase (empty in M2), its question while it
+  waits, `status_seq` (the next `seq` of the task's status stream, contracts R16), its cost (the sum of its jobs'),
+  where it came from (the command's `source`), and when it was created, last changed and ended.
+- **R7** `jobs`: its ID and task, its kind (`claude`), its template (empty until M3), its state (contracts' `JobState`),
+  its current attempt, its spec (the `ClaudeJob` as published, as JSON), the session it writes to and the job whose
+  session it resumes, the session it reported (the `session_id` of its `finished`, or of its `failed`, which the worker
+  sends only when the transcript exists), when it was published, started and ended, its lease (`lease_until`) and last
+  heartbeat, the worker, its Claude Code version and `heartbeat_s`, its result (JSON), its failure's reason and detail,
+  its cost, turns and duration, its artifact keys and warnings, and the second worker when it was started twice
+  (contracts R15) and whether that second run has ended, and when the current attempt's last message arrived, or the
+  last fresh lease, whichever is later ([orchestrator](orchestrator.md) R14, R19b).
+- **R8** `messages`: its ID (the `user_message_id` of a command), its task, its kind (`prompt`, the task's first;
+  `reply`; `approval`; `cancel`; `question`, which the factory asked), its text, whether an approval approves, where it
+  came from (the command's `source`, or `factory` for a question), the job it started, whether the orchestrator
+  refused its command ([orchestrator](orchestrator.md) R6a), and when it was written.
+- **R9** `received`: every command and result message the orchestrator took, keyed by its ID (`command_id` or
+  `message_id`): the queue, the type, the task, job and attempt it names, its body (JSON), its effect, and when it
+  arrived. The effect is `applied`, or why it changed nothing: `stale_attempt` (contracts R14), `after_end`,
+  `unknown` (no such task or job) or `refused` (a command the task's state doesn't allow). It is contracts R10's
+  record and the evidence for R14 and R15.
+- **R10** `outbox`: each command the API accepted: its `command_id`, task and type, its body (the command's JSON), when
+  it was written and when the broker confirmed it.
+- **R11** `jobs`, `messages` and `outbox` refer to their task by a foreign key. Indexes serve the queries the specs
+  name: tasks by creation, jobs by task, running jobs by `lease_until` (the sweep), queued jobs not yet published, and
+  outbox rows not yet published.
+- **R12** No component deletes a row in M2.
+- **R12a** A NUL character, which Postgres refuses in `text` and as `\u0000` in `jsonb`, is replaced by U+FFFD in every
+  text, JSON value and JSON key before it is written: a worker's failure detail can carry one from Claude Code's stderr
+  (`decode(errors='replace')` keeps it).
+
+### Who writes what
+
+- **R13** The API writes only (D4): a new task, in state `running`, with its first message (`prompt`) and its
+  `TaskCreated` in `outbox`; a reply, an approval or a cancel as a message with its command in `outbox`; and an outbox
+  row's publication time. Each of the first two in one transaction.
+- **R14** Everything else is the orchestrator's: the jobs, every change of a task, the questions, `received`.
+- **R15** The orchestrator takes a status event's `seq` from the task's `status_seq` and increments it in the
+  transaction of the change the event reports ([orchestrator](orchestrator.md) R22).
+
+### Compose
+
+- **R16** The Compose service `postgres` (`postgres:16`) has the volume `factory-pgdata`, the database, user and
+  password `factory`, the host port `127.0.0.1:5433`, and a health check (`pg_isready`) that the API and the
+  orchestrator wait on. Before its first run, the implementing session removes the stopped container
+  `docker-postgres-1` and the volume `docker_pgdata` (D5).
+
+## Not in scope
+
+- The router's `decisions` (M3), the Linear fields (M4), pruning old tasks, backups.
+- Postgres in the test suite: it is mocked (DESIGN.md "S3"), so no SQL runs against Postgres in CI. The integration
+  runs of M2's specs are where it first does.
+
+## Open checks
+
+None.
+
+## Acceptance
+
+Offline, in CI (asyncpg mocked, as the old pipeline's `tests/test_db.py` did):
+
+- **A1** The runner: it takes the advisory lock first, applies only the missing files, in order, each with its row in
+  one transaction; a changed or missing applied file stops it; the package's migration files are numbered without
+  gaps.
+- **A2** The first migration's text creates the five tables and `schema_migrations`, with the columns R6 to R10 name.
+- **A3** One suite of store tests, run in CI against the in-memory store that the API's and the orchestrator's tests
+  use, and as I2 against Postgres: the sweep's selection, the unpublished jobs, `status_seq` incremented in the
+  change's transaction (R15), `id_prefix` on a UUID, the latest job that reported a session, NUL replaced (R12a).
+
+Integration runs, in Compose:
+
+- **I1** From an empty volume, with the API and the orchestrator started together: `0001` is applied once (one row in
+  `schema_migrations`, no error in the other component's log); `\d` shows the tables, foreign keys and indexes of R6
+  to R11; a restart applies nothing; an applied file edited by hand stops the start with R3's error.
+- **I2** A3's suite against Postgres: a database of its own on Compose's server, `factory_test`, which the suite drops
+  and creates at its start and migrates with the runner, named by `FACTORY_TEST_DATABASE_URL` (the suite skips that side
+  without it, so CI stays offline, and refuses a URL whose database isn't `factory_test`, so the factory's own is never
+  touched). Each test runs in a transaction that is rolled back, so no test sees another's rows.
+
+## Stops
+
+- A table or a column that belongs to one workflow (DESIGN.md, principle 7).
+- Anything that needs the old volume's data.

@@ -87,7 +87,8 @@ publishes jobs and status events.
 Starts one worker container per message on `jobs`.
 
 - Docker Compose: a small process that polls the queue depth through the management API and runs `docker compose run`
-  per message, with a limit on concurrent containers (as the old pipeline's `srt-watcher` did).
+  per message, with a limit on concurrent containers (as the old pipeline's `srt-watcher` did). It is a Compose service
+  with the Docker socket ([specs/starter.md](specs/starter.md)).
 - k8s: a KEDA ScaledJob per `jobs` queue, with `maxReplicaCount` as the limit and `activeDeadlineSeconds` as the timeout.
 - Either way the worker takes its message from `jobs` itself; the starter only counts.
 
@@ -111,7 +112,8 @@ The worker has no database access: everything it needs is in the job spec, and e
 
 ### Postgres
 
-The tables, as a sketch. None of them is specific to a workflow:
+The tables, as a sketch; M2's exact ones are in [specs/store.md](specs/store.md). None of them is specific to a
+workflow:
 
 - `tasks`: repo, playbook, spec, phase (a name from the playbook), status (`running`, `waiting`, `done`, `failed`,
   `cancelled`), Linear issue, totals.
@@ -131,7 +133,9 @@ AWS S3 (decided Nov 1 2026), in eu-central-1, in Compose and on x500 alike: one 
 - `sessions/<session id>.jsonl`, plus the `<session id>/` directory when a session has one.
 - `artifacts/<task id>/<job id>/...`: rendered prompts, logs, handoffs, any file a job declares as output.
 - A transcript holds everything its session saw. The bucket blocks public access, is encrypted, and expires objects
-  (for example 90 days after they were written). Workers and the API get an IAM identity that reaches this bucket only.
+  (for example 90 days after they were written). Workers and the API get an IAM identity that reaches this bucket only:
+  the workers since M1, the API once clients leave the host (M5). Until then `srt session pull` uses the host's own AWS
+  profile, and the API has no S3 access (decided Nov 2 2026, [specs/api.md](specs/api.md) D5).
 - The test suite stays offline: S3 is mocked, as RabbitMQ and Postgres are.
 
 ## Messages and state
@@ -411,6 +415,10 @@ The `software-change` playbook's templates:
 - **How `review` calls the built-in `/code-review`** (M3's spec): which target makes a round review the changes since
   its base (a commit names only itself, M1's I6), and how its findings reach the job's structured result, since the
   forked skill calls `StructuredOutput` itself (I6, I6b). Found in M1, Nov 2 2026.
+- **How a cancel reaches a running job** (M3 or later): workers take no commands, and the starter only counts. In M2 a
+  cancel ends the task at once and lets its job run to its end ([specs/orchestrator.md](specs/orchestrator.md) D4).
+  Compose and k8s differ: the worker could listen for its task's `cancelled` status and stop as at its limit, or the
+  starter, or Kubernetes, could stop the container. Found in M2's spec, Nov 2 2026.
 
 ## The old pipeline's code
 

@@ -81,8 +81,9 @@ can't express: how messages move, when they are acknowledged, how they may chang
 - **R12** From the confirm of `started` until its final message is out, the worker publishes `heartbeat` at the interval
   it reported in `started` (`heartbeat_s`, 60 seconds by default), and at the end exactly one of `finished` and
   `failed`. A heartbeat can arrive after the attempt's final message: the worker sends them until the final message is
-  confirmed, and a confirm can be lost after the message arrived. The orchestrator ignores it (Christian, Nov 2 2026,
-  from the review of the worker).
+  confirmed, and a confirm can be lost after the message arrived. It changes no state; the orchestrator records when it
+  arrived, which tells that the second run of a job started twice is still going ([orchestrator](orchestrator.md) R14,
+  R19b) (Christian, Nov 2 2026, from the review of the worker; reworded with M2's spec, Christian, the same day).
 - **R13** A job whose lease runs out before its `finished` or `failed` arrives is lost. The orchestrator's spec (M2) sets
   the lease; it is at least three of the job's `heartbeat_s`.
 - **R14** A message for an attempt that is no longer the job's current one (it arrived after the job was declared lost
