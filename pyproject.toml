@@ -8,30 +8,17 @@ packages = ["src/shibui_runtime"]
 [project]
 name = "shibui-runtime"
 version = "0.1.0"
-description = "Infrastructure runtime for headless Claude Code workers with RabbitMQ messaging"
+description = "The software factory: headless Claude Code jobs, one per container, over RabbitMQ and S3"
 authors = [{name = "Richter"}]
 readme = "README.md"
 requires-python = ">=3.12"
 
 dependencies = [
     "aio-pika==9.6.2",
-    "pika==1.4.0",
-    "asyncpg>=0.29",
-    "coolname==5.0.0",
     "pydantic==2.13.4",
-    "mcp==1.27.1",
-    "jinja2>=3.1",
-    "textual==8.2.5",
-    "prompt-toolkit>=3.0",
-    "rich==15.0.0",
-    "cryptography==48.0.0",
     "boto3==1.43.123",
     "jsonschema==4.26.0",
 ]
-
-[project.scripts]
-srt = "shibui_runtime.client.cli:main"
-srt-watcher = "shibui_runtime.server.watcher:main_sync"
 
 [dependency-groups]
 dev = [
@@ -98,7 +85,7 @@ explicit_package_bases = true
 exclude = ["build/", "dist/"]
 
 [[tool.mypy.overrides]]
-module = ["aio_pika.*", "pika.*", "aiormq.*", "pamqp.*", "textual.*", "coolname.*", "mcp.*", "asyncpg.*", "boto3.*", "botocore.*", "jsonschema.*"]
+module = ["aio_pika.*", "aiormq.*", "pamqp.*", "boto3.*", "botocore.*", "jsonschema.*"]
 ignore_missing_imports = true
 
 # Pytest configuration

@@ -1,46 +1,28 @@
-# shibui-runtime
+# runtime
 
-Infrastructure runtime for headless Claude Code workers with RabbitMQ messaging.
+The software factory: headless Claude Code jobs, one per container, started through RabbitMQ, with their sessions and
+artifacts in S3. The design is [docs/DESIGN.md](docs/DESIGN.md); what each part does is in [docs/specs/](docs/specs/).
 
-Tasks are submitted to a RabbitMQ-based pipeline, routed through multi-stage workflows (default: Plan → Implement → Review), and executed by Docker containers running Claude Code. Three components:
-
-- **Pipeline worker** (`pipeline_worker.py`) -- stage-aware, runs inside Docker, reads one envelope, runs Claude with the stage prompt, routes the envelope to the next stage
-- **Client** (`srt` CLI) -- submits pipeline tasks, inspects stage results, runs the TUI
-- **Watcher** (`srt-watcher`) -- monitors stage queues and spawns Docker containers on demand
+Built so far is M1, the worker ([docs/specs/worker.md](docs/specs/worker.md)): it takes one job spec from
+`factory.jobs.<pool>`, clones the job's repo, runs `claude -p` with the job's result schema, streams events, uploads
+the session and the artifacts to S3, reports the result and exits. Until M2 (the API and an orchestrator) a dev tool
+starts jobs by hand.
 
 ## Install
 
 ```bash
-uv sync                 # runtime deps (TUI included) + dev tooling; same as make init
-uv tool install --python 3.12 --editable .    # srt and srt-watcher on PATH; once, in the main checkout
+make init               # uv sync: runtime deps + dev tooling
+make check              # what CI runs: lock, lint, format, mypy, tests
+make build              # the worker image, shibui-runtime (needs .env.docker as the build secret)
 ```
-
-The tool is editable, so `srt` runs the main checkout's current code. Rerun the install with `--reinstall` after a dependency change.
 
 ## Usage
 
 ```bash
-# Start RabbitMQ and Postgres (task state)
-docker compose -f docker/docker-compose.yml up rabbitmq postgres -d
-
-# Submit a pipeline task
-srt pipeline "Add a /health endpoint to serve.py" --repo shibuihq
-
-# Show stage results for a task
-srt show <task-id>
-
-# Interactive TUI for monitoring and submitting tasks
-srt tui
-
-# Auto-spawn containers when messages arrive on stage queues
-srt-watcher
+docker compose -f docker/docker-compose.yml up rabbitmq -d
+uv run python -m shibui_runtime.factory.devtool submit job.json --follow --run
 ```
 
-## Docker
-
-```bash
-docker build --secret id=env,src=.env.docker -t shibui-runtime .
-docker compose -f docker/docker-compose.yml run -e STAGE=plan claude-pipeline
-```
-
-See [docs/RUNTIME.md](docs/RUNTIME.md) for full build/run instructions and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the pipeline component model. [docs/DESIGN.md](docs/DESIGN.md) is the planned rebuild as a software factory.
+See [CLAUDE.md](CLAUDE.md) ("Running the factory worker") for the dev tool and [docs/RUNTIME.md](docs/RUNTIME.md) for
+the image. The old pipeline (`srt`, the TUI, the Plan → Implement → Review stages) was deleted on Nov 2 2026; its code
+is at commit `945bbc7`.

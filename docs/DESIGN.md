@@ -1,8 +1,10 @@
 # Software factory design
 
-The planned rebuild of runtime, written Nov 1 2026. It is not current behaviour: today's pipeline is in
-[ARCHITECTURE.md](ARCHITECTURE.md). It replaces the earlier design notes (a Kubernetes operator, a Linear integration on
-the envelope, a long-running stream-json worker), which were deleted with it; git history keeps them.
+The rebuild of runtime, written Nov 1 2026. Built so far: M1, the worker ([specs/worker.md](specs/worker.md)); the rest
+is planned. The pipeline it replaces was deleted after M1 (Nov 2 2026, unused); its code and its ARCHITECTURE.md are at
+commit `945bbc7` ("The old pipeline's code", below). This document replaces the earlier design notes (a Kubernetes
+operator, a Linear integration on the envelope, a long-running stream-json worker), which were deleted with it; git
+history keeps them.
 
 ![The factory's components](factory-architecture.svg)
 
@@ -61,7 +63,7 @@ FastAPI: REST for tasks, replies, approvals and cancels; server-sent events (SSE
 | `events` | topic exchange | worker, orchestrator | each API instance's own queue | thinking and text deltas, tool calls, status changes |
 
 - On the broker the names carry a `factory.` prefix, and `jobs` is one queue per pool (`factory.jobs.default`), so the
-  factory can share a broker with today's pipeline until M2 ([specs/contracts.md](specs/contracts.md)).
+  factory could share a broker with the old pipeline ([specs/contracts.md](specs/contracts.md) D4).
 - Routing keys on `events`: `task.<task id>.job.<job id>.<kind>` from workers, `task.<task id>.status` from the
   orchestrator.
 - Events are live only, never stored. A running job is visible as it runs; once it ends, its transcript in S3 is the
@@ -84,8 +86,8 @@ publishes jobs and status events.
 
 Starts one worker container per message on `jobs`.
 
-- Docker Compose: a small process that polls the queue depth through the management API and runs
-  `docker compose run` per message, with a limit on concurrent containers (today's `srt-watcher`).
+- Docker Compose: a small process that polls the queue depth through the management API and runs `docker compose run`
+  per message, with a limit on concurrent containers (as the old pipeline's `srt-watcher` did).
 - k8s: a KEDA ScaledJob per `jobs` queue, with `maxReplicaCount` as the limit and `activeDeadlineSeconds` as the timeout.
 - Either way the worker takes its message from `jobs` itself; the starter only counts.
 
@@ -135,10 +137,10 @@ AWS S3 (decided Nov 1 2026), in eu-central-1, in Compose and on x500 alike: one 
 ## Messages and state
 
 Postgres is the only record of where a task stands. A message carries IDs and what its receiver needs for one step,
-never the task's accumulated results. Today's `TaskEnvelope` carries every earlier stage's result in each message; that
-goes, because a message waiting in a queue is a stale copy (a cancel or a reply in the meantime doesn't reach it), it
-competes with Postgres as a second record, it grows with every round, and it hands every job everything earlier jobs
-produced.
+never the task's accumulated results. The old pipeline's `TaskEnvelope` carried every earlier stage's result in each
+message; that went, because a message waiting in a queue is a stale copy (a cancel or a reply in the meantime doesn't
+reach it), it competes with Postgres as a second record, it grows with every round, and it hands every job everything
+earlier jobs produced.
 
 - **`jobs`: the job spec,** complete for one run and no more. The orchestrator renders it before publishing:
 
@@ -168,11 +170,12 @@ heartbeat, and records the end. A sweep finds running jobs whose lease ran out: 
 if its template allows a retry, resuming its session or starting fresh as the template declares (an `implement` job may
 already have pushed); otherwise it goes to the router as failed.
 
-Why at the start: today's worker holds its message unacknowledged for the whole stage (`async with msg.process()`).
-Once RabbitMQ's delivery acknowledgement timeout passes (`consumer_timeout`, 30 minutes by default) or the connection
-drops, RabbitMQ requeues the message while the first run is still going, and a second worker runs the same stage. A
-requeue after a crash reruns the stage blindly. Acknowledged at the start, nothing waits on an acknowledgement, a long
-run is no problem, and the queue's length counts only jobs that haven't started, which is what KEDA scales on.
+Why at the start: the old pipeline's worker held its message unacknowledged for the whole stage (`async with
+msg.process()`). Once RabbitMQ's delivery acknowledgement timeout passes (`consumer_timeout`, 30 minutes by default) or
+the connection drops, RabbitMQ requeues the message while the first run is still going, and a second worker runs the
+same stage. A requeue after a crash reruns the stage blindly. Acknowledged at the start, nothing waits on an
+acknowledgement, a long run is no problem, and the queue's length counts only jobs that haven't started, which is what
+KEDA scales on.
 
 A duplicate is left only if a worker dies between the confirmed `started` and its acknowledgement. The orchestrator then
 sees two `started` for one attempt and flags the job.
@@ -350,7 +353,7 @@ The `software-change` playbook's templates:
 
 ## Clients
 
-- **TUI:** today's Textual TUI, rewritten as an HTTP and SSE client.
+- **TUI:** the old pipeline's Textual TUI (at `945bbc7`), rewritten as an HTTP and SSE client.
 - **Web UI:** later, on the same API.
 - **Linear:** an issue becomes a task when a label or a state starts it, not on creation or edit, so saving an issue
   while it's still being written starts nothing, and removing the label before the task starts cancels it. The shape
@@ -371,8 +374,8 @@ The `software-change` playbook's templates:
 
 ## Deployment
 
-- **Compose:** `api`, `orchestrator`, `rabbitmq`, `postgres` and the starter; the worker image as today's, without the
-  mounts. S3 is AWS's.
+- **Compose:** `api`, `orchestrator`, `rabbitmq`, `postgres` and the starter; the worker image as M1 built it. S3 is
+  AWS's.
 - **x500:** the API, the orchestrator, Postgres and RabbitMQ as Deployments and StatefulSets; KEDA ScaledJobs for the
   workers; the Tailscale Kubernetes operator for the Funnel Ingress; Secrets for the Claude token, the GitLab, GitHub
   and Linear tokens, the Linear webhook secret, the AWS credentials and the database passwords. Each Job carries labels
@@ -395,7 +398,7 @@ The `software-change` playbook's templates:
 | | What | Done when |
 |---|---|---|
 | M1 | The worker: the wrapper changes above, sessions in S3, no memory, no mounts | A job resumes in a new container from S3, results match their schema, and the open checks under "Running Claude Code" are answered |
-| M2 | The API, Postgres, the four RabbitMQ parts, the starter and SSE; a minimal orchestrator (a command starts one job, results and leases are kept); `srt` and the TUI over HTTP; one `claude` job kind | Two clients stream the same job independently, and today's system is switched off |
+| M2 | The API, Postgres, the four RabbitMQ parts, the starter and SSE; a minimal orchestrator (a command starts one job, results and leases are kept); `srt` and the TUI over HTTP; one `claude` job kind | Two clients stream the same job independently |
 | M3 | The full orchestrator: the router, the guards and the `software-change` playbook | A task on runtime itself goes from spec to MR through the review loop, with the approval step on |
 | M4 | The Linear adapter, with the Funnel route | A Linear issue goes through shape, questions and answers as comments |
 | M5 | x500 | The same task runs on the cluster |
@@ -409,12 +412,16 @@ The `software-change` playbook's templates:
   its base (a commit names only itself, M1's I6), and how its findings reach the job's structured result, since the
   forked skill calls `StructuredOutput` itself (I6, I6b). Found in M1, Nov 2 2026.
 
-## Today's code
+## The old pipeline's code
 
-- **Kept or ported:** the stream parsing in `server/claude.py` (the wrapper), the TUI's widgets and display helpers, the
-  image build and CI, and the stage prompts as the first templates.
+Deleted after M1 (Nov 2 2026), unused; read it with `git show 945bbc7:<path>`, its description in
+`945bbc7:docs/ARCHITECTURE.md`.
+
+- **Kept or ported:** the stream parsing in `server/claude.py` (the wrapper, ported in M1), the image build and CI; to
+  port from `945bbc7`: the TUI's widgets and display helpers (`src/shibui_runtime/client/tui/widgets.py`,
+  `format.py`) in M2, and the stage prompts (`src/shibui_runtime/server/prompts/`) as the first templates in M3.
 - **Replaced:**
-  - the `TaskEnvelope`, which carries every earlier result, by job specs and Postgres;
+  - the `TaskEnvelope`, which carried every earlier result, by job specs and Postgres;
   - the routing with verdicts and per-stage queues, by the orchestrator and the four RabbitMQ parts;
   - the acknowledgement at the end of a stage, by the acknowledgement at the start with heartbeats and leases;
   - the `report_result` MCP server, by `--json-schema`;
