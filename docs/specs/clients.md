@@ -1,8 +1,9 @@
 # Clients
 
 - **Milestone:** M2, Linear GAM-213.
-- **Status:** draft, Nov 2 2026.
-- **Code (to build):** `src/shibui_runtime/factory/client/`: `srt` (the console script in `pyproject.toml`), the TUI,
+- **Status:** implemented, Nov 2 2026 (the code with !66; R2's `srt show` of a failed job fixed, I1 to I3 and O1
+  with !67 the same day). The draft of that day was checked by a fresh session, its findings fixed.
+- **Code:** `src/shibui_runtime/factory/client/`: `srt` (the console script in `pyproject.toml`), the TUI,
   whose input widget and display helpers are ported from `945bbc7:src/shibui_runtime/client/tui/` (`widgets.py`,
   `format.py`), and the default template. They replace the dev tool, `src/shibui_runtime/factory/devtool.py` (worker
   R26). The API they use: [api.md](api.md).
@@ -104,7 +105,11 @@ both are HTTP and SSE clients of the API and run on the host. They replace M1's 
 
 - **O1** Contracts O1: whether one event per delta is too chatty with two clients on a long run. It is if a client
   misses an event, lags more than a second behind the worker's `sent_at`, or the API takes more than 20 % of a core.
-  Measured in I1. If it is, that's a stop: batching changes worker R16 and contracts R18.
+  Measured in I1. If it is, that's a stop: batching changes worker R16 and contracts R18. **Answered (I1, Nov 2 2026,
+  Haiku): it isn't.** Two `srt follow` on one job that streamed for 771 s (4,543 events, 5.9 per second on average,
+  up to 55 in a second) both got every event, `seq` without a gap; the lag from `sent_at` to each client was 2.3 ms at
+  the median and 9 ms at most; the API used 2.1 % of a core on average and 5 % at most. Worker R16 and contracts R18
+  stay as they are.
 
 ## Acceptance
 

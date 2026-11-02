@@ -3,7 +3,9 @@ publisher and fake deliveries; the broker's wiring with aio-pika's robust channe
 
 from __future__ import annotations
 
+import gc
 import json
+import weakref
 from datetime import timedelta
 from typing import Any
 from unittest.mock import AsyncMock
@@ -855,6 +857,42 @@ async def test_a_reconnect_restores_both_consumers() -> None:
     assert consumed == [c.COMMANDS_QUEUE, c.RESULTS_QUEUE, c.COMMANDS_QUEUE, c.RESULTS_QUEUE]
     declared = underlay.queue_declare.await_args_list[0].kwargs
     assert (declared['durable'], declared['arguments']) == (True, dict(c.DURABLE_QUEUE_ARGUMENTS))  # contracts R2
+
+
+async def test_the_consumers_channels_outlive_a_garbage_collection() -> None:
+    """R19a: aio-pika's robust connection holds its channels in a WeakSet and restores after a reconnect only those
+    still alive. Nothing but the publisher refers to a consumer's channel once the connection drops, so after a broker
+    outage long enough for a garbage collection the orchestrator consumed nothing (orchestrator I10's run, Nov 2 2026:
+    2 channels of 4 restored, `factory.commands` and `factory.results` without a consumer)."""
+    underlay = MagicMock()
+    underlay.basic_qos = AsyncMock()
+    underlay.queue_declare = AsyncMock(side_effect=lambda queue, **_: aiormq.spec.Queue.DeclareOk(queue=queue))
+    underlay.basic_consume = AsyncMock(return_value=aiormq.spec.Basic.ConsumeOk(consumer_tag='ctag'))
+
+    class Connection:
+        """As aio-pika's RobustConnection: its channels in a WeakSet, nothing else held."""
+
+        def __init__(self) -> None:
+            self.channels: weakref.WeakSet[RobustChannel] = weakref.WeakSet()
+
+        async def channel(self, **_: Any) -> RobustChannel:
+            channel = RobustChannel(MagicMock(spec=[]))
+            channel.ready = AsyncMock()  # type: ignore[method-assign]
+            channel.get_underlay_channel = AsyncMock(return_value=underlay)  # type: ignore[method-assign]
+            self.channels.add(channel)
+            return channel
+
+    w = World()
+    connection = Connection()
+    publisher = AmqpPublisher(connection)  # type: ignore[arg-type]
+    await publisher.consume(w.orch)
+    underlay.basic_consume.reset_mock()
+    gc.collect()  # the outage: the old connection's references are gone
+    assert len(connection.channels) == 2
+    for channel in list(connection.channels):
+        await channel._on_open()  # the reconnect
+    consumed = sorted(call.kwargs['queue'] for call in underlay.basic_consume.await_args_list)
+    assert consumed == [c.COMMANDS_QUEUE, c.RESULTS_QUEUE]
 
 
 async def test_a_lost_connection_stops_the_sweep_until_it_is_back() -> None:

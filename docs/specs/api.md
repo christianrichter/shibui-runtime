@@ -1,8 +1,9 @@
 # API
 
 - **Milestone:** M2, Linear GAM-213. M4 adds the webhook endpoints.
-- **Status:** draft, Nov 2 2026.
-- **Code (to build):** `src/shibui_runtime/factory/api/` (`python -m shibui_runtime.factory.api`), with its request
+- **Status:** implemented, Nov 2 2026 (the code with !66; I1 to I4 and O1 with !67 the same day). The
+  draft of that day was checked by a fresh session, its findings fixed.
+- **Code:** `src/shibui_runtime/factory/api/` (`python -m shibui_runtime.factory.api`), with its request
   and response models in code (FastAPI serves them at `/openapi.json`), and the RabbitMQ management API client it shares
   with the [starter](starter.md). The store: [store.md](store.md); the contracts: [contracts.md](contracts.md); its
   clients: [clients.md](clients.md).
@@ -148,7 +149,13 @@ events (SSE). In M2 it runs in Compose on the workstation and is reachable from 
 ## Open checks
 
 - **O1** Whether FastAPI's SSE response notices a client that went away by the next keep-alive comment (R18), so that
-  its binding goes. Can change R18. Checked in I4.
+  its binding goes. Can change R18. Checked in I4. **Answered (I4, Nov 2 2026): for a connection that closes, it does,
+  and sooner:** a follower killed with SIGKILL, whose connection the kernel closes, lost its binding within 18 ms. R18
+  stays for M2, whose clients all run on the API's host (D2), so a client that goes away closes its connection. A
+  client host that vanishes without closing it, possible once a stream client runs off the API's host ("Not in
+  scope"), wasn't checked: a keep-alive comment written to it can go into the kernel's send buffer without an error,
+  so it may be noticed only when TCP gives up on the connection. The milestone that puts a stream client off the host
+  checks that case (DESIGN.md, "Open decisions").
 
 ## Acceptance
 

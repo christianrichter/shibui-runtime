@@ -1,8 +1,9 @@
 # Starter
 
 - **Milestone:** M2, Linear GAM-213. On k8s (M5) a KEDA ScaledJob takes its place.
-- **Status:** draft, Nov 2 2026.
-- **Code (to build):** `src/shibui_runtime/factory/starter/` (`python -m shibui_runtime.factory.starter`), and the
+- **Status:** implemented, Nov 2 2026 (the code with !66; R11, I1 to I4 and O1 with !67 the same day).
+  The draft of that day was checked by a fresh session, its findings fixed.
+- **Code:** `src/shibui_runtime/factory/starter/` (`python -m shibui_runtime.factory.starter`), and the
   RabbitMQ management API client it shares with the [API](api.md). The worker it starts: [worker.md](worker.md).
 
 ## The task
@@ -35,6 +36,12 @@ only counts: each worker takes its message itself (DESIGN.md "Starter"). It is t
   start, so a container whose `docker compose run` went with a stopped starter goes once it exits (R8, O1). The
   `docker compose run` client runs in its own session, so a signal to the starter's process group doesn't reach it
   (taken while implementing, by the implementing session, Nov 2 2026).
+- **D6** A worker taken over at a restart (R8) is counted and kept to its deadline, but its output from the starter's
+  stop on and its exit code don't reach the starter's log, and its exit with 3 pauses nothing (R6; D3's pause covers
+  the workers the starter started): they came through its
+  `docker compose run` client, which went when the starter's container stopped (I2), and the starter doesn't follow a
+  container's logs (taken while implementing, the implementing session's code of Nov 2 2026; written down after !67's
+  review found R5 and R6 saying more).
 
 ## Requirements
 
@@ -51,10 +58,12 @@ only counts: each worker takes its message itself (DESIGN.md "Starter"). It is t
 - **R4** A worker is started with `docker compose -f <FACTORY_COMPOSE_FILE> run --rm --no-deps --name
   factory-worker-<8 random hex digits> factory-worker`, so the starter knows each container's name.
   `--no-deps` keeps the starter from starting or recreating any other service, such as `rabbitmq` (D4).
-- **R5** Each worker's output goes to the starter's log, each line prefixed with the container's name, and its exit code
-  is logged with its meaning (worker R22).
-- **R6** A worker that exits with 3 (its configuration check, worker R2) pauses all launches for 60 seconds, logged as
-  an error: the next one would fail the same way, and the job stays in the queue.
+- **R5** The output of each worker it started goes to the starter's log, each line prefixed with the container's name,
+  and its exit code is logged with its meaning (worker R22). Of a worker it took over (R8), the starter's log holds
+  neither the output from the starter's stop on nor the exit code (D6).
+- **R6** A worker it started that exits with 3 (its configuration check, worker R2) pauses all launches for 60
+  seconds, logged as an error: the next one would fail the same way, and the job stays in the queue. A worker it took
+  over pauses nothing (D6).
 - **R7** A worker whose container has run `FACTORY_STARTER_DEADLINE_S` seconds is stopped (`docker stop`), and that is
   logged. The worker sends no final message; the orchestrator finds the job lost by its lease
   ([orchestrator](orchestrator.md) D5).
@@ -80,7 +89,10 @@ only counts: each worker takes its message itself (DESIGN.md "Starter"). It is t
 
 - **O1** Whether a worker started by R4 keeps running when the starter's container stops (its `docker compose run`
   process is killed with it), and whether its container is removed after it exits or stays behind for R8 to remove.
-  Can change R4 and R8, for example to `run -d` with `docker wait`. Checked in I2.
+  Can change R4 and R8, for example to `run -d` with `docker wait`. Checked in I2. **Answered (I2, Nov 2 2026): it
+  keeps running, and its container goes when it exits:** Compose's `run --rm` sets Docker's `AutoRemove` on the
+  container, so the daemon removes it whether or not its `docker compose run` client is still there. Nothing is left
+  behind for R8; R4 and R8 stay, and D5's removal of exited containers stays as a guard.
 
 ## Acceptance
 

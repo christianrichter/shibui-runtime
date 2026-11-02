@@ -66,5 +66,8 @@ kubectl apply -f k8s/pod.yaml
 - uv (Astral)
 - Node.js 22
 - kubectl
+- The Docker CLI and its compose plugin (`docker-ce-cli`, `docker-compose-plugin`, from Docker's apt repository): the
+  starter runs `docker compose run` per worker through the host's socket, which only its service mounts (starter R10,
+  R11)
 - ripgrep, jq, git, curl, zsh, sudo, build-essential, gh, glab
 - ubuntu-standard meta package

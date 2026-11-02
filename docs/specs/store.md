@@ -1,8 +1,9 @@
 # Store
 
 - **Milestone:** M2, Linear GAM-213. M3 adds the router's table.
-- **Status:** draft, Nov 2 2026.
-- **Code (to build):** `src/shibui_runtime/factory/store/`: the migrations `migrations/NNNN_<name>.sql` (the tables'
+- **Status:** implemented, Nov 2 2026 (the code with !66; I1 and I2 run with !67 the same day). The
+  draft of that day was checked by a fresh session, its findings fixed.
+- **Code:** `src/shibui_runtime/factory/store/`: the migrations `migrations/NNNN_<name>.sql` (the tables'
   one home), the runner, and the queries the API and the orchestrator share. Who uses it: [api.md](api.md),
   [orchestrator.md](orchestrator.md). Contracts: [contracts.md](contracts.md).
 

@@ -42,11 +42,18 @@ class Config:
 
 
 class AmqpPublisher:
+    """The orchestrator's side of the broker, and the owner of every channel it opens. aio-pika's robust connection
+    holds its channels weakly and restores after a reconnect only those still alive; a channel nothing else refers to
+    is freed by the garbage collector once the connection drops, so each one is kept here, for the orchestrator's life
+    (R19a; orchestrator I10 found the consumers' channels gone after a broker outage of 6 minutes)."""
+
     def __init__(self, connection: aio_pika.abc.AbstractRobustConnection) -> None:
         self.connection = connection
         self.up = True
         self._jobs: aio_pika.abc.AbstractChannel | None = None
+        self._events_channel: aio_pika.abc.AbstractChannel | None = None
         self._events: aio_pika.abc.AbstractExchange | None = None
+        self._consumers: list[aio_pika.abc.AbstractChannel] = []
 
     @property
     def connected(self) -> bool:
@@ -56,9 +63,14 @@ class AmqpPublisher:
         """R1: the declarations (contracts R3). Returns the commands and the results queue."""
         self._jobs = await self.connection.channel(publisher_confirms=True, on_return_raises=True)
         queues = await declare_orchestrator_topology(self._jobs)
-        events_channel = await self.connection.channel(publisher_confirms=False)
-        self._events = await events_channel.get_exchange(c.EVENTS_EXCHANGE, ensure=False)
+        self._events_channel = await self.connection.channel(publisher_confirms=False)
+        self._events = await self._events_channel.get_exchange(c.EVENTS_EXCHANGE, ensure=False)
         return queues
+
+    async def consume(self, orchestrator: Orchestrator) -> None:
+        """R1: `factory.commands` and `factory.results`, each on a channel of its own, kept (above)."""
+        for queue_name in (c.COMMANDS_QUEUE, c.RESULTS_QUEUE):
+            self._consumers.append(await consume(self.connection, queue_name, orchestrator))
 
     async def publish_job(self, job: c.ClaudeJob) -> None:
         assert self._jobs is not None
@@ -96,10 +108,11 @@ class AmqpDelivery:
 
 async def consume(
     connection: aio_pika.abc.AbstractRobustConnection, queue_name: str, orchestrator: Orchestrator
-) -> None:
+) -> aio_pika.abc.AbstractChannel:
     """R1: each queue on its own channel with a prefetch of 1; the units take turns (D1). The queue is declared on
     that channel, so the robust channel restores it, and its consumer, after a reconnect (R19a); a queue it only looks
-    up (`get_queue(ensure=False)`) isn't restored, and the orchestrator would consume nothing after a broker outage."""
+    up (`get_queue(ensure=False)`) isn't restored, and the orchestrator would consume nothing after a broker outage.
+    Returns the channel, which the caller keeps (AmqpPublisher): the connection doesn't."""
     channel = await connection.channel()
     await channel.set_qos(prefetch_count=1)
     queue = await declare_durable_queue(channel, queue_name)
@@ -108,6 +121,7 @@ async def consume(
         await orchestrator.handle(queue_name, AmqpDelivery(message))
 
     await queue.consume(on_message)
+    return channel
 
 
 def watch_connection(
@@ -139,8 +153,7 @@ async def run(env: Mapping[str, str] | None = None) -> None:
         orchestrator = Orchestrator(store, publisher)
         watch_connection(connection, publisher, orchestrator)
         await orchestrator.start()
-        await consume(connection, c.COMMANDS_QUEUE, orchestrator)
-        await consume(connection, c.RESULTS_QUEUE, orchestrator)
+        await publisher.consume(orchestrator)
         log.info('consuming %s and %s, a sweep every %.0f s', c.COMMANDS_QUEUE, c.RESULTS_QUEUE, config.sweep_s)
         while True:
             await asyncio.sleep(config.sweep_s)
