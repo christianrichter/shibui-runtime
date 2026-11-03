@@ -1,8 +1,8 @@
 # Store
 
-- **Milestone:** M2, Linear GAM-213. M3 adds the router's table.
-- **Status:** implemented, Nov 2 2026 (the code with !66; I1 and I2 run with !67 the same day). The
-  draft of that day was checked by a fresh session, its findings fixed.
+- **Milestone:** M2, Linear GAM-213; M3 (migration 0002: the router's table, a task's playbook), GAM-214.
+- **Status:** M2's part implemented, Nov 2 2026 (the code with !66; I1 and I2 run with !67 the same day); M3's part
+  (D7, R17 to R20) draft, Nov 3 2026. M2's draft was checked by a fresh session, its findings fixed.
 - **Code:** `src/shibui_runtime/factory/store/`: the migrations `migrations/NNNN_<name>.sql` (the tables'
   one home), the runner, and the queries the API and the orchestrator share. Who uses it: [api.md](api.md),
   [orchestrator.md](orchestrator.md). Contracts: [contracts.md](contracts.md).
@@ -34,6 +34,11 @@ express.
 - **D6** `jobs.second_final_at` records when the second final message of an attempt started twice arrived, so that
   [orchestrator](orchestrator.md) R17 tells that message, whose cost still counts after R19b counted the run as ended,
   from a third one, which changes nothing (taken while implementing, by the implementing session, Nov 2 2026).
+- **D7** M3's migration, `0002`, adds the router's `decisions` and what a task's playbook needs: on `tasks` the
+  playbook, the spec, the pinned workspace (its commit and path) and the decision due; on `jobs` the decision's
+  parameters; on `messages` when the orchestrator took a reply. `tasks.template` stays, for the `job` playbook. None of
+  it is specific to a workflow (DESIGN.md principle 7): a workflow's data stays in its jobs' results (proposed with this
+  spec; Christian, Nov 3 2026).
 
 ## Requirements
 
@@ -57,9 +62,10 @@ express.
 M2's first migration creates them. Each holds at least:
 
 - **R6** `tasks`: its ID (the `task_id` of every message about it), repo and ref, its template (the job template of
-  [api](api.md) R4, as JSON), its state (contracts' `TaskState`), its phase (empty in M2), its question while it
-  waits, `status_seq` (the next `seq` of the task's status stream, contracts R16), its cost (the sum of its jobs'),
-  where it came from (the command's `source`), and when it was created, last changed and ended.
+  [api](api.md) R4, as JSON), its state (contracts' `TaskState`), its phase (empty in M2), its question while it waits,
+  `status_seq` (the next `seq` of the task's status stream, contracts R16), its cost (the sum of its jobs', and from M3
+  of its router calls', [orchestrator](orchestrator.md) R18), where it came from (the command's `source`), and when it
+  was created, last changed and ended.
 - **R7** `jobs`: its ID and task, its kind (`claude`), its template (empty until M3), its state (contracts' `JobState`),
   its current attempt, its spec (the `ClaudeJob` as published, as JSON), the session it writes to and the job whose
   session it resumes, the session it reported (the `session_id` of its `finished`, or of its `failed`, which the worker
@@ -67,7 +73,8 @@ M2's first migration creates them. Each holds at least:
   heartbeat, the worker, its Claude Code version and `heartbeat_s`, its result (JSON), its failure's reason and detail,
   its cost, turns and duration, its artifact keys and warnings, and the second worker when it was started twice
   (contracts R15) and whether that second run has ended, and when the current attempt's last message arrived, or the
-  last fresh lease, whichever is later ([orchestrator](orchestrator.md) R14, R19b).
+  last fresh lease, whichever is later ([orchestrator](orchestrator.md) R14, R19b), moved from M3 on by each decision's
+  and pin's hold of the lock (orchestrator R30, R39).
 - **R8** `messages`: its ID (the `user_message_id` of a command), its task, its kind (`prompt`, the task's first;
   `reply`; `approval`; `cancel`; `question`, which the factory asked), its text, whether an approval approves, where it
   came from (the command's `source`, or `factory` for a question), the job it started, whether the orchestrator
@@ -103,9 +110,29 @@ M2's first migration creates them. Each holds at least:
   API and the orchestrator wait on. Before its first run, the implementing session removes the stopped container
   `docker-postgres-1` and the volume `docker_pgdata` (D5).
 
+### M3: migration 0002
+
+- **R17** `decisions` ([orchestrator](orchestrator.md) R26): its ID, its task (a foreign key), the trigger (the
+  `received` ID, the message, or the job and its attempt), the call's number (1 or 2), the input (JSON), the playbook's
+  name and version and the frame's version, the model and the Claude Code version that ran the call, the output (JSON)
+  or the call's failure (text), the action, the reason, the verdict, the job or the question message it led to, its
+  cost, its duration and when it was written. Indexes: by task and time.
+- **R18** `tasks` gains `playbook` (text, not null; the rows M2 wrote get `job`, whose template they carry, and their
+  jobs get the template name `job`, so a reply to an M2 task resumes its session, [playbooks](playbooks.md) R9), `spec`
+  (text), `workspace` (JSON: the pinned commit and the path, R39 of the orchestrator), `decision_due_at` (a time, empty
+  when none is due) and `decision_trigger` (JSON); `template` may be empty (a task whose playbook has no
+  `task_template`, [playbooks](playbooks.md) R2). An index on the tasks with a decision due.
+- **R19** `messages` gains `taken_at`, when the orchestrator took a reply or an approval as a decision's trigger
+  ([orchestrator](orchestrator.md) R8, R9), so a client can tell a taken reply from one still in the outbox
+  ([clients](clients.md) R2), and `approves_job_id`, the job a question asks Christian to approve, and that an approval
+  or a rejection answering it approves ([orchestrator](orchestrator.md) R9, R34). `jobs` gains `params` (JSON), the
+  decision's parameters.
+- **R20** The orchestrator writes `decisions` and the new columns; the API only reads them (R13, R14). No component
+  deletes a decision.
+
 ## Not in scope
 
-- The router's `decisions` (M3), the Linear fields (M4), pruning old tasks, backups.
+- The Linear fields (M4), pruning old tasks, backups.
 - Postgres in the test suite: it is mocked (DESIGN.md "S3"), so no SQL runs against Postgres in CI. The integration
   runs of M2's specs are where it first does.
 
@@ -123,7 +150,10 @@ Offline, in CI (asyncpg mocked, as the old pipeline's `tests/test_db.py` did):
 - **A2** The first migration's text creates the five tables and `schema_migrations`, with the columns R6 to R10 name.
 - **A3** One suite of store tests, run in CI against the in-memory store that the API's and the orchestrator's tests
   use, and as I2 against Postgres: the sweep's selection, the unpublished jobs, `status_seq` incremented in the
-  change's transaction (R15), `id_prefix` on a UUID, the latest job that reported a session, NUL replaced (R12a).
+  change's transaction (R15), `id_prefix` on a UUID, the latest job that reported a session, NUL replaced (R12a). M3:
+  a decision written and read back with its input; the tasks with a decision due, oldest first; R19's `taken_at`.
+- **A4** (M3) Migration 0002's text: R17's table and index, R18's and R19's columns, `tasks.playbook` and
+  `jobs.template` set for the rows M2 wrote, `tasks.template` nullable.
 
 Integration runs, in Compose:
 
@@ -134,6 +164,9 @@ Integration runs, in Compose:
   and creates at its start and migrates with the runner, named by `FACTORY_TEST_DATABASE_URL` (the suite skips that side
   without it, so CI stays offline, and refuses a URL whose database isn't `factory_test`, so the factory's own is never
   touched). Each test runs in a transaction that is rolled back, so no test sees another's rows.
+- **I3** (M3) `0002` on the factory's own volume, which holds M2's tasks: applied once at the first start of M3's
+  image; M2's tasks show as playbook `job` with their templates and their jobs as template `job`, `srt show` still
+  reads them, and a reply to one resumes its newest session; I2 again with M3's suite.
 
 ## Stops
 

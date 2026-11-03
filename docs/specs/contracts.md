@@ -1,7 +1,8 @@
 # Contracts
 
 - **Milestone:** every milestone; first used by M1.
-- **Status:** draft, Nov 2 2026; checked by a fresh session the same day, its findings fixed.
+- **Status:** draft, Nov 2 2026; checked by a fresh session the same day, its findings fixed. M3 adds D7 to D9 (Nov 3
+  2026), which M3's implementation puts into `contracts.py`.
 - **Code:** `src/shibui_runtime/factory/contracts.py` (the fields, the names, the queue arguments, the AMQP
   properties), [schemas/](schemas/) (the JSON Schemas generated from it with `make schemas`;
   `tests/test_factory_contracts.py` fails when they are stale).
@@ -27,6 +28,17 @@ can't express: how messages move, when they are acknowledged, how they may chang
   this spec; Christian, Nov 2 2026).
 - **D6** Classic queues, not quorum queues: one broker node, and a quorum queue's delivery limit would add a second
   retry rule next to the orchestrator's (proposed with this spec; Christian, Nov 2 2026).
+- **D7** (M3) `FailureReason` gains `cancelled`: a job its worker stopped because its task was cancelled
+  ([worker](worker.md) D20, R30). A value added to a field is more than an added optional field, so it needed
+  Christian's go; it keeps `version` 1, and as R9 asks of an added kind, its consumer, the orchestrator, takes it
+  before any worker sends it: both change in the same MR and run on the same image (Christian, Nov 3 2026).
+- **D8** (M3) `ClaudeJob` gains `workspace`, optional: the shibuihq `commit` the orchestrator pinned for the task and
+  the `path` of the shared rules file in it ([orchestrator](orchestrator.md) R39, [worker](worker.md) R31). An added
+  optional field: `version` 1, nothing else (R9) (Christian, Nov 3 2026, as `workspace_commit`; the path joined it while
+  the spec was written, so that a task's commit and the file's path can't disagree after a rename in shibuihq).
+- **D9** (M3) `ToolPolicy` gains `credentials`, optional, default `true`: `false` runs the job without the GitLab and
+  GitHub tokens ([worker](worker.md) D22, R32). An added optional field: `version` 1, nothing else (R9) (Christian, Nov
+  3 2026, for the review job, after the spec check found that a job with Bash and the tokens gets past any deny list).
 
 ## Requirements
 
@@ -50,7 +62,8 @@ can't express: how messages move, when they are acknowledged, how they may chang
   wanted.
 - **R4** Routing keys on `factory.events`: a worker publishes a job's events under `task.<task id>.job.<job id>.<kind>`;
   the orchestrator publishes a task's status events, `task_status` and `job_status`, under `task.<task id>.status`. A
-  client that follows a task binds `task.<task id>.#`.
+  client that follows a task binds `task.<task id>.#`; from M3 a worker binds its own task's `task.<task id>.status`,
+  for a cancel ([worker](worker.md) R30).
 - **R5** S3: the bucket named by `FACTORY_S3_BUCKET` (eu-central-1). The keys are `sessions/<session id>.jsonl`,
   `sessions/<session id>/…` and `artifacts/<task id>/<job id>/<name>`, built by `session_key`, `session_dir_prefix` and
   `artifact_key`. `project_dir_name` gives the directory under `~/.claude/projects/` that a session started in a
@@ -101,7 +114,8 @@ can't express: how messages move, when they are acknowledged, how they may chang
 
 ## Not in scope
 
-- The database tables and the API endpoints (M2's specs); the playbook and template format (M3's).
+- The database tables and the API endpoints (M2's specs); the playbook and template format
+  ([playbooks](playbooks.md)).
 - `command` jobs and their fields (M6).
 
 ## Open checks
