@@ -1,8 +1,9 @@
 # Worker
 
-- **Milestone:** M1, Linear GAM-212.
-- **Status:** implemented, Nov 2 2026; O1 to O8 answered by the integration runs the same day. The draft of that day
-  was checked by a fresh session, its findings fixed.
+- **Milestone:** M1, Linear GAM-212; M3 (a cancel stops a running job, the workspace rules), GAM-214.
+- **Status:** implemented, Nov 2 2026; O1 to O8 answered by the integration runs the same day. The draft of that day was
+  checked by a fresh session, its findings fixed. M3's part (D20 to D22, R30 to R32, and the requirements marked "M3")
+  draft, Nov 3 2026.
 - **Code:** `src/shibui_runtime/factory/worker/` (it ported the old pipeline's stream parsing, `server/claude.py`) and
   `src/shibui_runtime/factory/topology.py` (contracts R1 to R3's declarations, shared with M2). The dev tool of R26
   (`devtool.py`) was replaced by `srt` in M2 ([clients](clients.md) D1). Contracts: [contracts.md](contracts.md).
@@ -31,7 +32,8 @@ database. In M1 a dev tool started jobs and showed what they do; since M2 the or
   init` installs from a uv package cache built into the image. The cache holds only public packages, so the factory
   needs no private code in the image, the clones can't go stale, and nothing is rebuilt when a target repo changes
   (Christian, Nov 2 2026; measured that day: a partial clone of gamble2sql takes 3.5 seconds, a `uv sync` without a
-  cache 4.6 seconds; the four repos' environments would add about 1.3 GB to the image).
+  cache 4.6 seconds; the four repos' environments would add about 1.3 GB to the image). From M3 a job without
+  credentials makes a full clone (D22, R9).
 - **D10** In M1 jobs are started by hand with the dev tool; the API and a minimal orchestrator take over in M2 (proposed
   with this spec; Christian, Nov 2 2026).
 - **D11** The factory worker has its own entrypoint, not `docker/entrypoint.sh`. That script resets all four repos, runs
@@ -42,7 +44,7 @@ database. In M1 a dev tool started jobs and showed what they do; since M2 the or
   `WORKSPACE.md` is written for sessions on the host (`local_state`, worktrees, `.local` credentials) and would
   contradict the factory. Before M3 it is split (GAM-202): the rules that hold for every session move to their own file
   in shibuihq, which the factory's own workspace file imports, at a shibuihq commit pinned per task (Christian, Nov 2
-  2026).
+  2026). M3 builds the factory's side (D21).
 - **D13** Plugins are installed when the image is built, not when a container starts, so a job sees the plugins of its
   image and nothing that changed since (from the spec check; Christian, Nov 2 2026).
 - **D14** A target repo's hooks don't run in a job. They are conveniences for interactive sessions (shibuihq's
@@ -68,6 +70,20 @@ database. In M1 a dev tool started jobs and showed what they do; since M2 the or
   heartbeats forever. At the limit it is killed with what it started (it runs in its own process group), and the job
   fails with `setup`. A command's exit ends it even while a process it started holds its output; that process is
   killed with the group after 10 seconds (taken while implementing, by the implementing session, Nov 2 2026).
+- **D20** (M3) A cancel stops a running job: the worker listens for its task's status events and, on `cancelled`,
+  stops the run as at its limit and reports `failed` with the reason `cancelled` ([orchestrator](orchestrator.md) D17,
+  [contracts](contracts.md) D7) (Christian, Nov 3 2026).
+- **D21** (M3) The workspace rules reach a job as a file the worker writes above the repo,
+  `/home/richter/work/shibui/CLAUDE.md`: the image's factory workspace file, then the shared rules file of shibuihq at
+  the commit the job spec carries, inlined rather than imported (an `@` import from outside the repo would need a
+  headless check) ([orchestrator](orchestrator.md) D20) (Christian, Nov 3 2026; the file's making proposed with this
+  spec, Christian, the same day).
+- **D22** (M3) A job whose tool policy says `credentials: false` runs without the GitLab and GitHub tokens: Claude Code
+  gets neither in its environment, and git's credentials are gone from the container's config before it starts. A deny
+  list holds against the commands it names, not against a job with Bash and a token (a `curl` to GitLab's API merges
+  as well as `glab mr merge`), and the review job runs any Bash on untrusted diffs and needs no token. As D18 says, this
+  is no boundary against a job that reads the worker's own `/proc/<pid>/environ`; it takes away the ready path
+  (Christian, Nov 3 2026; [contracts](contracts.md) D9).
 
 ## Requirements
 
@@ -101,12 +117,16 @@ database. In M1 a dev tool started jobs and showed what they do; since M2 the or
   runtime on GitLab; the same repos the image's uv cache step clones, R23). The ref resolves as `origin/<ref>` (a
   branch) if that exists, otherwise as `<ref>` (a tag or a commit), each tried with `git rev-parse --verify
   --end-of-options <candidate>^{commit}`; then `git checkout --detach <commit>` and `make init`, with uv's cache from
-  the image. Only the job's repo is cloned. A repo the map doesn't hold, a failing clone, a ref that doesn't resolve,
-  or a failing `make init`: `failed` with reason `setup`. A directory already at that path is removed first (the image
-  holds none since the old pipeline's pre-clones went, after M1).
-- **R10** No workspace rules (D12): the container has no `/home/richter/work/shibui/CLAUDE.md`, so a job loads only its
-  repo's CLAUDE.md. The worker checks it: a `CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md` or a file under
-  `.claude/rules/` in any directory above the repo fails the job with `setup`. Claude Code loads each of them from
+  the image. Only the job's repo is cloned. A repo the map doesn't hold, a failing clone, a ref that doesn't resolve, or
+  a failing `make init`: `failed` with reason `setup`. A directory already at that path is removed first (the image
+  holds none since the old pipeline's pre-clones went, after M1). M3: a job without credentials (R32) gets a full clone,
+  without `--filter`, since a blob-less clone fetches older file versions from the remote when a diff needs them, and
+  that fetch fails once the credentials are gone (checked Nov 3 2026,
+  `local_state/factory-design/m3-spec/partial-clone-check/`).
+- **R10** No workspace rules but the factory's (D12, D21): the container has no `/home/richter/work/shibui/CLAUDE.md`,
+  so a job loads only its repo's CLAUDE.md, unless its spec carries `workspace` and the worker wrote that file (R31).
+  The worker checks it: a `CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md` or a file under `.claude/rules/` in any
+  directory above the repo, but the file R31 wrote, fails the job with `setup`. Claude Code loads each of them from
   there (2.1.316, checked Nov 2 2026).
 - **R11** The prompt is the spec's `prompt`, or the S3 object at `prompt_key`.
 - **R12** For `resume` and `fork`, the source session is restored: `sessions/<source>.jsonl`, and every object under
@@ -167,7 +187,8 @@ database. In M1 a dev tool started jobs and showed what they do; since M2 the or
 - **R19** The outcome comes from the last `result` event, whatever the exit code:
   - subtype `success` with a `structured_output` that is valid against `result_schema`: `finished`, even if it came
     after the limit;
-  - otherwise, if the worker stopped the run at the limit (R18): `failed`, `timeout`;
+  - otherwise, if the worker stopped the run on a cancel (R30, M3): `failed`, `cancelled`; if it stopped it at the
+    limit (R18): `failed`, `timeout`;
   - `success` with a `structured_output` that isn't valid: `failed`, `invalid_result`;
   - `success` without `structured_output`, or `error_max_structured_output_retries`: `failed`, `no_structured_output`
     (a schema the model can't satisfy ends with `success` and no `structured_output`, O1);
@@ -212,7 +233,9 @@ database. In M1 a dev tool started jobs and showed what they do; since M2 the or
   at build time (D13), and holds the MCP catalog `docker/mcp-servers.json` (D15) and a uv package cache (D9). The build
   fills the cache by cloning the target repos and installing their dependencies, then deletes the clones and their
   environments in the same build step, so no layer keeps them. The image's entrypoint is the factory worker (D11); it
-  holds no clone of a target repo (the old pipeline's pre-clones went after M1).
+  holds no clone of a target repo (the old pipeline's pre-clones went after M1). M3: it also holds the playbooks at
+  `/home/richter/factory/playbooks/` ([playbooks](playbooks.md) R1) and the factory's workspace file
+  (`docker/workspace.md`) at `/home/richter/factory/workspace.md` (R31); both are in `.dockerignore`'s allowlist.
 - **R24** The Compose service `factory-worker` runs the runtime image with the entrypoint `python3 -m
   shibui_runtime.factory.worker` (D11), with `init: true` and no volumes. Its environment is
   `.env.docker` plus the R1 variables. Running it on Kubernetes (tini, a Job) is M5's.
@@ -235,6 +258,35 @@ database. In M1 a dev tool started jobs and showed what they do; since M2 the or
   profile (D17); the repo holds no policy file and no commands for them. A change to them, and the resources of later
   environments, are Christian's or need his go, until gamble-infra's Terraform project manages them.
 
+### M3: the cancel and the workspace rules
+
+- **R30** The cancel (D20): before it publishes `started` (R7), the worker declares on its connection an exclusive,
+  auto-delete queue named by the broker, binds it to `factory.events` with `task.<task id>.status` (contracts R4), and
+  consumes it; a reconnect declares and binds it again. A message that doesn't validate as the contracts' `Event` is
+  dropped. On a `TaskStatus` whose `state` is `cancelled`:
+  - during the preparation (R9 to R13): the setup command that runs is killed with its process group (D19), Claude Code
+    doesn't start, and the job fails with `cancelled`;
+  - during the run: the worker stops it as at the limit (R18), and the outcome is R19's: `failed` with `cancelled`,
+    unless a `success` with a valid `structured_output` came first, which stays `finished`;
+  - after the run: nothing.
+
+  The uploads (R20) and the final message (R21) follow as after any run. A cancel published while the worker's
+  connection was down doesn't reach it, and the job runs to its end ([orchestrator](orchestrator.md) D17).
+- **R31** The workspace rules (D21): when the spec carries `workspace` (its `commit` and `path`,
+  [contracts](contracts.md) D8), after the clone of R9 and before R10's check, the worker makes a partial clone of
+  shibuihq (the repo map's URL) into a new temporary directory outside `/home/richter/work/shibui/`, reads `git show
+  <commit>:<path>`, and writes `/home/richter/work/shibui/CLAUDE.md`: the image's `/home/richter/factory/workspace.md`
+  (what holds for every job: a fresh clone at the host's path, no `local_state/` or `.local/`, no memory, the result
+  through the schema, proposals instead of memory writes), a blank line, then the shared file's text. The temporary
+  clone is removed. A failure fails the job with `setup`. `context.json` (R13) records the commit and the path. Without
+  `workspace`, no file is written.
+- **R32** A job without credentials (D22): when the spec's `tools.credentials` is `false`, the worker makes R9's clone
+  (a full one) and its checkout, and all of R31 (its clone, its `git show`, the file it writes), with the credentials,
+  then removes the credentials R4 wrote from the container's global git config, and only then runs `make init` and the
+  rest of the preparation, whose environment, like Claude Code's (R15, D18), lacks `GITLAB_TOKEN` and `GITHUB_TOKEN`:
+  the branch under review runs its Makefile without them. A failure to remove them fails the job with `setup`.
+  `context.json` records `credentials: false`.
+
 ### The dev tool (M1; replaced in M2)
 
 - **R26** Replaced by [clients.md](clients.md) (D1, R9): `srt` and the orchestrator came in one MR, which deleted
@@ -254,7 +306,8 @@ database. In M1 a dev tool started jobs and showed what they do; since M2 the or
 
 ## Not in scope
 
-- The API, a minimal orchestrator and Postgres (M2); the router, templates and playbooks (M3).
+- The API, a minimal orchestrator and Postgres (M2); the router, templates and playbooks
+  ([orchestrator](orchestrator.md), [playbooks](playbooks.md), M3).
 - `command` jobs and pools other than `default` (M6); KEDA and Kubernetes Jobs (M5).
 - The old pipeline (`server/pipeline_worker.py`, `docker/entrypoint.sh`), which M1 left running; it was deleted after
   M1, unused (Christian, Nov 2 2026), and its code is at `945bbc7`.
@@ -323,6 +376,18 @@ Offline, in CI:
   doesn't reach Claude Code.
 - **A8** The ref resolves for a branch, a tag and a commit, and the first matching candidate wins.
 - **A9** The clone is partial, of the job's repo only, from the repo map's URL; an unknown repo fails with `setup`.
+- **A10** (M3) R30 with a stubbed broker and the stub `claude`: the status queue bound before `started`; a `cancelled`
+  during the setup kills it and fails with `cancelled` without starting `claude`; during the run it stops it as at the
+  limit (SIGINT first) and fails with `cancelled`; a `success` before the stop stays `finished`; a `TaskStatus` of
+  another state, and an event that doesn't validate, change nothing.
+- **A11** (M3) R31 with the fake runner: the shibuihq clone in a temporary directory, `git show` of the commit and path,
+  the file's text (the image's file, a blank line, the shared text), the clone removed; R10 accepting that file and
+  refusing any other; a failure fails with `setup`; without `workspace`, no clone and no file.
+- **A12** (M3) R32: with `credentials: false`, the clone is full (no `--filter`) and made with the credentials; `make
+  init` and the stub `claude` see neither token in their environment, and the global git config holds no credential when
+  they start; with `workspace` too, R31's file is written before the removal; in a full clone of a test repo whose
+  remote is then removed, `git diff` against an older commit works; with the default, the clone is partial and both
+  tokens stay.
 
 Integration runs with Haiku in Compose, by hand, each recorded in the MR:
 
@@ -348,6 +413,9 @@ Integration runs with Haiku in Compose, by hand, each recorded in the MR:
 - **I11** Before I1, the bucket and identity (R27 to R29): with the workers' keys, `head-bucket` answers and a
   `put-object` into another bucket is refused; `get-public-access-block`, `get-bucket-encryption` and
   `get-bucket-lifecycle-configuration` show R27's settings.
+
+M3's integration runs: the cancel in [orchestrator](orchestrator.md) I16 and I16b, the workspace rules in
+orchestrator I19.
 
 ## Stops
 

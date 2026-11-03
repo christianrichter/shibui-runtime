@@ -1,8 +1,9 @@
 # API
 
-- **Milestone:** M2, Linear GAM-213. M4 adds the webhook endpoints.
-- **Status:** implemented, Nov 2 2026 (the code with !66; I1 to I4 and O1 with !67 the same day). The
-  draft of that day was checked by a fresh session, its findings fixed.
+- **Milestone:** M2, Linear GAM-213; M3 (a task's playbook, the decisions), GAM-214. M4 adds the webhook endpoints.
+- **Status:** implemented, Nov 2 2026 (the code with !66; I1 to I4 and O1 with !67 the same day). The draft of that day
+  was checked by a fresh session, its findings fixed. M3's part (D14, D15, R23, and the requirements marked "M3") draft,
+  Nov 3 2026.
 - **Code:** `src/shibui_runtime/factory/api/` (`python -m shibui_runtime.factory.api`), with its request
   and response models in code (FastAPI serves them at `/openapi.json`), and the RabbitMQ management API client it shares
   with the [starter](starter.md). The store: [store.md](store.md); the contracts: [contracts.md](contracts.md); its
@@ -26,7 +27,7 @@ events (SSE). In M2 it runs in Compose on the workstation and is reachable from 
   tailnet in M2, whose other devices are servers (Christian, Nov 2 2026, asked again after Tailscale was started).
 - **D3** A new task carries a job template: the fields of a `ClaudeJob` a client chooses (repo, ref, prompt, result
   schema, tools, model, effort, limits, pool), without the IDs, the attempt and the session. The orchestrator renders
-  the job from it. M3 replaces the template with a playbook (Christian, Nov 2 2026).
+  the job from it. M3 replaces the template with a playbook (Christian, Nov 2 2026): D14.
 - **D4** The API's commands go through the outbox ([store](store.md) D3, D4) and are published with confirms until the
   broker has them. A command can go out twice; the orchestrator's contracts R10 makes it take effect once (proposed
   with this spec; Christian, Nov 2 2026).
@@ -41,7 +42,8 @@ events (SSE). In M2 it runs in Compose on the workstation and is reachable from 
 - **D8** When the API's broker connection comes back, every open stream gets a fresh `state`, since events were missed
   meanwhile (proposed with this spec; Christian, Nov 2 2026).
 - **D9** The API and the orchestrator get no `.env.docker`: in M2 they need none of its secrets (proposed with this
-  spec; Christian, Nov 2 2026).
+  spec; Christian, Nov 2 2026). From M3 the orchestrator reads two of them ([orchestrator](orchestrator.md) D19); the
+  API still gets none.
 - **D10** rabbitscout's host port moves from 3000 to 3001: another project's container holds 3000 on tp2, and a full
   `docker compose up` failed on it (Christian, Nov 2 2026).
 - **D11** A template ignores the fields it doesn't know, as the contracts' models do (contracts R9), so a job spec of
@@ -55,6 +57,12 @@ events (SSE). In M2 it runs in Compose on the workstation and is reachable from 
   `docker`, which any compose file in a `docker/` directory shares. RabbitMQ gets a fixed hostname, so a recreated
   container finds its queues (its data lives under its node's name, `rabbit@<hostname>`), and a named volume, so they
   outlast a `down` too (Christian, Nov 2 2026, after M2's runs).
+- **D14** (M3) A new task names a playbook ([playbooks](playbooks.md) D7), or gets the default, `question`; a playbook
+  with `task_template` (M3's `job`) carries M2's job template (Christian, Nov 3 2026; the request's shape proposed with
+  this spec, Christian, the same day; the default a setting and the flag instead of the name `job` after the spec
+  check, the same day).
+- **D15** (M3) An approval is refused while a job of the task is queued or running, as a reply is
+  ([orchestrator](orchestrator.md) D15) (proposed with this spec; Christian, Nov 3 2026).
 
 ## Requirements
 
@@ -65,38 +73,51 @@ events (SSE). In M2 it runs in Compose on the workstation and is reachable from 
   listens on all interfaces of its container; Compose publishes the port on 127.0.0.1 only (D2, R21).
 - **R2** At start: the store's migrations ([store](store.md) R4); then the broker: it declares `factory.commands`,
   `factory.events` and the dead letters (contracts R3), and its own queue for events (exclusive, auto-delete, no
-  bindings yet); then it serves. A failure exits non-zero.
+  bindings yet); then it serves. A failure exits non-zero. M3: before the broker, the playbooks from
+  `FACTORY_PLAYBOOKS_DIR` ([playbooks](playbooks.md) R5); a playbook that fails its checks, or a
+  `FACTORY_DEFAULT_PLAYBOOK` that names none of them, exits non-zero.
 - **R3** `GET /health`: 200 when Postgres and the broker answer; 503, naming which doesn't, otherwise.
 
 ### Tasks
 
-- **R4** `POST /tasks` takes a template (D3): `repo`, `ref` (default `master`), `prompt`, `result_schema`, `tools`,
-  `model`, `effort`, `limits`, `pool` (default `default`), and `source` (`tui`, `web` or `api`; default `api`). Each
-  field means what it means in `ClaudeJob`, and the contracts' models validate it (`ToolPolicy`, `Limits`).
-- **R5** The checks of D7, each a 422 with its reason: the repo is in the worker's map (`REPO_URLS`, worker R9); the
-  pool is `default`, the only one before M6; `limits.timeout_s` is at most 10,800; a `ClaudeJob` rendered from the
-  template validates, and its JSON is at most 1 MiB.
-- **R6** In one transaction ([store](store.md) R13): the task, in state `running`, with its template; its first message
-  (`prompt`, the prompt's text); a `TaskCreated` in the outbox. The answer: 201 with the task's ID.
+- **R4** (M3) `POST /tasks` takes `playbook` (D14; default `FACTORY_DEFAULT_PLAYBOOK`, `question` unless set) and
+  `source` (`tui`, `web` or `api`; default `api`). For a playbook with `task_template` ([playbooks](playbooks.md) R2),
+  the rest is a template (D3): `repo`, `ref` (default `master`), `prompt`, `result_schema`, `tools`, `model`, `effort`,
+  `limits`, `pool` (default `default`); each field means what it means in `ClaudeJob`, and the contracts' models
+  validate it (`ToolPolicy`, `Limits`). For any other playbook, the rest is `repo`, `ref` (default `master`) and
+  `prompt`; a template's field is refused (422), since the playbook's templates declare them.
+- **R5** The checks of D7, each a 422 with its reason: the playbook is one the API loaded (R2; the reason names them);
+  the repo is in the worker's map (`REPO_URLS`, worker R9). For a playbook with `task_template`: the pool is `default`,
+  the only one before M6; `limits.timeout_s` is at most 10,800; a `ClaudeJob` rendered from the template validates, and
+  its JSON is at most 1 MiB. For the other playbooks: the prompt is at most 64 KiB of UTF-8.
+- **R6** In one transaction ([store](store.md) R13): the task, in state `running`, with its playbook and, for a playbook
+  with `task_template`, its template; its first message (`prompt`, the prompt's text); a `TaskCreated` in the outbox.
+  The answer: 201 with the task's ID.
 - **R7** `GET /tasks`: the newest first, filtered by `state` (repeatable) and `id_prefix`, at most `limit` (default 50,
   at most 500). Each task with its ID, repo, ref, state, phase, question, cost, `status_seq` (the `seq` its next status
-  event takes), creation and last change, and its latest job's ID, state and attempt.
+  event takes), creation and last change, and its latest job's ID, state and attempt. M3: and its playbook.
 - **R8** `GET /tasks/{id}`, the task's timeline: R7's fields and its template; its jobs in order, each with its state,
   attempt, the session its spec writes to and the session it reported (a job that failed in its setup reports none), the
   job it resumes, worker, times, lease, result, failure, cost, turns, duration, artifact keys and warnings, its second
   worker and whether that run has ended; its messages in order, each with the job it started and whether it was refused
-  ([orchestrator](orchestrator.md) R6a). The router's decisions join in M3. An unknown task: 404.
+  ([orchestrator](orchestrator.md) R6a). M3: also the task's playbook, spec and `workspace`; each job's template and
+  `params`; each message's `taken_at` and `approves_job_id`; and the decisions in order, each with its trigger, call,
+  action, template, reason, verdict, the job or question it led to, model, cost, duration and time, without its input
+  and output (R23). An unknown task: 404.
 
 ### Commands
 
 - **R9** `POST /tasks/{id}/messages` (`text`, `source`): 409 unless the task is `done`, `failed` or `waiting` with no
   job queued or running and no second run still going (a task is `running` while its job is,
-  [orchestrator](orchestrator.md) D6; a job started twice, orchestrator R13); 422 when the job the reply would start
-  fails R5's checks (the reply is its prompt); otherwise, in one transaction, the message (`reply`) and a `UserMessage`
-  with its ID; 202 with the message's ID.
-- **R10** `POST /tasks/{id}/approvals` (`approved`, `text`, `source`): 409 for a cancelled task, 422 for a text above 64
-  KiB of UTF-8; otherwise the message (`approval`) and an `Approval`; 202. In M2 an approval changes nothing
-  ([orchestrator](orchestrator.md) R9).
+  [orchestrator](orchestrator.md) D6; a job started twice, orchestrator R13; M3: a task is `running` while a decision is
+  due, orchestrator R30); 422 when the job the reply would start fails R5's checks (M3: for a playbook with
+  `task_template` only, where the reply is the next job's prompt; for the other playbooks, a reply above 64 KiB of
+  UTF-8); otherwise, in one transaction, the message (`reply`) and a `UserMessage` with its ID; 202 with the message's
+  ID.
+- **R10** (M3) `POST /tasks/{id}/approvals` (`approved`, `text`, `source`): 409 unless the task is `waiting` with no
+  job queued or running and no second run still going (D15); 422 for a text above 64 KiB of UTF-8; otherwise the
+  message (`approval`) and an `Approval`; 202. The orchestrator hands it to the router ([orchestrator](orchestrator.md)
+  R9).
 - **R11** `POST /tasks/{id}/cancel` (`reason`, `source`): 409 for a cancelled task, 422 for a reason above 64 KiB of
   UTF-8; otherwise the message (`cancel`, the reason as its text) and a `Cancel`; 202.
 - **R12** R9 to R11 answer 404 for an unknown task. Their checks read the task's committed state; the orchestrator
@@ -149,10 +170,15 @@ events (SSE). In M2 it runs in Compose on the workstation and is reachable from 
   volumes are named `factory-pgdata` (store R16) and `factory-rabbitmq`, RabbitMQ's `/var/lib/rabbitmq`, with the
   hostname `rabbitmq`, since RabbitMQ keeps its data under its node's name, `rabbit@<hostname>` (D13).
 
+### Decisions (M3)
+
+- **R23** (M3) `GET /tasks/{id}/decisions`: the task's decisions in order, each as R8 gives it and with its input and
+  its output or failure ([store](store.md) R17), for `srt replay` ([clients](clients.md) R12). An unknown task: 404.
+
 ## Not in scope
 
 - Authentication, and clients on another host (M4, M5); the webhook endpoints under `/hooks/` (M4); a web UI.
-- S3 and `prompt_key` (D5); deleting tasks; the router's decisions in the timeline (M3).
+- S3 and `prompt_key` (D5); deleting tasks.
 
 ## Open checks
 
@@ -185,8 +211,12 @@ returns a response only after the app has finished (httpx 0.28.1), and a stream 
 - **A6** The Compose file: every published port on 127.0.0.1; `api` without `env_file`; R22's names: the project
   `factory`, every container but the workers' `factory-<service>`, the named volumes, RabbitMQ's volume and hostname (a
   test reads `docker/docker-compose.yml`).
+- **A7** (M3) R4 to R6 per playbook: `job` with M2's template and its checks; `question` with a repo and a prompt, and
+  as the default; `FACTORY_DEFAULT_PLAYBOOK` honoured; a template's field with a playbook without `task_template`, an
+  unknown playbook and a prompt above 64 KiB each 422; R10's 409 for a task that isn't waiting, or has a job queued or
+  running; R8's new fields and decisions; R23 with the inputs.
 
-Integration runs with Haiku, in Compose:
+Integration runs with Haiku, in Compose (M3's through `srt`, [orchestrator](orchestrator.md) I11 to I20):
 
 - **I1** The outbox: with RabbitMQ stopped, `POST /tasks` answers 201; once the broker is back, the command goes out and
   the task runs.

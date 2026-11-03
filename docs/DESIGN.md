@@ -1,11 +1,12 @@
 # Software factory design
 
 The rebuild of runtime, written Nov 1 2026. Built so far: M1, the worker ([specs/worker.md](specs/worker.md)), and M2,
-the API, Postgres, a minimal orchestrator, the starter and the clients ([specs/README.md](specs/README.md)); the rest is
-planned. The pipeline it replaces was deleted after M1 (Nov 2 2026, unused); its code and its ARCHITECTURE.md are at
-commit `945bbc7` ("The old pipeline's code", below). This document replaces the earlier design notes (a Kubernetes
-operator, a Linear integration on the envelope, a long-running stream-json worker), which were deleted with it; git
-history keeps them.
+the API, Postgres, a minimal orchestrator, the starter and the clients ([specs/README.md](specs/README.md)); M3's specs
+(the router, the guards and the playbooks: [specs/orchestrator.md](specs/orchestrator.md),
+[specs/playbooks.md](specs/playbooks.md)) are written; the rest is planned. The pipeline it replaces was deleted after
+M1 (Nov 2 2026, unused); its code and its ARCHITECTURE.md are at commit `945bbc7` ("The old pipeline's code", below).
+This document replaces the earlier design notes (a Kubernetes operator, a Linear integration on the envelope, a
+long-running stream-json worker), which were deleted with it; git history keeps them.
 
 ![The factory's components](factory-architecture.svg)
 
@@ -78,7 +79,7 @@ One process: code plus the router. It consumes `commands` and `results`, owns ev
 publishes jobs and status events.
 
 - **Deterministic paths in code,** kept few: a new task starts its playbook's first job; a job whose lease ran out is
-  retried once, if its template allows it ("Acknowledgements and leases").
+  retried once, if its template allows it ("Acknowledgements and leases"); a cancel ends the task.
 - **Everything else goes through the router** (below).
 - It acknowledges a message only after its state change is committed. A message delivered twice is recognised by its ID
   and ignored.
@@ -99,14 +100,19 @@ The wrapper around `claude -p`: one job per container, then it exits.
 
 1. Takes one message from `jobs`, publishes `started` to `results`, and acknowledges the job message once RabbitMQ has
    confirmed `started` ("Acknowledgements and leases").
-2. Makes a partial clone of the target repo at the job's ref, at `/home/richter/work/shibui/<repo>`, the host's path,
-   so that a session can be pulled to the host and opened there with `claude -r`. Its dependencies install from a uv
-   cache in the image, which holds no private code.
+2. Makes a partial clone of the target repo (a full one for a job without credentials, from M3) at the job's ref, at
+   `/home/richter/work/shibui/<repo>`, the host's path, so that a session can be pulled to the host and opened there
+   with `claude -r`. Its dependencies install from a uv cache in the image, which holds no private code.
 3. For a resumed job, downloads the session from S3 to `~/.claude/projects/<encoded cwd>/<session id>.jsonl`.
 4. Runs Claude Code ("Running Claude Code" below), publishes its stream to `events`, and a `heartbeat` to `results`
    about every minute.
 5. Uploads the session and the job's artifacts to S3, also when the run failed.
 6. Publishes `finished` with the result, or `failed`, to `results`.
+
+From M3 it also listens for its task's status events, from before `started`, and stops the run on a cancel as at its
+limit (decided Nov 3 2026, [specs/worker.md](specs/worker.md) R30): workers take no commands, and the event reaches the
+container wherever it runs, on Compose or k8s. A cancel published while the worker's connection is down doesn't reach
+it, and that job runs to its end.
 
 The worker has no database access: everything it needs is in the job spec, and everything it reports goes through
 `results` and `events`.
@@ -225,7 +231,9 @@ What the wrapper has to handle:
   that subagent sees the session's `StructuredOutput` tool and calls it itself, so its findings never reach the main
   session's result. A prompt that starts with a slash command is that command's argument, whole: the main session takes
   no turn, whatever else the prompt asks. Through the Skill tool the skill's result is only "Skill execution
-  completed". With a forked command as the prompt, nothing reaches stdout until it ends.
+  completed". With a forked command as the prompt, nothing reaches stdout until it ends. When the forked skill ends
+  with text instead, which it did in four runs of five on Nov 3 2026, that text is the Skill tool's result
+  ([specs/playbooks.md](specs/playbooks.md) D10).
 - **Auth:** `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) for Christian's own use, with `ANTHROPIC_API_KEY`
   unset in the container, since it takes precedence. If others use the factory, an API key.
 - **The Claude Code version is pinned** in the image, and auto-update is off. The transcript format is internal, and a
@@ -242,7 +250,9 @@ no longer holds on 2.1.316.
 
 ## The router
 
-A Haiku call for every event that needs a decision: every result on `results`, and every command except a new task.
+A Haiku call for every event that needs a decision: every `finished` or `failed` of a task's newest job, every lost
+job that isn't retried, and every reply and approval. A new task's first job, a lost job's retry and a cancel are code
+([specs/orchestrator.md](specs/orchestrator.md) D12).
 
 - `claude -p --model haiku --tools "" --json-schema <decision>`, run by the orchestrator itself, with no session. No
   container: a decision takes seconds and about a cent.
@@ -268,13 +278,15 @@ A Haiku call for every event that needs a decision: every result on `results`, a
 In code, not in the router:
 
 - The templates a playbook allows, and each template's tools and session mode, as the playbook declares them. The
-  router can't change either: a reviewer is read-only and always starts a fresh session.
+  router can't change either: a reviewer can't edit, commit, push or merge, runs without the GitLab and GitHub tokens,
+  and always starts a fresh session.
 - Limits per task: jobs per template as the playbook declares them (`software-change`: 5 reviews), jobs in total,
   cost, wall-clock time per job.
 - Christian's approval of the plan before `implement` (decided Nov 1 2026; relaxed per repo once the factory has
   earned it).
 - The MR guard: the title, description and branch name no Linear issue but the task's own. Linear's GitLab
-  integration closes every issue an MR names.
+  integration closes every issue an MR names. Checked on what the job's result reports (decided Nov 3 2026), with the
+  jobs' tool policies denying merges, approvals and force pushes.
 - Never a merge, an approval or a Linear status of Done.
 
 A decision that breaks a guard, or isn't valid, goes back to the router once, with the reason. If the second decision
@@ -295,13 +307,15 @@ doesn't change.
 
 A target repo's rules stay in that repo: its CLAUDE.md, and a `.factory/` folder for what the factory needs (the
 reviewer's prompt fragment, the commands a reviewer may not run, the check command, the number of review rounds).
-gamble's would carry the data-quality bar and the comment rule from `TASK_PROMPT.md` and `REVIEW_LOOP.md`.
+gamble's would carry the data-quality bar and the comment rule from `TASK_PROMPT.md` and `REVIEW_LOOP.md`. `.factory/`
+comes with gamble's in M6; until then `software-change` holds the defaults (decided Nov 3 2026).
 
 The workspace rules reach jobs from M3 on, not before (decided Nov 2 2026). shibuihq's `WORKSPACE.md` is written for
 sessions on the host, so it is split first (GAM-202): the rules that hold for every session (the MR rule on Linear IDs,
 the make targets, the SQL rules, the pointer to the content rules) move to their own file in shibuihq, which
-`WORKSPACE.md` imports for the host and the factory's own workspace file imports for jobs. All jobs of a task read it at
-one shibuihq commit, which the orchestrator pins when the task starts.
+`WORKSPACE.md` imports for the host and the factory's own workspace file carries for jobs. All jobs of a task read it at
+one shibuihq commit, which the orchestrator pins when the task starts; the worker writes the factory's file, with the
+shared file's text inlined, above the job's repo ([specs/worker.md](specs/worker.md) R31).
 
 ## Job kinds
 
@@ -319,19 +333,19 @@ The `software-change` playbook's templates:
 | `shape` | one per task, resumed for each of Christian's messages | read-only | `reply`, `spec` (the task, the decisions, not in scope, the bar, the stops), `open_questions`, `ready` |
 | `plan` | new | read-only | `steps` (files, tests, the proof per step), `questions` |
 | `implement` | resumes the plan's | full; push and MR with `glab` | `branch`, `head`, `mr_url`, `checks`, `handoff`, `proposals` |
-| `review` | new, every round | read-only | `findings` (`file`, `line`, `kind`: code, test, docs or wording, `summary`, `failure_scenario`), `suppressed` |
+| `review` | new, every round | no edits, commits or pushes; no tokens | `findings` (`file`, `line`, `kind`: code, test, docs or wording, `summary`, `failure_scenario`), `suppressed` |
 | `fix` | resumes the implement session | full | per finding a `disposition` (fix, reject with evidence, leave as a follow-up, ask), `commit`, `checks` |
 | `research` | new | read-only | `answer`, `sources` |
-| `ask` | forks a finished job's session | none | `answer` |
+| `ask` | forks an ended job's session (`finished` or `failed`) | none | `answer` |
 
 - **`review` runs Claude Code's built-in `/code-review`:** round 1 reviews the changes since `origin/master`, later
-  rounds the changes since the previous round's commit. The effort comes from the repo's `.factory/`: `medium` by
-  default, never `max` or `ultra`, which start many reviewers. The skill takes no extra context, so the job's own
-  session drops the findings that match "Not findings" and returns them as `suppressed`. The prompt planned here, `Run
-  /code-review <effort> <base>. When the review has finished, return its findings as your structured output.`, doesn't
-  work as written (M1, [specs/worker.md](specs/worker.md) O4): given a commit, the skill reviews that commit itself, not
-  the commits after it, and it runs forked and hands its findings to `StructuredOutput` instead of to the job's session
-  ("Running Claude Code"). How the template gets both right is an open decision (below).
+  rounds the changes since the previous round's commit. The effort is `medium` (from M6 the repo's `.factory/` may set
+  another), never `max` or `ultra`, which start many reviewers. Given a commit, the skill reviews that commit itself,
+  not the commits after it (M1, [specs/worker.md](specs/worker.md) O4), so the job moves git's base to the round's start
+  in its own clone (`git reset --soft <base>`) and the skill reviews "the current diff"; it runs the skill through the
+  Skill tool, takes the findings from the tool's result (its transcript as the fallback, "Running Claude Code"), drops
+  those that match "Not findings" into `suppressed`, and returns the rest (decided Nov 3 2026 after six Haiku runs,
+  [specs/playbooks.md](specs/playbooks.md) D10).
 - **`proposals` replace memory writes:** doc or rule changes a job suggests, with the reason. Christian promotes them,
   as a doc MR.
 - **`ask` is gamble's "asking the previous session":** a question to the session that did earlier work, on a copy of it,
@@ -393,7 +407,8 @@ The `software-change` playbook's templates:
 
 - Workers read untrusted text: filings, web pages, MR and Linear comments. Nothing they produce widens what a later job
   may do: tools come from the job kind, the router picks from a closed set, and the guards are code.
-- A reviewer never edits, pushes or merges.
+- A reviewer never edits, pushes or merges; it runs without the GitLab and GitHub tokens (decided Nov 3 2026,
+  [specs/worker.md](specs/worker.md) D22), since a deny list doesn't stop a job with Bash and a token.
 - Transcripts and artifacts are private, encrypted and expire.
 - The broker, the database and the API are never reachable from the internet; only `/hooks/` is, through Funnel, and
   only signed, fresh, unseen deliveries get past it.
@@ -413,13 +428,6 @@ The `software-change` playbook's templates:
 
 - **`shibui-workflow:code-review`:** the factory no longer uses it; whether it stays for interactive sessions is decided
   in shibui-workflow.
-- **How `review` calls the built-in `/code-review`** (M3's spec): which target makes a round review the changes since
-  its base (a commit names only itself, M1's I6), and how its findings reach the job's structured result, since the
-  forked skill calls `StructuredOutput` itself (I6, I6b). Found in M1, Nov 2 2026.
-- **How a cancel reaches a running job** (M3 or later): workers take no commands, and the starter only counts. In M2 a
-  cancel ends the task at once and lets its job run to its end ([specs/orchestrator.md](specs/orchestrator.md) D4).
-  Compose and k8s differ: the worker could listen for its task's `cancelled` status and stop as at its limit, or the
-  starter, or Kubernetes, could stop the container. Found in M2's spec, Nov 2 2026.
 - **A stream client whose host vanishes** (once a stream client runs off the API's host): whether the API needs a send
   timeout or TCP keepalive on its streams, or R18 a weaker bound, for a client host that vanishes without closing its
   connection ([specs/api.md](specs/api.md) O1). Found in M2's runs, Nov 2 2026.

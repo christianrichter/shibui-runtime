@@ -1,18 +1,25 @@
 # Orchestrator
 
-- **Milestone:** M2 (the minimal orchestrator), Linear GAM-213. M3 (GAM-214) extends this spec with the router, the
-  guards and the playbooks.
-- **Status:** implemented, Nov 2 2026 (M2's part: the code with !66; R19a's consumer channels fixed and I1 to I10b
-  run with !67 the same day). The draft of that day was checked by a fresh session, its findings fixed.
-- **Code:** `src/shibui_runtime/factory/orchestrator/` (`python -m shibui_runtime.factory.orchestrator`). The
-  store: [store.md](store.md); the contracts: [contracts.md](contracts.md); the worker: [worker.md](worker.md).
+- **Milestone:** M2 (the minimal orchestrator), Linear GAM-213; M3 (the router, the guards, the retry of a lost job,
+  the cancel of a running job, the workspace pin), GAM-214.
+- **Status:** M2's part implemented, Nov 2 2026 (the code with !66; R19a's consumer channels fixed and I1 to I10b run
+  with !67 the same day; its draft was checked by a fresh session, its findings fixed). M3's part (D12 on, R24 on, and
+  the requirements marked "M3") draft, Nov 3 2026.
+- **Code:** `src/shibui_runtime/factory/orchestrator/` (`python -m shibui_runtime.factory.orchestrator`), and from M3
+  `src/shibui_runtime/factory/router/` (the router's call, its prompt's frame, the guards; shared with `srt replay`).
+  The store: [store.md](store.md); the contracts: [contracts.md](contracts.md); the worker: [worker.md](worker.md); the
+  playbooks: [playbooks.md](playbooks.md).
 
 ## The task
 
 The orchestrator consumes `factory.commands` and `factory.results`, owns every state change in Postgres, and publishes
 the jobs and the status events (DESIGN.md "Orchestrator"). M2's is minimal: a new task starts one job from its
 template, a reply resumes the task's last session, the results and the leases are kept, and a job whose lease ran out
-is marked lost. There is no router, no guard and no playbook yet; M3 adds them here.
+is marked lost. M3 adds the router: after every result of a task's newest job, every lost job that isn't retried,
+and every reply and approval, a Haiku call picks the next step from a closed set of actions, and code checks the pick
+against the guards before it carries it out (DESIGN.md principle 3). A new task starts its playbook's first template,
+a lost job is retried as its template allows, a cancel stops a running job, and each task reads the workspace rules
+at one pinned shibuihq commit. The playbooks themselves are [playbooks.md](playbooks.md)'s.
 
 ## Decisions
 
@@ -21,21 +28,25 @@ is marked lost. There is no router, no guard and no playbook yet; M3 adds them h
   task's status events in `seq` order (contracts R16) without row locks (proposed with this spec; Christian, Nov 2
   2026).
 - **D2** A new task's one job is rendered from the task's template ([api](api.md) D3) (Christian, Nov 2 2026).
+  Replaced in M3 by D21.
 - **D3** A reply, when no job of the task is queued or running, starts a job that resumes the task's last session, with
   the reply as its prompt and the template for the rest; a done or failed task runs again. M3's router replaces this
-  rule (Christian, Nov 2 2026).
+  rule (Christian, Nov 2 2026): a reply goes to the router (D12), and the `job` playbook's prose keeps the rule
+  ([playbooks](playbooks.md) R12).
 - **D4** A cancel ends the task at once. A queued or running job runs to its end, its result is recorded, and nothing
   follows. How a cancel stops a running job is open (DESIGN.md "Open decisions"): Compose and k8s differ (Christian,
-  Nov 2 2026).
+  Nov 2 2026). Replaced in M3 by D17.
 - **D5** The lease is 5 × the job's `heartbeat_s` (contracts R13: at least three), from `started` and from each
-  heartbeat; a sweep every 30 seconds marks the jobs whose lease ran out lost. A lost job is final in M2, which
-  retries nothing yet, and its task fails. A `finished` or `failed` of that attempt that arrives later is still taken
-  (Christian, Nov 2 2026). It is recorded on its job but changes the task only when that job is the task's newest: a
-  reply may have started another job meanwhile (narrowed after the spec check; Christian, Nov 2 2026).
+  heartbeat; a sweep every 30 seconds marks the jobs whose lease ran out lost. A lost job is final in M2, which retries
+  nothing yet, and its task fails (in M3 it is retried as its template declares, D18, or goes to the router). A
+  `finished` or `failed` of that attempt that arrives later is still taken (Christian, Nov 2 2026). It is recorded on
+  its job but changes the task only when that job is the task's newest: a reply may have started another job meanwhile
+  (narrowed after the spec check; Christian, Nov 2 2026).
 - **D6** A task is `running` while its job is queued or running, `done` when the job finishes, `failed` when it fails or
   is lost; a job started twice puts it into `waiting` whatever its state, unless it is cancelled (contracts R15;
   orchestrator R13). An approval is stored and changes nothing: no playbook waits for one in M2 (proposed with this
-  spec; Christian, Nov 2 2026).
+  spec; Christian, Nov 2 2026). In M3 the router's decision sets the task's state (R34), and an approval goes to the
+  router (D15).
 - **D7** A job is published after its row is committed, and the jobs not yet published go out at start and in each
   sweep. A crash between the broker's confirm and its record sends a job twice, and contracts R15 catches the second
   run (proposed with this spec; Christian, Nov 2 2026).
@@ -55,6 +66,74 @@ is marked lost. There is no router, no guard and no playbook yet; M3 adds them h
 - **D11** A third `started` of the same attempt is handled as the second (R13): the job records the newest worker, and
   that run counts as going (taken while implementing, by the implementing session, Nov 2 2026).
 
+M3's decisions:
+
+- **D12** The router decides every step that isn't a deterministic path: after each `finished` or `failed` of a
+  task's newest job, after each lost job that isn't retried, and for each reply and approval. It picks one of four
+  actions (`start_job`, `ask_user`, `complete`, `fail`); code checks the pick against the guards and carries it out.
+  The deterministic paths stay few: a new task starts its playbook's first template, a lost job is retried as its
+  template declares, a cancel ends the task (DESIGN.md principle 3, "Orchestrator", "The router"; Christian, Nov 1
+  2026).
+- **D13** The router's call runs under the orchestrator's lock, so D1 holds: the change that calls for a decision marks
+  the task's decision due in its own transaction and is acknowledged; the router is called holding the lock; the
+  decision is applied in a second transaction. A decision due left by a crash is taken up at the next start. A call has
+  60 seconds; one that fails counts as a broken decision (D22). With two calls a heartbeat waits about two minutes at
+  most, inside the 5-minute lease (Christian, Nov 3 2026). Several decisions in a row could still keep heartbeats out
+  past a lease, so every decision and every workspace pin, which hold the lock, extends every running job's lease by
+  the time it held it (found by the spec check, Nov 3 2026).
+- **D14** The router sees each earlier job's template, state and failure reason, and of its result only the fields its
+  template's front matter marks for the router (`router_fields`); the newest job's result whole; the messages; the
+  earlier decisions' actions and reasons; within a size cap. What a result contains stays in the playbook (Christian,
+  Nov 3 2026).
+- **D15** Christian's approvals are guards, declared by the playbook ([playbooks](playbooks.md) D9), and the API refuses
+  one while a job is queued or running (Christian, Nov 3 2026). An approval counts for the job the question it answers
+  asked him to approve: the router's `ask_user` names that job (`approve_job`), and an approval or rejection of a
+  question that names none approves nothing; a later rejection of the same job undoes an approval. The rule first
+  proposed, "an approval newer than the end of the job it approves" (Christian, the same day), let a plan's rejection
+  block its re-plan and an approval sent after it unlock the rejected plan's `implement` (the spec check, round 1);
+  tying an approval to the newest plan or shape whatever was asked let a "yes" to another question count for a rejected
+  plan, and a "no" in the review loop revoke the plan's (round 2).
+- **D16** The MR guard checks the branch, title and description a job's result reports (`mr_fields`) for any Linear
+  issue ID but the task's own; M3's tasks have none. The jobs' tool policies deny merging, approving and force pushes
+  ([playbooks](playbooks.md) R16). The real MR isn't read through GitLab's API, and the workers' token is unchanged
+  (Christian, Nov 3 2026, choosing the first of three). Deny lists are best effort against a job with Bash and a token,
+  so the review job, which runs any Bash on untrusted diffs, runs without the tokens ([worker](worker.md) D22;
+  Christian, Nov 3 2026, after the spec check's round 2).
+- **D17** A cancel stops a running job: its worker listens for its task's status events and stops the run as at its
+  limit, reporting `failed` with the reason `cancelled` ([worker](worker.md) D20; [contracts](contracts.md) D7). A job
+  of a task cancelled before it started gets the task's `cancelled` status again when its `started` arrives. An event
+  missed during a broker outage leaves the job running to its end, as in M2 (Christian, Nov 3 2026, after asking how the
+  old pipeline did it: it had no cancel).
+- **D18** A lost job is retried once, by code, as attempt 2 of the same job, when its template's `retry` is `fresh` or
+  `resume` ([playbooks](playbooks.md) D4); a lost job that isn't retried goes to the router (DESIGN.md "Acknowledgements
+  and leases") (proposed with this spec; Christian, Nov 3 2026).
+- **D19** The orchestrator runs Claude Code for the router and `git ls-remote` for the workspace pin, so it needs
+  `CLAUDE_CODE_OAUTH_TOKEN` and `GITHUB_TOKEN`: it gets `.env.docker` mounted read-only at its host path, as the
+  starter does, and reads those two only, and `init: true`, which also ends M2's follow-up of an orchestrator that
+  ignored SIGTERM as PID 1. This changes [api](api.md) D9 for the orchestrator (proposed with this spec; Christian, Nov
+  3 2026).
+- **D20** The workspace rules reach jobs from M3 on (DESIGN.md "Playbooks", Nov 2 2026): when a task is created the
+  orchestrator pins shibuihq's `master`, and every job of the task carries that commit and the shared file's path
+  ([worker](worker.md) R31). The split of shibuihq's `WORKSPACE.md` (GAM-202 point 5) is Christian's and comes before
+  M3's integration runs; until then the setting is unset and nothing is pinned (Christian, Nov 3 2026; the pin's
+  mechanics proposed with this spec, Christian, the same day).
+- **D21** A task carries a playbook ([playbooks](playbooks.md) D7), and its first job is the playbook's `first`
+  template, rendered with no decision (Christian, Nov 3 2026).
+- **D22** A decision that breaks a guard, or a call that fails, goes back to the router once with the verdict; if the
+  second breaks one too, the task waits for Christian with both verdicts as its question (DESIGN.md "Guards"; GAM-214's
+  acceptance; the list of guards proposed with this spec, Christian, Nov 3 2026).
+- **D23** The decision: `action` and `reason` always; `template`, `params`, `source_job` and `notes` for `start_job`;
+  `question` for `ask_user`, asked in the TUI and `srt` (Linear comes in M4), and `approve_job` when it asks for an
+  approval (D15); `summary` for `complete`. The router's input is capped at 100,000 characters. The question Christian
+  sees is the router's, followed verbatim by the newest job's `user_field`, so the job's own words reach him (proposed
+  with this spec; Christian, Nov 3 2026).
+- **D24** The router's call is `claude -p` with `--tools ""`, `--json-schema`, `--no-session-persistence`, no hooks, no
+  MCP servers, effort `low`, in an empty directory without memory; its cost counts toward the task's (DESIGN.md "The
+  router"; the flags proposed with this spec, Christian, Nov 3 2026).
+- **D25** A job's budget is the smaller of its template's and what is left of the task's; the MR guard's pattern is the
+  Linear team keys (`GAM-<n>`), not any `ABC-123`, which would match "UTF-8" (proposed with this spec; Christian, Nov
+  3 2026), matched in any case, since Linear's branch names are lower case (`gam-213-…`; the spec check, round 1).
+
 ## Requirements
 
 ### Start
@@ -63,7 +142,11 @@ is marked lost. There is no router, no guard and no playbook yet; M3 adds them h
   `FACTORY_SWEEP_S` (default 30). At start: the store's migrations ([store](store.md) R4); it declares
   `factory.commands`, `factory.results`, `factory.jobs.default`, `factory.events` and the dead letters (contracts R3);
   it gives every `running` job a fresh lease, now plus 5 × its `heartbeat_s` (D8); it publishes the jobs not yet
-  published (R21); then it consumes `factory.commands` and `factory.results`, each with a prefetch of 1.
+  published (R21); then it consumes `factory.commands` and `factory.results`, each with a prefetch of 1. M3: also
+  `FACTORY_PLAYBOOKS_DIR` (the playbooks, loaded and checked before anything else, [playbooks](playbooks.md) R5),
+  `FACTORY_ENV_FILE` (R40), `FACTORY_WORKSPACE_RULES` (R39, unset by default), `FACTORY_LINEAR_KEYS` (R36, default
+  `GAM`) and `FACTORY_ROUTER_TIMEOUT_S` (R32, default 60); a playbook that fails its checks or a missing token exits
+  non-zero; after the unpublished jobs, the decisions due (R38).
 - **R2** One change at a time (D1). Handling a command, a result message or a sweep is one unit: its transaction, then
   the jobs it publishes, then its events, then the message's acknowledgement. The next unit starts after it.
 
@@ -87,34 +170,49 @@ is marked lost. There is no router, no guard and no playbook yet; M3 adds them h
 
 ### Commands
 
-- **R7** `task_created` (D2): the task's first job, rendered from its template: a new `job_id`, `attempt` 1, a `new`
-  session with a new `session_id`, the template's prompt, `created_at` now. It is stored `queued`, with its spec and
-  session, and published (R20); events: `TaskStatus` (`running`) and `JobStatus` (`queued`). A `task_created` for a
+- **R7** (M3) `task_created` (D21): when `FACTORY_WORKSPACE_RULES` is set, the workspace pin first (R39); then the
+  task's first job, its playbook's `first` template rendered as [playbooks](playbooks.md) R7 to R9 give it (a playbook
+  with `task_template` renders it from the task's job template, playbooks R4), with no decision: a new `job_id`,
+  `attempt` 1, `created_at` now. It is stored `queued`, with its template's name, its spec and session, and published
+  (R20); the task's phase becomes the template's (playbooks R10); events: `TaskStatus` (`running`, the phase) and
+  `JobStatus` (`queued`). A first job that doesn't render or validate: the task waits with the question "The first job
+  of playbook <name> couldn't be rendered: <error>.", which a reply hands to the router (R8). A `task_created` for a
   task that has a job already, or that isn't `running` (a cancel overtook it): `refused`.
-- **R8** `message` (D3): a task in `done`, `failed` or `waiting`, with no job queued or running and no second run still
-  going (R13), gets a job that resumes the session of its newest job, by creation, that reported one (the `session_id`
-  of its `finished`, or of its `failed`, which the worker sends only when the transcript exists), passing over a session
-  that a later job found missing (`session_restore`, R8a): `resume`, `source_session_id` that session, the job recorded
-  as the one it resumes; the message's text is its prompt, and the template gives the rest. With no reported session,
-  the job starts a `new` session with the message as its prompt (D10). The task becomes `running`, its question is
-  cleared, and the message records the job. Any other task: `refused`.
+- **R8** (M3) `message` (D12): a task in `done`, `failed` or `waiting`, with no job queued or running, no second run
+  still going (R13) and no decision due: the message is the trigger of a decision (R30). The unit marks the decision
+  due, marks the message taken ([store](store.md) R19), makes the task `running` and clears its question, with a
+  `TaskStatus`; the decision follows (R30). A task whose workspace pin failed (it has no job and no pin while
+  `FACTORY_WORKSPACE_RULES` is set): the pin again, before the unit's transaction (R39), and, pinned, the first job as
+  R7 starts it, the message taken; not pinned, the task waits again with R39's question. Any other task:
+  `refused`. (M2's rule here, a job resuming the newest session a job of the task reported, is now how
+  [playbooks](playbooks.md) R9 finds the session of a `resume` template.)
 - **R8a** `session_restore` means that the transcript to resume isn't in S3 (worker R12, contracts' `FailureReason`),
   not that S3 failed: the worker sends it today for any storage error of the restore (`job.py` catches `StorageError`,
   of which `MissingObjectError` is one kind), so a passing S3 failure would make R8 pass over a session that is there.
   M2's implementation changes the worker to send `session_restore` for a missing transcript only, and `setup` for any
   other storage error of the restore, and says so in worker R12, in the same MR (README: a spec stays true).
-- **R9** `approval`: recorded, no change (D6).
-- **R10** `cancel` (D4): a task not yet cancelled becomes `cancelled` and ends, with a `TaskStatus`; its jobs stay as
-  they are. A cancelled task: `refused`.
+- **R9** (M3) `approval` (D15): a task in `waiting`, with no job queued or running and no second run still going: the
+  approval, or the rejection, is the trigger of a decision, as R8 handles a message, and the unit records the job it
+  approves ([store](store.md) R19): the job the task's newest question names (R34's `approve_job`), or none. A task
+  whose workspace pin failed (R8) refuses it: only a reply pins again. Any other task: `refused` (R6a marks its
+  message).
+- **R10** (M3) `cancel` (D17): a task not yet cancelled becomes `cancelled` and ends, its decision due cleared, with a
+  `TaskStatus` (`cancelled`), the event the worker of a queued or running job of the task listens for
+  ([worker](worker.md) R30). The jobs' rows stay as they are until their final messages arrive (R15, R16). A cancelled
+  task: `refused`.
 - **R10a** A command's check reads the task as it is when the command arrives, not as the API saw it.
 
 ### Results
 
 - **R11** A result message whose `attempt` isn't its job's current one: `stale_attempt`, no change (contracts R14). In
-  M2 nothing retries, so only a message made by hand does this.
+  M2 nothing retries, so only a message made by hand does this; from M3, also a late message of a retried job's
+  attempt 1 (R29).
 - **R12** `started`, the first one of the attempt: a `queued` job becomes `running`, with the worker, its Claude Code
   version and `heartbeat_s`, the start time, and `lease_until` now plus 5 × `heartbeat_s` (D5); `JobStatus`
-  (`running`). The first `started` of a job that ended already (it came late): `after_end`.
+  (`running`). The first `started` of a job that ended already (it came late): `after_end`. M3: when the job's task
+  is `cancelled`, the unit also publishes the task's `TaskStatus` (`cancelled`) once more, with the next `seq` and
+  nothing else changed, so the job's worker, bound to its task's status events since before `started`, stops the job
+  (D17).
 - **R13** A second `started` for the same attempt (another `message_id`), contracts R15, of any job of the task: the job
   records the second worker, and its second run counts as going until a second final message of that attempt arrives
   (R17), or until no message of that attempt has arrived for 5 × `heartbeat_s` after the job ended, counted from the
@@ -122,35 +220,41 @@ is marked lost. There is no router, no guard and no playbook yet; M3 adds them h
   in DESIGN.md's own case (a worker that dies between the confirmed `started` and its acknowledgement), never sends one,
   and a run that is still going sends heartbeats until its final message is confirmed (worker R8). Unless it is
   cancelled, the task goes `waiting` with the question "Job <8 hex digits> attempt <n> was started twice, by <worker>
-  and <worker>, and both runs write its session. Once both have ended, reply to resume the task's latest session, or
-  cancel the task. A run that ends without a final message is counted as ended at least 5 × <its heartbeat interval>
-  after the last message of that attempt (later after an orchestrator restart or outage); `docker ps` shows whether it
-  still runs (a worker's name is its container's ID).", stored as a `question` message, with a `TaskStatus`. While the
-  task waits, its jobs' ends leave it waiting (R15, R16).
+  and <worker>, and both runs write its session. Once both have ended, reply, or cancel the task. A run that ends
+  without a final message is counted as ended at least 5 × <its heartbeat interval> after the last message of that
+  attempt (later after an orchestrator restart or outage); `docker ps` shows whether it still runs (a worker's name is
+  its container's ID).", stored as a `question` message, with a `TaskStatus`. While the task waits, its jobs' ends leave
+  it waiting (R15, R16). M3: the unit also clears a decision due of the task.
 - **R14** `heartbeat` of a running job: `lease_until` is now plus 5 × `heartbeat_s`, and the last heartbeat is recorded.
   Of a job that isn't running: `after_end`, no other change (contracts R12). Every message of a job's current attempt
   records when it arrived, as the attempt's last message, after the job's end too (R19b).
 - **R15** `finished` of a job that hasn't ended or is `lost` (D5): it becomes `finished`, with the result, the session
-  ID, the cost, turns, duration, artifact keys and warnings, and its end; `JobStatus` (`finished`); the task becomes
-  `done` unless it is `cancelled` or `waiting`, or the job isn't the task's newest (D5).
+  ID, the cost, turns, duration, artifact keys and warnings, and its end; `JobStatus` (`finished`). M3: the task's spec
+  follows the result when the job's template has a `spec_field` ([playbooks](playbooks.md) R10). Then, when the job is
+  the task's newest and the task is `running`, or `waiting` with no job of it whose second run is still going (a lost
+  job's late result, D5, after the router asked about the loss): the message is the trigger of a decision (R30), marked
+  due in the same unit, and the task is (or becomes) `running` with its question cleared. A `cancelled` task, a task
+  waiting for a job started twice, a job that isn't the newest, or a task that is `done` or `failed`: recorded only.
 - **R16** `failed` of a job that hasn't ended or is `lost`: it becomes `failed`, with the reason and the detail, the
-  session ID and the cost when given, the artifact keys, and its end; `JobStatus` (`failed`); the task becomes
-  `failed` unless it is `cancelled` or `waiting`, or the job isn't the task's newest (D5).
+  session ID and the cost when given, the artifact keys, and its end; `JobStatus` (`failed`). M3: then as R15, a
+  decision due on the same conditions. A failure with the reason `cancelled` ([contracts](contracts.md) D7) is recorded
+  like any other; its task is cancelled, so nothing follows.
 - **R17** `finished` or `failed` of a job that is `finished` or `failed` already: `after_end`, no change, except the
   second final message of an attempt started twice (R13), recorded as `applied`: the job records that its second run
   ended, the run's cost is added to the job's and the task's (R18), and a waiting task gets the question "Both runs of
-  job <8 hex digits> have ended. Reply to resume the task's latest session, or cancel the task.", stored as a `question`
-  message, with a `TaskStatus`. When R19b has counted that run as ended already, only its cost is added, with no
-  question and no `TaskStatus`; a final message that then carries no cost changes nothing and is recorded as
-  `after_end`.
+  job <8 hex digits> have ended. Reply, or cancel the task.", stored as a `question` message, with a `TaskStatus`. When
+  R19b has counted that run as ended already, only its cost is added, with no question and no `TaskStatus`; a final
+  message that then carries no cost changes nothing and is recorded as `after_end`. M3 shortened this question's last
+  sentence and R13's: a reply no longer resumes a session by rule, it goes to the router (R8).
 - **R18** A task's cost is the sum of its jobs' costs, updated with each `finished` and `failed` that carries one, the
-  second run's of R17 included.
+  second run's of R17 included. M3: and of its router calls' costs (R32), each added when its call ends.
 
 ### The sweep
 
-- **R19** Every `FACTORY_SWEEP_S` seconds, as one unit (R2): each `running` job whose `lease_until` has passed becomes
-  `lost` and ends, with a `JobStatus` (`lost`), and its task becomes `failed` unless it is `cancelled` or `waiting`
-  (D5); then the jobs not yet published go out (R21).
+- **R19** (M3) Every `FACTORY_SWEEP_S` seconds, as one unit (R2): each `running` job whose `lease_until` has passed
+  becomes `lost` and ends, with a `JobStatus` (`lost`); then, unless its task is `cancelled` or `waiting`: attempt 1 of
+  a template whose `retry` is `fresh` or `resume` is retried (R29), and any other lost job is the trigger of a decision
+  (R30), marked due in the same unit. Then the jobs not yet published go out (R21), then the decisions due (R38).
 - **R19a** When the broker connection is lost, or a unit hits a database failure (D9), the sweep stops, and it stays off
   until a unit that gave every `running` job a fresh lease, as at start, has committed. That unit is the orchestrator's
   own, tried every `FACTORY_SWEEP_S` seconds while the broker is up; or a message's unit, which then gives the fresh
@@ -166,33 +270,197 @@ is marked lost. There is no router, no guard and no playbook yet; M3 adds them h
 - **R20** A job is published after its unit's commit, persistent and with a confirm (contracts R6, R7), to
   `factory.jobs.<pool>`, and the confirm is recorded. Without the confirm it stays unpublished for the next sweep (D7).
 - **R21** At start and in each sweep the `queued` jobs not yet published are published, oldest first.
-- **R22** Status events: a `JobStatus` for each change of a job's state, a `TaskStatus` for each change of a task's
-  state or question, under `task.<task id>.status` (contracts R4), transient and without a confirm (contracts R7), after
-  the commit. Each takes its `seq` from the task's `status_seq`, which the unit's transaction increments
-  ([store](store.md) R15); an event lost in a crash leaves a gap.
+- **R22** Status events: a `JobStatus` for each change of a job's state (or attempt, R29), a `TaskStatus` for each
+  change of a task's state, phase or question (and R12's repeat of `cancelled`), under `task.<task id>.status`
+  (contracts R4), transient and without a confirm (contracts R7), after the commit. Each takes its `seq` from the
+  task's `status_seq`, which the unit's transaction increments ([store](store.md) R15); an event lost in a crash leaves
+  a gap.
 
 ### Compose
 
 - **R23** The Compose service `orchestrator`: the runtime image with the entrypoint `python3 -m
   shibui_runtime.factory.orchestrator`, `DATABASE_URL` and `AMQP_URL`, `restart: unless-stopped`, started once
   `postgres` and `rabbitmq` are healthy. No ports, and no `.env.docker` ([api](api.md) D9): in M2 it uses neither S3
-  nor Claude Code.
+  nor Claude Code. M3 (D19): `init: true`; the checkout's `.env.docker` mounted read-only at its host path, named by
+  `FACTORY_ENV_FILE`, and no `env_file`; `FACTORY_LINEAR_KEYS=GAM`; `FACTORY_WORKSPACE_RULES` once Christian's split
+  exists (D20).
+
+### M3: the router
+
+- **R24** A decision (D23) validates as the router package's `Decision` model, whose JSON Schema is the call's
+  `--json-schema`: `action` (`start_job`, `ask_user`, `complete` or `fail`) and `reason` (not empty), always; for
+  `start_job`, `template`, `params` (an object, empty by default), `source_job` (a job's full ID, as R31's history gives
+  it, for a template whose session is `fork`) and `notes`; for `ask_user`, `question` and `approve_job` (a job's full
+  ID, when the question asks for an approval of it); for `complete`, `summary`. Fields another action uses are
+  ignored.
+- **R25** The router's prompt is a frame in the router package (`router/prompt.md`), the same for every playbook: that
+  it picks the next step of one task; the four actions and their fields; that it picks a template the playbook allows
+  and fills its `params`, and that its own words reach a job only as `notes`; that it decides by the playbook's prose;
+  then the input (R31) as JSON. The frame's SHA-256 is recorded with each decision, as the playbook's version is.
+- **R26** Each call is recorded in `decisions` ([store](store.md) R17) once it ends: a broken call in a transaction of
+  its own, an applied one in R34's. The row holds the task; the trigger (the received message, the reply or approval, or
+  the lost job and its attempt); the call's number (1 or 2); the input as R31 builds it, structured, so that it can be
+  rendered again; the playbook, its version and the frame's; the model and Claude Code's version (`claude --version`,
+  read at start); the output (the decision) or the call's failure; the action, the reason and the verdict; the job or
+  the question message it led to; its cost, duration and time.
+- **R27** `srt replay` ([clients](clients.md) R12) runs a stored decision again: it renders the stored input with R25's
+  frame and the playbooks it is given and makes R32's call on the host, with the router package's code, reading nothing
+  from the store and writing nothing.
+- **R28** The router's own words reach a job only as `notes`, in the section [playbooks](playbooks.md) R8 appends, and
+  Christian only as `question`; a decision changes the store only through R34 and R35.
+
+### M3: a lost job
+
+- **R29** The retry (D18): a job lost in R19 whose attempt is 1 and whose template's `retry` is `fresh` or `resume`
+  becomes attempt 2 of the same job, in the sweep's unit: its spec is attempt 1's with `attempt` 2, `created_at` now,
+  and the session `new` with a new ID (`fresh`), or `resume` of the session attempt 1 wrote to (`resume`: the session
+  the job writes to: its row's `session_id`, the copy's for a fork); its row takes attempt 2, `queued`, the new spec and
+  session, and loses attempt 1's publication, start, end, lease, heartbeat, worker, last message, second worker,
+  `second_run_ended` and `second_final_at`; `JobStatus` (`queued`, attempt 2); it is published after the commit (R20);
+  the task stays as it was. A message of attempt 1 that arrives afterwards is `stale_attempt` (R11). Attempt 2 lost, or
+  a template whose `retry` is `none`: the loss is the trigger of a decision (R19).
+
+### M3: a decision, step by step
+
+- **R30** A change that calls for a decision (R8, R9, R15, R16, R19) marks it due on the task in its own transaction:
+  `decision_due_at` and the trigger ([store](store.md) R18). After that unit's jobs, events and acknowledgement (R2),
+  still holding the lock (D13), the orchestrator takes the decision: R31's input from a read of the store, R32's call,
+  R33's guards, then R34 or R35. While a decision is due its task is `running` with no job queued or running, so a reply
+  or an approval is refused (R8, R9; [api](api.md) R9, R10). The decisions due of the start and of a sweep follow R38.
+  A database failure during a decision (D9) leaves its decision due set, counts as an outage (R19a), and R38 takes the
+  decision up again. Any other error (its playbook no longer loaded, an input that can't be built): the task waits with
+  the question "The router's decision failed: <error>. Reply, or cancel the task.", and the decision due is cleared.
+  The transaction that applies or ends a decision extends every running job's `lease_until` by the time the decision
+  held the lock, the calls included (D13), and moves the attempt's last-message time of every ended job whose second
+  run still counts as going (R13, R19b) by the same time, since no message of theirs could be taken meanwhile.
+- **R31** The input (D14, D23), built from the store, as JSON:
+  - the playbook: its name, version and prose, and each template it allows with its `description` and `params`; its
+    limits and approvals;
+  - the task: ID, repo, ref, spec, phase, state, cost, and what is left of its limits (jobs in all, per template, cost);
+  - the history: each job, oldest first, with its ID, template, state, attempt, failure reason, cost, whether it
+    reported a session and, of its result, its template's `router_fields`; the newest job's whole result;
+  - the messages, oldest first: kind, text, source, `approved`, and the job an approval, a rejection or a question
+    approves (`approves_job_id`);
+  - the earlier decisions, oldest first: action, template, reason, verdict;
+  - the trigger: a result names its job by ID (its result is the history's newest, not repeated) and its failure if
+    it failed; or the reply, the approval or rejection with its text, or the loss; and the MR guard's verdict on the
+    task's newest result that has `mr_fields` (R36).
+
+  At most 100,000 characters. While it is longer, in this order, each step to its end before the next: the older jobs
+  lose their result fields, oldest first; the messages are cut to their first 500 characters, oldest first; the earlier
+  decisions go, oldest first; the newest result's strings are cut to their first 2,000 characters; the task's spec is
+  cut to its first 20,000 characters; the trigger's text (a reply's, an approval's) to its first 2,000; the newest
+  result's JSON as a whole to its first 20,000 characters. Each step is noted in the input; a job's own prompt comes
+  from the stored messages, not from this input ([playbooks](playbooks.md) R4). An input still longer is a failed call
+  (`call: the input is above 100,000 characters`, R35). The stored input is what was sent.
+- **R32** The call (D24): `claude -p --model <the playbook's router_model> --tools "" --json-schema <R24's schema>
+  --no-session-persistence --strict-mcp-config --output-format json --settings '{"disableAllHooks": true, "env":
+  {"CLAUDE_CODE_EFFORT_LEVEL": "low"}}' --effort low`, the prompt on stdin, in a new empty temporary directory that is
+  removed afterwards, in an environment of `HOME`, `PATH`, `CLAUDE_CODE_OAUTH_TOKEN`,
+  `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` and `DISABLE_AUTOUPDATER=1` only. `HOME` is a second new temporary directory
+  holding only the image's onboarding state (`docker/claude.json` as `.claude.json`), so the image's
+  `~/.claude/settings.json` (thinking, verbose) and plugins don't take part, and `srt replay` makes the same call
+  ([clients](clients.md) R12). After `FACTORY_ROUTER_TIMEOUT_S` (60) it is stopped (SIGINT, then SIGKILL 5 seconds
+  later). Its `result` message (the output: one JSON object with the temporary `HOME`, or, if Claude Code writes an
+  array, its last element) gives the call's cost, `total_cost_usd`, added to the task's (R18), and the decision,
+  `structured_output`. An exit other than 0, a timeout, no result, a subtype other than `success`, or no
+  `structured_output`: the call failed, and its verdict is `call: <the detail>` (D22).
+- **R33** The guards (D15, D16, D22), in this order; the first that fails is the verdict, `<guard>: <detail>`:
+  1. `call`: the call didn't fail (R32), and its decision validates (R24);
+  2. `template` (`start_job`): the template is among the playbook's `templates`; `params` validate against its
+     `params`; for a `fork`, `source_job` is a job of the task that ended (`finished` or `failed`) and reported a
+     session; for `ask_user`, an `approve_job` is the task's newest job of a template that is the `after` of one of the
+     playbook's approval rules, and has `finished`;
+  3. `limit` (`start_job`): the task's jobs of that template are below its `per_template` limit, its jobs in all below
+     `max_jobs`, its cost below `max_cost_usd`;
+  4. `approval` (`start_job`): for each approval rule whose `before` is the template, the task's newest job of `after`
+     has `finished`, and the newest approval taken for that job (R9) has `approved` true. An approval of an earlier job,
+     of no job, a refused one, or one followed by a rejection of the same job doesn't count;
+  5. `render` (`start_job`): the job renders, validates and is at most 1 MiB ([playbooks](playbooks.md) R7, R8);
+  6. `mr` (`complete`): the task's newest result that has `mr_fields` passes the MR guard (R36).
+
+  `ask_user` passes guards 3 to 6, and `fail` 2 to 6. A decision that passes all is `ok`.
+- **R34** An `ok` decision is applied in one transaction with its record (R26), and the decision due is cleared:
+  - `start_job`: the job as [playbooks](playbooks.md) R7 to R9 render it, `queued`, with its template's name, the
+    decision's `params`, and the job it resumes or forks; the task `running`, its phase the template's, its question
+    cleared; a trigger that is a reply or an approval records the job ([store](store.md) R8); `JobStatus` (`queued`);
+    the job published after the commit (R20);
+  - `ask_user`: a `question` message, the decision's `question` and, when the newest job's template has a `user_field`
+    and its result a value there, a blank line and that value as it stands (D23), with the decision's `approve_job` as
+    the job it approves ([store](store.md) R19); when it names one, a last line written by code, "/approve approves
+    <template> job <8 hex digits>; /reject rejects it.", so Christian sees what his approval counts for whatever the
+    router wrote; the task `waiting` with it;
+  - `complete`: the task `done` and ended, the summary on the decision;
+  - `fail`: the task `failed` and ended, the reason on the decision;
+
+  each with a `TaskStatus` when the task's state, phase or question changed.
+- **R35** A first call whose verdict isn't `ok` is recorded (R26), and a second call follows whose input adds the first
+  decision and its verdict, with "Your decision broke a guard: <verdict>. Decide again." (R31's cap and its steps apply
+  to that input as a whole). An `ok` second decision is applied (R34). A second broken one is recorded, and in the same
+  transaction the task waits with the question "The router's decisions broke the guards twice: 1. <verdict>. 2.
+  <verdict>. Reply with what to do, or cancel the task.", a `question` message, and the decision due is cleared. When
+  the second verdict is `approval:`, the question also names as its `approve_job` the newest job of that rule's `after`,
+  when it has finished, with R34's last line, so an approval can answer it; a first `approval:` verdict on another rule
+  names nothing.
+- **R36** The MR guard (D16, D25): each string value of a result's `mr_fields` is searched for
+  `(?<![A-Za-z0-9])<KEY>-\d+(?!\d)`, for each key in `FACTORY_LINEAR_KEYS` (comma-separated), in any case, so
+  `gam-12-fix`, `fix_gam-12` and `gam-12_fix` match (a `\b` would miss the last two: `_` is a word character). A match
+  that isn't the task's own Linear issue (M3's tasks have none) is a violation, naming the field and the ID. The verdict
+  on the task's newest result that has `mr_fields` goes into the router's input (R31) and refuses a `complete` (R33).
+- **R37** A job's budget (D25): its `limits.max_budget_usd` is the smaller of its template's (when set) and the task's
+  `max_cost_usd` less its cost ([playbooks](playbooks.md) R8). A task with nothing left is refused by guard 3 first.
+- **R38** At start, after the unpublished jobs (R1), and in each sweep, after its unit (R19): every task with a decision
+  due, oldest first, gets its decision (R30), each under the lock on its own, so a message waiting meanwhile goes in
+  between. Each is taken only if, when its turn comes, the task is still `running` with its decision due, no job
+  queued or running and no second run going (a message in between may have changed it: R10 and R13 clear a decision
+  due). A decision cut short by a crash or a stop (its decision due still set) is taken again from its first call; a
+  first call it had recorded stays recorded.
+
+### M3: the workspace and the credentials
+
+- **R39** The workspace pin (D20): when `FACTORY_WORKSPACE_RULES` (the shared file's path in shibuihq) is set, R7's
+  handling, under the lock and before its transaction, resolves shibuihq's `master` with `git ls-remote` against the
+  worker's repo map's URL ([worker](worker.md) R9), `GITHUB_TOKEN` as the credential (never in a logged command line or
+  error), within 30 seconds. The task stores the commit and the path (`workspace`, [store](store.md) R18), and every job
+  spec of the task carries `workspace` with the commit and the path ([contracts](contracts.md) D8). A failure: the task
+  waits with the question "The workspace rules couldn't be pinned: <error>. Reply to try again, or cancel.", with no
+  job; a reply pins again (R8). Unset: nothing is pinned, and job specs carry no `workspace`. The unit's transaction
+  extends every running job's `lease_until`, and R19b's clock, by the time the pin held the lock, as R30 does.
+- **R40** The credentials (D19): the orchestrator reads `FACTORY_ENV_FILE` (Compose's env-file format, in which
+  `.env.docker` is written) for `CLAUDE_CODE_OAUTH_TOKEN`, required, and `GITHUB_TOKEN`, required when
+  `FACTORY_WORKSPACE_RULES` is set, and for nothing else; it logs neither. The router's call gets the first (R32),
+  `git ls-remote` the second, each with `HOME` and `PATH` and nothing else.
 
 ## Not in scope
 
-- M3's part: the router and its `decisions`, the guards and the per-task limits, playbooks and templates, the retry of a
-  lost job (DESIGN.md "Acknowledgements and leases"), stopping a running job on a cancel.
+- The router's own read-only tools (DESIGN.md "The router": later), the Linear adapter and a task's own Linear issue
+  (M4).
+- A check of the real MR through GitLab's API, and a workers' GitLab token that can't merge (D16).
+- Stopping a job whose cancel event was missed in a broker outage (D17).
 - A RabbitMQ volume that is removed: its queued jobs are gone, while their rows stay `queued` and published. A
   recreated container keeps them: its fixed hostname finds its node's data, on the named volume `factory-rabbitmq`
   ([api](api.md) R22, D13).
 
 ## Open checks
 
-None.
+M2's: none. M3's:
+
+- **O1** Whether Haiku 5.5 takes `--effort low` and the effort in `--settings` (R32): a model that refuses an effort
+  level would fail every call. Can change R32. **Answered on the host** (2.1.316, Nov 3 2026,
+  `local_state/factory-design/m3-spec/router-check/`), with the host's `HOME` and again with R32's temporary `HOME` and
+  the OAuth token: it does; I11 repeats it in the image.
+- **O2** Whether `--tools ""` together with `--json-schema` keeps `StructuredOutput` (no earlier run had both), and
+  whether `--no-session-persistence` still gives `structured_output` and leaves nothing under `~/.claude/projects/`.
+  Can change R32. **Answered on the host** (the same calls: 2.4 s, $0.0009; with the temporary `HOME` 3.6 s, $0.0008,
+  the output one object): all three hold; I11 repeats it in the image.
+- **O3** How long a call takes on a long task, its input near the cap (R31), against the 60 seconds and D13's bound of
+  about two minutes for a waiting heartbeat. Can change R32's default and R31's cap. Measured in I11 and in
+  [playbooks](playbooks.md) I2.
 
 ## Acceptance
 
-Offline, in CI, with an in-memory store and the fake broker (`tests/factory_fakes.py`):
+Offline, in CI, with an in-memory store and the fake broker (`tests/factory_fakes.py`). A1 to A6 are M2's; M3 changes
+those of the requirements it changes (R7 to R10, R12, R15, R16, R19), which then show M3's behaviour:
 
 - **A1** Each command of R7 to R10 for each task state: the rows, the job published, the events, the effect in
   `received`.
@@ -214,6 +482,39 @@ Offline, in CI, with an in-memory store and the fake broker (`tests/factory_fake
   failure, a lost job), the session is `new`.
 - **A6** R8a, in the worker's tests: a restore that fails with a storage error other than a missing transcript fails
   the job with `setup`; a missing transcript with `session_restore`.
+
+M3's, with the router's call stubbed (a stub `claude` that records its command line, environment and stdin and
+returns a decision a test sets, as the worker's tests stub Claude Code) and `git` stubbed:
+
+- **A7** R30 to R35: each action applied (the rows, the events, the published job, the phase); each guard of R33
+  refusing in its case; the second call's input with the first verdict; a second broken decision putting the task into
+  waiting with both verdicts; a failed call (a timeout, an exit code, no `structured_output`) counted as broken; each
+  call recorded (R26) and its cost added to the task's (R18); the question with the job's `user_field` (R34).
+- **A8** The triggers: R8 (the message taken, the task `running`, the decision due; the re-pin), R9 (an approval or a
+  rejection to a waiting task; refused otherwise), R15 and R16 for the newest job only, a lost job's late result (R15),
+  R19's loss without a retry; a decision due left by a crash taken up at start and in the sweep (R38), and not taken for
+  a task an R13 or a cancel changed in between; a reply during a decision refused; an error in a decision (its playbook
+  gone) putting the task into waiting; the task's spec following a `spec_field` (R15); the router's cost in the task's
+  (R18).
+- **A9** The approval guard (R9, R33.2, R33.4, R34): an approval records the job its question named; a rejected plan is
+  re-planned (the spec's approval still counts for `plan`) and its rejection keeps `implement` refused; a "yes" to a
+  question that named no job, a "no" in the review loop, a refused approval, an approval of an earlier plan, and a
+  failed or lost newest plan count for nothing; an `ask_user` whose `approve_job` isn't the newest job of an approved
+  template, or hasn't finished, is refused; R34's last line names the job; R35's question names the job the second
+  `approval:` verdict lacked, and nothing for a first one only; no job of `after`: refused; an approval to a task whose
+  pin failed: refused.
+- **A10** R29: `fresh` and `resume` retries' specs and rows; attempt 2 lost goes to the router; a message of attempt 1
+  after the retry is `stale_attempt`; `retry: none` goes to the router.
+- **A11** R10 and R12: the cancel's `TaskStatus`; a `started` of a cancelled task's job repeats it with the next `seq`;
+  a `failed` with the reason `cancelled` changes nothing more.
+- **A12** R36 and R37: `GAM-12`, `gam-12-fix`, `fix_gam-12` and `gam-12_fix` in each of `mr_fields` refused, `UTF-8`,
+  `SHA-256` and `XGAM-12` not; a job's budget the smaller value; R31's cap, its shrinking order, and an input that can't
+  be shrunk enough as a failed call; R35's second input near the cap, shrunk by R31's steps as a whole.
+- **A13** R32's command line and environment, exactly (`HOME` a temporary directory holding only `.claude.json`), and
+  its timeout; the lease extension by a decision's and a pin's hold (R30, R39), and R19b's clock moved with it; R32's
+  output as one object and as an array; R39 with a stub `git`: the pin, the job specs' `workspace`, a failure's question
+  and a reply that pins again; R40: only the two variables read, neither logged; R7 to R9 of [playbooks](playbooks.md)
+  for the first job of each of M3's playbooks.
 
 Integration runs with Haiku, in Compose, with `srt` ([clients](clients.md)):
 
@@ -245,7 +546,42 @@ Integration runs with Haiku, in Compose, with `srt` ([clients](clients.md)):
   8 minutes; its worker gives up its final message after 5 minutes (worker R21, exit 4); once the broker is back the
   job gets a fresh lease without any message arriving, is `lost` 5 minutes later, and its task `failed`.
 
+M3's, in Compose on the image, with the test playbooks on Haiku ([playbooks](playbooks.md) R13, R14), recorded at the
+time with their evidence (M2's lesson: a claim whose output is only in a transcript costs a review round):
+
+- **I11** (O1, O2, O3) `test-flow` to `done`: `count`, the router asks for the approval of its count, `srt approve`,
+  `confirm`, `complete`. Each decision recorded (action, reason, verdict `ok`, cost, duration); each job's template and
+  the task's phase in the status stream; nothing under the orchestrator's `~/.claude/projects/`.
+- **I12** GAM-214's second acceptance line: `test-guards` with the message "start forbidden": the router's start of a
+  template the playbook doesn't allow is refused, then the second call's too, and the task waits with both verdicts.
+- **I13** The MR guard: `test-guards` with "start mr with the title Fix GAM-1 in the test": `mr`'s result breaks the
+  guard, a `complete` is refused twice, and the task waits; the router's input shows the violation.
+- **I14** Approvals: an `srt approve` while `count` runs gets 409; the router's question names the `count` job (R34's
+  last line), and `confirm` starts only after an approval of that job.
+- **I15** A retry: `count`'s worker container killed (`docker kill`) during its run; after 5 heartbeats the job is
+  lost, attempt 2 starts in a new session and finishes, and the task goes on.
+- **I16** A cancel: a `job`-playbook task with M2's 40 × `sleep 15` template, cancelled while it runs; its worker stops
+  within seconds, the job `failed` with `cancelled`, its session uploaded, the task `cancelled`. I16b: a task cancelled
+  while its job waits in the queue (the starter's three slots taken by other sleep jobs): when the job starts, the
+  repeated status stops it within seconds.
+- **I17** A crash in a decision: the orchestrator killed (`docker kill`) during the router's call after `count`;
+  restarted, it takes the decision due up, and one decision is applied.
+- **I18** Replay: `srt replay` of I11's task with the image's playbooks gives the same actions; with `test-flow`'s prose
+  changed in a worktree ("complete after count"), the decision after `count` differs.
+- **I19** The workspace rules, after Christian's split (D20): a `question` task in runtime asked for a rule that only
+  the shared file holds (the market-cap floors of showcase queries) knows it, and one that only `WORKSPACE.md`'s
+  host-only part holds (the scratch directories' table) doesn't; the task's `workspace` holds shibuihq's `master` at
+  its creation, and every job spec of the task carries it.
+- **I20** The small playbooks: `srt submit runtime '<a question>'` answers on Sonnet 5.5 and the task is `done`; `srt
+  reply` resumes it; `srt submit --template` with M1's I1 job runs it through `job` to `done`.
+
+About $1 to $3 in all; GAM-214's first acceptance line is [playbooks](playbooks.md) I2.
+
 ## Stops
 
-- A contract change beyond an added optional field.
-- Anything the router or a playbook decides, such as a retry of a lost job.
+- A contract change beyond an added optional field, and beyond [contracts](contracts.md) D7 to D9.
+- Orchestrator code that names a playbook, a template or a result field (DESIGN.md principle 7; GAM-214's third
+  acceptance line).
+- A guard the router's decision can get around, or a job that could widen what a later job may do (DESIGN.md
+  "Security").
+- An AWS change, or a change to shibuihq's `WORKSPACE.md` (Christian's, GAM-202).
