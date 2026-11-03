@@ -1,11 +1,15 @@
-"""One job, from the message to the exit code (worker R5 to R22)."""
+"""One job, from the message to the exit code (worker R5 to R22), and from M3 its task's cancel (R30), the workspace
+rules (R31) and a job without credentials (R32)."""
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 import logging
 import shutil
 import tempfile
+from collections.abc import Callable
 from collections.abc import Mapping
 from dataclasses import dataclass
 from dataclasses import field
@@ -13,6 +17,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+from pydantic import TypeAdapter
 from pydantic import ValidationError
 
 from shibui_runtime.factory import contracts as c
@@ -36,10 +41,15 @@ from shibui_runtime.factory.worker.outcome import decide
 from shibui_runtime.factory.worker.process import Control
 from shibui_runtime.factory.worker.process import run_claude
 from shibui_runtime.factory.worker.repo import WORK_ROOT
+from shibui_runtime.factory.worker.repo import WORKSPACE_FILE
 from shibui_runtime.factory.worker.repo import Runner
 from shibui_runtime.factory.worker.repo import SetupError
-from shibui_runtime.factory.worker.repo import prepare_repo
+from shibui_runtime.factory.worker.repo import check_no_workspace_rules
+from shibui_runtime.factory.worker.repo import clone_repo
+from shibui_runtime.factory.worker.repo import init_repo
+from shibui_runtime.factory.worker.repo import remove_git_credentials
 from shibui_runtime.factory.worker.repo import repo_dir
+from shibui_runtime.factory.worker.repo import write_workspace_rules
 from shibui_runtime.factory.worker.storage import MissingObjectError
 from shibui_runtime.factory.worker.storage import Storage
 from shibui_runtime.factory.worker.storage import StorageError
@@ -61,6 +71,8 @@ FINAL_PUBLISH_S = 300.0  # R21
 
 ARTIFACTS = ('prompt.md', 'context.json', 'result.json', 'stderr.log', 'stream.jsonl')  # R20
 
+EVENTS: TypeAdapter[Any] = TypeAdapter(c.Event)
+
 
 @dataclass(frozen=True)
 class Paths:
@@ -70,6 +82,25 @@ class Paths:
     claude_home: Path = field(default_factory=lambda: Path.home() / '.claude')
     mcp_catalog: Path = MCP_CATALOG
     scratch: Path | None = None  # the job's own files (artifacts, the MCP config); a new temp dir when None
+    workspace_file: Path = WORKSPACE_FILE  # R31: the image's factory workspace file
+
+
+def cancel_watcher(job: c.ClaudeJob, cancelled: asyncio.Event) -> Callable[[bytes], None]:
+    """R30: a `TaskStatus` of the job's task in the state `cancelled` sets `cancelled`; an event that doesn't validate
+    is dropped, and any other changes nothing."""
+
+    def on_event(body: bytes) -> None:
+        try:
+            event = EVENTS.validate_json(body)
+        except ValidationError as e:
+            log.warning('a status event that does not validate is dropped: %s', e)
+            return
+        if isinstance(event, c.TaskStatus) and event.task_id == job.task_id and event.state == 'cancelled':
+            if not cancelled.is_set():
+                log.warning('task %s was cancelled: stopping job %s', job.task_id, job.job_id)
+            cancelled.set()
+
+    return on_event
 
 
 class JobError(Exception):
@@ -94,8 +125,11 @@ class JobRun:
         paths: Paths,
         claude_bin: str = 'claude',
         env: Mapping[str, str] | None = None,
+        cancelled: asyncio.Event | None = None,
     ) -> None:
         self.job = job
+        self.cancelled = cancelled or asyncio.Event()  # R30, set by the task's status events
+        self.credentials = job.tools.credentials  # R32
         self.config = config
         self.broker = broker
         self.storage = storage
@@ -114,6 +148,8 @@ class JobRun:
             'commit': None,
             'claude_version': claude_version,
             'worker': config.worker_name,
+            'workspace': job.workspace.model_dump() if job.workspace else None,  # R31
+            'credentials': job.tools.credentials,  # R32
         }
         self.events = EventSink(broker, job)
         self.parser = StreamParser(
@@ -136,15 +172,31 @@ class JobRun:
     # --- prepare: R9 to R13 ---
 
     async def prepare(self) -> Path | None:
-        """Returns the `--mcp-config` file, if the job names MCP servers."""
-        self.context['commit'] = await prepare_repo(
+        """R9 to R13, R31, R32. Returns the `--mcp-config` file, if the job names MCP servers."""
+        setup_env = job_env(self.env)  # D18
+        path, self.context['commit'] = await clone_repo(
             self.runner,
             self.job.repo,
             self.job.ref,
             work_root=self.paths.work_root,
-            env=job_env(self.env),
+            env=setup_env,
             secrets=self.secrets,
+            full=not self.credentials,  # R32: a diff later can't fetch the blobs a partial clone lacks
         )
+        rules = None
+        if self.job.workspace is not None:  # R31, with the credentials still there (R32)
+            rules = await write_workspace_rules(
+                self.runner,
+                self.job.workspace,
+                work_root=self.paths.work_root,
+                workspace_file=self.paths.workspace_file,
+                env=setup_env,
+                secrets=self.secrets,
+            )
+        check_no_workspace_rules(path, allowed=rules)  # R10
+        if not self.credentials:  # R32: before the repo's code runs
+            await remove_git_credentials(self.runner, self.config.github_token, self.config.gitlab_token)
+        await init_repo(self.runner, path, env=job_env(self.env, credentials=self.credentials), secrets=self.secrets)
         if self.prompt is None:
             assert self.job.prompt_key is not None
             try:
@@ -189,11 +241,12 @@ class JobRun:
             cmd,
             prompt=self.prompt,
             cwd=self.repo_path,
-            env=claude_env(self.config, self.env),
+            env=claude_env(self.config, self.env, credentials=self.credentials),
             timeout_s=self.job.limits.timeout_s,
             grace_s=self.config.stop_grace_s,
             on_line=self.on_line,
             secrets=self.secrets,
+            cancel=self.cancelled,
         )
         self.stderr = result.stderr
         log.info('claude exited %s after %.0f s', result.exit_code, result.duration_s)
@@ -205,6 +258,7 @@ class JobRun:
             stderr=result.stderr.decode(errors='replace'),
             session_mismatch=self.session_problem(),
             secrets=self.secrets,
+            stopped_on_cancel=result.stopped_on_cancel,
         )
 
     def session_problem(self) -> str | None:
@@ -258,10 +312,28 @@ class JobRun:
             problems += await self.storage.upload_session(session_id, self.project_dir)
         return keys, problems
 
+    async def prepare_unless_cancelled(self) -> Path | None:
+        """R30: a cancel during the preparation kills the setup command that runs (the runner kills its process
+        group), and Claude Code doesn't start."""
+        preparing = asyncio.create_task(self.prepare())
+        cancelled = asyncio.create_task(self.cancelled.wait())
+        try:
+            await asyncio.wait({preparing, cancelled}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            cancelled.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await cancelled
+        if self.cancelled.is_set():
+            preparing.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await preparing
+            raise JobError('cancelled', 'the task was cancelled during the preparation; claude did not start')
+        return preparing.result()
+
     async def execute(self) -> c.JobFinished | c.JobFailed:
         stage = 'setup'
         try:
-            mcp_config = await self.prepare()
+            mcp_config = await self.prepare_unless_cancelled()
             stage = 'run'
             outcome = await self.run(mcp_config)
         except JobError as e:
@@ -389,6 +461,11 @@ class Worker:
             return taken
         delivery, job = taken
         log.info('job %s (task %s, attempt %d) in %s at %s', job.job_id, job.task_id, job.attempt, job.repo, job.ref)
+        cancelled = asyncio.Event()
+        try:  # R30: before `started`, so the orchestrator's repeat of a cancel (orchestrator R12) reaches it
+            await self.broker.watch_task(job.task_id, job.job_id, cancel_watcher(job, cancelled))
+        except Exception as e:
+            log.warning("watching the task's status failed; the job runs without its cancel: %r", e)
         if not await self.start(delivery, job):
             return EXIT_BROKER
         self.heartbeats = Heartbeats(self.broker, heartbeat_factory(job), self.config.heartbeat_s)
@@ -406,6 +483,7 @@ class Worker:
                     paths=self.paths,
                     claude_bin=self.claude_bin,
                     env=self.env,
+                    cancelled=cancelled,
                 )
                 final = await run.execute()
             except Exception as e:

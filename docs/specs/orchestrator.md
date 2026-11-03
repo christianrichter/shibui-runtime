@@ -87,8 +87,10 @@ M3's decisions:
   Nov 3 2026).
 - **D15** Christian's approvals are guards, declared by the playbook ([playbooks](playbooks.md) D9), and the API refuses
   one while a job is queued or running (Christian, Nov 3 2026). An approval counts for the job the question it answers
-  asked him to approve: the router's `ask_user` names that job (`approve_job`), and an approval or rejection of a
-  question that names none approves nothing; a later rejection of the same job undoes an approval. The rule first
+  asked him to approve: the router's `ask_user` names that job (`approve_job`), and an approval or a rejection of a
+  question that names none is refused, by the API and here (R9), since it would approve nothing and the router could
+  only guess what it meant (Christian, Nov 3 2026, in MR A's review, after a "no" that started a job and a "yes" that
+  started an empty fix); a later rejection of the same job undoes an approval. The rule first
   proposed, "an approval newer than the end of the job it approves" (Christian, the same day), let a plan's rejection
   block its re-plan and an approval sent after it unlock the rejected plan's `implement` (the spec check, round 1);
   tying an approval to the newest plan or shape whatever was asked let a "yes" to another question count for a rejected
@@ -191,11 +193,13 @@ M3's decisions:
   of which `MissingObjectError` is one kind), so a passing S3 failure would make R8 pass over a session that is there.
   M2's implementation changes the worker to send `session_restore` for a missing transcript only, and `setup` for any
   other storage error of the restore, and says so in worker R12, in the same MR (README: a spec stays true).
-- **R9** (M3) `approval` (D15): a task in `waiting`, with no job queued or running and no second run still going: the
-  approval, or the rejection, is the trigger of a decision, as R8 handles a message, and the unit records the job it
-  approves ([store](store.md) R19): the job the task's newest question names (R34's `approve_job`), or none. A task
-  whose workspace pin failed (R8) refuses it: only a reply pins again. Any other task: `refused` (R6a marks its
-  message).
+- **R9** (M3) `approval` (D15): a task in `waiting`, with no job queued or running and no second run still going,
+  whose newest question names a job (R34's `approve_job`): the approval, or the rejection, is the trigger of a decision,
+  as R8 handles a message, and the unit records that job as the one it approves ([store](store.md) R19). A task whose
+  workspace pin failed (R8) refuses it: only a reply pins again. Any other task, one whose newest question names no job
+  included: `refused` (R6a marks its message). Every question a task waits on, the factory's (R7, R13, R17, R19b, R30,
+  R35, R39) and the router's (R34), is a `question` message ([store](store.md) R8), with an `approves_job_id` only when
+  it names a job (R34's `approve_job`, R35's), so the task's newest `question` message is the one it waits on.
 - **R10** (M3) `cancel` (D17): a task not yet cancelled becomes `cancelled` and ends, its decision due cleared, with a
   `TaskStatus` (`cancelled`), the event the worker of a queued or running job of the task listens for
   ([worker](worker.md) R30). The jobs' rows stay as they are until their final messages arrive (R15, R16). A cancelled
@@ -329,7 +333,8 @@ M3's decisions:
   or an approval is refused (R8, R9; [api](api.md) R9, R10). The decisions due of the start and of a sweep follow R38.
   A database failure during a decision (D9) leaves its decision due set, counts as an outage (R19a), and R38 takes the
   decision up again. Any other error (its playbook no longer loaded, an input that can't be built): the task waits with
-  the question "The router's decision failed: <error>. Reply, or cancel the task.", and the decision due is cleared.
+  the question "The router's decision failed: <error>. Reply, or cancel the task." (a `question` message, R9), and the
+  decision due is cleared.
   The transaction that applies or ends a decision extends every running job's `lease_until` by the time the decision
   held the lock, the calls included (D13), and moves the attempt's last-message time of every ended job whose second
   run still counts as going (R13, R19b) by the same time, since no message of theirs could be taken meanwhile.
@@ -491,18 +496,18 @@ returns a decision a test sets, as the worker's tests stub Claude Code) and `git
   waiting with both verdicts; a failed call (a timeout, an exit code, no `structured_output`) counted as broken; each
   call recorded (R26) and its cost added to the task's (R18); the question with the job's `user_field` (R34).
 - **A8** The triggers: R8 (the message taken, the task `running`, the decision due; the re-pin), R9 (an approval or a
-  rejection to a waiting task; refused otherwise), R15 and R16 for the newest job only, a lost job's late result (R15),
-  R19's loss without a retry; a decision due left by a crash taken up at start and in the sweep (R38), and not taken for
-  a task an R13 or a cancel changed in between; a reply during a decision refused; an error in a decision (its playbook
-  gone) putting the task into waiting; the task's spec following a `spec_field` (R15); the router's cost in the task's
-  (R18).
+  rejection to a waiting task whose newest question names a job; refused otherwise, one that names none included), R15
+  and R16 for the newest job only, a lost job's late result (R15), R19's loss without a retry; a decision due left by a
+  crash taken up at start and in the sweep (R38), and not taken for a task an R13 or a cancel changed in between; a
+  reply during a decision refused; an error in a decision (its playbook gone) putting the task into waiting; the task's
+  spec following a `spec_field` (R15); the router's cost in the task's (R18).
 - **A9** The approval guard (R9, R33.2, R33.4, R34): an approval records the job its question named; a rejected plan is
-  re-planned (the spec's approval still counts for `plan`) and its rejection keeps `implement` refused; a "yes" to a
-  question that named no job, a "no" in the review loop, a refused approval, an approval of an earlier plan, and a
-  failed or lost newest plan count for nothing; an `ask_user` whose `approve_job` isn't the newest job of an approved
-  template, or hasn't finished, is refused; R34's last line names the job; R35's question names the job the second
-  `approval:` verdict lacked, and nothing for a first one only; no job of `after`: refused; an approval to a task whose
-  pin failed: refused.
+  re-planned (the spec's approval still counts for `plan`) and its rejection keeps `implement` refused; a "yes" or a
+  "no" to a question that named no job is refused, also while an older question that named one is in the history; a
+  refused approval, an approval of an earlier plan, and a failed or lost newest plan count for nothing; an `ask_user`
+  whose `approve_job` isn't the newest job of an approved template, or hasn't finished, is refused; R34's last line
+  names the job; R35's question names the job the second `approval:` verdict lacked, and nothing for a first one only;
+  no job of `after`: refused; an approval to a task whose pin failed: refused.
 - **A10** R29: `fresh` and `resume` retries' specs and rows; attempt 2 lost goes to the router; a message of attempt 1
   after the retry is `stale_attempt`; `retry: none` goes to the router.
 - **A11** R10 and R12: the cancel's `TaskStatus`; a `started` of a cancelled task's job repeats it with the next `seq`;

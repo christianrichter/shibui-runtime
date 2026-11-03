@@ -127,6 +127,46 @@ def test_failure_reason_is_closed() -> None:
         c.JobFailed(**ids(), reason='oops', detail='')  # type: ignore[arg-type]
 
 
+def test_a_cancelled_job_fails_with_its_own_reason() -> None:
+    """contracts D7: `cancelled`, a value added to the closed list; version 1."""
+    failed = c.JobFailed(**ids(), reason='cancelled', detail='the task was cancelled')
+    assert TypeAdapter(c.ResultMessage).validate_json(failed.model_dump_json()) == failed
+    assert failed.version == 1
+
+
+def test_the_workspace_pin_is_optional() -> None:
+    """contracts D8: `workspace`, an added optional field with the commit and the shared file's path."""
+    assert c.ClaudeJob.model_validate(job()).workspace is None
+    pin = {'commit': 'a' * 40, 'path': 'rules/SHARED.md'}
+    spec = c.ClaudeJob.model_validate(job(workspace=pin))
+    assert spec.workspace == c.Workspace(commit='a' * 40, path='rules/SHARED.md')
+    assert spec.version == 1
+
+
+@pytest.mark.parametrize(
+    'pin',
+    [
+        {'commit': 'abc', 'path': 'SHARED.md'},
+        {'commit': 'A' * 40, 'path': 'SHARED.md'},
+        {'commit': 'a' * 40, 'path': '/etc/passwd'},
+        {'commit': 'a' * 40, 'path': '../x.md'},
+        {'commit': 'a' * 40, 'path': 'rules/../../x.md'},
+        {'commit': 'a' * 40, 'path': '-p'},
+        {'commit': 'a' * 40, 'path': 'rules/'},
+        {'commit': 'a' * 40},
+    ],
+)
+def test_invalid_workspace_pins(pin: dict) -> None:
+    with pytest.raises(ValidationError):
+        c.ClaudeJob.model_validate(job(workspace=pin))
+
+
+def test_credentials_default_to_true() -> None:
+    """contracts D9: `credentials`, optional, default true; false runs the job without the tokens."""
+    assert c.ToolPolicy().credentials is True
+    assert c.ClaudeJob.model_validate(job(tools={'credentials': False})).tools.credentials is False
+
+
 def test_events_by_kind() -> None:
     adapter: TypeAdapter = TypeAdapter(c.Event)
     task, job_id = uuid4(), uuid4()

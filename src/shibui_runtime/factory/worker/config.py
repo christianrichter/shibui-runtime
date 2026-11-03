@@ -17,6 +17,8 @@ REQUIRED = ('AMQP_URL', 'FACTORY_S3_BUCKET', 'GITHUB_TOKEN', 'GITLAB_TOKEN', 'CL
 # risk). ANTHROPIC_API_KEY would take precedence over the OAuth token (R3).
 WORKER_ONLY = ('ANTHROPIC_API_KEY', 'AMQP_URL')
 WORKER_ONLY_PREFIXES = ('AWS_', 'FACTORY_')
+# What a job without credentials (R32, D22) doesn't get either: its setup after the clone, and Claude Code
+GIT_TOKENS = ('GITHUB_TOKEN', 'GITLAB_TOKEN')
 
 
 class ConfigError(Exception):
@@ -75,16 +77,19 @@ def _positive_int(env: Mapping[str, str], name: str, default: int) -> int:
     return value
 
 
-def job_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
+def job_env(env: Mapping[str, str] | None = None, *, credentials: bool = True) -> dict[str, str]:
     """The worker's environment without its own credentials (D18): what the job's commands run in, the setup commands
-    (`make init` runs the repo's code at the job's ref) and Claude Code alike."""
+    (`make init` runs the repo's code at the job's ref) and Claude Code alike. Without `credentials` (R32), without the
+    GitLab and GitHub tokens too."""
     env = os.environ if env is None else env
-    return {k: v for k, v in env.items() if k not in WORKER_ONLY and not k.startswith(WORKER_ONLY_PREFIXES)}
+    drop = WORKER_ONLY if credentials else (*WORKER_ONLY, *GIT_TOKENS)
+    return {k: v for k, v in env.items() if k not in drop and not k.startswith(WORKER_ONLY_PREFIXES)}
 
 
-def claude_env(config: Config, env: Mapping[str, str] | None = None) -> dict[str, str]:
-    """The environment of `claude -p`: the worker's, without its own credentials (R3, D18), plus R15's variables."""
-    result = job_env(env)
+def claude_env(config: Config, env: Mapping[str, str] | None = None, *, credentials: bool = True) -> dict[str, str]:
+    """The environment of `claude -p`: the worker's, without its own credentials (R3, D18), plus R15's variables;
+    without `credentials`, without the GitLab and GitHub tokens (R32)."""
+    result = job_env(env, credentials=credentials)
     result |= {
         'CLAUDE_CODE_OAUTH_TOKEN': config.oauth_token,
         'CLAUDE_CODE_DISABLE_AUTO_MEMORY': '1',

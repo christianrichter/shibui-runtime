@@ -1,0 +1,9 @@
+{
+  "type": "object",
+  "properties": {
+    "files": {"type": "integer", "minimum": 0, "description": "How many files are directly in docs/specs/."},
+    "names": {"type": "array", "items": {"type": "string"}, "description": "Their names, sorted."}
+  },
+  "required": ["files", "names"],
+  "additionalProperties": false
+}

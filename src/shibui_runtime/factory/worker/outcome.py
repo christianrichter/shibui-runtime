@@ -55,8 +55,10 @@ def decide(
     stderr: str,
     session_mismatch: str | None = None,
     secrets: tuple[str, ...] = (),
+    stopped_on_cancel: bool = False,
 ) -> Outcome:
-    """R19, in its order; R17's session mismatch fails the job whatever the result says.
+    """R19, in its order; R17's session mismatch fails the job whatever the result says. A run stopped on its task's
+    cancel (R30) fails with `cancelled`, unless a `success` with a valid result came first.
 
     `detail` carries the subtype, the exit code, the result's text when the job fails, and the end of stderr, the
     `secrets` redacted before the texts are cut.
@@ -66,6 +68,8 @@ def decide(
     context = [f'subtype {subtype}' if result else 'no result event', f'exit code {exit_code}']
     if stopped_at_limit:
         context.append('stopped at the time limit')
+    if stopped_on_cancel:
+        context.append("stopped on the task's cancel")
     text = result.get('result') if result else None
     # every failure, a `success` without a valid structured_output too: a schema the model can't satisfy ends that
     # way, and the text says why (O1, I5)
@@ -82,6 +86,8 @@ def decide(
     if problems == []:
         assert isinstance(structured, dict)
         return Outcome(None, structured, '; '.join(context))
+    if stopped_on_cancel:
+        return failed('cancelled')
     if stopped_at_limit:
         return failed('timeout')
     if problems:

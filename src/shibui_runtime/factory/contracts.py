@@ -134,6 +134,28 @@ class ToolPolicy(_Model):
         default=(),
         description="MCP servers from the image's catalog the run may use; no others (--strict-mcp-config).",
     )
+    credentials: bool = Field(
+        default=True,
+        description='false: the run gets neither the GitLab nor the GitHub token, and git loses its credentials before '
+        "the setup runs the repo's code (contracts D9, worker R32).",
+    )
+
+
+class Workspace(_Model):
+    """The workspace rules a task's jobs read: shibuihq's commit, pinned when the task started, and the shared rules
+    file's path in it (contracts D8, orchestrator R39, worker R31)."""
+
+    commit: str = Field(pattern=r'^[0-9a-f]{40}$', description="shibuihq's commit, as `git ls-remote` gives it.")
+    path: str = Field(
+        pattern=r'^[A-Za-z0-9_.][A-Za-z0-9_./-]*$',
+        description='The shared rules file, relative to the repo root; never absolute, never starts with "-".',
+    )
+
+    @model_validator(mode='after')
+    def _check_path(self) -> Self:
+        if '..' in self.path.split('/') or self.path.endswith('/'):
+            raise ValueError(f'invalid workspace path: {self.path!r}')
+        return self
 
 
 class Limits(_Model):
@@ -168,6 +190,9 @@ class ClaudeJob(_Message):
         default=None, description='Passed as --effort; the image default if empty.'
     )
     limits: Limits
+    workspace: Workspace | None = Field(
+        default=None, description='The workspace rules the worker writes above the repo (worker R31); none if empty.'
+    )
     created_at: datetime
 
     @model_validator(mode='after')
@@ -229,6 +254,7 @@ FailureReason = Literal[
     'no_structured_output',  # no structured_output, or error_max_structured_output_retries
     'invalid_result',  # structured_output that doesn't match the result_schema
     'claude_error',  # error_during_execution, no result event, or a crash
+    'cancelled',  # the task was cancelled and the worker stopped the job (contracts D7, worker R30)
 ]
 
 

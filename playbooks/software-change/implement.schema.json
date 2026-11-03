@@ -1,0 +1,40 @@
+{
+  "type": "object",
+  "properties": {
+    "branch": {"type": "string", "description": "The branch pushed, factory/<8 hex digits>; empty when nothing was pushed."},
+    "head": {"type": "string", "description": "git rev-parse HEAD after the push; empty when nothing was pushed."},
+    "mr_url": {"type": "string", "description": "The MR's URL; empty when no MR was opened."},
+    "mr_title": {"type": "string", "description": "The MR's title as it stands; empty without an MR."},
+    "mr_description": {"type": "string", "description": "The MR's description as it stands; empty without an MR."},
+    "checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "command": {"type": "string", "description": "The command run."},
+          "exit_code": {"type": "integer", "description": "Its exit code."}
+        },
+        "required": ["command", "exit_code"],
+        "additionalProperties": false
+      },
+      "description": "Every check run, in order, the failing ones too."
+    },
+    "handoff": {"type": "string", "description": "What is done and where things stand, for the session that fixes the review's findings."},
+    "proposals": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "proposal": {"type": "string", "description": "The change to a doc or a rule."},
+          "reason": {"type": "string", "description": "Why."}
+        },
+        "required": ["proposal", "reason"],
+        "additionalProperties": false
+      },
+      "description": "Changes to docs or rules you suggest, instead of memory writes."
+    },
+    "questions": {"type": "array", "items": {"type": "string"}, "description": "What Christian must answer before the work can go on; empty when nothing is open."}
+  },
+  "required": ["branch", "head", "mr_url", "mr_title", "mr_description", "checks", "handoff", "proposals", "questions"],
+  "additionalProperties": false
+}

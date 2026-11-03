@@ -62,7 +62,8 @@ events (SSE). In M2 it runs in Compose on the workstation and is reachable from 
   this spec, Christian, the same day; the default a setting and the flag instead of the name `job` after the spec
   check, the same day).
 - **D15** (M3) An approval is refused while a job of the task is queued or running, as a reply is
-  ([orchestrator](orchestrator.md) D15) (proposed with this spec; Christian, Nov 3 2026).
+  ([orchestrator](orchestrator.md) D15) (proposed with this spec; Christian, Nov 3 2026), and when the task's newest
+  question names no job to approve: it would approve nothing (Christian, Nov 3 2026, in MR A's review).
 
 ## Requirements
 
@@ -114,10 +115,11 @@ events (SSE). In M2 it runs in Compose on the workstation and is reachable from 
   `task_template` only, where the reply is the next job's prompt; for the other playbooks, a reply above 64 KiB of
   UTF-8); otherwise, in one transaction, the message (`reply`) and a `UserMessage` with its ID; 202 with the message's
   ID.
-- **R10** (M3) `POST /tasks/{id}/approvals` (`approved`, `text`, `source`): 409 unless the task is `waiting` with no
-  job queued or running and no second run still going (D15); 422 for a text above 64 KiB of UTF-8; otherwise the
-  message (`approval`) and an `Approval`; 202. The orchestrator hands it to the router ([orchestrator](orchestrator.md)
-  R9).
+- **R10** (M3) `POST /tasks/{id}/approvals` (`approved`, `text`, `source`): 409 unless the task is `waiting` with no job
+  queued or running and no second run still going, and its newest question names a job (its `approves_job_id`,
+  [store](store.md) R19) (D15); when it names none, the 409's detail says to reply instead; 422 for a text above 64 KiB
+  of UTF-8; otherwise the message (`approval`) and an `Approval`; 202. The orchestrator hands it to the router
+  ([orchestrator](orchestrator.md) R9).
 - **R11** `POST /tasks/{id}/cancel` (`reason`, `source`): 409 for a cancelled task, 422 for a reason above 64 KiB of
   UTF-8; otherwise the message (`cancel`, the reason as its text) and a `Cancel`; 202.
 - **R12** R9 to R11 answer 404 for an unknown task. Their checks read the task's committed state; the orchestrator
@@ -213,8 +215,8 @@ returns a response only after the app has finished (httpx 0.28.1), and a stream 
   test reads `docker/docker-compose.yml`).
 - **A7** (M3) R4 to R6 per playbook: `job` with M2's template and its checks; `question` with a repo and a prompt, and
   as the default; `FACTORY_DEFAULT_PLAYBOOK` honoured; a template's field with a playbook without `task_template`, an
-  unknown playbook and a prompt above 64 KiB each 422; R10's 409 for a task that isn't waiting, or has a job queued or
-  running; R8's new fields and decisions; R23 with the inputs.
+  unknown playbook and a prompt above 64 KiB each 422; R10's 409 for a task that isn't waiting, has a job queued or
+  running, or whose newest question names no job; R8's new fields and decisions; R23 with the inputs.
 
 Integration runs with Haiku, in Compose (M3's through `srt`, [orchestrator](orchestrator.md) I11 to I20):
 

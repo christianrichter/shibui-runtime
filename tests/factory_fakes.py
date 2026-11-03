@@ -18,6 +18,7 @@ from datetime import UTC
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 from uuid import uuid4
 
 from pydantic import BaseModel
@@ -37,6 +38,7 @@ RESULT_SCHEMA = {
     'additionalProperties': False,
 }
 FIXTURES = Path(__file__).parent / 'fixtures' / 'factory'
+WORKSPACE_TEXT = "# The factory's workspace\n\nA fresh clone, in a container.\n"  # the image's file, in the tests
 # long enough that a cut through it leaves a recognisable part (R19's redaction before the cut)
 LONG_TOKEN = 'glpat-ABCDEFGHIJKLMNOP'  # noqa: S105 (a fake)
 
@@ -114,6 +116,8 @@ class FakeBroker:
         self.events: list[tuple[str, BaseModel]] = []
         self.result_times: list[tuple[float, str]] = []
         self.closed = False
+        self.watchers: list[tuple[UUID, Callable[[bytes], None]]] = []  # R30: the task's status events
+        self.watch_fails = False
 
     async def get_job(self) -> FakeDelivery | None:
         self.log.append('get')
@@ -133,6 +137,19 @@ class FakeBroker:
 
     async def publish_event(self, event: BaseModel, routing_key: str) -> None:
         self.events.append((routing_key, event))
+
+    async def watch_task(self, task_id: UUID, job_id: UUID, on_event: Callable[[bytes], None]) -> None:
+        if self.watch_fails:
+            self.log.append('watch failed')
+            raise ConnectionError('the broker went away')
+        self.log.append('watch')
+        self.watchers.append((task_id, on_event))
+
+    def deliver_status(self, body: bytes | BaseModel) -> None:
+        """A status event on the task's routing key, to every watcher of its task (contracts R4)."""
+        raw = body.model_dump_json().encode() if isinstance(body, BaseModel) else body
+        for _, on_event in self.watchers:
+            on_event(raw)
 
     async def close(self) -> None:
         self.closed = True
@@ -201,9 +218,16 @@ class FakeS3:
 class FakeRunner:
     """Answers setup commands like a working git and make; `refs` maps a rev-parse candidate to its commit."""
 
-    def __init__(self, refs: Mapping[str, str] | None = None, delay_s: float = 0.0) -> None:
+    def __init__(
+        self,
+        refs: Mapping[str, str] | None = None,
+        delay_s: float = 0.0,
+        files: Mapping[str, str] | None = None,
+    ) -> None:
         self.refs = dict(refs if refs is not None else {'origin/master': COMMIT})
         self.delay_s = delay_s
+        self.files = dict(files or {})  # `git show <commit>:<path>` answers, R31
+        self.make_delay_s = 0.0  # a `make init` that takes this long (R30's cancel during the setup)
         self.calls: list[tuple[list[str], Path | None]] = []
         self.envs: list[Mapping[str, str] | None] = []  # each call's env, in the order of `calls`
         self.failing: set[str] = set()  # e.g. {'clone', 'make', 'config'}
@@ -224,6 +248,8 @@ class FakeRunner:
             self.log.append(' '.join(args[:2]))
         if args[:2] == ['git', 'clone'] and self.delay_s:
             await asyncio.sleep(self.delay_s)
+        if args[:2] == ['make', 'init'] and self.make_delay_s:
+            await asyncio.sleep(self.make_delay_s)
         name = args[1] if args[0] == 'git' else args[0]
         if name in self.failing:
             return CmdResult(1, '', f'{name} failed with gl-secret in the output')
@@ -235,6 +261,10 @@ class FakeRunner:
             if candidate in self.refs:
                 return CmdResult(0, self.refs[candidate] + '\n', '')
             return CmdResult(128, '', 'fatal: Needed a single revision')
+        elif args[:2] == ['git', 'show']:
+            if args[2] in self.files:
+                return CmdResult(0, self.files[args[2]], '')
+            return CmdResult(128, '', f"fatal: path '{args[2]}' does not exist")
         elif args[0] == 'claude':
             return CmdResult(0, '2.1.316 (Claude Code)\n', '')
         return CmdResult(0, '', '')
@@ -309,10 +339,11 @@ def recorded(tmp_path: Path) -> dict[str, Any]:
 
 
 def alive(pid: int) -> bool:
-    """Whether the process runs; a zombie (killed, not reaped yet) doesn't."""
+    """Whether the process runs; a zombie (killed, not reaped yet) doesn't, nor one reaped while its stat is read
+    (ESRCH)."""
     try:
         stat_line = Path(f'/proc/{pid}/stat').read_text()
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):
         return False
     return stat_line.rsplit(')', 1)[1].split()[0] != 'Z'
 
@@ -360,11 +391,14 @@ def paths(tmp_path: Path, catalog: Mapping[str, Any] | None = None) -> Paths:
     catalog_path.write_text(json.dumps({'mcpServers': dict(catalog or {})}))
     scratch = tmp_path / 'scratch'
     scratch.mkdir(exist_ok=True)
+    workspace_file = tmp_path / 'workspace.md'
+    workspace_file.write_text(WORKSPACE_TEXT)
     return Paths(
         work_root=tmp_path / 'work' / 'shibui',
         claude_home=tmp_path / 'home' / '.claude',
         mcp_catalog=catalog_path,
         scratch=scratch,
+        workspace_file=workspace_file,
     )
 
 

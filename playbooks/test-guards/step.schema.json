@@ -1,0 +1,6 @@
+{
+  "type": "object",
+  "properties": {"done": {"type": "boolean", "description": "Always true."}},
+  "required": ["done"],
+  "additionalProperties": false
+}

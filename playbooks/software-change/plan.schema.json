@@ -1,0 +1,24 @@
+{
+  "type": "object",
+  "properties": {
+    "summary": {"type": "string", "description": "The plan for Christian to approve, in prose (Markdown), the questions last."},
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "properties": {
+          "what": {"type": "string", "description": "What the step does."},
+          "files": {"type": "array", "items": {"type": "string"}, "description": "The files it creates or changes."},
+          "tests": {"type": "array", "items": {"type": "string"}, "description": "The tests that cover it."},
+          "proof": {"type": "string", "description": "The command or check that shows it works."}
+        },
+        "required": ["what", "files", "tests", "proof"],
+        "additionalProperties": false
+      }
+    },
+    "questions": {"type": "array", "items": {"type": "string"}, "description": "What must be answered before the implementation; empty when nothing is open."}
+  },
+  "required": ["summary", "steps", "questions"],
+  "additionalProperties": false
+}

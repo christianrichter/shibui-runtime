@@ -83,7 +83,17 @@ database. In M1 a dev tool started jobs and showed what they do; since M2 the or
   list holds against the commands it names, not against a job with Bash and a token (a `curl` to GitLab's API merges
   as well as `glab mr merge`), and the review job runs any Bash on untrusted diffs and needs no token. As D18 says, this
   is no boundary against a job that reads the worker's own `/proc/<pid>/environ`; it takes away the ready path
-  (Christian, Nov 3 2026; [contracts](contracts.md) D9).
+  (Christian, Nov 3 2026; [contracts](contracts.md) D9). `.env.docker`'s other secrets, its X API keys
+  (`X_CONSUMER_KEY`, `X_CONSUMER_SECRET`, `X_BEARER_TOKEN`, `X_ACCESS_TOKEN`, `X_ACCESS_TOKEN_SECRET`) and its email
+  server's password (`MCP_EMAIL_SERVER_PASSWORD`), which nothing in the factory reads, aren't dropped (D18 drops only
+  the worker's own variables) and reach every job, the review job included: an accepted risk for now (Christian, Nov 3
+  2026, in MR A's review).
+- **D23** (M3) The worker names its status queue (R30) `factory.worker.<the job's 8 hex digits>.<8 random hex digits>`
+  rather than leaving the name to the broker: aio-pika's robust channel declares a queue again by its name after a
+  reconnect, which a broker-named queue (`amq.gen-…`) can't be, and the management API shows whose queue it is, as the
+  API's own (api D12). A watch that fails (the broker refuses the declaration or the binding) is logged and the job
+  runs without its cancel, as a job whose cancel was missed does (orchestrator D17) (taken while implementing, by the
+  implementing session, Nov 3 2026).
 
 ## Requirements
 
@@ -261,9 +271,10 @@ database. In M1 a dev tool started jobs and showed what they do; since M2 the or
 ### M3: the cancel and the workspace rules
 
 - **R30** The cancel (D20): before it publishes `started` (R7), the worker declares on its connection an exclusive,
-  auto-delete queue named by the broker, binds it to `factory.events` with `task.<task id>.status` (contracts R4), and
-  consumes it; a reconnect declares and binds it again. A message that doesn't validate as the contracts' `Event` is
-  dropped. On a `TaskStatus` whose `state` is `cancelled`:
+  auto-delete queue of its own name (D23), binds it to `factory.events` with `task.<task id>.status` (contracts R4), and
+  consumes it; a reconnect declares and binds it again. A failure to declare or bind is logged, and the job runs
+  without its cancel (D23). A message that doesn't validate as the contracts' `Event` is dropped, and so is a
+  `TaskStatus` of another task. On a `TaskStatus` whose `state` is `cancelled`:
   - during the preparation (R9 to R13): the setup command that runs is killed with its process group (D19), Claude Code
     doesn't start, and the job fails with `cancelled`;
   - during the run: the worker stops it as at the limit (R18), and the outcome is R19's: `failed` with `cancelled`,
@@ -282,10 +293,10 @@ database. In M1 a dev tool started jobs and showed what they do; since M2 the or
   `workspace`, no file is written.
 - **R32** A job without credentials (D22): when the spec's `tools.credentials` is `false`, the worker makes R9's clone
   (a full one) and its checkout, and all of R31 (its clone, its `git show`, the file it writes), with the credentials,
-  then removes the credentials R4 wrote from the container's global git config, and only then runs `make init` and the
-  rest of the preparation, whose environment, like Claude Code's (R15, D18), lacks `GITLAB_TOKEN` and `GITHUB_TOKEN`:
-  the branch under review runs its Makefile without them. A failure to remove them fails the job with `setup`.
-  `context.json` records `credentials: false`.
+  then removes the credentials R4 wrote from the container's global git config and reads its `url.` keys back (a
+  token still there, or a removal or a read-back that fails, fails the job with `setup`), and only then runs `make
+  init` and the rest of the preparation, whose environment, like Claude Code's (R15, D18), lacks `GITLAB_TOKEN` and
+  `GITHUB_TOKEN`: the branch under review runs its Makefile without them. `context.json` records `credentials: false`.
 
 ### The dev tool (M1; replaced in M2)
 

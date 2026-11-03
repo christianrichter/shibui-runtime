@@ -18,6 +18,7 @@ from uuid import UUID
 from shibui_runtime.factory.store.base import JOB_COLUMNS
 from shibui_runtime.factory.store.base import MESSAGE_COLUMNS
 from shibui_runtime.factory.store.base import TASK_COLUMNS
+from shibui_runtime.factory.store.base import DecisionRow
 from shibui_runtime.factory.store.base import Effect
 from shibui_runtime.factory.store.base import JobRow
 from shibui_runtime.factory.store.base import MessageRow
@@ -36,6 +37,7 @@ class _Tables:
     messages: dict[UUID, MessageRow] = field(default_factory=dict)
     received: dict[UUID, ReceivedRow] = field(default_factory=dict)
     outbox: dict[UUID, OutboxRow] = field(default_factory=dict)
+    decisions: dict[UUID, DecisionRow] = field(default_factory=dict)
 
 
 def _set(row: Any, columns: frozenset[str], fields: dict[str, Any]) -> Any:
@@ -86,6 +88,11 @@ class MemoryTx:
         seq = row.status_seq
         self.t.tasks[task_id] = _set(row, TASK_COLUMNS, {'status_seq': seq + 1})
         return seq
+
+    async def due_tasks(self) -> list[TaskRow]:
+        rows = [r for r in self.t.tasks.values() if r.decision_due_at is not None]
+        rows.sort(key=lambda r: (r.decision_due_at, str(r.id)))
+        return [r.model_copy(deep=True) for r in rows]
 
     # --- jobs ---
 
@@ -158,6 +165,7 @@ class MemoryTx:
             raise ValueError(f'message {row.id} exists')
         if row.task_id not in self.t.tasks:
             raise ValueError(f'task {row.task_id} does not exist')
+        self._approves_a_job(row.approves_job_id)
         self.t.messages[row.id] = MessageRow.model_validate(scrub(row.model_dump()))
 
     async def get_message(self, message_id: UUID) -> MessageRow | None:
@@ -165,10 +173,34 @@ class MemoryTx:
         return row.model_copy(deep=True) if row else None
 
     async def update_message(self, message_id: UUID, **fields: Any) -> None:
-        self.t.messages[message_id] = _set(self.t.messages[message_id], MESSAGE_COLUMNS, fields)
+        row = _set(self.t.messages[message_id], MESSAGE_COLUMNS, fields)  # validated: an ID given as text is a UUID
+        if 'approves_job_id' in fields:
+            self._approves_a_job(row.approves_job_id)
+        self.t.messages[message_id] = row
+
+    def _approves_a_job(self, job_id: UUID | None) -> None:
+        if job_id is not None and job_id not in self.t.jobs:
+            raise ValueError(f'job {job_id} does not exist')  # 0002's foreign key (R19)
 
     async def messages_of_task(self, task_id: UUID) -> list[MessageRow]:
         rows = sorted((r for r in self.t.messages.values() if r.task_id == task_id), key=_order)
+        return [r.model_copy(deep=True) for r in rows]
+
+    # --- decisions ---
+
+    async def insert_decision(self, row: DecisionRow) -> None:
+        if row.id in self.t.decisions:
+            raise ValueError(f'decision {row.id} exists')
+        if row.task_id not in self.t.tasks:
+            raise ValueError(f'task {row.task_id} does not exist')
+        if row.job_id is not None and row.job_id not in self.t.jobs:
+            raise ValueError(f'job {row.job_id} does not exist')
+        if row.message_id is not None and row.message_id not in self.t.messages:
+            raise ValueError(f'message {row.message_id} does not exist')
+        self.t.decisions[row.id] = DecisionRow.model_validate(scrub(row.model_dump()))
+
+    async def decisions_of_task(self, task_id: UUID) -> list[DecisionRow]:
+        rows = sorted((r for r in self.t.decisions.values() if r.task_id == task_id), key=_order)
         return [r.model_copy(deep=True) for r in rows]
 
     # --- received ---
