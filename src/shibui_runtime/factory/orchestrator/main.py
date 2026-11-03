@@ -1,25 +1,41 @@
 """The orchestrator's start (R1) and its broker: the jobs with confirms (R20), the events without (R22), the commands
-and the results consumed with a prefetch of 1 each, and the connection's loss and return (R19a)."""
+and the results consumed with a prefetch of 1 each, and the connection's loss and return (R19a). From M3: the
+playbooks first, the two credentials of `FACTORY_ENV_FILE` (R40), the router's call (R32) and the workspace pin
+(R39)."""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import logging
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import aio_pika
 import aiormq
 from pydantic import BaseModel
+from pydantic import ValidationError
 
 from shibui_runtime.factory import contracts as c
+from shibui_runtime.factory.envfile import EnvFileError
+from shibui_runtime.factory.envfile import read_env_file
 from shibui_runtime.factory.orchestrator.core import Orchestrator
+from shibui_runtime.factory.orchestrator.workspace import TOKEN_VARIABLE
+from shibui_runtime.factory.orchestrator.workspace import pin_master
+from shibui_runtime.factory.playbooks import PLAYBOOKS_DIR
+from shibui_runtime.factory.playbooks import PlaybookError
+from shibui_runtime.factory.playbooks import load_playbooks
+from shibui_runtime.factory.router.call import TIMEOUT_S
+from shibui_runtime.factory.router.call import RouterCall
+from shibui_runtime.factory.router.call import claude_version
 from shibui_runtime.factory.topology import declare_durable_queue
 from shibui_runtime.factory.topology import declare_orchestrator_topology
 from shibui_runtime.factory.worker.broker import amqp_message
+from shibui_runtime.factory.worker.repo import Runner
 
 log = logging.getLogger(__name__)
 
@@ -27,18 +43,54 @@ EVENT_PUBLISH_TIMEOUT_S = 2.0
 JOB_CONFIRM_TIMEOUT_S = 30.0
 
 
+OAUTH_VARIABLE = 'CLAUDE_CODE_OAUTH_TOKEN'
+
+
 @dataclass(frozen=True)
 class Config:
+    """R1: the orchestrator's settings, from its environment."""
+
     database_url: str
     amqp_url: str
+    env_file: Path
     sweep_s: float = 30.0
+    playbooks_dir: Path = PLAYBOOKS_DIR
+    workspace_rules: str | None = None  # R39: unset until Christian's split exists (D20)
+    linear_keys: tuple[str, ...] = ('GAM',)  # R36
+    router_timeout_s: float = TIMEOUT_S  # R32
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> Config:
-        missing = [name for name in ('DATABASE_URL', 'AMQP_URL') if not env.get(name)]
+        missing = [name for name in ('DATABASE_URL', 'AMQP_URL', 'FACTORY_ENV_FILE') if not env.get(name)]
         if missing:
             raise SystemExit(f'missing configuration: {", ".join(missing)}')
-        return cls(env['DATABASE_URL'], env['AMQP_URL'], float(env.get('FACTORY_SWEEP_S') or 30))
+        rules = env.get('FACTORY_WORKSPACE_RULES') or None
+        if rules is not None:
+            try:  # the path a job spec carries (contracts D8): checked at start, not in every task
+                c.Workspace(commit='0' * 40, path=rules)
+            except ValidationError:
+                raise SystemExit(f'FACTORY_WORKSPACE_RULES is not a relative path in shibuihq: {rules!r}') from None
+        keys = tuple(k.strip() for k in (env.get('FACTORY_LINEAR_KEYS') or 'GAM').split(',') if k.strip())
+        return cls(
+            database_url=env['DATABASE_URL'],
+            amqp_url=env['AMQP_URL'],
+            env_file=Path(env['FACTORY_ENV_FILE']),
+            sweep_s=float(env.get('FACTORY_SWEEP_S') or 30),
+            playbooks_dir=Path(env.get('FACTORY_PLAYBOOKS_DIR') or PLAYBOOKS_DIR),
+            workspace_rules=rules,
+            linear_keys=keys or ('GAM',),
+            router_timeout_s=float(env.get('FACTORY_ROUTER_TIMEOUT_S') or TIMEOUT_S),
+        )
+
+
+def credentials(config: Config) -> dict[str, str]:
+    """R40: `CLAUDE_CODE_OAUTH_TOKEN`, required, and `GITHUB_TOKEN`, required when FACTORY_WORKSPACE_RULES is set;
+    nothing else of the file. Neither is logged."""
+    required = [OAUTH_VARIABLE, *([TOKEN_VARIABLE] if config.workspace_rules else [])]
+    try:
+        return read_env_file(config.env_file, required)
+    except EnvFileError as e:
+        raise SystemExit(str(e)) from None
 
 
 class AmqpPublisher:
@@ -144,17 +196,51 @@ def watch_connection(
 async def run(env: Mapping[str, str] | None = None) -> None:
     from shibui_runtime.factory.store.postgres import PgStore
 
-    config = Config.from_env(os.environ if env is None else env)
+    environ = os.environ if env is None else env
+    config = Config.from_env(environ)
+    try:
+        playbooks = load_playbooks(config.playbooks_dir)  # R1: loaded and checked before anything else
+    except PlaybookError as e:
+        raise SystemExit(f'a playbook fails its checks: {e}') from None
+    secrets = credentials(config)
+    path = environ.get('PATH', '/usr/bin:/bin')
+    call = RouterCall(
+        oauth_token=secrets[OAUTH_VARIABLE],
+        onboarding=Path.home() / '.claude.json',  # the image's docker/claude.json (R32)
+        path=path,
+        timeout_s=config.router_timeout_s,
+    )
+    version = await claude_version(path=path)  # R26
+    pin = None
+    if config.workspace_rules is not None:
+        pin = functools.partial(pin_master, Runner(), secrets[TOKEN_VARIABLE], str(Path.home()), path)
+    log.info(
+        'playbooks %s from %s; Claude Code %s; workspace rules %s',
+        ', '.join(sorted(playbooks)),
+        config.playbooks_dir,
+        version,
+        config.workspace_rules or 'unset',
+    )
     store = await PgStore.connect(config.database_url)  # store R4: the migrations first
     try:
         connection = await aio_pika.connect_robust(config.amqp_url, timeout=30)
         publisher = AmqpPublisher(connection)
         await publisher.setup()
-        orchestrator = Orchestrator(store, publisher)
+        orchestrator = Orchestrator(
+            store,
+            publisher,
+            playbooks=playbooks,
+            call=call,
+            claude_version=version,
+            linear_keys=config.linear_keys,
+            workspace_rules=config.workspace_rules,
+            pin=pin,
+        )
         watch_connection(connection, publisher, orchestrator)
         await orchestrator.start()
         await publisher.consume(orchestrator)
         log.info('consuming %s and %s, a sweep every %.0f s', c.COMMANDS_QUEUE, c.RESULTS_QUEUE, config.sweep_s)
+        await orchestrator.take_due()  # R1, R38: after the unpublished jobs, the decisions due
         while True:
             await asyncio.sleep(config.sweep_s)
             await orchestrator.tick()

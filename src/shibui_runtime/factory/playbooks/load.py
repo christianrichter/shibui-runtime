@@ -34,6 +34,7 @@ from shibui_runtime.factory import contracts as c
 PLAYBOOKS_DIR = Path('/home/richter/factory/playbooks')
 MAX_TIMEOUT_S = 10_800  # R3, R5: a job's time limit, at most 3 hours (api D7)
 DEFAULT_ROUTER_MODEL = 'claude-haiku-5-5'  # R2
+DEFAULT_PLAYBOOK = 'question'  # R1: FACTORY_DEFAULT_PLAYBOOK's default, the API's setting (api R4)
 
 _NAME = re.compile(r'^[a-z0-9][a-z0-9-]*$')  # R1: as the contracts' pool names
 _SCHEMA_SUFFIX = '.schema.json'

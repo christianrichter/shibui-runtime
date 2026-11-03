@@ -1,5 +1,5 @@
-"""The API (docs/specs/api.md A1 to A6): requests through httpx's ASGI transport, the event streams through uvicorn on
-127.0.0.1:0, with the in-memory store, a fake broker and a stubbed management API."""
+"""The API (docs/specs/api.md A1 to A7): requests through httpx's ASGI transport, the event streams through uvicorn on
+127.0.0.1:0, with the in-memory store, a fake broker, a stubbed management API and the checkout's playbooks."""
 
 from __future__ import annotations
 
@@ -29,6 +29,7 @@ from shibui_runtime.factory.api.events import Stream
 from shibui_runtime.factory.api.main import SHUTDOWN_S
 from shibui_runtime.factory.api.outbox import Outbox
 from shibui_runtime.factory.management import ManagementClient
+from shibui_runtime.factory.playbooks import load_playbooks
 from shibui_runtime.factory.store import MemoryStore
 from shibui_runtime.factory.store import OutboxRow
 from shibui_runtime.factory.store import StoreUnavailableError
@@ -36,11 +37,15 @@ from tests.factory_http import Events
 from tests.factory_http import serve
 from tests.factory_rows import TEMPLATE
 from tests.factory_rows import Clock
+from tests.factory_rows import decision_row
 from tests.factory_rows import job_row
+from tests.factory_rows import message_row
 from tests.factory_rows import outbox_row
 from tests.factory_rows import task_row
 
 ROOT = Path(__file__).resolve().parents[1]
+BOOKS = load_playbooks(ROOT / 'playbooks')
+JOB = TEMPLATE | {'playbook': 'job'}  # M2's template, through the playbook that runs a task's template (api R4)
 M1_I1_JOB: dict[str, Any] = {  # local_state/factory-design/mr-b/jobs/i1-new.json, M1's I1 (api's stops)
     'repo': 'runtime',
     'ref': 'master',
@@ -102,7 +107,7 @@ class Management:
 
 
 class Api:
-    def __init__(self) -> None:
+    def __init__(self, default_playbook: str = 'question') -> None:
         self.log: list[str] = []
         self.store = MemoryStore()
         self.store.log = self.log
@@ -115,7 +120,8 @@ class Api:
         )
         self.outbox = Outbox(self.store, self.broker, self.clock)
         self.app = create_app(
-            Deps(self.store, self.broker, self.hub, self.management, self.outbox, self.clock), start_outbox=False
+            Deps(self.store, self.broker, self.hub, self.management, self.outbox, self.clock, BOOKS, default_playbook),
+            start_outbox=False,
         )
         self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url='http://api')
 
@@ -125,9 +131,17 @@ class Api:
             await tx.insert_task(row)
         return row.id
 
-    async def job(self, task_id: UUID, **fields: Any) -> None:
+    async def job(self, task_id: UUID, **fields: Any) -> UUID:
+        row = job_row(task_id, self.clock(), **fields)
         async with self.store.transaction() as tx:
-            await tx.insert_job(job_row(task_id, self.clock(), **fields))
+            await tx.insert_job(row)
+        return row.id
+
+    async def message(self, task_id: UUID, **fields: Any) -> UUID:
+        row = message_row(task_id, self.clock(), **fields)
+        async with self.store.transaction() as tx:
+            await tx.insert_message(row)
+        return row.id
 
     async def outbox_rows(self) -> list[OutboxRow]:
         async with self.store.transaction() as tx:
@@ -143,14 +157,20 @@ async def api() -> Api:
 
 
 async def test_a_valid_template_gives_201_and_one_transaction(api: Api) -> None:
-    response = await api.client.post('/tasks', json=TEMPLATE | {'source': 'tui'})
+    response = await api.client.post('/tasks', json=JOB | {'source': 'tui'})
     assert response.status_code == 201
     task_id = UUID(response.json()['id'])
     assert api.log == ['commit']  # the task, its message and its command together (store R13)
     async with api.store.transaction() as tx:
         task = await tx.get_task(task_id)
         assert task is not None
-        assert (task.state, task.repo, task.ref, task.source) == ('running', 'runtime', 'master', 'tui')
+        assert (task.state, task.repo, task.ref, task.source, task.playbook) == (
+            'running',
+            'runtime',
+            'master',
+            'tui',
+            'job',
+        )
         assert task.template['prompt'] == TEMPLATE['prompt']
         [message] = await tx.messages_of_task(task_id)
         assert (message.kind, message.text, message.source) == ('prompt', TEMPLATE['prompt'], 'tui')
@@ -160,7 +180,7 @@ async def test_a_valid_template_gives_201_and_one_transaction(api: Api) -> None:
 
 
 async def test_m1s_job_spec_serves_as_a_template(api: Api) -> None:
-    response = await api.client.post('/tasks', json=M1_I1_JOB)
+    response = await api.client.post('/tasks', json=M1_I1_JOB | {'playbook': 'job'})
     assert response.status_code == 201
     async with api.store.transaction() as tx:
         task = await tx.get_task(UUID(response.json()['id']))
@@ -180,7 +200,7 @@ async def test_m1s_job_spec_serves_as_a_template(api: Api) -> None:
     ],
 )
 async def test_each_check_gives_422(api: Api, change: dict[str, Any], reason: str) -> None:
-    response = await api.client.post('/tasks', json=TEMPLATE | change)
+    response = await api.client.post('/tasks', json=JOB | change)
     assert response.status_code == 422
     assert reason in response.json()['detail']
     assert api.log == []
@@ -191,11 +211,11 @@ async def test_each_check_gives_422(api: Api, change: dict[str, Any], reason: st
     [{'tools': {'permission_mode': 'bypassPermissions'}}, {'ref': '--upload-pack=x'}, {'limits': {'timeout_s': 0}}],
 )
 async def test_the_contracts_models_validate_the_template(api: Api, change: dict[str, Any]) -> None:
-    assert (await api.client.post('/tasks', json=TEMPLATE | change)).status_code == 422
+    assert (await api.client.post('/tasks', json=JOB | change)).status_code == 422
 
 
 async def test_a_timeout_of_three_hours_is_taken(api: Api) -> None:
-    response = await api.client.post('/tasks', json=TEMPLATE | {'limits': {'timeout_s': 10_800}})
+    response = await api.client.post('/tasks', json=JOB | {'limits': {'timeout_s': 10_800}})
     assert response.status_code == 201
 
 
@@ -248,20 +268,15 @@ async def test_a_reply_that_makes_a_spec_above_1_mib_gives_422(api: Api) -> None
 
 
 @pytest.mark.parametrize(('state', 'status'), [('running', 202), ('waiting', 202), ('done', 202), ('cancelled', 409)])
-async def test_approvals_and_cancels_for_each_task_state(api: Api, state: str, status: int) -> None:
+async def test_cancels_for_each_task_state(api: Api, state: str, status: int) -> None:
     task_id = await api.task(state=state)
-    approval = await api.client.post(f'/tasks/{task_id}/approvals', json={'approved': False, 'text': 'not yet'})
-    assert approval.status_code == status
     cancel = await api.client.post(f'/tasks/{task_id}/cancel', json={'reason': 'not needed'})
     assert cancel.status_code == status
     if status == 202:
-        types = [row.type for row in await api.outbox_rows()]
-        assert types == ['approval', 'cancel']
-        approved = c.Approval.model_validate((await api.outbox_rows())[0].body)
-        assert approved.approved is False
+        assert [row.type for row in await api.outbox_rows()] == ['cancel']
         async with api.store.transaction() as tx:
             kinds = [(m.kind, m.text, m.approved) for m in await tx.messages_of_task(task_id)]
-        assert kinds == [('approval', 'not yet', False), ('cancel', 'not needed', None)]
+        assert kinds == [('cancel', 'not needed', None)]
 
 
 async def test_texts_above_64_kib_give_422(api: Api) -> None:
@@ -351,7 +366,7 @@ async def test_a_failed_publish_holds_back_its_tasks_later_commands_only(api: Ap
 
 
 async def test_what_is_left_goes_out_at_start(api: Api) -> None:
-    await api.client.post('/tasks', json=TEMPLATE)
+    await api.client.post('/tasks', json=JOB)
     runner = asyncio.create_task(api.outbox.run())
     try:
         for _ in range(100):
@@ -369,7 +384,7 @@ async def test_a_new_command_wakes_the_outbox() -> None:
     runner = asyncio.create_task(api.outbox.run())
     try:
         await asyncio.sleep(0.05)
-        await api.client.post('/tasks', json=TEMPLATE)
+        await api.client.post('/tasks', json=JOB)
         for _ in range(100):
             if api.broker.published:
                 break
@@ -637,6 +652,22 @@ def test_the_api_and_the_orchestrator_services() -> None:
     assert services['postgres']['volumes'] == ['factory-pgdata:/var/lib/postgresql/data']
 
 
+def test_the_orchestrators_m3_part_of_compose() -> None:
+    """orchestrator R23, D19, D20: `init: true`; the checkout's `.env.docker` mounted read-only at its host path, which
+    FACTORY_ENV_FILE names (R40), and no env_file; FACTORY_LINEAR_KEYS=GAM; FACTORY_WORKSPACE_RULES unset until
+    Christian's split of shibuihq's WORKSPACE.md exists."""
+    service = compose()['services']['orchestrator']
+    assert service['init'] is True
+    assert 'env_file' not in service
+    env = dict(item.split('=', 1) for item in service['environment'])
+    assert env['FACTORY_LINEAR_KEYS'] == 'GAM'
+    assert 'FACTORY_WORKSPACE_RULES' not in env
+    [mount] = service['volumes']
+    source, target, mode = mount.split(':')
+    assert (source, mode) == ('../.env.docker', 'ro')
+    assert target == env['FACTORY_ENV_FILE'] == '/home/richter/work/shibui/runtime/.env.docker'  # its host path
+
+
 def test_the_project_its_containers_and_volumes_have_fixed_names() -> None:
     """R22, D13: the names come from the file, not from its directory (`docker`); RabbitMQ's fixed hostname lets a
     recreated container find its queues, and its named volume keeps them across a `down`."""
@@ -654,3 +685,189 @@ def test_the_project_its_containers_and_volumes_have_fixed_names() -> None:
     }
     assert services['rabbitmq']['hostname'] == 'rabbitmq'
     assert services['rabbitmq']['volumes'] == ['factory-rabbitmq:/var/lib/rabbitmq']
+
+
+# --- A7 (M3): a task's playbook, the approvals, the decisions (R4 to R10, R23) ---
+
+
+async def test_a_question_task_with_a_repo_and_a_prompt_and_as_the_default(api: Api) -> None:
+    """R4 to R6: the task, its first message and its TaskCreated in one transaction, as for `job`."""
+    for body in (
+        {'repo': 'runtime', 'prompt': 'What does the starter do?'},
+        {'playbook': 'question', 'repo': 'runtime', 'prompt': 'Why?'},
+    ):
+        response = await api.client.post('/tasks', json=body | {'ref': 'm3', 'source': 'tui'})
+        assert response.status_code == 201, response.text
+        task_id = UUID(response.json()['id'])
+        async with api.store.transaction() as tx:
+            task = await tx.get_task(task_id)
+            assert task is not None
+            assert (task.playbook, task.template, task.ref, task.state) == ('question', None, 'm3', 'running')
+            [message] = await tx.messages_of_task(task_id)
+            assert (message.kind, message.text, message.source) == ('prompt', body['prompt'], 'tui')
+        [row] = [r for r in await api.outbox_rows() if r.task_id == task_id]
+        command = c.TaskCreated.model_validate(row.body)
+        assert (row.type, command.task_id, command.source) == ('task_created', task_id, 'tui')
+
+
+async def test_the_default_playbook_is_a_setting() -> None:
+    api = Api(default_playbook='test-flow')
+    response = await api.client.post('/tasks', json={'repo': 'runtime', 'prompt': 'Count.'})
+    assert response.status_code == 201
+    async with api.store.transaction() as tx:
+        task = await tx.get_task(UUID(response.json()['id']))
+    assert task is not None
+    assert task.playbook == 'test-flow'
+
+
+@pytest.mark.parametrize(
+    ('body', 'reason'),
+    [
+        ({'playbook': 'deploy'}, "no playbook 'deploy': the API loaded job, question, software-change"),
+        ({'model': 'claude-opus-5-5'}, "playbook question declares its templates: model is a job template's field"),
+        ({'result_schema': {'type': 'object'}, 'limits': {'timeout_s': 60}}, 'result_schema, limits is a job'),
+        ({'prompt': 'ä' * (32 * 1024 + 1)}, 'the prompt is above 64 KiB of UTF-8'),
+        ({'repo': 'elsewhere'}, 'is not one the worker knows'),
+        ({'playbook': 'job', 'result_schema': None}, 'the job template does not validate'),
+    ],
+)
+async def test_the_playbook_checks_give_422(api: Api, body: dict[str, Any], reason: str) -> None:
+    response = await api.client.post('/tasks', json={'repo': 'runtime', 'prompt': 'Why?'} | body)
+    assert response.status_code == 422
+    assert reason in response.json()['detail']
+    assert api.log == []
+
+
+async def test_a_reply_above_64_kib_to_a_playbook_task_gives_422(api: Api) -> None:
+    task_id = await api.task(state='done', playbook='question', template=None)
+    big = await api.client.post(f'/tasks/{task_id}/messages', json={'text': 'ä' * (32 * 1024 + 1)})
+    assert big.status_code == 422
+    assert 'the reply is above 64 KiB' in big.json()['detail']
+    assert (await api.client.post(f'/tasks/{task_id}/messages', json={'text': 'a' * (64 * 1024)})).status_code == 202
+
+
+async def waiting_on(api: Api, approves: bool = True, **task: Any) -> tuple[UUID, UUID]:
+    """A waiting task whose newest question names a job, or none."""
+    task_id = await api.task(state='waiting', playbook='test-flow', template=None, **task)
+    job_id = await api.job(task_id, template='count', state='finished')
+    await api.message(task_id, kind='question', text='Approve?', source='factory', approves_job_id=job_id)
+    if not approves:
+        await api.message(task_id, kind='question', text='What now?', source='factory')
+    return task_id, job_id
+
+
+async def test_an_approval_of_a_question_that_names_a_job(api: Api) -> None:
+    task_id, _job_id = await waiting_on(api)
+    api.log.clear()
+    response = await api.client.post(f'/tasks/{task_id}/approvals', json={'approved': False, 'text': 'not yet'})
+    assert response.status_code == 202
+    assert api.log == ['commit']
+    [row] = await api.outbox_rows()
+    command = c.Approval.model_validate(row.body)
+    assert (command.approved, command.user_message_id) == (False, UUID(response.json()['id']))
+    async with api.store.transaction() as tx:
+        message = await tx.get_message(command.user_message_id)
+    assert message is not None
+    assert (message.kind, message.text, message.approved) == ('approval', 'not yet', False)
+
+
+@pytest.mark.parametrize(
+    ('state', 'jobs', 'approves', 'detail'),
+    [
+        ('running', [], True, 'is running: an approval answers a question it waits on'),
+        ('done', [], True, 'is done'),
+        ('cancelled', [], True, 'is cancelled'),
+        ('waiting', [{'state': 'queued'}], True, 'is queued or running'),
+        ('waiting', [{'state': 'finished', 'second_worker': 'w2'}], True, 'second run'),
+        ('waiting', [], False, 'names no job to approve: reply to it instead'),
+    ],
+)
+async def test_an_approval_is_refused(
+    api: Api, state: str, jobs: list[dict[str, Any]], approves: bool, detail: str
+) -> None:
+    """R10, D15: 409 unless the task waits with nothing running and its newest question names a job; the detail of
+    one that names none says to reply instead, also while an older question named one."""
+    task_id, _ = await waiting_on(api, approves=approves)
+    async with api.store.transaction() as tx:
+        await tx.update_task(task_id, state=state)
+    for fields in jobs:
+        await api.job(task_id, **fields)
+    response = await api.client.post(f'/tasks/{task_id}/approvals', json={'approved': True})
+    assert response.status_code == 409
+    assert detail in response.json()['detail']
+    assert await api.outbox_rows() == []
+
+
+async def test_the_timeline_and_the_decisions(api: Api) -> None:
+    """R7, R8, R23 (M3): the playbook, the spec, the workspace, the jobs' templates and params, the messages'
+    `taken_at` and `approves_job_id`, the decisions without and with their inputs."""
+    workspace = {'commit': 'a' * 40, 'path': 'rules/shared.md'}
+    task_id = await api.task(state='waiting', playbook='test-guards', template=None, spec='S', workspace=workspace)
+    job_id = await api.job(task_id, template='mr', state='finished', params={'title': 'T'}, result={'mr_title': 'T'})
+    question_id = await api.message(task_id, kind='question', text='Approve?', source='factory', approves_job_id=job_id)
+    await api.message(task_id, kind='approval', approved=True, approves_job_id=job_id, taken_at=api.clock())
+    async with api.store.transaction() as tx:
+        await tx.insert_decision(
+            decision_row(
+                task_id,
+                api.clock(),
+                action='start_job',
+                reason='rule 1',
+                output={'action': 'start_job', 'reason': 'rule 1', 'template': 'mr'},
+                job_id=job_id,
+                cost_usd=0.001,
+            )
+        )
+        await tx.insert_decision(
+            decision_row(
+                task_id, api.clock(), call=2, failure='stopped', verdict='call: stopped', message_id=question_id
+            )
+        )
+    [summary] = (await api.client.get('/tasks')).json()
+    assert summary['playbook'] == 'test-guards'
+    detail = (await api.client.get(f'/tasks/{task_id}')).json()
+    assert (detail['playbook'], detail['spec'], detail['workspace']) == ('test-guards', 'S', workspace)
+    [job] = detail['jobs']
+    assert (job['template'], job['params']) == ('mr', {'title': 'T'})
+    question, approval = detail['messages']
+    assert (question['approves_job_id'], question['taken_at']) == (str(job_id), None)
+    assert (approval['approves_job_id'], approval['taken_at'] is not None) == (str(job_id), True)
+    first, second = detail['decisions']
+    assert (first['call'], first['action'], first['template'], first['verdict'], first['job_id']) == (
+        1,
+        'start_job',
+        'mr',
+        'ok',
+        str(job_id),
+    )
+    assert (first['model'], first['cost_usd'], first['claude_version']) == ('claude-haiku-5-5', 0.001, '2.1.316')
+    assert (second['action'], second['template'], second['message_id']) == (None, None, str(question_id))
+    assert 'input' not in first
+    assert 'output' not in first
+    full = (await api.client.get(f'/tasks/{task_id}/decisions')).json()
+    assert [d['call'] for d in full] == [1, 2]
+    assert full[0]['input'] == {'task': {'id': str(task_id)}}
+    assert full[0]['output']['template'] == 'mr'
+    assert (full[1]['failure'], full[1]['output']) == ('stopped', None)
+    assert (full[0]['playbook_version'], full[0]['frame_version']) == ('a' * 64, 'b' * 64)
+    assert (await api.client.get(f'/tasks/{uuid4()}/decisions')).status_code == 404
+
+
+def test_the_apis_start_refuses_a_bad_playbook_or_default(tmp_path: Path) -> None:
+    """R2 (M3): a playbook that fails its checks, or a default that names none, exits."""
+    from shibui_runtime.factory.api.main import Config
+    from shibui_runtime.factory.api.main import playbooks_of
+
+    env = {'DATABASE_URL': 'postgresql://x', 'AMQP_URL': 'amqp://x', 'RABBITMQ_MANAGEMENT_URL': 'http://x'}
+    config = Config.from_env(env | {'FACTORY_PLAYBOOKS_DIR': str(ROOT / 'playbooks')})
+    assert config.default_playbook == 'question'
+    assert sorted(playbooks_of(config)) == sorted(BOOKS)
+    with pytest.raises(SystemExit, match="FACTORY_DEFAULT_PLAYBOOK names 'deploy'"):
+        playbooks_of(
+            Config.from_env(
+                env | {'FACTORY_PLAYBOOKS_DIR': str(ROOT / 'playbooks'), 'FACTORY_DEFAULT_PLAYBOOK': 'deploy'}
+            )
+        )
+    (tmp_path / 'bad').mkdir()
+    with pytest.raises(SystemExit, match='a playbook fails its checks'):
+        playbooks_of(Config.from_env(env | {'FACTORY_PLAYBOOKS_DIR': str(tmp_path)}))

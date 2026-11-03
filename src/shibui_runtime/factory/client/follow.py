@@ -9,6 +9,7 @@ import json
 import sys
 from collections.abc import Awaitable
 from collections.abc import Callable
+from datetime import UTC
 from datetime import datetime
 from typing import Any
 from typing import TextIO
@@ -178,53 +179,121 @@ async def follow(
         await sleep(reconnect_s)
 
 
+def _when(value: str | None) -> datetime:
+    return datetime.fromisoformat(value) if value else datetime.min.replace(tzinfo=UTC)
+
+
 def show_lines(task: dict[str, Any]) -> list[str]:
-    """`srt show` (clients R2): the timeline, each job with its two sessions labelled."""
+    """`srt show` (clients R2): the timeline, each job with its two sessions labelled; M3: the playbook, the phase and
+    the spec, each job's template, the job a message approves, and the decisions in order among the jobs and the
+    messages."""
     lines = [
         f'task {task["id"]}',
         f'  {task["state"]}, {task["repo"]}@{task["ref"]}, ${task["cost_usd"]:.4f}, from {task["source"]}, '
         f'created {task["created_at"]}',
     ]
+    if task.get('playbook'):
+        lines.append(f'  playbook {task["playbook"]}, phase {task.get("phase") or "-"}')
+    if task.get('workspace'):
+        workspace = task['workspace']
+        lines.append(f'  workspace rules: shibuihq {str(workspace.get("commit"))[:12]} {workspace.get("path")}')
     if task.get('question'):
         lines.append(f'  question: {task["question"]}')
-    for job in task.get('jobs', []):
-        lines.append(f'job {job["id"]} attempt {job["attempt"]}: {job["state"]}')
-        lines.append(f'  writes session {job.get("session_id") or "-"}')
-        lines.append(f'  reported session {job.get("reported_session_id") or "- (none)"}')
-        if job.get('resumes_job_id'):
-            lines.append(f'  resumes job {job["resumes_job_id"]}')
-        if job.get('worker'):
-            lines.append(f'  worker {job["worker"]}, Claude Code {job.get("claude_version") or "-"}')
-        if job.get('second_worker'):
-            ended = 'ended' if job.get('second_run_ended') else 'still going'
-            lines.append(f'  started twice: second worker {job["second_worker"]}, {ended}')
-        times = ', '.join(
-            f'{name} {clock(job.get(key))}'
-            for name, key in (('started', 'started_at'), ('ended', 'ended_at'), ('lease', 'lease_until'))
-            if job.get(key)
-        )
-        if times:
-            lines.append(f'  {times}')
-        if job.get('cost_usd') is not None:
-            # a `failed` carries a cost but no turns and no duration (contracts' JobFailed): none are shown, not 0
-            parts = [f'${job["cost_usd"]:.4f}']
-            if job.get('num_turns') is not None:
-                parts.append(f'{job["num_turns"]} turns')
-            if job.get('duration_s') is not None:
-                parts.append(f'{job["duration_s"]:.0f} s')
-            lines.append('  ' + ', '.join(parts))
-        if job.get('result') is not None:
-            lines.append('  result:')
-            lines += ['    ' + line for line in json.dumps(job['result'], indent=2).splitlines()]
-        if job.get('failure_reason'):
-            lines.append(f'  failure: {job["failure_reason"]}')
-            lines += ['    ' + line for line in (job.get('failure_detail') or '').splitlines()]
-        for warning in job.get('warnings') or []:
-            lines.append(f'  warning: {warning}')
-    for message in task.get('messages', []):
-        flags = ' (refused)' if message.get('refused') else ''
-        if message.get('job_id'):
-            flags += f' -> job {short(message["job_id"])}'
-        lines.append(f'{message["kind"]} from {message["source"]} at {clock(message["created_at"])}{flags}:')
-        lines += ['  ' + line for line in (message.get('text') or '').splitlines()]
+    if task.get('spec'):
+        lines.append('  spec:')
+        lines += ['    ' + line for line in task['spec'].splitlines()]
+    jobs = task.get('jobs', [])
+    messages = task.get('messages', [])
+    templates = {job['id']: job.get('template') for job in jobs}
+    # In time; at a tie the job, then the message, then the decision. A decision goes right before the job or the
+    # question it led to, which the orchestrator writes first, in the decision's own transaction (orchestrator R34).
+    entries: list[tuple[tuple[datetime, int, int], int, dict[str, Any]]] = []
+    entries += [((_when(job.get('created_at')), 0, 1), 0, job) for job in jobs]
+    entries += [((_when(m.get('created_at')), 1, 1), 1, m) for m in messages]
+    places = {str(entry['id']): key[:2] for key, _, entry in entries if entry.get('id')}
+    for d in task.get('decisions') or []:
+        led = [places[str(d[k])] for k in ('job_id', 'message_id') if d.get(k) and str(d[k]) in places]
+        entries.append(((led[0][0], led[0][1], 0) if led else (_when(d.get('created_at')), 2, 0), 2, d))
+    for _, kind, entry in sorted(entries, key=lambda e: e[0]):
+        if kind == 0:
+            lines += _job_lines(entry)
+        elif kind == 1:
+            lines += _message_lines(entry, templates)
+        else:
+            lines += _decision_lines(entry)
+    return lines
+
+
+def _approves(job_id: str | None, templates: dict[str, Any]) -> str:
+    if not job_id:
+        return ''
+    template = templates.get(job_id)
+    return f' (approves {template + " " if template else ""}job {short(job_id)})'
+
+
+def _message_lines(message: dict[str, Any], templates: dict[str, Any]) -> list[str]:
+    flags = ' (refused)' if message.get('refused') else ''
+    flags += _approves(message.get('approves_job_id'), templates)
+    if message.get('job_id'):
+        flags += f' -> job {short(message["job_id"])}'
+    lines = [f'{message["kind"]} from {message["source"]} at {clock(message["created_at"])}{flags}:']
+    return lines + ['  ' + line for line in (message.get('text') or '').splitlines()]
+
+
+def _decision_lines(decision: dict[str, Any]) -> list[str]:
+    """M3: a router call: its action and template, the reason, the guards' verdict and the cost."""
+    action = decision.get('action') or 'no decision'
+    if decision.get('template'):
+        action += f' {decision["template"]}'
+    cost = f', ${decision["cost_usd"]:.4f}' if decision.get('cost_usd') is not None else ''
+    led = ''
+    if decision.get('job_id'):
+        led = f' -> job {short(decision["job_id"])}'
+    elif decision.get('message_id'):
+        led = ' -> question'
+    lines = [f'decision (call {decision["call"]}) at {clock(decision["created_at"])}: {action}{led}']
+    lines.append(f'  verdict {decision["verdict"]}{cost}')
+    if decision.get('reason'):
+        lines += ['  reason: ' + line for line in decision['reason'].splitlines()[:1]]
+        lines += ['    ' + line for line in decision['reason'].splitlines()[1:]]
+    return lines
+
+
+def _job_lines(job: dict[str, Any]) -> list[str]:
+    template = f' ({job["template"]})' if job.get('template') else ''
+    lines = [f'job {job["id"]}{template} attempt {job["attempt"]}: {job["state"]}']
+    if job.get('params'):
+        lines.append(f'  params {json.dumps(job["params"])}')
+    lines.append(f'  writes session {job.get("session_id") or "-"}')
+    lines.append(f'  reported session {job.get("reported_session_id") or "- (none)"}')
+    if job.get('resumes_job_id'):
+        lines.append(f'  resumes job {job["resumes_job_id"]}')
+    if job.get('worker'):
+        lines.append(f'  worker {job["worker"]}, Claude Code {job.get("claude_version") or "-"}')
+    if job.get('second_worker'):
+        ended = 'ended' if job.get('second_run_ended') else 'still going'
+        lines.append(f'  started twice: second worker {job["second_worker"]}, {ended}')
+    times = ', '.join(
+        f'{name} {clock(job.get(key))}'
+        for name, key in (('started', 'started_at'), ('ended', 'ended_at'), ('lease', 'lease_until'))
+        if job.get(key)
+    )
+    if times:
+        lines.append(f'  {times}')
+    if job.get('cost_usd') is not None:
+        # a `failed` carries a cost but no turns and no duration (contracts' JobFailed): none are shown, not 0
+        parts = [f'${job["cost_usd"]:.4f}']
+        if job.get('num_turns') is not None:
+            parts.append(f'{job["num_turns"]} turns')
+        if job.get('duration_s') is not None:
+            parts.append(f'{job["duration_s"]:.0f} s')
+        lines.append('  ' + ', '.join(parts))
+    if job.get('result') is not None:
+        lines.append('  result:')
+        lines += ['    ' + line for line in json.dumps(job['result'], indent=2).splitlines()]
+    if job.get('failure_reason'):
+        lines.append(f'  failure: {job["failure_reason"]}')
+        lines += ['    ' + line for line in (job.get('failure_detail') or '').splitlines()]
+    for warning in job.get('warnings') or []:
+        lines.append(f'  warning: {warning}')
     return lines

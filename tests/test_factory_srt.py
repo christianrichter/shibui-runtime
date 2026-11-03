@@ -1,5 +1,5 @@
-"""`srt` (docs/specs/clients.md A1, A2, A4): each command's requests, output and exit code, against a fake API on
-httpx's mock transport."""
+"""`srt` (docs/specs/clients.md A1, A2, A5): each command's requests, output and exit code, against a fake API on
+httpx's mock transport; `srt replay` with a stub `claude` (tests/factory_router.py)."""
 
 from __future__ import annotations
 
@@ -18,12 +18,8 @@ import httpx
 import pytest
 
 from shibui_runtime.factory import contracts as c
-from shibui_runtime.factory.api.app import check_template
-from shibui_runtime.factory.api.models import NewTask
 from shibui_runtime.factory.client import cli
 from shibui_runtime.factory.client.api import ApiClient
-from shibui_runtime.factory.client.template import default_template
-from shibui_runtime.factory.template import JobTemplate
 
 NOW = datetime.now(UTC)
 TASK = UUID('abcd1234-0000-4000-8000-000000000001')
@@ -117,6 +113,7 @@ class FakeApi:
         self.streams: list[str | Exception | int | tuple[str, Exception]] = []
         self.refuse: dict[str, tuple[int, str]] = {}
         self.down = False
+        self.decisions: list[dict[str, Any]] = []  # GET /tasks/{id}/decisions (api R23)
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         if self.down:
@@ -153,6 +150,8 @@ class FakeApi:
 
                 return httpx.Response(200, content=dropping(), headers={'content-type': 'text/event-stream'})
             return httpx.Response(200, text=stream, headers={'content-type': 'text/event-stream'})
+        if request.method == 'GET' and path.endswith('/decisions'):
+            return httpx.Response(200, json=self.decisions)
         if request.method == 'GET' and path.startswith('/tasks/'):
             detail = self.details.pop(0) if len(self.details) > 1 else self.details[0]
             return httpx.Response(200, json=detail)
@@ -189,7 +188,7 @@ class FakeApi:
 
 
 async def srt(
-    fake: FakeApi, *argv: str, stdin: str = '', sleep: Callable[..., Any] | None = None
+    fake: FakeApi, *argv: str, stdin: str = '', sleep: Callable[..., Any] | None = None, call: Any = None
 ) -> tuple[int, str, str]:
     out, err = io.StringIO(), io.StringIO()
 
@@ -198,7 +197,14 @@ async def srt(
 
     api = ApiClient('http://api', transport=httpx.MockTransport(fake.handler))
     command = cli.run(
-        list(argv), api=api, out=out, err=err, stdin=io.StringIO(stdin), sleep=sleep or no_sleep, reconnect_s=0
+        list(argv),
+        api=api,
+        out=out,
+        err=err,
+        stdin=io.StringIO(stdin),
+        sleep=sleep or no_sleep,
+        reconnect_s=0,
+        call=call,
     )
     code = await asyncio.wait_for(command, COMMAND_TIMEOUT_S)  # a broken end check fails instead of hanging
     return code, out.getvalue(), err.getvalue()
@@ -297,12 +303,20 @@ async def test_a_prefix_that_matches_none_or_several(fake: FakeApi) -> None:
     assert code == 2
 
 
-async def test_submit_with_the_default_template(fake: FakeApi) -> None:
+async def test_submit_names_no_playbook_unless_told(fake: FakeApi) -> None:
+    """R2 (M3, D10): without --playbook srt names none, so the API's default applies (api R4)."""
     code, out, _ = await srt(fake, 'submit', 'runtime', 'What does the worker do?', '--ref', 'm2-impl')
     assert (code, out) == (0, f'{TASK}\n')
     [(path, body)] = fake.posted()
     assert path == '/tasks'
-    assert body == default_template('runtime', 'What does the worker do?') | {'ref': 'm2-impl', 'source': 'api'}
+    assert body == {'repo': 'runtime', 'prompt': 'What does the worker do?', 'ref': 'm2-impl', 'source': 'api'}
+    await srt(fake, 'submit', 'runtime', 'Fail cleanly.', '--playbook', 'software-change')
+    assert fake.posted()[1][1] == {
+        'playbook': 'software-change',
+        'repo': 'runtime',
+        'prompt': 'Fail cleanly.',
+        'source': 'api',
+    }
 
 
 async def test_submit_from_a_template_file(fake: FakeApi, tmp_path: Any) -> None:
@@ -314,10 +328,19 @@ async def test_submit_from_a_template_file(fake: FakeApi, tmp_path: Any) -> None
     )
     code, _, _ = await srt(fake, 'submit', '--template', str(template))
     assert code == 0
-    assert fake.posted()[0][1]['repo'] == 'gamble'
-    code, _, _ = await srt(fake, 'submit', 'runtime', 'new', '--template', str(template))
+    assert (fake.posted()[0][1]['repo'], fake.posted()[0][1]['playbook']) == ('gamble', 'job')  # D10
+    code, _, _ = await srt(fake, 'submit', 'runtime', 'new', '--template', str(template), '--playbook', 'job')
     body = fake.posted()[1][1]
-    assert (body['repo'], body['prompt'], body['limits']) == ('runtime', 'new', {'timeout_s': 60})
+    assert (body['repo'], body['prompt'], body['limits'], body['playbook']) == (
+        'runtime',
+        'new',
+        {'timeout_s': 60},
+        'job',
+    )
+    code, _, err = await srt(fake, 'submit', '--template', str(template), '--playbook', 'question')
+    assert code == 2  # R2: another playbook with --template is a usage error
+    assert '--template runs the job playbook' in err
+    assert len(fake.posted()) == 2
 
 
 async def test_submit_usage_errors(fake: FakeApi, tmp_path: Any) -> None:
@@ -540,11 +563,13 @@ def reply_detail(message_id: str, **fields: Any) -> dict[str, Any]:
         'job_id': None,
         'refused': False,
         'created_at': NOW.isoformat(),
+        'taken_at': None,
+        'approves_job_id': None,
     }
     return task('done', messages=[message | fields])
 
 
-async def test_reply_follow_waits_for_its_job_and_ignores_the_first_done(
+async def test_reply_follow_waits_until_its_reply_is_taken_and_ignores_the_first_done(
     fake: FakeApi, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     message_id = str(uuid4())
@@ -557,11 +582,17 @@ async def test_reply_follow_waits_for_its_job_and_ignores_the_first_done(
         return original(request)
 
     fake.handler = handler  # type: ignore[method-assign]
-    fake.details = [reply_detail(message_id), reply_detail(message_id), reply_detail(message_id, job_id=str(JOB))]
+    # R2 (M3): a job alone doesn't do: the orchestrator records `taken_at` when it takes the reply (store R19)
+    taken = NOW.isoformat()
+    fake.details = [
+        reply_detail(message_id),
+        reply_detail(message_id, job_id=str(JOB)),
+        reply_detail(message_id, taken_at=taken),
+    ]
     fake.streams = [sse(('state', task('running')), delta('again', 0), status('done', 2))]
     code, out, _ = await srt(fake, 'reply', 'abcd', 'go on', '--follow')
     assert code == 0
-    assert 'job 1234abcd' in out
+    assert f'the reply was taken at {taken}' in out
     assert '[text] again' in out
     assert sum(1 for method, path, _ in fake.requests if method == 'GET' and path == f'/tasks/{TASK}') == 3
 
@@ -582,9 +613,7 @@ async def test_reply_follow_refused_exits_1(fake: FakeApi) -> None:
     assert 'refused' in out
 
 
-async def test_reply_follow_without_a_job_after_30_seconds_exits_4(
-    fake: FakeApi, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_reply_follow_not_taken_after_180_seconds_exits_4(fake: FakeApi, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cli, 'REPLY_WAIT_S', 0.05)
     message_id = str(uuid4())
     original = fake.handler
@@ -604,19 +633,11 @@ async def test_reply_follow_without_a_job_after_30_seconds_exits_4(
 
     code, out, _ = await srt(fake, 'reply', 'abcd', 'go on', '--follow', sleep=short_sleep)
     assert code == 4
-    assert 'may still run' in out
+    assert 'the reply was not taken after 0 s: it may still be' in out
 
 
-# --- A4: the default template ---
-
-
-def test_the_default_template_is_a_template_the_api_takes() -> None:
-    template = default_template('runtime', 'What does the starter do?')
-    new = NewTask.model_validate(template)
-    check_template(JobTemplate.model_validate(new.model_dump(exclude={'source'})))
-    assert template['tools'] == {'disallowed_tools': ['Edit', 'Write', 'NotebookEdit']}  # D5: read-only
-    assert template['result_schema']['required'] == ['answer']
-    assert (template['effort'], template['limits']) == ('medium', {'timeout_s': 1800, 'max_turns': 50})
+def test_reply_follow_waits_180_seconds() -> None:
+    assert cli.REPLY_WAIT_S == 180  # R2 (M3): the orchestrator takes a message only between decisions (D13)
 
 
 def test_the_console_script() -> None:
@@ -625,3 +646,277 @@ def test_the_console_script() -> None:
 
     project = tomllib.loads((Path(__file__).resolve().parents[1] / 'pyproject.toml').read_text())
     assert project['project']['scripts'] == {'srt': 'shibui_runtime.factory.client.cli:main'}
+
+
+# --- A5 (M3): `srt show` with the decisions; `srt replay` (R12) ---
+
+
+def decision(call: int = 1, **fields: Any) -> dict[str, Any]:
+    values = {
+        'id': str(uuid4()),
+        'trigger': {'kind': 'result', 'job_id': str(JOB)},
+        'call': call,
+        'action': 'ask_user',
+        'template': None,
+        'reason': 'rule 2: the spec is ready',
+        'verdict': 'ok',
+        'job_id': None,
+        'message_id': str(uuid4()),
+        'playbook': 'test-flow',
+        'model': 'claude-haiku-5-5',
+        'claude_version': '2.1.316',
+        'cost_usd': 0.0008,
+        'duration_s': 2.1,
+        'created_at': NOW.isoformat(),
+    }
+    values.update(fields)
+    return values
+
+
+async def test_show_lists_the_playbook_the_spec_and_the_decisions_in_order(fake: FakeApi) -> None:
+    """A decision goes right before the job or the question it led to, though the orchestrator stamps it after them
+    (R34: both in one transaction); a decision that led to nothing at its own time."""
+    later = datetime.fromtimestamp(NOW.timestamp() + 5, UTC).isoformat()
+    after = datetime.fromtimestamp(NOW.timestamp() + 6, UTC).isoformat()
+    question = {
+        'id': str(uuid4()),
+        'kind': 'question',
+        'text': 'Approve?',
+        'approved': None,
+        'source': 'factory',
+        'job_id': None,
+        'refused': False,
+        'created_at': later,
+        'taken_at': None,
+        'approves_job_id': str(JOB),
+    }
+    fake.details = [
+        task(
+            'waiting',
+            playbook='test-flow',
+            phase='count',
+            spec='## The task\nCount.',
+            workspace={'commit': 'a' * 40, 'path': 'rules/shared.md'},
+            jobs=[job('finished', template='count', params={'n': 1})],
+            messages=[question],
+            decisions=[
+                decision(1, action=None, verdict='call: stopped', cost_usd=None, message_id=None),
+                decision(2, created_at=after, message_id=question['id']),
+            ],
+        )
+    ]
+    code, out, _ = await srt(fake, 'show', 'abcd')
+    assert code == 0
+    assert '  playbook test-flow, phase count\n' in out
+    assert '  spec:\n    ## The task\n    Count.\n' in out
+    assert '  workspace rules: shibuihq aaaaaaaaaaaa rules/shared.md\n' in out
+    assert f'job {JOB} (count) attempt 1: finished\n  params {{"n": 1}}\n' in out
+    assert '(approves count job 1234abcd):' in out
+    lines = out.splitlines()
+    order = [i for i, line in enumerate(lines) if line.startswith(('job ', 'question ', 'decision '))]
+    kinds = [' '.join(lines[i].split()[:3]) if lines[i].startswith('decision') else lines[i].split()[0] for i in order]
+    # in time, a tie the job before the decision; call 2 right before the question it asked
+    assert kinds == ['job', 'decision (call 1)', 'decision (call 2)', 'question']
+    assert ': no decision\n  verdict call: stopped\n' in out
+    assert '-> question\n  verdict ok, $0.0008\n  reason: rule 2: the spec is ready' in out
+
+
+def stored(playbook: str, input_: dict[str, Any], output: dict[str, Any], **fields: Any) -> dict[str, Any]:
+    return decision(
+        playbook=playbook,
+        input=input_,
+        output=output,
+        action=output.get('action'),
+        template=output.get('template'),
+        failure=None,
+        playbook_version='a' * 64,
+        frame_version='b' * 64,
+        **fields,
+    )
+
+
+def replay_input(history: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    return {
+        'playbook': {'name': 'test-flow', 'prose': 'old prose'},
+        'task': {'id': str(TASK)},
+        'history': history or [{'id': str(JOB), 'template': 'count', 'state': 'finished', 'reported_session': True}],
+        'messages': [],
+        'decisions': [],
+        'trigger': {'kind': 'finished', 'job_id': str(JOB)},
+    }
+
+
+@pytest.fixture
+def router(tmp_path: Any) -> Any:
+    from tests.factory_router import RouterStub
+
+    return RouterStub(tmp_path)
+
+
+def stub_call(router: Any) -> Any:
+    from shibui_runtime.factory.router.call import RouterCall
+
+    return RouterCall(oauth_token='oauth-secret', onboarding=router.onboarding, claude=router.claude)  # noqa: S106
+
+
+async def test_replay_the_same_decision_exits_0(fake: FakeApi, router: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from shibui_runtime.factory.client import replay
+
+    async def version() -> str:
+        return '2.1.317'
+
+    monkeypatch.setattr(replay, 'claude_version', version)
+    output = {'action': 'ask_user', 'reason': 'r', 'question': 'Approve?', 'approve_job': str(JOB)}
+    fake.decisions = [stored('test-flow', replay_input(), output)]
+    router.decide(output, cost=0.0007)
+    code, out, _ = await srt(fake, 'replay', 'abcd', call=stub_call(router))
+    assert code == 0
+    assert 'decision 1 (call 1, result 1234abcd): stored ask_user, now ask_user: same; guards 1 and 2: ok' in out
+    assert 'the stored decisions by 2.1.316; the host 2.1.317' in out
+    assert '1 decision(s) replayed, 0 changed, the calls cost $0.0007' in out
+    [sent] = router.inputs()
+    assert sent['playbook']['name'] == 'test-flow'
+    assert sent['playbook']['prose'] != 'old prose'  # the checkout's playbook part, not the stored one
+    assert sent['history'] == replay_input()['history']
+    argv = router.calls()[0]['argv']
+    assert argv[argv.index('--model') + 1] == 'claude-haiku-5-5'
+    assert not [(m, p) for m, p, _ in fake.requests if m != 'GET']  # writes nothing
+
+
+async def test_replay_a_changed_decision_exits_8_with_the_playbooks_and_model_given(
+    fake: FakeApi, router: Any, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import shutil
+    from pathlib import Path
+
+    from shibui_runtime.factory.client import replay
+
+    async def version() -> str:
+        return '2.1.316'
+
+    monkeypatch.setattr(replay, 'claude_version', version)
+    books = tmp_path / 'books'
+    shutil.copytree(Path(__file__).resolve().parents[1] / 'playbooks' / 'test-flow', books / 'test-flow')
+    prose = books / 'test-flow' / 'playbook.md'
+    prose.write_text(
+        prose.read_text().replace('- After a `count` job finished:', '- After a `count` job: complete.\n-')
+    )
+    output = {'action': 'ask_user', 'reason': 'r', 'question': 'Approve?'}
+    fake.decisions = [stored('test-flow', replay_input(), output)]
+    router.decide({'action': 'complete', 'reason': 'the new prose', 'summary': 's'})
+    code, out, _ = await srt(
+        fake, 'replay', 'abcd', '--playbooks', str(books), '--model', 'claude-sonnet-5-5', call=stub_call(router)
+    )
+    assert code == 8
+    assert 'stored ask_user, now complete: CHANGED' in out
+    assert 'After a `count` job: complete.' in router.inputs()[0]['playbook']['prose']
+    argv = router.calls()[0]['argv']
+    assert argv[argv.index('--model') + 1] == 'claude-sonnet-5-5'
+
+
+async def test_replay_a_fork_of_a_job_without_a_session_fails_guard_2(
+    fake: FakeApi, router: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from shibui_runtime.factory.client import replay
+
+    async def version() -> str:
+        return '2.1.316'
+
+    monkeypatch.setattr(replay, 'claude_version', version)
+    history = [{'id': str(JOB), 'template': 'plan', 'state': 'failed', 'reported_session': False}]
+    output = {
+        'action': 'start_job',
+        'reason': 'r',
+        'template': 'ask',
+        'source_job': str(JOB),
+        'params': {'question': 'q'},
+    }
+    data = replay_input(history) | {'playbook': {'name': 'software-change'}}
+    fake.decisions = [stored('software-change', data, output)]
+    router.decide(output)
+    code, out, _ = await srt(fake, 'replay', 'abcd', call=stub_call(router))
+    assert code == 0
+    assert 'guards 1 and 2: template: source_job 1234abcd is failed and reported no session' in out
+
+
+async def test_replay_computes_left_from_the_playbook_and_applies_the_cap(
+    fake: FakeApi, router: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R12 (orchestrator R31): the task's `left` from the given playbook's limits, not the stored one's; an input still
+    above the cap is a failed call, not sent; the earlier notes of a stored input shrunk again are kept."""
+    from shibui_runtime.factory.client import replay
+
+    async def version() -> str:
+        return '2.1.316'
+
+    monkeypatch.setattr(replay, 'claude_version', version)
+    output = {'action': 'ask_user', 'reason': 'r', 'question': 'Approve?'}
+    data = replay_input()
+    data['task'] |= {'cost_usd': 0.25, 'left': {'jobs': 99, 'cost_usd': 99.0, 'per_template': {}}}
+    too_long = replay_input() | {'messages': [{'kind': 'reply', 'text': 'x' * 600} for _ in range(300)]}  # cut: above
+    shrinks = replay_input() | {'trigger': {'kind': 'reply', 'text': 'x' * 150_000}, 'shrunk': ['an earlier note']}
+    fake.decisions = [stored('test-flow', d, output) for d in (data, too_long, shrinks)]
+    router.decide(output, output)
+    code, out, _ = await srt(fake, 'replay', 'abcd', call=stub_call(router))
+    first, third = router.inputs()  # the second never reached the call
+    assert first['task']['left'] == {'jobs': 5, 'cost_usd': 0.75, 'per_template': {}}  # test-flow: 6 jobs, $1
+    assert third['shrunk'] == ['an earlier note', "the trigger's text, cut to its first 2,000 characters"]
+    assert len(third['trigger']['text']) == 2_000
+    assert code == 8
+    assert (
+        'decision 2 (call 1, result 1234abcd): stored ask_user, now no decision: CHANGED; guards 1 and 2: call: the '
+        'input is above 100,000 characters\n'
+    ) in out
+
+
+def test_replays_call_runs_as_the_orchestrators(tmp_path: Any) -> None:
+    """R12: the checkout's docker/claude.json as the temporary HOME's .claude.json, the token from FACTORY_ENV_FILE
+    or the checkout's .env.docker, the host's PATH; nothing else."""
+    from shibui_runtime.factory.client.replay import ReplayError
+    from shibui_runtime.factory.client.replay import router_call
+
+    checkout = tmp_path / 'checkout'
+    (checkout / 'docker').mkdir(parents=True)
+    with pytest.raises(ReplayError, match=r'claude\.json'):
+        router_call(checkout, {'PATH': '/bin'})
+    (checkout / 'docker' / 'claude.json').write_text('{}')
+    with pytest.raises(ReplayError, match='cannot be read'):
+        router_call(checkout, {'PATH': '/bin'})
+    (checkout / '.env.docker').write_text('CLAUDE_CODE_OAUTH_TOKEN=oa-1\nGITHUB_TOKEN=gh-2\n')
+    call = router_call(checkout, {'PATH': '/bin:/usr/bin'})
+    assert (call.oauth_token, call.onboarding, call.path) == (
+        'oa-1',
+        checkout / 'docker' / 'claude.json',
+        '/bin:/usr/bin',
+    )
+    other = tmp_path / 'other.env'
+    other.write_text('CLAUDE_CODE_OAUTH_TOKEN=oa-3\n')
+    assert router_call(checkout, {'PATH': '/bin', 'FACTORY_ENV_FILE': str(other)}).oauth_token == 'oa-3'  # noqa: S105 (a fake)
+
+
+async def test_replays_call_environment(router: Any, tmp_path: Any) -> None:
+    """R12, A5: the call `srt replay` makes holds a temporary HOME with only .claude.json and the token, nothing
+    else."""
+    from shibui_runtime.factory.client.replay import router_call
+
+    checkout = tmp_path / 'checkout'
+    (checkout / 'docker').mkdir(parents=True)
+    (checkout / 'docker' / 'claude.json').write_text('{"hasCompletedOnboarding": true}')
+    (checkout / '.env.docker').write_text('CLAUDE_CODE_OAUTH_TOKEN=oa-1\nGITLAB_TOKEN=gl-2\n')
+    call = router_call(checkout, {'PATH': str(router.dir) + ':/usr/bin:/bin'})
+    router.decide({'action': 'fail', 'reason': 'r'})
+    result = await call('p', 'claude-haiku-5-5')
+    assert result.failure is None
+    [record] = router.calls()
+    assert record['home_entries'] == ['.claude.json']
+    assert record['home_claude_json'] == '{"hasCompletedOnboarding": true}'
+    env = record['env']
+    assert env['CLAUDE_CODE_OAUTH_TOKEN'] == 'oa-1'  # noqa: S105 (a fake)
+    assert 'GITLAB_TOKEN' not in env
+    assert set(env) - {'PWD', 'SHLVL', '_', 'LC_CTYPE'} == {
+        'HOME',
+        'PATH',
+        'CLAUDE_CODE_OAUTH_TOKEN',
+        'CLAUDE_CODE_DISABLE_AUTO_MEMORY',
+        'DISABLE_AUTOUPDATER',
+    }

@@ -98,8 +98,9 @@ class ApiClient:
     async def task(self, task_id: UUID) -> Any:
         return await self._request('GET', f'/tasks/{task_id}')
 
-    async def submit(self, template: dict[str, Any]) -> UUID:
-        body = await self._request('POST', '/tasks', json={**template, 'source': self.source})
+    async def submit(self, request: dict[str, Any]) -> UUID:
+        """api R4: a playbook (none: the API's default), the repo, the ref and the prompt, or a job template."""
+        body = await self._request('POST', '/tasks', json={**request, 'source': self.source})
         return UUID(body['id'])
 
     async def reply(self, task_id: UUID, text: str) -> UUID:
@@ -115,6 +116,10 @@ class ApiClient:
     async def cancel(self, task_id: UUID, reason: str | None = None) -> UUID:
         body = await self._request('POST', f'/tasks/{task_id}/cancel', json={'reason': reason, 'source': self.source})
         return UUID(body['id'])
+
+    async def decisions(self, task_id: UUID) -> Any:
+        """api R23 (M3): the task's decisions with their inputs and outputs."""
+        return await self._request('GET', f'/tasks/{task_id}/decisions')
 
     async def queues(self) -> Any:
         return await self._request('GET', '/queues')

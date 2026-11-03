@@ -1,0 +1,642 @@
+"""The router package (docs/specs/orchestrator.md R24, R25, R31, R32, R33, R36, R40): the decision's model and schema,
+the frame, the input and its cap, the call with a stub `claude`, the guards and the env file. The orchestrator's use of
+them is in test_factory_orchestrator_m3.py."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import time
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import pytest
+
+from shibui_runtime.factory import contracts as c
+from shibui_runtime.factory.envfile import EnvFileError
+from shibui_runtime.factory.envfile import parse_env
+from shibui_runtime.factory.envfile import read_env_file
+from shibui_runtime.factory.playbooks import Playbook
+from shibui_runtime.factory.playbooks import load_playbooks
+from shibui_runtime.factory.router.call import SETTINGS
+from shibui_runtime.factory.router.call import RouterCall
+from shibui_runtime.factory.router.call import claude_version
+from shibui_runtime.factory.router.call import command
+from shibui_runtime.factory.router.call import result_of
+from shibui_runtime.factory.router.decision import DECISION_SCHEMA_JSON
+from shibui_runtime.factory.router.decision import Decision
+from shibui_runtime.factory.router.decision import decision_schema
+from shibui_runtime.factory.router.decision import parse_decision
+from shibui_runtime.factory.router.guards import JobFact
+from shibui_runtime.factory.router.guards import check_approval
+from shibui_runtime.factory.router.guards import check_limit
+from shibui_runtime.factory.router.guards import check_mr
+from shibui_runtime.factory.router.guards import check_template
+from shibui_runtime.factory.router.guards import mr_verdict
+from shibui_runtime.factory.router.guards import mr_violations
+from shibui_runtime.factory.router.input import FRAME_PATH
+from shibui_runtime.factory.router.input import INPUT_CAP
+from shibui_runtime.factory.router.input import TOO_LONG
+from shibui_runtime.factory.router.input import build_input
+from shibui_runtime.factory.router.input import frame_version
+from shibui_runtime.factory.router.input import prompt
+from shibui_runtime.factory.router.input import serialize
+from shibui_runtime.factory.router.input import shrink
+from shibui_runtime.factory.router.input import with_broken
+from tests.factory_router import RouterStub
+from tests.factory_rows import Clock
+from tests.factory_rows import job_row
+from tests.factory_rows import message_row
+from tests.factory_rows import task_row
+
+ROOT = Path(__file__).resolve().parents[1]
+TOKEN = 'oauth-secret-ABCDEFGH'  # noqa: S105 (a fake)
+
+
+@pytest.fixture(scope='module')
+def books() -> dict[str, Playbook]:
+    return load_playbooks(ROOT / 'playbooks')
+
+
+# --- R24: the decision ---
+
+
+def test_the_decision_schema_is_the_models() -> None:
+    schema = decision_schema()
+    assert json.loads(DECISION_SCHEMA_JSON) == schema
+    assert schema['type'] == 'object'
+    assert schema['required'] == ['action', 'reason']
+    assert schema['additionalProperties'] is False
+    assert schema['properties']['action']['enum'] == ['start_job', 'ask_user', 'complete', 'fail']
+    assert set(schema['properties']) == {
+        'action', 'reason', 'template', 'params', 'source_job', 'notes', 'question', 'approve_job', 'summary',
+    }  # fmt: skip
+    assert all(prop.get('description') for prop in schema['properties'].values())  # they reach the model
+    assert schema['description'].startswith('The next step of the task')  # the docstring reaches it too
+    assert not re.search(r'\bR\d+\b', DECISION_SCHEMA_JSON)  # so no requirement numbers
+
+
+@pytest.mark.parametrize(
+    ('output', 'problem'),
+    [
+        ({'action': 'start_job', 'reason': 'r', 'template': 'plan'}, None),
+        ({'action': 'ask_user', 'reason': 'r', 'question': 'q?', 'approve_job': str(uuid4())}, None),
+        ({'action': 'complete', 'reason': 'r', 'summary': 's'}, None),
+        ({'action': 'fail', 'reason': 'r', 'template': 'ignored'}, None),  # another action's field is ignored
+        ({'action': 'start_job', 'reason': 'r'}, 'start_job needs `template`'),
+        ({'action': 'ask_user', 'reason': 'r', 'question': '  '}, 'ask_user needs `question`'),
+        ({'action': 'complete', 'reason': 'r'}, 'complete needs `summary`'),
+        ({'action': 'fail', 'reason': ''}, 'reason'),
+        ({'action': 'retry', 'reason': 'r'}, 'action'),
+        ({'action': 'fail', 'reason': 'r', 'extra': 1}, 'extra'),
+        ({'action': 'start_job', 'reason': 'r', 'template': 'ask', 'source_job': 'abc'}, 'source_job'),
+        (['not', 'an', 'object'], 'the decision does not validate'),
+    ],
+)
+def test_a_decision_validates_as_r24_says(output: Any, problem: str | None) -> None:
+    decision, error = parse_decision(output)
+    if problem is None:
+        assert decision is not None
+        assert error is None
+    else:
+        assert decision is None
+        assert error is not None
+        assert problem in error
+
+
+# --- R25: the frame ---
+
+
+def test_the_prompt_is_the_frame_then_the_input_as_json() -> None:
+    data = {'trigger': {'kind': 'reply', 'text': 'go ­on ✓'}}
+    text = prompt(data)
+    assert text.startswith(FRAME_PATH.read_text().rstrip())
+    assert json.loads(text.split('```json\n', 1)[1].rsplit('\n```', 1)[0]) == data
+    assert frame_version() == hashlib.sha256(FRAME_PATH.read_bytes()).hexdigest()
+    frame = FRAME_PATH.read_text()
+    for said in ('start_job', 'ask_user', 'complete', 'fail', '`notes`', 'prose', '`params`', 'broken'):
+        assert said in frame
+
+
+# --- R31: the input and its cap ---
+
+
+def software_change(books: dict[str, Playbook]) -> tuple[Any, list[Any], list[Any]]:
+    clock = Clock()
+    task = task_row(clock(), playbook='software-change', template=None, cost_usd=1.5)
+    shape = job_row(
+        task.id,
+        clock(),
+        template='shape',
+        state='finished',
+        reported_session_id=uuid4(),
+        result={'reply': 'R', 'spec': 'S', 'open_questions': [], 'ready': True},
+    )
+    plan = job_row(
+        task.id,
+        clock(),
+        template='plan',
+        state='failed',
+        failure_reason='max_turns',
+        failure_detail='the turns ran out',
+        cost_usd=0.4,
+    )
+    messages = [
+        message_row(task.id, clock(), kind='prompt', text='Make srt session pull fail cleanly.'),
+        message_row(task.id, clock(), kind='reply', text='refused one', refused=True),
+        message_row(task.id, clock(), kind='question', text='Approve?', source='factory', approves_job_id=shape.id),
+        message_row(task.id, clock(), kind='approval', text='go', approved=True, approves_job_id=shape.id),
+    ]
+    return task, [shape, plan], messages
+
+
+def test_the_input_holds_what_r31_names(books: dict[str, Playbook]) -> None:
+    book = books['software-change']
+    task, jobs, messages = software_change(books)
+    trigger = {'kind': 'result', 'received_id': str(uuid4()), 'job_id': str(jobs[1].id), 'attempt': 1}
+    data = build_input(book, task=task, jobs=jobs, messages=messages, decisions=[], trigger=trigger, mr_guard=None)
+    assert data['playbook']['name'] == 'software-change'
+    assert data['playbook']['version'] == book.version
+    assert data['playbook']['prose'] == book.prose
+    assert [t['name'] for t in data['playbook']['templates']] == book.allowed
+    ask = next(t for t in data['playbook']['templates'] if t['name'] == 'ask')
+    assert (ask['session'], ask['params']['required']) == ('fork', ['question'])
+    assert data['playbook']['limits']['per_template']['review'] == 5
+    assert {'before': 'implement', 'after': 'plan'} in data['playbook']['approvals']
+    assert data['task']['left'] == {
+        'jobs': 38,
+        'cost_usd': 58.5,
+        'per_template': {**book.front.limits.per_template, 'shape': 19, 'plan': 2},
+    }
+    assert data['task']['spec'] == 'Make srt session pull fail cleanly.'  # D5: the first message until a spec
+    older, newest = data['history']
+    assert older['result'] == {'ready': True, 'open_questions': []}  # router_fields only (D14)
+    assert newest['result'] is None  # the newest's whole result; a failed job has none
+    assert (newest['failure_reason'], newest['reported_session']) == ('max_turns', False)
+    assert [m['text'] for m in data['messages']] == ['Make srt session pull fail cleanly.', 'Approve?', 'go']
+    assert data['messages'][1]['approves_job_id'] == str(jobs[0].id)
+    assert data['trigger'] == {
+        'kind': 'failed',
+        'job_id': str(jobs[1].id),
+        'template': 'plan',
+        'attempt': 1,
+        'failure_reason': 'max_turns',
+        'failure_detail': 'the turns ran out',
+    }
+    approval = messages[-1]
+    by_approval = build_input(
+        book,
+        task=task,
+        jobs=jobs,
+        messages=messages,
+        decisions=[],
+        trigger={'kind': 'approval', 'message_id': str(approval.id)},
+        mr_guard=None,
+    )
+    assert by_approval['trigger'] == {'kind': 'approval', 'text': 'go', 'approves_job_id': str(jobs[0].id)}
+
+
+def test_an_earlier_decision_carries_its_trigger_and_its_job(books: dict[str, Playbook]) -> None:
+    """orchestrator D27 (MR A's review, P4): after a research or an ask, the router finds the trigger that led to it."""
+    from tests.factory_rows import decision_row
+
+    book = books['software-change']
+    task, jobs, messages = software_change(books)
+    reply = message_row(task.id, Clock()(), kind='reply', text='r' * 300)
+    research = job_row(task.id, Clock()(), template='research', state='finished', result={'answer': 'A', 'sources': []})
+    row = decision_row(
+        task.id,
+        trigger={'kind': 'message', 'received_id': str(uuid4()), 'message_id': str(reply.id)},
+        action='start_job',
+        reason='rule 9: research first',
+        output={'action': 'start_job', 'reason': 'rule 9: research first', 'template': 'research'},
+        job_id=research.id,
+    )
+    data = build_input(
+        book,
+        task=task,
+        jobs=[*jobs, research],
+        messages=[*messages, reply],
+        decisions=[row],
+        trigger={'kind': 'result', 'job_id': str(research.id), 'attempt': 1},
+        mr_guard=None,
+    )
+    assert data['decisions'] == [
+        {
+            'action': 'start_job',
+            'template': 'research',
+            'reason': 'rule 9: research first',
+            'verdict': 'ok',
+            'trigger': {'kind': 'reply', 'text': 'r' * 200, 'source': 'api'},
+            'job_id': str(research.id),
+        }
+    ]
+
+
+def big_input(results: int = 0, messages: int = 0, decisions: int = 0, newest: int = 0) -> dict[str, Any]:
+    history = [{'id': str(i), 'result': {'answer': 'r' * results}} for i in range(10)]
+    history[-1]['result'] = {'answer': 'n' * newest, 'list': ['x' * newest]}
+    return {
+        'task': {'spec': 's' * 30_000},
+        'history': history,
+        'messages': [{'kind': 'reply', 'text': 'm' * messages} for _ in range(10)],
+        'decisions': [{'reason': 'd' * decisions} for _ in range(10)],
+        'trigger': {'kind': 'reply', 'text': 't' * 3_000},
+    }
+
+
+def test_an_input_below_the_cap_is_sent_as_it_is() -> None:
+    data = big_input()
+    sent, failure = shrink(data)
+    assert (sent, failure) == (data, None)
+    assert 'shrunk' not in sent
+
+
+def test_the_cap_shrinks_the_older_results_first_oldest_first() -> None:
+    sent, failure = shrink(big_input(results=8_000))
+    assert failure is None
+    assert len(serialize(sent)) <= INPUT_CAP
+    assert sent['shrunk'] == ["the older jobs' result fields, oldest first"]
+    kept = [i for i, job in enumerate(sent['history'][:-1]) if 'result' in job]
+    assert kept
+    assert kept == list(range(kept[0], 9))  # the oldest went first
+    assert 'result' in sent['history'][-1]
+    assert sent['messages'] == big_input()['messages']
+
+
+def test_the_cap_steps_in_r31s_order() -> None:
+    data = big_input(results=1_000, messages=6_000, decisions=3_000, newest=40_000)
+    sent, failure = shrink(data)
+    assert failure is None
+    assert len(serialize(sent)) <= INPUT_CAP
+    assert sent['shrunk'] == [
+        "the older jobs' result fields, oldest first",
+        'the messages, cut to their first 500 characters, oldest first',
+        'the earlier decisions, oldest first',
+        "the newest result's strings, cut to their first 2,000 characters",
+    ]
+    assert all(len(m['text']) == 500 for m in sent['messages'])
+    assert sent['decisions'] == []
+    assert sent['history'][-1]['result'] == {'answer': 'n' * 2_000, 'list': ['x' * 2_000]}
+    assert len(sent['task']['spec']) == 30_000  # not reached
+
+
+def test_the_cap_cuts_the_spec_the_trigger_and_the_newest_result_last() -> None:
+    data = big_input()
+    data['task']['spec'] = 's' * 90_000
+    data['trigger']['text'] = 't' * 60_000
+    data['history'][-1]['result'] = {f'k{i}': 'v' * 1_900 for i in range(50)}  # no string above 2,000
+    sent, failure = shrink(data)
+    assert failure is None
+    assert sent['shrunk'] == [
+        "the older jobs' result fields, oldest first",
+        'the earlier decisions, oldest first',
+        "the task's spec, cut to its first 20,000 characters",
+        "the trigger's text, cut to its first 2,000 characters",
+        'the newest result, as JSON, cut to its first 20,000 characters',
+    ]
+    assert len(sent['task']['spec']) == 20_000
+    assert len(sent['trigger']['text']) == 2_000
+    assert isinstance(sent['history'][-1]['result'], str)
+    assert len(sent['history'][-1]['result']) == 20_000
+
+
+def test_an_input_that_cannot_be_shrunk_enough_is_a_failed_call() -> None:
+    data = big_input()
+    data['playbook'] = {'prose': 'p' * (INPUT_CAP + 1)}  # nothing of R31 cuts the playbook
+    sent, failure = shrink(data)
+    assert failure == TOO_LONG == 'the input is above 100,000 characters'
+    assert sent['shrunk']
+
+
+def test_the_second_input_adds_the_first_decision_and_shrinks_as_a_whole() -> None:
+    """R35: the first decision and its verdict are added, and R31's steps apply to that input as a whole."""
+    first = {'action': 'start_job', 'reason': 'r', 'template': 'forbidden'}
+    data = big_input(results=6_000)
+    assert len(serialize(data)) < INPUT_CAP  # the first input fits ...
+    second = with_broken(data, first, None, "template: 'forbidden' is not a template")
+    second['broken']['decision']['notes'] = 'n' * 50_000  # ... and the second doesn't
+    assert second['broken']['instruction'] == (
+        "Your decision broke a guard: template: 'forbidden' is not a template. Decide again."
+    )
+    sent, failure = shrink(second)
+    assert failure is None
+    assert sent['shrunk'] == ["the older jobs' result fields, oldest first"]
+    assert len(serialize(sent)) <= INPUT_CAP
+    assert with_broken(data, None, 'stopped after 60 s', 'call: stopped after 60 s')['broken']['decision'] == {
+        'failure': 'stopped after 60 s'
+    }
+
+
+# --- R32: the call, through a stub `claude` ---
+
+
+@pytest.fixture
+def stub(tmp_path: Path) -> RouterStub:
+    return RouterStub(tmp_path)
+
+
+def call_of(stub: RouterStub, **kw: Any) -> RouterCall:
+    values: dict[str, Any] = {'oauth_token': TOKEN, 'onboarding': stub.onboarding, 'claude': stub.claude}
+    values.update(kw)
+    return RouterCall(**values)
+
+
+async def test_the_calls_command_line_and_environment_exactly(stub: RouterStub, tmp_path: Path) -> None:
+    """A13: R32's flags, the prompt on stdin, an empty working directory, a temporary HOME holding only the onboarding
+    state, and five variables; both directories removed afterwards."""
+    stub.decide({'action': 'complete', 'reason': 'r', 'summary': 's'}, cost=0.0012)
+    result = await call_of(stub, path='/usr/bin:/bin')('the prompt', 'claude-haiku-5-5')
+    assert (result.output, result.failure, result.cost_usd) == (
+        {'action': 'complete', 'reason': 'r', 'summary': 's'},
+        None,
+        0.0012,
+    )
+    [record] = stub.calls()
+    assert record['argv'] == command('claude-haiku-5-5')[1:]
+    assert record['argv'] == [
+        '-p',
+        '--model',
+        'claude-haiku-5-5',
+        '--tools',
+        '',
+        '--json-schema',
+        DECISION_SCHEMA_JSON,
+        '--no-session-persistence',
+        '--strict-mcp-config',
+        '--output-format',
+        'json',
+        '--settings',
+        '{"disableAllHooks": true, "env": {"CLAUDE_CODE_EFFORT_LEVEL": "low"}}',
+        '--effort',
+        'low',
+    ]
+    assert json.loads(SETTINGS) == {'disableAllHooks': True, 'env': {'CLAUDE_CODE_EFFORT_LEVEL': 'low'}}
+    assert record['stdin'] == 'the prompt'
+    env = record['env']
+    assert set(env) - {'PWD', 'SHLVL', '_', 'LC_CTYPE'} == {
+        'HOME',
+        'PATH',
+        'CLAUDE_CODE_OAUTH_TOKEN',
+        'CLAUDE_CODE_DISABLE_AUTO_MEMORY',
+        'DISABLE_AUTOUPDATER',
+    }
+    assert (env['PATH'], env['CLAUDE_CODE_OAUTH_TOKEN']) == ('/usr/bin:/bin', TOKEN)
+    assert (env['CLAUDE_CODE_DISABLE_AUTO_MEMORY'], env['DISABLE_AUTOUPDATER']) == ('1', '1')
+    assert record['home_entries'] == ['.claude.json']
+    assert record['home_claude_json'] == stub.onboarding.read_text()
+    assert record['cwd_entries'] == []
+    assert record['cwd'] != env['HOME']
+    assert not Path(record['cwd']).exists()
+    assert not Path(env['HOME']).exists()
+
+
+async def test_an_array_output_gives_its_last_element(stub: RouterStub) -> None:
+    stub.answer({'decision': {'action': 'fail', 'reason': 'r'}, 'array': True, 'cost': 0.002})
+    result = await call_of(stub)('p', 'm')
+    assert (result.output, result.cost_usd) == ({'action': 'fail', 'reason': 'r'}, 0.002)
+    assert result_of('[{"type": "system"}, {"type": "result", "structured_output": 1}]') == {
+        'type': 'result',
+        'structured_output': 1,
+    }
+    assert result_of('[]') is None
+    assert result_of('not json') is None
+
+
+@pytest.mark.parametrize(
+    ('answer', 'failure'),
+    [
+        ({'exit_code': 2, 'raw': '', 'stderr': f'boom with {TOKEN}'}, 'claude exited 2: boom with ***'),
+        ({'raw': 'no json here'}, 'no result message in the output: no json here'),
+        ({'raw': '{"type": "system"}'}, 'no result message in the output'),
+        ({'subtype': 'error_max_turns', 'result': 'the turns ran out'}, 'the call ended error_max_turns'),
+        ({'decision': {'action': 'fail'}, 'no_output': True, 'result': 'I could not'}, 'no structured_output: I could'),
+    ],
+)
+async def test_a_failed_call(stub: RouterStub, answer: dict[str, Any], failure: str) -> None:
+    """R32: an exit other than 0, no result, a subtype other than `success`, no `structured_output`: the call failed,
+    and the token never reaches its detail."""
+    stub.answer(answer)
+    result = await call_of(stub)('p', 'm')
+    assert result.output is None
+    assert result.failure is not None
+    assert result.failure.startswith(failure)
+    assert TOKEN not in result.failure
+
+
+async def test_a_call_past_its_time_is_stopped(stub: RouterStub) -> None:
+    """R32: SIGINT at the timeout, SIGKILL 5 seconds later (here 1 and 2), only if the call is still there; a failed
+    call either way."""
+    stub.answer({'sleep_s': 30, 'decision': {'action': 'fail', 'reason': 'r'}})
+    started = time.monotonic()
+    result = await call_of(stub, timeout_s=1, stop_grace_s=2)('p', 'm')
+    took = time.monotonic() - started
+    assert result.failure == 'stopped after 1 s'
+    assert stub.signals() == ['INT']  # the SIGINT first
+    assert took < 3  # and the call ended at it, before the SIGKILL was due
+    stub.answer({'sleep_s': 30, 'ignore_sigint': True, 'decision': {'action': 'fail', 'reason': 'r'}})
+    started = time.monotonic()
+    result = await call_of(stub, timeout_s=1, stop_grace_s=2)('p', 'm')
+    took = time.monotonic() - started
+    assert result.failure == 'stopped after 1 s'
+    assert stub.signals() == ['INT', 'INT']
+    assert 3 <= took < 8  # the SIGKILL only after the grace
+
+
+async def test_a_call_that_cannot_start_is_a_failed_call(stub: RouterStub, tmp_path: Path) -> None:
+    result = await call_of(stub, claude=str(tmp_path / 'missing'))('p', 'm')
+    assert result.failure is not None
+    assert result.failure.startswith('the call could not run')
+
+
+async def test_claude_version(stub: RouterStub, tmp_path: Path) -> None:
+    assert await claude_version(stub.claude) == '2.1.316'
+    assert await claude_version(str(tmp_path / 'missing')) == 'unknown'
+
+
+# --- R33: the guards ---
+
+
+def facts(*jobs: tuple[str, str, bool]) -> list[JobFact]:
+    return [JobFact(uuid4(), template, state, reported) for template, state, reported in jobs]
+
+
+def test_guard_2_the_template(books: dict[str, Playbook]) -> None:
+    book = books['software-change']
+    jobs = facts(('shape', 'finished', True), ('plan', 'failed', False), ('plan', 'finished', True))
+    start = Decision(action='start_job', reason='r', template='plan')
+    assert check_template(start, book, jobs).ok
+    assert check_template(start.model_copy(update={'template': 'deploy'}), book, jobs).text.startswith(
+        "template: 'deploy' is not a template of playbook software-change"
+    )
+    research = Decision(action='start_job', reason='r', template='research', params={})
+    assert "'question' is a required property" in check_template(research, book, jobs).text
+    ask = Decision(action='start_job', reason='r', template='ask', params={'question': 'why?'})
+    assert check_template(ask, book, jobs).text == 'template: ask forks a session: source_job is missing'
+    assert check_template(ask.model_copy(update={'source_job': jobs[0].id}), book, jobs).ok
+    no_session = check_template(ask.model_copy(update={'source_job': jobs[1].id}), book, jobs)
+    assert 'reported no session' in no_session.text
+    stranger = check_template(ask.model_copy(update={'source_job': uuid4()}), book, jobs)
+    assert 'is not a job of the task' in stranger.text
+    running = facts(('shape', 'running', True))
+    assert 'is running' in check_template(ask.model_copy(update={'source_job': running[0].id}), book, running).text
+
+
+def test_guard_2_an_approve_job(books: dict[str, Playbook]) -> None:
+    book = books['software-change']
+    jobs = facts(('shape', 'finished', True), ('shape', 'finished', True), ('implement', 'finished', True))
+    ask = Decision(action='ask_user', reason='r', question='ok?', approve_job=jobs[1].id)
+    assert check_template(ask, book, jobs).ok
+    assert (
+        'not the newest shape job'
+        in check_template(ask.model_copy(update={'approve_job': jobs[0].id}), book, jobs).text
+    )
+    implement = check_template(ask.model_copy(update={'approve_job': jobs[2].id}), book, jobs)
+    assert 'only a job of plan, shape is approved' in implement.text
+    failed = facts(('plan', 'failed', True))
+    assert (
+        'is failed, not finished'
+        in check_template(ask.model_copy(update={'approve_job': failed[0].id}), book, failed).text
+    )
+    assert check_template(ask.model_copy(update={'approve_job': None}), book, jobs).ok  # a question that approves none
+
+
+def test_guard_3_the_limits(books: dict[str, Playbook]) -> None:
+    book = books['test-flow']  # 6 jobs, $1
+    clock = Clock()
+    task = task_row(clock(), playbook='test-flow', template=None)
+    rows = [job_row(task.id, clock(), template='count', state='finished') for _ in range(5)]
+    start = Decision(action='start_job', reason='r', template='confirm')
+    assert check_limit(start, book, rows, 0.5).ok
+    assert check_limit(start, book, rows, 1.0).text == 'limit: the task cost $1.00, the limit is $1.00'
+    rows.append(job_row(task.id, clock(), template='count', state='finished'))
+    assert check_limit(start, book, rows, 0.5).text == 'limit: the task has 6 jobs, the limit is 6'
+    review = books['software-change']
+    reviews = [job_row(task.id, clock(), template='review', state='finished') for _ in range(5)]
+    assert check_limit(start.model_copy(update={'template': 'review'}), review, reviews, 0).text == (
+        'limit: the task has 5 review jobs, the limit is 5'
+    )
+    assert check_limit(Decision(action='ask_user', reason='r', question='q'), book, rows, 9).ok
+
+
+def test_guard_4_the_approvals(books: dict[str, Playbook]) -> None:
+    book = books['software-change']
+    clock = Clock()
+    task = task_row(clock(), playbook='software-change', template=None)
+    shape = job_row(task.id, clock(), template='shape', state='finished')
+    plan = job_row(task.id, clock(), template='plan', state='finished')
+    jobs = [shape, plan]
+    taken = clock()
+
+    def answer(job_id: Any, approved: bool, taken_at: Any = taken, **kw: Any) -> Any:
+        return message_row(
+            task.id, clock(), kind='approval', approved=approved, approves_job_id=job_id, taken_at=taken_at, **kw
+        )
+
+    implement = Decision(action='start_job', reason='r', template='implement')
+    assert check_approval(implement, book, jobs, []).text.endswith(f'{str(plan.id)[:8]}: Christian has not approved it')
+    assert check_approval(implement, book, jobs, [answer(plan.id, True)]).ok
+    verdict = check_approval(implement, book, jobs, [answer(plan.id, True), answer(plan.id, False)])
+    assert (verdict.guard, verdict.approval_after) == ('approval', 'plan')
+    assert verdict.text.endswith('rejected it')
+    assert not check_approval(implement, book, jobs, [answer(shape.id, True)]).ok  # an earlier job's
+    assert not check_approval(implement, book, jobs, [answer(None, True)]).ok  # of no job
+    assert not check_approval(implement, book, jobs, [answer(plan.id, True, refused=True)]).ok
+    assert not check_approval(implement, book, jobs, [answer(plan.id, True, taken_at=None)]).ok  # never taken
+    later = job_row(task.id, clock(), template='plan', state='failed')
+    verdict = check_approval(implement, book, [*jobs, later], [answer(plan.id, True)])
+    assert verdict.text.endswith('which is failed')  # the newest plan failed
+    plan_decision = Decision(action='start_job', reason='r', template='plan')
+    assert check_approval(plan_decision, book, [], []).text == (
+        'approval: plan needs an approved shape job: there is none'
+    )
+    assert check_approval(Decision(action='fail', reason='r'), book, [], []).ok
+
+
+@pytest.mark.parametrize('text', ['GAM-12', 'gam-12-fix', 'fix_gam-12', 'gam-12_fix', 'Fix (Gam-7) now'])
+def test_the_mr_guard_finds_a_linear_issue(text: str) -> None:
+    """R36, A12: in each of the `mr_fields`, in any case, `_` no word boundary."""
+    for field in ('branch', 'mr_title', 'mr_description'):
+        result = {'branch': 'factory/abcd1234', 'mr_title': 'Fix it', 'mr_description': 'Body.', field: text}
+        found = mr_violations(result, ['branch', 'mr_title', 'mr_description'], ['GAM'])
+        assert len(found) == 1
+        assert found[0].startswith(f'{field} names ')
+
+
+@pytest.mark.parametrize('text', ['UTF-8', 'SHA-256', 'XGAM-12', 'GAM-', 'GAMMA-12', 'gam12'])
+def test_the_mr_guard_passes_other_words(text: str) -> None:
+    assert mr_violations({'mr_title': text}, ['mr_title'], ['GAM']) == []
+
+
+def test_the_mr_guard_reads_every_key_and_nested_strings_but_the_tasks_own() -> None:
+    assert mr_violations({'mr_title': ['a', {'b': 'OPS-3'}]}, ['mr_title'], ['GAM', 'OPS']) == ['mr_title names OPS-3']
+    assert mr_violations({'mr_title': 'GAM-5 and GAM-6'}, ['mr_title'], ['GAM'], own_issue='gam-5') == [
+        'mr_title names GAM-6'
+    ]
+    assert mr_violations({'other': 'GAM-5'}, ['mr_title'], ['GAM']) == []
+
+
+def test_the_mr_verdict_is_on_the_newest_result_with_mr_fields(books: dict[str, Playbook]) -> None:
+    book = books['software-change']
+    clock = Clock()
+    task = task_row(clock(), playbook='software-change', template=None)
+    result = {'branch': 'factory/x', 'mr_title': 'Fix GAM-9', 'mr_description': 'd'}
+    implement = job_row(task.id, clock(), template='implement', state='finished', result=result)
+    review = job_row(task.id, clock(), template='review', state='finished', result={})
+    verdict = mr_verdict(book, [implement, review], ['GAM'])
+    assert verdict == {
+        'job_id': str(implement.id),
+        'template': 'implement',
+        'verdict': 'violation',
+        'violations': ['mr_title names GAM-9'],
+    }
+    fixed = job_row(task.id, clock(), template='fix', state='finished', result={**result, 'mr_title': 'Fix it'})
+    failed = job_row(task.id, clock(), template='fix', state='failed')
+    assert mr_verdict(book, [implement, review, fixed, failed], ['GAM'])['verdict'] == 'ok'  # type: ignore[index]
+    assert mr_verdict(book, [review], ['GAM']) is None
+    complete = Decision(action='complete', reason='r', summary='s')
+    assert check_mr(complete, verdict).text == f'mr: job {str(implement.id)[:8]} (implement): mr_title names GAM-9'
+    assert check_mr(complete, None).ok
+    assert check_mr(Decision(action='ask_user', reason='r', question='q'), verdict).ok
+
+
+# --- R40: the env file ---
+
+
+def test_the_env_file_in_composes_format(tmp_path: Path) -> None:
+    text = (
+        '# a comment\n\nGITHUB_TOKEN=gh-1\nexport CLAUDE_CODE_OAUTH_TOKEN="oa \\"2\\""\nX_KEY=\'lit $x\'\n'
+        'PLAIN=value # a comment\nEMPTY=\nnot a line\n'
+        # R40: a quoted value ends at its closing quote; a comment after it is passed over, as Compose does
+        'QUOTED="tok" # a note\nSINGLE=\'lit # in\'  # a note\n'
+    )
+    assert parse_env(text) == {
+        'GITHUB_TOKEN': 'gh-1',
+        'CLAUDE_CODE_OAUTH_TOKEN': 'oa "2"',
+        'X_KEY': 'lit $x',
+        'PLAIN': 'value',
+        'EMPTY': '',
+        'QUOTED': 'tok',
+        'SINGLE': 'lit # in',
+    }
+    path = tmp_path / '.env.docker'
+    path.write_text(text)
+    assert read_env_file(path, ['CLAUDE_CODE_OAUTH_TOKEN']) == {'CLAUDE_CODE_OAUTH_TOKEN': 'oa "2"'}
+    assert read_env_file(path, ['CLAUDE_CODE_OAUTH_TOKEN'], ['GITHUB_TOKEN', 'MISSING']) == {
+        'CLAUDE_CODE_OAUTH_TOKEN': 'oa "2"',
+        'GITHUB_TOKEN': 'gh-1',
+    }
+    with pytest.raises(EnvFileError, match='has no EMPTY, MISSING') as raised:
+        read_env_file(path, ['EMPTY', 'MISSING', 'GITHUB_TOKEN'])
+    assert 'gh-1' not in str(raised.value)
+    with pytest.raises(EnvFileError, match='cannot be read'):
+        read_env_file(tmp_path / 'nothing', ['X'])
+
+
+def test_the_router_names_no_contract_change() -> None:
+    """The router's call needs nothing of the contracts but what M3's D7 to D9 added (orchestrator Stops)."""
+    assert c.CONTRACT_VERSION == 1
+    assert os.path.exists(FRAME_PATH)

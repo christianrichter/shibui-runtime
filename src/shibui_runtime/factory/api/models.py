@@ -9,21 +9,44 @@ from uuid import UUID
 
 from pydantic import BaseModel
 from pydantic import ConfigDict
+from pydantic import Field
 
 from shibui_runtime.factory.contracts import JobState
 from shibui_runtime.factory.contracts import TaskState
+from shibui_runtime.factory.store import DecisionRow
 from shibui_runtime.factory.store import JobRow
 from shibui_runtime.factory.store import MessageRow
 from shibui_runtime.factory.store import TaskRow
-from shibui_runtime.factory.template import JobTemplate
 
 Source = Literal['tui', 'web', 'api']
+# R4: the fields of a job template (D3) beyond the repo, the ref and the prompt; only a `task_template` playbook takes
+# them
+TEMPLATE_FIELDS = ('result_schema', 'tools', 'model', 'effort', 'limits', 'pool')
 
 
-class NewTask(JobTemplate):
-    """api R4: a job template (D3) and where it came from."""
+class NewTask(BaseModel):
+    """api R4 (D14): a playbook (the API's default when none is named), where the task came from, the repo, the ref
+    and the prompt; for a playbook with `task_template`, the rest of a job template (D3), which the template's model
+    validates. Other fields are ignored, as in the contracts' models, so that a job spec of M1 serves as a template
+    (D11)."""
 
+    model_config = ConfigDict(extra='ignore')
+
+    playbook: str | None = None
     source: Source = 'api'
+    repo: str = Field(pattern=r'^[a-z0-9][a-z0-9-]*$')
+    ref: str = Field(default='master', pattern=r'^[^-\s]\S*$')
+    prompt: str
+    result_schema: Any = None
+    tools: Any = None
+    model: Any = None
+    effort: Any = None
+    limits: Any = None
+    pool: Any = None
+
+    def template_fields(self) -> list[str]:
+        """The template's fields the request gives."""
+        return [name for name in TEMPLATE_FIELDS if getattr(self, name) is not None]
 
 
 class NewMessage(BaseModel):
@@ -62,11 +85,12 @@ class LatestJob(BaseModel):
 
 
 class TaskSummary(BaseModel):
-    """api R7."""
+    """api R7; M3: its playbook."""
 
     id: UUID
     repo: str
     ref: str
+    playbook: str
     state: TaskState
     phase: str | None
     question: str | None
@@ -88,11 +112,12 @@ class TaskSummary(BaseModel):
 
 class JobView(BaseModel):
     """api R8: a job of the timeline; `session_id` is the session its spec writes to, `reported_session_id` the one
-    it reported (none after a setup failure)."""
+    it reported (none after a setup failure). M3: its template and the decision's `params`."""
 
     id: UUID
     kind: str
     template: str | None
+    params: dict[str, Any]
     state: JobState
     attempt: int
     session_id: UUID | None
@@ -124,6 +149,9 @@ class JobView(BaseModel):
 
 
 class MessageView(BaseModel):
+    """api R8; M3: when the orchestrator took it (store R19) and the job it approves, or a question asks to
+    approve."""
+
     id: UUID
     kind: str
     text: str
@@ -132,18 +160,64 @@ class MessageView(BaseModel):
     job_id: UUID | None
     refused: bool
     created_at: datetime
+    taken_at: datetime | None
+    approves_job_id: UUID | None
 
     @classmethod
     def of(cls, message: MessageRow) -> MessageView:
         return cls.model_validate(message.model_dump(exclude={'task_id'}))
 
 
+class DecisionView(BaseModel):
+    """api R8 (M3): a router call (store R17), without its input and output; `template` is the one a `start_job`
+    named, `job_id` or `message_id` the job or the question it led to."""
+
+    id: UUID
+    trigger: dict[str, Any]
+    call: int
+    action: str | None
+    template: str | None
+    reason: str | None
+    verdict: str
+    job_id: UUID | None
+    message_id: UUID | None
+    playbook: str
+    model: str
+    claude_version: str
+    cost_usd: float | None
+    duration_s: float | None
+    created_at: datetime
+
+    @classmethod
+    def of(cls, row: DecisionRow) -> DecisionView:
+        template = (row.output or {}).get('template') if row.action == 'start_job' else None
+        return cls.model_validate(row.model_dump() | {'template': template if isinstance(template, str) else None})
+
+
+class DecisionDetail(DecisionView):
+    """api R23: a decision with its input and its output or failure, for `srt replay` (clients R12)."""
+
+    input: dict[str, Any]
+    output: dict[str, Any] | None
+    failure: str | None
+    playbook_version: str
+    frame_version: str
+
+    @classmethod
+    def of(cls, row: DecisionRow) -> DecisionDetail:
+        view = DecisionView.of(row)
+        return cls.model_validate(row.model_dump() | {'template': view.template})
+
+
 class TaskDetail(TaskSummary):
-    """api R8: the task's timeline."""
+    """api R8: the task's timeline; M3: its spec, its pinned workspace, and the decisions."""
 
     template: dict[str, Any] | None
+    spec: str | None
+    workspace: dict[str, Any] | None
     jobs: list[JobView]
     messages: list[MessageView]
+    decisions: list[DecisionView]
 
 
 class QueueView(BaseModel):
