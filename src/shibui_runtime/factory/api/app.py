@@ -201,6 +201,9 @@ def create_app(deps: Deps, *, start_outbox: bool = True) -> FastAPI:
                     id=task_id,
                     repo=template.repo,
                     ref=template.ref,
+                    # until the API takes a playbook (api R4, M3's next MR): M2's job template, which the playbook
+                    # `job` runs, as migration 0002 made of M2's tasks (store R18)
+                    playbook='job',
                     template=template.model_dump(mode='json'),
                     state='running',
                     source=new.source,

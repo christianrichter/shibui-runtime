@@ -53,7 +53,8 @@
             "max_budget",
             "no_structured_output",
             "invalid_result",
-            "claude_error"
+            "claude_error",
+            "cancelled"
           ],
           "title": "Reason",
           "type": "string"

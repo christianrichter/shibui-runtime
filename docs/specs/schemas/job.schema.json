@@ -103,6 +103,12 @@
           "title": "Allowed Tools",
           "type": "array"
         },
+        "credentials": {
+          "default": true,
+          "description": "false: the run gets neither the GitLab nor the GitHub token, and git loses its credentials before the setup runs the repo's code (contracts D9, worker R32).",
+          "title": "Credentials",
+          "type": "boolean"
+        },
         "disallowed_tools": {
           "default": [],
           "description": "Passed as --disallowedTools.",
@@ -134,6 +140,29 @@
         }
       },
       "title": "ToolPolicy",
+      "type": "object"
+    },
+    "Workspace": {
+      "description": "The workspace rules a task's jobs read: shibuihq's commit, pinned when the task started, and the shared rules\nfile's path in it (contracts D8, orchestrator R39, worker R31).",
+      "properties": {
+        "commit": {
+          "description": "shibuihq's commit, as `git ls-remote` gives it.",
+          "pattern": "^[0-9a-f]{40}$",
+          "title": "Commit",
+          "type": "string"
+        },
+        "path": {
+          "description": "The shared rules file, relative to the repo root; never absolute, never starts with \"-\".",
+          "pattern": "^[A-Za-z0-9_.][A-Za-z0-9_./-]*$",
+          "title": "Path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "commit",
+        "path"
+      ],
+      "title": "Workspace",
       "type": "object"
     }
   },
@@ -260,6 +289,7 @@
       "$ref": "#/$defs/ToolPolicy",
       "default": {
         "allowed_tools": [],
+        "credentials": true,
         "disallowed_tools": [],
         "mcp_servers": [],
         "permission_mode": "default"
@@ -271,6 +301,18 @@
       "description": "Contract version; a breaking change raises it.",
       "title": "Version",
       "type": "integer"
+    },
+    "workspace": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Workspace"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The workspace rules the worker writes above the repo (worker R31); none if empty."
     }
   },
   "required": [

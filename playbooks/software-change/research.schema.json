@@ -1,0 +1,9 @@
+{
+  "type": "object",
+  "properties": {
+    "answer": {"type": "string", "description": "The answer, in Markdown; what couldn't be found out, said so."},
+    "sources": {"type": "array", "items": {"type": "string"}, "description": "Each source used: a file and line, a commit, a URL."}
+  },
+  "required": ["answer", "sources"],
+  "additionalProperties": false
+}

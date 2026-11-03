@@ -1,0 +1,53 @@
+{
+  "type": "object",
+  "properties": {
+    "base": {"type": "string", "description": "The commit git reset --soft moved to: the round's start."},
+    "head": {"type": "string", "description": "git rev-parse HEAD before anything moved it: the branch's head the round reviewed."},
+    "reviewed": {"type": "string", "description": "The output of git diff --cached --stat after the reset."},
+    "extraction": {"type": "string", "enum": ["text", "transcript", "clean", "lost"], "description": "Where the findings came from: the skill's result text, the subagent's transcript, none found (clean), or neither source yielded any (lost)."},
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "file": {"type": "string"},
+          "line": {"type": "integer", "minimum": 0, "description": "0 when the review names no line."},
+          "kind": {"type": "string", "enum": ["code", "test", "docs", "wording"]},
+          "summary": {"type": "string"},
+          "failure_scenario": {"type": "string"}
+        },
+        "required": ["file", "line", "kind", "summary", "failure_scenario"],
+        "additionalProperties": false
+      },
+      "description": "The findings outside Not findings."
+    },
+    "counts": {
+      "type": "object",
+      "properties": {
+        "code": {"type": "integer", "minimum": 0},
+        "test": {"type": "integer", "minimum": 0},
+        "docs": {"type": "integer", "minimum": 0},
+        "wording": {"type": "integer", "minimum": 0}
+      },
+      "required": ["code", "test", "docs", "wording"],
+      "additionalProperties": false,
+      "description": "The findings per kind."
+    },
+    "suppressed": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "file": {"type": "string"},
+          "summary": {"type": "string"},
+          "matches": {"type": "string", "description": "The item of Not findings it matches."}
+        },
+        "required": ["file", "summary", "matches"],
+        "additionalProperties": false
+      },
+      "description": "The findings that match an item of Not findings."
+    }
+  },
+  "required": ["base", "head", "reviewed", "extraction", "findings", "counts", "suppressed"],
+  "additionalProperties": false
+}

@@ -1,0 +1,8 @@
+{
+  "type": "object",
+  "properties": {
+    "ok": {"type": "boolean", "description": "Whether docs/specs/ holds exactly the files the approved count names."}
+  },
+  "required": ["ok"],
+  "additionalProperties": false
+}

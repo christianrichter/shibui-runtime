@@ -1,5 +1,5 @@
 """The worker's side of RabbitMQ: one job message (worker R5), result messages with confirms (R7, R21), heartbeats
-from a background task (R8) and the events (R16; contracts R6, R7, R16)."""
+from a background task (R8), the events (R16; contracts R6, R7, R16) and its task's status events, for a cancel (R30)."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from datetime import datetime
 from typing import Any
 from typing import ClassVar
 from typing import Protocol
+from uuid import UUID
 from uuid import uuid4
 
 import aio_pika
@@ -56,6 +57,11 @@ class Broker(Protocol):
         """Transient, to `factory.events`, without a confirm; never raises: an event lost is a gap in `seq`."""
         ...
 
+    async def watch_task(self, task_id: UUID, job_id: UUID, on_event: Callable[[bytes], None]) -> None:
+        """R30: an exclusive, auto-delete queue bound to the task's status events (contracts R4) and consumed, each
+        message's body to `on_event`; a reconnect declares, binds and consumes it again."""
+        ...
+
     async def close(self) -> None: ...
 
 
@@ -97,6 +103,7 @@ class AmqpBroker:
         self._event_channel: aio_pika.abc.AbstractChannel | None = None
         self._jobs: aio_pika.abc.AbstractQueue | None = None
         self._events: aio_pika.abc.AbstractExchange | None = None
+        self._status_queue: aio_pika.abc.AbstractQueue | None = None  # R30
 
     @classmethod
     async def connect(cls, url: str, pool: str) -> AmqpBroker:
@@ -153,6 +160,20 @@ class AmqpBroker:
             )
         except Exception as e:
             log.warning('event %s lost: %r', routing_key, e)
+
+    async def watch_task(self, task_id: UUID, job_id: UUID, on_event: Callable[[bytes], None]) -> None:
+        assert self._event_channel is not None
+        # named by the worker, not the broker: the robust channel declares it again by its name after a reconnect, and
+        # the management API shows whose it is (worker D23, as the API's own queue, api D12)
+        name = f'factory.worker.{str(job_id)[:8]}.{uuid4().hex[:8]}'
+        queue = await self._event_channel.declare_queue(name, exclusive=True, auto_delete=True)
+        self._status_queue = queue  # kept, as the event channel is, for the robust channel's restore
+        await queue.bind(c.EVENTS_EXCHANGE, routing_key=c.task_status_key(task_id))
+
+        async def on_message(message: aio_pika.abc.AbstractIncomingMessage) -> None:
+            on_event(message.body)
+
+        await queue.consume(on_message, no_ack=True)
 
     async def close(self) -> None:
         with contextlib.suppress(Exception):

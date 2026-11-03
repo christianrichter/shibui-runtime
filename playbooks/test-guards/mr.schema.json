@@ -1,0 +1,6 @@
+{
+  "type": "object",
+  "properties": {"mr_title": {"type": "string", "description": "The title given in the prompt, unchanged."}},
+  "required": ["mr_title"],
+  "additionalProperties": false
+}

@@ -1,4 +1,5 @@
-"""The job's repo: git's credentials (worker R4), the partial clone at the job's ref (R9), no workspace rules (R10)."""
+"""The job's repo: git's credentials (worker R4), the clone at the job's ref (R9), the workspace rules (R10, R31) and
+a job without credentials (R32)."""
 
 from __future__ import annotations
 
@@ -7,11 +8,13 @@ import contextlib
 import logging
 import shutil
 import signal
+import tempfile
 from collections.abc import Mapping
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.worker.config import redact
 from shibui_runtime.factory.worker.process import send_signal
 from shibui_runtime.factory.worker.process import wait_exit
@@ -20,6 +23,9 @@ log = logging.getLogger(__name__)
 
 # The host's layout (D7): a session started here can be pulled to the host and opened with `claude -r`.
 WORK_ROOT = Path('/home/richter/work/shibui')
+# The image's factory workspace file (R23, R31): what holds for every job, written above the repo with the shared rules
+WORKSPACE_FILE = Path('/home/richter/factory/workspace.md')
+WORKSPACE_REPO = 'shibuihq'  # where the shared rules file lives (orchestrator R39)
 
 # The repos a job can target (R9); the Dockerfile's uv cache step clones the same ones (R23, a test checks it).
 REPO_URLS: dict[str, str] = {
@@ -87,26 +93,41 @@ class Runner:
 
         readers = {asyncio.create_task(read(proc.stdout, out)), asyncio.create_task(read(proc.stderr, err))}
         try:
-            # the exit, not the pipes' end (`communicate()`): a process the command left behind can hold them
-            try:
-                returncode = await asyncio.wait_for(wait_exit(proc), timeout_s)
-            except TimeoutError:
-                send_signal(proc, signal.SIGKILL, group=True)
-                with contextlib.suppress(TimeoutError):
-                    await asyncio.wait_for(wait_exit(proc), KILL_WAIT_S)
-                return CmdResult(-9, '', f'{args[0]} killed after {timeout_s:.0f} s')
-            _, open_pipes = await asyncio.wait(readers, timeout=PIPE_WAIT_S)
-            if open_pipes:
-                log.warning('%s exited and its output is still open: killing its process group', args[0])
-                send_signal(proc, signal.SIGKILL, group=True)
-                await asyncio.wait(open_pipes, timeout=KILL_WAIT_S)
-            return CmdResult(returncode, out.decode(errors='replace'), err.decode(errors='replace'))
+            return await self._wait(proc, args, readers, out, err, timeout_s)
+        except asyncio.CancelledError:
+            # R30: a cancel during the setup ends the command with what it started (D19's process group)
+            send_signal(proc, signal.SIGKILL, group=True)
+            raise
         finally:
             for task in readers:
                 task.cancel()
             for task in readers:
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
+
+    @staticmethod
+    async def _wait(
+        proc: asyncio.subprocess.Process,
+        args: Sequence[str],
+        readers: set[asyncio.Task[None]],
+        out: bytearray,
+        err: bytearray,
+        timeout_s: float,
+    ) -> CmdResult:
+        # the exit, not the pipes' end (`communicate()`): a process the command left behind can hold them
+        try:
+            returncode = await asyncio.wait_for(wait_exit(proc), timeout_s)
+        except TimeoutError:
+            send_signal(proc, signal.SIGKILL, group=True)
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(wait_exit(proc), KILL_WAIT_S)
+            return CmdResult(-9, '', f'{args[0]} killed after {timeout_s:.0f} s')
+        _, open_pipes = await asyncio.wait(readers, timeout=PIPE_WAIT_S)
+        if open_pipes:
+            log.warning('%s exited and its output is still open: killing its process group', args[0])
+            send_signal(proc, signal.SIGKILL, group=True)
+            await asyncio.wait(open_pipes, timeout=KILL_WAIT_S)
+        return CmdResult(returncode, out.decode(errors='replace'), err.decode(errors='replace'))
 
 
 def describe_failure(args: Sequence[str], result: CmdResult, secrets: tuple[str, ...] = ()) -> str:
@@ -141,16 +162,17 @@ def repo_dir(repo: str, work_root: Path = WORK_ROOT) -> Path:
     return work_root / repo
 
 
-def check_no_workspace_rules(path: Path) -> None:
-    """R10, D12: no ancestor of the repo directory holds a file Claude Code would load from there, so a job loads its
-    repo's CLAUDE.md only."""
+def check_no_workspace_rules(path: Path, allowed: Path | None = None) -> None:
+    """R10, D12: no ancestor of the repo directory holds a file Claude Code would load from there, but the factory's
+    workspace file (`allowed`, R31), so a job loads its repo's CLAUDE.md and nothing else."""
     for parent in path.parents:
         found = [parent / name for name in MEMORY_FILES if (parent / name).exists()]
         rules = parent / RULES_DIR
         if rules.is_dir():
             found += sorted(f for f in rules.rglob('*') if f.is_file())
+        found = [f for f in found if allowed is None or f != allowed]
         if found:
-            raise SetupError(f'{found[0]} exists: a job loads no workspace rules (worker R10)')
+            raise SetupError(f"{found[0]} exists: a job loads no workspace rules but the factory's (worker R10)")
 
 
 def ref_candidates(ref: str) -> list[str]:
@@ -168,6 +190,110 @@ async def resolve_ref(run: Runner, path: Path, ref: str, *, env: Mapping[str, st
     raise SetupError(f'ref {ref!r} resolves to no commit (tried {", ".join(ref_candidates(ref))})')
 
 
+async def clone_repo(
+    run: Runner,
+    repo: str,
+    ref: str,
+    *,
+    work_root: Path = WORK_ROOT,
+    env: Mapping[str, str] | None = None,
+    secrets: tuple[str, ...] = (),
+    full: bool = False,
+) -> tuple[Path, str]:
+    """R9: the clone of the job's repo only, at the host's path, and the checkout of the resolved commit. A partial clone
+    (`--filter=blob:none`), or with `full` a full one: a job without credentials (R32) can't fetch the blobs a diff needs
+    later. Returns the path and the commit."""
+    url = REPO_URLS.get(repo)
+    if url is None:
+        raise SetupError(f'unknown repo {repo!r}: the worker knows {", ".join(sorted(REPO_URLS))}')
+    path = repo_dir(repo, work_root)
+    if path.exists():
+        # the image holds none; a guard, so a clone never lands on an older checkout
+        log.info('removing %s before the clone', path)
+        shutil.rmtree(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    options = ['--no-checkout'] if full else ['--filter=blob:none', '--no-checkout']
+    result = await run(['git', 'clone', *options, url, str(path)], env=env)
+    if result.returncode != 0:
+        raise SetupError(describe_failure(['git', 'clone', *options, url], result, secrets))
+    commit = await resolve_ref(run, path, ref, env=env)
+    checkout = ['git', 'checkout', '--detach', commit]
+    result = await run(checkout, cwd=path, env=env)
+    if result.returncode != 0:
+        raise SetupError(describe_failure(checkout, result, secrets))
+    return path, commit
+
+
+async def write_workspace_rules(
+    run: Runner,
+    workspace: c.Workspace,
+    *,
+    work_root: Path = WORK_ROOT,
+    workspace_file: Path = WORKSPACE_FILE,
+    env: Mapping[str, str] | None = None,
+    secrets: tuple[str, ...] = (),
+) -> Path:
+    """R31: `<work root>/CLAUDE.md` from the image's workspace file, a blank line, and the shared rules file of
+    shibuihq at the task's pinned commit, read from a partial clone in a new temporary directory outside the work root,
+    which is removed. Returns the file written."""
+    try:
+        own = workspace_file.read_text()
+    except OSError as e:
+        raise SetupError(f"the factory's workspace file: {e}") from e
+    scratch = Path(tempfile.mkdtemp(prefix='factory-workspace-'))
+    try:
+        clone = scratch / WORKSPACE_REPO
+        options = ['--filter=blob:none', '--no-checkout']
+        result = await run(['git', 'clone', *options, REPO_URLS[WORKSPACE_REPO], str(clone)], env=env)
+        if result.returncode != 0:
+            args = ['git', 'clone', *options, REPO_URLS[WORKSPACE_REPO]]
+            raise SetupError(f'the workspace rules: {describe_failure(args, result, secrets)}')
+        show = ['git', 'show', f'{workspace.commit}:{workspace.path}']
+        result = await run(show, cwd=clone, env=env)
+        if result.returncode != 0:
+            raise SetupError(f'the workspace rules: {describe_failure(show, result, secrets)}')
+        target = work_root / 'CLAUDE.md'
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(f'{own.rstrip()}\n\n{result.stdout}')
+        return target
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+async def remove_git_credentials(run: Runner, github_token: str, gitlab_token: str) -> None:
+    """R32: the credentials R4 wrote leave the container's global git config, and none is left there afterwards."""
+    sections = [
+        (f'url.https://x-access-token:{github_token}@github.com/', 'url.<github>'),
+        (f'url.https://oauth2:{gitlab_token}@gitlab.com/', 'url.<gitlab>'),
+    ]
+    secrets = (github_token, gitlab_token)
+    for section, label in sections:
+        result = await run(['git', 'config', '--global', '--remove-section', section])
+        if result.returncode != 0:
+            raise SetupError(
+                describe_failure(['git', 'config', '--global', '--remove-section', label], result, secrets)
+            )
+    result = await run(['git', 'config', '--global', '--get-regexp', r'^url\.'])
+    left = [token for token in secrets if token and token in result.stdout]
+    if left or result.returncode not in (0, 1):
+        what = (
+            'a token is still in the global git config'
+            if left
+            else describe_failure(['git', 'config'], result, secrets)
+        )
+        raise SetupError(f'removing the credentials: {what}')
+
+
+async def init_repo(
+    run: Runner, path: Path, *, env: Mapping[str, str] | None = None, secrets: tuple[str, ...] = ()
+) -> None:
+    """R9: `make init`, with uv's cache from the image."""
+    result = await run(['make', 'init'], cwd=path, env=env)
+    if result.returncode != 0:
+        raise SetupError(describe_failure(['make', 'init'], result, secrets))
+
+
 async def prepare_repo(
     run: Runner,
     repo: str,
@@ -177,33 +303,13 @@ async def prepare_repo(
     env: Mapping[str, str] | None = None,
     secrets: tuple[str, ...] = (),
 ) -> str:
-    """R9: partial clone of the job's repo only, checkout of the resolved commit, `make init`. Returns the commit.
+    """R9 and R10 for a job with credentials and no workspace rules: the partial clone of the job's repo only, the
+    checkout of the resolved commit, the check above the repo, `make init`. Returns the commit.
 
     Every command runs in `env`, the job's environment without the worker's credentials (D18): `make init` runs the
     repo's code at the job's ref, which an earlier job may have written.
     """
-    url = REPO_URLS.get(repo)
-    if url is None:
-        raise SetupError(f'unknown repo {repo!r}: the worker knows {", ".join(sorted(REPO_URLS))}')
-    path = repo_dir(repo, work_root)
+    path, commit = await clone_repo(run, repo, ref, work_root=work_root, env=env, secrets=secrets)
     check_no_workspace_rules(path)
-    if path.exists():
-        # the image holds none; a guard, so a clone never lands on an older checkout
-        log.info('removing %s before the clone', path)
-        shutil.rmtree(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-
-    clone = ['git', 'clone', '--filter=blob:none', '--no-checkout', url, str(path)]
-    result = await run(clone, env=env)
-    if result.returncode != 0:
-        args = ['git', 'clone', '--filter=blob:none', '--no-checkout', url]
-        raise SetupError(describe_failure(args, result, secrets))
-    commit = await resolve_ref(run, path, ref, env=env)
-    checkout = ['git', 'checkout', '--detach', commit]
-    result = await run(checkout, cwd=path, env=env)
-    if result.returncode != 0:
-        raise SetupError(describe_failure(checkout, result, secrets))
-    result = await run(['make', 'init'], cwd=path, env=env)
-    if result.returncode != 0:
-        raise SetupError(describe_failure(['make', 'init'], result, secrets))
+    await init_repo(run, path, env=env, secrets=secrets)
     return commit

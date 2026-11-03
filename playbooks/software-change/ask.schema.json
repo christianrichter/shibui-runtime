@@ -1,0 +1,8 @@
+{
+  "type": "object",
+  "properties": {
+    "answer": {"type": "string", "description": "The answer, from the session's own work, in Markdown."}
+  },
+  "required": ["answer"],
+  "additionalProperties": false
+}

@@ -1,0 +1,9 @@
+{
+  "type": "object",
+  "properties": {
+    "posted": {"type": "boolean", "description": "Whether glab mr note succeeded."},
+    "note": {"type": "string", "description": "The note as posted, or, when posting failed, the note and the command's error."}
+  },
+  "required": ["posted", "note"],
+  "additionalProperties": false
+}

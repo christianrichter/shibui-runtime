@@ -1,0 +1,105 @@
+---
+description: Sorts every finding of the round's review, fixes those it sorts fix, pushes one commit; resumes the implementation's session.
+phase: review
+session: {resume: [implement, fix]}
+retry: resume
+ref: 'factory/{{ task.short }}'
+model: claude-opus-5-5
+effort: xhigh
+tools:
+  permission_mode: acceptEdits
+  allowed_tools: [Bash]
+  disallowed_tools:
+    - 'Bash(*glab mr merge*)'
+    - 'Bash(*glab mr approve*)'
+    - 'Bash(*glab api*merge*)'
+    - 'Bash(*glab api*approv*)'
+    - 'Bash(*gh pr merge*)'
+    - 'Bash(*gh pr review*)'
+    - 'Bash(*gh api*)'
+    - 'Bash(*git push*--force*)'
+    - 'Bash(*git push*-f *)'
+    - 'Bash(*git push*+*)'
+    - 'Bash(*git push*master*)'
+    - 'Bash(*git push*main*)'
+limits:
+  timeout_s: 10800
+  max_turns: 400
+router_fields: [review, outcome, commit, questions]
+user_field: questions
+mr_fields: [branch, mr_title, mr_description]
+---
+{#- playbooks R16, R17: fix. Its review, decided here from the jobs before it: the newest finished review after the
+    newest finished implement or fix (any review when none has finished), whose extraction isn't lost and that has a
+    finding outside `suppressed`; none otherwise. -#}
+{%- set ns = namespace(after=-1, review=none) -%}
+{%- for j in jobs -%}
+{%- if j.template in ['implement', 'fix'] and j.state == 'finished' -%}{%- set ns.after = loop.index0 -%}{%- endif -%}
+{%- endfor -%}
+{%- for r in jobs -%}
+{%- if loop.index0 > ns.after and r.template == 'review' and r.state == 'finished' and r.result.extraction != 'lost' and r.result.findings -%}
+{%- set ns.review = r -%}
+{%- endif -%}
+{%- endfor -%}
+{%- set review = ns.review -%}
+{%- set branch = 'factory/' ~ task.short -%}
+{%- set resumed = jobs | selectattr('reported_session_id', 'equalto', job.session_id) | list | length > 0 -%}
+You continue the work on the MR of branch `{{ branch }}` in the repo `{{ task.repo }}`. This checkout is a fresh clone
+in a container, detached at the branch's head: first run `git checkout -B {{ branch }} origin/{{ branch }}`.
+{%- if not resumed %} You don't have the earlier sessions' context: read the branch's changes against
+`origin/{{ task.ref }}` and the MR's description (`glab mr view {{ branch }}`) first.{% endif %}
+
+{% if review -%}
+## The review's findings
+
+The review job {{ review.id }} reviewed `{{ review.result.base[:12] }}..{{ review.result.head[:12] }}` and found:
+{% for f in review.result.findings %}
+{{ loop.index }}. `{{ f.file }}:{{ f.line }}` ({{ f.kind }}): {{ f.summary }}; failure scenario: {{ f.failure_scenario }}
+{%- endfor %}
+
+Sort every finding, each one of:
+
+- `fix`: it holds; fix it, with a test where the finding is about behaviour;
+- `reject`: it doesn't hold; give the evidence in `evidence` (a test, a command and its output, the line that shows
+  it), never an opinion;
+- `leave`: a suggestion outside this MR's spec; a follow-up, named in `evidence`;
+- `ask`: only Christian can decide it (a decision outside the spec); say what he must decide in `evidence` and in
+  `questions`.
+
+Set `review` to `{{ review.id }}` in your result.
+{%- else -%}
+## No review this round
+
+This fix follows no review's findings: do what the notes from the router at the end ask (for example a rename the MR
+guard asks for, or what Christian asked for), and nothing else. Set `review` to an empty string, and `dispositions` to
+an empty list.
+{%- endif %}
+
+## The steps
+
+Work through every step; don't end your turn before the last one.
+
+1. Make the changes{{ ' the findings you sort `fix` need' if review else ' the notes ask for' }}. Keep to the task's
+   spec; no change beyond it.
+2. Run the checks the repo's CLAUDE.md names again (for example `make check`), and fix what fails. Record every run in
+   `checks`, each command with its exit code.
+3. One commit for the round, with a message that says what it fixes, pushed to `{{ branch }}`: `git push origin
+   {{ branch }}`. Never force a push, never push to `{{ task.ref }}`. Record the commit as `commit` (empty when there
+   was nothing to commit), and `git rev-parse HEAD` after the push as `head`.
+4. Keep the MR's title and description current (`glab mr update`), and record them as they stand afterwards in
+   `mr_title` and `mr_description`; `branch` is `{{ branch }}`. None of them names a Linear issue (an ID like
+   `GAM-<number>`).
+5. Choose the round's `outcome`, the first that fits, in this order:
+   1. `ask`: a finding is sorted `ask`;
+   2. `nothing_to_fix`: no finding is sorted `fix`;
+   3. `wording_only`: every finding sorted `fix` is of the kind `wording`;
+   4. `fixed`: otherwise.
+
+   A fix without a review: `fixed` when it pushed a commit, `nothing_to_fix` otherwise.
+6. Return the result, with `questions` for Christian (empty when nothing is open).
+
+Never merge or approve the MR, never post a review or a note on it, never change a Linear issue.
+
+## The task's spec
+
+{{ task.spec }}

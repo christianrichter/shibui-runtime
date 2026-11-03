@@ -15,6 +15,7 @@ import asyncpg
 from shibui_runtime.factory.store.base import JOB_COLUMNS
 from shibui_runtime.factory.store.base import MESSAGE_COLUMNS
 from shibui_runtime.factory.store.base import TASK_COLUMNS
+from shibui_runtime.factory.store.base import DecisionRow
 from shibui_runtime.factory.store.base import Effect
 from shibui_runtime.factory.store.base import JobRow
 from shibui_runtime.factory.store.base import MessageRow
@@ -113,6 +114,12 @@ class PgTx:
             raise ValueError(f'task {task_id} does not exist')
         return int(seq)
 
+    async def due_tasks(self) -> list[TaskRow]:
+        records = await self.conn.fetch(
+            'SELECT * FROM tasks WHERE decision_due_at IS NOT NULL ORDER BY decision_due_at, id'
+        )
+        return [TaskRow.model_validate(dict(r)) for r in records]
+
     # --- jobs ---
 
     async def insert_job(self, row: JobRow) -> None:
@@ -197,6 +204,15 @@ class PgTx:
     async def messages_of_task(self, task_id: UUID) -> list[MessageRow]:
         records = await self.conn.fetch('SELECT * FROM messages WHERE task_id = $1 ORDER BY created_at, id', task_id)
         return [MessageRow.model_validate(dict(r)) for r in records]
+
+    # --- decisions ---
+
+    async def insert_decision(self, row: DecisionRow) -> None:
+        await self._insert('decisions', row.model_dump())
+
+    async def decisions_of_task(self, task_id: UUID) -> list[DecisionRow]:
+        records = await self.conn.fetch('SELECT * FROM decisions WHERE task_id = $1 ORDER BY created_at, id', task_id)
+        return [DecisionRow.model_validate(dict(r)) for r in records]
 
     # --- received ---
 

@@ -9,6 +9,7 @@ from typing import Any
 from uuid import UUID
 from uuid import uuid4
 
+from shibui_runtime.factory.store import DecisionRow
 from shibui_runtime.factory.store import JobRow
 from shibui_runtime.factory.store import MessageRow
 from shibui_runtime.factory.store import OutboxRow
@@ -49,6 +50,7 @@ def task_row(at: datetime = T0, **fields: Any) -> TaskRow:
         'id': uuid4(),
         'repo': 'runtime',
         'ref': 'master',
+        'playbook': 'job',
         'template': TEMPLATE,
         'state': 'running',
         'source': 'api',
@@ -109,6 +111,25 @@ def outbox_row(task_id: UUID, at: datetime = T0, **fields: Any) -> OutboxRow:
     }
     values.update(fields)
     return OutboxRow.model_validate(values)
+
+
+def decision_row(task_id: UUID, at: datetime = T0, **fields: Any) -> DecisionRow:
+    values: dict[str, Any] = {
+        'id': uuid4(),
+        'task_id': task_id,
+        'trigger': {'received_id': str(uuid4())},
+        'call': 1,
+        'input': {'task': {'id': str(task_id)}},
+        'playbook': 'test-flow',
+        'playbook_version': 'a' * 64,
+        'frame_version': 'b' * 64,
+        'model': 'claude-haiku-5-5',
+        'claude_version': '2.1.316',
+        'verdict': 'ok',
+        'created_at': at,
+    }
+    values.update(fields)
+    return DecisionRow.model_validate(values)
 
 
 def later(seconds: float, at: datetime = T0) -> datetime:

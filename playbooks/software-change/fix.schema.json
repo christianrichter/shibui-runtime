@@ -1,0 +1,44 @@
+{
+  "type": "object",
+  "properties": {
+    "review": {"type": "string", "description": "The ID of the review job whose findings this fix sorted, as the prompt gives it; empty without one."},
+    "dispositions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "finding": {"type": "string", "description": "The finding, as the review summarised it."},
+          "file": {"type": "string"},
+          "kind": {"type": "string", "enum": ["code", "test", "docs", "wording"]},
+          "disposition": {"type": "string", "enum": ["fix", "reject", "leave", "ask"]},
+          "evidence": {"type": "string", "description": "fix: what changed; reject: the evidence (a test, a command and its output); leave: the follow-up; ask: what Christian must decide."}
+        },
+        "required": ["finding", "file", "kind", "disposition", "evidence"],
+        "additionalProperties": false
+      },
+      "description": "One per finding of the review, in its order; empty without a review."
+    },
+    "commit": {"type": "string", "description": "The round's commit, pushed; empty when there was nothing to commit."},
+    "head": {"type": "string", "description": "git rev-parse HEAD after the push."},
+    "branch": {"type": "string", "description": "The MR's branch."},
+    "mr_title": {"type": "string", "description": "The MR's title as it stands afterwards."},
+    "mr_description": {"type": "string", "description": "The MR's description as it stands afterwards."},
+    "checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "command": {"type": "string"},
+          "exit_code": {"type": "integer"}
+        },
+        "required": ["command", "exit_code"],
+        "additionalProperties": false
+      },
+      "description": "Every check run, in order."
+    },
+    "outcome": {"type": "string", "enum": ["ask", "nothing_to_fix", "wording_only", "fixed"], "description": "The first that fits: ask, nothing_to_fix, wording_only, fixed."},
+    "questions": {"type": "array", "items": {"type": "string"}, "description": "What Christian must answer; empty when nothing is open."}
+  },
+  "required": ["review", "dispositions", "commit", "head", "branch", "mr_title", "mr_description", "checks", "outcome", "questions"],
+  "additionalProperties": false
+}

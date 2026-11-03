@@ -1,0 +1,1340 @@
+"""The playbooks (docs/specs/playbooks.md A1 to A6): every playbook in `playbooks/` loads, each check of R5 refuses a
+playbook built in a temporary directory, rendering (R7 to R9) gives the job specs software-change's loop needs, and
+the version (R6) follows the files."""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import pytest
+from jsonschema import Draft202012Validator
+
+from shibui_runtime.factory import contracts as c
+from shibui_runtime.factory.playbooks import NOTES_HEADING
+from shibui_runtime.factory.playbooks import Playbook
+from shibui_runtime.factory.playbooks import PlaybookError
+from shibui_runtime.factory.playbooks import RenderedJob
+from shibui_runtime.factory.playbooks import RenderError
+from shibui_runtime.factory.playbooks import load_playbook
+from shibui_runtime.factory.playbooks import load_playbooks
+from shibui_runtime.factory.playbooks import render_job
+from shibui_runtime.factory.playbooks.load import version_of
+from shibui_runtime.factory.store import JobRow
+from shibui_runtime.factory.store import MessageRow
+from shibui_runtime.factory.store import TaskRow
+from tests.factory_rows import TEMPLATE
+from tests.factory_rows import Clock
+from tests.factory_rows import job_row
+from tests.factory_rows import message_row
+from tests.factory_rows import task_row
+
+PLAYBOOKS = Path(__file__).resolve().parents[1] / 'playbooks'
+SRC = Path(__file__).resolve().parents[1] / 'src'
+SHA = 'a' * 40
+
+
+@pytest.fixture(scope='module')
+def books() -> dict[str, Playbook]:
+    return load_playbooks(PLAYBOOKS)
+
+
+# --- a task's history, as the store holds it ---
+
+
+class History:
+    """A task of a playbook, its messages and its jobs, oldest first; `render` renders a template for its next job."""
+
+    def __init__(self, playbook: Playbook, **task_fields: Any) -> None:
+        self.playbook = playbook
+        self.clock = Clock()
+        fields: dict[str, Any] = {'playbook': playbook.name, 'template': None}
+        fields.update(task_fields)
+        self.task: TaskRow = task_row(self.clock(), **fields)
+        self.messages: list[MessageRow] = [
+            message_row(self.task.id, self.clock(), kind='prompt', text='Make `srt session pull` fail cleanly.')
+        ]
+        self.jobs: list[JobRow] = []
+
+    def say(self, kind: str = 'reply', text: str = 'Go on.', **fields: Any) -> MessageRow:
+        message = message_row(self.task.id, self.clock(), kind=kind, text=text, **fields)
+        self.messages.append(message)
+        return message
+
+    def add(
+        self,
+        template: str,
+        state: str = 'finished',
+        result: dict[str, Any] | None = None,
+        *,
+        reported: bool = True,
+        **fields: Any,
+    ) -> JobRow:
+        session = fields.pop('session_id', uuid4())
+        if state == 'finished' and result is None:
+            result = sample(template)
+        job = job_row(
+            self.task.id,
+            self.clock(),
+            template=template,
+            state=state,
+            result=result if state == 'finished' else None,
+            session_id=session,
+            reported_session_id=session if reported else None,
+            ended_at=self.clock() if state in ('finished', 'failed', 'lost') else None,
+            **fields,
+        )
+        self.jobs.append(job)
+        return job
+
+    def render(self, template: str, **kw: Any) -> RenderedJob:
+        return render_job(
+            self.playbook,
+            template,
+            task=self.task,
+            messages=self.messages,
+            jobs=self.jobs,
+            created_at=self.clock(),
+            **kw,
+        )
+
+
+def sc(books: dict[str, Playbook], **task_fields: Any) -> History:
+    return History(books['software-change'], spec='## The task\nMake srt session pull fail cleanly.', **task_fields)
+
+
+def finding(file: str = 'src/a.py', kind: str = 'code', summary: str = 'an off-by-one') -> dict[str, Any]:
+    return {'file': file, 'line': 3, 'kind': kind, 'summary': summary, 'failure_scenario': 'the last item is lost'}
+
+
+def review_result(head: str, findings: list[dict[str, Any]] | None = None, **fields: Any) -> dict[str, Any]:
+    findings = [finding()] if findings is None else findings
+    counts = {k: sum(1 for f in findings if f['kind'] == k) for k in ('code', 'test', 'docs', 'wording')}
+    result = {
+        'base': 'b' * 40,
+        'head': head,
+        'reviewed': ' src/a.py | 2 +-',
+        'extraction': 'text' if findings else 'clean',
+        'findings': findings,
+        'counts': counts,
+        'suppressed': [],
+    }
+    result.update(fields)
+    return result
+
+
+def fix_result(review: str = '', dispositions: list[dict[str, Any]] | None = None, **fields: Any) -> dict[str, Any]:
+    result: dict[str, Any] = {
+        'review': review,
+        'dispositions': dispositions or [],
+        'commit': 'd' * 40,
+        'head': 'd' * 40,
+        'branch': 'factory/abcd1234',
+        'mr_title': 'Make srt session pull fail cleanly',
+        'mr_description': 'What and why.',
+        'checks': [{'command': 'make check', 'exit_code': 0}],
+        'outcome': 'fixed',
+        'questions': [],
+    }
+    result.update(fields)
+    return result
+
+
+def disposition(disposition: str, kind: str = 'code', **fields: Any) -> dict[str, Any]:
+    values = {'finding': 'an off-by-one', 'file': 'src/a.py', 'kind': kind, 'disposition': disposition}
+    values['evidence'] = 'pytest tests/test_a.py::test_last passes on master: the index is valid by contract'
+    values.update(fields)
+    return values
+
+
+SAMPLES: dict[str, dict[str, Any]] = {
+    'shape': {'reply': 'Two questions.', 'spec': '## The task\n…', 'open_questions': [], 'ready': True},
+    'plan': {
+        'summary': 'The plan.',
+        'steps': [
+            {'what': 'A clean error', 'files': ['src/cli.py'], 'tests': ['tests/test_cli.py'], 'proof': 'make check'}
+        ],
+        'questions': [],
+    },
+    'implement': {
+        'branch': 'factory/abcd1234',
+        'head': 'c' * 40,
+        'mr_url': 'https://gitlab.com/stock2market/runtime/-/merge_requests/99',
+        'mr_title': 'Make srt session pull fail cleanly',
+        'mr_description': 'What and why.',
+        'checks': [{'command': 'make check', 'exit_code': 0}],
+        'handoff': 'Done; the review is next.',
+        'proposals': [{'proposal': 'Name the exit codes in CLAUDE.md', 'reason': 'srt has eight'}],
+        'questions': [],
+    },
+    'review': review_result('c' * 40),
+    'fix': fix_result(),
+    'research': {'answer': 'It does.', 'sources': ['src/a.py:3']},
+    'ask': {'answer': 'Because the spec says so.'},
+    'report': {'posted': True, 'note': '## The factory report'},
+}
+
+
+def sample(template: str) -> dict[str, Any]:
+    return json.loads(json.dumps(SAMPLES.get(template, {'answer': 'heron'})))
+
+
+# --- A1: every playbook loads; each check of R5 refuses, naming its file ---
+
+
+def test_every_playbook_in_the_folder_loads(books: dict[str, Playbook]) -> None:
+    assert sorted(books) == ['job', 'question', 'software-change', 'test-flow', 'test-guards']
+    for book in books.values():
+        assert book.front.first in book.allowed
+        assert book.prose.strip()
+        assert re.fullmatch(r'[0-9a-f]{64}', book.version)
+    assert len({b.version for b in books.values()}) == len(books)
+
+
+def write_playbook(root: Path, name: str = 'tiny', **files: str) -> Path:
+    """A valid two-template playbook in `root`, its files replaced or added by `files` (an empty text leaves one out)."""
+    folder = root / name
+    folder.mkdir(parents=True)
+    base = {
+        'playbook.md': '---\ndescription: tiny\nfirst: one\ntemplates: [one, two]\nlimits: {max_jobs: 3, max_cost_usd: 1}\n'
+        'approvals: [{before: two, after: one}]\n---\nStart one, then two.\n',
+        'one.md': '---\ndescription: one\nphase: one\nsession: new\nretry: fresh\nlimits: {timeout_s: 60}\n'
+        'router_fields: [n]\n---\nCount {{ task.repo }}.\n',
+        'one.schema.json': json.dumps({'type': 'object', 'properties': {'n': {'type': 'integer'}}, 'required': ['n']}),
+        'two.md': '---\ndescription: two\nphase: two\nsession: {resume: [one]}\nretry: none\nlimits: {timeout_s: 60}\n'
+        '---\nConfirm.\n',
+        'two.schema.json': json.dumps({'type': 'object', 'properties': {'ok': {'type': 'boolean'}}}),
+    }
+    base.update(files)
+    for file, text in base.items():
+        if text:
+            (folder / file).write_text(text)
+    return folder
+
+
+def front(text: str, **changes: str) -> str:
+    """The front matter of `text` with lines replaced (`key: value`) or added."""
+    head, body = text.split('\n---\n', 1)
+    lines = head.removeprefix('---\n').splitlines()
+    for key, value in changes.items():
+        lines = [line for line in lines if not line.startswith(f'{key}:')]
+        if value:
+            lines.append(f'{key}: {value}')
+    return '---\n' + '\n'.join(lines) + '\n---\n' + body
+
+
+def test_the_tiny_playbook_loads(tmp_path: Path) -> None:
+    book = load_playbook(write_playbook(tmp_path))
+    assert book.allowed == ['one', 'two']
+    assert book.templates['one'].params == {'type': 'object', 'properties': {}, 'additionalProperties': False}
+
+
+def _tiny(tmp_path: Path) -> dict[str, str]:
+    folder = write_playbook(tmp_path / 'src')
+    return {p.name: p.read_text() for p in folder.iterdir()}
+
+
+REFUSALS: list[tuple[str, str, Any]] = [
+    # (the file named, the check, how the files change)
+    ('playbook.md', 'colour: not a field it takes', lambda f: {'playbook.md': front(f['playbook.md'], colour='blue')}),
+    ('playbook.md', 'max_jobs', lambda f: {'playbook.md': front(f['playbook.md'], limits="{max_jobs: '3'}")}),
+    ('playbook.md', 'task_template', lambda f: {'playbook.md': front(f['playbook.md'], task_template='yes please')}),
+    ('one.md', 'colour: not a field it takes', lambda f: {'one.md': front(f['one.md'], colour='blue')}),
+    ('one.md', 'retry', lambda f: {'one.md': front(f['one.md'], retry='twice')}),
+    ('one.md', 'session', lambda f: {'one.md': front(f['one.md'], session='{fork: any}')}),
+    (
+        'playbook.md',
+        'which is not a template in the folder',
+        lambda f: {'playbook.md': front(f['playbook.md'], first='zero')},
+    ),
+    (
+        'playbook.md',
+        'which is not a template in the folder',
+        lambda f: {'playbook.md': front(f['playbook.md'], templates='[one, two, six]')},
+    ),
+    (
+        'playbook.md',
+        'not among `templates`',
+        lambda f: {'playbook.md': front(f['playbook.md'], first='two', templates='[one]', approvals='[]')},
+    ),
+    (
+        'playbook.md',
+        '`per_template`',
+        lambda f: {'playbook.md': front(f['playbook.md'], limits='{per_template: {six: 1}}')},
+    ),
+    (
+        'playbook.md',
+        '`approvals`',
+        lambda f: {'playbook.md': front(f['playbook.md'], approvals='[{before: two, after: six}]')},
+    ),
+    ('two.md', '`session.resume`', lambda f: {'two.md': front(f['two.md'], session='{resume: [six]}')}),
+    (
+        'one.md',
+        "`session.resume` names 'two', not among `templates`",
+        lambda f: {
+            'playbook.md': front(f['playbook.md'], templates='[one]', approvals='[]'),
+            'one.md': front(f['one.md'], session='{resume: [two]}'),
+        },
+    ),
+    (
+        'playbook.md',
+        "`per_template` names 'two', which is not among `templates`",
+        lambda f: {
+            'playbook.md': front(f['playbook.md'], templates='[one]', approvals='[]', limits='{per_template: {two: 1}}')
+        },
+    ),
+    (
+        'playbook.md',
+        "`approvals` names 'two', which is not among `templates`",
+        lambda f: {'playbook.md': front(f['playbook.md'], templates='[one]', approvals='[{before: one, after: two}]')},
+    ),
+    (
+        'playbook.md',
+        'names a template twice',
+        lambda f: {'playbook.md': front(f['playbook.md'], templates='[one, two, one]')},
+    ),
+    (
+        'playbook.md',
+        '`limits.per_template` must be positive',
+        lambda f: {'playbook.md': front(f['playbook.md'], limits='{per_template: {one: 0}}')},
+    ),
+    ('one.schema.json', 'not valid JSON', lambda f: {'one.schema.json': '{"type": "object",'}),
+    ('one.schema.json', 'not a valid JSON Schema', lambda f: {'one.schema.json': '{"type": 5}'}),
+    ('one.schema.json', 'does not describe an object', lambda f: {'one.schema.json': '{"type": "string"}'}),
+    ('one.md', '`params`', lambda f: {'one.md': front(f['one.md'], params='{type: array}')}),
+    ('one.md', '`params` is not a valid JSON Schema', lambda f: {'one.md': front(f['one.md'], params='{type: 5}')}),
+    ('one.md', 'properties', lambda f: {'one.md': front(f['one.md'], router_fields='[n, m]')}),
+    ('one.md', 'properties', lambda f: {'one.md': front(f['one.md'], user_field='reply')}),
+    ('one.md', 'properties', lambda f: {'one.md': front(f['one.md'], mr_fields='[mr_title]')}),
+    ('one.md', 'properties', lambda f: {'one.md': front(f['one.md'], spec_field='spec')}),
+    ('one.md', 'does not compile as Jinja2', lambda f: {'one.md': f['one.md'] + '{% if task %}\n'}),
+    ('one.md', 'does not compile as Jinja2', lambda f: {'one.md': front(f['one.md'], ref="'{{ task.ref '")}),
+    ('one.md', '`tools`', lambda f: {'one.md': front(f['one.md'], tools='{permission_mode: bypassPermissions}')}),
+    (
+        'one.md',
+        'fields the contracts do not know',
+        lambda f: {'one.md': front(f['one.md'], tools='{disalowed_tools: [Bash]}')},
+    ),
+    ('one.md', '`limits`', lambda f: {'one.md': front(f['one.md'], limits='{timeout_s: 0}')}),
+    (
+        'one.md',
+        '`limits`: fields the contracts do not know: max_turn',
+        lambda f: {'one.md': front(f['one.md'], limits='{timeout_s: 60, max_turn: 5}')},
+    ),
+    ('one.md', 'above 10800', lambda f: {'one.md': front(f['one.md'], limits='{timeout_s: 10801}')}),
+    ('one.md', '`limits` is missing', lambda f: {'one.md': front(f['one.md'], limits='')}),
+    ('one.md', 'no front matter', lambda f: {'one.md': 'Count.\n'}),
+    ('two.schema.json', 'missing', lambda f: {'two.schema.json': ''}),
+    ('NOTES.txt', 'neither', lambda f: {'NOTES.txt': 'a stray file'}),
+]
+
+
+@pytest.mark.parametrize(('file', 'check', 'change'), REFUSALS, ids=[f'{r[0]}:{r[1]}' for r in REFUSALS])
+def test_each_check_refuses_naming_its_file(tmp_path: Path, file: str, check: str, change: Any) -> None:
+    folder = write_playbook(tmp_path, **change(_tiny(tmp_path)))
+    with pytest.raises(PlaybookError) as raised:
+        load_playbook(folder)
+    assert raised.value.path.name == file
+    assert check in str(raised.value)
+    assert str(raised.value).startswith(str(folder / file))
+
+
+def test_a_playbook_name_is_checked(tmp_path: Path) -> None:
+    with pytest.raises(PlaybookError, match='lower case'):
+        load_playbook(write_playbook(tmp_path, name='Tiny'))
+
+
+def test_load_playbooks_named_ones_and_a_missing_one(tmp_path: Path) -> None:
+    write_playbook(tmp_path, name='tiny')
+    write_playbook(tmp_path, name='other')
+    assert list(load_playbooks(tmp_path, ['tiny'])) == ['tiny']
+    assert sorted(load_playbooks(tmp_path)) == ['other', 'tiny']
+    with pytest.raises(PlaybookError, match='no such playbook'):
+        load_playbooks(tmp_path, ['gone'])
+    with pytest.raises(PlaybookError, match='does not exist'):
+        load_playbooks(tmp_path / 'nowhere')
+
+
+# --- A6: task_template (R4, R5) ---
+
+
+def test_the_job_playbook_loads_without_a_schema(books: dict[str, Playbook]) -> None:
+    book = books['job']
+    assert book.front.task_template is True
+    assert list(book.templates) == ['job']
+    assert book.templates['job'].schema is None
+    assert not (PLAYBOOKS / 'job' / 'job.schema.json').exists()
+
+
+def task_template_files(tmp_path: Path) -> Path:
+    folder = tmp_path / 'tt'
+    shutil.copytree(PLAYBOOKS / 'job', folder)
+    return folder
+
+
+def test_a_task_template_playbook_refuses_a_second_template(tmp_path: Path) -> None:
+    folder = task_template_files(tmp_path)
+    (folder / 'other.md').write_text((folder / 'job.md').read_text())
+    with pytest.raises(PlaybookError, match='exactly one template'):
+        load_playbook(folder)
+
+
+def test_a_task_template_playbook_refuses_a_schema_file(tmp_path: Path) -> None:
+    folder = task_template_files(tmp_path)
+    (folder / 'job.schema.json').write_text('{"type": "object"}')
+    with pytest.raises(PlaybookError) as raised:
+        load_playbook(folder)
+    assert raised.value.path.name == 'job.schema.json'
+
+
+@pytest.mark.parametrize('field', ['router_fields: [answer]', 'model: claude-haiku-5-5', 'limits: {timeout_s: 60}'])
+def test_a_task_template_playbook_refuses_what_the_task_carries(tmp_path: Path, field: str) -> None:
+    folder = task_template_files(tmp_path)
+    key, value = field.split(': ', 1)
+    (folder / 'job.md').write_text(front((folder / 'job.md').read_text(), **{key: value}))
+    with pytest.raises(PlaybookError, match=rf'takes these from the task \(R4\).*{key}'):
+        load_playbook(folder)
+
+
+def job_task(books: dict[str, Playbook], **template: Any) -> History:
+    history = History(books['job'], template={**TEMPLATE, **template})
+    history.messages[0] = history.messages[0].model_copy(update={'text': TEMPLATE['prompt']})
+    return history
+
+
+def test_the_job_playbooks_fields_come_from_the_tasks_template(books: dict[str, Playbook]) -> None:
+    """A2, R4: ref, model, effort, tools, limits, the result schema and the prompt are the template's."""
+    history = job_task(books, ref='feature', limits={'timeout_s': 900, 'max_turns': 9, 'max_budget_usd': 2.5})
+    job = history.render('job')
+    spec = job.spec
+    assert (spec.repo, spec.ref, spec.model, spec.effort) == ('runtime', 'feature', 'haiku', 'medium')
+    assert spec.result_schema == TEMPLATE['result_schema']
+    assert spec.tools == c.ToolPolicy(disallowed_tools=('Edit', 'Write', 'NotebookEdit'))
+    assert (spec.limits.timeout_s, spec.limits.max_turns, spec.limits.max_budget_usd) == (900, 9, 2.5)
+    assert spec.prompt == TEMPLATE['prompt']
+    assert spec.session.mode == 'new'
+    assert (job.template, job.phase, spec.pool, spec.attempt) == ('job', 'job', 'default', 1)
+
+
+def test_a_later_job_of_the_job_playbook_takes_the_newest_reply_unrendered(books: dict[str, Playbook]) -> None:
+    history = job_task(books)
+    first = history.add('job', result={'answer': 'heron'})
+    history.say('reply', 'An older reply.')
+    history.say('reply', 'Use {{ task.id }} and {% raw %} as they stand.')
+    history.say('reply', 'A refused reply.', refused=True)
+    job = history.render('job', notes='Keep it short.')
+    assert job.spec.prompt == (
+        f'Use {{{{ task.id }}}} and {{% raw %}} as they stand.\n\n{NOTES_HEADING}\n\nKeep it short.\n'
+    )
+    assert job.spec.session == c.SessionSpec(mode='resume', source_session_id=first.reported_session_id)
+    assert job.resumes_job_id == first.id
+
+
+def test_a_later_job_of_the_job_playbook_without_a_reply_is_refused(books: dict[str, Playbook]) -> None:
+    history = job_task(books)
+    history.add('job', 'failed', failure_reason='setup', reported=False)
+    with pytest.raises(RenderError, match='takes its prompt from a reply'):
+        history.render('job')
+
+
+# --- A2: rendering (R7, R8) ---
+
+
+def context_playbook(tmp_path: Path, prompt: str, **template_front: str) -> Playbook:
+    one = front(
+        '---\ndescription: one\nphase: count\nsession: new\nretry: fresh\nlimits: {timeout_s: 60}\n---\n' + prompt,
+        **template_front,
+    )
+    return load_playbook(write_playbook(tmp_path, **{'one.md': one}))
+
+
+def test_the_context_holds_r7s_fields(tmp_path: Path) -> None:
+    prompt = (
+        '{{ task | tojson }}\n{{ messages | tojson }}\n{{ jobs | tojson }}\n{{ latest | tojson }}\n'
+        '{{ finished | tojson }}\n{{ job | tojson }}\n{{ params | tojson }}'
+    )
+    book = context_playbook(tmp_path, prompt)
+    history = History(book, spec=None, phase='one', ref='feature')
+    older = history.add('one', result={'n': 1})
+    newer = history.add('one', 'failed', failure_reason='timeout', failure_detail='stopped', reported=False)
+    history.say('question', 'Sure?', source='factory')
+    history.say('approval', 'Yes.', approved=True)
+    history.say('reply', 'refused', refused=True)
+    job_id = uuid4()
+    rendered = history.render('one', job_id=job_id)
+    task, messages, jobs, latest, finished, job, params = (
+        json.loads(line) for line in rendered.spec.prompt.splitlines()
+    )  # type: ignore[union-attr]
+    assert task == {
+        'id': str(history.task.id),
+        'short': str(history.task.id)[:8],
+        'repo': 'runtime',
+        'ref': 'feature',
+        'playbook': 'tiny',
+        'spec': 'Make `srt session pull` fail cleanly.',  # D5: the first message until a spec_field sets one
+        'phase': 'one',
+    }
+    assert [(m['kind'], m['text'], m['source'], m['approved']) for m in messages] == [
+        ('prompt', 'Make `srt session pull` fail cleanly.', 'api', None),
+        ('question', 'Sure?', 'factory', None),
+        ('approval', 'Yes.', 'api', True),
+    ]  # the refused reply isn't the task's (D16)
+    assert set(messages[0]) == {'kind', 'text', 'source', 'approved', 'created_at'}
+    assert [j['id'] for j in jobs] == [str(older.id), str(newer.id)]
+    assert set(jobs[0]) == {
+        'id', 'template', 'state', 'attempt', 'result', 'failure_reason', 'failure_detail', 'session_id',
+        'reported_session_id', 'cost_usd', 'created_at', 'ended_at',
+    }  # fmt: skip
+    assert (jobs[1]['state'], jobs[1]['failure_reason'], jobs[1]['reported_session_id']) == ('failed', 'timeout', None)
+    assert latest == {'one': jobs[1], 'two': None}
+    assert finished == {'one': jobs[0], 'two': None}  # `finished` passes over a failed job
+    assert job == {
+        'id': str(job_id),
+        'session_id': str(rendered.session_id),
+        'project_dir': c.project_dir_name('/home/richter/work/shibui/runtime'),
+    }
+    assert params == {}
+
+
+def test_a_message_is_inserted_as_it_stands(tmp_path: Path) -> None:
+    book = context_playbook(tmp_path, '{{ (messages | last).text }}')
+    history = History(book)
+    history.say('reply', '{{ task.id }} {% for x in y %}')
+    assert history.render('one').spec.prompt == '{{ task.id }} {% for x in y %}'
+
+
+@pytest.mark.parametrize(
+    ('prompt', 'error'),
+    [
+        ('{{ nothing }}', 'an undefined variable'),
+        ('{{ task.missing }}', 'an undefined variable'),
+        ("{{ ''.__class__ }}", 'the sandbox refused'),
+        ('{{ task.repo.__class__.__mro__ }}', 'the sandbox refused'),
+        ('{{ 1 // 0 }}', 'ZeroDivisionError'),
+    ],
+)
+def test_a_rendering_error_is_refused(tmp_path: Path, prompt: str, error: str) -> None:
+    history = History(context_playbook(tmp_path, prompt))
+    with pytest.raises(RenderError, match=error):
+        history.render('one')
+
+
+def test_the_notes_section_comes_last(tmp_path: Path) -> None:
+    history = History(context_playbook(tmp_path, 'Count the files.\n\n'))
+    assert history.render('one', notes='  Only the top level.  ').spec.prompt == (
+        f'Count the files.\n\n{NOTES_HEADING}\n\nOnly the top level.\n'
+    )
+    assert history.render('one', notes='   ').spec.prompt == 'Count the files.\n\n'
+
+
+def test_max_budget_usd_is_the_smaller_one(tmp_path: Path) -> None:
+    """R8, orchestrator R37: the template's budget and what is left of the task's `max_cost_usd` ($1 here)."""
+    book = context_playbook(tmp_path, 'x', limits='{timeout_s: 60, max_budget_usd: 0.5}')
+    assert History(book).render('one').spec.limits.max_budget_usd == 0.5
+    assert History(book, cost_usd=0.75).render('one').spec.limits.max_budget_usd == pytest.approx(0.25)
+    unbudgeted = context_playbook(tmp_path / 'b', 'x')
+    assert History(unbudgeted, cost_usd=0.1).render('one').spec.limits.max_budget_usd == pytest.approx(0.9)
+    with pytest.raises(RenderError, match='nothing is left'):
+        History(book, cost_usd=1.0).render('one')
+
+
+def test_the_job_spec_carries_the_pin_and_the_templates_fields(tmp_path: Path) -> None:
+    book = context_playbook(
+        tmp_path,
+        'x',
+        model='claude-haiku-5-5',
+        effort='low',
+        tools="{disallowed_tools: [Edit], allowed_tools: ['Bash(ls *)'], credentials: false}",
+        ref="'release-{{ task.short }}'",
+    )
+    pin = {'commit': SHA, 'path': 'rules/SHARED.md'}
+    history = History(book, workspace=pin)
+    spec = history.render('one').spec
+    assert spec.workspace == c.Workspace(commit=SHA, path='rules/SHARED.md')
+    assert (spec.model, spec.effort, spec.ref) == ('claude-haiku-5-5', 'low', f'release-{str(history.task.id)[:8]}')
+    assert spec.tools == c.ToolPolicy(disallowed_tools=('Edit',), allowed_tools=('Bash(ls *)',), credentials=False)
+    assert spec.result_schema == book.templates['one'].schema
+    assert History(book).render('one').spec.workspace is None
+
+
+def test_a_ref_that_renders_invalid_is_refused(tmp_path: Path) -> None:
+    book = context_playbook(tmp_path, 'x', ref="'--upload-pack=x'")
+    with pytest.raises(RenderError, match='does not validate'):
+        History(book).render('one')
+
+
+def test_a_spec_above_one_mib_is_refused(books: dict[str, Playbook]) -> None:
+    history = job_task(books, prompt='x' * (1024 * 1024))
+    with pytest.raises(RenderError, match='above 1048576'):
+        history.render('job')
+
+
+def test_params_are_checked_and_in_the_context(books: dict[str, Playbook]) -> None:
+    history = sc(books)
+    history.add('shape')
+    job = history.render('research', params={'question': 'Does boto3 raise NoCredentialsError?'})
+    assert 'Does boto3 raise NoCredentialsError?' in job.spec.prompt  # type: ignore[operator]
+    assert job.params == {'question': 'Does boto3 raise NoCredentialsError?'}
+    with pytest.raises(RenderError, match='params of research'):
+        history.render('research', params={})
+    with pytest.raises(RenderError, match='params of plan'):
+        history.render('plan', params={'question': 'x'})
+    with pytest.raises(RenderError, match='no template'):
+        history.render('deploy')
+
+
+# --- A3: sessions (R9) ---
+
+
+def test_a_first_shape_is_new_and_a_later_one_resumes_the_newest_shape(books: dict[str, Playbook]) -> None:
+    history = sc(books)
+    first = history.render('shape')
+    assert first.spec.session.mode == 'new'
+    assert first.session_id == first.spec.session.session_id
+    assert first.resumes_job_id is None
+    older = history.add('shape')
+    newer = history.add('shape')
+    history.say('reply', 'Use exit code 9.')
+    later = history.render('shape')
+    assert later.spec.session == c.SessionSpec(mode='resume', source_session_id=newer.reported_session_id)
+    assert (later.resumes_job_id, later.session_id) == (newer.id, newer.reported_session_id)
+    assert older.id != later.resumes_job_id
+
+
+def test_implement_resumes_the_plans_session(books: dict[str, Playbook]) -> None:
+    history = sc(books)
+    history.add('shape')
+    plan = history.add('plan')
+    job = history.render('implement')
+    assert job.spec.session == c.SessionSpec(mode='resume', source_session_id=plan.reported_session_id)
+    assert job.resumes_job_id == plan.id
+
+
+def test_fix_resumes_the_implementation_then_the_newest_fix(books: dict[str, Playbook]) -> None:
+    history = sc(books)
+    implement = history.add('implement')
+    review = history.add('review')
+    assert history.render('fix').spec.session.source_session_id == implement.reported_session_id
+    fix = history.add('fix', result=fix_result(str(review.id)))
+    history.add('review')
+    assert history.render('fix').spec.session.source_session_id == fix.reported_session_id
+
+
+def test_a_session_found_missing_is_passed_over(books: dict[str, Playbook]) -> None:
+    """R9, orchestrator R8: a later job that failed with `session_restore` on a session makes it count as missing."""
+    history = sc(books)
+    older = history.add('shape')
+    newer = history.add('shape')
+    history.add(
+        'shape', 'failed', failure_reason='session_restore', reported=False, session_id=newer.reported_session_id
+    )
+    job = history.render('shape')
+    assert job.spec.session.source_session_id == older.reported_session_id
+    history.add(
+        'shape', 'failed', failure_reason='session_restore', reported=False, session_id=older.reported_session_id
+    )
+    assert history.render('shape').spec.session.mode == 'new'
+
+
+@pytest.mark.parametrize('state', ['finished', 'failed'])
+def test_ask_forks_the_chosen_ended_job(books: dict[str, Playbook], state: str) -> None:
+    history = sc(books)
+    source = history.add('implement', state, failure_reason=None if state == 'finished' else 'max_turns')
+    job = history.render('ask', params={'question': 'Why exit code 9?'}, source_job=source.id)
+    session = job.spec.session
+    assert (session.mode, session.source_session_id) == ('fork', source.reported_session_id)
+    assert session.session_id not in (None, source.reported_session_id)
+    assert (job.resumes_job_id, job.session_id) == (source.id, session.session_id)
+
+
+def test_a_fork_needs_an_ended_job_that_reported_a_session(books: dict[str, Playbook]) -> None:
+    history = sc(books)
+    running = history.add('implement', 'running')
+    silent = history.add('plan', 'failed', failure_reason='setup', reported=False)
+    question = {'question': 'Why?'}
+    for source, error in ((None, 'no source_job'), (uuid4(), 'not a job of the task'), (running.id, 'running')):
+        with pytest.raises(RenderError, match=error):
+            history.render('ask', params=question, source_job=source)
+    with pytest.raises(RenderError, match='no session'):
+        history.render('ask', params=question, source_job=silent.id)
+
+
+# --- R11 to R14: question, job, test-flow and test-guards ---
+
+
+def session(template: Any) -> Any:
+    """A template's session mode as its front matter writes it."""
+    mode = template.front.session
+    return mode if isinstance(mode, str) else mode.model_dump()
+
+
+def properties(template: Any) -> dict[str, Any]:
+    """A template's result fields and their types, and its required ones."""
+    schema = template.schema
+    return {'types': {k: v['type'] for k, v in schema['properties'].items()}, 'required': sorted(schema['required'])}
+
+
+def test_r11_to_r14s_playbooks(books: dict[str, Playbook]) -> None:
+    question, job, flow, guards = (books[n] for n in ('question', 'job', 'test-flow', 'test-guards'))
+    limits = {n: (b.front.limits.max_jobs, b.front.limits.max_cost_usd) for n, b in books.items()}
+    assert (limits['question'], limits['job'], limits['test-flow'], limits['test-guards']) == (
+        (20, 10),
+        (20, 60),
+        (6, 1),
+        (4, 1),
+    )
+
+    # R11
+    answer = question.templates['answer']
+    assert (question.front.first, question.allowed, question.front.approvals) == ('answer', ['answer'], [])
+    assert (session(answer), answer.front.retry) == ({'resume': ['answer']}, 'fresh')
+    assert (answer.front.model, answer.front.effort, answer.front.user_field) == (
+        'claude-sonnet-5-5',
+        'medium',
+        'answer',
+    )
+    assert answer.tools == c.ToolPolicy(disallowed_tools=('Edit', 'Write', 'NotebookEdit'))
+    assert answer.limits == c.Limits(timeout_s=1800, max_turns=50)
+    assert properties(answer) == {'types': {'answer': 'string'}, 'required': ['answer']}
+
+    # R12
+    assert (job.front.task_template, job.allowed) == (True, ['job'])
+    assert (session(job.templates['job']), job.templates['job'].front.retry) == ({'resume': ['job']}, 'none')
+
+    # R13, R14: Haiku, read-only (R16's)
+    for book in (flow, guards):
+        for t in book.templates.values():
+            assert (t.front.model, t.tools) == ('claude-haiku-5-5', READ_ONLY), t.name
+    assert (flow.front.first, flow.allowed) == ('count', ['count', 'confirm'])
+    assert [(a.before, a.after) for a in flow.front.approvals] == [('confirm', 'count')]
+    assert (flow.templates['count'].front.retry, flow.templates['confirm'].front.retry) == ('fresh', 'none')
+    assert properties(flow.templates['count']) == {
+        'types': {'files': 'integer', 'names': 'array'},
+        'required': ['files', 'names'],
+    }
+    assert flow.templates['count'].schema['properties']['names']['items'] == {'type': 'string'}  # type: ignore[index]
+    assert properties(flow.templates['confirm']) == {'types': {'ok': 'boolean'}, 'required': ['ok']}
+    assert (guards.front.first, guards.allowed, guards.front.approvals) == ('step', ['step', 'mr'], [])
+    assert properties(guards.templates['step']) == {'types': {'done': 'boolean'}, 'required': ['done']}
+    mr = guards.templates['mr']
+    assert properties(mr) == {'types': {'mr_title': 'string'}, 'required': ['mr_title']}
+    assert (mr.params['properties']['title']['type'], mr.params['required'], mr.front.mr_fields) == (
+        'string',
+        ['title'],
+        ['mr_title'],
+    )
+
+
+def test_r11_to_r14s_prompts(books: dict[str, Playbook]) -> None:
+    question = History(books['question'])
+    assert question.render('answer').spec.prompt == 'Make `srt session pull` fail cleanly.\n'
+    question.add('answer')
+    question.say('reply', 'And {{ the orchestrator }}?')
+    assert question.render('answer').spec.prompt == 'And {{ the orchestrator }}?\n'
+
+    flow = History(books['test-flow'])
+    flow.add('count', result={'files': 2, 'names': ['a.md', 'b.md']})
+    assert 'counted 2 files directly in `docs/specs/` of this repo: a.md, b.md.' in (
+        flow.render('confirm').spec.prompt or ''
+    )
+    guards = History(books['test-guards'])
+    guards.add('step')
+    assert (guards.render('mr', params={'title': 'Fix GAM-1'}).spec.prompt or '').endswith('\n\nFix GAM-1\n')
+
+
+def test_the_reply_rules_follow_the_tasks_phase(books: dict[str, Playbook]) -> None:
+    """R18: a reply goes to shape until a plan exists, to plan until an implement exists, then to rule 5, so a reply to
+    a failed shape's or plan's question never starts an implement; a rejection of the spec re-shapes; an approval
+    passes its text on, and one whose start didn't happen leads on after a later reply, unless the reply asks for a
+    change; an approval or a rejection always names a job (orchestrator D15: the factory refuses one that names none);
+    a request to end the task completes it with an MR and starts no job without one, and so does a rejection's text
+    asking it; a re-sent approval passes both texts, and every implement gets the plan approval's; rule 5 completes
+    after a posted report and reaches the report at review's limit, before its fix fallback; only implement reports an
+    `mr_url`; the caps cover the task's limits and every template's, and ask for the approval at shape's and plan's;
+    research and ask come before any rule's start, and the rules apply again after them."""
+    book = books['software-change']
+    flat = ' '.join(book.prose.split())
+    intro = flat.split('## 1.', 1)[0]
+    assert (
+        'An approval or a rejection always answers a question that named a job (yours, with `approve_job`, or the '
+        "factory's after two broken decisions) and approves or rejects that job: the factory refuses one to a question "
+        'that names none, so a yes or a no to such a question reaches you as a reply.'
+    ) in intro
+    assert 'approves no job' not in flat
+    assert (
+        "After rule 1 and before rule 2: a reply, or a rejection's text, that asks to end the task: `complete`, with a "
+        'summary for the MR, once an `implement` job has reported an `mr_url`; before that, start no job: `ask_user` '
+        'instead, saying that a cancel ends the task.'
+    ) in intro
+    assert (
+        '`research` and `ask` (rule 9) may come before the `start_job` of any rule: when carrying out the rule that '
+        "fits needs information nobody in the history has, or knowledge of an earlier job's work, start one of them "
+        'first. After a `research` or `ask` job finished, apply the rules again to the trigger that led to it, with '
+        'its `answer` in the notes of the job you then start, or in your question.'
+    ) in intro
+    rule9 = flat.split('## 9.', 1)[1]
+    for template in ('research', 'ask'):
+        before = '- Before the `start_job` of any rule, when carrying it out needs [^-]*'
+        assert re.search(rf'{before}`start_job {template}`', rule9), template
+    assert '- After either finished: the rules again, as the introduction says.' in rule9
+    rule2 = flat.split('## 2.', 1)[1].split('## 3.', 1)[0]
+    assert "or a rejection of the spec: `start_job shape`, with a rejection's text as notes." in rule2
+    for newest, then, change in (
+        ('shape', 'plan', 'spec: then `start_job shape`'),
+        ('plan', 'implement', 'plan: then'),
+    ):
+        rule = (
+            f"After an approval of the newest `{newest}` job: `start_job {then}`, with the approval's text as notes "
+            f'when it has one. The same after a later reply while the newest `{newest}` job is still the one he '
+            f"approved and no `{then}` job has been started (the {then} the approval should have led to didn't start), "
+            "with the approval's text and the reply as notes, unless the reply asks to change the"
+        )
+        assert rule in flat
+        assert f'unless the reply asks to change the {change}' in flat
+        assert flat.index(rule) < flat.index(f'After any other reply while no `{then}` job has been started')
+    assert '## 5. After a reply once an `implement` job has been started' in book.prose
+    rule5 = flat.split('## 5.', 1)[1].split('## 6.', 1)[0]
+    order = [
+        "- When no `implement` job has reported an `mr_url` yet (the branch or its MR doesn't exist): `start_job "
+        "implement`, with the reply and the text of Christian's approval of the plan, when it has one, as notes",
+        "- Otherwise, when the task's newest job is a `report` that `posted` its note and the reply asks for no more "
+        'work: `complete`',
+        '- Otherwise, when the reply asks for a review',
+        "isn't `lost` and review's limit isn't reached; `start_job report` otherwise",
+        '- Otherwise: `start_job fix`',
+    ]
+    assert [rule5.index(part) for part in order] == sorted(rule5.index(part) for part in order)
+    assert "or to a failed job's" not in flat
+    caps = flat.split('## 7. The caps', 1)[1].split('## 8.', 1)[0]
+    assert caps.startswith(' Before every `start_job` of any rule here')
+    limits = book.front.limits
+    assert (
+        f"- When the task's jobs in all or its cost have reached the playbook's limits ({limits.max_jobs} jobs, "
+        f'${limits.max_cost_usd:g}), no job can start: `ask_user` instead, naming the limit and what remains open.'
+    ) in caps
+    for template, limit in limits.per_template.items():
+        assert re.search(rf'(?<![\w-]){template} {limit}(?!\d)', caps), template
+    assert "At shape's or plan's limit, when the newest job of that template finished and Christian hasn't" in caps
+
+
+def test_no_playbook_names_a_linear_issue() -> None:
+    """Orchestrator R36's pattern (`GAM`, the factory's key) finds nothing in the playbooks, so a job that repeats its
+    prompt's rule in an MR's text doesn't trip the MR guard."""
+    for path in sorted(PLAYBOOKS.rglob('*')):
+        if path.is_file():
+            assert not re.search(r'(?<![A-Za-z0-9])GAM-\d+(?!\d)', path.read_text(), re.IGNORECASE), path
+
+
+# --- A4: software-change ---
+
+RESULT_FIELDS = {
+    'shape': ['reply', 'spec', 'open_questions', 'ready'],
+    'plan': ['summary', 'steps', 'questions'],
+    'implement': [
+        'branch', 'head', 'mr_url', 'mr_title', 'mr_description', 'checks', 'handoff', 'proposals', 'questions',
+    ],
+    'review': ['base', 'head', 'reviewed', 'extraction', 'findings', 'counts', 'suppressed'],
+    'fix': [
+        'review', 'dispositions', 'commit', 'head', 'branch', 'mr_title', 'mr_description', 'checks', 'outcome',
+        'questions',
+    ],
+    'research': ['answer', 'sources'],
+    'ask': ['answer'],
+    'report': ['posted', 'note'],
+}  # fmt: skip
+
+
+@pytest.mark.parametrize('template', sorted(RESULT_FIELDS))
+def test_each_schema_takes_a_sample_and_refuses_one_without_a_required_field(
+    books: dict[str, Playbook], template: str
+) -> None:
+    schema = books['software-change'].templates[template].schema
+    assert schema is not None
+    assert set(RESULT_FIELDS[template]) <= set(schema['required'])
+    validator = Draft202012Validator(schema)
+    assert list(validator.iter_errors(sample(template))) == []
+    for name in RESULT_FIELDS[template]:
+        broken = {k: v for k, v in sample(template).items() if k != name}
+        assert list(validator.iter_errors(broken)), f'{template} without {name}'
+
+
+def test_r16s_nested_required_fields(books: dict[str, Playbook]) -> None:
+    schemas = {t: books['software-change'].templates[t].schema for t in RESULT_FIELDS}
+    items = {
+        ('plan', 'steps'): {'files', 'tests', 'proof'},
+        ('implement', 'checks'): {'command', 'exit_code'},
+        ('review', 'findings'): {'file', 'line', 'kind', 'summary', 'failure_scenario'},
+        ('review', 'suppressed'): {'file', 'summary', 'matches'},
+        ('fix', 'dispositions'): {'finding', 'file', 'kind', 'disposition', 'evidence'},
+    }
+    for (template, name), required in items.items():
+        assert required <= set(schemas[template]['properties'][name]['items']['required']), (template, name)  # type: ignore[index]
+    review = schemas['review']['properties']  # type: ignore[index]
+    assert review['extraction']['enum'] == ['text', 'transcript', 'clean', 'lost']
+    assert review['findings']['items']['properties']['kind']['enum'] == ['code', 'test', 'docs', 'wording']
+    assert set(review['counts']['required']) == {'code', 'test', 'docs', 'wording'}
+    fix = schemas['fix']['properties']  # type: ignore[index]
+    assert fix['dispositions']['items']['properties']['disposition']['enum'] == ['fix', 'reject', 'leave', 'ask']
+    assert fix['outcome']['enum'] == ['ask', 'nothing_to_fix', 'wording_only', 'fixed']
+
+
+READ_ONLY = c.ToolPolicy(
+    disallowed_tools=('Edit', 'Write', 'NotebookEdit'),
+    allowed_tools=('Bash(git log *)', 'Bash(git show *)', 'Bash(git diff *)', 'Bash(ls *)'),
+)
+FULL = c.ToolPolicy(
+    permission_mode='acceptEdits',
+    allowed_tools=('Bash',),
+    disallowed_tools=(
+        'Bash(*glab mr merge*)', 'Bash(*glab mr approve*)', 'Bash(*glab api*merge*)', 'Bash(*glab api*approv*)',
+        'Bash(*gh pr merge*)', 'Bash(*gh pr review*)', 'Bash(*gh api*)', 'Bash(*git push*--force*)',
+        'Bash(*git push*-f *)', 'Bash(*git push*+*)', 'Bash(*git push*master*)', 'Bash(*git push*main*)',
+    ),
+)  # fmt: skip
+REVIEW = c.ToolPolicy(
+    credentials=False,
+    allowed_tools=('Bash', 'Read', 'Grep', 'Glob', 'Skill', 'Task', 'Agent'),
+    disallowed_tools=(
+        'Edit', 'Write', 'NotebookEdit', 'Bash(*git*push*)', 'Bash(*git*commit*)', 'Bash(*glab mr note*)',
+        'Bash(*glab mr update*)', 'Bash(*glab mr approve*)', 'Bash(*glab mr merge*)', 'Bash(*glab api*)',
+        'Bash(*gh *)', 'Bash(*curl*)', 'Bash(*wget*)', 'Skill(shibui-workflow:code-review)',
+    ),
+)  # fmt: skip
+NONE = c.ToolPolicy(
+    disallowed_tools=(
+        'Bash', 'Edit', 'Write', 'NotebookEdit', 'Read', 'Grep', 'Glob', 'WebSearch', 'WebFetch', 'Task', 'Agent',
+        'Skill',
+    )
+)  # fmt: skip
+R16 = {
+    # template: (phase, session, retry, model, effort, tools, timeout_s, max_turns)
+    'shape': ('shape', {'resume': ['shape']}, 'resume', 'claude-opus-5-5', 'high', READ_ONLY, 3600, 100),
+    'plan': ('plan', 'new', 'fresh', 'claude-opus-5-5', 'xhigh', READ_ONLY, 3600, 150),
+    'implement': ('implement', {'resume': ['plan']}, 'resume', 'claude-opus-5-5', 'xhigh', FULL, 10800, 400),
+    'review': ('review', 'new', 'fresh', 'claude-opus-5-5', 'medium', REVIEW, 3600, 100),
+    'fix': ('review', {'resume': ['implement', 'fix']}, 'resume', 'claude-opus-5-5', 'xhigh', FULL, 10800, 400),
+    'research': (
+        'research', 'new', 'fresh', 'claude-sonnet-5-5', 'medium',
+        READ_ONLY.model_copy(update={'allowed_tools': (*READ_ONLY.allowed_tools, 'WebSearch', 'WebFetch')}), 1800, 100,
+    ),
+    'ask': ('ask', {'fork': 'chosen'}, 'none', 'claude-sonnet-5-5', 'medium', NONE, 900, 20),
+    'report': (
+        'report', 'new', 'fresh', 'claude-haiku-5-5', 'low',
+        c.ToolPolicy(allowed_tools=('Read', 'Bash(glab mr note *)'), disallowed_tools=('Edit', 'Write', 'NotebookEdit')),
+        600, 20,
+    ),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize('template', sorted(R16))
+def test_r16s_templates_exactly(books: dict[str, Playbook], template: str) -> None:
+    t = books['software-change'].templates[template]
+    phase, session, retry, model, effort, tools, timeout_s, max_turns = R16[template]
+    session_value = t.front.session if isinstance(t.front.session, str) else t.front.session.model_dump()
+    assert (t.front.phase, session_value, t.front.retry, t.front.model, t.front.effort) == (
+        phase,
+        session,
+        retry,
+        model,
+        effort,
+    )
+    assert t.tools == tools
+    assert t.limits == c.Limits(timeout_s=timeout_s, max_turns=max_turns)
+
+
+def test_r15_and_r16s_front_matter(books: dict[str, Playbook]) -> None:
+    book = books['software-change']
+    front_ = book.front
+    assert front_.first == 'shape'
+    assert front_.templates == ['shape', 'plan', 'implement', 'review', 'fix', 'research', 'ask', 'report']
+    assert (front_.limits.max_jobs, front_.limits.max_cost_usd) == (40, 60)
+    assert front_.limits.per_template == {
+        'review': 5, 'fix': 5, 'plan': 3, 'implement': 2, 'shape': 20, 'research': 5, 'ask': 5, 'report': 2,
+    }  # fmt: skip
+    assert [(a.before, a.after) for a in front_.approvals] == [
+        ('plan', 'shape'),
+        ('implement', 'plan'),
+        ('fix', 'plan'),
+    ]
+    fields = {
+        name: (t.front.router_fields, t.front.user_field, t.front.mr_fields, t.front.spec_field)
+        for name, t in book.templates.items()
+    }
+    assert fields == {
+        'shape': (['ready', 'open_questions'], 'reply', [], 'spec'),
+        'plan': (['questions'], 'summary', [], None),
+        'implement': (
+            ['mr_url', 'head', 'checks', 'questions'],
+            'questions',
+            ['branch', 'mr_title', 'mr_description'],
+            None,
+        ),
+        'review': (['counts', 'extraction', 'head'], None, [], None),
+        'fix': (
+            ['review', 'outcome', 'commit', 'questions'],
+            'questions',
+            ['branch', 'mr_title', 'mr_description'],
+            None,
+        ),
+        'research': (['answer'], None, [], None),
+        'ask': (['answer'], 'answer', [], None),
+        'report': (['posted'], None, [], None),
+    }
+    question = {'type': 'object', 'properties': {'question': {'type': 'string'}}, 'required': ['question']}
+    for name, t in book.templates.items():
+        if name in ('research', 'ask'):
+            assert t.params['properties'].keys() == question['properties'].keys()
+            assert t.params['required'] == ['question']
+        else:
+            assert t.params['properties'] == {}
+
+
+def test_review_fix_and_report_run_at_the_mrs_branch(books: dict[str, Playbook]) -> None:
+    history = sc(books, ref='master')
+    history.add('shape')
+    history.add('plan')
+    history.add('implement')
+    review = history.add('review')
+    history.add('fix', 'failed', failure_reason='timeout')
+    history.add('review', 'failed', failure_reason='claude_error', reported=False)
+    branch = f'factory/{str(history.task.id)[:8]}'
+    for template in ('review', 'fix', 'report'):
+        assert history.render(template).spec.ref == branch, template
+    for template in ('shape', 'plan', 'implement'):
+        assert history.render(template).spec.ref == 'master', template
+    assert f'git checkout -B {branch} origin/{branch}' in history.render('fix').spec.prompt  # type: ignore[operator]
+    assert f'The review job {review.id}' in history.render('fix').spec.prompt  # type: ignore[operator]
+
+
+def review_base(history: History) -> str:
+    prompt = re.sub(r'\s+', ' ', history.render('review').spec.prompt or '')
+    match = re.search(r'git reset --soft (\$\(git merge-base \S+ HEAD\)|[0-9a-f]{40})', prompt)
+    assert match, prompt
+    return match.group(1)
+
+
+MERGE_BASE = '$(git merge-base origin/master HEAD)'
+
+
+def test_the_review_base_in_round_1_is_the_merge_base(books: dict[str, Playbook]) -> None:
+    history = sc(books)
+    history.add('implement')
+    assert review_base(history) == MERGE_BASE
+
+
+def test_the_review_base_after_a_sorted_round_is_its_reviews_head(books: dict[str, Playbook]) -> None:
+    """A4: R1, F1, R2 gives R2 R1's head; R1, F1, R2 `lost`, F2, R3 gives R3 R1's head."""
+    history = sc(books)
+    history.add('implement')
+    r1 = history.add('review', result=review_result('1' * 40))
+    history.add('fix', result=fix_result(str(r1.id), [disposition('fix')]))
+    assert review_base(history) == '1' * 40
+    history.add('review', result=review_result('2' * 40, [], extraction='lost'))
+    assert review_base(history) == '1' * 40  # a review after a lost one: the same base again
+    history.add('fix', result=fix_result(''))
+    assert review_base(history) == '1' * 40
+
+
+def test_a_review_after_a_failed_fix_gets_the_same_base_again(books: dict[str, Playbook]) -> None:
+    history = sc(books)
+    history.add('implement')
+    history.add('review', result=review_result('1' * 40))
+    history.add('fix', 'failed', failure_reason='timeout')
+    assert review_base(history) == MERGE_BASE
+
+
+def test_the_review_prompt_follows_r17(books: dict[str, Playbook]) -> None:
+    history = sc(books)
+    history.add('implement')
+    job = history.render('review')
+    prompt = job.spec.prompt
+    assert prompt is not None
+    order = [
+        'git rev-parse HEAD',
+        'git reset --soft',
+        'git diff --cached --stat',
+        'built-in skill named exactly `code-review`',
+        '`medium -- Report every finding in your final reply as plain text, one per line: file:line, summary, failure '
+        'scenario.`',
+        '"type":"tool_use","id":"[^"]+","name":"(StructuredOutput|ReportFindings)"',
+        f'/home/richter/.claude/projects/{c.project_dir_name("/home/richter/work/shibui/runtime")}',
+        '*/subagents/*.jsonl',
+        '## Not findings',
+    ]
+    flat = re.sub(r'\s+', ' ', prompt)
+    positions = [flat.find(re.sub(r'\s+', ' ', text)) for text in order]
+    assert -1 not in positions, [t for t, p in zip(order, positions, strict=True) if p == -1]
+    assert positions == sorted(positions)
+    assert 'Never use `shibui-workflow:code-review`' in flat
+    for extraction in ('`text`', '`transcript`', '`clean`', '`lost`'):
+        assert extraction in flat
+    assert job.spec.tools.credentials is False
+
+
+def test_the_review_writes_not_findings_from_finished_jobs_only(books: dict[str, Playbook]) -> None:
+    history = sc(books)
+    history.add('implement')
+    r1 = history.add(
+        'review',
+        result=review_result(
+            '1' * 40, suppressed=[{'file': 'src/b.py', 'summary': 'a broad except', 'matches': 'decision 2'}]
+        ),
+    )
+    dispositions = [
+        disposition('reject', finding='an off-by-one'),
+        disposition('leave', file='src/c.py', finding='a rename', evidence='a follow-up: rename later'),
+        disposition('fix', file='src/d.py', finding='a missing test'),
+    ]
+    history.add('fix', result=fix_result(str(r1.id), dispositions))
+    history.add('fix', 'failed', failure_reason='timeout')
+    history.add('review', 'failed', failure_reason='claude_error')
+    prompt = history.render('review').spec.prompt
+    assert prompt is not None
+    not_findings = prompt.split('## Not findings', 1)[1].split('## The task', 1)[0]
+    assert 'The decisions in the task' in not_findings
+    assert '`src/a.py`: an off-by-one (rejected in an earlier round, with this evidence: pytest' in not_findings
+    assert '`src/c.py`: a rename (left as a follow-up in an earlier round)' in not_findings
+    assert '`src/b.py`: a broad except (suppressed in an earlier round: decision 2)' in not_findings
+    assert 'src/d.py' not in not_findings
+    assert '## The task' in prompt.split('## Not findings', 1)[1]
+
+
+def fix_review(history: History) -> str | None:
+    """The review a fix's prompt names (R16), or None without one."""
+    prompt = history.render('fix').spec.prompt
+    assert prompt is not None
+    named = re.search(r'Set `review` to `([0-9a-f-]{36})`', prompt)
+    if named is None:
+        assert '## No review this round' in prompt
+        assert 'Set `review` to an empty string' in prompt
+        return None
+    assert f'The review job {named.group(1)}' in prompt
+    return named.group(1)
+
+
+def test_a_fixs_review(books: dict[str, Playbook]) -> None:
+    """A4: empty after implement, after an `ask` round, after a lost or clean review and after one whose findings
+    were all suppressed; named otherwise, also after a failed fix."""
+    history = sc(books)
+    history.add('implement')
+    assert fix_review(history) is None  # the MR guard's remedy
+    r1 = history.add('review')
+    assert fix_review(history) == str(r1.id)
+    history.add('fix', 'failed', failure_reason='timeout')
+    assert fix_review(history) == str(r1.id)
+    history.add('fix', result=fix_result(str(r1.id), [disposition('ask')], outcome='ask'))
+    history.say('reply', 'Keep the exit code.')
+    assert fix_review(history) is None  # after an `ask` round
+    history.add('review', result=review_result('2' * 40, [], extraction='lost'))
+    assert fix_review(history) is None
+    history.add('review', result=review_result('3' * 40, []))
+    assert fix_review(history) is None  # clean
+    suppressed = [{'file': 'src/a.py', 'summary': 'an off-by-one', 'matches': 'rejected'}]
+    history.add('review', result=review_result('4' * 40, [], suppressed=suppressed, extraction='text'))
+    assert fix_review(history) is None  # every finding suppressed
+    r5 = history.add('review', result=review_result('5' * 40))
+    assert fix_review(history) == str(r5.id)
+
+
+def test_a_fix_after_a_failed_implement_takes_the_tasks_review(books: dict[str, Playbook]) -> None:
+    history = sc(books)
+    history.add('implement', 'failed', failure_reason='max_turns')
+    r1 = history.add('review')
+    assert fix_review(history) == str(r1.id)
+
+
+def expected_outcome(result: dict[str, Any]) -> str:
+    """R16's order: the first that fits."""
+    if not result['review']:
+        return 'fixed' if result['commit'] else 'nothing_to_fix'
+    sorted_fix = [d for d in result['dispositions'] if d['disposition'] == 'fix']
+    if any(d['disposition'] == 'ask' for d in result['dispositions']):
+        return 'ask'
+    if not sorted_fix:
+        return 'nothing_to_fix'
+    if all(d['kind'] == 'wording' for d in sorted_fix):
+        return 'wording_only'
+    return 'fixed'
+
+
+def test_r16s_outcome_order(books: dict[str, Playbook]) -> None:
+    """A4: a finding sorted ask and none fix, and ask with a wording fix: both `ask`; the fix prompt states the order."""
+    review = str(uuid4())
+    ask_only = fix_result(review, [disposition('ask'), disposition('reject')], commit='', outcome='ask')
+    ask_and_wording = fix_result(review, [disposition('ask'), disposition('fix', kind='wording')], outcome='ask')
+    validator = Draft202012Validator(books['software-change'].templates['fix'].schema)  # type: ignore[arg-type]
+    for result in (ask_only, ask_and_wording):
+        assert list(validator.iter_errors(result)) == []
+        assert expected_outcome(result) == result['outcome'] == 'ask'
+    assert expected_outcome(fix_result(review, [disposition('fix', kind='wording')])) == 'wording_only'
+    assert expected_outcome(fix_result(review, [disposition('reject')])) == 'nothing_to_fix'
+    assert expected_outcome(fix_result('', [], commit='')) == 'nothing_to_fix'
+    history = sc(books)
+    history.add('implement')
+    history.add('review')
+    prompt = re.sub(r'\s+', ' ', history.render('fix').spec.prompt or '')
+    assert (
+        'the first that fits, in this order: 1. `ask`: a finding is sorted `ask`; 2. `nothing_to_fix`: no finding is '
+        'sorted `fix`; 3. `wording_only`: every finding sorted `fix` is of the kind `wording`; 4. `fixed`: otherwise.'
+    ) in prompt
+    assert 'A fix without a review: `fixed` when it pushed a commit, `nothing_to_fix` otherwise.' in prompt
+
+
+def test_implement_continues_an_existing_factory_branch(books: dict[str, Playbook]) -> None:
+    history = sc(books)
+    history.add('shape')
+    history.add('plan')
+    prompt = re.sub(r'\s+', ' ', history.render('implement').spec.prompt or '')
+    branch = f'factory/{str(history.task.id)[:8]}'
+    assert (
+        f'When `origin/{branch}` exists (an earlier implement pushed it), continue it: `git checkout -B {branch} origin/{branch}`'
+        in prompt
+    )
+    assert f'git push -u origin {branch}' in prompt
+    assert 'glab mr create --draft' in prompt
+    assert 'names a Linear issue' in prompt
+    assert "don't end your turn before the last one" in prompt  # D6
+
+
+def test_implement_without_the_plans_session_gets_the_plan(books: dict[str, Playbook]) -> None:
+    history = sc(books)
+    history.add('plan', reported=False)
+    prompt = history.render('implement').spec.prompt or ''
+    assert '## The plan' in prompt
+    assert 'A clean error Files: src/cli.py.' in prompt
+    resumed = sc(books)
+    resumed.add('plan')
+    assert '## The plan' not in (resumed.render('implement').spec.prompt or '')
+
+
+@pytest.mark.parametrize('template', ['shape', 'plan', 'implement', 'review', 'fix'])
+def test_many_step_prompts_say_not_to_end_the_turn_early(books: dict[str, Playbook], template: str) -> None:
+    """D6."""
+    history = sc(books)
+    history.add('implement')
+    history.add('review')
+    assert "don't end your turn before" in (history.render(template).spec.prompt or '')
+
+
+def test_every_template_renders_with_failed_jobs_among_the_jobs(books: dict[str, Playbook]) -> None:
+    history = sc(books)
+    shape = history.add('shape')
+    history.say('approval', 'Go.', approved=True, approves_job_id=shape.id)
+    history.add('plan', 'failed', failure_reason='timeout')
+    history.add('plan')
+    history.add('implement', 'failed', failure_reason='max_turns')
+    history.add('implement')
+    r1 = history.add('review')
+    history.add('fix', 'failed', failure_reason='timeout')
+    history.add('fix', result=fix_result(str(r1.id), [disposition('fix'), disposition('reject')]))
+    history.add('review', 'failed', failure_reason='claude_error', reported=False)
+    history.add('review', result=review_result('9' * 40, []))
+    history.add('report', 'failed', failure_reason='setup', reported=False)
+    for template in books['software-change'].allowed:
+        params = {'question': 'Why?'} if template in ('research', 'ask') else {}
+        job = history.render(template, params=params, source_job=r1.id if template == 'ask' else None)
+        assert job.spec.prompt, template
+
+
+def test_the_report_lists_the_rounds_and_the_jobs(books: dict[str, Playbook]) -> None:
+    history = sc(books)
+    history.add('implement', cost_usd=3.5)
+    r1 = history.add('review', cost_usd=1.25)
+    dispositions = [
+        disposition('fix', finding='an off-by-one'),
+        disposition('reject', file='src/b.py', finding='a broad except'),
+        disposition('leave', file='src/c.py', finding='a rename', evidence='later'),
+    ]
+    history.add('fix', result=fix_result(str(r1.id), dispositions, commit='e' * 40), cost_usd=2.0)
+    history.add('review', 'failed', failure_reason='claude_error', failure_detail='no result', reported=False)
+    history.add('review', result=review_result('f' * 40, []), cost_usd=0.5)
+    prompt = history.render('report').spec.prompt or ''
+    assert f'glab mr note factory/{str(history.task.id)[:8]}' in prompt
+    assert 'Jobs: 5, $7.25 in all' in prompt
+    assert '### Round 1: review' in prompt
+    assert 'Fixed:\n  - `src/a.py`: an off-by-one' in prompt
+    assert 'Rejected:\n  - `src/b.py`: a broad except (' in prompt
+    assert 'Left as follow-ups:\n  - `src/c.py`: a rename (later)' in prompt
+    assert '### Round 2: review' in prompt
+    assert 'This review failed (claude_error): no result' in prompt
+    assert '### Round 3: review' in prompt
+    assert '(extraction `clean`)' in prompt
+    assert f'- fix `{str(history.jobs[2].id)[:8]}`: eeeeeeeeeeee' in prompt
+    assert prompt.count('\n| `') == 5
+
+
+def test_the_report_says_what_each_round_left(books: dict[str, Playbook]) -> None:
+    """R17: the findings open per round; a clean round, one whose findings were all suppressed, one whose findings
+    were lost and a lost job each say so, and only a round with findings no fix sorted calls them open."""
+    history = sc(books)
+    history.add('implement')
+    suppressed = [{'file': 'src/a.py', 'summary': 'a rename', 'matches': 'D3'}]
+    history.add('review', result=review_result('1' * 40, [], extraction='text', suppressed=suppressed))
+    history.add('review', result=review_result('2' * 40, [], extraction='lost'))
+    history.add('review', 'lost', reported=False)
+    history.add('review', result=review_result('3' * 40, []))
+    history.add('review', result=review_result('4' * 40))
+    rounds = (history.render('report').spec.prompt or '').split('### Round ')[1:]
+    assert len(rounds) == 5
+    assert 'Nothing to sort: the review found nothing outside "Not findings".' in rounds[0]
+    assert '1 suppressed' in rounds[0]
+    assert 'what it found is unknown' in rounds[1]
+    assert "This review's job was lost" in rounds[2]
+    assert 'None' not in rounds[2]
+    assert 'Nothing to sort' in rounds[3]
+    assert 'they are open' in rounds[4]
+    assert all('they are open' not in r for r in rounds[:4])
+
+
+def test_shape_renders_the_conversation_new_and_the_newest_message_resumed(books: dict[str, Playbook]) -> None:
+    history = sc(books)
+    first = history.render('shape').spec.prompt or ''
+    assert 'Make `srt session pull` fail cleanly.' in first
+    assert 'The Task:**' not in first
+    shape = history.add('shape')
+    history.say('question', 'Two questions.', source='factory')
+    history.say('approval', 'Not yet: name the exit code.', approved=False, approves_job_id=shape.id)
+    later = history.render('shape').spec.prompt or ''
+    assert later.startswith('Christian answered. His newest message:\n\nNot yet: name the exit code.')
+    assert 'He rejected the spec' in later
+
+
+# --- A5: the version (R6) ---
+
+
+def test_the_version_follows_the_files(tmp_path: Path) -> None:
+    folder = write_playbook(tmp_path)
+    version, files = version_of(folder)
+    assert files == ('one.md', 'one.schema.json', 'playbook.md', 'two.md', 'two.schema.json')
+    (folder / 'one.md').write_text((folder / 'one.md').read_text())  # rewritten, unchanged
+    assert version_of(folder)[0] == version
+    assert load_playbook(folder).version == version
+    (folder / 'one.md').write_text((folder / 'one.md').read_text() + ' ')
+    changed = version_of(folder)[0]
+    assert changed != version
+    (folder / 'one.md').rename(folder / 'three.md')
+    assert version_of(folder)[0] != changed
+
+
+# --- principle 7: the code names no playbook and no template ---
+
+
+def test_the_code_names_no_template_of_the_playbooks(books: dict[str, Playbook]) -> None:
+    """DESIGN.md principle 7 (orchestrator Stops): no orchestrator, API or store code names a playbook or a template.
+    Two names are left out, since the code uses them as words of its own: `job` and `question` (a message's kind,
+    store R8)."""
+    names = {name for book in books.values() for name in (book.name, *book.templates)} - {'job', 'question'}
+    code = [
+        p
+        for part in ('orchestrator', 'api', 'store', 'playbooks')
+        for p in (SRC / 'shibui_runtime' / 'factory' / part).rglob('*.py')
+    ]
+    assert code
+    for path in code:
+        text = path.read_text()
+        for name in sorted(names):
+            assert not re.search(rf"""['"]{re.escape(name)}['"]""", text), f'{path.name} names {name!r}'

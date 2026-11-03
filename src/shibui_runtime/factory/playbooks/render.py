@@ -1,0 +1,297 @@
+"""Rendering a template into a job spec (docs/specs/playbooks.md R7 to R10).
+
+The context is the task, its messages and its earlier jobs as the store holds them (R7); the decision adds the
+template's `params`, a fork's `source_job` and the router's `notes`, which reach the prompt only in the section code
+appends (D2, R8). A rendering error is the decision's verdict (orchestrator R33's `render`).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+from uuid import uuid4
+
+import jinja2
+from jsonschema import Draft202012Validator
+from pydantic import ValidationError
+
+from shibui_runtime.factory import contracts as c
+from shibui_runtime.factory.playbooks.load import Fork
+from shibui_runtime.factory.playbooks.load import Playbook
+from shibui_runtime.factory.playbooks.load import Resume
+from shibui_runtime.factory.playbooks.load import Template
+from shibui_runtime.factory.store.base import JobRow
+from shibui_runtime.factory.store.base import MessageRow
+from shibui_runtime.factory.store.base import TaskRow
+from shibui_runtime.factory.template import JobTemplate
+from shibui_runtime.factory.worker.repo import WORK_ROOT
+
+MAX_SPEC_BYTES = 1024 * 1024  # R8: a job spec's JSON is at most 1 MiB (api D5)
+NOTES_HEADING = '## Notes from the router'  # R8
+ENDED = ('finished', 'failed')  # an ended job a fork may name (D3, R9)
+
+
+class RenderError(Exception):
+    """The job doesn't render, validate or fit (R7, R8): the decision's verdict, which goes back to the router."""
+
+
+@dataclass(frozen=True)
+class RenderedJob:
+    """A job as R7 to R9 render it, before it is stored: its spec, and what its row records besides."""
+
+    spec: c.ClaudeJob
+    template: str
+    phase: str
+    params: dict[str, Any]
+    session_id: UUID  # the session the job writes to (store R7)
+    resumes_job_id: UUID | None  # the job whose session it resumes or forks (R9)
+
+
+def short(value: UUID) -> str:
+    """store D2: the first 8 hex digits."""
+    return str(value)[:8]
+
+
+def project_dir(repo: str) -> str:
+    """The directory under `~/.claude/projects/` a job's transcript is written to (contracts' `project_dir_name`)."""
+    return c.project_dir_name(str(WORK_ROOT / repo))
+
+
+def visible_messages(messages: Sequence[MessageRow]) -> list[MessageRow]:
+    """The messages a job sees: a refused one changed nothing (orchestrator R6a), so it isn't the task's (D16)."""
+    return [m for m in messages if not m.refused]
+
+
+def task_spec(task: TaskRow, messages: Sequence[MessageRow]) -> str | None:
+    """D5: the spec a `spec_field` set, and the task's first message until there is one."""
+    if task.spec is not None:
+        return task.spec
+    first = next((m for m in messages if m.kind == 'prompt'), None)
+    return first.text if first is not None else None
+
+
+def _job_view(job: JobRow) -> dict[str, Any]:
+    """R7's fields of a job, as JSON values (IDs and times as text, so a template compares them with a result's)."""
+    data = job.model_dump(mode='json')
+    keys = (
+        'id', 'template', 'state', 'attempt', 'result', 'failure_reason', 'failure_detail', 'session_id',
+        'reported_session_id', 'cost_usd', 'created_at', 'ended_at',
+    )  # fmt: skip
+    return {key: data[key] for key in keys}
+
+
+def context(
+    playbook: Playbook,
+    *,
+    task: TaskRow,
+    messages: Sequence[MessageRow],
+    jobs: Sequence[JobRow],
+    job_id: UUID,
+    session_id: UUID,
+    params: Mapping[str, Any],
+) -> dict[str, Any]:
+    """R7: what a template's prompt and `ref` are rendered with. Values are inserted as they are: a message's text is
+    never rendered as a template."""
+    shown = visible_messages(messages)
+    views = [_job_view(j) for j in jobs]
+    latest: dict[str, Any] = dict.fromkeys(playbook.templates)
+    finished: dict[str, Any] = dict.fromkeys(playbook.templates)
+    for view in views:  # oldest first, so the newest stays
+        if view['template'] in latest:
+            latest[view['template']] = view
+            if view['state'] == 'finished':
+                finished[view['template']] = view
+    return {
+        'task': {
+            'id': str(task.id),
+            'short': short(task.id),
+            'repo': task.repo,
+            'ref': task.ref,
+            'playbook': task.playbook,
+            'spec': task_spec(task, shown),
+            'phase': task.phase,
+        },
+        'messages': [
+            {
+                'kind': m.kind,
+                'text': m.text,
+                'source': m.source,
+                'approved': m.approved,
+                'created_at': m.created_at.isoformat(),
+            }
+            for m in shown
+        ],
+        'jobs': views,
+        'latest': latest,
+        'finished': finished,
+        'job': {'id': str(job_id), 'session_id': str(session_id), 'project_dir': project_dir(task.repo)},
+        'params': dict(params),
+    }
+
+
+def params_errors(template: Template, params: Mapping[str, Any]) -> list[str]:
+    """What's wrong with a decision's `params` against the template's `params` schema (orchestrator R33.2)."""
+    validator = Draft202012Validator(template.params)
+    return [
+        f'{"/".join(map(str, e.absolute_path)) or "(params)"}: {e.message}' for e in validator.iter_errors(dict(params))
+    ]
+
+
+def session_for(
+    template: Template, jobs: Sequence[JobRow], source_job: UUID | None
+) -> tuple[c.SessionSpec, UUID | None]:
+    """R9: the session and the job whose session it resumes or forks."""
+    mode = template.front.session
+    if isinstance(mode, Resume):
+        for i in range(len(jobs) - 1, -1, -1):
+            job = jobs[i]
+            if job.template not in mode.resume or job.reported_session_id is None:
+                continue
+            # orchestrator R8's "reported": a session a later job found missing is passed over
+            missing = any(
+                later.failure_reason == 'session_restore' and later.session_id == job.reported_session_id
+                for later in jobs[i + 1 :]
+            )
+            if not missing:
+                return c.SessionSpec(mode='resume', source_session_id=job.reported_session_id), job.id
+        return c.SessionSpec(mode='new', session_id=uuid4()), None
+    if isinstance(mode, Fork):
+        if source_job is None:
+            raise RenderError(f'template {template.name} forks the session of a job the decision names: no source_job')
+        source = next((j for j in jobs if j.id == source_job), None)
+        if source is None:
+            raise RenderError(f'source_job {source_job} is not a job of the task')
+        if source.state not in ENDED or source.reported_session_id is None:
+            raise RenderError(
+                f'source_job {short(source.id)} is {source.state} and reported '
+                f'{"no session" if source.reported_session_id is None else "a session"}: a fork needs an ended job '
+                '(finished or failed) that reported a session'
+            )
+        return c.SessionSpec(mode='fork', session_id=uuid4(), source_session_id=source.reported_session_id), source.id
+    return c.SessionSpec(mode='new', session_id=uuid4()), None
+
+
+def _render(template: jinja2.Template, values: dict[str, Any], what: str) -> str:
+    try:
+        return template.render(values)
+    except jinja2.UndefinedError as e:
+        raise RenderError(f'{what}: an undefined variable: {e.message}') from None
+    except jinja2.exceptions.SecurityError as e:
+        raise RenderError(f'{what}: the sandbox refused: {e}') from None
+    except Exception as e:  # a template's own error (a filter on a None, a division) is the decision's verdict too
+        raise RenderError(f'{what}: {type(e).__name__}: {e}') from None
+
+
+def newest_reply(messages: Sequence[MessageRow]) -> MessageRow | None:
+    replies = [m for m in visible_messages(messages) if m.kind == 'reply']
+    return replies[-1] if replies else None
+
+
+def with_notes(prompt: str, notes: str | None) -> str:
+    """R8: the router's notes, in a last section code appends (D2); its own words reach a job nowhere else."""
+    if not notes or not notes.strip():
+        return prompt
+    return f'{prompt.rstrip()}\n\n{NOTES_HEADING}\n\n{notes.strip()}\n'
+
+
+def budget(template_budget: float | None, playbook: Playbook, task: TaskRow) -> float | None:
+    """R8, orchestrator R37: the smaller of the template's budget and what is left of the task's `max_cost_usd`."""
+    cap = playbook.front.limits.max_cost_usd
+    left = None if cap is None else cap - task.cost_usd
+    candidates = [b for b in (template_budget, left) if b is not None]
+    if not candidates:
+        return None
+    value = min(candidates)
+    if value <= 0:
+        raise RenderError(f'nothing is left of the task budget (${cap:.2f}, spent ${task.cost_usd:.2f})')
+    return value
+
+
+def render_job(
+    playbook: Playbook,
+    template_name: str,
+    *,
+    task: TaskRow,
+    messages: Sequence[MessageRow],
+    jobs: Sequence[JobRow],
+    created_at: datetime,
+    job_id: UUID | None = None,
+    params: Mapping[str, Any] | None = None,
+    source_job: UUID | None = None,
+    notes: str | None = None,
+) -> RenderedJob:
+    """R7 to R9: the job spec of a new job of `template_name`, `attempt` 1. `jobs` are the task's jobs so far, oldest
+    first; `messages` its messages, oldest first. Raises RenderError."""
+    template = playbook.templates.get(template_name)
+    if template is None:
+        raise RenderError(f'playbook {playbook.name} has no template {template_name!r}')
+    params = dict(params or {})
+    problems = params_errors(template, params)
+    if problems:
+        raise RenderError(f'params of {template_name}: {"; ".join(problems)}')
+    job_id = job_id or uuid4()
+    session, resumes = session_for(template, jobs, source_job)
+    session_id = session.session_id or session.source_session_id
+    assert session_id is not None
+
+    fields: dict[str, Any]
+    if playbook.front.task_template:  # R4: the task's job template, its prompt not rendered
+        if task.template is None:
+            raise RenderError(f'playbook {playbook.name} runs the task template, and the task carries none')
+        job_template = JobTemplate.model_validate(task.template)
+        if jobs:
+            reply = newest_reply(messages)
+            if reply is None:
+                raise RenderError(
+                    f'a later job of playbook {playbook.name} takes its prompt from a reply: there is none'
+                )
+            prompt = reply.text
+        else:
+            prompt = job_template.prompt
+        fields = job_template.model_dump(mode='json', exclude={'prompt', 'pool'})
+        template_budget = job_template.limits.max_budget_usd
+    else:
+        values = context(
+            playbook, task=task, messages=messages, jobs=jobs, job_id=job_id, session_id=session_id, params=params
+        )
+        prompt = _render(template.prompt, values, f'the prompt of {template_name}')
+        ref = _render(template.ref, values, f'the ref of {template_name}').strip() if template.ref else task.ref
+        assert template.tools is not None
+        assert template.limits is not None
+        fields = {
+            'repo': task.repo,
+            'ref': ref,
+            'result_schema': template.schema,
+            'tools': template.tools.model_dump(mode='json'),
+            'model': template.front.model,
+            'effort': template.front.effort,
+            'limits': template.limits.model_dump(mode='json'),
+        }
+        template_budget = template.limits.max_budget_usd
+    fields['repo'] = task.repo
+    fields['limits'] = {**fields['limits'], 'max_budget_usd': budget(template_budget, playbook, task)}
+    try:
+        spec = c.ClaudeJob.model_validate(
+            {
+                **fields,
+                'job_id': job_id,
+                'task_id': task.id,
+                'attempt': 1,
+                'pool': c.DEFAULT_POOL,
+                'session': session,
+                'prompt': with_notes(prompt, notes),
+                'workspace': task.workspace,
+                'created_at': created_at,
+            }
+        )
+    except ValidationError as e:
+        invalid = '; '.join(f'{".".join(map(str, err["loc"])) or "(job)"}: {err["msg"]}' for err in e.errors())
+        raise RenderError(f'the job spec of {template_name} does not validate: {invalid}') from None
+    size = len(spec.model_dump_json().encode())
+    if size > MAX_SPEC_BYTES:
+        raise RenderError(f'the job spec of {template_name} is {size} bytes, above {MAX_SPEC_BYTES} (1 MiB)')
+    return RenderedJob(spec, template_name, template.front.phase, params, session_id, resumes)

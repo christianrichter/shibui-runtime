@@ -23,6 +23,8 @@ dependencies = [
     "asyncpg==0.32.0",
     "httpx==0.28.1",
     "textual==8.2.8",
+    "pyyaml==6.0.3",
+    "jinja2==3.1.6",
 ]
 
 # clients R1: installed on the host with `uv tool install` from the checkout
@@ -36,7 +38,6 @@ dev = [
     "pytest-cov==7.0.0",
     "ruff==0.15.2",
     "mypy==1.19.1",
-    "pyyaml==6.0.3",
 ]
 
 # the uv of the CI builder image (disco-builder) and of the Dockerfile; a floor, so a newer local uv works
@@ -97,7 +98,7 @@ explicit_package_bases = true
 exclude = ["build/", "dist/"]
 
 [[tool.mypy.overrides]]
-module = ["aio_pika.*", "aiormq.*", "pamqp.*", "boto3.*", "botocore.*", "jsonschema.*", "asyncpg.*"]
+module = ["aio_pika.*", "aiormq.*", "pamqp.*", "boto3.*", "botocore.*", "jsonschema.*", "asyncpg.*", "yaml.*"]
 ignore_missing_imports = true
 
 # Pytest configuration

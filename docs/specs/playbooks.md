@@ -77,6 +77,15 @@ The orchestrator's code knows none of them.
 - **D15** The integration runs: two test playbooks on Haiku show the router, the guards, the approvals, the retry and
   the replay; GAM-214's acceptance is one real runtime task through software-change on its own models (Christian, Nov 3
   2026).
+- **D16** A refused message ([orchestrator](orchestrator.md) R6a) is not in the rendering context: it changed nothing,
+  so a prompt that takes the newest reply (`question`, a `task_template` playbook's later job, R4, R11) never takes one
+  the factory refused, as a reply sent while a decision was due is (taken while implementing, by the implementing
+  session, Nov 3 2026).
+- **D17** The checks of R5 are stricter than a schema's: a `tools` or `limits` field the contracts don't know is
+  refused, since the contracts' models ignore it (contracts R9) and a misspelt deny list would be lost without a word;
+  so is a file in the folder that is neither `playbook.md` nor a template's prompt or result schema, a template named
+  twice in `templates`, and a `per_template` limit that isn't positive (taken while implementing, by the implementing
+  session, Nov 3 2026).
 
 ## Requirements
 
@@ -102,8 +111,8 @@ The orchestrator's code knows none of them.
   - `phase`: the task's phase while this template's job is its newest (D5);
   - `session`: `new`, `{resume: [<template>, …]}` or `{fork: chosen}` (D3, R9);
   - `retry`: `none`, `fresh` or `resume` (D4);
-  - `ref`: a Jinja2 expression for the job's ref, default the task's ref (`review` and `fix` run at the MR branch's
-    head);
+  - `ref`: a Jinja2 template for the job's ref, rendered as the prompt is, default the task's ref (`review` and `fix`
+    run at the MR branch's head);
   - `model`, `effort`, `tools` (the fields of the contracts' `ToolPolicy`), `limits` (of `Limits`; `timeout_s` at most
     10,800);
   - `params`: the JSON Schema of the object the router fills for this template, default an object without properties;
@@ -132,25 +141,31 @@ The orchestrator's code knows none of them.
   - `router_fields`, `user_field`, `mr_fields` or `spec_field` naming a field the schema's `properties` don't have;
   - a prompt or `ref` that doesn't compile as Jinja2;
   - `tools` or `limits` that the contracts' `ToolPolicy` or `Limits` refuse, or `timeout_s` above 10,800;
-  - a `task_template` playbook with more than one template, a schema file, or a field R4 leaves out.
-- **R6** A playbook's version is the SHA-256 of its files, taken in the order of their paths, each path and its bytes;
-  every decision records it ([orchestrator](orchestrator.md) R26).
+  - a `task_template` playbook with more than one template, a schema file, or a field R4 leaves out;
+  - `templates` naming a template twice, a `per_template` limit that isn't positive, a `tools` or `limits` field the
+    contracts' models don't know, and a file in the folder that is neither `playbook.md` nor a template's `<name>.md`
+    or `<name>.schema.json` (D17).
+- **R6** A playbook's version is the SHA-256 of its files, taken in the order of their paths, each path and its bytes
+  (the path relative to the folder, a NUL, the length in bytes, a NUL, the bytes); every decision records it
+  ([orchestrator](orchestrator.md) R26).
 
 ### Rendering a job
 
 - **R7** A template's prompt and `ref` are rendered with Jinja2's `SandboxedEnvironment`, `StrictUndefined`, no
   autoescaping, and this context:
   - `task`: `id`, `short` (8 hex digits), `repo`, `ref`, `playbook`, `spec`, `phase`;
-  - `messages`: the task's messages, oldest first: `kind`, `text`, `source`, `approved`, `created_at`;
+  - `messages`: the task's messages, oldest first, but those refused (D16): `kind`, `text`, `source`, `approved`,
+    `created_at`;
   - `jobs`: the task's earlier jobs, oldest first: `id`, `template`, `state`, `attempt`, `result`, `failure_reason`,
     `failure_detail`, `session_id`, `reported_session_id`, `cost_usd`, `created_at`, `ended_at`;
-  - `latest`: for each template, its newest job among `jobs` (as above), or none; `finished`: for each template, its
-    newest job among `jobs` that `finished` (so its `result` is set), or none;
+  - `latest`: for each template in the folder, its newest job among `jobs` (as above), or none; `finished`: for each
+    template, its newest job among `jobs` that `finished` (so its `result` is set), or none;
   - `job`: the new job's `id`, `session_id` and `project_dir` (the directory under `~/.claude/projects/` its
     transcript is written to, contracts' `project_dir_name` of the repo's path);
   - `params`: what the decision filled, valid against the template's `params`.
 
-  The context's values are inserted as they are: a message's text is never rendered as a template. A rendering error (an
+  The values are JSON's (IDs and times as text, so a template compares a job's ID with a result's), and they are
+  inserted as they are: a message's text is never rendered as a template. A rendering error (an
   undefined variable, an exception, a sandbox refusal) is the decision's verdict, and it goes back to the router
   ([orchestrator](orchestrator.md) R33).
 - **R8** The job spec: `repo` the task's; `ref` the rendered `ref`; `session` per R9; `prompt` the rendered prompt and,
@@ -281,33 +296,47 @@ The orchestrator's code knows none of them.
     and open, the commits (from finished jobs only; a failed job is listed with its reason), and each job's cost and
     session ID; `posted` whether the note went out.
 - **R18** The prose (`playbook.md`'s body), for the router, follows DESIGN.md's six steps and gamble's review loop:
-  - **Shape:** after a `shape` job, ask the user with its reply; after a reply, `start_job shape`; once the newest
-    shape is `ready` and the user has approved, `start_job plan`.
+  - **After the MR guard, a reply, or a rejection's text, asking to end the task:** `complete` once an implement has
+    reported an `mr_url`; before that, no job starts: ask the user, saying that a cancel ends the task. An approval or a
+    rejection always names a job: the factory refuses one to a question that names none ([orchestrator](orchestrator.md)
+    D15).
+  - **Shape:** after a `shape` job, ask the user with its reply; once the user has approved the newest shape (asked when
+    it is `ready`, or at shape's limit), `start_job plan` with the approval's text as notes, also after a later reply
+    while no `plan` job exists (the start the approval led to didn't happen), then with the reply's too, unless the
+    reply asks to change the spec; after a rejection of the spec, or any other reply while no `plan` job exists (a
+    failed job's question included), `start_job shape`, with a rejection's text as notes.
   - **Plan:** with `questions`, ask the user; without, ask for the approval of the plan, naming the plan job as the
-    question's `approve_job` ([orchestrator](orchestrator.md) R24); after an approval, `start_job implement`; after a
-    rejection, `start_job plan` with the rejection's text as notes. The shape's approval is asked the same way, naming
-    the newest shape job.
+    question's `approve_job` ([orchestrator](orchestrator.md) R24); after an approval, `start_job implement` with the
+    approval's text as notes, also after a later reply while no `implement` job exists, then with the reply's too,
+    unless the reply asks to change the plan; after a rejection, or any other reply while no `implement` job exists (a
+    failed job's question included), `start_job plan` with its text as notes. The shape's approval is asked the same
+    way, naming the newest shape job.
   - **The MR guard first:** when the trigger's MR-guard verdict is a violation, `start_job fix` with notes naming what
     to rename, before any rule below.
   - **Implement:** with `questions` or a failing check, ask the user; with an `mr_url`, `start_job review`.
-  - **After a reply** to an implement's, a fix's or a review's question, or to a failed job's: when no implement or fix
-    has reported an `mr_url` (the branch or its MR doesn't exist yet), `start_job implement` with the reply as notes;
-    otherwise `start_job fix` with the reply as notes, unless the reply asks for a review (`start_job review`) or for
-    the report (then `start_job review` first when the newest fix pushed a commit after the newest review that wasn't
-    `lost`, and `start_job report` otherwise); a fix without a review still gets one after it (R16).
+  - **After a reply** once an `implement` job exists (to an implement's, a fix's or a review's question, or to a failed
+    job's): when no implement has reported an `mr_url` (`fix` has none; the branch or its MR doesn't exist yet),
+    `start_job implement` with the reply and the plan approval's text as notes (it resumes the plan's session, which
+    never saw that text); otherwise `complete` when the newest job is a `report` that posted its note and the reply asks
+    for no more work; otherwise `start_job fix` with the reply as notes, unless the reply asks for a review
+    (`start_job review`) or for the report (then `start_job review` first when the newest fix pushed a commit after the
+    newest review that wasn't `lost` and review's limit isn't reached, and `start_job report` otherwise); a fix without
+    a review still gets one after it (R16).
   - **The review loop:** a review whose `extraction` is `lost`: ask the user, naming it. A review with no findings
     (`clean`, or every finding suppressed): `start_job report`. Otherwise `start_job fix`. After a fix: with
     `questions`, ask the user; with an empty `review` (R16), or a `commit` with the outcome `nothing_to_fix` (a fix
     that sorted nothing `fix` pushes nothing, so its commit is unreviewed work), `start_job review`; otherwise by its
     `outcome`: `ask`: ask the user; `nothing_to_fix` or `wording_only`: `start_job report` (the round's commit is the
     last; no review follows it); `fixed`: `start_job review`.
-  - **The caps:** every `start_job implement`, `fix` and `review` above (the MR guard, Implement, After a reply, the
-    review loop): unless the template's per-task limit has been reached (D13: implement 2, fix 5, review 5); then ask
-    the user what remains.
+  - **The caps:** every `start_job` of these rules: unless the task's `max_jobs` or `max_cost_usd`, or the template's
+    per-task limit, has been reached (D8, D13); then ask the user what remains, and at shape's or plan's limit, when
+    its newest job finished and isn't approved, for that job's approval (`approve_job`), since no new one can start.
   - **Done:** after a `report` that `posted` its note, `complete` with a summary for the MR; one that didn't: ask the
     user.
-  - **Failures:** a failed or lost job: ask the user, naming its reason; information it lacks: `start_job research`;
-    a question about an earlier job's work: `start_job ask` forking that job.
+  - **Failures:** a failed or lost job: ask the user, naming its reason.
+  - **Research and ask:** before any rule's `start_job`, when carrying it out needs information nobody in the history
+    has, `start_job research`, or, for a question about an earlier job's work, `start_job ask` forking that job; after
+    either finished, the rules again for the trigger that led to it, with its `answer` in the notes or the question.
 
 ## Not in scope
 

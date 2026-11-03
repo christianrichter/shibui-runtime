@@ -39,12 +39,17 @@ class _Row(BaseModel):
 
 
 class TaskRow(_Row):
-    """store R6."""
+    """store R6; from M3 (R18) its playbook, its spec, the pinned workspace and the decision due."""
 
     id: UUID
     repo: str
     ref: str
-    template: dict[str, Any]
+    playbook: str
+    template: dict[str, Any] | None = None
+    spec: str | None = None
+    workspace: dict[str, Any] | None = None
+    decision_due_at: datetime | None = None
+    decision_trigger: dict[str, Any] | None = None
     state: TaskState
     phase: str | None = None
     question: str | None = None
@@ -90,6 +95,7 @@ class JobRow(_Row):
     second_worker: str | None = None
     second_run_ended: bool = False
     second_final_at: datetime | None = None
+    params: dict[str, Any] = {}  # R19: the decision's parameters
 
     @property
     def second_run_going(self) -> bool:
@@ -108,6 +114,35 @@ class MessageRow(_Row):
     source: str
     job_id: UUID | None = None
     refused: bool = False
+    created_at: datetime
+    taken_at: datetime | None = None  # R19: when the orchestrator took it as a decision's trigger
+    approves_job_id: UUID | None = None  # R19: the job a question asks to approve, and its answer approves
+
+
+class DecisionRow(_Row):
+    """store R17: one router call (orchestrator R26). `trigger` names the received message, the reply or approval, or
+    the lost job and its attempt; `input` is the call's input as built (orchestrator R31), so it can be rendered
+    again."""
+
+    id: UUID
+    task_id: UUID
+    trigger: dict[str, Any]
+    call: Literal[1, 2]  # R17: the call's number, 1 or 2 (0002's CHECK)
+    input: dict[str, Any]
+    playbook: str
+    playbook_version: str
+    frame_version: str
+    model: str
+    claude_version: str
+    output: dict[str, Any] | None = None
+    failure: str | None = None
+    action: str | None = None
+    reason: str | None = None
+    verdict: str
+    job_id: UUID | None = None
+    message_id: UUID | None = None
+    cost_usd: float | None = None
+    duration_s: float | None = None
     created_at: datetime
 
 
@@ -139,6 +174,7 @@ class OutboxRow(_Row):
 TASK_COLUMNS = frozenset(TaskRow.model_fields)
 JOB_COLUMNS = frozenset(JobRow.model_fields)
 MESSAGE_COLUMNS = frozenset(MessageRow.model_fields)
+DECISION_COLUMNS = frozenset(DecisionRow.model_fields)
 
 
 def scrub(value: Any) -> Any:
@@ -175,6 +211,10 @@ class Tx(Protocol):
 
     async def next_status_seq(self, task_id: UUID) -> int:
         """store R15: the `seq` of the task's next status event, incremented in this transaction."""
+        ...
+
+    async def due_tasks(self) -> list[TaskRow]:
+        """The tasks with a decision due, oldest decision first (orchestrator R38)."""
         ...
 
     # jobs
@@ -216,6 +256,12 @@ class Tx(Protocol):
     async def get_message(self, message_id: UUID) -> MessageRow | None: ...
     async def update_message(self, message_id: UUID, **fields: Any) -> None: ...
     async def messages_of_task(self, task_id: UUID) -> list[MessageRow]:
+        """In the order they were written."""
+        ...
+
+    # decisions (store R17, R20: never deleted)
+    async def insert_decision(self, row: DecisionRow) -> None: ...
+    async def decisions_of_task(self, task_id: UUID) -> list[DecisionRow]:
         """In the order they were written."""
         ...
 

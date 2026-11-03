@@ -102,7 +102,8 @@ both are HTTP and SSE clients of the API and run on the host. They replace M1's 
 - **R7** (M3) The input: `#<repo> <prompt>` starts a task of the API's default playbook (the TUI names none),
   `#<repo>/<playbook> <prompt>` one of that playbook (`#runtime/software-change …`); other text replies to the selected
   task; `/approve [<text>]`, its other name `/go [<text>]`, `/reject [<text>]`, `/cancel [<reason>]` and `/help`. The
-  API's refusals (a reply or an approval while a job runs: 409) show in the detail pane. The TUI sends `source` `tui`.
+  API's refusals (a reply or an approval while a job runs, an approval of a question that names no job: 409) show in
+  the detail pane. The TUI sends `source` `tui`.
 - **R8** The display helpers (`format.py`: the icons, the age, a result's fields) and the input widget are ported with
   their tests; nothing refers to the old `TaskEnvelope`, its workflows or its stages.
 

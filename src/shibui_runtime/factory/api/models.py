@@ -141,7 +141,7 @@ class MessageView(BaseModel):
 class TaskDetail(TaskSummary):
     """api R8: the task's timeline."""
 
-    template: dict[str, Any]
+    template: dict[str, Any] | None
     jobs: list[JobView]
     messages: list[MessageView]
 

@@ -327,6 +327,21 @@ async def test_a_cancel_ends_the_task_and_leaves_its_job(world: World) -> None:
     assert await world.messages(task_id) == messages_before
 
 
+async def test_a_failure_with_the_reason_cancelled_is_taken_like_any_other(world: World) -> None:
+    """contracts D7 and R9: the orchestrator takes `cancelled` before any worker sends it (one image runs both)."""
+    task_id, job = await world.submit()
+    await world.result(world.started(job))
+    await world.command(c.Cancel(**world.cmd(task_id)))
+    message = world.failed(job, reason='cancelled', cost_usd=0.02)
+    log = await world.result(message)
+    assert log[-1] == 'ack'
+    assert await world.effect(message) == 'applied'
+    row = await world.job(job.id)
+    assert (row.state, row.failure_reason, row.cost_usd) == ('failed', 'cancelled', 0.02)
+    task = await world.task(task_id)
+    assert (task.state, task.cost_usd) == ('cancelled', 0.02)
+
+
 async def test_a_command_for_a_task_without_a_row(world: World) -> None:
     command = c.Cancel(**world.cmd(uuid4()))
     log = await world.command(command)

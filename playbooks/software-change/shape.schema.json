@@ -1,0 +1,11 @@
+{
+  "type": "object",
+  "properties": {
+    "reply": {"type": "string", "description": "Your answer to Christian: what you understood, what you propose, your questions, numbered. Markdown."},
+    "spec": {"type": "string", "description": "The spec, in Markdown, with the sections The task, Decisions, Not in scope, The bar, Stops."},
+    "open_questions": {"type": "array", "items": {"type": "string"}, "description": "Every question still open; empty when none is."},
+    "ready": {"type": "boolean", "description": "True only when no question is open and the spec can be implemented without asking."}
+  },
+  "required": ["reply", "spec", "open_questions", "ready"],
+  "additionalProperties": false
+}

@@ -154,7 +154,7 @@ async def test_started_is_confirmed_before_the_ack(tmp_path: Path) -> None:
     spec = job_spec()
     code, broker, _, _ = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
-    assert broker.log[:3] == ['get', 'confirmed started', 'ack']
+    assert broker.log[:4] == ['get', 'watch', 'confirmed started', 'ack']  # R30: the status queue first
     started = broker.results[0]
     assert isinstance(started, c.JobStarted)
     assert (started.worker, started.claude_version, started.heartbeat_s) == ('factory-worker-test', '2.1.316', 60)
@@ -721,6 +721,8 @@ async def test_context_json_records_the_run(tmp_path: Path) -> None:
         'commit': 'c0ffee' * 6 + 'abcd',
         'claude_version': '2.1.316',
         'worker': 'factory-worker-test',
+        'workspace': None,
+        'credentials': True,
     }
 
 
