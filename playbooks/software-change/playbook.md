@@ -4,7 +4,7 @@ first: shape
 templates: [shape, plan, implement, review, fix, research, ask, report]
 limits:
   max_jobs: 40
-  max_cost_usd: 60
+  max_cost_usd: 100
   per_template: {review: 5, fix: 5, plan: 3, implement: 2, shape: 20, research: 5, ask: 5, report: 2}
 approvals:
   - {before: plan, after: shape}
@@ -104,7 +104,7 @@ Whatever question it answers (a job's, or yours about a failed job, a `lost` rev
 
 Before every `start_job` of any rule here (the input says what is left of each limit):
 
-- When the task's jobs in all or its cost have reached the playbook's limits (40 jobs, $60), no job can start:
+- When the task's jobs in all or its cost have reached the playbook's limits (40 jobs, $100), no job can start:
   `ask_user` instead, naming the limit and what remains open.
 - When the task's jobs of that template have reached its limit (shape 20, plan 3, implement 2, fix 5, review 5,
   research 5, ask 5, report 2): `ask_user` what remains instead, naming the open findings or questions. At shape's or

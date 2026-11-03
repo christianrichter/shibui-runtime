@@ -2,8 +2,8 @@
 
 - **Milestone:** M2, Linear GAM-213; M3 (a task's playbook, the decisions), GAM-214. M4 adds the webhook endpoints.
 - **Status:** implemented, Nov 2 2026 (the code with !66; I1 to I4 and O1 with !67 the same day). The draft of that day
-  was checked by a fresh session, its findings fixed. M3's part (D14, D15, R23, and the requirements marked "M3") draft,
-  Nov 3 2026.
+  was checked by a fresh session, its findings fixed. M3's part (D14, D15, R23, and the requirements marked "M3")
+  implemented, Nov 3 2026 (the code with !71; through `srt` in orchestrator I11 to I20 with !73 the same day).
 - **Code:** `src/shibui_runtime/factory/api/` (`python -m shibui_runtime.factory.api`), with its request
   and response models in code (FastAPI serves them at `/openapi.json`), and the RabbitMQ management API client it shares
   with the [starter](starter.md). The store: [store.md](store.md); the contracts: [contracts.md](contracts.md); its

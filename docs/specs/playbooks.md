@@ -1,7 +1,8 @@
 # Playbooks
 
 - **Milestone:** M3, Linear GAM-214.
-- **Status:** draft, Nov 3 2026.
+- **Status:** implemented, Nov 3 2026 (the package and the playbooks with !70, their use by the router with !71; I1,
+  I2, O1 and O2 with !73 the same day, which changed D8's cost and D10's scope at Christian's word).
 - **Code:** `playbooks/<name>/` (the playbooks, built into the image), `src/shibui_runtime/factory/playbooks/` (loading,
   checking and rendering them; used by the orchestrator, the API and `srt replay`). Who runs them:
   [orchestrator.md](orchestrator.md) (the router, the guards); what a job is: [worker.md](worker.md); the job spec:
@@ -45,8 +46,10 @@ The orchestrator's code knows none of them.
   by the spec check, Nov 3 2026: naming it would be workflow in code, DESIGN.md principle 7).
 - **D8** software-change's models: shape, plan, implement, fix and review on Opus 5.5 (effort `high` for shape,
   `xhigh` for plan, implement and fix); research and ask on Sonnet 5.5; the report on Haiku 5.5. A task: at most 40
-  jobs and $60 (Claude Code's estimate; on the OAuth token it measures usage). A job: its template's time limit, at most
-  3 hours ([api](api.md) D7) (Christian, Nov 3 2026).
+  jobs and $100 (Claude Code's estimate; on the OAuth token it measures usage). A job: its template's time limit, at
+  most 3 hours ([api](api.md) D7) (Christian, Nov 3 2026; the cost raised from $60 to $100 by Christian the same day,
+  before GAM-214's acceptance run, I2: no template sets a job's own budget, so a job's is what is left of the task's,
+  [orchestrator](orchestrator.md) R37, and a long review loop would end in a job failing with `max_budget`).
 - **D9** Christian's two approvals are guards, declared in the playbook's front matter: `plan` needs his approval of
   the newest `shape` job (the spec, `/go`), and `implement` his approval of the newest `plan` job (DESIGN.md "Guards")
   (Christian, Nov 3 2026). An approval is tied to the job it approves ([orchestrator](orchestrator.md) D15), and `fix`,
@@ -64,6 +67,14 @@ The orchestrator's code knows none of them.
   as the fallback (M1's I6b: the skill called `StructuredOutput` itself). A review that finds them in neither, without
   the skill saying it found nothing, says so (`extraction` `lost`), and the loop asks Christian instead of ending as
   clean: the check's run "second a" lost its findings that way (found by the spec check, Nov 3 2026).
+  On Opus 5.5 the scope didn't hold without a fourth condition (I1, Nov 3 2026): the job's clone has no upstream, so the
+  skill falls back to a base of its own, master, the base commit's parent, so its range holds the base commit too: one
+  run reached it with `git diff --cached --stat <master>`, the other with `git diff HEAD~1` (HEAD being the round's
+  base), and both reported master as their base with both commits' files, so in 2 runs of 2 round 2 reported the
+  round before it too. Reading HEAD for context is not that fallback: the scoped round 2 runs read it too (`git show
+  --stat HEAD`, one of them the base commit's file) and kept to their round. The skill's arguments state the round's
+  scope (the staged diff; earlier commits for context only), which kept round 2 to its commit (Christian, Nov 3 2026,
+  in MR C).
 - **D11** A target repo's `.factory/` (DESIGN.md "Playbooks") is not in M3: software-change holds the defaults (the
   skill's effort `medium`, 5 review rounds, the checks the repo's CLAUDE.md names); `.factory/` comes with gamble's in
   M6 (GAM-202 point 6) (Christian, Nov 3 2026).
@@ -209,7 +220,7 @@ The orchestrator's code knows none of them.
 ### software-change
 
 - **R15** `playbook.md`'s front matter: `first: shape`; `templates`: shape, plan, implement, review, fix, research,
-  ask, report; `limits`: 40 jobs, $60, and `per_template` as D13; `approvals`: `{before: plan, after: shape}`,
+  ask, report; `limits`: 40 jobs, $100, and `per_template` as D13; `approvals`: `{before: plan, after: shape}`,
   `{before: implement, after: plan}` and `{before: fix, after: plan}` (D9).
 - **R16** The templates (D8, D13):
 
@@ -279,8 +290,10 @@ The orchestrator's code knows none of them.
     `base` (so the commits of every fix since are reviewed, and a review after a `lost` or a `clean` one, or after a fix
     that failed, reviews the same changes again, not an empty diff); then `git diff --cached --stat`, recorded in
     `reviewed`; (2) the Skill tool with the skill named exactly `code-review`, never `shibui-workflow:code-review`, and
-    the arguments `medium -- Report every finding in your final reply as plain text, one per line: file:line, summary,
-    failure scenario.`; (3) the findings from the skill's result (`extraction` `text`), or, when the result lists none
+    the arguments `medium -- Review only this round's changes: the staged diff (git diff --cached). The commits up to
+    HEAD were reviewed in earlier rounds: read them for context only, and report nothing outside the staged diff.
+    Report every finding in your final reply as plain text, one per line: file:line, summary, failure scenario.` (D10's
+    scope on Opus); (3) the findings from the skill's result (`extraction` `text`), or, when the result lists none
     and says only that it completed, from the Grep tool, not Bash, with the pattern
     `"type":"tool_use","id":"[^"]+","name":"(StructuredOutput|ReportFindings)"` in
     `~/.claude/projects/{{job.project_dir}}`, files `*/subagents/*.jsonl` (a new session's container holds no other
@@ -351,9 +364,23 @@ The orchestrator's code knows none of them.
 
 - **O1** Whether the review template's three conditions (D10) hold on Opus 5.5 and the skill at `medium` as they did on
   Haiku at `low`: the scope, the exact name, the findings in the result's text. Can change R16's review tools and R17's
-  review steps. Checked in I1.
+  review steps. Checked in I1. **Answered** (Nov 3 2026, Claude Code 2.1.316 in the image,
+  `local_state/factory-design/m3-mr-c/RUNS.md`): the exact name held (every run called the built-in `code-review`); the
+  findings came from the result's text in three of six runs and, when the skill's subagent called `StructuredOutput`
+  itself, from the transcript through R17's Grep in the other three, never `lost`; the scope didn't hold: round 2 went
+  past the round in 2 runs of 2 (the skill's fallback to master, D10, reaches the base commit after the reset), so R17
+  step 2's arguments now state the round's scope (D10), after which round 2 kept to its commit in 2 runs of 2. The
+  level: the skill takes `medium` from the arguments (its review target starts at `--`), and in all eight reviews on
+  Opus 5.5 at the job's effort `medium` (I1's six, I2's two) its subagent ran the recipe it heads "high effort → 8
+  inline angles → dedup (no verify) → ≤10 findings"; the spec's Haiku check ran "low effort → 1 diff pass", but with
+  the skill at `low`, the session at effort `low` and another model, so the runs don't show what decides the recipe,
+  nor what another level would run on Opus. R16 and R17 stay: step 2 passes D11's `medium` as decided, the reviews
+  found what I1 and I2 needed at that depth, and another level would be a change of D11.
 - **O2** Whether `Skill(shibui-workflow:code-review)` in `disallowed_tools` keeps the plugin's command from a review job
-  (the check named the skill exactly, so it didn't show the rule). Can change R16. Checked in I1.
+  (the check named the skill exactly, so it didn't show the rule). Can change R16. Checked in I1. **Answered** (Nov 3
+  2026): it does; a Haiku job with R16's review tools, told to call the Skill tool with exactly
+  `shibui-workflow:code-review`, got "Skill execution blocked by permission rules", and the stream's
+  `permission_denials` holds the call. R16 stays.
 
 ## Acceptance
 

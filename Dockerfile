@@ -10,6 +10,7 @@ RUN apt-get update && \
     curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | tee /etc/apt/keyrings/githubcli-archive-keyring.gpg > /dev/null && \
     chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg && \
     echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" > /etc/apt/sources.list.d/github-cli.list && \
+    printf 'Package: gh\nPin: origin cli.github.com\nPin-Priority: 1001\n' > /etc/apt/preferences.d/github-cli && \
     curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc && \
     chmod a+r /etc/apt/keyrings/docker.asc && \
     echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" > /etc/apt/sources.list.d/docker.list
@@ -23,12 +24,25 @@ RUN apt-get update && \
         build-essential \
         software-properties-common \
         git jq ripgrep sudo openssh-client zsh unzip zip less \
-        glab gh \
+        gh \
         nodejs \
         kubectl \
         docker-ce-cli docker-compose-plugin \
         python3-pip python3-dev python3-venv && \
     apt-get clean && rm -rf /var/lib/apt/lists/*
+
+# glab from GitLab's release, not Ubuntu's package: Ubuntu 24.04's glab 1.36.0 fails API calls such as `glab mr create`
+# and `glab ci status` with "rate: Wait(n=1) exceeds limiter's burst 0" (playbooks I2, Nov 3 2026), and no apt repo
+# tracks glab's releases (Christian chose the release's .deb). The version and the .deb's SHA-256, from the release's
+# checksums.txt, are pinned: an upgrade changes both. gh comes from GitHub's repo above, pinned over Ubuntu's
+ARG GLAB_VERSION=1.128.0
+ARG GLAB_SHA256=b42db1c339cb66df2dbdaf190b8c4e359cb2ea3f7ac53e46302b04777f2cf405
+RUN curl -fsSL -o /tmp/glab.deb \
+        "https://gitlab.com/gitlab-org/cli/-/releases/v${GLAB_VERSION}/downloads/glab_${GLAB_VERSION}_linux_amd64.deb" && \
+    echo "${GLAB_SHA256}  /tmp/glab.deb" | sha256sum -c - && \
+    dpkg -i /tmp/glab.deb && rm /tmp/glab.deb && \
+    { glab --version | grep -q "^glab ${GLAB_VERSION} " || \
+      { echo "glab --version is not ${GLAB_VERSION}: $(glab --version)" >&2; exit 1; }; }
 
 # uv, the version of the CI builder image (disco-builder); it meets the target repos' required-version floors
 COPY --from=ghcr.io/astral-sh/uv:0.12.21 /uv /uvx /usr/local/bin/

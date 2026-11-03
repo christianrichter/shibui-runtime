@@ -2,7 +2,8 @@
 
 - **Milestone:** M2, Linear GAM-213; M3 (migration 0002: the router's table, a task's playbook), GAM-214.
 - **Status:** M2's part implemented, Nov 2 2026 (the code with !66; I1 and I2 run with !67 the same day); M3's part
-  (D7, R17 to R20) draft, Nov 3 2026. M2's draft was checked by a fresh session, its findings fixed.
+  (D7, R17 to R20) implemented, Nov 3 2026 (the code with !70; I3 with !73 the same day). M2's draft was checked by a
+  fresh session, its findings fixed.
 - **Code:** `src/shibui_runtime/factory/store/`: the migrations `migrations/NNNN_<name>.sql` (the tables'
   one home), the runner, and the queries the API and the orchestrator share. Who uses it: [api.md](api.md),
   [orchestrator.md](orchestrator.md). Contracts: [contracts.md](contracts.md).

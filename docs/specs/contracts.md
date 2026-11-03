@@ -1,8 +1,10 @@
 # Contracts
 
 - **Milestone:** every milestone; first used by M1.
-- **Status:** draft, Nov 2 2026; checked by a fresh session the same day, its findings fixed. M3 adds D7 to D9 (Nov 3
-  2026), which M3's implementation puts into `contracts.py`.
+- **Status:** implemented, Nov 2 2026: `contracts.py`, written with the specs (!60, Nov 1 2026) and extended by M1's
+  worker (!62) and M2's specs (!65), used by M1's and M2's integration runs (!63, !67); the draft of Nov 2 was checked
+  by a fresh session the same day, its findings fixed. M3's D7 to D9 (Nov 3 2026) implemented the same day: in
+  `contracts.py` with !70, used by the integration runs of !73.
 - **Code:** `src/shibui_runtime/factory/contracts.py` (the fields, the names, the queue arguments, the AMQP
   properties), [schemas/](schemas/) (the JSON Schemas generated from it with `make schemas`;
   `tests/test_factory_contracts.py` fails when they are stale).
