@@ -3,7 +3,8 @@
 - **Milestone:** M1, Linear GAM-212; M3 (a cancel stops a running job, the workspace rules), GAM-214.
 - **Status:** implemented, Nov 2 2026; O1 to O8 answered by the integration runs the same day. The draft of that day was
   checked by a fresh session, its findings fixed. M3's part (D20 to D22, R30 to R32, and the requirements marked "M3")
-  draft, Nov 3 2026.
+  implemented, Nov 3 2026 (the code with !70; the cancel and the workspace rules run as orchestrator I16, I16b and I19
+  with !73 the same day).
 - **Code:** `src/shibui_runtime/factory/worker/` (it ported the old pipeline's stream parsing, `server/claude.py`) and
   `src/shibui_runtime/factory/topology.py` (contracts R1 to R3's declarations, shared with M2). The dev tool of R26
   (`devtool.py`) was replaced by `srt` in M2 ([clients](clients.md) D1). Contracts: [contracts.md](contracts.md).
@@ -43,8 +44,8 @@ database. In M1 a dev tool started jobs and showed what they do; since M2 the or
 - **D12** No workspace rules in M1: a job loads its repo's CLAUDE.md and nothing from the workspace. shibuihq's
   `WORKSPACE.md` is written for sessions on the host (`local_state`, worktrees, `.local` credentials) and would
   contradict the factory. Before M3 it is split (GAM-202): the rules that hold for every session move to their own file
-  in shibuihq, which the factory's own workspace file imports, at a shibuihq commit pinned per task (Christian, Nov 2
-  2026). M3 builds the factory's side (D21).
+  in shibuihq, whose text the factory's own workspace file carries (D21), at a shibuihq commit pinned per task
+  (Christian, Nov 2 2026). M3 builds the factory's side (D21).
 - **D13** Plugins are installed when the image is built, not when a container starts, so a job sees the plugins of its
   image and nothing that changed since (from the spec check; Christian, Nov 2 2026).
 - **D14** A target repo's hooks don't run in a job. They are conveniences for interactive sessions (shibuihq's
@@ -75,9 +76,9 @@ database. In M1 a dev tool started jobs and showed what they do; since M2 the or
   [contracts](contracts.md) D7) (Christian, Nov 3 2026).
 - **D21** (M3) The workspace rules reach a job as a file the worker writes above the repo,
   `/home/richter/work/shibui/CLAUDE.md`: the image's factory workspace file, then the shared rules file of shibuihq at
-  the commit the job spec carries, inlined rather than imported (an `@` import from outside the repo would need a
-  headless check) ([orchestrator](orchestrator.md) D20) (Christian, Nov 3 2026; the file's making proposed with this
-  spec, Christian, the same day).
+  the commit the job spec carries, inlined rather than imported (an `@` import from outside the repo is dropped when
+  the session runs headless, checked on Claude Code 2.1.317: [orchestrator](orchestrator.md) D20) (Christian, Nov 3
+  2026; the file's making proposed with this spec, Christian, the same day).
 - **D22** (M3) A job whose tool policy says `credentials: false` runs without the GitLab and GitHub tokens: Claude Code
   gets neither in its environment, and git's credentials are gone from the container's config before it starts. A deny
   list holds against the commands it names, not against a job with Bash and a token (a `curl` to GitLab's API merges
@@ -417,8 +418,10 @@ Integration runs with Haiku in Compose, by hand, each recorded in the MR:
 - **I8** In a test repo with a SessionEnd hook that writes a marker file and a `.mcp.json` with a server: the marker
   doesn't appear (O7), and the server isn't available to the job (O8). A control run by hand without the flags shows
   the markers and the server.
-- **I9** No workspace rules: a job in runtime, asked for a fact that only shibuihq's `WORKSPACE.md` holds (the
-  market-cap floors for showcase queries), doesn't know it, and knows one that only runtime's CLAUDE.md holds (O7).
+- **I9** No workspace rules: a job in runtime whose spec carries no `workspace`, asked for a fact that only shibuihq's
+  workspace rules hold (the market-cap floors for showcase queries, in `WORKSPACE.md` in M1, in `WORKSPACE_SHARED.md`
+  since its split), doesn't know it, and knows one that only runtime's CLAUDE.md holds (O7). With `workspace`, M3's
+  [orchestrator](orchestrator.md) I19.
   Its `effort` is `low`, and its transcript's requests carry `low` (D16, R14).
 - **I10** A job spec with `version` 2 lands in `factory.dead-letters` ([contracts](contracts.md) I1).
 - **I11** Before I1, the bucket and identity (R27 to R29): with the workers' keys, `head-bucket` answers and a

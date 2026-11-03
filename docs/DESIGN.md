@@ -1,9 +1,9 @@
 # Software factory design
 
-The rebuild of runtime, written Nov 1 2026. Built so far: M1, the worker ([specs/worker.md](specs/worker.md)), and M2,
-the API, Postgres, a minimal orchestrator, the starter and the clients ([specs/README.md](specs/README.md)); M3's specs
-(the router, the guards and the playbooks: [specs/orchestrator.md](specs/orchestrator.md),
-[specs/playbooks.md](specs/playbooks.md)) are written; the rest is planned. The pipeline it replaces was deleted after
+The rebuild of runtime, written Nov 1 2026. Built so far: M1, the worker ([specs/worker.md](specs/worker.md)); M2,
+the API, Postgres, a minimal orchestrator, the starter and the clients ([specs/README.md](specs/README.md)); and M3,
+the router, the guards and the playbooks ([specs/orchestrator.md](specs/orchestrator.md),
+[specs/playbooks.md](specs/playbooks.md), Nov 3 2026); the rest is planned. The pipeline it replaces was deleted after
 M1 (Nov 2 2026, unused); its code and its ARCHITECTURE.md are at commit `945bbc7` ("The old pipeline's code", below).
 This document replaces the earlier design notes (a Kubernetes operator, a Linear integration on the envelope, a
 long-running stream-json worker), which were deleted with it; git history keeps them.
@@ -311,11 +311,13 @@ gamble's would carry the data-quality bar and the comment rule from `TASK_PROMPT
 comes with gamble's in M6; until then `software-change` holds the defaults (decided Nov 3 2026).
 
 The workspace rules reach jobs from M3 on, not before (decided Nov 2 2026). shibuihq's `WORKSPACE.md` is written for
-sessions on the host, so it is split first (GAM-202): the rules that hold for every session (the MR rule on Linear IDs,
-the make targets, the SQL rules, the pointer to the content rules) move to their own file in shibuihq, which
-`WORKSPACE.md` imports for the host and the factory's own workspace file carries for jobs. All jobs of a task read it at
-one shibuihq commit, which the orchestrator pins when the task starts; the worker writes the factory's file, with the
-shared file's text inlined, above the job's repo ([specs/worker.md](specs/worker.md) R31).
+sessions on the host, so it is split first (GAM-202): the rules that hold for every session (the subproject map, the
+make targets, working across repos with its market-cap floors and the MR rule on Linear IDs, the SQL rules, the content
+rules, the external surfaces) move to their own file in shibuihq, `WORKSPACE_SHARED.md`, which the host loads through
+the link `/home/richter/work/shibui/.claude/CLAUDE.md` and the factory's own workspace file carries for jobs (split
+Nov 3 2026). All jobs of a task read it at one shibuihq commit, which the orchestrator pins when the task starts; the
+worker writes the factory's file, with the shared file's text inlined, above the job's repo
+([specs/worker.md](specs/worker.md) R31).
 
 ## Job kinds
 

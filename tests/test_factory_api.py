@@ -654,14 +654,14 @@ def test_the_api_and_the_orchestrator_services() -> None:
 
 def test_the_orchestrators_m3_part_of_compose() -> None:
     """orchestrator R23, D19, D20: `init: true`; the checkout's `.env.docker` mounted read-only at its host path, which
-    FACTORY_ENV_FILE names (R40), and no env_file; FACTORY_LINEAR_KEYS=GAM; FACTORY_WORKSPACE_RULES unset until
-    Christian's split of shibuihq's WORKSPACE.md exists."""
+    FACTORY_ENV_FILE names (R40), and no env_file; FACTORY_LINEAR_KEYS=GAM; FACTORY_WORKSPACE_RULES the shared file
+    of Christian's split of shibuihq's WORKSPACE.md, WORKSPACE_SHARED.md."""
     service = compose()['services']['orchestrator']
     assert service['init'] is True
     assert 'env_file' not in service
     env = dict(item.split('=', 1) for item in service['environment'])
     assert env['FACTORY_LINEAR_KEYS'] == 'GAM'
-    assert 'FACTORY_WORKSPACE_RULES' not in env
+    assert env['FACTORY_WORKSPACE_RULES'] == 'WORKSPACE_SHARED.md'
     [mount] = service['volumes']
     source, target, mode = mount.split(':')
     assert (source, mode) == ('../.env.docker', 'ro')

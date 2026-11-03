@@ -168,7 +168,7 @@ def test_the_input_holds_what_r31_names(books: dict[str, Playbook]) -> None:
     assert {'before': 'implement', 'after': 'plan'} in data['playbook']['approvals']
     assert data['task']['left'] == {
         'jobs': 38,
-        'cost_usd': 58.5,
+        'cost_usd': 98.5,  # software-change's $100 (playbooks D8) less the task's $1.5
         'per_template': {**book.front.limits.per_template, 'shape': 19, 'plan': 2},
     }
     assert data['task']['spec'] == 'Make srt session pull fail cleanly.'  # D5: the first message until a spec

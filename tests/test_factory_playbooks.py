@@ -951,7 +951,7 @@ def test_r15_and_r16s_front_matter(books: dict[str, Playbook]) -> None:
     front_ = book.front
     assert front_.first == 'shape'
     assert front_.templates == ['shape', 'plan', 'implement', 'review', 'fix', 'research', 'ask', 'report']
-    assert (front_.limits.max_jobs, front_.limits.max_cost_usd) == (40, 60)
+    assert (front_.limits.max_jobs, front_.limits.max_cost_usd) == (40, 100)
     assert front_.limits.per_template == {
         'review': 5, 'fix': 5, 'plan': 3, 'implement': 2, 'shape': 20, 'research': 5, 'ask': 5, 'report': 2,
     }  # fmt: skip
@@ -1058,8 +1058,9 @@ def test_the_review_prompt_follows_r17(books: dict[str, Playbook]) -> None:
         'git reset --soft',
         'git diff --cached --stat',
         'built-in skill named exactly `code-review`',
-        '`medium -- Report every finding in your final reply as plain text, one per line: file:line, summary, failure '
-        'scenario.`',
+        "`medium -- Review only this round's changes: the staged diff (git diff --cached). The commits up to HEAD were "
+        'reviewed in earlier rounds: read them for context only, and report nothing outside the staged diff. Report '
+        'every finding in your final reply as plain text, one per line: file:line, summary, failure scenario.`',
         '"type":"tool_use","id":"[^"]+","name":"(StructuredOutput|ReportFindings)"',
         f'/home/richter/.claude/projects/{c.project_dir_name("/home/richter/work/shibui/runtime")}',
         '*/subagents/*.jsonl',

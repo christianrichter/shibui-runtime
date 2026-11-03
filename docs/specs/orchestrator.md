@@ -4,7 +4,8 @@
   the cancel of a running job, the workspace pin), GAM-214.
 - **Status:** M2's part implemented, Nov 2 2026 (the code with !66; R19a's consumer channels fixed and I1 to I10b run
   with !67 the same day; its draft was checked by a fresh session, its findings fixed). M3's part (D12 on, R24 on, and
-  the requirements marked "M3") draft, Nov 3 2026.
+  the requirements marked "M3") implemented, Nov 3 2026 (the code with !70 and !71; I11 to I20 and O1 to O3 with !73
+  the same day).
 - **Code:** `src/shibui_runtime/factory/orchestrator/` (`python -m shibui_runtime.factory.orchestrator`), and from M3
   `src/shibui_runtime/factory/router/` (the router's call, its prompt's frame, the guards; shared with `srt replay`).
   The store: [store.md](store.md); the contracts: [contracts.md](contracts.md); the worker: [worker.md](worker.md); the
@@ -118,7 +119,11 @@ M3's decisions:
   orchestrator pins shibuihq's `master`, and every job of the task carries that commit and the shared file's path
   ([worker](worker.md) R31). The split of shibuihq's `WORKSPACE.md` (GAM-202 point 5) is Christian's and comes before
   M3's integration runs; until then the setting is unset and nothing is pinned (Christian, Nov 3 2026; the pin's
-  mechanics proposed with this spec, Christian, the same day).
+  mechanics proposed with this spec, Christian, the same day). The split was made the same day (shibuihq `76fdfba`):
+  the shared file is `WORKSPACE_SHARED.md` at shibuihq's root, which the host loads through the link
+  `/home/richter/work/shibui/.claude/CLAUDE.md`, not through an `@` import in `WORKSPACE.md` (a session in a repo below
+  the workspace drops an import from outside the repo when it runs headless; checked on Claude Code 2.1.317), so
+  Compose sets `FACTORY_WORKSPACE_RULES=WORKSPACE_SHARED.md` (Christian, Nov 3 2026, in MR C).
 - **D21** A task carries a playbook ([playbooks](playbooks.md) D7), and its first job is the playbook's `first`
   template, rendered with no decision (Christian, Nov 3 2026).
 - **D22** A decision that breaks a guard, or a call that fails, goes back to the router once with the verdict; if the
@@ -312,8 +317,8 @@ M3's decisions:
   shibui_runtime.factory.orchestrator`, `DATABASE_URL` and `AMQP_URL`, `restart: unless-stopped`, started once
   `postgres` and `rabbitmq` are healthy. No ports, and no `.env.docker` ([api](api.md) D9): in M2 it uses neither S3
   nor Claude Code. M3 (D19): `init: true`; the checkout's `.env.docker` mounted read-only at its host path, named by
-  `FACTORY_ENV_FILE`, and no `env_file`; `FACTORY_LINEAR_KEYS=GAM`; `FACTORY_WORKSPACE_RULES` once Christian's split
-  exists (D20).
+  `FACTORY_ENV_FILE`, and no `env_file`; `FACTORY_LINEAR_KEYS=GAM`; `FACTORY_WORKSPACE_RULES=WORKSPACE_SHARED.md`, the
+  shared file of Christian's split (D20).
 
 ### M3: the router
 
@@ -482,14 +487,24 @@ M2's: none. M3's:
 - **O1** Whether Haiku 5.5 takes `--effort low` and the effort in `--settings` (R32): a model that refuses an effort
   level would fail every call. Can change R32. **Answered on the host** (2.1.316, Nov 3 2026,
   `local_state/factory-design/m3-spec/router-check/`), with the host's `HOME` and again with R32's temporary `HOME` and
-  the OAuth token: it does; I11 repeats it in the image.
+  the OAuth token: it does; I11 repeats it in the image. **Repeated in the image** (Claude Code 2.1.316, Nov 3 2026,
+  `local_state/factory-design/m3-mr-c/RUNS.md`): the router's command line, read from `/proc` during I13's three calls,
+  is R32's with `--effort low` and `CLAUDE_CODE_EFFORT_LEVEL` `low` in `--settings`, and every call of the runs on
+  Haiku 5.5 (52 decisions on 21 tasks, the factory's record after the runs) returned a decision; none failed.
 - **O2** Whether `--tools ""` together with `--json-schema` keeps `StructuredOutput` (no earlier run had both), and
   whether `--no-session-persistence` still gives `structured_output` and leaves nothing under `~/.claude/projects/`.
   Can change R32. **Answered on the host** (the same calls: 2.4 s, $0.0009; with the temporary `HOME` 3.6 s, $0.0008,
-  the output one object): all three hold; I11 repeats it in the image.
+  the output one object): all three hold; I11 repeats it in the image. **Repeated in the image** (I11, Nov 3 2026):
+  every call returned `structured_output`, and a watcher listing the calls' temporary `HOME` every 0.3 s (297
+  snapshots over three calls) never saw a `projects/` directory; the orchestrator's own `~/.claude` has none, and the
+  temporary directories are gone after each call.
 - **O3** How long a call takes on a long task, its input near the cap (R31), against the 60 seconds and D13's bound of
   about two minutes for a waiting heartbeat. Can change R32's default and R31's cap. Measured in I11 and in
   [playbooks](playbooks.md) I2.
+  **Answered** (Nov 3 2026, `local_state/factory-design/m3-mr-c/RUNS.md`): in I11 to I20, 3.6 to 11.0 s a call; in
+  playbooks I2, a software-change task of 11 jobs (shape twice, plan twice, implement twice, two review rounds, the
+  report), 16 calls with inputs of 28,521 to 72,193 characters as R31 counts them, none shrunk, 4.1 to 8.0 s each. Far
+  under R32's 60 seconds and D13's bound: neither R32's default nor R31's cap changes.
 
 ## Acceptance
 
@@ -549,7 +564,7 @@ returns a decision a test sets, as the worker's tests stub Claude Code) and `git
   output as one object and as an array; R39 with a stub `git`: the pin, the job specs' `workspace`, a failure's question
   and a reply that pins again; R40: only the two variables read, neither logged; R7 to R9 of [playbooks](playbooks.md)
   for the first job of each of M3's playbooks; R23's Compose service (`init`, the env file read-only at the path
-  `FACTORY_ENV_FILE` names, `FACTORY_LINEAR_KEYS`, no `FACTORY_WORKSPACE_RULES`).
+  `FACTORY_ENV_FILE` names, `FACTORY_LINEAR_KEYS`, `FACTORY_WORKSPACE_RULES=WORKSPACE_SHARED.md`).
 
 Integration runs with Haiku, in Compose, with `srt` ([clients](clients.md)):
 

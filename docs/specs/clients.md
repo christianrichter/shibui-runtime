@@ -3,7 +3,7 @@
 - **Milestone:** M2, Linear GAM-213; M3 (playbooks, decisions, `srt replay`), GAM-214.
 - **Status:** implemented, Nov 2 2026 (the code with !66; R2's `srt show` of a failed job fixed, I1 to I3 and O1 with
   !67 the same day). The draft of that day was checked by a fresh session, its findings fixed. M3's part (D9, D10, R12,
-  and the requirements marked "M3") draft, Nov 3 2026.
+  and the requirements marked "M3") implemented, Nov 3 2026 (the code with !71; I4 with !73 the same day).
 - **Code:** `src/shibui_runtime/factory/client/`: `srt` (the console script in `pyproject.toml`), the TUI, whose input
   widget and display helpers are ported from `945bbc7:src/shibui_runtime/client/tui/` (`widgets.py`, `format.py`), and
   the default template (M2; the `question` playbook replaces it in M3). They replace the dev tool,

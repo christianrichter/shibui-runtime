@@ -89,7 +89,7 @@ services:
   # The orchestrator (docs/specs/orchestrator.md R23): no ports. It runs the router's `claude -p` and the workspace pin's
   # `git ls-remote`, so it reads CLAUDE_CODE_OAUTH_TOKEN and GITHUB_TOKEN, and nothing else, from .env.docker, mounted
   # read-only at its host path; no env_file (D19, R40). init: true, so that it stops on SIGTERM and reaps the calls.
-  # FACTORY_WORKSPACE_RULES stays unset until Christian's split of shibuihq's WORKSPACE.md exists (D20)
+  # FACTORY_WORKSPACE_RULES: the shared rules' file in shibuihq, from Christian's split of WORKSPACE.md (D20, R39)
   orchestrator:
     image: shibui-runtime
     container_name: factory-orchestrator
@@ -100,6 +100,7 @@ services:
       - AMQP_URL=amqp://admin:admin@rabbitmq/
       - FACTORY_ENV_FILE=/home/richter/work/shibui/runtime/.env.docker
       - FACTORY_LINEAR_KEYS=GAM
+      - FACTORY_WORKSPACE_RULES=WORKSPACE_SHARED.md
     volumes:
       - ../.env.docker:/home/richter/work/shibui/runtime/.env.docker:ro
     depends_on:

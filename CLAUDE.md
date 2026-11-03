@@ -6,19 +6,19 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 runtime (older docs: shibui-runtime) is the software factory: headless Claude Code jobs, one per container, started through RabbitMQ, with their sessions and artifacts in S3, ending in MRs for Christian. The design is [docs/DESIGN.md](docs/DESIGN.md); what each part does is in [docs/specs/](docs/specs/), one spec per milestone.
 
-Built so far are M1, the worker ([docs/specs/worker.md](docs/specs/worker.md)): it takes one job spec from `factory.jobs.<pool>`, clones the job's repo, runs `claude -p` with the job's result schema, streams what happens, uploads the session and the artifacts to S3, reports the result and exits; and M2: Postgres as the record ([store.md](docs/specs/store.md)), the API ([api.md](docs/specs/api.md)), a minimal orchestrator that turns a task into one job and a reply into a resume ([orchestrator.md](docs/specs/orchestrator.md)), the starter, which runs a worker container per waiting job ([starter.md](docs/specs/starter.md)), and `srt` with its TUI ([clients.md](docs/specs/clients.md)). M3 adds the router, the guards and the playbooks.
+Built so far are M1, the worker ([docs/specs/worker.md](docs/specs/worker.md)): it takes one job spec from `factory.jobs.<pool>`, clones the job's repo, runs `claude -p` with the job's result schema, streams what happens, uploads the session and the artifacts to S3, reports the result and exits; M2: Postgres as the record ([store.md](docs/specs/store.md)), the API ([api.md](docs/specs/api.md)), a minimal orchestrator that turns a task into one job and a reply into a resume ([orchestrator.md](docs/specs/orchestrator.md)), the starter, which runs a worker container per waiting job ([starter.md](docs/specs/starter.md)), and `srt` with its TUI ([clients.md](docs/specs/clients.md)); and M3: the router, a Haiku call that picks each task's next step, the guards that check it, and the playbooks, folders of Markdown and JSON Schema that say what a kind of work does (`question`, the default; `job`, M2's templates; `software-change`, from spec to MR through the review loop) ([orchestrator.md](docs/specs/orchestrator.md), [playbooks.md](docs/specs/playbooks.md)); a task's jobs read the shared workspace rules at one pinned shibuihq commit. M4 adds the Linear adapter.
 
 The old pipeline (the `srt` CLI and TUI, the Plan → Implement → Review stages, the watcher) was deleted after M1, on Nov 2 2026; nobody used it. Its code is at commit `945bbc7`, and DESIGN.md ("The old pipeline's code") names what M2 and M3 port from it.
 
 ## Where to start a session
 
-Claude Code loads the launch directory's CLAUDE.md, the workspace `../CLAUDE.md` and the launch directory's auto-memory only (`~/.claude/projects/<launch-path>/memory/`, first 200 lines of MEMORY.md). A session started here does not load another repo's CLAUDE.md or memory.
+Claude Code loads the launch directory's CLAUDE.md, the workspace's two files, `../CLAUDE.md` (the host's rules, shibuihq's `WORKSPACE.md`) and `../.claude/CLAUDE.md` (the rules every session shares, shibuihq's `WORKSPACE_SHARED.md`), and the launch directory's auto-memory only (`~/.claude/projects/<launch-path>/memory/`, first 200 lines of MEMORY.md). A session started here does not load another repo's CLAUDE.md or memory.
 
 - Start here for the software factory: the worker, the API, the store, the orchestrator, the starter, `srt` and the TUI, the contracts and specs, the image (`Dockerfile`, `docker/`), and the milestones still to build.
 - A job's change lands in its target repo, so review or fix that change from a session in that repo. Why a job behaved as it did (its spec, the image, the command line, what it loaded) is debugged here; its transcript and artifacts are in S3 ("Running the factory"). The full repo and skill table is in the workspace CLAUDE.md (`../shibuihq/WORKSPACE.md`).
 - Launch in this main checkout, not in a `../runtime-<name>` worktree: the memory dir is keyed on the launch path. Create worktrees from the session.
 - Other repos' memory, read by path when a task touches them: `~/.claude/projects/-home-richter-work-shibui-shibuihq/memory/MEMORY.md` (product context, the repo standard), `~/.claude/projects/-home-richter-work-shibui-shibui-workflow/memory/MEMORY.md` (the skills, among them the plugin the image installs). Save a new memory into the dir of the repo it is about, even when the session started here.
-- Factory jobs load no memory and no workspace rules ("What a job loads"): a rule a job in a target repo must follow belongs in that repo's CLAUDE.md.
+- Factory jobs load no memory and not the host's workspace rules; they load the shared rules (`WORKSPACE_SHARED.md`) once `FACTORY_WORKSPACE_RULES` is set, as Compose sets it ("What a job loads"). A rule a job in a target repo must follow belongs in that repo's CLAUDE.md, or in `WORKSPACE_SHARED.md` when every repo's jobs must follow it.
 
 ## Working conventions
 
@@ -66,7 +66,8 @@ src/shibui_runtime/       Python package (src-layout, hatchling)
       main.py             The start: the configuration check (R1 to R4), then one job
       job.py              One job, from the message to the exit code (R5 to R22)
       broker.py           RabbitMQ: the job message, result messages with confirms, heartbeats, events
-      repo.py             git's credentials, the partial clone at the job's ref, no workspace rules (R4, R9, R10)
+      repo.py             git's credentials, the clone at the job's ref, the workspace rules' file and the check of
+                          what lies above the repo (R4, R9, R10, R31), the credentials' removal (R32)
       command.py          The `claude -p` command line and the MCP selection (R14, D15)
       process.py          Running `claude -p`: stdin, stdout line by line, the wall-clock limit (R18)
       stream.py           stream-json lines to events (R16, R17); stream.jsonl (R20)
@@ -171,7 +172,8 @@ FACTORY_S3_BUCKET=shibui-factory-dev srt session pull <session id> <repo>   # th
   the volume loses the queued jobs (orchestrator "Not in scope").
 - M1's integration runs, what each job did and showed: the descriptions of !62 and !63; on the host, the run book and
   the records in `local_state/factory-design/mr-b/` (`RUNS.md`, `RESULTS.md`). M2's: the description of !67; on the
-  host, `local_state/factory-design/m2-mr-b/` (`RUNS.md`, the logs in `runs/`, the scripts in `tools/`).
+  host, `local_state/factory-design/m2-mr-b/` (`RUNS.md`, the logs in `runs/`, the scripts in `tools/`). M3's: the
+  description of !73; on the host, `local_state/factory-design/m3-mr-c/` (`RUNS.md`, `runs/`, `tools/`, `templates/`).
 
 ## Docker
 
@@ -190,7 +192,7 @@ The image's entrypoint is the factory worker. It holds no clone of a target repo
 
 A job is a headless `claude -p` session in a fresh clone of its repo, at the host's path (`/home/richter/work/shibui/<repo>`, worker D7). It loads ([docs/specs/worker.md](docs/specs/worker.md) R10, R14, R15):
 
-- the repo's committed CLAUDE.md, and nothing above it: no workspace rules (D12). A `CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md` or `.claude/rules/` above the repo fails the job (R10);
+- the repo's committed CLAUDE.md and, above it, the factory's workspace file `/home/richter/work/shibui/CLAUDE.md`, which the worker writes when the job spec carries `workspace` (R31, D21): `docker/workspace.md`, then shibuihq's `WORKSPACE_SHARED.md` at the commit the orchestrator pinned when the task started (orchestrator R39; Compose's `FACTORY_WORKSPACE_RULES`). Not the host's `WORKSPACE.md` (D12). Any other `CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md` or `.claude/rules/` above the repo fails the job (R10);
 - no memory (`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, D5) and nothing from the host: no mounts;
 - no repo hooks (`--settings` with `disableAllHooks`, D14) and no repo `.mcp.json` (`--strict-mcp-config`); only the MCP servers its tool policy names, from `docker/mcp-servers.json` (D15);
 - the plugins of its image (`shibui-workflow` as of the build, D13) and the image's `docker/settings.json`: max effort unless the job sets `effort` (D16);
