@@ -32,7 +32,6 @@ from shibui_runtime.factory.api.models import MessageView
 from shibui_runtime.factory.api.models import TaskDetail
 from shibui_runtime.factory.api.models import TaskSummary
 from shibui_runtime.factory.client.api import ApiClient
-from shibui_runtime.factory.client.template import default_template
 from shibui_runtime.factory.client.tui import app as tui_app
 from shibui_runtime.factory.client.tui.app import HELP_LINES
 from shibui_runtime.factory.client.tui.app import Command
@@ -93,8 +92,9 @@ def summary(
             'id': task_id,
             'repo': 'runtime',
             'ref': 'master',
+            'playbook': 'question',
             'state': state,
-            'phase': None,
+            'phase': 'answer',
             'question': question,
             'cost_usd': 0.0123,
             'status_seq': status_seq,
@@ -112,7 +112,8 @@ def job_view(state: str = 'finished', result: dict[str, Any] | None = None) -> d
         {
             'id': JOB,
             'kind': 'claude',
-            'template': None,
+            'template': 'answer',
+            'params': {},
             'state': state,
             'attempt': 1,
             'session_id': uuid4(),
@@ -151,13 +152,18 @@ def detail(task_id: UUID, state: str = 'running', *, jobs: list[dict[str, Any]] 
         job_id=JOB,
         refused=False,
         created_at=NOW,
+        taken_at=None,
+        approves_job_id=None,
     )
     return TaskDetail.model_validate(
         {
             **summary(task_id, state),
-            'template': {},
+            'template': None,
+            'spec': None,
+            'workspace': None,
             'jobs': jobs if jobs is not None else [job_view('running')],
             'messages': [message.model_dump(mode='json')],
+            'decisions': [],
         }
     ).model_dump(mode='json')
 
@@ -392,7 +398,7 @@ def test_write_detail_is_the_timeline_then_the_results_fields() -> None:
     write_detail(log, detail(A, 'done', jobs=[job_view('finished', {'answer': 'Forty-two.'})]))
     text = log.text()
     assert text.startswith(f'task {A}\n  done, runtime@master, $0.0123, from tui')
-    assert f'job {JOB} attempt 1: finished' in text
+    assert f'job {JOB} (answer) attempt 1: finished' in text
     assert 'prompt from tui at' in text
     assert '  What does the worker do?' in text
     assert '"answer"' not in text  # not as show_lines' JSON
@@ -466,7 +472,17 @@ def test_stream_writer_state_is_the_summary() -> None:
     [
         ('#runtime What does the worker do?', Command('submit', 'What does the worker do?', 'runtime')),
         ('  #gamble2sql   two\nlines  ', Command('submit', 'two\nlines', 'gamble2sql')),
-        ('#runtime', Command('invalid', '#runtime needs a prompt: #<repo> <prompt>')),
+        ('#runtime', Command('invalid', '#runtime needs a prompt: #<repo>[/<playbook>] <prompt>')),
+        (
+            '#runtime/software-change Fail cleanly.',
+            Command('submit', 'Fail cleanly.', 'runtime', 'software-change'),
+        ),
+        (
+            '#runtime/software-change',
+            Command('invalid', '#runtime/software-change needs a prompt: #<repo>[/<playbook>] <prompt>'),
+        ),
+        ('/go', Command('approve', '')),  # clients D10: /go is /approve
+        ('/go ship it', Command('approve', 'ship it')),
         ('/approve', Command('approve', '')),
         ('/approve looks good', Command('approve', 'looks good')),
         ('/reject not\nthis way', Command('reject', 'not\nthis way')),
@@ -564,10 +580,11 @@ async def test_the_table_from_a_get_tasks_answer(tmp_path: Path) -> None:
     app = make_app(fake, tmp_path)
     async with app.run_test(size=(200, 50)) as pilot:
         await until(pilot, lambda: app.query_one('#tasks', DataTable).row_count == 3)
-        assert rows(app) == [
-            ['  <--', 'aaaaaaaa', 'runtime', 'waiting', '5m ago', '$0.0123', 'Which branch: main or dev?'],
-            ['  >>>', 'bbbbbbbb', 'runtime', 'running', 'just now', '$0.0123', ''],
-            ['   OK', 'cccccccc', 'runtime', 'done', '2h ago', '$0.0123', ''],
+        waiting = ['  <--', 'aaaaaaaa', 'runtime', 'question', 'answer', 'waiting', '5m ago', '$0.0123']
+        assert rows(app) == [  # R5 (M3): the playbook and the phase
+            [*waiting, 'Which branch: main or dev?'],
+            ['  >>>', 'bbbbbbbb', 'runtime', 'question', 'answer', 'running', 'just now', '$0.0123', ''],
+            ['   OK', 'cccccccc', 'runtime', 'question', 'answer', 'done', '2h ago', '$0.0123', ''],
         ]
         await until(pilot, lambda: 'jobs.default' in str(app.query_one('#queue-depths', Static).content))
         assert str(app.query_one('#queue-depths', Static).content) == queues_str(QUEUES)
@@ -746,17 +763,22 @@ async def test_selecting_another_task_closes_the_first_stream(tmp_path: Path) ->
 # --- The app: the input (clients R7) ---
 
 
-async def test_a_repo_line_starts_a_task_with_the_default_template(tmp_path: Path) -> None:
+async def test_a_repo_line_starts_a_task_of_the_default_or_the_named_playbook(tmp_path: Path) -> None:
+    """R7 (M3, D10): `#<repo>` names no playbook, so the API's default applies; `#<repo>/<playbook>` names one."""
     fake = FakeApi(details={UUID('eeeeeeee-0000-4000-8000-000000000005'): detail(A)})
     app = make_app(fake, tmp_path)
     async with app.run_test(size=(200, 60)) as pilot:
         await send(app, pilot, '#runtime What does the worker do?')
+        await send(app, pilot, '#runtime/software-change Fail cleanly.')
         assert fake.sent('POST', '/tasks') == [
-            {**default_template('runtime', 'What does the worker do?'), 'source': 'tui'}
+            {'repo': 'runtime', 'prompt': 'What does the worker do?', 'source': 'tui'},
+            {'repo': 'runtime', 'prompt': 'Fail cleanly.', 'playbook': 'software-change', 'source': 'tui'},
         ]
         assert app.selected_id == fake.created
-        assert 'Started task eeeeeeee in runtime.' in log_text(app, '#detail')
-        assert app.input_history == ['#runtime What does the worker do?']
+        text = log_text(app, '#detail')
+        assert "Started task eeeeeeee in runtime, of the API's default playbook." in text
+        assert 'Started task eeeeeeee in runtime, of software-change.' in text
+        assert app.input_history == ['#runtime What does the worker do?', '#runtime/software-change Fail cleanly.']
 
 
 async def test_a_reply_needs_a_selected_task(tmp_path: Path) -> None:
@@ -773,12 +795,13 @@ async def test_replies_and_the_slash_commands_go_to_the_selected_task(tmp_path: 
     app = make_app(fake, tmp_path)
     async with app.run_test(size=(200, 60)) as pilot:
         app.select_task(A)
-        for line in ('Use the main branch.', '/approve ship it', '/reject', '/cancel', '/cancel too slow'):
+        for line in ('Use the main branch.', '/approve ship it', '/reject', '/go', '/cancel', '/cancel too slow'):
             await send(app, pilot, line)
         assert fake.sent('POST', f'/tasks/{A}/messages') == [{'text': 'Use the main branch.', 'source': 'tui'}]
         assert fake.sent('POST', f'/tasks/{A}/approvals') == [
             {'approved': True, 'text': 'ship it', 'source': 'tui'},
             {'approved': False, 'text': '', 'source': 'tui'},
+            {'approved': True, 'text': '', 'source': 'tui'},
         ]
         assert fake.sent('POST', f'/tasks/{A}/cancel') == [
             {'reason': None, 'source': 'tui'},

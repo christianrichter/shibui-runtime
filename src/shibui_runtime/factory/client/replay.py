@@ -1,0 +1,184 @@
+"""`srt replay` (docs/specs/clients.md D9, R12; orchestrator.md R27): stored decisions made again on the host, with the
+playbooks of a checkout, to see before a change goes live whether the router would decide otherwise.
+
+Each stored input keeps its task part, its history, its messages and its trigger; its playbook part (the prose, the
+templates, the limits, the approvals) comes from the given directory's playbook of the same name, the task's `left`
+is computed again from that playbook's limits, and R31's cap applies as the orchestrator applies it. The call is the
+orchestrator's (R32), with a temporary `HOME` that holds only the checkout's `docker/claude.json`, and the OAuth token
+from the checkout's `.env.docker` (or FACTORY_ENV_FILE). It reads nothing from the store but through the API and writes
+nothing."""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Awaitable
+from collections.abc import Callable
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+from typing import TextIO
+from uuid import UUID
+
+from shibui_runtime.factory.client.api import ApiClient
+from shibui_runtime.factory.envfile import EnvFileError
+from shibui_runtime.factory.envfile import read_env_file
+from shibui_runtime.factory.playbooks import Playbook
+from shibui_runtime.factory.playbooks import PlaybookError
+from shibui_runtime.factory.playbooks import load_playbooks
+from shibui_runtime.factory.router.call import CallResult
+from shibui_runtime.factory.router.call import RouterCall
+from shibui_runtime.factory.router.call import claude_version
+from shibui_runtime.factory.router.decision import parse_decision
+from shibui_runtime.factory.router.guards import JobFact
+from shibui_runtime.factory.router.guards import Verdict
+from shibui_runtime.factory.router.guards import check_template
+from shibui_runtime.factory.router.input import left
+from shibui_runtime.factory.router.input import playbook_part
+from shibui_runtime.factory.router.input import prompt
+from shibui_runtime.factory.router.input import shrink
+
+CHECKOUT = Path(__file__).resolve().parents[4]  # src/shibui_runtime/factory/client/replay.py: `srt`'s checkout (R1)
+OAUTH_VARIABLE = 'CLAUDE_CODE_OAUTH_TOKEN'
+EXIT_CHANGED = 8  # R4
+
+Call = Callable[[str, str], Awaitable[CallResult]]
+
+
+class ReplayError(Exception):
+    """What replay needs and can't find: the playbooks, the onboarding file, the token (a usage error, exit 2)."""
+
+
+@dataclass(frozen=True)
+class Replayed:
+    task: UUID
+    call: int
+    trigger: str
+    stored: tuple[str | None, str | None]  # (action, template)
+    new: tuple[str | None, str | None]
+    verdict: Verdict
+    cost_usd: float | None
+
+    @property
+    def changed(self) -> bool:
+        return self.stored != self.new
+
+
+def router_call(checkout: Path = CHECKOUT, env: dict[str, str] | None = None) -> RouterCall:
+    """R12: the orchestrator's call on the host: the checkout's onboarding state as the temporary HOME's
+    `.claude.json`, the token from FACTORY_ENV_FILE or the checkout's `.env.docker`, and the host's PATH."""
+    environ = os.environ if env is None else env
+    onboarding = checkout / 'docker' / 'claude.json'
+    if not onboarding.is_file():
+        raise ReplayError(f'no {onboarding}: srt replay runs from a checkout of runtime (uv tool install --editable)')
+    env_file = Path(environ.get('FACTORY_ENV_FILE') or checkout / '.env.docker')
+    try:
+        token = read_env_file(env_file, [OAUTH_VARIABLE])[OAUTH_VARIABLE]
+    except EnvFileError as e:
+        raise ReplayError(str(e)) from None
+    return RouterCall(oauth_token=token, onboarding=onboarding, path=environ.get('PATH', '/usr/bin:/bin'))
+
+
+def _of(action: Any, output: Any) -> tuple[str | None, str | None]:
+    template = output.get('template') if isinstance(output, dict) and action == 'start_job' else None
+    return (action if isinstance(action, str) else None, template if isinstance(template, str) else None)
+
+
+def _trigger(trigger: dict[str, Any]) -> str:
+    kind = str(trigger.get('kind', '?'))
+    named = trigger.get('job_id') or trigger.get('message_id')
+    return f'{kind} {str(named)[:8]}' if named else kind
+
+
+async def replay_decision(
+    stored: dict[str, Any], playbook: Playbook, call: Call, model: str | None, task_id: UUID
+) -> Replayed:
+    """One stored decision: its input with the playbook part from `playbook` and the task's `left` from its limits,
+    shrunk by R31's cap as the orchestrator shrinks it (one still too long is a failed call), the call, and guards 1
+    and 2 against that playbook (the others need the store)."""
+    data = dict(stored['input'])
+    data['playbook'] = playbook_part(playbook)
+    history = data.get('history') or []
+    task = dict(data.get('task') or {})
+    task['left'] = left(playbook, [item.get('template') for item in history], float(task.get('cost_usd') or 0.0))
+    data['task'] = task
+    sent, too_long = shrink(data)
+    if too_long is not None:
+        result = CallResult(None, too_long, None, 0.0)
+    else:
+        result = await call(prompt(sent), model or playbook.front.router_model)
+    new: tuple[str | None, str | None] = (None, None)
+    if result.failure is not None:
+        verdict = Verdict('call', result.failure)
+    else:
+        decision, problem = parse_decision(result.output)
+        if decision is None:
+            verdict = Verdict('call', problem or 'the decision does not validate')
+            output = result.output if isinstance(result.output, dict) else {}
+            new = _of(output.get('action'), output)
+        else:
+            facts = [JobFact.of_history(item) for item in data.get('history', [])]
+            verdict = check_template(decision, playbook, facts)
+            new = (decision.action, decision.template if decision.action == 'start_job' else None)
+    return Replayed(
+        task=task_id,
+        call=int(stored['call']),
+        trigger=_trigger(stored.get('trigger') or {}),
+        stored=_of(stored.get('action'), stored.get('output')),
+        new=new,
+        verdict=verdict,
+        cost_usd=result.cost_usd,
+    )
+
+
+def _show(pair: tuple[str | None, str | None]) -> str:
+    action, template = pair
+    return f'{action or "no decision"}{" " + template if template else ""}'
+
+
+async def replay(
+    api: ApiClient,
+    ids: Sequence[str],
+    *,
+    playbooks_dir: Path,
+    model: str | None,
+    call: Call,
+    out: TextIO,
+    host_version: str | None = None,
+) -> int:
+    """R12: per decision its task, number and trigger, the stored action and template, the new ones, whether they
+    differ, whether the new decision passes guards 1 and 2; then the Claude Code versions and the calls' cost. 8 when
+    any differs, else 0."""
+
+    def say(text: str) -> None:
+        out.write(text + '\n')
+        out.flush()
+
+    books: dict[str, Playbook] = {}
+    stored_versions: set[str] = set()
+    changed = 0
+    cost = 0.0
+    count = 0
+    for ident in ids:
+        task_id = await api.resolve(ident)
+        for stored in await api.decisions(task_id):
+            name = stored['playbook']
+            if name not in books:
+                try:
+                    books.update(load_playbooks(playbooks_dir, [name]))
+                except PlaybookError as e:
+                    raise ReplayError(f'playbook {name}: {e}') from None
+            done = await replay_decision(stored, books[name], call, model, task_id)
+            count += 1
+            cost += done.cost_usd or 0.0
+            changed += done.changed
+            stored_versions.add(str(stored.get('claude_version')))
+            say(
+                f'task {str(task_id)[:8]} decision {count} (call {done.call}, {done.trigger}): stored '
+                f'{_show(done.stored)}, now {_show(done.new)}: {"CHANGED" if done.changed else "same"}; '
+                f'guards 1 and 2: {done.verdict.text}'
+            )
+    host = host_version or await claude_version()
+    say(f'Claude Code: the stored decisions by {", ".join(sorted(stored_versions)) or "-"}; the host {host}')
+    say(f'{count} decision(s) replayed, {changed} changed, the calls cost ${cost:.4f}')
+    return EXIT_CHANGED if changed else 0

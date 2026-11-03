@@ -1,4 +1,6 @@
-"""The API's endpoints (docs/specs/api.md R3 to R20)."""
+"""The API's endpoints (docs/specs/api.md R3 to R20; M3: R4 to R10 with playbooks, R23). The API names no playbook
+(DESIGN.md principle 7): the default is a setting, and a playbook's front matter says whether its tasks carry a job
+template (`task_template`, playbooks D7)."""
 
 from __future__ import annotations
 
@@ -7,7 +9,9 @@ import contextlib
 import logging
 from collections.abc import AsyncIterator
 from collections.abc import Callable
+from collections.abc import Mapping
 from dataclasses import dataclass
+from dataclasses import field
 from datetime import datetime
 from typing import Annotated
 from typing import Any
@@ -30,6 +34,8 @@ from shibui_runtime.factory.api.events import OVERFLOW
 from shibui_runtime.factory.api.events import STATE
 from shibui_runtime.factory.api.events import EventHub
 from shibui_runtime.factory.api.models import Created
+from shibui_runtime.factory.api.models import DecisionDetail
+from shibui_runtime.factory.api.models import DecisionView
 from shibui_runtime.factory.api.models import JobView
 from shibui_runtime.factory.api.models import MessageView
 from shibui_runtime.factory.api.models import NewApproval
@@ -43,6 +49,8 @@ from shibui_runtime.factory.api.models import TaskSummary
 from shibui_runtime.factory.api.outbox import Outbox
 from shibui_runtime.factory.management import ManagementClient
 from shibui_runtime.factory.management import ManagementUnavailableError
+from shibui_runtime.factory.playbooks import DEFAULT_PLAYBOOK
+from shibui_runtime.factory.playbooks import Playbook
 from shibui_runtime.factory.store import ACTIVE_JOB_STATES
 from shibui_runtime.factory.store import MessageRow
 from shibui_runtime.factory.store import OutboxRow
@@ -57,7 +65,7 @@ log = logging.getLogger(__name__)
 
 MAX_TIMEOUT_S = 10_800  # D7, R5: 3 hours; the starter's deadline is 4.5 (starter D2)
 MAX_SPEC_BYTES = 1024 * 1024  # D5, D7, R5
-MAX_TEXT_BYTES = 64 * 1024  # R10, R11
+MAX_TEXT_BYTES = 64 * 1024  # R5 (M3), R9, R10, R11
 QUEUES = (c.jobs_queue(), c.COMMANDS_QUEUE, c.RESULTS_QUEUE, c.DEAD_LETTER_QUEUE)  # R14
 
 
@@ -80,6 +88,8 @@ class Deps:
     management: ManagementClient
     outbox: Outbox
     now: Callable[[], datetime]
+    playbooks: Mapping[str, Playbook] = field(default_factory=dict)  # R2 (M3): loaded at start
+    default_playbook: str = DEFAULT_PLAYBOOK  # R4: FACTORY_DEFAULT_PLAYBOOK
 
 
 def check_template(template: JobTemplate, prompt: str | None = None) -> None:
@@ -111,16 +121,42 @@ def check_text(text: str | None, what: str) -> None:
         raise HTTPException(422, f'{what} is above 64 KiB of UTF-8')
 
 
+def task_template_of(new: NewTask, playbook: Playbook) -> JobTemplate | None:
+    """R4, R5: the job template of a playbook with `task_template`, validated by the template's model; for any other
+    playbook, none, and a template's field is refused (its templates declare them)."""
+    if not playbook.front.task_template:
+        given = new.template_fields()
+        if given:
+            raise HTTPException(
+                422, f"playbook {playbook.name} declares its templates: {', '.join(given)} is a job template's field"
+            )
+        check_text(new.prompt, 'the prompt')
+        return None
+    data = new.model_dump(exclude={'playbook', 'source'}, exclude_none=True)
+    try:
+        template = JobTemplate.model_validate(data)
+    except ValidationError as e:
+        problems = '; '.join(f'{".".join(map(str, err["loc"]))}: {err["msg"]}' for err in e.errors())
+        raise HTTPException(422, f'the job template does not validate: {problems}') from None
+    check_template(template)
+    return template
+
+
 async def timeline(tx: Tx, task: TaskRow) -> TaskDetail:
-    """R8."""
+    """R8; M3: the playbook, the spec, the workspace, each job's template and params, each message's `taken_at` and
+    `approves_job_id`, and the decisions without their input and output."""
     jobs = await tx.jobs_of_task(task.id)
     messages = await tx.messages_of_task(task.id)
+    decisions = await tx.decisions_of_task(task.id)
     summary = TaskSummary.of(task, jobs[-1] if jobs else None)
     return TaskDetail(
         **summary.model_dump(),
         template=task.template,
+        spec=task.spec,
+        workspace=task.workspace,
         jobs=[JobView.of(j) for j in jobs],
         messages=[MessageView.of(m) for m in messages],
+        decisions=[DecisionView.of(d) for d in decisions],
     )
 
 
@@ -189,9 +225,14 @@ def create_app(deps: Deps, *, start_outbox: bool = True) -> FastAPI:
 
     @app.post('/tasks', status_code=201)
     async def create_task(new: NewTask) -> Created:
-        """R4 to R6."""
-        template = JobTemplate.model_validate(new.model_dump(exclude={'source'}))
-        check_template(template)
+        """R4 to R6 (M3): a task of the named playbook, or of the default one."""
+        name = new.playbook or deps.default_playbook
+        playbook = deps.playbooks.get(name)
+        if playbook is None:
+            raise HTTPException(422, f'no playbook {name!r}: the API loaded {", ".join(sorted(deps.playbooks))}')
+        if new.repo not in REPO_URLS:
+            raise HTTPException(422, f'repo {new.repo!r} is not one the worker knows: {", ".join(sorted(REPO_URLS))}')
+        template = task_template_of(new, playbook)
         now = deps.now()
         task_id, command_id = uuid4(), uuid4()
         command = c.TaskCreated(command_id=command_id, task_id=task_id, sent_at=now, source=new.source)
@@ -199,12 +240,10 @@ def create_app(deps: Deps, *, start_outbox: bool = True) -> FastAPI:
             await tx.insert_task(
                 TaskRow(
                     id=task_id,
-                    repo=template.repo,
-                    ref=template.ref,
-                    # until the API takes a playbook (api R4, M3's next MR): M2's job template, which the playbook
-                    # `job` runs, as migration 0002 made of M2's tasks (store R18)
-                    playbook='job',
-                    template=template.model_dump(mode='json'),
+                    repo=new.repo,
+                    ref=template.ref if template is not None else new.ref,
+                    playbook=playbook.name,
+                    template=template.model_dump(mode='json') if template is not None else None,
                     state='running',
                     source=new.source,
                     created_at=now,
@@ -213,7 +252,7 @@ def create_app(deps: Deps, *, start_outbox: bool = True) -> FastAPI:
             )
             await tx.insert_message(
                 MessageRow(
-                    id=uuid4(), task_id=task_id, kind='prompt', text=template.prompt, source=new.source, created_at=now
+                    id=uuid4(), task_id=task_id, kind='prompt', text=new.prompt, source=new.source, created_at=now
                 )
             )
             await tx.insert_outbox(
@@ -249,19 +288,28 @@ def create_app(deps: Deps, *, start_outbox: bool = True) -> FastAPI:
                 raise HTTPException(404, f'no task {task_id}')
             return await timeline(tx, task)
 
+    async def check_idle(task: TaskRow, tx: Tx) -> None:
+        """R9, R10: no job queued or running and no second run still going."""
+        jobs = await tx.jobs_of_task(task.id)
+        if any(j.state in ACTIVE_JOB_STATES for j in jobs):
+            raise HTTPException(409, f'a job of task {task.id} is queued or running')
+        if any(j.second_run_going for j in jobs):
+            raise HTTPException(409, f'the second run of a job of task {task.id} is still going')
+
     @app.post('/tasks/{task_id}/messages', status_code=202)
     async def reply(task_id: UUID, new: NewMessage) -> Created:
-        """R9: 409 unless the task can take a reply; 422 when the job it would start fails R5."""
+        """R9: 409 unless the task can take a reply (a task is `running` while a decision is due, orchestrator R30);
+        422 when the job it would start fails R5 (a task that carries a job template: the reply is its next job's
+        prompt), or for a reply above 64 KiB of UTF-8."""
 
         async def check(task: TaskRow, tx: Tx) -> None:
-            jobs = await tx.jobs_of_task(task.id)
             if task.state not in ('done', 'failed', 'waiting'):
                 raise HTTPException(409, f'task {task_id} is {task.state}: a reply waits for its end')
-            if any(j.state in ACTIVE_JOB_STATES for j in jobs):
-                raise HTTPException(409, f'a job of task {task_id} is queued or running')
-            if any(j.second_run_going for j in jobs):
-                raise HTTPException(409, f'the second run of a job of task {task_id} is still going')
-            check_template(JobTemplate.model_validate(task.template), prompt=new.text)
+            await check_idle(task, tx)
+            if task.template is not None:
+                check_template(JobTemplate.model_validate(task.template), prompt=new.text)
+            else:
+                check_text(new.text, 'the reply')
 
         message_id = await store_command(
             task_id,
@@ -277,12 +325,19 @@ def create_app(deps: Deps, *, start_outbox: bool = True) -> FastAPI:
 
     @app.post('/tasks/{task_id}/approvals', status_code=202)
     async def approve(task_id: UUID, new: NewApproval) -> Created:
-        """R10: stored; in M2 it changes nothing."""
+        """R10 (D15): 409 unless the task waits, with no job queued or running and no second run going, and its
+        newest question names a job to approve; the orchestrator hands it to the router (orchestrator R9)."""
         check_text(new.text, 'the text')
 
         async def check(task: TaskRow, tx: Tx) -> None:
-            if task.state == 'cancelled':
-                raise HTTPException(409, f'task {task_id} is cancelled')
+            if task.state != 'waiting':
+                raise HTTPException(409, f'task {task_id} is {task.state}: an approval answers a question it waits on')
+            await check_idle(task, tx)
+            questions = [m for m in await tx.messages_of_task(task.id) if m.kind == 'question']
+            if not questions or questions[-1].approves_job_id is None:
+                raise HTTPException(
+                    409, f'the question task {task_id} waits on names no job to approve: reply to it instead'
+                )
 
         message_id = await store_command(
             task_id,
@@ -327,6 +382,16 @@ def create_app(deps: Deps, *, start_outbox: bool = True) -> FastAPI:
             ),
         )
         return Created(id=message_id)
+
+    @app.get('/tasks/{task_id}/decisions')
+    async def decisions(task_id: UUID) -> list[DecisionDetail]:
+        """R23 (M3): the task's decisions in order, with their input and their output or failure (`srt replay`)."""
+        async with deps.store.transaction() as tx:
+            task = await tx.get_task(task_id)
+            if task is None:
+                raise HTTPException(404, f'no task {task_id}')
+            rows = await tx.decisions_of_task(task_id)
+        return [DecisionDetail.of(row) for row in rows]
 
     @app.get('/queues')
     async def queues() -> Queues:

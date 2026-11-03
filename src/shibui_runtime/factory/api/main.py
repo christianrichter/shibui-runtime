@@ -1,4 +1,4 @@
-"""The API's start (api R1, R2): the store's migrations, then the broker, then it serves."""
+"""The API's start (api R1, R2): the store's migrations, then (M3) the playbooks, then the broker, then it serves."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import logging
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import uvicorn
@@ -19,6 +20,11 @@ from shibui_runtime.factory.api.events import EventHub
 from shibui_runtime.factory.api.outbox import Outbox
 from shibui_runtime.factory.management import ManagementClient
 from shibui_runtime.factory.orchestrator.core import utcnow
+from shibui_runtime.factory.playbooks import DEFAULT_PLAYBOOK
+from shibui_runtime.factory.playbooks import PLAYBOOKS_DIR
+from shibui_runtime.factory.playbooks import Playbook
+from shibui_runtime.factory.playbooks import PlaybookError
+from shibui_runtime.factory.playbooks import load_playbooks
 
 log = logging.getLogger(__name__)
 
@@ -31,6 +37,8 @@ class Config:
     amqp_url: str
     management_url: str
     port: int = 8000
+    playbooks_dir: Path = PLAYBOOKS_DIR  # R2 (M3)
+    default_playbook: str = DEFAULT_PLAYBOOK  # R4 (M3)
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> Config:
@@ -43,7 +51,23 @@ class Config:
             env['AMQP_URL'],
             env['RABBITMQ_MANAGEMENT_URL'],
             int(env.get('FACTORY_API_PORT') or 8000),
+            Path(env.get('FACTORY_PLAYBOOKS_DIR') or PLAYBOOKS_DIR),
+            env.get('FACTORY_DEFAULT_PLAYBOOK') or DEFAULT_PLAYBOOK,
         )
+
+
+def playbooks_of(config: Config) -> dict[str, Playbook]:
+    """R2 (M3): the playbooks, each checked (playbooks R5); one that fails, or a default that names none of them,
+    stops the start."""
+    try:
+        playbooks = load_playbooks(config.playbooks_dir)
+    except PlaybookError as e:
+        raise SystemExit(f'a playbook fails its checks: {e}') from None
+    if config.default_playbook not in playbooks:
+        raise SystemExit(
+            f'FACTORY_DEFAULT_PLAYBOOK names {config.default_playbook!r}, not one of {", ".join(sorted(playbooks))}'
+        )
+    return playbooks
 
 
 async def run(env: Mapping[str, str] | None = None) -> None:
@@ -53,12 +77,13 @@ async def run(env: Mapping[str, str] | None = None) -> None:
     store = await PgStore.connect(config.database_url)  # store R4
     management = ManagementClient(config.management_url)
     try:
+        playbooks = playbooks_of(config)  # R2: before the broker
         broker = await AmqpApiBroker.connect(config.amqp_url)
         hub = EventHub(broker.bind, broker.unbind)
         broker.on_event = hub.dispatch
         broker.on_restored = hub.restored
         outbox = Outbox(store, broker, utcnow)
-        app = create_app(Deps(store, broker, hub, management, outbox, utcnow))
+        app = create_app(Deps(store, broker, hub, management, outbox, utcnow, playbooks, config.default_playbook))
         await server(app, config.port).serve()
     finally:
         await management.close()

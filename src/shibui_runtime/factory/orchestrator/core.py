@@ -1,7 +1,10 @@
-"""The minimal orchestrator's state machine (docs/specs/orchestrator.md): one unit at a time (D1, R2), each a
-transaction, then the jobs it publishes, then its events, then the message's acknowledgement.
+"""The orchestrator's state machine (docs/specs/orchestrator.md): one unit at a time (D1, R2), each a transaction, then
+the jobs it publishes, then its events, then the message's acknowledgement; and from M3, after a unit that calls for
+one, still holding the lock, the router's decision (D12, D13, R30 to R35).
 
-The broker is behind `Publisher` and `Delivery`, so the tests run every unit with fakes (orchestrator A1 to A5).
+The broker is behind `Publisher` and `Delivery`, the router's call behind `Call`, the workspace pin behind `Pin`, so the
+tests run every unit with fakes and a stub `claude` (orchestrator A1 to A13). The code names no playbook, template or
+result field (DESIGN.md principle 7): what a workflow needs comes from the playbooks' front matter.
 """
 
 from __future__ import annotations
@@ -11,6 +14,8 @@ import json
 import logging
 from collections.abc import Awaitable
 from collections.abc import Callable
+from collections.abc import Mapping
+from collections.abc import Sequence
 from dataclasses import dataclass
 from dataclasses import field
 from datetime import UTC
@@ -26,7 +31,29 @@ from pydantic import TypeAdapter
 from pydantic import ValidationError
 
 from shibui_runtime.factory import contracts as c
+from shibui_runtime.factory.orchestrator.workspace import PinError
+from shibui_runtime.factory.playbooks import Playbook
+from shibui_runtime.factory.playbooks import RenderedJob
+from shibui_runtime.factory.playbooks import RenderError
+from shibui_runtime.factory.playbooks import Template
+from shibui_runtime.factory.playbooks import render_job
+from shibui_runtime.factory.router.call import CallResult
+from shibui_runtime.factory.router.decision import Decision
+from shibui_runtime.factory.router.decision import parse_decision
+from shibui_runtime.factory.router.guards import JobFact
+from shibui_runtime.factory.router.guards import Verdict
+from shibui_runtime.factory.router.guards import check_approval
+from shibui_runtime.factory.router.guards import check_limit
+from shibui_runtime.factory.router.guards import check_mr
+from shibui_runtime.factory.router.guards import check_template
+from shibui_runtime.factory.router.guards import mr_verdict
+from shibui_runtime.factory.router.input import build_input
+from shibui_runtime.factory.router.input import frame_version
+from shibui_runtime.factory.router.input import prompt
+from shibui_runtime.factory.router.input import shrink
+from shibui_runtime.factory.router.input import with_broken
 from shibui_runtime.factory.store import ACTIVE_JOB_STATES
+from shibui_runtime.factory.store import DecisionRow
 from shibui_runtime.factory.store import Effect
 from shibui_runtime.factory.store import JobRow
 from shibui_runtime.factory.store import MessageRow
@@ -34,43 +61,86 @@ from shibui_runtime.factory.store import ReceivedRow
 from shibui_runtime.factory.store import Store
 from shibui_runtime.factory.store import TaskRow
 from shibui_runtime.factory.store import Tx
-from shibui_runtime.factory.template import JobTemplate
-from shibui_runtime.factory.template import render_job
 
 log = logging.getLogger(__name__)
 
 LEASE_HEARTBEATS = 5  # D5: the lease is 5 × heartbeat_s (contracts R13: at least three)
 DB_RETRY_S = 5.0  # D9: a database failure requeues the message after 5 seconds
+RETRIED = ('fresh', 'resume')  # R29: the retries a template may declare (playbooks D4)
 
 COMMANDS: TypeAdapter[Any] = TypeAdapter(c.Command)
 RESULTS: TypeAdapter[Any] = TypeAdapter(c.ResultMessage)
+
+Call = Callable[[str, str], Awaitable[CallResult]]  # R32: (prompt, model) -> the call's result
+Pin = Callable[[], Awaitable[str]]  # R39: shibuihq's master, or PinError
 
 
 def utcnow() -> datetime:
     return datetime.now(UTC)
 
 
-def short(value: UUID) -> str:
+def short(value: UUID | str) -> str:
     """store D2: clients show the first 8 hex digits."""
     return str(value)[:8]
+
+
+# --- the factory's questions (R7, R13, R17, R30, R34, R35, R39) ---
 
 
 def started_twice_question(job: JobRow, second_worker: str) -> str:
     """R13's question."""
     return (
         f'Job {short(job.id)} attempt {job.attempt} was started twice, by {job.worker} and {second_worker}, and both '
-        "runs write its session. Once both have ended, reply to resume the task's latest session, or cancel the task. "
-        f'A run that ends without a final message is counted as ended at least {LEASE_HEARTBEATS} × '
-        f'{job.heartbeat_s} s after the last message of that attempt (later after an orchestrator restart or outage); '
-        "`docker ps` shows whether it still runs (a worker's name is its container's ID)."
+        'runs write its session. Once both have ended, reply, or cancel the task. A run that ends without a final '
+        f'message is counted as ended at least {LEASE_HEARTBEATS} × {job.heartbeat_s} s after the last message of '
+        'that attempt (later after an orchestrator restart or outage); `docker ps` shows whether it still runs (a '
+        "worker's name is its container's ID)."
     )
 
 
 def both_ended_question(job: JobRow) -> str:
     """R17's question."""
+    return f'Both runs of job {short(job.id)} have ended. Reply, or cancel the task.'
+
+
+def first_job_question(playbook: str, error: str) -> str:
+    """R7's question."""
+    return f"The first job of playbook {playbook} couldn't be rendered: {error}."
+
+
+def pin_question(error: str) -> str:
+    """R39's question."""
+    return f"The workspace rules couldn't be pinned: {error}. Reply to try again, or cancel."
+
+
+def decision_failed_question(error: str) -> str:
+    """R30's question."""
+    return f"The router's decision failed: {error}. Reply, or cancel the task."
+
+
+def broke_twice_question(first: str, second: str) -> str:
+    """R35's question."""
     return (
-        f"Both runs of job {short(job.id)} have ended. Reply to resume the task's latest session, or cancel the task."
+        f"The router's decisions broke the guards twice: 1. {first}. 2. {second}. Reply with what to do, or cancel "
+        'the task.'
     )
+
+
+def approve_line(job: JobRow) -> str:
+    """R34's last line, written by code: what an approval counts for, whatever the router wrote."""
+    return f'/approve approves {job.template} job {short(job.id)}; /reject rejects it.'
+
+
+def user_words(value: Any) -> str | None:
+    """D23, R34: the newest job's `user_field` value as it stands: a string as it is, a list of strings one per line,
+    anything else as JSON; nothing for an empty value (decided while implementing, orchestrator D26)."""
+    if value is None or value == '' or value == [] or value == {}:
+        return None
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list) and all(isinstance(v, str) for v in value):
+        return '\n'.join(f'- {v}' for v in value)
+    return json.dumps(value, ensure_ascii=False, indent=2)
 
 
 class Publisher(Protocol):
@@ -98,10 +168,32 @@ class Delivery(Protocol):
 
 @dataclass
 class Effects:
-    """What a unit does after its commit: the jobs it publishes, then its events (R2)."""
+    """What a unit does after its commit: the jobs it publishes, then its events (R2); and the task whose decision it
+    marked due, taken after the acknowledgement, under the lock (R30)."""
 
     jobs: list[c.ClaudeJob] = field(default_factory=list)
     events: list[tuple[BaseModel, str]] = field(default_factory=list)
+    decide: UUID | None = None
+
+
+@dataclass(frozen=True)
+class Pinned:
+    """R39: the pin made before a unit's transaction: the commit, or the error; and how long it held the lock."""
+
+    commit: str | None
+    error: str | None
+    held: timedelta
+
+
+@dataclass
+class Attempt:
+    """One router call and the guards' verdict on it (R32, R33)."""
+
+    sent: dict[str, Any]
+    result: CallResult
+    decision: Decision | None
+    verdict: Verdict
+    rendered: RenderedJob | None = None
 
 
 Work = Callable[[Tx, Effects], Awaitable[None]]
@@ -113,12 +205,27 @@ class Orchestrator:
         store: Store,
         publisher: Publisher,
         *,
+        playbooks: Mapping[str, Playbook],
+        call: Call,
+        claude_version: str = 'unknown',
+        linear_keys: Sequence[str] = ('GAM',),
+        workspace_rules: str | None = None,
+        pin: Pin | None = None,
         now: Callable[[], datetime] = utcnow,
         db_retry_s: float = DB_RETRY_S,
         is_db_failure: Callable[[BaseException], bool] | None = None,
     ) -> None:
+        if workspace_rules is not None and pin is None:
+            raise ValueError('FACTORY_WORKSPACE_RULES needs a pin (R39)')
         self.store = store
         self.publisher = publisher
+        self.playbooks = dict(playbooks)
+        self.call = call
+        self.claude_version = claude_version
+        self.frame_version = frame_version()
+        self.linear_keys = tuple(linear_keys)
+        self.workspace_rules = workspace_rules
+        self.pin = pin
         self.now = now
         self.db_retry_s = db_retry_s
         self.is_db_failure = is_db_failure or default_db_failure
@@ -184,14 +291,15 @@ class Orchestrator:
             await self._publish_job(c.ClaudeJob.model_validate(row.spec))
 
     async def start(self) -> None:
-        """R1, after the migrations and the declarations: the fresh lease, then the unpublished jobs."""
+        """R1, after the migrations and the declarations: the fresh lease, then the unpublished jobs. The decisions due
+        follow once the consumers run (`take_due`, R38)."""
         async with self.lock:
             await self._unit(_nothing)
             await self.publish_unpublished()
 
     async def tick(self) -> None:
         """Every FACTORY_SWEEP_S seconds: the sweep (R19), or while it is off, the fresh lease that brings it back
-        (R19a), which needs the broker up."""
+        (R19a), which needs the broker up; then the decisions due (R38), each under the lock on its own."""
         async with self.lock:
             if not self.publisher.connected:
                 return
@@ -208,9 +316,29 @@ class Orchestrator:
                     self.outage('the database failed')
                 else:
                     log.exception('the sweep failed')
+                return
+        await self.take_due()
+
+    async def take_due(self) -> None:
+        """R38: every task with a decision due, oldest first, each under the lock on its own, so that a message
+        waiting meanwhile goes in between; each only if it is still due when its turn comes."""
+        try:
+            async with self.store.transaction() as tx:
+                due = await tx.due_tasks()
+        except Exception as e:
+            log.error('reading the decisions due failed: %r', e)
+            if self.is_db_failure(e):
+                self.outage('the database failed')
+            return
+        for task in due:
+            async with self.lock:
+                if self.needs_fresh_lease or not self.publisher.connected:
+                    return  # R19a: the sweep is off; the decisions due wait for it
+                await self._decide_safely(task.id)
 
     async def handle(self, queue: str, delivery: Delivery) -> None:
-        """One command or result message, as one unit (R2 to R5)."""
+        """One command or result message, as one unit (R2 to R5); then, still holding the lock, the decision the unit
+        marked due (R30)."""
         async with self.lock:
             adapter = COMMANDS if queue == c.COMMANDS_QUEUE else RESULTS
             try:
@@ -220,7 +348,8 @@ class Orchestrator:
                 await _reject(delivery, requeue=False)
                 return
             try:
-                effects = await self._unit(lambda tx, fx: self._apply(queue, message, delivery.body, tx, fx))
+                pinned = await self._pin_first(queue, message)
+                effects = await self._unit(lambda tx, fx: self._apply(queue, message, delivery.body, tx, fx, pinned))
             except Exception as e:
                 if self.is_db_failure(e):
                     log.error('%s: a database failure, requeued in %.0f s: %r', queue, self.db_retry_s, e)  # D9
@@ -236,10 +365,12 @@ class Orchestrator:
                 await delivery.ack()
             except Exception as e:  # redelivered, then recognised by its ID (R4)
                 log.warning('the acknowledgement failed: %r', e)
+            if effects.decide is not None:
+                await self._decide_safely(effects.decide)
 
     # --- every message (R4, R6) ---
 
-    async def _apply(self, queue: str, message: Any, body: bytes, tx: Tx, fx: Effects) -> None:
+    async def _apply(self, queue: str, message: Any, body: bytes, tx: Tx, fx: Effects, pinned: Pinned | None) -> None:
         is_command = queue == c.COMMANDS_QUEUE
         message_id: UUID = message.command_id if is_command else message.message_id
         row = ReceivedRow(
@@ -255,7 +386,10 @@ class Orchestrator:
         if not await tx.insert_received(row):
             log.info('%s %s is a repeat: no change', message.type, message_id)
             return
-        effect = await (self._command(tx, fx, message) if is_command else self._result(tx, fx, message))
+        if is_command:
+            effect = await self._command(tx, fx, message, pinned)
+        else:
+            effect = await self._result(tx, fx, message)
         if effect != 'applied':
             await tx.set_received_effect(message_id, effect)
         level = logging.INFO if effect in ('applied', 'after_end') else logging.WARNING
@@ -275,124 +409,242 @@ class Orchestrator:
         )
         fx.events.append((event, c.task_status_key(job.task_id)))
 
+    async def _task_status(self, tx: Tx, fx: Effects, task: TaskRow) -> None:
+        event = c.TaskStatus(
+            task_id=task.id,
+            seq=await tx.next_status_seq(task.id),
+            sent_at=self.now(),
+            state=task.state,
+            phase=task.phase,
+            question=task.question,
+        )
+        fx.events.append((event, c.task_status_key(task.id)))
+
     async def _set_task(self, tx: Tx, fx: Effects, task: TaskRow, **fields: Any) -> TaskRow:
-        """Changes the task; a change of its state or question is a TaskStatus."""
+        """Changes the task; a change of its state, phase or question is a TaskStatus (R22)."""
         now = self.now()
         await tx.update_task(task.id, updated_at=now, **fields)
-        new = task.model_copy(update=fields)
-        if new.state != task.state or new.question != task.question:
-            event = c.TaskStatus(
-                task_id=task.id,
-                seq=await tx.next_status_seq(task.id),
-                sent_at=now,
-                state=new.state,
-                phase=new.phase,
-                question=new.question,
-            )
-            fx.events.append((event, c.task_status_key(task.id)))
+        new = task.model_copy(update={**fields, 'updated_at': now})
+        if (new.state, new.phase, new.question) != (task.state, task.phase, task.question):
+            await self._task_status(tx, fx, new)
         return new
 
     async def _end_task(self, tx: Tx, fx: Effects, task: TaskRow, state: c.TaskState) -> TaskRow:
-        return await self._set_task(tx, fx, task, state=state, question=None, ended_at=self.now())
-
-    async def _ask(self, tx: Tx, fx: Effects, task: TaskRow, question: str) -> None:
-        """The task waits for Christian: the question as a message, and on the task (D6)."""
-        await tx.insert_message(
-            MessageRow(
-                id=uuid4(), task_id=task.id, kind='question', text=question, source='factory', created_at=self.now()
-            )
+        return await self._set_task(
+            tx, fx, task, state=state, question=None, ended_at=self.now(), decision_due_at=None, decision_trigger=None
         )
-        await self._set_task(tx, fx, task, state='waiting', question=question, ended_at=None)
 
-    # --- commands (R7 to R10a) ---
-
-    async def _command(self, tx: Tx, fx: Effects, command: Any) -> Effect:
-        task = await tx.get_task(command.task_id)  # R10a: the task as it is now
-        if task is None:
-            return 'unknown'  # R6
-        if isinstance(command, c.TaskCreated):
-            return await self._task_created(tx, fx, task)
-        if isinstance(command, c.UserMessage):
-            return await self._reply(tx, fx, task, command.user_message_id)
-        if isinstance(command, c.Approval):
-            return 'applied'  # R9: stored by the API, no change (D6)
-        assert isinstance(command, c.Cancel)
-        if task.state == 'cancelled':
-            return 'refused'  # R6a: only in `received`
-        await self._end_task(tx, fx, task, 'cancelled')  # R10: its jobs stay as they are (D4)
-        return 'applied'
-
-    async def _task_created(self, tx: Tx, fx: Effects, task: TaskRow) -> Effect:
-        """R7: the task's first job, from its template."""
-        messages = await tx.messages_of_task(task.id)
-        prompt = next((m for m in messages if m.kind == 'prompt'), None)
-        if await tx.jobs_of_task(task.id) or task.state != 'running':
-            if prompt is not None:
-                await tx.update_message(prompt.id, refused=True)  # R6a
-            return 'refused'
-        session = c.SessionSpec(mode='new', session_id=uuid4())
-        job = await self._new_job(tx, task, session, prompt=None, resumes=None)
-        if prompt is not None:
-            await tx.update_message(prompt.id, job_id=job.id)
-        await self._announce(tx, fx, task, job)
-        return 'applied'
-
-    async def _reply(self, tx: Tx, fx: Effects, task: TaskRow, message_id: UUID) -> Effect:
-        """R8: a job that resumes the task's latest reported session (D3), or a new session without one (D10)."""
-        message = await tx.get_message(message_id)
-        if message is None or message.task_id != task.id:
-            return 'unknown'
-        jobs = await tx.jobs_of_task(task.id)
-        busy = any(j.state in ACTIVE_JOB_STATES or j.second_run_going for j in jobs)
-        if task.state not in ('done', 'failed', 'waiting') or busy:
-            await tx.update_message(message.id, refused=True)  # R6a
-            return 'refused'
-        source = await tx.latest_session_job(task.id)
-        if source is not None:
-            session = c.SessionSpec(mode='resume', source_session_id=source.reported_session_id)
-        else:
-            session = c.SessionSpec(mode='new', session_id=uuid4())
-        job = await self._new_job(tx, task, session, prompt=message.text, resumes=source.id if source else None)
-        await tx.update_message(message.id, job_id=job.id)
-        await self._announce(tx, fx, task, job)
-        return 'applied'
-
-    async def _new_job(
-        self, tx: Tx, task: TaskRow, session: c.SessionSpec, *, prompt: str | None, resumes: UUID | None
-    ) -> JobRow:
-        now = self.now()
-        spec = render_job(
-            JobTemplate.model_validate(task.template),
-            job_id=uuid4(),
+    async def _ask(
+        self, tx: Tx, fx: Effects, task: TaskRow, question: str, approves: UUID | None = None
+    ) -> tuple[TaskRow, MessageRow]:
+        """The task waits for Christian: the question as a message (R9: every question a task waits on), and on the
+        task; a decision due is cleared."""
+        message = MessageRow(
+            id=uuid4(),
             task_id=task.id,
-            session=session,
-            created_at=now,
-            prompt=prompt,
+            kind='question',
+            text=question,
+            source='factory',
+            created_at=self.now(),
+            approves_job_id=approves,
         )
+        await tx.insert_message(message)
+        new = await self._set_task(
+            tx, fx, task, state='waiting', question=question, ended_at=None, decision_due_at=None, decision_trigger=None
+        )
+        return new, message
+
+    async def _mark_due(self, tx: Tx, fx: Effects, task: TaskRow, trigger: dict[str, Any]) -> TaskRow:
+        """R30: the decision due, marked in the change's own transaction; the task `running`, its question cleared."""
+        new = await self._set_task(
+            tx,
+            fx,
+            task,
+            state='running',
+            question=None,
+            ended_at=None,
+            decision_due_at=self.now(),
+            decision_trigger=trigger,
+        )
+        fx.decide = task.id
+        return new
+
+    # --- the playbooks (principle 7: what a workflow needs comes from their front matter) ---
+
+    def _template(self, task: TaskRow, job: JobRow) -> Template | None:
+        playbook = self.playbooks.get(task.playbook)
+        return playbook.templates.get(job.template or '') if playbook is not None else None
+
+    async def _insert_rendered(self, tx: Tx, task: TaskRow, rendered: RenderedJob) -> JobRow:
+        spec = rendered.spec
         row = JobRow(
             id=spec.job_id,
             task_id=task.id,
             kind=spec.kind,
+            template=rendered.template,
             state='queued',
             attempt=spec.attempt,
             spec=spec.model_dump(mode='json'),
-            session_id=session.session_id or session.source_session_id,
-            resumes_job_id=resumes,
-            created_at=now,
+            session_id=rendered.session_id,
+            resumes_job_id=rendered.resumes_job_id,
+            params=rendered.params,
+            created_at=self.now(),
         )
         await tx.insert_job(row)
         return row
 
-    async def _announce(self, tx: Tx, fx: Effects, task: TaskRow, job: JobRow) -> None:
-        """R7, R8: the task runs (its question cleared), the job is queued and published after the commit (R20)."""
-        changed = await self._set_task(tx, fx, task, state='running', question=None, ended_at=None)
-        if changed.state == task.state and task.question is None:  # R7: a new task is running already
-            event = c.TaskStatus(
-                task_id=task.id, seq=await tx.next_status_seq(task.id), sent_at=self.now(), state='running'
-            )
-            fx.events.append((event, c.task_status_key(task.id)))
+    async def _start_rendered(
+        self, tx: Tx, fx: Effects, task: TaskRow, rendered: RenderedJob, **task_fields: Any
+    ) -> tuple[TaskRow, JobRow]:
+        """R7, R34: the job `queued`, the task `running` with the template's phase (playbooks R10) and no question;
+        the job published after the commit (R20)."""
+        job = await self._insert_rendered(tx, task, rendered)
+        task = await self._set_task(
+            tx, fx, task, state='running', phase=rendered.phase, question=None, ended_at=None, **task_fields
+        )
         await self._job_status(tx, fx, job, 'queued')
-        fx.jobs.append(c.ClaudeJob.model_validate(job.spec))
+        fx.jobs.append(rendered.spec)
+        return task, job
+
+    # --- commands (R7 to R10a) ---
+
+    async def _command(self, tx: Tx, fx: Effects, command: Any, pinned: Pinned | None) -> Effect:
+        task = await tx.get_task(command.task_id)  # R10a: the task as it is now
+        if task is None:
+            return 'unknown'  # R6
+        if isinstance(command, c.TaskCreated):
+            return await self._task_created(tx, fx, task, pinned)
+        if isinstance(command, c.UserMessage):
+            return await self._reply(tx, fx, task, command, pinned)
+        if isinstance(command, c.Approval):
+            return await self._approval(tx, fx, task, command)
+        assert isinstance(command, c.Cancel)
+        if task.state == 'cancelled':
+            return 'refused'  # R6a: only in `received`
+        await self._end_task(tx, fx, task, 'cancelled')  # R10: its jobs stay as they are until their final messages
+        return 'applied'
+
+    async def _pin_first(self, queue: str, message: Any) -> Pinned | None:
+        """R39, R8: the workspace pin, under the lock and before the unit's transaction, for a `task_created` of a new
+        task and for a reply to a task whose pin failed; none when FACTORY_WORKSPACE_RULES is unset."""
+        if self.workspace_rules is None or self.pin is None or queue != c.COMMANDS_QUEUE:
+            return None
+        if not isinstance(message, c.TaskCreated | c.UserMessage):
+            return None
+        async with self.store.transaction() as tx:
+            if await tx.get_received(message.command_id) is not None:
+                return None  # a repeat (R4)
+            task = await tx.get_task(message.task_id)
+            if task is None or task.workspace is not None or await tx.jobs_of_task(task.id):
+                return None
+            wanted = 'running' if isinstance(message, c.TaskCreated) else 'waiting'
+            if task.state != wanted:
+                return None
+        started = self.now()
+        try:
+            commit, error = await self.pin(), None
+        except PinError as e:
+            commit, error = None, str(e)
+        log.info('task %s: the workspace pin %s', short(message.task_id), commit or f'failed: {error}')
+        return Pinned(commit, error, self.now() - started)
+
+    async def _pin_into(self, tx: Tx, fx: Effects, task: TaskRow, pinned: Pinned) -> TaskRow | None:
+        """R39: the pin's hold extends the leases; the task stores the commit and the path, or waits with the
+        question. Returns the pinned task, or None when it waits."""
+        await self._extend(tx, pinned.held)
+        if pinned.commit is None:
+            await self._ask(tx, fx, task, pin_question(pinned.error or 'unknown'))
+            return None
+        workspace = c.Workspace(commit=pinned.commit, path=self.workspace_rules or '').model_dump(mode='json')
+        await tx.update_task(task.id, workspace=workspace, updated_at=self.now())
+        return task.model_copy(update={'workspace': workspace})
+
+    def _needs_pin(self, task: TaskRow) -> bool:
+        return self.workspace_rules is not None and task.workspace is None
+
+    async def _task_created(self, tx: Tx, fx: Effects, task: TaskRow, pinned: Pinned | None) -> Effect:
+        """R7: the pin first when FACTORY_WORKSPACE_RULES is set, then the playbook's first template, rendered with
+        no decision."""
+        messages = await tx.messages_of_task(task.id)
+        prompt_message = next((m for m in messages if m.kind == 'prompt'), None)
+        if await tx.jobs_of_task(task.id) or task.state != 'running':
+            if prompt_message is not None:
+                await tx.update_message(prompt_message.id, refused=True)  # R6a
+            return 'refused'
+        if self._needs_pin(task):
+            if pinned is None:  # the pin's own read saw another task: can't happen under the lock
+                await self._ask(tx, fx, task, pin_question('the pin did not run'))
+                return 'applied'
+            pinned_task = await self._pin_into(tx, fx, task, pinned)
+            if pinned_task is None:
+                return 'applied'
+            task = pinned_task
+        job = await self._first_job(tx, fx, task, messages)
+        if job is not None and prompt_message is not None:
+            await tx.update_message(prompt_message.id, job_id=job.id)
+        return 'applied'
+
+    async def _first_job(self, tx: Tx, fx: Effects, task: TaskRow, messages: list[MessageRow]) -> JobRow | None:
+        """R7: the first template of the task's playbook (playbooks R7 to R9; R4 for a `task_template` playbook); a
+        job that doesn't render or validate puts the task into waiting with R7's question.
+
+        It renders from the task's prompt alone, as at the task's creation: before its first job, a task's other
+        messages are the workspace pin's questions and the replies that pin again (R8, D29), not the task's own, and a
+        template that takes the newest message would answer "try again"."""
+        playbook = self.playbooks.get(task.playbook)
+        prompt_only = [m for m in messages if m.kind == 'prompt']
+        try:
+            if playbook is None:
+                raise RenderError(f'playbook {task.playbook} is not loaded')
+            rendered = render_job(
+                playbook, playbook.front.first, task=task, messages=prompt_only, jobs=[], created_at=self.now()
+            )
+        except RenderError as e:
+            await self._ask(tx, fx, task, first_job_question(task.playbook, str(e)))
+            return None
+        _, job = await self._start_rendered(tx, fx, task, rendered)
+        return job
+
+    async def _reply(self, tx: Tx, fx: Effects, task: TaskRow, command: c.UserMessage, pinned: Pinned | None) -> Effect:
+        """R8: a reply is the trigger of a decision; to a task whose pin failed, the pin again and the first job."""
+        message = await tx.get_message(command.user_message_id)
+        if message is None or message.task_id != task.id:
+            return 'unknown'
+        jobs = await tx.jobs_of_task(task.id)
+        if pinned is not None and self._needs_pin(task) and not jobs and task.state == 'waiting':
+            await tx.update_message(message.id, taken_at=self.now())
+            pinned_task = await self._pin_into(tx, fx, task, pinned)
+            if pinned_task is not None:
+                job = await self._first_job(tx, fx, pinned_task, await tx.messages_of_task(task.id))
+                if job is not None:
+                    await tx.update_message(message.id, job_id=job.id)
+            return 'applied'
+        busy = any(j.state in ACTIVE_JOB_STATES or j.second_run_going for j in jobs)
+        if task.state not in ('done', 'failed', 'waiting') or busy or task.decision_due_at is not None:
+            await tx.update_message(message.id, refused=True)  # R6a
+            return 'refused'
+        await tx.update_message(message.id, taken_at=self.now())  # store R19
+        trigger = {'kind': 'message', 'received_id': str(command.command_id), 'message_id': str(message.id)}
+        await self._mark_due(tx, fx, task, trigger)
+        return 'applied'
+
+    async def _approval(self, tx: Tx, fx: Effects, task: TaskRow, command: c.Approval) -> Effect:
+        """R9 (D15): an approval or a rejection of a waiting task whose newest question names a job is the trigger of
+        a decision, and approves (or rejects) that job; any other is refused."""
+        message = await tx.get_message(command.user_message_id)
+        if message is None or message.task_id != task.id:
+            return 'unknown'
+        jobs = await tx.jobs_of_task(task.id)
+        busy = any(j.state in ACTIVE_JOB_STATES or j.second_run_going for j in jobs)
+        questions = [m for m in await tx.messages_of_task(task.id) if m.kind == 'question']
+        names = questions[-1].approves_job_id if questions else None
+        if task.state != 'waiting' or busy or task.decision_due_at is not None or names is None:
+            await tx.update_message(message.id, refused=True)  # R6a
+            return 'refused'
+        await tx.update_message(message.id, approves_job_id=names, taken_at=self.now())  # store R19
+        trigger = {'kind': 'approval', 'received_id': str(command.command_id), 'message_id': str(message.id)}
+        await self._mark_due(tx, fx, task, trigger)
+        return 'applied'
 
     # --- results (R11 to R18) ---
 
@@ -419,6 +671,8 @@ class Orchestrator:
         return now + timedelta(seconds=LEASE_HEARTBEATS * heartbeat_s)
 
     async def _started(self, tx: Tx, fx: Effects, job: JobRow, message: c.JobStarted) -> Effect:
+        task = await tx.get_task(job.task_id)
+        assert task is not None
         if job.started_at is None:
             if job.state != 'queued':
                 return 'after_end'  # R12: it came late
@@ -433,14 +687,15 @@ class Orchestrator:
                 lease_until=self._lease(now, message.heartbeat_s),
             )
             await self._job_status(tx, fx, job, 'running')
+            if task.state == 'cancelled':
+                # R12, D17: the cancel again, which the job's worker, bound since before `started`, takes
+                await self._task_status(tx, fx, task)
             return 'applied'
         # R13, contracts R15: a second `started` of this attempt
         log.error('job %s attempt %d was started twice: %s and %s', job.id, job.attempt, job.worker, message.worker)
         await tx.update_job(job.id, second_worker=message.worker, second_run_ended=False, second_final_at=None)
-        task = await tx.get_task(job.task_id)
-        assert task is not None
         if task.state != 'cancelled':
-            await self._ask(tx, fx, task, started_twice_question(job, message.worker))
+            await self._ask(tx, fx, task, started_twice_question(job, message.worker))  # clears a decision due too
         return 'applied'
 
     async def _final(self, tx: Tx, fx: Effects, job: JobRow, message: c.JobFinished | c.JobFailed) -> Effect:
@@ -448,35 +703,7 @@ class Orchestrator:
         assert task is not None
         cost = message.cost_usd
         if job.state in ('queued', 'running', 'lost'):  # R15, R16 (D5: a lost job's late result is taken)
-            now = self.now()
-            if isinstance(message, c.JobFinished):
-                state: c.JobState = 'finished'
-                fields: dict[str, Any] = {
-                    'result': message.result,
-                    'reported_session_id': message.session_id,
-                    'num_turns': message.num_turns,
-                    'duration_s': message.duration_s,
-                    'warnings': list(message.warnings),
-                }
-            else:
-                state = 'failed'
-                fields = {
-                    'failure_reason': message.reason,
-                    'failure_detail': message.detail,
-                    'reported_session_id': message.session_id,
-                }
-            await tx.update_job(
-                job.id, state=state, ended_at=now, cost_usd=cost, artifact_keys=list(message.artifact_keys), **fields
-            )
-            await self._job_status(tx, fx, job, state)
-            if cost:
-                # R18; a cost alone is a change too (store R6's "last changed")
-                await tx.update_task(task.id, cost_usd=task.cost_usd + cost, updated_at=now)
-                task = task.model_copy(update={'cost_usd': task.cost_usd + cost, 'updated_at': now})
-            newest = (await tx.latest_jobs([task.id]))[task.id].id == job.id
-            if task.state not in ('cancelled', 'waiting') and newest:
-                await self._end_task(tx, fx, task, 'done' if state == 'finished' else 'failed')
-            return 'applied'
+            return await self._ended(tx, fx, task, job, message)
         # R17: the job has ended; the second run's final message is the only one that counts
         if job.second_worker is None or job.second_final_at is not None:
             return 'after_end'
@@ -493,7 +720,63 @@ class Orchestrator:
             await self._ask(tx, fx, task, both_ended_question(job))
         return 'applied'
 
-    # --- the sweep and the fresh lease (R19 to R19b, D8) ---
+    async def _ended(
+        self, tx: Tx, fx: Effects, task: TaskRow, job: JobRow, message: c.JobFinished | c.JobFailed
+    ) -> Effect:
+        """R15, R16: the job's end; the task's spec from a `spec_field` unless a newer job of the task gave one
+        already (playbooks D5, R10: the newest value, so a lost job's late result never puts back an older spec); a
+        decision due when the job is the task's newest and the task is running, or waiting with no second run going."""
+        now = self.now()
+        cost = message.cost_usd
+        if isinstance(message, c.JobFinished):
+            state: c.JobState = 'finished'
+            fields: dict[str, Any] = {
+                'result': message.result,
+                'reported_session_id': message.session_id,
+                'num_turns': message.num_turns,
+                'duration_s': message.duration_s,
+                'warnings': list(message.warnings),
+            }
+        else:
+            state = 'failed'
+            fields = {
+                'failure_reason': message.reason,
+                'failure_detail': message.detail,
+                'reported_session_id': message.session_id,
+            }
+        await tx.update_job(
+            job.id, state=state, ended_at=now, cost_usd=cost, artifact_keys=list(message.artifact_keys), **fields
+        )
+        await self._job_status(tx, fx, job, state)
+        jobs = await tx.jobs_of_task(task.id)
+        newest = jobs[-1].id == job.id
+        changes: dict[str, Any] = {}
+        if cost:
+            changes['cost_usd'] = task.cost_usd + cost  # R18; a cost alone is a change too (store R6's "last changed")
+        template = self._template(task, job)
+        newer = jobs[[j.id for j in jobs].index(job.id) + 1 :]
+        if isinstance(message, c.JobFinished) and template is not None and not self._gave_spec(task, newer):
+            spec = template.spec_of(message.result)
+            if spec is not None:
+                changes['spec'] = spec  # R15, playbooks R10
+        if changes:
+            await tx.update_task(task.id, updated_at=now, **changes)
+            task = task.model_copy(update={**changes, 'updated_at': now})
+        second_going = any(j.second_run_going for j in jobs)
+        if newest and (task.state == 'running' or (task.state == 'waiting' and not second_going)):
+            trigger = {'kind': 'result', 'received_id': str(message.message_id), 'job_id': str(job.id)}
+            await self._mark_due(tx, fx, task, trigger | {'attempt': job.attempt})
+        return 'applied'
+
+    def _gave_spec(self, task: TaskRow, jobs: Sequence[JobRow]) -> bool:
+        """playbooks D5: whether one of these jobs finished with a value of its template's `spec_field`."""
+        for job in jobs:
+            template = self._template(task, job)
+            if job.state == 'finished' and template is not None and template.spec_of(job.result) is not None:
+                return True
+        return False
+
+    # --- the sweep and the fresh lease (R19 to R19b, R29, D8) ---
 
     async def _sweep(self, tx: Tx, fx: Effects) -> None:
         now = self.now()
@@ -503,8 +786,15 @@ class Orchestrator:
             await self._job_status(tx, fx, job, 'lost')
             task = await tx.get_task(job.task_id)
             assert task is not None
-            if task.state not in ('cancelled', 'waiting'):
-                await self._end_task(tx, fx, task, 'failed')
+            if task.state in ('cancelled', 'waiting'):
+                continue
+            template = self._template(task, job)
+            retry = template.front.retry if template is not None else 'none'
+            if job.attempt == 1 and retry in RETRIED:
+                await self._retry(tx, fx, job, retry)
+            else:
+                trigger = {'kind': 'lost', 'job_id': str(job.id), 'attempt': job.attempt}
+                await self._mark_due(tx, fx, task, trigger)  # taken after the sweep (R38)
         for job in await tx.silent_second_runs(now):  # R19b
             log.warning('job %s: its second run sent nothing for 5 heartbeats, counted as ended', job.id)
             await tx.update_job(job.id, second_run_ended=True)
@@ -512,6 +802,39 @@ class Orchestrator:
             assert task is not None
             if task.state == 'waiting':
                 await self._ask(tx, fx, task, both_ended_question(job))
+        fx.decide = None  # the sweep's decisions due follow it, each on its own (R38)
+
+    async def _retry(self, tx: Tx, fx: Effects, job: JobRow, mode: str) -> None:
+        """R29: attempt 2 of the same job, a new session (`fresh`) or a resume of the session attempt 1 wrote to."""
+        now = self.now()
+        if mode == 'fresh':
+            session = c.SessionSpec(mode='new', session_id=uuid4())
+        else:
+            assert job.session_id is not None
+            session = c.SessionSpec(mode='resume', source_session_id=job.session_id)
+        spec = c.ClaudeJob.model_validate(
+            {**job.spec, 'attempt': 2, 'created_at': now, 'session': session.model_dump(mode='json')}
+        )
+        retried = {
+            'attempt': 2,
+            'state': 'queued',
+            'spec': spec.model_dump(mode='json'),
+            'session_id': session.session_id or session.source_session_id,
+            'published_at': None,
+            'started_at': None,
+            'ended_at': None,
+            'lease_until': None,
+            'last_heartbeat_at': None,
+            'worker': None,
+            'last_message_at': None,
+            'second_worker': None,
+            'second_run_ended': False,
+            'second_final_at': None,
+        }
+        await tx.update_job(job.id, **retried)
+        log.warning('job %s retried as attempt 2 (%s)', job.id, mode)
+        await self._job_status(tx, fx, job.model_copy(update=retried), 'queued')
+        fx.jobs.append(spec)
 
     async def _fresh_lease(self, tx: Tx) -> None:
         """D8, R1, R19a: every running job's lease from now; R19b: the clock of every ended job whose second run
@@ -522,6 +845,276 @@ class Orchestrator:
             await tx.update_job(job.id, lease_until=self._lease(now, job.heartbeat_s), last_message_at=now)
         for job in await tx.ended_second_runs():
             await tx.update_job(job.id, last_message_at=now)
+
+    async def _extend(self, tx: Tx, held: timedelta) -> None:
+        """D13, R30, R39: a decision or a pin held the lock, and no heartbeat could be taken meanwhile: every running
+        job's lease, and R19b's clock of every ended job whose second run counts as going, move by that time."""
+        if held <= timedelta(0):
+            return
+        for job in await tx.running_jobs():
+            if job.lease_until is not None:
+                await tx.update_job(job.id, lease_until=job.lease_until + held)
+        for job in await tx.ended_second_runs():
+            if job.last_message_at is not None:
+                await tx.update_job(job.id, last_message_at=job.last_message_at + held)
+
+    # --- a decision, step by step (R30 to R35, R38) ---
+
+    async def _decide_safely(self, task_id: UUID) -> None:
+        """R30: a database failure leaves the decision due set and counts as an outage (R19a), and R38 takes it up
+        again; any other error puts the task into waiting with R30's question, its decision due cleared."""
+        started = self.now()
+        try:
+            await self._decide(task_id, started)
+        except Exception as e:
+            if self.is_db_failure(e):
+                log.error('task %s: the decision hit a database failure, it stays due: %r', short(task_id), e)
+                self.outage('the database failed')
+                return
+            log.exception('task %s: the decision failed', short(task_id))
+            try:
+                await self._decision_failed(task_id, f'{type(e).__name__}: {e}', started)
+            except Exception as e2:
+                log.error('task %s: recording the failed decision failed: %r', short(task_id), e2)
+                if self.is_db_failure(e2):
+                    self.outage('the database failed')
+
+    async def _decision_failed(self, task_id: UUID, error: str, started: datetime) -> None:
+        fx = Effects()
+        async with self.store.transaction() as tx:
+            task = await tx.get_task(task_id)
+            if task is None or task.decision_due_at is None:
+                return
+            await self._extend(tx, self.now() - started)
+            await self._ask(tx, fx, task, decision_failed_question(error))
+        await self._after(fx)
+
+    @staticmethod
+    def _still_due(task: TaskRow | None, jobs: Sequence[JobRow]) -> bool:
+        """R38: still `running` with its decision due, no job queued or running and no second run going."""
+        if task is None or task.state != 'running' or task.decision_due_at is None:
+            return False
+        return not any(j.state in ACTIVE_JOB_STATES or j.second_run_going for j in jobs)
+
+    async def _decide(self, task_id: UUID, started: datetime) -> None:
+        async with self.store.transaction() as tx:
+            task = await tx.get_task(task_id)
+            jobs = await tx.jobs_of_task(task_id)
+            messages = await tx.messages_of_task(task_id)
+            decisions = await tx.decisions_of_task(task_id)
+        if not self._still_due(task, jobs):
+            log.info('task %s: no decision is due any more', short(task_id))
+            return
+        assert task is not None
+        playbook = self.playbooks.get(task.playbook)
+        if playbook is None:
+            raise LookupError(f'playbook {task.playbook} is not loaded')
+        trigger = dict(task.decision_trigger or {})
+        mr = mr_verdict(playbook, jobs, self.linear_keys)
+        full = build_input(
+            playbook, task=task, jobs=jobs, messages=messages, decisions=decisions, trigger=trigger, mr_guard=mr
+        )
+        first = await self._attempt(playbook, task, jobs, messages, full, mr, spent=task.cost_usd)
+        if first.verdict.ok:
+            await self._carry_out(task_id, playbook, trigger, first, 1, started)
+            return
+        await self._record_broken(task_id, playbook, trigger, first)  # R26: in a transaction of its own
+        spent = task.cost_usd + (first.result.cost_usd or 0.0)
+        second_full = with_broken(full, first.result.output, first.result.failure, first.verdict.text)
+        second = await self._attempt(playbook, task, jobs, messages, second_full, mr, spent=spent)
+        if second.verdict.ok:
+            await self._carry_out(task_id, playbook, trigger, second, 2, started)
+            return
+        await self._broke_twice(task_id, playbook, trigger, first, second, started)
+
+    async def _attempt(
+        self,
+        playbook: Playbook,
+        task: TaskRow,
+        jobs: list[JobRow],
+        messages: list[MessageRow],
+        full: dict[str, Any],
+        mr: Mapping[str, Any] | None,
+        *,
+        spent: float,
+    ) -> Attempt:
+        """R31's cap, R32's call, R33's guards in order; the first that fails is the verdict."""
+        sent, too_long = shrink(full)
+        if too_long is not None:
+            result = CallResult(None, too_long, None, 0.0)
+        else:
+            result = await self.call(prompt(sent), playbook.front.router_model)
+        if result.failure is not None:
+            return Attempt(sent, result, None, Verdict('call', result.failure))
+        decision, problem = parse_decision(result.output)
+        if decision is None:
+            return Attempt(sent, result, None, Verdict('call', problem or 'the decision does not validate'))
+        spent += result.cost_usd or 0.0
+        verdict = check_template(decision, playbook, [JobFact.of(j) for j in jobs])
+        if verdict.ok:
+            verdict = check_limit(decision, playbook, jobs, spent)
+        if verdict.ok:
+            verdict = check_approval(decision, playbook, jobs, messages)
+        rendered = None
+        if verdict.ok and decision.action == 'start_job':
+            try:
+                rendered = render_job(
+                    playbook,
+                    decision.template or '',
+                    task=task.model_copy(update={'cost_usd': spent}),
+                    messages=messages,
+                    jobs=jobs,
+                    created_at=self.now(),
+                    params=decision.params,
+                    source_job=decision.source_job,
+                    notes=decision.notes,
+                )
+            except RenderError as e:
+                verdict = Verdict('render', str(e))
+        if verdict.ok:
+            verdict = check_mr(decision, mr)
+        return Attempt(sent, result, decision, verdict, rendered if verdict.ok else None)
+
+    def _decision_row(
+        self,
+        task_id: UUID,
+        playbook: Playbook,
+        trigger: dict[str, Any],
+        attempt: Attempt,
+        call: int,
+        *,
+        job_id: UUID | None = None,
+        message_id: UUID | None = None,
+    ) -> DecisionRow:
+        """R26: the call's record."""
+        output = attempt.result.output
+        if output is not None and not isinstance(output, dict):
+            output = {'structured_output': output}
+        raw = output or {}
+        action = attempt.decision.action if attempt.decision else raw.get('action')
+        reason = attempt.decision.reason if attempt.decision else raw.get('reason')
+        return DecisionRow(
+            id=uuid4(),
+            task_id=task_id,
+            trigger=trigger,
+            call=1 if call == 1 else 2,
+            input=attempt.sent,
+            playbook=playbook.name,
+            playbook_version=playbook.version,
+            frame_version=self.frame_version,
+            model=playbook.front.router_model,
+            claude_version=self.claude_version,
+            output=output,
+            failure=attempt.result.failure,
+            action=action if isinstance(action, str) else None,
+            reason=reason if isinstance(reason, str) else None,
+            verdict=attempt.verdict.text,
+            job_id=job_id,
+            message_id=message_id,
+            cost_usd=attempt.result.cost_usd,
+            duration_s=attempt.result.duration_s,
+            created_at=self.now(),
+        )
+
+    async def _add_cost(self, tx: Tx, task: TaskRow, cost: float | None) -> TaskRow:
+        """R18: the router call's cost is the task's too, added when the call ends."""
+        if not cost:
+            return task
+        now = self.now()
+        await tx.update_task(task.id, cost_usd=task.cost_usd + cost, updated_at=now)
+        return task.model_copy(update={'cost_usd': task.cost_usd + cost, 'updated_at': now})
+
+    async def _record_broken(
+        self, task_id: UUID, playbook: Playbook, trigger: dict[str, Any], attempt: Attempt
+    ) -> None:
+        async with self.store.transaction() as tx:
+            task = await tx.get_task(task_id)
+            assert task is not None
+            await self._add_cost(tx, task, attempt.result.cost_usd)
+            await tx.insert_decision(self._decision_row(task_id, playbook, trigger, attempt, 1))
+        log.warning('task %s: the decision broke a guard: %s', short(task_id), attempt.verdict.text)
+
+    async def _carry_out(
+        self, task_id: UUID, playbook: Playbook, trigger: dict[str, Any], attempt: Attempt, call: int, started: datetime
+    ) -> None:
+        """R34: an `ok` decision, applied in one transaction with its record; the decision due cleared; the leases
+        extended by the time the decision held the lock (D13, R30)."""
+        decision = attempt.decision
+        assert decision is not None
+        fx = Effects()
+        async with self.store.transaction() as tx:
+            task = await tx.get_task(task_id)
+            assert task is not None
+            await self._extend(tx, self.now() - started)
+            task = await self._add_cost(tx, task, attempt.result.cost_usd)
+            job_id = message_id = None
+            cleared = {'decision_due_at': None, 'decision_trigger': None}
+            if decision.action == 'start_job':
+                assert attempt.rendered is not None
+                task, job = await self._start_rendered(tx, fx, task, attempt.rendered, **cleared)
+                job_id = job.id
+                if trigger.get('kind') in ('message', 'approval') and trigger.get('message_id'):
+                    await tx.update_message(UUID(trigger['message_id']), job_id=job.id)  # store R8
+            elif decision.action == 'ask_user':
+                jobs = await tx.jobs_of_task(task_id)
+                text, approves = self._question(decision, jobs, task)
+                task, question = await self._ask(tx, fx, task, text, approves)
+                message_id = question.id
+            elif decision.action == 'complete':
+                task = await self._end_task(tx, fx, task, 'done')
+            else:
+                task = await self._end_task(tx, fx, task, 'failed')
+            row = self._decision_row(task_id, playbook, trigger, attempt, call, job_id=job_id, message_id=message_id)
+            await tx.insert_decision(row)
+        log.info('task %s: %s (%s)', short(task_id), decision.action, decision.reason)
+        await self._after(fx)
+
+    def _question(self, decision: Decision, jobs: Sequence[JobRow], task: TaskRow) -> tuple[str, UUID | None]:
+        """R34's question: the router's, the newest job's `user_field` value (D23), and R34's last line when it asks
+        for an approval."""
+        parts = [(decision.question or '').strip()]
+        if jobs:
+            newest = jobs[-1]
+            template = self._template(task, newest)
+            name = template.front.user_field if template is not None else None
+            if name is not None and newest.result is not None:
+                words = user_words(newest.result.get(name))
+                if words is not None:
+                    parts.append(words)
+        approved = next((j for j in jobs if j.id == decision.approve_job), None) if decision.approve_job else None
+        if approved is not None:
+            parts.append(approve_line(approved))
+        return '\n\n'.join(p for p in parts if p), approved.id if approved is not None else None
+
+    async def _broke_twice(
+        self,
+        task_id: UUID,
+        playbook: Playbook,
+        trigger: dict[str, Any],
+        first: Attempt,
+        second: Attempt,
+        started: datetime,
+    ) -> None:
+        """R35: the second broken call recorded, and the task waits with both verdicts; a second `approval:` verdict
+        names the newest job of its rule's `after` to approve, when it has finished."""
+        fx = Effects()
+        async with self.store.transaction() as tx:
+            task = await tx.get_task(task_id)
+            assert task is not None
+            await self._extend(tx, self.now() - started)
+            task = await self._add_cost(tx, task, second.result.cost_usd)
+            text = broke_twice_question(first.verdict.text, second.verdict.text)
+            approves = None
+            if second.verdict.guard == 'approval' and second.verdict.approval_after:
+                jobs = await tx.jobs_of_task(task_id)
+                newest = next((j for j in reversed(jobs) if j.template == second.verdict.approval_after), None)
+                if newest is not None and newest.state == 'finished':
+                    text = f'{text}\n\n{approve_line(newest)}'
+                    approves = newest.id
+            _, question = await self._ask(tx, fx, task, text, approves)
+            await tx.insert_decision(self._decision_row(task_id, playbook, trigger, second, 2, message_id=question.id))
+        log.warning('task %s: the decisions broke the guards twice, it waits', short(task_id))
+        await self._after(fx)
 
 
 async def _nothing(tx: Tx, fx: Effects) -> None:

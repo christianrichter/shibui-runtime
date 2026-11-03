@@ -37,24 +37,31 @@ src/shibui_runtime/       Python package (src-layout, hatchling)
     contracts.py          The messages (job spec, results, events, commands), broker names, S3 keys
     schemas.py            make schemas: docs/specs/schemas/ from contracts.py
     topology.py           Declares the factory's queues and exchanges (contracts R1 to R3)
-    template.py           A task's job template and the job spec rendered from it (api D3, orchestrator R7, R8)
+    template.py           A task's job template, which the `job` playbook runs (api D3, playbooks R4)
+    envfile.py            .env.docker's two credentials the orchestrator and `srt replay` read (orchestrator R40)
     management.py         RabbitMQ's management API: queue depths (api R14, starter R2)
+    playbooks/            Loading, checking and rendering playbooks/<name>/ (docs/specs/playbooks.md R1 to R10)
+    router/               The router (orchestrator R24 to R36): decision.py (the Decision, its schema), prompt.md
+                          (the frame), input.py (R31, the cap), call.py (`claude -p`, R32), guards.py (R33, R36)
     store/                Postgres, the factory's record (docs/specs/store.md)
       migrations/         NNNN_<name>.sql, the tables' one home (R1, R6 to R11)
       migrate.py          The runner: in order, under an advisory lock, applied files never change (R1 to R4)
       base.py             The rows and the store's interface; NUL replaced before every write (R12a)
       postgres.py         asyncpg and plain SQL (D1); memory.py: the in-memory store the tests use (A3)
-    orchestrator/         The minimal orchestrator (docs/specs/orchestrator.md): python3 -m ...factory.orchestrator
-      core.py             One unit at a time: commands, results, the sweep, the fresh lease (R2 to R22)
-      main.py             The start (R1), jobs with confirms, events, the consumers, the broker's loss (R19a)
+    orchestrator/         The orchestrator (docs/specs/orchestrator.md): python3 -m ...factory.orchestrator
+      core.py             One unit at a time: commands, results, the sweep, the fresh lease (R2 to R22); the
+                          decisions under the lock (R30 to R35, R38), the retry (R29)
+      main.py             The start (R1, R40), jobs with confirms, events, the consumers, the broker's loss (R19a)
+      workspace.py        The workspace pin: shibuihq's master by `git ls-remote` (R39)
     api/                  The API (docs/specs/api.md): python3 -m shibui_runtime.factory.api
-      app.py              The endpoints: tasks, replies, approvals, cancels, queues, health, the SSE stream
+      app.py              The endpoints: tasks, replies, approvals, cancels, the decisions (R23), queues, health, the
+                          SSE stream
       events.py           The event fan-out: a binding per followed task, a buffer per stream (R15 to R20)
       outbox.py           The commands to factory.commands, with confirms (R13); broker.py: the API's AMQP
     starter/              The starter (docs/specs/starter.md): one worker container per waiting job, by
                           `docker compose run` (main.py; docker.py: the containers by Compose's labels)
     client/               srt and the TUI (docs/specs/clients.md): cli.py (srt), api.py (HTTP, SSE),
-                          follow.py (a task's stream, srt show), template.py (the default template), tui/
+                          follow.py (a task's stream, srt show), replay.py (srt replay, R12), tui/
     worker/               The factory worker (docs/specs/worker.md): python3 -m shibui_runtime.factory.worker
       main.py             The start: the configuration check (R1 to R4), then one job
       job.py              One job, from the message to the exit code (R5 to R22)
@@ -67,14 +74,18 @@ src/shibui_runtime/       Python package (src-layout, hatchling)
       storage.py          S3: the bucket check, the prompt, the session restore, the uploads (R2, R11, R12, R20)
       config.py           The configuration and the environment Claude Code runs in (R1, R3, R15)
 tests/                    test_factory_*.py; factory_fakes.py (stub claude, fake broker, S3, git); factory_rows.py
-                          (rows, a clock); factory_http.py (uvicorn on 127.0.0.1:0 for the streams); fixtures/factory/
+                          (rows, a clock); factory_router.py (the router's stub claude); factory_world.py (the
+                          orchestrator's tests' world); factory_http.py (uvicorn on 127.0.0.1:0); fixtures/factory/
+playbooks/                The playbooks (docs/specs/playbooks.md): question, job, software-change, test-flow,
+                          test-guards; each playbook.md (front matter, the router's prose) and its templates
 docker/                   Docker support files
   docker-compose.yml      The factory: rabbitmq, postgres, api, orchestrator, starter, rabbitscout (queue UI, :3001),
                           factory-worker (profile worker: the starter runs it); host ports on 127.0.0.1 only
   rabbitmq.conf           RabbitMQ config (Compose doesn't mount it)
   mcp-servers.json        The factory's MCP catalog (worker D15): the servers a job's tool policy may name
-  claude.json             Claude Code account/onboarding state (copied to ~/.claude.json)
+  claude.json             Claude Code account/onboarding state (copied to ~/.claude.json; the router's HOME, R32)
   settings.json           Claude Code settings for jobs (max effort, thinking on; worker D16)
+  workspace.md            The factory's workspace file, above every job's repo (worker R23, R31)
 k8s/pod.yaml              Stub pod manifest (image `test`, fixed prompt); Kubernetes is M5
 docs/                     DESIGN.md: the software factory (M1 and M2 built, M3 to M6 planned), drawn in
                           factory-architecture.excalidraw/.svg; specs/: what each part does, per milestone
@@ -123,24 +134,30 @@ uv's version is set in three places, moved together: the builder image (`disco-b
 volumes `factory-pgdata` and `factory-rabbitmq`, from whichever checkout): RabbitMQ, Postgres, the API on
 127.0.0.1:8000, the orchestrator, and the starter, which runs one `factory-worker` container per waiting job (at most
 three, starter D2). The API, the orchestrator and the starter run the image (`make build` or `make pull`), as the
-workers do. In a worktree, link `.env.docker` from the main checkout first (`ln -s
-/home/richter/work/shibui/runtime/.env.docker`): the worker's `env_file` and the starter's mount read it from the
-checkout Compose runs in.
+workers do, and the playbooks built into it. In a worktree, link `.env.docker` from the main checkout first (`ln -s
+/home/richter/work/shibui/runtime/.env.docker`): the worker's `env_file` and the starter's and the orchestrator's
+mounts read it from the checkout Compose runs in (the orchestrator takes `CLAUDE_CODE_OAUTH_TOKEN` and `GITHUB_TOKEN`
+from it, orchestrator R40).
 
 ```bash
 docker compose -f docker/docker-compose.yml up -d     # every service but factory-worker; RabbitMQ's UI at :15672 (admin/admin)
 uv tool install --editable .                          # srt on the host (clients R1); FACTORY_API_URL, default :8000
-srt submit runtime 'What does the starter do?' --follow    # a task with the default template (read-only, {answer})
-srt submit --template job.json --follow               # any template fields (api R4); an M1 job spec serves as one
-srt tasks; srt show <id>; srt follow <id>             # an ID or a unique prefix of one
-srt reply <id> 'And the orchestrator?' --follow       # resumes the task's latest session (orchestrator R8)
-srt approve|reject <id> [text]; srt cancel <id> [reason]; srt queues; srt tui
+srt submit runtime 'What does the starter do?' --follow    # the default playbook, question (Sonnet, read-only)
+srt submit runtime '<the task>' --playbook software-change # from spec to MR through the review loop
+srt submit --template job.json --follow               # the job playbook: any template fields (api R4), M1 job specs too
+srt tasks; srt show <id>; srt follow <id>             # an ID or a unique prefix; show lists the router's decisions
+srt reply <id> 'And the orchestrator?' --follow       # the router decides what follows (orchestrator R8)
+srt approve|reject <id> [text]; srt cancel <id> [reason]; srt queues; srt tui    # in the TUI: #runtime/<playbook>, /go
+srt replay <id> [--playbooks <dir>]                   # a task's decisions made again with a checkout's playbooks
 FACTORY_S3_BUCKET=shibui-factory-dev srt session pull <session id> <repo>   # then: claude -r <session id>
 ```
 
-- A task carries a job template (api D3): the fields of a `ClaudeJob` (`factory/contracts.py`) without the IDs, the
-  attempt and the session; the orchestrator renders its jobs from it. `srt` exits 0 for done, 5 failed, 6 cancelled,
-  7 waiting when it follows a task (clients D7, R4).
+- A task carries a playbook (playbooks D7, `playbooks/<name>/`): a new task starts its `first` template; after every
+  result, lost job without a retry, reply and approval a Haiku call, the router, picks the next step, which code
+  checks against the guards (orchestrator R30 to R35); every call is in the task's decisions (`srt show`, `GET
+  /tasks/{id}/decisions`). An approval counts for the job the question names (`/approve approves <template> job
+  <8 hex>`). `srt` exits 0 for done, 5 failed, 6 cancelled, 7 waiting when it follows a task, 8 when `srt replay`
+  found a changed decision (clients D7, R4).
 - `session pull` downloads a transcript to `~/.claude/projects/<project dir>/` with the host's AWS profile `richter`,
   so `claude -r <session id>` opens it in `/home/richter/work/shibui/<repo>`. A job's artifacts (`prompt.md`,
   `context.json`, `result.json`, `stderr.log`, `stream.jsonl`) are in the bucket under `artifacts/<task id>/<job id>/`,

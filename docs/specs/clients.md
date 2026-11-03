@@ -54,7 +54,8 @@ both are HTTP and SSE clients of the API and run on the host. They replace M1's 
     its spec writes to, and the one it reported, which `session pull` can fetch), cost, result (indented JSON) and
     failure; the messages. M3: also the playbook, the phase and the spec, each job's template, the job a question,
     an approval or a rejection approves (its 8 hex digits and template), and the decisions in order among the jobs and
-    messages: the action, the template, the reason, the verdict and the cost.
+    messages, each right before the job or question it led to: the action, the template, the reason, the verdict and
+    the cost.
   - (M3) `srt submit [<repo> <prompt>] [--playbook <name>] [--template <file>] [--ref <ref>] [--follow]`: with
     `--template`, a task of the `job` playbook from the template file (any template field, [api](api.md) R4), the
     arguments overriding the file; otherwise a task of `--playbook` with the repo, the prompt and the ref, and without
@@ -112,7 +113,9 @@ both are HTTP and SSE clients of the API and run on the host. They replace M1's 
 - **R12** `srt replay <id>... [--playbooks <dir>] [--model <model>]` (D9): for each task, its decisions with their
   inputs ([api](api.md) R23). Each decision's stored input, with its playbook part (the prose, the templates, the
   limits, the approvals) taken from `<dir>`'s playbook of the same name (default: the checkout's `playbooks/`, the one
-  `srt` is installed from), is rendered with the router's frame and sent in the router's call
+  `srt` is installed from), and the task's `left` computed again from that playbook's limits, is shrunk by
+  [orchestrator](orchestrator.md) R31's cap as the orchestrator shrinks it (one still above the cap is a failed call,
+  not sent), rendered with the router's frame and sent in the router's call
   ([orchestrator](orchestrator.md) R27, R32) on the host, with `--model` or the playbook's `router_model`. The call runs
   as the orchestrator's does: R32's flags and environment, with `HOME` a new temporary directory holding the image's
   onboarding state (the checkout's `docker/claude.json` as `.claude.json`), so neither the host's `~/.claude/`
@@ -121,7 +124,8 @@ both are HTTP and SSE clients of the API and run on the host. They replace M1's 
   and trigger, the stored action and template, the new ones, whether they differ, and whether the new decision passes
   guards 1 and 2 against the new playbook (the others need the store); then the Claude Code version that made each
   stored decision ([store](store.md) R17) and the host's, and the calls' cost. It writes nothing. Exit codes (R4): 0 all
-  the same, 8 any differs, 1 and 3 as for the other commands.
+  the same, 8 any differs, 2 when the checkout's `docker/claude.json` or the token is missing, or a playbook it replays
+  is missing or fails its checks (a usage error), 1 and 3 as for the other commands.
 
 ### The dev tool
 
@@ -162,8 +166,10 @@ Offline, in CI, with a fake API (httpx's mock transport):
 - **A5** (M3) `submit`'s requests per playbook, with none (no `playbook` sent) and with `--template`; `--playbook` with
   `--template` a usage error; `show` with decisions; `reply --follow` waiting up to 180 seconds for `taken_at`; R12's
   environment (a temporary `HOME` with `.claude.json`, the token from the env file, nothing else); R12 with a fake API
-  and a stub `claude`: the same decision exits 0, a changed one 8, the playbook part taken from `--playbooks`; a stored
-  `fork` decision whose source job reported no session fails guard 2; the TUI's `#<repo>/<playbook>` and `/go`.
+  and a stub `claude`: the same decision exits 0, a changed one 8, the playbook part taken from `--playbooks`, `left`
+  from that playbook, an input above the cap not sent; a stored `fork` decision whose source job reported no session
+  fails guard 2; `show`'s decision right before the job or question it led to; the TUI's `#<repo>/<playbook>` and
+  `/go`.
 
 Integration runs with Haiku, in Compose:
 

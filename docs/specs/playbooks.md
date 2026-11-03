@@ -155,7 +155,8 @@ The orchestrator's code knows none of them.
   autoescaping, and this context:
   - `task`: `id`, `short` (8 hex digits), `repo`, `ref`, `playbook`, `spec`, `phase`;
   - `messages`: the task's messages, oldest first, but those refused (D16): `kind`, `text`, `source`, `approved`,
-    `created_at`;
+    `created_at`; for the first job [orchestrator](orchestrator.md) R7 starts (at the task's creation, or after a
+    re-pin, R8, D29), its prompt alone;
   - `jobs`: the task's earlier jobs, oldest first: `id`, `template`, `state`, `attempt`, `result`, `failure_reason`,
     `failure_detail`, `session_id`, `reported_session_id`, `cost_usd`, `created_at`, `ended_at`;
   - `latest`: for each template in the folder, its newest job among `jobs` (as above), or none; `finished`: for each
@@ -179,7 +180,9 @@ The orchestrator's code knows none of them.
   new session. For `{fork: chosen}`, the decision's `source_job`, an ended job of the task (`finished` or `failed`)
   that reported a session, forked into a new session ID. The new job records the job it resumes or forks.
 - **R10** The phase and the spec (D5): when a job is created, the task's phase becomes its template's `phase`; when a
-  job of a template with `spec_field` finishes, the task's spec becomes that field's value (a string; JSON otherwise).
+  job of a template with `spec_field` finishes, the task's spec becomes that field's value (a string; JSON otherwise),
+  unless a newer job of the task finished with a value of a `spec_field` (D5's newest value; a lost job's late result,
+  [orchestrator](orchestrator.md) R15).
 
 ### The playbooks of M3
 

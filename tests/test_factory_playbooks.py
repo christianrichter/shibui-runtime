@@ -1324,13 +1324,14 @@ def test_the_version_follows_the_files(tmp_path: Path) -> None:
 
 
 def test_the_code_names_no_template_of_the_playbooks(books: dict[str, Playbook]) -> None:
-    """DESIGN.md principle 7 (orchestrator Stops): no orchestrator, API or store code names a playbook or a template.
-    Two names are left out, since the code uses them as words of its own: `job` and `question` (a message's kind,
-    store R8)."""
-    names = {name for book in books.values() for name in (book.name, *book.templates)} - {'job', 'question'}
+    """DESIGN.md principle 7 (orchestrator Stops): no orchestrator, router, API or store code names a playbook or a
+    template. Three names are left out, since the code uses them as words of its own: `job` and `question` (a
+    message's kind, store R8; the API's default playbook, a setting, playbooks R1) and `mr` (guard 6's name, orchestrator
+    R33, which test-guards' template is named after)."""
+    names = {name for book in books.values() for name in (book.name, *book.templates)} - {'job', 'question', 'mr'}
     code = [
         p
-        for part in ('orchestrator', 'api', 'store', 'playbooks')
+        for part in ('orchestrator', 'router', 'api', 'store', 'playbooks')
         for p in (SRC / 'shibui_runtime' / 'factory' / part).rglob('*.py')
     ]
     assert code

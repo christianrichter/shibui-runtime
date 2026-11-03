@@ -2,17 +2,18 @@
 
     srt tasks [--state <state>]...
     srt show <id>
-    srt submit [<repo> <prompt>] [--template <file>] [--ref <ref>] [--follow]
+    srt submit [<repo> <prompt>] [--playbook <name>] [--template <file>] [--ref <ref>] [--follow]
     srt follow <id> [--forever]
     srt reply <id> <text> [--follow]          (`-` reads the text from stdin)
     srt approve <id> [<text>] | srt reject <id> [<text>] | srt cancel <id> [<reason>]
     srt queues
     srt session pull <session id> <repo>
     srt tui
+    srt replay <id>... [--playbooks <dir>] [--model <model>]
 
 Exit codes (R4): 0 done; 1 the API or the orchestrator refused; 2 a usage error; 3 the API doesn't answer, or answers
-500 or above; 4 a reply not taken within 30 seconds; for a command that follows a task: 5 failed, 6 cancelled,
-7 waiting.
+500 or above; 4 a reply not taken within 180 seconds; for a command that follows a task: 5 failed, 6 cancelled,
+7 waiting; 8 `srt replay` found a decision whose action or template changed.
 """
 
 from __future__ import annotations
@@ -43,14 +44,19 @@ from shibui_runtime.factory.client.follow import Printer
 from shibui_runtime.factory.client.follow import follow
 from shibui_runtime.factory.client.follow import short
 from shibui_runtime.factory.client.follow import show_lines
-from shibui_runtime.factory.client.template import default_template
+from shibui_runtime.factory.client.replay import CHECKOUT
+from shibui_runtime.factory.client.replay import Call
+from shibui_runtime.factory.client.replay import ReplayError
+from shibui_runtime.factory.client.replay import replay
+from shibui_runtime.factory.client.replay import router_call
 
 EXIT_OK = 0
 EXIT_REFUSED = 1
 EXIT_USAGE = 2
 EXIT_UNAVAILABLE = 3
 EXIT_NOT_TAKEN = 4
-REPLY_WAIT_S = 30.0  # R2: `reply --follow` waits up to 30 s for its message's job
+REPLY_WAIT_S = 180.0  # R2 (M3): `reply --follow` waits up to 180 s for its message to be taken
+TEMPLATE_PLAYBOOK = 'job'  # clients D10: `--template` means the playbook that runs a task's job template
 AWS_PROFILE = 'richter'  # clients D2: the host's profile, not the workers' identity
 WORK_ROOT = '/home/richter/work/shibui'
 STATES = ('running', 'waiting', 'done', 'failed', 'cancelled')
@@ -79,12 +85,14 @@ class Cli:
         stdin: TextIO,
         sleep: Callable[[float], Awaitable[None]],
         reconnect_s: float = RECONNECT_S,
+        call: Call | None = None,
     ) -> None:
         self.api = api
         self.out = out
         self.stdin = stdin
         self.sleep = sleep
         self.reconnect_s = reconnect_s
+        self.call = call  # `srt replay`'s router call; R12's own when none is given
         self.printer = Printer(out)
 
     def say(self, text: str) -> None:
@@ -106,31 +114,40 @@ class Cli:
             self.say(line)
         return EXIT_OK
 
-    def template(self, args: argparse.Namespace) -> dict[str, Any]:
-        """R2: a template file (any template field, api R4) or the default template (D5); the arguments override."""
+    def request(self, args: argparse.Namespace) -> dict[str, Any]:
+        """R2 (M3, D10): with `--template`, a task of the `job` playbook from the template file (any template field,
+        api R4), the arguments overriding the file; otherwise the repo, the prompt and the ref, and the playbook only
+        when `--playbook` names one (the API's default otherwise)."""
         if args.template:
+            if args.playbook not in (None, TEMPLATE_PLAYBOOK):
+                raise UsageError(
+                    f'--template runs the {TEMPLATE_PLAYBOOK} playbook: --playbook {args.playbook} with it'
+                )
             try:
-                template = json.loads(Path(args.template).read_text())
+                request = json.loads(Path(args.template).read_text())
             except (OSError, ValueError) as e:
                 raise UsageError(f'the template {args.template}: {e}') from e
-            if not isinstance(template, dict):
+            if not isinstance(request, dict):
                 raise UsageError(f'the template {args.template} is not a JSON object')
+            request['playbook'] = TEMPLATE_PLAYBOOK
         elif args.repo is None:
             raise UsageError('srt submit needs <repo> <prompt>, or --template <file>')
         else:
-            template = default_template(args.repo, args.prompt)
+            request = {}
+            if args.playbook:
+                request['playbook'] = args.playbook
         if args.repo is not None:
-            template['repo'] = args.repo
+            request['repo'] = args.repo
         if args.prompt is not None:
-            template['prompt'] = args.prompt
+            request['prompt'] = args.prompt
         if args.ref:
-            template['ref'] = args.ref
-        return template
+            request['ref'] = args.ref
+        return request
 
     async def submit(self, args: argparse.Namespace) -> int:
         if args.repo is not None and args.prompt is None:
             raise UsageError('srt submit <repo> <prompt>: the prompt is missing')
-        task_id = await self.api.submit(self.template(args))
+        task_id = await self.api.submit(self.request(args))
         self.say(str(task_id))
         if not args.follow:
             return EXIT_OK
@@ -150,7 +167,8 @@ class Cli:
         self.say(f'reply {message_id}')
         if not args.follow:
             return EXIT_OK
-        # R2: the reply may not have reached the orchestrator yet: wait until its message records a job
+        # R2: the reply may not have reached the orchestrator yet, which takes a message only between decisions: wait
+        # until it is taken (store R19); the task is `running` from then on, so every `state` after it is the reply's
         deadline = time.monotonic() + REPLY_WAIT_S
         while True:
             task = await self.api.task(task_id)
@@ -158,11 +176,13 @@ class Cli:
             if message is not None and message.get('refused'):
                 self.say(f'the orchestrator refused the reply: task {short(task_id)} is {task["state"]}')
                 return EXIT_REFUSED
-            if message is not None and message.get('job_id'):
-                self.say(f'job {short(message["job_id"])}')
+            if message is not None and message.get('taken_at'):
+                self.say(f'the reply was taken at {message["taken_at"]}')
                 return await follow(self.api, task_id, self.printer, reconnect_s=self.reconnect_s, sleep=self.sleep)
             if time.monotonic() >= deadline:
-                self.say(f'the reply has no job after {REPLY_WAIT_S:.0f} s: it may still run (is the orchestrator up?)')
+                self.say(
+                    f'the reply was not taken after {REPLY_WAIT_S:.0f} s: it may still be (is the orchestrator up?)'
+                )
                 return EXIT_NOT_TAKEN
             await self.sleep(1.0)
 
@@ -186,6 +206,16 @@ class Cli:
                 f'{queue["consumers"]} consumer(s)'
             )
         return EXIT_OK
+
+    async def replay(self, args: argparse.Namespace) -> int:
+        """R12: the stored decisions made again on the host with a checkout's playbooks; writes nothing."""
+        try:
+            call = self.call or router_call()
+            return await replay(
+                self.api, args.ids, playbooks_dir=Path(args.playbooks), model=args.model, call=call, out=self.out
+            )
+        except ReplayError as e:
+            raise UsageError(str(e)) from e
 
     async def session_pull(self, args: argparse.Namespace) -> int:
         """worker R26's, unchanged: the transcript where `claude -r <id>` finds it on the host (clients D2)."""
@@ -226,10 +256,11 @@ def parser() -> argparse.ArgumentParser:
     show = sub.add_parser('show', help="a task's timeline")
     show.add_argument('id', help='a task ID or a unique prefix')
 
-    submit = sub.add_parser('submit', help='a new task, from a template file or the default template')
+    submit = sub.add_parser('submit', help="a new task of a playbook (the API's default), or of a job template")
     submit.add_argument('repo', nargs='?')
     submit.add_argument('prompt', nargs='?')
-    submit.add_argument('--template', help='a JSON file with template fields')
+    submit.add_argument('--playbook', help="the task's playbook; without it, the API's default")
+    submit.add_argument('--template', help='a JSON file with template fields: a task of the job playbook')
     submit.add_argument('--ref')
     submit.add_argument('--follow', action='store_true')
 
@@ -263,6 +294,11 @@ def parser() -> argparse.ArgumentParser:
     pull.add_argument('--region', default=os.environ.get('AWS_REGION', 'eu-central-1'))
 
     sub.add_parser('tui', help='the interactive view')
+
+    replay_ = sub.add_parser('replay', help="stored decisions made again with a checkout's playbooks")
+    replay_.add_argument('ids', nargs='+', metavar='id')
+    replay_.add_argument('--playbooks', default=str(CHECKOUT / 'playbooks'), help="default: the checkout's playbooks/")
+    replay_.add_argument('--model', help="the router's model; default the playbook's router_model")
     return p
 
 
@@ -275,13 +311,14 @@ async def run(
     stdin: TextIO = sys.stdin,
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     reconnect_s: float = RECONNECT_S,
+    call: Call | None = None,
 ) -> int:
     try:
         args = parser().parse_args(argv)
     except SystemExit as e:
         return EXIT_OK if e.code == 0 else EXIT_USAGE
     client = api or ApiClient(args.api_url)
-    cli = Cli(client, out, stdin, sleep, reconnect_s)
+    cli = Cli(client, out, stdin, sleep, reconnect_s, call)
     commands: dict[str, Callable[[argparse.Namespace], Awaitable[int]]] = {
         'tasks': cli.tasks,
         'show': cli.show,
@@ -293,6 +330,7 @@ async def run(
         'cancel': cli.cancel,
         'queues': cli.queues,
         'session': cli.session_pull,
+        'replay': cli.replay,
     }
     try:
         return await commands[args.command](args)

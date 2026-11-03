@@ -1,0 +1,240 @@
+"""The orchestrator's tests' world (orchestrator A1 to A13): the in-memory store, a fake publisher and fake
+deliveries, the stub `claude` behind the real router call (R32), the checkout's playbooks, and a clock the tests
+move."""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable
+from collections.abc import Callable
+from datetime import timedelta
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+from uuid import uuid4
+
+from pydantic import BaseModel
+
+from shibui_runtime.factory import contracts as c
+from shibui_runtime.factory.orchestrator.core import Orchestrator
+from shibui_runtime.factory.playbooks import load_playbooks
+from shibui_runtime.factory.router.call import CallResult
+from shibui_runtime.factory.router.call import RouterCall
+from shibui_runtime.factory.store import JobRow
+from shibui_runtime.factory.store import MemoryStore
+from shibui_runtime.factory.store import MessageRow
+from shibui_runtime.factory.store import ReceivedRow
+from shibui_runtime.factory.store import StoreUnavailableError
+from shibui_runtime.factory.store import TaskRow
+from tests.factory_router import RouterStub
+from tests.factory_rows import TEMPLATE
+from tests.factory_rows import Clock
+from tests.factory_rows import message_row
+from tests.factory_rows import task_row
+
+HB = 60
+LEASE = timedelta(seconds=5 * HB)
+ROUTER = 0.0009  # the stub's cost of a router call, which counts toward the task's (R18)
+PLAYBOOKS = Path(__file__).resolve().parents[1] / 'playbooks'
+BOOKS = load_playbooks(PLAYBOOKS)
+
+
+class FakePublisher:
+    def __init__(self, log: list[str]) -> None:
+        self.log = log
+        self.connected = True
+        self.fail_jobs = False
+        self.jobs: list[c.ClaudeJob] = []
+        self.events: list[tuple[BaseModel, str]] = []
+
+    async def publish_job(self, job: c.ClaudeJob) -> None:
+        if self.fail_jobs:
+            self.log.append('unconfirmed job')
+            raise RuntimeError('no confirm')
+        self.log.append(f'job {str(job.job_id)[:8]}')
+        self.jobs.append(job)
+
+    async def publish_event(self, event: BaseModel, routing_key: str) -> None:
+        self.log.append(f'event {event.kind} {event.seq}')  # type: ignore[attr-defined]
+        self.events.append((event, routing_key))
+
+
+class FakeDelivery:
+    def __init__(self, body: bytes, log: list[str]) -> None:
+        self.body = body
+        self.log = log
+
+    async def ack(self) -> None:
+        self.log.append('ack')
+
+    async def reject(self, requeue: bool) -> None:
+        self.log.append(f'reject requeue={requeue}')
+
+
+def db_failure(error: BaseException) -> bool:
+    return isinstance(error, StoreUnavailableError | ConnectionError)
+
+
+class World:
+    """The in-memory store, a fake publisher, the stub `claude` behind the real call (orchestrator R32), the
+    checkout's playbooks. `call_takes` moves the test's clock during each call (the lock's hold, D13)."""
+
+    def __init__(self, tmp_path: Path, **orchestrator: Any) -> None:
+        self.log: list[str] = []
+        self.store = MemoryStore()
+        self.store.log = self.log
+        self.clock = Clock()
+        self.publisher = FakePublisher(self.log)
+        self.router = RouterStub(tmp_path)
+        self.call_takes = 0.0
+        self.timeout_s = 10.0
+        self.during_call: Callable[[], Awaitable[None]] | None = None  # runs inside each call, the lock held
+        self.orch = self.orchestrator(**orchestrator)
+
+    async def call(self, prompt: str, model: str) -> CallResult:
+        if self.during_call is not None:
+            await self.during_call()
+        call = RouterCall(
+            oauth_token='oauth-secret',  # noqa: S106 (a fake)
+            onboarding=self.router.onboarding,
+            claude=self.router.claude,
+            timeout_s=self.timeout_s,
+            stop_grace_s=1.0,
+        )
+        result = await call(prompt, model)
+        self.clock.advance(self.call_takes)
+        return result
+
+    def orchestrator(self, **fields: Any) -> Orchestrator:
+        values: dict[str, Any] = {
+            'playbooks': BOOKS,
+            'call': self.call,
+            'claude_version': '2.1.316',
+            'now': self.clock,
+            'db_retry_s': 0,
+            'is_db_failure': db_failure,
+        }
+        values.update(fields)
+        return Orchestrator(self.store, self.publisher, **values)
+
+    async def start(self) -> None:
+        await self.orch.start()
+        self.log.clear()
+        self.publisher.events.clear()
+
+    async def new_task(self, **fields: Any) -> UUID:
+        """What the API writes for POST /tasks (store R13), and the TaskCreated it sends."""
+        task = task_row(self.clock(), **fields)
+        async with self.store.transaction() as tx:
+            await tx.insert_task(task)
+            await tx.insert_message(message_row(task.id, self.clock(), text=TEMPLATE['prompt']))
+        return task.id
+
+    async def created(self, task_id: UUID) -> list[str]:
+        return await self.command(c.TaskCreated(**self.cmd(task_id)))
+
+    async def submit(self, **fields: Any) -> tuple[UUID, JobRow]:
+        task_id = await self.new_task(**fields)
+        await self.created(task_id)
+        return task_id, (await self.jobs(task_id))[-1]
+
+    def cmd(self, task_id: UUID) -> dict[str, Any]:
+        return {'command_id': uuid4(), 'task_id': task_id, 'sent_at': self.clock(), 'source': 'tui'}
+
+    async def reply(self, task_id: UUID, text: str = 'And now?') -> tuple[UUID, list[str]]:
+        message = message_row(task_id, self.clock(), kind='reply', text=text)
+        async with self.store.transaction() as tx:
+            await tx.insert_message(message)
+        return message.id, await self.command(c.UserMessage(**self.cmd(task_id), user_message_id=message.id))
+
+    async def deliver(self, queue: str, body: bytes) -> list[str]:
+        self.log.clear()
+        await self.orch.handle(queue, FakeDelivery(body, self.log))
+        return list(self.log)
+
+    async def command(self, command: BaseModel) -> list[str]:
+        return await self.deliver(c.COMMANDS_QUEUE, command.model_dump_json().encode())
+
+    async def result(self, message: BaseModel) -> list[str]:
+        return await self.deliver(c.RESULTS_QUEUE, message.model_dump_json().encode())
+
+    def ids(self, job: JobRow, attempt: int | None = None) -> dict[str, Any]:
+        return {
+            'message_id': uuid4(),
+            'job_id': job.id,
+            'task_id': job.task_id,
+            'attempt': attempt or job.attempt,
+            'sent_at': self.clock(),
+        }
+
+    def started(self, job: JobRow, worker: str = 'w1', **kw: Any) -> c.JobStarted:
+        return c.JobStarted(**self.ids(job, **kw), worker=worker, claude_version='2.1.316', heartbeat_s=HB)
+
+    def heartbeat(self, job: JobRow) -> c.JobHeartbeat:
+        return c.JobHeartbeat(**self.ids(job))
+
+    def finished(
+        self, job: JobRow, cost: float = 0.01, result: dict[str, Any] | None = None, **kw: Any
+    ) -> c.JobFinished:
+        return c.JobFinished(
+            **self.ids(job, **kw),
+            result={'answer': 'heron'} if result is None else result,
+            session_id=job.session_id,
+            cost_usd=cost,
+            num_turns=3,
+            duration_s=4.2,
+            artifact_keys=('artifacts/x/y/result.json',),
+            warnings=('w',),
+        )
+
+    def failed(self, job: JobRow, reason: str = 'claude_error', session: bool = True, **kw: Any) -> c.JobFailed:
+        return c.JobFailed(
+            **self.ids(job),
+            reason=reason,  # type: ignore[arg-type]
+            detail='it broke',
+            session_id=job.session_id if session else None,
+            **kw,
+        )
+
+    async def task(self, task_id: UUID) -> TaskRow:
+        async with self.store.transaction() as tx:
+            row = await tx.get_task(task_id)
+        assert row is not None
+        return row
+
+    async def job(self, job_id: UUID) -> JobRow:
+        async with self.store.transaction() as tx:
+            row = await tx.get_job(job_id)
+        assert row is not None
+        return row
+
+    async def jobs(self, task_id: UUID) -> list[JobRow]:
+        async with self.store.transaction() as tx:
+            return await tx.jobs_of_task(task_id)
+
+    async def messages(self, task_id: UUID) -> list[MessageRow]:
+        async with self.store.transaction() as tx:
+            return await tx.messages_of_task(task_id)
+
+    async def received(self, message_id: UUID) -> ReceivedRow:
+        async with self.store.transaction() as tx:
+            row = await tx.get_received(message_id)
+        assert row is not None
+        return row
+
+    async def effect(self, message: Any) -> str:
+        return (
+            await self.received(message.command_id if hasattr(message, 'command_id') else message.message_id)
+        ).effect
+
+    def status_events(self, task_id: UUID) -> list[tuple[str, int, str | None]]:
+        """(kind, seq, state) of the task's status events, in the order they were published."""
+        return [
+            (e.kind, e.seq, e.state)  # type: ignore[attr-defined]
+            for e, key in self.publisher.events
+            if key == c.task_status_key(task_id)
+        ]
+
+    async def run_job(self, task_id: UUID, job: JobRow, *, end: str = 'finished') -> None:
+        await self.result(self.started(job))
+        message = self.finished(job) if end == 'finished' else self.failed(job)
+        await self.result(message)

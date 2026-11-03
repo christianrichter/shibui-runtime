@@ -33,7 +33,6 @@ from shibui_runtime.factory.client.follow import EVENTS
 from shibui_runtime.factory.client.follow import RECONNECT_S
 from shibui_runtime.factory.client.follow import Tracker
 from shibui_runtime.factory.client.follow import short
-from shibui_runtime.factory.client.template import default_template
 from shibui_runtime.factory.client.tui.format import StreamWriter
 from shibui_runtime.factory.client.tui.format import age_str
 from shibui_runtime.factory.client.tui.format import cost_str
@@ -51,42 +50,53 @@ POLL_S = 5.0  # clients D4, R5
 HELP_LINES = (
     'srt tui: Ctrl+Enter (or Ctrl+J) sends, Enter is a newline, Ctrl+Up/Down the history, Tab the next pane, '
     'Escape the input, Ctrl+Q quits',
-    '  #<repo> <prompt>     start a task in <repo> with the default template (read-only, an answer in Markdown)',
+    "  #<repo> <prompt>     start a task in <repo> of the API's default playbook (question, unless the API's "
+    'FACTORY_DEFAULT_PLAYBOOK names another)',
+    '  #<repo>/<playbook> <prompt>   start one of that playbook, e.g. #runtime/software-change <the task>',
     '  <text>               reply to the selected task (Enter or a click on its row selects it)',
-    '  /approve [<text>]    approve what the selected task waits for',
+    "  /approve [<text>]    approve the job the selected task's question names; /go is the same",
     '  /reject [<text>]     reject it',
     '  /cancel [<reason>]   cancel the selected task',
     '  /help                this list',
 )
 
 CommandKind = Literal['submit', 'reply', 'approve', 'reject', 'cancel', 'help', 'invalid', 'empty']
-_SLASH_KINDS: dict[str, CommandKind] = {'approve': 'approve', 'reject': 'reject', 'cancel': 'cancel', 'help': 'help'}
-_REPO_LINE = re.compile(r'#([A-Za-z0-9][\w.-]*)(?:\s+(.*))?', re.DOTALL)
+_SLASH_KINDS: dict[str, CommandKind] = {
+    'approve': 'approve',
+    'go': 'approve',  # clients D10: `/go` is `/approve`
+    'reject': 'reject',
+    'cancel': 'cancel',
+    'help': 'help',
+}
+_REPO_LINE = re.compile(r'#([A-Za-z0-9][\w.-]*)(?:/([A-Za-z0-9][\w.-]*))?(?:\s+(.*))?', re.DOTALL)
 _SLASH_LINE = re.compile(r'/(\w+)(?:\s+(.*))?', re.DOTALL)
 
 
 @dataclass(frozen=True)
 class Command:
     """A line of input (clients R7): its kind, its text (the prompt, the reply, the note or the reason; for `invalid`
-    what is wrong), and for `submit` the repo."""
+    what is wrong), and for `submit` the repo and the playbook it names (none: the API's default)."""
 
     kind: CommandKind
     text: str = ''
     repo: str | None = None
+    playbook: str | None = None
 
 
 def parse_input(line: str) -> Command:
-    """clients R7: `#<repo> <prompt>` starts a task; `/approve [<text>]`, `/reject [<text>]`, `/cancel [<reason>]` and
-    `/help`; another `/<word>` is unknown; any other text replies to the selected task. Only a line that starts with
-    `#<repo>` or `/<word>` is a command, so `# a heading` and `/etc/hosts is wrong` are replies."""
+    """clients R7: `#<repo> <prompt>` starts a task of the API's default playbook, `#<repo>/<playbook> <prompt>` one
+    of that playbook; `/approve [<text>]` (or `/go`), `/reject [<text>]`, `/cancel [<reason>]` and `/help`; another
+    `/<word>` is unknown; any other text replies to the selected task. Only a line that starts with `#<repo>` or
+    `/<word>` is a command, so `# a heading` and `/etc/hosts is wrong` are replies."""
     line = line.strip()
     if not line:
         return Command('empty')
     if match := _REPO_LINE.fullmatch(line):
-        repo, prompt = match.group(1), (match.group(2) or '').strip()
+        repo, playbook, prompt = match.group(1), match.group(2), (match.group(3) or '').strip()
         if not prompt:
-            return Command('invalid', f'#{repo} needs a prompt: #<repo> <prompt>')
-        return Command('submit', prompt, repo)
+            named = f'#{repo}/{playbook}' if playbook else f'#{repo}'
+            return Command('invalid', f'{named} needs a prompt: #<repo>[/<playbook>] <prompt>')
+        return Command('submit', prompt, repo, playbook)
     if match := _SLASH_LINE.fullmatch(line):
         name, rest = match.group(1), (match.group(2) or '').strip()
         if name in _SLASH_KINDS:
@@ -200,7 +210,7 @@ class FactoryTui(App[None]):
 
     def on_mount(self) -> None:
         table = self.query_one('#tasks', DataTable)
-        table.add_columns('', 'Task', 'Repo', 'State', 'Age', 'Cost', 'Question')
+        table.add_columns('', 'Task', 'Repo', 'Playbook', 'Phase', 'State', 'Age', 'Cost', 'Question')
         self.input_history.extend(load_history(self.history_file))
         prompt = self.query_one('#prompt', HistoryTextArea)
         prompt.cmd_history_index = len(self.input_history)
@@ -255,6 +265,8 @@ class FactoryTui(App[None]):
             f'{marker} {icon(task["state"])}',
             short(task['id']),
             task['repo'],
+            task.get('playbook') or '-',
+            task.get('phase') or '-',
             task['state'],
             age_str(task.get('created_at')),
             cost_str(task.get('cost_usd')),
@@ -410,9 +422,13 @@ class FactoryTui(App[None]):
         try:
             if command.kind == 'submit':
                 assert command.repo is not None
-                task_id = await self.api.submit(default_template(command.repo, command.text))
+                request = {'repo': command.repo, 'prompt': command.text}
+                if command.playbook:
+                    request['playbook'] = command.playbook  # R7: none named, the API's default applies
+                task_id = await self.api.submit(request)
                 self.select_task(task_id)
-                self.notice(f'Started task {short(task_id)} in {command.repo}.', 'green')
+                playbook = command.playbook or "the API's default playbook"
+                self.notice(f'Started task {short(task_id)} in {command.repo}, of {playbook}.', 'green')
             else:
                 assert task_id is not None
                 await self._send(command, task_id)

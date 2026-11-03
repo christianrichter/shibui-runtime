@@ -61,7 +61,8 @@ services:
     depends_on:
       - rabbitmq
 
-  # The API (docs/specs/api.md R21): the clients' only way in. No .env.docker: it needs none of its secrets (D9)
+  # The API (docs/specs/api.md R21): the clients' only way in. No .env.docker: it needs none of its secrets (D9). Its
+  # default playbook is FACTORY_DEFAULT_PLAYBOOK's, `question` unless set (R4)
   api:
     image: shibui-runtime
     container_name: factory-api
@@ -85,14 +86,22 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
-  # The minimal orchestrator (docs/specs/orchestrator.md R23): no ports, no .env.docker (api D9)
+  # The orchestrator (docs/specs/orchestrator.md R23): no ports. It runs the router's `claude -p` and the workspace pin's
+  # `git ls-remote`, so it reads CLAUDE_CODE_OAUTH_TOKEN and GITHUB_TOKEN, and nothing else, from .env.docker, mounted
+  # read-only at its host path; no env_file (D19, R40). init: true, so that it stops on SIGTERM and reaps the calls.
+  # FACTORY_WORKSPACE_RULES stays unset until Christian's split of shibuihq's WORKSPACE.md exists (D20)
   orchestrator:
     image: shibui-runtime
     container_name: factory-orchestrator
     entrypoint: ["python3", "-m", "shibui_runtime.factory.orchestrator"]
+    init: true
     environment:
       - DATABASE_URL=postgresql://factory:factory@postgres/factory
       - AMQP_URL=amqp://admin:admin@rabbitmq/
+      - FACTORY_ENV_FILE=/home/richter/work/shibui/runtime/.env.docker
+      - FACTORY_LINEAR_KEYS=GAM
+    volumes:
+      - ../.env.docker:/home/richter/work/shibui/runtime/.env.docker:ro
     depends_on:
       postgres:
         condition: service_healthy
