@@ -589,6 +589,90 @@ async def test_another_storage_error_of_the_restore_fails_with_setup(tmp_path: P
     assert final(broker).session_id is None
 
 
+async def test_a_failing_listing_of_the_restore_fails_with_setup(tmp_path: Path) -> None:
+    """R12, clients D11: the listing's failure is a storage error of the restore, so `setup`, not a crash."""
+    source = uuid4()
+    s3 = FakeS3({c.session_key(source): b'{"type":"user"}\n'})
+    s3.list_fails = True
+    spec = job_spec(session={'mode': 'resume', 'source_session_id': str(source)})
+    code, broker, _, _ = await run(tmp_path, spec, s3=s3, write_transcript=False)
+    assert code == EXIT_FAILED
+    assert final(broker).reason == 'setup'
+    prefix = c.session_dir_prefix(source)
+    assert final(broker).detail.startswith(f'restoring the session: listing s3://shibui-factory-test/{prefix}: ')
+
+
+async def test_a_failing_session_file_of_the_restore_fails_with_setup(tmp_path: Path) -> None:
+    """R12, clients D11: a file under the session's directory that fails to download is `setup` too."""
+    source = uuid4()
+    key = f'{c.session_dir_prefix(source)}subagents/a.jsonl'
+    s3 = FakeS3({c.session_key(source): b'{"type":"user"}\n', key: b'{}\n'})
+    s3.failing_downloads.add(key)
+    spec = job_spec(session={'mode': 'resume', 'source_session_id': str(source)})
+    code, broker, _, _ = await run(tmp_path, spec, s3=s3, write_transcript=False)
+    assert code == EXIT_FAILED
+    assert final(broker).reason == 'setup'
+    assert final(broker).detail.startswith(f'restoring the session: downloading s3://shibui-factory-test/{key}: ')
+
+
+class RaisingS3(FakeS3):
+    """FakeS3 whose download of `key` raises `error`."""
+
+    def __init__(self, objects: dict[str, bytes], key: str, error: Exception) -> None:
+        super().__init__(objects)
+        self.raising = (key, error)
+
+    def download_file(self, bucket: str, key: str, filename: str) -> None:
+        if key == self.raising[0]:
+            raise self.raising[1]
+        super().download_file(bucket, key, filename)
+
+
+def named_errors() -> list[Exception]:
+    """clients D11: the five classes the restore wraps, one of each."""
+    from boto3.exceptions import RetriesExceededError
+    from botocore.exceptions import BotoCoreError
+    from botocore.exceptions import ClientError
+    from s3transfer.exceptions import S3DownloadFailedError
+
+    return [
+        BotoCoreError(),
+        ClientError({'Error': {'Code': '500'}}, 'GetObject'),
+        RetriesExceededError(None),
+        S3DownloadFailedError('the object changed'),
+        OSError('disk full'),
+    ]
+
+
+@pytest.mark.parametrize('error', named_errors(), ids=lambda e: type(e).__name__)
+@pytest.mark.parametrize('where', ['transcript', 'session file'])
+async def test_the_restore_wraps_the_named_errors(tmp_path: Path, error: Exception, where: str) -> None:
+    """clients D11: S3's, AWS's, the network's and the disk's failures become RestoreError, a StorageError, with
+    the files written before."""
+    from shibui_runtime.factory.worker.storage import RestoreError
+
+    source = uuid4()
+    file_key = f'{c.session_dir_prefix(source)}tool-results/r1.txt'
+    key = c.session_key(source) if where == 'transcript' else file_key
+    s3 = RaisingS3({c.session_key(source): b'{"type":"user"}\n', file_key: b'out'}, key, error)
+    proj = tmp_path / 'projects' / 'p'
+    with pytest.raises(RestoreError, match=f'downloading s3://bucket/{key}: ') as raised:
+        await Storage(s3, 'bucket').restore_session(source, proj)
+    assert raised.value.__cause__ is error
+    assert raised.value.written == ([] if where == 'transcript' else [proj / f'{source}.jsonl'])
+
+
+@pytest.mark.parametrize('where', ['transcript', 'session file'])
+async def test_the_restore_does_not_wrap_a_bug(tmp_path: Path, where: str) -> None:
+    """clients D11: any other exception escapes as it is: no catch-all hides a bug."""
+    source = uuid4()
+    file_key = f'{c.session_dir_prefix(source)}tool-results/r1.txt'
+    key = c.session_key(source) if where == 'transcript' else file_key
+    s3 = RaisingS3({c.session_key(source): b'{"type":"user"}\n', file_key: b'out'}, key, ValueError('a bug'))
+    with pytest.raises(ValueError, match='a bug'):
+        await Storage(s3, 'bucket').restore_session(source, tmp_path / 'projects' / 'p')
+
+
 async def test_after_a_fork_only_the_jobs_own_session_is_uploaded(tmp_path: Path) -> None:
     """R20: never the source session."""
     source, copy = uuid4(), uuid4()
