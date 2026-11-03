@@ -39,6 +39,17 @@ both are HTTP and SSE clients of the API and run on the host. They replace M1's 
 - **D10** (M3) `srt submit --playbook` names a playbook, and `--template` means `job`; in the TUI `#<repo>/<playbook>`
   names one and `#<repo>` alone names none, so the API's default applies ([api](api.md) R4); `/go` is `/approve`; `srt
   show` and the detail pane list the decisions (proposed with this spec; Christian, Nov 3 2026).
+- **D11** `srt session pull`'s failures end with one line `srt: <what>` on stderr, nothing on stdout, and a code of
+  their own (R4), so a script tells them from usage errors and the API's codes: 9 when the bucket holds no transcript
+  for the session, 10 when S3 or AWS fails (the profile missing, no or expired credentials, access denied, a bucket
+  that doesn't answer, the network, a local write under `~/.claude/projects/`). The bucket is checked first (HeadBucket,
+  as [worker](worker.md) R2's check), so a 404 on the transcript after it means the session isn't there; that message
+  names `s3://<bucket>/<key>` and points at `srt show`, which lists the session each job reported. The restore wraps
+  its failures of S3, AWS, the network and the disk (botocore's `BotoCoreError` and `ClientError`, boto3's
+  `Boto3Error`, s3transfer's `S3DownloadFailedError`, `OSError`) in `StorageError`, and nothing else, so a bug still
+  shows; a missing transcript stays `MissingObjectError`, and the worker's outcomes ([worker](worker.md) R12) are
+  unchanged. A pull that fails after writing files leaves them and says it is incomplete and that running it again
+  overwrites them (Christian, Nov 3 2026).
 
 ## Requirements
 
@@ -79,7 +90,8 @@ both are HTTP and SSE clients of the API and run on the host. They replace M1's 
     orchestrator refused ([orchestrator](orchestrator.md) R6a) ends with 1 and says so; a reply that has neither after
     that time ends with 4, saying it may still run (the orchestrator may be down).
   - `srt queues`: [api](api.md) R14.
-  - `srt session pull <session id> <repo>`: as the dev tool's (worker R26), with the profile `richter` (D2).
+  - `srt session pull <session id> <repo>`: as the dev tool's (worker R26), with the profile `richter` (D2); its
+    failures end with R4's 9 and 10 (D11).
   - `srt tui`: R5.
   - (M3) `srt replay <id>... [--playbooks <dir>] [--model <model>]`: R12.
 - **R3** An `<id>` is a full ID or a unique prefix ([store](store.md) D2); a prefix that matches no task, or several,
@@ -88,7 +100,8 @@ both are HTTP and SSE clients of the API and run on the host. They replace M1's 
   with the reason (an answer from 400 to 499, or R2's refused reply); 2 a usage error; 3 the API doesn't answer, or
   answers 500 or above (it is there but fails, without its database for example); 4 `reply --follow`'s reply not
   taken in time (R2); for a command that follows (D7): 5 the task `failed`, 6 `cancelled`, 7 `waiting`; M3: 8
-  `srt replay` found a decision whose action or template changed.
+  `srt replay` found a decision whose action or template changed; 9 `srt session pull` found no transcript for the
+  session in the bucket, 10 it failed on S3 or AWS (D11).
 
 ### The TUI
 
@@ -154,7 +167,11 @@ both are HTTP and SSE clients of the API and run on the host. They replace M1's 
 Offline, in CI, with a fake API (httpx's mock transport):
 
 - **A1** Each `srt` command's requests, output and exit code, each final state's code included (D7); prefix
-  resolution (R3).
+  resolution (R3). `session pull`'s failures (D11), each one `srt:` line, no traceback, nothing on stdout: a missing
+  transcript 9; a bucket that doesn't answer, the profile missing, no credentials (found by the HeadBucket),
+  credentials that fail while the client is built (a failing `credential_process`), a failing listing (the transcript
+  stays, the pull called incomplete), a failing session file and a local write error 10. The restore wraps only D11's
+  error classes; a missing transcript is still `session_restore` in a job, a failing listing or file `setup`.
 - **A2** `follow`: a stream with `state`, deltas and status events prints as expected; a gap in `seq` is named; it ends
   when the task leaves `running`, and `reply --follow` doesn't end at a first `state` of `done`, waits for its message's
   job, ends with 1 on a refused reply and with 4 after 30 seconds without either; after a dropped connection it

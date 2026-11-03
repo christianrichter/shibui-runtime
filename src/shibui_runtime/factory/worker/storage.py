@@ -27,6 +27,26 @@ class MissingObjectError(StorageError):
     pass
 
 
+class RestoreError(StorageError):
+    """R12, clients D11: the restore failed on S3 or on the disk; `written` are the files it wrote before, left in
+    place."""
+
+    def __init__(self, message: str, written: list[Path]) -> None:
+        super().__init__(message)
+        self.written = written
+
+
+def _s3_errors() -> tuple[type[Exception], ...]:
+    """clients D11: what a download or a listing raises for S3, AWS, the network or the disk, and nothing else, so a bug
+    is not taken for a failing S3. Imported here: a slow import, only where S3 is used."""
+    from boto3.exceptions import Boto3Error
+    from botocore.exceptions import BotoCoreError
+    from botocore.exceptions import ClientError
+    from s3transfer.exceptions import S3DownloadFailedError
+
+    return BotoCoreError, ClientError, Boto3Error, S3DownloadFailedError, OSError
+
+
 def s3_client(region: str, profile: str | None = None) -> Any:
     import boto3  # a slow import, only where S3 is used
     from botocore.config import Config
@@ -87,25 +107,35 @@ class Storage:
     async def restore_session(self, session_id: UUID, project_dir: Path) -> list[Path]:
         """R12: the transcript and every object under the session's directory, into `project_dir`.
 
-        A missing transcript raises MissingObjectError (`session_restore`). Returns the files written.
+        A missing transcript raises MissingObjectError (`session_restore`). Any other failure of S3, AWS or the disk
+        raises RestoreError with the files written before it (clients D11); anything else, a bug, is not wrapped.
+        Returns the files written.
         """
+        errors = _s3_errors()
         transcript = project_dir / f'{session_id}.jsonl'
         try:
             await self._download(session_key(session_id), transcript)
-        except Exception as e:
+        except errors as e:
             if _is_missing(e):
                 raise MissingObjectError(f's3://{self.bucket}/{session_key(session_id)} does not exist') from e
-            raise StorageError(f'downloading s3://{self.bucket}/{session_key(session_id)}: {e}') from e
+            raise RestoreError(f'downloading s3://{self.bucket}/{session_key(session_id)}: {e}', []) from e
         written = [transcript]
         prefix = session_dir_prefix(session_id)
         session_dir = (project_dir / str(session_id)).resolve()
-        for key in await self._list(prefix):
+        try:
+            keys = await self._list(prefix)
+        except errors as e:
+            raise RestoreError(f'listing s3://{self.bucket}/{prefix}: {e}', list(written)) from e
+        for key in keys:
             relative = key[len(prefix) :]
             path = (session_dir / relative).resolve()
             if not relative or key.endswith('/') or not path.is_relative_to(session_dir):
                 log.warning('skipping s3://%s/%s: not a file under the session directory', self.bucket, key)
                 continue
-            await self._download(key, path)
+            try:
+                await self._download(key, path)
+            except errors as e:
+                raise RestoreError(f'downloading s3://{self.bucket}/{key}: {e}', list(written)) from e
             written.append(path)
         return written
 

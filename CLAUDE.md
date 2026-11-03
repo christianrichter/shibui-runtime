@@ -157,7 +157,8 @@ FACTORY_S3_BUCKET=shibui-factory-dev srt session pull <session id> <repo>   # th
   checks against the guards (orchestrator R30 to R35); every call is in the task's decisions (`srt show`, `GET
   /tasks/{id}/decisions`). An approval counts for the job the question names (`/approve approves <template> job
   <8 hex>`). `srt` exits 0 for done, 5 failed, 6 cancelled, 7 waiting when it follows a task, 8 when `srt replay`
-  found a changed decision (clients D7, R4).
+  found a changed decision, 9 when `srt session pull` finds no transcript in the bucket, 10 when it fails on S3 or AWS
+  (clients D7, R4, D11).
 - `session pull` downloads a transcript to `~/.claude/projects/<project dir>/` with the host's AWS profile `richter`,
   so `claude -r <session id>` opens it in `/home/richter/work/shibui/<repo>`. A job's artifacts (`prompt.md`,
   `context.json`, `result.json`, `stderr.log`, `stream.jsonl`) are in the bucket under `artifacts/<task id>/<job id>/`,

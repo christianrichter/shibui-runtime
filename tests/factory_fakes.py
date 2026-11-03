@@ -21,6 +21,7 @@ from typing import Any
 from uuid import UUID
 from uuid import uuid4
 
+from botocore.exceptions import ClientError
 from pydantic import BaseModel
 
 from shibui_runtime.factory import contracts as c
@@ -161,10 +162,16 @@ class FakeBroker:
 # --- S3 ---
 
 
-class FakeS3Error(Exception):
+class FakeS3Error(ClientError):
+    """What boto3's client raises for an S3 error answer (clients D11: the restore wraps ClientError), with a short
+    text."""
+
     def __init__(self, code: str) -> None:
-        super().__init__(f'An error occurred ({code})')
-        self.response = {'Error': {'Code': code}}
+        super().__init__({'Error': {'Code': code}}, 'FakeS3')
+        self.code = code
+
+    def __str__(self) -> str:
+        return f'An error occurred ({self.code})'
 
 
 class FakeS3:
@@ -173,6 +180,7 @@ class FakeS3:
     def __init__(self, objects: Mapping[str, bytes] | None = None) -> None:
         self.objects: dict[str, bytes] = dict(objects or {})
         self.head_fails = False
+        self.list_fails = False  # every listing fails with a 500
         self.failing_uploads: set[str] = set()
         self.failing_downloads: set[str] = set()  # keys whose download fails with a 500
         self.calls: list[tuple[str, ...]] = []
@@ -199,6 +207,8 @@ class FakeS3:
 
     def list_objects_v2(self, Bucket: str, Prefix: str, ContinuationToken: str | None = None) -> dict:  # noqa: N803
         self.calls.append(('list_objects_v2', Prefix))
+        if self.list_fails:
+            raise FakeS3Error('500')
         keys = sorted(k for k in self.objects if k.startswith(Prefix))
         return {'Contents': [{'Key': k} for k in keys], 'IsTruncated': False}
 

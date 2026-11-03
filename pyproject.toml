@@ -98,7 +98,17 @@ explicit_package_bases = true
 exclude = ["build/", "dist/"]
 
 [[tool.mypy.overrides]]
-module = ["aio_pika.*", "aiormq.*", "pamqp.*", "boto3.*", "botocore.*", "jsonschema.*", "asyncpg.*", "yaml.*"]
+module = [
+    "aio_pika.*",
+    "aiormq.*",
+    "pamqp.*",
+    "boto3.*",
+    "botocore.*",
+    "s3transfer.*",
+    "jsonschema.*",
+    "asyncpg.*",
+    "yaml.*",
+]
 ignore_missing_imports = true
 
 # Pytest configuration

@@ -428,6 +428,162 @@ async def test_session_pull(fake: FakeApi, monkeypatch: pytest.MonkeyPatch, tmp_
     assert f'claude -r {SESSION}' in out
 
 
+PULL_BUCKET = 'shibui-factory-dev'
+PULL_DIR = '-home-richter-work-shibui-runtime'
+
+
+async def failed_pull(
+    fake: FakeApi, monkeypatch: pytest.MonkeyPatch, tmp_path: Any, s3: Any = None, error: Exception | None = None
+) -> tuple[int, str]:
+    """clients D11: `session pull` with the client factory answering `s3` or raising `error`; its failure is one `srt:`
+    line on stderr, no traceback, nothing on stdout (D7)."""
+    from shibui_runtime.factory.worker import storage
+
+    def client(region: str, profile: str | None = None) -> Any:
+        if error is not None:
+            raise error
+        return s3
+
+    monkeypatch.setattr(storage, 's3_client', client)
+    monkeypatch.setenv('HOME', str(tmp_path))
+    code, out, err = await srt(fake, 'session', 'pull', str(SESSION), 'runtime', '--bucket', PULL_BUCKET)
+    assert out == ''
+    assert err.startswith('srt: ')
+    assert err.endswith('\n')
+    assert err.count('\n') == 1
+    assert 'Traceback' not in err
+    return code, err
+
+
+async def test_session_pull_of_a_missing_transcript_exits_9(
+    fake: FakeApi, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    """clients R4, D11: the bucket answers, the transcript isn't in it."""
+    from tests.factory_fakes import FakeS3
+
+    code, err = await failed_pull(fake, monkeypatch, tmp_path, s3=FakeS3())
+    assert code == 9
+    assert f'session {SESSION} is not in s3://{PULL_BUCKET}/{c.session_key(SESSION)}' in err
+    assert 'srt show' in err
+
+
+@pytest.mark.parametrize('answer', ['403', '404'])
+async def test_session_pull_with_a_bucket_that_does_not_answer_exits_10(
+    fake: FakeApi, monkeypatch: pytest.MonkeyPatch, tmp_path: Any, answer: str
+) -> None:
+    """clients R4, D11: HeadBucket first, so a missing bucket's 404 isn't read as a missing session."""
+    from tests.factory_fakes import FakeS3
+    from tests.factory_fakes import FakeS3Error
+
+    s3 = FakeS3({c.session_key(SESSION): b'{"type":"user"}\n'})
+
+    def head_bucket(**kwargs: Any) -> dict:
+        s3.calls.append(('head_bucket', kwargs['Bucket']))
+        raise FakeS3Error(answer)
+
+    s3.head_bucket = head_bucket  # type: ignore[method-assign]
+    code, err = await failed_pull(fake, monkeypatch, tmp_path, s3=s3)
+    assert code == 10
+    assert f'bucket {PULL_BUCKET} does not answer' in err
+    assert f'({answer})' in err
+    assert 'the AWS profile richter' in err
+    assert s3.calls == [('head_bucket', PULL_BUCKET)]
+
+
+async def test_session_pull_without_the_profile_exits_10(
+    fake: FakeApi, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    """clients R4, D11: boto3.Session raises ProfileNotFound before any call."""
+    from botocore.exceptions import ProfileNotFound
+
+    code, err = await failed_pull(fake, monkeypatch, tmp_path, error=ProfileNotFound(profile='richter'))
+    assert code == 10
+    assert 'srt: the AWS profile richter: ' in err
+    assert 'could not be found' in err
+
+
+async def test_session_pull_without_credentials_exits_10(
+    fake: FakeApi, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    """clients R4, D11: no credentials. boto3 builds the client without them and finds out on the first call, the
+    HeadBucket."""
+    from botocore.exceptions import NoCredentialsError
+
+    from tests.factory_fakes import FakeS3
+
+    s3 = FakeS3({c.session_key(SESSION): b'{"type":"user"}\n'})
+
+    def head_bucket(**kwargs: Any) -> dict:
+        raise NoCredentialsError()
+
+    s3.head_bucket = head_bucket  # type: ignore[method-assign]
+    code, err = await failed_pull(fake, monkeypatch, tmp_path, s3=s3)
+    assert code == 10
+    assert 'Unable to locate credentials' in err
+    assert 'the AWS profile richter' in err
+
+
+async def test_session_pull_with_failing_credentials_exits_10(
+    fake: FakeApi, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    """clients R4, D11 (a BotoCoreError other than ProfileNotFound while the client is built): a profile whose
+    `credential_process` fails, which boto3 runs when it builds the client, raising CredentialRetrievalError."""
+    from botocore.exceptions import CredentialRetrievalError
+
+    error = CredentialRetrievalError(provider='custom-process', error_msg='the process exited 1')
+    code, err = await failed_pull(fake, monkeypatch, tmp_path, error=error)
+    assert code == 10
+    assert 'srt: the AWS profile richter: Error when retrieving credentials from custom-process' in err
+
+
+async def test_session_pull_with_a_failing_listing_exits_10_and_keeps_the_transcript(
+    fake: FakeApi, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    """clients R4, D11: a pull that fails after writing files leaves them and says so."""
+    from tests.factory_fakes import FakeS3
+
+    s3 = FakeS3({c.session_key(SESSION): b'{"type":"user"}\n'})
+    s3.list_fails = True
+    code, err = await failed_pull(fake, monkeypatch, tmp_path, s3=s3)
+    assert code == 10
+    assert f'listing s3://{PULL_BUCKET}/{c.session_dir_prefix(SESSION)}' in err
+    assert f'the pull of session {SESSION} is incomplete (1 file(s) written under' in err
+    assert 'running it again overwrites them' in err
+    path = tmp_path / '.claude' / 'projects' / PULL_DIR / f'{SESSION}.jsonl'
+    assert path.read_text() == '{"type":"user"}\n'
+
+
+async def test_session_pull_with_a_failing_session_file_exits_10(
+    fake: FakeApi, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    """clients R4, D11: a file under the session's directory that fails to download."""
+    from tests.factory_fakes import FakeS3
+
+    key = f'{c.session_dir_prefix(SESSION)}subagents/agent-1.jsonl'
+    s3 = FakeS3({c.session_key(SESSION): b'{"type":"user"}\n', key: b'{}\n'})
+    s3.failing_downloads.add(key)
+    code, err = await failed_pull(fake, monkeypatch, tmp_path, s3=s3)
+    assert code == 10
+    assert f'downloading s3://{PULL_BUCKET}/{key}: ' in err
+    assert 'incomplete' in err
+
+
+async def test_session_pull_with_a_local_write_error_exits_10(
+    fake: FakeApi, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    """clients R4, D11: writing under ~/.claude/projects/ fails (a file where the project directory goes, which fails
+    for root too); nothing was written, so the pull isn't called incomplete."""
+    from tests.factory_fakes import FakeS3
+
+    (tmp_path / '.claude' / 'projects').mkdir(parents=True)
+    (tmp_path / '.claude' / 'projects' / PULL_DIR).write_text('not a directory')
+    s3 = FakeS3({c.session_key(SESSION): b'{"type":"user"}\n'})
+    code, err = await failed_pull(fake, monkeypatch, tmp_path, s3=s3)
+    assert code == 10
+    assert f'downloading s3://{PULL_BUCKET}/{c.session_key(SESSION)}: ' in err
+    assert 'incomplete' not in err
+
+
 # --- A2: following a task ---
 
 

@@ -13,7 +13,8 @@
 
 Exit codes (R4): 0 done; 1 the API or the orchestrator refused; 2 a usage error; 3 the API doesn't answer, or answers
 500 or above; 4 a reply not taken within 180 seconds; for a command that follows a task: 5 failed, 6 cancelled,
-7 waiting; 8 `srt replay` found a decision whose action or template changed.
+7 waiting; 8 `srt replay` found a decision whose action or template changed; 9 `srt session pull` found no transcript
+for the session in the bucket, 10 it failed on S3 or AWS (D11).
 """
 
 from __future__ import annotations
@@ -55,6 +56,8 @@ EXIT_REFUSED = 1
 EXIT_USAGE = 2
 EXIT_UNAVAILABLE = 3
 EXIT_NOT_TAKEN = 4
+EXIT_NOT_IN_S3 = 9  # clients R4, D11: `session pull` found no transcript for the session in the bucket
+EXIT_S3 = 10  # clients R4, D11: `session pull` failed on S3 or AWS (or writing under ~/.claude/projects/)
 REPLY_WAIT_S = 180.0  # R2 (M3): `reply --follow` waits up to 180 s for its message to be taken
 TEMPLATE_PLAYBOOK = 'job'  # clients D10: `--template` means the playbook that runs a task's job template
 AWS_PROFILE = 'richter'  # clients D2: the host's profile, not the workers' identity
@@ -64,6 +67,14 @@ STATES = ('running', 'waiting', 'done', 'failed', 'cancelled')
 
 class UsageError(Exception):
     pass
+
+
+class PullError(Exception):
+    """clients D11: `session pull`'s failure, with its exit code (R4: 9 or 10) and its one line."""
+
+    def __init__(self, code: int, message: str) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 def age(created_at: str) -> str:
@@ -218,8 +229,15 @@ class Cli:
             raise UsageError(str(e)) from e
 
     async def session_pull(self, args: argparse.Namespace) -> int:
-        """worker R26's, unchanged: the transcript where `claude -r <id>` finds it on the host (clients D2)."""
+        """worker R26's: the transcript where `claude -r <id>` finds it on the host (clients D2). A failure is one line
+        and R4's 9 (no transcript in the bucket) or 10 (S3 or AWS failed), D11: the bucket is checked first, so a 404
+        after it means the session isn't there; a partial pull leaves its files and says so."""
+        from botocore.exceptions import BotoCoreError
+
+        from shibui_runtime.factory.worker.storage import MissingObjectError
+        from shibui_runtime.factory.worker.storage import RestoreError
         from shibui_runtime.factory.worker.storage import Storage
+        from shibui_runtime.factory.worker.storage import StorageError
         from shibui_runtime.factory.worker.storage import s3_client
 
         if not args.bucket:
@@ -229,8 +247,32 @@ class Cli:
         except ValueError as e:
             raise UsageError(f'not a session ID: {args.session_id}') from e
         project_dir = Path.home() / '.claude' / 'projects' / c.project_dir_name(f'{WORK_ROOT}/{args.repo}')
-        storage = Storage(s3_client(args.region, profile=args.profile), args.bucket)
-        for path in await storage.restore_session(session_id, project_dir):
+        try:
+            client = s3_client(args.region, profile=args.profile)
+        except BotoCoreError as e:  # D11: ProfileNotFound, or another failure building the client
+            raise PullError(EXIT_S3, f'the AWS profile {args.profile}: {e}') from e
+        storage = Storage(client, args.bucket)
+        try:
+            await storage.check()  # D11: HeadBucket, as worker R2's check
+        except StorageError as e:
+            raise PullError(EXIT_S3, f'{e} (the AWS profile {args.profile})') from e
+        try:
+            written = await storage.restore_session(session_id, project_dir)
+        except MissingObjectError as e:
+            raise PullError(
+                EXIT_NOT_IN_S3,
+                f'session {session_id} is not in s3://{args.bucket}/{c.session_key(session_id)}; '
+                f'`srt show <task>` lists the session each job reported',
+            ) from e
+        except StorageError as e:
+            message = str(e)
+            if isinstance(e, RestoreError) and e.written:  # D11: nothing is deleted
+                message += (
+                    f'; the pull of session {session_id} is incomplete ({len(e.written)} file(s) written under '
+                    f'{project_dir} stay; running it again overwrites them)'
+                )
+            raise PullError(EXIT_S3, message) from e
+        for path in written:
             self.say(str(path))
         self.say(f'open it with: cd {WORK_ROOT}/{args.repo} && claude -r {session_id}')
         return EXIT_OK
@@ -346,6 +388,9 @@ async def run(
     except ApiUnavailableError as e:
         err.write(f'srt: {e}\n')
         return EXIT_UNAVAILABLE
+    except PullError as e:  # clients D11: only `session pull` raises it
+        err.write(f'srt: {e}\n')
+        return e.code
     finally:
         if api is None:
             await client.close()
