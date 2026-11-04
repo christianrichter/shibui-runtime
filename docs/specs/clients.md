@@ -5,7 +5,8 @@
   !67 the same day). The draft of that day was checked by a fresh session, its findings fixed. M3's part (D9, D10, R12,
   and the requirements marked "M3") implemented, Nov 3 2026 (the code with !71; I4 with !73 the same day). The TUI's
   workers and its poll kept off its panes once it shuts down (R6, A3), Nov 4 2026. `srt replay` cutting a stored
-  input's first prompt as the orchestrator does (R12, [orchestrator](orchestrator.md) D31), Nov 4 2026.
+  input's first prompt as the orchestrator does (R12, [orchestrator](orchestrator.md) D31), Nov 4 2026. The TUI
+  stopping its own work when it begins to quit (D12; R6 and A3 changed), Nov 4 2026.
 - **Code:** `src/shibui_runtime/factory/client/`: `srt` (the console script in `pyproject.toml`), the TUI, whose input
   widget and display helpers are ported from `945bbc7:src/shibui_runtime/client/tui/` (`widgets.py`, `format.py`), and
   the default template (M2; the `question` playbook replaces it in M3). They replace the dev tool,
@@ -52,6 +53,22 @@ both are HTTP and SSE clients of the API and run on the host. They replace M1's 
   shows; a missing transcript stays `MissingObjectError`, and the worker's outcomes ([worker](worker.md) R12) are
   unchanged. A pull that fails after writing files leaves them and says it is incomplete and that running it again
   overwrites them (Christian, Nov 3 2026).
+- **D12** The TUI stops its own work when it begins to quit, before Textual removes the screens: its poll timer
+  stopped, every worker of the App cancelled, and no new worker started from then on (Christian, Nov 4 2026). !77
+  kept late writes off the panes with a check in `_pane` alone, while `_stream_item` and `run_command` still started
+  workers after the shutdown had begun (!77's review, job f52a2c08, finding 1; its fix job 9dc9c70e left it as a
+  follow-up).
+  - The hook: `FactoryTui` overrides `App._shutdown`, calling its stop first and then Textual's. In Textual 8.2.8 `run`
+    ends the message loop, cancels the App's workers and stops its timers before it calls `_shutdown`; `run_test`
+    calls `_shutdown` directly, which removes the screens before the workers and the timers stop. The start of
+    `_shutdown` is the one point both pass before the screens go: `exit()` isn't on `run_test`'s path, and the App's
+    `on_unmount` comes after the screens are removed. Overriding a private method doesn't change Textual; uv.lock pins
+    8.2.8, and a test pins the order.
+  - One check, not one per call site: every worker the TUI starts (`poll_now`, `load_detail`, `follow`,
+    `run_command`) goes through a wrapper around Textual's `work` that starts none once the stop has run, which covers
+    `_stream_item`'s status branch, `select_task`, the end of `run_command` and the input's submission.
+  - The check in `_pane` stays as a second line, and `on_unmount` still cancels the workers, saves the history and
+    closes the API client.
 
 ## Requirements
 
@@ -115,7 +132,9 @@ both are HTTP and SSE clients of the API and run on the host. They replace M1's 
   opens when it is selected and closes when another one is. A dropped stream, one that never opened, or an answer of
   500 or above is opened again after 2 seconds, as R2's `follow` opens a dropped one. While its task is selected, the
   TUI's stream doesn't end at a final state; only the API's refusal (404: no such task) ends it. Quitting closes the
-  stream, and no worker or poll writes to a pane once the TUI shuts down.
+  stream. When the TUI begins to quit, before its screens are removed, it stops its poll timer, cancels its workers
+  and starts no new one (D12); no worker or poll writes to a pane from then on, and the pane check stays as a second
+  line once the TUI shuts down.
 - **R7** (M3) The input: `#<repo> <prompt>` starts a task of the API's default playbook (the TUI names none),
   `#<repo>/<playbook> <prompt>` one of that playbook (`#runtime/software-change …`); other text replies to the selected
   task; `/approve [<text>]`, its other name `/go [<text>]`, `/reject [<text>]`, `/cancel [<reason>]` and `/help`. The
@@ -183,7 +202,11 @@ Offline, in CI, with a fake API (httpx's mock transport):
 - **A3** The TUI: the ported helpers and widget; the input's parsing (`#<repo>`, the slash commands); the table from a
   `GET /tasks` answer (Textual's test pilot, offline); once the TUI has stopped, a `state` from the stream, the detail,
   a notice and the table's and the footer's polls write to no pane and raise nothing (R6,
-  `test_nothing_writes_to_a_pane_once_the_tui_has_stopped`).
+  `test_nothing_writes_to_a_pane_once_the_tui_has_stopped`). D12: the stop stops the poll timer (no poll after it)
+  and cancels the running workers; after it, inside `run_test` and after `run_test` has shut the app down, a status
+  event through `_stream_item` (`JobStatus` and `TaskStatus`), the return of a command whose API call finishes after
+  the quit (a submit and a reply) and `select_task` start no worker and write to no pane; `_shutdown` calls the stop
+  before the screens are removed.
 - **A4** The default template validates as [api](api.md) R4's template. M3: replaced by the `question` playbook's
   checks ([playbooks](playbooks.md) A1).
 - **A5** (M3) `submit`'s requests per playbook, with none (no `playbook` sent) and with `--template`; `--playbook` with

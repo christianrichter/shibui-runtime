@@ -918,6 +918,43 @@ def test_the_approvals_decide_when_the_router_asks_for_one(books: dict[str, Play
     assert 'without, `ask_user` whether Christian approves the plan' not in flat_prose  # the unconditional ask
 
 
+ONLY_ASKS = (
+    "After rule 1 and before rule 2, once the paragraph above doesn't fit: a reply that only asks a question and asks "
+    'for no change'
+)
+SETTLED = 'a reply that only asks a question was settled above, before rule 2'
+
+
+def test_a_reply_that_only_asks_is_answered_before_rule_2(books: dict[str, Playbook]) -> None:
+    """R18 (D26): a reply that only asks a question is answered from the input, or through an `ask` job, and the gate
+    is kept: the same `approve_job` again; a reply that mixes a question with a change follows the rules; rules 2, 3
+    and 5 point back to it, and rule 3 still starts a plan after any other reply."""
+    flat_prose = ' '.join(books['software-change'].prose.split())
+    assert flat_prose.count(ONLY_ASKS) == 1
+    end_task = flat_prose.index("After rule 1 and before rule 2: a reply, or a rejection's text, that asks to end")
+    start = flat_prose.index(ONLY_ASKS)
+    assert end_task < start < flat_prose.index('## 1.') < flat_prose.index('## 2.')
+    paragraph = flat_prose[start:].split('`research` and `ask` (rule 9)', 1)[0]
+    for part in (
+        "A rejection's or an approval's text, a reply that asks for a change or mixes a question with a change, and an "
+        "answer to a job's questions that also asks something follow the rules below as before",
+        "when the task's newest `question` message names a job (`approves_job_id`), every `ask_user` of this paragraph "
+        'names that same job as `approve_job`, so `/approve` and `/reject` still answer it; otherwise it names none.',
+        '- When the input holds the answer: `ask_user`, with the answer as your `question`, taken only from the input',
+        "- When the input doesn't hold the answer: `start_job ask`, with the question as `params.question` and as "
+        '`source_job` the job the question is about',
+        "when there is none, `ask_user`, saying that the input doesn't hold the answer.",
+        "At ask's limit or the task's limits (rule 7): `ask_user`, saying so.",
+        'no second `ask` for the same question',
+    ):
+        assert part in paragraph, part
+    for rule, following in (('2', '3'), ('3', '4'), ('5', '6')):
+        section = flat_prose.split(f'## {rule}.', 1)[1].split(f'## {following}.', 1)[0]
+        assert section.count(SETTLED) == 1, rule
+    rule3 = flat_prose.split('## 3.', 1)[1].split('## 4.', 1)[0]
+    assert 'before rule 2), or a rejection of a plan: `start_job plan`, with its text as notes.' in rule3
+
+
 def test_no_playbook_names_a_linear_issue() -> None:
     """Orchestrator R36's pattern (`GAM`, the factory's key) finds nothing in the playbooks, so a job that repeats its
     prompt's rule in an MR's text doesn't trip the MR guard."""
@@ -983,7 +1020,8 @@ READ_ONLY = c.ToolPolicy(
     disallowed_tools=('Edit', 'Write', 'NotebookEdit'),
     allowed_tools=('Bash(git log *)', 'Bash(git show *)', 'Bash(git diff *)', 'Bash(ls *)'),
 )
-SHAPE_PLAN = c.ToolPolicy(  # read-only plus (D24)
+SHAPE_PLAN = c.ToolPolicy(  # read-only plus (D24), without tokens (D27)
+    credentials=False,
     disallowed_tools=('Edit', 'Write', 'NotebookEdit'),
     allowed_tools=(
         'Bash(git log *)', 'Bash(git show *)', 'Bash(git diff *)', 'Bash(ls *)', 'Bash(grep *)', 'Bash(head *)',
@@ -1050,6 +1088,9 @@ def test_r16s_templates_exactly(books: dict[str, Playbook], template: str) -> No
     )
     assert t.tools == tools
     assert t.limits == c.Limits(timeout_s=timeout_s, max_turns=max_turns)
+    # D27: shape, plan and review run without tokens; implement, fix and report keep theirs to push and post, and
+    # research and ask keep the default
+    assert t.tools.credentials is (template not in ('shape', 'plan', 'review')), template
 
 
 def test_r15_and_r16s_front_matter(books: dict[str, Playbook]) -> None:
@@ -1772,6 +1813,33 @@ def test_shape_and_plan_say_how_to_read_new_and_resumed(books: dict[str, Playboo
         assert (job.resumes_job_id is not None, flat(job.spec.prompt).count(READ_LINE)) == (resumed, 1), job.template
         assert OLD_READ_LINE not in flat(job.spec.prompt), job.template
     assert REFERENCE not in (new_plan.spec.prompt or '')
+
+
+NO_TOKENS = 'This checkout is a fresh clone in a container, without GitLab or GitHub credentials;'
+
+
+def test_shape_and_plan_run_without_tokens(books: dict[str, Playbook]) -> None:
+    """R16, R17 (D27): shape's and plan's jobs, new and resumed, carry `credentials` false, and their new prompts say
+    once that the checkout has no credentials; the resumed ones don't change (their session saw the intro).
+    implement keeps its tokens, to push and open the MR."""
+    history = sc(books)
+    new_shape = history.render('shape')
+    shape = history.add('shape')
+    history.say('approval', 'Not yet.', approved=False, approves_job_id=shape.id)
+    resumed_shape = history.render('shape', trigger='rejection')
+    history.say('approval', 'Go.', approved=True, approves_job_id=shape.id)
+    new_plan = history.render('plan', trigger='approval')
+    plan = history.add('plan')
+    history.say('reply', 'Split step 2.')
+    resumed_plan = history.render('plan', trigger='reply')
+    for job, resumed in ((new_shape, False), (resumed_shape, True), (new_plan, False), (resumed_plan, True)):
+        assert job.spec.tools.credentials is False, job.template
+        assert (job.resumes_job_id is not None) == resumed, job.template
+        assert flat(job.spec.prompt).count(NO_TOKENS) == (0 if resumed else 1), job.template
+    history.say('approval', 'Go.', approved=True, approves_job_id=plan.id)
+    implement = history.render('implement', trigger='approval')
+    assert implement.spec.tools.credentials is True
+    assert 'without GitLab or GitHub credentials' not in flat(implement.spec.prompt)
 
 
 # --- A5: the version (R6) ---

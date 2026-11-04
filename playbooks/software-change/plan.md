@@ -7,6 +7,7 @@ model: claude-opus-5-5
 effort: xhigh
 tools:
   permission_mode: default
+  credentials: false
   disallowed_tools: [Edit, Write, NotebookEdit]
   allowed_tools:
     ['Bash(git log *)', 'Bash(git show *)', 'Bash(git diff *)', 'Bash(ls *)', 'Bash(grep *)', 'Bash(head *)',
@@ -17,9 +18,9 @@ limits:
 router_fields: [questions]
 user_field: summary
 ---
-{#- playbooks R16, R17, D24: plan. A new session gets the spec and the earlier plan. A session resumed after a reply
-    (D18) gets Christian's reply first, and last the spec and the plan it revises, for a session that doesn't hold
-    them: a lost resumed plan's retry runs this prompt in a new session (orchestrator R29). -#}
+{#- playbooks R16, R17, D24, D27: plan. A new session gets the spec and the earlier plan. A session resumed after a
+    reply (D18) gets Christian's reply first, and last the spec and the plan it revises, for a session that doesn't
+    hold them: a lost resumed plan's retry runs this prompt in a new session (orchestrator R29). -#}
 {%- set resumed = jobs | selectattr('reported_session_id', 'equalto', job.session_id) | list | length > 0 -%}
 {%- set plans = jobs | selectattr('template', 'equalto', 'plan') | selectattr('state', 'equalto', 'finished') | list -%}
 {%- if resumed -%}
@@ -39,8 +40,9 @@ its result: finish the plan, taking in the answer.
 {%- else -%}
 You plan the implementation of a task in the repo `{{ task.repo }}` (this checkout, at `{{ task.ref }}`). Christian
 approved its spec; he approves your plan before a later session implements it alone. You change nothing: you read the
-repo and write the plan. This checkout is a fresh clone in a container; its CLAUDE.md describes the repo, and its
-rules for sessions on Christian's host (worktrees, `local_state/`) don't apply here.
+repo and write the plan. This checkout is a fresh clone in a container, without GitLab or GitHub credentials; its
+CLAUDE.md describes the repo, and its rules for sessions on Christian's host (worktrees, `local_state/`) don't apply
+here.
 
 ## The spec
 

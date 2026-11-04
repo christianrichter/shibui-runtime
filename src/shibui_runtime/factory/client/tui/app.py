@@ -6,12 +6,16 @@ replies, approves, rejects and cancels."""
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import re
+from collections.abc import Callable
+from collections.abc import Coroutine
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from typing import ClassVar
+from typing import Concatenate
 from typing import Literal
 from uuid import UUID
 
@@ -21,10 +25,12 @@ from textual import work
 from textual.app import App
 from textual.app import ComposeResult
 from textual.binding import BindingType
+from textual.timer import Timer
 from textual.widget import Widget
 from textual.widgets import DataTable
 from textual.widgets import RichLog
 from textual.widgets import Static
+from textual.worker import Worker
 
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.client.api import ApiClient
@@ -132,6 +138,28 @@ def save_history(path: Path, entries: list[str]) -> None:
         pass
 
 
+type _TuiMethod[**P] = Callable[Concatenate[FactoryTui, P], Coroutine[Any, Any, None]]
+type _Starter[**P] = Callable[Concatenate[FactoryTui, P], Worker[None] | None]
+
+
+def _work[**P](*, group: str, exclusive: bool = False) -> Callable[[_TuiMethod[P]], _Starter[P]]:
+    """clients R6 (D12): Textual's `work`, behind the one check every worker of the TUI passes: once the TUI has begun
+    to quit (`FactoryTui.stop_work`), the method starts no worker and returns None."""
+
+    def decorator(method: _TuiMethod[P]) -> _Starter[P]:
+        starter = work(method, group=group, exclusive=exclusive)
+
+        @functools.wraps(method)
+        def start(self: FactoryTui, *args: P.args, **kwargs: P.kwargs) -> Worker[None] | None:
+            if self._stopping:
+                return None
+            return starter(self, *args, **kwargs)
+
+        return start
+
+    return decorator
+
+
 class FactoryTui(App[None]):
     """clients R5: the task table, the selected task's stream and detail, the queue depths, the input.
 
@@ -201,6 +229,8 @@ class FactoryTui(App[None]):
         self._shown_rows: list[tuple[str, ...]] = []
         self._queues_text = ''
         self._poll_error = ''
+        self._stopping = False  # set by stop_work when the TUI begins to quit (R6, D12)
+        self._poll_timer: Timer | None = None
 
     def compose(self) -> ComposeResult:
         yield DataTable(id='tasks', cursor_type='row')
@@ -219,7 +249,8 @@ class FactoryTui(App[None]):
         self.writer = StreamWriter(_PaneLog(self, '#stream'))
         for line in HELP_LINES:
             self.notice(line)
-        self.set_interval(self.poll_s, self.poll)
+        if not self._stopping:
+            self._poll_timer = self.set_interval(self.poll_s, self.poll)
         self.poll_now()
 
     async def on_unmount(self) -> None:
@@ -227,12 +258,30 @@ class FactoryTui(App[None]):
         save_history(self.history_file, self.input_history)
         await self.api.close()
 
+    def stop_work(self) -> None:
+        """clients R6 (D12): when the TUI begins to quit, its own work stops: the poll timer stopped, every worker of
+        the App cancelled, and from then on no new worker started (`_work`) and no pane written (`_pane`).
+        Idempotent."""
+        self._stopping = True
+        if self._poll_timer is not None:
+            self._poll_timer.stop()
+        self.workers.cancel_all()
+
+    async def _shutdown(self) -> None:
+        """clients D12: the TUI's work stops first, then Textual's shutdown runs. In Textual 8.2.8 (uv.lock pins it)
+        `run` ends the message loop, cancels the App's workers and stops its timers before it calls `_shutdown`, but
+        `run_test` calls `_shutdown` directly, which removes the screens before the workers and the timers stop. The
+        start of `_shutdown` is the one point both pass before the screens go: `exit()` isn't on `run_test`'s path,
+        and the App's `on_unmount` comes after the screens are removed. A test pins the order."""
+        self.stop_work()
+        await super()._shutdown()
+
     def _pane[W: Widget](self, selector: str, kind: type[W]) -> W | None:
-        """A pane to write to, or none once the TUI has stopped running (clients R6): every write of a worker, of the
-        poll's timer and of the stream goes through here. Textual's `_shutdown` (8.2.8) sets `is_running` False before
-        it removes the screens, and under `run_test` it cancels the App's workers and stops its timer only after that,
-        so a write that comes then would find no pane."""
-        if not self.is_running:
+        """A pane to write to, or none once the TUI has begun to quit or stopped running (clients R6): every write of a
+        worker, of the poll's timer and of the stream goes through here. `stop_work` comes first (D12); the check of
+        `is_running` stays as a second line: Textual's `_shutdown` (8.2.8) sets it False before it removes the
+        screens, so a write that comes then finds no pane."""
+        if self._stopping or not self.is_running:
             return None
         return self.query_one(selector, kind)
 
@@ -243,7 +292,7 @@ class FactoryTui(App[None]):
         await self.refresh_tasks()
         await self.refresh_queues()
 
-    @work(group='poll')
+    @_work(group='poll')
     async def poll_now(self) -> None:
         """A poll out of turn: at the start, after a status event and after a command."""
         await self.poll()
@@ -325,7 +374,7 @@ class FactoryTui(App[None]):
             self.show_tasks(list(self.task_rows.values()))
         self.load_detail(task_id)
 
-    @work(group='detail', exclusive=True)
+    @_work(group='detail', exclusive=True)
     async def load_detail(self, task_id: UUID) -> None:
         try:
             task = await self.api.task(task_id)
@@ -355,7 +404,7 @@ class FactoryTui(App[None]):
         if detail is not None:
             detail.write(line)
 
-    @work(group='stream', exclusive=True)
+    @_work(group='stream', exclusive=True)
     async def follow(self, task_id: UUID) -> None:
         """clients R6: the stream as R2's `follow` reads it (follow.follow), not ending at a task's final state: a
         `state` shows its summary and the detail, the deltas go inline, a gap is named; `overflow`, a dropped stream,
@@ -423,7 +472,7 @@ class FactoryTui(App[None]):
         event.text_area.cmd_history_index = len(self.input_history)
         self.run_command(parse_input(line))
 
-    @work(group='command')
+    @_work(group='command')
     async def run_command(self, command: Command) -> None:
         """A line of input, sent with `source` `tui` (the ApiClient's); the API's refusals show in the detail pane."""
         if command.kind == 'empty':
@@ -478,7 +527,7 @@ class FactoryTui(App[None]):
 
 class _PaneLog:
     """The stream pane as the StreamWriter writes to it (clients R6): its RichLog looked up at each write, through
-    `FactoryTui._pane`, so nothing is written once the TUI has stopped running."""
+    `FactoryTui._pane`, so nothing is written once the TUI has begun to quit (D12)."""
 
     def __init__(self, app: FactoryTui, selector: str) -> None:
         self.app = app

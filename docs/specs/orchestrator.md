@@ -9,7 +9,9 @@
   and a fork on Haiku done (I21, Nov 4 2026). A job rendered with its decision's trigger, so that plan resumes its
   session after a reply ([playbooks](playbooks.md) D18; R31 and R33 changed), implemented, Nov 4 2026; its hand run
   with a software-change task on the host still to be done. The router's input holding the task's text once, its
-  first prompt cut (D31; R31 and D27 changed), implemented, Nov 4 2026.
+  first prompt cut (D31; R31 and D27 changed), implemented, Nov 4 2026. A9 covers the path of a reply that only asks
+  a question through the guards as they are ([playbooks](playbooks.md) D26; no orchestrator, router or guard code
+  changed), Nov 4 2026.
 - **Code:** `src/shibui_runtime/factory/orchestrator/` (`python -m shibui_runtime.factory.orchestrator`), and from M3
   `src/shibui_runtime/factory/router/` (the router's call, its prompt's frame, the guards; shared with `srt replay`).
   The store: [store.md](store.md); the contracts: [contracts.md](contracts.md); the worker: [worker.md](worker.md); the
@@ -664,7 +666,10 @@ returns a decision a test sets, as the worker's tests stub Claude Code) and `git
   no job of `after`: refused; an approval to a task whose pin failed: refused. The trigger a job renders with (R33.5,
   [playbooks](playbooks.md) R9, D18): a reply's decision starts a plan that resumes the newest plan's session, a
   rejection's decision one with a new session, and a trigger of a kind the mapping doesn't know renders a new session
-  for a template with `on`.
+  for a template with `on`. A reply that only asks a question ([playbooks](playbooks.md) R18, D26), through the guards
+  as they are: while the task waits on the plan's approval, the reply's `ask_user` naming the same plan as
+  `approve_job` passes guard 2, its question message names the plan, and `/approve` then starts implement; the same
+  with an `ask` job forking the plan in between.
 - **A10** R29: `fresh` and `resume` retries' specs and rows; attempt 2 lost goes to the router; a message of attempt 1
   after the retry is `stale_attempt`; `retry: none` goes to the router.
 - **A11** R10 and R12: the cancel's `TaskStatus`; a `started` of a cancelled task's job repeats it with the next `seq`;

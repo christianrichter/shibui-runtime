@@ -7,6 +7,7 @@ model: claude-opus-5-5
 effort: high
 tools:
   permission_mode: default
+  credentials: false
   disallowed_tools: [Edit, Write, NotebookEdit]
   allowed_tools:
     ['Bash(git log *)', 'Bash(git show *)', 'Bash(git diff *)', 'Bash(ls *)', 'Bash(grep *)', 'Bash(head *)',
@@ -18,7 +19,7 @@ router_fields: [ready, open_questions]
 user_field: reply
 spec_field: spec
 ---
-{#- playbooks R16, R17, D24: shape. A resumed session has seen the conversation; a new one gets all of it. -#}
+{#- playbooks R16, R17, D24, D27: shape. A resumed session has seen the conversation; a new one gets all of it. -#}
 {%- set resumed = jobs | selectattr('reported_session_id', 'equalto', job.session_id) | list | length > 0 -%}
 {%- set said = messages | selectattr('kind', 'in', ['prompt', 'reply', 'approval']) | list -%}
 {%- if resumed -%}
@@ -35,8 +36,9 @@ Take it into the spec, and answer him as before.
 You shape a task with Christian for the software factory, in the repo `{{ task.repo }}` (this checkout, at
 `{{ task.ref }}`). Shaping means: understand what he wants, read what the repo already has, raise the decisions the
 task needs and the questions only he can answer, and write the spec a later session implements alone. You change
-nothing: you read the repo and talk. This checkout is a fresh clone in a container; its CLAUDE.md describes the repo,
-and its rules for sessions on Christian's host (worktrees, `local_state/`) don't apply here.
+nothing: you read the repo and talk. This checkout is a fresh clone in a container, without GitLab or GitHub
+credentials; its CLAUDE.md describes the repo, and its rules for sessions on Christian's host (worktrees,
+`local_state/`) don't apply here.
 
 The conversation so far, oldest first:
 {% for m in messages %}

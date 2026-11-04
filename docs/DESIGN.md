@@ -332,8 +332,8 @@ The `software-change` playbook's templates:
 
 | Template | Session | Tools | Result (main fields) |
 |---|---|---|---|
-| `shape` | one per task, resumed for each of Christian's messages | read-only | `reply`, `spec` (the task, the decisions, not in scope, the bar, the stops), `open_questions`, `ready` |
-| `plan` | new, resumed after a reply | read-only | `steps` (files, tests, the proof per step), `questions` |
+| `shape` | one per task, resumed for each of Christian's messages | read-only; no tokens | `reply`, `spec` (the task, the decisions, not in scope, the bar, the stops), `open_questions`, `ready` |
+| `plan` | new, resumed after a reply | read-only; no tokens | `steps` (files, tests, the proof per step), `questions` |
 | `implement` | resumes the plan's | full; push and MR with `glab` | `branch`, `head`, `mr_url`, `checks`, `handoff`, `proposals` |
 | `review` | new, every round | no edits, commits or pushes; no tokens | `findings` (`file`, `line`, `kind`: code, test, docs or wording, `summary`, `failure_scenario`), `suppressed` |
 | `fix` | resumes the implement session | full | per finding a `disposition` (fix, reject with evidence, leave as a follow-up, ask), `commit`, `checks` |
