@@ -5,7 +5,8 @@
   I2, O1 and O2 with !73 the same day, which changed D8's cost and D10's scope at Christian's word). plan's resume
   after a reply, the report's one read of the pipeline, three prompt lines and implement's and fix's `checks` as the
   pushed head's (D18 to D21; D3, R3, R5, R9, R16 and R17 changed) implemented, Nov 4 2026; their hand run on the host
-  (a reply resuming plan's session, a report stating the pipeline) still to be done.
+  (a reply resuming plan's session, a report stating the pipeline) still to be done. The fix's sorting (D22; R16, R17
+  and R18 changed) implemented, Nov 4 2026.
 - **Code:** `playbooks/<name>/` (the playbooks, built into the image), `src/shibui_runtime/factory/playbooks/` (loading,
   checking and rendering them; used by the orchestrator, the API and `srt replay`). Who runs them:
   [orchestrator.md](orchestrator.md) (the router, the guards); what a job is: [worker.md](worker.md); the job spec:
@@ -183,6 +184,21 @@ The orchestrator's code knows none of them.
   - Each implement and each fix round runs the checks once more on its final commit, even when its last working run
     saw the same tree: the rule as Christian decided it. Recording that last working run when nothing changed since is
     a follow-up for him (MR review, round 2).
+- **D22** A fix round fixes only what breaks something written down (Christian, Nov 4 2026). It reproduces every finding
+  first, then sorts it: `fix` when it holds and breaks the task's spec or decisions, a requirement, decision or
+  acceptance item of the repo's specs, the repo's CLAUDE.md, a check, what the MR's own change says it does, or a text
+  that disagrees with the code or the record, with the reproduction and the change as its evidence; `leave` when it
+  holds but breaks nothing written down (an edge case on a path no requirement names, a refactor, a cleanup, a text that
+  could read better, a test that could be stronger); a `wording` finding is `fix` only where the text is false or
+  contradicts the spec. `reject` and `ask` as before; D13's stop rule and caps stay. Before, `fix` meant "it holds", and
+  neither review loop the factory ran ended before its caps: the review rounds of task 80ce1032 (!74) found 4, 5, 5, 8
+  and 8 findings, those of task 9605a937 (!75) 3, 6, 6, 5 and 7, and the fix rounds sorted 47 of the 50 they sorted
+  `fix` (2 `leave`, 1 `reject`; !75's last review came after its fix limit). Fixing true but minor points added code or
+  prose the next round found new points in (!74's refusal steps in migration 0003, !75's draft MR), and a review of the
+  whole of !74 at its last head found three more points on paths the factory's record never took, none of the rounds'
+  30: each review of the same code samples different edge cases. Christian's review loops run by hand (!62 to !73)
+  sorted this way ("Leave: a refactor or cleanup no rule asks for … It doesn't keep the loop going") and mostly ended
+  before the fifth round.
 
 ## Requirements
 
@@ -366,9 +382,10 @@ The orchestrator's code knows none of them.
     best effort.
   - **report:** Read, `Bash(glab mr note *)` and `Bash(glab ci get *)` allowed (D19); disallowed Edit, Write,
     NotebookEdit.
-  - `kind` of a finding is `code`, `test`, `docs` or `wording`; `counts` the findings per kind; `disposition` is `fix`,
-    `reject`, `leave` or `ask`; `outcome`, the first that fits: `ask` (any finding sorted `ask`), `nothing_to_fix` (no
-    finding sorted `fix`), `wording_only` (every finding sorted `fix` is `wording`), `fixed`. A fix's review is decided
+  - `kind` of a finding is `code`, `test`, `docs` or `wording`; `counts` the findings per kind; `disposition` is `fix`
+    (it holds and breaks something written down, D22), `reject`, `leave` (it holds and breaks nothing written down) or
+    `ask`; `outcome`, the first that fits: `ask` (any finding sorted `ask`), `nothing_to_fix` (no finding sorted
+    `fix`), `wording_only` (every finding sorted `fix` is `wording`), `fixed`. A fix's review is decided
     when its prompt is rendered, from the jobs before it: the newest finished review that came after the newest finished
     implement or fix job (or, when none has finished, any of the task's reviews), whose `extraction` isn't `lost` and
     that has a finding outside `suppressed`; the fix's result names it as `review` (the template renders the ID into the
@@ -437,12 +454,13 @@ The orchestrator's code knows none of them.
     finding that matches an item of "Not findings" into `suppressed`, with the item. "Not findings", rendered: the
     spec's decisions, every finding an earlier finished `fix` sorted `reject` (with its evidence) or `leave`, and every
     finding an earlier finished review put in `suppressed`; failed jobs, whose `result` is empty, are passed over.
-  - `fix` (resumed): its review's findings (R16), or, without one, only the router's notes; each finding sorted `fix`,
-    `reject` with its evidence (a test, a command and its output), `leave` (a follow-up), or `ask`; one commit for the
-    round, pushed to `factory/{{ task.short }}`; the checks again, recorded as D21 says; the MR's title and
-    description as they stand afterwards; the round's `outcome`, chosen as R16 orders it (the prompt states the order:
-    `ask` if any finding is sorted `ask`, else `nothing_to_fix` if none is sorted `fix`, else `wording_only` if every
-    finding sorted `fix` is `wording`, else `fixed`; a fix without a review: `fixed` with a commit, else
+  - `fix` (resumed): its review's findings (R16), or, without one, only the router's notes; each finding reproduced
+    first, then sorted as D22 says: `fix` with its reproduction and what changed as the evidence, `reject` with its
+    evidence (a test, a command and its output), `leave` (a follow-up, which doesn't keep the loop going), or `ask`; one
+    commit for the round, pushed to `factory/{{ task.short }}`; the checks again, recorded as D21 says; the MR's title
+    and description as they stand afterwards; the round's `outcome`, chosen as R16 orders it (the prompt states the
+    order: `ask` if any finding is sorted `ask`, else `nothing_to_fix` if none is sorted `fix`, else `wording_only` if
+    every finding sorted `fix` is `wording`, else `fixed`; a fix without a review: `fixed` with a commit, else
     `nothing_to_fix`).
   - `report`: one `glab mr note` on the MR, rendered from `jobs`: per review round the findings fixed, rejected, left
     and open, the commits (from finished jobs only; a failed job is listed with its reason), and each job's cost and
@@ -483,10 +501,10 @@ The orchestrator's code knows none of them.
     a review still gets one after it (R16).
   - **The review loop:** a review whose `extraction` is `lost`: ask the user, naming it. A review with no findings
     (`clean`, or every finding suppressed): `start_job report`. Otherwise `start_job fix`. After a fix: with
-    `questions`, ask the user; with an empty `review` (R16), or a `commit` with the outcome `nothing_to_fix` (a fix
-    that sorted nothing `fix` pushes nothing, so its commit is unreviewed work), `start_job review`; otherwise by its
-    `outcome`: `ask`: ask the user; `nothing_to_fix` or `wording_only`: `start_job report` (the round's commit is the
-    last; no review follows it); `fixed`: `start_job review`.
+    `questions`, ask the user; with an empty `review` (R16), or a `commit` with the outcome `nothing_to_fix` (a fix that
+    sorted nothing `fix` commits only what D21 asks after a failing final check, unreviewed work), `start_job review`;
+    otherwise by its `outcome`: `ask`: ask the user; `nothing_to_fix` or `wording_only`: `start_job report` (the round's
+    commit is the last; no review follows it); `fixed`: `start_job review`.
   - **The caps:** every `start_job` of these rules: unless the task's `max_jobs` or `max_cost_usd`, or the template's
     per-task limit, has been reached (D8, D13); then ask the user what remains, and at shape's or plan's limit, when
     its newest job finished and isn't approved, for that job's approval (`approve_job`), since no new one can start.
@@ -572,7 +590,10 @@ Offline, in CI:
   implement's step 6 marks an MR that exists already a draft (`glab mr update --draft`). The
   rendered report's step 2 holds all it asks (no other change of the
   MR, `posted`, `note`, `pipeline`) before its `glab mr note` command, which stays flush left, so the heredoc's
-  closing `FACTORY_NOTE` starts its line.
+  closing `FACTORY_NOTE` starts its line. D22: the rendered fix prompt asks to reproduce every finding first, and
+  states the four sorts: `fix` only for what breaks something written down (with the list of what counts), `wording`
+  fixed only where the text is false or contradicts the spec, and `leave` for what holds but breaks nothing written
+  down, which doesn't keep the loop going.
 - **A6** `task_template` (R4, R5): the `job` playbook loads without a schema file; a second template, a schema file or a
   `router_fields` in such a playbook is refused; a later job's prompt is the newest reply's text, unrendered (a reply
   holding `{{` stays as it is).

@@ -1251,6 +1251,39 @@ def test_r16s_outcome_order(books: dict[str, Playbook]) -> None:
     assert 'A fix without a review: `fixed` when it pushed a commit, `nothing_to_fix` otherwise.' in prompt
 
 
+def test_the_fix_fixes_only_what_breaks_something_written_down(books: dict[str, Playbook]) -> None:
+    """D22: every finding reproduced first; `fix` only for what breaks something written down, `leave` for the rest."""
+    history = sc(books)
+    history.add('implement')
+    history.add('review')
+    prompt = flat(history.render('fix').spec.prompt)
+    sorts = prompt.split('Reproduce every finding first', 1)[1].split('Set `review` to', 1)[0]
+    assert sorts.startswith(' (a test, a command and its output, the line that shows it), then sort it, each one of:')
+    parts = re.split(r'- `(fix|reject|leave|ask)`: ', sorts)
+    assert parts[1::2] == ['fix', 'reject', 'leave', 'ask']  # each once, in this order
+    fix, reject, leave, ask = parts[2::2]  # each bullet's own text, up to the next one
+    assert fix.startswith(
+        "it holds, and it breaks something written down: the task's spec or its decisions, a requirement, decision or "
+        "acceptance item of the repo's specs, the repo's CLAUDE.md, a check, what this MR's own change says it does"
+    )
+    assert 'or a text that disagrees with the code or the record (a spec line, a comment, a docstring)' in fix
+    assert 'Give the reproduction and what you changed in `evidence`' in fix
+    assert (
+        'A finding of the kind `wording` is `fix` only where the text says something false or contradicts the spec, '
+        'not where it could read better'
+    ) in fix
+    assert reject.startswith("it doesn't hold; give the evidence in `evidence`")
+    assert leave.startswith(
+        'it holds, but it breaks nothing written down: an edge case on a path no requirement names, a refactor, a '
+        "cleanup, a text that could read better, a test that could be stronger, or a suggestion outside this MR's spec"
+    )
+    assert "A `leave` alone doesn't keep the review loop going" in leave
+    assert ask.startswith('only Christian can decide it')
+    schema = books['software-change'].templates['fix'].schema
+    evidence = schema['properties']['dispositions']['items']['properties']['evidence']  # type: ignore[index]
+    assert evidence['description'].startswith('fix: the reproduction and what changed;')
+
+
 def test_implement_continues_an_existing_factory_branch(books: dict[str, Playbook]) -> None:
     history = sc(books)
     history.add('shape')

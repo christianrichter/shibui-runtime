@@ -11,7 +11,7 @@
           "file": {"type": "string"},
           "kind": {"type": "string", "enum": ["code", "test", "docs", "wording"]},
           "disposition": {"type": "string", "enum": ["fix", "reject", "leave", "ask"]},
-          "evidence": {"type": "string", "description": "fix: what changed; reject: the evidence (a test, a command and its output); leave: the follow-up; ask: what Christian must decide."}
+          "evidence": {"type": "string", "description": "fix: the reproduction and what changed; reject: the evidence (a test, a command and its output); leave: the follow-up; ask: what Christian must decide."}
         },
         "required": ["finding", "file", "kind", "disposition", "evidence"],
         "additionalProperties": false
