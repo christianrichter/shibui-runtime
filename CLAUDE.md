@@ -4,11 +4,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-runtime (older docs: shibui-runtime) is the software factory: headless Claude Code jobs, one per container, started through RabbitMQ, with their sessions and artifacts in S3, ending in MRs for Christian. The design is [docs/DESIGN.md](docs/DESIGN.md); what each part does is in [docs/specs/](docs/specs/), one spec per milestone.
+runtime (older docs: shibui-runtime) is the software factory: headless Claude Code jobs, one per container, started through RabbitMQ, with their sessions and artifacts in S3, ending in MRs for Christian. The design is [docs/DESIGN.md](docs/DESIGN.md); what each part does is in [docs/specs/](docs/specs/), one spec per component; [docs/OVERVIEW.md](docs/OVERVIEW.md) is a short map of the built factory, and [docs/HISTORY.md](docs/HISTORY.md) holds its history.
 
-Built so far are M1, the worker ([docs/specs/worker.md](docs/specs/worker.md)): it takes one job spec from `factory.jobs.<pool>`, clones the job's repo, runs `claude -p` with the job's result schema, streams what happens, uploads the session and the artifacts to S3, reports the result and exits; M2: Postgres as the record ([store.md](docs/specs/store.md)), the API ([api.md](docs/specs/api.md)), a minimal orchestrator that turns a task into one job and a reply into a resume ([orchestrator.md](docs/specs/orchestrator.md)), the starter, which runs a worker container per waiting job ([starter.md](docs/specs/starter.md)), and `srt` with its TUI ([clients.md](docs/specs/clients.md)); and M3: the router, a Haiku call that picks each task's next step, the guards that check it, and the playbooks, folders of Markdown and JSON Schema that say what a kind of work does (`question`, the default; `job`, M2's templates; `software-change`, from spec to MR through the review loop) ([orchestrator.md](docs/specs/orchestrator.md), [playbooks.md](docs/specs/playbooks.md)); a task's jobs read the shared workspace rules at one pinned shibuihq commit. M4 adds the Linear adapter.
+Built are M1, the worker ([docs/specs/worker.md](docs/specs/worker.md)): it takes one job spec from `factory.jobs.<pool>`, clones the job's repo, runs `claude -p` with the job's result schema, streams what happens, uploads the session and the artifacts to S3, reports the result and exits; M2: Postgres as the record ([store.md](docs/specs/store.md)), the API ([api.md](docs/specs/api.md)), the orchestrator ([orchestrator.md](docs/specs/orchestrator.md)), the starter, which runs a worker container per waiting job ([starter.md](docs/specs/starter.md)), and `srt` with its TUI ([clients.md](docs/specs/clients.md)); and M3: the router, a Haiku call that picks each task's next step, the guards that check it, and the playbooks, folders of Markdown and JSON Schema that say what a kind of work does (`question`, the default; `job`, M2's templates; `software-change`, from spec to MR through the review loop) ([orchestrator.md](docs/specs/orchestrator.md), [playbooks.md](docs/specs/playbooks.md)); a task's jobs read the shared workspace rules at one pinned shibuihq commit. Each spec's status is in [docs/specs/README.md](docs/specs/README.md). M4 adds the Linear adapter.
 
-The old pipeline (the `srt` CLI and TUI, the Plan → Implement → Review stages, the watcher) was deleted after M1, on Nov 2 2026; nobody used it. Its code is at commit `945bbc7`, and DESIGN.md ("The old pipeline's code") names what M2 and M3 port from it.
+The old pipeline (Plan → Implement → Review, deleted on Nov 2 2026) is at commit `945bbc7`; [docs/HISTORY.md](docs/HISTORY.md) says what was ported and replaced.
 
 ## Where to start a session
 
@@ -40,11 +40,13 @@ src/shibui_runtime/       Python package (src-layout, hatchling)
     template.py           A task's job template, which the `job` playbook runs (api D3, playbooks R4)
     envfile.py            .env.docker's two credentials the orchestrator and `srt replay` read (orchestrator R40)
     management.py         RabbitMQ's management API: queue depths (api R14, starter R2)
-    playbooks/            Loading, checking and rendering playbooks/<name>/ (docs/specs/playbooks.md R1 to R10)
+    playbooks/            playbooks/<name>/ (docs/specs/playbooks.md): load.py (loading and checking, R1 to R6),
+                          render.py (a template into a job spec, R7 to R10)
     router/               The router (orchestrator R24 to R36): decision.py (the Decision, its schema), prompt.md
                           (the frame), input.py (R31, the cap), call.py (`claude -p`, R32), guards.py (R33, R36)
     store/                Postgres, the factory's record (docs/specs/store.md)
-      migrations/         NNNN_<name>.sql, the tables' one home (R1, R6 to R11)
+      migrations/         NNNN_<name>.sql, the tables' one home (R1, R6 to R11): 0001_initial (M2), 0002_router (M3),
+                          0003_own_cost (a job's own cost, D8)
       migrate.py          The runner: in order, under an advisory lock, applied files never change (R1 to R4)
       base.py             The rows and the store's interface; NUL replaced before every write (R12a)
       postgres.py         asyncpg and plain SQL (D1); memory.py: the in-memory store the tests use (A3)
@@ -54,6 +56,8 @@ src/shibui_runtime/       Python package (src-layout, hatchling)
       main.py             The start (R1, R40), jobs with confirms, events, the consumers, the broker's loss (R19a)
       workspace.py        The workspace pin: shibuihq's master by `git ls-remote` (R39)
     api/                  The API (docs/specs/api.md): python3 -m shibui_runtime.factory.api
+      main.py             The start (R1, R2): the store's migrations, the playbooks, the broker, then it serves
+      models.py           The request and response models (served at /openapi.json)
       app.py              The endpoints: tasks, replies, approvals, cancels, the decisions (R23), queues, health, the
                           SSE stream
       events.py           The event fan-out: a binding per followed task, a buffer per stream (R15 to R20)
@@ -62,6 +66,7 @@ src/shibui_runtime/       Python package (src-layout, hatchling)
                           `docker compose run` (main.py; docker.py: the containers by Compose's labels)
     client/               srt and the TUI (docs/specs/clients.md): cli.py (srt), api.py (HTTP, SSE),
                           follow.py (a task's stream, srt show), replay.py (srt replay, R12), tui/
+                          (app.py, the Textual app; widgets.py; format.py, the display helpers)
     worker/               The factory worker (docs/specs/worker.md): python3 -m shibui_runtime.factory.worker
       main.py             The start: the configuration check (R1 to R4), then one job
       job.py              One job, from the message to the exit code (R5 to R22)
@@ -84,21 +89,21 @@ playbooks/                The playbooks (docs/specs/playbooks.md): question, job
 docker/                   Docker support files
   docker-compose.yml      The factory: rabbitmq, postgres, api, orchestrator, starter, rabbitscout (queue UI, :3001),
                           factory-worker (profile worker: the starter runs it); host ports on 127.0.0.1 only
-  rabbitmq.conf           RabbitMQ config (Compose doesn't mount it)
   mcp-servers.json        The factory's MCP catalog (worker D15): the servers a job's tool policy may name
   claude.json             Claude Code account/onboarding state (copied to ~/.claude.json; the router's HOME, R32)
   settings.json           Claude Code settings for jobs (max effort, thinking on; worker D16)
   workspace.md            The factory's workspace file, above every job's repo (worker R23, R31)
-k8s/pod.yaml              Stub pod manifest (image `test`, fixed prompt); Kubernetes is M5
-docs/                     DESIGN.md: the software factory (M1 and M2 built, M3 to M6 planned), drawn in
-                          factory-architecture.excalidraw/.svg; specs/: what each part does, per milestone
-                          (README.md: the rules and the template; schemas/: generated); RUNTIME.md: the image
+docs/                     DESIGN.md: why, and how the parts fit; the milestones (M1 to M3 built, M4 to M6 planned),
+                          drawn in factory-architecture.excalidraw/.svg; OVERVIEW.md: a short map of the built
+                          factory; specs/: what each part does, one per component (README.md: the rules, the
+                          template, each spec's status; schemas/: generated); RUNTIME.md: the image; HISTORY.md:
+                          the old pipeline, the MRs that built the factory, where the integration runs' records are
 Dockerfile                Ubuntu 24.04 + Claude Code (pinned) + tooling (the Docker CLI for the starter), the plugin,
                           the MCP catalog, uv's cache
 .dockerignore             Allowlist of the files the image build reads (keeps .env.docker out)
 Makefile                  init/lint/format/typecheck/test, the CI checks (check), schemas, image
-                          build/upload/release/pull, deploy (copied from gamble; deploy/envs/ doesn't exist)
-.gitlab-ci.yml            CI: test → build → upload → release, each job one make target
+                          build/ci-build/upload/release/pull, clean
+.gitlab-ci.yml            CI: test → build → upload → release, each job one make target but `version`'s
 ```
 
 ## Development Commands
@@ -117,15 +122,15 @@ make build                  # the factory's image: shibui-runtime + stock2market
 make pull                   # newest release from ECR, tagged shibui-runtime (tag=<version> pins one)
 ```
 
-`make upload` and `make release` are the CI's ("CI"). All AWS calls use the profile `richter` locally (`AWS` in the Makefile); CI has the group's AWS keys. `make deploy` is gamble's, unchanged: it needs `deploy/envs/<env>.env`, which doesn't exist, and CI doesn't run it.
+`make upload` and `make release` are the CI's ("CI"). All AWS calls use the profile `richter` locally (`AWS` in the Makefile); CI has the group's AWS keys. There is no deploy target: the factory runs on the workstation ("CI").
 
 ## CI
 
-GitLab CI (`.gitlab-ci.yml`) has gamble's and gamble2sql's stages, test → build → upload → release, without a deploy, every job one make target in the builder image `disco-builder` (the `default: image`, with uv, a Python 3.12, Docker and the AWS CLI):
+GitLab CI (`.gitlab-ci.yml`) has gamble's and gamble2sql's stages, test → build → upload → release, without a deploy, every job but `version` one make target in the builder image `disco-builder` (the `default: image`, with uv, a Python 3.12, Docker and the AWS CLI):
 
 - **`test`**, on every pipeline: `make check` runs `uv lock --check` first (`uv sync` and `uv run` would rewrite a stale lock), then `make init`, `lint`, `format-check`, `typecheck` and `test`. Its JUnit and Cobertura reports (`reports/`) and coverage show in the pipeline's Tests tab and the MR. A failing `test` stops the pipeline, and the project merges an MR only on a green pipeline.
 - **`build`**: `make ci-build`, the image on x500's Docker (the group runner). The uv cache step's clones and the plugin need the masked project variables `GITHUB_TOKEN` and `GITLAB_TOKEN` (copies of `.env.docker`'s); `ci-build` writes them to a temp file for `--secret` and removes it.
-- **`upload`**, branches and master: `stock2market/runtime:<commit>` to registry.matheplus.ninja, as gamble's branch images. That registry serves pulls without credentials and is reachable only on the local LAN, which is why private code in branch images is accepted: the clones of the four private target repos until Nov 2 2026 (accepted on Nov 1 2026), and since !63 (worker D13) the private `shibui-workflow` plugin (accepted by Christian on Nov 2 2026, for that reason).
+- **`upload`**, branches and master: `stock2market/runtime:<commit>` to registry.matheplus.ninja, as gamble's branch images. That registry serves pulls without credentials and is reachable only on the local LAN, which is why the private `shibui-workflow` plugin in branch images is accepted (worker D13; Christian, Nov 2 2026).
 - **`version`** (manual, master) tags the next semver with go-semrel (the squash template's `fix:` gives a patch). The tag's pipeline runs `upload-prod` (`:<commit>` to ECR `stock2market/runtime`) and `release` (`:<version>` and `:latest` there). ECR keeps the newest 10 images, like gamble's.
 - **No deploy job**: the workers run on the workstation (tp2), which CI on x500 doesn't reach. Take a release with `make pull`; a local `make build` serves too.
 
@@ -172,10 +177,8 @@ FACTORY_S3_BUCKET=shibui-factory-dev srt session pull <session id> <repo>   # th
   (`RABBITMQ_DEFAULT_USER` and `_PASS` apply only then), and before a newer `rabbitmq:4-management` image takes it over,
   enable the stored node's feature flags (`docker exec factory-rabbitmq rabbitmqctl enable_feature_flag all`); removing
   the volume loses the queued jobs (orchestrator "Not in scope").
-- M1's integration runs, what each job did and showed: the descriptions of !62 and !63; on the host, the run book and
-  the records in `local_state/factory-design/mr-b/` (`RUNS.md`, `RESULTS.md`). M2's: the description of !67; on the
-  host, `local_state/factory-design/m2-mr-b/` (`RUNS.md`, the logs in `runs/`, the scripts in `tools/`). M3's: the
-  description of !73; on the host, `local_state/factory-design/m3-mr-c/` (`RUNS.md`, `runs/`, `tools/`, `templates/`).
+- The integration runs' records: [docs/HISTORY.md](docs/HISTORY.md) ("The integration runs' records") names the MR
+  descriptions and, on the host, `local_state/factory-design/runs/` (the run books, their scripts and templates).
 
 ## Docker
 
@@ -188,7 +191,7 @@ docker run -it --rm --env-file .env.docker --entrypoint zsh shibui-runtime   # a
 
 `.env.docker` (gitignored) is the build secret and the worker's env file: `GITHUB_TOKEN` and `GITLAB_TOKEN` (the build's clones and plugin, and the worker's git credentials, worker R4), `CLAUDE_CODE_OAUTH_TOKEN`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (the IAM user `shibui-factory-worker-dev`, R28), `FACTORY_S3_BUCKET` (R27), plus X API and email-server credentials that nothing in this repo reads. [docs/RUNTIME.md](docs/RUNTIME.md) has the variables and the image's contents.
 
-The image's entrypoint is the factory worker. It holds no clone of a target repo (the uv cache step deletes its clones in the same step), but it holds the private `shibui-workflow` plugin: CI pushes branch builds to registry.matheplus.ninja (which serves pulls without credentials but is reachable only on the local LAN, so the plugin there is accepted) and releases to ECR ("CI"); push it nowhere else. `.dockerignore` is an allowlist and the Dockerfile copies named files, not `.`: before Nov 2026 `COPY .` baked `.env.docker`, `.git` and `.venv` into a layer. A new file the build reads goes into both.
+The image's entrypoint is the factory worker. It holds no clone of a target repo (the uv cache step deletes its clones in the same step), but it holds the private `shibui-workflow` plugin: CI pushes branch builds to registry.matheplus.ninja (which serves pulls without credentials but is reachable only on the local LAN, so the plugin there is accepted) and releases to ECR ("CI"); push it nowhere else. `.dockerignore` is an allowlist and the Dockerfile copies named files, not `.`, so `.env.docker`, `.git` and `.venv` stay out of the layers. A new file the build reads goes into both.
 
 ## What a job loads
 

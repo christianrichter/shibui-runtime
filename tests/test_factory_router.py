@@ -216,7 +216,7 @@ def test_a_templates_session_mode_names_its_triggers(books: dict[str, Playbook])
 
 
 def test_an_earlier_decision_carries_its_trigger_and_its_job(books: dict[str, Playbook]) -> None:
-    """orchestrator D27 (MR A's review, P4): after a research or an ask, the router finds the trigger that led to it."""
+    """orchestrator D27 (!70's review): after a research or an ask, the router finds the trigger that led to it."""
     from tests.factory_rows import decision_row
 
     book = books['software-change']

@@ -1,26 +1,22 @@
 # Clients
 
 - **Milestone:** M2, Linear GAM-213; M3 (playbooks, decisions, `srt replay`), GAM-214.
-- **Status:** implemented, Nov 2 2026 (the code with !66; R2's `srt show` of a failed job fixed, I1 to I3 and O1 with
-  !67 the same day). The draft of that day was checked by a fresh session, its findings fixed. M3's part (D9, D10, R12,
-  and the requirements marked "M3") implemented, Nov 3 2026 (the code with !71; I4 with !73 the same day). The TUI's
-  workers and its poll kept off its panes once it shuts down (R6, A3), Nov 4 2026. `srt replay` cutting a stored
-  input's first prompt as the orchestrator does (R12, [orchestrator](orchestrator.md) D31), Nov 4 2026. The TUI
-  stopping its own work when it begins to quit (D12; R6 and A3 changed), Nov 4 2026.
-- **Code:** `src/shibui_runtime/factory/client/`: `srt` (the console script in `pyproject.toml`), the TUI, whose input
-  widget and display helpers are ported from `945bbc7:src/shibui_runtime/client/tui/` (`widgets.py`, `format.py`), and
-  the default template (M2; the `question` playbook replaces it in M3). They replace the dev tool,
-  `src/shibui_runtime/factory/devtool.py` (worker R26). The API they use: [api.md](api.md).
+- **Status:** implemented: M2 Nov 2 2026; M3's part (D9, D10, R12 and the entries marked "M3") Nov 3 2026; the TUI's
+  shutdown (D12) and the replay cut (R12, [orchestrator](orchestrator.md) D31) Nov 4 2026.
+- **Code:** `src/shibui_runtime/factory/client/`: `cli.py` (`srt`, the console script in `pyproject.toml`), `api.py`
+  (HTTP and SSE), `follow.py` (a task's stream, `srt show`), `replay.py` (`srt replay`) and `tui/`, whose input widget
+  and display helpers are ported from `945bbc7:src/shibui_runtime/client/tui/` (`widgets.py`, `format.py`). The API
+  they use: [api.md](api.md).
 
 ## The task
 
 Clients talk only to the API (DESIGN.md, principle 5). `srt` is the command line and the TUI the interactive view;
-both are HTTP and SSE clients of the API and run on the host. They replace M1's dev tool.
+both are HTTP and SSE clients of the API and run on the host.
 
 ## Decisions
 
-- **D1** `srt` replaces the dev tool. The MR that adds `srt` deletes `devtool.py` and its tests and marks worker R26 as
-  replaced; `srt session pull` takes over the dev tool's (Christian, Nov 2 2026).
+- **D1** `srt` replaces M1's dev tool (`devtool.py`, deleted with its tests), and `srt session pull` takes over its
+  `session pull` ([worker](worker.md) R26) (Christian, Nov 2 2026).
 - **D2** `srt session pull` downloads with the host's AWS profile `richter`, not through the API ([api](api.md) D5)
   (Christian, Nov 2 2026).
 - **D3** The TUI keeps the old TUI's layout and the commands that still apply; workflows, tags, `/advance` and deleting
@@ -75,11 +71,12 @@ both are HTTP and SSE clients of the API and run on the host. They replace M1's 
 ### srt
 
 - **R1** The console script `srt` (`[project.scripts]` in `pyproject.toml`), installed on the host with `uv tool
-  install` from the checkout. It talks to `FACTORY_API_URL` (default `http://127.0.0.1:8000`) and sends `source`
-  `api`.
+  install` from the checkout. It talks to the global `--api-url`, or else `FACTORY_API_URL` (default
+  `http://127.0.0.1:8000`), and sends `source` `api`.
 - **R2** The commands:
-  - `srt tasks [--state <state>]...`: a line per task: its 8 hex digits, state, repo, age, cost, and its question when
-    it waits.
+  - `srt tasks [--state <state>]... [--limit <n>]`: a line per task, newest first, at most `--limit` (1 to 500, default
+    50, [api](api.md) R7; another value is a usage error): its 8 hex digits, state, repo, age, cost, and its question
+    when it waits.
   - `srt show <id>`: the task's timeline ([api](api.md) R8): each job with its state, its two sessions labelled (the one
     its spec writes to, and the one it reported, which `session pull` can fetch), cost, result (indented JSON) and
     failure; the messages. M3: also the playbook, the phase and the spec, each job's template, the job a question,
@@ -93,7 +90,7 @@ both are HTTP and SSE clients of the API and run on the host. They replace M1's 
     `job` with `--template` is a usage error. It prints the task's ID; with `--follow`
     it then follows it.
   - `srt follow <id> [--forever]`: the task's stream ([api](api.md) R15): the `state` as a summary, then the deltas
-    inline and every other event on its own line (the dev tool's `Printer`, ported). It ends when the task leaves
+    inline and every other event on its own line. It ends when the task leaves
     `running`, with the exit code of its state (D7, R4): at a `TaskStatus` that isn't `running`, or at once when the
     `state` shows a task that isn't `running`; never with `--forever`. A dropped connection, or an answer of 500 or
     above, is opened again after 2 seconds, and the new `state` printed (contracts R17); a stream that never opened
@@ -102,15 +99,17 @@ both are HTTP and SSE clients of the API and run on the host. They replace M1's 
     cancel <id> [<reason>]`. `submit --follow` and `reply --follow` don't end at a `state` from before their command
     reached the orchestrator. `submit --follow` follows as `follow` does: the API creates the task `running`, so a
     `state` that shows it ended came after the orchestrator or a cancel (D8). `reply --follow` first waits, asking `GET
-    /tasks/{id}` every second for up to 30 seconds (M3: 180, since the orchestrator takes a message only between
-    decisions, each up to about two minutes, [orchestrator](orchestrator.md) D13), until its message is taken (M3: its
-    `taken_at`, [store](store.md) R19), then follows as `follow` does: the orchestrator takes it and makes the task
+    /tasks/{id}` every second for up to 180 seconds (the orchestrator takes a message only between decisions, each up to
+    about two minutes, [orchestrator](orchestrator.md) D13), until its message is taken (its `taken_at`,
+    [store](store.md) R19), then follows as `follow` does: the orchestrator takes it and makes the task
     `running` in one transaction, so every `state` and `TaskStatus` from then on comes after the reply; a reply the
     orchestrator refused ([orchestrator](orchestrator.md) R6a) ends with 1 and says so; a reply that has neither after
     that time ends with 4, saying it may still run (the orchestrator may be down).
   - `srt queues`: [api](api.md) R14.
-  - `srt session pull <session id> <repo>`: as the dev tool's (worker R26), with the profile `richter` (D2); its
-    failures end with R4's 9 and 10 (D11).
+  - `srt session pull <session id> <repo> [--bucket <bucket>] [--profile <profile>] [--region <region>]`:
+    [worker](worker.md) R26, from `--bucket` or else `FACTORY_S3_BUCKET` (neither: a usage error), with `--profile`
+    (default `richter`, D2) in `--region` (default `AWS_REGION`, or else `eu-central-1`); its failures end with R4's 9
+    and 10 (D11).
   - `srt tui`: R5.
   - (M3) `srt replay <id>... [--playbooks <dir>] [--model <model>]`: R12.
 - **R3** An `<id>` is a full ID or a unique prefix ([store](store.md) D2); a prefix that matches no task, or several,
@@ -120,7 +119,7 @@ both are HTTP and SSE clients of the API and run on the host. They replace M1's 
   answers 500 or above (it is there but fails, without its database for example); 4 `reply --follow`'s reply not
   taken in time (R2); for a command that follows (D7): 5 the task `failed`, 6 `cancelled`, 7 `waiting`; M3: 8
   `srt replay` found a decision whose action or template changed; 9 `srt session pull` found no transcript for the
-  session in the bucket, 10 it failed on S3 or AWS (D11).
+  session in the bucket, 10 it failed on S3 or AWS (D11); 130 a command other than `srt tui` stopped with Ctrl-C.
 
 ### The TUI
 
@@ -165,10 +164,8 @@ both are HTTP and SSE clients of the API and run on the host. They replace M1's 
 
 ### The dev tool
 
-- **R9** D1: `srt` and the orchestrator come in the same MR, which deletes `devtool.py` and
-  `tests/test_factory_devtool.py`, marks worker R26 as replaced by this spec, and rewrites CLAUDE.md's "Running the
-  factory worker" for `docker compose up` and `srt`. Once the orchestrator consumes `factory.results`, the dev tool's
-  `submit --follow` and `follow` would take its messages: they acknowledge every one (`devtool.py`).
+- **R9** D1: there is no dev tool, so nothing but the orchestrator consumes `factory.results` (the dev tool's `follow`
+  acknowledged every message there); `srt` reads a task's events only through the API.
 
 ## Not in scope
 
@@ -177,13 +174,9 @@ both are HTTP and SSE clients of the API and run on the host. They replace M1's 
 
 ## Open checks
 
-- **O1** Contracts O1: whether one event per delta is too chatty with two clients on a long run. It is if a client
-  misses an event, lags more than a second behind the worker's `sent_at`, or the API takes more than 20 % of a core.
-  Measured in I1. If it is, that's a stop: batching changes worker R16 and contracts R18. **Answered (I1, Nov 2 2026,
-  Haiku): it isn't.** Two `srt follow` on one job that streamed for 771 s (4,543 events, 5.9 per second on average,
-  up to 55 in a second) both got every event, `seq` without a gap; the lag from `sent_at` to each client was 2.3 ms at
-  the median and 9 ms at most; the API used 2.1 % of a core on average and 5 % at most. Worker R16 and contracts R18
-  stay as they are.
+- **O1** Contracts O1: whether one event per delta is too chatty with two clients on a long run (a client missing an
+  event, lagging more than a second behind the worker's `sent_at`, or the API above 20 % of a core): it isn't (I1), so
+  worker R16 and contracts R18 stay.
 
 ## Acceptance
 
@@ -196,9 +189,9 @@ Offline, in CI, with a fake API (httpx's mock transport):
   stays, the pull called incomplete), a failing session file and a local write error 10. The restore wraps only D11's
   error classes; a missing transcript is still `session_restore` in a job, a failing listing or file `setup`.
 - **A2** `follow`: a stream with `state`, deltas and status events prints as expected; a gap in `seq` is named; it ends
-  when the task leaves `running`, and `reply --follow` doesn't end at a first `state` of `done`, waits for its message's
-  job, ends with 1 on a refused reply and with 4 after 30 seconds without either; after a dropped connection it
-  reconnects and prints the new `state`.
+  when the task leaves `running`, and `reply --follow` doesn't end at a first `state` of `done`, waits until its message
+  is taken (its `taken_at`; a job alone doesn't do), ends with 1 on a refused reply and with 4 after R2's 180 seconds
+  without either; after a dropped connection it reconnects and prints the new `state`.
 - **A3** The TUI: the ported helpers and widget; the input's parsing (`#<repo>`, the slash commands); the table from a
   `GET /tasks` answer (Textual's test pilot, offline); once the TUI has stopped, a `state` from the stream, the detail,
   a notice and the table's and the footer's polls write to no pane and raise nothing (R6,
@@ -207,8 +200,7 @@ Offline, in CI, with a fake API (httpx's mock transport):
   event through `_stream_item` (`JobStatus` and `TaskStatus`), the return of a command whose API call finishes after
   the quit (a submit and a reply) and `select_task` start no worker and write to no pane; `_shutdown` calls the stop
   before the screens are removed.
-- **A4** The default template validates as [api](api.md) R4's template. M3: replaced by the `question` playbook's
-  checks ([playbooks](playbooks.md) A1).
+- **A4** The `question` playbook's checks ([playbooks](playbooks.md) A1): in M3 it replaced D5's default template.
 - **A5** (M3) `submit`'s requests per playbook, with none (no `playbook` sent) and with `--template`; `--playbook` with
   `--template` a usage error; `show` with decisions; `reply --follow` waiting up to 180 seconds for `taken_at`; R12's
   environment (a temporary `HOME` with `.claude.json`, the token from the env file, nothing else); R12 with a fake API
@@ -218,12 +210,13 @@ Offline, in CI, with a fake API (httpx's mock transport):
   fails guard 2; `show`'s decision right before the job or question it led to; the TUI's `#<repo>/<playbook>` and
   `/go`.
 
-Integration runs with Haiku, in Compose:
+Integration runs with Haiku, in Compose, recorded in the descriptions of !67 (I1 to I3) and !73 (I4) (on the host:
+`local_state/factory-design/runs/m2/` and `runs/m3/`):
 
 - **I1** Two clients stream the same job independently (GAM-213's first acceptance line; O1): `srt follow` and the TUI,
   or two `srt follow`, on one job that streams for at least 10 minutes (for example, a summary of each file of a repo
   in turn). Both get every event of the attempt (`seq` without gaps) and the same status events; the lag from each
-  event's `sent_at` to each client, and the API's CPU, are recorded; O1 is answered.
+  event's `sent_at` to each client, and the API's CPU, are measured against O1's limits.
 - **I2** `srt` end to end: `submit`, `follow`, `show`, `reply`, `approve`, `cancel`, `queues`, and `session pull`,
   whose transcript opens with `claude -r` on the host.
 - **I3** The TUI by hand: a task started with `#runtime`, followed, replied to, approved and cancelled; the table and

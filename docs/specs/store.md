@@ -2,18 +2,14 @@
 
 - **Milestone:** M2, Linear GAM-213; M3 (migration 0002: the router's table, a task's playbook), GAM-214; migration
   0003 (a job's own cost, D8).
-- **Status:** M2's part implemented, Nov 2 2026 (the code with !66; I1 and I2 run with !67 the same day); M3's part
-  (D7, R17 to R20) implemented, Nov 3 2026 (the code with !70; I3 with !73 the same day). M2's draft was checked by a
-  fresh session, its findings fixed. Migration 0003 (D8, A5) implemented, Nov 4 2026, and I2 with its tests run in the
-  implementing job's container on a Postgres 16 of its own; I2 on Compose's Postgres and I4 run, Nov 4 2026, at
-  9e4885c.
+- **Status:** implemented: 0001 Nov 2 2026 (!66), 0002 Nov 3 2026 (!70: D7, R17 to R20), 0003 Nov 4 2026 (!74: D8).
 - **Code:** `src/shibui_runtime/factory/store/`: the migrations `migrations/NNNN_<name>.sql` (the tables'
   one home), the runner, and the queries the API and the orchestrator share. Who uses it: [api.md](api.md),
   [orchestrator.md](orchestrator.md). Contracts: [contracts.md](contracts.md).
 
 ## The task
 
-Postgres is the only record of where a task stands (DESIGN.md, principle 1). This spec says which tables M2 creates, how
+Postgres is the only record of where a task stands (DESIGN.md, principle 1). This spec says which tables there are, how
 the schema is created and changed, and who writes what. The exact columns and types live in the migration files, as
 the messages' fields live in `contracts.py`; this document holds what the tables must hold and the rules the SQL can't
 express.
@@ -33,7 +29,7 @@ express.
   change of a task or a job is the orchestrator's, which owns every state change (DESIGN.md "Orchestrator") (proposed
   with this spec; Christian, Nov 2 2026).
 - **D5** Compose's Postgres starts on a new volume, `factory-pgdata`, with the database and user `factory`. The old
-  volume `docker_pgdata`, which holds the deleted pipeline's task table, is dropped without a dump (Christian, Nov 2
+  volume `docker_pgdata`, which held the deleted pipeline's task table, is dropped without a dump (Christian, Nov 2
   2026; the names proposed with this spec).
 - **D6** `jobs.second_final_at` records when the second final message of an attempt started twice arrived, so that
   [orchestrator](orchestrator.md) R17 tells that message, whose cost still counts after R19b counted the run as ended,
@@ -59,13 +55,11 @@ express.
   the orchestrator's `SessionSpec` refuses (a mode it doesn't know; `new` without its own ID or with a source; a
   resume or fork without a source; a resume writing another session than its source; a fork writing its source), a
   reported session other than the one it writes to, and, with a message of its own, a session ID in a form 0003's cast
-  to a UUID or `SessionSpec` can't read (both read 32 hex digits, or 8-4-4-4-12 with or without braces, in either case;
-  the orchestrator itself writes 8-4-4-4-12 in lower case). So no job passes 0003 that the orchestrator can't read
-  (the review of the MR, rounds 2 to 5). A job without a total is never a base and keeps its cost, so its sessions
-  aren't checked: they can't stop the factory's start (the review of the MR, round 1). Of the job a retried fork names
-  (`resumes_job_id`), only the session it reported is read, which is the one the fork continued
-  ([playbooks](playbooks.md) R9), whatever the session it writes to (taken while implementing, by the implementing job
-  of task 80ce1032, in its review rounds).
+  to a UUID or `SessionSpec` can't read (both read 32 hex digits, or 8-4-4-4-12 with or without braces, in either case).
+  So no job passes 0003 that the orchestrator can't read. A job without a total is never a base and keeps its cost, so
+  its sessions aren't checked: they can't stop the factory's start. Of the job a retried fork names (`resumes_job_id`),
+  only the session it reported is read, which is the one the fork continued ([playbooks](playbooks.md) R9), whatever the
+  session it writes to (the refusals and the fork's session from the review of !74, rounds 1 to 5).
 
 ## Requirements
 
@@ -89,11 +83,12 @@ express.
 M2's first migration creates them. Each holds at least:
 
 - **R6** `tasks`: its ID (the `task_id` of every message about it), repo and ref, its template (the job template of
-  [api](api.md) R4, as JSON), its state (contracts' `TaskState`), its phase (empty in M2), its question while it waits,
-  `status_seq` (the next `seq` of the task's status stream, contracts R16), its cost (the sum of its jobs' own costs,
-  and from M3 of its router calls', [orchestrator](orchestrator.md) R18), where it came from (the command's `source`),
-  and when it was created, last changed and ended.
-- **R7** `jobs`: its ID and task, its kind (`claude`), its template (empty until M3), its state (contracts' `JobState`),
+  [api](api.md) R4, as JSON), its state (contracts' `TaskState`), its phase (the `phase` of its newest job's template,
+  [playbooks](playbooks.md) R10), its question while it waits, `status_seq` (the next `seq` of the task's status stream,
+  contracts R16), its cost (the sum of its jobs' own costs and of its router calls', [orchestrator](orchestrator.md)
+  R18), where it came from (the command's `source`), and when it was created, last changed and ended.
+- **R7** `jobs`: its ID and task, its kind (`claude`), its template (the name of its playbook's template,
+  [playbooks](playbooks.md) R3; `job` for the jobs M2 wrote, R18), its state (contracts' `JobState`),
   its current attempt, its spec (the `ClaudeJob` as published, as JSON), the session it writes to and the job whose
   session it resumes, the session it reported (the `session_id` of its `finished`, or of its `failed`, which the worker
   sends only when the transcript exists), when it was published, started and ended, its lease (`lease_until`) and last
@@ -101,8 +96,8 @@ M2's first migration creates them. Each holds at least:
   its cost (its own, [orchestrator](orchestrator.md) R18) and from 0003 `session_cost_usd`, the running total its
   final message reported (D8), its turns and duration, its artifact keys and warnings, and the second worker when it
   was started twice (contracts R15) and whether that second run has ended, and when the current attempt's last message
-  arrived, or the last fresh lease, whichever is later ([orchestrator](orchestrator.md) R14, R19b), moved from M3 on by
-  each decision's and pin's hold of the lock (orchestrator R30, R39).
+  arrived, or the last fresh lease, whichever is later ([orchestrator](orchestrator.md) R14, R19b), moved by each
+  decision's and pin's hold of the lock (orchestrator R30, R39).
 - **R8** `messages`: its ID (the `user_message_id` of a command), its task, its kind (`prompt`, the task's first;
   `reply`; `approval`; `cancel`; `question`, which the factory asked), its text, whether an approval approves, where it
   came from (the command's `source`, or `factory` for a question), the job it started, whether the orchestrator
@@ -117,7 +112,7 @@ M2's first migration creates them. Each holds at least:
 - **R11** `jobs`, `messages` and `outbox` refer to their task by a foreign key. Indexes serve the queries the specs
   name: tasks by creation, jobs by task, running jobs by `lease_until` (the sweep), queued jobs not yet published, and
   outbox rows not yet published.
-- **R12** No component deletes a row in M2.
+- **R12** No component deletes a row.
 - **R12a** A NUL character, which Postgres refuses in `text` and as `\u0000` in `jsonb`, is replaced by U+FFFD in every
   text, JSON value and JSON key before it is written: a worker's failure detail can carry one from Claude Code's stderr
   (`decode(errors='replace')` keeps it). The orchestrator's in-memory copy of a row it wrote holds the text as written,
@@ -136,8 +131,7 @@ M2's first migration creates them. Each holds at least:
 
 - **R16** The Compose service `postgres` (`postgres:16`) has the volume named `factory-pgdata` ([api](api.md) D13),
   the database, user and password `factory`, the host port `127.0.0.1:5433`, and a health check (`pg_isready`) that the
-  API and the orchestrator wait on. Before its first run, the implementing session removes the stopped container
-  `docker-postgres-1` and the volume `docker_pgdata` (D5).
+  API and the orchestrator wait on.
 
 ### M3: migration 0002
 
@@ -162,8 +156,8 @@ M2's first migration creates them. Each holds at least:
 ## Not in scope
 
 - The Linear fields (M4), pruning old tasks, backups.
-- Postgres in the test suite: it is mocked (DESIGN.md "S3"), so no SQL runs against Postgres in CI. The integration
-  runs of M2's specs are where it first does.
+- Postgres in the test suite: it is mocked (DESIGN.md "S3"), so no SQL runs against Postgres in CI; I2 runs it by
+  hand.
 
 ## Open checks
 
@@ -171,7 +165,7 @@ None.
 
 ## Acceptance
 
-Offline, in CI (asyncpg mocked, as the old pipeline's `tests/test_db.py` did):
+Offline, in CI (asyncpg mocked):
 
 - **A1** The runner: it takes the advisory lock first, applies only the missing files, in order, each with its row in
   one transaction; a changed or missing applied file stops it; the package's migration files are numbered without
@@ -204,13 +198,9 @@ Integration runs, in Compose:
   image; M2's tasks show as playbook `job` with their templates and their jobs as template `job`, `srt show` still
   reads them, and a reply to one resumes its newest session; I2 again with M3's suite.
 - **I4** `0003` on the factory's own volume, after a `pg_dump` of its database: applied once at the first start of the
-  image that carries it; the jobs of [playbooks](playbooks.md) I2 (task 8f5d10db) match [orchestrator](orchestrator.md)
-  D30's table, and the task's cost is their own costs and its router calls'; `srt show` reads the task; I2 again,
-  0003's tests included. **Run** (Nov 4 2026, at 9e4885c): I2 on `factory_test`, 53 passed, before and after I4. After
-  a `pg_dump`, 0003 was rehearsed on a copy of the factory's database: no refusal, I2's eleven jobs match D30's table,
-  and all 25 tasks' costs equal their jobs' own costs plus their decisions'. It was then applied once by the
-  orchestrator at 10:40:21 UTC, at the start of the branch's image, with no error in either component's log. On the
-  live database I2's rows match D30's table, task 8f5d10db shows $14.4503, and `srt show` reads it.
+  image that carries it; the jobs of [playbooks](playbooks.md) I2 match [orchestrator](orchestrator.md) D30's table,
+  and the task's cost is their own costs and its router calls'; `srt show` reads the task; I2 again, 0003's tests
+  included. Run with !74 (its description; on the host, `local_state/factory-design/runs/own-cost/`).
 
 ## Stops
 

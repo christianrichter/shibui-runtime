@@ -1,10 +1,7 @@
 # Contracts
 
 - **Milestone:** every milestone; first used by M1.
-- **Status:** implemented, Nov 2 2026: `contracts.py`, written with the specs (!60, Nov 1 2026) and extended by M1's
-  worker (!62) and M2's specs (!65), used by M1's and M2's integration runs (!63, !67); the draft of Nov 2 was checked
-  by a fresh session the same day, its findings fixed. M3's D7 to D9 (Nov 3 2026) implemented the same day: in
-  `contracts.py` with !70, used by the integration runs of !73. D10 implemented, Nov 4 2026.
+- **Status:** implemented, Nov 1 2026 (!60) and Nov 2 2026 (!62, !65); D7 to D9 Nov 3 2026 (!70); D10 Nov 4 2026 (!77).
 - **Code:** `src/shibui_runtime/factory/contracts.py` (the fields, the names, the queue arguments, the AMQP
   properties), [schemas/](schemas/) (the JSON Schemas generated from it with `make schemas`;
   `tests/test_factory_contracts.py` fails when they are stale).
@@ -23,9 +20,8 @@ can't express: how messages move, when they are acknowledged, how they may chang
   2026).
 - **D3** The fields are defined in code; the JSON Schemas are generated from it and a test keeps them current
   (Christian, Nov 1 2026, with the spec approach).
-- **D4** The names on the broker carry a `factory.` prefix, so the factory can share a broker with today's pipeline
-  until M2 switches that off (proposed with this spec; Christian, Nov 2 2026). The old pipeline was deleted after M1,
-  the same day; the prefix stays.
+- **D4** The names on the broker carry a `factory.` prefix, which kept them apart from the old pipeline's while both
+  shared a broker; the old pipeline is deleted, and the prefix stays (proposed with this spec; Christian, Nov 2 2026).
 - **D5** One job kind for now, `claude`. `command` jobs come with the 5950x pool (M6) as an added variant (proposed with
   this spec; Christian, Nov 2 2026).
 - **D6** Classic queues, not quorum queues: one broker node, and a quorum queue's delivery limit would add a second
@@ -104,7 +100,7 @@ can't express: how messages move, when they are acknowledged, how they may chang
   `failed`. A heartbeat can arrive after the attempt's final message: the worker sends them until the final message is
   confirmed, and a confirm can be lost after the message arrived. It changes no state; the orchestrator records when it
   arrived, which tells that the second run of a job started twice is still going ([orchestrator](orchestrator.md) R14,
-  R19b) (Christian, Nov 2 2026, from the review of the worker; reworded with M2's spec, Christian, the same day).
+  R19b) (Christian, Nov 2 2026, from the review of the worker).
 - **R13** A job whose lease runs out before its `finished` or `failed` arrives is lost. The orchestrator's spec (M2) sets
   the lease; it is at least three of the job's `heartbeat_s`.
 - **R14** A message for an attempt that is no longer the job's current one (it arrived after the job was declared lost
@@ -128,9 +124,7 @@ can't express: how messages move, when they are acknowledged, how they may chang
 
 ## Open checks
 
-- **O1** Whether one event per delta is too chatty with several clients on a long run. If it is, workers batch deltas
-  per 100 ms (changes R18). Checked in M2 with two clients. **Answered ([clients](clients.md) O1, I1, Nov 2 2026): it
-  isn't;** R18 stays.
+- **O1** Answered ([clients](clients.md) O1, I1): one event per delta isn't too chatty for several clients; R18 stays.
 
 ## Acceptance
 

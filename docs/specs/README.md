@@ -10,7 +10,9 @@ parts fit together; a spec adds precision and doesn't repeat the design.
 | Why, and how the parts fit | [DESIGN.md](../DESIGN.md) |
 | What a component must do | Its spec here: numbered requirements and acceptance tests |
 | The fields of a message | The code, `src/shibui_runtime/factory/contracts.py`, with the JSON Schemas generated from it in [schemas/](schemas/) |
-| Scope, order and status | The Linear issue. It points to the spec and repeats none of it. |
+| Scope and order | The Linear issue. It points to the spec and repeats none of it. |
+| A spec's status | The table below; the spec's header says it in a line |
+| How it was built: the MRs, the runs, the costs | [HISTORY.md](../HISTORY.md) and the MR descriptions |
 
 - **A spec stays true.** When an implementation has to deviate from its spec, the same MR changes the spec. A spec
   describes what is built or about to be built, never what was once planned.
@@ -21,8 +23,8 @@ parts fit together; a spec adds precision and doesn't repeat the design.
 
 ## The template
 
-Every spec has these sections. They are the parts of the factory's own task spec, the Shape phase's output
-(DESIGN.md, "Job kinds"), so building the factory also tests that format.
+Every spec has these sections. The task, the decisions, what is not in scope and the stops are also parts of the spec
+that the `software-change` playbook's `shape` job writes ([playbooks.md](playbooks.md)).
 
 1. **Header:** the milestone, the Linear issue, the status (draft, agreed, implemented) and its date, the code it
    governs.
@@ -40,18 +42,17 @@ Every spec has these sections. They are the parts of the factory's own task spec
 
 | Spec | Milestone | Status |
 |---|---|---|
-| [contracts.md](contracts.md) | every milestone, first used by M1 | implemented, Nov 2 2026; M3's D7 to D9 implemented, Nov 3 2026; D10 implemented, Nov 4 2026 |
-| [worker.md](worker.md) | M1, GAM-212; M3 (the cancel, the workspace rules), GAM-214 | implemented, Nov 2 2026; M3's part implemented, Nov 3 2026 |
-| [store.md](store.md) | M2, GAM-213; M3 (migration 0002), GAM-214; migration 0003 (a job's own cost) | implemented, Nov 2 2026; M3's part implemented, Nov 3 2026; 0003 implemented, Nov 4 2026 |
-| [api.md](api.md) | M2, GAM-213; M3 (playbooks, decisions), GAM-214 | implemented, Nov 2 2026; M3's part implemented, Nov 3 2026 |
-| [orchestrator.md](orchestrator.md) | M2 (the minimal orchestrator), GAM-213; M3 (the router, the guards), GAM-214 | implemented, Nov 2 2026; M3's part implemented, Nov 3 2026; a job's own cost (D30) implemented, Nov 4 2026 |
+| [contracts.md](contracts.md) | every milestone, first used by M1 | implemented, Nov 2 2026; D7 to D9 Nov 3 2026; D10 Nov 4 2026 |
+| [worker.md](worker.md) | M1, GAM-212; M3 (the cancel, the workspace rules), GAM-214 | implemented, Nov 2 2026; M3's part Nov 3 2026 |
+| [store.md](store.md) | M2, GAM-213; M3 (migration 0002), GAM-214; migration 0003 (a job's own cost) | implemented, Nov 2 2026; 0002 Nov 3 2026; 0003 Nov 4 2026 |
+| [api.md](api.md) | M2, GAM-213; M3 (playbooks, decisions), GAM-214 | implemented, Nov 2 2026; M3's part Nov 3 2026 |
+| [orchestrator.md](orchestrator.md) | M2, GAM-213; M3 (the router, the guards), GAM-214 | implemented, Nov 2 2026; M3's part Nov 3 2026; D30, D31 and the trigger's rendering Nov 4 2026 |
 | [starter.md](starter.md) | M2, GAM-213 | implemented, Nov 2 2026 |
-| [clients.md](clients.md) | M2, GAM-213; M3 (playbooks, `srt replay`), GAM-214 | implemented, Nov 2 2026; M3's part implemented, Nov 3 2026; the TUI's shutdown fixed, Nov 4 2026 |
-| [playbooks.md](playbooks.md) | M3, GAM-214 | implemented, Nov 3 2026 |
+| [clients.md](clients.md) | M2, GAM-213; M3 (playbooks, `srt replay`), GAM-214 | implemented, Nov 2 2026; M3's part Nov 3 2026; the TUI's shutdown and the replay cut Nov 4 2026 |
+| [playbooks.md](playbooks.md) | M3, GAM-214 | implemented, Nov 3 2026; D18 to D27 Nov 4 2026; open: plan's resume after a reply in a hand run (D18) |
 | The Linear adapter, x500, the 5950x pool | M4 to M6 | Linear issues only, for now |
 
-## Implementing a spec before M3
+## Implementing a spec
 
-The factory can't build itself before M3. Until then a spec is implemented the way gamble's balance-sheet work runs:
-the spec is the task prompt (the decisions are answered, the stops are named), one session implements it alone and
-opens the MR, and a review loop with a fresh reviewer each round follows (gamble's `tools/xbrl_mirror/REVIEW_LOOP.md`).
+A spec is implemented by the factory, as a `software-change` task whose text carries the spec's decisions and stops, or
+by a session; either way a review loop with a fresh reviewer each round follows before the merge.

@@ -32,7 +32,8 @@ from pydantic import field_validator
 
 from shibui_runtime.factory import contracts as c
 
-# R1: the image's copy; the orchestrator, the API and `srt replay` read FACTORY_PLAYBOOKS_DIR, default this path
+# R1: the image's copy; the orchestrator and the API read FACTORY_PLAYBOOKS_DIR, default this path (`srt replay`
+# takes --playbooks)
 PLAYBOOKS_DIR = Path('/home/richter/factory/playbooks')
 MAX_TIMEOUT_S = 10_800  # R3, R5: a job's time limit, at most 3 hours (api D7)
 DEFAULT_ROUTER_MODEL = 'claude-haiku-5-5'  # R2

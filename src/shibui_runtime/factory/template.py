@@ -1,7 +1,7 @@
 """A task's job template (api D3, R4) and the job spec rendered from it (orchestrator D2, R7, R8).
 
 The template is the fields of a `ClaudeJob` a client chooses, without the IDs, the attempt and the session. The API
-stores it with the task; the orchestrator renders each of the task's jobs from it. M3 replaces it with a playbook.
+stores it with the task; the `job` playbook renders each of the task's jobs from it (playbooks R4).
 """
 
 from __future__ import annotations

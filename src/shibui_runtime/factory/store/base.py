@@ -25,7 +25,6 @@ Effect = Literal['applied', 'stale_attempt', 'after_end', 'unknown', 'refused'] 
 MessageKind = Literal['prompt', 'reply', 'approval', 'cancel', 'question']  # store R8
 
 ACTIVE_JOB_STATES: tuple[JobState, ...] = ('queued', 'running')
-ENDED_JOB_STATES: tuple[JobState, ...] = ('finished', 'failed', 'lost')
 
 _PREFIX = re.compile(r'^[0-9a-f-]{1,36}$')
 

@@ -155,9 +155,6 @@ class FakeBroker:
     async def close(self) -> None:
         self.closed = True
 
-    def of_type(self, kind: str) -> list[Any]:
-        return [m for m in self.results if m.type == kind]  # type: ignore[attr-defined]
-
 
 # --- S3 ---
 

@@ -8,8 +8,11 @@ their own entrypoints ([specs/api.md](specs/api.md) R21, [specs/orchestrator.md]
 
 ## Environment variables
 
-Stored in `.env.docker` (not committed); the Compose service `factory-worker` reads it and adds `AMQP_URL`,
-`FACTORY_POOL` and `AWS_REGION` (worker R1, R24):
+Stored in `.env.docker` (not committed). The Compose service `factory-worker` reads it as its env file and adds
+`AMQP_URL`, `FACTORY_POOL` and `AWS_REGION` (worker R1, R24); the orchestrator and the starter get it mounted (the
+orchestrator reads `CLAUDE_CODE_OAUTH_TOKEN` and `GITHUB_TOKEN` from it for the router and the workspace pin,
+[specs/orchestrator.md](specs/orchestrator.md) R40; the starter for Compose's `env_file`), and `srt replay` reads
+the checkout's copy on the host (or `FACTORY_ENV_FILE`'s) for the router's token:
 
 | Variable | Source | Purpose |
 |---|---|---|
@@ -31,36 +34,26 @@ make build                  # docker build --secret id=env,src=.env.docker -t sh
 
 The Claude Code version is pinned by the build argument `CLAUDE_CODE_VERSION` (the build fails if `claude --version`
 differs) and auto-update is off (`DISABLE_AUTOUPDATER=1`): a session resumes reliably only on the version that wrote it.
-The build also installs the `shibui-workflow` plugin, copies the factory's MCP catalog `docker/mcp-servers.json` to
-`/home/richter/factory/`, and fills uv's cache from throwaway clones of the four repos, deleted in the same step
+The build also installs the `shibui-workflow` plugin, copies the factory's MCP catalog `docker/mcp-servers.json`, the
+playbooks (`playbooks/`) and the factory's workspace file `docker/workspace.md` to `/home/richter/factory/`, and fills
+uv's cache from throwaway clones of the four repos, deleted in the same step
 (worker R23). The `shibui-runtime` package is installed system-wide with `uv pip install --system`.
 
 ## Run
 
+The factory runs with Compose: CLAUDE.md, "Running the factory". The starter runs one `factory-worker` container per
+waiting job, with `--no-deps --name factory-worker-<8 hex>` (starter R4); a container takes one message and exits with
+worker R22's code (0 on an empty queue).
+
 ```bash
-docker compose -f docker/docker-compose.yml up rabbitmq -d             # the broker (UI at http://localhost:15672)
-docker compose -f docker/docker-compose.yml run --rm factory-worker     # one job from factory.jobs.default, then exit
 docker run -it --rm --env-file .env.docker --entrypoint zsh shibui-runtime   # a shell in the image
-```
-
-The starter runs the second command for each waiting job, with `--no-deps --name factory-worker-<8 hex>` (starter R4); a
-container takes one message and exits with worker R22's code (0 on an empty queue).
-
-## Run on Kubernetes (microk8s)
-
-`k8s/pod.yaml` is a stub: a single pod (image `test`) that runs one fixed `claude -p` prompt, not the factory worker.
-Running the worker on Kubernetes is milestone M5 of [DESIGN.md](DESIGN.md) (KEDA on x500); it isn't built. Fill in the
-Secret values first:
-
-```bash
-kubectl apply -f k8s/pod.yaml
 ```
 
 ## Installed tooling
 
 - Claude Code (native installer, ~/.local/bin/claude), the version of `CLAUDE_CODE_VERSION`, auto-update off
-- The `shibui-workflow` plugin; the factory's MCP catalog at `/home/richter/factory/mcp-servers.json`; uv's package
-  cache for the four repos
+- The `shibui-workflow` plugin; under `/home/richter/factory/` the MCP catalog `mcp-servers.json`, the playbooks and
+  `workspace.md`; uv's package cache for the four repos
 - The shibui-runtime package (system-wide: the factory worker, the API, the orchestrator, the starter and `srt`)
 - Python 3.12+ with pip, venv, dev headers
 - uv (Astral)
