@@ -12,7 +12,8 @@
   implemented, Nov 4 2026. implement's draft and ready commands in its MR step, an MR marked ready when the work is
   done, and the report's `glab mr note create` (D21; R17 and A4 changed), Nov 4 2026. The approvals deciding when the
   router asks for one, shape's and plan's Bash, and implement's and fix's scratch files (D23 to D25; R16, R17, R18 and
-  A4 changed) implemented, Nov 4 2026.
+  A4 changed) implemented, Nov 4 2026. A reply that only asks a question answered with the gate kept, and shape and
+  plan without tokens (D26, D27; R16, R17, R18 and A4 changed), implemented, Nov 4 2026.
 - **Code:** `playbooks/<name>/` (the playbooks, built into the image), `src/shibui_runtime/factory/playbooks/` (loading,
   checking and rendering them; used by the orchestrator, the API and `srt replay`). Who runs them:
   [orchestrator.md](orchestrator.md) (the router, the guards); what a job is: [worker.md](worker.md); the job spec:
@@ -236,6 +237,43 @@ The orchestrator's code knows none of them.
   wrote. Every target repo's `.gitignore` ignores `local_state` (a workspace rule), so the files are never committed:
   runtime's does; the other target repos' rest on Christian's word. implement's list of the host's rules that don't
   apply drops `local_state/`, so the two lines don't contradict each other.
+- **D26** A reply that only asks a question is answered, and the gate kept (Christian, Nov 4 2026). In task 4fa35e2b
+  the router's decision of 16:52:15 UTC answered Christian's "is it truncated?" from plan d9234959's `summary`, for
+  $0.007, and named d9234959 again as `approve_job`, so `/approve` still approved the plan; it did so on its own
+  judgment: no rule allowed it, and rule 3 said `start_job plan`. A rule read two ways gives the same data two
+  decisions, as rule 4 did in tasks 80ce1032 and 9605a937 (D21).
+  - A paragraph of `playbook.md` after the one about a reply that asks to end the task, before rule 2: a message of
+    kind `reply` that only asks a question and asks for no change (about a job's result, the spec, the plan, a finding
+    or the router's own question). A rejection's or an approval's text, a reply that asks for a change or mixes a
+    question with a change, and an answer to a job's questions that also asks something follow the rules as before
+    (for a plan, `start_job plan`, which resumes its session, D18).
+  - When the input holds the answer: `ask_user`, the answer taken only from the input and saying where it comes from.
+    When it doesn't: `start_job ask`, with the question as `params.question` and as `source_job` the job the question
+    is about (for the spec the newest finished `shape`, for the router's question about a failed job that job,
+    otherwise the job the question names, or the newest job), one that ended and reported a session (guard 2); without
+    one, or at ask's or the task's limits (rule 7), `ask_user` saying so. After that `ask` job: `ask_user` with its
+    `answer`, never a second `ask` for the same question, or naming its failure, so applying the rules again after it
+    (the introduction) can't loop.
+  - Every `ask_user` of the paragraph names the job the task's newest `question` message names (`approves_job_id`) as
+    `approve_job`, and none when it names none, so `/approve` and `/reject` still answer the open approval
+    ([orchestrator](orchestrator.md) R9). Guard 2 accepts it: the job is still the newest finished job of its
+    template, also after an `ask` job in between ([orchestrator](orchestrator.md) R33). Rules 2, 3 and 5 point back to
+    the paragraph, as rule 5 does for a reply asking to end the task.
+  - No code changes: neither the router's frame, the guards nor the orchestrator.
+- **D27** shape and plan run without the GitLab and GitHub tokens, `credentials: false`, as review does (Christian, Nov
+  4 2026). D24's `grep`, `head`, `tail` and `wc` let them print files outside the clone, the global git config where
+  the tokens sit among them ([worker](worker.md) R4), and they need no token: they neither push nor open an MR. !78's
+  plan d9234959 named the risk; its review suppressed it as the task's decision.
+  - The worker doesn't change: [worker](worker.md) R32 makes a full clone with the token, removes the token from the
+    global git config, then runs `make init` and Claude Code without `GITLAB_TOKEN` and `GITHUB_TOKEN`. A full clone
+    costs a few seconds ([worker](worker.md) D9, R9). runtime's `make init` needs no token (`uv sync`, no git sources
+    in `pyproject.toml`); the other target repos' first shape job shows theirs.
+  - Their new prompts' intro sentence says the checkout has no GitLab or GitHub credentials, as review's does; the
+    resumed prompts don't change, since their session saw the intro.
+  - implement, fix and report keep their tokens: implement creates the branch, commits, pushes and opens the MR
+    (`glab mr create`); fix pushes each round's commit and updates the MR (`glab mr update`); report posts its note
+    (`glab mr note create`) and reads the pipeline (`glab ci get`). Their front matter sets no `credentials`, which
+    defaults to `true` (contracts' `ToolPolicy`). research and ask keep their tools and credentials.
 
 ## Requirements
 
@@ -402,10 +440,11 @@ The orchestrator's code knows none of them.
     `Bash(git log *)`, `Bash(git show *)`, `Bash(git diff *)` and `Bash(ls *)` (Read, Grep and Glob need no permission;
     any other command is refused, since nobody answers a prompt); **web:** WebSearch and WebFetch allowed too; **none:**
     every tool disallowed (Bash, Edit, Write, NotebookEdit, Read, Grep, Glob, WebSearch, WebFetch, Task, Agent, Skill).
-  - **read-only plus** (shape and plan, D24): read-only's permission mode, deny list and four commands, and
-    `Bash(grep *)`, `Bash(head *)`, `Bash(tail *)` and `Bash(wc *)` allowed too. A Bash call is one of these commands
-    or a pipe of them; a compound call (a `;`, `&&`, a loop, a `cd`, a variable assignment) is refused as a whole.
-    research keeps read-only (with web).
+  - **read-only plus** (shape and plan, D24, D27): read-only's permission mode, deny list and four commands, and
+    `Bash(grep *)`, `Bash(head *)`, `Bash(tail *)` and `Bash(wc *)` allowed too, with `credentials: false`
+    ([worker](worker.md) R32: no GitLab or GitHub token). A Bash call is one of these commands or a pipe of them; a
+    compound call (a `;`, `&&`, a loop, a `cd`, a variable assignment) is refused as a whole. research keeps read-only
+    (with web) and its credentials.
   - **full:** `permission_mode` `acceptEdits`, Bash allowed; disallowed `Bash(*glab mr merge*)`, `Bash(*glab mr
     approve*)`, `Bash(*glab api*merge*)`, `Bash(*glab api*approv*)`, `Bash(*gh pr merge*)`, `Bash(*gh pr review*)`,
     `Bash(*gh api*)`, `Bash(*git push*--force*)`, `Bash(*git push*-f *)`, `Bash(*git push*+*)`, `Bash(*git
@@ -419,8 +458,8 @@ The orchestrator's code knows none of them.
   - A deny list holds against the commands it names, not against a job that has Bash and the tokens: a script in
     another language, or a command these patterns don't foresee, can still reach GitLab's API. What a job may do is
     bounded by its credentials ([worker](worker.md) D18, D22): review runs without them (D16 of
-    [orchestrator](orchestrator.md)); implement, fix and report need them to push and post, and their deny lists are
-    best effort.
+    [orchestrator](orchestrator.md)), and so do shape and plan, which neither push nor open an MR (D27); implement,
+    fix and report need them to push and post, and their deny lists are best effort.
   - **report:** Read, `Bash(glab mr note *)` and `Bash(glab ci get *)` allowed (D19); disallowed Edit, Write,
     NotebookEdit.
   - `kind` of a finding is `code`, `test`, `docs` or `wording`; `counts` the findings per kind; `disposition` is `fix`
@@ -448,6 +487,9 @@ The orchestrator's code knows none of them.
     the checkout (no `git -C`): one command per Bash call, or a pipe of these commands; a `;`, a `&&`, a loop, a `cd`
     or a variable assignment makes the whole call refused, and so does any other command; to search for many
     patterns, the Grep tool once per pattern (R16's read-only plus, D20, D24).
+  - `shape` and `plan`, in their new prompts' intro sentence: the checkout is a fresh clone in a container, without
+    GitLab or GitHub credentials, as review's says (D27); the resumed prompts don't repeat it, since their session saw
+    the intro.
   - `plan`: new, the spec, and the earlier plan with Christian's newest answer when one finished; resumed after a reply
     (D18), Christian's newest `reply`, the whole plan revised to it and returned again (`steps`, `summary`,
     `questions`, not a diff), re-reading only what the answer touches, and, when the job whose session it resumes
@@ -529,6 +571,13 @@ The orchestrator's code knows none of them.
     reported an `mr_url`; before that, no job starts: ask the user, saying that a cancel ends the task. An approval or a
     rejection always names a job: the factory refuses one to a question that names none ([orchestrator](orchestrator.md)
     D15).
+  - **After those, a reply that only asks a question** and asks for no change (D26): `ask_user` with the answer, taken
+    only from the input and saying where it comes from; when the input doesn't hold it, `start_job ask` forking the job
+    the question is about (`params.question`, `source_job`; without such a job, or at a limit, ask the user saying so),
+    and after it `ask_user` with its `answer` and no second `ask` for the same question. Every such question names the
+    job the task's newest question names as `approve_job` (none when it names none), so the gate stays. A rejection's
+    or an approval's text, a reply that asks for a change or mixes one in, and an answer to a job's questions that also
+    asks something follow the rules below; rules 2, 3 and 5 point back.
   - **Shape:** after a `shape` job, ask the user with its reply; a `ready` shape with no `open_questions` gets the
     spec's approval question (`approve_job` the shape job) when an approval rule of the front matter names `shape` as
     its `after`, and otherwise `start_job plan` (D23); a shape that isn't ready still asks what it asks; once the user
@@ -660,7 +709,17 @@ Offline, in CI:
   approval, and software-change's own approvals refuse it. D24: shape's and plan's tools exactly (read-only plus),
   research's as before; the rendered shape and plan prompts, new and resumed, hold the new tools line once and D20's
   no more. D25: the rendered implement and fix prompts, new and resumed, hold the scratch line once, and implement's
-  no longer lists `local_state/` among the host's rules.
+  no longer lists `local_state/` among the host's rules. D26: the prose's paragraph on a reply that only asks a
+  question stands once, after the end-task paragraph and before rule 2, and names `ask_user` with the answer from the
+  input, the same `approve_job` again, `start_job ask` with `params.question` and `source_job`, the case where the
+  input doesn't hold the answer, and no second `ask` for the same question; it says that a reply mixing a question
+  with a change follows the rules; rules 2, 3 and 5 point back to it, and rule 3 still starts a plan after any other
+  reply. In the orchestrator's tests, with the stub router: while the task waits on the plan's approval, a reply
+  leads to `ask_user` naming the plan, which passes the guards and is the question message's `approves_job_id`, and
+  `/approve` then starts implement; the same with an `ask` job forking the plan in between. D27: R16's tools give
+  shape, plan and review `credentials` false and implement, fix, report, research and ask true; the rendered new
+  shape and plan prompts hold the no-credentials sentence once and the resumed ones don't; their job specs carry
+  `tools.credentials` false, implement's true.
 - **A6** `task_template` (R4, R5): the `job` playbook loads without a schema file; a second template, a schema file or a
   `router_fields` in such a playbook is refused; a later job's prompt is the newest reply's text, unrendered (a reply
   holding `{{` stays as it is).

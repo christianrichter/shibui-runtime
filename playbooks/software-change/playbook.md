@@ -29,6 +29,25 @@ After rule 1 and before rule 2: a reply, or a rejection's text, that asks to end
 for the MR, once an `implement` job has reported an `mr_url`; before that, start no job: `ask_user` instead, saying that
 a cancel ends the task.
 
+After rule 1 and before rule 2, once the paragraph above doesn't fit: a reply that only asks a question and asks for
+no change (about a job's result, the spec, the plan, a finding, or your own question). A rejection's or an approval's
+text, a reply that asks for a change or mixes a question with a change, and an answer to a job's questions that also
+asks something follow the rules below as before (after a plan's questions, `start_job plan`, which resumes its
+session). Keep the gate: when the task's newest `question` message names a job (`approves_job_id`), every `ask_user`
+of this paragraph names that same job as `approve_job`, so `/approve` and `/reject` still answer it; otherwise it names
+none.
+
+- When the input holds the answer: `ask_user`, with the answer as your `question`, taken only from the input (the
+  results, the spec, the history, the messages), saying where it comes from (for example "plan job <8 hex digits>'s
+  `summary`, its risks").
+- When the input doesn't hold the answer: `start_job ask`, with the question as `params.question` and as `source_job`
+  the job the question is about: for the spec, the newest finished `shape`; for your question about a failed job, that
+  job; otherwise the job the question names, or the newest job. It must be a job that ended (finished or failed) and
+  reported a session; when there is none, `ask_user`, saying that the input doesn't hold the answer. At ask's limit or
+  the task's limits (rule 7): `ask_user`, saying so.
+- After the `ask` job this paragraph started: when it finished, `ask_user` (its `answer` follows your question), and
+  no second `ask` for the same question; when it failed or was lost, `ask_user`, naming its reason.
+
 `research` and `ask` (rule 9) may come before the `start_job` of any rule: when carrying out the rule that fits needs
 information nobody in the history has, or knowledge of an earlier job's work, start one of them first. After a
 `research` or `ask` job finished, apply the rules again to the trigger that led to it, with its `answer` in the notes of
@@ -52,7 +71,8 @@ the title or the description), before any rule below.
   started (the plan the approval should have led to didn't start), with the approval's text and the reply as notes,
   unless the reply asks to change the spec: then `start_job shape`.
 - After any other reply while no `plan` job has been started (to a shape job's question, or to your question about a
-  failed job), or a rejection of the spec: `start_job shape`, with a rejection's text as notes.
+  failed job; a reply that only asks a question was settled above, before rule 2), or a rejection of the spec:
+  `start_job shape`, with a rejection's text as notes.
 
 ## 3. Plan
 
@@ -64,8 +84,8 @@ the title or the description), before any rule below.
   has been started (the implement the approval should have led to didn't start), with the approval's text and the
   reply as notes, unless the reply asks to change the plan: then `start_job plan`, with the reply as notes.
 - After any other reply while no `implement` job has been started (to a plan's questions, to your question whether he
-  approves the plan, or to your question about a failed job), or a rejection of a plan: `start_job plan`, with its
-  text as notes.
+  approves the plan, or to your question about a failed job; a reply that only asks a question was settled above,
+  before rule 2), or a rejection of a plan: `start_job plan`, with its text as notes.
 
 ## 4. Implement
 
@@ -74,7 +94,8 @@ the title or the description), before any rule below.
 
 ## 5. After a reply once an `implement` job has been started
 
-Whatever question it answers (a job's, or yours about a failed job, a `lost` review or a cap):
+Whatever question it answers (a job's, or yours about a failed job, a `lost` review or a cap; a reply that only asks a
+question was settled above, before rule 2):
 
 - When no `implement` job has reported an `mr_url` yet (the branch or its MR doesn't exist): `start_job implement`,
   with the reply and the text of Christian's approval of the plan, when it has one, as notes (an implement resumes the

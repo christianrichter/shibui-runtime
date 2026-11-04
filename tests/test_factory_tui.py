@@ -249,10 +249,16 @@ def _terminal_width(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv('COLUMNS', '200')
 
 
-def make_app(fake: FakeApi, tmp_path: Path, *, streams: bool = False, reconnect_s: float = 60.0) -> FactoryTui:
-    api = ApiClient('http://api.test', source='tui', transport=httpx.MockTransport(fake))
-    # poll_s: the 5-second timer doesn't fire in a test; the first poll runs at the start
-    return FactoryTui(api, history_file=tmp_path / 'history', poll_s=3600, reconnect_s=reconnect_s, streams=streams)
+def api_client(fake: FakeApi) -> ApiClient:
+    return ApiClient('http://api.test', source='tui', transport=httpx.MockTransport(fake))
+
+
+def make_app(
+    fake: FakeApi, tmp_path: Path, *, streams: bool = False, reconnect_s: float = 60.0, poll_s: float = 3600
+) -> FactoryTui:
+    # poll_s: by default the timer doesn't fire in a test; the first poll runs at the start
+    api = api_client(fake)
+    return FactoryTui(api, history_file=tmp_path / 'history', poll_s=poll_s, reconnect_s=reconnect_s, streams=streams)
 
 
 def log_text(app: App[Any], selector: str) -> str:
@@ -777,6 +783,95 @@ async def test_nothing_writes_to_a_pane_once_the_tui_has_stopped(tmp_path: Path)
     app.show_tasks([summary(B)])
     await app.refresh_tasks()  # the API client is closed: the error path, into the footer
     await app.refresh_queues()
+
+
+def footer(app: FactoryTui) -> str:
+    return str(app.query_one('#queue-depths', Static).content)
+
+
+async def test_the_stop_stops_the_poll_timer_and_cancels_the_workers(tmp_path: Path) -> None:
+    """R6 (D12): `stop_work` stops the poll's timer and cancels every worker of the App, a stream held open among them;
+    called twice, it does no more."""
+    gate = asyncio.Event()
+
+    async def body() -> AsyncIterator[bytes]:
+        yield sse(('state', json.dumps(detail(A))))
+        await gate.wait()  # the stream stays open
+
+    fake = FakeApi([summary(A)], details={A: detail(A)}, events={A: body()})  # type: ignore[dict-item]
+    app = make_app(fake, tmp_path, streams=True, poll_s=0.05)
+    async with app.run_test(size=(200, 60)) as pilot:
+        app.select_task(A)
+        await until(pilot, lambda: '[state]' in log_text(app, '#stream'))
+        await until(pilot, lambda: len(fake.sent('GET', '/tasks')) >= 3)  # the start's poll, then the timer's
+        running = [w for w in app.workers if w.is_running]
+        assert 'stream' in {w.group for w in running}
+        app.stop_work()
+        app.stop_work()
+        polls = len(fake.sent('GET', '/tasks'))
+        await pilot.pause(0.3)  # six of the timer's intervals
+        assert len(fake.sent('GET', '/tasks')) == polls
+        assert all(w.is_cancelled for w in running)
+        gate.set()
+
+
+async def test_nothing_starts_a_worker_or_writes_once_the_tui_stops(tmp_path: Path) -> None:
+    """R6 (D12): once the TUI has begun to quit, a status event from the stream, the return of a command whose API
+    call finishes after the quit (a submit, which selects its task; a reply, which loads the detail and polls) and a
+    selection start no worker and write to no pane: inside `run_test` after the stop, and after `run_test` has shut
+    the app down. A command's return runs as a worker the cancel missed would run it (`__wrapped__`, the method
+    behind `_work`); a command started anew starts nothing."""
+    fake = FakeApi([summary(A)], details={A: detail(A)})
+    app = make_app(fake, tmp_path, streams=True)
+    command_body = FactoryTui.run_command.__wrapped__
+
+    async def after_the_stop() -> None:
+        before = set(app.workers)
+        tracker = Tracker()
+        for name, data in (job_status(1, 'running'), task_status(2, 'waiting', 'Approve?')):
+            assert app._stream_item(A, tracker, name, data)
+        await command_body(app, Command('submit', 'Fail cleanly.', 'runtime'))
+        assert app.selected_id == fake.created
+        await command_body(app, Command('reply', 'Is it truncated?'))
+        app.select_task(B)
+        assert app.run_command(Command('help')) is None
+        assert app.poll_now() is None
+        assert [w for w in app.workers if w not in before] == []
+
+    async with app.run_test(size=(200, 60)) as pilot:
+        await until(pilot, lambda: bool(rows(app)) and bool(footer(app)))
+        app.stop_work()
+        panes = (log_text(app, '#stream'), log_text(app, '#detail'), rows(app), footer(app))
+        await after_the_stop()
+        await pilot.pause(0.05)
+        assert (log_text(app, '#stream'), log_text(app, '#detail'), rows(app), footer(app)) == panes
+    assert not app.is_running
+    app.api = api_client(fake)  # on_unmount closed the first, so the commands' calls reach the API again
+    await after_the_stop()
+    await app.api.close()
+    submit = {'repo': 'runtime', 'prompt': 'Fail cleanly.', 'source': 'tui'}
+    assert fake.sent('POST', '/tasks') == [submit, submit]  # the commands' calls went out, in both rounds
+    assert len(fake.sent('POST', f'/tasks/{fake.created}/messages')) == 2
+
+
+async def test_the_shutdown_stops_the_work_before_the_screens_go(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D12: `run_test` calls `_shutdown` directly, which removes the screens before Textual cancels the workers and
+    stops the timers (8.2.8); the TUI's override stops its work first, once, while the app runs and its panes are
+    there. This pins the order against a Textual that changes it."""
+    app = make_app(FakeApi(), tmp_path)
+    seen: list[tuple[bool, int]] = []
+    stop_work = app.stop_work
+
+    def spy() -> None:
+        seen.append((app.is_running, len(app.query('#stream'))))
+        stop_work()
+
+    monkeypatch.setattr(app, 'stop_work', spy)
+    async with app.run_test(size=(200, 60)):
+        pass
+    assert seen == [(True, 1)]
 
 
 # --- The app: the input (clients R7) ---

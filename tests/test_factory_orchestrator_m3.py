@@ -755,6 +755,55 @@ async def test_r35s_question_names_the_job_the_second_approval_verdict_lacked(wo
     assert (await world.jobs(task_id))[-1].template == 'implement'
 
 
+async def approve_after_the_answer(world: World, task_id: UUID, plan: JobRow) -> None:
+    """The answer kept the gate (playbooks D26): the question names the plan, and `/approve` starts implement, which
+    resumes the plan's session."""
+    question = (await world.messages(task_id))[-1]
+    assert (question.kind, question.approves_job_id) == ('question', plan.id)
+    task = await world.task(task_id)
+    assert task.state == 'waiting'
+    assert (task.question or '').endswith(f'\n\n/approve approves plan job {str(plan.id)[:8]}; /reject rejects it.')
+    world.router.decide(begin('implement', notes='go'))
+    approval_id, _ = await answer(world, task_id)
+    assert (await message(world, approval_id)).approves_job_id == plan.id
+    implement = (await world.jobs(task_id))[-1]
+    assert (implement.template, implement.resumes_job_id) == ('implement', plan.id)
+    assert (await decisions(world, task_id))[-1].verdict == 'ok'
+
+
+async def test_a_reply_that_only_asks_is_answered_and_keeps_the_plans_gate(world: World) -> None:
+    """A9 (playbooks R18, D26): while the task waits on the plan's approval, a reply that only asks a question is
+    answered from the input with `ask_user`, naming the same plan as `approve_job`: guard 2 lets it pass, no job
+    starts, and `/approve` still approves the plan."""
+    task_id, _shape, plan = await to_plan(world)
+    world.router.decide(ask("No, it isn't truncated: plan job's summary, its risks.", plan.id, reason='D26'))
+    await world.reply(task_id, 'Is it truncated?')
+    row = (await decisions(world, task_id))[-1]
+    assert (row.action, row.verdict) == ('ask_user', 'ok')
+    assert (await world.jobs(task_id))[-1].id == plan.id  # no job started
+    assert ((await world.task(task_id)).question or '').startswith("No, it isn't truncated")
+    await approve_after_the_answer(world, task_id, plan)
+
+
+async def test_a_reply_that_only_asks_is_answered_through_an_ask_job_and_keeps_the_gate(world: World) -> None:
+    """A9 (playbooks R18, D26): the input doesn't hold the answer, so an `ask` job forks the plan's session; after it,
+    `ask_user` names the plan again, which guard 2 still accepts (the plan is still the newest plan job), its answer
+    follows the question, and `/approve` still approves the plan."""
+    task_id, _shape, plan = await to_plan(world)
+    world.router.decide(begin('ask', reason='D26', source_job=str(plan.id), params={'question': 'Is it truncated?'}))
+    await world.reply(task_id, 'Is it truncated?')
+    asked = (await world.jobs(task_id))[-1]
+    spec = c.ClaudeJob.model_validate(asked.spec)
+    assert (asked.template, asked.resumes_job_id) == ('ask', plan.id)
+    assert (spec.session.mode, spec.session.source_session_id) == ('fork', plan.session_id)
+    world.router.decide(ask('From the plan session:', plan.id, reason='D26, after the ask job'))
+    await finish(world, asked)
+    row = (await decisions(world, task_id))[-1]
+    assert (row.action, row.verdict) == ('ask_user', 'ok')
+    assert 'From the plan session:\n\nBecause the spec says so.' in ((await world.task(task_id)).question or '')
+    await approve_after_the_answer(world, task_id, plan)
+
+
 async def test_a_first_approval_verdict_alone_names_nothing(world: World) -> None:
     task_id, _shape, _plan = await to_plan(world)
     world.router.decide(begin('plan'))
