@@ -1,16 +1,14 @@
 # Starter
 
 - **Milestone:** M2, Linear GAM-213. On k8s (M5) a KEDA ScaledJob takes its place.
-- **Status:** implemented, Nov 2 2026 (the code with !66; R11, I1 to I4 and O1 with !67 the same day).
-  The draft of that day was checked by a fresh session, its findings fixed.
+- **Status:** implemented, Nov 2 2026 (!66; R11's Docker CLI, I1 to I4 and O1 with !67).
 - **Code:** `src/shibui_runtime/factory/starter/` (`python -m shibui_runtime.factory.starter`), and the
   RabbitMQ management API client it shares with the [API](api.md). The worker it starts: [worker.md](worker.md).
 
 ## The task
 
 The starter starts one worker container per job waiting in `factory.jobs.default`, up to a limit, on Docker Compose. It
-only counts: each worker takes its message itself (DESIGN.md "Starter"). It is the old pipeline's `srt-watcher`
-(`945bbc7:src/shibui_runtime/server/watcher.py`) for the factory's one queue.
+only counts: each worker takes its message itself (DESIGN.md "Starter").
 
 ## Decisions
 
@@ -25,8 +23,8 @@ only counts: each worker takes its message itself (DESIGN.md "Starter"). It is t
   message (worker R21) come to about 4 hours 22 minutes; a normal setup takes about 22 seconds (Christian, Nov 2 2026:
   three at once and 4 hours; the deadline raised to 4.5 hours after the spec check found the worst case above 4).
 - **D3** It polls every 2 seconds. A container it started counts against the queue for its first 60 seconds: the old
-  watcher subtracted every running container from the queue's depth, which left slots unused while long jobs ran.
-  After a worker exits with 3, launches pause for 60 seconds. A restart takes over the workers already running and
+  pipeline's watcher subtracted every running container from the queue's depth, which left slots unused while long jobs
+  ran. After a worker exits with 3, launches pause for 60 seconds. A restart takes over the workers already running and
   never stops them (proposed with this spec; Christian, Nov 2 2026).
 - **D4** Workers are started with `--no-deps`, so the starter never starts or recreates `rabbitmq`, and the service
   `factory-worker` gets the Compose profile `worker`, so `docker compose up` doesn't start a worker outside the
@@ -38,10 +36,9 @@ only counts: each worker takes its message itself (DESIGN.md "Starter"). It is t
   (taken while implementing, by the implementing session, Nov 2 2026).
 - **D6** A worker taken over at a restart (R8) is counted and kept to its deadline, but its output from the starter's
   stop on and its exit code don't reach the starter's log, and its exit with 3 pauses nothing (R6; D3's pause covers
-  the workers the starter started): they came through its
-  `docker compose run` client, which went when the starter's container stopped (I2), and the starter doesn't follow a
-  container's logs (taken while implementing, the implementing session's code of Nov 2 2026; written down after !67's
-  review found R5 and R6 saying more).
+  the workers the starter started): they came through its `docker compose run` client, which went when the starter's
+  container stopped (I2), and the starter doesn't follow a container's logs (taken while implementing, by the
+  implementing session, Nov 2 2026).
 
 ## Requirements
 
@@ -87,16 +84,13 @@ only counts: each worker takes its message itself (DESIGN.md "Starter"). It is t
 ## Not in scope
 
 - k8s and KEDA (M5); pools other than `default` (M6).
-- Stopping a worker on a cancel ([orchestrator](orchestrator.md) D4).
+- Stopping a worker on a cancel: the worker stops its own run ([worker](worker.md) R30, [orchestrator](orchestrator.md)
+  D17).
 
 ## Open checks
 
-- **O1** Whether a worker started by R4 keeps running when the starter's container stops (its `docker compose run`
-  process is killed with it), and whether its container is removed after it exits or stays behind for R8 to remove.
-  Can change R4 and R8, for example to `run -d` with `docker wait`. Checked in I2. **Answered (I2, Nov 2 2026): it
-  keeps running, and its container goes when it exits:** Compose's `run --rm` sets Docker's `AutoRemove` on the
-  container, so the daemon removes it whether or not its `docker compose run` client is still there. Nothing is left
-  behind for R8; R4 and R8 stay, and D5's removal of exited containers stays as a guard.
+- **O1** Answered (I2): a worker keeps running when the starter's container stops, and Compose's `run --rm` removes its
+  container when it exits (Docker's `AutoRemove`); R4 and R8 stay, and D5 as a guard.
 
 ## Acceptance
 

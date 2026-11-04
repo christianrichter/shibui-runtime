@@ -1,20 +1,18 @@
 # Software factory design
 
-The rebuild of runtime, written Nov 1 2026. Built so far: M1, the worker ([specs/worker.md](specs/worker.md)); M2,
-the API, Postgres, a minimal orchestrator, the starter and the clients ([specs/README.md](specs/README.md)); and M3,
-the router, the guards and the playbooks ([specs/orchestrator.md](specs/orchestrator.md),
-[specs/playbooks.md](specs/playbooks.md), Nov 3 2026); the rest is planned. The pipeline it replaces was deleted after
-M1 (Nov 2 2026, unused); its code and its ARCHITECTURE.md are at commit `945bbc7` ("The old pipeline's code", below).
-This document replaces the earlier design notes (a Kubernetes operator, a Linear integration on the envelope, a
-long-running stream-json worker), which were deleted with it; git history keeps them.
+The rebuild of runtime, written Nov 1 2026. M1 to M3 are built: the worker; the API, Postgres, the starter and the
+clients; the orchestrator with the router, the guards and the playbooks ([specs/README.md](specs/README.md) has each
+spec's status). M4 to M6 are planned ("Milestones"). [OVERVIEW.md](OVERVIEW.md) is a shorter map of what is built;
+[HISTORY.md](HISTORY.md) has the old pipeline this replaces and how each milestone was built.
 
 ![The factory's components](factory-architecture.svg)
 
 The drawing's source is [factory-architecture.excalidraw](factory-architecture.excalidraw): open it on excalidraw.com
-(menu, Open), edit it, save it back here and export the SVG next to it.
+(menu, Open), edit it, save it back here and export the SVG next to it. It shows the planned parts too: the web UI,
+Linear and the webhooks (M4 and later).
 
-This document says why, and how the parts fit. What exactly each part does is in [specs/](specs/README.md), written per
-milestone; the messages' fields are code, `src/shibui_runtime/factory/contracts.py`.
+This document says why, and how the parts fit. What exactly each part does is in [specs/](specs/README.md), one per
+component; the messages' fields are code, `src/shibui_runtime/factory/contracts.py`.
 
 ## Goal
 
@@ -47,8 +45,8 @@ Unattended planning, implementation and review sessions that end in an MR for Ch
 
 ### Backend API
 
-FastAPI: REST for tasks, replies, approvals and cancels; server-sent events (SSE) for streams; the webhook endpoints
-(Linear, later GitLab).
+FastAPI: REST for tasks, replies, approvals and cancels; server-sent events (SSE) for streams; from M4 the webhook
+endpoints (Linear, later GitLab).
 
 - It writes what comes in (a new task, a message from Christian) to Postgres and publishes a command to `commands`.
 - It reads tasks, jobs and results from Postgres for the clients.
@@ -59,13 +57,13 @@ FastAPI: REST for tasks, replies, approvals and cancels; server-sent events (SSE
 
 | Name | Type | From | To | Carries |
 |---|---|---|---|---|
-| `commands` | durable queue | API | orchestrator | a new task, a reply, an approval, a cancel, a Linear comment |
+| `commands` | durable queue | API | orchestrator | a new task, a reply, an approval, a cancel; from M4 a Linear comment |
 | `jobs` | durable queue (later one per pool, e.g. `jobs.5950x`) | orchestrator | worker | a job spec |
 | `results` | durable queue | worker | orchestrator | a job's lifecycle: `started`, `heartbeat`, `finished` with the structured result, `failed` |
 | `events` | topic exchange | worker, orchestrator | each API instance's own queue | thinking and text deltas, tool calls, status changes |
 
-- On the broker the names carry a `factory.` prefix, and `jobs` is one queue per pool (`factory.jobs.default`), so the
-  factory could share a broker with the old pipeline ([specs/contracts.md](specs/contracts.md) D4).
+- On the broker the names carry a `factory.` prefix, and `jobs` is one queue per pool (`factory.jobs.default`)
+  ([specs/contracts.md](specs/contracts.md) D4).
 - Routing keys on `events`: `task.<task id>.job.<job id>.<kind>` from workers, `task.<task id>.status` from the
   orchestrator.
 - Events are live only, never stored. A running job is visible as it runs; once it ends, its transcript in S3 is the
@@ -89,9 +87,10 @@ publishes jobs and status events.
 Starts one worker container per message on `jobs`.
 
 - Docker Compose: a small process that polls the queue depth through the management API and runs `docker compose run`
-  per message, with a limit on concurrent containers (as the old pipeline's `srt-watcher` did). It is a Compose service
+  per message, with a limit on concurrent containers. It is a Compose service
   with the Docker socket ([specs/starter.md](specs/starter.md)).
-- k8s: a KEDA ScaledJob per `jobs` queue, with `maxReplicaCount` as the limit and `activeDeadlineSeconds` as the timeout.
+- k8s: a KEDA ScaledJob per `jobs` queue, with `maxReplicaCount` as the limit and `activeDeadlineSeconds` as the
+  timeout.
 - Either way the worker takes its message from `jobs` itself; the starter only counts.
 
 ### Worker
@@ -100,7 +99,7 @@ The wrapper around `claude -p`: one job per container, then it exits.
 
 1. Takes one message from `jobs`, publishes `started` to `results`, and acknowledges the job message once RabbitMQ has
    confirmed `started` ("Acknowledgements and leases").
-2. Makes a partial clone of the target repo (a full one for a job without credentials, from M3) at the job's ref, at
+2. Makes a partial clone of the target repo (a full one for a job without credentials) at the job's ref, at
    `/home/richter/work/shibui/<repo>`, the host's path, so that a session can be pulled to the host and opened there
    with `claude -r`. Its dependencies install from a uv cache in the image, which holds no private code.
 3. For a resumed job, downloads the session from S3 to `~/.claude/projects/<encoded cwd>/<session id>.jsonl`.
@@ -109,8 +108,8 @@ The wrapper around `claude -p`: one job per container, then it exits.
 5. Uploads the session and the job's artifacts to S3, also when the run failed.
 6. Publishes `finished` with the result, or `failed`, to `results`.
 
-From M3 it also listens for its task's status events, from before `started`, and stops the run on a cancel as at its
-limit (decided Nov 3 2026, [specs/worker.md](specs/worker.md) R30): workers take no commands, and the event reaches the
+It also listens for its task's status events, from before `started`, and stops the run on a cancel as at its limit
+(decided Nov 3 2026, [specs/worker.md](specs/worker.md) R30): workers take no commands, and the event reaches the
 container wherever it runs, on Compose or k8s. A cancel published while the worker's connection is down doesn't reach
 it, and that job runs to its end.
 
@@ -119,15 +118,15 @@ The worker has no database access: everything it needs is in the job spec, and e
 
 ### Postgres
 
-The tables, as a sketch; M2's exact ones are in [specs/store.md](specs/store.md). None of them is specific to a
-workflow:
+The tables are in [specs/store.md](specs/store.md); none of them is specific to a workflow:
 
-- `tasks`: repo, playbook, spec, phase (a name from the playbook), status (`running`, `waiting`, `done`, `failed`,
-  `cancelled`), Linear issue, totals.
-- `jobs`: task, kind, template, session ID, the job it resumes or forks, status, lease, attempt, result (JSONB, in the
-  template's schema), cost, times.
-- `messages`: what Christian said and where (TUI, Linear), and the questions the factory asked.
+- `tasks`: the repo, the playbook, the spec, the phase (a name from the playbook), the state (`running`, `waiting`,
+  `done`, `failed`, `cancelled`), the totals.
+- `jobs`: the template, the session, the job it resumes or forks, the state, the lease, the attempt, the result (JSONB,
+  in the template's schema), its own cost and its session's running total, the times.
+- `messages`: what Christian said, and the questions the factory asked.
 - `decisions`: every router call: its input, the action, the reason, the guards' verdict, the cost.
+- `outbox` and `received`: the API's commands until the broker confirms them, and the messages already taken.
 
 A workflow's own data lives in its jobs' results. A review's findings are fields of the `review` result, their
 dispositions fields of the `fix` result; the next round's "Not findings" are written by the `review` template from the
@@ -138,20 +137,21 @@ task's earlier results ("Playbooks").
 AWS S3 (decided Nov 1 2026), in eu-central-1, in Compose and on x500 alike: one bucket per environment.
 
 - `sessions/<session id>.jsonl`, plus the `<session id>/` directory when a session has one.
-- `artifacts/<task id>/<job id>/...`: rendered prompts, logs, handoffs, any file a job declares as output.
-- A transcript holds everything its session saw. The bucket blocks public access, is encrypted, and expires objects
-  (for example 90 days after they were written). Workers and the API get an IAM identity that reaches this bucket only:
-  the workers since M1, the API once clients leave the host (M5). Until then `srt session pull` uses the host's own AWS
-  profile, and the API has no S3 access (decided Nov 2 2026, [specs/api.md](specs/api.md) D5).
+- `artifacts/<task id>/<job id>/`: the rendered prompt, the context, the result, stderr and the event stream
+  ([specs/worker.md](specs/worker.md) R20).
+- A transcript holds everything its session saw. The bucket blocks public access, is encrypted, and expires objects 90
+  days after they were written ([specs/worker.md](specs/worker.md) R27). Workers and the API get an IAM identity that
+  reaches this bucket only: the workers since M1, the API once clients leave the host (M5). Until then `srt session
+  pull` uses the host's own AWS profile, and the API has no S3 access (decided Nov 2 2026, [specs/api.md](specs/api.md)
+  D5).
 - The test suite stays offline: S3 is mocked, as RabbitMQ and Postgres are.
 
 ## Messages and state
 
 Postgres is the only record of where a task stands. A message carries IDs and what its receiver needs for one step,
-never the task's accumulated results. The old pipeline's `TaskEnvelope` carried every earlier stage's result in each
-message; that went, because a message waiting in a queue is a stale copy (a cancel or a reply in the meantime doesn't
-reach it), it competes with Postgres as a second record, it grows with every round, and it hands every job everything
-earlier jobs produced.
+never the task's accumulated results. A message that carried the earlier results would be a stale copy while it waits
+in a queue (a cancel or a reply in the meantime doesn't reach it), a second record next to Postgres, growing with every
+round, and it would hand every job everything earlier jobs produced.
 
 - **`jobs`: the job spec,** complete for one run and no more. The orchestrator renders it before publishing:
 
@@ -161,8 +161,9 @@ earlier jobs produced.
    "result_schema": {"…": "…"}, "tools": {"…": "…"}, "limits": {"max_turns": 200, "timeout_s": 3600}}
   ```
 
-  The prompt holds whatever history the template takes from earlier results. A prompt above a size limit goes to S3,
-  and the spec carries its key.
+  The prompt holds whatever history the template takes from earlier results. A job spec above 1 MiB is refused; a
+  prompt in S3 (the spec's `prompt_key`, which the worker reads) comes when the API gets S3 access
+  ([specs/api.md](specs/api.md) D5).
 - **`results`:** the job ID and attempt, and one of `started` (the container or pod), `heartbeat`, `finished` (the
   structured result, the cost, the session ID) or `failed` (the error, and the session ID if there is one).
 - **`commands`:** the type, the task ID and the payload, such as a reply's text.
@@ -176,17 +177,17 @@ A job message is acknowledged when the job starts, not when it ends:
 2. Once RabbitMQ has confirmed `started`, the worker acknowledges the job message, which deletes it.
 3. While the job runs, the worker publishes a `heartbeat` about every minute; at the end, `finished` or `failed`.
 
-The orchestrator marks the job running on `started`, with a lease (for example 5 minutes), extends the lease on every
-heartbeat, and records the end. A sweep finds running jobs whose lease ran out: such a job is lost. It is retried once
-if its template allows a retry, resuming its session or starting fresh as the template declares (an `implement` job may
-already have pushed); otherwise it goes to the router as failed.
+The orchestrator marks the job running on `started`, with a lease of five heartbeat intervals
+([specs/orchestrator.md](specs/orchestrator.md) D5), extends the lease on every heartbeat, and records the end. A sweep
+finds running jobs whose lease ran out: such a job is lost. It is retried once if its template allows a retry, resuming
+its session or starting fresh as the template declares (an `implement` job may already have pushed); otherwise it goes
+to the router as failed.
 
-Why at the start: the old pipeline's worker held its message unacknowledged for the whole stage (`async with
-msg.process()`). Once RabbitMQ's delivery acknowledgement timeout passes (`consumer_timeout`, 30 minutes by default) or
-the connection drops, RabbitMQ requeues the message while the first run is still going, and a second worker runs the
-same stage. A requeue after a crash reruns the stage blindly. Acknowledged at the start, nothing waits on an
-acknowledgement, a long run is no problem, and the queue's length counts only jobs that haven't started, which is what
-KEDA scales on.
+Why at the start: a message held unacknowledged for a whole run is requeued once RabbitMQ's delivery acknowledgement
+timeout passes (`consumer_timeout`, 30 minutes by default) or the connection drops, while the first run is still going,
+and a second worker runs the same job. A requeue after a crash reruns the job blindly. Acknowledged at the start,
+nothing waits on an acknowledgement, a long run is no problem, and the queue's length counts only jobs that haven't
+started, which is what KEDA scales on.
 
 A duplicate is left only if a worker dies between the confirmed `started` and its acknowledgement. The orchestrator then
 sees two `started` for one attempt and flags the job.
@@ -199,8 +200,8 @@ sees two `started` for one attempt and flags the job.
 - `GET /tasks/{id}/events`: the live stream.
 - `srt tasks`, `srt show <id>` and the TUI read these endpoints.
 - The jobs waiting to start: the queue depths from RabbitMQ's management API, through the API.
-- A job's full record is its transcript in S3: `srt session pull <id>` puts it where `claude -r <id>` finds it on the
-  host.
+- A job's full record is its transcript in S3: `srt session pull <session id> <repo>` puts it where
+  `claude -r <session id>` finds it on the host.
 
 ## Running Claude Code
 
@@ -245,8 +246,7 @@ What the wrapper has to handle:
   container dies (seen in Mar 2026, CLI 2.1.81).
 
 The open checks of [specs/worker.md](specs/worker.md) were answered in M1 (O1 to O8, Nov 2 2026); the table and the
-list above hold the answers. The research on CLI 2.1.81 (every signal exits at once, a stopped session doesn't resume)
-no longer holds on 2.1.316.
+list above hold the answers.
 
 ## The router
 
@@ -259,10 +259,11 @@ job that isn't retried, and every reply and approval. A new task's first job, a 
 - **Input:** the task's spec, a compact history (each job's kind and structured result, the earlier decisions), the new
   result or message, and the playbook.
 - **Output,** one of these, always with a `reason`:
-  - `start_job`: a job kind, a template and its parameters, a new session or a resume or fork of a named job's, and
-    notes for the job;
-  - `ask_user`: the question, and where to ask it (the task's Linear issue, the TUI);
-  - `complete`: the summary for the MR and Linear;
+  - `start_job`: a template of the playbook and its parameters, the ended job whose session it forks when the template
+    forks one, and notes for the job; the template, not the decision, sets the session mode, the tools and the model;
+  - `ask_user`: the question, and the job it asks Christian to approve, if it asks for an approval (`/approve` then
+    approves that job);
+  - `complete`: the summary for the MR (and for Linear, from M4);
   - `fail`: the reason.
 - **Templates over free text.** The router picks a template and fills its parameters; its own words reach the job's
   prompt only in a marked notes section. What a job may do comes from its kind, never from the decision.
@@ -282,8 +283,8 @@ In code, not in the router:
   and always starts a fresh session.
 - Limits per task: jobs per template as the playbook declares them (`software-change`: 5 reviews), jobs in total,
   cost, wall-clock time per job.
-- Christian's approval of the plan before `implement` (decided Nov 1 2026; relaxed per repo once the factory has
-  earned it).
+- Christian's approvals, as the playbook's front matter lists them (`software-change`: the spec before `plan`, the
+  plan before `implement` and `fix`; decided Nov 1 2026, relaxed per repo once the factory has earned it).
 - The MR guard: the title, description and branch name no Linear issue but the task's own. Linear's GitLab
   integration closes every issue an MR names. Checked on what the job's result reports (decided Nov 3 2026), with the
   jobs' tool policies denying merges, approvals and force pushes.
@@ -294,39 +295,40 @@ fails too, the task waits for Christian.
 
 ### Playbooks
 
-Markdown in this repo (`playbooks/<name>/`), versioned and built into the orchestrator's image:
+Markdown in this repo (`playbooks/<name>/`), versioned and built into the factory's image:
 
 - `playbook.md`: the phases, the templates each phase uses, when to stop and when to ask, in prose for the router. Its
   front matter holds what the guards enforce: the templates the playbook allows and the limits per template.
 - Per template: the prompt, the result schema, and front matter with its session mode (new, resume or fork), tools,
-  model and retry (none, fresh or resume, for a job whose lease ran out). A template is rendered with the task (spec, phase, messages) and its earlier jobs' results, so it derives
-  what it needs from them: the `review` template writes "Not findings" from the earlier `fix` results.
+  model and retry (none, fresh or resume, for a job whose lease ran out). A template is rendered with the task (spec,
+  phase, messages) and its earlier jobs' results, so it derives what it needs from them: the `review` template writes
+  "Not findings" from the earlier `fix` results.
 
-The first playbook is `software-change` (below). A new kind of work is a new playbook folder; the orchestrator's code
-doesn't change.
+Five exist: `question`, the default (one read-only answer); `job` (a task's own job template, any fields);
+`software-change` (below); and `test-flow` and `test-guards`, which the tests and the integration checks use. A new kind
+of work is a new playbook folder; the orchestrator's code doesn't change.
 
 A target repo's rules stay in that repo: its CLAUDE.md, and a `.factory/` folder for what the factory needs (the
 reviewer's prompt fragment, the commands a reviewer may not run, the check command, the number of review rounds).
 gamble's would carry the data-quality bar and the comment rule from `TASK_PROMPT.md` and `REVIEW_LOOP.md`. `.factory/`
 comes with gamble's in M6; until then `software-change` holds the defaults (decided Nov 3 2026).
 
-The workspace rules reach jobs from M3 on, not before (decided Nov 2 2026). shibuihq's `WORKSPACE.md` is written for
-sessions on the host, so it is split first (GAM-202): the rules that hold for every session (the subproject map, the
-make targets, working across repos with its market-cap floors and the MR rule on Linear IDs, the SQL rules, the content
-rules, the external surfaces) move to their own file in shibuihq, `WORKSPACE_SHARED.md`, which the host loads through
-the link `/home/richter/work/shibui/.claude/CLAUDE.md` and the factory's own workspace file carries for jobs (split
-Nov 3 2026). All jobs of a task read it at one shibuihq commit, which the orchestrator pins when the task starts; the
-worker writes the factory's file, with the shared file's text inlined, above the job's repo
-([specs/worker.md](specs/worker.md) R31).
+The workspace rules reach jobs too, the shared ones only: shibuihq's `WORKSPACE_SHARED.md` holds the rules that hold
+for every session (the subproject map, the make targets, working across repos, the MR rule on Linear IDs, the SQL and
+content rules, the external surfaces). The host loads it through the link `/home/richter/work/shibui/.claude/CLAUDE.md`;
+for jobs the factory's own workspace file carries its text, never `WORKSPACE.md`'s host rules. All jobs of a task read
+it at one shibuihq commit, which the orchestrator pins when the task starts; the worker writes the factory's file, with
+the shared file's text inlined, above the job's repo ([specs/worker.md](specs/worker.md) R31).
 
 ## Job kinds
 
-Two kinds, run by the same worker:
+Two kinds, run by the same worker; only `claude` is built:
 
 - **`claude`:** a prompt from a template, a repo and ref, a tool policy, a JSON schema, and a session (new, resume or
   fork).
-- **`command`:** a script on a pool, with a longer timeout (for example a re-parse on 5950x, about two hours). Its result
-  is the exit status, the log's S3 key and the declared outputs.
+- **`command`** (M6, [specs/contracts.md](specs/contracts.md) D5): a script on a pool, with a longer timeout (for
+  example a re-parse on 5950x, about two hours). Its result is the exit status, the log's S3 key and the declared
+  outputs.
 
 The `software-change` playbook's templates:
 
@@ -339,6 +341,7 @@ The `software-change` playbook's templates:
 | `fix` | resumes the implement session | full | per finding a `disposition` (fix, reject with evidence, leave as a follow-up, ask), `commit`, `checks` |
 | `research` | new | read-only | `answer`, `sources` |
 | `ask` | forks an ended job's session (`finished` or `failed`) | none | `answer` |
+| `report` | new | `glab mr note` and `glab ci get` only | `posted`, `note`, `pipeline` |
 
 - **`review` runs Claude Code's built-in `/code-review`:** round 1 reviews the changes since `origin/master`, later
   rounds the changes since the previous round's commit. The effort is `medium` (from M6 the repo's `.factory/` may set
@@ -355,33 +358,36 @@ The `software-change` playbook's templates:
 
 ## The software-change playbook
 
-1. **Shape.** Christian describes the task in Linear or the TUI; each message resumes the shape session. The phase ends
-   when he approves the spec (`/go` in the TUI, a label in Linear).
+1. **Shape.** Christian describes the task in the TUI (in Linear from M4); each message resumes the shape session. The
+   phase ends when he approves the spec (`/go` in the TUI; a label in Linear from M4).
 2. **Plan.** A new session reads the spec and the repo. Open questions put the task into waiting; after a reply to
    them it resumes its session, after a rejection it starts a new one.
 3. **Approval** of the plan by Christian, while the factory is new.
 4. **Implement.** Code, tests, the repo's checks, push, the MR. It stops at a decision outside the spec, a check it
    can't fix, or the budget.
-5. **Review loop.** Each round a fresh `review`, then a `fix` that sorts every finding and pushes one commit. The rules,
-   from gamble's loop:
+5. **Review loop.** Each round a fresh `review`, then a `fix` that sorts every finding and pushes one commit. It fixes
+   only a finding that breaks something written down (the spec, the repo's specs or CLAUDE.md, a check, what the MR says
+   it does) and leaves the rest as follow-ups ([specs/playbooks.md](specs/playbooks.md) D22). The rules, from gamble's
+   loop:
    - a finding sorted `ask`: the task waits for Christian;
    - no findings, or none left to fix: done;
    - a round whose fixed findings are all `wording`: done after its commit;
    - after round 5: the task waits for Christian;
    - the next round's "Not findings", written by the `review` template from the spec and the earlier `fix` results:
      the spec's decisions, the rejected findings with their evidence, the suggestions left as follow-ups.
-6. **Done.** A report on the MR and the Linear issue: per round the findings fixed, rejected and open, the commits, the
-   cost and the session IDs. Christian merges.
+6. **Done.** A report on the MR (and on the Linear issue, from M4): per round the findings fixed, rejected and open, the
+   commits, the cost and the session IDs. Christian merges.
 
 ## Clients
 
-- **TUI:** the old pipeline's Textual TUI (at `945bbc7`), rewritten as an HTTP and SSE client.
+- **`srt` and its TUI** (`srt tui`): a CLI and a Textual client over HTTP and SSE
+  ([specs/clients.md](specs/clients.md)).
 - **Web UI:** later, on the same API.
-- **Linear:** an issue becomes a task when a label or a state starts it, not on creation or edit, so saving an issue
-  while it's still being written starts nothing, and removing the label before the task starts cancels it. The shape
-  conversation and the factory's questions are comments, and a reply comment resumes the task.
+- **Linear** (M4): an issue becomes a task when a label or a state starts it, not on creation or edit, so saving an
+  issue while it's still being written starts nothing, and removing the label before the task starts cancels it. The
+  shape conversation and the factory's questions are comments, and a reply comment resumes the task.
 
-**The public route** (decided Nov 1 2026): Tailscale Funnel, no Caddy, for the webhook paths only.
+**The public route** (M4, decided Nov 1 2026): Tailscale Funnel, no Caddy, for the webhook paths only.
 
 - On x500, a Funnel Ingress of the Tailscale Kubernetes operator that routes only `/hooks/` to the API. The rest of the
   API is reachable over the tailnet, not from the internet.
@@ -396,12 +402,13 @@ The `software-change` playbook's templates:
 
 ## Deployment
 
-- **Compose:** `api`, `orchestrator`, `rabbitmq`, `postgres` and the starter; the worker image as M1 built it. S3 is
-  AWS's.
-- **x500:** the API, the orchestrator, Postgres and RabbitMQ as Deployments and StatefulSets; KEDA ScaledJobs for the
-  workers; the Tailscale Kubernetes operator for the Funnel Ingress; Secrets for the Claude token, the GitLab, GitHub
-  and Linear tokens, the Linear webhook secret, the AWS credentials and the database passwords. Each Job carries labels
-  with its task and job ID, so `kubectl` and k9s show which job runs where.
+- **Compose** (built): `rabbitmq`, `postgres`, `api`, `orchestrator`, the starter and `rabbitscout` (a queue UI); the
+  starter runs one `factory-worker` container per waiting job. The factory's services and its workers run one image,
+  `shibui-runtime`. S3 is AWS's.
+- **x500** (M5): the API, the orchestrator, Postgres and RabbitMQ as Deployments and StatefulSets; KEDA ScaledJobs for
+  the workers; the Tailscale Kubernetes operator for the Funnel Ingress; Secrets for the Claude token, the GitLab,
+  GitHub and Linear tokens, the Linear webhook secret, the AWS credentials and the database passwords. Each Job carries
+  labels with its task and job ID, so `kubectl` and k9s show which job runs where.
 - Data a job reads beyond its repo (gamble's dev database, the parsed Parquet, the archives on 5950x) is a network
   service or an S3 object, never a mounted directory. Jobs that write shared data (dbt builds, loads, re-parses) take a
   Postgres advisory lock.
@@ -418,36 +425,17 @@ The `software-change` playbook's templates:
 
 ## Milestones
 
-| | What | Done when |
-|---|---|---|
-| M1 | The worker: the wrapper changes above, sessions in S3, no memory, no mounts | A job resumes in a new container from S3, results match their schema, and the open checks under "Running Claude Code" are answered |
-| M2 | The API, Postgres, the four RabbitMQ parts, the starter and SSE; a minimal orchestrator (a command starts one job, results and leases are kept); `srt` and the TUI over HTTP; one `claude` job kind | Two clients stream the same job independently |
-| M3 | The full orchestrator: the router, the guards and the `software-change` playbook | A task on runtime itself goes from spec to MR through the review loop, with the approval step on |
-| M4 | The Linear adapter, with the Funnel route | A Linear issue goes through shape, questions and answers as comments |
-| M5 | x500 | The same task runs on the cluster |
-| M6 | gamble's balance-sheet work: the data as services, the lock, the 5950x pool, gamble's `.factory/` | One balance-sheet MR goes through the factory with every approval step on |
+| | What | Done when | Status |
+|---|---|---|---|
+| M1 | The worker: the wrapper changes above, sessions in S3, no memory, no mounts | A job resumes in a new container from S3, results match their schema, and the open checks under "Running Claude Code" are answered | built, Nov 2 2026 |
+| M2 | The API, Postgres, the four RabbitMQ parts, the starter and SSE; a minimal orchestrator (a command starts one job, results and leases are kept); `srt` and the TUI over HTTP; one `claude` job kind | Two clients stream the same job independently | built, Nov 2 2026 |
+| M3 | The full orchestrator: the router, the guards and the `software-change` playbook | A task on runtime itself goes from spec to MR through the review loop, with the approval step on | built, Nov 3 2026 |
+| M4 | The Linear adapter, with the Funnel route | A Linear issue goes through shape, questions and answers as comments | planned |
+| M5 | x500 | The same task runs on the cluster | planned |
+| M6 | gamble's balance-sheet work: the data as services, the lock, the 5950x pool, gamble's `.factory/` | One balance-sheet MR goes through the factory with every approval step on | planned |
 
 ## Open decisions
 
-- **`shibui-workflow:code-review`:** the factory no longer uses it; whether it stays for interactive sessions is decided
-  in shibui-workflow.
 - **A stream client whose host vanishes** (once a stream client runs off the API's host): whether the API needs a send
   timeout or TCP keepalive on its streams, or R18 a weaker bound, for a client host that vanishes without closing its
   connection ([specs/api.md](specs/api.md) O1). Found in M2's runs, Nov 2 2026.
-
-## The old pipeline's code
-
-Deleted after M1 (Nov 2 2026), unused; read it with `git show 945bbc7:<path>`, its description in
-`945bbc7:docs/ARCHITECTURE.md`.
-
-- **Kept or ported:** the stream parsing in `server/claude.py` (the wrapper, ported in M1), the image build and CI; to
-  port from `945bbc7`: the TUI's widgets and display helpers (`src/shibui_runtime/client/tui/widgets.py`,
-  `format.py`) in M2, and the stage prompts (`src/shibui_runtime/server/prompts/`) as the first templates in M3.
-- **Replaced:**
-  - the `TaskEnvelope`, which carried every earlier result, by job specs and Postgres;
-  - the routing with verdicts and per-stage queues, by the orchestrator and the four RabbitMQ parts;
-  - the acknowledgement at the end of a stage, by the acknowledgement at the start with heartbeats and leases;
-  - the `report_result` MCP server, by `--json-schema`;
-  - the TUI's AMQP connection, by HTTP and SSE;
-  - the compose mounts of `~/.claude/projects` and `shared_runner`, by S3;
-  - the dependency on `/shibui-workflow:code-review`, by the built-in `/code-review`.

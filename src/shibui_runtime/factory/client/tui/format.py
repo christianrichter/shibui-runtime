@@ -69,7 +69,7 @@ def one_line(text: str | None, width: int = 80) -> str:
 
 def write_result(log: Any, result: Any) -> None:
     """clients R5: a result's top-level fields one by one: a short one-line string, a number, a boolean or null after
-    its name; a longer string as Markdown (the default template's `answer`, clients D5); a list of plain values as
+    its name; a longer string as Markdown (the question playbook's `answer`, clients D5); a list of plain values as
     bullets; anything else as indented JSON."""
     if not isinstance(result, dict):
         log.write(Text(json.dumps(result, indent=2)))

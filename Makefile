@@ -7,14 +7,10 @@ version ?= $(COMMIT_HASH)
 registry ?= registry.matheplus.ninja
 TARGET_DOCKER_REGISTRY = $(registry)
 
-envfile ?= deploy/envs/$(env).env
-
 # the image build's secret: GITHUB_TOKEN and GITLAB_TOKEN for the uv cache clones and the plugin (Docker section of
 # CLAUDE.md). A worktree has none, so pass the main checkout's:
 # make build build_env=/home/richter/work/shibui/runtime/.env.docker
 build_env ?= .env.docker
-
-password = $(PASSWORD)
 
 # AWS: locally the profile richter; CI has the group's AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
 ifdef CI
@@ -25,18 +21,6 @@ endif
 
 ACCOUNT_ID = $(shell $(AWS) sts get-caller-identity --query Account --output text)
 ECR_REGISTRY = $(ACCOUNT_ID).dkr.ecr.eu-central-1.amazonaws.com
-
-# Available environments
-SUPPORTED_ENVS = dev prod
-
-.PHONY: check-env
-check-env:
-ifeq ($(filter $(env),$(SUPPORTED_ENVS)),)
-	@echo ""
-	@echo "=> Wrong or missing value for: env (allowed values: $(SUPPORTED_ENVS))"
-	@echo ""
-	@exit 1
-endif
 
 .PHONY: init
 init:
@@ -121,34 +105,6 @@ tag ?= latest
 pull: login
 	docker pull $(ECR_REGISTRY)/$(PROJECT_SCOPE)/$(TARGET_IMAGE_NAME):$(tag)
 	docker tag $(ECR_REGISTRY)/$(PROJECT_SCOPE)/$(TARGET_IMAGE_NAME):$(tag) shibui-runtime
-
-
-ifdef keyfile
-SSH = ssh -oStrictHostKeyChecking=no -i $(keyfile)
-SCP = scp -oStrictHostKeyChecking=no -i $(keyfile)
-else
-SSH = ssh -oStrictHostKeyChecking=no
-SCP = scp -oStrictHostKeyChecking=no
-endif
-
-ifeq ($(env), prod)
-HOST = ubuntu@prod-host.example.com
-endif
-
-ifeq ($(env), dev)
-HOST = richter@x500
-endif
-
-.PHONY: deploy
-deploy: check-env
-	$(SSH) $(HOST) "mkdir -p shibui-runtime"
-	$(SSH) $(HOST) "aws ecr get-login-password --region eu-central-1 | docker login --username AWS --password-stdin 123456789012.dkr.ecr.eu-central-1.amazonaws.com"
-	$(SCP) $(envfile) $(HOST):shibui-runtime/.env
-	$(SCP) docker/docker-compose.yml $(HOST):shibui-runtime/
-	$(SSH) $(HOST) "cd shibui-runtime && docker compose pull && docker compose up -d"
-
-.PHONY: all
-all: build upload release
 
 .PHONY: clean
 clean:

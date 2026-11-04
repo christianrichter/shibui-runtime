@@ -1,9 +1,8 @@
 # API
 
 - **Milestone:** M2, Linear GAM-213; M3 (a task's playbook, the decisions), GAM-214. M4 adds the webhook endpoints.
-- **Status:** implemented, Nov 2 2026 (the code with !66; I1 to I4 and O1 with !67 the same day). The draft of that day
-  was checked by a fresh session, its findings fixed. M3's part (D14, D15, R23, and the requirements marked "M3")
-  implemented, Nov 3 2026 (the code with !71; through `srt` in orchestrator I11 to I20 with !73 the same day).
+- **Status:** implemented, Nov 2 2026 (!66; I1 to I4 run with !67); M3's part (D14, D15, R23 and what is marked "M3")
+  Nov 3 2026 (!71).
 - **Code:** `src/shibui_runtime/factory/api/` (`python -m shibui_runtime.factory.api`), with its request
   and response models in code (FastAPI serves them at `/openapi.json`), and the RabbitMQ management API client it shares
   with the [starter](starter.md). The store: [store.md](store.md); the contracts: [contracts.md](contracts.md); its
@@ -13,27 +12,26 @@
 
 The API is the clients' only way into the factory (DESIGN.md, principle 5). It stores what comes in, publishes the
 command for it, serves the tasks and their timelines from Postgres, and streams each task's events over server-sent
-events (SSE). In M2 it runs in Compose on the workstation and is reachable from that host only.
+events (SSE). It runs in Compose on the workstation and is reachable from that host only.
 
 ## Decisions
 
 - **D1** FastAPI (DESIGN.md), a release with its built-in SSE (`fastapi.sse.EventSourceResponse`), served by uvicorn;
   asyncpg
   ([store](store.md) D1); httpx in the tests (proposed with this spec; Christian, Nov 2 2026).
-- **D2** The API is reached on `127.0.0.1:8000` on the host, without authentication in M2: whatever can reach
-  localhost there can read `.env.docker` too. The same change publishes every host port of the Compose file on
-  127.0.0.1 only; RabbitMQ's and Postgres's were on all interfaces, reachable from the LAN. A token comes when the API
-  leaves the host (M4's Funnel route, M5's x500). Tailscale runs on tp2 since Nov 2 2026; the API stays off the
-  tailnet in M2, whose other devices are servers (Christian, Nov 2 2026, asked again after Tailscale was started).
+- **D2** The API is reached on `127.0.0.1:8000` on the host, without authentication: whatever can reach localhost there
+  can read `.env.docker` too. Every host port of the Compose file is published on 127.0.0.1 only, so RabbitMQ and
+  Postgres aren't reachable from the LAN either. A token comes when the API leaves the host (M4's Funnel route, M5's
+  x500); until then it stays off tp2's tailnet, whose other devices are servers (Christian, Nov 2 2026).
 - **D3** A new task carries a job template: the fields of a `ClaudeJob` a client chooses (repo, ref, prompt, result
   schema, tools, model, effort, limits, pool), without the IDs, the attempt and the session. The orchestrator renders
-  the job from it. M3 replaces the template with a playbook (Christian, Nov 2 2026): D14.
+  the job from it (Christian, Nov 2 2026). From M3 only a task whose playbook has `task_template` carries one (D14).
 - **D4** The API's commands go through the outbox ([store](store.md) D3, D4) and are published with confirms until the
   broker has them. A command can go out twice; the orchestrator's contracts R10 makes it take effect once (proposed
   with this spec; Christian, Nov 2 2026).
-- **D5** No S3 for the API in M2: `srt session pull` uses the host's AWS profile ([clients](clients.md) D2), and the API
-  refuses a job spec above 1 MiB instead of storing its prompt in S3 (`prompt_key`). M2 needs no AWS change; the API's
-  identity comes when clients leave the host (Christian, Nov 2 2026).
+- **D5** No S3 for the API: `srt session pull` uses the host's AWS profile ([clients](clients.md) D2), and the API
+  refuses a job spec above 1 MiB instead of storing its prompt in S3 (`prompt_key`). The API's AWS identity comes when
+  clients leave the host (Christian, Nov 2 2026).
 - **D6** SSE: one queue per API instance, bound per task while the task has a follower; a stream opens with the task's
   state; no replay (proposed with this spec; Christian, Nov 2 2026).
 - **D7** The API refuses a template the factory can't run: a repo the worker doesn't know, a pool other than
@@ -41,9 +39,8 @@ events (SSE). In M2 it runs in Compose on the workstation and is reachable from 
   1 MiB (proposed with this spec; Christian, Nov 2 2026).
 - **D8** When the API's broker connection comes back, every open stream gets a fresh `state`, since events were missed
   meanwhile (proposed with this spec; Christian, Nov 2 2026).
-- **D9** The API and the orchestrator get no `.env.docker`: in M2 they need none of its secrets (proposed with this
-  spec; Christian, Nov 2 2026). From M3 the orchestrator reads two of them ([orchestrator](orchestrator.md) D19); the
-  API still gets none.
+- **D9** The API gets no `.env.docker`: it needs none of its secrets (proposed with this spec, for the orchestrator
+  too; Christian, Nov 2 2026). The orchestrator reads two of them ([orchestrator](orchestrator.md) D19).
 - **D10** rabbitscout's host port moves from 3000 to 3001: another project's container holds 3000 on tp2, and a full
   `docker compose up` failed on it (Christian, Nov 2 2026).
 - **D11** A template ignores the fields it doesn't know, as the contracts' models do (contracts R9), so a job spec of
@@ -58,12 +55,10 @@ events (SSE). In M2 it runs in Compose on the workstation and is reachable from 
   container finds its queues (its data lives under its node's name, `rabbit@<hostname>`), and a named volume, so they
   outlast a `down` too (Christian, Nov 2 2026, after M2's runs).
 - **D14** (M3) A new task names a playbook ([playbooks](playbooks.md) D7), or gets the default, `question`; a playbook
-  with `task_template` (M3's `job`) carries M2's job template (Christian, Nov 3 2026; the request's shape proposed with
-  this spec, Christian, the same day; the default a setting and the flag instead of the name `job` after the spec
-  check, the same day).
+  with `task_template` (M3's `job`) carries M2's job template (Christian, Nov 3 2026).
 - **D15** (M3) An approval is refused while a job of the task is queued or running, as a reply is
-  ([orchestrator](orchestrator.md) D15) (proposed with this spec; Christian, Nov 3 2026), and when the task's newest
-  question names no job to approve: it would approve nothing (Christian, Nov 3 2026, in MR A's review).
+  ([orchestrator](orchestrator.md) D15), and when the task's newest question names no job to approve: it would approve
+  nothing (Christian, Nov 3 2026; the second from !70's review).
 
 ## Requirements
 
@@ -185,13 +180,10 @@ events (SSE). In M2 it runs in Compose on the workstation and is reachable from 
 ## Open checks
 
 - **O1** Whether FastAPI's SSE response notices a client that went away by the next keep-alive comment (R18), so that
-  its binding goes. Can change R18. Checked in I4. **Answered (I4, Nov 2 2026): for a connection that closes, it does,
-  and sooner:** a follower killed with SIGKILL, whose connection the kernel closes, lost its binding within 18 ms. R18
-  stays for M2, whose clients all run on the API's host (D2), so a client that goes away closes its connection. A
-  client host that vanishes without closing it, possible once a stream client runs off the API's host ("Not in
-  scope"), wasn't checked: a keep-alive comment written to it can go into the kernel's send buffer without an error,
-  so it may be noticed only when TCP gives up on the connection. The milestone that puts a stream client off the host
-  checks that case (DESIGN.md, "Open decisions").
+  its binding goes. **Answered (I4) for a connection that closes: it does, sooner;** R18 stays. Still open for a client
+  host that vanishes without closing it, once a stream client runs off the API's host: a keep-alive comment can go
+  into the kernel's send buffer without an error. The milestone that puts a stream client off the host checks that
+  case (DESIGN.md, "Open decisions").
 
 ## Acceptance
 

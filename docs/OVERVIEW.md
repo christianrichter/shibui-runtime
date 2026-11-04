@@ -1,0 +1,191 @@
+# The software factory, in short
+
+How the built factory works, what you can change and what you can't. A map, not a spec: the reasons are in
+[DESIGN.md](DESIGN.md), the exact rules in [specs/](specs/README.md) (playbooks.md for the templates and the review
+loop, orchestrator.md for the decisions, the guards and the costs), how it came about in [HISTORY.md](HISTORY.md).
+
+## In one paragraph
+
+You describe a change. The factory turns it into a spec, a plan, code, a merge request and a review loop, each step a
+headless `claude -p` job in its own container. Between jobs a small model, the **router** (Haiku), reads what happened
+and picks the next step from the **playbook's** rules; code checks every pick against hard **guards**. It stops for you
+twice by design (the spec and the plan), and otherwise only when it has a question. It never merges: that is always
+yours.
+
+## The parts
+
+```
+ you ── srt / TUI ──► API (127.0.0.1:8000) ──► RabbitMQ ──► orchestrator ──► router (Haiku) + guards
+                                                   │              │
+                                                   │              └── Postgres: tasks, jobs, messages, decisions
+                                                   ▼
+                                     starter ──► worker container (at most 3 at once)
+                                                   │  a fresh clone of the repo, `claude -p` with the job's prompt
+                                                   └─► S3: the session's transcript and the job's artifacts
+```
+
+- **API:** what `srt` and the TUI talk to. **Orchestrator:** takes the results and your messages, asks the router,
+  applies the decision. **Starter:** starts one worker container per waiting job. **Worker:** runs one job and exits.
+- **Postgres** is the record. **S3** holds each job's transcript (`sessions/`) and artifacts (`artifacts/<task>/<job>/`:
+  `prompt.md`, `context.json`, `result.json`, `stderr.log`, `stream.jsonl`).
+- It runs with Docker Compose on the workstation; the API, the orchestrator, the starter and the workers run one image,
+  `shibui-runtime`, and S3 is AWS's (CLAUDE.md, "Running the factory").
+
+## The words
+
+| Word | What it is | Example |
+|---|---|---|
+| **Playbook** | A kind of work: which jobs exist, their order (as prose for the router), limits, approvals | `software-change`, `question`, `job` |
+| **Task** | One run of a playbook, with its own ID | `srt show 80ce1032` |
+| **Template** | One kind of job in a playbook: prompt, model, tools, session mode, result schema | `plan`, `review`, `fix` |
+| **Job** | One run of a template: one container, one `claude -p` | a review round |
+| **Session** | A Claude conversation that later jobs can continue | plan, implement and every fix share one |
+| **Decision** | The router's pick after each event, recorded with its reason | `start_job review` |
+| **Trigger** | What caused a decision: a job's result, your reply, an approval or rejection, a lost job | |
+| **Gate** | An approval code enforces | plan needs the spec approved |
+
+## The playbooks
+
+- **`question`**, the default: one read-only answer from the repo (Sonnet); a reply asks a follow-up in the same
+  session.
+- **`job`**: a task's own job template, any fields (`srt submit --template job.json`).
+- **`software-change`**: from a spec to an MR through the review loop (below).
+- **`test-flow`** and **`test-guards`**: for the tests and the integration checks.
+
+## A software-change task
+
+```
+ #runtime/software-change <the task>
+   │
+   ▼
+ shape ─── questions? ──► you reply ──► shape again (same session) ─┐
+   │                                                                │
+   └── spec ready ──► you: /go  ◄───────────────────────────────────┘      GATE 1: the spec
+                        │
+                        ▼
+                      plan ─── questions? ──► you reply ──► plan again (same session)
+                        │
+                        └── plan ready ──► you: /approve                   GATE 2: the plan
+                                             │
+                                             ▼
+                                         implement ──► branch factory/<task>, MR opened
+                                             │
+                     ┌───────────────────────┘
+                     ▼
+              ┌─► review (fresh session, the round's changes only)
+              │      │ findings
+              │      ▼
+              │    fix (sorts each finding: fix / reject / leave / ask)
+              │      │
+              └──────┤ something fixed ─► next round
+                     │ nothing to fix, or wording only
+                     ▼
+                  report ──► a note on the MR (rounds, costs, sessions, the pipeline)
+                     │
+                     ▼
+                  complete ──► you review and merge
+```
+
+Everything after gate 2 runs on its own. A fix round fixes only a finding that breaks something written down (the
+spec, the repo's specs or CLAUDE.md, a check, what the MR says it does); the rest it leaves as follow-ups. The task
+stops and asks you when:
+
+- a job has questions (shape, plan, implement and fix can ask);
+- implement's final checks fail;
+- a cap is reached (software-change: 40 jobs, $100; per template: shape 20, plan 3, implement 2, review 5, fix 5,
+  research 5, ask 5, report 2);
+- a job fails or is lost, or a review lost its findings;
+- implement reported no MR, or the report didn't post its note;
+- the router's decisions broke the guards twice (orchestrator R35).
+
+Rarer stops come from the orchestrator itself when something underneath goes wrong (a job started twice, a decision that
+errors because its playbook is no longer loaded or its input can't be built, a workspace pin that failed, a first job
+that doesn't render); its question says what happened. A router call that fails counts as a broken decision.
+
+A reply that only asks a question (about a result, the spec, the plan, a finding) gets an answer, from the record or
+from an `ask` job, and reruns nothing; a gate stays open while you ask.
+
+Who runs what:
+
+| Template | Model, effort | Session | Tools |
+|---|---|---|---|
+| shape | Opus, high | resumes itself on every trigger | read-only; no tokens |
+| plan | Opus, xhigh | new; resumes on a reply | read-only; no tokens |
+| implement | Opus, xhigh | resumes plan's | full: edit, commit, push, MR |
+| review | Opus, medium | always new (independent eyes) | Bash, read and the review skill; no tokens |
+| fix | Opus, xhigh | resumes implement's, then the last fix's | full |
+| research, ask | Sonnet, medium | new; ask forks an earlier job's | research: read-only and the web; ask: no tools |
+| report | Haiku, low | new | `glab mr note`, `glab ci get` |
+| the router | Haiku | one call per decision | none |
+
+## What you type
+
+In the TUI (`srt tui`; `/help` lists it all):
+
+| Input | Effect |
+|---|---|
+| `#<repo>/<playbook> <text>` | start a task (`#runtime <question>`: the default playbook, `question`) |
+| plain text | reply to the selected task; the router decides what it leads to |
+| `/go` or `/approve [text]` | approve the job the question names; the text goes to the next job as notes |
+| `/reject [text]` | reject it: the same phase runs again with your reason |
+| `/cancel [reason]` | end the task; a running job is stopped |
+
+Approvals work only while the task is `waiting`; a reply also reaches a task that is `done` or `failed`. `/approve`
+works only on a question that names a job (it says "/approve approves <template> job <8 hex>"). A reply can do more than
+answer: "start the review", "go to the report", "end the task" (once an MR exists).
+
+The same from the shell: `srt submit`, `srt reply`, `srt approve`, `srt reject`, `srt cancel`. Also: `srt show <id>`
+(the timeline with every decision and its reason), `srt follow <id>`, `srt tasks`, `srt queues`, `srt session pull
+<session id> <repo>` and then `claude -r <session id>` (a job's transcript), `srt replay <id>` (a task's decisions made
+again with changed playbooks).
+
+## Three layers: what changes how
+
+| Layer | Holds | To change it |
+|---|---|---|
+| **Code**: orchestrator, worker, guards, store, contracts | the mechanics: queues, sessions, costs, the record, the guards | an MR, the merge, `make build`, `docker compose -f docker/docker-compose.yml up -d` |
+| **Playbook**: `playbooks/<name>/playbook.md` | front matter the code enforces (templates, the first one, limits, approvals); prose the router follows | edit the folder; then the same rebuild |
+| **Template**: `<template>.md` and `.schema.json` | one job kind: model, effort, tools, session, retry, limits; the prompt; the result's shape and who sees which field | edit the files; then the same rebuild |
+
+The orchestrator's and the API's code name no playbook (the one name in the code is the default, `question`): a new
+kind of work (a backfill, a QA run) is a new folder, not new code.
+
+## Flexible
+
+- Models, effort, tools, time and turn limits, session modes: front-matter lines per template.
+- Behaviour is prose: how review findings are sorted, what `checks` holds, how the pipeline is read all live in the
+  templates, not in the orchestrator.
+- Limits and approvals per playbook; a variant (say, one without the plan gate) is another folder.
+- Three ways to try a change without a merge:
+  - a playbooks directory on the host (the image's playbooks plus the changed or new ones), mounted by a Compose
+    override that points `FACTORY_PLAYBOOKS_DIR` at it;
+  - the `job` playbook with a template file (`srt submit --template job.json`);
+  - `srt replay <id> --playbooks <dir>`, which shows how the router would decide with changed prose.
+
+## Constraints
+
+- **A change reaches the factory with a build, in two steps** (playbooks alone also through a host directory and a
+  restart, above). `make build` moves the image's tag, so the next job's worker already runs the new worker code,
+  `docker/*.json`, `workspace.md` and the plugin. The orchestrator, the API and the starter, and the playbooks the first
+  two read when they start, change only when `docker compose -f docker/docker-compose.yml up -d` restarts them; then
+  every task's next decisions and jobs follow the new playbooks. A task's own MR changes nothing for it until the
+  factory runs a build of that MR.
+- **Jobs start with nothing from the host:** a fresh clone, no memory, not the host's `local_state/`. A task's text has
+  to carry every number and row the job needs.
+- **Jobs are not sandboxed.** A job gets git's tokens (shape, plan and review don't) and `.env.docker`'s other secrets
+  (worker D22); its container reaches the API, the factory's Postgres and the broker on Compose's network, and it can
+  read the worker's own credentials (worker D18). These are deferred with the other security items.
+- **The router can't change a template's session mode, tools or model, and can't skip a gate.** It picks only which
+  ended job an `ask` forks. Code enforces the rest.
+- **The factory never merges or approves an MR.** The review job runs without the GitLab and GitHub tokens (worker
+  D22: no hard boundary, but no ready path).
+- **One job at a time per task, three at once overall**, on the workstation: heavy work on the host slows jobs and can
+  make timing-sensitive tests fail.
+- **The soft layers are models reading text.** An ambiguous rule gets inconsistent decisions, and a prompt is guidance,
+  not a guarantee. When something goes wrong, look for the gap between a prompt, a rule and what the jobs did.
+
+## Where to look
+
+- A task's story: `srt show <id>`; the decisions with their reasons are the fastest way to see why it did something.
+- A job's work: its `stream.jsonl` in S3, or its transcript through `srt session pull`.
+- The design and the rules: [DESIGN.md](DESIGN.md), [specs/](specs/README.md).

@@ -1,20 +1,16 @@
 # Worker
 
 - **Milestone:** M1, Linear GAM-212; M3 (a cancel stops a running job, the workspace rules), GAM-214.
-- **Status:** implemented, Nov 2 2026; O1 to O8 answered by the integration runs the same day. The draft of that day was
-  checked by a fresh session, its findings fixed. M3's part (D20 to D22, R30 to R32, and the requirements marked "M3")
-  implemented, Nov 3 2026 (the code with !70; the cancel and the workspace rules run as orchestrator I16, I16b and I19
-  with !73 the same day).
-- **Code:** `src/shibui_runtime/factory/worker/` (it ported the old pipeline's stream parsing, `server/claude.py`) and
-  `src/shibui_runtime/factory/topology.py` (contracts R1 to R3's declarations, shared with M2). The dev tool of R26
-  (`devtool.py`) was replaced by `srt` in M2 ([clients](clients.md) D1). Contracts: [contracts.md](contracts.md).
+- **Status:** implemented: M1 Nov 2 2026; M3's part (D20 to D23, R30 to R32 and the entries marked "M3") Nov 3 2026.
+- **Code:** `src/shibui_runtime/factory/worker/` and `src/shibui_runtime/factory/topology.py` (contracts R1 to R3's
+  declarations, shared with the API and the orchestrator). Contracts: [contracts.md](contracts.md).
 
 ## The task
 
 The worker runs one job spec in one container and exits. It takes the spec from `factory.jobs.<pool>`, checks out the
 repo, restores the session it continues, runs Claude Code headless with the job's result schema, streams what happens,
 uploads the session and the job's files to S3, and reports the result. It keeps nothing: no mounts, no memory, no
-database. In M1 a dev tool started jobs and showed what they do; since M2 the orchestrator does, and `srt` shows them.
+database. The orchestrator publishes the jobs (D10), and `srt` shows what they do.
 
 ## Decisions
 
@@ -33,19 +29,19 @@ database. In M1 a dev tool started jobs and showed what they do; since M2 the or
   init` installs from a uv package cache built into the image. The cache holds only public packages, so the factory
   needs no private code in the image, the clones can't go stale, and nothing is rebuilt when a target repo changes
   (Christian, Nov 2 2026; measured that day: a partial clone of gamble2sql takes 3.5 seconds, a `uv sync` without a
-  cache 4.6 seconds; the four repos' environments would add about 1.3 GB to the image). From M3 a job without
-  credentials makes a full clone (D22, R9).
-- **D10** In M1 jobs are started by hand with the dev tool; the API and a minimal orchestrator take over in M2 (proposed
-  with this spec; Christian, Nov 2 2026).
-- **D11** The factory worker has its own entrypoint, not `docker/entrypoint.sh`. That script resets all four repos, runs
-  `make init` in each, links `local_state` to the shared `/shared_runner` and installs plugins at every start; the
-  factory wants none of it (from the spec check; Christian, Nov 2 2026). The script went with the old pipeline after
-  M1, and the factory worker became the image's entrypoint (Nov 2 2026).
-- **D12** No workspace rules in M1: a job loads its repo's CLAUDE.md and nothing from the workspace. shibuihq's
-  `WORKSPACE.md` is written for sessions on the host (`local_state`, worktrees, `.local` credentials) and would
-  contradict the factory. Before M3 it is split (GAM-202): the rules that hold for every session move to their own file
-  in shibuihq, whose text the factory's own workspace file carries (D21), at a shibuihq commit pinned per task
-  (Christian, Nov 2 2026). M3 builds the factory's side (D21).
+  cache 4.6 seconds; the four repos' environments would add about 1.3 GB to the image). A job without credentials
+  makes a full clone (D22, R9).
+- **D10** The orchestrator publishes the jobs, and the starter runs a worker container per waiting job
+  ([orchestrator](orchestrator.md), [starter](starter.md)) (proposed with this spec; Christian, Nov 2 2026).
+- **D11** The factory worker is the image's entrypoint, and nothing runs before it: no reset of other repos, no `make
+  init` but the job's (R9), no shared `local_state`, no plugin install at the start (D13) (from the spec check;
+  Christian, Nov 2 2026).
+- **D12** No workspace rules but the factory's: a job loads its repo's CLAUDE.md and, when its spec carries
+  `workspace`, the factory's workspace file (D21), never shibuihq's `WORKSPACE.md`, which is written for sessions on the
+  host (`local_state`, worktrees, `.local` credentials) and would contradict the factory. The rules that hold for every
+  session have their own file in shibuihq, `WORKSPACE_SHARED.md` (split from `WORKSPACE.md` in shibuihq `76fdfba`, Nov
+  3 2026, [orchestrator](orchestrator.md) D20), whose text the factory's file carries at a shibuihq commit pinned per
+  task (Christian, Nov 2 2026).
 - **D13** Plugins are installed when the image is built, not when a container starts, so a job sees the plugins of its
   image and nothing that changed since (from the spec check; Christian, Nov 2 2026).
 - **D14** A target repo's hooks don't run in a job. They are conveniences for interactive sessions (shibuihq's
@@ -56,8 +52,7 @@ database. In M1 a dev tool started jobs and showed what they do; since M2 the or
   with thinking always on (`docker/settings.json`) (from the spec check; Christian, Nov 2 2026).
 - **D17** The S3 bucket and the workers' AWS identity were created by hand for M1, with one-off AWS CLI commands that
   aren't versioned; nothing in this repo creates or changes them. Later a small Terraform project in gamble-infra
-  manages the factory's cloud resources, importing these (Christian, Nov 2 2026; this replaces "AWS CLI commands
-  documented in the repo", decided the same day before the bucket was made).
+  manages the factory's cloud resources, importing these (Christian, Nov 2 2026).
 - **D18** Claude Code and the job's setup commands (`git`, and `make init`, which runs the repo's code at the job's
   ref) don't get the worker's own credentials in their environment: it is the worker's without `ANTHROPIC_API_KEY`,
   `AMQP_URL` and every `AWS_*` and `FACTORY_*` variable, so nothing in a job picks them up by itself (an `aws` call, an
@@ -88,7 +83,7 @@ database. In M1 a dev tool started jobs and showed what they do; since M2 the or
   (`X_CONSUMER_KEY`, `X_CONSUMER_SECRET`, `X_BEARER_TOKEN`, `X_ACCESS_TOKEN`, `X_ACCESS_TOKEN_SECRET`) and its email
   server's password (`MCP_EMAIL_SERVER_PASSWORD`), which nothing in the factory reads, aren't dropped (D18 drops only
   the worker's own variables) and reach every job, the review job included: an accepted risk for now (Christian, Nov 3
-  2026, in MR A's review).
+  2026, in !70's review).
 - **D23** (M3) The worker names its status queue (R30) `factory.worker.<the job's 8 hex digits>.<8 random hex digits>`
   rather than leaving the name to the broker: aio-pika's robust channel declares a queue again by its name after a
   reconnect, which a broker-named queue (`amq.gen-…`) can't be, and the management API shows whose queue it is, as the
@@ -130,10 +125,9 @@ database. In M1 a dev tool started jobs and showed what they do; since M2 the or
   --end-of-options <candidate>^{commit}`; then `git checkout --detach <commit>` and `make init`, with uv's cache from
   the image. Only the job's repo is cloned. A repo the map doesn't hold, a failing clone, a ref that doesn't resolve, or
   a failing `make init`: `failed` with reason `setup`. A directory already at that path is removed first (the image
-  holds none since the old pipeline's pre-clones went, after M1). M3: a job without credentials (R32) gets a full clone,
-  without `--filter`, since a blob-less clone fetches older file versions from the remote when a diff needs them, and
-  that fetch fails once the credentials are gone (checked Nov 3 2026,
-  `local_state/factory-design/m3-spec/partial-clone-check/`).
+  holds none, R23). M3: a job without credentials (R32) gets a full clone, without `--filter`, since a blob-less clone
+  fetches older file versions from the remote when a diff needs them, and that fetch fails once the credentials are gone
+  (checked Nov 3 2026, `local_state/factory-design/runs/m3/partial-clone-check/`).
 - **R10** No workspace rules but the factory's (D12, D21): the container has no `/home/richter/work/shibui/CLAUDE.md`,
   so a job loads only its repo's CLAUDE.md, unless its spec carries `workspace` and the worker wrote that file (R31).
   The worker checks it: a `CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md` or a file under `.claude/rules/` in any
@@ -143,9 +137,9 @@ database. In M1 a dev tool started jobs and showed what they do; since M2 the or
 - **R12** For `resume` and `fork`, the source session is restored: `sessions/<source>.jsonl`, and every object under
   `sessions/<source>/`, downloaded to `~/.claude/projects/<project_dir_name(repo path)>/`. A missing transcript:
   `failed` with reason `session_restore`; any other storage error of the restore: `failed` with reason `setup`, since
-  the orchestrator passes over a session found missing ([orchestrator](orchestrator.md) R8, R8a; changed in M2). That
-  is enough for a resume in a fresh container (O2); the directory holds what the session made, such as its subagents'
-  transcripts (`<id>/subagents/`, I6b).
+  the orchestrator passes over a session found missing ([orchestrator](orchestrator.md) R8, R8a). That is enough for
+  a resume in a fresh container (O2); the directory holds what the session made, such as its subagents' transcripts
+  (`<id>/subagents/`, I6b).
 - **R13** The artifact `context.json` records the repo, the ref and the commit it resolved to, the Claude Code version
   and the worker's name.
 
@@ -222,9 +216,9 @@ database. In M1 a dev tool started jobs and showed what they do; since M2 the or
   5 MB, as `stderr.log` keeps the last 5 MB of stderr; a line R16 skips as too long isn't in it. A token that a
   content block's deltas carry in pieces, one per line, is redacted too: its piece in the first line becomes `***`,
   the others are emptied, before the oldest lines are cut. The transcript isn't the stream (it has no partial deltas and
-  no `result` event), so this is what a stream fixture or a debugging session needs (added in MR B for A2's fixture;
-  Christian, Nov 2 2026). Each upload is tried three times. One that still fails becomes a warning on `finished`, or
-  part of `detail` on `failed`; it doesn't turn a finished job into a failed one.
+  no `result` event), so this is what a stream fixture or a debugging session needs. Each upload is tried three times.
+  One that still fails becomes a warning on `finished`, or part of `detail` on `failed`; it doesn't turn a finished job
+  into a failed one.
 - **R21** `finished` or `failed` is published persistently with a confirm, retried for up to 5 minutes. Still not
   confirmed: the worker exits with 4; the orchestrator finds the job by its lease, and the uploaded session lets a retry
   resume.
@@ -246,9 +240,9 @@ database. In M1 a dev tool started jobs and showed what they do; since M2 the or
   at build time (D13), and holds the MCP catalog `docker/mcp-servers.json` (D15) and a uv package cache (D9). The build
   fills the cache by cloning the target repos and installing their dependencies, then deletes the clones and their
   environments in the same build step, so no layer keeps them. The image's entrypoint is the factory worker (D11); it
-  holds no clone of a target repo (the old pipeline's pre-clones went after M1). M3: it also holds the playbooks at
-  `/home/richter/factory/playbooks/` ([playbooks](playbooks.md) R1) and the factory's workspace file
-  (`docker/workspace.md`) at `/home/richter/factory/workspace.md` (R31); both are in `.dockerignore`'s allowlist.
+  holds no clone of a target repo. M3: it also holds the playbooks at `/home/richter/factory/playbooks/`
+  ([playbooks](playbooks.md) R1) and the factory's workspace file (`docker/workspace.md`) at
+  `/home/richter/factory/workspace.md` (R31); both are in `.dockerignore`'s allowlist.
 - **R24** The Compose service `factory-worker` runs the runtime image with the entrypoint `python3 -m
   shibui_runtime.factory.worker` (D11), with `init: true` and no volumes. Its environment is
   `.env.docker` plus the R1 variables. Running it on Kubernetes (tini, a Job) is M5's.
@@ -292,9 +286,9 @@ database. In M1 a dev tool started jobs and showed what they do; since M2 the or
   <commit>:<path>`, and writes `/home/richter/work/shibui/CLAUDE.md`: the image's `/home/richter/factory/workspace.md`
   (what holds for every job: a fresh clone at the host's path, the host's `local_state/` and `.local/` absent and a
   job's scratch files under `local_state/` in its clone, never `/tmp` ([playbooks](playbooks.md) D25), no memory, the
-  result through the schema, proposals instead of memory writes), a blank line, then the shared file's text. The
-  temporary clone is removed. A failure fails the job with `setup`. `context.json` (R13) records the commit and the
-  path. Without `workspace`, no file is written.
+  result through the schema, proposals instead of memory writes, nobody answering questions during the job), a blank
+  line, then the shared file's text. The temporary clone is removed. A failure fails the job with `setup`.
+  `context.json` (R13) records the commit and the path. Without `workspace`, no file is written.
 - **R32** A job without credentials (D22): when the spec's `tools.credentials` is `false`, the worker makes R9's clone
   (a full one) and its checkout, and all of R31 (its clone, its `git show`, the file it writes), with the credentials,
   then removes the credentials R4 wrote from the container's global git config and reads its `url.` keys back (a
@@ -302,73 +296,39 @@ database. In M1 a dev tool started jobs and showed what they do; since M2 the or
   init` and the rest of the preparation, whose environment, like Claude Code's (R15, D18), lacks `GITLAB_TOKEN` and
   `GITHUB_TOKEN`: the branch under review runs its Makefile without them. `context.json` records `credentials: false`.
 
-### The dev tool (M1; replaced in M2)
+### Sessions on the host
 
-- **R26** Replaced by [clients.md](clients.md) (D1, R9): `srt` and the orchestrator came in one MR, which deleted
-  `devtool.py` and its tests; `srt session pull` took over its `session pull`. What it did in M1,
-  `python -m shibui_runtime.factory.devtool`:
-  - `submit <job.json> [--follow] [--run]` publishes a job spec, filling in missing IDs (`job_id`, `task_id`, and
-    `session_id` for a `new` session), `attempt` (1) and `created_at`. With
-    `--follow` it binds its own queue to `factory.events` for the task (`task.<task id>.#`) before it publishes, then
-    prints the task's events and result messages. With `--run` it starts one container with `docker compose -f
-    docker/docker-compose.yml run --rm factory-worker`;
-  - `follow <task id>` does the same printing for a task that is already running;
-  - both read `factory.results`, which has no other consumer before M2, and acknowledge every message they read: they
-    print another task's messages marked as such, since M1 runs one task at a time;
-  - `session pull <session id> <repo>` downloads a transcript to `~/.claude/projects/<project_dir_name(repo path)>/`,
-    so `claude -r <session id>` opens it on the host. It uses the host's AWS profile (`richter`), not the workers'
-    identity.
+- **R26** A job's session opens on the host: `srt session pull <session id> <repo>` ([clients](clients.md) R2, D2, D11)
+  downloads its transcript and its directory, as R12 restores them, to
+  `~/.claude/projects/<project_dir_name(repo path)>/`, so `claude -r <session id>` opens it in
+  `/home/richter/work/shibui/<repo>` (D7). It uses the host's AWS profile (`richter`), not the workers' identity (R28).
 
 ## Not in scope
 
-- The API, a minimal orchestrator and Postgres (M2); the router, templates and playbooks
-  ([orchestrator](orchestrator.md), [playbooks](playbooks.md), M3).
 - `command` jobs and pools other than `default` (M6); KEDA and Kubernetes Jobs (M5).
-- The old pipeline (`server/pipeline_worker.py`, `docker/entrypoint.sh`), which M1 left running; it was deleted after
-  M1, unused (Christian, Nov 2 2026), and its code is at `945bbc7`.
 
 ## Open checks
 
-Each one was answered by an integration run (below), on Claude Code 2.1.316 with Haiku, Nov 2 2026; the runs are
-recorded in MR B's description. The answers are in the requirements they name and, where they change the design, in
-DESIGN.md.
+All answered by M1's integration runs (below), on Claude Code 2.1.316 with Haiku.
 
-- **O1** What a schema the model can't satisfy produces (the docs: `error_max_structured_output_retries`). Can change
-  R19. **Answered (I5):** Claude Code checks the `StructuredOutput` input against the schema and returns the error to
-  the model, enforces one more call ("You MUST call the StructuredOutput tool"), then ends with subtype `success` and
-  no `structured_output`, after 4 turns. Not `error_max_structured_output_retries`. R19 already gave
-  `no_structured_output`; its `detail` now carries the result's text on every failure, since here the text says why.
-- **O2** Whether a session resumes in a fresh container from a downloaded `.jsonl`, or needs more files. Can change R12
-  and R20. **Answered (I2):** the `.jsonl` alone is enough; the model recalled I1's code word under I1's session ID,
-  and the resume appended to that transcript, which R20 uploaded. R12 and R20 unchanged.
-- **O3** Whether `--session-id` works together with `--fork-session`. Can change R14, R17 and the contracts'
-  `SessionSpec`. **Answered (I3):** it works: the copy carries the given ID, and the source's transcript in S3 stays
-  unchanged. R14 and R17 unchanged, `SessionSpec` too. A fork without a given ID takes a new ID from the init event
-  (I3b).
-- **O4** What `/code-review <effort> <commit>` reviews: only the commits after it? It concerns M3's review template;
-  it's checked here because the setup is the same. **Answered (I6, I6b):** that commit itself (`git show <commit>`),
-  not the commits after it. The prompt resolves to Claude Code's built-in `code-review`, which runs forked, in a
-  subagent that sees the session's `StructuredOutput` tool and calls it itself, so the findings don't reach the main
-  session: with the slash command as the prompt the whole prompt is its argument and the main session takes no turn
-  (`no_structured_output`); through the Skill tool the skill's result is only "Skill execution completed". DESIGN.md's
-  review template changes; nothing in this spec does.
-- **O5** How to stop a run at the limit. The current docs say SIGINT ends the turn cleanly and SIGTERM exits without a
-  result; research on CLI 2.1.81 (Mar 2026) found that every signal exits at once in `--print` mode. Can change R18.
-  **Answered (I4a, I4c):** SIGINT ends the turn cleanly, while the model streams (`terminal_reason`
-  `aborted_streaming`) and while a tool runs (`aborted_tools`, the tool aborted): a `result` event with
-  `error_during_execution` follows at once, and Claude Code exits 0 within half a second. R18 says it; SIGTERM and
-  SIGKILL stay as the fallback.
-- **O6** Whether a session stopped as in O5 can be resumed by a later job (it failed in Mar 2026). Can change R18, and
-  the retry rules of M2 and M3. **Answered (I4b, I4d):** it resumes, and the model sees the interrupted turn, the
-  aborted tool call included; Claude Code adds "No response requested." before the new prompt. A retry after a
-  `timeout` can resume the session.
-- **O7** How to keep a repo's hooks from running while its CLAUDE.md still loads: the `disableAllHooks` setting passed
-  with `--settings`, or `--setting-sources user`. Can change R14. **Answered (I8, I9):** `--settings
-  '{"disableAllHooks": true}'`: neither the SessionStart nor the SessionEnd hook of a test branch ran (a control
-  without the flag ran both), and the repo's CLAUDE.md still loaded. R14 keeps the flag.
-- **O8** Whether `--strict-mcp-config` keeps the servers of a repo's `.mcp.json` out. Can change R14. **Answered
-  (I8):** it does, even with `enableAllProjectMcpServers` in the repo's settings: the job had only the catalog's
-  `shibui-finance` (a control without the flag connected the repo's `i8-probe`). R14 unchanged.
+- **O1** What a schema the model can't satisfy produces: subtype `success` without `structured_output`, not
+  `error_max_structured_output_retries`, and the result's text says why (I5); R19's `no_structured_output` and `detail`.
+- **O2** Whether a session resumes in a fresh container from its downloaded `.jsonl`: the `.jsonl` alone is enough
+  (I2); R12, R20.
+- **O3** Whether `--session-id` works with `--fork-session`: it does, the copy carries the given ID and the source stays
+  unchanged; a fork without one takes the init event's (I3, I3b); R14, R17.
+- **O4** What `/code-review <effort> <commit>` reviews: that commit itself (`git show <commit>`), not the commits after
+  it, in a forked subagent that calls `StructuredOutput` itself, so the main session gets no findings (I6, I6b);
+  DESIGN.md's review template.
+- **O5** How to stop a run at the limit: SIGINT ends the turn, while the model streams and while a tool runs (the tool
+  aborted): a `result` event with `error_during_execution`, and Claude Code exits 0 within a second (I4a, I4c); R18,
+  with SIGTERM and SIGKILL as the fallback.
+- **O6** Whether a session stopped as in O5 resumes in a later job: it does, the interrupted turn included (I4b, I4d);
+  R18, so a retry after a `timeout` can resume it.
+- **O7** How to keep a repo's hooks from running while its CLAUDE.md still loads (I8, I9):
+  `--settings '{"disableAllHooks": true}'`; R14, D14.
+- **O8** Whether `--strict-mcp-config` keeps a repo's `.mcp.json` out: it does, even with `enableAllProjectMcpServers`
+  in the repo's settings (I8); R14.
 
 ## Acceptance
 
@@ -404,16 +364,16 @@ Offline, in CI:
   remote is then removed, `git diff` against an older commit works; with the default, the clone is partial and both
   tokens stay.
 
-Integration runs with Haiku in Compose, by hand, each recorded in the MR:
+Integration runs with Haiku in Compose, by hand, recorded in the description of !63 (on the host:
+`local_state/factory-design/runs/m1/`):
 
 - **I1** A `new` job in the `factory-worker` container, without volumes, that reads a file with a tool and is told a code
-  word: `finished`, a valid result, the transcript in S3, the events in `devtool submit --follow`. Its stream, with
-  `tool_use` and `result_delta`, becomes A2's fixture.
+  word: `finished`, a valid result, the transcript in S3, the events in `srt submit --template <job.json> --follow`.
+  Its stream, with `tool_use` and `result_delta`, is A2's fixture (`tests/fixtures/factory/stream_i1.jsonl`).
 - **I2** A `resume` job in a new container: the model recalls I1's code word, under the same session ID (O2).
 - **I3** A `fork` job: the copy's session ID (O3), and the source unchanged in S3. I3b, a fork without a given ID.
 - **I4** A job stopped at a 20-second limit (O5), then a job that resumes it (O6): stopped while the model streams
-  (I4a, I4b) and while a tool runs (I4c, I4d; Claude Code 2.1.316 blocks a standalone `sleep 90` itself, so I4a's
-  stop came between tools).
+  (I4a, I4b) and while a tool runs (I4c, I4d; Claude Code 2.1.316 blocks a standalone `sleep 90` itself).
 - **I5** A job with a schema the model can't satisfy (O1).
 - **I6** `/code-review` against a commit in a test repo (O4); I6b the same through the Skill tool.
 - **I7** No memory: a `MEMORY.md` with a code word is planted in the repo's project directory in the container; the job
@@ -422,17 +382,16 @@ Integration runs with Haiku in Compose, by hand, each recorded in the MR:
   doesn't appear (O7), and the server isn't available to the job (O8). A control run by hand without the flags shows
   the markers and the server.
 - **I9** No workspace rules: a job in runtime whose spec carries no `workspace`, asked for a fact that only shibuihq's
-  workspace rules hold (the market-cap floors for showcase queries, in `WORKSPACE.md` in M1, in `WORKSPACE_SHARED.md`
-  since its split), doesn't know it, and knows one that only runtime's CLAUDE.md holds (O7). With `workspace`, M3's
-  [orchestrator](orchestrator.md) I19.
-  Its `effort` is `low`, and its transcript's requests carry `low` (D16, R14).
+  workspace rules hold (the market-cap floors for showcase queries, in `WORKSPACE_SHARED.md`), doesn't know it, and
+  knows one that only runtime's CLAUDE.md holds (O7). Its `effort` is `low`, and its transcript's requests carry `low`
+  (D16, R14). With `workspace`: [orchestrator](orchestrator.md) I19.
 - **I10** A job spec with `version` 2 lands in `factory.dead-letters` ([contracts](contracts.md) I1).
 - **I11** Before I1, the bucket and identity (R27 to R29): with the workers' keys, `head-bucket` answers and a
   `put-object` into another bucket is refused; `get-public-access-block`, `get-bucket-encryption` and
   `get-bucket-lifecycle-configuration` show R27's settings.
 
-M3's integration runs: the cancel in [orchestrator](orchestrator.md) I16 and I16b, the workspace rules in
-orchestrator I19.
+M3's integration runs, recorded in !73's description: the cancel in [orchestrator](orchestrator.md) I16 and I16b, the
+workspace rules in orchestrator I19.
 
 ## Stops
 

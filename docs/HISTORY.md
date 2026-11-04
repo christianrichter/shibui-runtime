@@ -1,0 +1,74 @@
+# History
+
+How the software factory was built, and what it replaced. The design is [DESIGN.md](DESIGN.md), what each part does
+is in [specs/](specs/README.md), and a map of the built factory is [OVERVIEW.md](OVERVIEW.md); this page is the one
+home for the history those leave out.
+
+## The old pipeline
+
+Until Nov 2 2026 runtime was a Plan → Implement → Review pipeline: the `srt` CLI and a Textual TUI over AMQP, one
+queue per stage, the `srt-watcher` that started a container per message, and the `TaskEnvelope`, which carried every
+earlier stage's result in each message. Nobody used it, and it was deleted with !64 after M1. Its code and its
+`docs/ARCHITECTURE.md` are at commit `945bbc7` (`git show 945bbc7:<path>`). The design notes that came before the
+factory (a Kubernetes operator, a Linear integration on the envelope, a long-running stream-json worker) went with
+!59; they are at its parent, `36f6290` (`docs/K8S-OPERATOR.md`, `LINEAR-INTEGRATION.md`, `STREAM-JSON.md`).
+
+- **Ported:** the stream parsing of `server/claude.py` (the worker, M1); the TUI's widgets and display helpers
+  (`client/tui/`, M2); the stage prompts, as the first `software-change` templates (M3); the image build and CI.
+- **Replaced:**
+  - the `TaskEnvelope` by job specs and Postgres (DESIGN.md, "Messages and state");
+  - the routing with verdicts and per-stage queues by the orchestrator, the router and the four RabbitMQ parts;
+  - the acknowledgement at the end of a stage by the acknowledgement at the start, with heartbeats and leases;
+  - the `report_result` MCP server by `--json-schema`;
+  - the TUI's AMQP connection by HTTP and SSE;
+  - the Compose mounts of `~/.claude/projects` and `shared_runner` by S3;
+  - `/shibui-workflow:code-review` by Claude Code's built-in `/code-review`.
+
+## The milestones
+
+The design was written with Christian on Nov 1 2026. Until M3 each spec was implemented the way gamble's balance-sheet
+work runs: the spec as the task prompt, one session implementing it alone, then a review loop with a fresh reviewer
+each round. Since M3 the factory builds its own MRs; the MRs marked "factory" came from a `software-change` task.
+
+| MR | Merged | What |
+|---|---|---|
+| !59 | Nov 1 | The design and its drawing |
+| !60, !61 | Nov 1 | The specs' rules and the message contracts; the S3 bucket and the workers' identity |
+| !62 | Nov 2 | M1: the worker and its dev tool (later replaced by `srt`) |
+| !63 | Nov 2 | M1: the worker's image and its integration runs (worker I1 to I11) |
+| !64 | Nov 2 | The old pipeline removed |
+| !65, !66 | Nov 2 | M2's specs; M2's code: the store, the API, the orchestrator, the starter and the clients |
+| !67 | Nov 2 | M2's integration runs; the orchestrator's consumers survive a broker outage |
+| !68 | Nov 2 | The Compose project `factory`, its containers and volumes |
+| !69 | Nov 3 | M3's spec: the router, the guards and the playbooks |
+| !70, !71 | Nov 3 | M3's foundation (contracts, migration 0002, the playbooks, the worker's cancel); the router and the orchestrator |
+| !72 | Nov 3 | factory: `srt session pull`'s exit codes 9 and 10, M3's acceptance run (playbooks I2) |
+| !73 | Nov 3 | M3's integration runs on its image, and its specs finished |
+| !74 | Nov 4 | factory: a job's own cost, not its session's running total (migration 0003, orchestrator D30) |
+| !75 | Nov 4 | factory: plan resumes its session after a reply; the report reads the pipeline once |
+| !76 | Nov 4 | A fix round fixes only what breaks something written down (playbooks D22) |
+| !77 | Nov 4 | factory: the TUI's workers off closed panes, and the Nov 4 runs' follow-ups |
+| !78 | Nov 4 | factory: the router reads the task's text once (orchestrator D31), and more follow-ups |
+| !79 | Nov 4 | factory: a reply that only asks gets an answer; shape and plan without tokens; the TUI stops its work on quit |
+
+## The integration runs' records
+
+Each milestone's MR description says what its integration runs did and showed: !63 (M1), !67 (M2), !73 (M3), !74
+(store I2, I4 with migration 0003 on the factory's own database, orchestrator I21). On Christian's host, the run books,
+their scripts and the job templates are in `local_state/factory-design/runs/`: `m1/`, `m2/`, `m3/` (with M3's spec
+checks: `router-check/`, `partial-clone-check/`, `code-review-check/`) and `own-cost/`. The raw run logs and the review
+rounds' transcripts were deleted on Nov 4 2026; a job's own record stays in S3 until the bucket expires it.
+
+## What the first factory runs taught (Nov 3 and 4 2026)
+
+| Found | Fixed |
+|---|---|
+| A resumed job's cost was its session's running total: tasks looked 2.5 times as expensive and reached the $100 cap early | a job's own cost (!74) |
+| A reply to plan's question started plan from scratch | plan resumes on a reply (!75) |
+| Jobs wrote their own loops to wait for the pipeline; one never matched and ran for 10 minutes | no waiting; the report reads the pipeline once (!75) |
+| The review loop didn't converge: 47 of 50 findings sorted `fix` | fix only what breaks something written down (!76) |
+| The router's input reached 96,000 of its 100,000 characters, the task's text in it twice | the text once (!78) |
+| By the rules, a reply that only asked a question reran the job; the router answered on its own judgment instead | an answer by rule, the gate kept (!79) |
+| A job's container reaches the API, the factory's Postgres and RabbitMQ's admin user | deferred, with the other security items |
+
+Real costs per `software-change` task, after !74: $13 to $41. The router: under a cent per decision.

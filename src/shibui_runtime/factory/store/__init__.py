@@ -2,7 +2,6 @@
 share. asyncpg is imported only by the Postgres store, so the in-memory one works without it."""
 
 from shibui_runtime.factory.store.base import ACTIVE_JOB_STATES
-from shibui_runtime.factory.store.base import ENDED_JOB_STATES
 from shibui_runtime.factory.store.base import DecisionRow
 from shibui_runtime.factory.store.base import Effect
 from shibui_runtime.factory.store.base import JobRow

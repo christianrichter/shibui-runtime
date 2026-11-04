@@ -2,16 +2,9 @@
 
 - **Milestone:** M2 (the minimal orchestrator), Linear GAM-213; M3 (the router, the guards, the retry of a lost job,
   the cancel of a running job, the workspace pin), GAM-214.
-- **Status:** M2's part implemented, Nov 2 2026 (the code with !66; R19a's consumer channels fixed and I1 to I10b run
-  with !67 the same day; its draft was checked by a fresh session, its findings fixed). M3's part (D12 on, R24 on, and
-  the requirements marked "M3") implemented, Nov 3 2026 (the code with !70 and !71; I11 to I20 and O1 to O3 with !73
-  the same day). A job's own cost (D30; R17, R18 and R37 changed) implemented, Nov 4 2026; its hand run with a resume
-  and a fork on Haiku done (I21, Nov 4 2026). A job rendered with its decision's trigger, so that plan resumes its
-  session after a reply ([playbooks](playbooks.md) D18; R31 and R33 changed), implemented, Nov 4 2026; its hand run
-  with a software-change task on the host still to be done. The router's input holding the task's text once, its
-  first prompt cut (D31; R31 and D27 changed), implemented, Nov 4 2026. A9 covers the path of a reply that only asks
-  a question through the guards as they are ([playbooks](playbooks.md) D26; no orchestrator, router or guard code
-  changed), Nov 4 2026.
+- **Status:** implemented: M2's part Nov 2 2026; M3's (D12 on, R24 on, the requirements marked "M3") Nov 3 2026; D30,
+  D31 and a job rendered with its decision's trigger (R33) Nov 4 2026; its hand run with plan's resume is still open
+  ([playbooks](playbooks.md)' status).
 - **Code:** `src/shibui_runtime/factory/orchestrator/` (`python -m shibui_runtime.factory.orchestrator`), and from M3
   `src/shibui_runtime/factory/router/` (the router's call, its prompt's frame, the guards; shared with `srt replay`).
   The store: [store.md](store.md); the contracts: [contracts.md](contracts.md); the worker: [worker.md](worker.md); the
@@ -20,40 +13,37 @@
 ## The task
 
 The orchestrator consumes `factory.commands` and `factory.results`, owns every state change in Postgres, and publishes
-the jobs and the status events (DESIGN.md "Orchestrator"). M2's is minimal: a new task starts one job from its
-template, a reply resumes the task's last session, the results and the leases are kept, and a job whose lease ran out
-is marked lost. M3 adds the router: after every result of a task's newest job, every lost job that isn't retried,
-and every reply and approval, a Haiku call picks the next step from a closed set of actions, and code checks the pick
-against the guards before it carries it out (DESIGN.md principle 3). A new task starts its playbook's first template,
+the jobs and the status events (DESIGN.md "Orchestrator"). It keeps the results and the leases, and marks a job whose
+lease ran out lost. After every result of a task's newest job, every lost job that isn't retried, and every reply and
+approval, the router, a Haiku call, picks the next step from a closed set of actions, and code checks the pick against
+the guards before it carries it out (DESIGN.md principle 3). A new task starts its playbook's first template,
 a lost job is retried as its template allows, a cancel stops a running job, and each task reads the workspace rules
 at one pinned shibuihq commit. The playbooks themselves are [playbooks.md](playbooks.md)'s.
 
 ## Decisions
 
 - **D1** One instance, which applies one change at a time: the commands, the results and the sweep take turns, and a
-  change's events are published before the next change starts. M2's load is a few messages a minute; this keeps each
+  change's events are published before the next change starts. The load is a few messages a minute; this keeps each
   task's status events in `seq` order (contracts R16) without row locks (proposed with this spec; Christian, Nov 2
   2026).
 - **D2** A new task's one job is rendered from the task's template ([api](api.md) D3) (Christian, Nov 2 2026).
-  Replaced in M3 by D21.
+  Replaced by D21: the `job` playbook renders its jobs so ([playbooks](playbooks.md) R4).
 - **D3** A reply, when no job of the task is queued or running, starts a job that resumes the task's last session, with
-  the reply as its prompt and the template for the rest; a done or failed task runs again. M3's router replaces this
-  rule (Christian, Nov 2 2026): a reply goes to the router (D12), and the `job` playbook's prose keeps the rule
-  ([playbooks](playbooks.md) R12).
+  the reply as its prompt and the template for the rest; a done or failed task runs again (Christian, Nov 2 2026).
+  Replaced by D12: a reply goes to the router, and the `job` playbook's prose keeps the rule ([playbooks](playbooks.md)
+  R12).
 - **D4** A cancel ends the task at once. A queued or running job runs to its end, its result is recorded, and nothing
-  follows. How a cancel stops a running job is open (DESIGN.md "Open decisions"): Compose and k8s differ (Christian,
-  Nov 2 2026). Replaced in M3 by D17.
+  follows (Christian, Nov 2 2026). Replaced by D17: the worker stops a running job; its result is still recorded.
 - **D5** The lease is 5 × the job's `heartbeat_s` (contracts R13: at least three), from `started` and from each
-  heartbeat; a sweep every 30 seconds marks the jobs whose lease ran out lost. A lost job is final in M2, which retries
-  nothing yet, and its task fails (in M3 it is retried as its template declares, D18, or goes to the router). A
-  `finished` or `failed` of that attempt that arrives later is still taken (Christian, Nov 2 2026). It is recorded on
-  its job but changes the task only when that job is the task's newest: a reply may have started another job meanwhile
-  (narrowed after the spec check; Christian, Nov 2 2026).
+  heartbeat; a sweep every 30 seconds marks the jobs whose lease ran out lost. A lost job is retried as its template
+  declares (D18), or goes to the router. A `finished` or `failed` of that attempt that arrives later is still taken
+  (Christian, Nov 2 2026). It is recorded on its job but changes the task only when that job is the task's newest: a
+  reply may have started another job meanwhile (narrowed after the spec check; Christian, Nov 2 2026).
 - **D6** A task is `running` while its job is queued or running, `done` when the job finishes, `failed` when it fails or
   is lost; a job started twice puts it into `waiting` whatever its state, unless it is cancelled (contracts R15;
-  orchestrator R13). An approval is stored and changes nothing: no playbook waits for one in M2 (proposed with this
-  spec; Christian, Nov 2 2026). In M3 the router's decision sets the task's state (R34), and an approval goes to the
-  router (D15).
+  orchestrator R13). An approval is stored and changes nothing (proposed with this spec; Christian, Nov 2 2026).
+  Replaced by D12 and D15: the router's decision sets the task's state (R34), and an approval goes to the router;
+  `running` while a job is, and R13's `waiting`, stay.
 - **D7** A job is published after its row is committed, and the jobs not yet published go out at start and in each
   sweep. A crash between the broker's confirm and its record sends a job twice, and contracts R15 catches the second
   run (proposed with this spec; Christian, Nov 2 2026).
@@ -96,40 +86,35 @@ M3's decisions:
   one while a job is queued or running (Christian, Nov 3 2026). An approval counts for the job the question it answers
   asked him to approve: the router's `ask_user` names that job (`approve_job`), and an approval or a rejection of a
   question that names none is refused, by the API and here (R9), since it would approve nothing and the router could
-  only guess what it meant (Christian, Nov 3 2026, in MR A's review, after a "no" that started a job and a "yes" that
-  started an empty fix); a later rejection of the same job undoes an approval. The rule first
-  proposed, "an approval newer than the end of the job it approves" (Christian, the same day), let a plan's rejection
-  block its re-plan and an approval sent after it unlock the rejected plan's `implement` (the spec check, round 1);
-  tying an approval to the newest plan or shape whatever was asked let a "yes" to another question count for a rejected
-  plan, and a "no" in the review loop revoke the plan's (round 2).
+  only guess what it meant (Christian, Nov 3 2026, in !70's review, after a "no" that started a job and a "yes" that
+  started an empty fix); a later rejection of the same job undoes an approval. An approval tied to a time, or to the
+  newest plan whatever was asked, let a rejection block a re-plan, or a "yes" to another question count for a rejected
+  plan (the spec check).
 - **D16** The MR guard checks the branch, title and description a job's result reports (`mr_fields`) for any Linear
   issue ID but the task's own; M3's tasks have none. The jobs' tool policies deny merging, approving and force pushes
   ([playbooks](playbooks.md) R16). The real MR isn't read through GitLab's API, and the workers' token is unchanged
   (Christian, Nov 3 2026, choosing the first of three). Deny lists are best effort against a job with Bash and a token,
   so the review job, which runs any Bash on untrusted diffs, runs without the tokens ([worker](worker.md) D22;
-  Christian, Nov 3 2026, after the spec check's round 2).
+  Christian, Nov 3 2026, after the spec check).
 - **D17** A cancel stops a running job: its worker listens for its task's status events and stops the run as at its
   limit, reporting `failed` with the reason `cancelled` ([worker](worker.md) D20; [contracts](contracts.md) D7). A job
   of a task cancelled before it started gets the task's `cancelled` status again when its `started` arrives. An event
-  missed during a broker outage leaves the job running to its end, as in M2 (Christian, Nov 3 2026, after asking how the
-  old pipeline did it: it had no cancel).
+  missed during a broker outage leaves the job running to its end (Christian, Nov 3 2026).
 - **D18** A lost job is retried once, by code, as attempt 2 of the same job, when its template's `retry` is `fresh` or
   `resume` ([playbooks](playbooks.md) D4); a lost job that isn't retried goes to the router (DESIGN.md "Acknowledgements
   and leases") (proposed with this spec; Christian, Nov 3 2026).
 - **D19** The orchestrator runs Claude Code for the router and `git ls-remote` for the workspace pin, so it needs
   `CLAUDE_CODE_OAUTH_TOKEN` and `GITHUB_TOKEN`: it gets `.env.docker` mounted read-only at its host path, as the
-  starter does, and reads those two only, and `init: true`, which also ends M2's follow-up of an orchestrator that
-  ignored SIGTERM as PID 1. This changes [api](api.md) D9 for the orchestrator (proposed with this spec; Christian, Nov
-  3 2026).
-- **D20** The workspace rules reach jobs from M3 on (DESIGN.md "Playbooks", Nov 2 2026): when a task is created the
-  orchestrator pins shibuihq's `master`, and every job of the task carries that commit and the shared file's path
-  ([worker](worker.md) R31). The split of shibuihq's `WORKSPACE.md` (GAM-202 point 5) is Christian's and comes before
-  M3's integration runs; until then the setting is unset and nothing is pinned (Christian, Nov 3 2026; the pin's
-  mechanics proposed with this spec, Christian, the same day). The split was made the same day (shibuihq `76fdfba`):
-  the shared file is `WORKSPACE_SHARED.md` at shibuihq's root, which the host loads through the link
-  `/home/richter/work/shibui/.claude/CLAUDE.md`, not through an `@` import in `WORKSPACE.md` (a session in a repo below
-  the workspace drops an import from outside the repo when it runs headless; checked on Claude Code 2.1.317), so
-  Compose sets `FACTORY_WORKSPACE_RULES=WORKSPACE_SHARED.md` (Christian, Nov 3 2026, in MR C).
+  starter does, and reads those two only, and `init: true`, since as PID 1 it ignored SIGTERM. This changes
+  [api](api.md) D9 for the orchestrator (proposed with this spec; Christian, Nov 3 2026).
+- **D20** The workspace rules reach jobs (DESIGN.md "Playbooks", Nov 2 2026): when a task is created the orchestrator
+  pins shibuihq's `master`, and every job of the task carries that commit and the shared file's path
+  ([worker](worker.md) R31); with the setting unset nothing is pinned (Christian, Nov 3 2026; the pin's mechanics
+  proposed with this spec, Christian, the same day). The shared file is `WORKSPACE_SHARED.md` at shibuihq's root, from
+  Christian's split of `WORKSPACE.md` (GAM-202 point 5; shibuihq `76fdfba`, Nov 3 2026), which the host loads through
+  the link `/home/richter/work/shibui/.claude/CLAUDE.md`, not through an `@` import in `WORKSPACE.md` (a session in a
+  repo below the workspace drops an import from outside the repo when it runs headless; checked on Claude Code
+  2.1.317), so Compose sets `FACTORY_WORKSPACE_RULES=WORKSPACE_SHARED.md` (Christian, Nov 3 2026).
 - **D21** A task carries a playbook ([playbooks](playbooks.md) D7), and its first job is the playbook's `first`
   template, rendered with no decision (Christian, Nov 3 2026).
 - **D22** A decision that breaks a guard, or a call that fails, goes back to the router once with the verdict; if the
@@ -145,17 +130,17 @@ M3's decisions:
   router"; the flags proposed with this spec, Christian, Nov 3 2026).
 - **D25** A job's budget is the smaller of its template's and what is left of the task's; the MR guard's pattern is the
   Linear team keys (`GAM-<n>`), not any `ABC-123`, which would match "UTF-8" (proposed with this spec; Christian, Nov
-  3 2026), matched in any case, since Linear's branch names are lower case (`gam-213-…`; the spec check, round 1).
+  3 2026), matched in any case, since Linear's branch names are lower case (`gam-213-…`; the spec check).
 - **D26** The newest job's `user_field` value in R34's question "as it stands": a string as it is, a list of strings
   one item per line (`- <item>`), any other value as indented JSON, and nothing for an empty value (none, `""`, `[]`,
   `{}`); implement's and fix's `questions` are lists (taken while implementing, by the implementing session, Nov 3
-  2026, as MR A's handoff left it to MR B).
+  2026).
 - **D27** The router's input (R31) holds a little more than R31 first named: each job and each message carries its
   `created_at`, so the router can tell what came after what (software-change's prose asks "a later reply while no plan
   job has been started"); each template its session mode (`new`, `resume (…)`, `fork`), since a fork needs
   `source_job`; each earlier decision its trigger (a reply's or a rejection's text cut to 200 characters) and the job
-  it started, so that after a `research` or an `ask` the router finds the trigger that led to it (MR A's review, round
-  6, P4). The messages leave out those the factory refused, as the rendering does ([playbooks](playbooks.md) D16): they
+  it started, so that after a `research` or an `ask` the router finds the trigger that led to it (!70's review). The
+  messages leave out those the factory refused, as the rendering does ([playbooks](playbooks.md) D16): they
   changed nothing (taken while implementing, by the implementing session, Nov 3 2026). The task's first prompt, when
   it is cut, carries `cut` too (D31).
 - **D28** The pin's credential (R39, R40): `git -c credential.helper= -c credential.helper=<a shell function that
@@ -168,17 +153,15 @@ M3's decisions:
   implementing, by the implementing session, Nov 3 2026). The first job such a reply starts renders from the task's
   prompt alone, as R7 renders it when the task is created: the pin's questions and the replies to them are the
   factory's exchange, not the task's, and `question`'s `answer`, which takes the newest prompt or reply, would answer
-  "try again" (taken while implementing, by the session running MR B's review loop, after its round 1, Nov 3 2026).
+  "try again" (taken while implementing, in !71's review, Nov 3 2026).
 - **D30** A job's cost is its own (Christian, Nov 4 2026). A job's `finished` and `failed` carry Claude Code's
   `total_cost_usd` ([worker](worker.md) R19), which for a resumed or forked session is the session's running total,
-  every earlier run of it included. M3 recorded that total as the job's cost and added it to the task's, so the task's
-  cost (in `srt`, the TUI, the API and the report) was much too high, guard 3's `max_cost_usd` was reached too early,
-  and every job's budget (R37) was too low: [playbooks](playbooks.md) I2 (task 8f5d10db) recorded $36.47 for jobs that
-  cost $14.37 (about $14.45 with its 16 router calls), and fix 2's budget was $73.29 when about $13.4 had been spent
-  (about $86.6 was left). Since then the total stays on the job
-  as `session_cost_usd`, and its cost is its own: the total less a base, at least 0 (R18; [store](store.md) R7, D8,
-  whose migration 0003 computed the jobs and tasks recorded before again). I2's jobs, each total as its `finished`
-  reported it (the implement and fix jobs all write plan 2's session):
+  every earlier run of it included. Recorded as the job's cost and added to the task's, that total made the task's cost
+  much too high, reached guard 3's `max_cost_usd` too early and left every job's budget (R37) too low (found in
+  [playbooks](playbooks.md) I2, task 8f5d10db). The total stays on the job as `session_cost_usd`, and its cost is its
+  own: the total less a base, at least 0 (R18; [store](store.md) R7, D8, whose migration 0003 computed the jobs and
+  tasks recorded before again). I2's jobs, each total as its `finished` reported it (the implement and fix jobs all
+  write plan 2's session):
 
   | Job | Resumes | Recorded | Base (whose total) | Own |
   |---|---|---|---|---|
@@ -197,49 +180,36 @@ M3's decisions:
 
   The base is the total of the newest upload of the session the job restores, not of the job it names
   (`resumes_job_id`): the worker restores its source session's newest upload, a fork's too ([worker](worker.md) R12;
-  I21's fork, of `start` while `again` was that session's newest reporter, carried `again`'s total as its base), so
-  implement 2, which resumes "plan 2's session", restored a transcript that held implement 1 as well. A job that
-  reported the session without a total (a final message without a cost) is passed over, and its spend counts as the
-  next job's own. The clamp at 0 covers the cases in which the next resume's total starts below its base, so that job
-  is undercounted instead of costing less than nothing. A failed session upload, which the worker takes as a warning
+  I21), so implement 2, which resumes "plan 2's session", restored a transcript that held implement 1 as well. A job
+  that reported the session without a total (a final message without a cost) is passed over, and its spend counts as the
+  next job's own. The clamp at 0 covers the cases in which the next resume's total starts below its base, so that job is
+  undercounted instead of costing less than nothing. A failed session upload, which the worker takes as a warning
   ([worker](worker.md) R20) while it still sends the session and its total: the next resume restores an older copy, and
   is undercounted by at most what the failed upload's job spent. And a run the worker killed after its result event
   ([worker](worker.md) R19), as when a background command's notice starts another turn after the result: the next
-  resume's total leaves that run out, and that job is undercounted by at most what the killed run spent. Task 80ce1032
-  showed the second: implement reported 12.6230 and was killed in a turn after its result; fix 1 restored its session
-  and reported 8.9593, plan 2's 3.7110 plus its own 5.2484 (its result's `model_usage_since_last_result`; its token
-  counts less its own run's equal plan 2's), so its base was 12.6230 and it was recorded at 0. Why Claude Code leaves a
-  killed run's total out was not checked. Both undercounts are accepted, and the base rule stays (Christian, Nov 4
-  2026). A job started twice (R13, R17) keeps its first final message's total as `session_cost_usd`, but S3 holds
-  whichever run uploaded last, so the next resume's own cost is off by the difference between the two runs' spends,
-  in either direction, clamped at 0: an accepted error, and no job of the record was started twice (Christian, Nov 4
-  2026). A lost job reports nothing; when it uploaded its transcript first, the next resume's total holds its spend,
-  which then counts as that job's own, and the task's cost stays right. A lost job's late result (D5) that arrives
-  after a later job resumed the same session counts the lost job's spend twice, once in the later job's own cost and
-  once in its own: that overcount is accepted, and nothing is computed again (Christian, Nov 4 2026). A second run's
-  late cost (R17) overcounts the same way: R19b had counted the run as ended, and the cost arrives after a later job
-  resumed the session from that run's upload, so that run's spend counts twice; that overcount is accepted too
-  (Christian, Nov 4 2026). The base's cases, the fallback through `resumes_job_id` and the 0 included, are R18's.
+  resume's total leaves that run out, and that job is undercounted by at most what the killed run spent (found in task
+  80ce1032, !74; why Claude Code leaves a killed run's total out was not checked). Both undercounts are accepted, and
+  the base rule stays (Christian, Nov 4 2026). A job started twice (R13, R17) keeps its first final message's total as
+  `session_cost_usd`, but S3 holds whichever run uploaded last, so the next resume's own cost is off by the difference
+  between the two runs' spends, in either direction, clamped at 0: an accepted error, and no job of the record was
+  started twice (Christian, Nov 4 2026). A lost job reports nothing; when it uploaded its transcript first, the next
+  resume's total holds its spend, which then counts as that job's own, and the task's cost stays right. A lost job's
+  late result (D5) that arrives after a later job resumed the same session counts the lost job's spend twice, once in
+  the later job's own cost and once in its own: that overcount is accepted, and nothing is computed again (Christian,
+  Nov 4 2026). A second run's late cost (R17) overcounts the same way: R19b had counted the run as ended, and the cost
+  arrives after a later job resumed the session from that run's upload, so that run's spend counts twice; that overcount
+  is accepted too (Christian, Nov 4 2026). The base's cases, the fallback through `resumes_job_id` and the 0 included,
+  are R18's.
 - **D31** The router's input holds the task's text once (Christian, Nov 4 2026). The task's first message of kind
   `prompt`, when its text is longer than 2,000 characters, shows its first 2,000 characters as `text`, and a field of
   its own, `cut`, says so, with the text's full length, and that the task's spec holds the task: `the first 2,000 of
   13,738 characters; the task's spec (task.spec) holds the task`. The note is not appended to `text`, so R31's
   500-character step cuts only the text and the note survives. A prompt of 2,000 characters or fewer is unchanged and
   has no `cut`; every other message, Christian's replies included, stays whole. Until a `spec_field` sets a spec, the
-  spec is that prompt ([playbooks](playbooks.md) D5), so the input held the prompt twice verbatim; once shape has
-  written the spec from it, the spec holds the task. The largest inputs of the factory's runs: 8f5d10db
-  ([playbooks](playbooks.md) I2) 69,042 characters, 80ce1032 96,074, 9605a937 91,322 and f05e585f 86,984, against
-  the cap of 100,000. 9605a937's largest input:
-
-  | Part | Characters |
-  |---|---|
-  | Messages | 31,583 (its prompt 13,738) |
-  | Spec | 18,072, written by shape from that prompt |
-  | History | 19,265 |
-  | Earlier decisions | 11,507 |
-  | Playbook | 10,281 |
-
-  The cap and R31's cutting steps and their order stay, and so does the frame (`router/prompt.md`). The cut is the
+  spec is that prompt ([playbooks](playbooks.md) D5), so an uncut input holds the prompt twice verbatim; once shape has
+  written the spec from it, the spec holds the task (found in task 9605a937, !75: its largest input, 91,322 characters
+  against the cap of 100,000, held its 13,738-character prompt whole and the 18,072-character spec shape wrote from
+  it). The cap and R31's cutting steps and their order stay, and so does the frame (`router/prompt.md`). The cut is the
   router's input's only: a job's rendering context still gets every message whole ([playbooks](playbooks.md) R7).
   The cut is idempotent (a message that has `cut` is left as it is), and `srt replay` applies it to a stored input
   before R31's cap, so a decision stored before this cut shows it too ([clients](clients.md) R12).
@@ -295,13 +265,11 @@ M3's decisions:
   `FACTORY_WORKSPACE_RULES` is set): the pin again, before the unit's transaction (R39), and, pinned, the first job as
   R7 starts it, rendered from the task's prompt alone (D29), the message taken; not pinned, the task waits again with
   R39's question, the message taken too (D29).
-  Any other task: `refused`. (M2's rule here, a job resuming the newest session a job of the task reported, is now how
-  [playbooks](playbooks.md) R9 finds the session of a `resume` template.)
+  Any other task: `refused`. (A job resuming the newest session a job of the task reported, passing over one a later
+  job found missing (R8a), is how [playbooks](playbooks.md) R9 finds the session of a `resume` template.)
 - **R8a** `session_restore` means that the transcript to resume isn't in S3 (worker R12, contracts' `FailureReason`),
-  not that S3 failed: the worker sends it today for any storage error of the restore (`job.py` catches `StorageError`,
-  of which `MissingObjectError` is one kind), so a passing S3 failure would make R8 pass over a session that is there.
-  M2's implementation changes the worker to send `session_restore` for a missing transcript only, and `setup` for any
-  other storage error of the restore, and says so in worker R12, in the same MR (README: a spec stays true).
+  not that S3 failed: the worker sends it for a missing transcript only (`MissingObjectError`), and `setup` for any
+  other storage error of the restore, so a passing S3 failure never makes R8 pass over a session that is there.
 - **R9** (M3) `approval` (D15): a task in `waiting`, with no job queued or running and no second run still going,
   whose newest question names a job (R34's `approve_job`): the approval, or the rejection, is the trigger of a decision,
   as R8 handles a message, and the unit records that job as the one it approves ([store](store.md) R19). A task whose
@@ -317,9 +285,8 @@ M3's decisions:
 
 ### Results
 
-- **R11** A result message whose `attempt` isn't its job's current one: `stale_attempt`, no change (contracts R14). In
-  M2 nothing retries, so only a message made by hand does this; from M3, also a late message of a retried job's
-  attempt 1 (R29).
+- **R11** A result message whose `attempt` isn't its job's current one: `stale_attempt`, no change (contracts R14): a
+  late message of a retried job's attempt 1 (R29), or one made by hand.
 - **R12** `started`, the first one of the attempt: a `queued` job becomes `running`, with the worker, its Claude Code
   version and `heartbeat_s`, the start time, and `lease_until` now plus 5 × `heartbeat_s` (D5); `JobStatus`
   (`running`). The first `started` of a job that ended already (it came late): `after_end`. M3: when the job's task
@@ -360,11 +327,10 @@ M3's decisions:
   ended, the run's cost is added to the job's and the task's (R18), and a waiting task gets the question "Both runs of
   job <8 hex digits> have ended. Reply, or cancel the task.", stored as a `question` message, with a `TaskStatus`. When
   R19b has counted that run as ended already, only its cost is added, with no question and no `TaskStatus`; a final
-  message that then carries no cost changes nothing and is recorded as `after_end`. M3 shortened this question's last
-  sentence and R13's: a reply no longer resumes a session by rule, it goes to the router (R8). The second run's cost
-  is its own (R18, D30): both runs restored the same transcript, so it is its total less the same base as the first
-  run's, computed again by R18 and not stored, at least 0; the job keeps the total of its first final message as
-  `session_cost_usd`, or this run's when the first carried none.
+  message that then carries no cost changes nothing and is recorded as `after_end`. A reply to this question or R13's
+  goes to the router (R8). The second run's cost is its own (R18, D30): both runs restored the same transcript, so it is
+  its total less the same base as the first run's, computed again by R18 and not stored, at least 0; the job keeps the
+  total of its first final message as `session_cost_usd`, or this run's when the first carried none.
 - **R18** A job's cost is its own (D30). A `finished` or `failed` that carries a cost C (Claude Code's
   `total_cost_usd`, for a resume or a fork the session's running total, [worker](worker.md) R19) sets the job's
   `session_cost_usd` to C and its cost to C less its base, at least 0; a final message without a cost changes neither.
@@ -383,7 +349,7 @@ M3's decisions:
 
   Every error this rule accepts, the cases the clamp at 0 covers among them, and how a lost job's spend counts, are
   D30's. A task's cost is the sum of its jobs' own costs, each added with the final message that carries it, the
-  second run's of R17 included, and from M3 of its router calls' costs (R32), each added when its call ends.
+  second run's of R17 included, and of its router calls' costs (R32), each added when its call ends.
 
 ### The sweep
 
@@ -416,10 +382,10 @@ M3's decisions:
 
 - **R23** The Compose service `orchestrator`: the runtime image with the entrypoint `python3 -m
   shibui_runtime.factory.orchestrator`, `DATABASE_URL` and `AMQP_URL`, `restart: unless-stopped`, started once
-  `postgres` and `rabbitmq` are healthy. No ports, and no `.env.docker` ([api](api.md) D9): in M2 it uses neither S3
-  nor Claude Code. M3 (D19): `init: true`; the checkout's `.env.docker` mounted read-only at its host path, named by
-  `FACTORY_ENV_FILE`, and no `env_file`; `FACTORY_LINEAR_KEYS=GAM`; `FACTORY_WORKSPACE_RULES=WORKSPACE_SHARED.md`, the
-  shared file of Christian's split (D20).
+  `postgres` and `rabbitmq` are healthy, with no ports. M3 (D19, which changes [api](api.md) D9 for the orchestrator):
+  `init: true`; the checkout's `.env.docker` mounted read-only at its host path, named by `FACTORY_ENV_FILE`, and no
+  `env_file`; `FACTORY_LINEAR_KEYS=GAM`; `FACTORY_WORKSPACE_RULES=WORKSPACE_SHARED.md`, the shared file of Christian's
+  split (D20).
 
 ### M3: the router
 
@@ -589,27 +555,12 @@ M3's decisions:
 
 M2's: none. M3's:
 
-- **O1** Whether Haiku 5.5 takes `--effort low` and the effort in `--settings` (R32): a model that refuses an effort
-  level would fail every call. Can change R32. **Answered on the host** (2.1.316, Nov 3 2026,
-  `local_state/factory-design/m3-spec/router-check/`), with the host's `HOME` and again with R32's temporary `HOME` and
-  the OAuth token: it does; I11 repeats it in the image. **Repeated in the image** (Claude Code 2.1.316, Nov 3 2026,
-  `local_state/factory-design/m3-mr-c/RUNS.md`): the router's command line, read from `/proc` during I13's three calls,
-  is R32's with `--effort low` and `CLAUDE_CODE_EFFORT_LEVEL` `low` in `--settings`, and every call of the runs on
-  Haiku 5.5 (52 decisions on 21 tasks, the factory's record after the runs) returned a decision; none failed.
-- **O2** Whether `--tools ""` together with `--json-schema` keeps `StructuredOutput` (no earlier run had both), and
-  whether `--no-session-persistence` still gives `structured_output` and leaves nothing under `~/.claude/projects/`.
-  Can change R32. **Answered on the host** (the same calls: 2.4 s, $0.0009; with the temporary `HOME` 3.6 s, $0.0008,
-  the output one object): all three hold; I11 repeats it in the image. **Repeated in the image** (I11, Nov 3 2026):
-  every call returned `structured_output`, and a watcher listing the calls' temporary `HOME` every 0.3 s (297
-  snapshots over three calls) never saw a `projects/` directory; the orchestrator's own `~/.claude` has none, and the
-  temporary directories are gone after each call.
-- **O3** How long a call takes on a long task, its input near the cap (R31), against the 60 seconds and D13's bound of
-  about two minutes for a waiting heartbeat. Can change R32's default and R31's cap. Measured in I11 and in
-  [playbooks](playbooks.md) I2.
-  **Answered** (Nov 3 2026, `local_state/factory-design/m3-mr-c/RUNS.md`): in I11 to I20, 3.6 to 11.0 s a call; in
-  playbooks I2, a software-change task of 11 jobs (shape twice, plan twice, implement twice, two review rounds, the
-  report), 16 calls with inputs of 28,521 to 72,193 characters as R31 counts them, none shrunk, 4.1 to 8.0 s each. Far
-  under R32's 60 seconds and D13's bound: neither R32's default nor R31's cap changes.
+- **O1** Whether Haiku 5.5 takes `--effort low` and the effort in `--settings`: it does, on the host and in the image
+  (I11, I13); R32 stands.
+- **O2** Whether `--tools ""` with `--json-schema` keeps `StructuredOutput`, and `--no-session-persistence` gives
+  `structured_output` and leaves nothing under `~/.claude/projects/`: all three hold (I11); R32 stands.
+- **O3** How long a call takes with its input near the cap, against R32's 60 seconds and D13's bound: 3.6 to 11.0 s
+  (I11 to I20, [playbooks](playbooks.md) I2); R32's default and R31's cap stand.
 
 ## Acceptance
 
@@ -718,7 +669,7 @@ Integration runs with Haiku, in Compose, with `srt` ([clients](clients.md)):
   job gets a fresh lease without any message arriving, is `lost` 5 minutes later, and its task `failed`.
 
 M3's, in Compose on the image, with the test playbooks on Haiku ([playbooks](playbooks.md) R13, R14), recorded at the
-time with their evidence (M2's lesson: a claim whose output is only in a transcript costs a review round):
+time with their evidence:
 
 - **I11** (O1, O2, O3) `test-flow` to `done`: `count`, the router asks for the approval of its count, `srt approve`,
   `confirm`, `complete`. Each decision recorded (action, reason, verdict `ok`, cost, duration); each job's template and
@@ -739,21 +690,23 @@ time with their evidence (M2's lesson: a claim whose output is only in a transcr
   restarted, it takes the decision due up, and one decision is applied.
 - **I18** Replay: `srt replay` of I11's task with the image's playbooks gives the same actions; with `test-flow`'s prose
   changed in a worktree ("complete after count"), the decision after `count` differs.
-- **I19** The workspace rules, after Christian's split (D20): a `question` task in runtime asked for a rule that only
-  the shared file holds (the market-cap floors of showcase queries) knows it, and one that only `WORKSPACE.md`'s
-  host-only part holds (the scratch directories' table) doesn't; the task's `workspace` holds shibuihq's `master` at
-  its creation, and every job spec of the task carries it.
+- **I19** The workspace rules (D20): a `question` task in runtime asked for a rule that only the shared file holds (the
+  market-cap floors of showcase queries) knows it, and one that only `WORKSPACE.md`'s host-only part holds (the scratch
+  directories' table) doesn't; the task's `workspace` holds shibuihq's `master` at its creation, and every job spec of
+  the task carries it.
 - **I20** The small playbooks: `srt submit runtime '<a question>'` answers on Sonnet 5.5 and the task is `done`; `srt
   reply` resumes it; `srt submit --template` with M1's I1 job runs it through `job` to `done`.
 
-About $1 to $3 in all; GAM-214's first acceptance line is [playbooks](playbooks.md) I2.
+GAM-214's first acceptance line is [playbooks](playbooks.md) I2. Records: the descriptions of !67 (I1 to I10b) and
+!73 (I11 to I20, O1 to O3); on the host, `local_state/factory-design/runs/m2/` and `runs/m3/` (`RUNS.md`,
+`router-check/`).
 
 D30's, by hand on the host:
 
-- **I21** A resume and a fork on Haiku, in task d5adf8f7, with a host-only `cost-check` playbook: `start` (new)
-  0.007463; `again`, a resume, own 0.000863 of 0.008326; `fork`, of `start` while `again` was the session's newest
-  reporter, own 0.000469 of 0.008795. Each equals the run's own cost in its result event
-  (`model_usage_since_last_result`), and the fork's base was `again`'s total, as R18 says.
+- **I21** A resume and a fork on Haiku, with a host-only `cost-check` playbook: `start` (new); `again`, a resume of it;
+  `fork`, of `start` while `again` is the session's newest reporter. Each job's own cost equals the run's own cost in
+  its result event (`model_usage_since_last_result`), and the fork's base is `again`'s total, as R18 says. Record:
+  `local_state/factory-design/runs/own-cost/`.
 
 ## Stops
 

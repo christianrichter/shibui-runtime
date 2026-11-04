@@ -17,7 +17,6 @@ from pydantic import ValidationError
 from pydantic import model_validator
 
 Action = Literal['start_job', 'ask_user', 'complete', 'fail']
-ACTIONS: tuple[Action, ...] = ('start_job', 'ask_user', 'complete', 'fail')
 
 
 # orchestrator R24, R31. The docstring is the schema's `description` (decision_schema), which reaches the model: it is

@@ -1,12 +1,18 @@
 # runtime
 
 The software factory: headless Claude Code jobs, one per container, started through RabbitMQ, with their sessions and
-artifacts in S3. The design is [docs/DESIGN.md](docs/DESIGN.md); what each part does is in [docs/specs/](docs/specs/).
+artifacts in S3, ending in merge requests. A Haiku router picks each task's next step from a playbook's rules, and
+guards in code check every pick.
 
-Built so far are M1, the worker ([docs/specs/worker.md](docs/specs/worker.md)): it takes one job spec from
-`factory.jobs.<pool>`, clones the job's repo, runs `claude -p` with the job's result schema, streams events, uploads
-the session and the artifacts to S3, reports the result and exits; and M2: the API, Postgres, a minimal orchestrator,
-the starter and the clients, `srt` and its TUI ([docs/specs/](docs/specs/README.md)).
+Built: M1, the worker; M2, the API, Postgres, the starter and the clients (`srt` and its TUI); M3, the orchestrator with
+the router, the guards and the playbooks (`question`, `job`, `software-change`). The Linear adapter (M4) and later
+milestones are planned.
+
+- [docs/OVERVIEW.md](docs/OVERVIEW.md): how it works, in short: the parts, a software-change task, what you type.
+- [docs/DESIGN.md](docs/DESIGN.md): why, and how the parts fit; the milestones.
+- [docs/specs/](docs/specs/README.md): what each part does exactly, one spec per component, with each one's status.
+- [docs/RUNTIME.md](docs/RUNTIME.md): the image.
+- [docs/HISTORY.md](docs/HISTORY.md): the old pipeline this replaced, and the MRs that built the factory.
 
 ## Install
 
@@ -22,8 +28,8 @@ make build              # the factory's image, shibui-runtime (needs .env.docker
 docker compose -f docker/docker-compose.yml up -d     # the factory: every service but the worker, which the starter runs
 uv tool install --editable .                          # srt on the host
 srt submit runtime 'What does the starter do?' --follow
+srt submit runtime '<the task>' --playbook software-change
+srt tui
 ```
 
-See [CLAUDE.md](CLAUDE.md) ("Running the factory") for `srt` and [docs/RUNTIME.md](docs/RUNTIME.md) for the image. The
-old pipeline (its `srt`, the TUI, the Plan → Implement → Review stages) was deleted on Nov 2 2026; its code is at commit
-`945bbc7`.
+See [CLAUDE.md](CLAUDE.md) ("Running the factory") for every `srt` command.

@@ -46,7 +46,7 @@ from tests.factory_rows import task_row
 ROOT = Path(__file__).resolve().parents[1]
 BOOKS = load_playbooks(ROOT / 'playbooks')
 JOB = TEMPLATE | {'playbook': 'job'}  # M2's template, through the playbook that runs a task's template (api R4)
-M1_I1_JOB: dict[str, Any] = {  # local_state/factory-design/mr-b/jobs/i1-new.json, M1's I1 (api's stops)
+M1_I1_JOB: dict[str, Any] = {  # local_state/factory-design/runs/m1/jobs/i1-new.json, M1's I1 (api's stops)
     'repo': 'runtime',
     'ref': 'master',
     'session': {'mode': 'new'},
