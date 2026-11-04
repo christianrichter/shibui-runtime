@@ -1,9 +1,11 @@
 # Store
 
-- **Milestone:** M2, Linear GAM-213; M3 (migration 0002: the router's table, a task's playbook), GAM-214.
+- **Milestone:** M2, Linear GAM-213; M3 (migration 0002: the router's table, a task's playbook), GAM-214; migration
+  0003 (a job's own cost, D8).
 - **Status:** M2's part implemented, Nov 2 2026 (the code with !66; I1 and I2 run with !67 the same day); M3's part
   (D7, R17 to R20) implemented, Nov 3 2026 (the code with !70; I3 with !73 the same day). M2's draft was checked by a
-  fresh session, its findings fixed.
+  fresh session, its findings fixed. Migration 0003 (D8, A5) implemented, Nov 4 2026, and I2 with its tests run in the
+  implementing job's container on a Postgres 16 of its own; I2 on Compose's server and I4 still to be run on the host.
 - **Code:** `src/shibui_runtime/factory/store/`: the migrations `migrations/NNNN_<name>.sql` (the tables'
   one home), the runner, and the queries the API and the orchestrator share. Who uses it: [api.md](api.md),
   [orchestrator.md](orchestrator.md). Contracts: [contracts.md](contracts.md).
@@ -40,6 +42,27 @@ express.
   parameters; on `messages` when the orchestrator took a reply. `tasks.template` stays, for the `job` playbook. None of
   it is specific to a workflow (DESIGN.md principle 7): a workflow's data stays in its jobs' results (proposed with this
   spec; Christian, Nov 3 2026).
+- **D8** Migration `0003` records a job's own cost ([orchestrator](orchestrator.md) R18, D30): `jobs.cost_usd` becomes
+  the job's own cost, and a new column `jobs.session_cost_usd` (double precision, empty until the job reports one)
+  keeps the running total its final message reported. In one transaction (R1), it adds the column, then computes the
+  jobs and the tasks recorded so far again: each job's total from its `cost_usd`, or for a job started twice, whose
+  `cost_usd` holds both runs' totals added, from its attempt's applied `finished` and `failed` messages in `received`,
+  by arrival (the first with a cost); each job's base by orchestrator R18 from those totals alone, so no step reads an
+  own cost already computed; each job's own cost, its total less its base, at least 0, and for a job started twice the
+  sum of each run's against the same base; each task's cost, its jobs' own costs and its router calls'. A job without a
+  total keeps its cost. Data the rule doesn't cover stops it with an error that names the job, so nothing is applied:
+  a job started twice without a final message in `received`, a job with more than one final message of its attempt
+  and no second one recorded (a third `started`, orchestrator D11), and a job with a total whose session its spec
+  doesn't explain: one the orchestrator's `SessionSpec` refuses (a mode it doesn't know; `new` without its own ID or
+  with a source; a resume or fork without a source; a resume writing another session than its source; a fork writing
+  its source), a reported session other than the one it writes to, and, with a message of its own, a session ID in a
+  form step 4's cast or `SessionSpec` can't read (both read 32 hex digits, or 8-4-4-4-12 with or without braces, in
+  either case; the orchestrator itself writes 8-4-4-4-12 in lower case). So no job passes 0003 that the orchestrator
+  can't read (the review of the MR, rounds 2 to 5). A job without a total is never a base and keeps its cost,
+  so its sessions aren't checked: they can't stop the factory's start (the review of the MR, round 1). Of the job a
+  retried fork names (`resumes_job_id`), only the session it reported is read, which is the one the fork continued
+  ([playbooks](playbooks.md) R9), whatever the session it writes to. The worker and the messages don't change
+  (Christian, Nov 4 2026).
 
 ## Requirements
 
@@ -64,18 +87,19 @@ M2's first migration creates them. Each holds at least:
 
 - **R6** `tasks`: its ID (the `task_id` of every message about it), repo and ref, its template (the job template of
   [api](api.md) R4, as JSON), its state (contracts' `TaskState`), its phase (empty in M2), its question while it waits,
-  `status_seq` (the next `seq` of the task's status stream, contracts R16), its cost (the sum of its jobs', and from M3
-  of its router calls', [orchestrator](orchestrator.md) R18), where it came from (the command's `source`), and when it
-  was created, last changed and ended.
+  `status_seq` (the next `seq` of the task's status stream, contracts R16), its cost (the sum of its jobs' own costs,
+  and from M3 of its router calls', [orchestrator](orchestrator.md) R18), where it came from (the command's `source`),
+  and when it was created, last changed and ended.
 - **R7** `jobs`: its ID and task, its kind (`claude`), its template (empty until M3), its state (contracts' `JobState`),
   its current attempt, its spec (the `ClaudeJob` as published, as JSON), the session it writes to and the job whose
   session it resumes, the session it reported (the `session_id` of its `finished`, or of its `failed`, which the worker
   sends only when the transcript exists), when it was published, started and ended, its lease (`lease_until`) and last
   heartbeat, the worker, its Claude Code version and `heartbeat_s`, its result (JSON), its failure's reason and detail,
-  its cost, turns and duration, its artifact keys and warnings, and the second worker when it was started twice
-  (contracts R15) and whether that second run has ended, and when the current attempt's last message arrived, or the
-  last fresh lease, whichever is later ([orchestrator](orchestrator.md) R14, R19b), moved from M3 on by each decision's
-  and pin's hold of the lock (orchestrator R30, R39).
+  its cost (its own, [orchestrator](orchestrator.md) R18) and from 0003 `session_cost_usd`, the running total its
+  final message reported (D8), its turns and duration, its artifact keys and warnings, and the second worker when it
+  was started twice (contracts R15) and whether that second run has ended, and when the current attempt's last message
+  arrived, or the last fresh lease, whichever is later ([orchestrator](orchestrator.md) R14, R19b), moved from M3 on by
+  each decision's and pin's hold of the lock (orchestrator R30, R39).
 - **R8** `messages`: its ID (the `user_message_id` of a command), its task, its kind (`prompt`, the task's first;
   `reply`; `approval`; `cancel`; `question`, which the factory asked), its text, whether an approval approves, where it
   came from (the command's `source`, or `factory` for a question), the job it started, whether the orchestrator
@@ -153,8 +177,15 @@ Offline, in CI (asyncpg mocked, as the old pipeline's `tests/test_db.py` did):
   use, and as I2 against Postgres: the sweep's selection, the unpublished jobs, `status_seq` incremented in the
   change's transaction (R15), `id_prefix` on a UUID, the latest job that reported a session, NUL replaced (R12a). M3:
   a decision written and read back with its input; the tasks with a decision due, oldest first; R19's `taken_at`.
+  0003: a job's `session_cost_usd` written and read back, so I2 covers it in `postgres.py` too.
 - **A4** (M3) Migration 0002's text: R17's table and index, R18's and R19's columns, `tasks.playbook` and
   `jobs.template` set for the rows M2 wrote, `tasks.template` nullable.
+- **A5** Migration 0003's text (D8): the column first; then the refusals, each naming the job; the totals, from
+  `received` for a job started twice, and the sessions' refusal for the jobs with one; the bases by
+  [orchestrator](orchestrator.md) R18, reading the totals alone; the own costs, clamped at 0; the tasks' costs, with
+  their router calls'; no deletion, and no transaction of its own. As part of I2, 0003 run on rows as 0002 left them:
+  I2's jobs of [orchestrator](orchestrator.md) D30 get its table's own costs, each case of orchestrator R17 and R18 its
+  numbers, each refusal its error, and jobs without a total keep their empty costs whatever their sessions.
 
 Integration runs, in Compose:
 
@@ -168,6 +199,10 @@ Integration runs, in Compose:
 - **I3** (M3) `0002` on the factory's own volume, which holds M2's tasks: applied once at the first start of M3's
   image; M2's tasks show as playbook `job` with their templates and their jobs as template `job`, `srt show` still
   reads them, and a reply to one resumes its newest session; I2 again with M3's suite.
+- **I4** `0003` on the factory's own volume, after a `pg_dump` of its database: applied once at the first start of the
+  image that carries it; the jobs of [playbooks](playbooks.md) I2 (task 8f5d10db) match [orchestrator](orchestrator.md)
+  D30's table, and the task's cost is their own costs and its router calls'; `srt show` reads the task; I2 again,
+  0003's tests included.
 
 ## Stops
 

@@ -76,6 +76,58 @@ def job_row(task_id: UUID, at: datetime = T0, **fields: Any) -> JobRow:
     return JobRow.model_validate(values)
 
 
+def session_job(
+    task_id: UUID, at: datetime, mode: str, session: UUID, source: UUID | None = None, **fields: Any
+) -> JobRow:
+    """A job whose spec's session is `mode`: `new` writes `session`; `resume` writes its `source` (`session` is that
+    source); `fork` writes the copy `session` and continues `source`."""
+    job_id = fields.pop('id', uuid4())
+    spec_session: dict[str, Any] = {'mode': mode}
+    if mode != 'resume':
+        spec_session['session_id'] = str(session)
+    if source is not None:
+        spec_session['source_session_id'] = str(source)
+    spec = {'job_id': str(job_id), 'session': spec_session}
+    return job_row(task_id, at, id=job_id, session_id=session, spec=spec, **fields)
+
+
+# orchestrator D30: playbooks I2 (task 8f5d10db), shape 1 to report: each job's template, the job whose session it
+# resumes (its index; none for a new session), the total its `finished` reported, and its own cost (R18)
+I2_JOBS: tuple[tuple[str, int | None, float, float], ...] = (
+    ('shape', None, 0.7318011999999999, 0.7318012),
+    ('shape', 0, 0.8500584, 0.1182572),
+    ('plan', None, 2.3433800000000002, 2.34338),
+    ('plan', None, 1.7617234000000002, 1.7617234),
+    ('implement', 3, 5.091244400000001, 3.329521),
+    ('implement', 3, 5.64118, 0.5499356),
+    ('review', None, 0.7939420000000001, 0.793942),
+    ('fix', 5, 8.869294200000002, 3.2281142),
+    ('review', None, 0.564038, 0.564038),
+    ('fix', 7, 9.808921000000003, 0.9396268),
+    ('report', None, 0.01261887, 0.01261887),
+)
+I2_RECORDED = 36.46820147  # what M3's code recorded for these jobs
+I2_OWN = 14.37295827  # what they cost
+
+
+def i2_rows(task_id: UUID, start: datetime, **fields: Any) -> list[JobRow]:
+    """I2's jobs as rows of one task, created a second apart, each with its session: a new one, or its resumed job's
+    (and so, down the chain, the session the first of them wrote)."""
+    rows: list[JobRow] = []
+    for i, (template, resumes, _, _) in enumerate(I2_JOBS):
+        at = start + timedelta(seconds=i)
+        if resumes is None:
+            row = session_job(task_id, at, 'new', uuid4(), template=template, **fields)
+        else:
+            source = rows[resumes].session_id
+            assert source is not None
+            row = session_job(
+                task_id, at, 'resume', source, source, template=template, resumes_job_id=rows[resumes].id, **fields
+            )
+        rows.append(row)
+    return rows
+
+
 def message_row(task_id: UUID, at: datetime = T0, **fields: Any) -> MessageRow:
     values: dict[str, Any] = {
         'id': uuid4(),

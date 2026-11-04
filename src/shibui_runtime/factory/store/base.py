@@ -62,7 +62,9 @@ class TaskRow(_Row):
 
 
 class JobRow(_Row):
-    """store R7. `session_id` is the session the spec writes to; `reported_session_id` the one the job reported."""
+    """store R7. `session_id` is the session the spec writes to; `reported_session_id` the one the job reported.
+    `cost_usd` is the job's own cost; `session_cost_usd` the running total its final message reported (store D8,
+    orchestrator R18)."""
 
     id: UUID
     task_id: UUID
@@ -88,6 +90,7 @@ class JobRow(_Row):
     failure_reason: str | None = None
     failure_detail: str | None = None
     cost_usd: float | None = None
+    session_cost_usd: float | None = None
     num_turns: int | None = None
     duration_s: float | None = None
     artifact_keys: list[str] = []

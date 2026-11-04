@@ -234,11 +234,18 @@ class JobHeartbeat(_JobMessage):
     type: Literal['heartbeat'] = 'heartbeat'
 
 
+# orchestrator R18, D30: the orchestrator records a job's own cost against a base; the worker reports the total
+_COST_DESCRIPTION = (
+    "Claude Code's `total_cost_usd`: for a resumed or forked session, the session's running total, earlier runs "
+    'included.'
+)
+
+
 class JobFinished(_JobMessage):
     type: Literal['finished'] = 'finished'
     result: dict[str, Any] = Field(description="The run's structured_output, valid against the job's result_schema.")
     session_id: UUID
-    cost_usd: float = Field(ge=0)
+    cost_usd: float = Field(ge=0, description=_COST_DESCRIPTION)
     num_turns: int = Field(ge=0)
     duration_s: float = Field(ge=0)
     artifact_keys: tuple[str, ...] = ()
@@ -263,7 +270,7 @@ class JobFailed(_JobMessage):
     reason: FailureReason
     detail: str = Field(description='What happened, e.g. the result subtype and the end of stderr.')
     session_id: UUID | None = None
-    cost_usd: float | None = Field(default=None, ge=0)
+    cost_usd: float | None = Field(default=None, ge=0, description=_COST_DESCRIPTION)
     artifact_keys: tuple[str, ...] = ()
 
 

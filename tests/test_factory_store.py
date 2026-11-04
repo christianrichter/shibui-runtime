@@ -1,5 +1,6 @@
-"""The store (docs/specs/store.md): the runner (A1), the first migration (A2), and one suite of queries (A3) that runs
-against the in-memory store in CI and against Postgres with `FACTORY_TEST_DATABASE_URL` (I2)."""
+"""The store (docs/specs/store.md): the runner (A1), the migrations' texts (A2, A4, A5), and one suite of queries (A3)
+that runs against the in-memory store in CI and against Postgres with `FACTORY_TEST_DATABASE_URL` (I2), where 0003 also
+runs on rows as 0002 left them (A5)."""
 
 from __future__ import annotations
 
@@ -16,7 +17,9 @@ from uuid import uuid4
 
 import pytest
 
+from shibui_runtime.factory.store import JobRow
 from shibui_runtime.factory.store import MemoryStore
+from shibui_runtime.factory.store import ReceivedRow
 from shibui_runtime.factory.store import Store
 from shibui_runtime.factory.store.migrate import LOCK_KEY
 from shibui_runtime.factory.store.migrate import Migration
@@ -24,13 +27,18 @@ from shibui_runtime.factory.store.migrate import MigrationError
 from shibui_runtime.factory.store.migrate import migrate
 from shibui_runtime.factory.store.migrate import package_migrations
 from shibui_runtime.factory.store.migrate import wait_for
+from tests.factory_rows import I2_JOBS
+from tests.factory_rows import I2_OWN
+from tests.factory_rows import I2_RECORDED
 from tests.factory_rows import T0
 from tests.factory_rows import decision_row
+from tests.factory_rows import i2_rows
 from tests.factory_rows import job_row
 from tests.factory_rows import later
 from tests.factory_rows import message_row
 from tests.factory_rows import outbox_row
 from tests.factory_rows import received_row
+from tests.factory_rows import session_job
 from tests.factory_rows import task_row
 
 # --- A1: the runner, with the connection mocked ---
@@ -246,20 +254,84 @@ def test_migration_0002_adds_the_decisions_and_a_tasks_playbook() -> None:
 
 
 def test_the_rows_hold_the_migrations_columns() -> None:
-    """The rows (store/base.py) hold the columns 0001 and 0002 create, so both stores read and write them."""
+    """The rows (store/base.py) hold the columns every migration creates or adds, so both stores read and write
+    them."""
     from shibui_runtime.factory.store.base import DECISION_COLUMNS
     from shibui_runtime.factory.store.base import JOB_COLUMNS
     from shibui_runtime.factory.store.base import MESSAGE_COLUMNS
     from shibui_runtime.factory.store.base import TASK_COLUMNS
 
-    first, second = (m.sql for m in package_migrations()[:2])
-    tables = table_columns(first) | table_columns(second)
+    texts = [m.sql for m in package_migrations()]
+    tables: dict[str, list[str]] = {}
+    for sql in texts:
+        tables |= table_columns(sql)
+    added = [found for sql in texts for found in re.findall(r'ALTER TABLE (\w+) ADD COLUMN (\w+) ', sql)]
     for table, rows in (('tasks', TASK_COLUMNS), ('jobs', JOB_COLUMNS), ('messages', MESSAGE_COLUMNS)):
-        added = {
-            column for t, column, _ in re.findall(r'ALTER TABLE (\w+) ADD COLUMN (\w+) (\w+)', second) if t == table
-        }
-        assert set(tables[table]) | added == set(rows), table
+        assert set(tables[table]) | {column for t, column in added if t == table} == set(rows), table
     assert set(tables['decisions']) == set(DECISION_COLUMNS)
+
+
+# --- A5: migration 0003's text (store D8) ---
+
+
+def test_migration_0003_recomputes_the_own_costs() -> None:
+    """store A5: the column; the refusals, each naming the job; the reported totals, from `received` for a row started
+    twice; the bases by orchestrator R18 from those totals alone; the clamped own costs; the tasks' costs."""
+    migration = package_migrations()[2]
+    assert migration.filename == '0003_own_cost.sql'
+    sql = migration.sql
+    assert re.findall(r'ALTER TABLE (\w+) ADD COLUMN (\w+) ([\w ]+);', sql) == [
+        ('jobs', 'session_cost_usd', 'double precision')
+    ]
+    steps = [
+        'ALTER TABLE jobs ADD COLUMN session_cost_usd',
+        'DO $$',
+        'UPDATE jobs SET session_cost_usd = cost_usd WHERE second_final_at IS NULL;',
+        'UPDATE jobs j SET session_cost_usd = (',
+        '-- 3b.',
+        'WITH sessions AS (',
+        'UPDATE jobs j SET cost_usd = own.cost FROM own WHERE j.id = own.id;',
+        'UPDATE tasks t SET cost_usd =',
+    ]
+    assert [sql.index(step) for step in steps] == sorted(sql.index(step) for step in steps)
+    # the refusals: no final message for a row started twice, a third final, and sessions the spec doesn't explain of a
+    # job with a total, checked once the totals are set (a job without one is never read, review round 1)
+    assert len(re.findall(r"RAISE EXCEPTION '0003: job % [^']+', bad;", sql)) == 4
+    sessions = sql[sql.index('-- 3b.') : sql.index('WITH sessions AS (')]
+    assert sessions.count('WHERE j.session_cost_usd IS NOT NULL') == 2
+    # SessionSpec's rules, before and after the forms; the casts of the second only for a job with a total (round 5)
+    explained = "RAISE EXCEPTION '0003: job % has a total and a session its spec does not explain', bad;"
+    assert sessions.count(explained) == 2
+    assert 'WHEN j.session_cost_usd IS NULL OR' in sessions
+    # a session ID neither step 4's cast nor the orchestrator can read has a message of its own (review rounds 4, 5)
+    assert "RAISE EXCEPTION '0003: job % has a total and a session ID, %, that the cast or the orchestrator" in sessions
+    assert "(j.spec->'session'->>'source_session_id')::uuid AS source" in sql
+    # a row started twice: its applied final messages of its attempt, by arrival; the first with a cost is its total
+    totals = sql[sql.index('UPDATE jobs j SET session_cost_usd = (') : sql.index('WITH sessions AS (')]
+    assert "r.attempt = j.attempt AND r.effect = 'applied' AND r.type IN ('finished', 'failed')" in totals
+    assert "r.body->>'cost_usd' IS NOT NULL" in totals
+    assert 'ORDER BY r.received_at, r.id' in totals
+    assert 'WHERE j.second_final_at IS NOT NULL;' in totals
+    # the base (orchestrator R18): new 0; else the newest earlier reporter of the source with a total, of the same task,
+    # not the job itself; else that of the session `resumes_job_id`'s job reported; else 0
+    bases = sql[sql.index('bases AS (') : sql.index('own AS (')]
+    assert "CASE WHEN s.mode = 'new' THEN 0::double precision" in bases
+    assert bases.count('k.task_id = s.task_id AND k.id <> s.id AND (k.created_at, k.id) < (s.created_at, s.id)') == 2
+    assert 'k.reported_session_id = s.source AND k.session_cost_usd IS NOT NULL' in bases
+    assert 'resumed.id = s.resumes_job_id' in bases
+    assert 'k.reported_session_id = resumed.reported_session_id AND k.session_cost_usd IS NOT NULL' in bases
+    assert bases.count('ORDER BY k.created_at DESC, k.id DESC') == 2
+    assert 'session_cost_usd' in sql[sql.index('WITH sessions AS (') : sql.index('bases AS (')]
+    assert 'k.cost_usd' not in bases  # the bases read the reported totals alone, never an own cost
+    # the clamp, and a row started twice: each run's own cost against the same base
+    own = sql[sql.index('own AS (') : sql.index('UPDATE jobs j SET cost_usd')]
+    assert 'GREATEST(b.session_cost_usd - b.base, 0)' in own
+    assert "sum(GREATEST((r.body->>'cost_usd')::double precision - b.base, 0))" in own
+    # the tasks: their jobs' own costs and their router calls'
+    tasks = sql[sql.index('UPDATE tasks t SET cost_usd =') :]
+    assert 'sum(j.cost_usd) FROM jobs j WHERE j.task_id = t.id' in tasks
+    assert 'sum(d.cost_usd) FROM decisions d WHERE d.task_id = t.id' in tasks
+    assert not re.search(r'DELETE FROM|DROP |BEGIN;|COMMIT|TEMP', sql)  # one transaction, the runner's (R1)
 
 
 # --- A3: the suite, against the in-memory store and (I2) against Postgres ---
@@ -633,6 +705,355 @@ async def test_a_reply_taken_and_a_tasks_playbook_fields(store: Store) -> None:
             pin,
             'shape',
         )
+
+
+async def test_a_jobs_reported_total_is_written_and_read_back(store: Store) -> None:
+    """store A3, R7, D8: `session_cost_usd`, the total a job reported, beside its own cost; empty until it reports."""
+    task = await add_task(store)
+    reported = job_row(task, state='finished', cost_usd=0.5, session_cost_usd=2.25)
+    pending = job_row(task, later(1))
+    async with store.transaction() as tx:
+        await tx.insert_job(reported)
+        await tx.insert_job(pending)
+    async with store.transaction() as tx:
+        stored = await tx.get_job(reported.id)
+        assert stored is not None
+        assert (stored.cost_usd, stored.session_cost_usd) == (0.5, 2.25)
+        assert (await tx.get_job(pending.id)).session_cost_usd is None  # type: ignore[union-attr]
+        await tx.update_job(pending.id, state='finished', cost_usd=0.0, session_cost_usd=1.5)
+    async with store.transaction() as tx:
+        rows = await tx.jobs_of_task(task)
+        assert [(r.cost_usd, r.session_cost_usd) for r in rows] == [(0.5, 2.25), (0.0, 1.5)]
+
+
+MIGRATION_0003 = '0003_own_cost.sql'
+EXPLAINED = 'has a total and a session its spec does not explain'
+
+
+def migration_0003() -> str:
+    return next(m.sql for m in package_migrations() if m.filename == MIGRATION_0003)
+
+
+def unreadable(value: str) -> str:
+    """0003's message for a session ID the cast or the orchestrator can't read, as a regular expression."""
+    return re.escape(f"has a total and a session ID, {value}, that the cast or the orchestrator can't read")
+
+
+def session_cases(s: UUID, copy: UUID) -> list[tuple[str, dict[str, str], bool, str | None]]:
+    """store D8 (review rounds 3 to 5): spec sessions of a job with a total, each with whether the orchestrator's
+    SessionSpec reads it and the refusal 0003 gives it (a regular expression; None: 0003 takes it). 0003 takes a
+    session only where both SessionSpec and step 4's cast read it, so no row passes that session_base can't read."""
+    every_four = '-'.join(s.hex[i : i + 4] for i in range(0, 32, 4))
+    resume, new, fork = {'mode': 'resume'}, {'mode': 'new', 'session_id': str(copy)}, {'mode': 'fork'}
+    readable = [str(s), str(s).upper(), s.hex, s.hex.upper(), '{' + str(s) + '}', '{' + str(s).upper() + '}']
+    return [
+        ('new', new, True, None),
+        ('fork', {**fork, 'session_id': str(copy), 'source_session_id': str(s)}, True, None),
+        ('fork without its ID', {**fork, 'source_session_id': str(s)}, True, None),
+        ('resume naming its source', {**resume, 'session_id': s.hex, 'source_session_id': str(s)}, True, None),
+        *[(f'resume of {f}', {**resume, 'source_session_id': f}, True, None) for f in readable],
+        # SessionSpec's mode rules (round 5): each the message for a session its spec doesn't explain, before the forms
+        ('an unknown mode', {'mode': 'branch', 'session_id': str(copy)}, False, EXPLAINED),
+        ('new with a source', {**new, 'source_session_id': str(s)}, False, EXPLAINED),
+        ('new with a bad source', {**new, 'source_session_id': 'abc'}, False, EXPLAINED),
+        ('new without its ID', {'mode': 'new'}, False, EXPLAINED),
+        ('resume without a source', resume, False, EXPLAINED),
+        ('resume writing another', {**resume, 'session_id': str(copy), 'source_session_id': str(s)}, False, EXPLAINED),
+        ('fork writing its source', {**fork, 'session_id': s.hex, 'source_session_id': str(s)}, False, EXPLAINED),
+        # forms one of them can't read: the cast takes the first two, SessionSpec refuses them; SessionSpec takes urn
+        ('braced hyphenless', {**resume, 'source_session_id': '{' + s.hex + '}'}, False, unreadable('{' + s.hex + '}')),
+        ('hyphens after every four', {**resume, 'source_session_id': every_four}, False, unreadable(every_four)),
+        ('urn', {**resume, 'source_session_id': f'urn:uuid:{s}'}, True, unreadable(f'urn:uuid:{s}')),
+        ('abc', {**resume, 'source_session_id': 'abc'}, False, unreadable('abc')),
+        ('a fork writing abc', {**fork, 'session_id': 'abc', 'source_session_id': str(s)}, False, unreadable('abc')),
+    ]  # fmt: skip
+
+
+def test_0003_takes_only_sessions_the_orchestrator_reads() -> None:
+    """store A5, D8: SessionSpec's side of session_cases, offline; 0003's side runs on Postgres
+    (test_0003_refuses_exactly_the_sessions_of_the_cases). And 3b's ID pattern, read from 0003 by its name, applied with
+    Python's re as an offline stand-in for Postgres's: it uses no syntax the two read differently."""
+    from shibui_runtime.factory import contracts as c
+
+    match = re.search(r"!~\* '([^']+)'", migration_0003())
+    assert match is not None
+    pattern = match.group(1)
+    for name, session, reads, refusal in session_cases(uuid4(), uuid4()):
+        try:
+            c.SessionSpec.model_validate(session)
+            read = True
+        except ValueError:
+            read = False
+        assert read == reads, name
+        ids = [session[key] for key in ('session_id', 'source_session_id') if key in session]
+        if refusal is None:  # 0003 takes nothing the orchestrator can't read, and 3b's pattern takes each of its IDs
+            assert reads, name
+            assert all(re.fullmatch(pattern, value, re.IGNORECASE) for value in ids), name
+        elif refusal != EXPLAINED:  # refused for a form: the pattern refuses one of its IDs
+            assert not all(re.fullmatch(pattern, value, re.IGNORECASE) for value in ids), name
+
+
+# --- A5 on Postgres, with I2: 0003 run on rows as 0002 left them ---
+
+
+@contextlib.asynccontextmanager
+async def as_0002_left_them() -> AsyncIterator[tuple[Store, Any]]:
+    """The test database in a transaction that is rolled back, and its connection; the rows a test writes before
+    `run_0003` are as 0002 left them once `run_0003` drops the column 0003 adds."""
+    async with postgres_store() as store:
+        yield store, store.connection  # type: ignore[attr-defined]
+
+
+async def run_0003(conn: Any) -> None:
+    await conn.execute('ALTER TABLE jobs DROP COLUMN session_cost_usd')
+    await conn.execute(migration_0003())
+
+
+async def add_rows(store: Store, *rows: Any) -> None:
+    async with store.transaction() as tx:
+        for row in rows:
+            if isinstance(row, JobRow):
+                await tx.insert_job(row)
+            elif isinstance(row, ReceivedRow):
+                await tx.insert_received(row)
+            else:
+                await tx.insert_decision(row)
+
+
+def final(
+    job: JobRow, at: datetime, cost: float | None, effect: str = 'applied', kind: str = 'finished'
+) -> ReceivedRow:
+    return received_row(
+        at, type=kind, task_id=job.task_id, job_id=job.id, attempt=job.attempt, body={'cost_usd': cost}, effect=effect
+    )
+
+
+async def costs(store: Store, task: UUID) -> tuple[dict[UUID, tuple[float | None, float | None]], float]:
+    async with store.transaction() as tx:
+        jobs = await tx.jobs_of_task(task)
+        row = await tx.get_task(task)
+    assert row is not None
+    return {j.id: (j.session_cost_usd, j.cost_usd) for j in jobs}, row.cost_usd
+
+
+async def test_0003_on_i2s_rows() -> None:
+    """store A5, I4: I2's jobs as 0002 left them (each `cost_usd` the reported total) get orchestrator D30's own costs,
+    and the task its jobs' own costs and its router calls'."""
+    async with as_0002_left_them() as (store, conn):
+        task = await add_task(store, playbook='software-change', template=None, cost_usd=I2_RECORDED + 0.03)
+        rows = [
+            r.model_copy(update={'state': 'finished', 'reported_session_id': r.session_id, 'cost_usd': total})
+            for r, (_, _, total, _) in zip(i2_rows(task, T0), I2_JOBS, strict=True)
+        ]
+        calls = [decision_row(task, later(i), cost_usd=0.01) for i in range(3)]
+        await add_rows(store, *rows, *calls)
+        await run_0003(conn)
+        jobs, task_cost = await costs(store, task)
+        for row, (template, _, total, own) in zip(rows, I2_JOBS, strict=True):
+            assert jobs[row.id] == (total, pytest.approx(own, abs=1e-9)), template
+        assert sum(own for _, own in jobs.values()) == pytest.approx(I2_OWN, abs=1e-9)
+        assert task_cost == pytest.approx(I2_OWN + 0.03, abs=1e-9)
+
+
+async def test_0003_cases() -> None:
+    """store A5: each case of orchestrator R17 and R18 in 0003's SQL."""
+    async with as_0002_left_them() as (store, conn):
+        task = await add_task(store, playbook='software-change', template=None)
+        s, copy, retried_copy, n1, n2, n3, n4 = (uuid4() for _ in range(7))
+        new = session_job(task, later(1), 'new', s, state='finished', reported_session_id=s, cost_usd=1.0)
+        resume = session_job(task, later(2), 'resume', s, s, state='finished', reported_session_id=s, cost_usd=1.5)
+        # a fork of `new`'s session, whose newest reporter is `resume`
+        fork = session_job(
+            task, later(3), 'fork', copy, s, resumes_job_id=new.id, state='finished', reported_session_id=copy,
+            cost_usd=1.7,
+        )  # fmt: skip
+        # R29's resume retry of a fork, which nobody reported: the base of the session its `resumes_job_id` reported
+        retry_fork = session_job(
+            task, later(4), 'resume', retried_copy, retried_copy, attempt=2, resumes_job_id=new.id, state='finished',
+            reported_session_id=retried_copy, cost_usd=1.6,
+        )  # fmt: skip
+        no_cost = session_job(
+            task, later(5), 'resume', s, s, state='failed', reported_session_id=s, failure_reason='claude_error'
+        )
+        after_no_cost = session_job(
+            task, later(6), 'resume', s, s, state='finished', reported_session_id=s, cost_usd=2.0
+        )
+        clamped = session_job(task, later(7), 'resume', s, s, state='finished', reported_session_id=s, cost_usd=1.2)
+        twice = session_job(
+            task, later(8), 'resume', s, s, state='finished', reported_session_id=s, cost_usd=2.3 + 2.6,
+            second_worker='w2', second_run_ended=True, second_final_at=later(30),
+        )  # fmt: skip
+        first_without = session_job(
+            task, later(9), 'new', n1, state='failed', reported_session_id=n1, cost_usd=0.4, second_worker='w2',
+            second_run_ended=True, second_final_at=later(31),
+        )  # fmt: skip
+        single = session_job(
+            task, later(10), 'new', n2, state='finished', reported_session_id=n2, cost_usd=0.3, second_worker='w2',
+            second_run_ended=True, second_final_at=later(32),
+        )  # fmt: skip
+        no_costs = session_job(
+            task, later(11), 'new', n3, state='finished', reported_session_id=n3, cost_usd=0.0, second_worker='w2',
+            second_run_ended=True, second_final_at=later(33),
+        )  # fmt: skip
+        retry_new = session_job(
+            task, later(12), 'resume', n4, n4, attempt=2, state='finished', reported_session_id=n4, cost_usd=0.9
+        )
+        queued = session_job(task, later(13), 'resume', s, s)
+        # a fork's source without a total, which reported a session other than the one it writes to: a retry of the
+        # fork reads only that reported session, the one the fork continued, and finds its newest total (review round 2)
+        source_own, source_reported, fork_copy = uuid4(), uuid4(), uuid4()
+        source = session_job(
+            task, later(14), 'new', source_own, state='failed', reported_session_id=source_reported,
+            failure_reason='claude_error',
+        )  # fmt: skip
+        source_resume = session_job(
+            task, later(15), 'resume', source_reported, source_reported, resumes_job_id=source.id, state='finished',
+            reported_session_id=source_reported, cost_usd=0.6,
+        )  # fmt: skip
+        retry_of_its_fork = session_job(
+            task, later(16), 'resume', fork_copy, fork_copy, attempt=2, resumes_job_id=source.id, state='finished',
+            reported_session_id=fork_copy, cost_usd=0.75,
+        )  # fmt: skip
+        received = [
+            final(twice, later(20), 2.3),
+            final(twice, later(21), 2.6, kind='failed'),
+            final(twice, later(22), 9.0, effect='after_end'),  # a third, after the end: not counted
+            final(twice, later(19), 7.0, effect='stale_attempt'),
+            final(first_without, later(23), None, kind='failed'),
+            final(first_without, later(24), 0.4),
+            final(single, later(25), 0.3),
+            final(no_costs, later(26), None),
+            final(no_costs, later(27), None),
+        ]
+        jobs = [new, resume, fork, retry_fork, no_cost, after_no_cost, clamped, twice, first_without, single]
+        forked = [source, source_resume, retry_of_its_fork]
+        await add_rows(store, *jobs, no_costs, retry_new, queued, *forked, *received, decision_row(task, cost_usd=0.05))
+        await run_0003(conn)
+        found, task_cost = await costs(store, task)
+        assert found[new.id] == (1.0, 1.0)
+        assert found[resume.id] == (1.5, pytest.approx(0.5))
+        assert found[fork.id] == (1.7, pytest.approx(0.2))  # its source's newest reporter, `resume`
+        assert found[retry_fork.id] == (1.6, pytest.approx(0.1))  # `new`'s session: `resume`'s total
+        assert found[no_cost.id] == (None, None)
+        assert found[after_no_cost.id] == (2.0, pytest.approx(0.5))  # the reporter without a cost passed over
+        assert found[clamped.id] == (1.2, 0.0)  # its base, 2.0, is above its total
+        assert found[twice.id] == (2.3, pytest.approx((2.3 - 1.2) + (2.6 - 1.2)))  # each run against the same base
+        assert found[first_without.id] == (0.4, pytest.approx(0.4))
+        assert found[single.id] == (0.3, pytest.approx(0.3))
+        assert found[no_costs.id] == (None, 0.0)  # kept as it was
+        assert found[retry_new.id] == (0.9, pytest.approx(0.9))  # R29's resume retry of a new session: base 0
+        assert found[queued.id] == (None, None)
+        assert found[source.id] == (None, None)
+        assert found[source_resume.id] == (0.6, pytest.approx(0.6))  # no total for its session before it
+        assert found[retry_of_its_fork.id] == (0.75, pytest.approx(0.15))  # `source_resume`'s, of the forked session
+        own = sum(cost for _, cost in found.values() if cost is not None)
+        assert task_cost == pytest.approx(own + 0.05)
+
+
+async def test_0003_refuses_the_data_it_does_not_cover() -> None:
+    """store A5, D8: a row started twice without its final messages, a third final message, or a job with a total whose
+    sessions its spec doesn't explain stop the migration with an error that names the job; nothing is applied. A job
+    without a total, whatever its sessions, doesn't stop it, and keeps its empty cost (review round 1). Each kind of
+    session 0003 refuses: test_0003_refuses_exactly_the_sessions_of_the_cases."""
+    import asyncpg
+
+    async with as_0002_left_them() as (store, conn):
+        task = await add_task(store)
+        s = uuid4()
+        twice = job_row(task, state='finished', second_worker='w2', second_final_at=later(5), cost_usd=0.2)
+        other = job_row(task, state='finished', reported_session_id=uuid4(), cost_usd=0.1)
+        no_source = job_row(task, spec={'job_id': 'x', 'session': {'mode': 'resume'}}, session_id=s, cost_usd=0.2)
+        third = job_row(task, state='finished', cost_usd=0.3)
+        explained = EXPLAINED
+        cases = [
+            ([twice], 'was started twice and has no final message'),
+            ([other], explained),
+            ([no_source], explained),
+            ([third, final(third, later(1), 0.1), final(third, later(2), 0.2)], 'has more than one final message'),
+        ]
+        for rows, text in cases:
+
+            async def refused(rows: list[Any] = rows) -> None:
+                async with conn.transaction():  # a savepoint: the rows, the dropped column and 0003 roll back
+                    await add_rows(store, *rows)
+                    await run_0003(conn)
+
+            with pytest.raises(asyncpg.RaiseError, match=f'0003: job {rows[0].id} {text}'):
+                await refused()
+            async with store.transaction() as tx:
+                assert await tx.jobs_of_task(task) == []  # rolled back, the column again as 0003 found it
+        # the same sessions without a total: 0003 goes through, and their costs stay empty
+        quiet = [
+            other.model_copy(update={'id': uuid4(), 'state': 'failed', 'cost_usd': None}),
+            no_source.model_copy(update={'id': uuid4(), 'cost_usd': None}),
+            job_row(task, spec={'job_id': 'y', 'session': {'mode': 'unknown'}}, state='lost'),
+        ]
+        await add_rows(store, *quiet)
+        await run_0003(conn)
+        found, task_cost = await costs(store, task)
+        assert found == {row.id: (None, None) for row in quiet}
+        assert task_cost == 0.0
+
+
+async def test_0003_refuses_exactly_the_sessions_of_the_cases() -> None:
+    """store A5, D8 (review rounds 3 to 5): each of session_cases on a finished job with a total, in 0003 on Postgres,
+    whose regular expressions are the ones that apply 3b's pattern: taken, or refused with its message, naming the job.
+    The cast reads each readable form as the session and refuses `urn:uuid:`, which SessionSpec takes."""
+    import asyncpg
+
+    async with as_0002_left_them() as (store, conn):
+        s, copy = uuid4(), uuid4()
+        for _, session, _, refusal in session_cases(s, copy):
+            source = session.get('source_session_id')
+            if refusal is None and source is not None:
+                assert await conn.fetchval('SELECT $1::text::uuid', source) == s, source
+        with pytest.raises(asyncpg.InvalidTextRepresentationError):
+            async with conn.transaction():
+                await conn.fetchval('SELECT $1::text::uuid', f'urn:uuid:{s}')
+        task = await add_task(store)
+        for _, session, _, refusal in session_cases(s, copy):
+            job = job_row(
+                task, spec={'job_id': 'c', 'session': session}, session_id=s, state='finished', reported_session_id=s,
+                cost_usd=0.2,
+            )  # fmt: skip
+
+            async def apply(job: JobRow = job) -> None:
+                async with conn.transaction():  # a savepoint: the row, the dropped column and 0003 roll back
+                    await add_rows(store, job)
+                    await run_0003(conn)
+                    raise LookupError('taken')  # rolled back as well
+
+            if refusal is None:
+                with pytest.raises(LookupError, match='taken'):
+                    await apply()
+            else:
+                with pytest.raises(asyncpg.RaiseError, match=f'0003: job {job.id} {refusal}'):
+                    await apply()
+
+
+async def test_0003_bases_of_a_source_in_another_form() -> None:
+    """store A5, D8 (review round 3): a source written without hyphens, or in braces and capitals, names the same
+    session, so its base is that session's newest total."""
+    async with as_0002_left_them() as (store, conn):
+        task = await add_task(store)
+        s, copy = uuid4(), uuid4()
+        reporter = session_job(task, later(1), 'new', s, state='finished', reported_session_id=s, cost_usd=1.0)
+        hyphenless = job_row(
+            task, later(2), spec={'job_id': 'h', 'session': {'mode': 'resume', 'source_session_id': s.hex}},
+            session_id=s, state='finished', reported_session_id=s, cost_usd=1.4,
+        )  # fmt: skip
+        braced = {'mode': 'fork', 'session_id': str(copy), 'source_session_id': '{' + str(s).upper() + '}'}
+        fork = job_row(
+            task, later(3), spec={'job_id': 'b', 'session': braced}, session_id=copy, state='finished',
+            reported_session_id=copy, cost_usd=1.6,
+        )  # fmt: skip
+        await add_rows(store, reporter, hyphenless, fork)
+        await run_0003(conn)
+        found, task_cost = await costs(store, task)
+        assert found[reporter.id] == (1.0, 1.0)
+        assert found[hyphenless.id] == (1.4, pytest.approx(0.4))
+        assert found[fork.id] == (1.6, pytest.approx(0.2))  # the newest total of `s`, the hyphenless resume's
+        assert task_cost == pytest.approx(1.6)
 
 
 async def test_the_memory_store_can_be_unavailable() -> None:

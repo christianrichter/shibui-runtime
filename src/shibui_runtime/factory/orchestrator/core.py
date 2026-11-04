@@ -143,6 +143,58 @@ def user_words(value: Any) -> str | None:
     return json.dumps(value, ensure_ascii=False, indent=2)
 
 
+# --- a job's own cost (R17, R18, D30) ---
+
+
+def _newest_total(earlier: Sequence[JobRow], session: UUID | None) -> float | None:
+    """The reported total of the newest of these jobs that reported this session and a total."""
+    if session is None:
+        return None
+    for job in reversed(earlier):
+        if job.reported_session_id == session and job.session_cost_usd is not None:
+            return job.session_cost_usd
+    return None
+
+
+def session_base(jobs: Sequence[JobRow], job: JobRow, *, warn: bool = True) -> float:
+    """R18, D30: what a job's reported total holds of earlier runs, which its own cost leaves out. `jobs` are the
+    task's, in the order they were created (`jobs_of_task`), the job among them.
+
+    A new session's base is 0. A resume or a fork restores the newest upload of its source session S, whoever wrote it,
+    so its base is the reported total of the newest job of the task before it that reported S and a total, whatever its
+    template; a job that reported S without a total (a `failed` without a cost) is passed over, and its spend counts as
+    the next job's. Failing that, for a row with `resumes_job_id` (R29's resume retry of a fork, which resumes the copy
+    nobody reported), the same for the session that job reported, the fork's own base. Failing that, 0, which can only
+    overcount; with a warning, except for R29's resume retry of a new session, whose base is 0 by this rule, and unless
+    `warn` is off. With `warn` off nothing is logged: a caller turns it off when this job's base was computed, and its
+    warning logged, before (the condition is the caller's, at its call)."""
+    session = c.SessionSpec.model_validate(job.spec['session'])
+    if session.mode == 'new':
+        return 0.0
+    position = next((i for i, j in enumerate(jobs) if j.id == job.id), len(jobs))
+    earlier = jobs[:position]
+    base = _newest_total(earlier, session.source_session_id)
+    if base is None and job.resumes_job_id is not None:
+        resumed = next((j for j in jobs if j.id == job.resumes_job_id), None)
+        if resumed is not None:
+            base = _newest_total(earlier, resumed.reported_session_id)
+    if base is not None:
+        return base
+    retry_of_new = job.attempt == 2 and session.mode == 'resume' and job.resumes_job_id is None
+    if warn and not retry_of_new:
+        log.warning(
+            'job %s: no job of its task reported a total for session %s before it; its whole total counts as its own',
+            job.id,
+            session.source_session_id,
+        )
+    return 0.0
+
+
+def own_cost(total: float, base: float) -> float:
+    """R18: a run's own cost, its reported total less its base, at least 0 (a failed upload, D30)."""
+    return max(total - base, 0.0)
+
+
 class Publisher(Protocol):
     @property
     def connected(self) -> bool:
@@ -710,12 +762,21 @@ class Orchestrator:
         if job.second_run_ended and cost is None:
             return 'after_end'  # R19b counted the run as ended already, and this message brings nothing
         now = self.now()
-        await tx.update_job(
-            job.id, second_run_ended=True, second_final_at=now, cost_usd=(job.cost_usd or 0.0) + (cost or 0.0)
-        )
-        if cost:
-            await tx.update_task(task.id, cost_usd=task.cost_usd + cost, updated_at=now)  # R18, store R6
-            task = task.model_copy(update={'cost_usd': task.cost_usd + cost, 'updated_at': now})
+        fields: dict[str, Any] = {'second_run_ended': True, 'second_final_at': now}
+        own = 0.0
+        if cost is not None:
+            # R17, R18: both runs restored the same transcript, so the second's own cost is against the same base,
+            # computed again; the job keeps the first total it reported. The first run's base warned already when
+            # that run reported a total.
+            base = session_base(await tx.jobs_of_task(task.id), job, warn=job.session_cost_usd is None)
+            own = own_cost(cost, base)
+            fields['cost_usd'] = (job.cost_usd or 0.0) + own
+            if job.session_cost_usd is None:
+                fields['session_cost_usd'] = cost
+        await tx.update_job(job.id, **fields)
+        if own:
+            await tx.update_task(task.id, cost_usd=task.cost_usd + own, updated_at=now)  # R18, store R6
+            task = task.model_copy(update={'cost_usd': task.cost_usd + own, 'updated_at': now})
         if not job.second_run_ended and task.state == 'waiting':
             await self._ask(tx, fx, task, both_ended_question(job))
         return 'applied'
@@ -723,9 +784,10 @@ class Orchestrator:
     async def _ended(
         self, tx: Tx, fx: Effects, task: TaskRow, job: JobRow, message: c.JobFinished | c.JobFailed
     ) -> Effect:
-        """R15, R16: the job's end; the task's spec from a `spec_field` unless a newer job of the task gave one
-        already (playbooks D5, R10: the newest value, so a lost job's late result never puts back an older spec); a
-        decision due when the job is the task's newest and the task is running, or waiting with no second run going."""
+        """R15, R16: the job's end, with its own cost against its session's base (R18, D30); the task's spec from a
+        `spec_field` unless a newer job of the task gave one already (playbooks D5, R10: the newest value, so a lost
+        job's late result never puts back an older spec); a decision due when the job is the task's newest and the task
+        is running, or waiting with no second run going."""
         now = self.now()
         cost = message.cost_usd
         if isinstance(message, c.JobFinished):
@@ -744,17 +806,22 @@ class Orchestrator:
                 'failure_detail': message.detail,
                 'reported_session_id': message.session_id,
             }
-        await tx.update_job(
-            job.id, state=state, ended_at=now, cost_usd=cost, artifact_keys=list(message.artifact_keys), **fields
-        )
+        # The task's jobs as this unit found them, read once: the base reads them before the update (R18, D30), and the
+        # rest of the unit reads only their IDs and order, the newer jobs and the second runs, none of which the update
+        # writes. The ended job's own row in it is the one from before its end.
+        before = await tx.jobs_of_task(task.id)
+        own = 0.0
+        if cost is not None:  # R18: the job's own cost against its base; a message without a cost changes neither
+            own = own_cost(cost, session_base(before, job))
+            fields |= {'session_cost_usd': cost, 'cost_usd': own}
+        await tx.update_job(job.id, state=state, ended_at=now, artifact_keys=list(message.artifact_keys), **fields)
         await self._job_status(tx, fx, job, state)
-        jobs = await tx.jobs_of_task(task.id)
-        newest = jobs[-1].id == job.id
+        newest = before[-1].id == job.id
         changes: dict[str, Any] = {}
-        if cost:
-            changes['cost_usd'] = task.cost_usd + cost  # R18; a cost alone is a change too (store R6's "last changed")
+        if own:
+            changes['cost_usd'] = task.cost_usd + own  # R18; a cost alone is a change too (store R6's "last changed")
         template = self._template(task, job)
-        newer = jobs[[j.id for j in jobs].index(job.id) + 1 :]
+        newer = before[[j.id for j in before].index(job.id) + 1 :]
         if isinstance(message, c.JobFinished) and template is not None and not self._gave_spec(task, newer):
             spec = template.spec_of(message.result)
             if spec is not None:
@@ -762,7 +829,7 @@ class Orchestrator:
         if changes:
             await tx.update_task(task.id, updated_at=now, **changes)
             task = task.model_copy(update={**changes, 'updated_at': now})
-        second_going = any(j.second_run_going for j in jobs)
+        second_going = any(j.second_run_going for j in before)
         if newest and (task.state == 'running' or (task.state == 'waiting' and not second_going)):
             trigger = {'kind': 'result', 'received_id': str(message.message_id), 'job_id': str(job.id)}
             await self._mark_due(tx, fx, task, trigger | {'attempt': job.attempt})

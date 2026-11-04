@@ -169,7 +169,8 @@ The orchestrator's code knows none of them.
     `created_at`; for the first job [orchestrator](orchestrator.md) R7 starts (at the task's creation, or after a
     re-pin, R8, D29), its prompt alone;
   - `jobs`: the task's earlier jobs, oldest first: `id`, `template`, `state`, `attempt`, `result`, `failure_reason`,
-    `failure_detail`, `session_id`, `reported_session_id`, `cost_usd`, `created_at`, `ended_at`;
+    `failure_detail`, `session_id`, `reported_session_id`, `cost_usd` (the job's own, [orchestrator](orchestrator.md)
+    R18), `created_at`, `ended_at`;
   - `latest`: for each template in the folder, its newest job among `jobs` (as above), or none; `finished`: for each
     template, its newest job among `jobs` that `finished` (so its `result` is set), or none;
   - `job`: the new job's `id`, `session_id` and `project_dir` (the directory under `~/.claude/projects/` its

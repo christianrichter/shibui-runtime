@@ -99,8 +99,8 @@ def summary(
             'cost_usd': 0.0123,
             'status_seq': status_seq,
             'source': 'tui',
-            'created_at': NOW - age,
-            'updated_at': NOW,
+            'created_at': datetime.now(UTC) - age,  # now, not at import: the table shows the age when it renders
+            'updated_at': datetime.now(UTC),
             'ended_at': None,
             'latest_job': None,
         }
