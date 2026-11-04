@@ -61,9 +61,11 @@ def _time(value: datetime | None) -> str | None:
 
 
 def _session(template: Template) -> str:
+    """R31, D27: a template's session mode; a resume names its `on` (`resume (plan) on reply`, playbooks R3)."""
     mode = template.front.session
     if isinstance(mode, Resume):
-        return f'resume ({", ".join(mode.resume)})'
+        resumed = f'resume ({", ".join(mode.resume)})'
+        return f'{resumed} on {", ".join(mode.on)}' if mode.on is not None else resumed
     if isinstance(mode, Fork):
         return 'fork'
     return 'new'

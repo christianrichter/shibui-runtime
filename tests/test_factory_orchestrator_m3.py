@@ -18,6 +18,7 @@ from uuid import uuid4
 import pytest
 
 from shibui_runtime.factory import contracts as c
+from shibui_runtime.factory.orchestrator.core import trigger_kind
 from shibui_runtime.factory.orchestrator.core import user_words
 from shibui_runtime.factory.orchestrator.main import Config
 from shibui_runtime.factory.orchestrator.main import credentials
@@ -731,6 +732,65 @@ async def test_a_first_approval_verdict_alone_names_nothing(world: World) -> Non
     world.router.decide(begin('implement'), begin('forbidden'))
     await finish(world, replan)
     assert (await world.messages(task_id))[-1].approves_job_id is None
+
+
+def test_the_trigger_kind_of_each_stored_trigger() -> None:
+    """playbooks R9 (D18): the kind a job renders with, from the trigger R8, R9, R15, R16 and R19 store."""
+    task_id = uuid4()
+    approved, rejected, unanswered = (message_row(task_id, kind='approval', approved=a) for a in (True, False, None))
+    messages = [approved, rejected, unanswered]
+    triggers: list[tuple[dict[str, Any], str | None]] = [
+        ({'kind': 'message', 'received_id': str(uuid4()), 'message_id': str(uuid4())}, 'reply'),
+        ({'kind': 'approval', 'message_id': str(approved.id)}, 'approval'),
+        ({'kind': 'approval', 'message_id': str(rejected.id)}, 'rejection'),
+        ({'kind': 'approval', 'message_id': str(unanswered.id)}, None),  # no `approved`
+        ({'kind': 'approval', 'message_id': str(uuid4())}, None),  # not among the task's messages
+        ({'kind': 'result', 'job_id': str(uuid4()), 'attempt': 1}, 'result'),
+        ({'kind': 'lost', 'job_id': str(uuid4()), 'attempt': 2}, 'lost'),
+        ({'kind': 'nudge'}, None),
+        ({}, None),
+    ]
+    for trigger, kind in triggers:
+        assert trigger_kind(trigger, messages) == kind, trigger
+
+
+async def test_a_replys_decision_starts_a_plan_that_resumes_the_newest_plan(world: World) -> None:
+    """A9 (playbooks R9, D18): a reply to the plan's question resumes the newest plan's session."""
+    task_id, _shape, plan = await to_plan(world)
+    world.router.decide(begin('plan'))
+    await world.reply(task_id, 'Split step 2.')
+    replan = (await world.jobs(task_id))[-1]
+    spec = c.ClaudeJob.model_validate(replan.spec)
+    assert (replan.template, replan.resumes_job_id, replan.session_id) == ('plan', plan.id, plan.session_id)
+    assert spec.session == c.SessionSpec(mode='resume', source_session_id=plan.session_id)
+    assert (spec.prompt or '').startswith('Christian answered:\n\nSplit step 2.\n')
+
+
+async def test_a_rejections_decision_starts_a_plan_with_a_new_session(world: World) -> None:
+    """A9 (playbooks R9, D18): a rejected plan's session isn't resumed."""
+    task_id, _shape, plan = await to_plan(world)
+    world.router.decide(begin('plan', notes='Smaller steps.'))
+    await answer(world, task_id, approved=False, text='smaller steps')
+    replan = (await world.jobs(task_id))[-1]
+    spec = c.ClaudeJob.model_validate(replan.spec)
+    assert (replan.template, replan.resumes_job_id, spec.session.mode) == ('plan', None, 'new')
+    assert replan.session_id == spec.session.session_id != plan.session_id
+
+
+async def test_a_trigger_of_an_unknown_kind_renders_a_new_session_for_a_template_with_on(world: World) -> None:
+    """A9 (playbooks R9): a trigger kind the mapping doesn't know is none, so plan's `on: [reply]` starts a new
+    session, today's behaviour."""
+    task_id, _shape, plan = await to_plan(world)
+    async with world.store.transaction() as tx:
+        await tx.update_task(
+            task_id, state='running', decision_due_at=world.clock(), decision_trigger={'kind': 'nudge'}
+        )
+    world.router.decide(begin('plan'))
+    await world.orch.tick()  # R38: the decision due, taken in the sweep
+    replan = (await world.jobs(task_id))[-1]
+    spec = c.ClaudeJob.model_validate(replan.spec)
+    assert (replan.id != plan.id, replan.template, replan.resumes_job_id) == (True, 'plan', None)
+    assert spec.session.mode == 'new'
 
 
 # --- A10: the retry of a lost job (R29) ---

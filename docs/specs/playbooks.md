@@ -2,7 +2,10 @@
 
 - **Milestone:** M3, Linear GAM-214.
 - **Status:** implemented, Nov 3 2026 (the package and the playbooks with !70, their use by the router with !71; I1,
-  I2, O1 and O2 with !73 the same day, which changed D8's cost and D10's scope at Christian's word).
+  I2, O1 and O2 with !73 the same day, which changed D8's cost and D10's scope at Christian's word). plan's resume
+  after a reply, the report's one read of the pipeline, three prompt lines and implement's and fix's `checks` as the
+  pushed head's (D18 to D21; D3, R3, R5, R9, R16 and R17 changed) implemented, Nov 4 2026; their hand run on the host
+  (a reply resuming plan's session, a report stating the pipeline) still to be done.
 - **Code:** `playbooks/<name>/` (the playbooks, built into the image), `src/shibui_runtime/factory/playbooks/` (loading,
   checking and rendering them; used by the orchestrator, the API and `srt replay`). Who runs them:
   [orchestrator.md](orchestrator.md) (the router, the guards); what a job is: [worker.md](worker.md); the job spec:
@@ -27,7 +30,9 @@ The orchestrator's code knows none of them.
   this spec; Christian, Nov 3 2026).
 - **D3** A template declares its session mode: `new`; `resume` of the newest job of named templates that reported a
   session, or `new` when there is none yet; `fork` of an ended job (`finished` or `failed`) the router names. The router
-  can't change a template's mode or tools (DESIGN.md "Guards") (proposed with this spec; Christian, Nov 3 2026).
+  can't change a template's mode or tools (DESIGN.md "Guards") (proposed with this spec; Christian, Nov 3 2026). A
+  `resume` may name the triggers it resumes on (`on`); on any other trigger its job gets a new session, which code
+  decides from the kind of the decision's trigger, not the router (D18; Christian, Nov 4 2026).
 - **D4** A template declares its retry of a lost job: `none`, `fresh` (a new session) or `resume` (the session the
   lost attempt wrote to). A killed container has usually uploaded nothing, so a `resume` retry then fails with
   `session_restore` and goes to the router (proposed with this spec; Christian, Nov 3 2026).
@@ -97,6 +102,87 @@ The orchestrator's code knows none of them.
   so is a file in the folder that is neither `playbook.md` nor a template's prompt or result schema, a template named
   twice in `templates`, and a `per_template` limit that isn't positive (taken while implementing, by the implementing
   session, Nov 3 2026).
+- **D18** plan resumes its own session when a reply starts it (Christian, Nov 4 2026). In I2 (task 8f5d10db), plan 2
+  started over in a new session after a one-line "yes" and read the repo again ($1.76, 5.5 minutes); in task 80ce1032,
+  plan ran twice, at $4.25 and $3.71 (16 and 10 minutes). Resumed jobs cost little: shape 2 $0.12, implement 2 $0.55,
+  fix 2 $0.94 (their own costs, [orchestrator](orchestrator.md) D30).
+  - A template's `resume` may name the triggers it resumes on, `on` (R3); on any other trigger, or none, its job gets a
+    new session. Without `on`, a resume resumes on every trigger, as before, so shape, implement, fix, question's
+    `answer` and job's `job` don't change. plan's is `{resume: [plan], on: [reply]}`.
+  - A plan job the router starts because of a reply resumes the session of the newest plan job that reported one. A
+    reply is a message of kind `reply` (`srt reply`, or plain text in the TUI), never `/approve` or `/reject`: an
+    answer to plan's questions, a reply to the approval's question that asks for changes, or a reply to the router's
+    question about a failed plan job.
+  - Every other start of plan gets a new session: the first plan (after the shape's approval, or after a reply while
+    no plan job has reported a session), a rejection of a plan, a decision after a job's result (a `research` a reply
+    led to included) or after a loss, and R29's `fresh` retry of a lost plan ([orchestrator](orchestrator.md) R29).
+  - The router still can't choose a session mode (D3, DESIGN.md "Guards"): code decides from the kind of the
+    decision's trigger, a generic fact (R9's mapping), and no code names a playbook or a template (DESIGN.md
+    principle 7).
+  - The chain: a resumed job writes to the session it resumes, so after a second reply plan 3 resumes plan 2's
+    session, which holds plan 1. After a rejection the next plan starts a new session, and later replies resume that
+    one. implement resumes the newest plan's session, as before. Accepted, with no rule of its own: when every plan job
+    after a rejected plan failed without reporting a session (a setup failure, or lost twice), a reply resumes the
+    rejected plan's session, the newest plan that reported one.
+  - The resumed prompt (R17) opens with Christian's newest reply and asks for the whole plan again, not a diff, since
+    the approval's question shows `summary`; when the job whose session it resumes failed, it says so and asks it to
+    finish the plan. It ends with the spec and the plan being revised, for a session that doesn't hold them: a lost
+    resumed plan's retry (`fresh`, unchanged) runs that rendered prompt in a new session.
+  - PyYAML reads YAML 1.1, in which an unquoted `on` is the boolean `true`, so `{resume: [plan], on: [reply]}` loaded
+    with the key `True` and was refused. The front matter is read with YAML 1.2's booleans only, `true` and `false`,
+    so `on`, `off`, `yes` and `no` stay strings; no playbook relied on the old reading (found by the planning session,
+    Nov 4 2026).
+- **D19** implement and fix don't wait for the branch's pipeline, and the report reads it once (Christian, Nov 4
+  2026). In task 80ce1032, fix 1 wrote its own wait with the pattern `f173664.*(success|failed|canceled)`; its poll
+  wrote lines as time, pipeline, status, commit, so the pattern never matched: the pipeline passed at 08:54:15 UTC,
+  and the wait ran until Claude Code's 10-minute Bash limit.
+  - After the push, implement and fix don't wait for or poll the branch's pipeline, whatever the repo's CLAUDE.md says
+    about a green pipeline before a merge. They run the checks the repo's CLAUDE.md names (for runtime `make check`,
+    the CI `test` job's command).
+  - The report reads the pipeline of the MR's head, the `head` of the newest finished implement or fix, once:
+    `glab ci get --branch factory/<8 hex> --output json` (glab 1.128.0 is in the image; the command only reads, and
+    its JSON has the pipeline's `id`, `status` and `sha`), with no second call and no wait. It states it in its
+    result's `pipeline` and in the note's `Pipeline:` line (R16, R17). For a branch without a pipeline glab exits 1
+    with "no pipeline found for branch …" (checked in the image while implementing), which counts as `none`.
+  - Without a finished implement or fix there is no head: the report runs no command, `pipeline` is `none`, and the
+    note says that no implement or fix reported a head.
+  - The router's rules don't change: the task completes after a posted note, whatever the pipeline's status, and
+    Christian sees the pipeline on the MR before he merges. Neither `playbook.md` nor the router's frame changes.
+- **D20** Three prompt lines, from task 80ce1032's streams (Christian, Nov 4 2026). The tools stay as R16 has them,
+  but for report's `Bash(glab ci get *)` (D19).
+  - implement and fix stop every background command they started before returning the result (`TaskStop`, or
+    `kill`): a background command woke implement's session after its result, the worker killed that turn
+    ([orchestrator](orchestrator.md) D30), and fix 1 was recorded at $0 for $5.25 spent.
+  - implement and fix read the MR with `glab mr view` and change its title and description with `glab mr update`,
+    never `glab api`: R16's `Bash(*glab api*merge*)` refuses every `glab api` call on an MR's URL, which holds
+    `merge_requests`.
+  - shape and plan read files with Read, Grep and Glob, which need no permission, and run Bash only for `git log`,
+    `git show`, `git diff` and `ls`, in their checkout (no `git -C`): shape 2 and plans 1 and 2 had commands refused.
+    The line stands in the part of the prompt the new and the resumed render share.
+- **D21** implement's and fix's `checks` show the state of the pushed head (Christian, Nov 4 2026, on this change's
+  MR before its review). They list only the checks the repo's CLAUDE.md names (for runtime `make check`), each run
+  once after the final commit; earlier runs while the job worked, and other commands (probes such as `glab ci get`,
+  single test files), don't go in. A final run that fails means the work isn't done: the job fixes it and runs it
+  again, or stops and asks in `questions`, the MR a draft. Before, the prompts said to record every run: in task
+  80ce1032 implement recorded 17 runs, 5 of them failing, and the router started the review; in task 9605a937
+  implement recorded 13 runs, 5 failing, and the router stopped to ask (R18's implement rule: a check whose
+  `exit_code` isn't 0). The same data got two different decisions. The router's rule stays as it is: with `checks`
+  holding only the final runs, a failing one means the head fails.
+  - The final run comes after the commit and before the push, in the step that commits (implement's 4, fix's 3); the
+    earlier step's runs are the job's own: a prompt that asked for the run in the step before the commit had it
+    recorded for a tree that wasn't yet the commit (MR review, round 1).
+  - fix keeps one commit per round, so a failing final run is fixed in that commit before the push: `git commit
+    --amend` on the round's own, unpushed commit, and a new commit when the round had nothing to commit, since its
+    head is then an earlier round's pushed commit, whose amend couldn't be pushed without force (MR review, round 2).
+    The router's rules after a fix read its `questions`, not its `checks` (R18), so a fix that stops on a failing
+    final check pushes its commit, then marks the MR a draft (`glab mr update --draft`), and names it in
+    `questions`; a round without a commit pushes nothing, checks the branch's head, and marks the draft at once. A
+    job that stops pushes once, then makes the MR a draft and names the failing check in `questions`: implement opens
+    the MR as one (step 6), or, when it continues a branch whose MR exists (step 1), marks it one with `glab mr update
+    --draft`, as fix does. The router's rules don't change (MR review, rounds 1 to 4).
+  - Each implement and each fix round runs the checks once more on its final commit, even when its last working run
+    saw the same tree: the rule as Christian decided it. Recording that last working run when nothing changed since is
+    a follow-up for him (MR review, round 2).
 
 ## Requirements
 
@@ -117,10 +203,13 @@ The orchestrator's code knows none of them.
     the task's newest job of `after`, which must have finished ([orchestrator](orchestrator.md) R9, R33);
   - `task_template`: `true` when a task of this playbook carries a job template (R4), default `false`;
   - `router_model`: the router's model, default `claude-haiku-5-5`.
-- **R3** `<template>.md`: YAML front matter, then the prompt (Jinja2). The front matter:
+- **R3** `<template>.md`: YAML front matter, then the prompt (Jinja2). In both files the front matter's booleans are
+  YAML 1.2's, `true` and `false`; `on`, `off`, `yes` and `no` are strings (D18). The front matter:
   - `description`: one line, for the router;
   - `phase`: the task's phase while this template's job is its newest (D5);
-  - `session`: `new`, `{resume: [<template>, …]}` or `{fork: chosen}` (D3, R9);
+  - `session`: `new`, `{resume: [<template>, …]}` with an optional `on: [<trigger>, …]`, or `{fork: chosen}` (D3, R9).
+    The triggers are `reply`, `approval`, `rejection`, `result` and `lost` (R9's mapping); a resume with `on` resumes
+    only on the triggers it names, and one without `on` on every trigger (D18);
   - `retry`: `none`, `fresh` or `resume` (D4);
   - `ref`: a Jinja2 template for the job's ref, rendered as the prompt is, default the task's ref (`review` and `fix`
     run at the MR branch's head);
@@ -147,6 +236,8 @@ The orchestrator's code knows none of them.
   - a front matter field that isn't one of R2 or R3, or a value of the wrong type;
   - `first`, `templates`, `per_template`, `approvals` or a `resume` list naming a template that isn't in the folder or
     not among `templates`;
+  - a `session` `on` that isn't a list, is empty, names a value that isn't one of R3's five triggers or a trigger
+    twice, or stands outside `resume` (D18);
   - a schema that isn't valid JSON, isn't a valid JSON Schema (Draft 2020-12, the `jsonschema` package), or doesn't
     describe an object; `params` the same;
   - `router_fields`, `user_field`, `mr_fields` or `spec_field` naming a field the schema's `properties` don't have;
@@ -189,8 +280,25 @@ The orchestrator's code knows none of them.
   most 1 MiB ([api](api.md) D5).
 - **R9** The session: for `new`, a new session ID. For `{resume: [...]}`, the session the newest job of those templates
   reported (orchestrator R8's "reported", passing over a session a later job found missing), resumed; with none, a
-  new session. For `{fork: chosen}`, the decision's `source_job`, an ended job of the task (`finished` or `failed`)
-  that reported a session, forked into a new session ID. The new job records the job it resumes or forks.
+  new session. A `resume` with `on` resumes only for a decision whose trigger it names, and otherwise starts a new
+  session (D18). A resume restores the session's newest upload in S3, whichever template's job wrote it last
+  (implement resumes "the plan's session", which holds every implement and fix since). For `{fork: chosen}`, the
+  decision's `source_job`, an ended job of the task (`finished` or `failed`) that reported a session, forked into a
+  new session ID. The new job records the job it resumes or forks.
+
+  The trigger is the kind of the decision's trigger as the orchestrator stored it in `tasks.decision_trigger`
+  ([orchestrator](orchestrator.md) R30, R33's `render`):
+
+  | `decision_trigger` | Trigger |
+  |---|---|
+  | `{'kind': 'message', …}` ([orchestrator](orchestrator.md) R8) | `reply` |
+  | `{'kind': 'approval', …}` (R9) | `approval` or `rejection`, by the `approved` of the message its `message_id` names |
+  | `{'kind': 'result', …}` (R15, R16) | `result` |
+  | `{'kind': 'lost', …}` (R19) | `lost` |
+  | the task's first job ([orchestrator](orchestrator.md) R7) | none |
+
+  A `kind` that isn't one of these four, and an `approval` whose message isn't among the task's messages or has
+  `approved` None, map to none too, and a template with `on` then gets a new session.
 - **R10** The phase and the spec (D5): when a job is created, the task's phase becomes its template's `phase`; when a
   job of a template with `spec_field` finishes, the task's spec becomes that field's value (a string; JSON otherwise),
   unless a newer job of the task finished with a value of a `spec_field` (D5's newest value; a lost job's late result,
@@ -228,13 +336,13 @@ The orchestrator's code knows none of them.
   | Template | Phase | Session | Retry | Model, effort | Tools | Limits | Result (required fields) |
   |---|---|---|---|---|---|---|---|
   | `shape` | shape | resume shape | resume | Opus 5.5, high | read-only | 1 h, 100 turns | `reply`, `spec`, `open_questions`, `ready` |
-  | `plan` | plan | new | fresh | Opus 5.5, xhigh | read-only | 1 h, 150 turns | `summary`, `steps` (each `files`, `tests`, `proof`), `questions` |
+  | `plan` | plan | resume plan on a reply, else new | fresh | Opus 5.5, xhigh | read-only | 1 h, 150 turns | `summary`, `steps` (each `files`, `tests`, `proof`), `questions` |
   | `implement` | implement | resume plan | resume | Opus 5.5, xhigh | full | 3 h, 400 turns | `branch`, `head`, `mr_url`, `mr_title`, `mr_description`, `checks` (each `command`, `exit_code`), `handoff`, `proposals`, `questions` |
   | `review` | review | new | fresh | Opus 5.5, medium | review | 1 h, 100 turns | `base`, `head`, `reviewed`, `extraction` (`text`, `transcript`, `clean` or `lost`), `findings` (each `file`, `line`, `kind`, `summary`, `failure_scenario`), `counts`, `suppressed` (each `file`, `summary`, `matches`) |
   | `fix` | review | resume implement, fix | resume | Opus 5.5, xhigh | full | 3 h, 400 turns | `review` (a job ID or empty), `dispositions` (each `finding`, `file`, `kind`, `disposition`, `evidence`), `commit`, `head`, `branch`, `mr_title`, `mr_description`, `checks`, `outcome`, `questions` |
   | `research` | research | new | fresh | Sonnet 5.5, medium | read-only, web | 30 min, 100 turns | `answer`, `sources` |
   | `ask` | ask | fork chosen | none | Sonnet 5.5, medium | none | 15 min, 20 turns | `answer` |
-  | `report` | report | new | fresh | Haiku 5.5, low | report | 10 min, 20 turns | `posted`, `note` |
+  | `report` | report | new | fresh | Haiku 5.5, low | report | 10 min, 20 turns | `posted`, `note`, `pipeline` |
 
   - Opus 5.5 is `claude-opus-5-5`, Sonnet 5.5 `claude-sonnet-5-5`, Haiku 5.5 `claude-haiku-5-5`.
   - **read-only:** `permission_mode` `default`, `disallowed_tools` Edit, Write, NotebookEdit, and `allowed_tools`
@@ -256,7 +364,8 @@ The orchestrator's code knows none of them.
     bounded by its credentials ([worker](worker.md) D18, D22): review runs without them (D16 of
     [orchestrator](orchestrator.md)); implement, fix and report need them to push and post, and their deny lists are
     best effort.
-  - **report:** Read and `Bash(glab mr note *)` allowed; disallowed Edit, Write, NotebookEdit.
+  - **report:** Read, `Bash(glab mr note *)` and `Bash(glab ci get *)` allowed (D19); disallowed Edit, Write,
+    NotebookEdit.
   - `kind` of a finding is `code`, `test`, `docs` or `wording`; `counts` the findings per kind; `disposition` is `fix`,
     `reject`, `leave` or `ask`; `outcome`, the first that fits: `ask` (any finding sorted `ask`), `nothing_to_fix` (no
     finding sorted `fix`), `wording_only` (every finding sorted `fix` is `wording`), `fixed`. A fix's review is decided
@@ -276,15 +385,40 @@ The orchestrator's code knows none of them.
 - **R17** What the prompts say (each also D6):
   - `shape`: the task as the messages give it; answer in `reply`; write the spec in the template's sections (DESIGN.md
     "Job kinds": the task, the decisions, not in scope, the bar, the stops); `ready` only when no open question remains.
-  - `plan`: the spec; read the repo; the steps, each with its files, its tests and its proof; `summary` is the plan for
-    Christian to approve, in prose, with the questions last.
+  - `shape` and `plan`, in the part their new and resumed prompts share: files read with Read, Grep and Glob, which
+    need no permission, and Bash only for `git log`, `git show`, `git diff` and `ls`, in the checkout (no `git -C`);
+    any other command is refused (R16's read-only, D20).
+  - `plan`: new, the spec, and the earlier plan with Christian's newest answer when one finished; resumed after a reply
+    (D18), Christian's newest `reply`, the whole plan revised to it and returned again (`steps`, `summary`,
+    `questions`, not a diff), re-reading only what the answer touches, and, when the job whose session it resumes
+    failed, its `failure_reason` and to finish the plan; then, both, read the repo; the steps, each with its files,
+    its tests and its proof; `summary` is the plan for Christian to approve, in prose, with the questions last. A
+    resumed prompt ends with a reference section, its heading saying it is for a session that doesn't already hold
+    them (a retry in a new session): the spec, and the newest finished plan's `summary` and steps (`what`, `files`,
+    `tests`, `proof`), or the spec alone when no plan finished.
   - `implement`: the spec and the plan (resumed); a branch `factory/{{ task.short }}` from the task's ref, or, when
     `origin/factory/{{ task.short }}` exists (an earlier implement pushed), that branch continued; the code, the tests
-    and the checks the repo's CLAUDE.md names, each run recorded in `checks`; push; an MR with `glab mr create`, its
+    and the checks the repo's CLAUDE.md names, recorded in `checks` as D21 says; push; an MR with `glab mr create`, its
     title a plain imperative and its title, description and branch naming no Linear issue (the MR guard); stop and ask
     in `questions` at a decision outside the spec, a check it can't fix, or the budget, but with a commit, push it and
     open the MR first (a draft), so a pushed branch always has its MR; `proposals` instead of memory writes (DESIGN.md
     "Job kinds").
+  - `implement` and `fix`: after the push, no wait for the branch's pipeline and no poll of it, whatever the repo's
+    CLAUDE.md says about a green pipeline before a merge (D19; implement's step 4, fix's step 3); the MR read with
+    `glab mr view` and changed with `glab mr update`, never `glab api` (D20; implement's step 5, fix's step 4); every
+    background command the job started stopped before the result, with `TaskStop` or `kill` (D20; implement's step 7,
+    fix's step 6); the checks run while working (implement's step 3, fix's step 2) are the job's own, and `checks`
+    lists only the checks the repo's CLAUDE.md names (for runtime `make check`), run once more on the final head (the
+    final commit; for a fix round without one, the branch's head), after the commit and before any push, so it shows
+    the state of the branch's head after the job, and not earlier runs nor other commands (probes such as `glab ci
+    get`, single test files); a final run that fails means the work isn't done: fix it and run them again, still
+    before the push (implement with a commit; fix in the round's commit, `git commit --amend` on its own, unpushed
+    commit, or a new commit when the round had none, never an amend of a pushed commit), or stop and ask in
+    `questions`, naming the failing check, the MR a draft: the one push first, then the draft (implement opens the MR
+    as one, step 6, or marks an existing MR one with `glab mr update --draft`, steps 4 and 6; fix, `glab mr update
+    --draft`, at once when the round has no commit to push, and never a failing final check with empty `questions`,
+    which the router reads after a fix, R18) (D21; implement's steps 4 and 6, fix's step 3; both result schemas'
+    `checks` state which runs they hold, and that a failing one is named in `questions`).
   - `review`, in order: (1) `git rev-parse HEAD` recorded as `head`, before anything moves it; then `git reset --soft
     <base>`, where `<base>` is the `head` of the newest review that a finished `fix` names as its `review` (the commit
     the last sorted round reviewed), and `git merge-base origin/{{ task.ref }} HEAD` when there is none, recorded as
@@ -305,13 +439,21 @@ The orchestrator's code knows none of them.
     finding an earlier finished review put in `suppressed`; failed jobs, whose `result` is empty, are passed over.
   - `fix` (resumed): its review's findings (R16), or, without one, only the router's notes; each finding sorted `fix`,
     `reject` with its evidence (a test, a command and its output), `leave` (a follow-up), or `ask`; one commit for the
-    round, pushed to `factory/{{ task.short }}`; the checks again; the MR's title and description as they stand
-    afterwards; the round's `outcome`, chosen as R16 orders it (the prompt states the order: `ask` if any finding is
-    sorted `ask`, else `nothing_to_fix` if none is sorted `fix`, else `wording_only` if every finding sorted `fix` is
-    `wording`, else `fixed`; a fix without a review: `fixed` with a commit, else `nothing_to_fix`).
+    round, pushed to `factory/{{ task.short }}`; the checks again, recorded as D21 says; the MR's title and
+    description as they stand afterwards; the round's `outcome`, chosen as R16 orders it (the prompt states the order:
+    `ask` if any finding is sorted `ask`, else `nothing_to_fix` if none is sorted `fix`, else `wording_only` if every
+    finding sorted `fix` is `wording`, else `fixed`; a fix without a review: `fixed` with a commit, else
+    `nothing_to_fix`).
   - `report`: one `glab mr note` on the MR, rendered from `jobs`: per review round the findings fixed, rejected, left
     and open, the commits (from finished jobs only; a failed job is listed with its reason), and each job's cost and
-    session ID; `posted` whether the note went out.
+    session ID; `posted` whether the note went out. First (D19), for the head (the `head` of the newest finished
+    implement or fix, rendered from `jobs`), one `glab ci get --branch factory/{{ task.short }} --output json`, no
+    second call and no wait; `pipeline` is the pipeline's `status` when its `sha` is the head, `none` when no pipeline
+    exists or the newest is for another commit, and the command's error otherwise. The note's line `Pipeline:
+    FACTORY_PIPELINE`, after its "Task …, branch …" line, the job replaces with `<status>, pipeline <id>, commit <12
+    hex>`, `none for commit <12 hex of the head>` or `not read: <the error's first line>`, and it posts the note
+    unchanged but for that one token. Without a finished implement or fix: no `glab ci get`, `pipeline` `none`, and the
+    note's line says no implement or fix reported a head. `router_fields` stay `posted`.
 - **R18** The prose (`playbook.md`'s body), for the router, follows DESIGN.md's six steps and gamble's review loop:
   - **After the MR guard, a reply, or a rejection's text, asking to end the task:** `complete` once an implement has
     reported an `mr_url`; before that, no job starts: ask the user, saying that a cancel ends the task. An approval or a
@@ -388,12 +530,18 @@ The orchestrator's code knows none of them.
 Offline, in CI:
 
 - **A1** Every playbook in `playbooks/` loads; each check of R5 refuses a playbook built in a temporary directory,
-  naming its file.
+  naming its file, `on`'s among them: an unknown trigger, an empty `on`, a trigger twice, and `on` outside `resume`
+  (`{fork: chosen, on: [reply]}`); a front matter's `no` is a string, its `true` a boolean (D18).
 - **A2** Rendering (R7, R8): the context's fields; an undefined variable and a sandbox refusal are errors; the notes
   section; `max_budget_usd`; a spec above 1 MiB refused; the `job` playbook's fields from the task's template (R4).
 - **A3** Sessions (R9): a first shape `new`, a later one resuming the newest shape's session; implement resuming
   plan's; fix resuming implement's, then the newest fix's; a passed-over missing session; ask forking `source_job`, a
-  finished or a failed one.
+  finished or a failed one. plan (D18): after a reply, resuming the newest plan's session (`resumes_job_id` that plan,
+  `session_id` the session it reported); a new session after the shape's approval, a rejection, a result and a loss,
+  and as a task's first job (no trigger); a reply while no plan job reported a session, a new one; a reply after a
+  rejected plan resuming the newer plan's session; a reply to a failed plan's question resuming its session when it
+  reported one; after a second reply, plan 3 resuming plan 2's session; shape (after a rejection too), implement and
+  fix resuming as before on every trigger.
 - **A4** software-change: each template's schema accepts a sample result and refuses one without a required field; R16's
   tools and approvals exactly; the review prompt renders `merge-base` in round 1 and, later, the `head` of the newest
   review a finished fix names as its `review`: R1, F1, R2 gives R2 R1's `head`; R1, F1, R2 `lost`, F2, R3 gives R3 R1's
@@ -404,7 +552,27 @@ Offline, in CI:
   failed review among `jobs`; the fix prompt names the branch; `finished` passes over a failed job; a fix after a
   failed implement takes the task's review; a sample fix result with a finding sorted `ask` and none `fix`, and one
   with `ask` and a `wording` fix, both have the outcome `ask`; the rendered fix prompt states R16's order of the
-  outcomes; the rendered implement prompt continues an existing `factory/<8 hex>` branch.
+  outcomes; the rendered implement prompt continues an existing `factory/<8 hex>` branch. D18 to D20: report's schema
+  takes a sample with `pipeline` and refuses one without; R16's report tools exactly; the rendered report names the
+  head (the newest finished implement or fix's `head`) and the one `glab ci get`, and holds the note's
+  `FACTORY_PIPELINE` line, and without a finished implement or fix runs no command; the rendered implement and fix
+  prompts say not to wait for the pipeline and hold the background-command and `glab mr` lines, each in its step;
+  shape's and plan's rendered prompts hold the tools line, new and resumed; the resumed plan prompt holds Christian's
+  newest reply and asks for the whole plan, names a failed predecessor's reason, and holds the spec and the newest
+  finished plan's `summary` and steps under the reference heading, or the spec alone when no plan finished. D21: the
+  rendered implement and fix prompts say that `checks` lists only the repo's checks, run once on the final head, and
+  what a failing final run means, in the step that commits, after the commit and before any push (implement's 4,
+  fix's 3), while the earlier step's runs record nothing; each sentence stands once in the whole prompt, in that step
+  and in the order the job carries it out (the commit, the final run with what it records and what a failing one
+  means, a failing run fixed before the push, the one push, the draft after it, or at once for a fix without a
+  commit); both name a failing final check in `questions`, implement's marks an existing MR a draft, and fix's says
+  it amends only its own, unpushed commit. The
+  result schemas' `checks` are exactly: implement's, the runs on the final commit, after it and before the push;
+  fix's, the runs on the round's final head before any push; and both, a failing one named in `questions` too.
+  implement's step 6 marks an MR that exists already a draft (`glab mr update --draft`). The
+  rendered report's step 2 holds all it asks (no other change of the
+  MR, `posted`, `note`, `pipeline`) before its `glab mr note` command, which stays flush left, so the heredoc's
+  closing `FACTORY_NOTE` starts its line.
 - **A6** `task_template` (R4, R5): the `job` playbook loads without a schema file; a second template, a schema file or a
   `router_fields` in such a playbook is refused; a later job's prompt is the newest reply's text, unrendered (a reply
   holding `{{` stays as it is).

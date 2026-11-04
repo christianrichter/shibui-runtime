@@ -42,6 +42,7 @@ from shibui_runtime.factory.router.input import INPUT_CAP
 from shibui_runtime.factory.router.input import TOO_LONG
 from shibui_runtime.factory.router.input import build_input
 from shibui_runtime.factory.router.input import frame_version
+from shibui_runtime.factory.router.input import playbook_part
 from shibui_runtime.factory.router.input import prompt
 from shibui_runtime.factory.router.input import serialize
 from shibui_runtime.factory.router.input import shrink
@@ -197,6 +198,15 @@ def test_the_input_holds_what_r31_names(books: dict[str, Playbook]) -> None:
         mr_guard=None,
     )
     assert by_approval['trigger'] == {'kind': 'approval', 'text': 'go', 'approves_job_id': str(jobs[0].id)}
+
+
+def test_a_templates_session_mode_names_its_triggers(books: dict[str, Playbook]) -> None:
+    """R31, D27: a resume with `on` names its triggers (playbooks R3, D18); without `on`, as before."""
+    sessions = {t['name']: t['session'] for t in playbook_part(books['software-change'])['templates']}
+    assert sessions['plan'] == 'resume (plan) on reply'
+    assert sessions['shape'] == 'resume (shape)'
+    assert (sessions['implement'], sessions['fix']) == ('resume (plan)', 'resume (implement, fix)')
+    assert (sessions['ask'], sessions['report']) == ('fork', 'new')
 
 
 def test_an_earlier_decision_carries_its_trigger_and_its_job(books: dict[str, Playbook]) -> None:

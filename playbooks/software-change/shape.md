@@ -46,6 +46,9 @@ The conversation so far, oldest first:
 
 Work through these steps; don't end your turn before the last one.
 
+Read files with Read, Grep and Glob, which need no permission. Bash runs only `git log`, `git show`, `git diff` and
+`ls`, in this checkout (no `git -C`); any other command is refused, since nobody answers a permission prompt.
+
 1. Read what the task touches: the repo's CLAUDE.md, the docs and the code it concerns, the tests next to it.
 2. Write the spec in these sections, each settled as far as the conversation has settled it:
    - **The task:** a paragraph, what is to change and why.

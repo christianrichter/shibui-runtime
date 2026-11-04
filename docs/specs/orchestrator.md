@@ -6,7 +6,9 @@
   with !67 the same day; its draft was checked by a fresh session, its findings fixed). M3's part (D12 on, R24 on, and
   the requirements marked "M3") implemented, Nov 3 2026 (the code with !70 and !71; I11 to I20 and O1 to O3 with !73
   the same day). A job's own cost (D30; R17, R18 and R37 changed) implemented, Nov 4 2026; its hand run with a resume
-  and a fork on Haiku still to be done on the host.
+  and a fork on Haiku still to be done on the host. A job rendered with its decision's trigger, so that plan resumes its
+  session after a reply ([playbooks](playbooks.md) D18; R31 and R33 changed), implemented, Nov 4 2026; its hand run
+  with a software-change task on the host still to be done.
 - **Code:** `src/shibui_runtime/factory/orchestrator/` (`python -m shibui_runtime.factory.orchestrator`), and from M3
   `src/shibui_runtime/factory/router/` (the router's call, its prompt's frame, the guards; shared with `srt replay`).
   The store: [store.md](store.md); the contracts: [contracts.md](contracts.md); the worker: [worker.md](worker.md); the
@@ -440,7 +442,8 @@ M3's decisions:
   run still counts as going (R13, R19b) by the same time, since no message of theirs could be taken meanwhile.
 - **R31** The input (D14, D23), built from the store, as JSON:
   - the playbook: its name, version and prose, and each template it allows with its `description`, `params` and
-    session mode (D27); its limits and approvals;
+    session mode (D27), a resume's naming the triggers it resumes on when it has `on` (`resume (plan) on reply`,
+    [playbooks](playbooks.md) R3, D18); its limits and approvals;
   - the task: ID, repo, ref, spec, phase, state, cost, and what is left of its limits (jobs in all, per template, cost);
   - the history: each job, oldest first, with its ID, template, state, attempt, failure reason, cost, whether it
     reported a session, `created_at` (D27) and, of its result, its template's `router_fields`; the newest job's whole
@@ -483,7 +486,8 @@ M3's decisions:
   4. `approval` (`start_job`): for each approval rule whose `before` is the template, the task's newest job of `after`
      has `finished`, and the newest approval taken for that job (R9) has `approved` true. An approval of an earlier job,
      of no job, a refused one, or one followed by a rejection of the same job doesn't count;
-  5. `render` (`start_job`): the job renders, validates and is at most 1 MiB ([playbooks](playbooks.md) R7, R8);
+  5. `render` (`start_job`): the job renders, with the kind of the decision's trigger as [playbooks](playbooks.md) R9
+     maps it (a template's session can depend on it, playbooks D18), validates and is at most 1 MiB (playbooks R7, R8);
   6. `mr` (`complete`): the task's newest result that has `mr_fields` passes the MR guard (R36).
 
   `ask_user` passes guards 3 to 6, and `fail` 2 to 6. A decision that passes all is `ok`.
@@ -628,7 +632,10 @@ returns a decision a test sets, as the worker's tests stub Claude Code) and `git
   refused approval, an approval of an earlier plan, and a failed or lost newest plan count for nothing; an `ask_user`
   whose `approve_job` isn't the newest job of an approved template, or hasn't finished, is refused; R34's last line
   names the job; R35's question names the job the second `approval:` verdict lacked, and nothing for a first one only;
-  no job of `after`: refused; an approval to a task whose pin failed: refused.
+  no job of `after`: refused; an approval to a task whose pin failed: refused. The trigger a job renders with (R33.5,
+  [playbooks](playbooks.md) R9, D18): a reply's decision starts a plan that resumes the newest plan's session, a
+  rejection's decision one with a new session, and a trigger of a kind the mapping doesn't know renders a new session
+  for a template with `on`.
 - **A10** R29: `fresh` and `resume` retries' specs and rows; attempt 2 lost goes to the router; a message of attempt 1
   after the retry is `stale_attempt`; `retry: none` goes to the router.
 - **A11** R10 and R12: the cancel's `TaskStatus`; a `started` of a cancelled task's job repeats it with the next `seq`;

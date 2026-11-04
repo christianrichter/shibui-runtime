@@ -20,6 +20,7 @@ from shibui_runtime.factory.playbooks import Playbook
 from shibui_runtime.factory.playbooks import PlaybookError
 from shibui_runtime.factory.playbooks import RenderedJob
 from shibui_runtime.factory.playbooks import RenderError
+from shibui_runtime.factory.playbooks import Resume
 from shibui_runtime.factory.playbooks import load_playbook
 from shibui_runtime.factory.playbooks import load_playbooks
 from shibui_runtime.factory.playbooks import render_job
@@ -174,6 +175,27 @@ REFUSALS: list[tuple[str, str, Any]] = [
     ('one.md', 'colour: not a field it takes', lambda f: {'one.md': front(f['one.md'], colour='blue')}),
     ('one.md', 'retry', lambda f: {'one.md': front(f['one.md'], retry='twice')}),
     ('one.md', 'session', lambda f: {'one.md': front(f['one.md'], session='{fork: any}')}),
+    # R5 (D18): `on` a list of R3's triggers, not empty, none twice, only inside `resume`
+    (
+        'two.md',
+        "session.Resume.on.0: Input should be 'reply', 'approval', 'rejection', 'result' or 'lost'",
+        lambda f: {'two.md': front(f['two.md'], session='{resume: [one], on: [maybe]}')},
+    ),
+    (
+        'two.md',
+        'session.Resume.on: List should have at least 1 item',
+        lambda f: {'two.md': front(f['two.md'], session='{resume: [one], on: []}')},
+    ),
+    (
+        'two.md',
+        '`on` names reply twice',
+        lambda f: {'two.md': front(f['two.md'], session='{resume: [one], on: [reply, lost, reply]}')},
+    ),
+    (
+        'two.md',
+        'session.Fork.on: not a field it takes',
+        lambda f: {'two.md': front(f['two.md'], session='{fork: chosen, on: [reply]}')},
+    ),
     (
         'playbook.md',
         'which is not a template in the folder',
@@ -269,6 +291,31 @@ def test_each_check_refuses_naming_its_file(tmp_path: Path, file: str, check: st
     assert raised.value.path.name == file
     assert check in str(raised.value)
     assert str(raised.value).startswith(str(folder / file))
+
+
+def test_a_resume_names_its_triggers(tmp_path: Path) -> None:
+    """R3 (D18): `on` lists the triggers a resume resumes on; without it, every trigger."""
+    files = _tiny(tmp_path)
+    folder = write_playbook(
+        tmp_path, **{'two.md': front(files['two.md'], session='{resume: [one], on: [reply, rejection]}')}
+    )
+    session_ = load_playbook(folder).templates['two'].front.session
+    assert isinstance(session_, Resume)
+    assert (session_.resume, session_.on) == (['one'], ['reply', 'rejection'])
+    plain = load_playbook(write_playbook(tmp_path / 'plain')).templates['two'].front.session
+    assert isinstance(plain, Resume)
+    assert plain.on is None
+
+
+def test_the_front_matters_booleans_are_true_and_false_only(tmp_path: Path, books: dict[str, Playbook]) -> None:
+    """R3 (D18): YAML 1.2's booleans, so `on` stays a key and `no` a string; `true` is still a boolean."""
+    files = _tiny(tmp_path)
+    folder = write_playbook(tmp_path, **{'one.md': front(files['one.md'], description='no')})
+    assert load_playbook(folder).templates['one'].front.description == 'no'
+    assert books['job'].front.task_template is True
+    session_ = books['software-change'].templates['plan'].front.session
+    assert isinstance(session_, Resume)
+    assert session_.on == ['reply']
 
 
 def test_a_playbook_name_is_checked(tmp_path: Path) -> None:
@@ -591,13 +638,102 @@ def test_a_fork_needs_an_ended_job_that_reported_a_session(books: dict[str, Play
         history.render('ask', params=question, source_job=silent.id)
 
 
+def planned(books: dict[str, Playbook]) -> tuple[History, JobRow]:
+    """A software-change task whose spec is approved and whose plan finished and asked a question."""
+    history = sc(books)
+    shape = history.add('shape')
+    history.say('approval', 'Go.', approved=True, approves_job_id=shape.id)
+    plan = history.add('plan')
+    history.say('question', 'Two questions.', source='factory')
+    return history, plan
+
+
+def test_plan_after_a_reply_resumes_the_newest_plans_session(books: dict[str, Playbook]) -> None:
+    """R9 (D18): plan's `on: [reply]`."""
+    history, older = planned(books)
+    newest = history.add('plan')
+    history.say('reply', 'Use exit code 9.')
+    job = history.render('plan', trigger='reply')
+    assert job.spec.session == c.SessionSpec(mode='resume', source_session_id=newest.reported_session_id)
+    assert (job.resumes_job_id, job.session_id) == (newest.id, newest.reported_session_id)
+    assert job.resumes_job_id != older.id
+
+
+@pytest.mark.parametrize('trigger', ['approval', 'rejection', 'result', 'lost', None])
+def test_plan_gets_a_new_session_on_every_other_trigger(books: dict[str, Playbook], trigger: Any) -> None:
+    """R9 (D18): after the shape's approval, a rejection, a result (a research a reply led to) and a loss, and as a
+    task's first job (no trigger), plan starts a new session, though a plan reported one."""
+    history, plan = planned(books)
+    job = history.render('plan', trigger=trigger)
+    assert (job.spec.session.mode, job.resumes_job_id) == ('new', None)
+    assert job.session_id == job.spec.session.session_id != plan.reported_session_id
+    first = sc(books)
+    first.say('approval', 'Go.', approved=True)
+    assert first.render('plan', trigger=trigger).spec.session.mode == 'new'
+
+
+def test_a_reply_while_no_plan_reported_a_session_gives_a_new_one(books: dict[str, Playbook]) -> None:
+    history = sc(books)
+    history.add('shape')
+    history.add('plan', 'failed', failure_reason='setup', reported=False)
+    history.say('reply', 'Try again.')
+    job = history.render('plan', trigger='reply')
+    assert (job.spec.session.mode, job.resumes_job_id) == ('new', None)
+
+
+def test_a_reply_after_a_rejected_plan_resumes_the_newer_plans_session(books: dict[str, Playbook]) -> None:
+    """D18: the rejection's plan started a session of its own, and a later reply resumes that one."""
+    history, rejected = planned(books)
+    history.say('approval', 'Smaller steps.', approved=False, approves_job_id=rejected.id)
+    newer = history.add('plan')
+    history.say('question', 'Which step first?', source='factory')
+    history.say('reply', 'The error first.')
+    job = history.render('plan', trigger='reply')
+    assert (job.resumes_job_id, job.session_id) == (newer.id, newer.reported_session_id)
+    assert job.session_id != rejected.reported_session_id
+
+
+def test_a_reply_to_a_failed_plans_question_resumes_its_session(books: dict[str, Playbook]) -> None:
+    history, _plan = planned(books)
+    failed = history.add('plan', 'failed', failure_reason='max_turns')
+    history.say('question', 'The plan failed (max_turns). Again?', source='factory')
+    history.say('reply', 'Yes, finish it.')
+    job = history.render('plan', trigger='reply')
+    assert (job.resumes_job_id, job.session_id) == (failed.id, failed.reported_session_id)
+
+
+def test_after_a_second_reply_plan_3_resumes_plan_2s_session(books: dict[str, Playbook]) -> None:
+    """D18: a resumed job writes to the session it resumes, so plan 3 resumes plan 2's, which holds plan 1."""
+    history, plan_1 = planned(books)
+    history.say('reply', 'Use exit code 9.')
+    plan_2 = history.add('plan', session_id=history.render('plan', trigger='reply').session_id)
+    assert plan_2.reported_session_id == plan_1.reported_session_id
+    history.say('question', 'And the other one?', source='factory')
+    history.say('reply', 'Exit code 10.')
+    plan_3 = history.render('plan', trigger='reply')
+    assert (plan_3.resumes_job_id, plan_3.session_id) == (plan_2.id, plan_1.reported_session_id)
+
+
+@pytest.mark.parametrize('trigger', ['reply', 'approval', 'rejection', 'result', 'lost', None])
+def test_shape_implement_and_fix_resume_on_every_trigger(books: dict[str, Playbook], trigger: Any) -> None:
+    """D18: only plan names `on`; shape (a rejection of the spec included), implement and fix resume as before."""
+    history = sc(books)
+    shape = history.add('shape')
+    plan = history.add('plan')
+    assert history.render('shape', trigger=trigger).resumes_job_id == shape.id
+    assert history.render('implement', trigger=trigger).resumes_job_id == plan.id
+    implement = history.add('implement')
+    history.add('review')
+    assert history.render('fix', trigger=trigger).resumes_job_id == implement.id
+
+
 # --- R11 to R14: question, job, test-flow and test-guards ---
 
 
 def session(template: Any) -> Any:
     """A template's session mode as its front matter writes it."""
     mode = template.front.session
-    return mode if isinstance(mode, str) else mode.model_dump()
+    return mode if isinstance(mode, str) else mode.model_dump(exclude_none=True)
 
 
 def properties(template: Any) -> dict[str, Any]:
@@ -772,7 +908,7 @@ RESULT_FIELDS = {
     ],
     'research': ['answer', 'sources'],
     'ask': ['answer'],
-    'report': ['posted', 'note'],
+    'report': ['posted', 'note', 'pipeline'],
 }  # fmt: skip
 
 
@@ -841,7 +977,7 @@ NONE = c.ToolPolicy(
 R16 = {
     # template: (phase, session, retry, model, effort, tools, timeout_s, max_turns)
     'shape': ('shape', {'resume': ['shape']}, 'resume', 'claude-opus-5-5', 'high', READ_ONLY, 3600, 100),
-    'plan': ('plan', 'new', 'fresh', 'claude-opus-5-5', 'xhigh', READ_ONLY, 3600, 150),
+    'plan': ('plan', {'resume': ['plan'], 'on': ['reply']}, 'fresh', 'claude-opus-5-5', 'xhigh', READ_ONLY, 3600, 150),
     'implement': ('implement', {'resume': ['plan']}, 'resume', 'claude-opus-5-5', 'xhigh', FULL, 10800, 400),
     'review': ('review', 'new', 'fresh', 'claude-opus-5-5', 'medium', REVIEW, 3600, 100),
     'fix': ('review', {'resume': ['implement', 'fix']}, 'resume', 'claude-opus-5-5', 'xhigh', FULL, 10800, 400),
@@ -852,7 +988,10 @@ R16 = {
     'ask': ('ask', {'fork': 'chosen'}, 'none', 'claude-sonnet-5-5', 'medium', NONE, 900, 20),
     'report': (
         'report', 'new', 'fresh', 'claude-haiku-5-5', 'low',
-        c.ToolPolicy(allowed_tools=('Read', 'Bash(glab mr note *)'), disallowed_tools=('Edit', 'Write', 'NotebookEdit')),
+        c.ToolPolicy(
+            allowed_tools=('Read', 'Bash(glab mr note *)', 'Bash(glab ci get *)'),
+            disallowed_tools=('Edit', 'Write', 'NotebookEdit'),
+        ),
         600, 20,
     ),
 }  # fmt: skip
@@ -861,11 +1000,10 @@ R16 = {
 @pytest.mark.parametrize('template', sorted(R16))
 def test_r16s_templates_exactly(books: dict[str, Playbook], template: str) -> None:
     t = books['software-change'].templates[template]
-    phase, session, retry, model, effort, tools, timeout_s, max_turns = R16[template]
-    session_value = t.front.session if isinstance(t.front.session, str) else t.front.session.model_dump()
-    assert (t.front.phase, session_value, t.front.retry, t.front.model, t.front.effort) == (
+    phase, mode, retry, model, effort, tools, timeout_s, max_turns = R16[template]
+    assert (t.front.phase, session(t), t.front.retry, t.front.model, t.front.effort) == (
         phase,
-        session,
+        mode,
         retry,
         model,
         effort,
@@ -1140,7 +1278,135 @@ def test_implement_without_the_plans_session_gets_the_plan(books: dict[str, Play
     assert '## The plan' not in (resumed.render('implement').spec.prompt or '')
 
 
-@pytest.mark.parametrize('template', ['shape', 'plan', 'implement', 'review', 'fix'])
+def steps_of(prompt: str) -> dict[int, str]:
+    """The top-level numbered steps after `## The steps`, each flattened (an indented list stays in its step)."""
+    parts = re.split(r'\n(\d+)\. ', prompt.split('## The steps', 1)[1])
+    return {int(n): flat(text) for n, text in zip(parts[1::2], parts[2::2], strict=True)}
+
+
+NO_WAIT = (
+    "Don't wait for the branch's pipeline after the push, and don't poll it, whatever the repo's CLAUDE.md says about "
+    'a green pipeline before a merge'
+)
+MR_LINE = (
+    'Read the MR with `glab mr view`, and change its title and description with `glab mr update`; never `glab api` on '
+    "the MR: the job's deny list refuses it."
+)
+BACKGROUND = (
+    'Before returning the result, stop every background command you started (`TaskStop`, or `kill`): one still running '
+    'can wake the session after the result, and the worker then kills that turn.'
+)
+
+
+@pytest.mark.parametrize(('template', 'wait', 'mr', 'background'), [('implement', 4, 5, 7), ('fix', 3, 4, 6)])
+def test_implement_and_fix_dont_wait_for_the_pipeline(
+    books: dict[str, Playbook], template: str, wait: int, mr: int, background: int
+) -> None:
+    """R17 (D19, D20): no pipeline wait after the push, `glab mr` on the MR, the background commands stopped; each
+    line in its step."""
+    history = sc(books)
+    history.add('shape')
+    history.add('plan')
+    if template == 'fix':
+        history.add('implement')
+        history.add('review')
+    steps = steps_of(history.render(template).spec.prompt or '')
+    for line, number in ((NO_WAIT, wait), (MR_LINE, mr), (BACKGROUND, background)):
+        assert [n for n, text in steps.items() if line in text] == [number], (template, line)
+    assert '(for runtime `make check`, the command of its CI `test` job)' in steps[wait]
+
+
+RECORDED = (
+    '`checks` lists only these runs (for runtime `make check`), each command with its exit code, so it shows the state '
+    'of {state}. Earlier runs while you work, and other commands (probes such as `glab ci get`, single test files), '
+    "don't go in. A final run that fails means the {what} isn't done: {failing}"
+)
+# the final step's sentences, in the order a job carries them out: the commit, the final run before any push with what
+# it records and what a failing one means (one string, so nothing can come between them), the push, and the stop
+# path after the push (D21)
+FINAL_STEP = {
+    'implement': [
+        'Commit, with messages that say what and why.',
+        'Then, before the push, run those checks once more, on the final commit: '
+        + RECORDED.format(
+            state='the head you push', what='work', failing='fix it, commit, and run them again, still before the push.'
+        ),
+        'Then push: `git push -u origin {branch}`.',
+        'If you stop instead while a final run still fails, push all the same, then make the MR a draft: open it as one '
+        '(step 6), or, when the branch has its MR already, mark it one (`glab mr update {branch} --draft`); and name '
+        'the failing check in `questions`.',
+    ],
+    'fix': [
+        'One commit for the round, with a message that says what it fixes, or none when there is nothing to commit.',
+        "Then, before any push, run those checks once more, on the round's final head: its commit, or the branch's head "
+        'when the round has none. '
+        + RECORDED.format(
+            state="the branch's head after the round",
+            what='round',
+            failing='fix it and run them again, still before any push.',
+        ),
+        "The fix goes into the round's commit: `git commit --amend` when the round has its own, unpushed commit, and a "
+        'new commit when it has none (never amend a commit already pushed: its push would need force).',
+        'Then push to `{branch}`: `git push origin {branch}`, when there is a commit to push.',
+        'If you stop instead while a final run still fails: once the commit is pushed, or at once when the round has no '
+        'commit to push, mark the MR a draft (`glab mr update {branch} --draft`) and name the failing check in '
+        '`questions`.',
+        "Never return a failing final check with empty `questions`: the router reads a fix's `questions`, not its "
+        '`checks`.',
+    ],
+}
+CHECKS_SCHEMA = {
+    'implement': "Only the checks the repo's CLAUDE.md names, each run once on the final commit, after it and before "
+    'the push: the state of the pushed head. Not earlier runs, nor other commands. A failing one is named in questions '
+    'too.',
+    'fix': "Only the checks the repo's CLAUDE.md names, each run once on the round's final head (its commit, or the "
+    "branch's head without one), before any push: the state of the branch's head after the round. Not earlier runs, "
+    'nor other commands. A failing one is named in questions too.',
+}
+
+
+@pytest.mark.parametrize(
+    ('template', 'working', 'final', 'push'),  # the step that runs the checks while working, the one that commits
+    [('implement', 3, 4, 'git push -u origin'), ('fix', 2, 3, 'git push origin')],
+)
+def test_implement_and_fix_record_only_their_final_checks(
+    books: dict[str, Playbook], template: str, working: int, final: int, push: str
+) -> None:
+    """R17 (D21): `checks` holds the repo's checks, each run once on the final head (implement's final commit, which
+    it pushes; a fix round's commit, or the branch's head when it has none, which it doesn't push), before any push,
+    not every run while working; a failing final run is fixed before any push (a fix amends only its own, unpushed
+    commit); a job that stops on one pushes once (a fix without a commit pushes nothing), then makes the MR a draft,
+    an existing one with `glab mr update --draft`, and names the failing check in `questions`; the result schemas say
+    exactly that. Each sentence stands once in the whole prompt, in the step that commits, in this order."""
+    history = sc(books)
+    history.add('shape')
+    history.add('plan')
+    if template == 'fix':
+        history.add('implement')
+        history.add('review')
+    prompt = history.render(template).spec.prompt or ''
+    steps = steps_of(prompt)
+    whole = flat(prompt)
+    branch = f'factory/{str(history.task.id)[:8]}'
+    text = steps[final]
+    sentences = [s.format(branch=branch) for s in FINAL_STEP[template]]
+    for sentence in sentences:
+        assert (text.count(sentence), whole.count(sentence)) == (1, 1), (template, sentence, text)
+    places = [text.index(s) for s in sentences]
+    assert places == sorted(places), (template, places)
+    for once in (f'{push} {branch}', '`checks` lists only these runs', 'A final run that fails means the'):
+        assert whole.count(once) == 1, (template, once)  # nowhere else in the prompt, the one push included
+    assert f'These runs are for you: step {final} records the final ones.' in steps[working]
+    assert '`checks`' not in steps[working]
+    assert 'Record every run' not in ' '.join(steps.values())
+    if template == 'implement':  # step 6's stop, for an implement that continues a branch whose MR exists (step 1)
+        assert f'when the branch has its MR already, mark it a draft (`glab mr update {branch} --draft`)' in steps[6]
+    schema = books['software-change'].templates[template].schema
+    assert schema is not None
+    assert schema['properties']['checks']['description'] == CHECKS_SCHEMA[template]
+
+
+@pytest.mark.parametrize('template', ['shape', 'plan', 'implement', 'review', 'fix', 'report'])
 def test_many_step_prompts_say_not_to_end_the_turn_early(books: dict[str, Playbook], template: str) -> None:
     """D6."""
     history = sc(books)
@@ -1163,10 +1429,14 @@ def test_every_template_renders_with_failed_jobs_among_the_jobs(books: dict[str,
     history.add('review', 'failed', failure_reason='claude_error', reported=False)
     history.add('review', result=review_result('9' * 40, []))
     history.add('report', 'failed', failure_reason='setup', reported=False)
+    history.say('reply', 'Go on.')
     for template in books['software-change'].allowed:
         params = {'question': 'Why?'} if template in ('research', 'ask') else {}
-        job = history.render(template, params=params, source_job=r1.id if template == 'ask' else None)
-        assert job.spec.prompt, template
+        for trigger in (None, 'reply'):  # plan new, and resumed after a reply (D18)
+            job = history.render(
+                template, params=params, source_job=r1.id if template == 'ask' else None, trigger=trigger
+            )
+            assert job.spec.prompt, template
 
 
 def test_the_report_lists_the_rounds_and_the_jobs(books: dict[str, Playbook]) -> None:
@@ -1219,6 +1489,61 @@ def test_the_report_says_what_each_round_left(books: dict[str, Playbook]) -> Non
     assert all('they are open' not in r for r in rounds[:4])
 
 
+def test_the_report_reads_the_heads_pipeline_once(books: dict[str, Playbook]) -> None:
+    """R17 (D19): the head of the newest finished implement or fix, one `glab ci get` without a wait, and the note's
+    line with the token the job replaces, right after the task's line."""
+    history = sc(books)
+    history.add('implement')  # its head: c * 40
+    r1 = history.add('review')
+    history.add('fix', result=fix_result(str(r1.id), head='d' * 40))
+    history.add('fix', 'failed', failure_reason='timeout')
+    prompt = history.render('report').spec.prompt or ''
+    text = flat(prompt)
+    branch = f'factory/{str(history.task.id)[:8]}'
+    assert prompt.count('glab ci get') == 1
+    assert f'```\n   glab ci get --branch {branch} --output json\n   ```' in prompt
+    assert f"Read the pipeline of the MR's head, commit `{'d' * 40}`, once" in text
+    assert 'no second call, and no waiting for it' in text
+    assert 'c' * 40 not in prompt
+    assert f"the JSON's `sha` is `{'d' * 40}`: `pipeline` is its `status`" in text
+    assert f'`<status>, pipeline <id>, commit {"d" * 12}`' in text
+    assert f'`pipeline` is `none`, and the text `none for commit {"d" * 12}`' in text
+    assert "any other error: `pipeline` is the error, and the text `not read: <the error's first line>`" in text
+    assert 'Post the note below, unchanged but for that one token' in text
+    note = prompt.split("## The factory's report\n\n", 1)[1].splitlines()
+    assert (note[0].startswith(f'Task `{str(history.task.id)[:8]}`, branch'), note[1:3]) == (
+        True,
+        ['', 'Pipeline: FACTORY_PIPELINE'],
+    )
+    assert prompt.count('FACTORY_PIPELINE') == 2  # step 1's case list and the note's line
+    # step 2 holds all it asks before the command, which stays flush left: a heredoc's closing line must start its line
+    step_2 = flat(prompt.split('\n2. ', 1)[1].split('\n```\n', 1)[0])
+    for asked in (
+        'with exactly the one command below',
+        "Don't change the MR otherwise, and post nothing else.",
+        'Set `posted` to whether `glab mr note` succeeded',
+        'and `pipeline` as step 1 says.',
+        'This is the last step: the command and the note below are its own.',
+    ):
+        assert asked in step_2, asked
+    assert f'\n```\nglab mr note {branch} --message' in prompt
+    assert '\nFACTORY_NOTE\n)"\n```\n\nThe note:' in prompt
+    assert prompt.count("Don't change the MR otherwise") == 1
+
+
+def test_the_report_without_a_head_runs_no_command(books: dict[str, Playbook]) -> None:
+    """R17 (D19): no finished implement or fix: no `glab ci get`, `pipeline` `none`, and the note says why."""
+    history = sc(books)
+    history.add('implement', 'failed', failure_reason='max_turns')
+    prompt = history.render('report').spec.prompt or ''
+    assert 'glab ci get' not in prompt
+    assert 'FACTORY_PIPELINE' not in prompt
+    assert prompt.startswith('Post the note below, unchanged, as one note')
+    assert 'Set `pipeline` to `none`, and run no other command: no implement or fix job reported a head' in flat(prompt)
+    note = prompt.split("## The factory's report\n\n", 1)[1].splitlines()
+    assert note[1:3] == ['', 'Pipeline: not read, since no implement or fix job reported a head.']
+
+
 def test_shape_renders_the_conversation_new_and_the_newest_message_resumed(books: dict[str, Playbook]) -> None:
     history = sc(books)
     first = history.render('shape').spec.prompt or ''
@@ -1230,6 +1555,86 @@ def test_shape_renders_the_conversation_new_and_the_newest_message_resumed(books
     later = history.render('shape').spec.prompt or ''
     assert later.startswith('Christian answered. His newest message:\n\nNot yet: name the exit code.')
     assert 'He rejected the spec' in later
+
+
+def flat(text: str | None) -> str:
+    return re.sub(r'\s+', ' ', text or '')
+
+
+REFERENCE = "## For a session that doesn't hold them already: the spec and the plan being revised"
+READ_LINE = (
+    'Read files with Read, Grep and Glob, which need no permission. Bash runs only `git log`, `git show`, `git diff` '
+    'and `ls`, in this checkout (no `git -C`); any other command is refused'
+)
+
+
+def test_the_resumed_plan_prompt_revises_the_plan_to_the_newest_reply(books: dict[str, Playbook]) -> None:
+    """R17 (D18): Christian's newest reply, the whole plan asked again, and last the reference section with the spec
+    and the newest finished plan."""
+    history, _plan_1 = planned(books)
+    history.say('reply', 'Use exit code 9.')
+    second = {
+        'summary': 'The second plan.',
+        'steps': [{'what': 'Exit 9.', 'files': ['src/b.py'], 'tests': ['tests/test_b.py'], 'proof': 'make test'}],
+        'questions': ['Which code?'],
+    }
+    plan_2 = history.add('plan', result=second, session_id=history.render('plan', trigger='reply').session_id)
+    history.say('question', 'Which code?', source='factory')
+    history.say('reply', 'Exit code 10.')
+    prompt = history.render('plan', trigger='reply').spec.prompt or ''
+    assert prompt.startswith('Christian answered:\n\nExit code 10.\n\nRevise the plan to it')
+    assert 'Use exit code 9.' not in prompt
+    assert (
+        'Revise the plan to it, re-reading only what the answer touches, and return the whole plan again (`steps`, '
+        "`summary`, `questions`), not a diff: the approval's question shows `summary`."
+    ) in flat(prompt)
+    assert 'before its result' not in prompt
+    assert '## The earlier plan' not in prompt
+    steps, reference = prompt.split(REFERENCE)
+    assert "## The steps\n\nWork through these steps; don't end your turn before the last one." in steps
+    assert f'### The spec\n\n{history.task.spec}\n' in reference
+    assert f'### The plan being revised (plan job {str(plan_2.id)[:8]})\n\nThe second plan.\n' in reference
+    assert '1. Exit 9. Files: src/b.py. Tests: tests/test_b.py. Proof:\n   make test' in reference
+    assert 'The plan.' not in reference  # plan 1's summary
+
+
+def test_a_resumed_plan_after_a_failed_one_names_its_reason_and_holds_the_spec_alone(
+    books: dict[str, Playbook],
+) -> None:
+    """R17 (D18): the session's last run ended before its result; no plan finished, so the reference section holds
+    the spec alone."""
+    history = sc(books)
+    shape = history.add('shape')
+    history.say('approval', 'Go.', approved=True, approves_job_id=shape.id)
+    failed = history.add('plan', 'failed', failure_reason='max_turns')
+    history.say('question', 'The plan failed (max_turns). Again?', source='factory')
+    history.say('reply', 'Yes, with fewer reads.')
+    prompt = history.render('plan', trigger='reply').spec.prompt or ''
+    assert prompt.startswith('Christian answered:\n\nYes, with fewer reads.\n')
+    assert (
+        f"This session's last run, plan job {str(failed.id)[:8]}, ended (max_turns) before its result: finish the "
+        'plan, taking in the answer.'
+    ) in flat(prompt)
+    reference = prompt.split(REFERENCE)[1]
+    assert reference.rstrip().endswith(f'### The spec\n\n{history.task.spec}')
+    assert '### The plan being revised' not in reference
+
+
+def test_shape_and_plan_say_how_to_read_new_and_resumed(books: dict[str, Playbook]) -> None:
+    """R17 (D20): the tools line once, in the part the new and the resumed render share."""
+    history = sc(books)
+    new_shape = history.render('shape')
+    shape = history.add('shape')
+    history.say('approval', 'Not yet.', approved=False, approves_job_id=shape.id)
+    resumed_shape = history.render('shape', trigger='rejection')
+    history.say('approval', 'Go.', approved=True, approves_job_id=shape.id)
+    new_plan = history.render('plan', trigger='approval')
+    history.add('plan')
+    history.say('reply', 'Split step 2.')
+    resumed_plan = history.render('plan', trigger='reply')
+    for job, resumed in ((new_shape, False), (resumed_shape, True), (new_plan, False), (resumed_plan, True)):
+        assert (job.resumes_job_id is not None, flat(job.spec.prompt).count(READ_LINE)) == (resumed, 1), job.template
+    assert REFERENCE not in (new_plan.spec.prompt or '')
 
 
 # --- A5: the version (R6) ---

@@ -17,7 +17,7 @@
         "required": ["command", "exit_code"],
         "additionalProperties": false
       },
-      "description": "Every check run, in order, the failing ones too."
+      "description": "Only the checks the repo's CLAUDE.md names, each run once on the final commit, after it and before the push: the state of the pushed head. Not earlier runs, nor other commands. A failing one is named in questions too."
     },
     "handoff": {"type": "string", "description": "What is done and where things stand, for the session that fixes the review's findings."},
     "proposals": {

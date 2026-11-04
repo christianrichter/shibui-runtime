@@ -333,7 +333,7 @@ The `software-change` playbook's templates:
 | Template | Session | Tools | Result (main fields) |
 |---|---|---|---|
 | `shape` | one per task, resumed for each of Christian's messages | read-only | `reply`, `spec` (the task, the decisions, not in scope, the bar, the stops), `open_questions`, `ready` |
-| `plan` | new | read-only | `steps` (files, tests, the proof per step), `questions` |
+| `plan` | new, resumed after a reply | read-only | `steps` (files, tests, the proof per step), `questions` |
 | `implement` | resumes the plan's | full; push and MR with `glab` | `branch`, `head`, `mr_url`, `checks`, `handoff`, `proposals` |
 | `review` | new, every round | no edits, commits or pushes; no tokens | `findings` (`file`, `line`, `kind`: code, test, docs or wording, `summary`, `failure_scenario`), `suppressed` |
 | `fix` | resumes the implement session | full | per finding a `disposition` (fix, reject with evidence, leave as a follow-up, ask), `commit`, `checks` |
@@ -357,7 +357,8 @@ The `software-change` playbook's templates:
 
 1. **Shape.** Christian describes the task in Linear or the TUI; each message resumes the shape session. The phase ends
    when he approves the spec (`/go` in the TUI, a label in Linear).
-2. **Plan.** A new session reads the spec and the repo. Open questions put the task into waiting.
+2. **Plan.** A new session reads the spec and the repo. Open questions put the task into waiting; after a reply to
+   them it resumes its session, after a rejection it starts a new one.
 3. **Approval** of the plan by Christian, while the factory is new.
 4. **Implement.** Code, tests, the repo's checks, push, the MR. It stops at a decision outside the spec, a check it
    can't fix, or the budget.
