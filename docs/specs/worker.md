@@ -290,10 +290,11 @@ database. In M1 a dev tool started jobs and showed what they do; since M2 the or
   [contracts](contracts.md) D8), after the clone of R9 and before R10's check, the worker makes a partial clone of
   shibuihq (the repo map's URL) into a new temporary directory outside `/home/richter/work/shibui/`, reads `git show
   <commit>:<path>`, and writes `/home/richter/work/shibui/CLAUDE.md`: the image's `/home/richter/factory/workspace.md`
-  (what holds for every job: a fresh clone at the host's path, no `local_state/` or `.local/`, no memory, the result
-  through the schema, proposals instead of memory writes), a blank line, then the shared file's text. The temporary
-  clone is removed. A failure fails the job with `setup`. `context.json` (R13) records the commit and the path. Without
-  `workspace`, no file is written.
+  (what holds for every job: a fresh clone at the host's path, the host's `local_state/` and `.local/` absent and a
+  job's scratch files under `local_state/` in its clone, never `/tmp` ([playbooks](playbooks.md) D25), no memory, the
+  result through the schema, proposals instead of memory writes), a blank line, then the shared file's text. The
+  temporary clone is removed. A failure fails the job with `setup`. `context.json` (R13) records the commit and the
+  path. Without `workspace`, no file is written.
 - **R32** A job without credentials (D22): when the spec's `tools.credentials` is `false`, the worker makes R9's clone
   (a full one) and its checkout, and all of R31 (its clone, its `git show`, the file it writes), with the credentials,
   then removes the credentials R4 wrote from the container's global git config and reads its `url.` keys back (a

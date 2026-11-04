@@ -28,15 +28,19 @@ router_fields: [mr_url, head, checks, questions]
 user_field: questions
 mr_fields: [branch, mr_title, mr_description]
 ---
-{#- playbooks R16, R17: implement. The plan's session is resumed; without one, the plan is given here. -#}
+{#- playbooks R16, R17, D25: implement. The plan's session is resumed; without one, the plan is given here. -#}
 {%- set resumed = jobs | selectattr('reported_session_id', 'equalto', job.session_id) | list | length > 0 -%}
 {%- set branch = 'factory/' ~ task.short -%}
 {%- set plan = finished.plan.result if finished.plan else none -%}
 Christian approved the plan{{ '' if resumed else ' below' }}. Implement it now, alone, in the repo `{{ task.repo }}`.
 This checkout is the job's own fresh clone, in a container, detached at `{{ task.ref }}`: work in it directly. The
 repo's CLAUDE.md holds its commands, its conventions and its checks; its rules for sessions on Christian's host
-(worktrees, `local_state/`, the submit skill, memory) don't apply here, and nothing you write outside this checkout is
-kept.
+(worktrees, the submit skill, memory) don't apply here, and nothing you write outside this checkout is kept.
+
+Scratch files (a script, a draft of the MR's description) go under `local_state/` in this checkout, which every target
+repo's `.gitignore` ignores (a workspace rule), so they are never committed. Never under `/tmp`, which your Read and
+Write can't reach (the permission mode `acceptEdits` covers only this checkout): Bash can write there, but Read and
+Write then can't.
 {%- if not resumed %}
 
 ## The spec

@@ -29,9 +29,9 @@ router_fields: [review, outcome, commit, questions]
 user_field: questions
 mr_fields: [branch, mr_title, mr_description]
 ---
-{#- playbooks R16, R17, D22: fix. Its review, decided here from the jobs before it: the newest finished review after the
-    newest finished implement or fix (any review when none has finished), whose extraction isn't lost and that has a
-    finding outside `suppressed`; none otherwise. -#}
+{#- playbooks R16, R17, D22, D25: fix. Its review, decided here from the jobs before it: the newest finished review
+    after the newest finished implement or fix (any review when none has finished), whose extraction isn't lost and
+    that has a finding outside `suppressed`; none otherwise. -#}
 {%- set ns = namespace(after=-1, review=none) -%}
 {%- for j in jobs -%}
 {%- if j.template in ['implement', 'fix'] and j.state == 'finished' -%}{%- set ns.after = loop.index0 -%}{%- endif -%}
@@ -48,6 +48,11 @@ You continue the work on the MR of branch `{{ branch }}` in the repo `{{ task.re
 in a container, detached at the branch's head: first run `git checkout -B {{ branch }} origin/{{ branch }}`.
 {%- if not resumed %} You don't have the earlier sessions' context: read the branch's changes against
 `origin/{{ task.ref }}` and the MR's description (`glab mr view {{ branch }}`) first.{% endif %}
+
+Scratch files (a script, a draft of the MR's description) go under `local_state/` in this checkout, which every target
+repo's `.gitignore` ignores (a workspace rule), so they are never committed. Never under `/tmp`, which your Read and
+Write can't reach (the permission mode `acceptEdits` covers only this checkout): Bash can write there, but Read and
+Write then can't.
 
 {% if review -%}
 ## The review's findings

@@ -3,7 +3,8 @@ playbooks of a checkout, to see before a change goes live whether the router wou
 
 Each stored input keeps its task part, its history, its messages and its trigger; its playbook part (the prose, the
 templates, the limits, the approvals) comes from the given directory's playbook of the same name, the task's `left`
-is computed again from that playbook's limits, and R31's cap applies as the orchestrator applies it. The call is the
+is computed again from that playbook's limits, the task's first prompt is cut as R31 cuts it (orchestrator D31), so a
+decision stored before that cut shows it too, and R31's cap applies as the orchestrator applies it. The call is the
 orchestrator's (R32), with a temporary `HOME` that holds only the checkout's `docker/claude.json`, and the OAuth token
 from the checkout's `.env.docker` (or FACTORY_ENV_FILE). It reads nothing from the store but through the API and writes
 nothing."""
@@ -33,6 +34,7 @@ from shibui_runtime.factory.router.decision import parse_decision
 from shibui_runtime.factory.router.guards import JobFact
 from shibui_runtime.factory.router.guards import Verdict
 from shibui_runtime.factory.router.guards import check_template
+from shibui_runtime.factory.router.input import cut_prompt
 from shibui_runtime.factory.router.input import left
 from shibui_runtime.factory.router.input import playbook_part
 from shibui_runtime.factory.router.input import prompt
@@ -93,15 +95,17 @@ def _trigger(trigger: dict[str, Any]) -> str:
 async def replay_decision(
     stored: dict[str, Any], playbook: Playbook, call: Call, model: str | None, task_id: UUID
 ) -> Replayed:
-    """One stored decision: its input with the playbook part from `playbook` and the task's `left` from its limits,
-    shrunk by R31's cap as the orchestrator shrinks it (one still too long is a failed call), the call, and guards 1
-    and 2 against that playbook (the others need the store)."""
+    """One stored decision: its input with the playbook part from `playbook`, the task's `left` from its limits and
+    its first prompt cut (orchestrator R31, D31), shrunk by R31's cap as the orchestrator shrinks it (one still too
+    long is a failed call), the call, and guards 1 and 2 against that playbook (the others need the store)."""
     data = dict(stored['input'])
     data['playbook'] = playbook_part(playbook)
     history = data.get('history') or []
     task = dict(data.get('task') or {})
     task['left'] = left(playbook, [item.get('template') for item in history], float(task.get('cost_usd') or 0.0))
     data['task'] = task
+    if data.get('messages'):
+        data['messages'] = cut_prompt(data['messages'])
     sent, too_long = shrink(data)
     if too_long is not None:
         result = CallResult(None, too_long, None, 0.0)

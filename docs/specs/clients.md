@@ -4,7 +4,8 @@
 - **Status:** implemented, Nov 2 2026 (the code with !66; R2's `srt show` of a failed job fixed, I1 to I3 and O1 with
   !67 the same day). The draft of that day was checked by a fresh session, its findings fixed. M3's part (D9, D10, R12,
   and the requirements marked "M3") implemented, Nov 3 2026 (the code with !71; I4 with !73 the same day). The TUI's
-  workers and its poll kept off its panes once it shuts down (R6, A3), Nov 4 2026.
+  workers and its poll kept off its panes once it shuts down (R6, A3), Nov 4 2026. `srt replay` cutting a stored
+  input's first prompt as the orchestrator does (R12, [orchestrator](orchestrator.md) D31), Nov 4 2026.
 - **Code:** `src/shibui_runtime/factory/client/`: `srt` (the console script in `pyproject.toml`), the TUI, whose input
   widget and display helpers are ported from `945bbc7:src/shibui_runtime/client/tui/` (`widgets.py`, `format.py`), and
   the default template (M2; the `question` playbook replaces it in M3). They replace the dev tool,
@@ -128,9 +129,10 @@ both are HTTP and SSE clients of the API and run on the host. They replace M1's 
 - **R12** `srt replay <id>... [--playbooks <dir>] [--model <model>]` (D9): for each task, its decisions with their
   inputs ([api](api.md) R23). Each decision's stored input, with its playbook part (the prose, the templates, the
   limits, the approvals) taken from `<dir>`'s playbook of the same name (default: the checkout's `playbooks/`, the one
-  `srt` is installed from), and the task's `left` computed again from that playbook's limits, is shrunk by
-  [orchestrator](orchestrator.md) R31's cap as the orchestrator shrinks it (one still above the cap is a failed call,
-  not sent), rendered with the router's frame and sent in the router's call
+  `srt` is installed from), the task's `left` computed again from that playbook's limits, and its first prompt cut as
+  [orchestrator](orchestrator.md) R31 cuts it (D31: its first 2,000 characters, with `cut`; so a decision stored
+  before that cut shows it too), is shrunk by R31's cap as the orchestrator shrinks it (one still above the cap is a
+  failed call, not sent), rendered with the router's frame and sent in the router's call
   ([orchestrator](orchestrator.md) R27, R32) on the host, with `--model` or the playbook's `router_model`. The call runs
   as the orchestrator's does: R32's flags and environment, with `HOME` a new temporary directory holding the image's
   onboarding state (the checkout's `docker/claude.json` as `.claude.json`), so neither the host's `~/.claude/`
@@ -188,7 +190,8 @@ Offline, in CI, with a fake API (httpx's mock transport):
   `--template` a usage error; `show` with decisions; `reply --follow` waiting up to 180 seconds for `taken_at`; R12's
   environment (a temporary `HOME` with `.claude.json`, the token from the env file, nothing else); R12 with a fake API
   and a stub `claude`: the same decision exits 0, a changed one 8, the playbook part taken from `--playbooks`, `left`
-  from that playbook, an input above the cap not sent; a stored `fork` decision whose source job reported no session
+  from that playbook, an input above the cap not sent, a stored whole prompt cut before the shrink (D31's `cut` kept
+  through R31's 500-character step); a stored `fork` decision whose source job reported no session
   fails guard 2; `show`'s decision right before the job or question it led to; the TUI's `#<repo>/<playbook>` and
   `/go`.
 

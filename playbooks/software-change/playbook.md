@@ -42,9 +42,11 @@ the title or the description), before any rule below.
 
 ## 2. Shape
 
-- After a `shape` job finished: when it is `ready` and has no `open_questions`, `ask_user` whether Christian approves
-  the spec (say that `/go` approves it and a reply changes it), with that `shape` job's ID as `approve_job`; otherwise
-  `ask_user` with what it asks (its `reply` follows your question).
+- After a `shape` job finished: when it is `ready` and has no `open_questions`, and an approval rule
+  (`playbook.approvals`) names `shape` as its `after`, `ask_user` whether Christian approves the spec (say that `/go`
+  approves it and a reply changes it), with that `shape` job's ID as `approve_job`; when it is `ready` and has no
+  `open_questions` but no approval rule names `shape` as its `after`, `start_job plan`; otherwise `ask_user` with what
+  it asks (its `reply` follows your question).
 - After an approval of the newest `shape` job: `start_job plan`, with the approval's text as notes when it has one.
   The same after a later reply while the newest `shape` job is still the one he approved and no `plan` job has been
   started (the plan the approval should have led to didn't start), with the approval's text and the reply as notes,
@@ -54,8 +56,9 @@ the title or the description), before any rule below.
 
 ## 3. Plan
 
-- After a `plan` job finished: with `questions`, `ask_user` them; without, `ask_user` whether Christian approves the
-  plan, with that `plan` job's ID as `approve_job`.
+- After a `plan` job finished: with `questions`, `ask_user` them; without, when an approval rule
+  (`playbook.approvals`) names `plan` as its `after`, `ask_user` whether Christian approves the plan, with that `plan`
+  job's ID as `approve_job`, and when none does, `start_job implement`.
 - After an approval of the newest `plan` job: `start_job implement`, with the approval's text as notes when it has
   one. The same after a later reply while the newest `plan` job is still the one he approved and no `implement` job
   has been started (the implement the approval should have led to didn't start), with the approval's text and the
@@ -108,8 +111,9 @@ Before every `start_job` of any rule here (the input says what is left of each l
   `ask_user` instead, naming the limit and what remains open.
 - When the task's jobs of that template have reached its limit (shape 20, plan 3, implement 2, fix 5, review 5,
   research 5, ask 5, report 2): `ask_user` what remains instead, naming the open findings or questions. At shape's or
-  plan's limit, when the newest job of that template finished and Christian hasn't approved it, ask whether he approves
-  it instead, with its ID as `approve_job`, since no new one can start.
+  plan's limit, when the newest job of that template finished, Christian hasn't approved it, and an approval rule
+  names that template as its `after`, ask whether he approves it instead, with its ID as `approve_job`, since no new
+  one can start; without such a rule, ask what remains, as for the other templates.
 
 ## 8. Done
 
