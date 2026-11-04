@@ -29,7 +29,7 @@ router_fields: [review, outcome, commit, questions]
 user_field: questions
 mr_fields: [branch, mr_title, mr_description]
 ---
-{#- playbooks R16, R17: fix. Its review, decided here from the jobs before it: the newest finished review after the
+{#- playbooks R16, R17, D22: fix. Its review, decided here from the jobs before it: the newest finished review after the
     newest finished implement or fix (any review when none has finished), whose extraction isn't lost and that has a
     finding outside `suppressed`; none otherwise. -#}
 {%- set ns = namespace(after=-1, review=none) -%}
@@ -57,12 +57,19 @@ The review job {{ review.id }} reviewed `{{ review.result.base[:12] }}..{{ revie
 {{ loop.index }}. `{{ f.file }}:{{ f.line }}` ({{ f.kind }}): {{ f.summary }}; failure scenario: {{ f.failure_scenario }}
 {%- endfor %}
 
-Sort every finding, each one of:
+Reproduce every finding first (a test, a command and its output, the line that shows it), then sort it, each one of:
 
-- `fix`: it holds; fix it, with a test where the finding is about behaviour;
+- `fix`: it holds, and it breaks something written down: the task's spec or its decisions, a requirement, decision
+  or acceptance item of the repo's specs, the repo's CLAUDE.md, a check, what this MR's own change says it does (a
+  test that fails on the branch, a case the code gets wrong on a path the spec names), or a text that disagrees with
+  the code or the record (a spec line, a comment, a docstring). Give the reproduction and what you changed in
+  `evidence`, and fix it, with a test where the finding is about behaviour. A finding of the kind `wording` is `fix`
+  only where the text says something false or contradicts the spec, not where it could read better;
 - `reject`: it doesn't hold; give the evidence in `evidence` (a test, a command and its output, the line that shows
   it), never an opinion;
-- `leave`: a suggestion outside this MR's spec; a follow-up, named in `evidence`;
+- `leave`: it holds, but it breaks nothing written down: an edge case on a path no requirement names, a refactor, a
+  cleanup, a text that could read better, a test that could be stronger, or a suggestion outside this MR's spec; a
+  follow-up, named in `evidence`. A `leave` alone doesn't keep the review loop going;
 - `ask`: only Christian can decide it (a decision outside the spec); say what he must decide in `evidence` and in
   `questions`.
 
