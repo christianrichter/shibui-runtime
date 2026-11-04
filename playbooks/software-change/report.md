@@ -8,19 +8,48 @@ model: claude-haiku-5-5
 effort: low
 tools:
   permission_mode: default
-  allowed_tools: [Read, 'Bash(glab mr note *)']
+  allowed_tools: [Read, 'Bash(glab mr note *)', 'Bash(glab ci get *)']
   disallowed_tools: [Edit, Write, NotebookEdit]
 limits:
   timeout_s: 600
   max_turns: 20
 router_fields: [posted]
 ---
-{#- playbooks R16, R17: report, rendered from the jobs; finished jobs give their results, failed ones their reason. -#}
+{#- playbooks R16, R17: report, rendered from the jobs; finished jobs give their results, failed ones their reason. The
+    pipeline is read once, for the head of the newest finished implement or fix, without waiting; without one, not at
+    all (D19). -#}
 {%- set branch = 'factory/' ~ task.short -%}
 {%- set cost = namespace(total=0) -%}
 {%- for j in jobs %}{% set cost.total = cost.total + (j.cost_usd or 0) %}{% endfor -%}
+{%- set commits = jobs | selectattr('template', 'in', ['implement', 'fix']) | selectattr('state', 'equalto', 'finished') | list -%}
+{%- set head = (commits | last).result.head if commits else '' -%}
+{%- if head -%}
+Work through these steps; don't end your turn before the last one.
+
+1. Read the pipeline of the MR's head, commit `{{ head }}`, once, with exactly this command: no second call, and no
+   waiting for it.
+
+   ```
+   glab ci get --branch {{ branch }} --output json
+   ```
+
+   Then set `pipeline`, and the text that replaces the token `FACTORY_PIPELINE` in the note below, by the first case
+   that fits:
+   - the JSON's `sha` is `{{ head }}`: `pipeline` is its `status`, and the text
+     `<status>, pipeline <id>, commit {{ head[:12] }}`;
+   - the command says no pipeline was found, or the JSON's `sha` is another commit: `pipeline` is `none`, and the text
+     `none for commit {{ head[:12] }}`;
+   - any other error: `pipeline` is the error, and the text `not read: <the error's first line>` (glab's `ERROR`
+     heading left out).
+2. Post the note below, unchanged but for that one token, as one note on the MR of the branch `{{ branch }}`, with
+   exactly the one command below, the note between its two `FACTORY_NOTE` lines (each `FACTORY_NOTE` at the start of
+   its line). Don't change the MR otherwise, and post nothing else. Set `posted` to whether `glab mr note` succeeded,
+   `note` to the text you posted (or, when it failed, the note and the command's error), and `pipeline` as step 1
+   says. This is the last step: the command and the note below are its own.
+{%- else -%}
 Post the note below, unchanged, as one note on the MR of the branch `{{ branch }}`, with exactly one command, the
 note between the two `FACTORY_NOTE` lines:
+{%- endif %}
 
 ```
 glab mr note {{ branch }} --message "$(cat <<'FACTORY_NOTE'
@@ -28,9 +57,12 @@ glab mr note {{ branch }} --message "$(cat <<'FACTORY_NOTE'
 FACTORY_NOTE
 )"
 ```
+{%- if not head %}
 
-Don't change the MR otherwise, and post nothing else. Set `posted` to whether the command succeeded, and `note` to the
-text you posted (or, when it failed, the note and the command's error).
+Don't change the MR otherwise, and post nothing else. Set `posted` to whether `glab mr note` succeeded, and `note` to
+the text you posted (or, when it failed, the note and the command's error). Set `pipeline` to `none`, and run no other
+command: no implement or fix job reported a head, so there is no pipeline to read.
+{%- endif %}
 
 The note:
 
@@ -39,6 +71,13 @@ The note:
 ## The factory's report
 
 Task `{{ task.short }}`, branch `{{ branch }}`. Jobs: {{ jobs | length }}, ${{ '%.2f' | format(cost.total) }} in all (the router's calls not included).
+{%- if head %}
+
+Pipeline: FACTORY_PIPELINE
+{%- else %}
+
+Pipeline: not read, since no implement or fix job reported a head.
+{%- endif %}
 {%- set round = namespace(n=0) %}
 {%- for r in jobs if r.template == 'review' %}
 {%- set round.n = round.n + 1 %}
@@ -86,7 +125,6 @@ This review failed ({{ r.failure_reason }}): {{ (r.failure_detail or '')[:300] }
 {%- for j in jobs %}
 | `{{ j.id[:8] }}` | {{ j.template }} | {{ j.state }}{{ ' (' ~ j.failure_reason ~ ')' if j.failure_reason else '' }} | {{ '$%.2f' | format(j.cost_usd) if j.cost_usd is not none else '' }} | `{{ j.reported_session_id or 'none' }}` |
 {%- endfor %}
-{%- set commits = jobs | selectattr('template', 'in', ['implement', 'fix']) | selectattr('state', 'equalto', 'finished') | list %}
 
 ### Commits
 {% for j in commits %}

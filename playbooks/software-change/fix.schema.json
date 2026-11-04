@@ -34,7 +34,7 @@
         "required": ["command", "exit_code"],
         "additionalProperties": false
       },
-      "description": "Every check run, in order."
+      "description": "Only the checks the repo's CLAUDE.md names, each run once on the round's final head (its commit, or the branch's head without one), before any push: the state of the branch's head after the round. Not earlier runs, nor other commands. A failing one is named in questions too."
     },
     "outcome": {"type": "string", "enum": ["ask", "nothing_to_fix", "wording_only", "fixed"], "description": "The first that fits: ask, nothing_to_fix, wording_only, fixed."},
     "questions": {"type": "array", "items": {"type": "string"}, "description": "What Christian must answer; empty when nothing is open."}

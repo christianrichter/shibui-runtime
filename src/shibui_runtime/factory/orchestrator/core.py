@@ -36,6 +36,7 @@ from shibui_runtime.factory.playbooks import Playbook
 from shibui_runtime.factory.playbooks import RenderedJob
 from shibui_runtime.factory.playbooks import RenderError
 from shibui_runtime.factory.playbooks import Template
+from shibui_runtime.factory.playbooks import Trigger
 from shibui_runtime.factory.playbooks import render_job
 from shibui_runtime.factory.router.call import CallResult
 from shibui_runtime.factory.router.decision import Decision
@@ -141,6 +142,29 @@ def user_words(value: Any) -> str | None:
     if isinstance(value, list) and all(isinstance(v, str) for v in value):
         return '\n'.join(f'- {v}' for v in value)
     return json.dumps(value, ensure_ascii=False, indent=2)
+
+
+# --- the trigger a job renders with (R33's `render`, playbooks R9, D18) ---
+
+
+def trigger_kind(trigger: Mapping[str, Any], messages: Sequence[MessageRow]) -> Trigger | None:
+    """playbooks R9: the kind of a decision's stored trigger (R8, R9, R15, R16, R19), as a template's `session.on`
+    names it: a message is a `reply`; an approval an `approval` or a `rejection`, by the `approved` of the message it
+    names; a result a `result`; a loss `lost`. None for any other kind, and for an approval whose message isn't among
+    the task's or has no `approved`: a template with `on` then gets a new session."""
+    kind = trigger.get('kind')
+    if kind == 'message':
+        return 'reply'
+    if kind == 'approval':
+        message = next((m for m in messages if str(m.id) == str(trigger.get('message_id'))), None)
+        if message is None or message.approved is None:
+            return None
+        return 'approval' if message.approved else 'rejection'
+    if kind == 'result':
+        return 'result'
+    if kind == 'lost':
+        return 'lost'
+    return None
 
 
 # --- a job's own cost (R17, R18, D30) ---
@@ -648,7 +672,7 @@ class Orchestrator:
         try:
             if playbook is None:
                 raise RenderError(f'playbook {task.playbook} is not loaded')
-            rendered = render_job(
+            rendered = render_job(  # no trigger: the task's first job (playbooks R9)
                 playbook, playbook.front.first, task=task, messages=prompt_only, jobs=[], created_at=self.now()
             )
         except RenderError as e:
@@ -977,18 +1001,19 @@ class Orchestrator:
         if playbook is None:
             raise LookupError(f'playbook {task.playbook} is not loaded')
         trigger = dict(task.decision_trigger or {})
+        kind = trigger_kind(trigger, messages)  # R33's `render`: the job renders with it (playbooks R9)
         mr = mr_verdict(playbook, jobs, self.linear_keys)
         full = build_input(
             playbook, task=task, jobs=jobs, messages=messages, decisions=decisions, trigger=trigger, mr_guard=mr
         )
-        first = await self._attempt(playbook, task, jobs, messages, full, mr, spent=task.cost_usd)
+        first = await self._attempt(playbook, task, jobs, messages, full, mr, spent=task.cost_usd, trigger=kind)
         if first.verdict.ok:
             await self._carry_out(task_id, playbook, trigger, first, 1, started)
             return
         await self._record_broken(task_id, playbook, trigger, first)  # R26: in a transaction of its own
         spent = task.cost_usd + (first.result.cost_usd or 0.0)
         second_full = with_broken(full, first.result.output, first.result.failure, first.verdict.text)
-        second = await self._attempt(playbook, task, jobs, messages, second_full, mr, spent=spent)
+        second = await self._attempt(playbook, task, jobs, messages, second_full, mr, spent=spent, trigger=kind)
         if second.verdict.ok:
             await self._carry_out(task_id, playbook, trigger, second, 2, started)
             return
@@ -1004,8 +1029,10 @@ class Orchestrator:
         mr: Mapping[str, Any] | None,
         *,
         spent: float,
+        trigger: Trigger | None,
     ) -> Attempt:
-        """R31's cap, R32's call, R33's guards in order; the first that fails is the verdict."""
+        """R31's cap, R32's call, R33's guards in order; the first that fails is the verdict. A job renders with the
+        kind of the decision's trigger (R33's `render`, playbooks R9)."""
         sent, too_long = shrink(full)
         if too_long is not None:
             result = CallResult(None, too_long, None, 0.0)
@@ -1035,6 +1062,7 @@ class Orchestrator:
                     params=decision.params,
                     source_job=decision.source_job,
                     notes=decision.notes,
+                    trigger=trigger,
                 )
             except RenderError as e:
                 verdict = Verdict('render', str(e))

@@ -11,6 +11,7 @@ from shibui_runtime.factory.playbooks.load import Playbook
 from shibui_runtime.factory.playbooks.load import PlaybookError
 from shibui_runtime.factory.playbooks.load import Resume
 from shibui_runtime.factory.playbooks.load import Template
+from shibui_runtime.factory.playbooks.load import Trigger
 from shibui_runtime.factory.playbooks.load import load_playbook
 from shibui_runtime.factory.playbooks.load import load_playbooks
 from shibui_runtime.factory.playbooks.render import MAX_SPEC_BYTES

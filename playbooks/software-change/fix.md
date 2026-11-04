@@ -81,14 +81,28 @@ Work through every step; don't end your turn before the last one.
 
 1. Make the changes{{ ' the findings you sort `fix` need' if review else ' the notes ask for' }}. Keep to the task's
    spec; no change beyond it.
-2. Run the checks the repo's CLAUDE.md names again (for example `make check`), and fix what fails. Record every run in
-   `checks`, each command with its exit code.
-3. One commit for the round, with a message that says what it fixes, pushed to `{{ branch }}`: `git push origin
-   {{ branch }}`. Never force a push, never push to `{{ task.ref }}`. Record the commit as `commit` (empty when there
-   was nothing to commit), and `git rev-parse HEAD` after the push as `head`.
+2. Run the checks the repo's CLAUDE.md names again (for example `make check`) while you work, and fix what fails.
+   These runs are for you: step 3 records the final ones.
+3. One commit for the round, with a message that says what it fixes, or none when there is nothing to commit. Then,
+   before any push, run those checks once more, on the round's final head: its commit, or the branch's head when the
+   round has none. `checks` lists only these runs (for runtime `make check`), each command with its exit code, so it
+   shows the state of the branch's head after the round. Earlier runs while you work, and other commands (probes such
+   as `glab ci get`, single test files), don't go in. A final run that fails means the round isn't done: fix it and
+   run them again, still before any push. The fix goes into the round's commit: `git commit --amend` when the round
+   has its own, unpushed commit, and a new commit when it has none (never amend a commit already pushed: its push
+   would need force). Then push to `{{ branch }}`: `git push origin {{ branch }}`, when there is a commit to push. Never
+   force a push, never push to `{{ task.ref }}`. If you stop instead while a final run still fails: once the commit is
+   pushed, or at once when the round has no commit to push, mark the MR a draft
+   (`glab mr update {{ branch }} --draft`) and name the failing check in `questions`. Never return a failing final
+   check with empty `questions`: the router reads a fix's `questions`, not its `checks`. Record the commit as `commit`
+   (empty when there was nothing to commit), and `git rev-parse HEAD` after the push as `head`.
+   Don't wait for the branch's pipeline after the push, and don't poll it, whatever the repo's CLAUDE.md says about a
+   green pipeline before a merge: the checks of this step, the ones the repo's CLAUDE.md names (for runtime `make
+   check`, the command of its CI `test` job), are this job's, and the report reads the pipeline later.
 4. Keep the MR's title and description current (`glab mr update`), and record them as they stand afterwards in
    `mr_title` and `mr_description`; `branch` is `{{ branch }}`. None of them names a Linear issue (an ID like
-   `GAM-<number>`).
+   `GAM-<number>`). Read the MR with `glab mr view`, and change its title and description with `glab mr update`;
+   never `glab api` on the MR: the job's deny list refuses it.
 5. Choose the round's `outcome`, the first that fits, in this order:
    1. `ask`: a finding is sorted `ask`;
    2. `nothing_to_fix`: no finding is sorted `fix`;
@@ -96,7 +110,9 @@ Work through every step; don't end your turn before the last one.
    4. `fixed`: otherwise.
 
    A fix without a review: `fixed` when it pushed a commit, `nothing_to_fix` otherwise.
-6. Return the result, with `questions` for Christian (empty when nothing is open).
+6. Before returning the result, stop every background command you started (`TaskStop`, or `kill`): one still running
+   can wake the session after the result, and the worker then kills that turn. Then return the result, with
+   `questions` for Christian (empty when nothing is open).
 
 Never merge or approve the MR, never post a review or a note on it, never change a Linear issue.
 

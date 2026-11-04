@@ -24,6 +24,7 @@ from shibui_runtime.factory.playbooks.load import Fork
 from shibui_runtime.factory.playbooks.load import Playbook
 from shibui_runtime.factory.playbooks.load import Resume
 from shibui_runtime.factory.playbooks.load import Template
+from shibui_runtime.factory.playbooks.load import Trigger
 from shibui_runtime.factory.store.base import JobRow
 from shibui_runtime.factory.store.base import MessageRow
 from shibui_runtime.factory.store.base import TaskRow
@@ -142,11 +143,14 @@ def params_errors(template: Template, params: Mapping[str, Any]) -> list[str]:
 
 
 def session_for(
-    template: Template, jobs: Sequence[JobRow], source_job: UUID | None
+    template: Template, jobs: Sequence[JobRow], source_job: UUID | None, trigger: Trigger | None = None
 ) -> tuple[c.SessionSpec, UUID | None]:
-    """R9: the session and the job whose session it resumes or forks."""
+    """R9: the session and the job whose session it resumes or forks. A resume with `on` resumes only for a decision
+    whose trigger it names, and starts a new session otherwise, also for none (orchestrator R7's first job) (D18)."""
     mode = template.front.session
     if isinstance(mode, Resume):
+        if mode.on is not None and trigger not in mode.on:
+            return c.SessionSpec(mode='new', session_id=uuid4()), None
         for i in range(len(jobs) - 1, -1, -1):
             job = jobs[i]
             if job.template not in mode.resume or job.reported_session_id is None:
@@ -223,9 +227,11 @@ def render_job(
     params: Mapping[str, Any] | None = None,
     source_job: UUID | None = None,
     notes: str | None = None,
+    trigger: Trigger | None = None,
 ) -> RenderedJob:
     """R7 to R9: the job spec of a new job of `template_name`, `attempt` 1. `jobs` are the task's jobs so far, oldest
-    first; `messages` its messages, oldest first. Raises RenderError."""
+    first; `messages` its messages, oldest first; `trigger` the kind of the decision's trigger, as the orchestrator maps
+    it (R9), none for a task's first job. Raises RenderError."""
     template = playbook.templates.get(template_name)
     if template is None:
         raise RenderError(f'playbook {playbook.name} has no template {template_name!r}')
@@ -234,7 +240,7 @@ def render_job(
     if problems:
         raise RenderError(f'params of {template_name}: {"; ".join(problems)}')
     job_id = job_id or uuid4()
-    session, resumes = session_for(template, jobs, source_job)
+    session, resumes = session_for(template, jobs, source_job, trigger)
     session_id = session.session_id or session.source_session_id
     assert session_id is not None
 
