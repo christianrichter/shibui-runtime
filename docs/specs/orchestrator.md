@@ -5,7 +5,8 @@
 - **Status:** M2's part implemented, Nov 2 2026 (the code with !66; R19a's consumer channels fixed and I1 to I10b run
   with !67 the same day; its draft was checked by a fresh session, its findings fixed). M3's part (D12 on, R24 on, and
   the requirements marked "M3") implemented, Nov 3 2026 (the code with !70 and !71; I11 to I20 and O1 to O3 with !73
-  the same day).
+  the same day). A job's own cost (D30; R17, R18 and R37 changed) implemented, Nov 4 2026; its hand run with a resume
+  and a fork on Haiku still to be done on the host.
 - **Code:** `src/shibui_runtime/factory/orchestrator/` (`python -m shibui_runtime.factory.orchestrator`), and from M3
   `src/shibui_runtime/factory/router/` (the router's call, its prompt's frame, the guards; shared with `srt replay`).
   The store: [store.md](store.md); the contracts: [contracts.md](contracts.md); the worker: [worker.md](worker.md); the
@@ -162,6 +163,51 @@ M3's decisions:
   prompt alone, as R7 renders it when the task is created: the pin's questions and the replies to them are the
   factory's exchange, not the task's, and `question`'s `answer`, which takes the newest prompt or reply, would answer
   "try again" (taken while implementing, by the session running MR B's review loop, after its round 1, Nov 3 2026).
+- **D30** A job's cost is its own (Christian, Nov 4 2026). A job's `finished` and `failed` carry Claude Code's
+  `total_cost_usd` ([worker](worker.md) R19), which for a resumed or forked session is the session's running total,
+  every earlier run of it included. M3 recorded that total as the job's cost and added it to the task's, so the task's
+  cost (in `srt`, the TUI, the API and the report) was much too high, guard 3's `max_cost_usd` was reached too early,
+  and every job's budget (R37) was too low: [playbooks](playbooks.md) I2 (task 8f5d10db) recorded $36.47 for jobs that
+  cost $14.37 (about $14.45 with its 16 router calls), and fix 2's budget was $73.29 when about $13.4 had been spent
+  (about $86.6 was left). Since then the total stays on the job
+  as `session_cost_usd`, and its cost is its own: the total less a base, at least 0 (R18; [store](store.md) R7, D8,
+  whose migration 0003 computed the jobs and tasks recorded before again). I2's jobs, each total as its `finished`
+  reported it (the implement and fix jobs all write plan 2's session):
+
+  | Job | Resumes | Recorded | Base (whose total) | Own |
+  |---|---|---|---|---|
+  | shape 1 | (new) | 0.7318 | 0 | 0.7318 |
+  | shape 2 | shape 1 | 0.8501 | 0.7318 (shape 1) | 0.1183 |
+  | plan 1 | (new) | 2.3434 | 0 | 2.3434 |
+  | plan 2 | (new) | 1.7617 | 0 | 1.7617 |
+  | implement 1 | plan 2 | 5.0912 | 1.7617 (plan 2) | 3.3295 |
+  | implement 2 | plan 2 | 5.6412 | 5.0912 (implement 1) | 0.5499 |
+  | review 1 | (new) | 0.7939 | 0 | 0.7939 |
+  | fix 1 | implement 2 | 8.8693 | 5.6412 (implement 2) | 3.2281 |
+  | review 2 | (new) | 0.5640 | 0 | 0.5640 |
+  | fix 2 | fix 1 | 9.8089 | 8.8693 (fix 1) | 0.9396 |
+  | report | (new) | 0.0126 | 0 | 0.0126 |
+  | **all** | | **36.4682** | | **14.3730** |
+
+  The base is the total of the newest upload of the session the job restores, not of the job it names
+  (`resumes_job_id`): the worker restores its source session's newest upload, a fork's too ([worker](worker.md) R12),
+  so implement 2, which resumes "plan 2's session", restored a transcript that held implement 1 as well. A job that
+  reported the session without a total (a `failed` without a cost) is passed over, and its spend counts as the next
+  job's own. The clamp at 0 covers two cases in which the next resume's total starts below its base, so that job is
+  undercounted instead of costing less than nothing. A failed session upload, which the worker takes as a warning
+  ([worker](worker.md) R20) while it still sends the session and its total: the next resume restores an older copy, and
+  is undercounted by at most what the failed upload's job spent. And a run the worker killed after its result event
+  ([worker](worker.md) R19), as when a background command's notice starts another turn after the result: the next
+  resume's total leaves that run out, and that job is undercounted by at most what the killed run spent. Task 80ce1032
+  showed the second: implement reported 12.6230 and was killed in a turn after its result; fix 1 restored its session
+  and reported 8.9593, plan 2's 3.7110 plus its own 5.2484 (its result's `model_usage_since_last_result`; its token
+  counts less its own run's equal plan 2's), so its base was 12.6230 and it was recorded at 0. Why Claude Code leaves a
+  killed run's total out was not checked. Both undercounts are accepted, and the base rule stays (Christian, Nov 4
+  2026). A lost job reports nothing; when it uploaded its transcript first, the next resume's total holds its spend,
+  which then counts as that job's own, and the task's cost stays right. A lost job's late result (D5) that arrives
+  after a later job resumed the same session counts the lost job's spend twice, once in the later job's own cost and
+  once in its own: that overcount is accepted, and nothing is computed again (Christian, Nov 4 2026). A base that can't
+  be found is 0, which can only overcount.
 
 ## Requirements
 
@@ -280,9 +326,32 @@ M3's decisions:
   job <8 hex digits> have ended. Reply, or cancel the task.", stored as a `question` message, with a `TaskStatus`. When
   R19b has counted that run as ended already, only its cost is added, with no question and no `TaskStatus`; a final
   message that then carries no cost changes nothing and is recorded as `after_end`. M3 shortened this question's last
-  sentence and R13's: a reply no longer resumes a session by rule, it goes to the router (R8).
-- **R18** A task's cost is the sum of its jobs' costs, updated with each `finished` and `failed` that carries one, the
-  second run's of R17 included. M3: and of its router calls' costs (R32), each added when its call ends.
+  sentence and R13's: a reply no longer resumes a session by rule, it goes to the router (R8). The second run's cost
+  is its own (R18, D30): both runs restored the same transcript, so it is its total less the same base as the first
+  run's, computed again by R18 and not stored, at least 0; the job keeps the total of its first final message as
+  `session_cost_usd`, or this run's when the first carried none.
+- **R18** A job's cost is its own (D30). A `finished` or `failed` that carries a cost C (Claude Code's
+  `total_cost_usd`, for a resume or a fork the session's running total, [worker](worker.md) R19) sets the job's
+  `session_cost_usd` to C and its cost to C less its base, at least 0; a final message without a cost changes neither.
+  The base, one rule for the orchestrator and [store](store.md) migration 0003:
+  - a spec whose session is `new`: 0;
+  - `resume` or `fork` of a session S: the `session_cost_usd` of the newest job of the same task, other than this one,
+    created before it, whose reported session is S and whose `session_cost_usd` is set, whatever its template (a job
+    that reported S without a cost is passed over, and its spend counts as the next job's own). Not the job the spec
+    names (`resumes_job_id`): the worker restores S's newest upload ([worker](worker.md) R12), so a fork's base is its
+    source job's total only while that job is S's newest reporter;
+  - none such, while the job has `resumes_job_id` (R29's `resume` retry of a lost attempt 1 that was a fork, which
+    resumes the copy nobody reported): the same on the session the `resumes_job_id` job reported, the fork's own base;
+  - none otherwise: 0, with a warning that names the job, once (R17's second run warns only when the first carried no
+    cost), except for R29's `resume` retry of a lost attempt 1 that wrote a new session (attempt 2, `resume`, no
+    `resumes_job_id`), whose base is 0 by this rule. 0 can only overcount.
+
+  The clamp at 0 covers a failed session upload and a run the worker killed after its result, two undercounts accepted
+  (D30). A lost job reports nothing: when it uploaded its transcript first, its spend counts as the next resume's own;
+  a lost job's late result (D5) that arrives after a later job
+  resumed the same session counts its spend twice, an overcount accepted (D30). A task's cost is the sum of its jobs'
+  own costs, each added with the final message that carries it, the second run's of R17 included, and from M3 of its
+  router calls' costs (R32), each added when its call ends.
 
 ### The sweep
 
@@ -446,7 +515,8 @@ M3's decisions:
   that isn't the task's own Linear issue (M3's tasks have none) is a violation, naming the field and the ID. The verdict
   on the task's newest result that has `mr_fields` goes into the router's input (R31) and refuses a `complete` (R33).
 - **R37** A job's budget (D25): its `limits.max_budget_usd` is the smaller of its template's (when set) and the task's
-  `max_cost_usd` less its cost ([playbooks](playbooks.md) R8). A task with nothing left is refused by guard 3 first.
+  `max_cost_usd` less its cost (R18: its jobs' own costs and its router calls'; [playbooks](playbooks.md) R8). A task
+  with nothing left is refused by guard 3 first.
 - **R38** At start, after the unpublished jobs (R1), and in each sweep, after its unit (R19): every task with a decision
   due, oldest first, gets its decision (R30), each under the lock on its own, so a message waiting meanwhile goes in
   between, and none while the sweep is off (R19a, D29). Each is taken only if, when its turn comes, the task is still
@@ -518,7 +588,14 @@ those of the requirements it changes (R7 to R10, R12, R15, R16, R19), which then
   refused reply or `task_created` marks its message, a refused cancel is only in `received` (R6a); a job started twice:
   replies refused until its second run's final message, then the question changes and the run's cost is added (R13,
   R17), or until a lease without any message of the attempt (R19b); a resume that failed with `session_restore` is
-  passed over (R8).
+  passed over (R8). A job's own cost (R17, R18, D30), the task's the sum of its jobs' own costs and its router calls':
+  a new session's equal to its total; a resume's base the newest report of its session, also of another template (an
+  implement after another implement resumed plan's session); a fork's base the newest reporter of its source session,
+  the source job while it is that, a later resume of it once there is one; a reporter without a cost passed over; R29's
+  `resume` retry of a fork (the base through `resumes_job_id`) and of a new session (0, no warning); a resume after a
+  job that failed after its upload; no base found (0, a warning naming the job); a base above the total, clamped to 0;
+  R17's second run against the same base, and after a first final message without a cost; I2's eleven jobs, shape 1 to
+  report, giving D30's table.
 - **A3** The sweep: a lease that runs out gives `lost` and a failed task; heartbeats in time keep the job running; the
   unpublished jobs go out at start and in the sweep; an unconfirmed publish stays unpublished; the fresh lease at start
   (R1) and after a broker or database outage, with no sweep meanwhile and the sweep back without any message arriving

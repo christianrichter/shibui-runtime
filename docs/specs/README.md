@@ -42,9 +42,9 @@ Every spec has these sections. They are the parts of the factory's own task spec
 |---|---|---|
 | [contracts.md](contracts.md) | every milestone, first used by M1 | implemented, Nov 2 2026; M3's D7 to D9 implemented, Nov 3 2026 |
 | [worker.md](worker.md) | M1, GAM-212; M3 (the cancel, the workspace rules), GAM-214 | implemented, Nov 2 2026; M3's part implemented, Nov 3 2026 |
-| [store.md](store.md) | M2, GAM-213; M3 (migration 0002), GAM-214 | implemented, Nov 2 2026; M3's part implemented, Nov 3 2026 |
+| [store.md](store.md) | M2, GAM-213; M3 (migration 0002), GAM-214; migration 0003 (a job's own cost) | implemented, Nov 2 2026; M3's part implemented, Nov 3 2026; 0003 implemented, Nov 4 2026 |
 | [api.md](api.md) | M2, GAM-213; M3 (playbooks, decisions), GAM-214 | implemented, Nov 2 2026; M3's part implemented, Nov 3 2026 |
-| [orchestrator.md](orchestrator.md) | M2 (the minimal orchestrator), GAM-213; M3 (the router, the guards), GAM-214 | implemented, Nov 2 2026; M3's part implemented, Nov 3 2026 |
+| [orchestrator.md](orchestrator.md) | M2 (the minimal orchestrator), GAM-213; M3 (the router, the guards), GAM-214 | implemented, Nov 2 2026; M3's part implemented, Nov 3 2026; a job's own cost (D30) implemented, Nov 4 2026 |
 | [starter.md](starter.md) | M2, GAM-213 | implemented, Nov 2 2026 |
 | [clients.md](clients.md) | M2, GAM-213; M3 (playbooks, `srt replay`), GAM-214 | implemented, Nov 2 2026; M3's part implemented, Nov 3 2026 |
 | [playbooks.md](playbooks.md) | M3, GAM-214 | implemented, Nov 3 2026 |

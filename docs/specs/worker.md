@@ -211,8 +211,10 @@ database. In M1 a dev tool started jobs and showed what they do; since M2 the or
   characters) whenever the job fails, a `success` included (the text says why there's no valid result, O1), and the
   last 2,000 characters of stderr. `finished` carries the result event's `structured_output`,
   `total_cost_usd`, `num_turns` and `duration_ms` (as seconds); `failed` carries its `total_cost_usd` when there is
-  one, and the job's session ID when its transcript exists. The GitHub, GitLab and OAuth tokens are replaced by `***`
-  in `detail`, the warnings, `stderr.log` and `stream.jsonl`, before a text is cut.
+  one, and the job's session ID when its transcript exists. For a resume or a fork, `total_cost_usd` is the session's
+  running total, its earlier runs included; the orchestrator computes the job's own cost
+  ([orchestrator](orchestrator.md) R18). The GitHub, GitLab and OAuth tokens are replaced by `***` in `detail`, the
+  warnings, `stderr.log` and `stream.jsonl`, before a text is cut.
 - **R20** Uploads, after a failure too: the job's own session (`session_id`, or for a `fork` the init event's ID),
   meaning its transcript and its directory when they exist, and never the source session; and the artifacts
   `prompt.md`, `context.json`, `result.json` (the `result` event), `stderr.log` and `stream.jsonl`. `stream.jsonl` is

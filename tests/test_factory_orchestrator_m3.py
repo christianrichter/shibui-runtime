@@ -32,10 +32,10 @@ from shibui_runtime.factory.worker.repo import REPO_URLS
 from shibui_runtime.factory.worker.repo import CmdResult
 from tests.factory_rows import message_row
 from tests.factory_rows import task_row
+from tests.factory_samples import sample
 from tests.factory_world import LEASE
 from tests.factory_world import ROUTER
 from tests.factory_world import World
-from tests.test_factory_playbooks import sample
 
 SHA = 'a' * 40
 NAMES = ['README.md', 'api.md', 'clients.md']

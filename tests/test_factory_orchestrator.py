@@ -7,12 +7,14 @@ from __future__ import annotations
 
 import gc
 import json
+import logging
 import weakref
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
 from unittest.mock import MagicMock
+from uuid import UUID
 from uuid import uuid4
 
 import aiormq
@@ -27,10 +29,17 @@ from shibui_runtime.factory.orchestrator.core import default_db_failure
 from shibui_runtime.factory.orchestrator.main import AmqpPublisher
 from shibui_runtime.factory.orchestrator.main import consume
 from shibui_runtime.factory.orchestrator.main import watch_connection
+from shibui_runtime.factory.store import JobRow
 from shibui_runtime.factory.store import StoreUnavailableError
 from shibui_runtime.factory.store.postgres import is_db_failure
+from tests.factory_rows import I2_JOBS
+from tests.factory_rows import I2_OWN
+from tests.factory_rows import I2_RECORDED
 from tests.factory_rows import TEMPLATE
+from tests.factory_rows import i2_rows
 from tests.factory_rows import message_row
+from tests.factory_rows import session_job
+from tests.factory_samples import sample
 from tests.factory_world import HB
 from tests.factory_world import LEASE
 from tests.factory_world import ROUTER
@@ -216,6 +225,7 @@ async def test_finished_and_failed_end_the_job_and_the_task(world: World) -> Non
         ['artifacts/x/y/result.json'],
         ['w'],
     )
+    assert row.session_cost_usd == 0.25  # R18: a new session's own cost is its total, as before
     task = await world.task(task_id)
     assert (task.state, task.cost_usd) == ('done', pytest.approx(0.25 + ROUTER))  # the router's `complete`
     assert [e[2] for e in world.status_events(task_id)][-2:] == ['finished', 'done']
@@ -230,6 +240,7 @@ async def test_finished_and_failed_end_the_job_and_the_task(world: World) -> Non
         'it broke',
         None,
     )
+    assert (row2.cost_usd, row2.session_cost_usd) == (None, None)  # R18: no cost, neither changes
     assert (await world.task(other)).state == 'failed'
 
 
@@ -386,6 +397,313 @@ async def test_a_second_run_without_cost_after_r19b_is_after_end(world: World) -
     final = world.failed(job, cost_usd=None)
     await world.result(final)
     assert await world.effect(final) == 'after_end'
+
+
+# --- A2: a job's own cost (R17, R18, D30) ---
+
+CORE_LOG = 'shibui_runtime.factory.orchestrator.core'
+
+
+async def run(world: World, job: JobRow, cost: float | None, *, end: str = 'finished', **kw: Any) -> None:
+    """The job's `started` and its final message, which reports `cost` as Claude Code's total."""
+    await world.result(world.started(job))
+    if end == 'finished':
+        assert cost is not None
+        await world.result(world.finished(job, cost=cost, result=sample(job.template or ''), **kw))
+    else:
+        await world.result(world.failed(job, cost_usd=cost, **kw))
+
+
+async def resumed(world: World, task_id: UUID, text: str = 'And now?') -> JobRow:
+    """A reply, and the job the `job` playbook starts for it, which resumes the newest reported session."""
+    await world.reply(task_id, text)
+    job = (await world.jobs(task_id))[-1]
+    assert c.ClaudeJob.model_validate(job.spec).session.mode == 'resume'
+    return job
+
+
+async def own_costs(world: World, task_id: UUID) -> list[tuple[float | None, float | None]]:
+    """Each job's (reported total, own cost), oldest first; and R18: the task's cost is the sum of its jobs' own costs
+    and its router calls'."""
+    jobs = await world.jobs(task_id)
+    async with world.store.transaction() as tx:
+        calls = sum(d.cost_usd or 0.0 for d in await tx.decisions_of_task(task_id))
+    own = sum(j.cost_usd or 0.0 for j in jobs)
+    assert (await world.task(task_id)).cost_usd == pytest.approx(own + calls)
+    return [(j.session_cost_usd, j.cost_usd) for j in jobs]
+
+
+async def insert_jobs(world: World, *rows: JobRow) -> None:
+    async with world.store.transaction() as tx:
+        for row in rows:
+            await tx.insert_job(row)
+
+
+async def test_a_resume_costs_its_total_less_the_newest_report_of_its_session(world: World) -> None:
+    """R18: a new session costs its total; each resume its total less the newest total reported for its session."""
+    task_id, job = await world.submit()
+    await run(world, job, 1.0)
+    await run(world, await resumed(world, task_id), 1.6)
+    await run(world, await resumed(world, task_id), 2.5)
+    assert await own_costs(world, task_id) == [(1.0, 1.0), (1.6, pytest.approx(0.6)), (2.5, pytest.approx(0.9))]
+
+
+async def test_a_resume_based_on_another_templates_report(world: World) -> None:
+    """R18, D30: implement 2 resumes plan's session, which implement 1 wrote to last: its base is implement 1's total,
+    not plan's, whatever the template."""
+    task_id = await world.new_task(playbook='software-change', template=None)
+    s = uuid4()
+    plan = session_job(task_id, world.clock(), 'new', s, template='plan')
+    first = session_job(task_id, world.clock(), 'resume', s, s, template='implement', resumes_job_id=plan.id)
+    second = session_job(task_id, world.clock(), 'resume', s, s, template='implement', resumes_job_id=plan.id)
+    await insert_jobs(world, plan, first, second)
+    for job, cost in ((plan, 1.76), (first, 5.09), (second, 5.64)):
+        await run(world, job, cost)
+    assert await own_costs(world, task_id) == [
+        (1.76, 1.76),
+        (5.09, pytest.approx(5.09 - 1.76)),
+        (5.64, pytest.approx(5.64 - 5.09)),
+    ]
+
+
+async def test_a_fork_costs_its_total_less_the_newest_report_of_its_source_session(world: World) -> None:
+    """R18, D30: software-change's `ask` forks shape 1's session; its base is the newest total reported for that
+    session: shape 1's while it is the newest reporter, shape 2's once shape 2 resumed it (not the source job's)."""
+    task_id = await world.new_task(playbook='software-change', template=None)
+    await world.created(task_id)
+    shape = (await world.jobs(task_id))[-1]
+    question = {'question': 'Why that order?'}
+    ask = {'action': 'start_job', 'reason': 'rule 9', 'template': 'ask', 'params': question}
+    world.router.decide(
+        {**ask, 'source_job': str(shape.id)},
+        {'action': 'start_job', 'reason': 'rule 2', 'template': 'shape'},
+        {**ask, 'source_job': str(shape.id)},
+    )
+    await run(world, shape, 0.7)
+    first_ask = (await world.jobs(task_id))[-1]
+    assert c.ClaudeJob.model_validate(first_ask.spec).session.mode == 'fork'
+    await run(world, first_ask, 0.9)
+    second_shape = (await world.jobs(task_id))[-1]
+    assert c.ClaudeJob.model_validate(second_shape.spec).session.source_session_id == shape.session_id
+    await run(world, second_shape, 1.1)
+    second_ask = (await world.jobs(task_id))[-1]
+    assert (second_ask.template, second_ask.resumes_job_id) == ('ask', shape.id)
+    await run(world, second_ask, 1.5)
+    assert await own_costs(world, task_id) == [
+        (0.7, 0.7),
+        (0.9, pytest.approx(0.2)),  # shape 1's total
+        (1.1, pytest.approx(0.4)),  # shape 1's total: the fork reported its copy
+        (1.5, pytest.approx(0.4)),  # shape 2's total, the newest upload of shape 1's session
+    ]
+
+
+async def test_a_reporter_without_a_cost_is_passed_over(world: World) -> None:
+    """R18: a `failed` with its session and no cost changes neither cost, and the next resume's base passes over it, so
+    its spend counts as the next job's own."""
+    task_id, job = await world.submit()
+    await run(world, job, 1.0)
+    await run(world, await resumed(world, task_id), None, end='failed')
+    await run(world, await resumed(world, task_id, 'Again.'), 1.8)
+    assert await own_costs(world, task_id) == [(1.0, 1.0), (None, None), (1.8, pytest.approx(0.8))]
+
+
+async def test_a_resume_after_a_failure_with_its_upload(world: World) -> None:
+    """R18: a `failed` with its session and its total is the next resume's base, like a `finished`."""
+    task_id, job = await world.submit()
+    await run(world, job, 1.0)
+    await run(world, await resumed(world, task_id), 1.4, end='failed')
+    await run(world, await resumed(world, task_id, 'Again.'), 2.0)
+    assert await own_costs(world, task_id) == [(1.0, 1.0), (1.4, pytest.approx(0.4)), (2.0, pytest.approx(0.6))]
+
+
+async def test_without_a_base_the_whole_total_counts_and_a_warning_names_the_job(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R18: a resume whose session no earlier job of the task reported with a total: its base is 0, with a warning."""
+    task_id = await world.new_task()
+    s = uuid4()
+    job = session_job(task_id, world.clock(), 'resume', s, s, template='job')
+    await insert_jobs(world, job)
+    with caplog.at_level(logging.WARNING, logger=CORE_LOG):
+        await run(world, job, 0.7)
+    assert await own_costs(world, task_id) == [(0.7, 0.7)]
+    assert [r.message for r in caplog.records if r.name == CORE_LOG and str(job.id) in r.message]
+
+
+@pytest.mark.parametrize('first', [0.7, None])
+async def test_a_job_without_a_base_started_twice_warns_once(
+    world: World, caplog: pytest.LogCaptureFixture, first: float | None
+) -> None:
+    """R17, R18: the second run's base is computed again, and warns only when the first run's didn't, that is when the
+    first final message carried no cost (review round 1)."""
+    task_id = await world.new_task()
+    s = uuid4()
+    job = session_job(task_id, world.clock(), 'resume', s, s, template='job')
+    await insert_jobs(world, job)
+    with caplog.at_level(logging.WARNING, logger=CORE_LOG):
+        await world.result(world.started(job, worker='w1'))
+        await world.result(world.started(job, worker='w2'))
+        if first is None:
+            await world.result(world.failed(job, cost_usd=None))
+        else:
+            await world.result(world.finished(job, cost=first))
+        second = world.failed(job, cost_usd=0.9)
+        await world.result(second)
+    assert await world.effect(second) == 'applied'
+    expected = (0.7, pytest.approx(0.7 + 0.9)) if first is not None else (0.9, pytest.approx(0.9))
+    assert await own_costs(world, task_id) == [expected]
+    warnings = [r for r in caplog.records if r.name == CORE_LOG and 'its whole total' in r.message]
+    assert len(warnings) == 1
+    assert str(job.id) in warnings[0].message
+
+
+async def test_the_resume_retry_of_a_lost_fork_takes_the_forks_base(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R18, R29: attempt 2 of a fork resumes the copy nobody reported; its base is the fork's own, the newest total
+    reported for the session the job it names (`resumes_job_id`) reported."""
+    task_id = await world.new_task()
+    s, copy = uuid4(), uuid4()
+    done = {'state': 'finished', 'reported_session_id': s}
+    source = session_job(task_id, world.clock(), 'new', s, template='job', session_cost_usd=1.0, cost_usd=1.0, **done)
+    later = session_job(
+        task_id, world.clock(), 'resume', s, s, template='job', session_cost_usd=1.4, cost_usd=0.4, **done
+    )
+    retry = session_job(
+        task_id, world.clock(), 'resume', copy, copy, template='job', attempt=2, resumes_job_id=source.id
+    )
+    await insert_jobs(world, source, later, retry)
+    with caplog.at_level(logging.WARNING, logger=CORE_LOG):
+        await run(world, retry, 1.9)
+    row = await world.job(retry.id)
+    assert (row.session_cost_usd, row.cost_usd) == (1.9, pytest.approx(0.5))
+    assert not [r for r in caplog.records if r.name == CORE_LOG and 'its whole total' in r.message]
+
+
+async def test_the_resume_retry_of_a_fork_whose_source_has_no_total(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R18, R29 (review round 2): the fork's source failed without a cost, and reported a session other than the one
+    it writes to. The retry reads only the session the source reported, the one the fork continued (playbooks R9: a
+    fork's source is the session its source job reported), and its base is that session's newest total."""
+    task_id = await world.new_task()
+    own, reported, copy = uuid4(), uuid4(), uuid4()
+    source = session_job(
+        task_id, world.clock(), 'new', own, template='job', state='failed', reported_session_id=reported,
+        failure_reason='claude_error',
+    )  # fmt: skip
+    resumed = session_job(
+        task_id, world.clock(), 'resume', reported, reported, template='job', resumes_job_id=source.id,
+        state='finished', reported_session_id=reported, session_cost_usd=0.6, cost_usd=0.6,
+    )  # fmt: skip
+    retry = session_job(
+        task_id, world.clock(), 'resume', copy, copy, template='job', attempt=2, resumes_job_id=source.id
+    )
+    await insert_jobs(world, source, resumed, retry)
+    with caplog.at_level(logging.WARNING, logger=CORE_LOG):
+        await run(world, retry, 0.75)
+    row = await world.job(retry.id)
+    assert (row.session_cost_usd, row.cost_usd) == (0.75, pytest.approx(0.15))
+    # the base came from the session the source reported, not from the warning's 0 (review round 3)
+    assert not [r for r in caplog.records if r.name == CORE_LOG and 'its whole total' in r.message]
+
+
+async def test_the_resume_retry_of_a_new_session_costs_its_total_without_a_warning(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R18, R29: shape 1 wrote a new session and was lost; attempt 2 resumes it, nobody reported it: base 0, by rule,
+    so no warning."""
+    task_id = await world.new_task(playbook='software-change', template=None)
+    await world.created(task_id)
+    shape = (await world.jobs(task_id))[-1]
+    assert c.ClaudeJob.model_validate(shape.spec).session.mode == 'new'
+    await world.result(world.started(shape))
+    world.clock.advance(LEASE.total_seconds() + 1)
+    await world.orch.tick()  # lost; shape's `retry: resume`
+    retried = await world.job(shape.id)
+    assert (retried.attempt, c.ClaudeJob.model_validate(retried.spec).session.mode) == (2, 'resume')
+    with caplog.at_level(logging.WARNING, logger=CORE_LOG):
+        await run(world, retried, 0.8)
+    assert await own_costs(world, task_id) == [(0.8, 0.8)]
+    assert not [r for r in caplog.records if r.name == CORE_LOG and 'its whole total' in r.message]
+
+
+async def test_the_base_reads_a_source_in_each_form_0003_takes(world: World) -> None:
+    """R18, store D8 (review round 4): a source in the forms 0003 takes (the store's session_cases and
+    test_0003_bases_of_a_source_in_another_form) names the same session to session_base, so the bases are the same: a
+    hyphenless resume 0.4, a braced fork in capitals 0.2."""
+    task_id = await world.new_task()
+    s, copy = uuid4(), uuid4()
+
+    def written(job: JobRow, source: str) -> JobRow:
+        return job.model_copy(
+            update={'spec': {**job.spec, 'session': {**job.spec['session'], 'source_session_id': source}}}
+        )
+
+    reporter = session_job(task_id, world.clock(), 'new', s, template='job')
+    hyphenless = written(session_job(task_id, world.clock(), 'resume', s, s, template='job'), s.hex)
+    braced = written(session_job(task_id, world.clock(), 'fork', copy, s, template='job'), '{' + str(s).upper() + '}')
+    await insert_jobs(world, reporter, hyphenless, braced)
+    for job, cost in ((reporter, 1.0), (hyphenless, 1.4), (braced, 1.6)):
+        await run(world, job, cost)
+    assert await own_costs(world, task_id) == [(1.0, 1.0), (1.4, pytest.approx(0.4)), (1.6, pytest.approx(0.2))]
+
+
+async def test_a_base_above_the_total_is_clamped_to_zero(world: World) -> None:
+    """R18, D30: after a failed session upload the next resume restores an older copy, whose total starts below the
+    base: its own cost is 0, not negative, and the task's cost doesn't fall."""
+    task_id, job = await world.submit()
+    await run(world, job, 1.0)
+    before = (await world.task(task_id)).cost_usd
+    await run(world, await resumed(world, task_id), 0.7)
+    assert await own_costs(world, task_id) == [(1.0, 1.0), (0.7, 0.0)]
+    assert (await world.task(task_id)).cost_usd >= before
+
+
+async def started_twice(world: World) -> tuple[UUID, JobRow]:
+    """A resume of a first job's session (total 1.0), started twice (R13)."""
+    task_id, job = await world.submit()
+    await run(world, job, 1.0)
+    second = await resumed(world, task_id)
+    await world.result(world.started(second, worker='w1'))
+    await world.result(world.started(second, worker='w2'))
+    assert (await world.task(task_id)).state == 'waiting'
+    return task_id, second
+
+
+async def test_a_second_run_counts_against_the_same_base(world: World) -> None:
+    """R17, R18: both runs restored the same transcript: the second's own cost is its total less the first's base; the
+    job keeps the first total it reported."""
+    task_id, job = await started_twice(world)
+    await world.result(world.finished(job, cost=1.5))
+    second = world.failed(job, cost_usd=1.8)
+    await world.result(second)
+    assert await world.effect(second) == 'applied'
+    assert await own_costs(world, task_id) == [(1.0, 1.0), (1.5, pytest.approx(0.5 + 0.8))]
+
+
+async def test_a_second_run_after_a_first_final_without_a_cost(world: World) -> None:
+    """R17, R18: a first final message without a cost changes neither cost; the second's total becomes the job's."""
+    task_id, job = await started_twice(world)
+    await world.result(world.failed(job, cost_usd=None))
+    assert await own_costs(world, task_id) == [(1.0, 1.0), (None, None)]
+    await world.result(world.finished(job, cost=1.6))
+    assert await own_costs(world, task_id) == [(1.0, 1.0), (1.6, pytest.approx(0.6))]
+
+
+async def test_i2s_jobs_record_their_own_costs(world: World) -> None:
+    """D30: playbooks I2's eleven jobs, shape 1 to report, as I2 recorded them (each `finished` with its running total):
+    each job's own cost is D30's, $14.37 in all where M3's code recorded $36.47."""
+    task_id = await world.new_task(playbook='software-change', template=None)
+    rows = i2_rows(task_id, world.clock())
+    await insert_jobs(world, *rows)
+    for row, (_, _, total, _) in zip(rows, I2_JOBS, strict=True):
+        await run(world, row, total)
+    found = await own_costs(world, task_id)
+    for (total_found, own_found), (template, _, total, own) in zip(found, I2_JOBS, strict=True):
+        assert (total_found, own_found) == (total, pytest.approx(own, abs=1e-9)), template
+    assert sum(t for t, _ in found if t is not None) == pytest.approx(I2_RECORDED, abs=1e-9)
+    assert sum(o for _, o in found if o is not None) == pytest.approx(I2_OWN, abs=1e-9)
 
 
 async def test_a_session_found_missing_is_passed_over(world: World) -> None:
