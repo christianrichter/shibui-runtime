@@ -109,7 +109,9 @@ Work through every step; don't end your turn before the last one.
 4. Keep the MR's title and description current (`glab mr update`), and record them as they stand afterwards in
    `mr_title` and `mr_description`; `branch` is `{{ branch }}`. None of them names a Linear issue (an ID like
    `GAM-<number>`). Read the MR with `glab mr view`, and change its title and description with `glab mr update`;
-   never `glab api` on the MR: the job's deny list refuses it.
+   never `glab api` on the MR: the job's deny list refuses it. When the round's final checks pass and `questions` is
+   empty, mark the MR ready: `--ready` in the `glab mr update` that keeps it current. When you ask with passing
+   checks, leave the MR as it is.
 5. Choose the round's `outcome`, the first that fits, in this order:
    1. `ask`: a finding is sorted `ask`;
    2. `nothing_to_fix`: no finding is sorted `fix`;

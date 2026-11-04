@@ -76,7 +76,9 @@ src/shibui_runtime/       Python package (src-layout, hatchling)
       config.py           The configuration and the environment Claude Code runs in (R1, R3, R15)
 tests/                    test_factory_*.py; factory_fakes.py (stub claude, fake broker, S3, git); factory_rows.py
                           (rows, a clock); factory_router.py (the router's stub claude); factory_world.py (the
-                          orchestrator's tests' world); factory_http.py (uvicorn on 127.0.0.1:0); fixtures/factory/
+                          orchestrator's tests' world); factory_http.py (uvicorn on 127.0.0.1:0);
+                          factory_api_server.py (the API served in a process of its own, stopped with SIGTERM);
+                          factory_samples.py (software-change's template result samples); fixtures/factory/
 playbooks/                The playbooks (docs/specs/playbooks.md): question, job, software-change, test-flow,
                           test-guards; each playbook.md (front matter, the router's prose) and its templates
 docker/                   Docker support files

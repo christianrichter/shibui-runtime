@@ -291,6 +291,20 @@ async def test_non_zero_exit_after_a_success_finishes(tmp_path: Path) -> None:
     assert isinstance(final(broker), c.JobFinished)
 
 
+async def test_a_success_without_a_total_finishes_without_a_cost(tmp_path: Path) -> None:
+    """R19, contracts D10: a `success` result event without `total_cost_usd` gives a `finished` without a cost, not
+    0.0, which the orchestrator would record as the session's total."""
+    spec = job_spec()
+    sid = spec['session']['session_id']
+    event = result_event(sid)
+    del event['total_cost_usd']
+    code, broker, _, _ = await run(tmp_path, spec, lines=[init_event(sid), event])
+    assert code == EXIT_FINISHED
+    finished = final(broker)
+    assert isinstance(finished, c.JobFinished)
+    assert finished.cost_usd is None
+
+
 async def test_a_failure_sends_failed_and_exits_1(tmp_path: Path) -> None:
     spec = job_spec()
     sid = spec['session']['session_id']

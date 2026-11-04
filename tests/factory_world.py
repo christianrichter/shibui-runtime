@@ -173,7 +173,7 @@ class World:
         return c.JobHeartbeat(**self.ids(job))
 
     def finished(
-        self, job: JobRow, cost: float = 0.01, result: dict[str, Any] | None = None, **kw: Any
+        self, job: JobRow, cost: float | None = 0.01, result: dict[str, Any] | None = None, **kw: Any
     ) -> c.JobFinished:
         return c.JobFinished(
             **self.ids(job, **kw),

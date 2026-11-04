@@ -1365,9 +1365,8 @@ FINAL_STEP = {
             state='the head you push', what='work', failing='fix it, commit, and run them again, still before the push.'
         ),
         'Then push: `git push -u origin {branch}`.',
-        'If you stop instead while a final run still fails, push all the same, then make the MR a draft: open it as one '
-        '(step 6), or, when the branch has its MR already, mark it one (`glab mr update {branch} --draft`); and name '
-        'the failing check in `questions`.',
+        'If you stop instead while a final run still fails, push all the same and name the failing check in '
+        '`questions`; step 5 makes the MR a draft.',
     ],
     'fix': [
         'One commit for the round, with a message that says what it fixes, or none when there is nothing to commit.',
@@ -1388,6 +1387,22 @@ FINAL_STEP = {
         '`checks`.',
     ],
 }
+# the MR step's draft and ready sentences, in order (D21, Christian, !75's review round 6): implement's step 5 holds
+# every draft and ready command, fix's step 4 the ready one
+MR_STEP = {
+    'implement': [
+        'When the job stops (a final check that fails, step 4, or a reason step 6 names), the MR is a draft: create it '
+        'as one (`glab mr create --draft …`), or, when the branch has its MR already, mark it one '
+        '(`glab mr update {branch} --draft`).',
+        'When the work is done (the final checks pass and `questions` is empty) and the branch had its MR already, mark '
+        'it ready: `--ready` in the `glab mr update` that keeps its title and description current.',
+    ],
+    'fix': [
+        "When the round's final checks pass and `questions` is empty, mark the MR ready: `--ready` in the "
+        '`glab mr update` that keeps it current.',
+        'When you ask with passing checks, leave the MR as it is.',
+    ],
+}
 CHECKS_SCHEMA = {
     'implement': "Only the checks the repo's CLAUDE.md names, each run once on the final commit, after it and before "
     'the push: the state of the pushed head. Not earlier runs, nor other commands. A failing one is named in questions '
@@ -1399,18 +1414,21 @@ CHECKS_SCHEMA = {
 
 
 @pytest.mark.parametrize(
-    ('template', 'working', 'final', 'push'),  # the step that runs the checks while working, the one that commits
-    [('implement', 3, 4, 'git push -u origin'), ('fix', 2, 3, 'git push origin')],
+    # the step that runs the checks while working, the one that commits, the MR step, the steps holding `--draft`
+    ('template', 'working', 'final', 'push', 'mr', 'draft'),
+    [('implement', 3, 4, 'git push -u origin', 5, [5]), ('fix', 2, 3, 'git push origin', 4, [3])],
 )
 def test_implement_and_fix_record_only_their_final_checks(
-    books: dict[str, Playbook], template: str, working: int, final: int, push: str
+    books: dict[str, Playbook], template: str, working: int, final: int, push: str, mr: int, draft: list[int]
 ) -> None:
     """R17 (D21): `checks` holds the repo's checks, each run once on the final head (implement's final commit, which
-    it pushes; a fix round's commit, or the branch's head when it has none, which it doesn't push), before any push,
-    not every run while working; a failing final run is fixed before any push (a fix amends only its own, unpushed
-    commit); a job that stops on one pushes once (a fix without a commit pushes nothing), then makes the MR a draft,
-    an existing one with `glab mr update --draft`, and names the failing check in `questions`; the result schemas say
-    exactly that. Each sentence stands once in the whole prompt, in the step that commits, in this order."""
+    it pushes; a fix round's commit, which it pushes, or the branch's head when the round has none, with nothing to
+    push), before any push, not every run while working; a failing final run is fixed before any push (a fix amends
+    only its own, unpushed commit); a job that stops on one pushes once (a fix without a commit pushes nothing), then
+    makes the MR a draft and names the failing check in `questions`; the result schemas say exactly that. Each
+    sentence stands once in the whole prompt, in the step that commits, in this order. implement's draft and ready
+    commands stand in its MR step only, which steps 4 and 6 point to; fix's ready in its MR step, its draft in the
+    step that commits."""
     history = sc(books)
     history.add('shape')
     history.add('plan')
@@ -1432,8 +1450,17 @@ def test_implement_and_fix_record_only_their_final_checks(
     assert f'These runs are for you: step {final} records the final ones.' in steps[working]
     assert '`checks`' not in steps[working]
     assert 'Record every run' not in ' '.join(steps.values())
-    if template == 'implement':  # step 6's stop, for an implement that continues a branch whose MR exists (step 1)
-        assert f'when the branch has its MR already, mark it a draft (`glab mr update {branch} --draft`)' in steps[6]
+    mr_sentences = [s.format(branch=branch) for s in MR_STEP[template]]
+    for sentence in mr_sentences:
+        assert (steps[mr].count(sentence), whole.count(sentence)) == (1, 1), (template, sentence, steps[mr])
+    places = [steps[mr].index(s) for s in mr_sentences]
+    assert places == sorted(places), (template, places)
+    assert [n for n, text in steps.items() if '--draft' in text] == draft
+    assert [n for n, text in steps.items() if '--ready' in text] == [mr]
+    assert whole.count('--ready') == 1
+    if template == 'implement':  # the stops point to the MR step instead of repeating it
+        assert 'step 5 makes the MR a draft.' in steps[4]
+        assert 'step 5 makes it a draft.' in steps[6]
     schema = books['software-change'].templates[template].schema
     assert schema is not None
     assert schema['properties']['checks']['description'] == CHECKS_SCHEMA[template]
@@ -1485,7 +1512,7 @@ def test_the_report_lists_the_rounds_and_the_jobs(books: dict[str, Playbook]) ->
     history.add('review', 'failed', failure_reason='claude_error', failure_detail='no result', reported=False)
     history.add('review', result=review_result('f' * 40, []), cost_usd=0.5)
     prompt = history.render('report').spec.prompt or ''
-    assert f'glab mr note factory/{str(history.task.id)[:8]}' in prompt
+    assert f'glab mr note create factory/{str(history.task.id)[:8]}' in prompt
     assert 'Jobs: 5, $7.25 in all' in prompt
     assert '### Round 1: review' in prompt
     assert 'Fixed:\n  - `src/a.py`: an off-by-one' in prompt
@@ -1554,12 +1581,12 @@ def test_the_report_reads_the_heads_pipeline_once(books: dict[str, Playbook]) ->
     for asked in (
         'with exactly the one command below',
         "Don't change the MR otherwise, and post nothing else.",
-        'Set `posted` to whether `glab mr note` succeeded',
+        'Set `posted` to whether `glab mr note create` succeeded',
         'and `pipeline` as step 1 says.',
         'This is the last step: the command and the note below are its own.',
     ):
         assert asked in step_2, asked
-    assert f'\n```\nglab mr note {branch} --message' in prompt
+    assert f'\n```\nglab mr note create {branch} --message' in prompt
     assert '\nFACTORY_NOTE\n)"\n```\n\nThe note:' in prompt
     assert prompt.count("Don't change the MR otherwise") == 1
 
@@ -1572,6 +1599,8 @@ def test_the_report_without_a_head_runs_no_command(books: dict[str, Playbook]) -
     assert 'glab ci get' not in prompt
     assert 'FACTORY_PIPELINE' not in prompt
     assert prompt.startswith('Post the note below, unchanged, as one note')
+    assert f'\n```\nglab mr note create factory/{str(history.task.id)[:8]} --message' in prompt  # flush left
+    assert 'Set `posted` to whether `glab mr note create` succeeded' in flat(prompt)
     assert 'Set `pipeline` to `none`, and run no other command: no implement or fix job reported a head' in flat(prompt)
     note = prompt.split("## The factory's report\n\n", 1)[1].splitlines()
     assert note[1:3] == ['', 'Pipeline: not read, since no implement or fix job reported a head.']

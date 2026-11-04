@@ -125,10 +125,18 @@
           "type": "integer"
         },
         "cost_usd": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
           "description": "Claude Code's `total_cost_usd`: for a resumed or forked session, the session's running total, earlier runs included.",
-          "minimum": 0,
-          "title": "Cost Usd",
-          "type": "number"
+          "title": "Cost Usd"
         },
         "duration_s": {
           "minimum": 0,
@@ -203,7 +211,6 @@
         "sent_at",
         "result",
         "session_id",
-        "cost_usd",
         "num_turns",
         "duration_s"
       ],

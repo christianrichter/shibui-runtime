@@ -122,6 +122,13 @@ def test_result_messages_by_type() -> None:
         assert adapter.validate_json(message.model_dump_json()) == message
 
 
+def test_a_finished_without_a_cost_keeps_version_1() -> None:
+    """contracts D10: `finished`'s `cost_usd` is optional, default none, as `failed`'s is; `version` 1."""
+    finished = c.JobFinished(**ids(), result={'verdict': 'ok'}, session_id=uuid4(), num_turns=2, duration_s=9)
+    assert (finished.cost_usd, finished.version) == (None, 1)
+    assert TypeAdapter(c.ResultMessage).validate_json(finished.model_dump_json()) == finished
+
+
 def test_failure_reason_is_closed() -> None:
     with pytest.raises(ValidationError):
         c.JobFailed(**ids(), reason='oops', detail='')  # type: ignore[arg-type]

@@ -245,7 +245,7 @@ class JobFinished(_JobMessage):
     type: Literal['finished'] = 'finished'
     result: dict[str, Any] = Field(description="The run's structured_output, valid against the job's result_schema.")
     session_id: UUID
-    cost_usd: float = Field(ge=0, description=_COST_DESCRIPTION)
+    cost_usd: float | None = Field(default=None, ge=0, description=_COST_DESCRIPTION)  # contracts D10
     num_turns: int = Field(ge=0)
     duration_s: float = Field(ge=0)
     artifact_keys: tuple[str, ...] = ()

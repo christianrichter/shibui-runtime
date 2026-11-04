@@ -6,7 +6,7 @@
   with !67 the same day; its draft was checked by a fresh session, its findings fixed). M3's part (D12 on, R24 on, and
   the requirements marked "M3") implemented, Nov 3 2026 (the code with !70 and !71; I11 to I20 and O1 to O3 with !73
   the same day). A job's own cost (D30; R17, R18 and R37 changed) implemented, Nov 4 2026; its hand run with a resume
-  and a fork on Haiku still to be done on the host. A job rendered with its decision's trigger, so that plan resumes its
+  and a fork on Haiku done (I21, Nov 4 2026). A job rendered with its decision's trigger, so that plan resumes its
   session after a reply ([playbooks](playbooks.md) D18; R31 and R33 changed), implemented, Nov 4 2026; its hand run
   with a software-change task on the host still to be done.
 - **Code:** `src/shibui_runtime/factory/orchestrator/` (`python -m shibui_runtime.factory.orchestrator`), and from M3
@@ -192,11 +192,12 @@ M3's decisions:
   | **all** | | **36.4682** | | **14.3730** |
 
   The base is the total of the newest upload of the session the job restores, not of the job it names
-  (`resumes_job_id`): the worker restores its source session's newest upload, a fork's too ([worker](worker.md) R12),
-  so implement 2, which resumes "plan 2's session", restored a transcript that held implement 1 as well. A job that
-  reported the session without a total (a `failed` without a cost) is passed over, and its spend counts as the next
-  job's own. The clamp at 0 covers two cases in which the next resume's total starts below its base, so that job is
-  undercounted instead of costing less than nothing. A failed session upload, which the worker takes as a warning
+  (`resumes_job_id`): the worker restores its source session's newest upload, a fork's too ([worker](worker.md) R12;
+  I21's fork, of `start` while `again` was that session's newest reporter, carried `again`'s total as its base), so
+  implement 2, which resumes "plan 2's session", restored a transcript that held implement 1 as well. A job that
+  reported the session without a total (a final message without a cost) is passed over, and its spend counts as the
+  next job's own. The clamp at 0 covers the cases in which the next resume's total starts below its base, so that job
+  is undercounted instead of costing less than nothing. A failed session upload, which the worker takes as a warning
   ([worker](worker.md) R20) while it still sends the session and its total: the next resume restores an older copy, and
   is undercounted by at most what the failed upload's job spent. And a run the worker killed after its result event
   ([worker](worker.md) R19), as when a background command's notice starts another turn after the result: the next
@@ -205,11 +206,16 @@ M3's decisions:
   and reported 8.9593, plan 2's 3.7110 plus its own 5.2484 (its result's `model_usage_since_last_result`; its token
   counts less its own run's equal plan 2's), so its base was 12.6230 and it was recorded at 0. Why Claude Code leaves a
   killed run's total out was not checked. Both undercounts are accepted, and the base rule stays (Christian, Nov 4
+  2026). A job started twice (R13, R17) keeps its first final message's total as `session_cost_usd`, but S3 holds
+  whichever run uploaded last, so the next resume's own cost is off by the difference between the two runs' spends,
+  in either direction, clamped at 0: an accepted error, and no job of the record was started twice (Christian, Nov 4
   2026). A lost job reports nothing; when it uploaded its transcript first, the next resume's total holds its spend,
   which then counts as that job's own, and the task's cost stays right. A lost job's late result (D5) that arrives
   after a later job resumed the same session counts the lost job's spend twice, once in the later job's own cost and
-  once in its own: that overcount is accepted, and nothing is computed again (Christian, Nov 4 2026). A base that can't
-  be found is 0, which can only overcount.
+  once in its own: that overcount is accepted, and nothing is computed again (Christian, Nov 4 2026). A second run's
+  late cost (R17) overcounts the same way: R19b had counted the run as ended, and the cost arrives after a later job
+  resumed the session from that run's upload, so that run's spend counts twice; that overcount is accepted too
+  (Christian, Nov 4 2026). The base's cases, the fallback through `resumes_job_id` and the 0 included, are R18's.
 
 ## Requirements
 
@@ -348,12 +354,9 @@ M3's decisions:
     cost), except for R29's `resume` retry of a lost attempt 1 that wrote a new session (attempt 2, `resume`, no
     `resumes_job_id`), whose base is 0 by this rule. 0 can only overcount.
 
-  The clamp at 0 covers a failed session upload and a run the worker killed after its result, two undercounts accepted
-  (D30). A lost job reports nothing: when it uploaded its transcript first, its spend counts as the next resume's own;
-  a lost job's late result (D5) that arrives after a later job
-  resumed the same session counts its spend twice, an overcount accepted (D30). A task's cost is the sum of its jobs'
-  own costs, each added with the final message that carries it, the second run's of R17 included, and from M3 of its
-  router calls' costs (R32), each added when its call ends.
+  Every error this rule accepts, the cases the clamp at 0 covers among them, and how a lost job's spend counts, are
+  D30's. A task's cost is the sum of its jobs' own costs, each added with the final message that carries it, the
+  second run's of R17 included, and from M3 of its router calls' costs (R32), each added when its call ends.
 
 ### The sweep
 
@@ -595,11 +598,11 @@ those of the requirements it changes (R7 to R10, R12, R15, R16, R19), which then
   passed over (R8). A job's own cost (R17, R18, D30), the task's the sum of its jobs' own costs and its router calls':
   a new session's equal to its total; a resume's base the newest report of its session, also of another template (an
   implement after another implement resumed plan's session); a fork's base the newest reporter of its source session,
-  the source job while it is that, a later resume of it once there is one; a reporter without a cost passed over; R29's
-  `resume` retry of a fork (the base through `resumes_job_id`) and of a new session (0, no warning); a resume after a
-  job that failed after its upload; no base found (0, a warning naming the job); a base above the total, clamped to 0;
-  R17's second run against the same base, and after a first final message without a cost; I2's eleven jobs, shape 1 to
-  report, giving D30's table.
+  the source job while it is that, a later resume of it once there is one; a reporter without a cost, a `failed` or a
+  `finished` ([contracts](contracts.md) D10), passed over; R29's `resume` retry of a fork (the base through
+  `resumes_job_id`) and of a new session (0, no warning); a resume after a job that failed after its upload; no base
+  found (0, a warning naming the job); a base above the total, clamped to 0; R17's second run against the same base, and
+  after a first final message without a cost; I2's eleven jobs, shape 1 to report, giving D30's table.
 - **A3** The sweep: a lease that runs out gives `lost` and a failed task; heartbeats in time keep the job running; the
   unpublished jobs go out at start and in the sweep; an unconfirmed publish stays unpublished; the fresh lease at start
   (R1) and after a broker or database outage, with no sweep meanwhile and the sweep back without any message arriving
@@ -710,6 +713,13 @@ time with their evidence (M2's lesson: a claim whose output is only in a transcr
   reply` resumes it; `srt submit --template` with M1's I1 job runs it through `job` to `done`.
 
 About $1 to $3 in all; GAM-214's first acceptance line is [playbooks](playbooks.md) I2.
+
+D30's, by hand on the host:
+
+- **I21** A resume and a fork on Haiku, in task d5adf8f7, with a host-only `cost-check` playbook: `start` (new)
+  0.007463; `again`, a resume, own 0.000863 of 0.008326; `fork`, of `start` while `again` was the session's newest
+  reporter, own 0.000469 of 0.008795. Each equals the run's own cost in its result event
+  (`model_usage_since_last_result`), and the fork's base was `again`'s total, as R18 says.
 
 ## Stops
 

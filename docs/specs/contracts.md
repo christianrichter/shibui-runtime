@@ -4,7 +4,7 @@
 - **Status:** implemented, Nov 2 2026: `contracts.py`, written with the specs (!60, Nov 1 2026) and extended by M1's
   worker (!62) and M2's specs (!65), used by M1's and M2's integration runs (!63, !67); the draft of Nov 2 was checked
   by a fresh session the same day, its findings fixed. M3's D7 to D9 (Nov 3 2026) implemented the same day: in
-  `contracts.py` with !70, used by the integration runs of !73.
+  `contracts.py` with !70, used by the integration runs of !73. D10 implemented, Nov 4 2026.
 - **Code:** `src/shibui_runtime/factory/contracts.py` (the fields, the names, the queue arguments, the AMQP
   properties), [schemas/](schemas/) (the JSON Schemas generated from it with `make schemas`;
   `tests/test_factory_contracts.py` fails when they are stale).
@@ -41,6 +41,12 @@ can't express: how messages move, when they are acknowledged, how they may chang
 - **D9** (M3) `ToolPolicy` gains `credentials`, optional, default `true`: `false` runs the job without the GitLab and
   GitHub tokens ([worker](worker.md) D22, R32). An added optional field: `version` 1, nothing else (R9) (Christian, Nov
   3 2026, for the review job, after the spec check found that a job with Bash and the tokens gets past any deny list).
+- **D10** `JobFinished`'s `cost_usd` becomes optional, default none, as `JobFailed`'s is: a `success` result event
+  without `total_cost_usd` gave a `finished` with 0.0, which the orchestrator recorded as the session's total. A field
+  made optional is more than an added one, so, as D7 asks, its consumer, the orchestrator, takes it before any worker
+  sends it: it already takes a final message without a cost ([orchestrator](orchestrator.md) R18), and both change in
+  the same MR and run on the same image. It keeps `version` 1, and a float still validates, so messages already queued
+  are unaffected (Christian, Nov 4 2026).
 
 ## Requirements
 

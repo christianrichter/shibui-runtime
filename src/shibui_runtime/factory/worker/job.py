@@ -359,7 +359,7 @@ class JobRun:
                     **job_ids(self.job),
                     result=outcome.result,
                     session_id=session_id,
-                    cost_usd=cost or 0.0,
+                    cost_usd=cost,  # R19, contracts D10: none when the result event has no total
                     num_turns=max(0, int(result_event.get('num_turns') or 0)),
                     duration_s=max(0.0, float(duration_ms) / 1000) if isinstance(duration_ms, int | float) else 0.0,
                     artifact_keys=tuple(keys),

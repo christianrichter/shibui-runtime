@@ -3,7 +3,8 @@
 - **Milestone:** M2, Linear GAM-213; M3 (playbooks, decisions, `srt replay`), GAM-214.
 - **Status:** implemented, Nov 2 2026 (the code with !66; R2's `srt show` of a failed job fixed, I1 to I3 and O1 with
   !67 the same day). The draft of that day was checked by a fresh session, its findings fixed. M3's part (D9, D10, R12,
-  and the requirements marked "M3") implemented, Nov 3 2026 (the code with !71; I4 with !73 the same day).
+  and the requirements marked "M3") implemented, Nov 3 2026 (the code with !71; I4 with !73 the same day). The TUI's
+  workers and its poll kept off its panes once it shuts down (R6, A3), Nov 4 2026.
 - **Code:** `src/shibui_runtime/factory/client/`: `srt` (the console script in `pyproject.toml`), the TUI, whose input
   widget and display helpers are ported from `945bbc7:src/shibui_runtime/client/tui/` (`widgets.py`, `format.py`), and
   the default template (M2; the `question` playbook replaces it in M3). They replace the dev tool,
@@ -112,7 +113,8 @@ both are HTTP and SSE clients of the API and run on the host. They replace M1's 
 - **R6** The table comes from `GET /tasks` every 5 seconds (D4). The selected task's stream (`GET /tasks/{id}/events`)
   opens when it is selected and closes when another one is. A dropped stream, one that never opened, or an answer of
   500 or above is opened again after 2 seconds, as R2's `follow` opens a dropped one. While its task is selected, the
-  TUI's stream doesn't end at a final state; only the API's refusal (404: no such task) ends it.
+  TUI's stream doesn't end at a final state; only the API's refusal (404: no such task) ends it. Quitting closes the
+  stream, and no worker or poll writes to a pane once the TUI shuts down.
 - **R7** (M3) The input: `#<repo> <prompt>` starts a task of the API's default playbook (the TUI names none),
   `#<repo>/<playbook> <prompt>` one of that playbook (`#runtime/software-change …`); other text replies to the selected
   task; `/approve [<text>]`, its other name `/go [<text>]`, `/reject [<text>]`, `/cancel [<reason>]` and `/help`. The
@@ -177,7 +179,9 @@ Offline, in CI, with a fake API (httpx's mock transport):
   job, ends with 1 on a refused reply and with 4 after 30 seconds without either; after a dropped connection it
   reconnects and prints the new `state`.
 - **A3** The TUI: the ported helpers and widget; the input's parsing (`#<repo>`, the slash commands); the table from a
-  `GET /tasks` answer (Textual's test pilot, offline).
+  `GET /tasks` answer (Textual's test pilot, offline); once the TUI has stopped, a `state` from the stream, the detail,
+  a notice and the table's and the footer's polls write to no pane and raise nothing (R6,
+  `test_nothing_writes_to_a_pane_once_the_tui_has_stopped`).
 - **A4** The default template validates as [api](api.md) R4's template. M3: replaced by the `question` playbook's
   checks ([playbooks](playbooks.md) A1).
 - **A5** (M3) `submit`'s requests per playbook, with none (no `playbook` sent) and with `--template`; `--playbook` with
