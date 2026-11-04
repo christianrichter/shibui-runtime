@@ -8,7 +8,8 @@
   the same day). A job's own cost (D30; R17, R18 and R37 changed) implemented, Nov 4 2026; its hand run with a resume
   and a fork on Haiku done (I21, Nov 4 2026). A job rendered with its decision's trigger, so that plan resumes its
   session after a reply ([playbooks](playbooks.md) D18; R31 and R33 changed), implemented, Nov 4 2026; its hand run
-  with a software-change task on the host still to be done.
+  with a software-change task on the host still to be done. The router's input holding the task's text once, its
+  first prompt cut (D31; R31 and D27 changed), implemented, Nov 4 2026.
 - **Code:** `src/shibui_runtime/factory/orchestrator/` (`python -m shibui_runtime.factory.orchestrator`), and from M3
   `src/shibui_runtime/factory/router/` (the router's call, its prompt's frame, the guards; shared with `srt replay`).
   The store: [store.md](store.md); the contracts: [contracts.md](contracts.md); the worker: [worker.md](worker.md); the
@@ -153,7 +154,8 @@ M3's decisions:
   `source_job`; each earlier decision its trigger (a reply's or a rejection's text cut to 200 characters) and the job
   it started, so that after a `research` or an `ask` the router finds the trigger that led to it (MR A's review, round
   6, P4). The messages leave out those the factory refused, as the rendering does ([playbooks](playbooks.md) D16): they
-  changed nothing (taken while implementing, by the implementing session, Nov 3 2026).
+  changed nothing (taken while implementing, by the implementing session, Nov 3 2026). The task's first prompt, when
+  it is cut, carries `cut` too (D31).
 - **D28** The pin's credential (R39, R40): `git -c credential.helper= -c credential.helper=<a shell function that
   prints the token from git's environment> ls-remote <url> refs/heads/master`, with `HOME`, `PATH` and `GITHUB_TOKEN` as
   its environment: the token is in no command line, a URL with it never reaches an error, and every error is redacted
@@ -216,6 +218,29 @@ M3's decisions:
   late cost (R17) overcounts the same way: R19b had counted the run as ended, and the cost arrives after a later job
   resumed the session from that run's upload, so that run's spend counts twice; that overcount is accepted too
   (Christian, Nov 4 2026). The base's cases, the fallback through `resumes_job_id` and the 0 included, are R18's.
+- **D31** The router's input holds the task's text once (Christian, Nov 4 2026). The task's first message of kind
+  `prompt`, when its text is longer than 2,000 characters, shows its first 2,000 characters as `text`, and a field of
+  its own, `cut`, says so, with the text's full length, and that the task's spec holds the task: `the first 2,000 of
+  13,738 characters; the task's spec (task.spec) holds the task`. The note is not appended to `text`, so R31's
+  500-character step cuts only the text and the note survives. A prompt of 2,000 characters or fewer is unchanged and
+  has no `cut`; every other message, Christian's replies included, stays whole. Until a `spec_field` sets a spec, the
+  spec is that prompt ([playbooks](playbooks.md) D5), so the input held the prompt twice verbatim; once shape has
+  written the spec from it, the spec holds the task. The largest inputs of the factory's runs: 8f5d10db
+  ([playbooks](playbooks.md) I2) 69,042 characters, 80ce1032 96,074, 9605a937 91,322 and f05e585f 86,984, against
+  the cap of 100,000. 9605a937's largest input:
+
+  | Part | Characters |
+  |---|---|
+  | Messages | 31,583 (its prompt 13,738) |
+  | Spec | 18,072, written by shape from that prompt |
+  | History | 19,265 |
+  | Earlier decisions | 11,507 |
+  | Playbook | 10,281 |
+
+  The cap and R31's cutting steps and their order stay, and so does the frame (`router/prompt.md`). The cut is the
+  router's input's only: a job's rendering context still gets every message whole ([playbooks](playbooks.md) R7).
+  The cut is idempotent (a message that has `cut` is left as it is), and `srt replay` applies it to a stored input
+  before R31's cap, so a decision stored before this cut shows it too ([clients](clients.md) R12).
 
 ## Requirements
 
@@ -452,7 +477,8 @@ M3's decisions:
     reported a session, `created_at` (D27) and, of its result, its template's `router_fields`; the newest job's whole
     result;
   - the messages, oldest first, but those refused (D27): kind, text, source, `approved`, the job an approval, a
-    rejection or a question approves (`approves_job_id`), and `created_at`;
+    rejection or a question approves (`approves_job_id`), and `created_at`; the task's first `prompt` message, when its
+    text is longer than 2,000 characters, shows its first 2,000 characters, with `cut` saying so (D31);
   - the earlier decisions, oldest first: action, template, reason, verdict, and (D27) the trigger and the job it
     started;
   - the trigger: a result names its job by ID (its result is the history's newest, not repeated) and its failure if
@@ -645,7 +671,10 @@ returns a decision a test sets, as the worker's tests stub Claude Code) and `git
   a `failed` with the reason `cancelled` changes nothing more.
 - **A12** R36 and R37: `GAM-12`, `gam-12-fix`, `fix_gam-12` and `gam-12_fix` in each of `mr_fields` refused, `UTF-8`,
   `SHA-256` and `XGAM-12` not; a job's budget the smaller value; R31's cap, its shrinking order, and an input that can't
-  be shrunk enough as a failed call; R35's second input near the cap, shrunk by R31's steps as a whole.
+  be shrunk enough as a failed call; R35's second input near the cap, shrunk by R31's steps as a whole. D31: a long
+  first prompt cut to 2,000 characters with its `cut`, the spec and the replies whole; a prompt of 2,000 or fewer
+  unchanged, without `cut`; the cut idempotent; R31's 500-character step keeps `cut`; an input like 9605a937's (a
+  13,738-character prompt, an 18,072-character spec) about 11,700 characters shorter.
 - **A13** R32's command line and environment, exactly (`HOME` a temporary directory holding only `.claude.json`), and
   its timeout; the lease extension by a decision's and a pin's hold (R30, R39), and R19b's clock moved with it; R32's
   output as one object and as an array; R39 with a stub `git`: the pin, the job specs' `workspace`, a failure's question

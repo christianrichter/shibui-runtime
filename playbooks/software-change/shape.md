@@ -8,7 +8,9 @@ effort: high
 tools:
   permission_mode: default
   disallowed_tools: [Edit, Write, NotebookEdit]
-  allowed_tools: ['Bash(git log *)', 'Bash(git show *)', 'Bash(git diff *)', 'Bash(ls *)']
+  allowed_tools:
+    ['Bash(git log *)', 'Bash(git show *)', 'Bash(git diff *)', 'Bash(ls *)', 'Bash(grep *)', 'Bash(head *)',
+     'Bash(tail *)', 'Bash(wc *)']
 limits:
   timeout_s: 3600
   max_turns: 100
@@ -16,7 +18,7 @@ router_fields: [ready, open_questions]
 user_field: reply
 spec_field: spec
 ---
-{#- playbooks R16, R17: shape. A resumed session has seen the conversation; a new one gets all of it. -#}
+{#- playbooks R16, R17, D24: shape. A resumed session has seen the conversation; a new one gets all of it. -#}
 {%- set resumed = jobs | selectattr('reported_session_id', 'equalto', job.session_id) | list | length > 0 -%}
 {%- set said = messages | selectattr('kind', 'in', ['prompt', 'reply', 'approval']) | list -%}
 {%- if resumed -%}
@@ -46,8 +48,10 @@ The conversation so far, oldest first:
 
 Work through these steps; don't end your turn before the last one.
 
-Read files with Read, Grep and Glob, which need no permission. Bash runs only `git log`, `git show`, `git diff` and
-`ls`, in this checkout (no `git -C`); any other command is refused, since nobody answers a permission prompt.
+Read files with Read, Grep and Glob, which need no permission. Bash runs only `git log`, `git show`, `git diff`, `ls`,
+`grep`, `head`, `tail` and `wc`, in this checkout (no `git -C`): one command per Bash call, or a pipe of these
+commands. A `;`, a `&&`, a loop, a `cd` or a variable assignment makes the whole call refused, and so does any other
+command, since nobody answers a permission prompt. To search for many patterns, use the Grep tool once per pattern.
 
 1. Read what the task touches: the repo's CLAUDE.md, the docs and the code it concerns, the tests next to it.
 2. Write the spec in these sections, each settled as far as the conversation has settled it:

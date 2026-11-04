@@ -882,7 +882,40 @@ def test_the_reply_rules_follow_the_tasks_phase(books: dict[str, Playbook]) -> N
     ) in caps
     for template, limit in limits.per_template.items():
         assert re.search(rf'(?<![\w-]){template} {limit}(?!\d)', caps), template
-    assert "At shape's or plan's limit, when the newest job of that template finished and Christian hasn't" in caps
+    assert "At shape's or plan's limit, when the newest job of that template finished, Christian hasn't" in caps
+
+
+APPROVAL_CONDITIONS = {
+    '2': (
+        'After a `shape` job finished: when it is `ready` and has no `open_questions`, and an approval rule '
+        '(`playbook.approvals`) names `shape` as its `after`, `ask_user` whether Christian approves the spec (say that '
+        "`/go` approves it and a reply changes it), with that `shape` job's ID as `approve_job`; when it is `ready` "
+        'and has no `open_questions` but no approval rule names `shape` as its `after`, `start_job plan`; otherwise '
+        '`ask_user` with what it asks (its `reply` follows your question).'
+    ),
+    '3': (
+        'After a `plan` job finished: with `questions`, `ask_user` them; without, when an approval rule '
+        '(`playbook.approvals`) names `plan` as its `after`, `ask_user` whether Christian approves the plan, with that '
+        "`plan` job's ID as `approve_job`, and when none does, `start_job implement`."
+    ),
+    '7': (
+        "At shape's or plan's limit, when the newest job of that template finished, Christian hasn't approved it, and "
+        'an approval rule names that template as its `after`, ask whether he approves it instead, with its ID as '
+        '`approve_job`, since no new one can start; without such a rule, ask what remains, as for the other templates.'
+    ),
+}
+
+
+def test_the_approvals_decide_when_the_router_asks_for_one(books: dict[str, Playbook]) -> None:
+    """R18 (D23): rules 2, 3 and 7 ask for an approval only when an approval rule of the front matter names the
+    template as its `after`; without one, rules 2 and 3 start the next phase and rule 7 asks what remains."""
+    flat_prose = ' '.join(books['software-change'].prose.split())
+    for rule, sentence in APPROVAL_CONDITIONS.items():
+        following = str(int(rule) + 1)
+        section = flat_prose.split(f'## {rule}.', 1)[1].split(f'## {following}.', 1)[0]
+        assert sentence in section, rule
+        assert flat_prose.count(sentence) == 1, rule
+    assert 'without, `ask_user` whether Christian approves the plan' not in flat_prose  # the unconditional ask
 
 
 def test_no_playbook_names_a_linear_issue() -> None:
@@ -950,6 +983,13 @@ READ_ONLY = c.ToolPolicy(
     disallowed_tools=('Edit', 'Write', 'NotebookEdit'),
     allowed_tools=('Bash(git log *)', 'Bash(git show *)', 'Bash(git diff *)', 'Bash(ls *)'),
 )
+SHAPE_PLAN = c.ToolPolicy(  # read-only plus (D24)
+    disallowed_tools=('Edit', 'Write', 'NotebookEdit'),
+    allowed_tools=(
+        'Bash(git log *)', 'Bash(git show *)', 'Bash(git diff *)', 'Bash(ls *)', 'Bash(grep *)', 'Bash(head *)',
+        'Bash(tail *)', 'Bash(wc *)',
+    ),
+)  # fmt: skip
 FULL = c.ToolPolicy(
     permission_mode='acceptEdits',
     allowed_tools=('Bash',),
@@ -976,8 +1016,8 @@ NONE = c.ToolPolicy(
 )  # fmt: skip
 R16 = {
     # template: (phase, session, retry, model, effort, tools, timeout_s, max_turns)
-    'shape': ('shape', {'resume': ['shape']}, 'resume', 'claude-opus-5-5', 'high', READ_ONLY, 3600, 100),
-    'plan': ('plan', {'resume': ['plan'], 'on': ['reply']}, 'fresh', 'claude-opus-5-5', 'xhigh', READ_ONLY, 3600, 150),
+    'shape': ('shape', {'resume': ['shape']}, 'resume', 'claude-opus-5-5', 'high', SHAPE_PLAN, 3600, 100),
+    'plan': ('plan', {'resume': ['plan'], 'on': ['reply']}, 'fresh', 'claude-opus-5-5', 'xhigh', SHAPE_PLAN, 3600, 150),
     'implement': ('implement', {'resume': ['plan']}, 'resume', 'claude-opus-5-5', 'xhigh', FULL, 10800, 400),
     'review': ('review', 'new', 'fresh', 'claude-opus-5-5', 'medium', REVIEW, 3600, 100),
     'fix': ('review', {'resume': ['implement', 'fix']}, 'resume', 'claude-opus-5-5', 'xhigh', FULL, 10800, 400),
@@ -1466,6 +1506,35 @@ def test_implement_and_fix_record_only_their_final_checks(
     assert schema['properties']['checks']['description'] == CHECKS_SCHEMA[template]
 
 
+SCRATCH = (
+    "Scratch files (a script, a draft of the MR's description) go under `local_state/` in this checkout, which every "
+    "target repo's `.gitignore` ignores (a workspace rule), so they are never committed. Never under `/tmp`, which "
+    "your Read and Write can't reach (the permission mode `acceptEdits` covers only this checkout): Bash can write there, "
+    "but Read and Write then can't."
+)
+
+
+@pytest.mark.parametrize('template', ['implement', 'fix'])
+@pytest.mark.parametrize('resumed', [True, False])
+def test_implement_and_fix_keep_scratch_files_in_the_clone(
+    books: dict[str, Playbook], template: str, resumed: bool
+) -> None:
+    """R17 (D25): the scratch line once, in the part the new and the resumed prompts share; implement's list of the
+    host's rules no longer names `local_state/`."""
+    history = sc(books)
+    history.add('shape')
+    history.add('plan', reported=resumed or template == 'fix')
+    if template == 'fix':
+        history.add('implement', reported=resumed)
+        history.add('review')
+    job = history.render(template)
+    prompt = flat(job.spec.prompt)
+    assert (job.resumes_job_id is not None, prompt.count(SCRATCH)) == (resumed, 1)
+    if template == 'implement':
+        assert '(worktrees, the submit skill, memory)' in prompt
+        assert '(worktrees, `local_state/`' not in prompt
+
+
 @pytest.mark.parametrize('template', ['shape', 'plan', 'implement', 'review', 'fix', 'report'])
 def test_many_step_prompts_say_not_to_end_the_turn_early(books: dict[str, Playbook], template: str) -> None:
     """D6."""
@@ -1625,9 +1694,13 @@ def flat(text: str | None) -> str:
 
 REFERENCE = "## For a session that doesn't hold them already: the spec and the plan being revised"
 READ_LINE = (
-    'Read files with Read, Grep and Glob, which need no permission. Bash runs only `git log`, `git show`, `git diff` '
-    'and `ls`, in this checkout (no `git -C`); any other command is refused'
+    'Read files with Read, Grep and Glob, which need no permission. Bash runs only `git log`, `git show`, `git diff`, '
+    '`ls`, `grep`, `head`, `tail` and `wc`, in this checkout (no `git -C`): one command per Bash call, or a pipe of '
+    'these commands. A `;`, a `&&`, a loop, a `cd` or a variable assignment makes the whole call refused, and so does '
+    'any other command, since nobody answers a permission prompt. To search for many patterns, use the Grep tool once '
+    'per pattern.'
 )
+OLD_READ_LINE = 'Bash runs only `git log`, `git show`, `git diff` and `ls`'  # D20's, before D24
 
 
 def test_the_resumed_plan_prompt_revises_the_plan_to_the_newest_reply(books: dict[str, Playbook]) -> None:
@@ -1683,7 +1756,8 @@ def test_a_resumed_plan_after_a_failed_one_names_its_reason_and_holds_the_spec_a
 
 
 def test_shape_and_plan_say_how_to_read_new_and_resumed(books: dict[str, Playbook]) -> None:
-    """R17 (D20): the tools line once, in the part the new and the resumed render share."""
+    """R17 (D20, D24): the tools line once, in the part the new and the resumed render share: the eight commands and
+    what makes a Bash call refused; D20's line is gone."""
     history = sc(books)
     new_shape = history.render('shape')
     shape = history.add('shape')
@@ -1696,6 +1770,7 @@ def test_shape_and_plan_say_how_to_read_new_and_resumed(books: dict[str, Playboo
     resumed_plan = history.render('plan', trigger='reply')
     for job, resumed in ((new_shape, False), (resumed_shape, True), (new_plan, False), (resumed_plan, True)):
         assert (job.resumes_job_id is not None, flat(job.spec.prompt).count(READ_LINE)) == (resumed, 1), job.template
+        assert OLD_READ_LINE not in flat(job.spec.prompt), job.template
     assert REFERENCE not in (new_plan.spec.prompt or '')
 
 

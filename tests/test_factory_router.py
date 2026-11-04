@@ -4,6 +4,7 @@ them is in test_factory_orchestrator_m3.py."""
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import os
@@ -39,8 +40,11 @@ from shibui_runtime.factory.router.guards import mr_verdict
 from shibui_runtime.factory.router.guards import mr_violations
 from shibui_runtime.factory.router.input import FRAME_PATH
 from shibui_runtime.factory.router.input import INPUT_CAP
+from shibui_runtime.factory.router.input import PROMPT_CUT
 from shibui_runtime.factory.router.input import TOO_LONG
 from shibui_runtime.factory.router.input import build_input
+from shibui_runtime.factory.router.input import cut_note
+from shibui_runtime.factory.router.input import cut_prompt
 from shibui_runtime.factory.router.input import frame_version
 from shibui_runtime.factory.router.input import playbook_part
 from shibui_runtime.factory.router.input import prompt
@@ -179,6 +183,8 @@ def test_the_input_holds_what_r31_names(books: dict[str, Playbook]) -> None:
     assert (newest['failure_reason'], newest['reported_session']) == ('max_turns', False)
     assert [m['text'] for m in data['messages']] == ['Make srt session pull fail cleanly.', 'Approve?', 'go']
     assert data['messages'][1]['approves_job_id'] == str(jobs[0].id)
+    for message in data['messages']:  # R31, D27; a short prompt has no `cut` (D31)
+        assert set(message) == {'kind', 'text', 'source', 'approved', 'approves_job_id', 'created_at'}
     assert data['trigger'] == {
         'kind': 'failed',
         'job_id': str(jobs[1].id),
@@ -244,6 +250,91 @@ def test_an_earlier_decision_carries_its_trigger_and_its_job(books: dict[str, Pl
             'job_id': str(research.id),
         }
     ]
+
+
+MESSAGE_KEYS = {'kind', 'text', 'source', 'approved', 'approves_job_id', 'created_at'}
+
+
+def prompted(books: dict[str, Playbook], prompt_text: str, spec: str | None, reply: str = 'r') -> dict[str, Any]:
+    """An input whose task's first message is `prompt_text`, with `spec` as the task's spec and a reply after it."""
+    clock = Clock()
+    task = task_row(clock(), playbook='software-change', template=None, spec=spec)
+    messages = [
+        message_row(task.id, clock(), kind='prompt', text=prompt_text),
+        message_row(task.id, clock(), kind='reply', text=reply),
+    ]
+    trigger = {'kind': 'message', 'message_id': str(messages[-1].id)}
+    return build_input(
+        books['software-change'], task=task, jobs=[], messages=messages, decisions=[], trigger=trigger, mr_guard=None
+    )
+
+
+def test_a_long_prompt_is_cut_with_a_note(books: dict[str, Playbook]) -> None:
+    """R31, D31: the task's first prompt shows its first 2,000 characters, with `cut` naming its length and the spec;
+    the spec and the replies stay whole. Before a spec exists, the spec is the whole prompt (playbooks D5)."""
+    long = ''.join(chr(ord('a') + i % 26) for i in range(5_000))
+    data = prompted(books, long, 's' * 30_000, reply='x' * 3_000)
+    first, reply = data['messages']
+    assert first['text'] == long[:PROMPT_CUT] == long[:2_000]
+    assert first['cut'] == "the first 2,000 of 5,000 characters; the task's spec (task.spec) holds the task"
+    assert set(first) == MESSAGE_KEYS | {'cut'}
+    assert (reply['text'], set(reply)) == ('x' * 3_000, MESSAGE_KEYS)
+    assert data['task']['spec'] == 's' * 30_000
+    unshaped = prompted(books, long, None)
+    assert unshaped['task']['spec'] == long  # D5: the first message, whole
+    assert unshaped['messages'][0]['text'] == long[:2_000]
+    assert cut_note(13_738) == "the first 2,000 of 13,738 characters; the task's spec (task.spec) holds the task"
+
+
+@pytest.mark.parametrize('length', [10, 2_000])
+def test_a_short_prompt_is_unchanged(books: dict[str, Playbook], length: int) -> None:
+    """D31: a prompt of 2,000 characters or fewer is as it stands, without `cut`."""
+    first = prompted(books, 'p' * length, 'S')['messages'][0]
+    assert (first['text'], set(first)) == ('p' * length, MESSAGE_KEYS)
+
+
+def test_the_prompts_cut_is_idempotent() -> None:
+    """D31: a message that has `cut` already is left as it is (`srt replay` cuts stored inputs again, clients R12);
+    only the first prompt is cut, and the list given is not changed."""
+    messages = [
+        {'kind': 'reply', 'text': 'r' * 3_000},
+        {'kind': 'prompt', 'text': 'p' * 3_000},
+        {'kind': 'prompt', 'text': 'q' * 3_000},
+    ]
+    before = [dict(m) for m in messages]
+    once = cut_prompt(messages)
+    assert messages == before
+    assert [len(m['text']) for m in once] == [3_000, 2_000, 3_000]
+    assert ['cut' in m for m in once] == [False, True, False]
+    assert cut_prompt(once) == once
+    marked = [{'kind': 'prompt', 'text': 'p' * 3_000, 'cut': 'a note'}]
+    assert cut_prompt(marked) == marked
+    assert cut_prompt([]) == []
+
+
+def test_r31s_message_step_keeps_the_cut() -> None:
+    """D31: R31's 500-character step cuts the prompt's text, not its note."""
+    data = big_input(results=1_000, messages=6_000, decisions=3_000, newest=40_000)
+    data['messages'] = cut_prompt([{'kind': 'prompt', 'text': 'p' * 13_738}, *data['messages']])
+    note = data['messages'][0]['cut']
+    sent, failure = shrink(data)
+    assert failure is None
+    assert 'the messages, cut to their first 500 characters, oldest first' in sent['shrunk']
+    assert len(sent['messages'][0]['text']) == 500
+    assert sent['messages'][0]['cut'] == note
+
+
+def test_a_task_like_9605a937s_input_is_about_11_700_characters_shorter(books: dict[str, Playbook]) -> None:
+    """D31: 9605a937's largest input held its 13,738-character prompt and its 18,072-character spec, both whole; cut,
+    the prompt saves its last 11,738 characters less the note."""
+    data = prompted(books, 'p' * 13_738, 's' * 18_072)
+    whole = copy.deepcopy(data)
+    whole['messages'][0]['text'] = 'p' * 13_738
+    del whole['messages'][0]['cut']
+    saving = len(serialize(whole)) - len(serialize(data))
+    note = cut_note(13_738)
+    assert 11_738 - len(note) - 20 < saving < 11_738
+    assert len(data['task']['spec']) == 18_072
 
 
 def big_input(results: int = 0, messages: int = 0, decisions: int = 0, newest: int = 0) -> dict[str, Any]:
@@ -564,6 +655,33 @@ def test_guard_4_the_approvals(books: dict[str, Playbook]) -> None:
         'approval: plan needs an approved shape job: there is none'
     )
     assert check_approval(Decision(action='fail', reason='r'), book, [], []).ok
+
+
+def test_guard_4_follows_the_playbooks_approval_rules(books: dict[str, Playbook], tmp_path: Path) -> None:
+    """playbooks D23: a copy of software-change without `{before: implement, after: plan}` starts an implement after
+    a finished plan nobody approved; software-change's own approvals refuse it, as guard 4 always did."""
+    import shutil
+
+    folder = tmp_path / 'software-change'
+    shutil.copytree(ROOT / 'playbooks' / 'software-change', folder)
+    playbook_md = folder / 'playbook.md'
+    rule = '  - {before: implement, after: plan}\n'
+    assert rule in playbook_md.read_text()
+    playbook_md.write_text(playbook_md.read_text().replace(rule, ''))
+    variant = load_playbooks(tmp_path)['software-change']
+    assert [(a.before, a.after) for a in variant.front.approvals] == [('plan', 'shape'), ('fix', 'plan')]
+    clock = Clock()
+    task = task_row(clock(), playbook='software-change', template=None)
+    jobs = [
+        job_row(task.id, clock(), template='shape', state='finished'),
+        job_row(task.id, clock(), template='plan', state='finished'),
+    ]
+    implement = Decision(action='start_job', reason='r', template='implement')
+    assert check_approval(implement, variant, jobs, []).ok
+    own = check_approval(implement, books['software-change'], jobs, [])
+    assert (own.guard, own.approval_after) == ('approval', 'plan')
+    fix = check_approval(implement.model_copy(update={'template': 'fix'}), variant, jobs, [])
+    assert (fix.guard, fix.approval_after) == ('approval', 'plan')  # the rules that stand still hold
 
 
 @pytest.mark.parametrize('text', ['GAM-12', 'gam-12-fix', 'fix_gam-12', 'gam-12_fix', 'Fix (Gam-7) now'])

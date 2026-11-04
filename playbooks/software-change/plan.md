@@ -8,16 +8,18 @@ effort: xhigh
 tools:
   permission_mode: default
   disallowed_tools: [Edit, Write, NotebookEdit]
-  allowed_tools: ['Bash(git log *)', 'Bash(git show *)', 'Bash(git diff *)', 'Bash(ls *)']
+  allowed_tools:
+    ['Bash(git log *)', 'Bash(git show *)', 'Bash(git diff *)', 'Bash(ls *)', 'Bash(grep *)', 'Bash(head *)',
+     'Bash(tail *)', 'Bash(wc *)']
 limits:
   timeout_s: 3600
   max_turns: 150
 router_fields: [questions]
 user_field: summary
 ---
-{#- playbooks R16, R17: plan. A new session gets the spec and the earlier plan. A session resumed after a reply (D18)
-    gets Christian's reply first, and last the spec and the plan it revises, for a session that doesn't hold them: a
-    lost resumed plan's retry runs this prompt in a new session (orchestrator R29). -#}
+{#- playbooks R16, R17, D24: plan. A new session gets the spec and the earlier plan. A session resumed after a reply
+    (D18) gets Christian's reply first, and last the spec and the plan it revises, for a session that doesn't hold
+    them: a lost resumed plan's retry runs this prompt in a new session (orchestrator R29). -#}
 {%- set resumed = jobs | selectattr('reported_session_id', 'equalto', job.session_id) | list | length > 0 -%}
 {%- set plans = jobs | selectattr('template', 'equalto', 'plan') | selectattr('state', 'equalto', 'finished') | list -%}
 {%- if resumed -%}
@@ -64,8 +66,10 @@ Christian's newest answer:
 
 Work through these steps; don't end your turn before the last one.
 
-Read files with Read, Grep and Glob, which need no permission. Bash runs only `git log`, `git show`, `git diff` and
-`ls`, in this checkout (no `git -C`); any other command is refused, since nobody answers a permission prompt.
+Read files with Read, Grep and Glob, which need no permission. Bash runs only `git log`, `git show`, `git diff`, `ls`,
+`grep`, `head`, `tail` and `wc`, in this checkout (no `git -C`): one command per Bash call, or a pipe of these
+commands. A `;`, a `&&`, a loop, a `cd` or a variable assignment makes the whole call refused, and so does any other
+command, since nobody answers a permission prompt. To search for many patterns, use the Grep tool once per pattern.
 
 1. Read the repo where the spec touches it: its CLAUDE.md (the commands, the conventions, the checks), the code, the
    tests, the docs.

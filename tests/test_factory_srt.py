@@ -1025,6 +1025,38 @@ async def test_replay_computes_left_from_the_playbook_and_applies_the_cap(
     ) in out
 
 
+async def test_replay_cuts_a_stored_prompt_before_it_shrinks_it(
+    fake: FakeApi, router: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R12 (orchestrator R31, D31): a stored input whose first prompt is whole is sent with the prompt cut to 2,000
+    characters and its `cut`; above the cap, R31's 500-character step cuts the text of the prompt cut before, so its
+    `cut` stays (a cut after the shrink would find 500 characters and add none)."""
+    import copy
+
+    from shibui_runtime.factory.client import replay
+
+    async def version() -> str:
+        return '2.1.316'
+
+    monkeypatch.setattr(replay, 'claude_version', version)
+    output = {'action': 'ask_user', 'reason': 'r', 'question': 'Approve?'}
+    prompt_message = {'kind': 'prompt', 'text': 'p' * 13_738}
+    whole = replay_input() | {'messages': [prompt_message]}
+    above = replay_input() | {'messages': [prompt_message, *({'kind': 'reply', 'text': 'x' * 600} for _ in range(160))]}
+    fake.decisions = [stored('test-flow', d, output) for d in (whole, above)]
+    before = copy.deepcopy(fake.decisions)
+    router.decide(output, output)
+    code, _out, _ = await srt(fake, 'replay', 'abcd', call=stub_call(router))
+    assert code == 0
+    first, second = router.inputs()
+    note = "the first 2,000 of 13,738 characters; the task's spec (task.spec) holds the task"
+    assert first['messages'] == [{'kind': 'prompt', 'text': 'p' * 2_000, 'cut': note}]
+    assert 'shrunk' not in first
+    assert second['messages'][0] == {'kind': 'prompt', 'text': 'p' * 500, 'cut': note}
+    assert second['shrunk'] == ['the messages, cut to their first 500 characters, oldest first']
+    assert fake.decisions == before
+
+
 def test_replays_call_runs_as_the_orchestrators(tmp_path: Any) -> None:
     """R12: the checkout's docker/claude.json as the temporary HOME's .claude.json, the token from FACTORY_ENV_FILE
     or the checkout's .env.docker, the host's PATH; nothing else."""

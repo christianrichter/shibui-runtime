@@ -4,10 +4,15 @@
 - **Status:** implemented, Nov 3 2026 (the package and the playbooks with !70, their use by the router with !71; I1,
   I2, O1 and O2 with !73 the same day, which changed D8's cost and D10's scope at Christian's word). plan's resume
   after a reply, the report's one read of the pipeline, three prompt lines and implement's and fix's `checks` as the
-  pushed head's (D18 to D21; D3, R3, R5, R9, R16 and R17 changed) implemented, Nov 4 2026; their hand run on the host
-  (a reply resuming plan's session, a report stating the pipeline) still to be done. The fix's sorting (D22; R16, R17
-  and R18 changed) implemented, Nov 4 2026. implement's draft and ready commands in its MR step, an MR marked ready
-  when the work is done, and the report's `glab mr note create` (D21; R17 and A4 changed), Nov 4 2026.
+  pushed head's (D18 to D21; D3, R3, R5, R9, R16 and R17 changed) implemented, Nov 4 2026. Their hand run's report
+  half done in task f05e585f, Nov 4 2026: report job df8df6e0 read the pipeline once with `glab ci get` and posted
+  "Pipeline: success, pipeline 3027927267, commit 656a2e469f7f" on !77 with `glab mr note create`, and its result's
+  `pipeline` was `success, pipeline 3027927267, commit 656a2e469f7f`. Its plan half, a reply resuming plan's session,
+  is still to be shown: plan asked no question in f05e585f. The fix's sorting (D22; R16, R17 and R18 changed)
+  implemented, Nov 4 2026. implement's draft and ready commands in its MR step, an MR marked ready when the work is
+  done, and the report's `glab mr note create` (D21; R17 and A4 changed), Nov 4 2026. The approvals deciding when the
+  router asks for one, shape's and plan's Bash, and implement's and fix's scratch files (D23 to D25; R16, R17, R18 and
+  A4 changed) implemented, Nov 4 2026.
 - **Code:** `playbooks/<name>/` (the playbooks, built into the image), `src/shibui_runtime/factory/playbooks/` (loading,
   checking and rendering them; used by the orchestrator, the API and `srt replay`). Who runs them:
   [orchestrator.md](orchestrator.md) (the router, the guards); what a job is: [worker.md](worker.md); the job spec:
@@ -160,7 +165,8 @@ The orchestrator's code knows none of them.
     `merge_requests`.
   - shape and plan read files with Read, Grep and Glob, which need no permission, and run Bash only for `git log`,
     `git show`, `git diff` and `ls`, in their checkout (no `git -C`): shape 2 and plans 1 and 2 had commands refused.
-    The line stands in the part of the prompt the new and the resumed render share.
+    The line stands in the part of the prompt the new and the resumed render share. D24 added `grep`, `head`, `tail`
+    and `wc`, and what makes a call refused.
 - **D21** implement's and fix's `checks` show the state of the pushed head (Christian, Nov 4 2026, on this change's
   MR before its review). They list only the checks the repo's CLAUDE.md names (for runtime `make check`), each run
   once after the final commit; earlier runs while the job worked, and other commands (probes such as `glab ci get`,
@@ -204,6 +210,32 @@ The orchestrator's code knows none of them.
   30: each review of the same code samples different edge cases. Christian's review loops run by hand (!62 to !73)
   sorted this way ("Leave: a refactor or cleanup no rule asks for … It doesn't keep the loop going") and mostly ended
   before the fifth round.
+- **D23** The front matter's approvals decide when the router asks for one (Christian, Nov 4 2026). software-change's
+  prose asked for the spec's and the plan's approval unconditionally, so a playbook without such a rule would have
+  needed prose of its own. Now R18's rules 2, 3 and 7 ask for a shape's or a plan's approval only when an approval
+  rule of the front matter names that template as its `after`; without one, rule 2 starts the plan, rule 3 the
+  implement, and rule 7 asks what remains. A variant playbook, or later a repo's `.factory/` (D11), drops an approval
+  with one front-matter line and no prose of its own; guard 2 refuses an `approve_job` of a template no rule names, and
+  guard 4 still holds the rules that stand ([orchestrator](orchestrator.md) R33). software-change keeps its three
+  approvals (R15), so nothing changes for it: relaxing its plan approval is Christian's call, not this change's. No
+  code names a playbook or a template (DESIGN.md principle 7); the condition is prose the router reads against the
+  input's `playbook.approvals`. The templates' prompts still say that Christian approved (implement's first line, for
+  example), so a variant that drops an approval rewords those prompts itself.
+- **D24** shape and plan run read-only `grep`, `head`, `tail` and `wc` in Bash too, and their prompts say plainly what
+  makes a Bash call refused (Christian, Nov 4 2026). In task f05e585f, after D20's tools line, plan had 8 commands
+  refused, all compound: `cd …/site-packages …`; `echo "=== draft ==="; grep …`; `f=tests/…; grep …`; and five `for p
+  in …; do grep …; done` loops. Each refusal costs a turn on Opus at `xhigh` (plan cost $9.42 over 76 turns); shape had
+  none refused there. The tools line names the eight commands, in the checkout (no `git -C`): one command per Bash
+  call, or a pipe of allowed commands; a `;`, `&&`, a loop, a `cd` or a variable assignment makes the whole call
+  refused; to search many patterns, the Grep tool once per pattern. research keeps R16's read-only tools plus web, and
+  ask keeps none.
+- **D25** implement and fix keep scratch files under `local_state/` in the clone, never under `/tmp` (Christian, Nov 4
+  2026). Their permission mode, `acceptEdits`, covers only the clone, so their Read and Write outside it are refused:
+  in task f05e585f, implement's Write of `/tmp/tui-load/load.sh` and Read of `/tmp/tui-load/mr-desc2.md`; in task
+  80ce1032, fix 2's Read of `/tmp/mr_final.md`. Bash can write to `/tmp`, but Read and Write then can't reach what it
+  wrote. Every target repo's `.gitignore` ignores `local_state` (a workspace rule), so the files are never committed:
+  runtime's does; the other target repos' rest on Christian's word. implement's list of the host's rules that don't
+  apply drops `local_state/`, so the two lines don't contradict each other.
 
 ## Requirements
 
@@ -356,8 +388,8 @@ The orchestrator's code knows none of them.
 
   | Template | Phase | Session | Retry | Model, effort | Tools | Limits | Result (required fields) |
   |---|---|---|---|---|---|---|---|
-  | `shape` | shape | resume shape | resume | Opus 5.5, high | read-only | 1 h, 100 turns | `reply`, `spec`, `open_questions`, `ready` |
-  | `plan` | plan | resume plan on a reply, else new | fresh | Opus 5.5, xhigh | read-only | 1 h, 150 turns | `summary`, `steps` (each `files`, `tests`, `proof`), `questions` |
+  | `shape` | shape | resume shape | resume | Opus 5.5, high | read-only plus | 1 h, 100 turns | `reply`, `spec`, `open_questions`, `ready` |
+  | `plan` | plan | resume plan on a reply, else new | fresh | Opus 5.5, xhigh | read-only plus | 1 h, 150 turns | `summary`, `steps` (each `files`, `tests`, `proof`), `questions` |
   | `implement` | implement | resume plan | resume | Opus 5.5, xhigh | full | 3 h, 400 turns | `branch`, `head`, `mr_url`, `mr_title`, `mr_description`, `checks` (each `command`, `exit_code`), `handoff`, `proposals`, `questions` |
   | `review` | review | new | fresh | Opus 5.5, medium | review | 1 h, 100 turns | `base`, `head`, `reviewed`, `extraction` (`text`, `transcript`, `clean` or `lost`), `findings` (each `file`, `line`, `kind`, `summary`, `failure_scenario`), `counts`, `suppressed` (each `file`, `summary`, `matches`) |
   | `fix` | review | resume implement, fix | resume | Opus 5.5, xhigh | full | 3 h, 400 turns | `review` (a job ID or empty), `dispositions` (each `finding`, `file`, `kind`, `disposition`, `evidence`), `commit`, `head`, `branch`, `mr_title`, `mr_description`, `checks`, `outcome`, `questions` |
@@ -370,6 +402,10 @@ The orchestrator's code knows none of them.
     `Bash(git log *)`, `Bash(git show *)`, `Bash(git diff *)` and `Bash(ls *)` (Read, Grep and Glob need no permission;
     any other command is refused, since nobody answers a prompt); **web:** WebSearch and WebFetch allowed too; **none:**
     every tool disallowed (Bash, Edit, Write, NotebookEdit, Read, Grep, Glob, WebSearch, WebFetch, Task, Agent, Skill).
+  - **read-only plus** (shape and plan, D24): read-only's permission mode, deny list and four commands, and
+    `Bash(grep *)`, `Bash(head *)`, `Bash(tail *)` and `Bash(wc *)` allowed too. A Bash call is one of these commands
+    or a pipe of them; a compound call (a `;`, `&&`, a loop, a `cd`, a variable assignment) is refused as a whole.
+    research keeps read-only (with web).
   - **full:** `permission_mode` `acceptEdits`, Bash allowed; disallowed `Bash(*glab mr merge*)`, `Bash(*glab mr
     approve*)`, `Bash(*glab api*merge*)`, `Bash(*glab api*approv*)`, `Bash(*gh pr merge*)`, `Bash(*gh pr review*)`,
     `Bash(*gh api*)`, `Bash(*git push*--force*)`, `Bash(*git push*-f *)`, `Bash(*git push*+*)`, `Bash(*git
@@ -408,8 +444,10 @@ The orchestrator's code knows none of them.
   - `shape`: the task as the messages give it; answer in `reply`; write the spec in the template's sections (DESIGN.md
     "Job kinds": the task, the decisions, not in scope, the bar, the stops); `ready` only when no open question remains.
   - `shape` and `plan`, in the part their new and resumed prompts share: files read with Read, Grep and Glob, which
-    need no permission, and Bash only for `git log`, `git show`, `git diff` and `ls`, in the checkout (no `git -C`);
-    any other command is refused (R16's read-only, D20).
+    need no permission, and Bash only for `git log`, `git show`, `git diff`, `ls`, `grep`, `head`, `tail` and `wc`, in
+    the checkout (no `git -C`): one command per Bash call, or a pipe of these commands; a `;`, a `&&`, a loop, a `cd`
+    or a variable assignment makes the whole call refused, and so does any other command; to search for many
+    patterns, the Grep tool once per pattern (R16's read-only plus, D20, D24).
   - `plan`: new, the spec, and the earlier plan with Christian's newest answer when one finished; resumed after a reply
     (D18), Christian's newest `reply`, the whole plan revised to it and returned again (`steps`, `summary`,
     `questions`, not a diff), re-reading only what the answer touches, and, when the job whose session it resumes
@@ -426,6 +464,11 @@ The orchestrator's code knows none of them.
     open the MR first as a draft, or mark the branch's existing MR a draft, so a pushed branch always has its MR; an
     existing MR marked ready when the work is done (the final checks pass and `questions` is empty); `proposals`
     instead of memory writes (DESIGN.md "Job kinds").
+  - `implement` and `fix`, in the part their new and resumed prompts share: scratch files go under `local_state/` in
+    the clone, which every target repo's `.gitignore` ignores, so they are never committed, and never under `/tmp`,
+    which the job's Read and Write can't reach (`acceptEdits` covers only the clone; Bash can write there, but Read and
+    Write then can't); implement's list of the host's rules that don't apply names worktrees, the submit skill and
+    memory, not `local_state/` (D25).
   - `implement` and `fix`: after the push, no wait for the branch's pipeline and no poll of it, whatever the repo's
     CLAUDE.md says about a green pipeline before a merge (D19; implement's step 4, fix's step 3); the MR read with
     `glab mr view` and changed with `glab mr update`, never `glab api` (D20; implement's step 5, fix's step 4); every
@@ -486,17 +529,21 @@ The orchestrator's code knows none of them.
     reported an `mr_url`; before that, no job starts: ask the user, saying that a cancel ends the task. An approval or a
     rejection always names a job: the factory refuses one to a question that names none ([orchestrator](orchestrator.md)
     D15).
-  - **Shape:** after a `shape` job, ask the user with its reply; once the user has approved the newest shape (asked when
-    it is `ready`, or at shape's limit), `start_job plan` with the approval's text as notes, also after a later reply
-    while no `plan` job exists (the start the approval led to didn't happen), then with the reply's too, unless the
-    reply asks to change the spec; after a rejection of the spec, or any other reply while no `plan` job exists (a
-    failed job's question included), `start_job shape`, with a rejection's text as notes.
-  - **Plan:** with `questions`, ask the user; without, ask for the approval of the plan, naming the plan job as the
-    question's `approve_job` ([orchestrator](orchestrator.md) R24); after an approval, `start_job implement` with the
-    approval's text as notes, also after a later reply while no `implement` job exists, then with the reply's too,
-    unless the reply asks to change the plan; after a rejection, or any other reply while no `implement` job exists (a
-    failed job's question included), `start_job plan` with its text as notes. The shape's approval is asked the same
-    way, naming the newest shape job.
+  - **Shape:** after a `shape` job, ask the user with its reply; a `ready` shape with no `open_questions` gets the
+    spec's approval question (`approve_job` the shape job) when an approval rule of the front matter names `shape` as
+    its `after`, and otherwise `start_job plan` (D23); a shape that isn't ready still asks what it asks; once the user
+    has approved the newest shape (asked when it is `ready`, or at shape's limit), `start_job plan` with the approval's
+    text as notes, also after a later reply while no `plan` job exists (the start the approval led to didn't happen),
+    then with the reply's too, unless the reply asks to change the spec; after a rejection of the spec, or any other
+    reply while no `plan` job exists (a failed job's question included), `start_job shape`, with a rejection's text as
+    notes.
+  - **Plan:** with `questions`, ask the user; without, when an approval rule of the front matter names `plan` as its
+    `after`, ask for the approval of the plan, naming the plan job as the question's `approve_job`
+    ([orchestrator](orchestrator.md) R24), and otherwise `start_job implement` (D23); after an approval, `start_job
+    implement` with the approval's text as notes, also after a later reply while no `implement` job exists, then with
+    the reply's too, unless the reply asks to change the plan; after a rejection, or any other reply while no
+    `implement` job exists (a failed job's question included), `start_job plan` with its text as notes. The shape's
+    approval is asked the same way, under the same condition, naming the newest shape job.
   - **The MR guard first:** when the trigger's MR-guard verdict is a violation, `start_job fix` with notes naming what
     to rename, before any rule below.
   - **Implement:** with `questions` or a failing check, ask the user; with an `mr_url`, `start_job review`.
@@ -516,7 +563,9 @@ The orchestrator's code knows none of them.
     commit is the last; no review follows it); `fixed`: `start_job review`.
   - **The caps:** every `start_job` of these rules: unless the task's `max_jobs` or `max_cost_usd`, or the template's
     per-task limit, has been reached (D8, D13); then ask the user what remains, and at shape's or plan's limit, when
-    its newest job finished and isn't approved, for that job's approval (`approve_job`), since no new one can start.
+    its newest job finished and isn't approved and an approval rule names that template as its `after`, for that job's
+    approval (`approve_job`), since no new one can start; without such a rule, what remains, as for the other
+    templates (D23).
   - **Done:** after a `report` that `posted` its note, `complete` with a summary for the MR; one that didn't: ask the
     user.
   - **Failures:** a failed or lost job: ask the user, naming its reason.
@@ -605,7 +654,13 @@ Offline, in CI:
   closing `FACTORY_NOTE` starts its line. D22: the rendered fix prompt asks to reproduce every finding first, and
   states the four sorts: `fix` only for what breaks something written down (with the list of what counts), `wording`
   fixed only where the text is false or contradicts the spec, and `leave` for what holds but breaks nothing written
-  down, which doesn't keep the loop going.
+  down, which doesn't keep the loop going. D23: the prose states in rules 2, 3 and 7 that the router asks for a shape's
+  or a plan's approval only when an approval rule names that template as its `after`; on a copy of software-change
+  without `{before: implement, after: plan}`, guard 4 lets `start_job implement` pass after a finished plan without an
+  approval, and software-change's own approvals refuse it. D24: shape's and plan's tools exactly (read-only plus),
+  research's as before; the rendered shape and plan prompts, new and resumed, hold the new tools line once and D20's
+  no more. D25: the rendered implement and fix prompts, new and resumed, hold the scratch line once, and implement's
+  no longer lists `local_state/` among the host's rules.
 - **A6** `task_template` (R4, R5): the `job` playbook loads without a schema file; a second template, a schema file or a
   `router_fields` in such a playbook is refused; a later job's prompt is the newest reply's text, unrendered (a reply
   holding `{{` stays as it is).

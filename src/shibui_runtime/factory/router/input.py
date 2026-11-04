@@ -1,7 +1,8 @@
-"""The router's input (docs/specs/orchestrator.md D14, D23, R31, R35) and its prompt (R25).
+"""The router's input (docs/specs/orchestrator.md D14, D23, D31, R31, R35) and its prompt (R25).
 
 The input is built from the store as JSON and capped at 100,000 characters, shrunk in R31's order while it is longer;
-the stored input is what was sent. The prompt is the frame (`prompt.md`, the same for every playbook) and the input.
+the stored input is what was sent. The task's first prompt is cut to 2,000 characters with a note of its own (D31),
+since the task's spec holds the task. The prompt is the frame (`prompt.md`, the same for every playbook) and the input.
 What a job's result holds stays in the playbook: of an earlier job the router sees only its template's
 `router_fields` (principle 7)."""
 
@@ -34,6 +35,7 @@ STRING_CUT = 2_000
 SPEC_CUT = 20_000
 TRIGGER_CUT = 2_000
 RESULT_CUT = 20_000
+PROMPT_CUT = 2_000  # R31, D31
 TOO_LONG = f'the input is above {INPUT_CAP:,} characters'
 
 
@@ -144,6 +146,26 @@ def _message(message: MessageRow) -> dict[str, Any]:
     }
 
 
+def cut_note(length: int) -> str:
+    """D31: the note of a cut prompt, its own field `cut`, so that R31's 500-character step cuts only the text."""
+    return f"the first {PROMPT_CUT:,} of {length:,} characters; the task's spec (task.spec) holds the task"
+
+
+def cut_prompt(messages: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """R31, D31: the task's first message of kind `prompt`, when its text is longer than 2,000 characters, shows its
+    first 2,000 with `cut`; every other message stays whole. A message that has `cut` already is left as it is, so the
+    cut is idempotent (`srt replay` applies it to stored inputs, clients R12). The messages given are not changed."""
+    out = [dict(m) for m in messages]
+    first = next((m for m in out if m.get('kind') == 'prompt'), None)
+    if first is None or 'cut' in first:
+        return out
+    text = first.get('text')
+    if isinstance(text, str) and len(text) > PROMPT_CUT:
+        first['text'] = text[:PROMPT_CUT]
+        first['cut'] = cut_note(len(text))
+    return out
+
+
 DECISION_TRIGGER_CUT = 200
 
 
@@ -201,7 +223,8 @@ def build_input(
     trigger: Mapping[str, Any],
     mr_guard: Mapping[str, Any] | None,
 ) -> dict[str, Any]:
-    """R31, before the cap. The messages a job sees: a refused one changed nothing (playbooks D16)."""
+    """R31, before the cap. The messages a job sees: a refused one changed nothing (playbooks D16); the task's first
+    prompt cut (D31), its spec whole."""
     shown = visible_messages(messages)
     return {
         'playbook': playbook_part(playbook),
@@ -216,7 +239,7 @@ def build_input(
             'left': left(playbook, [job.template for job in jobs], task.cost_usd),
         },
         'history': [_job(playbook, job, i == len(jobs) - 1) for i, job in enumerate(jobs)],
-        'messages': [_message(m) for m in shown],
+        'messages': cut_prompt([_message(m) for m in shown]),
         'decisions': [_decision(d, jobs, shown) for d in decisions],
         'trigger': trigger_part(trigger, jobs, shown),
         'mr_guard': dict(mr_guard) if mr_guard is not None else None,
