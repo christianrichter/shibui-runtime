@@ -6,7 +6,8 @@
   after a reply, the report's one read of the pipeline, three prompt lines and implement's and fix's `checks` as the
   pushed head's (D18 to D21; D3, R3, R5, R9, R16 and R17 changed) implemented, Nov 4 2026; their hand run on the host
   (a reply resuming plan's session, a report stating the pipeline) still to be done. The fix's sorting (D22; R16, R17
-  and R18 changed) implemented, Nov 4 2026.
+  and R18 changed) implemented, Nov 4 2026. implement's draft and ready commands in its MR step, an MR marked ready
+  when the work is done, and the report's `glab mr note create` (D21; R17 and A4 changed), Nov 4 2026.
 - **Code:** `playbooks/<name>/` (the playbooks, built into the image), `src/shibui_runtime/factory/playbooks/` (loading,
   checking and rendering them; used by the orchestrator, the API and `srt replay`). Who runs them:
   [orchestrator.md](orchestrator.md) (the router, the guards); what a job is: [worker.md](worker.md); the job spec:
@@ -179,11 +180,15 @@ The orchestrator's code knows none of them.
     final check pushes its commit, then marks the MR a draft (`glab mr update --draft`), and names it in
     `questions`; a round without a commit pushes nothing, checks the branch's head, and marks the draft at once. A
     job that stops pushes once, then makes the MR a draft and names the failing check in `questions`: implement opens
-    the MR as one (step 6), or, when it continues a branch whose MR exists (step 1), marks it one with `glab mr update
+    the MR as one (step 5), or, when it continues a branch whose MR exists (step 1), marks it one with `glab mr update
     --draft`, as fix does. The router's rules don't change (MR review, rounds 1 to 4).
   - Each implement and each fix round runs the checks once more on its final commit, even when its last working run
     saw the same tree: the rule as Christian decided it. Recording that last working run when nothing changed since is
     a follow-up for him (MR review, round 2).
+  - implement's draft and ready commands stand in one step, its MR step (5), which steps 4 and 6 point to, so "mark it
+    a draft" stands once. An MR is marked ready (`glab mr update --ready`) when the work is done, the final checks
+    passing and `questions` empty: implement's existing MR in its step 5, fix's in its step 4. A fix that asks for
+    another reason with passing checks leaves the MR as it was (Christian, Nov 4 2026, !75's review round 6).
 - **D22** A fix round fixes only what breaks something written down (Christian, Nov 4 2026). It reproduces every finding
   first, then sorts it: `fix` when it holds and breaks the task's spec or decisions, a requirement, decision or
   acceptance item of the repo's specs, the repo's CLAUDE.md, a check, what the MR's own change says it does, or a text
@@ -418,8 +423,9 @@ The orchestrator's code knows none of them.
     and the checks the repo's CLAUDE.md names, recorded in `checks` as D21 says; push; an MR with `glab mr create`, its
     title a plain imperative and its title, description and branch naming no Linear issue (the MR guard); stop and ask
     in `questions` at a decision outside the spec, a check it can't fix, or the budget, but with a commit, push it and
-    open the MR first (a draft), so a pushed branch always has its MR; `proposals` instead of memory writes (DESIGN.md
-    "Job kinds").
+    open the MR first as a draft, or mark the branch's existing MR a draft, so a pushed branch always has its MR; an
+    existing MR marked ready when the work is done (the final checks pass and `questions` is empty); `proposals`
+    instead of memory writes (DESIGN.md "Job kinds").
   - `implement` and `fix`: after the push, no wait for the branch's pipeline and no poll of it, whatever the repo's
     CLAUDE.md says about a green pipeline before a merge (D19; implement's step 4, fix's step 3); the MR read with
     `glab mr view` and changed with `glab mr update`, never `glab api` (D20; implement's step 5, fix's step 4); every
@@ -431,11 +437,14 @@ The orchestrator's code knows none of them.
     get`, single test files); a final run that fails means the work isn't done: fix it and run them again, still
     before the push (implement with a commit; fix in the round's commit, `git commit --amend` on its own, unpushed
     commit, or a new commit when the round had none, never an amend of a pushed commit), or stop and ask in
-    `questions`, naming the failing check, the MR a draft: the one push first, then the draft (implement opens the MR
-    as one, step 6, or marks an existing MR one with `glab mr update --draft`, steps 4 and 6; fix, `glab mr update
-    --draft`, at once when the round has no commit to push, and never a failing final check with empty `questions`,
-    which the router reads after a fix, R18) (D21; implement's steps 4 and 6, fix's step 3; both result schemas'
-    `checks` state which runs they hold, and that a failing one is named in `questions`).
+    `questions`, naming the failing check, the MR a draft: the one push first, then the draft (implement in its MR
+    step, 5, which steps 4 and 6 point to: it opens the MR as one, or marks an existing MR one with `glab mr update
+    --draft`; fix, `glab mr update --draft`, at once when the round has no commit to push, and never a failing final
+    check with empty `questions`, which the router reads after a fix, R18); when the work is done, the final checks
+    passing and `questions` empty, an existing MR marked ready (`--ready` in the `glab mr update` that keeps it
+    current; implement's step 5, fix's step 4), and a fix that asks for another reason with passing checks leaves the
+    MR as it was (implement makes it a draft whenever it stops) (D21; implement's steps 4 to 6, fix's steps 3 and 4;
+    both result schemas' `checks` state which runs they hold, and that a failing one is named in `questions`).
   - `review`, in order: (1) `git rev-parse HEAD` recorded as `head`, before anything moves it; then `git reset --soft
     <base>`, where `<base>` is the `head` of the newest review that a finished `fix` names as its `review` (the commit
     the last sorted round reviewed), and `git merge-base origin/{{ task.ref }} HEAD` when there is none, recorded as
@@ -458,13 +467,13 @@ The orchestrator's code knows none of them.
     first, then sorted as D22 says: `fix` with its reproduction and what changed as the evidence, `reject` with its
     evidence (a test, a command and its output), `leave` (a follow-up, which doesn't keep the loop going), or `ask`; one
     commit for the round, pushed to `factory/{{ task.short }}`; the checks again, recorded as D21 says; the MR's title
-    and description as they stand afterwards; the round's `outcome`, chosen as R16 orders it (the prompt states the
-    order: `ask` if any finding is sorted `ask`, else `nothing_to_fix` if none is sorted `fix`, else `wording_only` if
-    every finding sorted `fix` is `wording`, else `fixed`; a fix without a review: `fixed` with a commit, else
-    `nothing_to_fix`).
-  - `report`: one `glab mr note` on the MR, rendered from `jobs`: per review round the findings fixed, rejected, left
-    and open, the commits (from finished jobs only; a failed job is listed with its reason), and each job's cost and
-    session ID; `posted` whether the note went out. First (D19), for the head (the `head` of the newest finished
+    and description as they stand afterwards, the MR marked ready when the round's final checks pass and `questions` is
+    empty; the round's `outcome`, chosen as R16 orders it (the prompt states the order: `ask` if any finding is sorted
+    `ask`, else `nothing_to_fix` if none is sorted `fix`, else `wording_only` if every finding sorted `fix` is
+    `wording`, else `fixed`; a fix without a review: `fixed` with a commit, else `nothing_to_fix`).
+  - `report`: one `glab mr note create` on the MR, rendered from `jobs`: per review round the findings fixed, rejected,
+    left and open, the commits (from finished jobs only; a failed job is listed with its reason), and each job's cost
+    and session ID; `posted` whether the note went out. First (D19), for the head (the `head` of the newest finished
     implement or fix, rendered from `jobs`), one `glab ci get --branch factory/{{ task.short }} --output json`, no
     second call and no wait; `pipeline` is the pipeline's `status` when its `sha` is the head, `none` when no pipeline
     exists or the newest is for another commit, and the command's error otherwise. The note's line `Pipeline:
@@ -582,14 +591,17 @@ Offline, in CI:
   what a failing final run means, in the step that commits, after the commit and before any push (implement's 4,
   fix's 3), while the earlier step's runs record nothing; each sentence stands once in the whole prompt, in that step
   and in the order the job carries it out (the commit, the final run with what it records and what a failing one
-  means, a failing run fixed before the push, the one push, the draft after it, or at once for a fix without a
-  commit); both name a failing final check in `questions`, implement's marks an existing MR a draft, and fix's says
-  it amends only its own, unpushed commit. The
-  result schemas' `checks` are exactly: implement's, the runs on the final commit, after it and before the push;
-  fix's, the runs on the round's final head before any push; and both, a failing one named in `questions` too.
-  implement's step 6 marks an MR that exists already a draft (`glab mr update --draft`). The
-  rendered report's step 2 holds all it asks (no other change of the
-  MR, `posted`, `note`, `pipeline`) before its `glab mr note` command, which stays flush left, so the heredoc's
+  means, a failing run fixed before the push, the one push, then the draft: implement's pointer to its MR step, fix's
+  draft after the push, or at once for a fix without a commit); both name a failing final check in `questions`, and
+  fix's says it amends only its own, unpushed commit. implement's MR step (5) holds every draft and ready command,
+  each sentence once in the whole prompt and in order: the draft when the job stops, the MR created as one or an
+  existing MR marked one, then an existing MR marked ready when the work is done; steps 4 and 6 point to it, and
+  `--draft` and `--ready` stand nowhere else. fix's step 4 marks the MR ready when the round's final checks pass and
+  `questions` is empty, and leaves it as it is when the round asks with passing checks; its `--ready` stands only
+  there, its `--draft` only in step 3. The result schemas' `checks` are exactly: implement's, the runs on the final
+  commit, after it and before the push; fix's, the runs on the round's final head before any push; and both, a
+  failing one named in `questions` too. The rendered report's step 2 holds all it asks (no other change of the MR,
+  `posted`, `note`, `pipeline`) before its `glab mr note create` command, which stays flush left, so the heredoc's
   closing `FACTORY_NOTE` starts its line. D22: the rendered fix prompt asks to reproduce every finding first, and
   states the four sorts: `fix` only for what breaks something written down (with the list of what counts), `wording`
   fixed only where the text is false or contradicts the spec, and `leave` for what holds but breaks nothing written

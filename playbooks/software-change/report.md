@@ -43,25 +43,25 @@ Work through these steps; don't end your turn before the last one.
      heading left out).
 2. Post the note below, unchanged but for that one token, as one note on the MR of the branch `{{ branch }}`, with
    exactly the one command below, the note between its two `FACTORY_NOTE` lines (each `FACTORY_NOTE` at the start of
-   its line). Don't change the MR otherwise, and post nothing else. Set `posted` to whether `glab mr note` succeeded,
-   `note` to the text you posted (or, when it failed, the note and the command's error), and `pipeline` as step 1
-   says. This is the last step: the command and the note below are its own.
+   its line). Don't change the MR otherwise, and post nothing else. Set `posted` to whether `glab mr note create`
+   succeeded, `note` to the text you posted (or, when it failed, the note and the command's error), and `pipeline` as
+   step 1 says. This is the last step: the command and the note below are its own.
 {%- else -%}
 Post the note below, unchanged, as one note on the MR of the branch `{{ branch }}`, with exactly one command, the
 note between the two `FACTORY_NOTE` lines:
 {%- endif %}
 
 ```
-glab mr note {{ branch }} --message "$(cat <<'FACTORY_NOTE'
+glab mr note create {{ branch }} --message "$(cat <<'FACTORY_NOTE'
 <the note, every line as it stands below>
 FACTORY_NOTE
 )"
 ```
 {%- if not head %}
 
-Don't change the MR otherwise, and post nothing else. Set `posted` to whether `glab mr note` succeeded, and `note` to
-the text you posted (or, when it failed, the note and the command's error). Set `pipeline` to `none`, and run no other
-command: no implement or fix job reported a head, so there is no pipeline to read.
+Don't change the MR otherwise, and post nothing else. Set `posted` to whether `glab mr note create` succeeded, and
+`note` to the text you posted (or, when it failed, the note and the command's error). Set `pipeline` to `none`, and run
+no other command: no implement or fix job reported a head, so there is no pipeline to read.
 {%- endif %}
 
 The note:

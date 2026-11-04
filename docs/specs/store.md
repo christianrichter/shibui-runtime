@@ -5,7 +5,8 @@
 - **Status:** M2's part implemented, Nov 2 2026 (the code with !66; I1 and I2 run with !67 the same day); M3's part
   (D7, R17 to R20) implemented, Nov 3 2026 (the code with !70; I3 with !73 the same day). M2's draft was checked by a
   fresh session, its findings fixed. Migration 0003 (D8, A5) implemented, Nov 4 2026, and I2 with its tests run in the
-  implementing job's container on a Postgres 16 of its own; I2 on Compose's server and I4 still to be run on the host.
+  implementing job's container on a Postgres 16 of its own; I2 on Compose's Postgres and I4 run, Nov 4 2026, at
+  9e4885c.
 - **Code:** `src/shibui_runtime/factory/store/`: the migrations `migrations/NNNN_<name>.sql` (the tables'
   one home), the runner, and the queries the API and the orchestrator share. Who uses it: [api.md](api.md),
   [orchestrator.md](orchestrator.md). Contracts: [contracts.md](contracts.md).
@@ -50,19 +51,21 @@ express.
   by arrival (the first with a cost); each job's base by orchestrator R18 from those totals alone, so no step reads an
   own cost already computed; each job's own cost, its total less its base, at least 0, and for a job started twice the
   sum of each run's against the same base; each task's cost, its jobs' own costs and its router calls'. A job without a
-  total keeps its cost. Data the rule doesn't cover stops it with an error that names the job, so nothing is applied:
-  a job started twice without a final message in `received`, a job with more than one final message of its attempt
-  and no second one recorded (a third `started`, orchestrator D11), and a job with a total whose session its spec
-  doesn't explain: one the orchestrator's `SessionSpec` refuses (a mode it doesn't know; `new` without its own ID or
-  with a source; a resume or fork without a source; a resume writing another session than its source; a fork writing
-  its source), a reported session other than the one it writes to, and, with a message of its own, a session ID in a
-  form step 4's cast or `SessionSpec` can't read (both read 32 hex digits, or 8-4-4-4-12 with or without braces, in
-  either case; the orchestrator itself writes 8-4-4-4-12 in lower case). So no job passes 0003 that the orchestrator
-  can't read (the review of the MR, rounds 2 to 5). A job without a total is never a base and keeps its cost,
-  so its sessions aren't checked: they can't stop the factory's start (the review of the MR, round 1). Of the job a
-  retried fork names (`resumes_job_id`), only the session it reported is read, which is the one the fork continued
-  ([playbooks](playbooks.md) R9), whatever the session it writes to. The worker and the messages don't change
-  (Christian, Nov 4 2026).
+  total keeps its cost. The worker and the messages don't change (Christian, Nov 4 2026); `finished`'s cost became
+  optional afterwards ([contracts](contracts.md) D10).
+  Data the rule doesn't cover stops it with an error that names the job, so nothing is applied: a job started twice
+  without a final message in `received`, a job with more than one final message of its attempt and no second one
+  recorded (a third `started`, orchestrator D11), and a job with a total whose session its spec doesn't explain: one
+  the orchestrator's `SessionSpec` refuses (a mode it doesn't know; `new` without its own ID or with a source; a
+  resume or fork without a source; a resume writing another session than its source; a fork writing its source), a
+  reported session other than the one it writes to, and, with a message of its own, a session ID in a form 0003's cast
+  to a UUID or `SessionSpec` can't read (both read 32 hex digits, or 8-4-4-4-12 with or without braces, in either case;
+  the orchestrator itself writes 8-4-4-4-12 in lower case). So no job passes 0003 that the orchestrator can't read
+  (the review of the MR, rounds 2 to 5). A job without a total is never a base and keeps its cost, so its sessions
+  aren't checked: they can't stop the factory's start (the review of the MR, round 1). Of the job a retried fork names
+  (`resumes_job_id`), only the session it reported is read, which is the one the fork continued
+  ([playbooks](playbooks.md) R9), whatever the session it writes to (taken while implementing, by the implementing job
+  of task 80ce1032, in its review rounds).
 
 ## Requirements
 
@@ -117,7 +120,8 @@ M2's first migration creates them. Each holds at least:
 - **R12** No component deletes a row in M2.
 - **R12a** A NUL character, which Postgres refuses in `text` and as `\u0000` in `jsonb`, is replaced by U+FFFD in every
   text, JSON value and JSON key before it is written: a worker's failure detail can carry one from Claude Code's stderr
-  (`decode(errors='replace')` keeps it).
+  (`decode(errors='replace')` keeps it). The orchestrator's in-memory copy of a row it wrote holds the text as written,
+  the same replacement made, so a status event never carries a NUL the record doesn't hold.
 
 ### Who writes what
 
@@ -202,7 +206,11 @@ Integration runs, in Compose:
 - **I4** `0003` on the factory's own volume, after a `pg_dump` of its database: applied once at the first start of the
   image that carries it; the jobs of [playbooks](playbooks.md) I2 (task 8f5d10db) match [orchestrator](orchestrator.md)
   D30's table, and the task's cost is their own costs and its router calls'; `srt show` reads the task; I2 again,
-  0003's tests included.
+  0003's tests included. **Run** (Nov 4 2026, at 9e4885c): I2 on `factory_test`, 53 passed, before and after I4. After
+  a `pg_dump`, 0003 was rehearsed on a copy of the factory's database: no refusal, I2's eleven jobs match D30's table,
+  and all 25 tasks' costs equal their jobs' own costs plus their decisions'. It was then applied once by the
+  orchestrator at 10:40:21 UTC, at the start of the branch's image, with no error in either component's log. On the
+  live database I2's rows match D30's table, task 8f5d10db shows $14.4503, and `srt show` reads it.
 
 ## Stops
 

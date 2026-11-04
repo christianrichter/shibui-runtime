@@ -32,6 +32,7 @@ from shibui_runtime.factory.api.models import MessageView
 from shibui_runtime.factory.api.models import TaskDetail
 from shibui_runtime.factory.api.models import TaskSummary
 from shibui_runtime.factory.client.api import ApiClient
+from shibui_runtime.factory.client.follow import Tracker
 from shibui_runtime.factory.client.tui import app as tui_app
 from shibui_runtime.factory.client.tui.app import HELP_LINES
 from shibui_runtime.factory.client.tui.app import Command
@@ -758,6 +759,24 @@ async def test_selecting_another_task_closes_the_first_stream(tmp_path: Path) ->
         await until(pilot, lambda: '[state] task bbbbbbbb' in log_text(app, '#stream'))
         assert 'aaaaaaaa' not in log_text(app, '#stream')
         assert all(w.is_cancelled for w in first)
+
+
+async def test_nothing_writes_to_a_pane_once_the_tui_has_stopped(tmp_path: Path) -> None:
+    """R6: once the TUI shuts down, a worker or the poll that is still going writes to no pane. Textual removes the
+    screens before it cancels the App's workers and stops its timer, so a `state` from a reopened stream, a detail
+    that loads, a notice, the table's and the footer's polls all come after the panes are gone; none raises."""
+    fake = FakeApi([summary(A)], details={A: detail(A)})
+    app = make_app(fake, tmp_path)
+    async with app.run_test(size=(200, 60)) as pilot:
+        app.select_task(A)
+        await until(pilot, lambda: f'task {A}' in log_text(app, '#detail'))
+    assert not app.is_running
+    app._stream_item(A, Tracker(), 'state', json.dumps(detail(A)))
+    app.show_detail(detail(A))
+    app.notice('after the end')
+    app.show_tasks([summary(B)])
+    await app.refresh_tasks()  # the API client is closed: the error path, into the footer
+    await app.refresh_queues()
 
 
 # --- The app: the input (clients R7) ---

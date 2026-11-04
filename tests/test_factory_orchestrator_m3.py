@@ -611,6 +611,37 @@ async def test_a_newer_shape_that_gave_no_spec_yet_leaves_the_late_one(world: Wo
     assert (await world.task(task_id)).spec == 'the newer spec'
 
 
+async def test_a_spec_with_a_nul_leaves_u_fffd_in_the_task_copy(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """store R12a, playbooks R10: the unit's in-memory copy of the task it wrote holds the spec as the store does, its
+    NUL replaced by U+FFFD. Nothing later in the unit reads the spec, so the copy is checked where `_ended` hands it on,
+    to the decision it marks due."""
+    task_id, shape = await start(world, 'software-change', 'Make srt session pull fail cleanly.')
+    handed: list[Any] = []
+    mark_due = world.orch._mark_due
+
+    async def spy(tx: Any, fx: Any, task: Any, trigger: dict[str, Any]) -> Any:
+        handed.append(task)
+        return await mark_due(tx, fx, task, trigger)
+
+    monkeypatch.setattr(world.orch, '_mark_due', spy)
+    world.router.decide(ask('Do you approve the spec?', shape.id))
+    await finish(world, shape, {**sample('shape'), 'spec': 'The spec\x00 here.'})
+    assert [task.spec for task in handed] == ['The spec� here.']
+    assert (await world.task(task_id)).spec == 'The spec� here.'
+
+
+async def test_a_question_with_a_nul_gives_a_status_event_with_u_fffd(world: World) -> None:
+    """store R12a, orchestrator R22: a question with a NUL that reaches `_set_task` gives a `TaskStatus` whose
+    `question` holds U+FFFD, as the stored task and message do. The router's own question is the one that can: a
+    result's `questions` reach the question read back from the store, which replaced the NUL already."""
+    task_id, count = await start(world, 'test-flow')
+    world.router.decide(ask('Which count?\x00'))
+    await finish(world, count, COUNT)
+    assert task_status(world, task_id)[-1] == ('waiting', 'Which count?�')
+    assert (await world.task(task_id)).question == 'Which count?�'
+    assert (await world.messages(task_id))[-1].text == 'Which count?�'
+
+
 # --- A9: the approvals (R9, R33.2, R33.4, R34, R35) ---
 
 

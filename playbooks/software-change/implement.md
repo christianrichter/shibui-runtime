@@ -69,22 +69,24 @@ Work through every step; don't end your turn before the last one.
    state of the head you push. Earlier runs while you work, and other commands (probes such as `glab ci get`, single
    test files), don't go in. A final run that fails means the work isn't done: fix it, commit, and run them again,
    still before the push. Then push: `git push -u origin {{ branch }}`. If you stop instead while a final run still
-   fails, push all the same, then make the MR a draft: open it as one (step 6), or, when the branch has its MR
-   already, mark it one (`glab mr update {{ branch }} --draft`); and name the failing check in `questions`. Never
-   force a push, never push to `{{ task.ref }}`. Don't wait for the branch's pipeline after the push, and don't poll
-   it, whatever the repo's CLAUDE.md says about a green pipeline before a merge: the checks of this step, the ones the
+   fails, push all the same and name the failing check in `questions`; step 5 makes the MR a draft. Never force a
+   push, never push to `{{ task.ref }}`. Don't wait for the branch's pipeline after the push, and don't poll it,
+   whatever the repo's CLAUDE.md says about a green pipeline before a merge: the checks of this step, the ones the
    repo's CLAUDE.md names (for runtime `make check`, the command of its CI `test` job), are this job's, and the report
    reads the pipeline later.
 5. Open the MR with `glab mr create --source-branch {{ branch }} --target-branch {{ task.ref }}`, unless the branch has
    one already (`glab mr list --source-branch {{ branch }}`), then keep its title and description current with `glab mr
-   update`. The title is a plain imperative ("Add …", "Fix …"), without a `fix:` or `feat:` prefix. The description
-   says what changed and why, and the checks you ran. Neither the title, the description, the branch nor a commit
-   names a Linear issue (an ID like `GAM-<number>`): a merge would close every issue its MR names. Read the MR with
-   `glab mr view`, and change its title and description with `glab mr update`; never `glab api` on the MR: the job's
-   deny list refuses it.
+   update`. When the job stops (a final check that fails, step 4, or a reason step 6 names), the MR is a draft:
+   create it as one (`glab mr create --draft …`), or, when the branch has its MR already, mark it one
+   (`glab mr update {{ branch }} --draft`). When the work is done (the final checks pass and `questions` is empty) and
+   the branch had its MR already, mark it ready: `--ready` in the `glab mr update` that keeps its title and
+   description current. The title is a plain imperative ("Add …", "Fix …"), without a `fix:` or `feat:` prefix. The
+   description says what changed and why, and the checks you ran. Neither the title, the description, the branch nor
+   a commit names a Linear issue (an ID like `GAM-<number>`): a merge would close every issue its MR names. Read the
+   MR with `glab mr view`, and change its title and description with `glab mr update`; never `glab api` on the MR:
+   the job's deny list refuses it.
 6. Stop and ask in `questions` at a decision outside the spec, a check you can't fix, or a budget that runs out. With a
-   commit, push it and open the MR first, as a draft (`glab mr create --draft …`), so a pushed branch always has its
-   MR; when the branch has its MR already, mark it a draft (`glab mr update {{ branch }} --draft`).
+   commit, push it and open the MR first, so a pushed branch always has its MR; step 5 makes it a draft.
 7. Before returning the result, stop every background command you started (`TaskStop`, or `kill`): one still running
    can wake the session after the result, and the worker then kills that turn. Then return the result: `branch`,
    `head` (`git rev-parse HEAD` after the push), `mr_url`, `mr_title` and

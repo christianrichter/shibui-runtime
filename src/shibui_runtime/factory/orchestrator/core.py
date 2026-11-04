@@ -62,6 +62,7 @@ from shibui_runtime.factory.store import ReceivedRow
 from shibui_runtime.factory.store import Store
 from shibui_runtime.factory.store import TaskRow
 from shibui_runtime.factory.store import Tx
+from shibui_runtime.factory.store.base import scrub
 
 log = logging.getLogger(__name__)
 
@@ -186,12 +187,12 @@ def session_base(jobs: Sequence[JobRow], job: JobRow, *, warn: bool = True) -> f
 
     A new session's base is 0. A resume or a fork restores the newest upload of its source session S, whoever wrote it,
     so its base is the reported total of the newest job of the task before it that reported S and a total, whatever its
-    template; a job that reported S without a total (a `failed` without a cost) is passed over, and its spend counts as
-    the next job's. Failing that, for a row with `resumes_job_id` (R29's resume retry of a fork, which resumes the copy
-    nobody reported), the same for the session that job reported, the fork's own base. Failing that, 0, which can only
-    overcount; with a warning, except for R29's resume retry of a new session, whose base is 0 by this rule, and unless
-    `warn` is off. With `warn` off nothing is logged: a caller turns it off when this job's base was computed, and its
-    warning logged, before (the condition is the caller's, at its call)."""
+    template; a job that reported S without a total (a final message without a cost) is passed over, and its spend
+    counts as the next job's. Failing that, for a row with `resumes_job_id` (R29's resume retry of a fork, which
+    resumes the copy nobody reported), the same for the session that job reported, the fork's own base. Failing that,
+    0, which can only overcount; with a warning, except for R29's resume retry of a new session, whose base is 0 by
+    this rule, and unless `warn` is off. With `warn` off nothing is logged: a caller turns it off when this job's base
+    was computed, and its warning logged, before (the condition is the caller's, at its call)."""
     session = c.SessionSpec.model_validate(job.spec['session'])
     if session.mode == 'new':
         return 0.0
@@ -500,7 +501,7 @@ class Orchestrator:
         """Changes the task; a change of its state, phase or question is a TaskStatus (R22)."""
         now = self.now()
         await tx.update_task(task.id, updated_at=now, **fields)
-        new = task.model_copy(update={**fields, 'updated_at': now})
+        new = task.model_copy(update=scrub({**fields, 'updated_at': now}))  # store R12a: the text as written
         if (new.state, new.phase, new.question) != (task.state, task.phase, task.question):
             await self._task_status(tx, fx, new)
         return new
@@ -852,7 +853,7 @@ class Orchestrator:
                 changes['spec'] = spec  # R15, playbooks R10
         if changes:
             await tx.update_task(task.id, updated_at=now, **changes)
-            task = task.model_copy(update={**changes, 'updated_at': now})
+            task = task.model_copy(update=scrub({**changes, 'updated_at': now}))  # store R12a: the text as written
         second_going = any(j.second_run_going for j in before)
         if newest and (task.state == 'running' or (task.state == 'waiting' and not second_going)):
             trigger = {'kind': 'result', 'received_id': str(message.message_id), 'job_id': str(job.id)}

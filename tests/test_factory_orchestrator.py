@@ -408,7 +408,6 @@ async def run(world: World, job: JobRow, cost: float | None, *, end: str = 'fini
     """The job's `started` and its final message, which reports `cost` as Claude Code's total."""
     await world.result(world.started(job))
     if end == 'finished':
-        assert cost is not None
         await world.result(world.finished(job, cost=cost, result=sample(job.template or ''), **kw))
     else:
         await world.result(world.failed(job, cost_usd=cost, **kw))
@@ -497,12 +496,14 @@ async def test_a_fork_costs_its_total_less_the_newest_report_of_its_source_sessi
     ]
 
 
-async def test_a_reporter_without_a_cost_is_passed_over(world: World) -> None:
-    """R18: a `failed` with its session and no cost changes neither cost, and the next resume's base passes over it, so
-    its spend counts as the next job's own."""
+@pytest.mark.parametrize('end', ['failed', 'finished'])
+async def test_a_reporter_without_a_cost_is_passed_over(world: World, end: str) -> None:
+    """R18: a `failed`, or from contracts D10 a `finished`, with its session and no cost changes neither cost, the
+    task's cost stays its jobs' own costs and its router calls', and the next resume's base passes over it, so its
+    spend counts as the next job's own."""
     task_id, job = await world.submit()
     await run(world, job, 1.0)
-    await run(world, await resumed(world, task_id), None, end='failed')
+    await run(world, await resumed(world, task_id), None, end=end)
     await run(world, await resumed(world, task_id, 'Again.'), 1.8)
     assert await own_costs(world, task_id) == [(1.0, 1.0), (None, None), (1.8, pytest.approx(0.8))]
 

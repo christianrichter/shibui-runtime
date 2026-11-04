@@ -21,6 +21,7 @@ from textual import work
 from textual.app import App
 from textual.app import ComposeResult
 from textual.binding import BindingType
+from textual.widget import Widget
 from textual.widgets import DataTable
 from textual.widgets import RichLog
 from textual.widgets import Static
@@ -215,7 +216,7 @@ class FactoryTui(App[None]):
         prompt = self.query_one('#prompt', HistoryTextArea)
         prompt.cmd_history_index = len(self.input_history)
         prompt.focus()
-        self.writer = StreamWriter(self.query_one('#stream', RichLog))
+        self.writer = StreamWriter(_PaneLog(self, '#stream'))
         for line in HELP_LINES:
             self.notice(line)
         self.set_interval(self.poll_s, self.poll)
@@ -225,6 +226,15 @@ class FactoryTui(App[None]):
         self.workers.cancel_all()
         save_history(self.history_file, self.input_history)
         await self.api.close()
+
+    def _pane[W: Widget](self, selector: str, kind: type[W]) -> W | None:
+        """A pane to write to, or none once the TUI has stopped running (clients R6): every write of a worker, of the
+        poll's timer and of the stream goes through here. Textual's `_shutdown` (8.2.8) sets `is_running` False before
+        it removes the screens, and under `run_test` it cancels the App's workers and stops its timer only after that,
+        so a write that comes then would find no pane."""
+        if not self.is_running:
+            return None
+        return self.query_one(selector, kind)
 
     # -- The table and the footer (clients D4, R5, R6) --
 
@@ -257,7 +267,9 @@ class FactoryTui(App[None]):
 
     def _show_footer(self) -> None:
         parts = [p for p in (self._poll_error, self._queues_text) if p]
-        self.query_one('#queue-depths', Static).update(Text(' | '.join(parts)))
+        footer = self._pane('#queue-depths', Static)
+        if footer is not None:
+            footer.update(Text(' | '.join(parts)))
 
     def _row(self, task: dict[str, Any]) -> tuple[str, ...]:
         marker = '>' if self.selected_id is not None and task['id'] == str(self.selected_id) else ' '
@@ -279,8 +291,10 @@ class FactoryTui(App[None]):
         rows = [self._row(task) for task in tasks]
         if rows == self._shown_rows:
             return
+        table = self._pane('#tasks', DataTable)
+        if table is None:
+            return
         self._shown_rows = rows
-        table = self.query_one('#tasks', DataTable)
         cursor_key = None
         if table.row_count:
             cursor_key = table.coordinate_to_cell_key(table.cursor_coordinate).row_key.value
@@ -301,9 +315,10 @@ class FactoryTui(App[None]):
         if task_id != self.selected_id:
             self.selected_id = task_id
             self.notices.clear()
-            stream = self.query_one('#stream', RichLog)
-            stream.clear()
-            self.writer = StreamWriter(stream)
+            stream = self._pane('#stream', RichLog)
+            if stream is not None:
+                stream.clear()
+            self.writer = StreamWriter(_PaneLog(self, '#stream'))
             if self.streams:
                 self.follow(task_id)
             self._shown_rows = []
@@ -322,7 +337,9 @@ class FactoryTui(App[None]):
             self.show_detail(task)
 
     def show_detail(self, task: dict[str, Any]) -> None:
-        detail = self.query_one('#detail', RichLog)
+        detail = self._pane('#detail', RichLog)
+        if detail is None:
+            return
         detail.clear()
         write_detail(detail, task)
         for notice in self.notices:
@@ -334,19 +351,22 @@ class FactoryTui(App[None]):
         line = Text(text, style=style)
         self.notices.append(line)
         del self.notices[:-NOTICES_KEPT]
-        self.query_one('#detail', RichLog).write(line)
+        detail = self._pane('#detail', RichLog)
+        if detail is not None:
+            detail.write(line)
 
     @work(group='stream', exclusive=True)
     async def follow(self, task_id: UUID) -> None:
         """clients R6: the stream as R2's `follow` reads it (follow.follow), not ending at a task's final state: a
         `state` shows its summary and the detail, the deltas go inline, a gap is named; `overflow`, a dropped stream,
         one that never opened or an answer of 500 or above opens it again after `reconnect_s`. The API's 404, or the
-        selection of another task, ends it. A status event refreshes the detail and the table."""
+        selection of another task, ends it, and so does the TUI's shutdown (R6). A status event refreshes the detail
+        and the table."""
         tracker = Tracker()
-        while task_id == self.selected_id:
+        while task_id == self.selected_id and self.is_running:
             try:
                 async for name, data in self.api.events(task_id):
-                    if task_id != self.selected_id:
+                    if task_id != self.selected_id or not self.is_running:
                         return
                     if not self._stream_item(task_id, tracker, name, data):
                         break
@@ -454,6 +474,20 @@ class FactoryTui(App[None]):
 
     def action_focus_input(self) -> None:
         self.query_one('#prompt', HistoryTextArea).focus()
+
+
+class _PaneLog:
+    """The stream pane as the StreamWriter writes to it (clients R6): its RichLog looked up at each write, through
+    `FactoryTui._pane`, so nothing is written once the TUI has stopped running."""
+
+    def __init__(self, app: FactoryTui, selector: str) -> None:
+        self.app = app
+        self.selector = selector
+
+    def write(self, item: Any) -> None:
+        log = self.app._pane(self.selector, RichLog)
+        if log is not None:
+            log.write(item)
 
 
 def _reason(error: Exception) -> str:
