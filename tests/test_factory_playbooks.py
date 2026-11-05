@@ -1068,9 +1068,9 @@ R16 = {
     'ask': ('ask', {'fork': 'chosen'}, 'none', 'claude-sonnet-5-5', 'medium', NONE, 900, 20),
     'report': (
         'report', 'new', 'fresh', 'claude-haiku-5-5', 'low',
-        c.ToolPolicy(
-            allowed_tools=('Read', 'Bash(glab mr note *)', 'Bash(glab ci get *)'),
-            disallowed_tools=('Edit', 'Write', 'NotebookEdit'),
+        c.ToolPolicy(  # D30: Edit and Write left the deny list, since a deny rule wins over an allow rule
+            allowed_tools=('Read', 'Edit(local_state/**)', 'Bash(glab mr note *)', 'Bash(glab ci get *)'),
+            disallowed_tools=('NotebookEdit',),
         ),
         600, 20,
     ),
@@ -1679,9 +1679,33 @@ def test_the_report_says_what_each_round_left(books: dict[str, Playbook]) -> Non
     assert all('they are open' not in r for r in rounds[:4])
 
 
+NOTE_FILE = 'local_state/factory-note.md'
+NOTE_POSTING = (
+    f'write it with the Write tool to `{NOTE_FILE}` in this checkout, as one file holding the note and nothing else: '
+    'from its line `## The factory\'s report` to its end, without "The note:" and the `---` line above it, which are '
+    "this prompt's.",
+    'The worker creates `local_state/` in every clone.',
+    'Then post that file with exactly the one command below, with nothing added to it.',
+    "Claude Code refuses a Bash command it can't parse, and a note inside the command fails that check once it is long.",
+)
+
+
+def assert_report_posts_its_file(prompt: str, branch: str) -> None:
+    """D30: the note written to `local_state/factory-note.md` with the Write tool, then posted from stdin with exactly
+    the one command, in a flush-left block; neither `--message` nor the old heredoc's delimiter, not even to forbid
+    them."""
+    text = flat(prompt)
+    for sentence in NOTE_POSTING:
+        assert text.count(sentence) == 1, sentence
+    assert f'\n```\nglab mr note create {branch} < {NOTE_FILE}\n```\n' in prompt  # flush left, nothing added
+    assert prompt.count(f'< {NOTE_FILE}') == 1
+    assert '--message' not in prompt
+    assert 'FACTORY_NOTE' not in prompt
+
+
 def test_the_report_reads_the_heads_pipeline_once(books: dict[str, Playbook]) -> None:
-    """R17 (D19): the head of the newest finished implement or fix, one `glab ci get` without a wait, and the note's
-    line with the token the job replaces, right after the task's line."""
+    """R17 (D19, D30): the head of the newest finished implement or fix, one `glab ci get` without a wait, the note's
+    line with the token the job replaces, right after the task's line, and the note posted from its file."""
     history = sc(books)
     history.add('implement')  # its head: c * 40
     r1 = history.add('review')
@@ -1706,9 +1730,10 @@ def test_the_report_reads_the_heads_pipeline_once(books: dict[str, Playbook]) ->
         ['', 'Pipeline: FACTORY_PIPELINE'],
     )
     assert prompt.count('FACTORY_PIPELINE') == 2  # step 1's case list and the note's line
-    # step 2 holds all it asks before the command, which stays flush left: a heredoc's closing line must start its line
+    # step 2 holds all it asks before the command, which stands in its own flush-left block (D30)
     step_2 = flat(prompt.split('\n2. ', 1)[1].split('\n```\n', 1)[0])
     for asked in (
+        'First, with that token replaced as step 1 says, write it with the Write tool',
         'with exactly the one command below',
         "Don't change the MR otherwise, and post nothing else.",
         'Set `posted` to whether `glab mr note create` succeeded',
@@ -1716,20 +1741,25 @@ def test_the_report_reads_the_heads_pipeline_once(books: dict[str, Playbook]) ->
         'This is the last step: the command and the note below are its own.',
     ):
         assert asked in step_2, asked
-    assert f'\n```\nglab mr note create {branch} --message' in prompt
-    assert '\nFACTORY_NOTE\n)"\n```\n\nThe note:' in prompt
+    assert step_2.index('write it with the Write tool') < step_2.index('with exactly the one command below')
+    assert_report_posts_its_file(prompt, branch)
+    assert f'\n```\nglab mr note create {branch} < {NOTE_FILE}\n```\n\nThe note:' in prompt
     assert prompt.count("Don't change the MR otherwise") == 1
 
 
 def test_the_report_without_a_head_runs_no_command(books: dict[str, Playbook]) -> None:
-    """R17 (D19): no finished implement or fix: no `glab ci get`, `pipeline` `none`, and the note says why."""
+    """R17 (D19, D30): no finished implement or fix: no `glab ci get`, `pipeline` `none`, the note says why, and it is
+    posted from its file; the Write call is a tool call, not a command."""
     history = sc(books)
     history.add('implement', 'failed', failure_reason='max_turns')
     prompt = history.render('report').spec.prompt or ''
+    branch = f'factory/{str(history.task.id)[:8]}'
     assert 'glab ci get' not in prompt
     assert 'FACTORY_PIPELINE' not in prompt
     assert prompt.startswith('Post the note below, unchanged, as one note')
-    assert f'\n```\nglab mr note create factory/{str(history.task.id)[:8]} --message' in prompt  # flush left
+    assert 'First write it with the Write tool' in flat(prompt)
+    assert_report_posts_its_file(prompt, branch)
+    assert f"\n```\nglab mr note create {branch} < {NOTE_FILE}\n```\n\nDon't change the MR otherwise" in prompt
     assert 'Set `posted` to whether `glab mr note create` succeeded' in flat(prompt)
     assert 'Set `pipeline` to `none`, and run no other command: no implement or fix job reported a head' in flat(prompt)
     note = prompt.split("## The factory's report\n\n", 1)[1].splitlines()

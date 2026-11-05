@@ -49,7 +49,7 @@ that the `software-change` playbook's `shape` job writes ([playbooks.md](playboo
 | [orchestrator.md](orchestrator.md) | M2, GAM-213; M3 (the router, the guards), GAM-214 | implemented, Nov 2 2026; M3's part Nov 3 2026; D30, D31 and the trigger's rendering Nov 4 2026 |
 | [starter.md](starter.md) | M2, GAM-213 | implemented, Nov 2 2026 |
 | [clients.md](clients.md) | M2, GAM-213; M3 (playbooks, `srt replay`), GAM-214 | implemented, Nov 2 2026; M3's part Nov 3 2026; the TUI's shutdown and the replay cut Nov 4 2026 |
-| [playbooks.md](playbooks.md) | M3, GAM-214 | implemented, Nov 3 2026; D18 to D27 Nov 4 2026; D28 and D29 Nov 5 2026; plan's resume after a reply (D18) shown in a hand run Nov 5 2026 |
+| [playbooks.md](playbooks.md) | M3, GAM-214 | implemented, Nov 3 2026; D18 to D27 Nov 4 2026; D28 to D30 Nov 5 2026; plan's resume after a reply (D18) shown in a hand run Nov 5 2026 |
 | The Linear adapter, x500, the 5950x pool | M4 to M6 | Linear issues only, for now |
 
 ## Implementing a spec

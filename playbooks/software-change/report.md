@@ -8,8 +8,8 @@ model: claude-haiku-5-5
 effort: low
 tools:
   permission_mode: default
-  allowed_tools: [Read, 'Bash(glab mr note *)', 'Bash(glab ci get *)']
-  disallowed_tools: [Edit, Write, NotebookEdit]
+  allowed_tools: [Read, 'Edit(local_state/**)', 'Bash(glab mr note *)', 'Bash(glab ci get *)']
+  disallowed_tools: [NotebookEdit]
 limits:
   timeout_s: 600
   max_turns: 20
@@ -17,7 +17,7 @@ router_fields: [posted]
 ---
 {#- playbooks R16, R17: report, rendered from the jobs; finished jobs give their results, failed ones their reason. The
     pipeline is read once, for the head of the newest finished implement or fix, without waiting; without one, not at
-    all (D19). -#}
+    all (D19). The note is written to a file in `local_state/` and posted from stdin, not inside the command (D30). -#}
 {%- set branch = 'factory/' ~ task.short -%}
 {%- set cost = namespace(total=0) -%}
 {%- for j in jobs %}{% set cost.total = cost.total + (j.cost_usd or 0) %}{% endfor -%}
@@ -41,21 +41,26 @@ Work through these steps; don't end your turn before the last one.
      `none for commit {{ head[:12] }}`;
    - any other error: `pipeline` is the error, and the text `not read: <the error's first line>` (glab's `ERROR`
      heading left out).
-2. Post the note below, unchanged but for that one token, as one note on the MR of the branch `{{ branch }}`, with
-   exactly the one command below, the note between its two `FACTORY_NOTE` lines (each `FACTORY_NOTE` at the start of
-   its line). Don't change the MR otherwise, and post nothing else. Set `posted` to whether `glab mr note create`
-   succeeded, `note` to the text you posted (or, when it failed, the note and the command's error), and `pipeline` as
-   step 1 says. This is the last step: the command and the note below are its own.
+2. Post the note below, unchanged but for that one token, as one note on the MR of the branch `{{ branch }}`. First,
+   with that token replaced as step 1 says, write it with the Write tool to `local_state/factory-note.md` in this
+   checkout, as one file holding the note and nothing else: from its line `## The factory's report` to its end,
+   without "The note:" and the `---` line above it, which are this prompt's. The worker creates `local_state/` in
+   every clone. Then post that file with exactly the one command below, with nothing added to it. Claude Code refuses
+   a Bash command it can't parse, and a note inside the command fails that check once it is long.
+   Don't change the MR otherwise, and post nothing else. Set `posted` to whether `glab mr note create` succeeded,
+   `note` to the text you posted (or, when it failed, the note and the command's error), and `pipeline` as step 1
+   says. This is the last step: the command and the note below are its own.
 {%- else -%}
-Post the note below, unchanged, as one note on the MR of the branch `{{ branch }}`, with exactly one command, the
-note between the two `FACTORY_NOTE` lines:
+Post the note below, unchanged, as one note on the MR of the branch `{{ branch }}`. First write it with the Write tool
+to `local_state/factory-note.md` in this checkout, as one file holding the note and nothing else: from its line
+`## The factory's report` to its end, without "The note:" and the `---` line above it, which are this prompt's. The
+worker creates `local_state/` in every clone. Then post that file with exactly the one command below, with nothing
+added to it. Claude Code refuses a Bash command it can't parse, and a note inside the command fails that check once
+it is long.
 {%- endif %}
 
 ```
-glab mr note create {{ branch }} --message "$(cat <<'FACTORY_NOTE'
-<the note, every line as it stands below>
-FACTORY_NOTE
-)"
+glab mr note create {{ branch }} < local_state/factory-note.md
 ```
 {%- if not head %}
 
