@@ -43,13 +43,13 @@ that the `software-change` playbook's `shape` job writes ([playbooks.md](playboo
 | Spec | Milestone | Status |
 |---|---|---|
 | [contracts.md](contracts.md) | every milestone, first used by M1 | implemented, Nov 2 2026; D7 to D9 Nov 3 2026; D10 Nov 4 2026 |
-| [worker.md](worker.md) | M1, GAM-212; M3 (the cancel, the workspace rules), GAM-214 | implemented, Nov 2 2026; M3's part Nov 3 2026 |
+| [worker.md](worker.md) | M1, GAM-212; M3 (the cancel, the workspace rules), GAM-214 | implemented, Nov 2 2026; M3's part Nov 3 2026; D24 Nov 5 2026 |
 | [store.md](store.md) | M2, GAM-213; M3 (migration 0002), GAM-214; migration 0003 (a job's own cost) | implemented, Nov 2 2026; 0002 Nov 3 2026; 0003 Nov 4 2026 |
 | [api.md](api.md) | M2, GAM-213; M3 (playbooks, decisions), GAM-214 | implemented, Nov 2 2026; M3's part Nov 3 2026 |
 | [orchestrator.md](orchestrator.md) | M2, GAM-213; M3 (the router, the guards), GAM-214 | implemented, Nov 2 2026; M3's part Nov 3 2026; D30, D31 and the trigger's rendering Nov 4 2026 |
 | [starter.md](starter.md) | M2, GAM-213 | implemented, Nov 2 2026 |
 | [clients.md](clients.md) | M2, GAM-213; M3 (playbooks, `srt replay`), GAM-214 | implemented, Nov 2 2026; M3's part Nov 3 2026; the TUI's shutdown and the replay cut Nov 4 2026 |
-| [playbooks.md](playbooks.md) | M3, GAM-214 | implemented, Nov 3 2026; D18 to D27 Nov 4 2026; open: plan's resume after a reply in a hand run (D18) |
+| [playbooks.md](playbooks.md) | M3, GAM-214 | implemented, Nov 3 2026; D18 to D27 Nov 4 2026; D28 and D29 Nov 5 2026; plan's resume after a reply (D18) shown in a hand run Nov 5 2026 |
 | The Linear adapter, x500, the 5950x pool | M4 to M6 | Linear issues only, for now |
 
 ## Implementing a spec

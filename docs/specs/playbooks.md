@@ -1,9 +1,11 @@
 # Playbooks
 
 - **Milestone:** M3, Linear GAM-214.
-- **Status:** implemented (M3, Nov 3 2026; D18 to D27, Nov 4 2026). Open: plan's resume after a reply (D18) is built
-  but not yet shown in a hand run; since D26 a reply that only asks gets an answer, so that run needs a reply that asks
-  plan for a change.
+- **Status:** implemented (M3, Nov 3 2026; D18 to D27, Nov 4 2026; D28 and D29, Nov 5 2026). Plan's resume after a
+  reply (D18) was shown in a hand run, task 85a45370 (Nov 5 2026): plan a978cd19, started by Christian's reply 35d50143
+  (a change to plan 1), resumed plan 172e4f11's session 591cc86a and returned the whole plan revised in 3 turns and
+  $0.38 (its own cost), against plan 1's 41 turns and $1.36; the session's `total_cost_usd` went from $1.3605 to
+  $1.7405, and implement 59ad1850 resumed the same session.
 - **Code:** `playbooks/<name>/` (the playbooks, built into the image), `src/shibui_runtime/factory/playbooks/` (loading,
   checking and rendering them; used by the orchestrator, the API and `srt replay`). Who runs them:
   [orchestrator.md](orchestrator.md) (the router, the guards); what a job is: [worker.md](worker.md); the job spec:
@@ -197,13 +199,17 @@ The orchestrator's code knows none of them.
   refused, each refusal a turn on Opus at `xhigh`). The tools line names the eight commands, in the checkout (no
   `git -C`): one command per Bash call, or a pipe of allowed commands; a `;`, `&&`, a loop, a `cd` or a variable
   assignment makes the whole call refused; to search many patterns, the Grep tool once per pattern. research keeps
-  R16's read-only tools plus web, and ask keeps none.
+  R16's read-only tools plus web, and ask keeps none. D28 adds `git grep`, and names Read, Grep and Glob in
+  `allowed_tools`.
 - **D25** implement and fix keep scratch files under `local_state/` in the clone, never under `/tmp` (Christian, Nov 4
   2026; found in task f05e585f, !77). Their permission mode, `acceptEdits`, covers only the clone, so their Read and
   Write outside it are refused. Bash can write to `/tmp`, but Read and Write then can't reach what it wrote. Every
-  target repo's `.gitignore` ignores `local_state` (a workspace rule), so the files are never committed: runtime's
-  does; the other target repos' rest on Christian's word. implement's list of the host's rules that don't apply leaves
-  out `local_state/`, so the two lines don't contradict each other.
+  target repo's `.gitignore` ignores `local_state` (a workspace rule), so the files are never committed (checked on
+  each master, Nov 5 2026: runtime line 14, gamble line 19, gamble2sql line 25, shibuihq line 30). The worker creates
+  `local_state/` in every clone ([worker](worker.md) R9, D24; Nov 5 2026): in task 85a45370, implement 59ad1850's
+  `make check > local_state/make-check-final.log 2>&1` failed with "no such file or directory" until it ran `mkdir -p
+  local_state`. implement's and fix's scratch line says the worker creates it. implement's list of the host's rules
+  that don't apply leaves out `local_state/`, so the two lines don't contradict each other.
 - **D26** A reply that only asks a question is answered, and the gate kept (Christian, Nov 4 2026; found in task
   4fa35e2b, !78, where the router answered such a question from the plan's `summary` and named the plan again as
   `approve_job` on its own judgment, while rule 3 said `start_job plan`). A rule read two ways gives the same data two
@@ -240,6 +246,48 @@ The orchestrator's code knows none of them.
     (`glab mr create`); fix pushes each round's commit and updates the MR (`glab mr update`); report posts its note
     (`glab mr note create`) and reads the pipeline (`glab ci get`). Their front matter sets no `credentials`, which
     defaults to `true` (contracts' `ToolPolicy`). research and ask keep their tools and credentials.
+- **D28** shape's and plan's `allowed_tools` name `Read`, `Grep` and `Glob`, and `Bash(git grep *)` (Christian, Nov 5
+  2026; found in task 85a45370, the first task outside runtime: gamble2sql's "Remove the k8s deployment", on the image
+  of Nov 4 from 302bc87, Claude Code 2.1.316). Their prompts promised Grep and Glob, but the jobs didn't have them.
+  - The evidence: the init event's `tools` of both shape jobs (40d1a756, 0c04fba4), both plan jobs (172e4f11,
+    a978cd19) and implement 59ad1850 list `Read` but neither `Grep` nor `Glob`; review a3d6f4a8, whose `allowed_tools`
+    are `[Bash, Read, Grep, Glob, Skill, Task, Agent]`, lists both and called Grep (R17's path, extraction
+    `transcript`). Plan 172e4f11 got "Error: No such tool available: Grep. Grep is not available in this session —
+    search file contents with `grep` via the Bash tool instead." The shape and plan jobs of the cancelled task
+    6ecaa5a0 showed the same, and so did the shape job of the task that wrote this decision (Nov 5 2026). Inferred:
+    Claude Code 2.1.316 offers Read without its being named, but Grep and Glob only when `--allowedTools` names them.
+  - plan 172e4f11's `git grep` was refused, and it fell back to `grep -r` for the task's proof that nothing was left.
+  - The list, the same in both templates: `Read`, `Grep`, `Glob`, `Bash(git log *)`, `Bash(git show *)`, `Bash(git
+    diff *)`, `Bash(git grep *)`, `Bash(ls *)`, `Bash(grep *)`, `Bash(head *)`, `Bash(tail *)`, `Bash(wc *)` (R16's
+    read-only plus). The prompts' "Read files with Read, Grep and Glob, which need no permission" and "use the Grep
+    tool once per pattern" stay, and are now true; their list of Bash commands names `git grep` too, still in the
+    checkout (no `git -C`) (R17).
+  - No other template's tools change. review allows Grep and Glob already, and ask disallows them; implement, fix,
+    report, research and `question`'s `answer` don't promise them. research, which has R16's read-only tools, has Read
+    and neither Grep nor Glob, as it had in fact.
+  - Read, Grep and Glob, once allowed, can read outside the checkout in the `default` permission mode, and `git grep
+    --no-index` can as `grep` can: no worse than D24's `grep` and `head`.
+  - But `git grep -O<cmd>` (`--open-files-in-pager=<cmd>`) runs `<cmd>`, with the matching files as its arguments, so
+    `Bash(git grep *)` lets shape and plan run any program, writes included, which nothing they could run before did
+    (found in !81's review, Nov 5 2026: with git 2.43.0, `git grep -O'touch <file>'` created the file, and a bundled
+    `-nO<cmd>` and an abbreviated `--open=<cmd>` ran their commands too, so a deny list naming `-O` and
+    `--open-files-in-pager` wouldn't hold). Christian kept `Bash(git grep *)` as it is, with no deny entry (Nov 5
+    2026): shape and plan run without tokens (D27), but can read, and with `git grep -O` use, what
+    [worker](worker.md) D18 says a job's commands can read (the worker's own `/proc/<pid>/environ`).
+- **D29** shape's and plan's prompts name the MR's branch, `factory/{{ task.short }}` (D14), fixed by the factory
+  (Christian, Nov 5 2026; found in task 85a45370, where plan 172e4f11's first step created `remove-k8s-deployment`
+  and Christian's reply corrected it to `factory/85a45370`). implement names the branch, and review, fix and report
+  clone it, but shape.md and plan.md never mentioned one, and implement resumes plan's session, so it would see both
+  names.
+  - The paragraph, the same in both: "The MR's branch is `factory/{{ task.short }}`, fixed by the factory; implement
+    creates it. A spec or a plan names no other branch, and a plan's steps create none." It stands in the part the
+    new and the resumed renders share (R17): in shape.md after the new/resumed split, before "Work through these
+    steps"; in plan.md under "## The steps".
+  - The intros' "(worktrees, `local_state/`) don't apply here" stays: shape and plan write nothing.
+  - Nothing outside the prompts changes: no guard, no MR-guard check, no router prose. A check of the branch implement
+    or fix reports was left out (Christian, Nov 5 2026): it would name a result field and software-change's branch
+    convention in `router/guards.py`, against DESIGN.md principle 7; a wrong branch already fails loudly at review's
+    clone, before Claude starts; and the prompts now remove the cause.
 
 ## Requirements
 
@@ -404,14 +452,17 @@ The orchestrator's code knows none of them.
 
   - Opus 5.5 is `claude-opus-5-5`, Sonnet 5.5 `claude-sonnet-5-5`, Haiku 5.5 `claude-haiku-5-5`.
   - **read-only:** `permission_mode` `default`, `disallowed_tools` Edit, Write, NotebookEdit, and `allowed_tools`
-    `Bash(git log *)`, `Bash(git show *)`, `Bash(git diff *)` and `Bash(ls *)` (Read, Grep and Glob need no permission;
-    any other command is refused, since nobody answers a prompt); **web:** WebSearch and WebFetch allowed too; **none:**
-    every tool disallowed (Bash, Edit, Write, NotebookEdit, Read, Grep, Glob, WebSearch, WebFetch, Task, Agent, Skill).
-  - **read-only plus** (shape and plan, D24, D27): read-only's permission mode, deny list and four commands, and
-    `Bash(grep *)`, `Bash(head *)`, `Bash(tail *)` and `Bash(wc *)` allowed too, with `credentials: false`
+    `Bash(git log *)`, `Bash(git show *)`, `Bash(git diff *)` and `Bash(ls *)` (Read is offered without being named,
+    Grep and Glob only when `allowed_tools` names them, D28; any other command is refused, since nobody answers a
+    prompt); **web:** WebSearch and WebFetch allowed too; **none:** every tool disallowed (Bash, Edit, Write,
+    NotebookEdit, Read, Grep, Glob, WebSearch, WebFetch, Task, Agent, Skill).
+  - **read-only plus** (shape and plan, D24, D27, D28): read-only's permission mode and deny list, and `allowed_tools`
+    `Read`, `Grep`, `Glob`, `Bash(git log *)`, `Bash(git show *)`, `Bash(git diff *)`, `Bash(git grep *)`, `Bash(ls
+    *)`, `Bash(grep *)`, `Bash(head *)`, `Bash(tail *)` and `Bash(wc *)`, in this order, with `credentials: false`
     ([worker](worker.md) R32: no GitLab or GitHub token). A Bash call is one of these commands or a pipe of them; a
-    compound call (a `;`, `&&`, a loop, a `cd`, a variable assignment) is refused as a whole. research keeps read-only
-    (with web) and its credentials.
+    compound call (a `;`, `&&`, a loop, a `cd`, a variable assignment) is refused as a whole. An allowed `git grep`
+    can still run any program, through `-O<cmd>` (`--open-files-in-pager`), and no deny entry refuses it (D28).
+    research keeps read-only (with web) and its credentials: Read, and neither Grep nor Glob.
   - **full:** `permission_mode` `acceptEdits`, Bash allowed; disallowed `Bash(*glab mr merge*)`, `Bash(*glab mr
     approve*)`, `Bash(*glab api*merge*)`, `Bash(*glab api*approv*)`, `Bash(*gh pr merge*)`, `Bash(*gh pr review*)`,
     `Bash(*gh api*)`, `Bash(*git push*--force*)`, `Bash(*git push*-f *)`, `Bash(*git push*+*)`, `Bash(*git
@@ -450,10 +501,14 @@ The orchestrator's code knows none of them.
   - `shape`: the task as the messages give it; answer in `reply`; write the spec in the template's sections (DESIGN.md
     "Job kinds": the task, the decisions, not in scope, the bar, the stops); `ready` only when no open question remains.
   - `shape` and `plan`, in the part their new and resumed prompts share: files read with Read, Grep and Glob, which
-    need no permission, and Bash only for `git log`, `git show`, `git diff`, `ls`, `grep`, `head`, `tail` and `wc`, in
-    the checkout (no `git -C`): one command per Bash call, or a pipe of these commands; a `;`, a `&&`, a loop, a `cd`
-    or a variable assignment makes the whole call refused, and so does any other command; to search for many
-    patterns, the Grep tool once per pattern (R16's read-only plus, D20, D24).
+    need no permission, and Bash only for `git log`, `git show`, `git diff`, `git grep`, `ls`, `grep`, `head`, `tail`
+    and `wc`, in the checkout (no `git -C`): one command per Bash call, or a pipe of these commands; a `;`, a `&&`, a
+    loop, a `cd` or a variable assignment makes the whole call refused, and so does any other command; to search for
+    many patterns, the Grep tool once per pattern (R16's read-only plus, D20, D24, D28). The line doesn't name `git
+    grep -O`, which runs a program all the same (D28).
+  - `shape` and `plan`, in the part their new and resumed prompts share, before their steps: the MR's branch is
+    `factory/{{ task.short }}`, fixed by the factory, and implement creates it; a spec or a plan names no other
+    branch, and a plan's steps create none (D14, D29).
   - `shape` and `plan`, in their new prompts' intro sentence: the checkout is a fresh clone in a container, without
     GitLab or GitHub credentials, as review's says (D27); the resumed prompts don't repeat it, since their session saw
     the intro.
@@ -474,10 +529,10 @@ The orchestrator's code knows none of them.
     existing MR marked ready when the work is done (the final checks pass and `questions` is empty); `proposals`
     instead of memory writes (DESIGN.md "Job kinds").
   - `implement` and `fix`, in the part their new and resumed prompts share: scratch files go under `local_state/` in
-    the clone, which every target repo's `.gitignore` ignores, so they are never committed, and never under `/tmp`,
-    which the job's Read and Write can't reach (`acceptEdits` covers only the clone; Bash can write there, but Read and
-    Write then can't); implement's list of the host's rules that don't apply names worktrees, the submit skill and
-    memory, not `local_state/` (D25).
+    the clone, which the worker creates ([worker](worker.md) R9) and every target repo's `.gitignore` ignores, so they
+    are never committed, and never under `/tmp`, which the job's Read and Write can't reach (`acceptEdits` covers only
+    the clone; Bash can write there, but Read and Write then can't); implement's list of the host's rules that don't
+    apply names worktrees, the submit skill and memory, not `local_state/` (D25).
   - `implement` and `fix`: after the push, no wait for the branch's pipeline and no poll of it, whatever the repo's
     CLAUDE.md says about a green pipeline before a merge (D19; implement's step 4, fix's step 3); the MR read with
     `glab mr view` and changed with `glab mr update`, never `glab api` (D20; implement's step 5, fix's step 4); every
@@ -660,8 +715,9 @@ Offline, in CI:
   without `{before: implement, after: plan}`, guard 4 lets `start_job implement` pass after a finished plan without an
   approval, and software-change's own approvals refuse it. D24: shape's and plan's tools exactly (read-only plus),
   research's as before; the rendered shape and plan prompts, new and resumed, hold the new tools line once and D20's
-  no more. D25: the rendered implement and fix prompts, new and resumed, hold the scratch line once, and implement's
-  no longer lists `local_state/` among the host's rules. D26: the prose's paragraph on a reply that only asks a
+  no more. D25: the rendered implement and fix prompts, new and resumed, hold the scratch line once, saying that the
+  worker creates `local_state/`, and its earlier wording no more, and implement's no longer lists `local_state/` among
+  the host's rules. D26: the prose's paragraph on a reply that only asks a
   question stands once, after the end-task paragraph and before rule 2, and names `ask_user` with the answer from the
   input, the same `approve_job` again, `start_job ask` with `params.question` and `source_job`, the case where the
   input doesn't hold the answer, and no second `ask` for the same question; it says that a reply mixing a question
@@ -671,7 +727,13 @@ Offline, in CI:
   `/approve` then starts implement; the same with an `ask` job forking the plan in between. D27: R16's tools give
   shape, plan and review `credentials` false and implement, fix, report, research and ask true; the rendered new
   shape and plan prompts hold the no-credentials sentence once and the resumed ones don't; their job specs carry
-  `tools.credentials` false, implement's true.
+  `tools.credentials` false, implement's true. D28: shape's and plan's tools exactly (read-only plus, `Read`, `Grep`,
+  `Glob` and `Bash(git grep *)` among them, and no deny entry for `git grep -O`); their rendered prompts, new and
+  resumed, hold the tools line naming `git grep` once, and D24's line no more; with real git in a temporary repo,
+  `git grep -O<cmd>`, a bundled `-nO<cmd>` and an abbreviated `--open=<cmd>` each run their command, the risk D28
+  states. D29: the four renders (shape and plan, new and resumed) each hold the branch
+  paragraph once, with `factory/<the task's 8 hex>`, before "Work through these steps"; the resumed plan prompt has it
+  right under "## The steps".
 - **A5** The version (R6) changes when a file changes and not otherwise.
 - **A6** `task_template` (R4, R5): the `job` playbook loads without a schema file; a second template, a schema file or a
   `router_fields` in such a playbook is refused; a later job's prompt is the newest reply's text, unrendered (a reply

@@ -9,9 +9,9 @@ the task pinned. What holds for every job of the factory:
   the rules for sessions on Christian's host (worktrees next to the repo, the main checkout kept on master) don't apply
   to it. The container and everything in it are gone when the job ends; only what is pushed, and the job's result,
   stay.
-- **The host's `local_state/` and `.local/` don't exist here.** Nothing written outside the repo is kept. A job that
-  writes scratch files puts them under `local_state/` in its clone, which the repo's `.gitignore` ignores, never under
-  `/tmp`. What another session needs goes into the result.
+- **The host's `local_state/` and `.local/` aren't here.** Nothing written outside the repo is kept. The worker creates
+  an empty `local_state/` in the clone, which the repo's `.gitignore` ignores: a job that writes scratch files puts them
+  there, never under `/tmp`. What another session needs goes into the result.
 - **No memory.** Claude Code's memory is off; nothing from earlier sessions is loaded, and nothing is saved for later
   ones.
 - **The result through the schema.** The job ends by returning its structured result, as its prompt says; text written

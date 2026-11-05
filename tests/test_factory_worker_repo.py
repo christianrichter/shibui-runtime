@@ -1,4 +1,5 @@
-"""Worker A8 (the ref, against real git), A9 (the partial clone), R4 (git's credentials), R10 (no workspace rules)."""
+"""Worker A8 (the ref, against real git), A9 (the partial clone and its `local_state/`, R9, D24), R4 (git's
+credentials), R10 (no workspace rules)."""
 
 from __future__ import annotations
 
@@ -144,6 +145,61 @@ async def test_a_pre_clone_at_the_path_is_replaced(tmp_path: Path) -> None:
     await prepare_repo(FakeRunner(), 'runtime', 'master', work_root=tmp_path)
     assert not (old / 'stale').exists()
     assert (old / '.git').is_dir()
+
+
+async def test_the_clone_gets_an_empty_local_state_before_make_init(tmp_path: Path) -> None:
+    """R9, D24: the worker makes `local_state/` after the checkout, not as a setup command, before `make init`."""
+    runner = FakeRunner()
+    await prepare_repo(runner, 'runtime', 'master', work_root=tmp_path)
+    local_state = tmp_path / 'runtime' / 'local_state'
+    assert local_state.is_dir()
+    assert not local_state.is_symlink()
+    assert list(local_state.iterdir()) == []
+    assert runner.local_state_at_init == [True]
+
+
+async def test_an_existing_local_state_directory_is_kept(tmp_path: Path) -> None:
+    """R9, D24: a directory the checkout brought stays as it is, with its contents."""
+    runner = FakeRunner()
+    runner.checkout_files = {'local_state/notes.txt': 'kept'}
+    await prepare_repo(runner, 'runtime', 'master', work_root=tmp_path)
+    assert (tmp_path / 'runtime' / 'local_state' / 'notes.txt').read_text() == 'kept'
+    assert runner.local_state_at_init == [True]
+
+
+@pytest.mark.parametrize(
+    ('found', 'error'),
+    [('file', 'is not a directory'), ('symlink', 'is a symlink'), ('broken symlink', 'is a symlink')],
+)
+async def test_a_local_state_that_is_no_directory_fails_the_setup(tmp_path: Path, found: str, error: str) -> None:
+    """R9, D24: a file, a symlink to a directory (outside the clone) and a broken symlink each fail the setup before
+    `make init`, and the symlink's target stays as it was."""
+    outside = tmp_path / 'outside'
+    outside.mkdir()
+    runner = FakeRunner()
+    if found == 'file':
+        runner.checkout_files = {'local_state': 'a file'}
+    else:
+        runner.checkout_links = {'local_state': str(outside if found == 'symlink' else tmp_path / 'gone')}
+    with pytest.raises(SetupError, match=f'`local_state` in the clone {error}: the worker creates it as a directory'):
+        await prepare_repo(runner, 'runtime', 'master', work_root=tmp_path / 'work')
+    assert ['make', 'init'] not in runner.commands()
+    assert runner.local_state_at_init == []
+    local_state = tmp_path / 'work' / 'runtime' / 'local_state'
+    assert local_state.is_symlink() == (found != 'file')
+    assert list(outside.iterdir()) == []
+    assert not (tmp_path / 'gone').exists()
+
+
+def test_a_failing_mkdir_of_local_state_is_a_setup_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """R9, D24: an OSError from the mkdir fails the setup with its text."""
+
+    def refuse(self: Path, *args: object, **kwargs: object) -> None:
+        raise PermissionError(13, 'Permission denied', str(self))
+
+    monkeypatch.setattr(Path, 'mkdir', refuse)
+    with pytest.raises(SetupError, match='Permission denied'):
+        repo_module.create_local_state(tmp_path)
 
 
 @pytest.mark.parametrize('step', ['clone', 'checkout', 'make'])

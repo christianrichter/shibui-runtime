@@ -56,10 +56,12 @@ each round. Since M3 the factory builds its own MRs; the MRs marked "factory" ca
 Each milestone's MR description says what its integration runs did and showed: !63 (M1), !67 (M2), !73 (M3), !74
 (store I2, I4 with migration 0003 on the factory's own database, orchestrator I21). On Christian's host, the run books,
 their scripts and the job templates are in `local_state/factory-design/runs/`: `m1/`, `m2/`, `m3/` (with M3's spec
-checks: `router-check/`, `partial-clone-check/`, `code-review-check/`) and `own-cost/`. The raw run logs and the review
-rounds' transcripts were deleted on Nov 4 2026; a job's own record stays in S3 until the bucket expires it.
+checks: `router-check/`, `partial-clone-check/`, `code-review-check/`), `own-cost/` and `cross-repo/` (task 85a45370,
+gamble2sql's "Remove the k8s deployment", the first task outside runtime, which showed plan's resume after a reply,
+playbooks D18). The raw run logs and the review rounds' transcripts were deleted on Nov 4 2026; a job's own record
+stays in S3 until the bucket expires it.
 
-## What the first factory runs taught (Nov 3 and 4 2026)
+## What the first factory runs taught (Nov 3 to 5 2026)
 
 | Found | Fixed |
 |---|---|
@@ -70,5 +72,10 @@ rounds' transcripts were deleted on Nov 4 2026; a job's own record stays in S3 u
 | The router's input reached 96,000 of its 100,000 characters, the task's text in it twice | the text once (!78) |
 | By the rules, a reply that only asked a question reran the job; the router answered on its own judgment instead | an answer by rule, the gate kept (!79) |
 | A job's container reaches the API, the factory's Postgres and RabbitMQ's admin user | deferred, with the other security items |
+| shape and plan had no Grep or Glob, though their prompts said so: Claude Code offers those two only when `--allowedTools` names them | named in their tools, in this MR (playbooks D28) |
+| shape's and plan's Bash refused `git grep` | allowed, in this MR (playbooks D28); `git grep -O<cmd>` runs a program, which Christian accepted, with no deny entry |
+| plan's prompt never named the MR's branch, so a plan made one up | shape's and plan's prompts name it, in this MR (playbooks D29) |
+| `local_state/`, where implement and fix put scratch files, didn't exist in a job's clone | the worker creates it in every clone, in this MR (worker D24) |
 
-Real costs per `software-change` task, after !74: $13 to $41. The router: under a cent per decision.
+Real costs per `software-change` task, after !74: $13 to $41, and $5.64 for task 85a45370 (7 jobs; 11 router
+decisions at $0.0566 in all), the cheapest `software-change` task so far. The router: under a cent per decision.

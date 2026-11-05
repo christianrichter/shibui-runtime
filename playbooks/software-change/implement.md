@@ -37,10 +37,10 @@ This checkout is the job's own fresh clone, in a container, detached at `{{ task
 repo's CLAUDE.md holds its commands, its conventions and its checks; its rules for sessions on Christian's host
 (worktrees, the submit skill, memory) don't apply here, and nothing you write outside this checkout is kept.
 
-Scratch files (a script, a draft of the MR's description) go under `local_state/` in this checkout, which every target
-repo's `.gitignore` ignores (a workspace rule), so they are never committed. Never under `/tmp`, which your Read and
-Write can't reach (the permission mode `acceptEdits` covers only this checkout): Bash can write there, but Read and
-Write then can't.
+Scratch files (a script, a draft of the MR's description) go under `local_state/` in this checkout, which the worker
+creates and every target repo's `.gitignore` ignores (a workspace rule), so they are never committed. Never under
+`/tmp`, which your Read and Write can't reach (the permission mode `acceptEdits` covers only this checkout): Bash can
+write there, but Read and Write then can't.
 {%- if not resumed %}
 
 ## The spec

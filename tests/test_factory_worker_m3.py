@@ -417,6 +417,47 @@ async def test_a_full_clone_diffs_without_its_remote(tmp_path: Path, monkeypatch
     assert diff(partial).returncode != 0  # the check of Nov 3 2026: `could not fetch … from promisor remote`
 
 
+# --- R9, D24: `local_state/` in every clone ---
+
+
+@pytest.mark.parametrize('credentials', [True, False], ids=['credentials', 'no credentials'])
+@pytest.mark.parametrize('workspace', [True, False], ids=['workspace', 'no workspace'])
+async def test_every_setup_path_creates_local_state_before_make_init(
+    tmp_path: Path, credentials: bool, workspace: bool
+) -> None:
+    """R9, D24: with and without credentials (R32's full clone), with and without `workspace` (R31), the clone has an
+    empty `local_state/` when `make init` runs, and no setup command was added for it."""
+    tools = {} if credentials else {'tools': {'credentials': False}}
+    spec = workspace_spec(**tools) if workspace else job_spec(**tools)
+    runner = FakeRunner(files={f'{SHA}:rules/SHARED.md': SHARED})
+    code, _, _, runner = await run(tmp_path, spec, runner=runner, lines=success(spec['session']['session_id']))
+    assert code == EXIT_FINISHED
+    local_state = tmp_path / 'work' / 'shibui' / 'runtime' / 'local_state'
+    assert local_state.is_dir()
+    assert not local_state.is_symlink()
+    assert runner.local_state_at_init == [True]
+    assert not [args for args in runner.commands() if 'local_state' in ' '.join(args)]
+
+
+@pytest.mark.parametrize('found', ['file', 'symlink'])
+async def test_a_local_state_that_is_no_directory_fails_the_job(tmp_path: Path, found: str) -> None:
+    """R9, D24: a file, or a symlink to a directory outside the clone, at `local_state` fails the job with `setup`, and
+    `make init` doesn't run."""
+    outside = tmp_path / 'outside'
+    outside.mkdir()
+    runner = FakeRunner()
+    if found == 'file':
+        runner.checkout_files = {'local_state': 'a file'}
+    else:
+        runner.checkout_links = {'local_state': str(outside)}
+    code, broker, _, runner = await run(tmp_path, job_spec(), runner=runner, lines=success('x'))
+    failed = final(broker)
+    assert (code, failed.reason) == (EXIT_FAILED, 'setup')
+    assert '`local_state` in the clone is' in failed.detail
+    assert ['make', 'init'] not in runner.commands()
+    assert list(outside.iterdir()) == []
+
+
 # --- R23: the image holds the playbooks and the workspace file ---
 
 
@@ -431,6 +472,7 @@ def test_the_image_holds_the_playbooks_and_the_workspace_file() -> None:
     text = (ROOT / 'docker' / 'workspace.md').read_text()
     for point in ('fresh clone', 'local_state/', '.local/', 'No memory', 'schema', 'proposal'):
         assert point in text
+    assert 'The worker creates an empty `local_state/` in the clone' in ' '.join(text.split())  # R9, D24
 
 
 def test_the_workspace_repo_is_in_the_map() -> None:

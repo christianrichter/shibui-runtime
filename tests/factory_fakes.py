@@ -239,6 +239,12 @@ class FakeRunner:
         self.envs: list[Mapping[str, str] | None] = []  # each call's env, in the order of `calls`
         self.failing: set[str] = set()  # e.g. {'clone', 'make', 'config'}
         self.log: list[str] | None = None  # a shared log, to order setup against broker actions
+        # opt-in, empty by default: what `git checkout` leaves in the clone (the fake clone is a fresh directory, so a
+        # test can't place anything there before), a file by its relative path and text, or a symlink by its target
+        self.checkout_files: dict[str, str] = {}
+        self.checkout_links: dict[str, str] = {}
+        # at each `make init`: whether `<cwd>/local_state` was a directory, not a symlink (worker R9, D24)
+        self.local_state_at_init: list[bool] = []
 
     async def __call__(
         self,
@@ -257,12 +263,22 @@ class FakeRunner:
             await asyncio.sleep(self.delay_s)
         if args[:2] == ['make', 'init'] and self.make_delay_s:
             await asyncio.sleep(self.make_delay_s)
+        if args[:2] == ['make', 'init'] and cwd is not None:
+            local_state = cwd / 'local_state'
+            self.local_state_at_init.append(local_state.is_dir() and not local_state.is_symlink())
         name = args[1] if args[0] == 'git' else args[0]
         if name in self.failing:
             return CmdResult(1, '', f'{name} failed with gl-secret in the output')
         if args[:2] == ['git', 'clone']:
             Path(args[-1]).mkdir(parents=True)
             (Path(args[-1]) / '.git').mkdir()
+        elif args[:2] == ['git', 'checkout'] and cwd is not None:
+            for relative, text in self.checkout_files.items():
+                (cwd / relative).parent.mkdir(parents=True, exist_ok=True)
+                (cwd / relative).write_text(text)
+            for relative, target in self.checkout_links.items():
+                (cwd / relative).parent.mkdir(parents=True, exist_ok=True)
+                (cwd / relative).symlink_to(target)
         elif args[:2] == ['git', 'rev-parse']:
             candidate = args[-1].removesuffix('^{commit}')
             if candidate in self.refs:

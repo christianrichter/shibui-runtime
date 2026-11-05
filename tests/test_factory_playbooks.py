@@ -37,6 +37,8 @@ from tests.factory_samples import disposition
 from tests.factory_samples import fix_result
 from tests.factory_samples import review_result
 from tests.factory_samples import sample
+from tests.test_factory_worker_repo import commit
+from tests.test_factory_worker_repo import git
 
 PLAYBOOKS = Path(__file__).resolve().parents[1] / 'playbooks'
 SRC = Path(__file__).resolve().parents[1] / 'src'
@@ -1020,12 +1022,12 @@ READ_ONLY = c.ToolPolicy(
     disallowed_tools=('Edit', 'Write', 'NotebookEdit'),
     allowed_tools=('Bash(git log *)', 'Bash(git show *)', 'Bash(git diff *)', 'Bash(ls *)'),
 )
-SHAPE_PLAN = c.ToolPolicy(  # read-only plus (D24), without tokens (D27)
+SHAPE_PLAN = c.ToolPolicy(  # read-only plus (D24, D28), without tokens (D27)
     credentials=False,
     disallowed_tools=('Edit', 'Write', 'NotebookEdit'),
     allowed_tools=(
-        'Bash(git log *)', 'Bash(git show *)', 'Bash(git diff *)', 'Bash(ls *)', 'Bash(grep *)', 'Bash(head *)',
-        'Bash(tail *)', 'Bash(wc *)',
+        'Read', 'Grep', 'Glob', 'Bash(git log *)', 'Bash(git show *)', 'Bash(git diff *)', 'Bash(git grep *)',
+        'Bash(ls *)', 'Bash(grep *)', 'Bash(head *)', 'Bash(tail *)', 'Bash(wc *)',
     ),
 )  # fmt: skip
 FULL = c.ToolPolicy(
@@ -1091,6 +1093,22 @@ def test_r16s_templates_exactly(books: dict[str, Playbook], template: str) -> No
     # D27: shape, plan and review run without tokens; implement, fix and report keep theirs to push and post, and
     # research and ask keep the default
     assert t.tools.credentials is (template not in ('shape', 'plan', 'review')), template
+
+
+def test_an_allowed_git_grep_runs_the_program_its_pager_option_names(tmp_path: Path) -> None:
+    """D28: `git grep -O<cmd>` (`--open-files-in-pager`) runs `<cmd>`, and so do a bundled `-nO<cmd>` and an
+    abbreviated `--open=<cmd>`, so a deny list naming `-O` wouldn't hold; Christian kept `Bash(git grep *)` for shape
+    and plan with no deny entry (Nov 5 2026), which R16's exact tools keep."""
+    repo = tmp_path / 'repo'
+    repo.mkdir()
+    git(repo, 'init', '-q', '-b', 'master')
+    commit(repo, 'found.txt')
+    for option in ('-O', '-nO', '--open='):
+        marker = tmp_path / f'ran-{option.strip("-=")}'
+        git(repo, 'grep', f'{option}touch {marker}', '-e', 'found')
+        assert marker.exists(), option
+    assert 'Bash(git grep *)' in SHAPE_PLAN.allowed_tools
+    assert not [rule for rule in SHAPE_PLAN.disallowed_tools if 'git' in rule]
 
 
 def test_r15_and_r16s_front_matter(books: dict[str, Playbook]) -> None:
@@ -1548,11 +1566,12 @@ def test_implement_and_fix_record_only_their_final_checks(
 
 
 SCRATCH = (
-    "Scratch files (a script, a draft of the MR's description) go under `local_state/` in this checkout, which every "
-    "target repo's `.gitignore` ignores (a workspace rule), so they are never committed. Never under `/tmp`, which "
-    "your Read and Write can't reach (the permission mode `acceptEdits` covers only this checkout): Bash can write there, "
-    "but Read and Write then can't."
+    "Scratch files (a script, a draft of the MR's description) go under `local_state/` in this checkout, which the "
+    "worker creates and every target repo's `.gitignore` ignores (a workspace rule), so they are never committed. Never "
+    "under `/tmp`, which your Read and Write can't reach (the permission mode `acceptEdits` covers only this checkout): "
+    "Bash can write there, but Read and Write then can't."
 )
+OLD_SCRATCH = "go under `local_state/` in this checkout, which every target repo's"  # D25's, before the worker made it
 
 
 @pytest.mark.parametrize('template', ['implement', 'fix'])
@@ -1560,8 +1579,8 @@ SCRATCH = (
 def test_implement_and_fix_keep_scratch_files_in_the_clone(
     books: dict[str, Playbook], template: str, resumed: bool
 ) -> None:
-    """R17 (D25): the scratch line once, in the part the new and the resumed prompts share; implement's list of the
-    host's rules no longer names `local_state/`."""
+    """R17 (D25, worker R9): the scratch line once, in the part the new and the resumed prompts share, saying that the
+    worker creates `local_state/`; implement's list of the host's rules no longer names `local_state/`."""
     history = sc(books)
     history.add('shape')
     history.add('plan', reported=resumed or template == 'fix')
@@ -1571,6 +1590,7 @@ def test_implement_and_fix_keep_scratch_files_in_the_clone(
     job = history.render(template)
     prompt = flat(job.spec.prompt)
     assert (job.resumes_job_id is not None, prompt.count(SCRATCH)) == (resumed, 1)
+    assert OLD_SCRATCH not in prompt
     if template == 'implement':
         assert '(worktrees, the submit skill, memory)' in prompt
         assert '(worktrees, `local_state/`' not in prompt
@@ -1736,12 +1756,21 @@ def flat(text: str | None) -> str:
 REFERENCE = "## For a session that doesn't hold them already: the spec and the plan being revised"
 READ_LINE = (
     'Read files with Read, Grep and Glob, which need no permission. Bash runs only `git log`, `git show`, `git diff`, '
-    '`ls`, `grep`, `head`, `tail` and `wc`, in this checkout (no `git -C`): one command per Bash call, or a pipe of '
-    'these commands. A `;`, a `&&`, a loop, a `cd` or a variable assignment makes the whole call refused, and so does '
-    'any other command, since nobody answers a permission prompt. To search for many patterns, use the Grep tool once '
-    'per pattern.'
+    '`git grep`, `ls`, `grep`, `head`, `tail` and `wc`, in this checkout (no `git -C`): one command per Bash call, or a '
+    'pipe of these commands. A `;`, a `&&`, a loop, a `cd` or a variable assignment makes the whole call refused, and '
+    'so does any other command, since nobody answers a permission prompt. To search for many patterns, use the Grep '
+    'tool once per pattern.'
 )
 OLD_READ_LINE = 'Bash runs only `git log`, `git show`, `git diff` and `ls`'  # D20's, before D24
+D24_READ_LINE = 'Bash runs only `git log`, `git show`, `git diff`, `ls`, `grep`'  # D24's, before D28
+
+
+def branch_line(history: History) -> str:
+    """D29: the MR's branch, as shape's and plan's prompts name it."""
+    return (
+        f"The MR's branch is `factory/{str(history.task.id)[:8]}`, fixed by the factory; implement creates it. A spec "
+        "or a plan names no other branch, and a plan's steps create none."
+    )
 
 
 def test_the_resumed_plan_prompt_revises_the_plan_to_the_newest_reply(books: dict[str, Playbook]) -> None:
@@ -1767,7 +1796,8 @@ def test_the_resumed_plan_prompt_revises_the_plan_to_the_newest_reply(books: dic
     assert 'before its result' not in prompt
     assert '## The earlier plan' not in prompt
     steps, reference = prompt.split(REFERENCE)
-    assert "## The steps\n\nWork through these steps; don't end your turn before the last one." in steps
+    shared = f"## The steps {branch_line(history)} Work through these steps; don't end your turn before the last one."
+    assert shared in flat(steps)
     assert f'### The spec\n\n{history.task.spec}\n' in reference
     assert f'### The plan being revised (plan job {str(plan_2.id)[:8]})\n\nThe second plan.\n' in reference
     assert '1. Exit 9. Files: src/b.py. Tests: tests/test_b.py. Proof:\n   make test' in reference
@@ -1796,9 +1826,8 @@ def test_a_resumed_plan_after_a_failed_one_names_its_reason_and_holds_the_spec_a
     assert '### The plan being revised' not in reference
 
 
-def test_shape_and_plan_say_how_to_read_new_and_resumed(books: dict[str, Playbook]) -> None:
-    """R17 (D20, D24): the tools line once, in the part the new and the resumed render share: the eight commands and
-    what makes a Bash call refused; D20's line is gone."""
+def shape_and_plan_renders(books: dict[str, Playbook]) -> tuple[History, list[tuple[RenderedJob, bool]]]:
+    """shape and plan rendered new and resumed, each with whether it resumes."""
     history = sc(books)
     new_shape = history.render('shape')
     shape = history.add('shape')
@@ -1809,10 +1838,29 @@ def test_shape_and_plan_say_how_to_read_new_and_resumed(books: dict[str, Playboo
     history.add('plan')
     history.say('reply', 'Split step 2.')
     resumed_plan = history.render('plan', trigger='reply')
-    for job, resumed in ((new_shape, False), (resumed_shape, True), (new_plan, False), (resumed_plan, True)):
+    assert REFERENCE not in (new_plan.spec.prompt or '')
+    return history, [(new_shape, False), (resumed_shape, True), (new_plan, False), (resumed_plan, True)]
+
+
+def test_shape_and_plan_say_how_to_read_new_and_resumed(books: dict[str, Playbook]) -> None:
+    """R17 (D20, D24, D28): the tools line once, in the part the new and the resumed render share: the nine commands,
+    `git grep` among them, and what makes a Bash call refused; D20's and D24's lines are gone."""
+    _history, renders = shape_and_plan_renders(books)
+    for job, resumed in renders:
         assert (job.resumes_job_id is not None, flat(job.spec.prompt).count(READ_LINE)) == (resumed, 1), job.template
         assert OLD_READ_LINE not in flat(job.spec.prompt), job.template
-    assert REFERENCE not in (new_plan.spec.prompt or '')
+        assert D24_READ_LINE not in flat(job.spec.prompt), job.template
+
+
+def test_shape_and_plan_name_the_mrs_branch_new_and_resumed(books: dict[str, Playbook]) -> None:
+    """R17 (D14, D29): the MR's branch, `factory/<the task's 8 hex>`, once, in the part the new and the resumed render
+    share, before their steps."""
+    history, renders = shape_and_plan_renders(books)
+    line = branch_line(history)
+    for job, resumed in renders:
+        prompt = flat(job.spec.prompt)
+        assert (job.resumes_job_id is not None, prompt.count(line)) == (resumed, 1), job.template
+        assert prompt.index(line) < prompt.index('Work through these steps'), job.template
 
 
 NO_TOKENS = 'This checkout is a fresh clone in a container, without GitLab or GitHub credentials;'
