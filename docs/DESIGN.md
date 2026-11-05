@@ -341,7 +341,7 @@ The `software-change` playbook's templates:
 | `fix` | resumes the implement session | full | per finding a `disposition` (fix, reject with evidence, leave as a follow-up, ask), `commit`, `checks` |
 | `research` | new | read-only | `answer`, `sources` |
 | `ask` | forks an ended job's session (`finished` or `failed`) | none | `answer` |
-| `report` | new | `glab mr note` and `glab ci get` only | `posted`, `note`, `pipeline` |
+| `report` | new | `glab mr note`, `glab ci get` and writes in `local_state/` only | `posted`, `note`, `pipeline` |
 
 - **`review` runs Claude Code's built-in `/code-review`:** round 1 reviews the changes since `origin/master`, later
   rounds the changes since the previous round's commit. The effort is `medium` (from M6 the repo's `.factory/` may set

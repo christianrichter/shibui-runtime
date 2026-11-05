@@ -72,10 +72,11 @@ stays in S3 until the bucket expires it.
 | The router's input reached 96,000 of its 100,000 characters, the task's text in it twice | the text once (!78) |
 | By the rules, a reply that only asked a question reran the job; the router answered on its own judgment instead | an answer by rule, the gate kept (!79) |
 | A job's container reaches the API, the factory's Postgres and RabbitMQ's admin user | deferred, with the other security items |
-| shape and plan had no Grep or Glob, though their prompts said so: Claude Code offers those two only when `--allowedTools` names them | named in their tools, in this MR (playbooks D28) |
-| shape's and plan's Bash refused `git grep` | allowed, in this MR (playbooks D28); `git grep -O<cmd>` runs a program, which Christian accepted, with no deny entry |
-| plan's prompt never named the MR's branch, so a plan made one up | shape's and plan's prompts name it, in this MR (playbooks D29) |
-| `local_state/`, where implement and fix put scratch files, didn't exist in a job's clone | the worker creates it in every clone, in this MR (worker D24) |
+| shape and plan had no Grep or Glob, though their prompts said so: Claude Code offers those two only when `--allowedTools` names them | named in their tools (!81, playbooks D28) |
+| shape's and plan's Bash refused `git grep` | allowed (!81, playbooks D28); `git grep -O<cmd>` runs a program, which Christian accepted, with no deny entry |
+| plan's prompt never named the MR's branch, so a plan made one up | shape's and plan's prompts name it (!81, playbooks D29) |
+| `local_state/`, where implement and fix put scratch files, didn't exist in a job's clone | the worker creates it in every clone (!81, worker D24) |
+| report's note didn't post once it was long: Claude Code refuses a Bash command it can't parse, and the note was inside the command | the note written to a file in `local_state/` and posted from stdin, in this MR (playbooks D30) |
 
 Real costs per `software-change` task, after !74: $13 to $41, and $5.64 for task 85a45370 (7 jobs; 11 router
 decisions at $0.0566 in all), the cheapest `software-change` task so far. The router: under a cent per decision.

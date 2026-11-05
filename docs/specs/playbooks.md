@@ -1,7 +1,7 @@
 # Playbooks
 
 - **Milestone:** M3, Linear GAM-214.
-- **Status:** implemented (M3, Nov 3 2026; D18 to D27, Nov 4 2026; D28 and D29, Nov 5 2026). Plan's resume after a
+- **Status:** implemented (M3, Nov 3 2026; D18 to D27, Nov 4 2026; D28 to D30, Nov 5 2026). Plan's resume after a
   reply (D18) was shown in a hand run, task 85a45370 (Nov 5 2026): plan a978cd19, started by Christian's reply 35d50143
   (a change to plan 1), resumed plan 172e4f11's session 591cc86a and returned the whole plan revised in 3 turns and
   $0.38 (its own cost), against plan 1's 41 turns and $1.36; the session's `total_cost_usd` went from $1.3605 to
@@ -288,6 +288,48 @@ The orchestrator's code knows none of them.
     or fix reports was left out (Christian, Nov 5 2026): it would name a result field and software-change's branch
     convention in `router/guards.py`, against DESIGN.md principle 7; a wrong branch already fails loudly at review's
     clone, before Claude starts; and the prompts now remove the cause.
+- **D30** report writes its note to a file in `local_state/` and posts it from stdin (Christian, Nov 5 2026; found in
+  task b676f939, !81, merged as 2b1679a, whose note never reached the MR). The note stood inside the Bash command (as
+  `--message` with a heredoc), and to match a command against `Bash(glab mr note *)` Claude Code parses it first and
+  refuses a command it can't parse.
+  - The evidence: both of b676f939's report jobs, 683260f6 and bd27b335, with notes of 10,208 and 10,293 characters,
+    were refused with "Parser aborted (timeout, resource limit, or over-length)", which used up report's limit of 2
+    (D13). The earlier tasks' notes, of 1,204, 2,173 and 4,080 characters, were posted.
+  - Christian's probes, with Haiku 5.5 on the image from 2b1679a (Claude Code 2.1.316):
+
+    | Probe | Outcome |
+    |---|---|
+    | the note inside the command, 6,245 characters | ran |
+    | the note inside the command, 10,010 characters | refused: the parser aborted |
+    | the same with and without backticks in the note | no difference |
+    | `--message "$(cat <file>)"` | refused, whatever is allowed |
+    | `glab mr note create <MR> < <file>` | passed |
+    | the Write tool without an `Edit(...)` rule | refused ("you haven't granted it yet") |
+
+    Their four conclusions: length alone aborts the parser; `--message "$(cat file)"` is refused whatever is allowed;
+    a redirect from a file passes; the Write tool needs an `Edit(...)` rule.
+  - glab 1.128.0 (D19) reads the note's body from stdin when `--message` is absent (`glab mr note create 123 <
+    plan.md`, the help's example; checked with `glab mr note create --help` in the image while implementing, where
+    the editor opens only for a command without the redirect). `local_state/` exists in every clone since 2b1679a
+    ([worker](worker.md) R9, D24) and is never committed (D25).
+  - The decision: report writes the note with the Write tool to `local_state/factory-note.md` in the clone, as one file
+    holding the note and nothing else (from its `## The factory's report` line to its end; with a head, the token
+    `FACTORY_PIPELINE` replaced first, D19), then posts it with exactly `glab mr note create factory/{{ task.short }} <
+    local_state/factory-note.md`, nothing added. `posted` is whether that command succeeded, and `note` the text
+    posted, or the note and the command's error. One sentence of the prompt says why: Claude Code refuses a Bash
+    command it can't parse, and a note inside the command fails that check once it is long. The rendered prompt names
+    neither `--message` nor the heredoc's delimiter, not even to forbid them. Without a head, "run no other command"
+    stays: the Write call is a tool call, not a command.
+  - The tools (R16): Read, `Edit(local_state/**)`, `Bash(glab mr note *)` and `Bash(glab ci get *)` allowed, in this
+    order, and NotebookEdit disallowed. Edit and Write left the deny list: a deny rule wins over an allow rule, so a
+    bare `Edit` or `Write` there could refuse the Write call that `Edit(local_state/**)` allows. A write anywhere else
+    matches no allow rule, and in a headless job an unmatched call is refused (the probe above). `permission_mode`
+    stays `default`, without `acceptEdits`, and `credentials` stays true (D27).
+  - Unchanged: the note's text and rendering, step 1's `glab ci get` (D19), report's result schema and
+    `router_fields`, and the other templates: implement's and fix's `glab mr create` and `glab mr update` with long
+    inline text allow `Bash` as a whole. The note is neither shortened nor split, and b676f939's missing note isn't
+    posted again. Shown once an image is built from this change: the next software-change task's report runs `glab mr
+    note create factory/<8 hex> < local_state/factory-note.md` (its `stream.jsonl`), and `posted` is true.
 
 ## Requirements
 
@@ -478,8 +520,9 @@ The orchestrator's code knows none of them.
     bounded by its credentials ([worker](worker.md) D18, D22): review runs without them (D16 of
     [orchestrator](orchestrator.md)), and so do shape and plan, which neither push nor open an MR (D27); implement,
     fix and report need them to push and post, and their deny lists are best effort.
-  - **report:** Read, `Bash(glab mr note *)` and `Bash(glab ci get *)` allowed (D19); disallowed Edit, Write,
-    NotebookEdit.
+  - **report:** Read, `Edit(local_state/**)`, `Bash(glab mr note *)` and `Bash(glab ci get *)` allowed, in this order
+    (D19, D30); disallowed NotebookEdit. Edit and Write left the deny list, since a deny rule wins over an allow rule,
+    and a write outside `local_state/` matches no allow rule and is refused (D30).
   - `kind` of a finding is `code`, `test`, `docs` or `wording`; `counts` the findings per kind; `disposition` is `fix`
     (it holds and breaks something written down, D22), `reject`, `leave` (it holds and breaks nothing written down) or
     `ask`; `outcome`, the first that fits: `ask` (any finding sorted `ask`), `nothing_to_fix` (no finding sorted
@@ -587,7 +630,10 @@ The orchestrator's code knows none of them.
     FACTORY_PIPELINE`, after its "Task …, branch …" line, the job replaces with `<status>, pipeline <id>, commit <12
     hex>`, `none for commit <12 hex of the head>` or `not read: <the error's first line>`, and it posts the note
     unchanged but for that one token. Without a finished implement or fix: no `glab ci get`, `pipeline` `none`, and the
-    note's line says no implement or fix reported a head. `router_fields` stay `posted`.
+    note's line says no implement or fix reported a head. Either way the note is written with the Write tool to
+    `local_state/factory-note.md` in the clone (with a head, the token replaced first), then posted with exactly `glab
+    mr note create factory/{{ task.short }} < local_state/factory-note.md`, nothing added (D30). `router_fields` stay
+    `posted`.
 - **R18** The prose (`playbook.md`'s body), for the router, follows DESIGN.md's six steps and gamble's review loop:
   - **After the MR guard, a reply, or a rejection's text, asking to end the task:** `complete` once an implement has
     reported an `mr_url`; before that, no job starts: ask the user, saying that a cancel ends the task. An approval or a
@@ -705,10 +751,11 @@ Offline, in CI:
   `questions` is empty, and leaves it as it is when the round asks with passing checks; its `--ready` stands only
   there, its `--draft` only in step 3. The result schemas' `checks` are exactly: implement's, the runs on the final
   commit, after it and before the push; fix's, the runs on the round's final head before any push; and both, a
-  failing one named in `questions` too. The rendered report's step 2 holds all it asks (no other change of the MR,
-  `posted`, `note`, `pipeline`) before its `glab mr note create` command, which stays flush left, so the heredoc's
-  closing `FACTORY_NOTE` starts its line. D22: the rendered fix prompt asks to reproduce every finding first, and
-  states the four sorts: `fix` only for what breaks something written down (with the list of what counts), `wording`
+  failing one named in `questions` too. The rendered report's step 2 holds all it asks (the note's file, no other
+  change of the MR, `posted`, `note`, `pipeline`) before its command, `glab mr note create factory/<8 hex> <
+  local_state/factory-note.md`, in a flush-left block (D30). D22: the rendered fix prompt asks to reproduce every
+  finding first, and states the four sorts: `fix` only for what breaks something written down (with the list of what
+  counts), `wording`
   fixed only where the text is false or contradicts the spec, and `leave` for what holds but breaks nothing written
   down, which doesn't keep the loop going. D23: the prose states in rules 2, 3 and 7 that the router asks for a shape's
   or a plan's approval only when an approval rule names that template as its `after`; on a copy of software-change
@@ -733,7 +780,10 @@ Offline, in CI:
   `git grep -O<cmd>`, a bundled `-nO<cmd>` and an abbreviated `--open=<cmd>` each run their command, the risk D28
   states. D29: the four renders (shape and plan, new and resumed) each hold the branch
   paragraph once, with `factory/<the task's 8 hex>`, before "Work through these steps"; the resumed plan prompt has it
-  right under "## The steps".
+  right under "## The steps". D30: R16's report tools exactly (`Edit(local_state/**)` allowed, NotebookEdit alone
+  disallowed); the rendered report, with a head and without one, names `local_state/factory-note.md` and the Write
+  tool, holds exactly `glab mr note create factory/<8 hex> < local_state/factory-note.md` once, in a flush-left block,
+  and names neither `--message` nor the old heredoc's delimiter; with a head, step 2 writes the file before the command.
 - **A5** The version (R6) changes when a file changes and not otherwise.
 - **A6** `task_template` (R4, R5): the `job` playbook loads without a schema file; a second template, a schema file or a
   `router_fields` in such a playbook is refused; a later job's prompt is the newest reply's text, unrendered (a reply
