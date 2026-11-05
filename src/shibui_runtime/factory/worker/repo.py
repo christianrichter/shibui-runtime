@@ -1,5 +1,5 @@
-"""The job's repo: git's credentials (worker R4), the clone at the job's ref (R9), the workspace rules (R10, R31) and
-a job without credentials (R32)."""
+"""The job's repo: git's credentials (worker R4), the clone at the job's ref and its `local_state/` (R9, D24), the
+workspace rules (R10, R31) and a job without credentials (R32)."""
 
 from __future__ import annotations
 
@@ -45,6 +45,8 @@ OUTPUT_TAIL = 2000
 # none of them may exist above the repo (R10).
 MEMORY_FILES = ('CLAUDE.md', 'CLAUDE.local.md', '.claude/CLAUDE.md')
 RULES_DIR = '.claude/rules'
+# The clone's scratch directory, which every target repo's .gitignore ignores (R9, D24; playbooks D25)
+LOCAL_STATE = 'local_state'
 
 
 class SetupError(Exception):
@@ -200,9 +202,9 @@ async def clone_repo(
     secrets: tuple[str, ...] = (),
     full: bool = False,
 ) -> tuple[Path, str]:
-    """R9: the clone of the job's repo only, at the host's path, and the checkout of the resolved commit. A partial clone
-    (`--filter=blob:none`), or with `full` a full one: a job without credentials (R32) can't fetch the blobs a diff needs
-    later. Returns the path and the commit."""
+    """R9: the clone of the job's repo only, at the host's path, the checkout of the resolved commit, and the clone's
+    `local_state/` (D24). A partial clone (`--filter=blob:none`), or with `full` a full one: a job without credentials
+    (R32) can't fetch the blobs a diff needs later. Returns the path and the commit."""
     url = REPO_URLS.get(repo)
     if url is None:
         raise SetupError(f'unknown repo {repo!r}: the worker knows {", ".join(sorted(REPO_URLS))}')
@@ -222,7 +224,24 @@ async def clone_repo(
     result = await run(checkout, cwd=path, env=env)
     if result.returncode != 0:
         raise SetupError(describe_failure(checkout, result, secrets))
+    create_local_state(path)
     return path, commit
+
+
+def create_local_state(path: Path) -> None:
+    """R9, D24: `local_state/` in the clone, an empty directory for a job's scratch files, made here rather than as a
+    setup command, before R31, R10, R32 and `make init`. A directory the checkout brought is kept; a symlink (its
+    target lies outside the clone, where `acceptEdits` doesn't reach), even a broken one, or anything else fails."""
+    local_state = path / LOCAL_STATE
+    # a symlink first: `is_dir()` follows one to a directory, and `exists()` is false for a broken one
+    found = 'a symlink' if local_state.is_symlink() else 'not a directory'
+    if local_state.is_symlink() or (local_state.exists() and not local_state.is_dir()):
+        what = 'the worker creates it as a directory (worker R9, D24)'
+        raise SetupError(f'`{LOCAL_STATE}` in the clone is {found}: {what}')
+    try:
+        local_state.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        raise SetupError(str(e)) from e
 
 
 async def write_workspace_rules(
@@ -304,7 +323,7 @@ async def prepare_repo(
     secrets: tuple[str, ...] = (),
 ) -> str:
     """R9 and R10 for a job with credentials and no workspace rules: the partial clone of the job's repo only, the
-    checkout of the resolved commit, the check above the repo, `make init`. Returns the commit.
+    checkout of the resolved commit, its `local_state/` (D24), the check above the repo, `make init`. Returns the commit.
 
     Every command runs in `env`, the job's environment without the worker's credentials (D18): `make init` runs the
     repo's code at the job's ref, which an earlier job may have written.

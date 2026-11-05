@@ -1,7 +1,8 @@
 # Worker
 
 - **Milestone:** M1, Linear GAM-212; M3 (a cancel stops a running job, the workspace rules), GAM-214.
-- **Status:** implemented: M1 Nov 2 2026; M3's part (D20 to D23, R30 to R32 and the entries marked "M3") Nov 3 2026.
+- **Status:** implemented: M1 Nov 2 2026; M3's part (D20 to D23, R30 to R32 and the entries marked "M3") Nov 3 2026;
+  D24 (`local_state/` in every clone, R9) Nov 5 2026.
 - **Code:** `src/shibui_runtime/factory/worker/` and `src/shibui_runtime/factory/topology.py` (contracts R1 to R3's
   declarations, shared with the API and the orchestrator). Contracts: [contracts.md](contracts.md).
 
@@ -90,6 +91,15 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   API's own (api D12). A watch that fails (the broker refuses the declaration or the binding) is logged and the job
   runs without its cancel, as a job whose cancel was missed does (orchestrator D17) (taken while implementing, by the
   implementing session, Nov 3 2026).
+- **D24** The worker creates `local_state/` in every clone, as an empty directory, so a job's scratch files have their
+  place ([playbooks](playbooks.md) D25) (Christian, Nov 5 2026: "should the dir local_state be created everytime a
+  repo is cloned, it's already in .gitignore of all repos"). Found in task 85a45370 (gamble2sql): implement
+  59ad1850's `make check > local_state/make-check-final.log 2>&1` failed with "no such file or directory", and it
+  then ran `mkdir -p local_state`, while implement's and fix's prompts and the workspace file told them to put
+  scratch files there. Every target repo's `.gitignore` lists `local_state` (checked on each master, Nov 5 2026:
+  runtime line 14, gamble line 19, gamble2sql line 25, shibuihq line 30); the worker doesn't check it, the workspace
+  rule holds it. D11's "no shared `local_state`" means the host's shared one, which stays absent: an empty directory
+  per clone doesn't contradict it.
 
 ## Requirements
 
@@ -127,7 +137,11 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   a failing `make init`: `failed` with reason `setup`. A directory already at that path is removed first (the image
   holds none, R23). M3: a job without credentials (R32) gets a full clone, without `--filter`, since a blob-less clone
   fetches older file versions from the remote when a diff needs them, and that fetch fails once the credentials are gone
-  (checked Nov 3 2026, `local_state/factory-design/runs/m3/partial-clone-check/`).
+  (checked Nov 3 2026, `local_state/factory-design/runs/m3/partial-clone-check/`). D24: after the checkout succeeds,
+  and before R31, R10, R32 and `make init`, the worker makes `<clone>/local_state` a plain directory, in its own code
+  and not as a setup command. A directory already there (the checkout brought one) is kept as it is; a symlink at the
+  path, even a broken one or one to a directory (its target lies outside the clone, where `acceptEdits` doesn't
+  reach), anything else that isn't a directory (a file, a FIFO), or a failing `mkdir`: `failed` with reason `setup`.
 - **R10** No workspace rules but the factory's (D12, D21): the container has no `/home/richter/work/shibui/CLAUDE.md`,
   so a job loads only its repo's CLAUDE.md, unless its spec carries `workspace` and the worker wrote that file (R31).
   The worker checks it: a `CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md` or a file under `.claude/rules/` in any
@@ -284,10 +298,10 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   [contracts](contracts.md) D8), after the clone of R9 and before R10's check, the worker makes a partial clone of
   shibuihq (the repo map's URL) into a new temporary directory outside `/home/richter/work/shibui/`, reads `git show
   <commit>:<path>`, and writes `/home/richter/work/shibui/CLAUDE.md`: the image's `/home/richter/factory/workspace.md`
-  (what holds for every job: a fresh clone at the host's path, the host's `local_state/` and `.local/` absent and a
-  job's scratch files under `local_state/` in its clone, never `/tmp` ([playbooks](playbooks.md) D25), no memory, the
-  result through the schema, proposals instead of memory writes, nobody answering questions during the job), a blank
-  line, then the shared file's text. The temporary clone is removed. A failure fails the job with `setup`.
+  (what holds for every job: a fresh clone at the host's path, the host's `local_state/` and `.local/` absent, the
+  worker creating `local_state/` in the clone (R9, D24) and a job's scratch files going there, never under `/tmp`
+  ([playbooks](playbooks.md) D25), no memory, the result through the schema, proposals instead of memory writes,
+  nobody answering questions during the job), a blank line, then the shared file's text. The temporary clone is removed. A failure fails the job with `setup`.
   `context.json` (R13) records the commit and the path. Without `workspace`, no file is written.
 - **R32** A job without credentials (D22): when the spec's `tools.credentials` is `false`, the worker makes R9's clone
   (a full one) and its checkout, and all of R31 (its clone, its `git show`, the file it writes), with the credentials,
@@ -351,6 +365,10 @@ Offline, in CI:
   doesn't reach Claude Code.
 - **A8** The ref resolves for a branch, a tag and a commit, and the first matching candidate wins.
 - **A9** The clone is partial, of the job's repo only, from the repo map's URL; an unknown repo fails with `setup`.
+  D24, with the fake runner: the clone has an empty `local_state/` directory, which existed when `make init` ran, with
+  `prepare_repo` and with the job's preparation (with and without credentials, with and without `workspace`), and no
+  setup command was added for it; a directory the checkout brought is kept with its contents; a file, a symlink to a
+  directory and a broken symlink each fail with `setup` before `make init`; a failing `mkdir` fails with `setup`.
 - **A10** (M3) R30 with a stubbed broker and the stub `claude`: the status queue bound before `started`; a `cancelled`
   during the setup kills it and fails with `cancelled` without starting `claude`; during the run it stops it as at the
   limit (SIGINT first) and fails with `cancelled`; a `success` before the stop stays `finished`; a `TaskStatus` of

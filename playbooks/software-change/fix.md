@@ -49,10 +49,10 @@ in a container, detached at the branch's head: first run `git checkout -B {{ bra
 {%- if not resumed %} You don't have the earlier sessions' context: read the branch's changes against
 `origin/{{ task.ref }}` and the MR's description (`glab mr view {{ branch }}`) first.{% endif %}
 
-Scratch files (a script, a draft of the MR's description) go under `local_state/` in this checkout, which every target
-repo's `.gitignore` ignores (a workspace rule), so they are never committed. Never under `/tmp`, which your Read and
-Write can't reach (the permission mode `acceptEdits` covers only this checkout): Bash can write there, but Read and
-Write then can't.
+Scratch files (a script, a draft of the MR's description) go under `local_state/` in this checkout, which the worker
+creates and every target repo's `.gitignore` ignores (a workspace rule), so they are never committed. Never under
+`/tmp`, which your Read and Write can't reach (the permission mode `acceptEdits` covers only this checkout): Bash can
+write there, but Read and Write then can't.
 
 {% if review -%}
 ## The review's findings
