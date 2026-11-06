@@ -1,11 +1,11 @@
 # Playbooks
 
 - **Milestone:** M3, Linear GAM-214.
-- **Status:** implemented (M3, Nov 3 2026; D18 to D27, Nov 4 2026; D28 to D30, Nov 5 2026). Plan's resume after a
-  reply (D18) was shown in a hand run, task 85a45370 (Nov 5 2026): plan a978cd19, started by Christian's reply 35d50143
-  (a change to plan 1), resumed plan 172e4f11's session 591cc86a and returned the whole plan revised in 3 turns and
-  $0.38 (its own cost), against plan 1's 41 turns and $1.36; the session's `total_cost_usd` went from $1.3605 to
-  $1.7405, and implement 59ad1850 resumed the same session.
+- **Status:** implemented (M3, Nov 3 2026; D18 to D27, Nov 4 2026; D28 to D30, Nov 5 2026; D31, Nov 6 2026). Plan's
+  resume after a reply (D18) was shown in a hand run, task 85a45370 (Nov 5 2026): plan a978cd19, started by Christian's
+  reply 35d50143 (a change to plan 1), resumed plan 172e4f11's session 591cc86a and returned the whole plan revised in 3
+  turns and $0.38 (its own cost), against plan 1's 41 turns and $1.36; the session's `total_cost_usd` went from $1.3605
+  to $1.7405, and implement 59ad1850 resumed the same session.
 - **Code:** `playbooks/<name>/` (the playbooks, built into the image), `src/shibui_runtime/factory/playbooks/` (loading,
   checking and rendering them; used by the orchestrator, the API and `srt replay`). Who runs them:
   [orchestrator.md](orchestrator.md) (the router, the guards); what a job is: [worker.md](worker.md); the job spec:
@@ -74,8 +74,8 @@ The orchestrator's code knows none of them.
   the job's clone has no upstream, so the skill falls back to a base of its own, master, the base commit's parent, and
   its range then holds the base commit too (Christian, Nov 3 2026).
 - **D11** A target repo's `.factory/` (DESIGN.md "Playbooks") is not in M3: software-change holds the defaults (the
-  skill's effort `medium`, 5 review rounds, the checks the repo's CLAUDE.md names); `.factory/` comes with gamble's in
-  M6 (GAM-202 point 6) (Christian, Nov 3 2026).
+  skill's effort `high` (D31), 5 review rounds, the checks the repo's CLAUDE.md names); `.factory/` comes with gamble's
+  in M6 (GAM-202 point 6) (Christian, Nov 3 2026).
 - **D12** software-change ends with a `report` job on Haiku that posts one note on the MR, then `complete`. Nothing goes
   to Linear before M4 (proposed with this spec; Christian, Nov 3 2026).
 - **D13** software-change's jobs per template: review 5, fix 5, plan 3, implement 2, shape 20, research 5, ask 5,
@@ -330,6 +330,20 @@ The orchestrator's code knows none of them.
     inline text allow `Bash` as a whole. The note is neither shortened nor split, and b676f939's missing note isn't
     posted again. Shown once an image is built from this change: the next software-change task's report runs `glab mr
     note create factory/<8 hex> < local_state/factory-note.md` (its `stream.jsonl`), and `posted` is true.
+- **D31** review runs at effort `high`, where D11 had `medium`: the job's effort in the template's front matter (R16)
+  and the level its step 2 passes to the built-in `code-review` skill (R17) (Christian, Nov 6 2026). Everything else
+  about the review stays: its rounds (D13), its limits, model, tools and result schema (R16), fix's rule (D22), and what
+  a round reviews, round 1 the whole MR and a later round the changes since the previous reviewed round (whole-diff
+  rounds rarely come back clean, so every task would run to review's limit); never `max` or `ultra` (DESIGN.md "Job
+  kinds").
+  - At `medium`, up to Nov 6 2026: 23 finished review jobs, on average 1.6 minutes, $0.85 and 2.0 code findings a round.
+    Together they cost $19.63 of about $198 of software-change job costs, the cheapest step of the loop after `report`.
+  - At `high`, on MR !83 (worker isolation; an interactive session, not a factory run): 5 rounds, 15 to 22 minutes and
+    240,000 to 310,000 tokens each, 11 to 14 findings a round. Round 1 found that a job could get a forged task status
+    past the broker's permissions, which every test passed.
+  - The limits: it is one MR and a security change; those rounds reviewed the whole diff, not the fix commits; and there
+    is no dollar figure for a `high` round yet. If most of the new findings get rejected or left over the next tasks,
+    the setting goes back to `medium`.
 
 ## Requirements
 
@@ -486,7 +500,7 @@ The orchestrator's code knows none of them.
   | `shape` | shape | resume shape | resume | Opus 5.5, high | read-only plus | 1 h, 100 turns | `reply`, `spec`, `open_questions`, `ready` |
   | `plan` | plan | resume plan on a reply, else new | fresh | Opus 5.5, xhigh | read-only plus | 1 h, 150 turns | `summary`, `steps` (each `files`, `tests`, `proof`), `questions` |
   | `implement` | implement | resume plan | resume | Opus 5.5, xhigh | full | 3 h, 400 turns | `branch`, `head`, `mr_url`, `mr_title`, `mr_description`, `checks` (each `command`, `exit_code`), `handoff`, `proposals`, `questions` |
-  | `review` | review | new | fresh | Opus 5.5, medium | review | 1 h, 100 turns | `base`, `head`, `reviewed`, `extraction` (`text`, `transcript`, `clean` or `lost`), `findings` (each `file`, `line`, `kind`, `summary`, `failure_scenario`), `counts`, `suppressed` (each `file`, `summary`, `matches`) |
+  | `review` | review | new | fresh | Opus 5.5, high | review | 1 h, 100 turns | `base`, `head`, `reviewed`, `extraction` (`text`, `transcript`, `clean` or `lost`), `findings` (each `file`, `line`, `kind`, `summary`, `failure_scenario`), `counts`, `suppressed` (each `file`, `summary`, `matches`) |
   | `fix` | review | resume implement, fix | resume | Opus 5.5, xhigh | full | 3 h, 400 turns | `review` (a job ID or empty), `dispositions` (each `finding`, `file`, `kind`, `disposition`, `evidence`), `commit`, `head`, `branch`, `mr_title`, `mr_description`, `checks`, `outcome`, `questions` |
   | `research` | research | new | fresh | Sonnet 5.5, medium | read-only, web | 30 min, 100 turns | `answer`, `sources` |
   | `ask` | ask | fork chosen | none | Sonnet 5.5, medium | none | 15 min, 20 turns | `answer` |
@@ -601,7 +615,7 @@ The orchestrator's code knows none of them.
     `base` (so the commits of every fix since are reviewed, and a review after a `lost` or a `clean` one, or after a fix
     that failed, reviews the same changes again, not an empty diff); then `git diff --cached --stat`, recorded in
     `reviewed`; (2) the Skill tool with the skill named exactly `code-review`, never `shibui-workflow:code-review`, and
-    the arguments `medium -- Review only this round's changes: the staged diff (git diff --cached). The commits up to
+    the arguments `high -- Review only this round's changes: the staged diff (git diff --cached). The commits up to
     HEAD were reviewed in earlier rounds: read them for context only, and report nothing outside the staged diff.
     Report every finding in your final reply as plain text, one per line: file:line, summary, failure scenario.` (D10's
     scope on Opus); (3) the findings from the skill's result (`extraction` `text`), or, when the result lists none
@@ -699,7 +713,8 @@ The orchestrator's code knows none of them.
 ## Open checks
 
 - **O1** Whether D10's conditions hold on Opus 5.5 with the skill at `medium`. **Answered** in I1: the name and the
-  findings held, the scope only with D10's fourth condition (R17's review step 2); D11's `medium` stays.
+  findings held, the scope only with D10's fourth condition (R17's review step 2); D11's `medium` stays (`high` since
+  D31).
 - **O2** Whether `Skill(shibui-workflow:code-review)` in `disallowed_tools` keeps the plugin's command from a review
   job. **Answered**: it does (the call is blocked by permission rules), so R16's review tools keep it.
 

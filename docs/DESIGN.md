@@ -344,7 +344,7 @@ The `software-change` playbook's templates:
 | `report` | new | `glab mr note`, `glab ci get` and writes in `local_state/` only | `posted`, `note`, `pipeline` |
 
 - **`review` runs Claude Code's built-in `/code-review`:** round 1 reviews the changes since `origin/master`, later
-  rounds the changes since the previous round's commit. The effort is `medium` (from M6 the repo's `.factory/` may set
+  rounds the changes since the previous round's commit. The effort is `high` (from M6 the repo's `.factory/` may set
   another), never `max` or `ultra`, which start many reviewers. Given a commit, the skill reviews that commit itself,
   not the commits after it (M1, [specs/worker.md](specs/worker.md) O4), so the job moves git's base to the round's start
   in its own clone (`git reset --soft <base>`) and the skill reviews "the current diff"; it runs the skill through the

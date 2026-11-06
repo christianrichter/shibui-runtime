@@ -112,7 +112,7 @@ Who runs what:
 | shape | Opus, high | resumes itself on every trigger | read-only; no tokens |
 | plan | Opus, xhigh | new; resumes on a reply | read-only; no tokens |
 | implement | Opus, xhigh | resumes plan's | full: edit, commit, push, MR |
-| review | Opus, medium | always new (independent eyes) | Bash, read and the review skill; no tokens |
+| review | Opus, high | always new (independent eyes) | Bash, read and the review skill; no tokens |
 | fix | Opus, xhigh | resumes implement's, then the last fix's | full |
 | research, ask | Sonnet, medium | new; ask forks an earlier job's | research: read-only and the web; ask: no tools |
 | report | Haiku, low | new | `glab mr note`, `glab ci get`, writes in `local_state/` |

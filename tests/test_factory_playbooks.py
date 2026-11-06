@@ -1059,7 +1059,7 @@ R16 = {
     'shape': ('shape', {'resume': ['shape']}, 'resume', 'claude-opus-5-5', 'high', SHAPE_PLAN, 3600, 100),
     'plan': ('plan', {'resume': ['plan'], 'on': ['reply']}, 'fresh', 'claude-opus-5-5', 'xhigh', SHAPE_PLAN, 3600, 150),
     'implement': ('implement', {'resume': ['plan']}, 'resume', 'claude-opus-5-5', 'xhigh', FULL, 10800, 400),
-    'review': ('review', 'new', 'fresh', 'claude-opus-5-5', 'medium', REVIEW, 3600, 100),
+    'review': ('review', 'new', 'fresh', 'claude-opus-5-5', 'high', REVIEW, 3600, 100),  # D31
     'fix': ('review', {'resume': ['implement', 'fix']}, 'resume', 'claude-opus-5-5', 'xhigh', FULL, 10800, 400),
     'research': (
         'research', 'new', 'fresh', 'claude-sonnet-5-5', 'medium',
@@ -1223,7 +1223,7 @@ def test_the_review_prompt_follows_r17(books: dict[str, Playbook]) -> None:
         'git reset --soft',
         'git diff --cached --stat',
         'built-in skill named exactly `code-review`',
-        "`medium -- Review only this round's changes: the staged diff (git diff --cached). The commits up to HEAD were "
+        "`high -- Review only this round's changes: the staged diff (git diff --cached). The commits up to HEAD were "
         'reviewed in earlier rounds: read them for context only, and report nothing outside the staged diff. Report '
         'every finding in your final reply as plain text, one per line: file:line, summary, failure scenario.`',
         '"type":"tool_use","id":"[^"]+","name":"(StructuredOutput|ReportFindings)"',
