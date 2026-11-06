@@ -166,10 +166,10 @@ kind of work (a backfill, a QA run) is a new folder, not new code.
 
 - **A change reaches the factory with a build, in two steps** (playbooks alone also through a host directory and a
   restart, above). `make build` moves the image's tag, so the next job's worker already runs the new worker code,
-  `docker/*.json`, `workspace.md` and the plugin. The orchestrator, the API and the starter, and the playbooks the first
-  two read when they start, change only when `docker compose -f docker/docker-compose.yml up -d` restarts them; then
-  every task's next decisions and jobs follow the new playbooks. A task's own MR changes nothing for it until the
-  factory runs a build of that MR.
+  `docker/*.json` and `workspace.md`. The orchestrator, the API and the starter, and the playbooks the first two read
+  when they start, change only when `docker compose -f docker/docker-compose.yml up -d` restarts them; then every task's
+  next decisions and jobs follow the new playbooks. A task's own MR changes nothing for it until the factory runs a
+  build of that MR.
 - **Jobs start with nothing from the host:** a fresh clone, no memory, not the host's `local_state/`. A task's text has
   to carry every number and row the job needs.
 - **Jobs are not sandboxed.** A job gets git's tokens (shape, plan and review don't) and `.env.docker`'s other secrets

@@ -24,7 +24,6 @@ tools:
     - 'Bash(*gh *)'
     - 'Bash(*curl*)'
     - 'Bash(*wget*)'
-    - 'Skill(shibui-workflow:code-review)'
 limits:
   timeout_s: 3600
   max_turns: 100
@@ -53,7 +52,7 @@ change no file, commit nothing and push nothing. Work through every step below; 
    `{{ 'medium' if ns.base else 'high' }} -- Review only this round's changes: the staged diff (git diff --cached). The commits up to HEAD were reviewed
    in earlier rounds: read them for context only, and report nothing outside the staged diff. Report every finding in
    your final reply as plain text, one per line: file:line, summary, failure scenario.`.
-   Never use `shibui-workflow:code-review`: that is a different command. The skill runs as a subagent.
+   The skill runs as a subagent.
 3. Take its findings from the skill's result, and set `extraction` to `text`. When the result lists none and says only
    that the skill completed, find them with the Grep tool (not Bash): the pattern
    `"type":"tool_use","id":"[^"]+","name":"(StructuredOutput|ReportFindings)"`, the path

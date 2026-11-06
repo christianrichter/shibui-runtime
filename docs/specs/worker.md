@@ -2,7 +2,7 @@
 
 - **Milestone:** M1, Linear GAM-212; M3 (a cancel stops a running job, the workspace rules), GAM-214.
 - **Status:** implemented: M1 Nov 2 2026; M3's part (D20 to D23, R30 to R32 and the entries marked "M3") Nov 3 2026;
-  D24 (`local_state/` in every clone, R9) Nov 5 2026; D25 Nov 5 2026.
+  D24 (`local_state/` in every clone, R9) Nov 5 2026; D25 Nov 5 2026; D26 Nov 6 2026.
 - **Code:** `src/shibui_runtime/factory/worker/` and `src/shibui_runtime/factory/topology.py` (contracts R1 to R3's
   declarations, shared with the API and the orchestrator). Contracts: [contracts.md](contracts.md).
 
@@ -44,7 +44,7 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   3 2026, [orchestrator](orchestrator.md) D20), whose text the factory's file carries at a shibuihq commit pinned per
   task (Christian, Nov 2 2026).
 - **D13** Plugins are installed when the image is built, not when a container starts, so a job sees the plugins of its
-  image and nothing that changed since (from the spec check; Christian, Nov 2 2026).
+  image and nothing that changed since (from the spec check; Christian, Nov 2 2026). Replaced by D26 (Nov 6 2026).
 - **D14** A target repo's hooks don't run in a job. They are conveniences for interactive sessions (shibuihq's
   SessionEnd hook commits and pushes to master), and the factory has its own guards (from the spec check; Christian, Nov 2 2026).
 - **D15** A job gets only the MCP servers its tool policy names, from a catalog in the image
@@ -117,6 +117,21 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
     still needed.
   - Accepted, since tp2 is a development machine: `gamble-postgres-1` publishes `0.0.0.0:15439` and its login is in
     gamble's README, so a job can reach the local dev database. Prod's database isn't on tp2.
+- **D26** The image installs no plugin (Christian, Nov 6 2026). The private `shibui-workflow` plugin left it, with the
+  Dockerfile's step that added its marketplace and installed it:
+  - no playbook uses it: its only mention in `playbooks/` was review's guard against its `code-review`
+    ([playbooks](playbooks.md) D33);
+  - every job loaded its skill list, among them `submit`, whose description tells a session to run it after any change,
+    and that caused one mistake: a review ran `shibui-workflow:code-review` instead of Claude Code's built-in
+    `code-review` ([playbooks](playbooks.md) D10, O2);
+  - its skills can't run in a job as they are, since they assume the host's checkout, worktrees, the claude.ai Shibui
+    connector and `~/.config/shibui`;
+  - it was the only private code the image was known to hold, and the reason the docs gave for keeping branch images
+    on the LAN-only registry.
+
+  The Claude Code step's `claude plugin marketplace add` of the two public marketplaces,
+  `anthropics/claude-plugins-official` and `anthropics/knowledge-work-plugins`, stays: it installs nothing. Replaces
+  D13. D11's "no plugin install at the start" still holds.
 
 ## Requirements
 
@@ -269,10 +284,10 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
 
 ### Image and Compose
 
-- **R23** The image pins the Claude Code version (a build argument), sets `DISABLE_AUTOUPDATER=1`, installs the plugins
-  at build time (D13), and holds the MCP catalog `docker/mcp-servers.json` (D15) and a uv package cache (D9). The build
-  fills the cache by cloning the target repos and installing their dependencies, then deletes the clones and their
-  environments in the same build step, so no layer keeps them. The image's entrypoint is the factory worker (D11); it
+- **R23** The image pins the Claude Code version (a build argument), sets `DISABLE_AUTOUPDATER=1`, installs no plugin
+  (D26), and holds the MCP catalog `docker/mcp-servers.json` (D15) and a uv package cache (D9). The build fills the
+  cache by cloning the target repos and installing their dependencies, then deletes the clones and their environments
+  in the same build step, so no layer keeps them. The image's entrypoint is the factory worker (D11); it
   holds no clone of a target repo. M3: it also holds the playbooks at `/home/richter/factory/playbooks/`
   ([playbooks](playbooks.md) R1) and the factory's workspace file (`docker/workspace.md`) at
   `/home/richter/factory/workspace.md` (R31); both are in `.dockerignore`'s allowlist.
@@ -402,6 +417,7 @@ Offline, in CI:
   they start; with `workspace` too, R31's file is written before the removal; in a full clone of a test repo whose
   remote is then removed, `git diff` against an older commit works; with the default, the clone is partial and both
   tokens stay.
+- **A13** The Dockerfile's text names neither the plugin D26 removed nor `claude plugin install` (R23).
 
 Integration runs with Haiku in Compose, by hand, recorded in the description of !63 (on the host:
 `local_state/factory-design/runs/m1/`):

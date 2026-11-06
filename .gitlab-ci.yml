@@ -23,8 +23,8 @@ test:
         coverage_format: cobertura
         path: reports/coverage.xml
 
-# The factory's image. Its uv cache clones and the plugin need the masked project variables GITHUB_TOKEN and GITLAB_TOKEN
-# (Makefile, ci-build).
+# The factory's image. Its uv cache clones need the masked project variables GITHUB_TOKEN and GITLAB_TOKEN (Makefile,
+# ci-build).
 build:
   stage: build
   script:
@@ -32,8 +32,10 @@ build:
 
 # Branch images go to registry.matheplus.ninja, as gamble's do. It serves pulls without credentials and is reachable
 # only on the local LAN, so private code in branch images is accepted: the clones of the four private target repos
-# until Nov 2 2026 (accepted Nov 1 2026), since !63 the private shibui-workflow plugin (accepted Nov 2 2026). Releases
-# go to ECR only.
+# until Nov 2 2026 (accepted Nov 1 2026), since !63 a private plugin (accepted Nov 2 2026), which left the image on
+# Nov 6 2026 (worker D26). Branch images stay here until a check of a built image shows whether uv's cache holds
+# private code, the target repos' own packages; then Christian decides whether this limit goes. Releases go to ECR
+# only.
 upload:
   stage: upload
   script:

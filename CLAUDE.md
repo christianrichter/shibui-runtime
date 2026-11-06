@@ -17,7 +17,7 @@ Claude Code loads the launch directory's CLAUDE.md, the workspace's two files, `
 - Start here for the software factory: the worker, the API, the store, the orchestrator, the starter, `srt` and the TUI, the contracts and specs, the image (`Dockerfile`, `docker/`), and the milestones still to build.
 - A job's change lands in its target repo, so review or fix that change from a session in that repo. Why a job behaved as it did (its spec, the image, the command line, what it loaded) is debugged here; its transcript and artifacts are in S3 ("Running the factory"). The full repo and skill table is in the workspace CLAUDE.md (`../shibuihq/WORKSPACE.md`).
 - Launch in this main checkout, not in a `../runtime-<name>` worktree: the memory dir is keyed on the launch path. Create worktrees from the session.
-- Other repos' memory, read by path when a task touches them: `~/.claude/projects/-home-richter-work-shibui-shibuihq/memory/MEMORY.md` (product context, the repo standard), `~/.claude/projects/-home-richter-work-shibui-shibui-workflow/memory/MEMORY.md` (the skills, among them the plugin the image installs). Save a new memory into the dir of the repo it is about, even when the session started here.
+- Other repos' memory, read by path when a task touches them: `~/.claude/projects/-home-richter-work-shibui-shibuihq/memory/MEMORY.md` (product context, the repo standard), `~/.claude/projects/-home-richter-work-shibui-shibui-workflow/memory/MEMORY.md` (the skills). Save a new memory into the dir of the repo it is about, even when the session started here.
 - Factory jobs load no memory and not the host's workspace rules; they load the shared rules (`WORKSPACE_SHARED.md`) once `FACTORY_WORKSPACE_RULES` is set, as Compose sets it ("What a job loads"). A rule a job in a target repo must follow belongs in that repo's CLAUDE.md, or in `WORKSPACE_SHARED.md` when every repo's jobs must follow it.
 
 ## Working conventions
@@ -26,7 +26,7 @@ Claude Code loads the launch directory's CLAUDE.md, the workspace's two files, `
 - **Run `make check` before pushing:** a push runs it as the CI `test` job ("CI"). Check the branch's pipeline is green before asking for a merge (`glab api 'projects/stock2market%2Fruntime/pipelines?ref=<branch>' | cat`); GitLab merges only on a green pipeline. Keep the suite free of RabbitMQ, S3 and the network: the tests use the fakes in `tests/factory_fakes.py` (a stub `claude`, a broker, S3, git).
 - **Submit** with `/shibui-workflow:submit`. GitLab squashes with the template `fix: %{title}`, so MR titles are plain imperatives without a `fix:`/`feat:` prefix (a prefixed title gives `fix: feat: ...`, as in 8d71718).
 - **Specs.** `docs/specs/README.md` holds the rules: one home per fact, requirements cited by number in code, tests and commits ("worker R9"), and a change that deviates from a spec changes it in the same MR. The contracts are code (`factory/contracts.py`); `make schemas` regenerates `docs/specs/schemas/`, and a test fails when they are stale.
-- **Jobs run the image, not this checkout.** The package, the `docker/*.json` configs and the `shibui-workflow` plugin reach the factory worker only after `make build` (or `make pull` of a release). Each job clones its own repo afresh, at its ref (worker R9).
+- **Jobs run the image, not this checkout.** The package and the `docker/*.json` configs reach the factory worker only after `make build` (or `make pull` of a release). Each job clones its own repo afresh, at its ref (worker R9).
 - **The repos a job can target are listed in two places** that must agree (a test checks it): `REPO_URLS` in `factory/worker/repo.py` and the `git clone` list of the uv cache step in `Dockerfile`. Each target repo keeps a `make init` target (a workspace rule): the worker runs it in every job's clone, and the image build runs it to fill uv's cache.
 
 ## Repository Structure
@@ -99,7 +99,7 @@ docs/                     DESIGN.md: why, and how the parts fit; the milestones 
                           factory; specs/: what each part does, one per component (README.md: the rules, the
                           template, each spec's status; schemas/: generated); RUNTIME.md: the image; HISTORY.md:
                           the old pipeline, the MRs that built the factory, where the integration runs' records are
-Dockerfile                Ubuntu 24.04 + Claude Code (pinned) + tooling (the Docker CLI for the starter), the plugin,
+Dockerfile                Ubuntu 24.04 + Claude Code (pinned) + tooling (the Docker CLI for the starter),
                           the MCP catalog, uv's cache
 .dockerignore             Allowlist of the files the image build reads (keeps .env.docker and docker/.env out)
 Makefile                  init/lint/format/typecheck/test, the CI checks (check), schemas, image
@@ -130,8 +130,8 @@ make pull                   # newest release from ECR, tagged shibui-runtime (ta
 GitLab CI (`.gitlab-ci.yml`) has gamble's and gamble2sql's stages, test → build → upload → release, without a deploy, every job but `version` one make target in the builder image `disco-builder` (the `default: image`, with uv, a Python 3.12, Docker and the AWS CLI):
 
 - **`test`**, on every pipeline: `make check` runs `uv lock --check` first (`uv sync` and `uv run` would rewrite a stale lock), then `make init`, `lint`, `format-check`, `typecheck` and `test`. Its JUnit and Cobertura reports (`reports/`) and coverage show in the pipeline's Tests tab and the MR. A failing `test` stops the pipeline, and the project merges an MR only on a green pipeline.
-- **`build`**: `make ci-build`, the image on x500's Docker (the group runner). The uv cache step's clones and the plugin need the masked project variables `GITHUB_TOKEN` and `GITLAB_TOKEN` (copies of `.env.docker`'s); `ci-build` writes them to a temp file for `--secret` and removes it.
-- **`upload`**, branches and master: `stock2market/runtime:<commit>` to registry.matheplus.ninja, as gamble's branch images. That registry serves pulls without credentials and is reachable only on the local LAN, which is why the private `shibui-workflow` plugin in branch images is accepted (worker D13; Christian, Nov 2 2026).
+- **`build`**: `make ci-build`, the image on x500's Docker (the group runner). The uv cache step's clones need the masked project variables `GITHUB_TOKEN` and `GITLAB_TOKEN` (copies of `.env.docker`'s); `ci-build` writes them to a temp file for `--secret` and removes it.
+- **`upload`**, branches and master: `stock2market/runtime:<commit>` to registry.matheplus.ninja, as gamble's branch images. That registry serves pulls without credentials and is reachable only on the local LAN. The image holds no clone of a target repo and no plugin (worker D26); branch images stay on that registry until a check of a built image shows whether uv's cache holds private code, the target repos' own packages, and then Christian decides whether that limit goes (Nov 6 2026).
 - **`version`** (manual, master) tags the next semver with go-semrel (the squash template's `fix:` gives a patch). The tag's pipeline runs `upload-prod` (`:<commit>` to ECR `stock2market/runtime`) and `release` (`:<version>` and `:latest` there). ECR keeps the newest 10 images, like gamble's.
 - **No deploy job**: the workers run on the workstation (tp2), which CI on x500 doesn't reach. Take a release with `make pull`; a local `make build` serves too.
 
@@ -191,11 +191,11 @@ make pull                   # or take a release from ECR (see CI)
 docker run -it --rm --env-file .env.docker --entrypoint zsh shibui-runtime   # a shell in the image
 ```
 
-`.env.docker` (gitignored) is the build secret and the worker's env file: `GITHUB_TOKEN` and `GITLAB_TOKEN` (the build's clones and plugin, and the worker's git credentials, worker R4), `CLAUDE_CODE_OAUTH_TOKEN`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (the IAM user `shibui-factory-worker-dev`, R28), `FACTORY_S3_BUCKET` (R27), plus X API and email-server credentials that nothing in this repo reads. [docs/RUNTIME.md](docs/RUNTIME.md) has the variables and the image's contents.
+`.env.docker` (gitignored) is the build secret and the worker's env file: `GITHUB_TOKEN` and `GITLAB_TOKEN` (the build's uv cache clones, and the worker's git credentials, worker R4), `CLAUDE_CODE_OAUTH_TOKEN`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (the IAM user `shibui-factory-worker-dev`, R28), `FACTORY_S3_BUCKET` (R27), plus X API and email-server credentials that nothing in this repo reads. [docs/RUNTIME.md](docs/RUNTIME.md) has the variables and the image's contents.
 
 `docker/.env` (gitignored) holds the broker's admin password; it must stay out of `.env.docker`, which every job gets ([docs/RUNTIME.md](docs/RUNTIME.md)).
 
-The image's entrypoint is the factory worker. It holds no clone of a target repo (the uv cache step deletes its clones in the same step), but it holds the private `shibui-workflow` plugin: CI pushes branch builds to registry.matheplus.ninja (which serves pulls without credentials but is reachable only on the local LAN, so the plugin there is accepted) and releases to ECR ("CI"); push it nowhere else. `.dockerignore` is an allowlist and the Dockerfile copies named files, not `.`, so `.env.docker`, `.git` and `.venv` stay out of the layers. A new file the build reads goes into both.
+The image's entrypoint is the factory worker. It holds no clone of a target repo (the uv cache step deletes its clones in the same step) and no plugin (worker D26). CI pushes branch builds to registry.matheplus.ninja, which serves pulls without credentials but is reachable only on the local LAN, until a check shows whether uv's cache holds private code ("CI"), and releases to ECR; push it nowhere else. `.dockerignore` is an allowlist and the Dockerfile copies named files, not `.`, so `.env.docker`, `.git` and `.venv` stay out of the layers. A new file the build reads goes into both.
 
 ## What a job loads
 
@@ -204,7 +204,7 @@ A job is a headless `claude -p` session in a fresh clone of its repo, at the hos
 - the repo's committed CLAUDE.md and, above it, the factory's workspace file `/home/richter/work/shibui/CLAUDE.md`, which the worker writes when the job spec carries `workspace` (R31, D21): `docker/workspace.md`, then shibuihq's `WORKSPACE_SHARED.md` at the commit the orchestrator pinned when the task started (orchestrator R39; Compose's `FACTORY_WORKSPACE_RULES`). Not the host's `WORKSPACE.md` (D12). Any other `CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md` or `.claude/rules/` above the repo fails the job (R10);
 - no memory (`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, D5) and nothing from the host: no mounts;
 - no repo hooks (`--settings` with `disableAllHooks`, D14) and no repo `.mcp.json` (`--strict-mcp-config`); only the MCP servers its tool policy names, from `docker/mcp-servers.json` (D15);
-- the plugins of its image (`shibui-workflow` as of the build, D13) and the image's `docker/settings.json`: max effort unless the job sets `effort` (D16);
+- no plugin its image installs (D26), and the image's `docker/settings.json`: max effort unless the job sets `effort` (D16);
 - its prompt on stdin, and its result schema as `--json-schema` (D2).
 
 ## Code Style

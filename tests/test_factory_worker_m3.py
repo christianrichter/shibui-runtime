@@ -1,5 +1,5 @@
 """The worker's M3 part (docs/specs/worker.md): the cancel (A10, R30), the workspace rules (A11, R31, R10), a job
-without credentials (A12, R32, R9's full clone), and the image's files (R23)."""
+without credentials (A12, R32, R9's full clone), and the image's files and no plugin (R23, A13)."""
 
 from __future__ import annotations
 
@@ -473,6 +473,14 @@ def test_the_image_holds_the_playbooks_and_the_workspace_file() -> None:
     for point in ('fresh clone', 'local_state/', '.local/', 'No memory', 'schema', 'proposal'):
         assert point in text
     assert 'The worker creates an empty `local_state/` in the clone' in ' '.join(text.split())  # R9, D24
+
+
+def test_the_image_installs_no_plugin() -> None:
+    """A13, R23, D26: the image installs no plugin: the Dockerfile names no shibui-workflow and runs no `claude plugin
+    install`."""
+    dockerfile = (ROOT / 'Dockerfile').read_text()
+    assert 'shibui-workflow' not in dockerfile
+    assert 'claude plugin install' not in dockerfile
 
 
 def test_the_workspace_repo_is_in_the_map() -> None:

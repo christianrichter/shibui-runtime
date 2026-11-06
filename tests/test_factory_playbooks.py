@@ -1083,7 +1083,7 @@ REVIEW = c.ToolPolicy(
     disallowed_tools=(
         'Edit', 'Write', 'NotebookEdit', 'Bash(*git*push*)', 'Bash(*git*commit*)', 'Bash(*glab mr note*)',
         'Bash(*glab mr update*)', 'Bash(*glab mr approve*)', 'Bash(*glab mr merge*)', 'Bash(*glab api*)',
-        'Bash(*gh *)', 'Bash(*curl*)', 'Bash(*wget*)', 'Skill(shibui-workflow:code-review)',
+        'Bash(*gh *)', 'Bash(*curl*)', 'Bash(*wget*)',
     ),
 )  # fmt: skip
 NONE = c.ToolPolicy(
@@ -1276,7 +1276,6 @@ def test_the_review_prompt_follows_r17(books: dict[str, Playbook]) -> None:
     positions = [flat.find(re.sub(r'\s+', ' ', text)) for text in order]
     assert -1 not in positions, [t for t, p in zip(order, positions, strict=True) if p == -1]
     assert positions == sorted(positions)
-    assert 'Never use `shibui-workflow:code-review`' in flat
     for extraction in ('`text`', '`transcript`', '`clean`', '`lost`'):
         assert extraction in flat
     assert job.spec.tools.credentials is False
