@@ -39,7 +39,7 @@ src/shibui_runtime/       Python package (src-layout, hatchling)
     topology.py           Declares the factory's queues and exchanges (contracts R1 to R3)
     template.py           A task's job template, which the `job` playbook runs (api D3, playbooks R4)
     envfile.py            .env.docker's two credentials the orchestrator and `srt replay` read (orchestrator R40)
-    management.py         RabbitMQ's management API: queue depths (api R14, starter R2)
+    management.py         RabbitMQ's management API: queue depths (api R14, starter R2), the workers' account (R9a)
     playbooks/            playbooks/<name>/ (docs/specs/playbooks.md): load.py (loading and checking, R1 to R6),
                           render.py (a template into a job spec, R7 to R10)
     router/               The router (orchestrator R24 to R36): decision.py (the Decision, its schema), prompt.md
@@ -88,7 +88,8 @@ playbooks/                The playbooks (docs/specs/playbooks.md): question, job
                           test-guards; each playbook.md (front matter, the router's prose) and its templates
 docker/                   Docker support files
   docker-compose.yml      The factory: rabbitmq, postgres, api, orchestrator, starter, rabbitscout (queue UI, :3001),
-                          factory-worker (profile worker: the starter runs it); host ports on 127.0.0.1 only
+                          factory-worker (profile worker: the starter runs it); host ports on 127.0.0.1 only;
+                          the network workers: factory-worker and rabbitmq alone (worker D25)
   mcp-servers.json        The factory's MCP catalog (worker D15): the servers a job's tool policy may name
   claude.json             Claude Code account/onboarding state (copied to ~/.claude.json; the router's HOME, R32)
   settings.json           Claude Code settings for jobs (max effort, thinking on; worker D16)
@@ -100,7 +101,7 @@ docs/                     DESIGN.md: why, and how the parts fit; the milestones 
                           the old pipeline, the MRs that built the factory, where the integration runs' records are
 Dockerfile                Ubuntu 24.04 + Claude Code (pinned) + tooling (the Docker CLI for the starter), the plugin,
                           the MCP catalog, uv's cache
-.dockerignore             Allowlist of the files the image build reads (keeps .env.docker out)
+.dockerignore             Allowlist of the files the image build reads (keeps .env.docker and docker/.env out)
 Makefile                  init/lint/format/typecheck/test, the CI checks (check), schemas, image
                           build/ci-build/upload/release/pull, clean
 .gitlab-ci.yml            CI: test → build → upload → release, each job one make target but `version`'s
@@ -142,13 +143,14 @@ uv's version is set in three places, moved together: the builder image (`disco-b
 volumes `factory-pgdata` and `factory-rabbitmq`, from whichever checkout): RabbitMQ, Postgres, the API on
 127.0.0.1:8000, the orchestrator, and the starter, which runs one `factory-worker` container per waiting job (at most
 three, starter D2). The API, the orchestrator and the starter run the image (`make build` or `make pull`), as the
-workers do, and the playbooks built into it. In a worktree, link `.env.docker` from the main checkout first (`ln -s
+workers do, and the playbooks built into it. In a worktree, copy `docker/.env` from the main checkout ([docs/RUNTIME.md](docs/RUNTIME.md))
+and link `.env.docker` first (`ln -s
 /home/richter/work/shibui/runtime/.env.docker`): the worker's `env_file` and the starter's and the orchestrator's
 mounts read it from the checkout Compose runs in (the orchestrator takes `CLAUDE_CODE_OAUTH_TOKEN` and `GITHUB_TOKEN`
 from it, orchestrator R40).
 
 ```bash
-docker compose -f docker/docker-compose.yml up -d     # every service but factory-worker; RabbitMQ's UI at :15672 (admin/admin)
+docker compose -f docker/docker-compose.yml up -d     # every service but factory-worker; RabbitMQ's UI at :15672 (admin, password in docker/.env)
 uv tool install --editable .                          # srt on the host (clients R1); FACTORY_API_URL, default :8000
 srt submit runtime 'What does the starter do?' --follow    # the default playbook, question (Sonnet, read-only)
 srt submit runtime '<the task>' --playbook software-change # from spec to MR through the review loop
@@ -173,8 +175,8 @@ FACTORY_S3_BUCKET=shibui-factory-dev srt session pull <session id> <repo>   # th
   the transcripts under `sessions/` (`artifact_key`, `session_key` in `factory/contracts.py`).
 - The record is Postgres (127.0.0.1:5433, database and user `factory`); the store suite runs against a database of its
   own with `FACTORY_TEST_DATABASE_URL=postgresql://factory:factory@127.0.0.1:5433/factory_test` (store I2).
-- RabbitMQ keeps its queues on the volume `factory-rabbitmq` (api R22). So its user is the one of its first start
-  (`RABBITMQ_DEFAULT_USER` and `_PASS` apply only then), and before a newer `rabbitmq:4-management` image takes it over,
+- RabbitMQ keeps its queues on the volume `factory-rabbitmq` (api R22). So `admin` is the user of its first start
+  (`RABBITMQ_DEFAULT_USER` and `_PASS` apply only then), the workers' account `factory-worker` is the starter's (starter R9a), and before a newer `rabbitmq:4-management` image takes it over,
   enable the stored node's feature flags (`docker exec factory-rabbitmq rabbitmqctl enable_feature_flag all`); removing
   the volume loses the queued jobs (orchestrator "Not in scope").
 - The integration runs' records: [docs/HISTORY.md](docs/HISTORY.md) ("The integration runs' records") names the MR
@@ -190,6 +192,8 @@ docker run -it --rm --env-file .env.docker --entrypoint zsh shibui-runtime   # a
 ```
 
 `.env.docker` (gitignored) is the build secret and the worker's env file: `GITHUB_TOKEN` and `GITLAB_TOKEN` (the build's clones and plugin, and the worker's git credentials, worker R4), `CLAUDE_CODE_OAUTH_TOKEN`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (the IAM user `shibui-factory-worker-dev`, R28), `FACTORY_S3_BUCKET` (R27), plus X API and email-server credentials that nothing in this repo reads. [docs/RUNTIME.md](docs/RUNTIME.md) has the variables and the image's contents.
+
+`docker/.env` (gitignored) holds the broker's admin password; it must stay out of `.env.docker`, which every job gets ([docs/RUNTIME.md](docs/RUNTIME.md)).
 
 The image's entrypoint is the factory worker. It holds no clone of a target repo (the uv cache step deletes its clones in the same step), but it holds the private `shibui-workflow` plugin: CI pushes branch builds to registry.matheplus.ninja (which serves pulls without credentials but is reachable only on the local LAN, so the plugin there is accepted) and releases to ECR ("CI"); push it nowhere else. `.dockerignore` is an allowlist and the Dockerfile copies named files, not `.`, so `.env.docker`, `.git` and `.venv` stay out of the layers. A new file the build reads goes into both.
 

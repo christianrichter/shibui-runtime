@@ -1,6 +1,6 @@
 """The starter (docs/specs/starter.md): it only counts. At each poll it reads the jobs queue's ready messages from the
 management API and starts `min(ready - starting, max - running)` workers (R2, R3); each worker takes its message
-itself. It never touches AMQP or the database (R9)."""
+itself. It never touches AMQP or the database (R9), and it makes sure the workers' broker account exists (R9a)."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from datetime import datetime
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.management import ManagementClient
 from shibui_runtime.factory.management import ManagementUnavailableError
+from shibui_runtime.factory.management import split_credentials
 from shibui_runtime.factory.starter.docker import Docker
 from shibui_runtime.factory.starter.docker import DockerCli
 
@@ -46,6 +47,7 @@ EXIT_MEANINGS = {
 @dataclass(frozen=True)
 class Config:
     management_url: str
+    worker_credentials: tuple[str, str]  # R9a: the user and password of the workers' `AMQP_URL`
     pool: str = c.DEFAULT_POOL
     max_containers: int = 3
     deadline_s: float = 16_200.0
@@ -55,10 +57,19 @@ class Config:
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> Config:
         """R1."""
-        if not env.get('RABBITMQ_MANAGEMENT_URL'):
-            raise SystemExit('missing configuration: RABBITMQ_MANAGEMENT_URL')
+        missing = [name for name in ('RABBITMQ_MANAGEMENT_URL', 'FACTORY_WORKER_AMQP_URL') if not env.get(name)]
+        if missing:
+            raise SystemExit(f'missing configuration: {", ".join(missing)}')
+        _, credentials = split_credentials(env['FACTORY_WORKER_AMQP_URL'])
+        if credentials is None or not credentials[1]:
+            raise SystemExit('FACTORY_WORKER_AMQP_URL names no user and password')
+        _, management = split_credentials(env['RABBITMQ_MANAGEMENT_URL'])
+        privileged = {c.ORCHESTRATOR_USER, *(management[:1] if management else ())}
+        if credentials[0] in privileged:  # R9a would strip that user's own rights
+            raise SystemExit(f'FACTORY_WORKER_AMQP_URL names the privileged user {credentials[0]}')
         return cls(
             management_url=env['RABBITMQ_MANAGEMENT_URL'],
+            worker_credentials=credentials,
             pool=env.get('FACTORY_POOL') or c.DEFAULT_POOL,
             max_containers=int(env.get('FACTORY_STARTER_MAX_CONTAINERS') or 3),
             deadline_s=float(env.get('FACTORY_STARTER_DEADLINE_S') or 16_200),
@@ -102,6 +113,15 @@ class Starter:
             return None
         return info.messages_ready if info is not None else 0
 
+    async def ensure_worker_user(self) -> bool:
+        """R9a: before every launch, so a broker replaced under the starter gets it at the next one."""
+        try:
+            await self.management.ensure_worker_user(*self.config.worker_credentials)
+        except ManagementUnavailableError as e:
+            log.warning('the worker account: %s: nothing starts this poll', e)
+            return False
+        return True
+
     async def poll(self) -> int:
         """One poll; returns the workers it started."""
         ready = await self.ready()
@@ -140,6 +160,10 @@ class Starter:
         if clock < self.paused_until:
             return 0
         count = min(ready - starting, self.config.max_containers - running)
+        if count > 0 and not await self.ensure_worker_user():
+            return 0
+        if self.clock() < self.paused_until:  # R6: a worker exited with 3 during the account's calls
+            return 0
         for _ in range(max(0, count)):
             self.launch()
         if count > 0:

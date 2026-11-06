@@ -1,12 +1,14 @@
 # The software factory on Compose (docs/DESIGN.md "Deployment"). `docker compose -f docker/docker-compose.yml up -d`
 # starts every service but `factory-worker`, which the starter runs, one container per waiting job (starter D4).
 # Every host port is published on 127.0.0.1 only (api D2, R22). The project, its containers and its volumes have fixed
-# names from this file, not from its directory (api D13).
+# names from this file, not from its directory (api D13). FACTORY_RABBITMQ_PASSWORD, the broker's admin password, comes
+# from docker/.env, which Compose reads by itself, and never from .env.docker, which every job gets (contracts R5a).
 name: factory
 
 services:
   # RabbitMQ's data on a named volume, under a fixed hostname: it keeps its node's data in rabbit@<hostname>, so a
-  # recreated container finds its queues and messages again (api R22)
+  # recreated container finds its queues and messages again (api R22). The only service on both networks: the workers
+  # reach nothing else of the factory (contracts R5a)
   rabbitmq:
     image: rabbitmq:4-management
     container_name: factory-rabbitmq
@@ -16,9 +18,15 @@ services:
       - "127.0.0.1:15672:15672"
     environment:
       - RABBITMQ_DEFAULT_USER=admin
-      - RABBITMQ_DEFAULT_PASS=admin
+      - RABBITMQ_DEFAULT_PASS=${FACTORY_RABBITMQ_PASSWORD:?set it in docker/.env}
+      # Erlang's distribution port answers on `workers` too, and its generated cookie is weak (contracts R5a)
+      - RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS=-setcookie ${FACTORY_RABBITMQ_PASSWORD:?set it in docker/.env}
+      - RABBITMQ_CTL_ERL_ARGS=-setcookie ${FACTORY_RABBITMQ_PASSWORD:?set it in docker/.env}
     volumes:
       - factory-rabbitmq:/var/lib/rabbitmq
+    networks:
+      - default
+      - workers
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 10s
@@ -57,7 +65,7 @@ services:
       - NEXT_PUBLIC_RABBITMQ_PORT=15672
       - NEXT_PUBLIC_RABBITMQ_PROTOCOL=http
       - RABBITMQ_USERNAME=admin
-      - RABBITMQ_PASSWORD=admin
+      - RABBITMQ_PASSWORD=${FACTORY_RABBITMQ_PASSWORD:?set it in docker/.env}
     depends_on:
       - rabbitmq
 
@@ -71,8 +79,8 @@ services:
       - "127.0.0.1:8000:8000"
     environment:
       - DATABASE_URL=postgresql://factory:factory@postgres/factory
-      - AMQP_URL=amqp://admin:admin@rabbitmq/
-      - RABBITMQ_MANAGEMENT_URL=http://admin:admin@rabbitmq:15672
+      - AMQP_URL=amqp://admin:${FACTORY_RABBITMQ_PASSWORD:?set it in docker/.env}@rabbitmq/
+      - RABBITMQ_MANAGEMENT_URL=http://admin:${FACTORY_RABBITMQ_PASSWORD:?set it in docker/.env}@rabbitmq:15672
     healthcheck:
       test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"]
       interval: 10s
@@ -97,7 +105,7 @@ services:
     init: true
     environment:
       - DATABASE_URL=postgresql://factory:factory@postgres/factory
-      - AMQP_URL=amqp://admin:admin@rabbitmq/
+      - AMQP_URL=amqp://admin:${FACTORY_RABBITMQ_PASSWORD:?set it in docker/.env}@rabbitmq/
       - FACTORY_ENV_FILE=/home/richter/work/shibui/runtime/.env.docker
       - FACTORY_LINEAR_KEYS=GAM
       - FACTORY_WORKSPACE_RULES=WORKSPACE_SHARED.md
@@ -111,7 +119,8 @@ services:
     restart: unless-stopped
 
   # The starter (docs/specs/starter.md R10): one worker container per waiting job, by `docker compose run`. The only
-  # service with the Docker socket; this directory and .env.docker at their host paths, read-only (D1)
+  # service with the Docker socket; this directory and .env.docker at their host paths, read-only (D1). It makes the
+  # account of FACTORY_WORKER_AMQP_URL, the same URL as the worker's AMQP_URL (R9a)
   starter:
     image: shibui-runtime
     container_name: factory-starter
@@ -120,7 +129,8 @@ services:
     group_add:
       - "${DOCKER_GID:-987}"
     environment:
-      - RABBITMQ_MANAGEMENT_URL=http://admin:admin@rabbitmq:15672
+      - RABBITMQ_MANAGEMENT_URL=http://admin:${FACTORY_RABBITMQ_PASSWORD:?set it in docker/.env}@rabbitmq:15672
+      - FACTORY_WORKER_AMQP_URL=amqp://factory-worker:factory-worker@rabbitmq/
       - FACTORY_COMPOSE_FILE=/home/richter/work/shibui/runtime/docker/docker-compose.yml
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
@@ -134,7 +144,8 @@ services:
   # The software factory's worker (docs/specs/worker.md R24): one job per container, the factory worker as its
   # entrypoint (D11), no volumes, no DATABASE_URL (R25). The profile keeps `up` from starting it; the starter's
   # `docker compose run` names it, which enables the profile (starter D4). No `container_name`: the starter names each
-  # worker's container (starter R4)
+  # worker's container (starter R4). On `workers` only, and with an account of its own, whose password is no secret: a
+  # job can read it, and the account's permissions are what limit it (contracts R5a, worker R24)
   factory-worker:
     image: shibui-runtime
     profiles: ["worker"]
@@ -142,11 +153,21 @@ services:
     entrypoint: ["python3", "-m", "shibui_runtime.factory.worker"]
     env_file: ../.env.docker
     environment:
-      - AMQP_URL=amqp://admin:admin@rabbitmq/
+      - AMQP_URL=amqp://factory-worker:factory-worker@rabbitmq/
       - FACTORY_POOL=default
       - AWS_REGION=eu-central-1
+    networks:
+      - workers
+    # a job is root through sudo: no raw sockets, or it could spoof ARP on the bridge it shares with other jobs (D25)
+    cap_drop:
+      - NET_RAW
     depends_on:
       - rabbitmq
+
+# A named network, as the volumes are named (api D13): the workers and the broker, and nothing else
+networks:
+  workers:
+    name: factory-workers
 
 # Named as they are, not after the project (api D13)
 volumes:

@@ -21,7 +21,7 @@ import aiormq
 from pydantic import BaseModel
 
 from shibui_runtime.factory import contracts as c
-from shibui_runtime.factory.topology import declare_worker_topology
+from shibui_runtime.factory.topology import find_worker_topology
 
 log = logging.getLogger(__name__)
 
@@ -47,7 +47,7 @@ class Broker(Protocol):
         ...
 
     async def publish_result(self, message: BaseModel, *, timeout_s: float, retry: bool) -> None:
-        """Persistent, to `factory.results`, waiting for the broker's confirm; raises PublishFailedError.
+        """Persistent, to `factory.results-in`, waiting for the broker's confirm; raises PublishFailedError.
 
         With `retry`, failed attempts are repeated (a lost connection is re-established meanwhile) until `timeout_s`.
         """
@@ -58,8 +58,9 @@ class Broker(Protocol):
         ...
 
     async def watch_task(self, task_id: UUID, job_id: UUID, on_event: Callable[[bytes], None]) -> None:
-        """R30: an exclusive, auto-delete queue bound to the task's status events (contracts R4) and consumed, each
-        message's body to `on_event`; a reconnect declares, binds and consumes it again."""
+        """R30: an exclusive, auto-delete queue bound to the task's status events (contracts R4) and consumed, the body
+        of each message the orchestrator sent to `on_event` (contracts R4a); a reconnect declares, binds and consumes
+        it again."""
         ...
 
     async def close(self) -> None: ...
@@ -69,14 +70,15 @@ def now() -> datetime:
     return datetime.now(UTC)
 
 
-def amqp_message(message: BaseModel, *, persistent: bool) -> aio_pika.Message:
-    """Contracts R6 and R7: JSON in UTF-8 with the properties of `amqp_properties()`."""
+def amqp_message(message: BaseModel, *, persistent: bool, user_id: str | None = None) -> aio_pika.Message:
+    """Contracts R6 and R7: JSON in UTF-8 with the properties of `amqp_properties()`; `user_id` for R4a."""
     props = c.amqp_properties(message)
     return aio_pika.Message(
         body=message.model_dump_json().encode(),
         content_type=props['content_type'],
         type=props.get('type'),
         message_id=props.get('message_id'),
+        user_id=user_id,
         delivery_mode=aio_pika.DeliveryMode.PERSISTENT if persistent else aio_pika.DeliveryMode.NOT_PERSISTENT,
     )
 
@@ -99,9 +101,11 @@ class AmqpBroker:
     def __init__(self, connection: aio_pika.abc.AbstractRobustConnection, pool: str) -> None:
         self.connection = connection
         self.pool = pool
+        # kept here, as the orchestrator keeps its channels: a robust connection holds them weakly (orchestrator R19a)
         self._confirm_channel: aio_pika.abc.AbstractChannel | None = None
         self._event_channel: aio_pika.abc.AbstractChannel | None = None
         self._jobs: aio_pika.abc.AbstractQueue | None = None
+        self._results: aio_pika.abc.AbstractExchange | None = None
         self._events: aio_pika.abc.AbstractExchange | None = None
         self._status_queue: aio_pika.abc.AbstractQueue | None = None  # R30
 
@@ -109,16 +113,20 @@ class AmqpBroker:
     async def connect(cls, url: str, pool: str) -> AmqpBroker:
         connection = await aio_pika.connect_robust(url, timeout=30)
         broker = cls(connection, pool)
-        await broker._setup()
+        try:
+            await broker._setup()
+        except Exception:
+            await broker.close()
+            raise
         return broker
 
     async def _setup(self) -> None:
         # results with confirms (contracts R7); a returned message counts as unconfirmed
         self._confirm_channel = await self.connection.channel(publisher_confirms=True, on_return_raises=True)
-        self._jobs = await declare_worker_topology(self._confirm_channel, self.pool)
+        self._jobs, self._results = await find_worker_topology(self._confirm_channel, self.pool)
         # events without confirms, on their own channel
         self._event_channel = await self.connection.channel(publisher_confirms=False)
-        self._events = await self._event_channel.get_exchange(c.EVENTS_EXCHANGE, ensure=False)
+        self._events = await self._event_channel.get_exchange(c.EVENTS_EXCHANGE, ensure=True)
 
     async def get_job(self) -> Delivery | None:
         assert self._jobs is not None
@@ -126,9 +134,9 @@ class AmqpBroker:
         return _AmqpDelivery(message) if message is not None else None
 
     async def _publish_once(self, message: BaseModel, timeout_s: float) -> None:
-        assert self._confirm_channel is not None
-        confirmation = await self._confirm_channel.default_exchange.publish(
-            amqp_message(message, persistent=True), routing_key=c.RESULTS_QUEUE, timeout=timeout_s
+        assert self._results is not None
+        confirmation = await self._results.publish(
+            amqp_message(message, persistent=True), routing_key='', timeout=timeout_s
         )
         if not isinstance(confirmation, aiormq.spec.Basic.Ack):
             raise PublishFailedError(f'the broker answered {confirmation!r}')
@@ -171,7 +179,10 @@ class AmqpBroker:
         await queue.bind(c.EVENTS_EXCHANGE, routing_key=c.task_status_key(task_id))
 
         async def on_message(message: aio_pika.abc.AbstractIncomingMessage) -> None:
-            on_event(message.body)
+            if message.user_id == c.ORCHESTRATOR_USER:
+                on_event(message.body)
+            else:
+                log.warning('a status event from %r, not the orchestrator, is dropped', message.user_id)
 
         await queue.consume(on_message, no_ack=True)
 

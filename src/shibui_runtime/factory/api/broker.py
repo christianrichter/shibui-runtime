@@ -34,7 +34,7 @@ class AmqpApiBroker:
         self.connection = connection
         self.up = True
         self.queue_name = f'factory.api.{uuid4().hex[:8]}'
-        self.on_event: Callable[[bytes], None] = lambda body: None
+        self.on_event: Callable[[bytes, str | None], None] = lambda body, sender: None
         self.on_restored: Callable[[], None] = lambda: None
         self._commands: aio_pika.abc.AbstractChannel | None = None
         self._exchange: aio_pika.abc.AbstractExchange | None = None
@@ -59,7 +59,7 @@ class AmqpApiBroker:
         self._queue = await events.declare_queue(self.queue_name, exclusive=True, auto_delete=True)
 
         async def on_message(message: aio_pika.abc.AbstractIncomingMessage) -> None:
-            self.on_event(message.body)
+            self.on_event(message.body, message.user_id)
 
         await self._queue.consume(on_message, no_ack=True)
         self.watch()

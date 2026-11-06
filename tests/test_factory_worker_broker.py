@@ -15,7 +15,8 @@ import pytest
 from pydantic import BaseModel
 
 from shibui_runtime.factory import contracts as c
-from shibui_runtime.factory.topology import declare_worker_topology
+from shibui_runtime.factory.topology import declare_orchestrator_topology
+from shibui_runtime.factory.topology import find_worker_topology
 from shibui_runtime.factory.worker.broker import AmqpBroker
 from shibui_runtime.factory.worker.broker import EventSink
 from shibui_runtime.factory.worker.broker import Heartbeats
@@ -105,34 +106,85 @@ def test_results_are_persistent_and_events_transient() -> None:
     assert spec.message_id == f'{job.job_id}:{job.attempt}'
 
 
-def amqp_broker(publish: Any) -> tuple[AmqpBroker, MagicMock]:
+def amqp_broker(publish: Any) -> AmqpBroker:
     broker = AmqpBroker(MagicMock(), 'default')
-    channel = MagicMock()
-    channel.default_exchange.publish = publish
-    broker._confirm_channel = channel
+    broker._results = MagicMock()
+    broker._results.publish = publish
     broker._events = MagicMock()
     broker._events.publish = AsyncMock(side_effect=ConnectionError('down'))
-    return broker, channel
+    return broker
 
 
 def heartbeat() -> BaseModel:
     return c.JobHeartbeat(**job_ids(make_job()))
 
 
-async def test_publish_result_goes_to_the_results_queue_with_a_confirm() -> None:
+async def test_publish_result_goes_to_the_results_exchange_with_a_confirm() -> None:
+    """Contracts R5a: the fanout exchange, which `amqp_broker` stands in for, and never the default exchange."""
     publish = AsyncMock(return_value=aiormq.spec.Basic.Ack())
-    broker, _ = amqp_broker(publish)
+    broker = amqp_broker(publish)
     await broker.publish_result(heartbeat(), timeout_s=5, retry=False)
     args, kwargs = publish.call_args
-    assert kwargs['routing_key'] == c.RESULTS_QUEUE
+    assert kwargs['routing_key'] == ''
     assert args[0].delivery_mode == aio_pika.DeliveryMode.PERSISTENT
 
 
+async def test_setup_looks_the_results_exchange_up() -> None:
+    channel = MagicMock()
+    channel.get_queue = AsyncMock(return_value='the jobs queue')
+    channel.get_exchange = AsyncMock(return_value='the results exchange')
+    connection = MagicMock()
+    connection.channel = AsyncMock(return_value=channel)
+    broker = AmqpBroker(connection, 'default')
+    await broker._setup()
+    assert broker._jobs == 'the jobs queue'
+    assert broker._results == 'the results exchange'
+    # worker R2: the events exchange is looked up too, or a job would run on without its cancel
+    assert [call.args[0] for call in channel.get_exchange.await_args_list] == [c.RESULTS_EXCHANGE, c.EVENTS_EXCHANGE]
+    assert all(call.kwargs == {'ensure': True} for call in channel.get_exchange.await_args_list)
+
+
+async def test_a_failed_setup_closes_the_connection(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Worker R2: a missing queue or exchange is a failed start, and the robust connection must not live on."""
+    channel = MagicMock()
+    channel.get_queue = AsyncMock(side_effect=aiormq.exceptions.ChannelNotFoundEntity())
+    connection = MagicMock()
+    connection.channel = AsyncMock(return_value=channel)
+    connection.close = AsyncMock()
+    monkeypatch.setattr(aio_pika, 'connect_robust', AsyncMock(return_value=connection))
+    with pytest.raises(aiormq.exceptions.ChannelNotFoundEntity):
+        await AmqpBroker.connect('amqp://broker/', 'default')
+    connection.close.assert_awaited_once()
+
+
+async def test_the_status_queue_takes_only_the_orchestrators_events() -> None:
+    """Contracts R4a: a job can route a forged status here through an exchange of its own, but not forge `user_id`."""
+    queue = MagicMock(bind=AsyncMock(), consume=AsyncMock())
+    channel = MagicMock(declare_queue=AsyncMock(return_value=queue))
+    broker = AmqpBroker(MagicMock(), 'default')
+    broker._event_channel = channel
+    bodies: list[bytes] = []
+    job = make_job()
+    await broker.watch_task(job.task_id, job.job_id, bodies.append)
+    on_message = queue.consume.call_args.args[0]
+    for sender in (None, 'factory-worker', 'admin2'):
+        await on_message(MagicMock(body=b'forged', user_id=sender))
+    assert bodies == []
+    await on_message(MagicMock(body=b'real', user_id=c.ORCHESTRATOR_USER))
+    assert bodies == [b'real']
+
+
+def test_the_orchestrators_stamp_is_a_message_property() -> None:
+    event = c.TaskStatus(task_id=make_job().task_id, seq=0, sent_at=NOW, state='running')
+    assert amqp_message(event, persistent=False, user_id=c.ORCHESTRATOR_USER).user_id == 'admin'
+    assert amqp_message(event, persistent=False).user_id is None
+
+
 async def test_a_nack_or_a_return_is_not_a_confirm() -> None:
-    broker, _ = amqp_broker(AsyncMock(return_value=MagicMock()))  # a returned message
+    broker = amqp_broker(AsyncMock(return_value=MagicMock()))  # a returned message
     with pytest.raises(PublishFailedError):
         await broker.publish_result(heartbeat(), timeout_s=5, retry=False)
-    broker, _ = amqp_broker(AsyncMock(side_effect=aiormq.exceptions.DeliveryError(None, None)))
+    broker = amqp_broker(AsyncMock(side_effect=aiormq.exceptions.DeliveryError(None, None)))
     with pytest.raises(PublishFailedError):
         await broker.publish_result(heartbeat(), timeout_s=5, retry=False)
 
@@ -142,13 +194,13 @@ async def test_publish_result_retries_until_confirmed(monkeypatch: pytest.Monkey
     publish = AsyncMock(
         side_effect=[aiormq.exceptions.ChannelInvalidStateError('reconnecting'), aiormq.spec.Basic.Ack()]
     )
-    broker, _ = amqp_broker(publish)
+    broker = amqp_broker(publish)
     await broker.publish_result(heartbeat(), timeout_s=5, retry=True)
     assert publish.call_count == 2
 
 
 async def test_a_lost_event_does_not_raise() -> None:
-    broker, _ = amqp_broker(AsyncMock())
+    broker = amqp_broker(AsyncMock())
     job = make_job()
     event = c.TextDelta(task_id=job.task_id, job_id=job.job_id, attempt=1, seq=0, sent_at=NOW, text='x')
     await broker.publish_event(event, c.job_event_key(job.task_id, job.job_id, 'text'))
@@ -171,21 +223,46 @@ async def test_get_job_takes_one_unacknowledged_message() -> None:
     assert await broker.get_job() is None
 
 
-async def test_the_worker_declares_its_topology() -> None:
-    """Contracts R2, R3: the jobs and results queues with the durable arguments, the events exchange, the DLX."""
+async def test_the_worker_declares_nothing() -> None:
+    """Contracts R3, R5a: it looks up its jobs queue and the results exchange; declaring would take `configure`."""
     channel = MagicMock()
     channel.declare_queue = AsyncMock()
     channel.declare_exchange = AsyncMock()
-    await declare_worker_topology(channel, 'default')
-    queues = {call.args[0]: call.kwargs for call in channel.declare_queue.call_args_list}
-    assert queues[c.jobs_queue()] == {'durable': True, 'arguments': c.DURABLE_QUEUE_ARGUMENTS}
-    assert queues[c.RESULTS_QUEUE] == {'durable': True, 'arguments': c.DURABLE_QUEUE_ARGUMENTS}
-    assert queues[c.DEAD_LETTER_QUEUE] == {'durable': True, 'arguments': {'x-queue-type': 'classic'}}
-    exchanges = {call.args[0]: call.args[1] for call in channel.declare_exchange.call_args_list}
-    assert exchanges == {
+    channel.get_queue = AsyncMock(return_value='the jobs queue')
+    channel.get_exchange = AsyncMock(return_value='the results exchange')
+    assert await find_worker_topology(channel, 'default') == ('the jobs queue', 'the results exchange')
+    channel.get_queue.assert_awaited_once_with(c.jobs_queue(), ensure=True)
+    channel.get_exchange.assert_awaited_once_with(c.RESULTS_EXCHANGE, ensure=True)
+    channel.declare_queue.assert_not_awaited()
+    channel.declare_exchange.assert_not_awaited()
+
+
+async def test_the_orchestrator_declares_what_the_workers_look_up() -> None:
+    """Contracts R2, R3, orchestrator R1: the queues with the durable arguments, the exchanges, and the binding that
+    takes results from the exchange to `factory.results`, and to no other queue."""
+    channel = MagicMock()
+    declared: dict[str, MagicMock] = {}
+
+    async def declare_queue(name: str, **kwargs: Any) -> MagicMock:
+        declared[name] = MagicMock(bind=AsyncMock(), kwargs=kwargs)
+        return declared[name]
+
+    channel.declare_queue = declare_queue
+    channel.declare_exchange = AsyncMock(side_effect=lambda name, kind, **kwargs: (name, kind))
+    await declare_orchestrator_topology(channel)
+    durable = {'durable': True, 'arguments': c.DURABLE_QUEUE_ARGUMENTS}
+    for name in (c.jobs_queue(), c.RESULTS_QUEUE, c.COMMANDS_QUEUE):
+        assert declared[name].kwargs == durable
+    assert declared[c.DEAD_LETTER_QUEUE].kwargs == {'durable': True, 'arguments': {'x-queue-type': 'classic'}}
+    assert {call.args[0]: call.args[1] for call in channel.declare_exchange.call_args_list} == {
         c.DEAD_LETTER_EXCHANGE: aio_pika.ExchangeType.FANOUT,
+        c.RESULTS_EXCHANGE: aio_pika.ExchangeType.FANOUT,
         c.EVENTS_EXCHANGE: aio_pika.ExchangeType.TOPIC,
     }
+    results = (c.RESULTS_EXCHANGE, aio_pika.ExchangeType.FANOUT)
+    declared[c.RESULTS_QUEUE].bind.assert_awaited_once_with(results)
+    for name in (c.jobs_queue(), c.COMMANDS_QUEUE):
+        declared[name].bind.assert_not_awaited()
 
 
 def test_job_ids_are_new_each_time() -> None:

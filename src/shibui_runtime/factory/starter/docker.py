@@ -57,7 +57,8 @@ def run_command(compose_file: str, name: str) -> list[str]:
 
 def config_command(compose_file: str) -> list[str]:
     """R3: Compose's own view of the file, for the project's name. `--no-env-resolution` leaves out the services' env
-    files (`.env.docker`, the worker's secrets); the project's `.env`, if there is one, is read, as `run` reads it."""
+    files (`.env.docker`, the worker's secrets); the project's `.env`, the broker's password, is read, as `run` reads
+    it."""
     return ['docker', 'compose', '-f', compose_file, 'config', '--no-env-resolution', '--format', 'json']
 
 

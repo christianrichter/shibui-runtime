@@ -50,6 +50,7 @@ each round. Since M3 the factory builds its own MRs; the MRs marked "factory" ca
 | !77 | Nov 4 | factory: the TUI's workers off closed panes, and the Nov 4 runs' follow-ups |
 | !78 | Nov 4 | factory: the router reads the task's text once (orchestrator D31), and more follow-ups |
 | !79 | Nov 4 | factory: a reply that only asks gets an answer; shape and plan without tokens; the TUI stops its work on quit |
+| !83 | Nov 6 | Workers on a network of their own, with a broker account that can't touch the commands (contracts R5a, worker D25) |
 
 ## The integration runs' records
 
@@ -71,7 +72,7 @@ stays in S3 until the bucket expires it.
 | The review loop didn't converge: 47 of 50 findings sorted `fix` | fix only what breaks something written down (!76) |
 | The router's input reached 96,000 of its 100,000 characters, the task's text in it twice | the text once (!78) |
 | By the rules, a reply that only asked a question reran the job; the router answered on its own judgment instead | an answer by rule, the gate kept (!79) |
-| A job's container reaches the API, the factory's Postgres and RabbitMQ's admin user | deferred, with the other security items |
+| A job's container reaches the API, the factory's Postgres and RabbitMQ's admin user | a network and a broker account of its own (!83, contracts R5a, worker D25) |
 | shape and plan had no Grep or Glob, though their prompts said so: Claude Code offers those two only when `--allowedTools` names them | named in their tools (!81, playbooks D28) |
 | shape's and plan's Bash refused `git grep` | allowed (!81, playbooks D28); `git grep -O<cmd>` runs a program, which Christian accepted, with no deny entry |
 | plan's prompt never named the MR's branch, so a plan made one up | shape's and plan's prompts name it (!81, playbooks D29) |

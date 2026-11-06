@@ -25,17 +25,31 @@ CONTRACT_VERSION = 1
 
 COMMANDS_QUEUE = 'factory.commands'
 RESULTS_QUEUE = 'factory.results'
+RESULTS_EXCHANGE = 'factory.results-in'
 EVENTS_EXCHANGE = 'factory.events'
 DEAD_LETTER_EXCHANGE = 'factory.dlx'
 DEAD_LETTER_QUEUE = 'factory.dead-letters'
 DEFAULT_POOL = 'default'
 
 # The arguments of every durable queue but the dead-letter queue itself (contracts.md R2): classic queues that
-# dead-letter to factory.dlx, with no TTL and no length limit. Every component declares with exactly these.
+# dead-letter to factory.dlx, with no TTL and no length limit. The orchestrator and the API declare with exactly these.
 DURABLE_QUEUE_ARGUMENTS: dict[str, str] = {
     'x-queue-type': 'classic',
     'x-dead-letter-exchange': DEAD_LETTER_EXCHANGE,
 }
+
+# The account whose task and job statuses count (contracts R4a): RabbitMQ refuses a `user_id` that isn't the sender's
+# login, so this is the one thing about a status event a job can't forge, whichever route the event took.
+ORCHESTRATOR_USER = 'admin'
+
+# The worker's account on the broker (contracts R5a): the patterns RabbitMQ matches against a resource's name, and on
+# the events exchange against a routing or binding key. `amq.default`, RabbitMQ's name for the default exchange in its
+# checks, matches none of them, since a write there reaches every queue.
+WORKER_CONFIGURE = r'^factory\.worker\.'
+WORKER_WRITE = r'^(factory\.results-in|factory\.events|factory\.worker\..*)$'
+WORKER_READ = r'^(factory\.jobs\..*|factory\.events|factory\.worker\..*)$'
+WORKER_TOPIC_WRITE = r'^task\.[0-9a-f-]+\.job\.[0-9a-f-]+\.[a-z_]+$'
+WORKER_TOPIC_READ = r'^task\.[0-9a-f-]+\.status$'
 
 _NAME = re.compile(r'^[a-z0-9][a-z0-9-]*$')
 
@@ -208,7 +222,7 @@ class ClaudeJob(_Message):
 JobSpec = ClaudeJob
 
 
-# --- results: a job's lifecycle (worker -> orchestrator, queue factory.results) ---
+# --- results: a job's lifecycle (worker -> orchestrator, exchange factory.results-in, queue factory.results) ---
 
 
 class _JobMessage(_Message):

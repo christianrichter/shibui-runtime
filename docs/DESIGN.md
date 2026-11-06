@@ -59,7 +59,7 @@ endpoints (Linear, later GitLab).
 |---|---|---|---|---|
 | `commands` | durable queue | API | orchestrator | a new task, a reply, an approval, a cancel; from M4 a Linear comment |
 | `jobs` | durable queue (later one per pool, e.g. `jobs.5950x`) | orchestrator | worker | a job spec |
-| `results` | durable queue | worker | orchestrator | a job's lifecycle: `started`, `heartbeat`, `finished` with the structured result, `failed` |
+| `results` | durable queue, fed by an exchange of its own | worker | orchestrator | a job's lifecycle: `started`, `heartbeat`, `finished` with the structured result, `failed` |
 | `events` | topic exchange | worker, orchestrator | each API instance's own queue | thinking and text deltas, tool calls, status changes |
 
 - On the broker the names carry a `factory.` prefix, and `jobs` is one queue per pool (`factory.jobs.default`)
@@ -419,6 +419,10 @@ The `software-change` playbook's templates:
   may do: tools come from the job kind, the router picks from a closed set, and the guards are code.
 - A reviewer never edits, pushes or merges; it runs without the GitLab and GitHub tokens (decided Nov 3 2026,
   [specs/worker.md](specs/worker.md) D22), since a deny list doesn't stop a job with Bash and a token.
+- A job reaches the broker and other running jobs, and nothing else of the factory: workers have a network of their own and a broker account
+  that can't touch the commands queue or delete the factory's queues, and a task status counts only with the
+  orchestrator's stamp, so approvals come only through the API ([specs/contracts.md](specs/contracts.md) R4a, R5a,
+  [specs/worker.md](specs/worker.md) D25). It still reaches the internet, the LAN and the tailnet until M5.
 - Transcripts and artifacts are private, encrypted and expire.
 - The broker, the database and the API are never reachable from the internet; only `/hooks/` is, through Funnel, and
   only signed, fresh, unseen deliveries get past it.

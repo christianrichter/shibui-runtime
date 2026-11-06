@@ -26,6 +26,19 @@ The file also carries X API and email-server credentials; nothing in this repo r
 credentials (the AWS keys, `AMQP_URL`, the `FACTORY_*` variables) out of the environment of a job's commands; that is
 no boundary, since a job's tool can read them from the worker's process (worker D18, an accepted risk).
 
+`docker/.env` (not committed, mode 600) holds `FACTORY_RABBITMQ_PASSWORD`, the broker's admin password and Erlang cookie.
+Compose reads the file by itself and hands the password to RabbitMQ, the API, the orchestrator, the starter and rabbitscout, and the worker
+never gets it. It must stay out of `.env.docker`, which every job gets (contracts R5a), and `.dockerignore` keeps it out
+of the build. It goes into URLs, so it has to be URL-safe, as hex is. To make it:
+
+```bash
+(umask 077; echo "FACTORY_RABBITMQ_PASSWORD=$(openssl rand -hex 32)" > docker/.env)
+```
+
+On a volume that already has `admin`, also run `(. docker/.env; docker exec factory-rabbitmq rabbitmqctl change_password
+admin "$FACTORY_RABBITMQ_PASSWORD")`. In a worktree, copy the file rather than link it: the starter mounts
+`docker/` at the main checkout's path, where a link to that path would point at itself.
+
 ## Build
 
 ```bash

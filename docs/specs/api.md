@@ -2,7 +2,7 @@
 
 - **Milestone:** M2, Linear GAM-213; M3 (a task's playbook, the decisions), GAM-214. M4 adds the webhook endpoints.
 - **Status:** implemented, Nov 2 2026 (!66; I1 to I4 run with !67); M3's part (D14, D15, R23 and what is marked "M3")
-  Nov 3 2026 (!71).
+  Nov 3 2026 (!71); R20's and D2's additions Nov 5 2026.
 - **Code:** `src/shibui_runtime/factory/api/` (`python -m shibui_runtime.factory.api`), with its request
   and response models in code (FastAPI serves them at `/openapi.json`), and the RabbitMQ management API client it shares
   with the [starter](starter.md). The store: [store.md](store.md); the contracts: [contracts.md](contracts.md); its
@@ -20,8 +20,9 @@ events (SSE). It runs in Compose on the workstation and is reachable from that h
   asyncpg
   ([store](store.md) D1); httpx in the tests (proposed with this spec; Christian, Nov 2 2026).
 - **D2** The API is reached on `127.0.0.1:8000` on the host, without authentication: whatever can reach localhost there
-  can read `.env.docker` too. Every host port of the Compose file is published on 127.0.0.1 only, so RabbitMQ and
-  Postgres aren't reachable from the LAN either. A token comes when the API leaves the host (M4's Funnel route, M5's
+  can read `.env.docker` too, and a job's container is on another network and doesn't reach it ([worker](worker.md)
+  D25). Every host port of the Compose file is published on 127.0.0.1 only, so RabbitMQ and Postgres aren't reachable
+  from the LAN either. A token comes when the API leaves the host (M4's Funnel route, M5's
   x500); until then it stays off tp2's tailnet, whose other devices are servers (Christian, Nov 2 2026).
 - **D3** A new task carries a job template: the fields of a `ClaudeJob` a client chooses (repo, ref, prompt, result
   schema, tools, model, effort, limits, pool), without the IDs, the attempt and the session. The orchestrator renders
@@ -65,7 +66,7 @@ events (SSE). It runs in Compose on the workstation and is reachable from that h
 ### Start
 
 - **R1** `python -m shibui_runtime.factory.api`, configured by `DATABASE_URL`, `AMQP_URL`, `RABBITMQ_MANAGEMENT_URL`
-  (with its credentials, `http://admin:admin@rabbitmq:15672` in Compose) and `FACTORY_API_PORT` (default 8000). It
+  (with its credentials, in Compose `admin` and the password of [contracts](contracts.md) R5a) and `FACTORY_API_PORT` (default 8000). It
   listens on all interfaces of its container; Compose publishes the port on 127.0.0.1 only (D2, R21).
 - **R2** At start: the store's migrations ([store](store.md) R4); then the broker: it declares `factory.commands`,
   `factory.events` and the dead letters (contracts R3), and its own queue for events (exclusive, auto-delete, no
@@ -151,7 +152,8 @@ events (SSE). It runs in Compose on the workstation and is reachable from that h
 - **R19** When the API's broker connection was lost and is back (aio-pika's robust connection restores the queue and
   its bindings), every open stream gets a new `state` event, since events were missed meanwhile (D8).
 - **R20** Each event is validated against the contracts' `Event` before it is sent; an invalid one is dropped and
-  logged (contracts R8; events are transient, and the API's queue has no dead-letter exchange). A stream doesn't end on
+  logged (contracts R8; events are transient, and the API's queue has no dead-letter exchange), and so is a status from
+  anyone but the orchestrator (contracts R4a). A stream doesn't end on
   its own: the client closes it, or a stop of the API (SIGTERM), which cuts the open streams after 3 seconds so that
   it exits within Docker's 10 seconds; uvicorn's graceful shutdown would wait for every stream.
 

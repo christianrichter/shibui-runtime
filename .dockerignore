@@ -2,6 +2,7 @@
 # (it reaches the build only as --secret). A new file the build reads must be added here.
 *
 !docker
+docker/.env*
 !playbooks
 !pyproject.toml
 !README.md

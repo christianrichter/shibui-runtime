@@ -23,6 +23,7 @@ from pydantic import ValidationError
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.envfile import EnvFileError
 from shibui_runtime.factory.envfile import read_env_file
+from shibui_runtime.factory.management import split_credentials
 from shibui_runtime.factory.orchestrator.core import Orchestrator
 from shibui_runtime.factory.orchestrator.workspace import TOKEN_VARIABLE
 from shibui_runtime.factory.orchestrator.workspace import pin_master
@@ -64,6 +65,10 @@ class Config:
         missing = [name for name in ('DATABASE_URL', 'AMQP_URL', 'FACTORY_ENV_FILE') if not env.get(name)]
         if missing:
             raise SystemExit(f'missing configuration: {", ".join(missing)}')
+        _, broker_login = split_credentials(env['AMQP_URL'])
+        if broker_login is None or broker_login[0] != c.ORCHESTRATOR_USER:
+            # the broker would refuse every status event's `user_id` (contracts R4a)
+            raise SystemExit(f'AMQP_URL must name the user {c.ORCHESTRATOR_USER}')
         rules = env.get('FACTORY_WORKSPACE_RULES') or None
         if rules is not None:
             try:  # the path a job spec carries (contracts D8): checked at start, not in every task
@@ -137,7 +142,7 @@ class AmqpPublisher:
         try:
             # not mandatory: an event nobody follows is dropped, not returned
             await self._events.publish(
-                amqp_message(event, persistent=False),
+                amqp_message(event, persistent=False, user_id=c.ORCHESTRATOR_USER),
                 routing_key=routing_key,
                 mandatory=False,
                 timeout=EVENT_PUBLISH_TIMEOUT_S,
