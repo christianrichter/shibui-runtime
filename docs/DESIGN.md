@@ -25,6 +25,8 @@ Unattended planning, implementation and review sessions that end in an MR for Ch
   review loop with a fresh reviewer each round (`tools/xbrl_mirror/REVIEW_LOOP.md`).
 - The same machinery runs other work: a data backfill, a QA run, a report. A new kind of work is a new playbook, not new
   orchestrator code.
+- It works with GitLab and GitHub repos alike: an MR on GitLab, a pull request on GitHub, each forge's commands chosen
+  by the host of the repo's URL ([specs/playbooks.md](specs/playbooks.md) D32).
 - It runs on Docker Compose locally first and moves to the k8s cluster on x500 later, with the same images and messages.
 
 ## Principles
@@ -336,12 +338,12 @@ The `software-change` playbook's templates:
 |---|---|---|---|
 | `shape` | one per task, resumed for each of Christian's messages | read-only; no tokens | `reply`, `spec` (the task, the decisions, not in scope, the bar, the stops), `open_questions`, `ready` |
 | `plan` | new, resumed after a reply | read-only; no tokens | `steps` (files, tests, the proof per step), `questions` |
-| `implement` | resumes the plan's | full; push and MR with `glab` | `branch`, `head`, `mr_url`, `checks`, `handoff`, `proposals` |
+| `implement` | resumes the plan's | full; push and MR with `glab` or `gh` | `branch`, `head`, `mr_url`, `checks`, `handoff`, `proposals` |
 | `review` | new, every round | no edits, commits or pushes; no tokens | `findings` (`file`, `line`, `kind`: code, test, docs or wording, `summary`, `failure_scenario`), `suppressed` |
 | `fix` | resumes the implement session | full | per finding a `disposition` (fix, reject with evidence, leave as a follow-up, ask), `commit`, `checks` |
 | `research` | new | read-only | `answer`, `sources` |
 | `ask` | forks an ended job's session (`finished` or `failed`) | none | `answer` |
-| `report` | new | `glab mr note`, `glab ci get` and writes in `local_state/` only | `posted`, `note`, `pipeline` |
+| `report` | new | `glab mr note` and `glab ci get`, or `gh pr comment` and `gh pr view`, and writes in `local_state/` only | `posted`, `note`, `pipeline` |
 
 - **`review` runs Claude Code's built-in `/code-review`:** round 1 reviews the changes since `origin/master`, later
   rounds the changes since the previous round's commit. The skill's level is `high` for a round over the whole MR and

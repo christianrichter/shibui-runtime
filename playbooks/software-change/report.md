@@ -8,7 +8,13 @@ model: claude-haiku-5-5
 effort: low
 tools:
   permission_mode: default
-  allowed_tools: [Read, 'Edit(local_state/**)', 'Bash(glab mr note *)', 'Bash(glab ci get *)']
+  allowed_tools:
+    - Read
+    - 'Edit(local_state/**)'
+    - 'Bash(glab mr note *)'
+    - 'Bash(glab ci get *)'
+    - 'Bash(gh pr comment *)'
+    - 'Bash(gh pr view *)'
   disallowed_tools: [NotebookEdit]
 limits:
   timeout_s: 600
@@ -17,8 +23,14 @@ router_fields: [posted]
 ---
 {#- playbooks R16, R17: report, rendered from the jobs; finished jobs give their results, failed ones their reason. The
     pipeline is read once, for the head of the newest finished implement or fix, without waiting; without one, not at
-    all (D19). The note is written to a file in `local_state/` and posted from stdin, not inside the command (D30). -#}
+    all (D19). The note is written to a file in `local_state/` and posted from that file, not inside the command (D30).
+    On GitHub (D32) the pipeline is the head's checks, read with `gh pr view`, and the note a `gh pr comment`; the
+    GitLab text stands unchanged. -#}
 {%- set branch = 'factory/' ~ task.short -%}
+{%- set github = task.forge == 'github' -%}
+{%- set poster = 'gh pr comment' if github else 'glab mr note create' -%}
+{%- set posting = (poster ~ ' ' ~ branch ~ ' --body-file local_state/factory-note.md') if github
+    else (poster ~ ' ' ~ branch ~ ' < local_state/factory-note.md') -%}
 {%- set cost = namespace(total=0) -%}
 {%- for j in jobs %}{% set cost.total = cost.total + (j.cost_usd or 0) %}{% endfor -%}
 {%- set commits = jobs | selectattr('template', 'in', ['implement', 'fix']) | selectattr('state', 'equalto', 'finished') | list -%}
@@ -28,7 +40,25 @@ Work through these steps; don't end your turn before the last one.
 
 1. Read the pipeline of the MR's head, commit `{{ head }}`, once, with exactly this command: no second call, and no
    waiting for it.
+{% if github %}
+   ```
+   gh pr view {{ branch }} --json headRefOid,statusCheckRollup
+   ```
 
+   Then set `pipeline`, and the text that replaces the token `FACTORY_PIPELINE` in the note below, by the first case
+   that fits:
+   - `headRefOid` is `{{ head }}` and `statusCheckRollup` is empty, or `headRefOid` is
+     another commit: `pipeline` is `none`, and the text `none for commit {{ head[:12] }}`;
+   - `headRefOid` is `{{ head }}`, with checks: `pipeline` is `failure` when any check
+     failed, `success` when all passed, otherwise `pending`, and the text `<pipeline>, commit {{ head[:12] }}`;
+   - any other error: `pipeline` is the error, and the text `not read: <the error's first line>`.
+
+   What passed and what failed, for each entry of `statusCheckRollup`:
+   - an entry with a `conclusion` (a check run) passed on `SUCCESS`, `NEUTRAL` or `SKIPPED`, and failed on `FAILURE`,
+     `TIMED_OUT`, `CANCELLED`, `ACTION_REQUIRED` or `STARTUP_FAILURE`;
+   - an entry with a `state` (a status context) passed on `SUCCESS`, and failed on `FAILURE` or `ERROR`;
+   - anything else, a check run without a conclusion yet included, is pending.
+{%- else %}
    ```
    glab ci get --branch {{ branch }} --output json
    ```
@@ -41,13 +71,14 @@ Work through these steps; don't end your turn before the last one.
      `none for commit {{ head[:12] }}`;
    - any other error: `pipeline` is the error, and the text `not read: <the error's first line>` (glab's `ERROR`
      heading left out).
+{%- endif %}
 2. Post the note below, unchanged but for that one token, as one note on the MR of the branch `{{ branch }}`. First,
    with that token replaced as step 1 says, write it with the Write tool to `local_state/factory-note.md` in this
    checkout, as one file holding the note and nothing else: from its line `## The factory's report` to its end,
    without "The note:" and the `---` line above it, which are this prompt's. The worker creates `local_state/` in
    every clone. Then post that file with exactly the one command below, with nothing added to it. Claude Code refuses
    a Bash command it can't parse, and a note inside the command fails that check once it is long.
-   Don't change the MR otherwise, and post nothing else. Set `posted` to whether `glab mr note create` succeeded,
+   Don't change the MR otherwise, and post nothing else. Set `posted` to whether `{{ poster }}` succeeded,
    `note` to the text you posted (or, when it failed, the note and the command's error), and `pipeline` as step 1
    says. This is the last step: the command and the note below are its own.
 {%- else -%}
@@ -60,11 +91,11 @@ it is long.
 {%- endif %}
 
 ```
-glab mr note create {{ branch }} < local_state/factory-note.md
+{{ posting }}
 ```
 {%- if not head %}
 
-Don't change the MR otherwise, and post nothing else. Set `posted` to whether `glab mr note create` succeeded, and
+Don't change the MR otherwise, and post nothing else. Set `posted` to whether `{{ poster }}` succeeded, and
 `note` to the text you posted (or, when it failed, the note and the command's error). Set `pipeline` to `none`, and run
 no other command: no implement or fix job reported a head, so there is no pipeline to read.
 {%- endif %}

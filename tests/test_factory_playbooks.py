@@ -28,6 +28,9 @@ from shibui_runtime.factory.playbooks.load import version_of
 from shibui_runtime.factory.store import JobRow
 from shibui_runtime.factory.store import MessageRow
 from shibui_runtime.factory.store import TaskRow
+from shibui_runtime.factory.worker.repo import REPO_URLS
+from shibui_runtime.factory.worker.repo import ForgeError
+from shibui_runtime.factory.worker.repo import forge
 from tests.factory_rows import TEMPLATE
 from tests.factory_rows import Clock
 from tests.factory_rows import job_row
@@ -454,6 +457,7 @@ def test_the_context_holds_r7s_fields(tmp_path: Path) -> None:
         'playbook': 'tiny',
         'spec': 'Make `srt session pull` fail cleanly.',  # D5: the first message until a spec_field sets one
         'phase': 'one',
+        'forge': 'gitlab',
     }
     assert [(m['kind'], m['text'], m['source'], m['approved']) for m in messages] == [
         ('prompt', 'Make `srt session pull` fail cleanly.', 'api', None),
@@ -475,6 +479,40 @@ def test_the_context_holds_r7s_fields(tmp_path: Path) -> None:
         'project_dir': c.project_dir_name('/home/richter/work/shibui/runtime'),
     }
     assert params == {}
+
+
+BITBUCKET = 'https://bitbucket.org/stock2market/runtime.git'  # a host that is no forge the factory knows
+
+
+def test_the_forge_follows_the_host_of_the_repos_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    """D32: `github` or `gitlab`, by the host of the repo's URL in REPO_URLS; an unknown repo or host raises, and
+    nothing defaults to GitLab."""
+    assert {repo: forge(repo) for repo in REPO_URLS} == {
+        'shibuihq': 'github',
+        'gamble': 'gitlab',
+        'gamble2sql': 'gitlab',
+        'runtime': 'gitlab',
+    }
+    with pytest.raises(ForgeError, match="unknown repo 'elsewhere'"):
+        forge('elsewhere')
+    monkeypatch.setitem(REPO_URLS, 'runtime', BITBUCKET)
+    with pytest.raises(ForgeError, match=re.escape("repo 'runtime' is on 'bitbucket.org'")):
+        forge('runtime')
+
+
+def test_a_render_for_an_unknown_forge_is_refused(
+    books: dict[str, Playbook], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D32, R7: `task.forge` in the context; a repo or a host without a forge is a RenderError naming the repo, the
+    decision's verdict, not an unhandled exception."""
+    book = context_playbook(tmp_path, '{{ task.forge }}')
+    assert History(book, repo='shibuihq').render('one').spec.prompt == 'github'
+    assert History(book, repo='gamble').render('one').spec.prompt == 'gitlab'
+    with pytest.raises(RenderError, match="the forge of repo 'elsewhere': unknown repo"):
+        sc(books, repo='elsewhere').render('shape')
+    monkeypatch.setitem(REPO_URLS, 'runtime', BITBUCKET)
+    with pytest.raises(RenderError, match=r"the forge of repo 'runtime': .*'bitbucket\.org'"):
+        sc(books).render('implement')
 
 
 def test_a_message_is_inserted_as_it_stands(tmp_path: Path) -> None:
@@ -1069,7 +1107,10 @@ R16 = {
     'report': (
         'report', 'new', 'fresh', 'claude-haiku-5-5', 'low',
         c.ToolPolicy(  # D30: Edit and Write left the deny list, since a deny rule wins over an allow rule
-            allowed_tools=('Read', 'Edit(local_state/**)', 'Bash(glab mr note *)', 'Bash(glab ci get *)'),
+            allowed_tools=(
+                'Read', 'Edit(local_state/**)', 'Bash(glab mr note *)', 'Bash(glab ci get *)', 'Bash(gh pr comment *)',
+                'Bash(gh pr view *)',
+            ),
             disallowed_tools=('NotebookEdit',),
         ),
         600, 20,
@@ -1808,6 +1849,343 @@ def test_the_report_without_a_head_runs_no_command(books: dict[str, Playbook]) -
     assert 'Set `pipeline` to `none`, and run no other command: no implement or fix job reported a head' in flat(prompt)
     note = prompt.split("## The factory's report\n\n", 1)[1].splitlines()
     assert note[1:3] == ['', 'Pipeline: not read, since no implement or fix job reported a head.']
+
+
+# --- D32: a GitHub repo gets the forge's commands, a GitLab repo the prompts it got before ---
+
+
+def branch_of(history: History) -> str:
+    return f'factory/{str(history.task.id)[:8]}'
+
+
+def mr_renders(books: dict[str, Playbook], repo: str) -> dict[str, str]:
+    """D32's paths (decision 4): implement new and resumed; fix with a review and without one, resumed and not; report
+    with a head and without one; each rendered for `repo`."""
+    renders: dict[str, str] = {}
+    for resumed in (False, True):
+        history = sc(books, repo=repo)
+        history.add('shape')
+        history.add('plan', reported=resumed)
+        job = history.render('implement')
+        assert (job.resumes_job_id is not None) == resumed
+        renders[f'implement {"resumed" if resumed else "new"}'] = job.spec.prompt or ''
+    for review in (True, False):
+        for resumed in (True, False):
+            history = sc(books, repo=repo)
+            history.add('shape')
+            history.add('plan')
+            history.add('implement', reported=resumed)
+            if review:
+                history.add('review')
+            job = history.render('fix')
+            assert (job.resumes_job_id is not None) == resumed
+            assert ("## The review's findings" in (job.spec.prompt or '')) == review
+            name = f'fix {"with" if review else "without"} a review, {"resumed" if resumed else "new"}'
+            renders[name] = job.spec.prompt or ''
+    for head in (True, False):
+        history = sc(books, repo=repo)
+        if head:
+            history.add('implement')
+        else:
+            history.add('implement', 'failed', failure_reason='max_turns')
+        prompt = history.render('report').spec.prompt or ''
+        assert ('FACTORY_PIPELINE' in prompt) == head
+        renders[f'report {"with" if head else "without"} a head'] = prompt
+    return renders
+
+
+@pytest.mark.parametrize(
+    ('repo', 'own', 'other'), [('shibuihq', r'\bgh pr\b', r'\bglab\b'), ('runtime', r'\bglab\b', r'\bgh pr\b')]
+)
+def test_the_mr_templates_name_only_their_forges_commands(
+    books: dict[str, Playbook], repo: str, own: str, other: str
+) -> None:
+    """D32 (decisions 4, 6): on every path, a render for shibuihq (GitHub) holds no `glab`, and one for runtime
+    (GitLab) no `gh pr`."""
+    renders = mr_renders(books, repo)
+    assert len(renders) == 8
+    for name, prompt in renders.items():
+        assert re.search(own, prompt), (repo, name)
+        assert not re.search(other, prompt), (repo, name)
+
+
+GITHUB_MR = (
+    'The repo is on GitHub: "the MR" in this prompt is the pull request of the branch `{branch}`, which you {verbs} '
+    'with `gh pr`.'
+)
+PR_FILE = 'local_state/factory-pr.md'
+
+
+@pytest.mark.parametrize('resumed', [False, True])
+def test_github_implement_runs_gh_pr(books: dict[str, Playbook], resumed: bool) -> None:
+    """D32 (decisions 5, 6, 8): implement for shibuihq, new and resumed: the sentence that "the MR" is the branch's pull
+    request once, in the part both share; every `gh pr` command in the MR step (5), the description from its file; the
+    probe example in step 4."""
+    history = sc(books, repo='shibuihq')
+    history.add('shape')
+    history.add('plan', reported=resumed)
+    job = history.render('implement')
+    assert (job.resumes_job_id is not None) == resumed
+    prompt = job.spec.prompt or ''
+    branch = branch_of(history)
+    steps = steps_of(prompt)
+    assert flat(prompt).count(GITHUB_MR.format(branch=branch, verbs='open, read and change')) == 1
+    assert flat(prompt.split('## The steps', 1)[0]).count('GitHub') == 1
+    for command in (
+        f'`gh pr create --head {branch} --base master --title <the title> --body-file {PR_FILE}`',
+        f'`gh pr list --head {branch} --json url,title,isDraft`',
+        f'`gh pr edit {branch} --title <the title> --body-file {PR_FILE}`',
+        '`gh pr create --draft …`',
+        f'`gh pr ready {branch} --undo`',
+        f'`gh pr ready {branch}`',
+        f'`gh pr view {branch} --json isDraft`',
+        f'Read the MR with `gh pr view {branch}` (with `--json url,title,body,isDraft` where you need its fields), and '
+        "change its title and description with `gh pr edit`; never `gh api` on the MR: the job's deny list refuses it.",
+        f'Before each of these commands, write the description with the Write tool to `{PR_FILE}`: Claude Code refuses '
+        "a Bash command it can't parse, and a long text inside the command fails that check.",
+    ):
+        assert [n for n, text in steps.items() if command in text] == [5], command
+    assert 'probes such as `gh pr checks`, single test files' in steps[4]
+    assert 'glab' not in prompt
+
+
+@pytest.mark.parametrize('review', [True, False])
+@pytest.mark.parametrize('resumed', [True, False])
+def test_github_fix_runs_gh_pr(books: dict[str, Playbook], review: bool, resumed: bool) -> None:
+    """D32 (decisions 5, 6, 8): fix for shibuihq, with a review and without one, resumed and not: the pull-request
+    sentence once; `gh pr view` in the not-resumed context line; the probe example in step 3; `gh pr edit` from the
+    description's file and `gh pr view` in the MR step (4)."""
+    history = sc(books, repo='shibuihq')
+    history.add('shape')
+    history.add('plan')
+    history.add('implement', reported=resumed)
+    if review:
+        history.add('review')
+    job = history.render('fix')
+    assert (job.resumes_job_id is not None) == resumed
+    prompt = job.spec.prompt or ''
+    branch = branch_of(history)
+    steps = steps_of(prompt)
+    text = flat(prompt)
+    assert text.count(GITHUB_MR.format(branch=branch, verbs='read and change')) == 1
+    context_line = f"and the MR's description (`gh pr view {branch}`) first."
+    assert text.count(context_line) == (0 if resumed else 1)
+    assert context_line not in ' '.join(steps.values())
+    assert 'probes such as `gh pr checks`, single test files' in steps[3]
+    for command in (
+        f'`gh pr edit {branch} --title <the title> --body-file {PR_FILE}`, the description written first with the '
+        f"Write tool to `{PR_FILE}`: Claude Code refuses a Bash command it can't parse, and a long text inside the "
+        'command fails that check',
+        f'Read the MR with `gh pr view {branch}` (with `--json url,title,body,isDraft` where you need its fields), and '
+        "change its title and description with `gh pr edit`; never `gh api` on the MR: the job's deny list refuses it.",
+    ):
+        assert [n for n, text in steps.items() if command in text] == [4], command
+    assert 'glab' not in prompt
+
+
+# D32 (decision 7): the drafts GitHub may refuse, in the steps D21 places them in, each sentence once and in order
+GITHUB_DRAFTS = {
+    'implement': [
+        (5, 'When the job stops (a final check that fails, step 4, or a reason step 6 names), the MR is a draft: create '
+         'it as one (`gh pr create --draft …`), or, when the branch has its MR already, mark it one '
+         '(`gh pr ready {branch} --undo`).'),
+        (5, 'GitHub may refuse a draft on this repo: when `gh pr create --draft` is refused, open a normal pull request '
+         'whose title starts with `Draft: `; when `gh pr ready {branch} --undo` is refused, keep the pull request and '
+         'make its title start with `Draft: ` (`gh pr edit {branch} --title`).'),
+        (5, "Say in `handoff` which of the two happened: a real draft, or the title's `Draft: `."),
+        (5, "Until this step marks the MR ready, `<the title>` in `gh pr edit` keeps a `Draft: ` prefix the pull "
+         "request's title has (an earlier job's, which the `gh pr list` above shows when the branch has its MR "
+         "already, or this job's own), and only marking the MR ready removes the prefix."),
+        (5, 'When the work is done (the final checks pass and `questions` is empty) and the branch had its MR already, '
+         'mark it ready: remove a `Draft: ` prefix in the `gh pr edit` that keeps its title and description current, '
+         'then run `gh pr ready {branch}`, only when `gh pr view {branch} --json isDraft` says it is a draft.'),
+        (5, '`mr_title` is the title as the pull request holds it, a `Draft: ` prefix included.'),
+    ],
+    'fix': [
+        (3, 'mark the MR a draft (`gh pr ready {branch} --undo`; when GitHub refuses the draft, keep the pull request and '
+         'make its title start with `Draft: ` (`gh pr edit {branch} --title`), and say in `questions` which of the two '
+         "happened: a real draft, or the title's `Draft: `) and name the failing check in `questions`."),
+        (4, 'the title as the pull request holds it, a `Draft: ` prefix included'),
+        (4, "Until this step marks the MR ready, `<the title>` keeps a `Draft: ` prefix the pull request's title has "
+         "(step 3's, or an earlier job's): read the title first, with `gh pr view {branch} --json title,isDraft`, "
+         'and only marking the MR ready removes the prefix.'),
+        (4, "When the round's final checks pass and `questions` is empty, mark the MR ready: remove a `Draft: ` prefix "
+         'in the `gh pr edit` that keeps it current, then run `gh pr ready {branch}`, only when '
+         '`gh pr view {branch} --json isDraft` says it is a draft.'),
+        (4, 'When you ask with passing checks, leave the MR as it is.'),
+    ],
+}  # fmt: skip
+# where each draft and ready word stands (D21): implement's MR step holds them all; fix's draft in the step that
+# commits, its ready in its MR step
+GITHUB_DRAFT_STEPS = {
+    'implement': {'--draft': [5], '--undo': [5], 'Draft: ': [5], 'isDraft': [5], '`gh pr ready {branch}`': [5]},
+    'fix': {'--draft': [], '--undo': [3], 'Draft: ': [3, 4], 'isDraft': [4], '`gh pr ready {branch}`': [4]},
+}
+
+
+@pytest.mark.parametrize(
+    ('template', 'review', 'resumed'),
+    [
+        ('implement', False, False),
+        ('implement', False, True),
+        ('fix', True, True),
+        ('fix', True, False),
+        ('fix', False, True),
+        ('fix', False, False),
+    ],
+)
+def test_github_drafts_fall_back_to_a_draft_title(
+    books: dict[str, Playbook], template: str, review: bool, resumed: bool
+) -> None:
+    """D32 (decisions 4, 7), on every path implement and fix render: a draft GitHub refuses becomes a `Draft: ` title;
+    until the MR is marked ready, the `gh pr edit` that keeps the title current keeps the prefix (implement's step 5,
+    with the title its `gh pr list` shows; fix's step 4, after step 3 set it, with the title read first); marking it
+    ready removes the prefix, and
+    `gh pr ready` runs only on a real draft (`isDraft`); which of the two happened goes into implement's `handoff` or
+    fix's `questions`; D21's placement holds on GitHub too."""
+    history = sc(books, repo='shibuihq')
+    history.add('shape')
+    history.add('plan', reported=resumed or template == 'fix')
+    if template == 'fix':
+        history.add('implement', reported=resumed)
+        if review:
+            history.add('review')
+    job = history.render(template)
+    assert (job.resumes_job_id is not None) == resumed
+    prompt = job.spec.prompt or ''
+    assert ("## The review's findings" in prompt) == review
+    steps = steps_of(prompt)
+    whole = flat(prompt)
+    branch = branch_of(history)
+    sentences = [(n, s.format(branch=branch)) for n, s in GITHUB_DRAFTS[template]]
+    for number, sentence in sentences:
+        assert (steps[number].count(sentence), whole.count(sentence)) == (1, 1), (template, sentence)
+    places = [(number, steps[number].index(sentence)) for number, sentence in sentences]
+    assert places == sorted(places), (template, places)
+    for word, numbers in GITHUB_DRAFT_STEPS[template].items():
+        word = word.format(branch=branch)
+        assert [n for n, text in steps.items() if word in text] == numbers, (template, word)
+    assert '--ready' not in prompt
+    if template == 'implement':  # the stops point to the MR step instead of repeating it
+        assert 'step 5 makes the MR a draft.' in steps[4]
+        assert 'step 5 makes it a draft.' in steps[6]
+        # the title comes from the `gh pr list` that finds the MR: `gh pr view` exits 1 on a branch without one, as a
+        # first implement's is (checked with gh 2.103.3, Nov 6 2026)
+        assert '--json title' not in whole
+
+
+GITHUB_POSTING = 'gh pr comment {branch} --body-file local_state/factory-note.md'
+
+
+def assert_github_report_posts_its_file(prompt: str, branch: str) -> None:
+    """D32 (decision 9), as D30: the note written to `local_state/factory-note.md` with the Write tool, then posted with
+    exactly `gh pr comment` from that file, in a flush-left block, nothing added; no `glab`."""
+    text = flat(prompt)
+    for sentence in NOTE_POSTING:
+        assert text.count(sentence) == 1, sentence
+    command = GITHUB_POSTING.format(branch=branch)
+    assert f'\n```\n{command}\n```\n' in prompt  # flush left, nothing added
+    assert prompt.count(command) == 1
+    assert prompt.count(f'--body-file {NOTE_FILE}') == 1
+    assert prompt.count('`gh pr comment` succeeded') == 1
+    assert '--message' not in prompt
+    assert 'FACTORY_NOTE' not in prompt
+    assert 'glab' not in prompt
+
+
+def test_the_github_report_reads_the_checks_once(books: dict[str, Playbook]) -> None:
+    """D32 (decision 9): for shibuihq, step 1 reads the head's checks once with `gh pr view … --json
+    headRefOid,statusCheckRollup`, sets `pipeline` by the first of three cases, with what counts as passed and failed;
+    step 2 holds all it asks before the `gh pr comment` block; the note is the same as on GitLab."""
+    history = sc(books, repo='shibuihq')
+    history.add('implement')  # its head: c * 40
+    r1 = history.add('review')
+    history.add('fix', result=fix_result(str(r1.id), head='d' * 40))
+    history.add('fix', 'failed', failure_reason='timeout')
+    prompt = history.render('report').spec.prompt or ''
+    text = flat(prompt)
+    branch = branch_of(history)
+    head, short_head = 'd' * 40, 'd' * 12
+    assert prompt.count('gh pr view') == 1
+    assert f'```\n   gh pr view {branch} --json headRefOid,statusCheckRollup\n   ```' in prompt
+    assert f"Read the pipeline of the MR's head, commit `{head}`, once" in text
+    assert 'no second call, and no waiting for it' in text
+    assert 'c' * 40 not in prompt
+    step_1 = flat(prompt.split('\n1. ', 1)[1].split('\n2. ', 1)[0])
+    cases = [
+        f'- `headRefOid` is `{head}` and `statusCheckRollup` is empty, or `headRefOid` is another commit: `pipeline` is '
+        f'`none`, and the text `none for commit {short_head}`;',
+        f'- `headRefOid` is `{head}`, with checks: `pipeline` is `failure` when any check failed, `success` when all '
+        f'passed, otherwise `pending`, and the text `<pipeline>, commit {short_head}`;',
+        "- any other error: `pipeline` is the error, and the text `not read: <the error's first line>`.",
+        'What passed and what failed, for each entry of `statusCheckRollup`:',
+        '- an entry with a `conclusion` (a check run) passed on `SUCCESS`, `NEUTRAL` or `SKIPPED`, and failed on '
+        '`FAILURE`, `TIMED_OUT`, `CANCELLED`, `ACTION_REQUIRED` or `STARTUP_FAILURE`;',
+        '- an entry with a `state` (a status context) passed on `SUCCESS`, and failed on `FAILURE` or `ERROR`;',
+        '- anything else, a check run without a conclusion yet included, is pending.',
+    ]
+    for case in cases:
+        assert (step_1.count(case), text.count(case)) == (1, 1), case
+    places = [step_1.index(case) for case in cases]
+    assert places == sorted(places)
+    assert prompt.count('FACTORY_PIPELINE') == 2  # step 1's case list and the note's line
+    note = prompt.split("## The factory's report\n\n", 1)[1].splitlines()
+    assert note[1:3] == ['', 'Pipeline: FACTORY_PIPELINE']
+    step_2 = flat(prompt.split('\n2. ', 1)[1].split('\n```\n', 1)[0])
+    for asked in (
+        'First, with that token replaced as step 1 says, write it with the Write tool',
+        'with exactly the one command below',
+        "Don't change the MR otherwise, and post nothing else.",
+        'Set `posted` to whether `gh pr comment` succeeded',
+        'and `pipeline` as step 1 says.',
+        'This is the last step: the command and the note below are its own.',
+    ):
+        assert asked in step_2, asked
+    assert step_2.index('write it with the Write tool') < step_2.index('with exactly the one command below')
+    assert_github_report_posts_its_file(prompt, branch)
+    assert f'\n```\n{GITHUB_POSTING.format(branch=branch)}\n```\n\nThe note:' in prompt
+
+
+def test_the_github_report_without_a_head_runs_no_command(books: dict[str, Playbook]) -> None:
+    """D32 (decision 9): for shibuihq without a finished implement or fix: no `gh pr view`, `pipeline` `none`, and the
+    note posted from its file with `gh pr comment`."""
+    history = sc(books, repo='shibuihq')
+    history.add('implement', 'failed', failure_reason='max_turns')
+    prompt = history.render('report').spec.prompt or ''
+    branch = branch_of(history)
+    assert 'gh pr view' not in prompt
+    assert 'FACTORY_PIPELINE' not in prompt
+    assert prompt.startswith('Post the note below, unchanged, as one note')
+    assert_github_report_posts_its_file(prompt, branch)
+    assert f"\n```\n{GITHUB_POSTING.format(branch=branch)}\n```\n\nDon't change the MR otherwise" in prompt
+    assert 'Set `posted` to whether `gh pr comment` succeeded' in flat(prompt)
+    assert 'Set `pipeline` to `none`, and run no other command: no implement or fix job reported a head' in flat(prompt)
+    note = prompt.split("## The factory's report\n\n", 1)[1].splitlines()
+    assert note[1:3] == ['', 'Pipeline: not read, since no implement or fix job reported a head.']
+
+
+def test_the_report_schema_names_no_forge(books: dict[str, Playbook]) -> None:
+    """D32 (decision 13): only the descriptions of `posted` and `pipeline` changed, worded for both forges; the fields,
+    their types and `required` are as before."""
+    schema = books['software-change'].templates['report'].schema
+    assert schema is not None
+    fields = schema['properties']
+    assert fields['posted']['description'] == 'Whether the command that posts the note on the MR succeeded.'
+    assert fields['pipeline']['description'] == (
+        "The pipeline of the MR's head, read once with the command the prompt names: its status when its commit is the "
+        "head; none when there is no pipeline for the head, or no head; otherwise the command's error."
+    )
+    for name in ('posted', 'pipeline'):
+        assert not re.search(r'\b(glab|gh)\b', fields[name]['description']), name
+    assert {name: field['type'] for name, field in fields.items()} == {
+        'posted': 'boolean',
+        'note': 'string',
+        'pipeline': 'string',
+    }
+    assert all(set(field) == {'type', 'description'} for field in fields.values())
+    assert schema['required'] == ['posted', 'note', 'pipeline']
+    assert (schema['type'], schema['additionalProperties']) == ('object', False)
+    assert set(schema) == {'type', 'properties', 'required', 'additionalProperties'}
 
 
 def test_shape_renders_the_conversation_new_and_the_newest_message_resumed(books: dict[str, Playbook]) -> None:
