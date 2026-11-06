@@ -1,6 +1,7 @@
 # API
 
-- **Milestone:** M2, Linear GAM-213; M3 (a task's playbook, the decisions), GAM-214. M4 adds the webhook endpoints.
+- **Milestone:** M2, Linear GAM-213; M3 (a task's playbook, the decisions), GAM-214. M4 adds a task's optional Linear
+  issue ([linear](linear.md) D13, R40); the webhook is the Linear adapter's, not the API's ([linear](linear.md) D1).
 - **Status:** implemented, Nov 2 2026 (!66; I1 to I4 run with !67); M3's part (D14, D15, R23 and what is marked "M3")
   Nov 3 2026 (!71); R20's and D2's additions Nov 5 2026.
 - **Code:** `src/shibui_runtime/factory/api/` (`python -m shibui_runtime.factory.api`), with its request
@@ -22,8 +23,9 @@ events (SSE). It runs in Compose on the workstation and is reachable from that h
 - **D2** The API is reached on `127.0.0.1:8000` on the host, without authentication: whatever can reach localhost there
   can read `.env.docker` too, and a job's container is on another network and doesn't reach it ([worker](worker.md)
   D25). Every host port of the Compose file is published on 127.0.0.1 only, so RabbitMQ and Postgres aren't reachable
-  from the LAN either. A token comes when the API leaves the host (M4's Funnel route, M5's
-  x500); until then it stays off tp2's tailnet, whose other devices are servers (Christian, Nov 2 2026).
+  from the LAN either. The `linear` service reaches it on Compose's default network, and M4's Funnel route ends at that
+  service, not here ([linear](linear.md) D1). A token comes when the API leaves the host (M5's x500); until then it
+  stays off tp2's tailnet, whose other devices are servers (Christian, Nov 2 2026).
 - **D3** A new task carries a job template: the fields of a `ClaudeJob` a client chooses (repo, ref, prompt, result
   schema, tools, model, effort, limits, pool), without the IDs, the attempt and the session. The orchestrator renders
   the job from it (Christian, Nov 2 2026). From M3 only a task whose playbook has `task_template` carries one (D14).
@@ -176,7 +178,7 @@ events (SSE). It runs in Compose on the workstation and is reachable from that h
 
 ## Not in scope
 
-- Authentication, and clients on another host (M4, M5); the webhook endpoints under `/hooks/` (M4); a web UI.
+- Authentication, and clients on another host (M5); the webhook, which is the [Linear adapter](linear.md)'s; a web UI.
 - S3 and `prompt_key` (D5); deleting tasks.
 
 ## Open checks

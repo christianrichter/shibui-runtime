@@ -169,7 +169,7 @@ both are HTTP and SSE clients of the API and run on the host.
 
 ## Not in scope
 
-- A web UI; the Linear adapter (M4); clients on another host (M4, M5: the API's token).
+- A web UI; the Linear adapter, which has [a spec of its own](linear.md); clients on another host (M5: the API's token).
 - Tags, workflows and deleting tasks (D3).
 
 ## Open checks

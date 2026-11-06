@@ -8,8 +8,8 @@ spec's status). M4 to M6 are planned ("Milestones"). [OVERVIEW.md](OVERVIEW.md) 
 ![The factory's components](factory-architecture.svg)
 
 The drawing's source is [factory-architecture.excalidraw](factory-architecture.excalidraw): open it on excalidraw.com
-(menu, Open), edit it, save it back here and export the SVG next to it. It shows the planned parts too: the web UI,
-Linear and the webhooks (M4 and later).
+(menu, Open), edit it, save it back here and export the SVG next to it. It shows the planned parts too: the web UI and
+Linear, which reaches the API through the `linear` service (M4).
 
 This document says why, and how the parts fit. What exactly each part does is in [specs/](specs/README.md), one per
 component; the messages' fields are code, `src/shibui_runtime/factory/contracts.py`.
@@ -37,7 +37,9 @@ Unattended planning, implementation and review sessions that end in an MR for Ch
 3. **Code runs, a router decides.** After each result a Haiku call picks the next step from a closed set of actions;
    code checks the pick against the guards and carries it out.
 4. **Waiting for Christian is a task state:** a row with the question, not a message waiting in a queue.
-5. **Clients talk only to the API.** No client connects to RabbitMQ.
+5. **Clients talk only to the API.** No client connects to RabbitMQ. One exception: the Linear adapter keeps what is
+   its own (which session holds which task, what it has posted) in tables of its own in Postgres
+   ([specs/linear.md](specs/linear.md) D14); everything about a task goes through the API.
 6. **No shared directories and no Claude Code memory in workers.** A job's behaviour depends on the repo at a commit,
    the job's prompt and the files it names.
 7. **The orchestrator's code knows no workflow.** Phases, job kinds, limits and what a result contains live in
@@ -47,8 +49,7 @@ Unattended planning, implementation and review sessions that end in an MR for Ch
 
 ### Backend API
 
-FastAPI: REST for tasks, replies, approvals and cancels; server-sent events (SSE) for streams; from M4 the webhook
-endpoints (Linear, later GitLab).
+FastAPI: REST for tasks, replies, approvals and cancels; server-sent events (SSE) for streams.
 
 - It writes what comes in (a new task, a message from Christian) to Postgres and publishes a command to `commands`.
 - It reads tasks, jobs and results from Postgres for the clients.
@@ -59,7 +60,7 @@ endpoints (Linear, later GitLab).
 
 | Name | Type | From | To | Carries |
 |---|---|---|---|---|
-| `commands` | durable queue | API | orchestrator | a new task, a reply, an approval, a cancel; from M4 a Linear comment |
+| `commands` | durable queue | API | orchestrator | a new task, a reply, an approval, a cancel |
 | `jobs` | durable queue (later one per pool, e.g. `jobs.5950x`) | orchestrator | worker | a job spec |
 | `results` | durable queue, fed by an exchange of its own | worker | orchestrator | a job's lifecycle: `started`, `heartbeat`, `finished` with the structured result, `failed` |
 | `events` | topic exchange | worker, orchestrator | each API instance's own queue | thinking and text deltas, tool calls, status changes |
@@ -361,8 +362,8 @@ The `software-change` playbook's templates:
 
 ## The software-change playbook
 
-1. **Shape.** Christian describes the task in the TUI (in Linear from M4); each message resumes the shape session. The
-   phase ends when he approves the spec (`/go` in the TUI; a label in Linear from M4).
+1. **Shape.** Christian describes the task in the TUI, or in a Linear issue from M4; each message resumes the shape
+   session. The phase ends when he approves the spec (`/go` in the TUI; the Approve button in Linear from M4).
 2. **Plan.** A new session reads the spec and the repo. Open questions put the task into waiting; after a reply to
    them it resumes its session, after a rejection it starts a new one.
 3. **Approval** of the plan by Christian, while the factory is new.
@@ -378,39 +379,46 @@ The `software-change` playbook's templates:
    - after round 5: the task waits for Christian;
    - the next round's "Not findings", written by the `review` template from the spec and the earlier `fix` results:
      the spec's decisions, the rejected findings with their evidence, the suggestions left as follow-ups.
-6. **Done.** A report on the MR (and on the Linear issue, from M4): per round the findings fixed, rejected and open, the
-   commits, the cost and the session IDs. Christian merges.
+6. **Done.** A report on the MR (and from M4 a comment on the Linear issue): per round the findings fixed, rejected and
+   open, the commits, the cost and the session IDs. Christian merges.
 
 ## Clients
 
 - **`srt` and its TUI** (`srt tui`): a CLI and a Textual client over HTTP and SSE
   ([specs/clients.md](specs/clients.md)).
 - **Web UI:** later, on the same API.
-- **Linear** (M4): an issue becomes a task when a label or a state starts it, not on creation or edit, so saving an
-  issue while it's still being written starts nothing, and removing the label before the task starts cancels it. The
-  shape conversation and the factory's questions are comments, and a reply comment resumes the task.
+- **Linear** (M4, [specs/linear.md](specs/linear.md)): the Compose service `linear`, a client of the API over HTTP as
+  the TUI is, and the only part of the factory that talks to Linear. Delegating an issue to the factory's Linear app
+  starts a `software-change` task, with the issue's title and description as its text, and the repo from a `repo:<name>`
+  label or a choice in buttons. The conversation runs in Linear's agent session, the chat next to the issue: the
+  factory's questions, Christian's answers, Approve and Reject, "Stop session". Each job's result is a read-only comment
+  on the issue, of shape and plan only the approved version. The factory moves the issue to the first started state and
+  never to Done: the MR names the issue, so his merge closes it. A reply after the task is done starts a new task, with
+  its own branch and MR, in the same session.
 
-**The public route** (M4, decided Nov 1 2026): Tailscale Funnel, no Caddy, for the webhook paths only.
+**The public route** (M4; Tailscale Funnel decided Nov 1 2026, its target Nov 6 2026): Tailscale Funnel, no Caddy, for
+the path `/hooks/linear` only, to the service `linear`. The API stays off the internet.
 
-- On x500, a Funnel Ingress of the Tailscale Kubernetes operator that routes only `/hooks/` to the API. The rest of the
-  API is reachable over the tailnet, not from the internet.
-- On Compose, `tailscale funnel` on the host, set to the `/hooks/` path.
+- On Compose, on tp2 while M4 is developed: `tailscale funnel` on the host, set up by hand, with `tailscaled` enabled so
+  that it survives a reboot.
+- On x500 (M5), its final home: a Funnel Ingress of the Tailscale Kubernetes operator, which routes only that path.
 - The public name is `<name>.tail464dff.ts.net`: Funnel serves only the tailnet's own names, on port 443, 8443 or 10000.
-- Linear retries a failed delivery three times (after 1 minute, 1 hour and 6 hours) and may disable a webhook that
-  stays unreachable, so the endpoint belongs on x500, which is always up, rather than on the laptop.
+- Linear retries a failed delivery three times (after 1 minute, 1 hour and 6 hours) and may disable a webhook that stays
+  unreachable. So the service also sweeps: at start and on a timer it asks Linear for the prompts no delivery brought.
 - The endpoint checks every request: the `Linear-Signature` header (an HMAC-SHA256 of the raw body with the webhook's
-  secret), a `webhookTimestamp` no older than a minute, and the delivery ID against the ones already seen. It answers
-  200 at once and publishes to `commands`.
-- Events caused by the factory's own Linear user (its comments, its status changes) start nothing.
+  secret) and a `webhookTimestamp` no older than a minute. It stores the prompt under its activity's ID, which also
+  drops a delivery that came twice, and answers 200 at once; calls to the API and to Linear come after.
+- Sessions Christian didn't start, and prompts from anyone else, start nothing.
 
 ## Deployment
 
 - **Compose** (built): `rabbitmq`, `postgres`, `api`, `orchestrator`, the starter and `rabbitscout` (a queue UI); the
-  starter runs one `factory-worker` container per waiting job. The factory's services and its workers run one image,
-  `shibui-runtime`. S3 is AWS's.
+  starter runs one `factory-worker` container per waiting job. From M4 also `linear`, the Funnel's one target. The
+  factory's services and its workers run one image, `shibui-runtime`. S3 is AWS's.
 - **x500** (M5): the API, the orchestrator, Postgres and RabbitMQ as Deployments and StatefulSets; KEDA ScaledJobs for
-  the workers; the Tailscale Kubernetes operator for the Funnel Ingress; Secrets for the Claude token, the GitLab,
-  GitHub and Linear tokens, the Linear webhook secret, the AWS credentials and the database passwords. Each Job carries
+  the workers; the `linear` service, one replica; the Tailscale Kubernetes operator for the Funnel Ingress; Secrets for
+  the Claude token, the GitLab and GitHub tokens, the Linear client credentials and webhook secret, the AWS credentials
+  and the database passwords. Each Job carries
   labels with its task and job ID, so `kubectl` and k9s show which job runs where.
 - Data a job reads beyond its repo (gamble's dev database, the parsed Parquet, the archives on 5950x) is a network
   service or an S3 object, never a mounted directory. Jobs that write shared data (dbt builds, loads, re-parses) take a
@@ -427,8 +435,9 @@ The `software-change` playbook's templates:
   orchestrator's stamp, so approvals come only through the API ([specs/contracts.md](specs/contracts.md) R4a, R5a,
   [specs/worker.md](specs/worker.md) D25). It still reaches the internet, the LAN and the tailnet until M5.
 - Transcripts and artifacts are private, encrypted and expire.
-- The broker, the database and the API are never reachable from the internet; only `/hooks/` is, through Funnel, and
-  only signed, fresh, unseen deliveries get past it.
+- The broker, the database and the API are never reachable from the internet; only `/hooks/linear` of the `linear`
+  service is, through Funnel, and only signed, fresh deliveries get past it. That service alone holds the Linear
+  secrets, in `.env.linear`, which no job gets.
 
 ## Milestones
 
@@ -437,7 +446,7 @@ The `software-change` playbook's templates:
 | M1 | The worker: the wrapper changes above, sessions in S3, no memory, no mounts | A job resumes in a new container from S3, results match their schema, and the open checks under "Running Claude Code" are answered | built, Nov 2 2026 |
 | M2 | The API, Postgres, the four RabbitMQ parts, the starter and SSE; a minimal orchestrator (a command starts one job, results and leases are kept); `srt` and the TUI over HTTP; one `claude` job kind | Two clients stream the same job independently | built, Nov 2 2026 |
 | M3 | The full orchestrator: the router, the guards and the `software-change` playbook | A task on runtime itself goes from spec to MR through the review loop, with the approval step on | built, Nov 3 2026 |
-| M4 | The Linear adapter, with the Funnel route | A Linear issue goes through shape, questions and answers as comments | planned |
+| M4 | The Linear adapter, with the Funnel route | A Linear issue goes through shape, questions and answers in its agent session, to an MR whose merge closes it | planned |
 | M5 | x500 | The same task runs on the cluster | planned |
 | M6 | gamble's balance-sheet work: the data as services, the lock, the 5950x pool, gamble's `.factory/` | One balance-sheet MR goes through the factory with every approval step on | planned |
 

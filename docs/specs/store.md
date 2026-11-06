@@ -155,7 +155,8 @@ M2's first migration creates them. Each holds at least:
 
 ## Not in scope
 
-- The Linear fields (M4), pruning old tasks, backups.
+- The Linear adapter's tables and `tasks.linear_issue` until they are built ([linear](linear.md) R38, R39), pruning old
+  tasks, backups.
 - Postgres in the test suite: it is mocked (DESIGN.md "S3"), so no SQL runs against Postgres in CI; I2 runs it by
   hand.
 
