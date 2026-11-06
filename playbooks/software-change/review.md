@@ -31,7 +31,9 @@ limits:
 router_fields: [counts, extraction, head]
 ---
 {#- playbooks R16, R17: review. The base is the head of the newest review a finished fix names as its review (the
-    commit the last sorted round reviewed), else the merge-base with the task's ref. -#}
+    commit the last sorted round reviewed), else the merge-base with the task's ref. The skill's level in step 2
+    follows the same base (D31): `high` without one (the round reviews the whole MR), `medium` with one (fix
+    commits). -#}
 {%- set named = jobs | selectattr('template', 'equalto', 'fix') | selectattr('state', 'equalto', 'finished')
     | map(attribute='result') | map(attribute='review') | select | list -%}
 {%- set ns = namespace(base=none) -%}
@@ -48,7 +50,7 @@ change no file, commit nothing and push nothing. Work through every step below; 
    the branch's head; git's index now holds exactly this round's changes, which the code-review skill reviews as "the
    current diff". Then run `git diff --cached --stat` and record its output in `reviewed`.
 2. Use the Skill tool to run Claude Code's built-in skill named exactly `code-review`, with the arguments
-   `high -- Review only this round's changes: the staged diff (git diff --cached). The commits up to HEAD were reviewed
+   `{{ 'medium' if ns.base else 'high' }} -- Review only this round's changes: the staged diff (git diff --cached). The commits up to HEAD were reviewed
    in earlier rounds: read them for context only, and report nothing outside the staged diff. Report every finding in
    your final reply as plain text, one per line: file:line, summary, failure scenario.`.
    Never use `shibui-workflow:code-review`: that is a different command. The skill runs as a subagent.

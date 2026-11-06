@@ -1241,6 +1241,50 @@ def test_the_review_prompt_follows_r17(books: dict[str, Playbook]) -> None:
     assert job.spec.tools.credentials is False
 
 
+def review_level(history: History) -> str:
+    """The level the review's step 2 passes to the `code-review` skill (R17 (2), D31)."""
+    prompt = re.sub(r'\s+', ' ', history.render('review').spec.prompt or '')
+    levels = re.findall(r"`(\w+) -- Review only this round's changes: ", prompt)
+    assert len(levels) == 1, prompt
+    return levels[0]
+
+
+def test_a_review_of_fix_commits_runs_the_skill_at_medium(books: dict[str, Playbook]) -> None:
+    """D31, R17 (2): a round whose base is an earlier review's head reviews only fix commits, at `medium`; the rest of
+    the arguments stays word for word."""
+    history = sc(books)
+    history.add('implement')
+    r1 = history.add('review', result=review_result('1' * 40))
+    history.add('fix', result=fix_result(str(r1.id), [disposition('fix')]))
+    flat = re.sub(r'\s+', ' ', history.render('review').spec.prompt or '')
+    assert (
+        "`medium -- Review only this round's changes: the staged diff (git diff --cached). The commits up to HEAD were "
+        'reviewed in earlier rounds: read them for context only, and report nothing outside the staged diff. Report '
+        'every finding in your final reply as plain text, one per line: file:line, summary, failure scenario.`'
+    ) in flat
+    assert '`high -- Review only' not in flat
+    assert review_base(history) == '1' * 40
+
+
+def test_the_skills_level_follows_the_reviews_base(books: dict[str, Playbook]) -> None:
+    """D31: `high` with the merge-base (the whole MR), `medium` with an earlier review's head (fix commits); a review
+    repeated after a `lost` or a `clean` review, or after a failed fix, keeps its round's base and level."""
+    history = sc(books)
+    history.add('implement')
+    assert (review_base(history), review_level(history)) == (MERGE_BASE, 'high')
+    history.add('review', result=review_result('1' * 40, [], extraction='lost'))
+    assert (review_base(history), review_level(history)) == (MERGE_BASE, 'high')
+    history.add('review', result=review_result('2' * 40, []))  # clean
+    assert (review_base(history), review_level(history)) == (MERGE_BASE, 'high')
+    r3 = history.add('review', result=review_result('3' * 40))
+    history.add('fix', 'failed', failure_reason='timeout')
+    assert (review_base(history), review_level(history)) == (MERGE_BASE, 'high')
+    history.add('fix', result=fix_result(str(r3.id), [disposition('fix')]))
+    assert (review_base(history), review_level(history)) == ('3' * 40, 'medium')
+    history.add('review', result=review_result('4' * 40, [], extraction='lost'))
+    assert (review_base(history), review_level(history)) == ('3' * 40, 'medium')
+
+
 def test_the_review_writes_not_findings_from_finished_jobs_only(books: dict[str, Playbook]) -> None:
     history = sc(books)
     history.add('implement')
