@@ -89,20 +89,8 @@ COPY --chown=richter:richter pyproject.toml README.md /tmp/runtime-pkg/
 COPY --chown=richter:richter src /tmp/runtime-pkg/src
 RUN sudo uv pip install --system --break-system-packages /tmp/runtime-pkg/ && rm -rf /tmp/runtime-pkg/
 
-# Claude config. settings.json comes before the plugins: `claude plugin install --scope user` records the plugin in it
+# Claude config
 COPY --chown=richter:richter docker/settings.json /home/richter/.claude/settings.json
-
-# Plugins at build time (factory worker D13, R23), so a job sees its image's plugins and nothing that changed since.
-# shibui-workflow's marketplace is private: the step takes the GitHub token from the build secret, and its insteadOf
-# rules don't outlive the step
-RUN --mount=type=secret,id=env,uid=1000 \
-    GITHUB_TOKEN=$(grep '^GITHUB_TOKEN=' /run/secrets/env | cut -d= -f2-) && \
-    git config --global url."https://x-access-token:${GITHUB_TOKEN}@github.com/".insteadOf "https://github.com/" && \
-    git config --global --add url."https://x-access-token:${GITHUB_TOKEN}@github.com/".insteadOf "git@github.com:" && \
-    claude plugin marketplace add Shibui-Finance/shibui-workflow && \
-    claude plugin install --scope user shibui-workflow@shibui-workflow && \
-    git config --global --remove-section "url.https://x-access-token:${GITHUB_TOKEN}@github.com/"
-
 COPY --chown=richter:richter docker/claude.json /home/richter/.claude.json
 
 # The factory's MCP catalog (worker D15, R14): a job gets the servers its tool policy names, from here

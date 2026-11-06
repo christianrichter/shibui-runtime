@@ -7,7 +7,7 @@ version ?= $(COMMIT_HASH)
 registry ?= registry.matheplus.ninja
 TARGET_DOCKER_REGISTRY = $(registry)
 
-# the image build's secret: GITHUB_TOKEN and GITLAB_TOKEN for the uv cache clones and the plugin (Docker section of
+# the image build's secret: GITHUB_TOKEN and GITLAB_TOKEN for the uv cache clones (Docker section of
 # CLAUDE.md). A worktree has none, so pass the main checkout's:
 # make build build_env=/home/richter/work/shibui/runtime/.env.docker
 build_env ?= .env.docker

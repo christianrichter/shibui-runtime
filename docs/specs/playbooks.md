@@ -1,7 +1,7 @@
 # Playbooks
 
 - **Milestone:** M3, Linear GAM-214.
-- **Status:** implemented (M3, Nov 3 2026; D18 to D27, Nov 4 2026; D28 to D30, Nov 5 2026; D31 and D32, Nov 6 2026).
+- **Status:** implemented (M3, Nov 3 2026; D18 to D27, Nov 4 2026; D28 to D30, Nov 5 2026; D31 to D33, Nov 6 2026).
   Plan's resume after a reply (D18) was shown in a hand run, task 85a45370 (Nov 5 2026): plan a978cd19, started by
   Christian's reply 35d50143 (a change to plan 1), resumed plan 172e4f11's session 591cc86a and returned the whole plan
   revised in 3 turns and $0.38 (its own cost), against plan 1's 41 turns and $1.36; the session's `total_cost_usd` went
@@ -72,7 +72,8 @@ The orchestrator's code knows none of them.
   loop asks Christian instead of ending as clean (found by the spec check, Nov 3 2026). A fourth condition, found in I1
   on Opus 5.5: the skill's arguments state the round's scope (the staged diff; earlier commits for context only), since
   the job's clone has no upstream, so the skill falls back to a base of its own, master, the base commit's parent, and
-  its range then holds the base commit too (Christian, Nov 3 2026).
+  its range then holds the base commit too (Christian, Nov 3 2026). The plugin left the image on Nov 6 2026
+  ([worker](worker.md) D26; D33); the skill's exact name stays a condition.
 - **D11** A target repo's `.factory/` (DESIGN.md "Playbooks") is not in M3: software-change holds the defaults (the
   skill's level by round (D31), 5 review rounds, the checks the repo's CLAUDE.md names); `.factory/` comes with gamble's
   in M6 (GAM-202 point 6) (Christian, Nov 3 2026).
@@ -427,6 +428,11 @@ The orchestrator's code knows none of them.
   - Shown by hand after the merge, once an image is built: one small software-change task on shibuihq opens its PR,
     shows what GitHub does with a draft, posts report's comment with `Pipeline: none`, and gh finds the repo from
     `origin` after git's `insteadOf` rewrite.
+- **D33** review's guard against the plugin's command goes with the plugin, which left the image ([worker](worker.md)
+  D26) (Christian, Nov 6 2026): `Skill(shibui-workflow:code-review)` left review's `disallowed_tools` (R16), and the
+  sentence "Never use `shibui-workflow:code-review`: that is a different command." left step 2 of its prompt (R17). The
+  skill is still named exactly `code-review` (D10), and the review's other tools, its limits and the rest of its prompt
+  stay as they were.
 
 ## Requirements
 
@@ -612,8 +618,8 @@ The orchestrator's code knows none of them.
   - **review:** `credentials: false` ([worker](worker.md) R32: no GitLab or GitHub token); Bash, Read, Grep, Glob,
     Skill, Task and Agent allowed; disallowed Edit, Write, NotebookEdit, `Bash(*git*push*)`, `Bash(*git*commit*)`,
     `Bash(*glab mr note*)`, `Bash(*glab mr update*)`, `Bash(*glab mr approve*)`, `Bash(*glab mr merge*)`, `Bash(*glab
-    api*)`, `Bash(*gh *)`, `Bash(*curl*)`, `Bash(*wget*)` and `Skill(shibui-workflow:code-review)` (D10): a reviewer
-    reads untrusted diffs, so it gets no API at all.
+    api*)`, `Bash(*gh *)`, `Bash(*curl*)` and `Bash(*wget*)` (D33): a reviewer reads untrusted diffs, so it gets no API
+    at all.
   - A deny list holds against the commands it names, not against a job that has Bash and the tokens: a script in
     another language, or a command these patterns don't foresee, can still reach GitLab's API. What a job may do is
     bounded by its credentials ([worker](worker.md) D18, D22): review runs without them (D16 of
@@ -711,13 +717,13 @@ The orchestrator's code knows none of them.
     the last sorted round reviewed), and `git merge-base origin/{{ task.ref }} HEAD` when there is none, recorded as
     `base` (so the commits of every fix since are reviewed, and a review after a `lost` or a `clean` one, or after a fix
     that failed, reviews the same changes again, not an empty diff); then `git diff --cached --stat`, recorded in
-    `reviewed`; (2) the Skill tool with the skill named exactly `code-review`, never `shibui-workflow:code-review`, and
-    the arguments, which start with the level, `high` when the round's base is the merge-base and `medium` when it is an
-    earlier review's head (D31): `<level> -- Review only this round's changes: the staged diff (git diff --cached). The
-    commits up to HEAD were reviewed in earlier rounds: read them for context only, and report nothing outside the
-    staged diff. Report every finding in your final reply as plain text, one per line: file:line, summary, failure
-    scenario.` (D10's scope on Opus); (3) the findings from the skill's result (`extraction` `text`), or, when the
-    result lists none and says only that it completed, from the Grep tool, not Bash, with the pattern
+    `reviewed`; (2) the Skill tool with the skill named exactly `code-review`, and the arguments, which start with the
+    level, `high` when the round's base is the merge-base and `medium` when it is an earlier review's head (D31):
+    `<level> -- Review only this round's changes: the staged diff (git diff --cached). The commits up to HEAD were
+    reviewed in earlier rounds: read them for context only, and report nothing outside the staged diff. Report every
+    finding in your final reply as plain text, one per line: file:line, summary, failure scenario.` (D10's scope on
+    Opus); (3) the findings from the skill's result (`extraction` `text`), or, when the result lists none and says only
+    that it completed, from the Grep tool, not Bash, with the pattern
     `"type":"tool_use","id":"[^"]+","name":"(StructuredOutput|ReportFindings)"` in
     `~/.claude/projects/{{job.project_dir}}`, files `*/subagents/*.jsonl` (a new session's container holds no other
     session), the last such call's input (`transcript`); `clean` when the skill's result says it found nothing or either
@@ -820,7 +826,8 @@ The orchestrator's code knows none of them.
   findings held, the scope only with D10's fourth condition (R17's review step 2); D11's `medium` stays (by round since
   D31).
 - **O2** Whether `Skill(shibui-workflow:code-review)` in `disallowed_tools` keeps the plugin's command from a review
-  job. **Answered**: it does (the call is blocked by permission rules), so R16's review tools keep it.
+  job. **Answered**: it does (the call is blocked by permission rules), so R16's review tools kept it until D33 (Nov 6
+  2026), when the plugin left the image ([worker](worker.md) D26).
 
 ## Acceptance
 
