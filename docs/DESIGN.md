@@ -344,12 +344,13 @@ The `software-change` playbook's templates:
 | `report` | new | `glab mr note`, `glab ci get` and writes in `local_state/` only | `posted`, `note`, `pipeline` |
 
 - **`review` runs Claude Code's built-in `/code-review`:** round 1 reviews the changes since `origin/master`, later
-  rounds the changes since the previous round's commit. The effort is `high` (from M6 the repo's `.factory/` may set
-  another), never `max` or `ultra`, which start many reviewers. Given a commit, the skill reviews that commit itself,
-  not the commits after it (M1, [specs/worker.md](specs/worker.md) O4), so the job moves git's base to the round's start
-  in its own clone (`git reset --soft <base>`) and the skill reviews "the current diff"; it runs the skill through the
-  Skill tool, takes the findings from the tool's result (its transcript as the fallback, "Running Claude Code"), drops
-  those that match "Not findings" into `suppressed`, and returns the rest (decided Nov 3 2026 after six Haiku runs,
+  rounds the changes since the previous round's commit. The skill's level is `high` for a round over the whole MR and
+  `medium` for a round over fix commits (from M6 the repo's `.factory/` may set another), never `max` or `ultra`, which
+  start many reviewers. Given a commit, the skill reviews that commit itself, not the commits after it (M1,
+  [specs/worker.md](specs/worker.md) O4), so the job moves git's base to the round's start in its own clone
+  (`git reset --soft <base>`) and the skill reviews "the current diff"; it runs the skill through the Skill tool, takes
+  the findings from the tool's result (its transcript as the fallback, "Running Claude Code"), drops those that match
+  "Not findings" into `suppressed`, and returns the rest (decided Nov 3 2026 after six Haiku runs,
   [specs/playbooks.md](specs/playbooks.md) D10).
 - **`proposals` replace memory writes:** doc or rule changes a job suggests, with the reason. Christian promotes them,
   as a doc MR.

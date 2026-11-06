@@ -74,7 +74,7 @@ The orchestrator's code knows none of them.
   the job's clone has no upstream, so the skill falls back to a base of its own, master, the base commit's parent, and
   its range then holds the base commit too (Christian, Nov 3 2026).
 - **D11** A target repo's `.factory/` (DESIGN.md "Playbooks") is not in M3: software-change holds the defaults (the
-  skill's effort `high` (D31), 5 review rounds, the checks the repo's CLAUDE.md names); `.factory/` comes with gamble's
+  skill's level by round (D31), 5 review rounds, the checks the repo's CLAUDE.md names); `.factory/` comes with gamble's
   in M6 (GAM-202 point 6) (Christian, Nov 3 2026).
 - **D12** software-change ends with a `report` job on Haiku that posts one note on the MR, then `complete`. Nothing goes
   to Linear before M4 (proposed with this spec; Christian, Nov 3 2026).
@@ -330,12 +330,13 @@ The orchestrator's code knows none of them.
     inline text allow `Bash` as a whole. The note is neither shortened nor split, and b676f939's missing note isn't
     posted again. Shown once an image is built from this change: the next software-change task's report runs `glab mr
     note create factory/<8 hex> < local_state/factory-note.md` (its `stream.jsonl`), and `posted` is true.
-- **D31** review runs at effort `high`, where D11 had `medium`: the job's effort in the template's front matter (R16)
-  and the level its step 2 passes to the built-in `code-review` skill (R17) (Christian, Nov 6 2026). Everything else
-  about the review stays: its rounds (D13), its limits, model, tools and result schema (R16), fix's rule (D22), and what
-  a round reviews, round 1 the whole MR and a later round the changes since the previous reviewed round (whole-diff
-  rounds rarely come back clean, so every task would run to review's limit); never `max` or `ultra` (DESIGN.md "Job
-  kinds").
+- **D31** review's step 2 passes the built-in `code-review` skill the level `high` for a round over the whole MR and
+  `medium` for a round over fix commits, chosen from the same base as the round's diff (R17); the job's own effort in
+  the template's front matter (R16) is `high` in every round; D11 had `medium` for both (Christian, Nov 6 2026).
+  Everything else about the review stays: its rounds (D13), its limits, model, tools and result schema (R16), fix's rule
+  (D22), and what a round reviews, round 1 the whole MR and a later round the changes since the previous reviewed round
+  (whole-diff rounds rarely come back clean, so every task would run to review's limit); never `max` or `ultra`
+  (DESIGN.md "Job kinds").
   - At `medium`, up to Nov 6 2026: 23 finished review jobs, on average 1.6 minutes, $0.85 and 2.0 code findings a round.
     Together they cost $19.63 of about $198 of software-change job costs, the cheapest step of the loop after `report`.
   - At `high`, on MR !83 (worker isolation; an interactive session, not a factory run): 5 rounds, 15 to 22 minutes and
@@ -344,6 +345,11 @@ The orchestrator's code knows none of them.
   - The limits: it is one MR and a security change; those rounds reviewed the whole diff, not the fix commits; and there
     is no dollar figure for a `high` round yet. If most of the new findings get rejected or left over the next tasks,
     the setting goes back to `medium`.
+  - Why not `high` in every round (Christian, Nov 6 2026): a later round reviews only fix commits, and round 1 is the
+    only look at the whole MR, so depth pays there. Task 8cdae01e's review reported that the skill's `high` recipe aims
+    for at least 5 findings and also surfaces unverified candidates, which fits !83's rounds, each with 11 to 14
+    findings. At `high`, even a small fix commit could draw findings, and tasks would run to the limit of 5 rounds.
+    `medium` lets the loop end.
 
 ## Requirements
 
@@ -615,11 +621,12 @@ The orchestrator's code knows none of them.
     `base` (so the commits of every fix since are reviewed, and a review after a `lost` or a `clean` one, or after a fix
     that failed, reviews the same changes again, not an empty diff); then `git diff --cached --stat`, recorded in
     `reviewed`; (2) the Skill tool with the skill named exactly `code-review`, never `shibui-workflow:code-review`, and
-    the arguments `high -- Review only this round's changes: the staged diff (git diff --cached). The commits up to
-    HEAD were reviewed in earlier rounds: read them for context only, and report nothing outside the staged diff.
-    Report every finding in your final reply as plain text, one per line: file:line, summary, failure scenario.` (D10's
-    scope on Opus); (3) the findings from the skill's result (`extraction` `text`), or, when the result lists none
-    and says only that it completed, from the Grep tool, not Bash, with the pattern
+    the arguments, which start with the level, `high` when the round's base is the merge-base and `medium` when it is an
+    earlier review's head (D31): `<level> -- Review only this round's changes: the staged diff (git diff --cached). The
+    commits up to HEAD were reviewed in earlier rounds: read them for context only, and report nothing outside the
+    staged diff. Report every finding in your final reply as plain text, one per line: file:line, summary, failure
+    scenario.` (D10's scope on Opus); (3) the findings from the skill's result (`extraction` `text`), or, when the
+    result lists none and says only that it completed, from the Grep tool, not Bash, with the pattern
     `"type":"tool_use","id":"[^"]+","name":"(StructuredOutput|ReportFindings)"` in
     `~/.claude/projects/{{job.project_dir}}`, files `*/subagents/*.jsonl` (a new session's container holds no other
     session), the last such call's input (`transcript`); `clean` when the skill's result says it found nothing or either
@@ -713,7 +720,7 @@ The orchestrator's code knows none of them.
 ## Open checks
 
 - **O1** Whether D10's conditions hold on Opus 5.5 with the skill at `medium`. **Answered** in I1: the name and the
-  findings held, the scope only with D10's fourth condition (R17's review step 2); D11's `medium` stays (`high` since
+  findings held, the scope only with D10's fourth condition (R17's review step 2); D11's `medium` stays (by round since
   D31).
 - **O2** Whether `Skill(shibui-workflow:code-review)` in `disallowed_tools` keeps the plugin's command from a review
   job. **Answered**: it does (the call is blocked by permission rules), so R16's review tools keep it.
