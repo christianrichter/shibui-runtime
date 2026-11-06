@@ -1,5 +1,5 @@
 """The job's repo: git's credentials (worker R4), the clone at the job's ref and its `local_state/` (R9, D24), the
-workspace rules (R10, R31) and a job without credentials (R32)."""
+workspace rules (R10, R31), a job without credentials (R32), and the repo's forge (playbooks D32)."""
 
 from __future__ import annotations
 
@@ -13,6 +13,8 @@ from collections.abc import Mapping
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
+from urllib.parse import urlsplit
 
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.worker.config import redact
@@ -35,6 +37,10 @@ REPO_URLS: dict[str, str] = {
     'runtime': 'https://gitlab.com/stock2market/runtime.git',
 }
 
+Forge = Literal['github', 'gitlab']
+# The forge of a repo, by its URL's host (playbooks D32): a new repo needs only its line in REPO_URLS.
+FORGES: dict[str, Forge] = {'github.com': 'github', 'gitlab.com': 'gitlab'}
+
 # A setup command that hangs would keep its job alive on heartbeats forever (D19).
 SETUP_TIMEOUT_S = 900.0
 KILL_WAIT_S = 10.0  # for the exit, or the pipes' end, after a SIGKILL to the group
@@ -51,6 +57,23 @@ LOCAL_STATE = 'local_state'
 
 class SetupError(Exception):
     """The repo, the prompt or the environment couldn't be prepared: `failed` with reason `setup`."""
+
+
+class ForgeError(ValueError):
+    """A repo outside REPO_URLS, or one whose URL's host is no forge the factory knows (playbooks D32)."""
+
+
+def forge(repo: str) -> Forge:
+    """playbooks D32, R7: `github` or `gitlab`, from the host of the repo's URL in REPO_URLS. An unknown repo or host
+    raises ForgeError: there is no default."""
+    url = REPO_URLS.get(repo)
+    if url is None:
+        raise ForgeError(f'unknown repo {repo!r}: the worker knows {", ".join(sorted(REPO_URLS))}')
+    host = urlsplit(url).hostname
+    found = FORGES.get(host or '')
+    if found is None:
+        raise ForgeError(f'repo {repo!r} is on {host!r}, which is no forge the factory knows ({", ".join(FORGES)})')
+    return found
 
 
 @dataclass(frozen=True)

@@ -44,10 +44,18 @@ mr_fields: [branch, mr_title, mr_description]
 {%- set review = ns.review -%}
 {%- set branch = 'factory/' ~ task.short -%}
 {%- set resumed = jobs | selectattr('reported_session_id', 'equalto', job.session_id) | list | length > 0 -%}
+{#- D32: on GitHub the MR is the branch's pull request, with `gh pr` in place of `glab mr`; the GitLab text stands
+    unchanged. -#}
+{%- set github = task.forge == 'github' -%}
+{%- set view = 'gh pr view' if github else 'glab mr view' -%}
+{%- set probe = 'gh pr checks' if github else 'glab ci get' -%}
 You continue the work on the MR of branch `{{ branch }}` in the repo `{{ task.repo }}`. This checkout is a fresh clone
 in a container, detached at the branch's head: first run `git checkout -B {{ branch }} origin/{{ branch }}`.
+{%- if github %}
+The repo is on GitHub: "the MR" in this prompt is the pull request of the branch `{{ branch }}`, which you read and
+change with `gh pr`.{% endif %}
 {%- if not resumed %} You don't have the earlier sessions' context: read the branch's changes against
-`origin/{{ task.ref }}` and the MR's description (`glab mr view {{ branch }}`) first.{% endif %}
+`origin/{{ task.ref }}` and the MR's description (`{{ view }} {{ branch }}`) first.{% endif %}
 
 Scratch files (a script, a draft of the MR's description) go under `local_state/` in this checkout, which the worker
 creates and every target repo's `.gitignore` ignores (a workspace rule), so they are never committed. Never under
@@ -99,24 +107,46 @@ Work through every step; don't end your turn before the last one.
    before any push, run those checks once more, on the round's final head: its commit, or the branch's head when the
    round has none. `checks` lists only these runs (for runtime `make check`), each command with its exit code, so it
    shows the state of the branch's head after the round. Earlier runs while you work, and other commands (probes such
-   as `glab ci get`, single test files), don't go in. A final run that fails means the round isn't done: fix it and
+   as `{{ probe }}`, single test files), don't go in. A final run that fails means the round isn't done: fix it and
    run them again, still before any push. The fix goes into the round's commit: `git commit --amend` when the round
    has its own, unpushed commit, and a new commit when it has none (never amend a commit already pushed: its push
    would need force). Then push to `{{ branch }}`: `git push origin {{ branch }}`, when there is a commit to push. Never
    force a push, never push to `{{ task.ref }}`. If you stop instead while a final run still fails: once the commit is
    pushed, or at once when the round has no commit to push, mark the MR a draft
-   (`glab mr update {{ branch }} --draft`) and name the failing check in `questions`. Never return a failing final
+   {% if github -%}
+   (`gh pr ready {{ branch }} --undo`; when GitHub refuses the draft, keep the pull request and make its title start
+   with `Draft: ` (`gh pr edit {{ branch }} --title`), and say in `questions` which of the two happened: a real draft,
+   or the title's `Draft: `)
+   {%- else -%}
+   (`glab mr update {{ branch }} --draft`)
+   {%- endif %} and name the failing check in `questions`. Never return a failing final
    check with empty `questions`: the router reads a fix's `questions`, not its `checks`. Record the commit as `commit`
    (empty when there was nothing to commit), and `git rev-parse HEAD` after the push as `head`.
    Don't wait for the branch's pipeline after the push, and don't poll it, whatever the repo's CLAUDE.md says about a
    green pipeline before a merge: the checks of this step, the ones the repo's CLAUDE.md names (for runtime `make
    check`, the command of its CI `test` job), are this job's, and the report reads the pipeline later.
-4. Keep the MR's title and description current (`glab mr update`), and record them as they stand afterwards in
+4. {% if github -%}
+Keep the MR's title and description current
+   (`gh pr edit {{ branch }} --title <the title> --body-file local_state/factory-pr.md`, the description written
+   first with the Write tool to `local_state/factory-pr.md`: Claude Code refuses a Bash command it can't parse, and a
+   long text inside the command fails that check), and record them as they stand afterwards in `mr_title` and
+   `mr_description`, the title as the pull request holds it, a `Draft: ` prefix included; `branch` is `{{ branch }}`.
+   None of them names a Linear issue (an ID like `GAM-<number>`). Until this step marks the MR ready, `<the title>`
+   keeps a `Draft: ` prefix the pull request's title has (step 3's, or an earlier job's): read the title first, with
+   `gh pr view {{ branch }} --json title,isDraft`, and only marking the MR ready removes the prefix. Read the MR with
+   `gh pr view {{ branch }}` (with `--json url,title,body,isDraft` where you need its fields), and change its title
+   and description with `gh pr edit`; never `gh api` on the MR: the job's deny list refuses it. When the round's final
+   checks pass and `questions` is empty, mark the MR ready: remove a `Draft: ` prefix in the `gh pr edit` that keeps
+   it current, then run `gh pr ready {{ branch }}`, only when `gh pr view {{ branch }} --json isDraft` says it is a
+   draft. When you ask with passing checks, leave the MR as it is.
+{%- else -%}
+Keep the MR's title and description current (`glab mr update`), and record them as they stand afterwards in
    `mr_title` and `mr_description`; `branch` is `{{ branch }}`. None of them names a Linear issue (an ID like
    `GAM-<number>`). Read the MR with `glab mr view`, and change its title and description with `glab mr update`;
    never `glab api` on the MR: the job's deny list refuses it. When the round's final checks pass and `questions` is
    empty, mark the MR ready: `--ready` in the `glab mr update` that keeps it current. When you ask with passing
    checks, leave the MR as it is.
+{%- endif %}
 5. Choose the round's `outcome`, the first that fits, in this order:
    1. `ask`: a finding is sorted `ask`;
    2. `nothing_to_fix`: no finding is sorted `fix`;

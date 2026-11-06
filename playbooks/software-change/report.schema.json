@@ -1,9 +1,9 @@
 {
   "type": "object",
   "properties": {
-    "posted": {"type": "boolean", "description": "Whether glab mr note create succeeded."},
+    "posted": {"type": "boolean", "description": "Whether the command that posts the note on the MR succeeded."},
     "note": {"type": "string", "description": "The note as posted, or, when posting failed, the note and the command's error."},
-    "pipeline": {"type": "string", "description": "The pipeline of the MR's head, read once with glab ci get: its status when its commit is the head; none when there is no pipeline for the head, or no head; otherwise the command's error."}
+    "pipeline": {"type": "string", "description": "The pipeline of the MR's head, read once with the command the prompt names: its status when its commit is the head; none when there is no pipeline for the head, or no head; otherwise the command's error."}
   },
   "required": ["posted", "note", "pipeline"],
   "additionalProperties": false

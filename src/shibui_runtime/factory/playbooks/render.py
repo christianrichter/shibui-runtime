@@ -30,6 +30,8 @@ from shibui_runtime.factory.store.base import MessageRow
 from shibui_runtime.factory.store.base import TaskRow
 from shibui_runtime.factory.template import JobTemplate
 from shibui_runtime.factory.worker.repo import WORK_ROOT
+from shibui_runtime.factory.worker.repo import ForgeError
+from shibui_runtime.factory.worker.repo import forge
 
 MAX_SPEC_BYTES = 1024 * 1024  # R8: a job spec's JSON is at most 1 MiB (api D5)
 NOTES_HEADING = '## Notes from the router'  # R8
@@ -115,6 +117,7 @@ def context(
             'playbook': task.playbook,
             'spec': task_spec(task, shown),
             'phase': task.phase,
+            'forge': forge(task.repo),  # D32: raises ForgeError for a repo or host the factory doesn't know
         },
         'messages': [
             {
@@ -261,9 +264,12 @@ def render_job(
         fields = job_template.model_dump(mode='json', exclude={'prompt', 'pool'})
         template_budget = job_template.limits.max_budget_usd
     else:
-        values = context(
-            playbook, task=task, messages=messages, jobs=jobs, job_id=job_id, session_id=session_id, params=params
-        )
+        try:
+            values = context(
+                playbook, task=task, messages=messages, jobs=jobs, job_id=job_id, session_id=session_id, params=params
+            )
+        except ForgeError as e:  # D32: the decision's verdict (R7), never a default forge
+            raise RenderError(f'the forge of repo {task.repo!r}: {e}') from None
         prompt = _render(template.prompt, values, f'the prompt of {template_name}')
         ref = _render(template.ref, values, f'the ref of {template_name}').strip() if template.ref else task.ref
         assert template.tools is not None

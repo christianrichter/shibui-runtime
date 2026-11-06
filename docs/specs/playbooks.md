@@ -1,11 +1,11 @@
 # Playbooks
 
 - **Milestone:** M3, Linear GAM-214.
-- **Status:** implemented (M3, Nov 3 2026; D18 to D27, Nov 4 2026; D28 to D30, Nov 5 2026; D31, Nov 6 2026). Plan's
-  resume after a reply (D18) was shown in a hand run, task 85a45370 (Nov 5 2026): plan a978cd19, started by Christian's
-  reply 35d50143 (a change to plan 1), resumed plan 172e4f11's session 591cc86a and returned the whole plan revised in 3
-  turns and $0.38 (its own cost), against plan 1's 41 turns and $1.36; the session's `total_cost_usd` went from $1.3605
-  to $1.7405, and implement 59ad1850 resumed the same session.
+- **Status:** implemented (M3, Nov 3 2026; D18 to D27, Nov 4 2026; D28 to D30, Nov 5 2026; D31 and D32, Nov 6 2026).
+  Plan's resume after a reply (D18) was shown in a hand run, task 85a45370 (Nov 5 2026): plan a978cd19, started by
+  Christian's reply 35d50143 (a change to plan 1), resumed plan 172e4f11's session 591cc86a and returned the whole plan
+  revised in 3 turns and $0.38 (its own cost), against plan 1's 41 turns and $1.36; the session's `total_cost_usd` went
+  from $1.3605 to $1.7405, and implement 59ad1850 resumed the same session.
 - **Code:** `playbooks/<name>/` (the playbooks, built into the image), `src/shibui_runtime/factory/playbooks/` (loading,
   checking and rendering them; used by the orchestrator, the API and `srt replay`). Who runs them:
   [orchestrator.md](orchestrator.md) (the router, the guards); what a job is: [worker.md](worker.md); the job spec:
@@ -350,6 +350,83 @@ The orchestrator's code knows none of them.
     for at least 5 findings and also surfaces unverified candidates, which fits !83's rounds, each with 11 to 14
     findings. At `high`, even a small fix commit could draw findings, and tasks would run to the limit of 5 rounds.
     `medium` lets the loop end.
+- **D32** software-change works on GitHub repos as it does on GitLab repos (Christian, Nov 6 2026: in the end the
+  factory works with both). implement, fix and report named only `glab`, so a task on shibuihq, the one target repo on
+  github.com, ran shape, plan and implement, pushed its branch, and failed at the MR step. Christian approved the
+  decisions below, proposed in the shaping sessions, the schema's two descriptions and the two test edits, on Nov 6
+  2026. D32 extends D19 to D30 to GitHub; they stay as written.
+  - `task.forge` (R7) is `github` or `gitlab`, from the host of the repo's URL in the worker's `REPO_URLS`
+    (`github.com`, `gitlab.com`; `forge()` in `worker/repo.py`). An unknown repo or host raises, and never defaults to
+    GitLab; a render for it is a `RenderError` naming the repo, the decision's verdict. There is no setting, no
+    `.factory/`, no task field and nothing in the contracts: a new repo needs only its line in `REPO_URLS`.
+  - implement, fix and report hold each forge's commands in `{% if task.forge == 'github' %}` branches inside their
+    steps. The GitLab text stands in the `else` branches, so a task on a GitLab repo gets the prompts it got before,
+    byte for byte. Shown by rendering the three templates for runtime on every path the tests render (implement new
+    and resumed; fix with a review and without one, resumed and not; report with a head and without one), with fixed
+    IDs and clock, once with master's code and playbooks and once with this change's: the diff is empty.
+  - The words stay: `mr_url`, `mr_title`, `mr_description`, `mr_fields`, `playbook.md`'s prose, the router's frame and
+    "the MR" in the prompts. On GitHub, one sentence of implement's and fix's intro says that "the MR" is the pull
+    request of the branch. Results keep their fields, types and `required`.
+  - Not through shibui-workflow's `submit` skill: it only creates the MR, targets the default branch rather than the
+    task's ref, and prefixes commits with `auto:`. The prompts go on saying that the skill doesn't apply.
+  - The commands: on GitHub each takes the place of the GitLab one, in the same step (B is `factory/{{ task.short }}`,
+    R the task's ref).
+
+    | GitLab | GitHub |
+    |---|---|
+    | `glab mr create --source-branch B --target-branch R` | `gh pr create --head B --base R --title <t> --body-file local_state/factory-pr.md` |
+    | `glab mr create --draft …` | `gh pr create --draft …` |
+    | `glab mr list --source-branch B` | `gh pr list --head B --json url,title,isDraft` |
+    | `glab mr update B --draft` | `gh pr ready B --undo` |
+    | `--ready` in `glab mr update` | `gh pr ready B`, after `gh pr edit`, only when `isDraft` is true |
+    | `glab mr update` (title, description) | `gh pr edit B --title <t> --body-file local_state/factory-pr.md` |
+    | `glab mr view B` | `gh pr view B` (with `--json url,title,body,isDraft` where the job needs fields) |
+    | `glab mr note create B < local_state/factory-note.md` | `gh pr comment B --body-file local_state/factory-note.md` |
+    | never `glab api` on the MR | never `gh api`: the job's deny list refuses it |
+
+    The PR's description is written with the Write tool to `local_state/factory-pr.md` and passed with `--body-file`,
+    as report's note is (D30): a long text inside a command fails Claude Code's parser. The probe example of
+    implement's step 4 and fix's step 3 (D21) is `gh pr checks`. implement's and fix's deny lists already named `gh pr
+    merge`, `gh pr review` and `gh api`, and don't change.
+  - Drafts: the organisation is on GitHub's free plan and shibuihq is private, so GitHub may refuse a draft; none of
+    its 139 PRs was ever one. When `gh pr create --draft` is refused, the job opens a normal PR whose title starts with
+    `Draft: `; when `gh pr ready B --undo` is refused, it keeps the PR and makes its title start with `Draft: ` (`gh pr
+    edit B --title`). Only marking the MR ready removes that prefix: until then the `gh pr edit` that keeps the title
+    current keeps a `Draft: ` prefix the title has, the job's own or an earlier job's. implement's step 5 takes an
+    earlier job's title from the `gh pr list` it runs to find the MR (`gh pr view` exits 1 on a branch without one, as
+    a first implement's is); fix's step 4, after step 3 set it, reads the title first with `gh pr view B --json
+    title,isDraft` (found in !86's reviews 95a37055, d1221bdb and 07210696). Marking it ready removes the prefix in that
+    `gh pr edit`, then runs `gh pr ready B` only when `gh pr view B --json isDraft` says it is a draft. Which of the
+    two happened goes into implement's `handoff` or fix's `questions`, and `mr_title` is the title as the PR holds it,
+    the prefix included. D21's placement holds: implement's draft and ready commands only in its step 5, fix's draft
+    only in step 3 and its ready only in step 4.
+  - report on GitHub reads once, with no second call and no wait, `gh pr view factory/{{ task.short }} --json
+    headRefOid,statusCheckRollup`: `gh pr checks` exits 1 on a PR with no checks, `gh pr view` exits 0 with an empty
+    `statusCheckRollup`. Then the first case that fits: `headRefOid` is the head and `statusCheckRollup` is empty, or
+    `headRefOid` is another commit: `pipeline` `none`, the text `none for commit <12 hex>`; `headRefOid` is the head,
+    with checks: `failure` when any check failed, `success` when all passed, otherwise `pending`, the text `<pipeline>,
+    commit <12 hex>`; any other error: the error, the text `not read: <the error's first line>`. An entry with a
+    `conclusion` (a check run) passed on `SUCCESS`, `NEUTRAL` or `SKIPPED`, and failed on `FAILURE`, `TIMED_OUT`,
+    `CANCELLED`, `ACTION_REQUIRED` or `STARTUP_FAILURE`; an entry with a `state` (a status context) passed on
+    `SUCCESS`, and failed on `FAILURE` or `ERROR`; anything else, a check run without a conclusion yet included, is
+    pending. It posts the note with exactly `gh pr comment factory/{{ task.short }} --body-file
+    local_state/factory-note.md`, in a flush-left block, nothing added. The note's text, its `Pipeline:` line and the
+    token `FACTORY_PIPELINE` included, is the same for both forges.
+  - report's tools (R16): front matter isn't rendered per task, so `allowed_tools` holds both forges' commands. This
+    changes the GitLab job's tool policy, not its prompt. report's result schema changes only the descriptions of
+    `posted` and `pipeline`, which name neither `glab` nor `gh`; implement's and fix's schemas don't change.
+  - Checked by hand on Nov 6 2026, in the image `shibui-runtime` with the job's `GITHUB_TOKEN` (a job can't check
+    them): gh 2.103.3 and glab 1.128.0 are in the image; the token is a classic PAT with the scopes `notifications`,
+    `read:org` and `repo`, admin on `Shibui-Finance/shibuihq`, and may open PRs (a POST with a head that doesn't exist
+    answers 422 `head invalid`, not 403); shibuihq's default branch is `master`, not protected, and it has no GitHub
+    Actions workflows, so its report says `Pipeline: none` for now; glab on a GitHub remote exits 1. The flags of the
+    table exist in gh 2.103.3 (also checked with `--help` while implementing).
+  - Not in scope: branch protection, CI or any setting on shibuihq (the token can merge; as on GitLab, deny lists are
+    best effort, [orchestrator](orchestrator.md) D16); a `--repo` flag or `gh repo set-default`, a follow-up only if
+    the run below shows that gh can't find the repo from `origin`; a forge other than these two.
+  - Shown by hand after the merge, once an image is built: one small software-change task on shibuihq opens its PR,
+    shows what GitHub does with a draft, posts report's comment with `Pipeline: none`, and gh finds the repo from
+    `origin` after git's `insteadOf` rewrite.
 
 ## Requirements
 
@@ -423,7 +500,8 @@ The orchestrator's code knows none of them.
 
 - **R7** A template's prompt and `ref` are rendered with Jinja2's `SandboxedEnvironment`, `StrictUndefined`, no
   autoescaping, and this context:
-  - `task`: `id`, `short` (8 hex digits), `repo`, `ref`, `playbook`, `spec`, `phase`;
+  - `task`: `id`, `short` (8 hex digits), `repo`, `ref`, `playbook`, `spec`, `phase`, `forge` (`github` or `gitlab`,
+    from the host of the repo's URL in the worker's `REPO_URLS`, D32);
   - `messages`: the task's messages, oldest first, but those refused (D16): `kind`, `text`, `source`, `approved`,
     `created_at`; for the first job [orchestrator](orchestrator.md) R7 starts (at the task's creation, or after a
     re-pin, R8, D29), its prompt alone;
@@ -438,7 +516,8 @@ The orchestrator's code knows none of them.
 
   The values are JSON's (IDs and times as text, so a template compares a job's ID with a result's), and they are
   inserted as they are: a message's text is never rendered as a template. A rendering error (an
-  undefined variable, an exception, a sandbox refusal) is the decision's verdict, and it goes back to the router
+  undefined variable, an exception, a sandbox refusal, a repo or a host without a forge, D32) is the decision's verdict,
+  and it goes back to the router
   ([orchestrator](orchestrator.md) R33).
 - **R8** The job spec: `repo` the task's; `ref` the rendered `ref`; `session` per R9; `prompt` the rendered prompt and,
   when the decision has `notes`, a last section `## Notes from the router` with them; `result_schema` the template's
@@ -540,9 +619,10 @@ The orchestrator's code knows none of them.
     bounded by its credentials ([worker](worker.md) D18, D22): review runs without them (D16 of
     [orchestrator](orchestrator.md)), and so do shape and plan, which neither push nor open an MR (D27); implement,
     fix and report need them to push and post, and their deny lists are best effort.
-  - **report:** Read, `Edit(local_state/**)`, `Bash(glab mr note *)` and `Bash(glab ci get *)` allowed, in this order
-    (D19, D30); disallowed NotebookEdit. Edit and Write left the deny list, since a deny rule wins over an allow rule,
-    and a write outside `local_state/` matches no allow rule and is refused (D30).
+  - **report:** Read, `Edit(local_state/**)`, `Bash(glab mr note *)`, `Bash(glab ci get *)`, `Bash(gh pr comment *)`
+    and `Bash(gh pr view *)` allowed, in this order (D19, D30; both forges' commands, D32); disallowed NotebookEdit.
+    Edit and Write left the deny list, since a deny rule wins over an allow rule, and a write outside `local_state/`
+    matches no allow rule and is refused (D30).
   - `kind` of a finding is `code`, `test`, `docs` or `wording`; `counts` the findings per kind; `disposition` is `fix`
     (it holds and breaks something written down, D22), `reject`, `leave` (it holds and breaks nothing written down) or
     `ask`; `outcome`, the first that fits: `ask` (any finding sorted `ask`), `nothing_to_fix` (no finding sorted
@@ -585,12 +665,12 @@ The orchestrator's code knows none of them.
     `tests`, `proof`), or the spec alone when no plan finished.
   - `implement`: the spec and the plan (resumed); a branch `factory/{{ task.short }}` from the task's ref, or, when
     `origin/factory/{{ task.short }}` exists (an earlier implement pushed), that branch continued; the code, the tests
-    and the checks the repo's CLAUDE.md names, recorded in `checks` as D21 says; push; an MR with `glab mr create`, its
-    title a plain imperative and its title, description and branch naming no Linear issue (the MR guard); stop and ask
-    in `questions` at a decision outside the spec, a check it can't fix, or the budget, but with a commit, push it and
-    open the MR first as a draft, or mark the branch's existing MR a draft, so a pushed branch always has its MR; an
-    existing MR marked ready when the work is done (the final checks pass and `questions` is empty); `proposals`
-    instead of memory writes (DESIGN.md "Job kinds").
+    and the checks the repo's CLAUDE.md names, recorded in `checks` as D21 says; push; an MR with the forge's command
+    (`glab mr create`, on GitHub `gh pr create`, D32), its title a plain imperative and its title, description and
+    branch naming no Linear issue (the MR guard); stop and ask in `questions` at a decision outside the spec, a check
+    it can't fix, or the budget, but with a commit, push it and open the MR first as a draft, or mark the branch's
+    existing MR a draft, so a pushed branch always has its MR; an existing MR marked ready when the work is done (the
+    final checks pass and `questions` is empty); `proposals` instead of memory writes (DESIGN.md "Job kinds").
   - `implement` and `fix`, in the part their new and resumed prompts share: scratch files go under `local_state/` in
     the clone, which the worker creates ([worker](worker.md) R9) and every target repo's `.gitignore` ignores, so they
     are never committed, and never under `/tmp`, which the job's Read and Write can't reach (`acceptEdits` covers only
@@ -598,14 +678,15 @@ The orchestrator's code knows none of them.
     apply names worktrees, the submit skill and memory, not `local_state/` (D25).
   - `implement` and `fix`: after the push, no wait for the branch's pipeline and no poll of it, whatever the repo's
     CLAUDE.md says about a green pipeline before a merge (D19; implement's step 4, fix's step 3); the MR read with
-    `glab mr view` and changed with `glab mr update`, never `glab api` (D20; implement's step 5, fix's step 4); every
-    background command the job started stopped before the result, with `TaskStop` or `kill` (D20; implement's step 7,
-    fix's step 6); the checks run while working (implement's step 3, fix's step 2) are the job's own, and `checks`
-    lists only the checks the repo's CLAUDE.md names (for runtime `make check`), run once more on the final head (the
-    final commit; for a fix round without one, the branch's head), after the commit and before any push, so it shows
-    the state of the branch's head after the job, and not earlier runs nor other commands (probes such as `glab ci
-    get`, single test files); a final run that fails means the work isn't done: fix it and run them again, still
-    before the push (implement with a commit; fix in the round's commit, `git commit --amend` on its own, unpushed
+    `glab mr view` and changed with `glab mr update`, never `glab api` (D20; on GitHub `gh pr view` and `gh pr edit`,
+    never `gh api`, D32; implement's step 5, fix's step 4); every background command the job started stopped before
+    the result, with `TaskStop` or `kill` (D20; implement's step 7, fix's step 6); the checks run while working
+    (implement's step 3, fix's step 2) are the job's own, and `checks` lists only the checks the repo's CLAUDE.md
+    names (for runtime `make check`), run once more on the final head (the final commit; for a fix round without one,
+    the branch's head), after the commit and before any push, so it shows the state of the branch's head after the
+    job, and not earlier runs nor other commands (probes such as `glab ci get`, on GitHub `gh pr checks`, single test
+    files); a final run that fails means the work isn't done: fix it and run them again, still before the push
+    (implement with a commit; fix in the round's commit, `git commit --amend` on its own, unpushed
     commit, or a new commit when the round had none, never an amend of a pushed commit), or stop and ask in
     `questions`, naming the failing check, the MR a draft: the one push first, then the draft (implement in its MR
     step, 5, which steps 4 and 6 point to: it opens the MR as one, or marks an existing MR one with `glab mr update
@@ -615,6 +696,16 @@ The orchestrator's code knows none of them.
     current; implement's step 5, fix's step 4), and a fix that asks for another reason with passing checks leaves the
     MR as it was (implement makes it a draft whenever it stops) (D21; implement's steps 4 to 6, fix's steps 3 and 4;
     both result schemas' `checks` state which runs they hold, and that a failing one is named in `questions`).
+  - `implement` and `fix` on a GitHub repo (`task.forge` `github`, D32): in the part their new and resumed prompts
+    share, one sentence saying that "the MR" is the pull request of the branch; the commands of D32's table in place of
+    GitLab's, in the same steps, the PR's description written with the Write tool to `local_state/factory-pr.md` first
+    and passed with `--body-file`; the draft with `gh pr create --draft` or `gh pr ready --undo`, and when GitHub
+    refuses it a title starting with `Draft: `, which of the two happened named in implement's `handoff` or fix's
+    `questions`; until the MR is marked ready, the title's prefix kept (implement's step 5, with the title its `gh pr
+    list` shows; fix's step 4, with the title read first with `gh pr view --json title,isDraft`); marked ready with
+    that prefix removed in the `gh pr edit` that keeps the MR current, then `gh pr ready` only when `gh pr view --json
+    isDraft` says it is a draft; `mr_title` as the PR holds it; D21's placement of the draft and ready commands as on
+    GitLab. On a GitLab repo the prompts are those of the bullets above, unchanged.
   - `review`, in order: (1) `git rev-parse HEAD` recorded as `head`, before anything moves it; then `git reset --soft
     <base>`, where `<base>` is the `head` of the newest review that a finished `fix` names as its `review` (the commit
     the last sorted round reviewed), and `git merge-base origin/{{ task.ref }} HEAD` when there is none, recorded as
@@ -642,7 +733,8 @@ The orchestrator's code knows none of them.
     empty; the round's `outcome`, chosen as R16 orders it (the prompt states the order: `ask` if any finding is sorted
     `ask`, else `nothing_to_fix` if none is sorted `fix`, else `wording_only` if every finding sorted `fix` is
     `wording`, else `fixed`; a fix without a review: `fixed` with a commit, else `nothing_to_fix`).
-  - `report`: one `glab mr note create` on the MR, rendered from `jobs`: per review round the findings fixed, rejected,
+  - `report`: one note on the MR with the forge's command (`glab mr note create`, on GitHub `gh pr comment`, D32),
+    rendered from `jobs`: per review round the findings fixed, rejected,
     left and open, the commits (from finished jobs only; a failed job is listed with its reason), and each job's cost
     and session ID; `posted` whether the note went out. First (D19), for the head (the `head` of the newest finished
     implement or fix, rendered from `jobs`), one `glab ci get --branch factory/{{ task.short }} --output json`, no
@@ -654,7 +746,12 @@ The orchestrator's code knows none of them.
     note's line says no implement or fix reported a head. Either way the note is written with the Write tool to
     `local_state/factory-note.md` in the clone (with a head, the token replaced first), then posted with exactly `glab
     mr note create factory/{{ task.short }} < local_state/factory-note.md`, nothing added (D30). `router_fields` stay
-    `posted`.
+    `posted`. On a GitHub repo (D32) the head's checks are read instead, once, with
+    `gh pr view factory/{{ task.short }} --json headRefOid,statusCheckRollup`, `pipeline` and the note's text set by
+    D32's cases and its lists of what passed and what failed, and without a head no command runs; the note, the same
+    for both forges, is posted with exactly `gh pr comment factory/{{ task.short }} --body-file
+    local_state/factory-note.md`, in a flush-left block, nothing added, and the sentences naming the posting command
+    name `gh pr comment`.
 - **R18** The prose (`playbook.md`'s body), for the router, follows DESIGN.md's six steps and gamble's review loop:
   - **After the MR guard, a reply, or a rejection's text, asking to end the task:** `complete` once an implement has
     reported an `mr_url`; before that, no job starts: ask the user, saying that a cancel ends the task. An approval or a
@@ -806,6 +903,25 @@ Offline, in CI:
   disallowed); the rendered report, with a head and without one, names `local_state/factory-note.md` and the Write
   tool, holds exactly `glab mr note create factory/<8 hex> < local_state/factory-note.md` once, in a flush-left block,
   and names neither `--message` nor the old heredoc's delimiter; with a head, step 2 writes the file before the command.
+  D32: `forge` is `github` for shibuihq and `gitlab` for gamble, gamble2sql and runtime; an unknown repo or host is an
+  error, and a render for it a `RenderError` naming the repo; `task.forge` is in the context. implement, fix and report
+  rendered on every path (implement new and resumed; fix with a review and without one, resumed and not; report with a
+  head and without one) hold no `glab` for shibuihq and no `gh pr` for runtime. For shibuihq: implement, new and
+  resumed, holds the pull-request sentence once, every `gh pr` command of D32's table in its step 5 (create, list,
+  edit, ready, ready `--undo`, view) with the description from `local_state/factory-pr.md`, and `gh pr checks` as step
+  4's probe example; fix, with a review and without, resumed and not, holds the sentence once, `gh pr view` in the
+  not-resumed context line only, `gh pr checks` in step 3, and `gh pr edit` and `gh pr view` in step 4; on each of
+  these six paths, the draft fallback (`Draft: `, both refusals, `gh pr ready --undo`, the prefix kept until ready in
+  implement's step 5, with the title from its `gh pr list` rather than a read of its own first (its prompt holds no
+  `--json title`; decision 6's "Read the MR with `gh pr view B`", with `--json url,title,body,isDraft`, stays), and in
+  fix's step 4, with the title read first with `gh pr view --json title,isDraft`, the prefix removed on ready,
+  `isDraft`, `gh pr ready`, the note in implement's `handoff` or fix's `questions`) each sentence once, in D21's steps
+  and in order. report with a head reads `gh pr view factory/<8 hex> --json headRefOid,statusCheckRollup` once, holds
+  the three cases and the lists of what passed and what failed in step 1, in order, writes the note's file before the
+  command, and holds `gh pr comment factory/<8 hex> --body-file local_state/factory-note.md` once, in a flush-left
+  block; without a head, no `gh pr view`, `pipeline` `none`, and the same block once. R16's report tools exactly;
+  report's schema's `posted` and `pipeline` descriptions name neither `glab` nor `gh`, and its fields, types and
+  `required` are as before.
 - **A5** The version (R6) changes when a file changes and not otherwise.
 - **A6** `task_template` (R4, R5): the `job` playbook loads without a schema file; a second template, a schema file or a
   `router_fields` in such a playbook is refused; a later job's prompt is the newest reply's text, unrendered (a reply
