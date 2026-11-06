@@ -112,12 +112,17 @@ class EventHub:
                 log.warning('unbinding task %s failed: %r', task_id, e)
             self.bound.discard(task_id)
 
-    def dispatch(self, body: bytes) -> None:
-        """R20: validated against the contracts' `Event`, then to each of its task's streams, unchanged."""
+    def dispatch(self, body: bytes, sender: str | None) -> None:
+        """R20: validated against the contracts' `Event`, then to each of its task's streams, unchanged. `sender` is the
+        message's `user_id`, which the broker vouches for: a status from anyone but the orchestrator is dropped
+        (contracts R4a)."""
         try:
             event = EVENTS.validate_json(body)
         except ValidationError as e:
             log.warning('an invalid event is dropped: %s: %r', e.errors()[0]['msg'], body[:200])
+            return
+        if isinstance(event, c.TaskStatus | c.JobStatus) and sender != c.ORCHESTRATOR_USER:
+            log.warning('a %s from %r, not the orchestrator, is dropped', event.kind, sender)
             return
         item = Item(event.kind, body.decode())
         for stream in tuple(self.streams.get(event.task_id, ())):

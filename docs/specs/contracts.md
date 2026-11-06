@@ -1,7 +1,7 @@
 # Contracts
 
 - **Milestone:** every milestone; first used by M1.
-- **Status:** implemented, Nov 1 2026 (!60) and Nov 2 2026 (!62, !65); D7 to D9 Nov 3 2026 (!70); D10 Nov 4 2026 (!77).
+- **Status:** implemented, Nov 1 2026 (!60) and Nov 2 2026 (!62, !65); D7 to D9 Nov 3 2026 (!70); D10 Nov 4 2026 (!77); D11, D12, R4a and R5a Nov 5 2026.
 - **Code:** `src/shibui_runtime/factory/contracts.py` (the fields, the names, the queue arguments, the AMQP
   properties), [schemas/](schemas/) (the JSON Schemas generated from it with `make schemas`;
   `tests/test_factory_contracts.py` fails when they are stale).
@@ -43,6 +43,22 @@ can't express: how messages move, when they are acknowledged, how they may chang
   sends it: it already takes a final message without a cost ([orchestrator](orchestrator.md) R18), and both change in
   the same MR and run on the same image. It keeps `version` 1, and a float still validates, so messages already queued
   are unaffected (Christian, Nov 4 2026).
+- **D11** Workers publish their results to an exchange of their own, declare only their status queue and have a broker
+  account of their own (Christian, Nov 5 2026). A job can read the worker's login ([worker](worker.md) D18), so what that login allows,
+  a job can do. Publishing through the default exchange takes write on `amq.default`, RabbitMQ's name for it in its
+  checks, and that reaches every queue: a `Cancel`, which needs only a task ID, on `factory.commands`, or a forged job on
+  `factory.jobs.default`. Declaring takes `configure`, which also allows `queue.delete`. So `factory.results-in` takes
+  the results, under a name other than the queue's, so that a write pattern can match the exchange and not the queue.
+  It changes no message, and `version` stays 1. Accounts per service or per job stay out: the other services'
+  password reaches no job (R5a), and an account per job would have to be made and removed for every job.
+- **D12** Only the orchestrator's task and job statuses count, and the broker vouches for who sent one (R4a; Christian,
+  Nov 5 2026). Permissions can't say it: the worker needs `configure` for its status queue, RabbitMQ's patterns don't
+  tell queues from exchanges, so a job can declare an exchange under the same name and bind it into `factory.events`,
+  and a topic permission is checked only at the exchange a message is published to. Found in this change's review and
+  shown on a real broker: a forged `TaskStatus` reached a watcher that way. And a body can claim any kind under any
+  routing key. Validated `user_id` closes both, since RabbitMQ refuses a `user_id` that isn't the sender's login. An
+  exchange for statuses that workers may only read would also stop R5a's replay, at the price of a second binding per
+  followed task in the API and of the consumers still telling the two apart; not now.
 
 ## Requirements
 
@@ -54,24 +70,60 @@ can't express: how messages move, when they are acknowledged, how they may chang
   |---|---|---|
   | `factory.commands` | durable classic queue | commands, API to orchestrator |
   | `factory.jobs.<pool>` | durable classic queue, one per pool (`default` first) | job specs, orchestrator to workers |
-  | `factory.results` | durable classic queue | `started`, `heartbeat`, `finished`, `failed`, workers to orchestrator |
+  | `factory.results` | durable classic queue | `started`, `heartbeat`, `finished`, `failed`, workers to orchestrator, through `factory.results-in` |
+  | `factory.results-in` | durable fanout exchange, bound to `factory.results` and nothing else | what a worker publishes its results to (D11) |
   | `factory.events` | durable topic exchange | events, workers and orchestrator to each API instance's own queue |
   | `factory.dlx`, `factory.dead-letters` | durable fanout exchange, durable classic queue | messages no consumer could take |
 
   The functions in `contracts.py` build the names (`jobs_queue`, `job_event_key`, `task_status_key`).
 - **R2** Every durable queue but `factory.dead-letters` is declared with `DURABLE_QUEUE_ARGUMENTS`: classic, dead-lettering
   to `factory.dlx`, with no TTL and no length limit.
-- **R3** Every component declares, at start, the queues and exchanges it uses, and also `factory.dlx` and
+- **R3** The orchestrator and the API declare, at start, the queues and exchanges they use, and also `factory.dlx` and
   `factory.dead-letters` bound to it. Declaring is idempotent; different arguments fail loudly, and that failure is
-  wanted.
+  wanted. A worker declares only its own status queue ([worker](worker.md) R30): it looks up its pool's jobs queue and
+  `factory.results-in`, and a missing one fails its start ([worker](worker.md) R2). So a pool has workers only once the
+  orchestrator declares its queue: `default`, until M6.
 - **R4** Routing keys on `factory.events`: a worker publishes a job's events under `task.<task id>.job.<job id>.<kind>`;
   the orchestrator publishes a task's status events, `task_status` and `job_status`, under `task.<task id>.status`. A
   client that follows a task binds `task.<task id>.#`; from M3 a worker binds its own task's `task.<task id>.status`,
   for a cancel ([worker](worker.md) R30).
+- **R4a** A status event counts only when its AMQP `user_id` is `ORCHESTRATOR_USER`, `admin`, the account the orchestrator
+  connects with, which it checks at its start (D12). The orchestrator sets `user_id` on every status event; the API and
+  the worker drop a `task_status` or `job_status` without it and log that ([api](api.md) R20, [worker](worker.md) R30).
+  So the stamp proves that the sender holds the admin password, which no job does (R5a): the API, the starter and
+  rabbitscout hold it too, and of those only the orchestrator publishes a status.
 - **R5** S3: the bucket named by `FACTORY_S3_BUCKET` (eu-central-1). The keys are `sessions/<session id>.jsonl`,
   `sessions/<session id>/…` and `artifacts/<task id>/<job id>/<name>`, built by `session_key`, `session_dir_prefix` and
   `artifact_key`. `project_dir_name` gives the directory under `~/.claude/projects/` that a session started in a
   working directory belongs to.
+- **R5a** The broker's accounts. `admin` is for the API, the orchestrator, the starter and rabbitscout; its password comes
+  from `docker/.env` ([RUNTIME.md](../RUNTIME.md)) and never from `.env.docker`, which every job gets. It is the Erlang
+  cookie too: RabbitMQ's distribution port answers on `workers`, and the cookie it generates is short. `factory-worker`
+  is for the workers: no tags, so it can't log in to the management API, made by the starter ([starter](starter.md) R9a).
+  Its password in the Compose file is no secret: a job can read it, and the permissions are what limit it. Those are
+  `WORKER_*` in `contracts.py`:
+  - configure: queues and exchanges named `factory.worker.*`, for its status queue ([worker](worker.md) D23);
+  - write: `factory.results-in`, `factory.events` and `factory.worker.*`, for results, events and binding that queue;
+  - read: the jobs queues, `factory.events` and `factory.worker.*`;
+  - topic permissions on `factory.events`: publishing R4's job event keys, and binding R4's status keys, so that
+    `task.<task id>.#` is the API's alone. The binding limit holds; the publishing limit only stops the direct way (D12),
+    and R4a is what stops a forged status.
+
+  What that leaves a job holding the login, shown on a real broker in I2:
+  - it can take or purge queued jobs;
+  - it can send a result or a job event for a task or job whose IDs it knows, which a stream shows;
+  - it can follow the status of a task whose ID it knows, questions included, and a queued job shows a task's ID;
+  - it can replay such a status later, unchanged and still stamped, by dead-lettering it back onto `factory.events`, so
+    followers can see an old state; a `cancelled` exists only for a task that is over, so this can't stop a job;
+  - it can leave behind what nothing removes: queues and exchanges named `factory.worker.*`, durable ones too, which could
+    fill the broker's disk, and bindings between the factory's exchanges (`factory.events` into `factory.results-in`
+    fills `factory.dead-letters`);
+  - it can read RabbitMQ's metrics on port 15692, which has no login: queue names and depths;
+  - it can load the factory: the account has no limit on connections or messages, and each forged status the API drops
+    writes a log line. The account limits what a job may do, not how much of it.
+
+  It can't put anything on `factory.commands` or a jobs queue, make up a status that counts, read another queue or a
+  job's events, or delete the factory's queues.
 
 ### Messages
 
@@ -129,9 +181,19 @@ can't express: how messages move, when they are acknowledged, how they may chang
 ## Acceptance
 
 - **A1** (CI) `tests/test_factory_contracts.py`: the models' rules, the names, the queue arguments, the AMQP properties,
-  the S3 keys, the session directory names, and the committed schemas equal the generated ones.
+  the S3 keys, the session directory names, the worker's patterns against the real names (R5a), and the committed
+  schemas equal the generated ones. The API's, the worker's and the orchestrator's tests show R4a.
 - **A2** (CI, M1) The worker's tests show R11 and R12 with a stubbed broker.
 - **I1** (M1) A job spec with `version` 2 lands in `factory.dead-letters`.
+- **I2** R5a on a real RabbitMQ 4.4, by hand, recorded in the MR's description: the account refused for the default
+  exchange, `amq.direct`, `amq.topic`, a task status, the binding keys `#`, `task.#` and `task.<id>.job.#`, reading the
+  commands, results and dead-letter queues, deleting queues, declaring outside its prefix, a dead-letter or alternate
+  route to the default exchange or `amq.direct`, binding `factory.commands`, reading `task.#` through an exchange of its
+  own, `user_id` set to `admin`, and the management API; and `AmqpBroker`'s whole path working, also after a broker
+  restart, with `admin` unaffected by the worker's topic permissions. A forged status through an exchange of its own
+  does arrive, without `admin`'s `user_id` (D12), and a genuine one replayed by dead-lettering arrives with it. The
+  same refusals hold over AMQP 1.0, which the port serves too: nothing reached `factory.commands` or a jobs queue, and
+  the broker refused `user_id` and the reads.
 
 ## Stops
 

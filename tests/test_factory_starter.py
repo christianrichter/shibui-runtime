@@ -20,6 +20,7 @@ import yaml
 
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.management import ManagementClient
+from shibui_runtime.factory.management import split_credentials
 from shibui_runtime.factory.starter.docker import Container
 from shibui_runtime.factory.starter.docker import DockerCli
 from shibui_runtime.factory.starter.docker import config_command
@@ -30,6 +31,7 @@ from shibui_runtime.factory.starter.main import Starter
 
 ROOT = Path(__file__).resolve().parents[1]
 NOW = datetime(2026, 11, 2, 12, 0, tzinfo=UTC)
+WORKER_CREDENTIALS = ('factory-worker', 'its-password')
 COMPOSE_FILE = '/home/richter/work/shibui/runtime/docker/docker-compose.yml'
 
 
@@ -81,18 +83,30 @@ class Harness:
     def __init__(self, ready: int | None = 0, *, max_containers: int = 3, deadline_s: float = 16_200) -> None:
         self.ready = ready  # None: the queue doesn't exist
         self.down = False
+        self.puts_fail = False
+        self.puts: list[tuple[str, dict[str, Any]]] = []
         self.docker = FakeDocker()
         self.clock = Clock()
 
         def handler(request: httpx.Request) -> httpx.Response:
             if self.down:
                 raise httpx.ConnectError('refused', request=request)
+            if request.method == 'PUT':
+                if self.puts_fail:
+                    return httpx.Response(500)
+                self.puts.append((request.url.raw_path.decode(), json.loads(request.content)))
+                return httpx.Response(204)
             assert request.url.raw_path.decode() == f'/api/queues/%2F/{c.jobs_queue()}'
             if self.ready is None:
                 return httpx.Response(404)
             return httpx.Response(200, json={'messages_ready': self.ready, 'messages_unacknowledged': 0})
 
-        config = Config('http://admin:admin@rabbitmq:15672', max_containers=max_containers, deadline_s=deadline_s)
+        config = Config(
+            'http://admin:admin@rabbitmq:15672',
+            WORKER_CREDENTIALS,
+            max_containers=max_containers,
+            deadline_s=deadline_s,
+        )
         self.starter = Starter(
             config,
             self.docker,
@@ -287,14 +301,18 @@ def test_the_configuration_from_the_environment() -> None:
     config = Config.from_env(
         {
             'RABBITMQ_MANAGEMENT_URL': 'http://admin:admin@rabbitmq:15672',
+            'FACTORY_WORKER_AMQP_URL': 'amqp://factory-worker:its-password@rabbitmq/',
             'FACTORY_STARTER_MAX_CONTAINERS': '5',
             'FACTORY_STARTER_DEADLINE_S': '60',
         }
     )
     assert (config.max_containers, config.deadline_s, config.poll_s, config.pool) == (5, 60, 2, 'default')
     assert config.compose_file == COMPOSE_FILE
-    with pytest.raises(SystemExit):
-        Config.from_env({})
+    assert config.worker_credentials == WORKER_CREDENTIALS
+    management = {'RABBITMQ_MANAGEMENT_URL': 'http://admin:admin@rabbitmq:15672'}
+    for env in ({}, management, {**management, 'FACTORY_WORKER_AMQP_URL': 'amqp://rabbitmq/'}):
+        with pytest.raises(SystemExit):
+            Config.from_env(env)
 
 
 def compose() -> dict[str, Any]:
@@ -323,6 +341,39 @@ def test_the_worker_service() -> None:
     assert not any('DATABASE_URL' in item for item in worker['environment'])  # worker R25
     assert worker['entrypoint'] == ['python3', '-m', 'shibui_runtime.factory.worker']
     assert worker['init'] is True
+
+
+def test_the_workers_reach_the_broker_and_nothing_else_of_the_factory() -> None:
+    """Contracts R5a, worker R24."""
+    file = compose()
+    assert file['networks'] == {'workers': {'name': 'factory-workers'}}
+    on_workers = [name for name, s in file['services'].items() if 'workers' in s.get('networks', [])]
+    assert on_workers == ['rabbitmq', 'factory-worker']
+    assert file['services']['factory-worker']['networks'] == ['workers']
+    assert file['services']['rabbitmq']['networks'] == ['default', 'workers']
+
+
+def test_the_worker_has_its_own_account_and_no_admin_password() -> None:
+    """Contracts R5a: the same account in the worker's URL and in the starter's, and the admin password only from
+    docker/.env, which no image and no job gets."""
+    services = compose()['services']
+    worker = dict(item.split('=', 1) for item in services['factory-worker']['environment'])
+    starter = dict(item.split('=', 1) for item in services['starter']['environment'])
+    assert worker['AMQP_URL'] == starter['FACTORY_WORKER_AMQP_URL'] == 'amqp://factory-worker:factory-worker@rabbitmq/'
+    assert 'FACTORY_RABBITMQ_PASSWORD' not in str(services['factory-worker'])
+    text = (ROOT / 'docker' / 'docker-compose.yml').read_text()
+    assert 'admin:admin' not in text
+    assert 'RABBITMQ_DEFAULT_PASS=${FACTORY_RABBITMQ_PASSWORD:?' in text
+    assert 'docker/.env*' in (ROOT / '.dockerignore').read_text().splitlines()
+
+
+def test_a_job_can_not_sniff_a_worker_or_guess_the_brokers_cookie() -> None:
+    """Worker R24, contracts R5a: jobs share a bridge and have sudo, and the broker's distribution port is on it."""
+    services = compose()['services']
+    assert services['factory-worker']['cap_drop'] == ['NET_RAW']
+    broker = dict(item.split('=', 1) for item in services['rabbitmq']['environment'])
+    for name in ('RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS', 'RABBITMQ_CTL_ERL_ARGS'):
+        assert broker[name].startswith('-setcookie ${FACTORY_RABBITMQ_PASSWORD:?')
 
 
 def test_the_image_has_the_docker_cli_and_its_compose_plugin() -> None:
@@ -574,3 +625,85 @@ async def test_a_docker_call_that_hangs_is_cut_off(stub: StubDocker) -> None:
     with pytest.raises(RuntimeError, match='did not return within'):
         await cli.stop('id-factory-worker-a')
     assert time.monotonic() - started < 10
+
+
+# --- A5: the workers' broker account (R9a) ---
+
+
+async def test_the_account_is_made_before_every_launch() -> None:
+    h = Harness(1)
+    assert await h.poll() == 1
+    expected = [
+        ('/api/users/factory-worker', {'password': 'its-password', 'tags': ''}),
+        (
+            '/api/topic-permissions/%2F/factory-worker',
+            {'exchange': c.EVENTS_EXCHANGE, 'write': c.WORKER_TOPIC_WRITE, 'read': c.WORKER_TOPIC_READ},
+        ),
+        (  # last: an account with vhost permissions and no topic permissions may use every routing key
+            '/api/permissions/%2F/factory-worker',
+            {'configure': c.WORKER_CONFIGURE, 'write': c.WORKER_WRITE, 'read': c.WORKER_READ},
+        ),
+    ]
+    assert h.puts == expected
+    assert h.launched()
+    h.clock.t += 61
+    assert await h.poll() == 1
+    assert h.puts == expected * 2
+
+
+async def test_no_job_no_account() -> None:
+    h = Harness(0)
+    assert await h.poll() == 0
+    assert h.puts == []
+
+
+async def test_a_failure_starts_nothing_and_is_asked_again(caplog: pytest.LogCaptureFixture) -> None:
+    h = Harness(1)
+    h.puts_fail = True
+    with caplog.at_level('WARNING'):
+        assert await h.poll() == 0
+    assert 'the worker account' in caplog.text
+    assert h.launched() == []
+    h.puts_fail = False
+    assert await h.poll() == 1
+    assert len(h.puts) == 3
+
+
+async def test_an_exit_with_3_during_the_accounts_calls_still_pauses(monkeypatch: pytest.MonkeyPatch) -> None:
+    """R6: the calls are the one wait between the pause's check and the launches."""
+    h = Harness(1)
+
+    async def exits_meanwhile(*_: Any) -> None:
+        h.starter.paused_until = h.clock() + 60
+
+    monkeypatch.setattr(h.starter.management, 'ensure_worker_user', exits_meanwhile)
+    assert await h.poll() == 0
+    assert h.launched() == []
+
+
+@pytest.mark.parametrize('password', ['s3cret#rest', '123#rest', 's3cret/rest', 's3cret?rest'])
+def test_a_url_with_a_bad_password_fails_without_quoting_it(password: str) -> None:
+    """A `#`, `/` or `?` ends the URL's authority, so `urlsplit` would read the password's start as a port, and quote it
+    in its error, or as part of a URL "without its credentials"."""
+    with pytest.raises(ValueError, match='unencoded') as caught:
+        split_credentials(f'amqp://admin:{password}@rabbitmq/')
+    assert password[:3] not in str(caught.value)
+
+
+def test_the_workers_credentials_are_decoded_as_its_client_decodes_them() -> None:
+    """The worker logs in with the decoded password: the account has to have that one."""
+    env = {
+        'RABBITMQ_MANAGEMENT_URL': 'http://admin:admin@rabbitmq:15672',
+        'FACTORY_WORKER_AMQP_URL': 'amqp://factory-worker:p%40ss@rabbitmq/',
+    }
+    assert Config.from_env(env).worker_credentials == ('factory-worker', 'p@ss')
+
+
+@pytest.mark.parametrize(
+    'url', ['amqp://factory-worker@rabbitmq/', 'amqp://monitor:other@rabbitmq/', 'amqp://admin:other@rabbitmq/']
+)
+def test_a_worker_url_without_a_password_or_with_a_privileged_user_is_refused(url: str) -> None:
+    """R9a overwrites the user it names, so the management API's or the orchestrator's would lose its rights."""
+    env = {'RABBITMQ_MANAGEMENT_URL': 'http://monitor:x@rabbitmq:15672', 'FACTORY_WORKER_AMQP_URL': url}
+    with pytest.raises(SystemExit):
+        Config.from_env(env)

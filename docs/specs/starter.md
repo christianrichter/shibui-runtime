@@ -1,7 +1,7 @@
 # Starter
 
 - **Milestone:** M2, Linear GAM-213. On k8s (M5) a KEDA ScaledJob takes its place.
-- **Status:** implemented, Nov 2 2026 (!66; R11's Docker CLI, I1 to I4 and O1 with !67).
+- **Status:** implemented, Nov 2 2026 (!66; R11's Docker CLI, I1 to I4 and O1 with !67); D7 and R9a Nov 5 2026.
 - **Code:** `src/shibui_runtime/factory/starter/` (`python -m shibui_runtime.factory.starter`), and the
   RabbitMQ management API client it shares with the [API](api.md). The worker it starts: [worker.md](worker.md).
 
@@ -39,19 +39,23 @@ only counts: each worker takes its message itself (DESIGN.md "Starter").
   the workers the starter started): they came through its `docker compose run` client, which went when the starter's
   container stopped (I2), and the starter doesn't follow a container's logs (taken while implementing, by the
   implementing session, Nov 2 2026).
+- **D7** The starter makes the workers' broker account (R9a), through the management API it already uses (Christian,
+  Nov 5 2026). It runs before every worker, and a new volume and an existing one take the same path, with no step by
+  hand.
 
 ## Requirements
 
 - **R1** `python -m shibui_runtime.factory.starter`, configured by `RABBITMQ_MANAGEMENT_URL`, `FACTORY_POOL` (default
   `default`), `FACTORY_STARTER_MAX_CONTAINERS` (default 3), `FACTORY_STARTER_DEADLINE_S` (default 16,200),
-  `FACTORY_STARTER_POLL_S` (default 2) and `FACTORY_COMPOSE_FILE` (the compose file's host path, default
-  `/home/richter/work/shibui/runtime/docker/docker-compose.yml`).
+  `FACTORY_STARTER_POLL_S` (default 2), `FACTORY_COMPOSE_FILE` (the compose file's host path, default
+  `/home/richter/work/shibui/runtime/docker/docker-compose.yml`) and `FACTORY_WORKER_AMQP_URL` (the workers' `AMQP_URL`,
+  for R9a; required, with a user).
 - **R2** At each poll it reads the jobs queue's `messages_ready` from RabbitMQ's management API. A queue that doesn't
   exist counts 0; a management API that doesn't answer starts nothing, is logged, and is asked again at the next poll.
 - **R3** The workers it counts are the running containers of the Compose service `factory-worker` of the project Compose
   names for the compose file, as it names each `docker compose run`'s (`factory`, [api](api.md) D13), asked with `docker
-  compose config` without the services' env files (`.env.docker`; the project's `.env`, if there is one, is read, as
-  `run` reads it) and kept once Compose has named it. The workers are found by Compose's labels, whoever started them;
+  compose config` without the services' env files (`.env.docker`; the project's `.env`, `docker/.env`, is read, as
+  `run` reads it, and both fail without it) and kept once Compose has named it. The workers are found by Compose's labels, whoever started them;
   the starting ones are those it started itself less than 60 seconds ago whose `docker compose run` hasn't returned (D3:
   a worker that has exited no longer waits for a message). It starts `min(ready − starting, max − running)` containers,
   or none when that is below 1. A `docker compose config` that fails or names no project, or a listing that fails,
@@ -72,11 +76,20 @@ only counts: each worker takes its message itself (DESIGN.md "Starter").
   R3's labels: it counts them, and applies R7 from their containers' start times. An exited worker container it finds
   is removed.
 - **R9** It uses Docker and the management API, and neither AMQP nor the database, so it declares nothing (contracts R3
-  is for the components that use the broker; the orchestrator and the workers declare the jobs queue).
+  is for the components that use the broker; the orchestrator declares the jobs queue).
+- **R9a** Before it starts a worker, it makes sure the workers' account exists ([contracts](contracts.md) R5a), by three
+  idempotent `PUT`s to the management API: the user and password of `FACTORY_WORKER_AMQP_URL`, without tags; its
+  permissions; its topic permissions on `factory.events`. It does so before every launch, so a broker replaced under it
+  has the account at the next one; a worker running through that replacement is refused at its reconnect. A failure
+  starts nothing, is logged, and is tried at the next poll. R6's pause is checked again after these calls, the only wait
+  between that check and the launches. RabbitMQ answers 400 to topic permissions on an exchange that doesn't exist,
+  which a waiting job rules out: the orchestrator declared `factory.events` before it published the job. The URL has to
+  name a password, and a user other than the management API's and the orchestrator's, whose rights R9a would overwrite.
 - **R10** The Compose service `starter`: the runtime image with the entrypoint `python3 -m
   shibui_runtime.factory.starter`, `init: true`, `restart: unless-stopped`, started once `rabbitmq` is healthy; the
   Docker socket mounted, and the socket's group added (`group_add`, from `DOCKER_GID`, default 987, the docker group
-  on tp2); the checkout's `docker/` directory and `.env.docker` mounted read-only at their host paths (D1). No other
+  on tp2); the checkout's `docker/` directory, `docker/.env` with it, and `.env.docker` mounted read-only at their host
+  paths (D1). No other
   service gets the socket. The service `factory-worker` (worker R24) gets the Compose profile `worker` (D4).
 - **R11** The image (worker R23) adds the Docker CLI and the compose plugin from Docker's apt repository
   (`docker-ce-cli`, `docker-compose-plugin`). A worker has the CLI but no socket.
@@ -104,7 +117,11 @@ Offline, in CI, with a fake Docker and a stubbed management API:
 - **A4** R4's command line, exactly; R3's project from `docker compose config`, kept once Compose has named it; a
   failure or an answer without a name raised, nothing kept; a failing listing starts nothing and is logged. The Compose
   file (a test reads `docker/docker-compose.yml`): only `starter` mounts the socket; `factory-worker` has the profile
-  `worker`, no socket and no `DATABASE_URL` (worker R25).
+  `worker`, no socket and no `DATABASE_URL` (worker R25); only `factory-worker` and `rabbitmq` are on `workers`, the
+  worker's URL equals the starter's, and the worker holds no admin password ([contracts](contracts.md) R5a).
+- **A5** R9a: the account's three `PUT`s before every launch; none without a job to start; a failure starts nothing and
+  is tried again; an exit with 3 during the calls still pauses; the URL's credentials decoded, and refused without a
+  password or with a privileged user.
 
 Integration runs with Haiku, in Compose:
 

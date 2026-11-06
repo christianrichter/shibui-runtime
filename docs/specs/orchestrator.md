@@ -4,7 +4,7 @@
   the cancel of a running job, the workspace pin), GAM-214.
 - **Status:** implemented: M2's part Nov 2 2026; M3's (D12 on, R24 on, the requirements marked "M3") Nov 3 2026; D30,
   D31 and a job rendered with its decision's trigger (R33) Nov 4 2026; its hand run with plan's resume after a reply
-  was shown in task 85a45370, Nov 5 2026 (the evidence in [playbooks](playbooks.md)' status).
+  was shown in task 85a45370, Nov 5 2026 (the evidence in [playbooks](playbooks.md)' status); R1's additions Nov 5 2026.
 - **Code:** `src/shibui_runtime/factory/orchestrator/` (`python -m shibui_runtime.factory.orchestrator`), and from M3
   `src/shibui_runtime/factory/router/` (the router's call, its prompt's frame, the guards; shared with `srt replay`).
   The store: [store.md](store.md); the contracts: [contracts.md](contracts.md); the worker: [worker.md](worker.md); the
@@ -218,9 +218,10 @@ M3's decisions:
 
 ### Start
 
-- **R1** `python -m shibui_runtime.factory.orchestrator`, configured by `DATABASE_URL`, `AMQP_URL` and
-  `FACTORY_SWEEP_S` (default 30). At start: the store's migrations ([store](store.md) R4); it declares
-  `factory.commands`, `factory.results`, `factory.jobs.default`, `factory.events` and the dead letters (contracts R3);
+- **R1** `python -m shibui_runtime.factory.orchestrator`, configured by `DATABASE_URL`, `AMQP_URL` (its user is
+  `ORCHESTRATOR_USER`, contracts R4a) and `FACTORY_SWEEP_S` (default 30). At start: the store's migrations ([store](store.md) R4); it declares
+  `factory.commands`, `factory.results` with `factory.results-in` bound to it, `factory.jobs.default`, `factory.events`
+  and the dead letters (contracts R3);
   it gives every `running` job a fresh lease, now plus 5 × its `heartbeat_s` (D8); it publishes the jobs not yet
   published (R21); then it consumes `factory.commands` and `factory.results`, each with a prefetch of 1. M3: also
   `FACTORY_PLAYBOOKS_DIR` (the playbooks, loaded and checked before anything else, [playbooks](playbooks.md) R5),

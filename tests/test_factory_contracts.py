@@ -1,5 +1,6 @@
 """The factory's contracts (docs/specs/contracts.md): validation rules, names, and the generated schemas."""
 
+import re
 from datetime import UTC
 from datetime import datetime
 from pathlib import Path
@@ -231,6 +232,51 @@ def test_s3_keys() -> None:
     for bad in ('', '/etc/passwd', '../x', 'a/../b'):
         with pytest.raises(ValueError, match='artifact'):
             c.artifact_key(task, job_id, bad)
+
+
+@pytest.mark.parametrize(
+    'name',
+    [
+        c.COMMANDS_QUEUE,
+        c.RESULTS_QUEUE,
+        c.DEAD_LETTER_QUEUE,
+        c.DEAD_LETTER_EXCHANGE,
+        'amq.default',  # RabbitMQ's name for the default exchange: a write there reaches every queue
+        'amq.topic',
+    ],
+)
+def test_the_worker_account_can_not_touch(name: str) -> None:
+    """Contracts R5a."""
+    for pattern in (c.WORKER_CONFIGURE, c.WORKER_WRITE, c.WORKER_READ):
+        assert not re.search(pattern, name), (pattern, name)
+
+
+def test_the_worker_account_can_do_its_job() -> None:
+    """Contracts R5a, worker R30: what `AmqpBroker` does, and no more."""
+    status_queue = 'factory.worker.0a1b2c3d.0a1b2c3d'  # worker D23
+    assert re.search(c.WORKER_CONFIGURE, status_queue)
+    assert re.search(c.WORKER_WRITE, status_queue)  # binding it
+    assert re.search(c.WORKER_READ, status_queue)
+    for name in (c.jobs_queue(), c.jobs_queue('5950x'), c.RESULTS_EXCHANGE, c.EVENTS_EXCHANGE):
+        assert not re.search(c.WORKER_CONFIGURE, name), name
+    assert re.search(c.WORKER_READ, c.jobs_queue())
+    assert not re.search(c.WORKER_WRITE, c.jobs_queue())
+    assert re.search(c.WORKER_WRITE, c.RESULTS_EXCHANGE)
+    assert not re.search(c.WORKER_READ, c.RESULTS_EXCHANGE)
+    assert re.search(c.WORKER_WRITE, c.EVENTS_EXCHANGE)
+    assert re.search(c.WORKER_READ, c.EVENTS_EXCHANGE)
+
+
+def test_the_worker_account_on_the_events_exchange() -> None:
+    """Contracts R4, R5a: job keys to publish and status keys to bind, and nothing broader. R4a stops a status that
+    gets onto the exchange another way."""
+    task, job_id = uuid4(), uuid4()
+    for kind in ('thinking', 'text', 'tool_use', 'result_delta'):
+        assert re.search(c.WORKER_TOPIC_WRITE, c.job_event_key(task, job_id, kind)), kind
+    assert not re.search(c.WORKER_TOPIC_WRITE, c.task_status_key(task))
+    assert re.search(c.WORKER_TOPIC_READ, c.task_status_key(task))
+    for key in ('#', 'task.#', f'task.{task}.#', 'task.*.status', c.job_event_key(task, job_id, 'text')):
+        assert not re.search(c.WORKER_TOPIC_READ, key), key
 
 
 def test_project_dir_name_matches_claude_code() -> None:

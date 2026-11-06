@@ -9,9 +9,13 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping
 from collections.abc import Sequence
+from datetime import UTC
+from datetime import datetime
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock
+from unittest.mock import MagicMock
 from uuid import UUID
 from uuid import uuid4
 
@@ -20,6 +24,7 @@ import pytest
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.orchestrator.core import trigger_kind
 from shibui_runtime.factory.orchestrator.core import user_words
+from shibui_runtime.factory.orchestrator.main import AmqpPublisher
 from shibui_runtime.factory.orchestrator.main import Config
 from shibui_runtime.factory.orchestrator.main import credentials
 from shibui_runtime.factory.orchestrator.main import run
@@ -1182,7 +1187,11 @@ async def test_pin_master_fails_cleanly() -> None:
 
 def test_the_configuration(tmp_path: Path) -> None:
     """R1, R40: FACTORY_ENV_FILE is required, FACTORY_WORKSPACE_RULES a relative path, the defaults as R1 names."""
-    base = {'DATABASE_URL': 'postgresql://x', 'AMQP_URL': 'amqp://x', 'FACTORY_ENV_FILE': str(tmp_path / 'env')}
+    base = {
+        'DATABASE_URL': 'postgresql://x',
+        'AMQP_URL': 'amqp://admin:x@x/',
+        'FACTORY_ENV_FILE': str(tmp_path / 'env'),
+    }
     config = Config.from_env(base)
     assert (config.workspace_rules, config.linear_keys, config.router_timeout_s, config.sweep_s) == (
         None,
@@ -1203,7 +1212,7 @@ def test_the_configuration(tmp_path: Path) -> None:
 def test_only_the_two_credentials_are_read_and_neither_logged(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     env = tmp_path / '.env.docker'
     env.write_text('GITHUB_TOKEN=gh-1\nGITLAB_TOKEN=gl-2\nCLAUDE_CODE_OAUTH_TOKEN=oa-3\nX_BEARER_TOKEN=x-4\n')
-    base = {'DATABASE_URL': 'postgresql://x', 'AMQP_URL': 'amqp://x', 'FACTORY_ENV_FILE': str(env)}
+    base = {'DATABASE_URL': 'postgresql://x', 'AMQP_URL': 'amqp://admin:x@x/', 'FACTORY_ENV_FILE': str(env)}
     caplog.set_level(logging.DEBUG)
     assert credentials(Config.from_env(base)) == {'CLAUDE_CODE_OAUTH_TOKEN': 'oa-3'}
     pinned = Config.from_env(base | {'FACTORY_WORKSPACE_RULES': 'rules/a.md'})
@@ -1225,7 +1234,7 @@ async def test_a_playbook_that_fails_its_checks_stops_the_start(tmp_path: Path) 
     (bad / 'playbook.md').write_text('no front matter\n')
     env = {
         'DATABASE_URL': 'postgresql://nowhere',
-        'AMQP_URL': 'amqp://nowhere',
+        'AMQP_URL': 'amqp://admin:x@nowhere/',
         'FACTORY_ENV_FILE': str(tmp_path / 'env'),
         'FACTORY_PLAYBOOKS_DIR': str(tmp_path / 'playbooks'),
     }
@@ -1286,3 +1295,21 @@ async def test_a_first_job_that_doesnt_render_waits(world: World) -> None:
     await world.reply(task.id, 'Then fail.')
     assert (await world.task(task.id)).state == 'failed'
     assert world.router.inputs()[-1]['history'] == []
+
+
+@pytest.mark.parametrize('url', ['amqp://nouser/', 'amqp://factory-worker:x@rabbitmq/'])
+def test_another_broker_user_is_refused_at_the_start(url: str) -> None:
+    """Contracts R4a: the broker would refuse every status event's `user_id`, and followers would see none."""
+    env = {'DATABASE_URL': 'postgresql://x', 'AMQP_URL': url, 'FACTORY_ENV_FILE': '/x'}
+    with pytest.raises(SystemExit, match='AMQP_URL must name the user admin'):
+        Config.from_env(env)
+
+
+async def test_every_status_event_carries_the_orchestrators_stamp() -> None:
+    """Contracts R4a: without it the API and the workers drop the event."""
+    publisher = AmqpPublisher.__new__(AmqpPublisher)
+    publisher._events = MagicMock(publish=AsyncMock())
+    event = c.TaskStatus(task_id=uuid4(), seq=0, sent_at=datetime.now(UTC), state='cancelled')
+    await publisher.publish_event(event, c.task_status_key(event.task_id))
+    message = publisher._events.publish.call_args.args[0]
+    assert message.user_id == c.ORCHESTRATOR_USER

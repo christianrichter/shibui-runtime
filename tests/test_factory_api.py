@@ -9,6 +9,8 @@ import signal
 import sys
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock
+from unittest.mock import MagicMock
 from uuid import UUID
 from uuid import uuid4
 
@@ -406,6 +408,15 @@ def task_status(task_id: UUID, seq: int, state: c.TaskState = 'done') -> bytes:
     return c.TaskStatus(task_id=task_id, seq=seq, sent_at=c.datetime.now(), state=state).model_dump_json().encode()
 
 
+def job_status(task_id: UUID, seq: int) -> bytes:
+    job_id = uuid4()
+    return (
+        c.JobStatus(task_id=task_id, seq=seq, sent_at=c.datetime.now(), job_id=job_id, attempt=1, state='running')
+        .model_dump_json()
+        .encode()
+    )
+
+
 async def wait_for(condition: Any, timeout_s: float = 3.0) -> None:
     for _ in range(int(timeout_s / 0.01)):
         if condition():
@@ -429,10 +440,13 @@ async def test_two_streams_of_one_task(api: Api) -> None:
                 two = Events(second.aiter_lines())
                 assert (await two.next())[0] == 'state'
                 assert api.log.count(f'bind {task_id}') == 1  # one binding per task
-                api.hub.dispatch(text_delta(task_id, 0))
-                api.hub.dispatch(b'{"kind": "text"}')  # R20: dropped
-                api.hub.dispatch(text_delta(uuid4(), 0))  # another task's
-                api.hub.dispatch(task_status(task_id, 3))
+                api.hub.dispatch(text_delta(task_id, 0), None)
+                api.hub.dispatch(b'{"kind": "text"}', None)  # R20: dropped
+                api.hub.dispatch(text_delta(uuid4(), 0), None)  # another task's
+                api.hub.dispatch(task_status(task_id, 2), None)  # contracts R4a: no sender, dropped
+                api.hub.dispatch(task_status(task_id, 2), 'factory-worker')  # another sender, dropped
+                api.hub.dispatch(job_status(task_id, 2), 'factory-worker')
+                api.hub.dispatch(task_status(task_id, 3), c.ORCHESTRATOR_USER)
                 for events in (one, two):
                     kind, data = await events.next()
                     assert (kind, json.loads(data)['text']) == ('text', 'hi')
@@ -443,7 +457,7 @@ async def test_two_streams_of_one_task(api: Api) -> None:
                 assert (await two.next())[0] == 'state'
             await wait_for(lambda: len(api.hub.streams.get(task_id, ())) == 1)
             assert f'unbind {task_id}' not in api.log
-            api.hub.dispatch(text_delta(task_id, 1, 'still'))
+            api.hub.dispatch(text_delta(task_id, 1, 'still'), None)
             assert json.loads((await one.next())[1])['text'] == 'still'
         await wait_for(lambda: f'unbind {task_id}' in api.log)  # R18: after the task's last stream
         await api.hub.wait_unbound()
@@ -474,7 +488,7 @@ async def test_no_replay_no_ids_and_last_event_id_ignored(api: Api) -> None:
                 async for line in response.aiter_lines():
                     lines.append(line)
                     if line == 'event: state':
-                        api.hub.dispatch(text_delta(task_id, 0))
+                        api.hub.dispatch(text_delta(task_id, 0), None)
                     if line.startswith('data: ') and '"kind":"text"' in line.replace(' ', ''):
                         return
 
@@ -532,6 +546,19 @@ async def test_a_lost_and_restored_broker_connection() -> None:
     assert restored == [True]
 
 
+async def test_the_messages_sender_reaches_the_hub(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Contracts R4a: the wiring. Without the `user_id` every status would be dropped, and followers would see none."""
+    monkeypatch.setattr('shibui_runtime.factory.api.broker.declare_api_topology', AsyncMock())
+    queue = MagicMock(consume=AsyncMock())
+    channel = MagicMock(get_exchange=AsyncMock(), declare_queue=AsyncMock(return_value=queue))
+    broker = AmqpApiBroker(MagicMock(channel=AsyncMock(return_value=channel)))
+    seen: list[tuple[bytes, str | None]] = []
+    broker.on_event = lambda body, sender: seen.append((body, sender))
+    await broker.setup()
+    await queue.consume.call_args.args[0](MagicMock(body=b'x', user_id=c.ORCHESTRATOR_USER))
+    assert seen == [(b'x', c.ORCHESTRATOR_USER)]
+
+
 async def test_an_overflowing_stream_is_cut_off(api: Api) -> None:
     task_id = await api.task()
     async with serve(api.app) as base, httpx.AsyncClient(base_url=base, timeout=5) as client:
@@ -561,7 +588,7 @@ async def test_a_slow_stream_does_not_hold_up_another() -> None:
 
     reader = asyncio.create_task(drain(fast))
     for i in range(STREAM_BUFFER + 10):
-        hub.dispatch(text_delta(task_id, i))
+        hub.dispatch(text_delta(task_id, i), None)
         if i % 100 == 0:
             await asyncio.sleep(0)
     await asyncio.sleep(0.01)

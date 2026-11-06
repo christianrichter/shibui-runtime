@@ -2,7 +2,7 @@
 
 - **Milestone:** M1, Linear GAM-212; M3 (a cancel stops a running job, the workspace rules), GAM-214.
 - **Status:** implemented: M1 Nov 2 2026; M3's part (D20 to D23, R30 to R32 and the entries marked "M3") Nov 3 2026;
-  D24 (`local_state/` in every clone, R9) Nov 5 2026.
+  D24 (`local_state/` in every clone, R9) Nov 5 2026; D25 Nov 5 2026.
 - **Code:** `src/shibui_runtime/factory/worker/` and `src/shibui_runtime/factory/topology.py` (contracts R1 to R3's
   declarations, shared with the API and the orchestrator). Contracts: [contracts.md](contracts.md).
 
@@ -58,8 +58,8 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   ref) don't get the worker's own credentials in their environment: it is the worker's without `ANTHROPIC_API_KEY`,
   `AMQP_URL` and every `AWS_*` and `FACTORY_*` variable, so nothing in a job picks them up by itself (an `aws` call, an
   SDK that reads `AWS_*`). It is no boundary: the job's commands run as the worker's user, so a tool that reads the
-  worker's `/proc/<pid>/environ` gets them, and with them could publish to the broker or overwrite objects in the
-  bucket (DESIGN.md "Security"). That risk is accepted for now; running the job's commands as a second user would close
+  worker's `/proc/<pid>/environ` gets them, and with them could do what the worker's broker account allows
+  ([contracts](contracts.md) R5a) or overwrite objects in the bucket (DESIGN.md "Security"). That risk is accepted for now; running the job's commands as a second user would close
   it. `GITHUB_TOKEN` and `GITLAB_TOKEN` stay, for `gh` and `glab` (taken while implementing, by the implementing
   session, Nov 2 2026; extended to the setup commands in the MR's review, and the risk accepted by Christian, the same
   day).
@@ -100,18 +100,37 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   runtime line 14, gamble line 19, gamble2sql line 25, shibuihq line 30); the worker doesn't check it, the workspace
   rule holds it. D11's "no shared `local_state`" means the host's shared one, which stays absent: an empty directory
   per clone doesn't contradict it.
+- **D25** A job's container reaches the broker and the other running jobs, and nothing else of the factory (Christian,
+  Nov 5 2026). The network
+  `workers` holds `factory-worker` and `rabbitmq`, so the API, which has no authentication ([api](api.md) D2), and the
+  factory's Postgres don't answer, by name or by address, and the broker's admin password is in nothing a job gets
+  ([contracts](contracts.md) R5a). Approvals come only through the API. Before this, on Compose's one network, a
+  throwaway container reached `api:8000`, `postgres:5432` and RabbitMQ as `admin/admin` (found Nov 4 2026 in task
+  80ce1032, measured again Nov 5 2026).
+  - Jobs running at once share `workers`, and a job is root through the image's `sudo`. With `NET_RAW` it could spoof
+    ARP on that bridge and read or forge another worker's plaintext AMQP, past [contracts](contracts.md) R4a, so the
+    service drops it. Accepted: one job can reach a port another has open. Docker's switch for that would cut the
+    broker too, and a network per worker isn't worth it while no job serves anything.
+  - Accepted until M5's NetworkPolicy, with no firewall now, since that takes root rules on tp2 that M5 replaces: a
+    job's traffic leaves through the host, so it reaches the LAN, the tailnet and the host's ports open on all
+    interfaces. Tested Nov 5 2026: port 22 of the tailnet's servers answers, and no peer runs Tailscale SSH, so keys are
+    still needed.
+  - Accepted, since tp2 is a development machine: `gamble-postgres-1` publishes `0.0.0.0:15439` and its login is in
+    gamble's README, so a job can reach the local dev database. Prod's database isn't on tp2.
 
 ## Requirements
 
 ### Start
 
-- **R1** The configuration comes from the environment: `AMQP_URL`, `FACTORY_POOL` (default `default`),
+- **R1** The configuration comes from the environment: `AMQP_URL` (its account, [contracts](contracts.md) R5a),
+  `FACTORY_POOL` (default `default`),
   `FACTORY_S3_BUCKET`, `AWS_REGION` (default `eu-central-1`), AWS credentials (variables, or the pod's identity on
   x500), `GITHUB_TOKEN`, `GITLAB_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `FACTORY_HEARTBEAT_S` (default 60),
   `FACTORY_STOP_GRACE_S` (default 30) and `FACTORY_WORKER_NAME` (default: the host name).
 - **R2** Before it takes a message, the worker checks that every required variable is set and that the S3 bucket
   answers (a `HeadBucket`, which proves the AWS credentials however they are provided), then that `claude --version`
-  answers, that R4's git config is written and that the broker answers. A failure exits with 3 and takes no message.
+  answers, that R4's git config is written and that the broker answers and has its jobs queue, `factory.results-in` and
+  `factory.events` ([contracts](contracts.md) R3). A failure exits with 3 and takes no message.
 - **R3** `ANTHROPIC_API_KEY` is removed from the environment Claude Code runs in: it would take precedence over the OAuth
   token. So are the worker's own credentials (D18).
 - **R4** Git gets credentials for github.com and gitlab.com from `GITHUB_TOKEN` and `GITLAB_TOKEN`, in the container's
@@ -259,7 +278,8 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   `/home/richter/factory/workspace.md` (R31); both are in `.dockerignore`'s allowlist.
 - **R24** The Compose service `factory-worker` runs the runtime image with the entrypoint `python3 -m
   shibui_runtime.factory.worker` (D11), with `init: true` and no volumes. Its environment is
-  `.env.docker` plus the R1 variables. Running it on Kubernetes (tini, a Job) is M5's.
+  `.env.docker` plus the R1 variables. Its only network is `workers`, which it shares with `rabbitmq` and no other
+  service, and it drops `NET_RAW` (D25). Running it on Kubernetes (tini, a Job) is M5's.
 - **R25** The worker never connects to Postgres: its environment has no `DATABASE_URL`.
 
 ### The S3 bucket and the workers' identity
@@ -283,7 +303,8 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
 
 - **R30** The cancel (D20): before it publishes `started` (R7), the worker declares on its connection an exclusive,
   auto-delete queue of its own name (D23), binds it to `factory.events` with `task.<task id>.status` (contracts R4), and
-  consumes it; a reconnect declares and binds it again. A failure to declare or bind is logged, and the job runs
+  consumes it, taking only the orchestrator's events ([contracts](contracts.md) R4a); a reconnect declares and binds it
+  again. A failure to declare or bind is logged, and the job runs
   without its cancel (D23). A message that doesn't validate as the contracts' `Event` is dropped, and so is a
   `TaskStatus` of another task. On a `TaskStatus` whose `state` is `cancelled`:
   - during the preparation (R9 to R13): the setup command that runs is killed with its process group (D19), Claude Code

@@ -24,6 +24,8 @@ make build              # the factory's image, shibui-runtime (needs .env.docker
 
 ## Usage
 
+The first start needs `docker/.env`, the broker's password: [docs/RUNTIME.md](docs/RUNTIME.md) has the command.
+
 ```bash
 docker compose -f docker/docker-compose.yml up -d     # the factory: every service but the worker, which the starter runs
 uv tool install --editable .                          # srt on the host

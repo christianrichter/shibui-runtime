@@ -75,7 +75,7 @@ async def run_worker(
     try:
         broker = await broker_factory(config)
     except Exception as e:
-        log.error('configuration check failed: the broker does not answer: %r', e)
+        log.error('configuration check failed: the broker does not answer, or lacks what the worker uses: %r', e)
         return EXIT_CONFIG
     try:
         worker = Worker(
