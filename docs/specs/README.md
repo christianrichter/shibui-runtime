@@ -50,7 +50,8 @@ that the `software-change` playbook's `shape` job writes ([playbooks.md](playboo
 | [starter.md](starter.md) | M2, GAM-213 | implemented, Nov 2 2026; D7 and R9a Nov 5 2026 |
 | [clients.md](clients.md) | M2, GAM-213; M3 (playbooks, `srt replay`), GAM-214 | implemented, Nov 2 2026; M3's part Nov 3 2026; the TUI's shutdown and the replay cut Nov 4 2026 |
 | [playbooks.md](playbooks.md) | M3, GAM-214 | implemented, Nov 3 2026; D18 to D27 Nov 4 2026; D28 to D30 Nov 5 2026; D31 to D33 Nov 6 2026; plan's resume after a reply (D18) shown in a hand run Nov 5 2026 |
-| The Linear adapter, x500, the 5950x pool | M4 to M6 | Linear issues only, for now |
+| [linear.md](linear.md) | M4, GAM-203 | agreed, Nov 6 2026 |
+| x500, the 5950x pool | M5, M6 | Linear issues only, for now |
 
 ## Implementing a spec
 
