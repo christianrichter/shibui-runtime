@@ -46,10 +46,16 @@ src/shibui_runtime/       Python package (src-layout, hatchling)
                           (the frame), input.py (R31, the cap), call.py (`claude -p`, R32), guards.py (R33, R36)
     store/                Postgres, the factory's record (docs/specs/store.md)
       migrations/         NNNN_<name>.sql, the tables' one home (R1, R6 to R11): 0001_initial (M2), 0002_router (M3),
-                          0003_own_cost (a job's own cost, D8), 0004_linear_issue (a task's Linear issue, R21)
+                          0003_own_cost (a job's own cost, D8), 0004_linear_issue (a task's Linear issue, R21),
+                          0005_linear (the Linear adapter's record, R22)
       migrate.py          The runner: in order, under an advisory lock, applied files never change (R1 to R4)
       base.py             The rows and the store's interface; NUL replaced before every write (R12a)
       postgres.py         asyncpg and plain SQL (D1); memory.py: the in-memory store the tests use (A3)
+    linear/               The Linear adapter (docs/specs/linear.md), its lower layers so far, which nothing runs yet
+      record/             Its own tables, which only it touches (R38, D14): base.py (the rows, the interface),
+                          memory.py (the in-memory record), postgres.py (over a pool of its own; the store's runner)
+      client.py           Linear's GraphQL API: the token, the calls, R8's and R26's errors, the ID's answer (R24)
+      posts.py            The keyed posts: the ID from the key, R26's hold, R27's cut (R25 to R27)
     orchestrator/         The orchestrator (docs/specs/orchestrator.md): python3 -m ...factory.orchestrator
       core.py             One unit at a time: commands, results, the sweep, the fresh lease (R2 to R22); the
                           decisions under the lock (R30 to R35, R38), the retry (R29)
@@ -84,7 +90,9 @@ tests/                    test_factory_*.py; factory_fakes.py (stub claude, fake
                           orchestrator's tests' world); factory_http.py (uvicorn on 127.0.0.1:0);
                           factory_api_server.py (the API served in a process of its own, stopped with SIGTERM);
                           factory_samples.py (software-change's template result samples); factory_prompts.py
-                          (every rendered prompt's case, fixed IDs, playbooks D34); fixtures/factory/
+                          (every rendered prompt's case, fixed IDs, playbooks D34); factory_linear.py (the fake
+                          Linear on httpx's mock transport, the Linear record's rows); factory_pg.py (the Postgres
+                          test database of the record suites, store I2); fixtures/factory/
 playbooks/                The playbooks (docs/specs/playbooks.md): question, job, software-change, test-flow,
                           test-guards; each playbook.md (front matter, the router's prose) and its templates
 docker/                   Docker support files

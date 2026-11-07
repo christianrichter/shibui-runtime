@@ -5,13 +5,10 @@ also runs on rows as 0002 left them (A5)."""
 from __future__ import annotations
 
 import contextlib
-import os
 import re
 from collections.abc import AsyncIterator
 from datetime import datetime
 from typing import Any
-from urllib.parse import urlsplit
-from urllib.parse import urlunsplit
 from uuid import UUID
 from uuid import uuid4
 
@@ -27,6 +24,7 @@ from shibui_runtime.factory.store.migrate import MigrationError
 from shibui_runtime.factory.store.migrate import migrate
 from shibui_runtime.factory.store.migrate import package_migrations
 from shibui_runtime.factory.store.migrate import wait_for
+from tests.factory_pg import postgres_store
 from tests.factory_rows import I2_JOBS
 from tests.factory_rows import I2_OWN
 from tests.factory_rows import I2_RECORDED
@@ -349,56 +347,7 @@ def test_migration_0004_adds_a_tasks_linear_issue() -> None:
     assert not re.search(r'UPDATE |INSERT |DELETE |DROP |DEFAULT|NOT NULL|CHECK|BEGIN;|COMMIT', '\n'.join(statements))
 
 
-# --- A3: the suite, against the in-memory store and (I2) against Postgres ---
-
-TEST_DATABASE = 'factory_test'
-_prepared = False
-
-
-async def _prepare_test_database(url: str) -> None:
-    """I2: drop and create `factory_test` once, then migrate it with the runner."""
-    global _prepared
-    if _prepared:
-        return
-    import asyncpg
-
-    parts = urlsplit(url)
-    admin = await asyncpg.connect(urlunsplit(parts._replace(path='/postgres')))
-    try:
-        await admin.execute(f'DROP DATABASE IF EXISTS {TEST_DATABASE} WITH (FORCE)')
-        await admin.execute(f'CREATE DATABASE {TEST_DATABASE}')
-    finally:
-        await admin.close()
-    conn = await asyncpg.connect(url)
-    try:
-        await migrate(conn)
-    finally:
-        await conn.close()
-    _prepared = True
-
-
-@contextlib.asynccontextmanager
-async def postgres_store() -> AsyncIterator[Store]:
-    url = os.environ.get('FACTORY_TEST_DATABASE_URL')
-    if not url:
-        pytest.skip('FACTORY_TEST_DATABASE_URL is not set: the Postgres side of the suite runs by hand (store I2)')
-    if urlsplit(url).path.strip('/') != TEST_DATABASE:
-        pytest.fail(f'FACTORY_TEST_DATABASE_URL must name the database {TEST_DATABASE}, never the factory own')
-    import asyncpg
-
-    from shibui_runtime.factory.store.postgres import PgStore
-    from shibui_runtime.factory.store.postgres import init_connection
-
-    await _prepare_test_database(url)
-    conn = await asyncpg.connect(url)
-    await init_connection(conn)
-    outer = conn.transaction()
-    await outer.start()
-    try:
-        yield PgStore(connection=conn)
-    finally:
-        await outer.rollback()  # no test sees another's rows
-        await conn.close()
+# --- A3: the suite, against the in-memory store and (I2) against Postgres (tests/factory_pg.py) ---
 
 
 @pytest.fixture(params=['memory', 'postgres'])
