@@ -1,7 +1,8 @@
 # Linear adapter
 
 - **Milestone:** M4, Linear GAM-203.
-- **Status:** agreed, Nov 6 2026; R39 to R44 (a task's issue, D13) implemented, Nov 6 2026.
+- **Status:** agreed, Nov 6 2026; R39 to R44 (a task's issue, D13) implemented, Nov 6 2026; R24, R25, R27 and R38, and
+  R26's hold, implemented, Nov 7 2026.
 - **Code:** `src/shibui_runtime/factory/linear/` (`python -m shibui_runtime.factory.linear`), the Compose service
   `linear`, migrations `0004` and `0005` of the [store](store.md). It is a client of the [API](api.md). The spike that
   showed what Linear does is recorded on the host (`local_state/linear-spike/FINDINGS.md`); every fact a requirement
@@ -177,7 +178,8 @@ closes the session, where a `thought` would leave it open with nothing to come (
   `FACTORY_LINEAR_POLL_S` seconds a pass (R30); at start and every `FACTORY_LINEAR_SWEEP_S` seconds a sweep (R35). A
   pass or a sweep stops to handle waiting prompts between any two calls, so that a long catch-up doesn't hold back a
   first activity, and every call to Linear or the API times out after 5 seconds, so that a hung one can't either.
-- **R8** A call that fails for now (no answer, a 5xx, a 429, a 401 after a new token, a token request that fails, R24)
+- **R8** A call that fails for now (no answer, a 5xx, a 429 or a GraphQL error whose `extensions.code` is
+  `RATELIMITED`, a 401 after a new token, a token request that fails, R24)
   leaves its prompt unhandled, or its post unposted, and the loop tries again at the next pass. A prompt that fails
   holds back the later prompts of its session, to keep their order, and no other session's; a stop is never held back. A
   database failure is the same for every prompt and post: the loop waits 5 seconds and goes on, as the orchestrator's D9
@@ -527,7 +529,9 @@ against the in-memory record in CI and against Postgres in I1.
   two keys; a post with a GraphQL error tried again after 5 minutes and at a restart, never dropped, the next post going
   out and `seen_seq` held, and posted once it passes; a read's error refusing its prompt; a prompt's own post with such
   an error dropped, the prompt going on; the ID's answer not counted as such an error; a 50,001-character text cut, the
-  chat link last.
+  chat link last. Of these, `seen_seq` held while the next post goes out (R30), a read's error refusing its prompt, and
+  a prompt's own post with such an error dropped, the prompt going on, are tested in the MRs that build the pass and
+  the rules for prompts, over the client, the poster and the fake Linear the others are tested with.
 - **A6** R28 and R29, from a timeline as data: each row of the mapping, from `tests/factory_samples.py`'s results;
   `shape` and `plan` held back until an approval names them, a rejected one never posted, a shape approved after a
   rejection once; a failed job with a line and no comment; two MRs in a session both kept; only the newest question,

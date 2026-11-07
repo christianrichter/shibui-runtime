@@ -1,12 +1,14 @@
 # Store
 
 - **Milestone:** M2, Linear GAM-213; M3 (migration 0002: the router's table, a task's playbook), GAM-214; migration
-  0003 (a job's own cost, D8); M4 (a task's Linear issue, migration 0004, [linear](linear.md) R39).
+  0003 (a job's own cost, D8); M4 (a task's Linear issue, migration 0004, [linear](linear.md) R39; the Linear adapter's
+  record, migration 0005, [linear](linear.md) R38).
 - **Status:** implemented: 0001 Nov 2 2026 (!66), 0002 Nov 3 2026 (!70: D7, R17 to R20), 0003 Nov 4 2026 (!74: D8),
-  0004 Nov 6 2026 (R21).
+  0004 Nov 6 2026 (R21), 0005 Nov 7 2026 (R22).
 - **Code:** `src/shibui_runtime/factory/store/`: the migrations `migrations/NNNN_<name>.sql` (the tables'
   one home), the runner, and the queries the API and the orchestrator share. Who uses it: [api.md](api.md),
-  [orchestrator.md](orchestrator.md). Contracts: [contracts.md](contracts.md).
+  [orchestrator.md](orchestrator.md), and the Linear adapter for the runner and its own tables (R22). Contracts:
+  [contracts.md](contracts.md).
 
 ## The task
 
@@ -28,7 +30,8 @@ express.
   router's `decisions` comes with M3's migration (proposed with this spec; Christian, Nov 2 2026).
 - **D4** The API inserts a new task, a message and the command that goes with it, in one transaction; every later
   change of a task or a job is the orchestrator's, which owns every state change (DESIGN.md "Orchestrator") (proposed
-  with this spec; Christian, Nov 2 2026).
+  with this spec; Christian, Nov 2 2026). The Linear adapter's tables, the `linear_*` ones (R22), are the one
+  exception: only the adapter reads or writes them, and it touches no other ([linear](linear.md) D14).
 - **D5** Compose's Postgres starts on a new volume, `factory-pgdata`, with the database and user `factory`. The old
   volume `docker_pgdata`, which held the deleted pipeline's task table, is dropped without a dump (Christian, Nov 2
   2026; the names proposed with this spec).
@@ -74,8 +77,9 @@ express.
 - **R3** An applied migration never changes. The runner compares each applied file's SHA-256 with its row; a mismatch,
   or a row whose file is missing, stops the component's start with an error that names the file. A change to the
   schema is a new file.
-- **R4** The API and the orchestrator run the runner at start, before they serve or consume anything. A database that
-  doesn't answer within 60 seconds fails the start; Compose restarts the component.
+- **R4** The API, the orchestrator and the Linear adapter ([linear](linear.md) R2) run the runner at start, before they
+  serve or consume anything. A database that doesn't answer within 60 seconds fails the start; Compose restarts the
+  component.
 - **R5** The connection comes from `DATABASE_URL` (`postgresql://factory:factory@postgres/factory` in Compose), as an
   asyncpg pool. The worker never gets it (worker R25).
 
@@ -123,8 +127,10 @@ M2's first migration creates them. Each holds at least:
 
 - **R13** The API writes only (D4): a new task, in state `running`, with its first message (`prompt`) and its
   `TaskCreated` in `outbox`; a reply, an approval or a cancel as a message with its command in `outbox`; and an outbox
-  row's publication time. Each of the first two in one transaction.
-- **R14** Everything else is the orchestrator's: the jobs, every change of a task, the questions, `received`.
+  row's publication time. Each of the first two in one transaction. The Linear adapter's `linear_*` tables are the one
+  exception to this and to R14: only the adapter writes them ([linear](linear.md) D14).
+- **R14** Everything else is the orchestrator's: the jobs, every change of a task, the questions, `received`. The one
+  exception is the Linear adapter's `linear_*` tables, which only the adapter writes ([linear](linear.md) D14).
 - **R15** The orchestrator takes a status event's `seq` from the task's `status_seq` and increments it in the
   transaction of the change the event reports ([orchestrator](orchestrator.md) R22).
 
@@ -161,9 +167,14 @@ M2's first migration creates them. Each holds at least:
   before it reads empty, and a nullable column without a default rewrites none. The API writes it with the new task
   (R13), and nothing changes it afterwards: neither store's update of a task takes it.
 
+### M4: migration 0005
+
+- **R22** `0005_linear.sql` creates the Linear adapter's tables, the `linear_*` ones; their content's one home is
+  [linear](linear.md) R38.
+
 ## Not in scope
 
-- The Linear adapter's tables until they are built ([linear](linear.md) R38), pruning old tasks, backups.
+- Pruning old tasks, backups.
 - Postgres in the test suite: it is mocked (DESIGN.md "S3"), so no SQL runs against Postgres in CI; I2 runs it by
   hand.
 
@@ -195,16 +206,19 @@ Offline, in CI (asyncpg mocked):
 - **A6** (M4) Migration 0004's text (R21): the one nullable text column on `tasks`, no default and no check, and no
   statement that changes a row. In A3's suite, a task's `linear_issue` written and read back, empty without one, and
   an update naming it refused, so I2 covers it in `postgres.py` too.
+- **A7** (M4) Migration 0005's text (R22) and the Linear adapter's record's suite: [linear](linear.md) A9.
 
 Integration runs, in Compose:
 
 - **I1** From an empty volume, with the API and the orchestrator started together: `0001` is applied once (one row in
   `schema_migrations`, no error in the other component's log); `\d` shows the tables, foreign keys and indexes of R6
   to R11; a restart applies nothing; an applied file edited by hand stops the start with R3's error.
-- **I2** A3's suite against Postgres: a database of its own on Compose's server, `factory_test`, which the suite drops
-  and creates at its start and migrates with the runner, named by `FACTORY_TEST_DATABASE_URL` (the suite skips that side
-  without it, so CI stays offline, and refuses a URL whose database isn't `factory_test`, so the factory's own is never
-  touched). Each test runs in a transaction that is rolled back, so no test sees another's rows.
+- **I2** A3's suite against Postgres, and with it the Linear adapter's record's suite (A7, [linear](linear.md) I1): a
+  database of its own on Compose's server, `factory_test`, which the suites drop and create once per run, before the
+  first test that needs it, and migrate with the runner (`tests/factory_pg.py`), named by `FACTORY_TEST_DATABASE_URL`
+  (the suites skip that side without it, so CI stays offline, and refuse a URL whose database isn't `factory_test`, so
+  the factory's own is never touched). Each test runs in a transaction that is rolled back, so no test sees another's
+  rows.
 - **I3** (M3) `0002` on the factory's own volume, which holds M2's tasks: applied once at the first start of M3's
   image; M2's tasks show as playbook `job` with their templates and their jobs as template `job`, `srt show` still
   reads them, and a reply to one resumes its newest session; I2 again with M3's suite.
