@@ -1,7 +1,7 @@
 # Linear adapter
 
 - **Milestone:** M4, Linear GAM-203.
-- **Status:** agreed, Nov 6 2026.
+- **Status:** agreed, Nov 6 2026; R39 to R44 (a task's issue, D13) implemented, Nov 6 2026.
 - **Code:** `src/shibui_runtime/factory/linear/` (`python -m shibui_runtime.factory.linear`), the Compose service
   `linear`, migrations `0004` and `0005` of the [store](store.md). It is a client of the [API](api.md). The spike that
   showed what Linear does is recorded on the host (`local_state/linear-spike/FINDINGS.md`); every fact a requirement
@@ -546,7 +546,8 @@ against the in-memory record in CI and against Postgres in I1.
 - **A9** R38: the migration's text; the record's suite (above). R39 to R44: 422 on a bad `linear_issue`, the field in R7
   and R8 of [api](api.md), `srt show` printing it, `source` `linear`; `mr_verdict` passed the task's issue, so that a
   `Closes` line passes and another issue doesn't; the prompts with and without one,
-  `test_no_playbook_names_a_linear_issue` still passing; every other task's prompts unchanged.
+  `test_no_playbook_names_a_linear_issue` still passing. No CI test checks that a task without an issue gets every
+  prompt it got before: [playbooks](playbooks.md) D34 records how that was shown.
 - **A10** R45 and R46: the Compose file (a test reads it): the port on 127.0.0.1, `env_file`, no `.env.docker`, no
   `AMQP_URL`, the default network only, `depends_on` `postgres` alone; `.env.linear` under `.gitignore` and not in
   `.dockerignore`'s allowlist.

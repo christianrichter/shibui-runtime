@@ -18,7 +18,7 @@ from shibui_runtime.factory.store import JobRow
 from shibui_runtime.factory.store import MessageRow
 from shibui_runtime.factory.store import TaskRow
 
-Source = Literal['tui', 'web', 'api']
+Source = Literal['tui', 'web', 'linear', 'api']  # R4, linear R40: the contracts' sources
 # R4: the fields of a job template (D3) beyond the repo, the ref and the prompt; only a `task_template` playbook takes
 # them
 TEMPLATE_FIELDS = ('result_schema', 'tools', 'model', 'effort', 'limits', 'pool')
@@ -28,12 +28,14 @@ class NewTask(BaseModel):
     """api R4 (D14): a playbook (the API's default when none is named), where the task came from, the repo, the ref
     and the prompt; for a playbook with `task_template`, the rest of a job template (D3), which the template's model
     validates. Other fields are ignored, as in the contracts' models, so that a job spec of M1 serves as a template
-    (D11)."""
+    (D11). M4 (linear R40, D13): an optional Linear issue, for every playbook, stored on the task (R5's 422 for one
+    that doesn't match)."""
 
     model_config = ConfigDict(extra='ignore')
 
     playbook: str | None = None
     source: Source = 'api'
+    linear_issue: str | None = Field(default=None, pattern=r'^[A-Z][A-Z0-9]*-[0-9]+$')
     repo: str = Field(pattern=r'^[a-z0-9][a-z0-9-]*$')
     ref: str = Field(default='master', pattern=r'^[^-\s]\S*$')
     prompt: str
@@ -85,12 +87,13 @@ class LatestJob(BaseModel):
 
 
 class TaskSummary(BaseModel):
-    """api R7; M3: its playbook."""
+    """api R7; M3: its playbook; M4: its Linear issue, null without one (linear R40)."""
 
     id: UUID
     repo: str
     ref: str
     playbook: str
+    linear_issue: str | None = None
     state: TaskState
     phase: str | None
     question: str | None

@@ -1,0 +1,205 @@
+"""Every prompt the playbooks render, on the paths a task takes, with fixed IDs and times (playbooks D34, linear R43),
+for a task of a GitLab repo (runtime) or a GitHub repo (shibuihq), with a Linear issue or without one. The `job`
+playbook runs its task's template unrendered and has no case. The tests of R43 render these histories."""
+
+from __future__ import annotations
+
+from typing import Any
+from uuid import UUID
+
+from shibui_runtime.factory.playbooks import Playbook
+from shibui_runtime.factory.playbooks import Trigger
+from shibui_runtime.factory.playbooks import render_job
+from shibui_runtime.factory.store import JobRow
+from shibui_runtime.factory.store import MessageRow
+from shibui_runtime.factory.store import TaskRow
+from tests.factory_rows import Clock
+from tests.factory_rows import job_row
+from tests.factory_rows import message_row
+from tests.factory_rows import task_row
+from tests.factory_samples import disposition
+from tests.factory_samples import fix_result
+from tests.factory_samples import review_result
+from tests.factory_samples import sample
+
+TASK_ID = UUID('7a51c0de-0000-4000-8000-000000000000')
+PROMPT = 'Make `srt session pull` fail cleanly.'
+SPEC = '## The task\nMake srt session pull fail cleanly.'
+# decision 7's six cases of implement and fix, each with the step that holds the MR's title and description
+MR_CASES = {
+    'software-change/implement-new': 5,
+    'software-change/implement-resumed': 5,
+    'software-change/fix-review-new': 4,
+    'software-change/fix-review-resumed': 4,
+    'software-change/fix-no-review-new': 4,
+    'software-change/fix-no-review-resumed': 4,
+}
+
+
+class Story:
+    """A task, its messages and its jobs, oldest first, every ID from a counter and every time from a clock, so that a
+    prompt renders the same each time; `render` renders a template for the task's next job."""
+
+    def __init__(self, book: Playbook, repo: str, **task_fields: Any) -> None:
+        self.book = book
+        self.clock = Clock()
+        self.count = 0
+        fields: dict[str, Any] = {'id': TASK_ID, 'repo': repo, 'playbook': book.name, 'template': None}
+        if book.name == 'software-change':
+            fields['spec'] = SPEC
+        fields.update(task_fields)
+        self.task: TaskRow = task_row(self.clock(), **fields)
+        self.messages: list[MessageRow] = []
+        self.jobs: list[JobRow] = []
+        self.say('prompt', PROMPT)
+
+    def next_id(self) -> UUID:
+        self.count += 1
+        return UUID(f'{self.count:08x}-0000-4000-8000-{self.count:012x}')
+
+    def say(self, kind: str, text: str, **fields: Any) -> MessageRow:
+        message = message_row(self.task.id, self.clock(), id=self.next_id(), kind=kind, text=text, **fields)
+        self.messages.append(message)
+        return message
+
+    def add(
+        self,
+        template: str,
+        state: str = 'finished',
+        result: dict[str, Any] | None = None,
+        *,
+        reported: bool = True,
+        **fields: Any,
+    ) -> JobRow:
+        session = self.next_id()
+        if state == 'finished' and result is None:
+            result = sample(template)
+        job = job_row(
+            self.task.id,
+            self.clock(),
+            id=self.next_id(),
+            template=template,
+            state=state,
+            result=result if state == 'finished' else None,
+            session_id=session,
+            reported_session_id=session if reported else None,
+            ended_at=self.clock(),
+            **fields,
+        )
+        self.jobs.append(job)
+        return job
+
+    def render(
+        self,
+        template: str,
+        *,
+        params: dict[str, Any] | None = None,
+        source_job: UUID | None = None,
+        trigger: Trigger | None = None,
+    ) -> str:
+        """The prompt of the next job, rendered as the orchestrator renders it (playbooks R7 to R9). A new session's ID
+        is random, but no template prints it: it only tells a resumed session from a new one."""
+        job = render_job(
+            self.book,
+            template,
+            task=self.task,
+            messages=self.messages,
+            jobs=self.jobs,
+            created_at=self.clock(),
+            job_id=self.next_id(),
+            params=params,
+            source_job=source_job,
+            trigger=trigger,
+        )
+        return job.spec.prompt or ''
+
+
+def _software_change(book: Playbook, repo: str, task_fields: dict[str, Any]) -> dict[str, str]:
+    cases: dict[str, str] = {}
+
+    def story() -> Story:
+        return Story(book, repo, **task_fields)
+
+    s = story()
+    cases['shape-new'] = s.render('shape')
+    shape = s.add('shape')
+    s.say('question', 'Do you approve the spec?', source='factory', approves_job_id=shape.id)
+    s.say('approval', 'Not yet: name the exit code.', approved=False, approves_job_id=shape.id)
+    cases['shape-resumed'] = s.render('shape', trigger='rejection')
+    s.say('approval', 'Go.', approved=True, approves_job_id=shape.id)
+    cases['plan-new'] = s.render('plan', trigger='approval')
+    plan = s.add('plan')
+    s.say('question', 'Do you approve the plan?', source='factory', approves_job_id=plan.id)
+    s.say('reply', 'Split step 2.')
+    cases['plan-resumed'] = s.render('plan', trigger='reply')
+
+    def planned(reported: bool = True) -> Story:
+        s = story()
+        shape = s.add('shape')
+        s.say('approval', 'Go.', approved=True, approves_job_id=shape.id)
+        plan = s.add('plan', reported=reported)
+        s.say('approval', 'Yes.', approved=True, approves_job_id=plan.id)
+        return s
+
+    for resumed in (False, True):
+        cases[f'implement-{"resumed" if resumed else "new"}'] = planned(resumed).render('implement', trigger='approval')
+    for review in (True, False):
+        for resumed in (False, True):
+            s = planned()
+            s.add('implement', reported=resumed, cost_usd=3.5)
+            if review:
+                s.add('review', result=review_result('c' * 40), cost_usd=1.25)
+            name = f'fix-{"review" if review else "no-review"}-{"resumed" if resumed else "new"}'
+            cases[name] = s.render('fix', trigger='result')
+
+    s = planned()
+    implement = s.add('implement')
+    cases['review-round-1'] = s.render('review', trigger='result')
+    cases['research'] = s.render('research', params={'question': 'Does glab mr create take --draft?'})
+    cases['ask'] = s.render('ask', params={'question': 'Why that exit code?'}, source_job=implement.id)
+    r1 = s.add('review', result=review_result('1' * 40))
+    dispositions = [
+        disposition('fix'),
+        disposition('reject', file='src/b.py', finding='a broad except'),
+        disposition('leave', file='src/c.py', finding='a rename', evidence='a follow-up: rename later'),
+    ]
+    s.add('fix', result=fix_result(str(r1.id), dispositions))
+    cases['review-after-a-fix'] = s.render('review', trigger='result')
+
+    s = planned()
+    s.add('implement', cost_usd=3.5)
+    r1 = s.add('review', result=review_result('1' * 40), cost_usd=1.25)
+    s.add('fix', result=fix_result(str(r1.id), dispositions, commit='e' * 40, head='e' * 40), cost_usd=2.0)
+    s.add('review', 'failed', failure_reason='claude_error', failure_detail='no result', reported=False)
+    s.add('review', result=review_result('f' * 40, []), cost_usd=0.5)
+    cases['report-with-a-head'] = s.render('report', trigger='result')
+    s = planned()
+    s.add('implement', 'failed', failure_reason='max_turns', reported=False)
+    cases['report-without-a-head'] = s.render('report', trigger='result')
+    return cases
+
+
+def prompt_cases(books: dict[str, Playbook], repo: str, **task_fields: Any) -> dict[str, str]:
+    """Every case's prompt for a task of `repo`, keyed `<playbook>/<case>`; `task_fields` change the task."""
+    cases = {
+        f'software-change/{k}': v for k, v in _software_change(books['software-change'], repo, task_fields).items()
+    }
+
+    s = Story(books['question'], repo, **task_fields)
+    cases['question/answer-new'] = s.render('answer')
+    s.add('answer', result={'answer': 'It starts workers.'})
+    s.say('reply', 'And the orchestrator?')
+    cases['question/answer-resumed'] = s.render('answer', trigger='reply')
+
+    s = Story(books['test-flow'], repo, **task_fields)
+    cases['test-flow/count'] = s.render('count')
+    count = s.add('count', result={'files': 3, 'names': ['README.md', 'api.md', 'clients.md']})
+    s.say('question', 'Approve the count?', source='factory', approves_job_id=count.id)
+    s.say('approval', 'Yes.', approved=True, approves_job_id=count.id)
+    cases['test-flow/confirm'] = s.render('confirm', trigger='approval')
+
+    s = Story(books['test-guards'], repo, **task_fields)
+    cases['test-guards/step'] = s.render('step')
+    s.add('step', result={'done': True})
+    cases['test-guards/mr'] = s.render('mr', params={'title': 'Fix the title check'}, trigger='result')
+    return cases

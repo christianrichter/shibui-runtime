@@ -1,8 +1,9 @@
 # Store
 
 - **Milestone:** M2, Linear GAM-213; M3 (migration 0002: the router's table, a task's playbook), GAM-214; migration
-  0003 (a job's own cost, D8).
-- **Status:** implemented: 0001 Nov 2 2026 (!66), 0002 Nov 3 2026 (!70: D7, R17 to R20), 0003 Nov 4 2026 (!74: D8).
+  0003 (a job's own cost, D8); M4 (a task's Linear issue, migration 0004, [linear](linear.md) R39).
+- **Status:** implemented: 0001 Nov 2 2026 (!66), 0002 Nov 3 2026 (!70: D7, R17 to R20), 0003 Nov 4 2026 (!74: D8),
+  0004 Nov 6 2026 (R21).
 - **Code:** `src/shibui_runtime/factory/store/`: the migrations `migrations/NNNN_<name>.sql` (the tables'
   one home), the runner, and the queries the API and the orchestrator share. Who uses it: [api.md](api.md),
   [orchestrator.md](orchestrator.md). Contracts: [contracts.md](contracts.md).
@@ -153,10 +154,16 @@ M2's first migration creates them. Each holds at least:
 - **R20** The orchestrator writes `decisions` and the new columns; the API only reads them (R13, R14). No component
   deletes a decision.
 
+### M4: migration 0004
+
+- **R21** `0004_linear_issue.sql` adds `tasks.linear_issue` ([linear](linear.md) R39, D13): the task's Linear issue,
+  text, empty by default, with no check; the API checks its form ([api](api.md) R5). It changes no row: every task
+  before it reads empty, and a nullable column without a default rewrites none. The API writes it with the new task
+  (R13), and nothing changes it afterwards: neither store's update of a task takes it.
+
 ## Not in scope
 
-- The Linear adapter's tables and `tasks.linear_issue` until they are built ([linear](linear.md) R38, R39), pruning old
-  tasks, backups.
+- The Linear adapter's tables until they are built ([linear](linear.md) R38), pruning old tasks, backups.
 - Postgres in the test suite: it is mocked (DESIGN.md "S3"), so no SQL runs against Postgres in CI; I2 runs it by
   hand.
 
@@ -185,6 +192,9 @@ Offline, in CI (asyncpg mocked):
   their router calls'; no deletion, and no transaction of its own. As part of I2, 0003 run on rows as 0002 left them:
   I2's jobs of [orchestrator](orchestrator.md) D30 get its table's own costs, each case of orchestrator R17 and R18 its
   numbers, each refusal its error, and jobs without a total keep their empty costs whatever their sessions.
+- **A6** (M4) Migration 0004's text (R21): the one nullable text column on `tasks`, no default and no check, and no
+  statement that changes a row. In A3's suite, a task's `linear_issue` written and read back, empty without one, and
+  an update naming it refused, so I2 covers it in `postgres.py` too.
 
 Integration runs, in Compose:
 

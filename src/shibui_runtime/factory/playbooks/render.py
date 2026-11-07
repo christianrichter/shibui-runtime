@@ -118,6 +118,7 @@ def context(
             'spec': task_spec(task, shown),
             'phase': task.phase,
             'forge': forge(task.repo),  # D32: raises ForgeError for a repo or host the factory doesn't know
+            'linear_issue': task.linear_issue,  # D34, linear R41: none without one
         },
         'messages': [
             {

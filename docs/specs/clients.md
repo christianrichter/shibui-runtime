@@ -1,8 +1,10 @@
 # Clients
 
-- **Milestone:** M2, Linear GAM-213; M3 (playbooks, decisions, `srt replay`), GAM-214.
+- **Milestone:** M2, Linear GAM-213; M3 (playbooks, decisions, `srt replay`), GAM-214; M4 (a task's Linear issue in
+  `srt show`, [linear](linear.md) R40).
 - **Status:** implemented: M2 Nov 2 2026; M3's part (D9, D10, R12 and the entries marked "M3") Nov 3 2026; the TUI's
-  shutdown (D12) and the replay cut (R12, [orchestrator](orchestrator.md) D31) Nov 4 2026.
+  shutdown (D12) and the replay cut (R12, [orchestrator](orchestrator.md) D31) Nov 4 2026; M4's line in `srt show`
+  Nov 6 2026.
 - **Code:** `src/shibui_runtime/factory/client/`: `cli.py` (`srt`, the console script in `pyproject.toml`), `api.py`
   (HTTP and SSE), `follow.py` (a task's stream, `srt show`), `replay.py` (`srt replay`) and `tui/`, whose input widget
   and display helpers are ported from `945bbc7:src/shibui_runtime/client/tui/` (`widgets.py`, `format.py`). The API
@@ -82,7 +84,8 @@ both are HTTP and SSE clients of the API and run on the host.
     failure; the messages. M3: also the playbook, the phase and the spec, each job's template, the job a question,
     an approval or a rejection approves (its 8 hex digits and template), and the decisions in order among the jobs and
     messages, each right before the job or question it led to: the action, the template, the reason, the verdict and
-    the cost.
+    the cost. M4: the task's Linear issue, `linear issue <ID>` right after the playbook line, only when it has one
+    ([linear](linear.md) R40); a task without one shows as before.
   - (M3) `srt submit [<repo> <prompt>] [--playbook <name>] [--template <file>] [--ref <ref>] [--follow]`: with
     `--template`, a task of the `job` playbook from the template file (any template field, [api](api.md) R4), the
     arguments overriding the file; otherwise a task of `--playbook` with the repo, the prompt and the ref, and without

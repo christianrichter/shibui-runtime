@@ -46,7 +46,7 @@ src/shibui_runtime/       Python package (src-layout, hatchling)
                           (the frame), input.py (R31, the cap), call.py (`claude -p`, R32), guards.py (R33, R36)
     store/                Postgres, the factory's record (docs/specs/store.md)
       migrations/         NNNN_<name>.sql, the tables' one home (R1, R6 to R11): 0001_initial (M2), 0002_router (M3),
-                          0003_own_cost (a job's own cost, D8)
+                          0003_own_cost (a job's own cost, D8), 0004_linear_issue (a task's Linear issue, R21)
       migrate.py          The runner: in order, under an advisory lock, applied files never change (R1 to R4)
       base.py             The rows and the store's interface; NUL replaced before every write (R12a)
       postgres.py         asyncpg and plain SQL (D1); memory.py: the in-memory store the tests use (A3)
@@ -83,7 +83,8 @@ tests/                    test_factory_*.py; factory_fakes.py (stub claude, fake
                           (rows, a clock); factory_router.py (the router's stub claude); factory_world.py (the
                           orchestrator's tests' world); factory_http.py (uvicorn on 127.0.0.1:0);
                           factory_api_server.py (the API served in a process of its own, stopped with SIGTERM);
-                          factory_samples.py (software-change's template result samples); fixtures/factory/
+                          factory_samples.py (software-change's template result samples); factory_prompts.py
+                          (every rendered prompt's case, fixed IDs, playbooks D34); fixtures/factory/
 playbooks/                The playbooks (docs/specs/playbooks.md): question, job, software-change, test-flow,
                           test-guards; each playbook.md (front matter, the router's prose) and its templates
 docker/                   Docker support files

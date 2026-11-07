@@ -1003,7 +1003,7 @@ class Orchestrator:
             raise LookupError(f'playbook {task.playbook} is not loaded')
         trigger = dict(task.decision_trigger or {})
         kind = trigger_kind(trigger, messages)  # R33's `render`: the job renders with it (playbooks R9)
-        mr = mr_verdict(playbook, jobs, self.linear_keys)
+        mr = mr_verdict(playbook, jobs, self.linear_keys, task.linear_issue)  # R36: the task's own issue, linear R42
         full = build_input(
             playbook, task=task, jobs=jobs, messages=messages, decisions=decisions, trigger=trigger, mr_guard=mr
         )

@@ -344,6 +344,43 @@ async def test_the_mr_guard_refuses_complete_and_shows_in_the_input(world: World
     }
 
 
+@pytest.mark.parametrize(
+    ('own', 'closes', 'violation'),
+    [
+        ('GAM-7', 'GAM-7', None),
+        ('GAM-7', 'GAM-8', 'mr_description names GAM-8'),
+        (None, 'GAM-7', 'mr_description names GAM-7'),
+    ],
+)
+async def test_the_mr_guard_takes_the_tasks_own_issue(
+    world: World, own: str | None, closes: str, violation: str | None
+) -> None:
+    """linear R42, R36 (D16): the orchestrator passes the task's `linear_issue` to the MR guard, so a description that
+    ends with `Closes <the task's issue>` passes guard 6 and the task completes; another issue, or any issue on a task
+    without one, is a violation, in the router's input and in the refusal of `complete`."""
+    task_id, _shape, _plan = await to_plan(world, linear_issue=own)
+    world.router.decide(begin('implement'))
+    await answer(world, task_id)
+    implement = (await world.jobs(task_id))[-1]
+    assert implement.template == 'implement'
+    world.router.decide(COMPLETE, COMPLETE)
+    await finish(world, implement, sample('implement') | {'mr_description': f'What and why.\n\nCloses {closes}'})
+    assert world.router.inputs()[-1]['mr_guard'] == {
+        'job_id': str(implement.id),
+        'template': 'implement',
+        'verdict': 'violation' if violation else 'ok',
+        'violations': [violation] if violation else [],
+    }
+    task = await world.task(task_id)
+    if violation is None:
+        assert task.state == 'done'
+        return
+    assert task.state == 'waiting'
+    verdict = f'mr: job {str(implement.id)[:8]} (implement): {violation}'
+    assert task.question is not None
+    assert f'1. {verdict}. 2. {verdict}.' in task.question
+
+
 async def test_a_template_the_playbook_doesnt_allow_twice(world: World) -> None:
     """orchestrator I12 offline: `start forbidden`, refused twice, the task waits with both verdicts."""
     task_id, step = await start(world, 'test-guards', 'start forbidden')
@@ -650,9 +687,10 @@ async def test_a_question_with_a_nul_gives_a_status_event_with_u_fffd(world: Wor
 # --- A9: the approvals (R9, R33.2, R33.4, R34, R35) ---
 
 
-async def to_plan(world: World) -> tuple[UUID, JobRow, JobRow]:
-    """A software-change task with its spec approved and its plan finished, waiting for the plan's approval."""
-    task_id, shape = await start(world, 'software-change', 'Make srt session pull fail cleanly.')
+async def to_plan(world: World, **fields: Any) -> tuple[UUID, JobRow, JobRow]:
+    """A software-change task with its spec approved and its plan finished, waiting for the plan's approval; `fields`
+    change the task."""
+    task_id, shape = await start(world, 'software-change', 'Make srt session pull fail cleanly.', **fields)
     world.router.decide(ask('Do you approve the spec?', shape.id))
     await finish(world, shape)
     world.router.decide(begin('plan'))

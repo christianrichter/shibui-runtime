@@ -132,7 +132,8 @@ def task_template_of(new: NewTask, playbook: Playbook) -> JobTemplate | None:
             )
         check_text(new.prompt, 'the prompt')
         return None
-    data = new.model_dump(exclude={'playbook', 'source'}, exclude_none=True)
+    # the playbook, the source and the Linear issue are the task's (linear R40), not its job template's
+    data = new.model_dump(exclude={'playbook', 'source', 'linear_issue'}, exclude_none=True)
     try:
         template = JobTemplate.model_validate(data)
     except ValidationError as e:
@@ -246,6 +247,7 @@ def create_app(deps: Deps, *, start_outbox: bool = True) -> FastAPI:
                     template=template.model_dump(mode='json') if template is not None else None,
                     state='running',
                     source=new.source,
+                    linear_issue=new.linear_issue,  # linear R40: written once, here (store R21)
                     created_at=now,
                     updated_at=now,
                 )

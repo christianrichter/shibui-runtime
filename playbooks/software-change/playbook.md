@@ -55,9 +55,9 @@ the job you then start, or in your question.
 
 ## 1. The MR guard first
 
-When the input's MR-guard verdict is a violation (a branch, title or description that names a Linear issue):
-`start_job fix`, with notes that name each field, the issue ID it holds, and that it must go (rename the branch, change
-the title or the description), before any rule below.
+When the input's MR-guard verdict is a violation (a branch, title or description that names a Linear issue other
+than the task's own): `start_job fix`, with notes that name each field, the issue ID it holds, and that it must go
+(rename the branch, change the title or the description), before any rule below.
 
 ## 2. Shape
 

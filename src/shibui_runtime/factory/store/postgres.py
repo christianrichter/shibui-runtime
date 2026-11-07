@@ -14,7 +14,7 @@ import asyncpg
 
 from shibui_runtime.factory.store.base import JOB_COLUMNS
 from shibui_runtime.factory.store.base import MESSAGE_COLUMNS
-from shibui_runtime.factory.store.base import TASK_COLUMNS
+from shibui_runtime.factory.store.base import TASK_UPDATABLE
 from shibui_runtime.factory.store.base import DecisionRow
 from shibui_runtime.factory.store.base import Effect
 from shibui_runtime.factory.store.base import JobRow
@@ -50,7 +50,7 @@ async def _init(conn: asyncpg.Connection) -> None:
 def _setters(columns: frozenset[str], fields: dict[str, Any], first: int) -> tuple[str, list[Any]]:
     unknown = set(fields) - columns
     if unknown:
-        raise ValueError(f'unknown columns: {sorted(unknown)}')
+        raise ValueError(f'unknown columns, or columns no update sets: {sorted(unknown)}')
     names = sorted(fields)
     sql = ', '.join(f'{name} = ${first + i}' for i, name in enumerate(names))
     return sql, [scrub(fields[name]) for name in names]
@@ -87,7 +87,7 @@ class PgTx:
         return TaskRow.model_validate(dict(record)) if record else None
 
     async def update_task(self, task_id: UUID, **fields: Any) -> None:
-        await self._update('tasks', TASK_COLUMNS, 'id', task_id, fields)
+        await self._update('tasks', TASK_UPDATABLE, 'id', task_id, fields)
 
     async def list_tasks(
         self, *, states: Sequence[str] = (), id_prefix: str | None = None, limit: int = 50

@@ -103,8 +103,14 @@ Open the MR with
    current, then run `gh pr ready {{ branch }}`, only when `gh pr view {{ branch }} --json isDraft` says it is a
    draft. The title is a plain imperative ("Add …", "Fix …"), without a `fix:` or `feat:` prefix; `mr_title` is the
    title as the pull request holds it, a `Draft: ` prefix included. The description says what changed and why, and the
-   checks you ran. Neither the title, the description, the branch nor a commit names a Linear issue (an ID like
-   `GAM-<number>`): a merge would close every issue its MR names. Read the MR with `gh pr view {{ branch }}` (with
+   checks you ran. {% if task.linear_issue -%}
+   The title and the description name no Linear issue but `{{ task.linear_issue }}`, and the branch and the commits
+   name none (an ID like `GAM-<number>`): a merge closes every issue its MR names. The description ends with the
+   line `Closes {{ task.linear_issue }}`, so that Christian's merge closes it.
+   {%- else -%}
+   Neither the title, the description, the branch nor a commit names a Linear issue (an ID like
+   `GAM-<number>`): a merge would close every issue its MR names.
+   {%- endif %} Read the MR with `gh pr view {{ branch }}` (with
    `--json url,title,body,isDraft` where you need its fields), and change its title and description with
    `gh pr edit`; never `gh api` on the MR: the job's deny list refuses it.
 {%- else -%}
@@ -115,8 +121,14 @@ Open the MR with `glab mr create --source-branch {{ branch }} --target-branch {{
    (`glab mr update {{ branch }} --draft`). When the work is done (the final checks pass and `questions` is empty) and
    the branch had its MR already, mark it ready: `--ready` in the `glab mr update` that keeps its title and
    description current. The title is a plain imperative ("Add …", "Fix …"), without a `fix:` or `feat:` prefix. The
-   description says what changed and why, and the checks you ran. Neither the title, the description, the branch nor
-   a commit names a Linear issue (an ID like `GAM-<number>`): a merge would close every issue its MR names. Read the
+   description says what changed and why, and the checks you ran. {% if task.linear_issue -%}
+   The title and the description name no Linear issue but `{{ task.linear_issue }}`, and the branch and the commits
+   name none (an ID like `GAM-<number>`): a merge closes every issue its MR names. The description ends with the
+   line `Closes {{ task.linear_issue }}`, so that Christian's merge closes it.
+   {%- else -%}
+   Neither the title, the description, the branch nor
+   a commit names a Linear issue (an ID like `GAM-<number>`): a merge would close every issue its MR names.
+   {%- endif %} Read the
    MR with `glab mr view`, and change its title and description with `glab mr update`; never `glab api` on the MR:
    the job's deny list refuses it.
 {%- endif %}
