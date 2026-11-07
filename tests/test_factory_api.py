@@ -1,4 +1,4 @@
-"""The API (docs/specs/api.md A1 to A7): requests through httpx's ASGI transport, the event streams through uvicorn on
+"""The API (docs/specs/api.md A1 to A8): requests through httpx's ASGI transport, the event streams through uvicorn on
 127.0.0.1:0, with the in-memory store, a fake broker, a stubbed management API and the checkout's playbooks."""
 
 from __future__ import annotations
@@ -898,3 +898,83 @@ def test_the_apis_start_refuses_a_bad_playbook_or_default(tmp_path: Path) -> Non
     (tmp_path / 'bad').mkdir()
     with pytest.raises(SystemExit, match='a playbook fails its checks'):
         playbooks_of(Config.from_env(env | {'FACTORY_PLAYBOOKS_DIR': str(tmp_path)}))
+
+
+# --- A8 (M4): a task's Linear issue and the source `linear` (R4, R5, R7, R8; linear R40, D13) ---
+
+
+async def test_a_tasks_linear_issue_is_stored_and_returned(api: Api) -> None:
+    """linear R40: stored on the task and given by GET /tasks and GET /tasks/{id}; null without one."""
+    with_issue = await api.client.post(
+        '/tasks',
+        json={'playbook': 'software-change', 'repo': 'runtime', 'prompt': 'Fix it.', 'linear_issue': 'GAM-7'},
+    )
+    without = await api.client.post('/tasks', json={'playbook': 'software-change', 'repo': 'shibuihq', 'prompt': 'Hi.'})
+    assert (with_issue.status_code, without.status_code) == (201, 201)
+    own, none = UUID(with_issue.json()['id']), UUID(without.json()['id'])
+    async with api.store.transaction() as tx:
+        assert (await tx.get_task(own)).linear_issue == 'GAM-7'  # type: ignore[union-attr]
+        assert (await tx.get_task(none)).linear_issue is None  # type: ignore[union-attr]
+    listed = {t['id']: t['linear_issue'] for t in (await api.client.get('/tasks')).json()}
+    assert listed == {str(own): 'GAM-7', str(none): None}
+    assert (await api.client.get(f'/tasks/{own}')).json()['linear_issue'] == 'GAM-7'
+    assert (await api.client.get(f'/tasks/{none}')).json()['linear_issue'] is None
+
+
+async def test_a_job_task_takes_a_linear_issue_outside_its_template(api: Api) -> None:
+    """linear R40: for every playbook, `job` included; the issue is the task's, not a field of its job template."""
+    response = await api.client.post('/tasks', json=JOB | {'linear_issue': 'OPS-12'})
+    assert response.status_code == 201, response.text
+    async with api.store.transaction() as tx:
+        task = await tx.get_task(UUID(response.json()['id']))
+    assert task is not None
+    assert task.linear_issue == 'OPS-12'
+    assert 'linear_issue' not in task.template
+
+
+@pytest.mark.parametrize(
+    'issue', ['gam-7', 'Gam-7', 'GAM', 'GAM-', '-7', '7-7', '', ' GAM-7', 'GAM-7 ', 'GAM 7', 'GAM-7a']
+)
+async def test_a_bad_linear_issue_gives_422(api: Api, issue: str) -> None:
+    """R5, linear R40: an issue that doesn't match `^[A-Z][A-Z0-9]*-[0-9]+$`, the empty string included, is refused,
+    and nothing is written."""
+    response = await api.client.post(
+        '/tasks', json={'playbook': 'software-change', 'repo': 'runtime', 'prompt': 'Fix it.', 'linear_issue': issue}
+    )
+    assert response.status_code == 422
+    assert [error['loc'] for error in response.json()['detail']] == [['body', 'linear_issue']]
+    assert api.log == []
+
+
+async def test_source_linear_on_tasks_messages_approvals_and_cancels(api: Api) -> None:
+    """R4, R9 to R11, linear R40: each command takes the source `linear`, which its message and its command carry;
+    a source the contracts don't know is still a 422."""
+    created = await api.client.post(
+        '/tasks', json={'playbook': 'software-change', 'repo': 'runtime', 'prompt': 'Fix it.', 'source': 'linear'}
+    )
+    assert created.status_code == 201
+    task_id = UUID(created.json()['id'])
+    done = await api.task(state='done', playbook='question', template=None)
+    waiting, _ = await waiting_on(api)
+    answers = [
+        await api.client.post(f'/tasks/{done}/messages', json={'text': 'And then?', 'source': 'linear'}),
+        await api.client.post(f'/tasks/{waiting}/approvals', json={'approved': True, 'source': 'linear'}),
+        await api.client.post(f'/tasks/{task_id}/cancel', json={'reason': 'Stopped in Linear', 'source': 'linear'}),
+    ]
+    assert [a.status_code for a in answers] == [202, 202, 202]
+    async with api.store.transaction() as tx:
+        task = await tx.get_task(task_id)
+        assert task is not None
+        assert task.source == 'linear'
+        stored = [await tx.get_message(UUID(a.json()['id'])) for a in answers]
+    kinds = [(m.kind, m.source) for m in stored if m is not None]
+    assert kinds == [('reply', 'linear'), ('approval', 'linear'), ('cancel', 'linear')]
+    rows = await api.outbox_rows()
+    assert [(row.type, row.body['source']) for row in rows] == [
+        ('task_created', 'linear'),
+        ('message', 'linear'),
+        ('approval', 'linear'),
+        ('cancel', 'linear'),
+    ]
+    refused = await api.client.post('/tasks', json={'repo': 'runtime', 'prompt': 'Hi.', 'source': 'slack'})
+    assert refused.status_code == 422

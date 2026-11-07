@@ -131,7 +131,14 @@ Keep the MR's title and description current
    first with the Write tool to `local_state/factory-pr.md`: Claude Code refuses a Bash command it can't parse, and a
    long text inside the command fails that check), and record them as they stand afterwards in `mr_title` and
    `mr_description`, the title as the pull request holds it, a `Draft: ` prefix included; `branch` is `{{ branch }}`.
-   None of them names a Linear issue (an ID like `GAM-<number>`). Until this step marks the MR ready, `<the title>`
+   {% if task.linear_issue -%}
+   The title and the description name no Linear issue but `{{ task.linear_issue }}`, and the branch and the round's
+   commit name none (an ID like `GAM-<number>`): a merge closes every issue its MR names. The description ends
+   with the line `Closes {{ task.linear_issue }}`, and still does after `gh pr edit` keeps it current, so that
+   Christian's merge closes it.
+   {%- else -%}
+   None of them names a Linear issue (an ID like `GAM-<number>`).
+   {%- endif %} Until this step marks the MR ready, `<the title>`
    keeps a `Draft: ` prefix the pull request's title has (step 3's, or an earlier job's): read the title first, with
    `gh pr view {{ branch }} --json title,isDraft`, and only marking the MR ready removes the prefix. Read the MR with
    `gh pr view {{ branch }}` (with `--json url,title,body,isDraft` where you need its fields), and change its title
@@ -141,8 +148,15 @@ Keep the MR's title and description current
    draft. When you ask with passing checks, leave the MR as it is.
 {%- else -%}
 Keep the MR's title and description current (`glab mr update`), and record them as they stand afterwards in
-   `mr_title` and `mr_description`; `branch` is `{{ branch }}`. None of them names a Linear issue (an ID like
-   `GAM-<number>`). Read the MR with `glab mr view`, and change its title and description with `glab mr update`;
+   `mr_title` and `mr_description`; `branch` is `{{ branch }}`. {% if task.linear_issue -%}
+   The title and the description name no Linear issue but `{{ task.linear_issue }}`, and the branch and the round's
+   commit name none (an ID like `GAM-<number>`): a merge closes every issue its MR names. The description ends
+   with the line `Closes {{ task.linear_issue }}`, and still does after `glab mr update` keeps it current, so that
+   Christian's merge closes it.
+   {%- else -%}
+   None of them names a Linear issue (an ID like
+   `GAM-<number>`).
+   {%- endif %} Read the MR with `glab mr view`, and change its title and description with `glab mr update`;
    never `glab api` on the MR: the job's deny list refuses it. When the round's final checks pass and `questions` is
    empty, mark the MR ready: `--ready` in the `glab mr update` that keeps it current. When you ask with passing
    checks, leave the MR as it is.

@@ -3,7 +3,8 @@
 - **Milestone:** M2, Linear GAM-213; M3 (a task's playbook, the decisions), GAM-214. M4 adds a task's optional Linear
   issue ([linear](linear.md) D13, R40); the webhook is the Linear adapter's, not the API's ([linear](linear.md) D1).
 - **Status:** implemented, Nov 2 2026 (!66; I1 to I4 run with !67); M3's part (D14, D15, R23 and what is marked "M3")
-  Nov 3 2026 (!71); R20's and D2's additions Nov 5 2026.
+  Nov 3 2026 (!71); R20's and D2's additions Nov 5 2026; M4's `linear_issue` and `source` `linear` (what is marked
+  "M4", [linear](linear.md) R40) Nov 6 2026.
 - **Code:** `src/shibui_runtime/factory/api/` (`python -m shibui_runtime.factory.api`), with its request
   and response models in code (FastAPI serves them at `/openapi.json`), and the RabbitMQ management API client it shares
   with the [starter](starter.md). The store: [store.md](store.md); the contracts: [contracts.md](contracts.md); its
@@ -80,29 +81,35 @@ events (SSE). It runs in Compose on the workstation and is reachable from that h
 ### Tasks
 
 - **R4** (M3) `POST /tasks` takes `playbook` (D14; default `FACTORY_DEFAULT_PLAYBOOK`, `question` unless set) and
-  `source` (`tui`, `web` or `api`; default `api`). For a playbook with `task_template` ([playbooks](playbooks.md) R2),
-  the rest is a template (D3): `repo`, `ref` (default `master`), `prompt`, `result_schema`, `tools`, `model`, `effort`,
-  `limits`, `pool` (default `default`); each field means what it means in `ClaudeJob`, and the contracts' models
-  validate it (`ToolPolicy`, `Limits`). For any other playbook, the rest is `repo`, `ref` (default `master`) and
-  `prompt`; a template's field is refused (422), since the playbook's templates declare them.
+  `source` (`tui`, `web`, `linear` or `api`, the contracts' values; default `api`; `linear` from M4, [linear](linear.md)
+  R40). M4: an optional `linear_issue`, for every playbook, `job` included ([linear](linear.md) D13, R40): the task's
+  Linear issue, stored on the task and never changed afterwards ([store](store.md) R21), and not a field of a job
+  template. For a playbook with `task_template` ([playbooks](playbooks.md) R2), the rest is a template (D3): `repo`,
+  `ref` (default `master`), `prompt`, `result_schema`, `tools`, `model`, `effort`, `limits`, `pool` (default
+  `default`); each field means what it means in `ClaudeJob`, and the contracts' models validate it (`ToolPolicy`,
+  `Limits`). For any other playbook, the rest is `repo`, `ref` (default `master`) and `prompt`; a template's field is
+  refused (422), since the playbook's templates declare them.
 - **R5** The checks of D7, each a 422 with its reason: the playbook is one the API loaded (R2; the reason names them);
   the repo is in the worker's map (`REPO_URLS`, worker R9). For a playbook with `task_template`: the pool is `default`,
   the only one before M6; `limits.timeout_s` is at most 10,800; a `ClaudeJob` rendered from the template validates, and
-  its JSON is at most 1 MiB. For the other playbooks: the prompt is at most 64 KiB of UTF-8.
+  its JSON is at most 1 MiB. For the other playbooks: the prompt is at most 64 KiB of UTF-8. M4: a `linear_issue`
+  matches `^[A-Z][A-Z0-9]*-[0-9]+$`; any other string, the empty string included, is refused (absent or `null` means
+  none). It isn't checked against `FACTORY_LINEAR_KEYS`, which are the orchestrator's.
 - **R6** In one transaction ([store](store.md) R13): the task, in state `running`, with its playbook and, for a playbook
   with `task_template`, its template; its first message (`prompt`, the prompt's text); a `TaskCreated` in the outbox.
   The answer: 201 with the task's ID.
 - **R7** `GET /tasks`: the newest first, filtered by `state` (repeatable) and `id_prefix`, at most `limit` (default 50,
   at most 500). Each task with its ID, repo, ref, state, phase, question, cost, `status_seq` (the `seq` its next status
-  event takes), creation and last change, and its latest job's ID, state and attempt. M3: and its playbook.
-- **R8** `GET /tasks/{id}`, the task's timeline: R7's fields and its template; its jobs in order, each with its state,
-  attempt, the session its spec writes to and the session it reported (a job that failed in its setup reports none), the
-  job it resumes, worker, times, lease, result, failure, cost, turns, duration, artifact keys and warnings, its second
-  worker and whether that run has ended; its messages in order, each with the job it started and whether it was refused
-  ([orchestrator](orchestrator.md) R6a). M3: also the task's playbook, spec and `workspace`; each job's template and
-  `params`; each message's `taken_at` and `approves_job_id`; and the decisions in order, each with its trigger, call,
-  action, template, reason, verdict, the job or question it led to, model, cost, duration and time, without its input
-  and output (R23). An unknown task: 404.
+  event takes), creation and last change, and its latest job's ID, state and attempt. M3: and its playbook. M4: and its
+  `linear_issue`, `null` without one ([linear](linear.md) R40).
+- **R8** `GET /tasks/{id}`, the task's timeline: R7's fields (M4: `linear_issue` among them) and its template; its
+  jobs in order, each with its state, attempt, the session its spec writes to and the session it reported (a job that
+  failed in its setup reports none), the job it resumes, worker, times, lease, result, failure, cost, turns, duration,
+  artifact keys and warnings, its second worker and whether that run has ended; its messages in order, each with the
+  job it started and whether it was refused ([orchestrator](orchestrator.md) R6a). M3: also the task's playbook, spec
+  and `workspace`; each job's template and `params`; each message's `taken_at` and `approves_job_id`; and the
+  decisions in order, each with its trigger, call, action, template, reason, verdict, the job or question it led to,
+  model, cost, duration and time, without its input and output (R23). An unknown task: 404.
 
 ### Commands
 
@@ -213,6 +220,10 @@ returns a response only after the app has finished (httpx 0.28.1), and a stream 
   as the default; `FACTORY_DEFAULT_PLAYBOOK` honoured; a template's field with a playbook without `task_template`, an
   unknown playbook and a prompt above 64 KiB each 422; R10's 409 for a task that isn't waiting, has a job queued or
   running, or whose newest question names no job; R8's new fields and decisions; R23 with the inputs.
+- **A8** (M4) R4, R5, R7, R8 ([linear](linear.md) R40): a valid `linear_issue` stored, for `software-change` and for
+  `job`, where it stays out of the template; `GET /tasks` and `GET /tasks/{id}` give it, `null` without one; a 422 for
+  lower case, no number, the empty string and spaces, nothing written; `source` `linear` taken by tasks, replies,
+  approvals and cancels, their messages and commands carrying it.
 
 Integration runs with Haiku, in Compose (M3's through `srt`, [orchestrator](orchestrator.md) I11 to I20):
 

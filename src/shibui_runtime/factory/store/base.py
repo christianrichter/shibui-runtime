@@ -38,7 +38,8 @@ class _Row(BaseModel):
 
 
 class TaskRow(_Row):
-    """store R6; from M3 (R18) its playbook, its spec, the pinned workspace and the decision due."""
+    """store R6; from M3 (R18) its playbook, its spec, the pinned workspace and the decision due; from 0004 (R21) its
+    Linear issue, which the API writes with the task and nothing changes afterwards."""
 
     id: UUID
     repo: str
@@ -55,6 +56,7 @@ class TaskRow(_Row):
     status_seq: int = 0
     cost_usd: float = 0.0
     source: str
+    linear_issue: str | None = None  # R21, linear R39
     created_at: datetime
     updated_at: datetime
     ended_at: datetime | None = None
@@ -174,6 +176,7 @@ class OutboxRow(_Row):
 
 
 TASK_COLUMNS = frozenset(TaskRow.model_fields)
+TASK_UPDATABLE = TASK_COLUMNS - {'linear_issue'}  # R21: written with the task, never changed
 JOB_COLUMNS = frozenset(JobRow.model_fields)
 MESSAGE_COLUMNS = frozenset(MessageRow.model_fields)
 DECISION_COLUMNS = frozenset(DecisionRow.model_fields)

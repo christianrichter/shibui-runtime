@@ -17,7 +17,7 @@ from uuid import UUID
 
 from shibui_runtime.factory.store.base import JOB_COLUMNS
 from shibui_runtime.factory.store.base import MESSAGE_COLUMNS
-from shibui_runtime.factory.store.base import TASK_COLUMNS
+from shibui_runtime.factory.store.base import TASK_UPDATABLE
 from shibui_runtime.factory.store.base import DecisionRow
 from shibui_runtime.factory.store.base import Effect
 from shibui_runtime.factory.store.base import JobRow
@@ -43,7 +43,7 @@ class _Tables:
 def _set(row: Any, columns: frozenset[str], fields: dict[str, Any]) -> Any:
     unknown = set(fields) - columns
     if unknown:
-        raise ValueError(f'unknown columns: {sorted(unknown)}')
+        raise ValueError(f'unknown columns, or columns no update sets: {sorted(unknown)}')
     data = row.model_dump()
     data.update(scrub(fields))
     return type(row).model_validate(data)
@@ -69,7 +69,7 @@ class MemoryTx:
         return row.model_copy(deep=True) if row else None
 
     async def update_task(self, task_id: UUID, **fields: Any) -> None:
-        self.t.tasks[task_id] = _set(self.t.tasks[task_id], TASK_COLUMNS, fields)
+        self.t.tasks[task_id] = _set(self.t.tasks[task_id], TASK_UPDATABLE, fields)
 
     async def list_tasks(
         self, *, states: Sequence[str] = (), id_prefix: str | None = None, limit: int = 50
@@ -86,7 +86,7 @@ class MemoryTx:
     async def next_status_seq(self, task_id: UUID) -> int:
         row = self.t.tasks[task_id]
         seq = row.status_seq
-        self.t.tasks[task_id] = _set(row, TASK_COLUMNS, {'status_seq': seq + 1})
+        self.t.tasks[task_id] = _set(row, TASK_UPDATABLE, {'status_seq': seq + 1})
         return seq
 
     async def due_tasks(self) -> list[TaskRow]:

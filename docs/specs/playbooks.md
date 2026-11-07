@@ -1,7 +1,8 @@
 # Playbooks
 
-- **Milestone:** M3, Linear GAM-214.
-- **Status:** implemented (M3, Nov 3 2026; D18 to D27, Nov 4 2026; D28 to D30, Nov 5 2026; D31 to D33, Nov 6 2026).
+- **Milestone:** M3, Linear GAM-214; M4 (a task's Linear issue in implement's and fix's prompts, D34,
+  [linear](linear.md) R41, R43, R44).
+- **Status:** implemented (M3, Nov 3 2026; D18 to D27, Nov 4 2026; D28 to D30, Nov 5 2026; D31 to D34, Nov 6 2026).
   Plan's resume after a reply (D18) was shown in a hand run, task 85a45370 (Nov 5 2026): plan a978cd19, started by
   Christian's reply 35d50143 (a change to plan 1), resumed plan 172e4f11's session 591cc86a and returned the whole plan
   revised in 3 turns and $0.38 (its own cost), against plan 1's 41 turns and $1.36; the session's `total_cost_usd` went
@@ -433,6 +434,27 @@ The orchestrator's code knows none of them.
   sentence "Never use `shibui-workflow:code-review`: that is a different command." left step 2 of its prompt (R17). The
   skill is still named exactly `code-review` (D10), and the review's other tools, its limits and the rest of its prompt
   stay as they were.
+- **D34** A task's Linear issue reaches implement's and fix's prompts ([linear](linear.md) D7, D13, R41, R43, R44;
+  Christian, Nov 6 2026), so that the MR names the issue and Christian's merge closes it, while the MR guard takes it
+  as the task's own ([orchestrator](orchestrator.md) R36).
+  - R7's `task` gains `linear_issue`, none without one, so a template tests it under `StrictUndefined`.
+  - implement's step 5 and fix's step 4, in both the `gh` and the `glab` branch (D32): with an issue, the MR's title
+    and description name no Linear issue but the task's, the branch and the commits none, and the description ends
+    with the line `Closes <the issue>`; fix's keeps that line when `glab mr update` or `gh pr edit` keeps the MR
+    current. GitLab has always closed the issues an MR names on its merge; on GitHub the line was shown to do it on
+    Nov 6 2026 ([linear](linear.md) R43). No guard requires the line: a job that forgets it costs a click.
+  - Without an issue the sentence stands as before, in the `else` branch of `{% if task.linear_issue %}`, its
+    whitespace control set so that the prompt is the same, byte for byte. The closing line "never change a Linear
+    issue" stays, and no playbook file holds a literal issue ID: an example belongs in the tests.
+  - software-change's rule 1 says "a Linear issue other than the task's own" (R44); nothing else of its prose changes.
+  - Tested on both forges (Christian, Nov 6 2026): `tests/factory_prompts.py` renders, with fixed IDs and times and
+    for runtime (GitLab) and shibuihq (GitHub), every template that renders a prompt (software-change's on the paths a
+    task takes; question, test-flow and test-guards; not `job`, which runs its task's template unrendered). With an
+    issue, implement new and resumed, and fix with a review and without one, resumed and not, hold the line's
+    instruction once, in their MR step, name no other issue, and change nothing outside that step; every other
+    template renders as without one. Without an issue, every case was rendered for both repos once with master's code
+    and playbooks and once with this change's: the diff is empty (shown in !89's description, as for D32). Christian
+    chose this one render over golden files checked in CI (Nov 6 2026), so CI doesn't check it.
 
 ## Requirements
 
@@ -507,7 +529,8 @@ The orchestrator's code knows none of them.
 - **R7** A template's prompt and `ref` are rendered with Jinja2's `SandboxedEnvironment`, `StrictUndefined`, no
   autoescaping, and this context:
   - `task`: `id`, `short` (8 hex digits), `repo`, `ref`, `playbook`, `spec`, `phase`, `forge` (`github` or `gitlab`,
-    from the host of the repo's URL in the worker's `REPO_URLS`, D32);
+    from the host of the repo's URL in the worker's `REPO_URLS`, D32), `linear_issue` (the task's Linear issue, none
+    without one, D34, [linear](linear.md) R41);
   - `messages`: the task's messages, oldest first, but those refused (D16): `kind`, `text`, `source`, `approved`,
     `created_at`; for the first job [orchestrator](orchestrator.md) R7 starts (at the task's creation, or after a
     re-pin, R8, D29), its prompt alone;
@@ -673,10 +696,12 @@ The orchestrator's code knows none of them.
     `origin/factory/{{ task.short }}` exists (an earlier implement pushed), that branch continued; the code, the tests
     and the checks the repo's CLAUDE.md names, recorded in `checks` as D21 says; push; an MR with the forge's command
     (`glab mr create`, on GitHub `gh pr create`, D32), its title a plain imperative and its title, description and
-    branch naming no Linear issue (the MR guard); stop and ask in `questions` at a decision outside the spec, a check
-    it can't fix, or the budget, but with a commit, push it and open the MR first as a draft, or mark the branch's
-    existing MR a draft, so a pushed branch always has its MR; an existing MR marked ready when the work is done (the
-    final checks pass and `questions` is empty); `proposals` instead of memory writes (DESIGN.md "Job kinds").
+    branch naming no Linear issue (the MR guard), or, for a task with one (D34), its title and description none but the
+    task's own, its branch and commits none, and its description ending with the line `Closes <the issue>`, on both
+    forges; stop and ask in `questions` at a decision outside the spec, a check it can't fix, or the budget, but with a
+    commit, push it and open the MR first as a draft, or mark the branch's existing MR a draft, so a pushed branch
+    always has its MR; an existing MR marked ready when the work is done (the final checks pass and `questions` is
+    empty); `proposals` instead of memory writes (DESIGN.md "Job kinds").
   - `implement` and `fix`, in the part their new and resumed prompts share: scratch files go under `local_state/` in
     the clone, which the worker creates ([worker](worker.md) R9) and every target repo's `.gitignore` ignores, so they
     are never committed, and never under `/tmp`, which the job's Read and Write can't reach (`acceptEdits` covers only
@@ -735,10 +760,12 @@ The orchestrator's code knows none of them.
     first, then sorted as D22 says: `fix` with its reproduction and what changed as the evidence, `reject` with its
     evidence (a test, a command and its output), `leave` (a follow-up, which doesn't keep the loop going), or `ask`; one
     commit for the round, pushed to `factory/{{ task.short }}`; the checks again, recorded as D21 says; the MR's title
-    and description as they stand afterwards, the MR marked ready when the round's final checks pass and `questions` is
-    empty; the round's `outcome`, chosen as R16 orders it (the prompt states the order: `ask` if any finding is sorted
-    `ask`, else `nothing_to_fix` if none is sorted `fix`, else `wording_only` if every finding sorted `fix` is
-    `wording`, else `fixed`; a fix without a review: `fixed` with a commit, else `nothing_to_fix`).
+    and description as they stand afterwards, naming no Linear issue, or, for a task with one (D34), none but the task's
+    own, the description still ending with the line `Closes <the issue>` after the update keeps it current, on both
+    forges; the MR marked ready when the round's final checks pass and `questions` is empty; the round's `outcome`,
+    chosen as R16 orders it (the prompt states the order: `ask` if any finding is sorted `ask`, else `nothing_to_fix` if
+    none is sorted `fix`, else `wording_only` if every finding sorted `fix` is `wording`, else `fixed`; a fix without a
+    review: `fixed` with a commit, else `nothing_to_fix`).
   - `report`: one note on the MR with the forge's command (`glab mr note create`, on GitHub `gh pr comment`, D32),
     rendered from `jobs`: per review round the findings fixed, rejected,
     left and open, the commits (from finished jobs only; a failed job is listed with its reason), and each job's cost
@@ -928,7 +955,11 @@ Offline, in CI:
   command, and holds `gh pr comment factory/<8 hex> --body-file local_state/factory-note.md` once, in a flush-left
   block; without a head, no `gh pr view`, `pipeline` `none`, and the same block once. R16's report tools exactly;
   report's schema's `posted` and `pipeline` descriptions name neither `glab` nor `gh`, and its fields, types and
-  `required` are as before.
+  `required` are as before. D34: the context's `linear_issue`, none without one, which a template tests under
+  `StrictUndefined`; with an example issue, the six implement and fix cases of `tests/factory_prompts.py` on both
+  forges (runtime and shibuihq) hold the `Closes` line's instruction once, in their MR step, every match of
+  orchestrator R36's pattern (any case) and of a Linear ID of any key is the task's, and nothing else of the prompt
+  changes; the other cases render as without one; rule 1's words; no playbook file names an issue ID.
 - **A5** The version (R6) changes when a file changes and not otherwise.
 - **A6** `task_template` (R4, R5): the `job` playbook loads without a schema file; a second template, a schema file or a
   `router_fields` in such a playbook is refused; a later job's prompt is the newest reply's text, unrendered (a reply

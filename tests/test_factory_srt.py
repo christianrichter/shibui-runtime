@@ -877,6 +877,23 @@ async def test_show_lists_the_playbook_the_spec_and_the_decisions_in_order(fake:
     assert '-> question\n  verdict ok, $0.0008\n  reason: rule 2: the spec is ready' in out
 
 
+async def test_show_prints_the_tasks_linear_issue(fake: FakeApi) -> None:
+    """R2, linear R40: `linear issue <ID>` right after the playbook line when the task has one; a task without one,
+    its issue null or absent, shows as before."""
+    fake.details = [task('running', playbook='software-change', phase='shape', linear_issue='GAM-7')]
+    code, out, _ = await srt(fake, 'show', 'abcd')
+    assert code == 0
+    assert '  playbook software-change, phase shape\n  linear issue GAM-7\n' in out
+    outputs = []
+    for fields in ({'linear_issue': None}, {}):
+        fake.details = [task('running', playbook='software-change', phase='shape', **fields)]
+        code, out, _ = await srt(fake, 'show', 'abcd')
+        assert code == 0
+        outputs.append(out)
+    assert outputs[0] == outputs[1]
+    assert 'linear issue' not in outputs[0]
+
+
 def stored(playbook: str, input_: dict[str, Any], output: dict[str, Any], **fields: Any) -> dict[str, Any]:
     return decision(
         playbook=playbook,

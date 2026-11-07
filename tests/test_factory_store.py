@@ -1,6 +1,6 @@
-"""The store (docs/specs/store.md): the runner (A1), the migrations' texts (A2, A4, A5), and one suite of queries (A3)
-that runs against the in-memory store in CI and against Postgres with `FACTORY_TEST_DATABASE_URL` (I2), where 0003 also
-runs on rows as 0002 left them (A5)."""
+"""The store (docs/specs/store.md): the runner (A1), the migrations' texts (A2, A4, A5, A6), and one suite of queries
+(A3) that runs against the in-memory store in CI and against Postgres with `FACTORY_TEST_DATABASE_URL` (I2), where 0003
+also runs on rows as 0002 left them (A5)."""
 
 from __future__ import annotations
 
@@ -332,6 +332,21 @@ def test_migration_0003_recomputes_the_own_costs() -> None:
     assert 'sum(j.cost_usd) FROM jobs j WHERE j.task_id = t.id' in tasks
     assert 'sum(d.cost_usd) FROM decisions d WHERE d.task_id = t.id' in tasks
     assert not re.search(r'DELETE FROM|DROP |BEGIN;|COMMIT|TEMP', sql)  # one transaction, the runner's (R1)
+
+
+# --- A6: migration 0004's text (R21, linear R39) ---
+
+
+def test_migration_0004_adds_a_tasks_linear_issue() -> None:
+    """store A6, R21, linear R39: one nullable text column on `tasks`, no default, no check, and no row changed."""
+    migration = package_migrations()[3]
+    assert migration.filename == '0004_linear_issue.sql'
+    sql = migration.sql
+    header = [line for line in sql.splitlines() if line.startswith('--')]
+    assert 'linear R39, D13' in ' '.join(header)
+    statements = [line for line in sql.splitlines() if line.strip() and not line.startswith('--')]
+    assert statements == ['ALTER TABLE tasks ADD COLUMN linear_issue text;']
+    assert not re.search(r'UPDATE |INSERT |DELETE |DROP |DEFAULT|NOT NULL|CHECK|BEGIN;|COMMIT', '\n'.join(statements))
 
 
 # --- A3: the suite, against the in-memory store and (I2) against Postgres ---
@@ -724,6 +739,25 @@ async def test_a_jobs_reported_total_is_written_and_read_back(store: Store) -> N
     async with store.transaction() as tx:
         rows = await tx.jobs_of_task(task)
         assert [(r.cost_usd, r.session_cost_usd) for r in rows] == [(0.5, 2.25), (0.0, 1.5)]
+
+
+async def test_a_tasks_linear_issue_is_written_and_read_back(store: Store) -> None:
+    """store A3, A6, R21, linear R39: the issue written with the task and read back, empty without one; no update
+    sets it, so it stays as written."""
+    own = await add_task(store, playbook='software-change', template=None, linear_issue='GAM-7')
+    none = await add_task(store, later(1), playbook='software-change', template=None)
+    async with store.transaction() as tx:
+        assert (await tx.get_task(own)).linear_issue == 'GAM-7'  # type: ignore[union-attr]
+        assert (await tx.get_task(none)).linear_issue is None  # type: ignore[union-attr]
+        assert [(t.id, t.linear_issue) for t in await tx.list_tasks()] == [(none, None), (own, 'GAM-7')]
+    with pytest.raises(ValueError, match='linear_issue'):
+        async with store.transaction() as tx:
+            await tx.update_task(own, linear_issue='GAM-8')
+    async with store.transaction() as tx:
+        await tx.update_task(own, phase='shape')  # every other change goes on as before
+        row = await tx.get_task(own)
+        assert row is not None
+        assert (row.linear_issue, row.phase) == ('GAM-7', 'shape')
 
 
 MIGRATION_0003 = '0003_own_cost.sql'

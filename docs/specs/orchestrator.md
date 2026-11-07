@@ -1,10 +1,12 @@
 # Orchestrator
 
 - **Milestone:** M2 (the minimal orchestrator), Linear GAM-213; M3 (the router, the guards, the retry of a lost job,
-  the cancel of a running job, the workspace pin), GAM-214.
+  the cancel of a running job, the workspace pin), GAM-214; M4 (a task's Linear issue, the MR guard's own issue,
+  [linear](linear.md) R42).
 - **Status:** implemented: M2's part Nov 2 2026; M3's (D12 on, R24 on, the requirements marked "M3") Nov 3 2026; D30,
   D31 and a job rendered with its decision's trigger (R33) Nov 4 2026; its hand run with plan's resume after a reply
-  was shown in task 85a45370, Nov 5 2026 (the evidence in [playbooks](playbooks.md)' status); R1's additions Nov 5 2026.
+  was shown in task 85a45370, Nov 5 2026 (the evidence in [playbooks](playbooks.md)' status); R1's additions Nov 5 2026;
+  the task's own issue in D16 and R36 ([linear](linear.md) R42) Nov 6 2026.
 - **Code:** `src/shibui_runtime/factory/orchestrator/` (`python -m shibui_runtime.factory.orchestrator`), and from M3
   `src/shibui_runtime/factory/router/` (the router's call, its prompt's frame, the guards; shared with `srt replay`).
   The store: [store.md](store.md); the contracts: [contracts.md](contracts.md); the worker: [worker.md](worker.md); the
@@ -91,11 +93,11 @@ M3's decisions:
   newest plan whatever was asked, let a rejection block a re-plan, or a "yes" to another question count for a rejected
   plan (the spec check).
 - **D16** The MR guard checks the branch, title and description a job's result reports (`mr_fields`) for any Linear
-  issue ID but the task's own; M3's tasks have none. The jobs' tool policies deny merging, approving and force pushes
-  ([playbooks](playbooks.md) R16). The real MR isn't read through GitLab's API, and the workers' token is unchanged
-  (Christian, Nov 3 2026, choosing the first of three). Deny lists are best effort against a job with Bash and a token,
-  so the review job, which runs any Bash on untrusted diffs, runs without the tokens ([worker](worker.md) D22;
-  Christian, Nov 3 2026, after the spec check).
+  issue ID but the task's own, its `linear_issue` ([linear](linear.md) R42), which a task from `srt` or the TUI doesn't
+  have. The jobs' tool policies deny merging, approving and force pushes ([playbooks](playbooks.md) R16). The real MR
+  isn't read through GitLab's API, and the workers' token is unchanged (Christian, Nov 3 2026, choosing the first of
+  three). Deny lists are best effort against a job with Bash and a token, so the review job, which runs any Bash on
+  untrusted diffs, runs without the tokens ([worker](worker.md) D22; Christian, Nov 3 2026, after the spec check).
 - **D17** A cancel stops a running job: its worker listens for its task's status events and stops the run as at its
   limit, reporting `failed` with the reason `cancelled` ([worker](worker.md) D20; [contracts](contracts.md) D7). A job
   of a task cancelled before it started gets the task's `cancelled` status again when its `started` arrives. An event
@@ -514,8 +516,9 @@ M3's decisions:
 - **R36** The MR guard (D16, D25): each string value of a result's `mr_fields` is searched for
   `(?<![A-Za-z0-9])<KEY>-\d+(?!\d)`, for each key in `FACTORY_LINEAR_KEYS` (comma-separated), in any case, so
   `gam-12-fix`, `fix_gam-12` and `gam-12_fix` match (a `\b` would miss the last two: `_` is a word character). A match
-  that isn't the task's own Linear issue (M3's tasks have none) is a violation, naming the field and the ID. The verdict
-  on the task's newest result that has `mr_fields` goes into the router's input (R31) and refuses a `complete` (R33).
+  that isn't the task's own Linear issue (its `linear_issue`, compared in any case, [linear](linear.md) R42) is a
+  violation, naming the field and the ID. The verdict on the task's newest result that has `mr_fields` goes into the
+  router's input (R31) and refuses a `complete` (R33).
 - **R37** A job's budget (D25): its `limits.max_budget_usd` is the smaller of its template's (when set) and the task's
   `max_cost_usd` less its cost (R18: its jobs' own costs and its router calls'; [playbooks](playbooks.md) R8). A task
   with nothing left is refused by guard 3 first.
@@ -544,8 +547,7 @@ M3's decisions:
 
 ## Not in scope
 
-- The router's own read-only tools (DESIGN.md "The router": later), the Linear adapter and a task's own Linear issue
-  (M4).
+- The router's own read-only tools (DESIGN.md "The router": later), and the Linear adapter (M4, [linear](linear.md)).
 - A check of the real MR through GitLab's API, and a workers' GitLab token that can't merge (D16).
 - Stopping a job whose cancel event was missed in a broker outage (D17).
 - A RabbitMQ volume that is removed: its queued jobs are gone, while their rows stay `queued` and published. A

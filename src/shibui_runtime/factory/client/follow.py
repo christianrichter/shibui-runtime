@@ -186,7 +186,7 @@ def _when(value: str | None) -> datetime:
 def show_lines(task: dict[str, Any]) -> list[str]:
     """`srt show` (clients R2): the timeline, each job with its two sessions labelled; M3: the playbook, the phase and
     the spec, each job's template, the job a message approves, and the decisions in order among the jobs and the
-    messages."""
+    messages; M4: the task's Linear issue, when it has one."""
     lines = [
         f'task {task["id"]}',
         f'  {task["state"]}, {task["repo"]}@{task["ref"]}, ${task["cost_usd"]:.4f}, from {task["source"]}, '
@@ -194,6 +194,8 @@ def show_lines(task: dict[str, Any]) -> list[str]:
     ]
     if task.get('playbook'):
         lines.append(f'  playbook {task["playbook"]}, phase {task.get("phase") or "-"}')
+    if task.get('linear_issue'):  # M4, linear R40: only when the task has one
+        lines.append(f'  linear issue {task["linear_issue"]}')
     if task.get('workspace'):
         workspace = task['workspace']
         lines.append(f'  workspace rules: shibuihq {str(workspace.get("commit"))[:12]} {workspace.get("path")}')

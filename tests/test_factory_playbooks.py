@@ -25,12 +25,15 @@ from shibui_runtime.factory.playbooks import load_playbook
 from shibui_runtime.factory.playbooks import load_playbooks
 from shibui_runtime.factory.playbooks import render_job
 from shibui_runtime.factory.playbooks.load import version_of
+from shibui_runtime.factory.router.guards import issue_pattern
 from shibui_runtime.factory.store import JobRow
 from shibui_runtime.factory.store import MessageRow
 from shibui_runtime.factory.store import TaskRow
 from shibui_runtime.factory.worker.repo import REPO_URLS
 from shibui_runtime.factory.worker.repo import ForgeError
 from shibui_runtime.factory.worker.repo import forge
+from tests.factory_prompts import MR_CASES
+from tests.factory_prompts import prompt_cases
 from tests.factory_rows import TEMPLATE
 from tests.factory_rows import Clock
 from tests.factory_rows import job_row
@@ -458,6 +461,7 @@ def test_the_context_holds_r7s_fields(tmp_path: Path) -> None:
         'spec': 'Make `srt session pull` fail cleanly.',  # D5: the first message until a spec_field sets one
         'phase': 'one',
         'forge': 'gitlab',
+        'linear_issue': None,  # D34, linear R41: a task without one
     }
     assert [(m['kind'], m['text'], m['source'], m['approved']) for m in messages] == [
         ('prompt', 'Make `srt session pull` fail cleanly.', 'api', None),
@@ -479,6 +483,16 @@ def test_the_context_holds_r7s_fields(tmp_path: Path) -> None:
         'project_dir': c.project_dir_name('/home/richter/work/shibui/runtime'),
     }
     assert params == {}
+
+
+def test_the_context_gives_the_tasks_linear_issue(tmp_path: Path) -> None:
+    """D34, linear R41: `task.linear_issue` is the task's issue, and none without one, so a template tests it under
+    StrictUndefined without an error."""
+    book = context_playbook(
+        tmp_path, '{% if task.linear_issue %}Closes {{ task.linear_issue }}{% else %}none{% endif %}'
+    )
+    assert History(book, linear_issue='GAM-7').render('one').spec.prompt == 'Closes GAM-7'
+    assert History(book).render('one').spec.prompt == 'none'
 
 
 BITBUCKET = 'https://bitbucket.org/stock2market/runtime.git'  # a host that is no forge the factory knows
@@ -2185,6 +2199,68 @@ def test_the_report_schema_names_no_forge(books: dict[str, Playbook]) -> None:
     assert schema['required'] == ['posted', 'note', 'pipeline']
     assert (schema['type'], schema['additionalProperties']) == ('object', False)
     assert set(schema) == {'type', 'properties', 'required', 'additionalProperties'}
+
+
+# --- D34: a task's Linear issue (linear R43, R44) ---
+
+ISSUE = 'GAM-7'
+LINEAR_ID = re.compile(r'(?<![A-Za-z0-9])[A-Z][A-Z0-9]*-\d+(?!\d)')  # a Linear issue's ID, of any key
+CLOSES = {
+    'implement': (
+        'The title and the description name no Linear issue but `{issue}`, and the branch and the commits name none (an '
+        'ID like `GAM-<number>`): a merge closes every issue its MR names. The description ends with the line '
+        "`Closes {issue}`, so that Christian's merge closes it."
+    ),
+    'fix': (
+        "The title and the description name no Linear issue but `{issue}`, and the branch and the round's commit name "
+        'none (an ID like `GAM-<number>`): a merge closes every issue its MR names. The description ends with the line '
+        "`Closes {issue}`, and still does after `{command}` keeps it current, so that Christian's merge closes it."
+    ),
+}
+KEEPS_CURRENT = {'runtime': 'glab mr update', 'shibuihq': 'gh pr edit'}
+
+
+def raw_steps(prompt: str) -> tuple[str, list[str]]:
+    """The text before `## The steps`, and what follows it cut before each top-level step, as rendered: item 0 is the
+    text before step 1, item n step n."""
+    head, steps = prompt.split('## The steps', 1)
+    return head, re.split(r'\n(?=\d+\. )', steps)
+
+
+@pytest.mark.parametrize('repo', ['runtime', 'shibuihq'])
+def test_implement_and_fix_close_the_tasks_issue(books: dict[str, Playbook], repo: str) -> None:
+    """D34, linear R43 (decision 7, on GitLab and on GitHub): implement new and resumed, and fix with a review and
+    without one, resumed and not, rendered for a task with an issue, ask in their MR step, once, for the description's
+    line `Closes <the issue>`, and name no other issue: every match of orchestrator R36's pattern, in any case, and of a
+    Linear ID of any key is the task's. Everything outside that step renders as it does without an issue, and so does
+    every other template's prompt."""
+    plain = prompt_cases(books, repo)
+    closing = prompt_cases(books, repo, linear_issue=ISSUE)
+    assert set(closing) == set(plain)
+    for name, step in MR_CASES.items():
+        prompt = closing[name]
+        sentence = CLOSES[name.split('/')[1].split('-')[0]].format(issue=ISSUE, command=KEEPS_CURRENT[repo])
+        assert [n for n, text in steps_of(prompt).items() if sentence in text] == [step], (repo, name)
+        assert flat(prompt).count(sentence) == 1, (repo, name)
+        named = issue_pattern('GAM').findall(prompt) + LINEAR_ID.findall(prompt)
+        assert named, (repo, name)
+        assert set(named) == {ISSUE}, (repo, name, named)
+        head, parts = raw_steps(prompt)
+        plain_head, plain_parts = raw_steps(plain[name])
+        assert head == plain_head, (repo, name)
+        changed = [i for i, (a, b) in enumerate(zip(parts, plain_parts, strict=True)) if a != b]
+        assert changed == [step], (repo, name)
+        assert not LINEAR_ID.search(plain[name]), (repo, name)  # without an issue, none is named
+    for name in sorted(set(plain) - set(MR_CASES)):
+        assert closing[name] == plain[name], (repo, name)
+
+
+def test_rule_1_spares_the_tasks_own_issue(books: dict[str, Playbook]) -> None:
+    """D34, linear R44: the MR guard's rule names a Linear issue other than the task's own, and nothing else of the
+    prose changed."""
+    prose = flat(books['software-change'].prose)
+    assert "(a branch, title or description that names a Linear issue other than the task's own)" in prose
+    assert 'names a Linear issue):' not in prose
 
 
 def test_shape_renders_the_conversation_new_and_the_newest_message_resumed(books: dict[str, Playbook]) -> None:
