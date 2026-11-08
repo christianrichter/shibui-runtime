@@ -2,7 +2,7 @@
 
 - **Milestone:** M4, Linear GAM-203.
 - **Status:** agreed, Nov 6 2026; R39 to R44 (a task's issue, D13) implemented, Nov 6 2026; R24, R25, R27 and R38, and
-  R26's hold, implemented, Nov 7 2026.
+  R26's hold, implemented, Nov 7 2026; O4 and O5 answered, Nov 8 2026.
 - **Code:** `src/shibui_runtime/factory/linear/` (`python -m shibui_runtime.factory.linear`), the Compose service
   `linear`, migrations `0004` and `0005` of the [store](store.md). It is a client of the [API](api.md). The spike that
   showed what Linear does is recorded on the host (`local_state/linear-spike/FINDINGS.md`); every fact a requirement
@@ -36,7 +36,10 @@ Christian's seven for M4 (Nov 6 2026), final, numbered as he numbered them:
   reply` keeps going to the same task). The adapter passes along what the new task needs, since it starts without the
   old one's context: at least the old task's spec.
 - **D5** A reply while a job runs is answered and dropped: a short note such as "a job is running, I'll ask when it's
-  done". The API refuses it with a 409 anyway ([api](api.md) R9); no queue.
+  done". The API refuses it with a 409 anyway ([api](api.md) R9); no queue. Linear holds such a reply until the
+  session's next `response` (O5), which a running task never posts, so the sweep finds it (R35), at most
+  `FACTORY_LINEAR_SWEEP_S` after it was written, and the note goes out then; the reply's own delivery comes after the
+  task's end, and R6's key drops it.
 - **D6** A new session on an issue with an unfinished task (an `@factory` mention, a second delegation) gets "already
   running" and starts nothing. After the task is done it counts as D4.
 - **D7** The factory moves the issue to the first started state when the task starts, and never to Done. The MR names
@@ -114,9 +117,10 @@ Proposed with this spec and approved by Christian (Nov 6 2026), for what D1 to D
     and goes no further without his approval. A session without an issue (a mention in a document or a project update;
     `AgentSession.issue` is nullable) gets a note and starts nothing.
   - A prompt is judged by what Christian could see when he wrote it, not by the task's state when it arrives: after an
-    outage, or if Linear holds a prompt while a session is busy (O5), a reply written during a job could otherwise
-    answer a question he never saw, or an `/approve` approve a plan he never read. So one written before the task's
-    newest question reached the chat, or before the task's end, is answered with a note and goes no further (R18a).
+    outage, or since Linear holds a prompt written while a session is busy (O5), a reply written during a job could
+    otherwise answer a question he never saw, or an `/approve` approve a plan he never read. So one written before the
+    task's newest question reached the chat, or before the task's end, is answered with a note and goes no further
+    (R18a).
   - `/go` counts as `/approve`, as in the TUI ([clients](clients.md) D10): the router's question says "`/go`".
   - D4's new task starts from `master`, like every task, and a merge not yet made isn't in it. The adapter can't tell,
     since it has no GitLab access, so the message at a task's end says so.
@@ -145,7 +149,7 @@ closes the session, where a `thought` would leave it open with nothing to come (
 
 - **R1** `python -m shibui_runtime.factory.linear`, configured by `DATABASE_URL`, `FACTORY_API_URL`, `LINEAR_CLIENT_ID`,
   `LINEAR_CLIENT_SECRET`, `LINEAR_WEBHOOK_SECRET`, `LINEAR_OWNER_ID` (all required), `FACTORY_LINEAR_PORT` (default
-  8010), `FACTORY_LINEAR_POLL_S` (default 5) and `FACTORY_LINEAR_SWEEP_S` (default 300). A missing required variable
+  8010), `FACTORY_LINEAR_POLL_S` (default 5) and `FACTORY_LINEAR_SWEEP_S` (default 60, D5). A missing required variable
   exits non-zero and names it. No secret, token or request body is logged.
 - **R2** At start: the store's migrations ([store](store.md) R4), then the endpoint (R4) and the worker (R7). Neither
   Linear nor the API has to answer: a delivery is stored without them. Postgres not answering fails the start, as in
@@ -255,7 +259,8 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
 - **R23** The prompt, for a task with a task of the issue before it, or without (D3, D4). The request is the body of the
   prompt that starts the task, or the one R22 stored:
   - a first task's: the issue's title, its description, its identifier and URL, and the request, which for a mention
-    should say what was asked (O4);
+    is the comment's text without its leading `@factory` (the app's label, as the mention's body starts, in any case)
+    and the white space after it (O4);
   - a follow-up's, which holds what the new task can't see: the request; that it follows task <8 hex>, the issue's
     newest, with a branch and an MR of its own; that task's state; the issue's title and description; the URLs of the
     MRs of the issue's tasks; and the spec of the issue's newest task that has one, since a task stopped during its
@@ -453,9 +458,11 @@ These change the other specs, in the MR that builds them; [api](api.md), [store]
 
 ## Open checks
 
-O1, O2 and part of O3 and O4 were answered on Nov 6 2026, by hand with `.env.linear`, on the test issue GAM-223. What is
-left is by hand from an interactive session on the host, and O4 and O5 before the code that rests on them. They need
-live deliveries: the spike's `listener.py` behind a temporary Funnel serves.
+O1, O2 and part of O3 and O4 were answered on Nov 6 2026, by hand with `.env.linear`, on the test issue GAM-223; the
+rest of O4, and O5, on Nov 8 2026, with live deliveries: the spike's `listener.py` behind a temporary Funnel (`sudo
+tailscale funnel --bg --set-path /hooks http://127.0.0.1:8790`), session `510a1a69` on GAM-223 (recorded on the host,
+FINDINGS.md's last section). What is left of O3 is by hand from an interactive session on the host, or seen in the
+integration runs; each part has its answer either way.
 
 - **O1** Answered. A second `agentActivityCreate` or `commentCreate` with one `id` answers HTTP 200 with the GraphQL
   error `conflict on insert of AgentActivity` or `conflict on insert of Comment`, type `invalid input`, code
@@ -473,20 +480,20 @@ live deliveries: the spike's `listener.py` behind a temporary Funnel serves.
   `error` session takes no prompt, the `error` activities of R21 and R29 become `response`s. If a `thought` doesn't move
   a session out of `stopping`, R13's note to another user's stop leaves it so until its next `response`: acceptable,
   since the task runs on. Activities refused on a disabled webhook are what R26 waits out.
-- **O4** `issueUpdate` by the app is answered: it moved GAM-223 to In Progress and back, although the app's user is in
-  no team. Still open, a mention: what `created` carries (all six of the spike's were "Work on [GAM-223](…)"), so
-  whether it carries an `agentActivity` at all (nullable in the schema, and R6's key needs it), whether the body holds
-  the comment's text, and whether `creatorId` is the mentioner's; D19 and R23 assume all three. If the body doesn't hold
-  it, R23 reads the session's source comment. If a `created` carries no `agentActivity`, R6 keys that prompt on the
-  session's ID, with `promptContext` as its body, and R35 can't see it.
-- **O5** Whether Linear holds a prompt sent while the session is busy. It did once in the spike: "and add a test",
-  written at 18:53:55, carries `sentAt` 18:54:02, and was delivered 8.4 seconds after it was written, against 0.75 to
-  1.65 for every other prompt Christian wrote; a stop wasn't held. The schema's `queued` ([Internal]) says queued
-  activities "are not sent to the agent until the session reaches a terminal state". To find out: a reply during a long
-  `active`: when it arrives, what releases it, and whether `agentActivities` shows it meanwhile. If Linear holds it
-  until the next `elicitation` or `response`, D5's note comes then and not during the job, and R18a answers the reply as
-  written before: late, and harmless. If the sweep sees it earlier, R35 brings the note forward, and R6's key drops the
-  later delivery.
+- **O4** Answered. `issueUpdate` by the app moved GAM-223 to In Progress and back, although the app's user is in no
+  team (Nov 6 2026). A mention (Nov 8 2026): only a mention picked from the editor's list opens a session; typed text
+  "@Factory" stays plain text. Its `created` arrived 2.6 seconds after the comment and carries an `agentActivity` of
+  type `prompt`, its `sourceCommentId` the comment, its body the comment's text starting with the app's label,
+  `@factory O4 test: read this comment and say what it asks`; the activity's `userId` and the session's `creatorId` are
+  the mentioner's. D19, R6 and R23 stand; R23 leaves the leading `@factory` out of the request.
+- **O5** Answered (Nov 8 2026). Linear holds a prompt written while the session is `active`: `agentActivities` shows it
+  within seconds, `queued` `true` and `sentAt` empty, and no delivery comes. Neither two minutes nor an `elicitation`
+  (the session `awaitingInput`) released it; a `response` did, within 3 seconds: `sentAt` set, then `prompted` with the
+  same activity ID and its original `createdAt`, and the session back to `pending` until the next `response`. So the
+  spike's held "and add a test" (delivered 8.4 seconds after it was written, against 0.75 to 1.65 for every other
+  prompt) was released by the `response` 7 seconds later. The sweep sees a held prompt (R35 filters on `type` and
+  `createdAt` only) and brings D5's note forward; R6's key drops the later delivery, and R18a answers it as written
+  before the task's end, with a `response` (a note's type for a task that ended), which closes the session again.
 
 From the spike, without a requirement behind it: whether buttons need a reload only in a session already open in the
 browser, or every time (they showed only after a reload). A question's text still names `/approve` and `/reject`, which
@@ -574,7 +581,8 @@ test issue, recorded in the last MR's description. GAM-203's three acceptance li
 - **I6** The sweep: a delegation while Funnel is down, with the retries left to run out or the delivery lost by hand;
   the next sweep starts the task.
 - **I7** Stop during a job: the job stops, the task is `cancelled`, the session `complete` and still so after the job
-  ended. D5, a reply during a job (O5). D6, a mention during a task, and after it. D4, a reply after done: a new task,
+  ended. D5, a reply during a job (O5): its note within `FACTORY_LINEAR_SWEEP_S`, and no second answer when the task's
+  end releases it. D6, a mention during a task, and after it. D4, a reply after done: a new task,
   its prompt holding the spec, its own MR.
 - **I8** The merge: the MR's description names the issue, the guard passes, the issue moved to the first started state
   when the task started and to Done only by Christian's merge.
