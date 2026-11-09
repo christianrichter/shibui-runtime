@@ -1,10 +1,10 @@
 # Software factory design
 
-The rebuild of runtime, written Nov 1 2026. M1 to M3 are built: the worker; the API, Postgres, the starter and the
-clients; the orchestrator with the router, the guards and the playbooks ([specs/README.md](specs/README.md) has each
-spec's status). M4's code is built, its integration runs (linear I1 to I8) pending; M5 and M6 are planned
-("Milestones"). [OVERVIEW.md](OVERVIEW.md) is a shorter map of what is built; [HISTORY.md](HISTORY.md) has the old
-pipeline this replaces and how each milestone was built.
+The rebuild of runtime, written Nov 1 2026. M1 to M4 are built: the worker; the API, Postgres, the starter and the
+clients; the orchestrator with the router, the guards and the playbooks; the Linear adapter
+([specs/README.md](specs/README.md) has each spec's status). M5 and M6 are planned ("Milestones").
+[OVERVIEW.md](OVERVIEW.md) is a shorter map of what is built; [HISTORY.md](HISTORY.md) has the old pipeline this
+replaces and how each milestone was built.
 
 ![The factory's components](factory-architecture.svg)
 
@@ -447,7 +447,7 @@ the path `/hooks/linear` only, to the service `linear`. The API stays off the in
 | M1 | The worker: the wrapper changes above, sessions in S3, no memory, no mounts | A job resumes in a new container from S3, results match their schema, and the open checks under "Running Claude Code" are answered | built, Nov 2 2026 |
 | M2 | The API, Postgres, the four RabbitMQ parts, the starter and SSE; a minimal orchestrator (a command starts one job, results and leases are kept); `srt` and the TUI over HTTP; one `claude` job kind | Two clients stream the same job independently | built, Nov 2 2026 |
 | M3 | The full orchestrator: the router, the guards and the `software-change` playbook | A task on runtime itself goes from spec to MR through the review loop, with the approval step on | built, Nov 3 2026 |
-| M4 | The Linear adapter, with the Funnel route | A Linear issue goes through shape, questions and answers in its agent session, to an MR whose merge closes it | built, integration runs pending |
+| M4 | The Linear adapter, with the Funnel route | A Linear issue goes through shape, questions and answers in its agent session, to an MR whose merge closes it | built, Nov 9 2026 |
 | M5 | x500 | The same task runs on the cluster | planned |
 | M6 | gamble's balance-sheet work: the data as services, the lock, the 5950x pool, gamble's `.factory/` | One balance-sheet MR goes through the factory with every approval step on | planned |
 

@@ -52,9 +52,12 @@ are in `.env.linear` (R46), not committed, mode 600, and outside the image (`.do
 | `LINEAR_WEBHOOK_SECRET` | The webhook's signing secret, as Linear shows it, `lin_wh_` included (R4) |
 | `LINEAR_OWNER_ID` | The user whose sessions count, Christian (D3, R13) |
 
-Compose reads the file as the service's `env_file`. A missing file fails `docker compose up`, and not the starter's
-`docker compose run factory-worker`, which leaves other services' env files unread (checked with a dry run, Compose
-5.7.0). In a worktree, link it as `.env.docker` is linked: `ln -s /home/richter/work/shibui/runtime/.env.linear`.
+Compose reads the file as the service's `env_file`, when it creates the container: after a change to the file, `docker
+compose -f docker/docker-compose.yml up -d linear` recreates it. Saving the app's webhook form can give the webhook a
+new signing secret (Nov 9 2026): copy it into `LINEAR_WEBHOOK_SECRET` and recreate the service, or every delivery gets
+401. A missing file fails `docker compose up`, and not the starter's `docker compose run factory-worker`, which leaves
+other services' env files unread (checked with a dry run, Compose 5.7.0). In a worktree, link it as `.env.docker` is
+linked: `ln -s /home/richter/work/shibui/runtime/.env.linear`.
 
 The setup from scratch (R47):
 
@@ -83,8 +86,8 @@ The setup from scratch (R47):
    (`LinearIssue` in `linear/client.py`, linear R22).
 
 After the setup, the webhook goes off with Funnel, or with the `linear` service behind it when that stops for longer
-than a restart, and on again with them: off before they go, and on again only once Funnel serves `/hooks/linear`
-(step 4) and the service runs. Linear retries a failed delivery three times over about 7 hours and may disable a
+than a restart, and back on with them: off before they go, and on only once Funnel serves `/hooks/linear` (step 4)
+and the service runs. Linear retries a failed delivery three times over about 7 hours and may disable a
 webhook whose deliveries keep failing; while it is off, Linear opens no agent session for the app, and only a person
 turns it on again (linear R37).
 

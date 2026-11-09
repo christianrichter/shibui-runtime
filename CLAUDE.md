@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 runtime (older docs: shibui-runtime) is the software factory: headless Claude Code jobs, one per container, started through RabbitMQ, with their sessions and artifacts in S3, ending in MRs for Christian. The design is [docs/DESIGN.md](docs/DESIGN.md); what each part does is in [docs/specs/](docs/specs/), one spec per component; [docs/OVERVIEW.md](docs/OVERVIEW.md) is a short map of the built factory, and [docs/HISTORY.md](docs/HISTORY.md) holds its history.
 
-Built are M1, the worker ([docs/specs/worker.md](docs/specs/worker.md)): it takes one job spec from `factory.jobs.<pool>`, clones the job's repo, runs `claude -p` with the job's result schema, streams what happens, uploads the session and the artifacts to S3, reports the result and exits; M2: Postgres as the record ([store.md](docs/specs/store.md)), the API ([api.md](docs/specs/api.md)), the orchestrator ([orchestrator.md](docs/specs/orchestrator.md)), the starter, which runs a worker container per waiting job ([starter.md](docs/specs/starter.md)), and `srt` with its TUI ([clients.md](docs/specs/clients.md)); and M3: the router, a Haiku call that picks each task's next step, the guards that check it, and the playbooks, folders of Markdown and JSON Schema that say what a kind of work does (`question`, the default; `job`, M2's templates; `software-change`, from spec to MR through the review loop) ([orchestrator.md](docs/specs/orchestrator.md), [playbooks.md](docs/specs/playbooks.md)); a task's jobs read the shared workspace rules at one pinned shibuihq commit. Each spec's status is in [docs/specs/README.md](docs/specs/README.md). M4's code, the Linear adapter ([linear.md](docs/specs/linear.md)), is built, its integration runs (linear I1 to I8) pending.
+Built are M1, the worker ([docs/specs/worker.md](docs/specs/worker.md)): it takes one job spec from `factory.jobs.<pool>`, clones the job's repo, runs `claude -p` with the job's result schema, streams what happens, uploads the session and the artifacts to S3, reports the result and exits; M2: Postgres as the record ([store.md](docs/specs/store.md)), the API ([api.md](docs/specs/api.md)), the orchestrator ([orchestrator.md](docs/specs/orchestrator.md)), the starter, which runs a worker container per waiting job ([starter.md](docs/specs/starter.md)), and `srt` with its TUI ([clients.md](docs/specs/clients.md)); and M3: the router, a Haiku call that picks each task's next step, the guards that check it, and the playbooks, folders of Markdown and JSON Schema that say what a kind of work does (`question`, the default; `job`, M2's templates; `software-change`, from spec to MR through the review loop) ([orchestrator.md](docs/specs/orchestrator.md), [playbooks.md](docs/specs/playbooks.md)); a task's jobs read the shared workspace rules at one pinned shibuihq commit. Each spec's status is in [docs/specs/README.md](docs/specs/README.md). M4, the Linear adapter ([linear.md](docs/specs/linear.md)), is built: its integration runs (linear I1 to I8) passed on Nov 9 2026.
 
 The old pipeline (Plan → Implement → Review, deleted on Nov 2 2026) is at commit `945bbc7`; [docs/HISTORY.md](docs/HISTORY.md) says what was ported and replaced.
 
@@ -123,9 +123,8 @@ docker/                   Docker support files
   claude.json             Claude Code account/onboarding state (copied to ~/.claude.json; the router's HOME, R32)
   settings.json           Claude Code settings for jobs (max effort, thinking on; worker D16)
   workspace.md            The factory's workspace file, above every job's repo (worker R23, R31)
-docs/                     DESIGN.md: why, and how the parts fit; the milestones (M1 to M3 built, M4's code built
-                          with its integration runs pending, M5 and M6 planned), drawn in
-                          factory-architecture.excalidraw/.svg; OVERVIEW.md: a short map of the built
+docs/                     DESIGN.md: why, and how the parts fit; the milestones (M1 to M4 built, M5 and M6
+                          planned), drawn in factory-architecture.excalidraw/.svg; OVERVIEW.md: a short map of the built
                           factory; specs/: what each part does, one per component (README.md: the rules, the
                           template, each spec's status; schemas/: generated); RUNTIME.md: the image; HISTORY.md:
                           the old pipeline, the MRs that built the factory, where the integration runs' records are
@@ -214,7 +213,7 @@ FACTORY_S3_BUCKET=shibui-factory-dev srt session pull <session id> <repo>   # th
   scratch is in [docs/RUNTIME.md](docs/RUNTIME.md). Each tick its pass posts what a task does back to Linear (R28 to
   R34): the issue's move to the first started state, each job's result as an issue comment, a line per ended job, the
   questions with Approve and Reject, the MR in the session's header, a running line, and the task's end. Its
-  integration runs (linear I1 to I8) are pending.
+  integration runs (linear I1 to I8) passed on Nov 9 2026.
 - The record is Postgres (127.0.0.1:5433, database and user `factory`); the store suite runs against a database of its
   own with `FACTORY_TEST_DATABASE_URL=postgresql://factory:factory@127.0.0.1:5433/factory_test` (store I2).
 - RabbitMQ keeps its queues on the volume `factory-rabbitmq` (api R22). So `admin` is the user of its first start

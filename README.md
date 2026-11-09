@@ -5,8 +5,8 @@ artifacts in S3, ending in merge requests. A Haiku router picks each task's next
 guards in code check every pick.
 
 Built: M1, the worker; M2, the API, Postgres, the starter and the clients (`srt` and its TUI); M3, the orchestrator with
-the router, the guards and the playbooks (`question`, `job`, `software-change`); M4, the Linear adapter, whose
-integration runs (linear I1 to I8) are pending. Later milestones are planned.
+the router, the guards and the playbooks (`question`, `job`, `software-change`); M4, the Linear adapter. Later
+milestones are planned.
 
 - [docs/OVERVIEW.md](docs/OVERVIEW.md): how it works, in short: the parts, a software-change task, what you type.
 - [docs/DESIGN.md](docs/DESIGN.md): why, and how the parts fit; the milestones.

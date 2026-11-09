@@ -149,7 +149,7 @@ again with changed playbooks).
 
 ## From Linear
 
-M4's code is built, its integration runs (linear I1 to I8) pending. The rules are in
+M4, built Nov 9 2026: its integration runs (linear I1 to I8) passed that day. The rules are in
 [specs/linear.md](specs/linear.md).
 
 - **Start:** delegate an issue to Factory, or mention it on one. A `repo:<name>` label picks the repo; without one,
