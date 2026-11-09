@@ -3,8 +3,8 @@
 R2's order: the record, which waits for Postgres and runs the store's migrations (store R4); the first start (R37);
 then the endpoint, and the worker once the endpoint serves. Neither Linear nor the API is called before a delivery can
 be taken, and neither has to answer: a delivery is stored without them. One process, one asyncio loop (D18): uvicorn's
-server and the worker are tasks of it, and the webhook wakes the worker. A SIGTERM stops the server; then the worker is
-cancelled, and the clients and the record are closed.
+server and the worker are tasks of it, and the webhook wakes the worker and hands it the released prompts (R18b). A
+SIGTERM stops the server; then the worker is cancelled, and the clients and the record are closed.
 
 This is the one module of the adapter that reads the environment (R1); no secret, token, request body or header is
 logged.
@@ -187,7 +187,7 @@ async def run(env: Mapping[str, str] | None = None) -> None:
             linear=linear, api=api, record=record, owner=config.owner_id, poll_s=config.poll_s, sweep_s=config.sweep_s
         )
         await worker.start()  # R37
-        app = create_app(record, worker.wake, utcnow, config.webhook_secret)
+        app = create_app(record, worker.wake, utcnow, config.webhook_secret, released=worker.released)  # R18b
         log.info(
             'the webhook on port %d, a tick every %g s, a sweep every %g s',
             config.port,

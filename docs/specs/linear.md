@@ -5,7 +5,8 @@
   R26's hold, implemented, Nov 7 2026; O4 and O5 answered, Nov 8 2026; R1 to R13, R15 to R23, R35 to R37 and R45 to
   R47 (the service, its webhook, the prompts and the sweep) implemented, Nov 8 2026; R28 to R32 and R34 (the pass)
   implemented, Nov 9 2026; R21's refused start (the wait for a repo ends), and the pass's and the prompts'
-  cleanups, Nov 9 2026; the integration runs I1 to I8 passed, Nov 9 2026 (!98's description).
+  cleanups, Nov 9 2026; the integration runs I1 to I8 passed, Nov 9 2026 (!98's description); D21 (a typed `/stop`,
+  the Stop option), D22 (a released reply closes its session again), Nov 9 2026.
 - **Code:** `src/shibui_runtime/factory/linear/` (`python -m shibui_runtime.factory.linear`), the Compose service
   `linear`, migrations `0004` and `0005` of the [store](store.md). It is a client of the [API](api.md). The spike that
   showed what Linear does is recorded on the host (`local_state/linear-spike/FINDINGS.md`); every fact a requirement
@@ -42,7 +43,7 @@ Christian's seven for M4 (Nov 6 2026), final, numbered as he numbered them:
   done". The API refuses it with a 409 anyway ([api](api.md) R9); no queue. Linear holds such a reply until the
   session's next `response` (O5), which a running task never posts, so the sweep finds it (R35), at most
   `FACTORY_LINEAR_SWEEP_S` after it was written, and the note goes out then; the reply's own delivery comes after the
-  task's end, and R6's key drops it.
+  task's end, R6's key drops it, and R18b closes again the session it reopened (D22).
 - **D6** A new session on an issue with an unfinished task (an `@factory` mention, a second delegation) gets "already
   running" and starts nothing. After the task is done it counts as D4.
 - **D7** The factory moves the issue to the first started state when the task starts, and never to Done. The MR names
@@ -136,6 +137,34 @@ Proposed with this spec and approved by Christian (Nov 6 2026), for what D1 to D
   so nothing depends on which sessions changed. A prompt older than the adapter's first start doesn't count: the spike
   left six sessions on GAM-223. The record keeps that time, and the time the next sweep reads from.
 
+From M4's integration runs (Christian, Nov 9 2026, final):
+
+- **D21 A typed `/stop`, and a Stop option.** Linear shows "Stop session" only while a session is `active`. After an
+  `elicitation` (the router's question, "Approve it?", "Which repo?") the session is `awaitingInput`, with no Stop,
+  and the adapter cancelled only on `signal` `stop`, so a task waiting on a question couldn't be stopped from the
+  chat, against D8. Seen twice in the integration runs: on "Which repo?", and on a spec's approval, whose task was
+  cancelled with `srt cancel`. So a body that starts with `/stop`, followed by white space or the end, is a stop, by
+  R18's one rule for a button and for typing, and takes R16's path with everything R16 does; the rest of the body is
+  ignored. It is a stop wherever a stop is special: before R17, and in R8's "a stop is never held back"; one
+  predicate says so in both places. It matches as `/approve` does: anchored at the body's first character,
+  case-sensitive, nothing stripped, so `/stopped`, `stop` and ` /stop` are replies. The options under a question that
+  names a job gain a third, Stop, with the value `/stop` (R28 item 4); "Which repo?" keeps its repos only. Another
+  user's `/stop` gets R13's note, as the signal does. This adds Stop and `/stop` to D10's buttons and to D12's "only
+  Stop session cancels", whose texts stay as they were decided.
+- **D22 A released reply closes its session again.** Nov 9 2026, I7: a reply written during a job at 12:07:37 UTC was
+  held by Linear (O5), stored by the sweep and answered with D5's note at 12:08:02; the cancel came at 12:12:52, and
+  "Stopped." went out at 12:12:55.96. That `response` released the reply: its `prompted` delivery came at 12:12:57.0,
+  "stored already" by R6's key, so nothing answered it, and the session was `pending` from 12:12:56 on, "thinking"
+  for a task that had ended. `agentSession(id) { status }`, read with the app's token, gave `pending` for the stuck
+  session, while Linear's retries of a delivery were seen leaving a session `awaitingInput` and `complete`. So a
+  repeated `prompted` delivery of a handled prompt goes to the worker, and when the session has no `running` or
+  `waiting` task and reads `pending`, one `response` closes it again (R18b): R18a's ended text, or, for a released
+  stop, R16's "Nothing is running here." (Christian, Nov 9 2026: a `/stop` typed during a job is held as a reply is,
+  the sweep brings it, and it cancels the task, so its release finds nothing left to stop, which is what R16 tells a
+  stop with no task). The IDs are kept in memory only, with no record change: after a restart between the delivery
+  and the post the session stays `pending`, which is accepted. This settles D5's and O5's account of that delivery:
+  R6's key drops it, so R18a, which O5 had answering it, never sees it.
+
 ## Requirements
 
 Words: a **prompt** is an `agentActivity` of content type `prompt`, which is what Christian's delegation, mention, reply
@@ -172,8 +201,10 @@ closes the session, where a `thought` would leave it open with nothing to come (
 - **R6** `created` or `prompted`: the prompt is stored (R38), with its activity's ID as the key and nothing done on a
   conflict, the worker is woken, and the answer is 200. Nothing else happens before the answer: Linear counts a delivery
   as failed after 5 seconds, and any answer but 200 as failed too. So a delivery repeated by Linear, whatever its
-  `Linear-Delivery`, which Linear's docs don't promise for a retry, changes nothing. A database failure answers 503, and
-  Linear retries after 1 minute, 1 hour and 6 hours.
+  `Linear-Delivery`, which Linear's docs don't promise for a retry, changes nothing, but that a repeated `prompted`
+  delivery also hands its activity's ID to the worker, after the insert's transaction and with no call to Linear or
+  the API: it may be Linear's release of a held prompt, which R18b closes again (D22). A database failure answers 503,
+  and Linear retries after 1 minute, 1 hour and 6 hours.
 
   What is stored comes from the payload: `agentActivity.id`, `.createdAt`, `.userId`, `.signal` and `.content.body`;
   `agentSession.id`, `.url`, `.creatorId`, `.issue.id` and `.issue.identifier`. The URL and the issue's two may be
@@ -188,10 +219,10 @@ closes the session, where a `thought` would leave it open with nothing to come (
 - **R8** A call that fails for now (no answer, a 5xx, a 429 or a GraphQL error whose `extensions.code` is
   `RATELIMITED`, a 401 after a new token, a token request that fails, R24)
   leaves its prompt unhandled, or its post unposted, and the loop tries again at the next pass. A prompt that fails
-  holds back the later prompts of its session, to keep their order, and no other session's; a stop is never held back. A
-  database failure is the same for every prompt and post: the loop waits 5 seconds and goes on, as the orchestrator's D9
-  has it, while R3 and R6 say so to the outside. R10 says which calls aren't repeated, and R25 keeps a post from
-  doubling.
+  holds back the later prompts of its session, to keep their order, and no other session's; a stop, the signal or a
+  typed `/stop` (R16, D21), is never held back. A database failure is the same for every prompt and post: the loop
+  waits 5 seconds and goes on, as the orchestrator's D9 has it, while R3 and R6 say so to the outside. R10 says which
+  calls aren't repeated, and R25 keeps a post from doubling.
 - **R9** A prompt is handled when its outcome (R38) is written, one of: `started`, `forwarded`, `noted` (a note was the
   whole answer), `refused` or `ignored`. Every path of R10 to R22 ends with one but R15, which goes on, and R8's, which
   comes back.
@@ -217,17 +248,19 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
   session, its stop included, gets a note, "The factory takes work only from its owner.", and is `noted`.
 - **R15** A session's first prompt gets a persistent `thought` within 10 seconds, "Received, looking at <issue>.",
   before anything else, whether or not the API answers (D1). Linear shows a session as unresponsive without it.
-- **R16** `signal` `stop` (D12): `POST /tasks/{id}/cancel`, with the reason "Stopped in Linear", at once, for each of
-  the session's tasks that is `running` or `waiting` and not yet cancelled; the session's older unhandled prompts end,
-  `ignored`, and a session waiting for a repo stops waiting. With such a task: `forwarded`, and the pass posts the end
-  (R29); a 409 counts, since it means the task is cancelled already. With none: a `response`, "Nothing is running
-  here.", `noted`, since a session left in `stopping` waits for a `response`.
+- **R16** A stop: `signal` `stop` (D12), or a body that starts with `/stop`, followed by white space or the end, the
+  rest of it ignored (D21), typed or put into the reply box by the Stop option (R28 item 4): `POST /tasks/{id}/cancel`,
+  with the reason "Stopped in Linear", at once, for each of the session's tasks that is `running` or `waiting` and not
+  yet cancelled; the session's older unhandled prompts end, `ignored`, and a session waiting for a repo stops waiting.
+  With such a task: `forwarded`, and the pass posts the end (R29); a 409 counts, since it means the task is cancelled
+  already. With none: a `response`, "Nothing is running here.", `noted`, since a session left in `stopping` waits for a
+  `response`.
 - **R17** A session waiting for a repo (R22): a body that, stripped, is one of `REPO_URLS` goes to R20 with that repo,
   and the request stays the one R22 stored; any other body gets R22's `elicitation` again, the request unchanged,
   `noted`.
 - **R18** A body that starts with `/approve`, `/go` or `/reject`, each followed by white space or the end, is an
   approval, or a rejection, by the one rule for a button and for typing: a click puts the option's value into the reply
-  box, verbatim. The rest of the body, stripped, is its text.
+  box, verbatim. The rest of the body, stripped, is its text. `/stop`, by the same rule, is R16's (D21).
   - With a task in the session: `POST /tasks/{id}/approvals` on the session's task, `forwarded`, followed by an
     ephemeral `thought`, "Got it.". A 409 gets a note with the API's `detail`, `noted`; another 4xx the same, `refused`.
   - Without one: a note, "There is nothing to approve here.", `noted`.
@@ -237,6 +270,27 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
   question, so not passed on." For a `done`, `failed` or `cancelled` task, `end:<task>:<ended_at>`: "Written before the
   task's end reached you, so not passed on. Send it again if it still holds." Either way the link's `seen_seq` goes back
   to −1, so that the next pass reads the task and posts what is missing, whether or not `status_seq` moved (R32).
+- **R18b** A released prompt (D22), which no rule above handles again: a `prompted` delivery of a prompt stored
+  already hands its activity's ID to the worker (R6), which keeps it in memory and checks it at the end of each round,
+  after the prompts (R7). The prompt's outcome stays as it is. In this order:
+  - an unhandled prompt is left to the rounds, which handle it as any other, and the ID goes;
+  - with `released:<activity id>` recorded, nothing is read or posted, and the ID goes, so a third delivery posts
+    nothing;
+  - a session with a `running` or `waiting` task gets nothing, and the ID goes;
+  - a session that still owes its own answer keeps the ID, so that this doesn't overtake it: a prompt of the session
+    not yet handled, one the round held back (R8) or one stored while the check ran, or a task of the session that
+    ended and whose end (R28 item 5) isn't posted yet, such as the end a stop's cancel leads to (R16), which a delivery
+    Linear repeats can come before;
+  - otherwise the session's status is read, `agentSession(id) { status }`: anything but `pending` gets nothing; a
+    `pending` session that still owes no answer gets one `response`, keyed `released:<activity id>` (R25), "Nothing is
+    running here." (R16) when the prompt is a stop (D21), and otherwise R18a's "Written before the task's end reached
+    you, so not passed on. Send it again if it still holds." The ID goes, whether the post went out, Linear held its
+    ID, or it got R26's error.
+
+  A read, Linear's or the API's, or the post that fails for now (R8), and a bug's exception, keep the ID, tried again
+  at the next tick and not on a wake, as R8 retries a prompt. Linear's error on the read (R26) drops it, logged; the
+  post is a prompt's own (R26's second case). A database failure is the loop's (R8). A restart forgets the IDs: the
+  session then stays `pending`.
 - **R19** Any other body, by the state of the session's task, read from the API:
   - `waiting`: `POST /tasks/{id}/messages`, `forwarded`, followed by the ephemeral "Got it.". A 409 or another 4xx as in
     R18.
@@ -328,9 +382,9 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
      - `question:<Q>`: an `elicitation` with Q's text. When Q's `approves_job_id` is a `shape` job, its `spec` follows:
        the chat is where a spec is read before its approval (D9);
      - `options:<Q>`, when Q has an `approves_job_id` and `question:<Q>` is recorded: a second `elicitation`, "Approve
-       it?", with `signal` `select` and the options `{"label": "Approve", "value": "/approve"}` and `{"label": "Reject",
-       "value": "/reject"}`. Linear's thread shows only its own list for an elicitation with options, so the text has to
-       go first, on its own;
+       it?", with `signal` `select` and the options `{"label": "Approve", "value": "/approve"}`, `{"label": "Reject",
+       "value": "/reject"}` and `{"label": "Stop", "value": "/stop"}` (D21), in that order. Linear's thread shows only
+       its own list for an elicitation with options, so the text has to go first, on its own;
   5. the task's end, once it is `done`, `failed` or `cancelled`, R29's, `end:<task>:<ended_at>`, so that a task that
      ends again after a reply says so again.
 - **R29** The texts:
@@ -524,8 +578,8 @@ integration runs; each part has its answer either way.
   same activity ID and its original `createdAt`, and the session back to `pending` until the next `response`. So the
   spike's held "and add a test" (delivered 8.4 seconds after it was written, against 0.75 to 1.65 for every other
   prompt) was released by the `response` 7 seconds later. The sweep sees a held prompt (R35 filters on `type` and
-  `createdAt` only) and brings D5's note forward; R6's key drops the later delivery, and R18a answers it as written
-  before the task's end, with a `response` (a note's type for a task that ended), which closes the session again.
+  `createdAt` only) and brings D5's note forward; R6's key drops the later delivery, and R18b closes the session again
+  (D22).
 
 From the spike, without a requirement behind it: whether buttons need a reload only in a session already open in the
 browser, or every time (they showed only after a reload). A question's text still names `/approve` and `/reject`, which
@@ -541,13 +595,16 @@ against the in-memory record in CI and against Postgres in I1.
   Linear and the API down; `/health` with Postgres up and down; a valid delivery is stored and answered 200 without a
   call to Linear or the API; a wrong, missing or body-altered signature 401; a stale and a future timestamp 400; above 1
   MiB 413; a repeat with another `Linear-Delivery` stores nothing new; a `PermissionChange` 200 with no effect; a
-  payload without an issue, its `url` null, stored; a database failure 503; no secret in the logs.
+  payload without an issue, its `url` null, stored; a database failure 503; no secret in the logs. D22's part: a
+  repeated `prompted` delivery answered 200 without a call to Linear or the API, its activity's ID handed to the
+  worker, and a repeated `created` one's, or one the database failed, not; the service's app handing it to its worker.
 - **A2** R7 to R10: prompts oldest first; a failing prompt holds back its session's later ones and no other session's; a
-  stop goes past a failing prompt and ends it; a pass stops for a waiting prompt; a call that hangs times out; a 429
-  fails for now; a database failure and the loop going on; R10, with the fake transport raising httpx's real errors: a
-  call that can't connect and a 5xx clear the record and are tried again, across a restart too; a call that timed out
-  after connecting, and a crash after each step of a prompt, never repeated, with the note; a stop whose cancel timed
-  out, and one found after a crash, sends its cancels again, takes a 409 as done, and gives one answer.
+  stop, the signal and a typed `/stop` (D21), goes past a failing prompt and ends it; a pass stops for a waiting
+  prompt; a call that hangs times out; a 429 fails for now; a database failure and the loop going on; R10, with the
+  fake transport raising httpx's real errors: a call that can't connect and a 5xx clear the record and are tried again,
+  across a restart too; a call that timed out after connecting, and a crash after each step of a prompt, never
+  repeated, with the note; a stop whose cancel timed out, and one found after a crash, sends its cancels again, takes a
+  409 as done, and gives one answer.
 - **A3** R11 to R20, a table test of every row: a prompt from before the first start; a session without an issue;
   another creator's session; another user's reply and stop, and the note in a session waiting for a repo; the first
   `thought` before any API call, with the API down and hung; stop for each state of the session's tasks, an older task
@@ -561,7 +618,15 @@ against the in-memory record in CI and against Postgres in I1.
   a new session and in an old one, D4 after it, a new session on an ended task; a mention with no task. Of these, what
   the pass posts (R18a's "the next pass then posting it", the repeated question reaching the chat through R18a's
   reset, and the end a pass posts after a stop) is tested in the MR that builds the pass; the MR that builds the rules
-  for prompts tests what comes before it: the link's `seen_seq` back to −1, and a stop `forwarded` with no post.
+  for prompts tests what comes before it: the link's `seen_seq` back to −1, and a stop `forwarded` with no post. D21:
+  a typed `/stop`, alone and with text, for a `running` and a `waiting` task, with none, while the session waits for a
+  repo, and from another user; `/stopped`, `/stops`, `stop`, ` /stop` and `/Stop` as replies; the Stop option's value
+  a stop. R18b, through the webhook and the worker: a released reply and a released stop (decision 13) closing a
+  `pending` session with one `response` each, a third delivery posting nothing; a session `complete`, `awaitingInput`
+  or `active`, a repeated `created` delivery, and a session with a `running` or `waiting` task, getting nothing; a
+  read or the post failing for now, posted at the next tick and not on a wake; Linear's error on either dropping the
+  ID; a session held back by a failing prompt, one with a prompt stored while the check reads, and a stop's repeat
+  before its end is posted, keeping it; an unhandled prompt's ID dropped; a bug keeping it.
 - **A4** R21 to R23: the request, from the starting prompt and from R22's store; the repo from one label, in any case,
   from none, two and an unknown name, from R17, and the newest task's; the options; the follow-up's prompt with the spec
   and the MR, and after a task with no spec, carrying the issue's newest spec and its MRs; the 64 KiB cut; a 4xx; a 4xx
@@ -579,7 +644,8 @@ against the in-memory record in CI and against Postgres in I1.
 - **A6** R28 and R29, from a timeline as data: each row of the mapping, from `tests/factory_samples.py`'s results;
   `shape` and `plan` held back until an approval names them, a rejected one never posted, a shape approved after a
   rejection once; a failed job with a line and no comment; two MRs in a session both kept; only the newest question,
-  only while `waiting`; the spec with a `shape` approval; the options after the text; each end; a task that ends twice;
+  only while `waiting`; the spec with a `shape` approval; the options, Approve, Reject and Stop (D21), after the text;
+  each end; a task that ends twice;
   the issue's move from each of Linear's state types, `duplicate` included, its key recorded either way; no call
   anywhere that sets a state other than `started`'s.
 - **A7** R30 to R32, R34: an unchanged `status_seq` makes R30 read no timeline; a failed post leaves `seen_seq`, and the

@@ -1,5 +1,6 @@
 """The Linear service as a whole (docs/specs/linear.md A1: R1, R2; A10: R45, R46): its start with Linear and
-the API away, its stop on SIGTERM, its logs, its Compose service, and the bounds the adapter keeps (D1, D7, D14)."""
+the API away, the webhook's hand-off to the worker (R18b), its stop on SIGTERM, its logs, its Compose service, and the
+bounds the adapter keeps (D1, D7, D14)."""
 
 from __future__ import annotations
 
@@ -11,6 +12,8 @@ import logging
 import signal
 import sys
 from collections.abc import AsyncIterator
+from datetime import UTC
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -107,6 +110,35 @@ async def test_run_builds_the_service_in_r2s_order(monkeypatch: pytest.MonkeyPat
     assert worker.linear.http.is_closed
     assert worker.api.http.is_closed
     assert closed == ['record']
+
+
+async def test_run_hands_a_repeated_prompted_delivery_to_its_worker(monkeypatch: pytest.MonkeyPatch) -> None:
+    """R18b, D22: the app `run` builds hands the activity's ID of a repeated `prompted` delivery to the worker it
+    serves with, and not the first delivery's, which it stored."""
+    record = MemoryLinearRecord()
+    handed: list[tuple[Worker, str]] = []
+    seen: dict[str, Any] = {}
+
+    async def connect_record(cls: type, url: str, **fields: Any) -> MemoryLinearRecord:
+        return record
+
+    def released(self: Worker, activity_id: str) -> None:
+        handed.append((self, activity_id))
+
+    async def serving(worker: Worker, uvicorn_server: Any) -> None:
+        seen['worker'] = worker
+        app = uvicorn_server.config.app
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://linear') as client:
+            for _ in range(2):
+                body = delivery(load_payload(HELD_REPLY), datetime.now(UTC))
+                assert (await deliver(client, body)).status_code == 200
+
+    monkeypatch.setattr(PgLinearRecord, 'connect', classmethod(connect_record))
+    monkeypatch.setattr(Worker, 'released', released)
+    monkeypatch.setattr(linear_main, 'serve', serving)
+    await run(ENV)
+    assert handed == [(seen['worker'], load_payload(HELD_REPLY)['agentActivity']['id'])]
+    assert len(record.tables.prompts) == 1
 
 
 async def test_postgres_not_answering_fails_the_start(monkeypatch: pytest.MonkeyPatch) -> None:

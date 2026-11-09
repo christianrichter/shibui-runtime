@@ -6,7 +6,8 @@ handing out `token-1`, `token-2`, ...; and GraphQL, keyed on `operationName`. It
 creates made, and enforces their `id`s as Linear does (O1): an ID not in the v4 format is refused, and a second create
 with an existing ID gets O1's answer and creates nothing. A second `addedExternalUrls` with one URL leaves one link. It
 can be scripted to fail the next calls of an operation (`fail`), and answers other queries from `answers`;
-`prompt_pages` answers the sweep's `PromptActivities` as Linear does, the newest first, in pages with a cursor. It holds
+`prompt_pages` answers the sweep's `PromptActivities` as Linear does, the newest first, in pages with a cursor, and
+`AgentSessionStatus` (R18b) answers each session's status from `session_statuses`, which a test sets. It holds
 the teams' workflow states and each issue's state (R28 item 1): it answers the move's `IssueState` from them, and its
 `IssueUpdate` takes only a move to the team's first started state (D7), recording any other in `wrong_moves`.
 
@@ -187,6 +188,9 @@ class FakeLinear:
         self.created: dict[str, dict[str, dict[str, Any]]] = {'AgentActivity': {}, 'Comment': {}}  # kind: id: input
         self.external_urls: dict[str, list[dict[str, str]]] = {}  # session: its links
         self.answers: dict[str, Any] = {}  # operation: its data, or a function of the variables giving it
+        # R18b: each session's status, which a test sets; `AgentSessionStatus` answers a session not named with null
+        self.session_statuses: dict[str, str] = {}
+        self.answers['AgentSessionStatus'] = self._session_status
         self._failures: dict[str, list[Failure]] = {}
         # R28 item 1: the teams' workflow states, and each issue's team and state (None: Linear gives no such issue);
         # an issue not named is in TEAM's unstarted state
@@ -316,6 +320,11 @@ class FakeLinear:
         return httpx.Response(
             200, json={'data': {MUTATIONS[operation]: {'success': True, field_name: {'id': item_id}}}}
         )
+
+    def _session_status(self, variables: dict[str, Any]) -> dict[str, Any]:
+        """R18b: `AgentSessionStatus`, from `session_statuses`."""
+        status = self.session_statuses.get(variables['id'])
+        return {'agentSession': None if status is None else {'status': status}}
 
     def _session_update(self, variables: dict[str, Any]) -> httpx.Response:
         links = self.external_urls.setdefault(variables['id'], [])

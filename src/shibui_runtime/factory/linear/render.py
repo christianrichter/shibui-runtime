@@ -3,8 +3,8 @@ and their texts. Pure: `plan` takes the task's timeline and what the pass read f
 (`follow.py`) sends them through the poster, which skips every key the record holds (R25).
 
 A post can name a key it `requires`: a key the record must hold when the pass reaches the post, or else the post is
-left for later. The Approve and Reject options require their question's text (R28 item 4), so that they never go out
-alone, and are never passed over in the pass that posts the question.
+left for later. The Approve, Reject and Stop options require their question's text (R28 item 4), so that they never go
+out alone, and are never passed over in the pass that posts the question.
 
 R29's mapping is the adapter's (D9): no template or playbook says how its result is shown. Each comment starts with a
 line naming the template, the job and the task, shows the fields of R29's row in its order, prose fields as they are
@@ -39,6 +39,7 @@ CHAT_LINK = 'Reply in the agent chat: {url}'  # R29, D8: every comment's last li
 APPROVE_IT = 'Approve it?'  # R28 item 4
 APPROVE = {'label': 'Approve', 'value': '/approve'}  # R28 item 4: a click puts the value into the reply box (R18)
 REJECT = {'label': 'Reject', 'value': '/reject'}  # R28 item 4
+STOP_OPTION = {'label': 'Stop', 'value': '/stop'}  # R28 item 4, D21: a typed `/stop` is a stop (R16)
 DONE = 'Done.'  # R29: a `done` task's end without an applied `complete`'s summary
 MR_LINE = 'MR: {url}'  # R29: a `done` task's MR
 DONE_LINE = (  # R29, D19: a new task starts from master
@@ -74,8 +75,8 @@ class Post:
 
 
 def options() -> dict[str, Any]:
-    """R28 item 4: the select signal's options, Approve and Reject."""
-    return {'options': [dict(APPROVE), dict(REJECT)]}
+    """R28 item 4: the select signal's options, Approve, Reject and Stop (D21), in that order."""
+    return {'options': [dict(APPROVE), dict(REJECT), dict(STOP_OPTION)]}
 
 
 def current_end_key(task: TaskView) -> str | None:

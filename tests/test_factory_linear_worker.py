@@ -143,6 +143,20 @@ async def test_a_stop_goes_past_a_failing_prompt_and_ends_it(world: World) -> No
     assert world.api.ops() == ['read t1', 'reply t1', 'read t1', 'cancel t1']
 
 
+async def test_a_typed_stop_goes_past_a_failing_prompt_and_ends_it(world: World) -> None:
+    """R8, R16, D21: a typed `/stop`, with no signal, is a stop everywhere a stop is special: never held back behind
+    its session's failing prompt, which it ends `ignored`."""
+    worker = await world.started()
+    waiting(world)
+    world.api.fail('reply', api_refused())
+    failing = world.prompt('a reply')
+    stop = world.prompt('/stop it is the wrong repo')
+    await worker.round()
+    assert stop.signal is None
+    assert (world.outcome(failing.id), world.outcome(stop.id)) == ('ignored', 'forwarded')
+    assert world.api.ops() == ['read t1', 'reply t1', 'read t1', 'cancel t1']
+
+
 async def test_a_pass_stops_for_a_waiting_prompt(world: World) -> None:
     """R7, A3: the pass and the sweep run the checkpoint between any two calls, so a prompt that arrives meanwhile is
     handled before the next call. The pass is a stub that calls the checkpoint; the sweep's pages are real."""

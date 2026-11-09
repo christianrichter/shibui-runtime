@@ -3,9 +3,12 @@ prompt and a pass never race for a session.
 
 - **A round** handles the prompts not yet handled, oldest first by `(created_at, id)` (R7). It runs when the webhook
   or the sweep wakes the worker, and on each tick.
+- **The released prompts** (R18b, D22): the webhook hands over the activity's ID of a repeated `prompted` delivery
+  (`released`), which wakes the worker; at the end of each round, after the prompts, each ID is checked
+  (`Prompts.release`), and kept for the next tick or dropped. The IDs are in memory only.
 - **Holding back** (R8): a prompt that fails for now holds back its session's later prompts for the rest of the round,
-  and no other session's; a stop is never held back. It isn't tried again before the next tick, a time in memory, so
-  that a wake for another session doesn't repeat it.
+  and no other session's; a stop, the signal or a typed `/stop` (`is_stop`, D21), is never held back. It isn't tried
+  again before the next tick, a time in memory, so that a wake for another session doesn't repeat it.
 - **The tick**, every FACTORY_LINEAR_POLL_S seconds: a round, then the pass (`follow`, R30 to R34, `follow.py`), over
   the worker's one poster, so that R26's hold and the sessions' activity times are the prompts' and the pass's alike.
   **The sweep** (R35) at start and every FACTORY_LINEAR_SWEEP_S seconds.
@@ -32,8 +35,8 @@ from shibui_runtime.factory.linear.client import LinearClient
 from shibui_runtime.factory.linear.client import LinearGraphQLError
 from shibui_runtime.factory.linear.follow import Follow
 from shibui_runtime.factory.linear.posts import Poster
-from shibui_runtime.factory.linear.prompts import STOP
 from shibui_runtime.factory.linear.prompts import Prompts
+from shibui_runtime.factory.linear.prompts import is_stop
 from shibui_runtime.factory.linear.record import LinearPromptRow
 from shibui_runtime.factory.linear.record import LinearRecord
 from shibui_runtime.factory.linear.sweep import Sweep
@@ -85,6 +88,10 @@ class Worker:
         )
         self._woken = asyncio.Event()
         self._failed: set[str] = set()  # prompts that failed since the last tick (R8, in memory)
+        # R18b, D22: the activities a repeated `prompted` delivery handed over, in arrival order, in memory only; and
+        # those kept for the next tick (a failure for now, an answer the session still owes, a bug)
+        self._released: dict[str, None] = {}
+        self._released_later: set[str] = set()
         self._prompts: Prompts | None = None
 
     @property
@@ -114,26 +121,58 @@ class Worker:
         """R6: a prompt was stored; the worker handles it in its next round."""
         self._woken.set()
 
+    def released(self, activity_id: str) -> None:
+        """R6, R18b (D22): a `prompted` delivery of a prompt stored already, which may be Linear's release of a prompt
+        it held; the worker checks it in its next round. Kept in memory only: after a restart the session stays
+        `pending`."""
+        self._released[activity_id] = None
+        self._woken.set()
+
     @property
     def woken(self) -> bool:
         return self._woken.is_set()
 
     async def round(self) -> None:
-        """R7, R8: the prompts not yet handled, oldest first; a database failure is raised (the loop waits). Counted in
-        `rounds` before anything else, so that a round that fails partway counts too (R30)."""
+        """R7, R8: the prompts not yet handled, oldest first, then R18b's check of the released prompts; a database
+        failure is raised (the loop waits). Counted in `rounds` before anything else, so that a round that fails
+        partway counts too (R30)."""
         self.rounds += 1
         self._woken.clear()
         async with self.record.transaction() as tx:
             prompts = await tx.unhandled_prompts()
         held: set[str] = set()  # the sessions held back for the rest of the round
         for prompt in prompts:
-            stop = prompt.signal == STOP
+            stop = is_stop(prompt)  # R8, D21: the signal or a typed `/stop`, never held back
             if prompt.id in self._failed or (prompt.session_id in held and not stop):
                 held.add(prompt.session_id)
                 continue
             if not await self._handle(prompt):
                 self._failed.add(prompt.id)
                 held.add(prompt.session_id)
+        await self._release()
+
+    async def _release(self) -> None:
+        """R18b (D22): each released ID not kept for the next tick, once the round's prompts were handled. Kept, and
+        tried again at the next tick (not on a wake, as R8 retries a prompt): a read or the post that failed for now,
+        a session that still owes its own answer (a prompt the round held back or didn't reach, an end not yet
+        posted), and a bug's exception, logged with its traceback. Dropped otherwise."""
+        for activity_id in list(self._released):
+            if activity_id in self._released_later:
+                continue
+            try:
+                kept = await self.prompts.release(activity_id) == 'keep'
+            except FOR_NOW as e:
+                log.warning('released prompt %s fails for now, again at the next tick: %s', activity_id, e)
+                kept = True
+            except Exception as e:
+                if is_db_failure(e):
+                    raise
+                log.exception('the check of released prompt %s failed, again at the next tick', activity_id)
+                kept = True
+            if kept:
+                self._released_later.add(activity_id)
+            else:
+                self._released.pop(activity_id, None)
 
     async def _handle(self, prompt: LinearPromptRow) -> bool:
         """Whether the prompt was handled; False when it failed for now. R8's errors (`FOR_NOW`) are logged without a
@@ -156,9 +195,10 @@ class Worker:
             await self.round()
 
     async def tick(self) -> None:
-        """Every FACTORY_LINEAR_POLL_S seconds: a round, in which the prompts that failed are tried again (R8), then
-        the pass (R30)."""
+        """Every FACTORY_LINEAR_POLL_S seconds: a round, in which the prompts that failed are tried again (R8), and the
+        released IDs kept (R18b), then the pass (R30)."""
         self._failed.clear()
+        self._released_later.clear()
         await self.round()
         await self.follow()
 

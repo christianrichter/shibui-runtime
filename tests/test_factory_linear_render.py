@@ -293,7 +293,8 @@ def test_the_spec_follows_a_shape_approval_question() -> None:
 
 def test_the_options_come_after_the_text_and_require_it() -> None:
     """R28 item 4: `options:<Q>`, a second elicitation with the select signal, right after the question's text and
-    requiring its key; none for a question that names no job."""
+    requiring its key, its options Approve, Reject and Stop (D21), in that order; none for a question that names no
+    job."""
     shape = job_view('shape', result=sample('shape'))
     asked = message_view('question', approves_job_id=shape['id'])
     found = posts(task('waiting', jobs=[shape], messages=[asked]))
@@ -306,7 +307,11 @@ def test_the_options_come_after_the_text_and_require_it() -> None:
         'select',
     )
     assert options.signal_metadata == {
-        'options': [{'label': 'Approve', 'value': '/approve'}, {'label': 'Reject', 'value': '/reject'}]
+        'options': [
+            {'label': 'Approve', 'value': '/approve'},
+            {'label': 'Reject', 'value': '/reject'},
+            {'label': 'Stop', 'value': '/stop'},
+        ]
     }
     assert (question.requires, options.requires) == (None, question.key)
     plain = posts(task('waiting', messages=[message_view('question')]))

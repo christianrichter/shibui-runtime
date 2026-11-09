@@ -156,9 +156,9 @@ M4, built Nov 9 2026: its integration runs (linear I1 to I8) passed that day. Th
   the chat asks, with a button per repo. The issue's title and description are the task's text, and the issue moves
   to the team's first started state.
 - **Talk** in the issue's agent chat: answers to the factory's questions go there, never in the issue's comments.
-- **Approve or reject** with the Approve and Reject buttons under a question that names a job, or type `/approve`,
-  `/go` or `/reject`, with text after it if you like.
-- **Stop:** "Stop session" cancels the task.
+- **Approve or reject** with the Approve and Reject buttons under a question that names a job, next to a Stop button,
+  or type `/approve`, `/go` or `/reject`, with text after it if you like.
+- **Stop:** "Stop session" cancels the task, or type `/stop`, or the Stop button under a question.
 - **What comes back:** each job's result as a comment on the issue (shape's and plan's only once approved), a line per
   ended job and a running line in the chat, the MR in the session's header, and the task's end. The MR's description
   ends with `Closes <the issue>`, so your merge closes the issue; the factory never moves it to Done.
