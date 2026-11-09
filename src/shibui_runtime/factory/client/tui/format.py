@@ -1,21 +1,23 @@
 """The TUI's display helpers (clients R8), ported from the old TUI's `format.py` (945bbc7) without its workflows and
-stages: the state icons, a task's age, a result's top-level fields, and the panes' writers. Each writer takes a
-duck-typed log (only `.write()` is called), so they are tested without Textual's widget tree."""
+stages: the state icons, a task's age, a result's top-level fields, a text as Markdown (D13), and the panes' writers.
+Each writer takes a duck-typed log (only `.write()` is called), so they are tested without Textual's widget tree."""
 
 from __future__ import annotations
 
 import json
+import re
 import textwrap
 from datetime import UTC
 from datetime import datetime
 from typing import Any
 
 from rich.markdown import Markdown
+from rich.rule import Rule
 from rich.text import Text
 
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.client.follow import short
-from shibui_runtime.factory.client.follow import show_lines
+from shibui_runtime.factory.client.follow import show_entries
 from shibui_runtime.factory.client.follow import state_lines
 
 # One per task state (contracts' TaskState); `waiting` takes the old `awaiting` icon.
@@ -67,10 +69,71 @@ def one_line(text: str | None, width: int = 80) -> str:
     return flat if len(flat) <= width else flat[: width - 3] + '...'
 
 
+def markdown(text: str) -> Markdown:
+    """A message's or a result field's text as Markdown (clients R5, D13). The lines of fenced and indented code blocks,
+    as the parser Rich renders with finds them (in a blockquote or a list item too; a fence never closed runs to the
+    end), are kept as they are. Every other line has `<` escaped as `\\<` outside its code spans, since Rich drops
+    inline HTML, so `<name>` keeps its brackets (a `<` the author escaped stays as it is); and a line followed by a
+    non-blank line ends with two spaces, a hard break, so plain lines stay lines. A backslash that ends such a line
+    (a shell command's continuation) gets three, so it shows: on its own it would be CommonMark's hard break and
+    vanish, and an escape (`\\\\`) would show as two backslashes in a code span that goes on to the next line."""
+    lines = text.splitlines()
+    escaped = [_escape_angles(line) for line in lines]
+    # Parsed with `<` escaped, as Rich parses what this returns: an HTML block (a line that starts with `<div>`)
+    # would otherwise hide a fence that follows it.
+    code = _code_lines('\n'.join(escaped))
+    out: list[str] = []
+    for i, line in enumerate(lines):
+        if i in code:
+            out.append(line)
+            continue
+        line = escaped[i]
+        if line.strip() and i + 1 < len(lines) and lines[i + 1].strip():
+            # A backslash that escapes nothing ends the line: a third space keeps it a literal backslash before the
+            # break (an escape would show as a second backslash in a code span that goes on to the next line).
+            line += '   ' if (len(line) - len(line.rstrip('\\'))) % 2 else '  '
+        out.append(line)
+    return Markdown('\n'.join(out))
+
+
+def _code_lines(text: str) -> set[int]:
+    """The lines of `text`'s fenced and indented code blocks, as Rich's Markdown parses it (markdown-it's `fence` and
+    `code_block` tokens, each with its lines' range)."""
+    return {
+        i
+        for token in Markdown(text).parsed
+        if token.type in ('fence', 'code_block') and token.map
+        for i in range(token.map[0], token.map[1])
+    }
+
+
+def _escape_angles(line: str) -> str:
+    """Each `<` as `\\<`, but in the line's code spans and where a backslash escapes it already, read from the left as
+    CommonMark reads a line: a backslash takes the next character with it (so an escaped backtick opens no code span),
+    and a backtick run is a code span, kept as it is, when a run as long closes it in the line."""
+    out: list[str] = []
+    i = 0
+    while i < len(line):
+        char = line[i]
+        if char == '\\':
+            out.append(line[i : i + 2])  # an escape, kept as it is
+            i += 2
+        elif char == '`':
+            run = len(line) - len(line[i:].lstrip('`')) - i
+            close = re.compile(f'(?<!`){"`" * run}(?!`)').search(line, i + run)
+            end = close.end() if close else i + run  # a run that nothing closes is plain backticks
+            out.append(line[i:end])
+            i = end
+        else:
+            out.append('\\<' if char == '<' else char)
+            i += 1
+    return ''.join(out)
+
+
 def write_result(log: Any, result: Any) -> None:
     """clients R5: a result's top-level fields one by one: a short one-line string, a number, a boolean or null after
-    its name; a longer string as Markdown (the question playbook's `answer`, clients D5); a list of plain values as
-    bullets; anything else as indented JSON."""
+    its name; a longer string as Markdown, through `markdown` (the question playbook's `answer`, clients D5; the spec,
+    D13); a list of plain values as bullets; anything else as indented JSON."""
     if not isinstance(result, dict):
         log.write(Text(json.dumps(result, indent=2)))
         return
@@ -82,7 +145,7 @@ def write_result(log: Any, result: Any) -> None:
             log.write(Text.assemble((f'{name}: ', 'bold'), value))
         elif isinstance(value, str):
             log.write(Text(f'{name}:', style='bold'))
-            log.write(Markdown(value))
+            log.write(markdown(value))
         elif isinstance(value, list) and value and not any(isinstance(v, dict | list) for v in value):
             log.write(Text(f'{name}:', style='bold'))
             for item in value:
@@ -95,15 +158,35 @@ def write_result(log: Any, result: Any) -> None:
 
 
 def write_detail(log: Any, task: dict[str, Any]) -> None:
-    """The detail pane (clients R5): the timeline as `srt show` prints it (follow.show_lines), then each job's result
-    field by field (write_result) in place of show_lines' indented JSON."""
+    """The detail pane (clients R5, D13): the timeline as `srt show` gives it (follow.show_entries), but without the
+    spec under the header, which a job's result shows: the header's lines (the first bold), the job and decision lines
+    as `srt show` prints them, and each message after a dim, full-width rule, its header line, then its text as
+    Markdown (`markdown`; none for a message without text). Then each job's result after a rule: its `result of job`
+    line and its fields one by one (write_result), in place of `srt show`'s indented JSON."""
     jobs = task.get('jobs') or []
-    for i, line in enumerate(show_lines({**task, 'jobs': [{**job, 'result': None} for job in jobs]})):
-        log.write(Text(line, style='bold' if i == 0 else ''))
+    for entry in show_entries({**task, 'jobs': [{**job, 'result': None} for job in jobs]}):
+        if entry.kind == 'spec':
+            continue
+        if entry.kind == 'message':
+            _rule(log)
+            log.write(Text(entry.header))
+            if entry.text.strip():
+                log.write(markdown(entry.text))
+            continue
+        for i, line in enumerate(entry.lines):
+            log.write(Text(line, style='bold' if entry.kind == 'header' and i == 0 else ''))
     for job in jobs:
         if job.get('result') is not None:
+            _rule(log)
             log.write(Text(f'result of job {short(job["id"])} attempt {job["attempt"]}:', style='bold underline'))
             write_result(log, job['result'])
+
+
+def _rule(log: Any) -> None:
+    """D13: a dim rule without a title; `expand`, as RichLog measures a Rule 1 column wide and would draw it at its
+    `min_width` (78), not across the pane. RichLog renders it once, at the pane's width when the detail is written and
+    no narrower than that `min_width`, as it renders every line."""
+    log.write(Rule(style='dim'), expand=True)
 
 
 def queues_str(queues: dict[str, Any]) -> str:

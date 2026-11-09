@@ -4,7 +4,7 @@
   `srt show`, [linear](linear.md) R40).
 - **Status:** implemented: M2 Nov 2 2026; M3's part (D9, D10, R12 and the entries marked "M3") Nov 3 2026; the TUI's
   shutdown (D12) and the replay cut (R12, [orchestrator](orchestrator.md) D31) Nov 4 2026; M4's line in `srt show`
-  Nov 6 2026.
+  Nov 6 2026; the TUI's detail pane as Markdown with rules (R5, D13) Nov 8 2026.
 - **Code:** `src/shibui_runtime/factory/client/`: `cli.py` (`srt`, the console script in `pyproject.toml`), `api.py`
   (HTTP and SSE), `follow.py` (a task's stream, `srt show`), `replay.py` (`srt replay`) and `tui/`, whose input widget
   and display helpers are ported from `945bbc7:src/shibui_runtime/client/tui/` (`widgets.py`, `format.py`). The API
@@ -67,6 +67,36 @@ both are HTTP and SSE clients of the API and run on the host.
     `_stream_item`'s status branch, `select_task`, the end of `run_command` and the input's submission.
   - The check in `_pane` stays as a second line, and `on_unmount` still cancels the workers, saves the history and
     closes the API client.
+- **D13** The TUI's detail pane renders what `srt show` prints as plain lines (Christian, Nov 8 2026). Every message's
+  text (the kinds `prompt`, `reply`, `approval`, `cancel` and `question`) is Markdown, under its header line. The spec
+  under the task's header is left out of the pane, since a job's result shows it. A dim rule without a title, as wide
+  as the pane when the detail is written, comes before each message's block and each job's result block; job and
+  decision lines get none, nor does a job without a result. `srt show` prints exactly what it printed before: `show_lines` joins the lines of
+  `show_entries`, which the pane writes one entry at a time. The header's `question:` line and the notices stay plain
+  lines.
+  - Plain text still reads as plain text: outside code blocks, each single line break becomes a hard break (two
+    trailing spaces), so plain lines stay lines, and headings, numbered lists, tables and fenced code still render.
+    Lost and accepted: a line's leading indentation, and `*word*` or `_word_` turning into emphasis.
+  - Rich's Markdown drops `<tag>` as inline HTML, so outside code spans and code blocks `<` is escaped as `\<`, and
+    `task <8 hex>` and `<name>` keep their brackets; inside code it is left as it is.
+  - Both apply to a result's Markdown fields too (`write_result`), the spec among them. One helper, `format.markdown`,
+    does both. The code blocks are the fenced and indented ones that the parser Rich renders with (markdown-it, through
+    `Markdown.parsed`) finds, in a blockquote or a list item too, parsed with `<` escaped as Rich gets it; their lines
+    are kept as they are. A line is read from the left as CommonMark reads it: a backslash escapes the next character,
+    so a `<` the author escaped (`\<`) stays as it is and an escaped backtick opens no code span; a code span is a
+    backtick run closed by a run as long within the line, and a backslash in it escapes nothing. Blank lines get no
+    hard break. A backslash that ends a line before a hard break (a shell command's continuation) gets three trailing
+    spaces instead of two, so it shows: on its own it would be CommonMark's hard break and vanish, and an escape (`\\`)
+    would show as a second backslash in a code span that goes on to the next line. Outside a code span, backslashes
+    before it that escape each other show one per pair (`x \\\` shows `x \\`); in a code span that goes on to the next
+    line every backslash shows, and the trailing spaces and the line ending show as spaces (four after an odd run).
+    So, as plain text reads as plain text (the first point above), a backslash an author meant as CommonMark's hard
+    break shows too.
+  - The rule is written with `expand=True`: RichLog measures a Rule 1 column wide and would draw it at its 78-column
+    `min_width`, not across the pane. Like every line of a RichLog, a rule is rendered once, when the detail is
+    written, and no narrower than that `min_width`: a pane narrower than 78 columns scrolls sideways with or without
+    the rules, and after a resize the rules keep their width until the detail is written again (at a selection, a
+    status event, a `state` from the stream, or a command the API takes).
 
 ## Requirements
 
@@ -127,9 +157,11 @@ both are HTTP and SSE clients of the API and run on the host.
 ### The TUI
 
 - **R5** `srt tui`, in Textual: the task table (a state icon, the 8 hex digits, repo, state, age, cost, the question;
-  M3: the playbook and the phase), the stream of the selected task, its detail (the timeline as `srt show` gives it, a
-  result's top-level fields one by one; M3: the decisions), the queue depths in the footer ([api](api.md) R14, every 5
-  seconds), and the input (`HistoryTextArea`, ported; Ctrl+Enter submits; the history in `~/.srt_history`).
+  M3: the playbook and the phase), the stream of the selected task, its detail (the timeline as `srt show` gives it,
+  but without the spec under the header, which a job's result shows, each message's text as Markdown, and each message
+  and each job's result after a horizontal rule (D13); a result's top-level fields one by one; M3: the decisions), the
+  queue depths in the footer ([api](api.md) R14, every 5 seconds), and the input (`HistoryTextArea`, ported;
+  Ctrl+Enter submits; the history in `~/.srt_history`).
 - **R6** The table comes from `GET /tasks` every 5 seconds (D4). The selected task's stream (`GET /tasks/{id}/events`)
   opens when it is selected and closes when another one is. A dropped stream, one that never opened, or an answer of
   500 or above is opened again after 2 seconds, as R2's `follow` opens a dropped one. While its task is selected, the
@@ -212,6 +244,27 @@ Offline, in CI, with a fake API (httpx's mock transport):
   through R31's 500-character step); a stored `fork` decision whose source job reported no session
   fails guard 2; `show`'s decision right before the job or question it led to; the TUI's `#<repo>/<playbook>` and
   `/go`.
+- **A6** (D13) The TUI's detail pane, in `tests/test_factory_tui.py`. `srt show`'s lines for a task with every part are
+  those it printed before, and its entries join into them (`test_show_entries_are_srt_shows_lines_in_parts`);
+  `markdown`'s hard breaks, escapes and fences
+  (`test_markdown_makes_line_breaks_hard_and_escapes_angle_brackets_outside_code`), an escaped `<` kept, an escaped
+  backtick opening no code span, a backslash before a code span's closing backtick escaping nothing, and a backslash
+  that ends a line shown, the line still broken, with a run of three showing two outside a code span and all three in
+  a code span that goes on to the next line
+  (`test_markdown_keeps_escapes_and_a_backslash_that_ends_a_line`), and code blocks in a
+  blockquote, in a nested list item and indented, and a fence after a `<div>` line, kept as they are
+  (`test_markdown_keeps_the_code_blocks_rich_parses_as_they_are`). With a recording log: each
+  message's text as Markdown; no `spec:` line and none of the spec's lines above the timeline, while the spec shows in
+  its job's result; a rule right before each message block and each result block and nowhere else; the other header
+  lines, the job lines and the decision lines as before; a message without text with its rule and header line and no
+  Markdown (`test_write_detail_writes_each_messages_text_as_markdown`, `..._leaves_out_the_spec_under_the_header`,
+  `..._rules_come_before_each_message_and_result_only`, `..._writes_the_header_job_and_decision_lines_as_before`,
+  `..._a_message_without_text_has_no_markdown`). Through a Rich console without colour, 80 columns wide, for a message
+  and for a long result field (`write_result`): a three-line plain text shows as three lines; a heading, a numbered
+  list, a table and fenced code render as Markdown; `task <8 hex>` and `<name>` in prose keep their brackets;
+  `` `srt show <8 hex>` `` and fenced code holding `<x>` show unchanged, without a backslash
+  (`test_text_renders_as_markdown_*`). The rule spans the pane (`test_the_detail_panes_rule_spans_the_pane`).
+  `tests/test_factory_srt.py` passes unchanged.
 
 Integration runs with Haiku, in Compose, recorded in the descriptions of !67 (I1 to I3) and !73 (I4) (on the host:
 `local_state/factory-design/runs/m2/` and `runs/m3/`):
