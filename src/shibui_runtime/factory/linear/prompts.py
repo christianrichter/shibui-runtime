@@ -12,9 +12,9 @@ and no outcome, after a crash or a failed write, never sends again, but for a st
 R10's note that it may not have gone through.
 
 A prompt's own posts are keyed `<name>:<activity id>` (R25): `received`, R15's thought; `note`, the one note a prompt
-gets; `which-repo`, R22's question; `api-down`, R21's notice; `refused`, R21's error. A note's type follows the
-session's task, so that the session's state does too (the spec's words). Logs name a prompt by its activity ID and
-never hold its text or a user's ID (R1).
+gets; `which-repo`, R22's question; `api-down`, R21's notice; `refused`, R21's error, which ends a session's wait for
+a repo and drops its request. A note's type follows the session's task, so that the session's state does too (the
+spec's words). Logs name a prompt by its activity ID and never hold its text or a user's ID (R1).
 """
 
 from __future__ import annotations
@@ -73,6 +73,7 @@ WHICH_REPO = 'Which repo?'  # R22
 MAY_NOT_HAVE_GONE_THROUGH = "This may not have gone through. Check, and send it again if it didn't."  # R10
 REFUSED = 'The factory refused it: {detail}'  # R18, R19: the API's 4xx
 TASK_REFUSED = 'The factory refused the task: {detail}'  # R21: the API's 4xx, an `error` activity
+REQUEST_DROPPED = ' The request is dropped; send a new one.'  # R21: after TASK_REFUSED, when a wait for a repo ends
 READ_FAILED = 'Linear answered with an error: {message}. Send it again to try once more.'  # R26, a read of R22, R23
 
 # --- the keys' names (R25) ---
@@ -390,13 +391,33 @@ class _Handling:
             await tx.clear_sending(self.prompt.id)
 
     async def answered(self, sending: dict[str, Any]) -> Outcome:
-        """R10: the note of the API's 4xx, from `sending`, so that a retry posts it without calling the API again."""
+        """R10: the note of the API's 4xx, from `sending`, so that a retry posts it without calling the API again.
+
+        A task's (linear R21) is an `error` activity, and the prompt is `refused`. When the session waits for a repo
+        (R22), the text adds that the request is dropped, and the wait ends and the request goes in the transaction
+        that writes the outcome. The session is read here, so that a retry after a crash or a failed write between the
+        post and the outcome (R10's `resume`) finds it still waiting and gives the same text; the post's key keeps it
+        from doubling (R25)."""
         answer = sending['answer']
         detail = str(answer.get('detail', ''))
         if sending.get('call') == 'task':  # R21: an `error` activity
-            await self.post(REFUSED_POST, 'error', TASK_REFUSED.format(detail=detail))
-            return await self.finish('refused')
+            session = await self.session()
+            if session is None or not session.waits_for_repo:
+                await self.post(REFUSED_POST, 'error', TASK_REFUSED.format(detail=detail))
+                return await self.finish('refused')
+            await self.post(REFUSED_POST, 'error', TASK_REFUSED.format(detail=detail) + REQUEST_DROPPED)
+            return await self.drop_request(session)
         return await self.note(REFUSED.format(detail=detail), 'noted' if answer.get('status') == 409 else 'refused')
+
+    async def drop_request(self, session: LinearSessionRow) -> Outcome:
+        """R21: a refused start ends the session's wait for a repo and drops its request, in the transaction that
+        writes the prompt's outcome, `refused`."""
+        async with self.p.record.transaction() as tx:
+            await tx.finish_prompt(self.prompt.id, 'refused', self.p.now())
+            await tx.set_waiting(session.id, False, None)
+        self._session = session.model_copy(update={'waits_for_repo': False, 'request': None})
+        log.info('prompt %s: refused, and its session no longer waits for a repo (R21)', self.prompt.id)
+        return 'refused'
 
     async def resume(self, sending: dict[str, Any]) -> Outcome:
         """R10: a prompt found with `sending` and no outcome, after a crash or a failed write."""
@@ -423,7 +444,9 @@ class _Handling:
 
     async def start(self, request: str, repo: str | None, tasks: list[TaskView]) -> Outcome:
         """R21 to R23: the repo, R17's, else the issue's newest task's (D4), else R22's; the issue read from Linear;
-        `POST /tasks`; the link and the outcome in one transaction."""
+        `POST /tasks`; the link and the outcome in one transaction. A 4xx is `answered`'s, which ends a wait for a
+        repo (R21); a call that may have landed (R10) leaves the wait and the request, so that a click on the repo
+        sends the same request again (R17)."""
         prompt = self.prompt
         if repo is None and tasks:
             repo = tasks[-1].repo

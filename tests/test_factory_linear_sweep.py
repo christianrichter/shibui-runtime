@@ -14,11 +14,15 @@ import pytest
 from shibui_runtime.factory.linear.client import LinearGraphQLError
 from shibui_runtime.factory.linear.client import LinearUnavailableError
 from shibui_runtime.factory.linear.prompts import JOB_RUNNING
+from shibui_runtime.factory.linear.sweep import node_row
 from shibui_runtime.factory.linear.webhook import prompt_of
+from tests.factory_linear import HELD_REPLY
 from tests.factory_linear import ISSUE
+from tests.factory_linear import MENTION
 from tests.factory_linear import OTHER_APP
 from tests.factory_linear import SESSION
 from tests.factory_linear import START
+from tests.factory_linear import STOP
 from tests.factory_linear import World
 from tests.factory_linear import activity_node
 from tests.factory_linear import graphql_error
@@ -211,6 +215,20 @@ async def test_a_stored_prompt_no_delivery_brought_is_logged(world: World, caplo
     await worker.sweep_once()
     assert any('act-missed' in r.getMessage() and r.levelno == logging.WARNING for r in caplog.records)
     assert 'a body that is never logged' not in caplog.text
+
+
+@pytest.mark.parametrize('name', [MENTION, HELD_REPLY, STOP])
+def test_a_node_and_its_payload_give_the_same_row(name: str) -> None:
+    """R6, R35: a prompt the sweep reads gives the row its delivery gives, but for how it came. The fixtures'
+    `agentActivity` carries `user.id`, and their `agentSession` `creator.id`, as the sweep's query has them."""
+    payload = load_payload(name)
+    node = {**payload['agentActivity'], 'agentSession': payload['agentSession']}
+    swept = node_row(node, T0)
+    delivered, missing = prompt_of(payload, T0)
+    assert swept is not None
+    assert delivered is not None, missing
+    assert (swept.came_by, delivered.came_by) == ('sweep', 'webhook')
+    assert swept.model_dump(exclude={'came_by'}) == delivered.model_dump(exclude={'came_by'})
 
 
 async def test_a_node_without_a_field_r6_needs_is_skipped(world: World, caplog: pytest.LogCaptureFixture) -> None:

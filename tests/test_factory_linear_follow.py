@@ -529,6 +529,35 @@ async def test_the_r18a_reset_survives_a_pass_that_read_the_timeline_before_it(w
     assert world.posts() == [f'elicitation: {BEFORE_QUESTION}', 'elicitation: Which name?']
 
 
+async def test_the_r18a_reset_survives_a_round_the_woken_flag_never_showed(world: World) -> None:
+    """R30, R18a: the pass counts the rounds the worker ran, not the wakes it saw. A round that runs during the task's
+    turn without a wake (here the fake Linear runs it in the middle of the move's call) resets `seen_seq` to -1, the
+    value read before the timeline; the pass leaves it, and the next pass writes it."""
+    worker = await world.started()
+    question = message_view('question', START, text='Which name?')
+    task_id = world.task('waiting', seen=-1, messages=[question], status_seq=4)
+    arrived = []
+    handler = world.linear.handler
+
+    async def during(request: httpx.Request) -> httpx.Response:
+        if not arrived and str(request.url) == GRAPHQL_URL:
+            if json.loads(request.content)['operationName'] == 'IssueState':  # the move, before the question
+                arrived.append(world.prompt('a reply'))
+                assert not worker.woken
+                await worker.round()
+        return handler(request)
+
+    world.linear.handler = during  # type: ignore[assignment,method-assign]
+    await worker.tick()
+    [reply] = arrived
+    assert world.outcome(reply.id) == 'noted'
+    assert world.posts() == [f'elicitation: {BEFORE_QUESTION}', 'elicitation: Which name?']
+    assert seen(world, task_id) == -1
+    await worker.tick()
+    assert seen(world, task_id) == 4
+    assert world.posts() == [f'elicitation: {BEFORE_QUESTION}', 'elicitation: Which name?']
+
+
 # --- R34: the running line ---
 
 
@@ -602,6 +631,45 @@ async def test_no_running_line_while_waiting_or_ended(world: World) -> None:
     world.task('failed')
     await worker.tick()
     assert not [post for post in world.posts() if post.startswith('ephemeral')]
+
+
+async def stopped_running(w: World, worker: Worker, between: str) -> tuple[UUID, dict[str, Any]]:
+    """A running task whose line showed `implement is queued`, then read by a pass, a minute later, `waiting` on a
+    question or `done`; the task and its first job, finished."""
+    first = job_view('implement', 'queued')
+    task_id = w.task('running', jobs=[first])
+    await worker.tick()
+    assert w.posts() == ['ephemeral thought: implement is queued']
+    assert task_id in worker.following._shown
+    messages = [message_view('question', START, text='Which name?')] if between == 'waiting' else []
+    w.update(task_id, state=between, jobs=[first | {'state': 'finished'}], messages=messages)
+    w.clock.advance(60)
+    await worker.tick()
+    return task_id, first
+
+
+@pytest.mark.parametrize('between', ['waiting', 'done'])
+async def test_a_task_that_stops_running_is_forgotten(world: World, between: str) -> None:
+    """R34: a pass that reads the task in another state than `running` forgets what its line showed."""
+    worker = await world.started()
+    task_id, _ = await stopped_running(world, worker, between)
+    assert task_id not in worker.following._shown
+    assert not [post for post in world.posts()[1:] if post.startswith('ephemeral')]
+
+
+@pytest.mark.parametrize('between', ['waiting', 'done'])
+async def test_a_task_that_comes_back_gets_its_running_line_at_once(world: World, between: str) -> None:
+    """A7, R34: a task that comes back, its first job of the same template, state and attempt as the one its line
+    showed before, gets the line in the first pass that reads it, though the session's last activity is a minute
+    old."""
+    worker = await world.started()
+    task_id, first = await stopped_running(world, worker, between)
+    posted = len(world.posts())
+    world.update(task_id, state='running', jobs=[first | {'state': 'finished'}, job_view('implement', 'queued')])
+    world.clock.advance(60)
+    await worker.tick()
+    assert world.posts()[posted:] == ['ephemeral thought: implement is queued']
+    assert worker.following._shown[task_id] == ('implement', 'queued', 1)
 
 
 async def test_the_running_line_returns_after_a_restart_with_status_seq_unchanged(world: World) -> None:

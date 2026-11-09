@@ -112,6 +112,25 @@ async def test_a_failed_prompt_is_not_tried_again_on_a_wake_before_the_next_tick
     assert len(world.linear.reads('Issue')) == 2
 
 
+async def test_the_worker_counts_every_round_it_runs(world: World) -> None:
+    """R30: `rounds` grows by one for each round the worker runs, however it came: a direct one, a tick's, a wake's at
+    a checkpoint, and one that fails partway; a checkpoint without a wake runs none."""
+    worker = await world.started()
+    assert worker.rounds == 0
+    await worker.round()
+    assert worker.rounds == 1
+    await worker.tick()
+    assert worker.rounds == 2
+    await worker.checkpoint()
+    assert worker.rounds == 2
+    worker.wake()
+    await worker.checkpoint()
+    assert worker.rounds == 3
+    world.record.unavailable = StoreUnavailableError('the database does not answer')
+    await worker.guarded(worker.round, 'a round')
+    assert worker.rounds == 4
+
+
 async def test_a_stop_goes_past_a_failing_prompt_and_ends_it(world: World) -> None:
     """R8, R16: a stop is never held back; it ends the session's older unhandled prompts, `ignored`."""
     worker = await world.started()

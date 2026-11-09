@@ -2,7 +2,8 @@
 like the TUI, one task at a time; the adapter reads the session's linked tasks and the issue's, which are few. The pass
 (R30) also lists the newest tasks (`GET /tasks?limit=500`) and reads a `done` task's decisions (`GET
 /tasks/{id}/decisions`, api R23) for the summary of its end (R29). Any read that fails, however it fails, is R8's: the
-prompt that needed it stays unhandled and is tried again at the next tick, and the pass that needed it ends.
+prompt that needed it stays unhandled and is tried again at the next tick, and the pass that needed it ends. `FOR_NOW`
+holds the errors that fail for now, R8's, for the worker and the pass alike.
 
 Only the fields the prompts and the pass need are taken from the API's answers (api R7, R8, R23); the rest is
 ignored."""
@@ -21,6 +22,7 @@ from pydantic import ValidationError
 from shibui_runtime.factory.client.api import ApiClient
 from shibui_runtime.factory.client.api import ApiError
 from shibui_runtime.factory.client.api import ApiUnavailableError
+from shibui_runtime.factory.linear.client import LinearUnavailableError
 
 UNFINISHED = ('running', 'waiting')  # D19: an unfinished task
 ENDED = ('done', 'failed', 'cancelled')
@@ -30,6 +32,10 @@ LIST_LIMIT = 500  # R30, D15: only the 500 newest tasks are looked at
 class FailsForNowError(Exception):
     """R8: the prompt stays unhandled, holds back its session's later prompts, and is tried again at the next tick; the
     pass ends, and the next one reads again."""
+
+
+# R8: what fails for now
+FOR_NOW = (FailsForNowError, LinearUnavailableError, ApiUnavailableError)
 
 
 class _View(BaseModel):

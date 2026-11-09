@@ -4,7 +4,8 @@
 - **Status:** agreed, Nov 6 2026; R39 to R44 (a task's issue, D13) implemented, Nov 6 2026; R24, R25, R27 and R38, and
   R26's hold, implemented, Nov 7 2026; O4 and O5 answered, Nov 8 2026; R1 to R13, R15 to R23, R35 to R37 and R45 to
   R47 (the service, its webhook, the prompts and the sweep) implemented, Nov 8 2026; R28 to R32 and R34 (the pass)
-  implemented, Nov 9 2026.
+  implemented, Nov 9 2026; R21's refused start (the wait for a repo ends), and the pass's and the prompts'
+  cleanups, Nov 9 2026.
 - **Code:** `src/shibui_runtime/factory/linear/` (`python -m shibui_runtime.factory.linear`), the Compose service
   `linear`, migrations `0004` and `0005` of the [store](store.md). It is a client of the [API](api.md). The spike that
   showed what Linear does is recorded on the host (`local_state/linear-spike/FINDINGS.md`); every fact a requirement
@@ -251,8 +252,11 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
   `linear_issue` the issue's identifier, `source` `linear`. The repo is R17's when the prompt chose one, or else the
   issue's newest task's (D4), or else R22's. The answer's ID is linked in the record in the transaction that writes the
   prompt's outcome, `started`, and the session stops waiting for a repo. A 4xx is an `error` activity with the API's
-  `detail`, and the prompt is `refused`. An API that can't be reached gets one persistent `thought`, "The factory's API
-  doesn't answer. I'll keep trying.", and R8 applies.
+  `detail`, and the prompt is `refused`. When the session waits for a repo (R22), the wait ends and the stored request
+  goes, in the transaction that writes the outcome, and the `error` activity's text ends with " The request is dropped;
+  send a new one." A call that may have landed (R10) leaves the wait and the request as they are, so that a click on the
+  repo sends the same request again (R17). An API that can't be reached gets one persistent `thought`, "The factory's
+  API doesn't answer. I'll keep trying.", and R8 applies.
 - **R22** The repo of an issue with no task before: the issue's labels are read from Linear; exactly one repo named by
   labels of the form `repo:<name>`, the name one of `REPO_URLS` in any case, is the repo. Otherwise the session waits
   for a repo: it stores the request, and an `elicitation`, "Which repo?", goes out with `signal` `select` and
@@ -385,8 +389,9 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
 - **R34** While a task is `running`, one ephemeral `thought`, the running line, says what it is doing (D17): `<template>
   is queued`, `<template> is running, <n> min`, with the attempt when it is above 1, or `Deciding what comes next` when
   no job is queued or running. It goes out when its template or state changes, and every 10 minutes since the session's
-  last activity, from a timeline R30 read or read for this. The times are in memory, so the first pass after a start
-  reads every running linked task once and posts the line again, which does no harm.
+  last activity, from a timeline R30 read or read for this. A pass that reads the task in another state forgets what its
+  line showed, so that a task that comes back gets the line at once. The times are in memory, so the first pass after a
+  start reads every running linked task once and posts the line again, which does no harm.
 
 ### The sweep
 
@@ -559,8 +564,10 @@ against the in-memory record in CI and against Postgres in I1.
   for prompts tests what comes before it: the link's `seen_seq` back to −1, and a stop `forwarded` with no post.
 - **A4** R21 to R23: the request, from the starting prompt and from R22's store; the repo from one label, in any case,
   from none, two and an unknown name, from R17, and the newest task's; the options; the follow-up's prompt with the spec
-  and the MR, and after a task with no spec, carrying the issue's newest spec and its MRs; the 64 KiB cut; a 4xx; the
-  API down, then back, with its one notice.
+  and the MR, and after a task with no spec, carrying the issue's newest spec and its MRs; the 64 KiB cut; a 4xx; a 4xx
+  while the session waits for a repo, which ends the wait and drops the request, and a failed write before its outcome,
+  which changes neither; a call that may have landed while it waits, which keeps both, and the click that sends the
+  request again; the API down, then back, with its one notice.
 - **A5** R24 to R27: a token at the first call, none in the logs, a 401 refreshing once; R25's ID derived and stable, a
   v4 by its bits; a key recorded posts nothing; a repeat refused by ID counts as posted; two posts of one prompt have
   two keys; a post with a GraphQL error tried again after 5 minutes and at a restart, never dropped, the next post going
@@ -579,7 +586,8 @@ against the in-memory record in CI and against Postgres in I1.
   next pass posts it and nothing else; a restart after each step posts nothing twice; a catch-up over a whole task, its
   answered questions left out; a task that came back and ended between two passes; a job that ends after its task's
   cancel, with its comment and MR link and no `thought` after the end; the running line's text, its 10-minute repeat,
-  none while `waiting`, and its return after a restart with `status_seq` unchanged.
+  none while `waiting`, its return after a restart with `status_seq` unchanged, and a task that comes back getting its
+  running line at once.
 - **A8** R35 to R37, R11: the first start's times; a missed prompt starts a task; a prompt stored already, one before
   `sweep_from`, and another app's do nothing; a late delivery of a prompt from before the first start is `ignored`;
   `sweep_from` moves after a complete sweep, never before the first start, and not after a failed one; a session's reply

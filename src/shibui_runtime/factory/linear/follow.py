@@ -15,13 +15,15 @@ A post or a read that fails for now (R8) ends the pass. Either way the next pass
 **`seen_seq`** (R30, R32): the timeline's `status_seq` becomes it only when no post of the task was left for later,
 in one transaction, and only when the link's `seen_seq` is still the value read before the timeline and no round of
 prompts ran meanwhile: such a round may have reset it to -1 (R18a), which only a pass that reads the task again may
-undo, since a question that repeats moves no `status_seq`.
+undo, since a question that repeats moves no `status_seq`. A round counts by the worker's own count of the rounds it
+ran, read after the turn's first checkpoint, whether a wake or anything else ran it.
 
 **The running line** (R34): while the timeline says `running`, after the task's posts, an ephemeral `thought` saying
 what the task does: the newest queued or running job (`<template> is queued`, `<template> is running, <n> min`, with
 the attempt above 1) or `Deciding what comes next`. It goes out when what it shows changed, and when the session's
-last activity is unknown or 10 minutes old. What it showed and the activity times are in memory, so the first pass
-after a start reads every running linked task and posts the line again.
+last activity is unknown or 10 minutes old. A pass that reads the task in another state forgets what its line showed,
+so that a task that comes back gets the line at once. What it showed and the activity times are in memory, so the
+first pass after a start reads every running linked task and posts the line again.
 
 A database failure is raised to the loop (R8). Any other error in a task's turn is logged with its traceback, and the
 pass goes on with the next task, that task's `seen_seq` unchanged. Logs name tasks and keys, never a text (R1).
@@ -37,9 +39,7 @@ from datetime import timedelta
 from uuid import UUID
 
 from shibui_runtime.factory.client.api import ApiClient
-from shibui_runtime.factory.client.api import ApiUnavailableError
 from shibui_runtime.factory.linear.client import LinearGraphQLError
-from shibui_runtime.factory.linear.client import LinearUnavailableError
 from shibui_runtime.factory.linear.posts import Poster
 from shibui_runtime.factory.linear.posts import PostOutcome
 from shibui_runtime.factory.linear.record import LinearLinkRow
@@ -48,7 +48,7 @@ from shibui_runtime.factory.linear.render import Post
 from shibui_runtime.factory.linear.render import current_end_key
 from shibui_runtime.factory.linear.render import done_summary
 from shibui_runtime.factory.linear.render import plan
-from shibui_runtime.factory.linear.timeline import FailsForNowError
+from shibui_runtime.factory.linear.timeline import FOR_NOW
 from shibui_runtime.factory.linear.timeline import JobView
 from shibui_runtime.factory.linear.timeline import TaskListed
 from shibui_runtime.factory.linear.timeline import TaskView
@@ -67,9 +67,6 @@ RUNNING = '{template} is running, {minutes} min'
 ATTEMPT = ', attempt {attempt}'
 DECIDING = 'Deciding what comes next'
 NO_TEMPLATE = 'a job'
-
-# R8: what ends the pass, to be tried again at the next one
-_FOR_NOW = (FailsForNowError, LinearUnavailableError, ApiUnavailableError)
 
 Shown = tuple[str | None, str, int] | None  # what a running line showed: the job's template, state and attempt
 
@@ -98,8 +95,8 @@ def running_line(job: JobView | None, now: datetime) -> str:
 
 
 class Follow:
-    """The pass over the worker's poster, the API's client, the record, a clock, the worker's checkpoint, and whether
-    the worker was woken (a round would run at the next checkpoint)."""
+    """The pass over the worker's poster, the API's client, the record, a clock, the worker's checkpoint, and the
+    worker's count of the rounds it ran (R30: a task's turn knows one ran meanwhile)."""
 
     def __init__(
         self,
@@ -109,21 +106,18 @@ class Follow:
         record: LinearRecord,
         now: Callable[[], datetime],
         checkpoint: Callable[[], Awaitable[None]],
-        woken: Callable[[], bool],
+        rounds: Callable[[], int],
     ) -> None:
         self.poster = poster
         self.api = api
         self.record = record
         self.now = now
         self._checkpoint = checkpoint
-        self._woken = woken
-        self._rounds = 0  # the rounds the checkpoints ran, so a task's turn knows one ran meanwhile
+        self._rounds = rounds
         self._shown: dict[UUID, Shown] = {}  # R34: what each task's running line showed last (in memory only)
 
     async def checkpoint(self) -> None:
-        """R7: before every call; a round when the worker was woken."""
-        if self._woken():
-            self._rounds += 1
+        """R7: before every call; the worker's checkpoint, a round when it was woken."""
         await self._checkpoint()
 
     async def run(self) -> None:
@@ -139,7 +133,7 @@ class Follow:
                 task = listed.get(link.task_id)
                 if task is not None and self._due(link, task):
                     await self._turn(link)
-        except _FOR_NOW as e:
+        except FOR_NOW as e:  # R8: what ends the pass, to be tried again at the next one
             log.warning('the pass ends here, again at the next tick: %s', e)
 
     def _due(self, link: LinearLinkRow, task: TaskListed) -> bool:
@@ -155,7 +149,7 @@ class Follow:
         """One task's turn; an error that isn't a database's or R8's is logged, and the pass goes on."""
         try:
             await self._follow(link.task_id)
-        except _FOR_NOW:
+        except FOR_NOW:
             raise
         except Exception as e:
             if is_db_failure(e):
@@ -164,7 +158,7 @@ class Follow:
 
     async def _follow(self, task_id: UUID) -> None:
         await self.checkpoint()
-        rounds = self._rounds
+        rounds = self._rounds()
         async with self.record.transaction() as tx:
             link = await tx.get_link(task_id)
             session = await tx.get_session(link.session_id) if link is not None else None
@@ -172,6 +166,8 @@ class Follow:
             return
         seen = link.seen_seq
         task = await read_task(self.api, task_id)
+        if task.state != 'running':  # R34: forgotten before the posts, so that one left for later can't keep it
+            self._shown.pop(task.id, None)
         end = current_end_key(task)
         end_recorded = end is not None and await self._recorded(end)
         summary = None
@@ -232,7 +228,7 @@ class Follow:
         then R18a's reset stays, and the next pass reads the task again."""
         if task.status_seq == seen:
             return
-        if self._rounds != rounds:
+        if self._rounds() != rounds:
             log.info('task %s: a round of prompts ran during its turn, so the next pass reads it again', task.id)
             return
         async with self.record.transaction() as tx:
