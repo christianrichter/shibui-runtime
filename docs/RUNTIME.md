@@ -82,6 +82,12 @@ The setup from scratch (R47):
    label `runtime` in a group `repo`: Linear gives that label by its own name, `runtime`, which names no repo
    (`LinearIssue` in `linear/client.py`, linear R22).
 
+After the setup, the webhook goes off with Funnel, or with the `linear` service behind it when that stops for longer
+than a restart, and on again with them: off before they go, and on again only once Funnel serves `/hooks/linear`
+(step 4) and the service runs. Linear retries a failed delivery three times over about 7 hours and may disable a
+webhook whose deliveries keep failing; while it is off, Linear opens no agent session for the app, and only a person
+turns it on again (linear R37).
+
 ## Build
 
 ```bash
