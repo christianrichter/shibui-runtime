@@ -1,10 +1,10 @@
 # Contracts
 
 - **Milestone:** every milestone; first used by M1.
-- **Status:** implemented, Nov 1 2026 (!60) and Nov 2 2026 (!62, !65); D7 to D9 Nov 3 2026 (!70); D10 Nov 4 2026 (!77); D11, D12, R4a and R5a Nov 5 2026.
-- **Code:** `src/shibui_runtime/factory/contracts.py` (the fields, the names, the queue arguments, the AMQP
-  properties), [schemas/](schemas/) (the JSON Schemas generated from it with `make schemas`;
-  `tests/test_factory_contracts.py` fails when they are stale).
+- **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
+- **Code:** `src/shibui_runtime/factory/contracts.py` (the fields, the names, the queue arguments, the AMQP properties),
+  [schemas/](schemas/) (the JSON Schemas generated from it by `src/shibui_runtime/factory/schemas.py` with
+  `make schemas`; `tests/test_factory_contracts.py` fails when they are stale).
 
 ## The task
 

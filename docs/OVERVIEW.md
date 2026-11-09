@@ -149,8 +149,7 @@ again with changed playbooks).
 
 ## From Linear
 
-M4, built Nov 9 2026: its integration runs (linear I1 to I8) passed that day. The rules are in
-[specs/linear.md](specs/linear.md).
+The Linear adapter's rules are in [specs/linear.md](specs/linear.md).
 
 - **Start:** delegate an issue to Factory, or mention it on one. A `repo:<name>` label picks the repo; without one,
   the chat asks, with a button per repo. The issue's title and description are the task's text, and the issue moves

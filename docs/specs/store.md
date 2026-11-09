@@ -3,8 +3,7 @@
 - **Milestone:** M2, Linear GAM-213; M3 (migration 0002: the router's table, a task's playbook), GAM-214; migration
   0003 (a job's own cost, D8); M4 (a task's Linear issue, migration 0004, [linear](linear.md) R39; the Linear adapter's
   record, migration 0005, [linear](linear.md) R38).
-- **Status:** implemented: 0001 Nov 2 2026 (!66), 0002 Nov 3 2026 (!70: D7, R17 to R20), 0003 Nov 4 2026 (!74: D8),
-  0004 Nov 6 2026 (R21), 0005 Nov 7 2026 (R22).
+- **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `src/shibui_runtime/factory/store/`: the migrations `migrations/NNNN_<name>.sql` (the tables'
   one home), the runner, and the queries the API and the orchestrator share. Who uses it: [api.md](api.md),
   [orchestrator.md](orchestrator.md), and the Linear adapter for the runner and its own tables (R22). Contracts:
@@ -36,8 +35,9 @@ express.
   volume `docker_pgdata`, which held the deleted pipeline's task table, is dropped without a dump (Christian, Nov 2
   2026; the names proposed with this spec).
 - **D6** `jobs.second_final_at` records when the second final message of an attempt started twice arrived, so that
-  [orchestrator](orchestrator.md) R17 tells that message, whose cost still counts after R19b counted the run as ended,
-  from a third one, which changes nothing (taken while implementing, by the implementing session, Nov 2 2026).
+  [orchestrator](orchestrator.md) R17 tells that message, whose cost still counts after
+  [orchestrator](orchestrator.md) R19b counted the run as ended, from a third one, which changes nothing (taken while
+  implementing, by the implementing session, Nov 2 2026).
 - **D7** M3's migration, `0002`, adds the router's `decisions` and what a task's playbook needs: on `tasks` the
   playbook, the spec, the pinned workspace (its commit and path) and the decision due; on `jobs` the decision's
   parameters; on `messages` when the orchestrator took a reply. `tasks.template` stays, for the `job` playbook. None of

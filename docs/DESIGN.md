@@ -1,8 +1,8 @@
 # Software factory design
 
-The rebuild of runtime, written Nov 1 2026. M1 to M4 are built: the worker; the API, Postgres, the starter and the
-clients; the orchestrator with the router, the guards and the playbooks; the Linear adapter
-([specs/README.md](specs/README.md) has each spec's status). M5 and M6 are planned ("Milestones").
+The rebuild of runtime, written Nov 1 2026. What exists: the worker; the API, Postgres, the starter and the clients;
+the orchestrator with the router, the guards and the playbooks; the Linear adapter. "Milestones" has each milestone's
+state and what is planned, [specs/README.md](specs/README.md) each spec's status.
 [OVERVIEW.md](OVERVIEW.md) is a shorter map of what is built; [HISTORY.md](HISTORY.md) has the old pipeline this
 replaces and how each milestone was built.
 

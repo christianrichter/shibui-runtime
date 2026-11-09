@@ -1,12 +1,7 @@
 # Linear adapter
 
 - **Milestone:** M4, Linear GAM-203.
-- **Status:** agreed, Nov 6 2026; R39 to R44 (a task's issue, D13) implemented, Nov 6 2026; R24, R25, R27 and R38, and
-  R26's hold, implemented, Nov 7 2026; O4 and O5 answered, Nov 8 2026; R1 to R13, R15 to R23, R35 to R37 and R45 to
-  R47 (the service, its webhook, the prompts and the sweep) implemented, Nov 8 2026; R28 to R32 and R34 (the pass)
-  implemented, Nov 9 2026; R21's refused start (the wait for a repo ends), and the pass's and the prompts'
-  cleanups, Nov 9 2026; the integration runs I1 to I8 passed, Nov 9 2026 (!98's description); D21 (a typed `/stop`,
-  the Stop option), D22 (a released reply closes its session again), Nov 9 2026.
+- **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `src/shibui_runtime/factory/linear/` (`python -m shibui_runtime.factory.linear`), the Compose service
   `linear`, migrations `0004` and `0005` of the [store](store.md). It is a client of the [API](api.md). The spike that
   showed what Linear does is recorded on the host (`local_state/linear-spike/FINDINGS.md`); every fact a requirement
@@ -312,10 +307,12 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
   repo sends the same request again (R17). An API that can't be reached gets one persistent `thought`, "The factory's
   API doesn't answer. I'll keep trying.", and R8 applies.
 - **R22** The repo of an issue with no task before: the issue's labels are read from Linear; exactly one repo named by
-  labels of the form `repo:<name>`, the name one of `REPO_URLS` in any case, is the repo. Otherwise the session waits
-  for a repo: it stores the request, and an `elicitation`, "Which repo?", goes out with `signal` `select` and
-  `signalMetadata` `{"options": [{"label": <name>, "value": <name>}, ...]}`, one option per name of `REPO_URLS`, sorted,
-  the prompt `noted`.
+  labels of the form `repo:<name>`, the name one of `REPO_URLS` in any case, is the repo. Linear gives a label by its
+  own name, not its group's: a label `runtime` in a group `repo` comes back as `runtime` and names no repo, so a repo
+  label is a label of its own named `repo:<name>`. Otherwise the session waits for a repo: it stores the request, and an
+  `elicitation`, "Which repo?", goes out with `signal` `select` and `signalMetadata`
+  `{"options": [{"label": <name>, "value": <name>}, ...]}`, one option per name of `REPO_URLS`, sorted, the prompt
+  `noted`.
 - **R23** The prompt, for a task with a task of the issue before it, or without (D3, D4). The request is the body of the
   prompt that starts the task, or the one R22 stored:
   - a first task's: the issue's title, its description, its identifier and URL, and the request, which for a mention

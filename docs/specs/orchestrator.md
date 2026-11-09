@@ -3,12 +3,10 @@
 - **Milestone:** M2 (the minimal orchestrator), Linear GAM-213; M3 (the router, the guards, the retry of a lost job,
   the cancel of a running job, the workspace pin), GAM-214; M4 (a task's Linear issue, the MR guard's own issue,
   [linear](linear.md) R42).
-- **Status:** implemented: M2's part Nov 2 2026; M3's (D12 on, R24 on, the requirements marked "M3") Nov 3 2026; D30,
-  D31 and a job rendered with its decision's trigger (R33) Nov 4 2026; its hand run with plan's resume after a reply
-  was shown in task 85a45370, Nov 5 2026 (the evidence in [playbooks](playbooks.md)' status); R1's additions Nov 5 2026;
-  the task's own issue in D16 and R36 ([linear](linear.md) R42) Nov 6 2026.
+- **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `src/shibui_runtime/factory/orchestrator/` (`python -m shibui_runtime.factory.orchestrator`), and from M3
-  `src/shibui_runtime/factory/router/` (the router's call, its prompt's frame, the guards; shared with `srt replay`).
+  `src/shibui_runtime/factory/router/` (the router's call, its prompt's frame, the guards; shared with `srt replay`),
+  and `src/shibui_runtime/factory/envfile.py` (R40's credentials, read by `srt replay` too, [clients](clients.md) R12).
   The store: [store.md](store.md); the contracts: [contracts.md](contracts.md); the worker: [worker.md](worker.md); the
   playbooks: [playbooks.md](playbooks.md).
 
