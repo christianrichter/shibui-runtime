@@ -78,7 +78,9 @@ The setup from scratch (R47):
    ```
 
 6. Any `repo:<name>` labels in Linear, `<name>` one of the repos the worker knows: an issue with exactly one starts
-   its task in that repo; without one, the chat asks which (R22).
+   its task in that repo; without one, the chat asks which (R22). Each is a label of its own named `repo:<name>`, not a
+   label `runtime` in a group `repo`: Linear gives that label by its own name, `runtime`, which names no repo
+   (`LinearIssue` in `linear/client.py`, linear R22).
 
 ## Build
 
