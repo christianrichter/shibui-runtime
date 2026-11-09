@@ -5,7 +5,7 @@
   R26's hold, implemented, Nov 7 2026; O4 and O5 answered, Nov 8 2026; R1 to R13, R15 to R23, R35 to R37 and R45 to
   R47 (the service, its webhook, the prompts and the sweep) implemented, Nov 8 2026; R28 to R32 and R34 (the pass)
   implemented, Nov 9 2026; R21's refused start (the wait for a repo ends), and the pass's and the prompts'
-  cleanups, Nov 9 2026.
+  cleanups, Nov 9 2026; the integration runs I1 to I8 passed, Nov 9 2026 (!98's description).
 - **Code:** `src/shibui_runtime/factory/linear/` (`python -m shibui_runtime.factory.linear`), the Compose service
   `linear`, migrations `0004` and `0005` of the [store](store.md). It is a client of the [API](api.md). The spike that
   showed what Linear does is recorded on the host (`local_state/linear-spike/FINDINGS.md`); every fact a requirement

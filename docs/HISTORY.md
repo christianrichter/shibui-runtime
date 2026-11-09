@@ -51,13 +51,20 @@ each round. Since M3 the factory builds its own MRs; the MRs marked "factory" ca
 | !78 | Nov 4 | factory: the router reads the task's text once (orchestrator D31), and more follow-ups |
 | !79 | Nov 4 | factory: a reply that only asks gets an answer; shape and plan without tokens; the TUI stops its work on quit |
 | !83 | Nov 6 | Workers on a network of their own, with a broker account that can't touch the commands (contracts R5a, worker D25) |
+| !88 | Nov 6 | M4's spec: the Linear adapter |
+| !89, !90 | Nov 7 | factory: M4's code: a task's Linear issue (D13); the adapter's record and its Linear client |
+| !91 | Nov 8 | M4's open checks O4 and O5, answered with live deliveries |
+| !93, !94 | Nov 9 | factory: M4's code: the service, its webhook, the prompts and the sweep; the pass |
+| !95 | Nov 9 | factory: a refused start ends the wait for a repo, and the adapter's cleanups |
+| !98 | Nov 9 | M4's integration runs (linear I1 to I8) |
 
 ## The integration runs' records
 
 Each milestone's MR description says what its integration runs did and showed: !63 (M1), !67 (M2), !73 (M3), !74
-(store I2, I4 with migration 0003 on the factory's own database, orchestrator I21). On Christian's host, the run books,
-their scripts and the job templates are in `local_state/factory-design/runs/`: `m1/`, `m2/`, `m3/` (with M3's spec
-checks: `router-check/`, `partial-clone-check/`, `code-review-check/`), `own-cost/` and `cross-repo/` (task 85a45370,
+(store I2, I4 with migration 0003 on the factory's own database, orchestrator I21), !98 (M4, linear I1 to I8, on the
+test issues GAM-235 to GAM-237; GAM-237's two tasks merged as !96 and !97). On Christian's host, the run books, their
+scripts and the job templates are in `local_state/factory-design/runs/`: `m1/`, `m2/`, `m3/` (with M3's spec checks:
+`router-check/`, `partial-clone-check/`, `code-review-check/`), `m4/`, `own-cost/` and `cross-repo/` (task 85a45370,
 gamble2sql's "Remove the k8s deployment", the first task outside runtime, which showed plan's resume after a reply,
 playbooks D18). The raw run logs and the review rounds' transcripts were deleted on Nov 4 2026; a job's own record
 stays in S3 until the bucket expires it.
