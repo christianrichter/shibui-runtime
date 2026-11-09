@@ -4,6 +4,7 @@ transport) with Textual's test pilot, offline."""
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import re
 from collections.abc import AsyncIterator
@@ -18,7 +19,10 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from rich.console import Console
 from rich.markdown import Markdown
+from rich.rule import Rule
+from rich.text import Text
 from textual.app import App
 from textual.app import ComposeResult
 from textual.pilot import Pilot
@@ -33,6 +37,9 @@ from shibui_runtime.factory.api.models import TaskDetail
 from shibui_runtime.factory.api.models import TaskSummary
 from shibui_runtime.factory.client.api import ApiClient
 from shibui_runtime.factory.client.follow import Tracker
+from shibui_runtime.factory.client.follow import clock
+from shibui_runtime.factory.client.follow import show_entries
+from shibui_runtime.factory.client.follow import show_lines
 from shibui_runtime.factory.client.tui import app as tui_app
 from shibui_runtime.factory.client.tui.app import HELP_LINES
 from shibui_runtime.factory.client.tui.app import Command
@@ -45,6 +52,7 @@ from shibui_runtime.factory.client.tui.format import STATUS_ICONS
 from shibui_runtime.factory.client.tui.format import StreamWriter
 from shibui_runtime.factory.client.tui.format import age_str
 from shibui_runtime.factory.client.tui.format import icon
+from shibui_runtime.factory.client.tui.format import markdown
 from shibui_runtime.factory.client.tui.format import one_line
 from shibui_runtime.factory.client.tui.format import queues_str
 from shibui_runtime.factory.client.tui.format import write_detail
@@ -341,17 +349,22 @@ def test_queues_str() -> None:
 
 
 class LogStub:
-    """Duck-typed RichLog: collects whatever was passed to .write()."""
+    """Duck-typed RichLog: collects whatever was passed to .write(), and the keyword arguments of each call."""
 
     def __init__(self) -> None:
         self.lines: list[Any] = []
+        self.kwargs: list[dict[str, Any]] = []
 
-    def write(self, item: Any) -> None:
+    def write(self, item: Any, **kwargs: Any) -> None:
         self.lines.append(item)
+        self.kwargs.append(kwargs)
 
     def text(self) -> str:
-        """Every item as text; a Markdown as its source."""
-        return '\n'.join(item.markup if isinstance(item, Markdown) else str(item) for item in self.lines)
+        """Every item as text; a Markdown as its source, a Rule as `<rule>`."""
+        return '\n'.join(
+            item.markup if isinstance(item, Markdown) else '<rule>' if isinstance(item, Rule) else str(item)
+            for item in self.lines
+        )
 
 
 def test_write_result_writes_each_top_level_field() -> None:
@@ -370,7 +383,7 @@ def test_write_result_writes_each_top_level_field() -> None:
         },
     )
     assert isinstance(log.lines[1], Markdown)
-    assert log.lines[1].markup == 'It is in `worker/job.py`.\n\n- one\n- two'
+    assert log.lines[1].markup == 'It is in `worker/job.py`.\n\n- one  \n- two'  # D13: a hard break
     assert [str(item) for item in log.lines if not isinstance(item, Markdown)] == [
         'answer:',
         'branch: agent/task-xyz',
@@ -407,9 +420,630 @@ def test_write_detail_is_the_timeline_then_the_results_fields() -> None:
     assert text.startswith(f'task {A}\n  done, runtime@master, $0.0123, from tui')
     assert f'job {JOB} (answer) attempt 1: finished' in text
     assert 'prompt from tui at' in text
-    assert '  What does the worker do?' in text
+    [header] = [i for i, item in enumerate(log.lines) if str(item).startswith('prompt from tui at')]
+    assert isinstance(log.lines[header + 1], Markdown)  # D13: the prompt as Markdown, not an indented line
+    assert log.lines[header + 1].markup == 'What does the worker do?'
+    assert '  What does the worker do?' not in [str(item) for item in log.lines if isinstance(item, Text)]
     assert '"answer"' not in text  # not as show_lines' JSON
     assert text.endswith('result of job dddddddd attempt 1:\nanswer: Forty-two.')
+
+
+# --- format: the timeline's entries, the detail pane's Markdown and rules (clients R2, R5, D13) ---
+
+T0 = datetime(2026, 11, 8, 9, 0, tzinfo=UTC)
+SPEC = '## The task\nCount <n> files.\nUse `srt show <8 hex>`.'
+FIRST = UUID('11111111-0000-4000-8000-000000000011')
+SECOND = UUID('22222222-0000-4000-8000-000000000022')
+SESSION_1 = UUID('33333333-0000-4000-8000-000000000033')
+SESSION_2 = UUID('44444444-0000-4000-8000-000000000044')
+PROMPT = UUID('55555555-0000-4000-8000-000000000055')
+QUESTION = UUID('66666666-0000-4000-8000-000000000066')
+APPROVAL = UUID('77777777-0000-4000-8000-000000000077')
+REPLY = UUID('88888888-0000-4000-8000-000000000088')
+CANCEL = UUID('99999999-0000-4000-8000-000000000099')
+
+
+def at(seconds: int) -> datetime:
+    return T0 + timedelta(seconds=seconds)
+
+
+def iso(seconds: int) -> str:
+    return at(seconds).isoformat().replace('+00:00', 'Z')
+
+
+def full_job(job_id: UUID, **fields: Any) -> dict[str, Any]:
+    values: dict[str, Any] = {
+        'id': job_id,
+        'kind': 'claude',
+        'template': None,
+        'params': {},
+        'state': 'finished',
+        'attempt': 1,
+        'session_id': None,
+        'reported_session_id': None,
+        'resumes_job_id': None,
+        'worker': None,
+        'claude_version': None,
+        'heartbeat_s': 30,
+        'created_at': T0,
+        'published_at': None,
+        'started_at': None,
+        'ended_at': None,
+        'lease_until': None,
+        'last_heartbeat_at': None,
+        'result': None,
+        'failure_reason': None,
+        'failure_detail': None,
+        'cost_usd': None,
+        'num_turns': None,
+        'duration_s': None,
+        'artifact_keys': [],
+        'warnings': [],
+        'second_worker': None,
+        'second_run_ended': False,
+    }
+    values.update(fields)
+    return values
+
+
+def full_message(message_id: UUID, kind: str, text: str, seconds: int, **fields: Any) -> dict[str, Any]:
+    values: dict[str, Any] = {
+        'id': message_id,
+        'kind': kind,
+        'text': text,
+        'approved': None,
+        'source': 'tui',
+        'job_id': None,
+        'refused': False,
+        'created_at': at(seconds),
+        'taken_at': None,
+        'approves_job_id': None,
+    }
+    values.update(fields)
+    return values
+
+
+def full_decision(call: int, seconds: int, **fields: Any) -> dict[str, Any]:
+    values: dict[str, Any] = {
+        'id': uuid4(),
+        'trigger': {'kind': 'result'},
+        'call': call,
+        'action': 'start_job',
+        'template': None,
+        'reason': None,
+        'verdict': 'ok',
+        'job_id': None,
+        'message_id': None,
+        'playbook': 'software-change',
+        'model': 'claude-haiku-5-5',
+        'claude_version': '2.1.316',
+        'cost_usd': 0.0008,
+        'duration_s': 2.0,
+        'created_at': at(seconds),
+    }
+    values.update(fields)
+    return values
+
+
+def full_detail() -> dict[str, Any]:
+    """A task with every part `srt show` prints: each header line, a spec, a finished job with a result and a failed
+    one without, a message of each kind (one without text, one refused), and decisions that led to a job, to a
+    question and to nothing."""
+    jobs = [
+        full_job(
+            FIRST,
+            template='shape',
+            params={'round': 1},
+            session_id=SESSION_1,
+            reported_session_id=SESSION_1,
+            worker='worker-1',
+            claude_version='2.1.316',
+            created_at=at(10),
+            started_at=at(11),
+            ended_at=at(70),
+            result={'spec': SPEC, 'summary': 'short'},
+            cost_usd=0.5,
+            num_turns=12,
+            duration_s=59.0,
+            second_worker='worker-2',
+            second_run_ended=True,
+        ),
+        full_job(
+            SECOND,
+            template='implement',
+            state='failed',
+            attempt=2,
+            session_id=SESSION_2,
+            resumes_job_id=FIRST,
+            worker='worker-3',
+            claude_version='2.1.316',
+            created_at=at(130),
+            started_at=at(131),
+            ended_at=at(200),
+            lease_until=at(300),
+            failure_reason='no_structured_output',
+            failure_detail='line one\nline two',
+            cost_usd=0.0081,
+            warnings=['the session was not uploaded'],
+        ),
+    ]
+    messages = [
+        full_message(PROMPT, 'prompt', 'Count the files.\nThen report <n>.', 0, job_id=FIRST),
+        full_message(
+            QUESTION, 'question', 'Approve the spec?\n\n- one\n- two', 80, source='factory', approves_job_id=FIRST
+        ),
+        full_message(APPROVAL, 'approval', '', 120, approved=True, approves_job_id=FIRST, job_id=SECOND),
+        full_message(REPLY, 'reply', 'Use **main**.', 210, source='api', refused=True),
+        full_message(CANCEL, 'cancel', 'too slow', 220),
+    ]
+    decisions = [
+        full_decision(1, 10, template='shape', job_id=FIRST, reason='rule 1: a new task\nstarts with shape'),
+        full_decision(2, 80, action='ask_user', message_id=QUESTION, reason='rule 2: the spec is ready'),
+        full_decision(3, 130, template='implement', job_id=SECOND, cost_usd=None),
+        full_decision(4, 205, action=None, verdict='call: stopped', cost_usd=None),
+    ]
+    return TaskDetail.model_validate(
+        {
+            'id': A,
+            'repo': 'runtime',
+            'ref': 'master',
+            'playbook': 'software-change',
+            'linear_issue': 'ABC-12',
+            'state': 'waiting',
+            'phase': 'implement',
+            'question': 'Approve the spec?',
+            'cost_usd': 0.5089,
+            'status_seq': 9,
+            'source': 'tui',
+            'created_at': T0,
+            'updated_at': at(220),
+            'ended_at': None,
+            'latest_job': None,
+            'template': None,
+            'spec': SPEC,
+            'workspace': {'commit': 'a' * 40, 'path': 'WORKSPACE_SHARED.md'},
+            'jobs': jobs,
+            'messages': messages,
+            'decisions': decisions,
+        }
+    ).model_dump(mode='json')
+
+
+# `srt show`'s output for full_detail(), as master printed it before the TUI's entries (clients R2): generated once
+# from master's show_lines and read through by hand; the times through clock(), so the zone doesn't matter.
+EXPECTED_SHOW_LINES = [
+    'task aaaaaaaa-0000-4000-8000-000000000001',
+    '  waiting, runtime@master, $0.5089, from tui, created 2026-11-08T09:00:00Z',
+    '  playbook software-change, phase implement',
+    '  linear issue ABC-12',
+    '  workspace rules: shibuihq aaaaaaaaaaaa WORKSPACE_SHARED.md',
+    '  question: Approve the spec?',
+    '  spec:',
+    '    ## The task',
+    '    Count <n> files.',
+    '    Use `srt show <8 hex>`.',
+    f'prompt from tui at {clock(iso(0))} -> job 11111111:',
+    '  Count the files.',
+    '  Then report <n>.',
+    f'decision (call 1) at {clock(iso(10))}: start_job shape -> job 11111111',
+    '  verdict ok, $0.0008',
+    '  reason: rule 1: a new task',
+    '    starts with shape',
+    'job 11111111-0000-4000-8000-000000000011 (shape) attempt 1: finished',
+    '  params {"round": 1}',
+    '  writes session 33333333-0000-4000-8000-000000000033',
+    '  reported session 33333333-0000-4000-8000-000000000033',
+    '  worker worker-1, Claude Code 2.1.316',
+    '  started twice: second worker worker-2, ended',
+    f'  started {clock(iso(11))}, ended {clock(iso(70))}',
+    '  $0.5000, 12 turns, 59 s',
+    '  result:',
+    '    {',
+    '      "spec": "## The task\\nCount <n> files.\\nUse `srt show <8 hex>`.",',
+    '      "summary": "short"',
+    '    }',
+    f'decision (call 2) at {clock(iso(80))}: ask_user -> question',
+    '  verdict ok, $0.0008',
+    '  reason: rule 2: the spec is ready',
+    f'question from factory at {clock(iso(80))} (approves shape job 11111111):',
+    '  Approve the spec?',
+    '  ',
+    '  - one',
+    '  - two',
+    f'approval from tui at {clock(iso(120))} (approves shape job 11111111) -> job 22222222:',
+    f'decision (call 3) at {clock(iso(130))}: start_job implement -> job 22222222',
+    '  verdict ok',
+    'job 22222222-0000-4000-8000-000000000022 (implement) attempt 2: failed',
+    '  writes session 44444444-0000-4000-8000-000000000044',
+    '  reported session - (none)',
+    '  resumes job 11111111-0000-4000-8000-000000000011',
+    '  worker worker-3, Claude Code 2.1.316',
+    f'  started {clock(iso(131))}, ended {clock(iso(200))}, lease {clock(iso(300))}',
+    '  $0.0081',
+    '  failure: no_structured_output',
+    '    line one',
+    '    line two',
+    '  warning: the session was not uploaded',
+    f'decision (call 4) at {clock(iso(205))}: no decision',
+    '  verdict call: stopped',
+    f'reply from api at {clock(iso(210))} (refused):',
+    '  Use **main**.',
+    f'cancel from tui at {clock(iso(220))}:',
+    '  too slow',
+]
+
+
+def test_show_entries_are_srt_shows_lines_in_parts() -> None:
+    """clients R2, R5: `srt show` prints exactly what it printed before the TUI split its timeline into entries; the
+    entries are the header, the spec, then the timeline in its order, and a message entry carries its header line and
+    its raw text."""
+    task = full_detail()
+    assert show_lines(task) == EXPECTED_SHOW_LINES
+    entries = show_entries(task)
+    assert [line for entry in entries for line in entry.lines] == EXPECTED_SHOW_LINES
+    assert [entry.kind for entry in entries] == [
+        'header',
+        'spec',
+        'message',  # the prompt
+        'decision',
+        'job',
+        'decision',
+        'message',  # the question
+        'message',  # the approval
+        'decision',
+        'job',
+        'decision',
+        'message',  # the reply
+        'message',  # the cancel
+    ]
+    assert entries[0].lines == tuple(EXPECTED_SHOW_LINES[:6])
+    assert entries[1].lines == tuple(EXPECTED_SHOW_LINES[6:10])
+    messages = [entry for entry in entries if entry.kind == 'message']
+    assert [(entry.header, entry.text) for entry in messages] == [
+        (EXPECTED_SHOW_LINES[10], 'Count the files.\nThen report <n>.'),
+        (EXPECTED_SHOW_LINES[33], 'Approve the spec?\n\n- one\n- two'),
+        (EXPECTED_SHOW_LINES[38], ''),
+        (EXPECTED_SHOW_LINES[54], 'Use **main**.'),
+        (EXPECTED_SHOW_LINES[56], 'too slow'),
+    ]
+    assert all(entry.lines[0] == entry.header for entry in messages)
+    assert [entry.kind for entry in show_entries({**task, 'spec': None})][:2] == ['header', 'message']
+
+
+def test_markdown_makes_line_breaks_hard_and_escapes_angle_brackets_outside_code() -> None:
+    """D13 (plain text, angle brackets, one helper): outside fenced code a line before a non-blank line ends with two
+    spaces and `<` is escaped, but in code spans; a fence opens at three or more backticks or tildes after the leading
+    spaces (not a backtick line with a backtick in its info string) and closes at a line of only its character, at
+    least as many; one never closed runs to the end."""
+    text = '\n'.join(
+        [
+            'First <name>',
+            'second `a <b>` and ``x ` <y>`` and <c>',
+            '',
+            '```python',
+            'x = a <b',
+            '',
+            '```',
+            '~~~~',
+            '<y>',
+            '~~~',
+            '~~~~~',
+            '``` not `a` fence <z>',
+            'after',
+            '',
+            '  ```',
+            '  <w>',
+            'end <v>',
+        ]
+    )
+    assert markdown(text).markup.split('\n') == [
+        'First \\<name>  ',
+        'second `a <b>` and ``x ` <y>`` and \\<c>',
+        '',
+        '```python',
+        'x = a <b',
+        '',
+        '```',
+        '~~~~',
+        '<y>',
+        '~~~',  # shorter than the fence: inside it still
+        '~~~~~',
+        '``` not `a` fence \\<z>  ',
+        'after',
+        '',
+        '  ```',
+        '  <w>',
+        'end <v>',
+    ]
+    assert markdown('').markup == ''
+
+
+def rendered(renderable: Any) -> list[str]:
+    """A renderable through a Rich console without colour, 80 columns wide: its lines, without trailing spaces."""
+    console = Console(file=io.StringIO(), width=80, color_system=None)
+    console.print(renderable)
+    return [line.rstrip() for line in console.file.getvalue().splitlines()]  # type: ignore[attr-defined]
+
+
+def a_reply(text: str) -> dict[str, Any]:
+    """A task whose timeline holds one reply with `text`."""
+    reply = full_message(REPLY, 'reply', text, 0)
+    return {**detail(A, 'done', jobs=[]), 'messages': [MessageView.model_validate(reply).model_dump(mode='json')]}
+
+
+def written_markdown(route: str, text: str) -> Markdown:
+    """`text` as the detail pane writes it: a reply's text through write_detail, or a result field through
+    write_result."""
+    log = LogStub()
+    if route == 'message':
+        write_detail(log, a_reply(text))
+    else:
+        write_result(log, {'answer': text})
+    [item] = [item for item in log.lines if isinstance(item, Markdown)]
+    return item
+
+
+PLAIN_LINES = 'First line\nsecond line\nthird line'
+MARKDOWN_BLOCKS = (
+    '## Plan\n1. Read the spec.\n2. Write the plan.\n\n| step | state |\n|---|---|\n| a | done |\n\n'
+    '```python\nprint(1)\n```'
+)
+ANGLE_BRACKETS = 'Look at task <8 hex>.\nThen rename <name>.'
+CODE_KEEPS_BRACKETS = 'Run `srt show <8 hex>` first.\n\n```\n<x>\n```'
+
+
+@pytest.mark.parametrize('route', ['message', 'result'])
+def test_text_renders_as_markdown_plain_lines(route: str) -> None:
+    """D13 (plain text): a three-line plain text shows as three lines, not one paragraph."""
+    assert [line for line in rendered(written_markdown(route, PLAIN_LINES)) if line] == [
+        'First line',
+        'second line',
+        'third line',
+    ]
+
+
+@pytest.mark.parametrize('route', ['message', 'result'])
+def test_text_renders_as_markdown_blocks(route: str) -> None:
+    """D13 (plain text): a heading, a numbered list, a table and fenced code still render as Markdown."""
+    lines = rendered(written_markdown(route, MARKDOWN_BLOCKS))
+    out = '\n'.join(lines)
+    assert 'Plan' in [line.strip() for line in lines]
+    assert '##' not in out
+    assert ' 1 Read the spec.' in lines
+    assert ' 2 Write the plan.' in lines
+    assert '1.' not in out
+    assert '|' not in out  # a table, not its source
+    assert re.search(r'^\s*step\s+state$', out, re.MULTILINE)
+    assert re.search(r'^\s*a\s+done$', out, re.MULTILINE)
+    assert 'print(1)' in [line.strip() for line in lines]
+    assert '```' not in out
+
+
+@pytest.mark.parametrize('route', ['message', 'result'])
+def test_text_renders_as_markdown_angle_brackets_in_prose(route: str) -> None:
+    """D13 (angle brackets): Rich drops inline HTML, so `<` in prose is escaped and shows as written."""
+    assert [line for line in rendered(written_markdown(route, ANGLE_BRACKETS)) if line] == [
+        'Look at task <8 hex>.',
+        'Then rename <name>.',
+    ]
+
+
+@pytest.mark.parametrize('route', ['message', 'result'])
+def test_text_renders_as_markdown_code_keeps_angle_brackets(route: str) -> None:
+    """D13 (angle brackets): in a code span and in fenced code `<` is left as it is, and shows without a backslash."""
+    lines = rendered(written_markdown(route, CODE_KEEPS_BRACKETS))
+    assert 'Run srt show <8 hex> first.' in lines
+    assert '<x>' in [line.strip() for line in lines]
+    assert '\\' not in '\n'.join(lines)
+
+
+def test_markdown_keeps_escapes_and_a_backslash_that_ends_a_line() -> None:
+    """D13 (plain text, angle brackets, one helper): a backslash escapes the next character as CommonMark reads it. A
+    `<` the author escaped stays `\\<`, since `\\\\<` would show a backslash and drop the tag as HTML, and an escaped
+    backslash before `<` doesn't escape it. An escaped backtick opens no code span, so the `<` after it is escaped and
+    shows; a backslash in a code span escapes nothing, so the backtick after it closes the span. A backslash that ends
+    a line, a shell command's continuation, shows and the line still breaks: it gets three trailing spaces, as on its
+    own it would be CommonMark's hard break and vanish, and an escape would show as a second backslash in a code span
+    that goes on to the next line; an escaped backslash gets the two spaces alone. Outside a code span a run of three
+    shows two, one per escaped pair; in a code span that goes on to the next line every backslash shows, then the
+    spaces (four after an odd run)."""
+    text = '\n'.join(
+        [
+            'a \\<b> c and \\\\<d> e',
+            'x `a\\` <g>',
+            'docker run \\',
+            '  --rm x',
+            'line two\\\\',
+            'three \\\\\\',
+            'end',
+            '',
+            'x \\`<f>` y',  # a paragraph of its own: its lone backtick would pair with one on a next line
+            '',
+            'run `docker run \\',
+            '--rm x` now',
+            '',
+            'run `x \\\\\\',
+            'b` y',
+        ]
+    )
+    assert markdown(text).markup.split('\n') == [
+        'a \\<b> c and \\\\\\<d> e  ',
+        'x `a\\` \\<g>  ',
+        'docker run \\   ',
+        '  --rm x  ',
+        'line two\\\\  ',
+        'three \\\\\\   ',
+        'end',
+        '',
+        'x \\`\\<f>` y',
+        '',
+        'run `docker run \\   ',
+        '--rm x` now',
+        '',
+        'run `x \\\\\\   ',
+        'b` y',
+    ]
+    assert [line for line in rendered(markdown(text)) if line] == [
+        'a <b> c and \\<d> e',
+        'x a\\ <g>',
+        'docker run \\',
+        '--rm x',
+        'line two\\',
+        'three \\\\',
+        'end',
+        'x `<f>` y',
+        'run docker run \\    --rm x now',  # code spans across the lines: every backslash, then four spaces
+        'run x \\\\\\    b y',
+    ]
+
+
+def test_markdown_keeps_the_code_blocks_rich_parses_as_they_are() -> None:
+    """D13 (plain text, angle brackets, one helper): the lines of fenced and indented code blocks as Rich's parser
+    finds them are kept as they are: a fence in a blockquote, one in a nested list item, an indented code block (whose
+    ``` line opens no fence, so the prose after it keeps its escapes and hard breaks), and a fence after a line that
+    starts with `<div>` (an HTML block before the escape, which would hide the fence)."""
+    text = '\n'.join(
+        [
+            '> ```',
+            '> <x>',
+            '> ```',
+            '',
+            '- a',
+            '  - b',
+            '',
+            '    ```',
+            '    <y>  ',
+            '    ```',
+            '',
+            'para',
+            '',
+            '        ```',
+            '    <z>',
+            '',
+            'prose <a>',
+            'more',
+            '<div>',
+            '```',
+            '<w>',
+            '```',
+        ]
+    )
+    assert markdown(text).markup.split('\n') == [
+        '> ```',
+        '> <x>',
+        '> ```',
+        '',
+        '- a  ',
+        '  - b',
+        '',
+        '    ```',
+        '    <y>  ',
+        '    ```',
+        '',
+        'para',
+        '',
+        '        ```',
+        '    <z>',
+        '',
+        'prose \\<a>  ',
+        'more  ',
+        '\\<div>  ',
+        '```',
+        '<w>',
+        '```',
+    ]
+    lines = rendered(markdown(text))
+    assert '\\' not in '\n'.join(lines)
+    assert [line for line in lines if '<' in line or '`' in line] == [
+        '▌  <x>',
+        '       <y>',
+        '     ```',
+        ' <z>',
+        'prose <a>',
+        '<div>',
+        ' <w>',
+    ]
+    assert lines[lines.index('prose <a>') + 1] == 'more'
+
+
+def detail_log() -> LogStub:
+    log = LogStub()
+    write_detail(log, full_detail())
+    return log
+
+
+def message_headers() -> list[str]:
+    return [entry.header for entry in show_entries(full_detail()) if entry.kind == 'message']
+
+
+def test_write_detail_writes_each_messages_text_as_markdown() -> None:
+    """R5, D13: each message's text right after its header line, as the Markdown of `markdown`."""
+    log = detail_log()
+    texts = [str(item) for item in log.lines]
+    for entry in show_entries(full_detail()):
+        if entry.kind == 'message' and entry.text:
+            after = log.lines[texts.index(entry.header) + 1]
+            assert isinstance(after, Markdown)
+            assert after.markup == markdown(entry.text).markup
+    assert 'Count the files.' not in '\n'.join(str(item) for item in log.lines if isinstance(item, Text))
+
+
+def test_write_detail_leaves_out_the_spec_under_the_header() -> None:
+    """R5, D13: no `spec:` line and none of the spec's lines above the timeline; the spec still shows in its job's
+    result, as Markdown."""
+    log = detail_log()
+    texts = [str(item) for item in log.lines if isinstance(item, Text)]
+    assert texts[:7] == [*EXPECTED_SHOW_LINES[:6], message_headers()[0]]  # the header, then the timeline
+    assert '  spec:' not in texts
+    assert not any(line in text for line in SPEC.splitlines() for text in texts)
+    result = [str(item) for item in log.lines].index('result of job 11111111 attempt 1:')
+    assert str(log.lines[result + 1]) == 'spec:'
+    assert isinstance(log.lines[result + 2], Markdown)
+    assert log.lines[result + 2].markup == markdown(SPEC).markup
+
+
+def test_write_detail_rules_come_before_each_message_and_result_only() -> None:
+    """R5, D13: a dim rule without a title, written to span the pane, right before each message block and each result
+    block, and nowhere else: none before a job, a decision, or a job without a result."""
+    log = detail_log()
+    rules = [i for i, item in enumerate(log.lines) if isinstance(item, Rule)]
+    assert [str(log.lines[i + 1]) for i in rules] == [*message_headers(), 'result of job 11111111 attempt 1:']
+    for i in rules:
+        assert (log.lines[i].title, log.lines[i].style, log.lines[i].characters) == ('', 'dim', '─')
+        assert log.kwargs[i] == {'expand': True}
+    assert [kwargs for i, kwargs in enumerate(log.kwargs) if i not in rules] == [{}] * (len(log.lines) - len(rules))
+    assert 'result of job 22222222' not in log.text()  # the failed job has no result, so no block and no rule
+
+
+def test_write_detail_writes_the_header_job_and_decision_lines_as_before() -> None:
+    """R5: the header's lines (the first bold), the job and the decision lines as `srt show` prints them; besides the
+    spec, only the messages' texts and the result's JSON are missing from `srt show`'s lines."""
+    log = detail_log()
+    result = [str(item) for item in log.lines].index('result of job 11111111 attempt 1:')
+    timeline = [item for item in log.lines[:result] if isinstance(item, Text)]
+    dropped = {*range(6, 10), 11, 12, *range(25, 30), *range(34, 38), 55, 57}  # the spec, the texts, the result
+    assert [str(item) for item in timeline] == [line for i, line in enumerate(EXPECTED_SHOW_LINES) if i not in dropped]
+    assert [item.style for item in timeline] == ['bold'] + [''] * (len(timeline) - 1)
+    assert [str(item) for item in log.lines[result:] if not isinstance(item, Markdown)] == [
+        'result of job 11111111 attempt 1:',
+        'spec:',
+        'summary: short',
+    ]
+    assert log.lines[result].style == 'bold underline'
+
+
+def test_write_detail_a_message_without_text_has_no_markdown() -> None:
+    """R5, D13: a message without text, the approval, gets its rule and its header line, and no Markdown."""
+    log = detail_log()
+    texts = [str(item) for item in log.lines]
+    approval = texts.index(message_headers()[2])
+    assert texts[approval].startswith('approval from tui at')
+    assert isinstance(log.lines[approval - 1], Rule)
+    assert not isinstance(log.lines[approval + 1], Markdown)
+    assert texts[approval + 1].startswith('decision (call 3) at')
+    log = LogStub()
+    write_detail(log, a_reply('  \n'))
+    assert not any(isinstance(item, Markdown) for item in log.lines)
 
 
 # --- format: the stream pane's writer (clients R6) ---
@@ -647,6 +1281,20 @@ async def test_selecting_a_row_shows_the_detail(tmp_path: Path) -> None:
         assert HELP_LINES[0] not in text  # the welcome went with the selection
         assert rows(app)[0][0] == '> >>>'  # the selected task's marker
         assert fake.sent('GET', f'/tasks/{A}') == [None]
+
+
+async def test_the_detail_panes_rule_spans_the_pane(tmp_path: Path) -> None:
+    """R5, D13: the rule before a message spans the pane's width, not RichLog's 78-column `min_width`, at which it
+    would draw a Rule that it measures 1 column wide."""
+    fake = FakeApi([summary(A)], details={A: detail(A, 'done', jobs=[])})
+    app = make_app(fake, tmp_path)
+    async with app.run_test(size=(200, 60)) as pilot:
+        app.select_task(A)
+        await until(pilot, lambda: 'What does the worker do?' in log_text(app, '#detail'))
+        pane = app.query_one('#detail', RichLog)
+        width = pane.scrollable_content_region.width
+        assert width > 78
+        assert [strip.text for strip in pane.lines if strip.text and set(strip.text) == {'─'}] == ['─' * width]
 
 
 async def test_the_stream_of_the_selected_task(tmp_path: Path) -> None:

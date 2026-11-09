@@ -9,9 +9,11 @@ import json
 import sys
 from collections.abc import Awaitable
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC
 from datetime import datetime
 from typing import Any
+from typing import Literal
 from typing import TextIO
 from uuid import UUID
 
@@ -183,27 +185,42 @@ def _when(value: str | None) -> datetime:
     return datetime.fromisoformat(value) if value else datetime.min.replace(tzinfo=UTC)
 
 
-def show_lines(task: dict[str, Any]) -> list[str]:
-    """`srt show` (clients R2): the timeline, each job with its two sessions labelled; M3: the playbook, the phase and
-    the spec, each job's template, the job a message approves, and the decisions in order among the jobs and the
-    messages; M4: the task's Linear issue, when it has one."""
-    lines = [
+EntryKind = Literal['header', 'spec', 'job', 'message', 'decision']
+
+
+@dataclass(frozen=True)
+class ShowEntry:
+    """A part of `srt show`'s timeline (clients R2, R5): its kind and its lines as `srt show` prints them; a message
+    also carries its header line and its raw text, which the TUI's detail pane renders as Markdown."""
+
+    kind: EntryKind
+    lines: tuple[str, ...]
+    header: str = ''
+    text: str = ''
+
+
+def show_entries(task: dict[str, Any]) -> list[ShowEntry]:
+    """The timeline in parts (clients R2, R5): the task's header lines (M3: the playbook and the phase; M4: the task's
+    Linear issue, when it has one), the spec when the task has one, then the jobs (each with its two sessions
+    labelled; M3: its template), the messages (M3: the job one approves) and the decisions in order among them (M3).
+    `srt show` prints every entry's lines (show_lines); the TUI's detail pane writes them one entry at a time."""
+    header = [
         f'task {task["id"]}',
         f'  {task["state"]}, {task["repo"]}@{task["ref"]}, ${task["cost_usd"]:.4f}, from {task["source"]}, '
         f'created {task["created_at"]}',
     ]
     if task.get('playbook'):
-        lines.append(f'  playbook {task["playbook"]}, phase {task.get("phase") or "-"}')
+        header.append(f'  playbook {task["playbook"]}, phase {task.get("phase") or "-"}')
     if task.get('linear_issue'):  # M4, linear R40: only when the task has one
-        lines.append(f'  linear issue {task["linear_issue"]}')
+        header.append(f'  linear issue {task["linear_issue"]}')
     if task.get('workspace'):
         workspace = task['workspace']
-        lines.append(f'  workspace rules: shibuihq {str(workspace.get("commit"))[:12]} {workspace.get("path")}')
+        header.append(f'  workspace rules: shibuihq {str(workspace.get("commit"))[:12]} {workspace.get("path")}')
     if task.get('question'):
-        lines.append(f'  question: {task["question"]}')
+        header.append(f'  question: {task["question"]}')
+    parts = [ShowEntry('header', tuple(header))]
     if task.get('spec'):
-        lines.append('  spec:')
-        lines += ['    ' + line for line in task['spec'].splitlines()]
+        parts.append(ShowEntry('spec', ('  spec:', *('    ' + line for line in task['spec'].splitlines()))))
     jobs = task.get('jobs', [])
     messages = task.get('messages', [])
     templates = {job['id']: job.get('template') for job in jobs}
@@ -218,12 +235,18 @@ def show_lines(task: dict[str, Any]) -> list[str]:
         entries.append(((led[0][0], led[0][1], 0) if led else (_when(d.get('created_at')), 2, 0), 2, d))
     for _, kind, entry in sorted(entries, key=lambda e: e[0]):
         if kind == 0:
-            lines += _job_lines(entry)
+            parts.append(ShowEntry('job', tuple(_job_lines(entry))))
         elif kind == 1:
-            lines += _message_lines(entry, templates)
+            parts.append(_message_entry(entry, templates))
         else:
-            lines += _decision_lines(entry)
-    return lines
+            parts.append(ShowEntry('decision', tuple(_decision_lines(entry))))
+    return parts
+
+
+def show_lines(task: dict[str, Any]) -> list[str]:
+    """`srt show` (clients R2): every entry's lines of show_entries, joined in order, so its output is the same
+    whether or not the TUI (R5) renders the entries one by one."""
+    return [line for entry in show_entries(task) for line in entry.lines]
 
 
 def _approves(job_id: str | None, templates: dict[str, Any]) -> str:
@@ -233,13 +256,15 @@ def _approves(job_id: str | None, templates: dict[str, Any]) -> str:
     return f' (approves {template + " " if template else ""}job {short(job_id)})'
 
 
-def _message_lines(message: dict[str, Any], templates: dict[str, Any]) -> list[str]:
+def _message_entry(message: dict[str, Any], templates: dict[str, Any]) -> ShowEntry:
     flags = ' (refused)' if message.get('refused') else ''
     flags += _approves(message.get('approves_job_id'), templates)
     if message.get('job_id'):
         flags += f' -> job {short(message["job_id"])}'
-    lines = [f'{message["kind"]} from {message["source"]} at {clock(message["created_at"])}{flags}:']
-    return lines + ['  ' + line for line in (message.get('text') or '').splitlines()]
+    header = f'{message["kind"]} from {message["source"]} at {clock(message["created_at"])}{flags}:'
+    text = message.get('text') or ''
+    lines = (header, *('  ' + line for line in text.splitlines()))
+    return ShowEntry('message', lines, header=header, text=text)
 
 
 def _decision_lines(decision: dict[str, Any]) -> list[str]:
