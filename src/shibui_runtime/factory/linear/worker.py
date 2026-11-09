@@ -6,8 +6,9 @@ prompt and a pass never race for a session.
 - **Holding back** (R8): a prompt that fails for now holds back its session's later prompts for the rest of the round,
   and no other session's; a stop is never held back. It isn't tried again before the next tick, a time in memory, so
   that a wake for another session doesn't repeat it.
-- **The tick**, every FACTORY_LINEAR_POLL_S seconds: a round, then the pass (`follow`, R30), which does nothing until
-  the pass is built. **The sweep** (R35) at start and every FACTORY_LINEAR_SWEEP_S seconds.
+- **The tick**, every FACTORY_LINEAR_POLL_S seconds: a round, then the pass (`follow`, R30 to R34, `follow.py`), over
+  the worker's one poster, so that R26's hold and the sessions' activity times are the prompts' and the pass's alike.
+  **The sweep** (R35) at start and every FACTORY_LINEAR_SWEEP_S seconds.
 - **The checkpoint**: the pass and the sweep call it between any two calls; it runs a round when the worker was woken,
   so that a long catch-up doesn't hold back a first activity (R7).
 - **Failures**: a database failure (the store's `is_db_failure`, orchestrator D9) is logged, the loop waits 5 seconds
@@ -29,6 +30,7 @@ from shibui_runtime.factory.client.api import ApiUnavailableError
 from shibui_runtime.factory.linear.client import LinearClient
 from shibui_runtime.factory.linear.client import LinearGraphQLError
 from shibui_runtime.factory.linear.client import LinearUnavailableError
+from shibui_runtime.factory.linear.follow import Follow
 from shibui_runtime.factory.linear.posts import Poster
 from shibui_runtime.factory.linear.prompts import STOP
 from shibui_runtime.factory.linear.prompts import Prompts
@@ -54,7 +56,7 @@ def utcnow() -> datetime:
 
 class Worker:
     """Built from Linear's client, the API's client, the record, the owner (LINEAR_OWNER_ID), a clock and the
-    intervals; `follow` stands for the pass (R30), which does nothing until it is built."""
+    intervals. `follow`, when given, stands in for the pass (R30), so that a test of the loop sees when it runs."""
 
     def __init__(
         self,
@@ -80,6 +82,9 @@ class Worker:
         self._follow = follow
         self.poster = Poster(linear, record, now)
         self.sweep = Sweep(linear, record, now, self.wake)
+        self.following = Follow(
+            poster=self.poster, api=api, record=record, now=now, checkpoint=self.checkpoint, woken=lambda: self.woken
+        )
         self._woken = asyncio.Event()
         self._failed: set[str] = set()  # prompts that failed since the last tick (R8, in memory)
         self._prompts: Prompts | None = None
@@ -157,9 +162,11 @@ class Worker:
         await self.follow()
 
     async def follow(self) -> None:
-        """R30, the pass: its place in the loop. It does nothing until it is built."""
+        """R30 to R34: the pass, or the stand-in a test gave."""
         if self._follow is not None:
             await self._follow(self)
+        else:
+            await self.following.run()
 
     async def sweep_once(self) -> None:
         """R35: a sweep; the prompts it stored wake the worker."""

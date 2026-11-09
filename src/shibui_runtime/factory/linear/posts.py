@@ -4,7 +4,8 @@ Every activity and comment but the ephemeral lines has a stable key, and from it
 (`post_id`). A post whose key the record holds is skipped; a post Linear refuses because its ID exists counts as posted,
 so a crash between Linear's answer and the record sends the same ID again and doubles nothing (R25). A key whose post
 Linear answered with R26's error is held for 5 minutes, in memory only, so a restart tries it at once (R26). No text
-goes out longer than 50,000 characters (R27).
+goes out longer than 50,000 characters (R27). The issue's move (R28 item 1) is a keyed post too, with no ID; and the
+poster keeps each session's last activity time for R34's running line.
 """
 
 from __future__ import annotations
@@ -52,9 +53,34 @@ def prompt_key(name: str, activity_id: str) -> str:
     return f'{name}:{activity_id}'
 
 
+def started_key(task_id: UUID) -> str:
+    """R28 item 1: the issue's move when the task starts, `started:<the task's UUID>`, recorded whether it moved."""
+    return f'started:{task_id}'
+
+
+def comment_key(job_id: UUID) -> str:
+    """R28 item 2: a job's result as an issue comment (D9), `comment:<the job's UUID>`."""
+    return f'comment:{job_id}'
+
+
+def line_key(job_id: UUID, attempt: int) -> str:
+    """R28 item 2: an ended job's line (D17), `line:<the job's UUID>:<its attempt>`."""
+    return f'line:{job_id}:{attempt}'
+
+
+def mr_key(url: str) -> str:
+    """R28 item 3: an MR's link in the session's header, `mr:<its URL>`."""
+    return f'mr:{url}'
+
+
 def question_key(message_id: UUID) -> str:
     """R28 item 4, read by R18a: the elicitation of a task's question, `question:<the message's UUID>`."""
     return f'question:{message_id}'
+
+
+def options_key(message_id: UUID) -> str:
+    """R28 item 4: the Approve and Reject options of a question that names a job, `options:<the message's UUID>`."""
+    return f'options:{message_id}'
 
 
 def end_key(task_id: UUID, ended_at: datetime) -> str:
@@ -91,13 +117,21 @@ class Poster:
     """R25's keyed posts and R26's hold, over the client, the record and a clock. Each keyed post returns `posted` (made
     now, or found made before by its ID), `already` (the record holds its key: no call) or `held` (R26's 5 minutes
     aren't over: no call). R26's error starts the hold and is raised; R8's error is raised with no hold, so the next
-    pass tries again. Whether a raised R26 error means a retry or a drop is the caller's choice (R26)."""
+    pass tries again. Whether a raised R26 error means a retry or a drop is the caller's choice (R26).
+
+    It also keeps, in memory only, when each session last got an activity it sent, keyed or ephemeral, a prompt's own
+    or the pass's: R34's running line repeats when that is 10 minutes old, or unknown after a restart."""
 
     def __init__(self, client: LinearClient, record: LinearRecord, now: Callable[[], datetime] = _utcnow) -> None:
         self.client = client
         self.record = record
         self.now = now
         self._held: dict[str, datetime] = {}  # key: until when (R26, in memory only)
+        self._activity_at: dict[str, datetime] = {}  # session: its last activity sent (R34, in memory only)
+
+    def last_activity(self, session_id: str) -> datetime | None:
+        """R34: when the session last got an activity this poster sent; None when none since the start."""
+        return self._activity_at.get(session_id)
 
     async def activity(
         self,
@@ -118,6 +152,7 @@ class Poster:
             await self.client.create_activity(
                 linear_id, session_id, type, text, signal=signal, signal_metadata=signal_metadata
             )
+            self._activity_at[session_id] = self.now()
 
         return await self._post(key, session_id, task_id, linear_id, send)
 
@@ -136,6 +171,16 @@ class Poster:
     ) -> PostOutcome:
         async def send() -> None:
             await self.client.add_external_url(session_id, label, url)
+
+        return await self._post(key, session_id, task_id, None, send)
+
+    async def move(self, key: str, session_id: str, issue_id: str, *, task_id: UUID | None = None) -> PostOutcome:
+        """R28 item 1 (D7): the issue's move, with no ID of its own; its key is recorded whether the issue moved or
+        its state stayed, and R26's hold covers its reading of the issue's state too."""
+
+        async def send() -> None:
+            moved = await self.client.move_to_first_started(issue_id)
+            log.info('post %s: the issue %s', key, 'moved' if moved else 'stays where it is')
 
         return await self._post(key, session_id, task_id, None, send)
 
@@ -175,4 +220,5 @@ class Poster:
         except (LinearUnavailableError, LinearGraphQLError) as e:
             log.warning('an ephemeral %s in session %s was dropped: %s', type, session_id, e)
             return False
+        self._activity_at[session_id] = self.now()
         return True

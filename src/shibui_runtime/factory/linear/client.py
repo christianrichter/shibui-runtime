@@ -15,6 +15,12 @@ code. No secret, token, header, request variables or request body reaches a log 
 Its reads are the queries Christian checked live (R22, R23, R35): the app's own user (`viewer_id`), a page of prompts
 (`prompt_activities`) and an issue (`issue`). An answer that lacks what a read needs is R26's error, as Linear's own
 GraphQL errors are.
+
+The issue's move (R28 item 1, D7, D19) is one method, `move_to_first_started`: it reads the issue's state and its
+team's workflow states of the type `started` (`IssueState`), and moves the issue to the one with the lowest `position`
+only from a state of the type `triage`, `backlog` or `unstarted`. No method takes a state from its caller, and the
+mutation that sets an issue's state is written once in the code. O4 checked that mutation live, not `IssueState`:
+linear I8 checks it.
 """
 
 from __future__ import annotations
@@ -76,6 +82,20 @@ query Issue($id: String!) { issue(id: $id) {
   id identifier title description url
   labels { nodes { id name } } team { id key } state { id name type } } }
 """
+# R28 item 1, D7: the issue's state and its team's started states, for the move; not checked live (linear I8)
+_ISSUE_STATE = """
+query IssueState($id: String!) { issue(id: $id) {
+  id state { id type } team { id states(filter: {type: {eq: "started"}}) { nodes { id type position } } } } }
+"""
+# R28 item 1, D7: the one mutation that sets an issue's state, as O4 checked it; its field's name is written once here
+_MOVE_FIELD = 'issueUpdate'
+_ISSUE_MOVE = f"""
+mutation IssueUpdate($id: String!, $input: IssueUpdateInput!) {{
+  {_MOVE_FIELD}(id: $id, input: $input) {{ success }}
+}}
+"""
+MOVABLE = ('triage', 'backlog', 'unstarted')  # R28 item 1, D19: the state types the move starts from
+STARTED = 'started'  # R28 item 1, D7: the type of the state it moves to
 
 
 class LinearUnavailableError(Exception):
@@ -355,3 +375,37 @@ class LinearClient:
             raise self._r26('Issue', "an answer without the issue's fields", None)
         id_, identifier, title, url = (field or '' for field in fields)
         return LinearIssue(id_, identifier, title, description or '', url, tuple(name or '' for name in names))
+
+    # --- the issue's move (R28 item 1, D7, D19) ---
+
+    async def move_to_first_started(self, issue_id: str) -> bool:
+        """R28 item 1 (D7, D19): when the issue's state, read from Linear now, is of the type `triage`, `backlog` or
+        `unstarted`, the issue moves to the workflow state of the type `started` with the lowest `position` in its
+        team (the lowest ID first among equals); a state of any other type stays. Whether it moved. An issue Linear
+        doesn't give, an answer without its state, and a team with no started state to move to are R26's errors."""
+        data = await self.graphql(_ISSUE_STATE, {'id': issue_id})
+        issue = data.get('issue')
+        if not isinstance(issue, dict):
+            raise self._r26('IssueState', 'no such issue', None)
+        state = issue.get('state')
+        kind = _text(state.get('type')) if isinstance(state, dict) else None
+        if not kind:
+            raise self._r26('IssueState', "an answer without the issue's state", None)
+        if kind not in MOVABLE:
+            return False
+        team = issue.get('team')
+        states = team.get('states') if isinstance(team, dict) else None
+        nodes = states.get('nodes') if isinstance(states, dict) else None
+        started: list[tuple[float, str]] = []
+        for node in nodes if isinstance(nodes, list) else []:
+            if not isinstance(node, dict) or node.get('type') != STARTED:
+                continue
+            state_id, position = _text(node.get('id')), node.get('position')
+            if state_id and isinstance(position, int | float) and not isinstance(position, bool):
+                started.append((float(position), state_id))
+        if not started:
+            raise self._r26('IssueState', "the issue's team has no started state", None)
+        _, first = min(started)
+        await self._mutate(_ISSUE_MOVE, {'id': issue_id, 'input': {'stateId': first}}, _MOVE_FIELD)
+        log.info("moved issue %s to its team's first started state", issue_id)
+        return True

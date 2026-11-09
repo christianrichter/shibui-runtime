@@ -15,6 +15,10 @@ yours.
 ## The parts
 
 ```
+ you ── Linear chat ──► Funnel ──► linear (127.0.0.1:8010)
+                                     │
+                      ┌──────────────┘
+                      ▼
  you ── srt / TUI ──► API (127.0.0.1:8000) ──► RabbitMQ ──► orchestrator ──► router (Haiku) + guards
                                                    │              │
                                                    │              └── Postgres: tasks, jobs, messages, decisions
@@ -24,12 +28,16 @@ yours.
                                                    └─► S3: the session's transcript and the job's artifacts
 ```
 
-- **API:** what `srt` and the TUI talk to. **Orchestrator:** takes the results and your messages, asks the router,
-  applies the decision. **Starter:** starts one worker container per waiting job. **Worker:** runs one job and exits.
+- **API:** what `srt`, the TUI and the Linear adapter talk to. **Orchestrator:** takes the results and your messages,
+  asks the router, applies the decision. **Starter:** starts one worker container per waiting job. **Worker:** runs one
+  job and exits.
+- **Linear adapter** (`linear`): the one part that talks to Linear. It answers Linear's webhook, which Tailscale Funnel
+  publishes, turns an issue delegated to the factory into a `software-change` task, passes your replies, approvals and
+  stop to the API, and posts what the task does back to the issue ("From Linear", below).
 - **Postgres** is the record. **S3** holds each job's transcript (`sessions/`) and artifacts (`artifacts/<task>/<job>/`:
   `prompt.md`, `context.json`, `result.json`, `stderr.log`, `stream.jsonl`).
-- It runs with Docker Compose on the workstation; the API, the orchestrator, the starter and the workers run one image,
-  `shibui-runtime`, and S3 is AWS's (CLAUDE.md, "Running the factory").
+- It runs with Docker Compose on the workstation; the API, the Linear adapter, the orchestrator, the starter and the
+  workers run one image, `shibui-runtime`, and S3 is AWS's (CLAUDE.md, "Running the factory").
 
 ## The words
 
@@ -138,6 +146,23 @@ The same from the shell: `srt submit`, `srt reply`, `srt approve`, `srt reject`,
 (the timeline with every decision and its reason), `srt follow <id>`, `srt tasks`, `srt queues`, `srt session pull
 <session id> <repo>` and then `claude -r <session id>` (a job's transcript), `srt replay <id>` (a task's decisions made
 again with changed playbooks).
+
+## From Linear
+
+M4's code is built, its integration runs (linear I1 to I8) pending. The rules are in
+[specs/linear.md](specs/linear.md).
+
+- **Start:** delegate an issue to Factory, or mention it on one. A `repo:<name>` label picks the repo; without one,
+  the chat asks, with a button per repo. The issue's title and description are the task's text, and the issue moves
+  to the team's first started state.
+- **Talk** in the issue's agent chat: answers to the factory's questions go there, never in the issue's comments.
+- **Approve or reject** with the Approve and Reject buttons under a question that names a job, or type `/approve`,
+  `/go` or `/reject`, with text after it if you like.
+- **Stop:** "Stop session" cancels the task.
+- **What comes back:** each job's result as a comment on the issue (shape's and plan's only once approved), a line per
+  ended job and a running line in the chat, the MR in the session's header, and the task's end. The MR's description
+  ends with `Closes <the issue>`, so your merge closes the issue; the factory never moves it to Done.
+- **After the end:** a reply in the same session starts a new task from master, with its own branch and MR.
 
 ## Three layers: what changes how
 

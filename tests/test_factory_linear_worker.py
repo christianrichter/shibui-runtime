@@ -1,6 +1,7 @@
 """The Linear adapter's worker (docs/specs/linear.md A2: R7 to R10): the order, the hold, the checkpoint, a call that
 hangs, a database failure, and R10 with the fakes raising httpx's real errors, across a restart: a new worker over
-the same record."""
+the same record. A tick runs the pass after its round (R30), so a test that ticks sees the pass's calls and its
+running line too; the pass itself is tested in test_factory_linear_follow.py."""
 
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ import httpx
 import pytest
 
 from shibui_runtime.factory.linear.client import LinearClient
+from shibui_runtime.factory.linear.follow import DECIDING
 from shibui_runtime.factory.linear.prompts import JOB_RUNNING
 from shibui_runtime.factory.linear.prompts import MAY_NOT_HAVE_GONE_THROUGH
 from shibui_runtime.factory.linear.prompts import Prompts
@@ -90,7 +92,8 @@ async def test_a_failing_prompt_holds_back_its_sessions_later_ones_and_no_other_
     assert [world.outcome(p.id) for p in (failing, later, other)] == [None, None, 'started']
     await worker.tick()
     assert [world.outcome(p.id) for p in (failing, later)] == ['started', 'noted']
-    assert world.posts()[-1] == f'thought: {JOB_RUNNING}'
+    # the tick's pass then reads both new tasks and posts each its running line (R34)
+    assert world.posts()[-3:] == [f'thought: {JOB_RUNNING}', *[f'ephemeral thought: {DECIDING}'] * 2]
 
 
 async def test_a_failed_prompt_is_not_tried_again_on_a_wake_before_the_next_tick(world: World) -> None:
@@ -204,7 +207,7 @@ async def test_a_429_fails_for_now(world: World) -> None:
     assert world.outcome(prompt.id) is None
     await worker.tick()
     assert world.outcome(prompt.id) == 'started'
-    assert world.posts() == ['thought: Received, looking at ENG-1.']
+    assert world.posts() == ['thought: Received, looking at ENG-1.', f'ephemeral thought: {DECIDING}']  # R34
 
 
 async def test_a_database_failure_and_the_loop_going_on(world: World, caplog: pytest.LogCaptureFixture) -> None:
@@ -284,7 +287,7 @@ async def test_r10_a_call_that_timed_out_after_connecting_is_not_repeated(world:
     assert world.stored(prompt.id).sending == {'call': 'reply', 'task': str(task_id)}
     restarted = await world.started()
     await restarted.tick()
-    assert world.api.ops() == ['read t1', 'reply t1']
+    assert world.api.ops() == ['read t1', 'reply t1', 'list']  # the pass lists the tasks, and t1's is unchanged
 
 
 async def test_r10_a_crash_after_sending_was_written_never_sends(world: World) -> None:
@@ -324,7 +327,7 @@ async def test_r10_a_crash_after_the_call_is_never_repeated(world: World, body: 
     assert world.outcome(prompt.id) == 'refused'
     assert world.posts()[-1].endswith(MAY_NOT_HAVE_GONE_THROUGH)
     assert len(world.posts()) == 1
-    assert [op for op in world.api.ops() if not op.startswith('read')] == [
+    assert [op for op in world.api.ops() if not op.startswith(('read', 'list'))] == [  # the reads, the pass's too
         operation if operation == 'submit' else f'{operation} t1'
     ]
     if operation == 'submit':
@@ -334,8 +337,8 @@ async def test_r10_a_crash_after_the_call_is_never_repeated(world: World, body: 
 
 async def test_a_stops_cancel_that_timed_out_is_sent_again_and_takes_a_409(world: World) -> None:
     """R10: a stop records the tasks it cancels and sends those cancels again until they answer, after a timeout as
-    after a crash; a 409 means the task is cancelled already. One answer: `forwarded`, no post (the pass posts the
-    end, A3)."""
+    after a crash; a 409 means the task is cancelled already. One answer: `forwarded`, no post of its own (the pass
+    posts the end, A3). The fake task still runs, so the tick's pass reads it and posts its running line (R34)."""
     worker = await world.started()
     world.task('running')
     world.api.fail('cancel', api_read_timeout())
@@ -346,8 +349,8 @@ async def test_a_stops_cancel_that_timed_out_is_sent_again_and_takes_a_409(world
     assert world.stored(stop.id).sending == {'call': 'cancel', 'tasks': [str(next(iter(world.api.tasks)))]}
     await worker.tick()
     assert world.outcome(stop.id) == 'forwarded'
-    assert world.api.ops() == ['read t1', 'cancel t1', 'cancel t1']
-    assert world.posts() == []
+    assert world.api.ops() == ['read t1', 'cancel t1', 'cancel t1', 'list', 'read t1']
+    assert world.posts() == [f'ephemeral thought: {DECIDING}']
 
 
 async def test_a_stop_found_after_a_crash_sends_its_cancels_again(world: World) -> None:

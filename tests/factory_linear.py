@@ -6,11 +6,14 @@ handing out `token-1`, `token-2`, ...; and GraphQL, keyed on `operationName`. It
 creates made, and enforces their `id`s as Linear does (O1): an ID not in the v4 format is refused, and a second create
 with an existing ID gets O1's answer and creates nothing. A second `addedExternalUrls` with one URL leaves one link. It
 can be scripted to fail the next calls of an operation (`fail`), and answers other queries from `answers`;
-`prompt_pages` answers the sweep's `PromptActivities` as Linear does, the newest first, in pages with a cursor.
+`prompt_pages` answers the sweep's `PromptActivities` as Linear does, the newest first, in pages with a cursor. It holds
+the teams' workflow states and each issue's state (R28 item 1): it answers the move's `IssueState` from them, and its
+`IssueUpdate` takes only a move to the team's first started state (D7), recording any other in `wrong_moves`.
 
-`FakeApi` holds timelines by task ID, in the API's own `TaskDetail` shape, answers the calls the adapter makes with
-the API's rules for a 409, records each request with its body, and can be scripted to raise httpx's real errors or to
-answer a 5xx or a 4xx. `World` puts the two fakes, the in-memory record and a clock together for the service's tests.
+`FakeApi` holds timelines by task ID, in the API's own `TaskDetail` shape, lists them as `GET /tasks` does, gives a
+task's decisions, answers the calls the adapter makes with the API's rules for a 409, records each request with its
+body, and can be scripted to raise httpx's real errors or to answer a 5xx or a 4xx. `World` puts the two fakes, the
+in-memory record and a clock together for the service's tests.
 """
 
 from __future__ import annotations
@@ -38,7 +41,9 @@ from uuid import uuid4
 
 import httpx
 
+from shibui_runtime.factory.api.models import DecisionDetail
 from shibui_runtime.factory.api.models import TaskDetail
+from shibui_runtime.factory.api.models import TaskSummary
 from shibui_runtime.factory.client.api import ApiClient
 from shibui_runtime.factory.linear.client import GRAPHQL_URL
 from shibui_runtime.factory.linear.client import SCOPE
@@ -59,13 +64,31 @@ CLIENT_SECRET = 'linear-client-secret-9b7e5c1d'  # noqa: S105 (a fake)
 
 TOKEN = 'token'  # noqa: S105 (the name `fail` takes for the token request)
 
-# the three mutations the client makes, by operation name: their root field and what they create
+# the four mutations the client makes, by operation name: their root field and what they create
 MUTATIONS = {
     'AgentActivityCreate': 'agentActivityCreate',
     'CommentCreate': 'commentCreate',
     'AgentSessionUpdate': 'agentSessionUpdate',
+    'IssueUpdate': 'issueUpdate',
 }
 _CREATED = {'AgentActivityCreate': ('AgentActivity', 'agentActivity'), 'CommentCreate': ('Comment', 'comment')}
+
+# R28 item 1, D7: a team's workflow states, of all seven types; its two started states listed out of their positions'
+# order, so that the first listed isn't the first started one
+TEAM = 'team-1'
+FIRST_STARTED = 'state-progress'
+TEAM_STATES: list[dict[str, Any]] = [
+    {'id': 'state-triage', 'name': 'Triage', 'type': 'triage', 'position': 0.0},
+    {'id': 'state-backlog', 'name': 'Backlog', 'type': 'backlog', 'position': 0.0},
+    {'id': 'state-todo', 'name': 'Todo', 'type': 'unstarted', 'position': 1.0},
+    {'id': 'state-review', 'name': 'In Review', 'type': 'started', 'position': 3.0},
+    {'id': FIRST_STARTED, 'name': 'In Progress', 'type': 'started', 'position': 2.0},
+    {'id': 'state-done', 'name': 'Done', 'type': 'completed', 'position': 4.0},
+    {'id': 'state-canceled', 'name': 'Canceled', 'type': 'canceled', 'position': 5.0},
+    {'id': 'state-duplicate', 'name': 'Duplicate', 'type': 'duplicate', 'position': 6.0},
+]
+STATE_OF_TYPE = {s['type']: s['id'] for s in TEAM_STATES}  # a state of each type (of `started`, the first one)
+assert STATE_OF_TYPE['started'] == FIRST_STARTED
 
 
 def is_v4(value: Any) -> bool:
@@ -165,6 +188,12 @@ class FakeLinear:
         self.external_urls: dict[str, list[dict[str, str]]] = {}  # session: its links
         self.answers: dict[str, Any] = {}  # operation: its data, or a function of the variables giving it
         self._failures: dict[str, list[Failure]] = {}
+        # R28 item 1: the teams' workflow states, and each issue's team and state (None: Linear gives no such issue);
+        # an issue not named is in TEAM's unstarted state
+        self.teams: dict[str, list[dict[str, Any]]] = {TEAM: copy.deepcopy(TEAM_STATES)}
+        self.issue_teams: dict[str, str] = {}
+        self.issue_states: dict[str, str | None] = {}
+        self.wrong_moves: list[dict[str, Any]] = []  # D7: every move to another state than the first started one
 
     # --- scripting ---
 
@@ -262,6 +291,10 @@ class FakeLinear:
             return self._create(operation, variables['input'])
         if operation == 'AgentSessionUpdate':
             return self._session_update(variables)
+        if operation == 'IssueUpdate':
+            return self._issue_update(variables)
+        if operation == 'IssueState' and operation not in self.answers:
+            return self._issue_state(variables)
         answer = self.answers.get(operation)
         if answer is None:
             return graphql_error(f'Unknown operation {operation}', 'GRAPHQL_VALIDATION_FAILED', 400).respond(request)
@@ -290,6 +323,49 @@ class FakeLinear:
             if all(link['url'] != added['url'] for link in links):
                 links.append(added)
         return httpx.Response(200, json={'data': {'agentSessionUpdate': {'success': True}}})
+
+    # --- the issue's state and its move (R28 item 1, D7) ---
+
+    def state_of(self, issue_id: str) -> dict[str, Any] | None:
+        """The issue's state as Linear holds it: its team's state of that ID."""
+        state_id = self.issue_states.get(issue_id, STATE_OF_TYPE['unstarted'])
+        if state_id is None:
+            return None
+        return next(s for s in self.teams[self.issue_teams.get(issue_id, TEAM)] if s['id'] == state_id)
+
+    def first_started(self, issue_id: str) -> str | None:
+        started = [s for s in self.teams[self.issue_teams.get(issue_id, TEAM)] if s['type'] == 'started']
+        return min(started, key=lambda s: (s['position'], s['id']))['id'] if started else None
+
+    def _issue_state(self, variables: dict[str, Any]) -> httpx.Response:
+        """`IssueState`: the issue's state, and its team's states filtered on the type `started`, as the query asks."""
+        issue_id = variables['id']
+        state = self.state_of(issue_id)
+        if state is None:
+            return httpx.Response(200, json={'data': {'issue': None}})
+        team = self.issue_teams.get(issue_id, TEAM)
+        nodes = [
+            {'id': s['id'], 'type': s['type'], 'position': s['position']}
+            for s in self.teams[team]
+            if s['type'] == 'started'
+        ]
+        issue = {
+            'id': issue_id,
+            'state': {'id': state['id'], 'type': state['type']},
+            'team': {'id': team, 'states': {'nodes': nodes}},
+        }
+        return httpx.Response(200, json={'data': {'issue': issue}})
+
+    def _issue_update(self, variables: dict[str, Any]) -> httpx.Response:
+        """D7: the only move is to the team's first started state. Another is recorded in `wrong_moves` (which the
+        World's `close` checks, since the pass logs an exception and goes on) and fails here."""
+        issue_id = variables['id']
+        first = self.first_started(issue_id)
+        if first is None or variables['input'] != {'stateId': first}:
+            self.wrong_moves.append(variables)
+            raise AssertionError(f'D7: a move of {issue_id} to {variables["input"]}, not to {first}')
+        self.issue_states[issue_id] = first
+        return httpx.Response(200, json={'data': {'issueUpdate': {'success': True}}})
 
 
 # --- rows of the record (linear R38) ---
@@ -486,6 +562,8 @@ def timeline(
     ended_at: datetime | None = None,
     jobs: list[dict[str, Any]] | None = None,
     messages: list[dict[str, Any]] | None = None,
+    decisions: list[dict[str, Any]] | None = None,
+    status_seq: int = 3,
     at: datetime = T0,
 ) -> dict[str, Any]:
     """A task's timeline, validated by the API's own `TaskDetail` (api R8), as `GET /tasks/{id}` answers it."""
@@ -501,7 +579,7 @@ def timeline(
         'phase': None,
         'question': None,
         'cost_usd': 0.0,
-        'status_seq': 3,
+        'status_seq': status_seq,
         'source': 'linear',
         'created_at': at,
         'updated_at': at,
@@ -512,9 +590,47 @@ def timeline(
         'workspace': None,
         'jobs': jobs or [],
         'messages': messages or [],
-        'decisions': [],
+        'decisions': decisions or [],
     }
     return TaskDetail.model_validate(data).model_dump(mode='json')
+
+
+def decision_view(action: str | None = 'start_job', at: datetime = T0, **fields: Any) -> dict[str, Any]:
+    """A decision as the timeline gives it (api R8's `DecisionView`)."""
+    values: dict[str, Any] = {
+        'id': str(uuid4()),
+        'trigger': {'kind': 'result'},
+        'call': 1,
+        'action': action,
+        'template': None,
+        'reason': 'the next step',
+        'verdict': 'ok',
+        'job_id': None,
+        'message_id': None,
+        'playbook': 'software-change',
+        'model': 'haiku',
+        'claude_version': '2.1.0',
+        'cost_usd': 0.01,
+        'duration_s': 2.0,
+        'created_at': at,
+    }
+    values.update(fields)
+    return values
+
+
+def decision_detail(
+    action: str | None = 'complete', output: dict[str, Any] | None = None, at: datetime = T0, **fields: Any
+) -> dict[str, Any]:
+    """A decision as `GET /tasks/{id}/decisions` gives it, validated by the API's own `DecisionDetail` (api R23)."""
+    values = decision_view(action, at) | {
+        'input': {},
+        'output': output,
+        'failure': None,
+        'playbook_version': 'v1',
+        'frame_version': 'v1',
+    }
+    values.update(fields)
+    return DecisionDetail.model_validate(values).model_dump(mode='json')
 
 
 @dataclass
@@ -548,13 +664,16 @@ def api_answer(status: int, detail: str) -> ApiFailure:
 
 
 class FakeApi:
-    """The API's endpoints the adapter calls, by operation: `read` (GET /tasks/{id}), `submit` (POST /tasks), `reply`,
-    `approve` and `cancel`. Each request is recorded as (operation, task name or ID, body) before it is answered;
-    `names` gives tasks readable names in `ops()`. `after(operation)` runs once a request was answered, as a test's
-    crash right after the API acted."""
+    """The API's endpoints the adapter calls, by operation: `list` (GET /tasks, the timelines as the API's summaries,
+    newest first, `limit` honoured), `read` (GET /tasks/{id}), `decisions` (GET /tasks/{id}/decisions, from
+    `decisions`), `submit` (POST /tasks), `reply`, `approve` and `cancel`. Each request is recorded as (operation,
+    task name or ID, body) before it is answered; `names` gives tasks readable names in `ops()`. `after(operation)`
+    runs once a request was answered, as a test's crash right after the API acted."""
 
     def __init__(self) -> None:
         self.tasks: dict[UUID, dict[str, Any]] = {}
+        self.decisions: dict[UUID, list[dict[str, Any]]] = {}  # a task's decisions as api R23 gives them
+        self.limits: list[int] = []  # each list request's `limit`
         self.names: dict[UUID, str] = {}
         self.requests: list[tuple[str, UUID | None, Any]] = []
         self.down = False
@@ -575,19 +694,29 @@ class FakeApi:
         return task_id
 
     def ops(self) -> list[str]:
-        """Each request as `<operation> <task's name>`, or `submit`."""
+        """Each request as `<operation> <task's name>`, or `submit` and `list`."""
         return [f'{op} {self.names.get(task, task)}' if task else op for op, task, _ in self.requests]
 
     def bodies(self, operation: str) -> list[Any]:
         return [body for op, _, body in self.requests if op == operation]
+
+    def listed(self, limit: int) -> list[dict[str, Any]]:
+        """api R7: the tasks as summaries, newest first by `created_at`, then by the order they were added."""
+        order = {task_id: n for n, task_id in enumerate(self.tasks)}
+        tasks = sorted(self.tasks.values(), key=lambda t: (t['created_at'], order[UUID(t['id'])]), reverse=True)
+        return [TaskSummary.model_validate(t).model_dump(mode='json') for t in tasks[:limit]]
 
     @staticmethod
     def _operation(request: httpx.Request) -> tuple[str, UUID | None]:
         parts = request.url.path.strip('/').split('/')
         if request.method == 'POST' and parts == ['tasks']:
             return 'submit', None
+        if request.method == 'GET' and parts == ['tasks']:
+            return 'list', None
         if request.method == 'GET' and len(parts) == 2:
             return 'read', UUID(parts[1])
+        if request.method == 'GET' and len(parts) == 3 and parts[2] == 'decisions':
+            return 'decisions', UUID(parts[1])
         if request.method == 'POST' and len(parts) == 3:
             names = {'messages': 'reply', 'approvals': 'approve', 'cancel': 'cancel'}
             return names[parts[2]], UUID(parts[1])
@@ -604,12 +733,17 @@ class FakeApi:
         queue = self._failures.get(operation)
         if queue:
             return queue.pop(0).respond(request)
+        if operation == 'list':
+            self.limits.append(int(request.url.params.get('limit', '50')))
+            return httpx.Response(200, json=self.listed(self.limits[-1]))
         response = self._answer(operation, task_id, body)
         if self.after is not None:
             self.after(operation)
         return response
 
     def _answer(self, operation: str, task_id: UUID | None, body: Any) -> httpx.Response:
+        if operation == 'decisions' and task_id in self.tasks:
+            return httpx.Response(200, json=self.decisions.get(task_id, []))
         if operation == 'submit':
             if body['repo'] not in REPO_URLS:
                 return httpx.Response(422, json={'detail': f'repo {body["repo"]!r} is not one the worker knows'})
@@ -782,8 +916,27 @@ class World:
         return worker
 
     async def close(self) -> None:
+        """The clients closed; and D7 held: no move to another state than the team's first started one."""
         for client in self._clients:
             await client.close()
+        assert self.linear.wrong_moves == []
+
+    # --- the API's tasks ---
+
+    def update(self, task_id: UUID, **fields: Any) -> dict[str, Any]:
+        """The task moved on in the API: its timeline with `fields` changed, its `status_seq` one up unless given. A
+        task that ends gets the clock's time as `ended_at` unless given; a running or waiting one has none."""
+        data = copy.deepcopy(self.api.tasks[task_id])
+        data['status_seq'] = fields.pop('status_seq', data['status_seq'] + 1)
+        state = fields.get('state', data['state'])
+        if 'ended_at' not in fields:
+            if state in ('running', 'waiting'):
+                fields['ended_at'] = None
+            elif state != data['state']:
+                fields['ended_at'] = self.clock.at
+        data.update(fields)
+        self.api.tasks[task_id] = TaskDetail.model_validate(data).model_dump(mode='json')
+        return self.api.tasks[task_id]
 
     # --- the record, written directly ---
 
@@ -799,14 +952,16 @@ class World:
         self.record.tables.sessions[row.id] = row
         return row
 
-    def task(self, state: str = 'running', *, session: str = SESSION, issue: str = ISSUE, **fields: Any) -> UUID:
+    def task(
+        self, state: str = 'running', *, session: str = SESSION, issue: str = ISSUE, seen: int = 3, **fields: Any
+    ) -> UUID:
         """A task in the API, created a day before START (an ended one ended an hour later), linked to the session
-        (its session recorded when it isn't)."""
+        (its session recorded when it isn't), the link's `seen_seq` `seen`: by default the timeline's `status_seq`."""
         if session not in self.record.tables.sessions:
             self.session(session, issue_id=issue)
         task_id = self.api.add(timeline(state=state, **({'at': START - timedelta(days=1)} | fields)))
         self._links += 1
-        link = link_row(task_id, session, issue, at=START + timedelta(minutes=self._links), seen_seq=3)
+        link = link_row(task_id, session, issue, at=START + timedelta(minutes=self._links), seen_seq=seen)
         self.record.tables.links[task_id] = link
         return task_id
 

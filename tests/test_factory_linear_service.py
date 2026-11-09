@@ -289,14 +289,14 @@ def imports(source: Path) -> list[tuple[str, list[str]]]:
 
 
 def test_the_adapter_keeps_to_its_bounds() -> None:
-    """D1, D7, D14 and the MR's stops: no `issueUpdate` (no Linear call sets an issue's state here), no broker, the
-    environment read in `main.py` alone, the API reached only through its HTTP client, of the store only the runner,
-    the classifier and the record's helpers; and nothing outside the package imports it or names Linear's secrets."""
+    """D1, D14 and the MR's stops: no broker, the environment read in `main.py` alone, the API reached only through its
+    HTTP client, of the store only the runner, the classifier and the record's helpers; and nothing outside the
+    package imports it or names Linear's secrets. D7's bound, the one move to the first started state, is linear A6's
+    (test_factory_linear_render.py)."""
     sources = sorted(PACKAGE.rglob('*.py'))
-    assert len(sources) >= 14
+    assert len(sources) >= 16
     for source in sources:
         text = source.read_text()
-        assert 'issueUpdate' not in text, source
         assert 'amqp' not in text.lower(), source
         if source.name != 'main.py':
             assert 'os.environ' not in text, source

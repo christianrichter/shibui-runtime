@@ -3,7 +3,8 @@
 - **Milestone:** M4, Linear GAM-203.
 - **Status:** agreed, Nov 6 2026; R39 to R44 (a task's issue, D13) implemented, Nov 6 2026; R24, R25, R27 and R38, and
   R26's hold, implemented, Nov 7 2026; O4 and O5 answered, Nov 8 2026; R1 to R13, R15 to R23, R35 to R37 and R45 to
-  R47 (the service, its webhook, the prompts and the sweep) implemented, Nov 8 2026.
+  R47 (the service, its webhook, the prompts and the sweep) implemented, Nov 8 2026; R28 to R32 and R34 (the pass)
+  implemented, Nov 9 2026.
 - **Code:** `src/shibui_runtime/factory/linear/` (`python -m shibui_runtime.factory.linear`), the Compose service
   `linear`, migrations `0004` and `0005` of the [store](store.md). It is a client of the [API](api.md). The spike that
   showed what Linear does is recorded on the host (`local_state/linear-spike/FINDINGS.md`); every fact a requirement
@@ -343,11 +344,20 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
   | any other | the result as a JSON code block |
 
   Each starts with a line naming the template, the task and the job (`<8 hex>`), and ends with "Reply in the agent chat:
-  <the session's URL>" (D8). The ends:
+  <the session's URL>" (D8). A field that is absent, empty, or not of its schema's type is left out, so that no result
+  fails the pass. A job whose template is null takes the "any other" row, and a `finished` job whose result is null has
+  its job line and no comment. The ends:
   - `done`: a `response` with the `summary` of the newest applied `complete`, its MR's URL, and the line "A reply here
-    starts a new task from master, with its own branch and MR; merge this one first if it should build on it." (D19);
-  - `cancelled`: a `response`, "Stopped.", and, for a cancel from outside Linear, its reason when it has one;
+    starts a new task from master, with its own branch and MR; merge this one first if it should build on it." (D19).
+    The summary is the `output.summary` of the newest decision whose `action` is `complete` and whose verdict is `ok`
+    ([orchestrator](orchestrator.md) R34), read from `GET /tasks/{id}/decisions` only while the task's end isn't
+    recorded; without one, "Done.". Its MR is the newest of the task's finished `implement` jobs' `mr_url`s, and the
+    MR line is left out when there is none;
+  - `cancelled`: a `response`, "Stopped.", and, for a cancel from outside Linear, its reason when it has one: the text
+    of the newest `cancel` message whose `source` isn't `linear`, when it isn't empty;
   - `failed`: an `error` activity with the newest decision's `reason`, and the line "A reply here starts a new task."
+    Without a decision that has a reason, the reason is the newest failed or lost job's `failure_reason`, and without
+    that there is no reason line.
 
 ### Following
 
@@ -355,6 +365,15 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
   link's `seen_seq` (−1 when linked) is read with `GET /tasks/{id}`, R28's posts are made in order, and only when none
   is left for later (R8, R26) the timeline's `status_seq` becomes `seen_seq`. A task the API doesn't answer for ends the
   pass (R8).
+
+  The links are taken oldest first, and a linked task the list leaves out is ignored. The worker's checkpoint (R7) runs
+  before every call to the API or Linear. A post is left for later when the poster holds its key (R26's 5 minutes),
+  when Linear answers it with R26's error, or when the key it requires isn't recorded when the pass reaches it:
+  `options:<Q>` requires `question:<Q>`, so that the options never go out alone and are never passed over in the pass
+  that posts the question. The task's later posts go on meanwhile. A post that fails for now (R8) ends the pass, as a
+  read does. `seen_seq` is written in one transaction, and only when the link's `seen_seq` is still the value read
+  before the timeline and no round of prompts ran during the task's turn: such a round may have reset it to −1 (R18a),
+  and that reset stays for the next pass, even when the value read was −1 already.
 - **R31** So a post that failed is tried again, at the next pass (R8) or after 5 minutes (R26), and after a restart a
   pass catches up by itself, however long the adapter was away: no step of its own, and R28's list leaves out a question
   nobody waits on any more. A task that comes back, or a job that ends after its task's end, changes `status_seq` like

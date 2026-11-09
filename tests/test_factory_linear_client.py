@@ -37,15 +37,21 @@ from shibui_runtime.factory.linear.posts import HOLD_S
 from shibui_runtime.factory.linear.posts import LIMIT
 from shibui_runtime.factory.linear.posts import NAMESPACE
 from shibui_runtime.factory.linear.posts import Poster
+from shibui_runtime.factory.linear.posts import comment_key
 from shibui_runtime.factory.linear.posts import end_key
 from shibui_runtime.factory.linear.posts import fit
+from shibui_runtime.factory.linear.posts import line_key
+from shibui_runtime.factory.linear.posts import mr_key
+from shibui_runtime.factory.linear.posts import options_key
 from shibui_runtime.factory.linear.posts import post_id
 from shibui_runtime.factory.linear.posts import prompt_key
 from shibui_runtime.factory.linear.posts import question_key
+from shibui_runtime.factory.linear.posts import started_key
 from shibui_runtime.factory.linear.record import LinearPostRow
 from shibui_runtime.factory.linear.record import MemoryLinearRecord
 from tests.factory_linear import CLIENT_ID
 from tests.factory_linear import CLIENT_SECRET
+from tests.factory_linear import FIRST_STARTED
 from tests.factory_linear import TOKEN
 from tests.factory_linear import Failure
 from tests.factory_linear import FakeLinear
@@ -432,6 +438,59 @@ async def test_the_reads_send_t15s_queries(fake: FakeLinear, client: LinearClien
     assert fake.mutations == []
 
 
+# R28 item 1: the move's read, not checked live (linear I8), and its mutation, which O4 checked live
+ISSUE_STATE = """
+query IssueState($id: String!) { issue(id: $id) {
+  id state { id type } team { id states(filter: {type: {eq: "started"}}) { nodes { id type position } } } } }
+"""
+ISSUE_MOVE = """
+mutation IssueUpdate($id: String!, $input: IssueUpdateInput!) {
+  issueUpdate(id: $id, input: $input) { success }
+}
+"""
+
+
+async def test_the_issue_move_sends_its_query(fake: FakeLinear, client: LinearClient) -> None:
+    """R28 item 1, D7: the move reads the issue's state and its team's started states, then sets the first started
+    state, by its ID, and nothing else; an answer without the state, or a team without a started state, is R26's
+    error, as `success: false` is."""
+    assert await client.move_to_first_started(ISSUE) is True
+    assert folded(sent_query(fake, 'IssueState')) == folded(ISSUE_STATE)
+    assert folded(sent_query(fake, 'IssueUpdate')) == folded(ISSUE_MOVE)
+    assert fake.mutations == [('IssueUpdate', {'id': ISSUE, 'input': {'stateId': FIRST_STARTED}})]
+    assert await client.move_to_first_started(ISSUE) is False  # now in a started state: it stays
+    fake.answers['IssueState'] = {'issue': {'id': ISSUE, 'state': None, 'team': None}}
+    with pytest.raises(LinearGraphQLError, match="without the issue's state"):
+        await client.move_to_first_started(ISSUE)
+    fake.answers['IssueState'] = {
+        'issue': {
+            'id': ISSUE,
+            'state': {'id': 's', 'type': 'backlog'},
+            'team': {'states': {'nodes': [{'id': 'x', 'type': 'started', 'position': 'first'}, 'y']}},
+        }
+    }
+    with pytest.raises(LinearGraphQLError, match='no started state'):
+        await client.move_to_first_started(ISSUE)
+    fake.answers['IssueState'] = {
+        'issue': {
+            'id': ISSUE,
+            'state': {'id': 's', 'type': 'triage'},
+            'team': {
+                'states': {
+                    'nodes': [
+                        {'id': 'b', 'type': 'started', 'position': 1},
+                        {'id': 'a', 'type': 'started', 'position': 1.0},
+                    ]
+                }
+            },
+        }
+    }
+    fake.fail('IssueUpdate', unsuccessful())  # answered before the fake's own check of the target
+    with pytest.raises(LinearGraphQLError, match='did not succeed'):
+        await client.move_to_first_started(ISSUE)
+    assert fake.calls('IssueUpdate')[-1] == {'id': ISSUE, 'input': {'stateId': 'a'}}  # the lowest ID among equals
+
+
 async def test_prompt_activities_pages_and_parsing(fake: FakeLinear, client: LinearClient) -> None:
     """R35: `$after` in ISO 8601 with its offset, the page's nodes as Linear gives them, and the cursor of the
     next page passed on."""
@@ -516,10 +575,16 @@ async def test_the_timeout_is_a_constructor_option(fake: FakeLinear) -> None:
 
 
 def test_the_key_functions() -> None:
-    """R25: a prompt's own posts and R28's keys that R18a reads, one function each; an end's time in UTC."""
+    """R25: a prompt's own posts and R28's keys, one function each; an end's time in UTC."""
     message, task = UUID('0a1b2c3d-0000-4000-8000-000000000001'), UUID('9f8e7d6c-0000-4000-8000-000000000002')
+    job = UUID('5e6f7a8b-0000-4000-8000-000000000003')
     assert prompt_key('note', 'act-1') == 'note:act-1'
     assert question_key(message) == f'question:{message}'
+    assert options_key(message) == f'options:{message}'
+    assert started_key(task) == f'started:{task}'
+    assert comment_key(job) == f'comment:{job}'
+    assert line_key(job, 2) == f'line:{job}:2'
+    assert mr_key('https://gitlab.example/1') == 'mr:https://gitlab.example/1'
     ended = datetime(2026, 11, 8, 22, 39, 35, 494000, tzinfo=timezone(timedelta(hours=1)))
     assert end_key(task, ended) == f'end:{task}:2026-11-08T21:39:35.494000+00:00'
     assert end_key(task, ended) == end_key(task, ended.astimezone(UTC))
@@ -753,6 +818,39 @@ async def test_an_ephemeral_line_has_no_key_no_id_and_no_record(
     assert await poster.ephemeral(SESSION, 'thought', 'implement is running, 42 min') is True
     assert record.tables.posts == {}
     assert len(fake.activities) == 2
+
+
+async def test_the_poster_keeps_each_sessions_last_activity(
+    fake: FakeLinear, poster: Poster, record: MemoryLinearRecord, clock: Clock
+) -> None:
+    """R34, decision 10: the time each session last got an activity the poster sent, keyed or ephemeral; not for a
+    comment, an MR link, a held or recorded key, a failure, or Linear's answer that the ID exists. In memory only."""
+    assert poster.last_activity(SESSION) is None
+    await poster.comment('comment:job-20', SESSION, ISSUE, BODY)
+    await poster.external_url('mr:https://gitlab.example/20', SESSION, 'MR', 'https://gitlab.example/20')
+    assert poster.last_activity(SESSION) is None
+    await poster.activity('line:job-20:1', SESSION, 'thought', 'review job 1: finished')
+    keyed = poster.last_activity(SESSION)
+    assert keyed is not None
+    clock.advance(60)
+    fake.fail('AgentActivityCreate', connect())
+    assert await poster.ephemeral(SESSION, 'thought', 'review is queued') is False
+    assert poster.last_activity(SESSION) == keyed
+    fake.fail('AgentActivityCreate', graphql_error('Something broke', 'INTERNAL_ERROR'))
+    with pytest.raises(LinearGraphQLError):
+        await poster.activity('question:q20', SESSION, 'elicitation', BODY)
+    assert await poster.activity('question:q20', SESSION, 'elicitation', BODY) == 'held'
+    assert await poster.activity('line:job-20:1', SESSION, 'thought', 'again') == 'already'
+    assert poster.last_activity(SESSION) == keyed
+    fake.created['AgentActivity'][str(post_id('line:job-21:1'))] = {}  # posted before a crash (R25, O1)
+    assert await poster.activity('line:job-21:1', SESSION, 'thought', 'fix job 2: finished') == 'posted'
+    assert poster.last_activity(SESSION) == keyed
+    assert await poster.ephemeral(SESSION, 'thought', 'review is queued') is True
+    ephemeral = poster.last_activity(SESSION)
+    assert ephemeral is not None
+    assert ephemeral > keyed
+    assert poster.last_activity('another-session') is None
+    assert Poster(poster.client, record, clock).last_activity(SESSION) is None  # a restart forgets
 
 
 # --- R27: the cut ---
