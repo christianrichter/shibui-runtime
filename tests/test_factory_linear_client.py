@@ -491,6 +491,34 @@ async def test_the_issue_move_sends_its_query(fake: FakeLinear, client: LinearCl
     assert fake.calls('IssueUpdate')[-1] == {'id': ISSUE, 'input': {'stateId': 'a'}}  # the lowest ID among equals
 
 
+# R18b, D22 (decision 6): the session's status, as read with the app's token on Nov 9 2026
+SESSION_STATUS = 'query AgentSessionStatus($id: String!) { agentSession(id: $id) { status } }'
+
+
+async def test_the_session_status_read(fake: FakeLinear, client: LinearClient) -> None:
+    """R18b (decision 6): the named query, the session by its ID, the status string; an answer without a session or
+    without a string status is R26's error; R8's errors fail for now, as for every read."""
+    fake.session_statuses[SESSION] = 'pending'
+    assert await client.session_status(SESSION) == 'pending'
+    assert folded(sent_query(fake, 'AgentSessionStatus')) == folded(SESSION_STATUS)
+    assert fake.reads('AgentSessionStatus') == [{'id': SESSION}]
+    with pytest.raises(LinearGraphQLError, match="without the session's status"):
+        await client.session_status('another-session')  # the fake's null `agentSession`
+    for data in ({'agentSession': {}}, {'agentSession': {'status': 7}}, {'agentSession': 'pending'}):
+        fake.answers['AgentSessionStatus'] = data
+        with pytest.raises(LinearGraphQLError, match="without the session's status"):
+            await client.session_status(SESSION)
+    fake.answers['AgentSessionStatus'] = {'agentSession': {'status': 'complete'}}
+    fake.fail('AgentSessionStatus', too_many())
+    with pytest.raises(LinearUnavailableError):
+        await client.session_status(SESSION)
+    fake.fail('AgentSessionStatus', graphql_error('Entity not found: AgentSession', 'INVALID_INPUT'))
+    with pytest.raises(LinearGraphQLError, match='Entity not found'):
+        await client.session_status(SESSION)
+    assert await client.session_status(SESSION) == 'complete'
+    assert fake.mutations == []
+
+
 async def test_prompt_activities_pages_and_parsing(fake: FakeLinear, client: LinearClient) -> None:
     """R35: `$after` in ISO 8601 with its offset, the page's nodes as Linear gives them, and the cursor of the
     next page passed on."""

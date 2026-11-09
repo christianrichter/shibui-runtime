@@ -12,9 +12,9 @@ takes no lock. An answer is sorted into one of three errors, or the call's `data
 It logs that a token was fetched, never its value, and an R26 error as the operation's name, Linear's message and its
 code. No secret, token, header, request variables or request body reaches a log or an exception's text (R1).
 
-Its reads are the queries Christian checked live (R22, R23, R35): the app's own user (`viewer_id`), a page of prompts
-(`prompt_activities`) and an issue (`issue`). An answer that lacks what a read needs is R26's error, as Linear's own
-GraphQL errors are.
+Its reads are the queries Christian checked live (R22, R23, R35, R18b): the app's own user (`viewer_id`), a page of
+prompts (`prompt_activities`), an issue (`issue`) and a session's status (`session_status`). An answer that lacks what
+a read needs is R26's error, as Linear's own GraphQL errors are.
 
 The issue's move (R28 item 1, D7, D19) is one method, `move_to_first_started`: it reads the issue's state and its
 team's workflow states of the type `started` (`IssueState`), and moves the issue to the one with the lowest `position`
@@ -82,6 +82,9 @@ query Issue($id: String!) { issue(id: $id) {
   id identifier title description url
   labels { nodes { id name } } team { id key } state { id name type } } }
 """
+# R18b, D22: a session's status, read with the app's token (Nov 9 2026): a session a released prompt reopened reads
+# `pending`
+_SESSION_STATUS = 'query AgentSessionStatus($id: String!) { agentSession(id: $id) { status } }'
 # R28 item 1, D7: the issue's state and its team's started states, for the move; not checked live (linear I8)
 _ISSUE_STATE = """
 query IssueState($id: String!) { issue(id: $id) {
@@ -375,6 +378,16 @@ class LinearClient:
             raise self._r26('Issue', "an answer without the issue's fields", None)
         id_, identifier, title, url = (field or '' for field in fields)
         return LinearIssue(id_, identifier, title, description or '', url, tuple(name or '' for name in names))
+
+    async def session_status(self, session_id: str) -> str:
+        """R18b (D22): the agent session's status as Linear holds it now (`pending`, `active`, `awaitingInput`,
+        `complete`, ...); a session Linear doesn't give, or an answer without a status, is R26's error."""
+        data = await self.graphql(_SESSION_STATUS, {'id': session_id})
+        session = data.get('agentSession')
+        status = _text(session.get('status')) if isinstance(session, dict) else None
+        if status is None:
+            raise self._r26('AgentSessionStatus', "an answer without the session's status", None)
+        return status
 
     # --- the issue's move (R28 item 1, D7, D19) ---
 

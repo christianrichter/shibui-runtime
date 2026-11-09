@@ -208,12 +208,12 @@ FACTORY_S3_BUCKET=shibui-factory-dev srt session pull <session id> <repo>   # th
 - The Linear adapter, the service `linear` ([docs/specs/linear.md](docs/specs/linear.md)), is the only part that
   talks to Linear: it answers Linear's webhook at `/hooks/linear`, which the Funnel on tp2 publishes (linear R47),
   turns an issue delegated to the factory's Linear app into a `software-change` task, passes the chat's replies,
-  approvals and stop to the API over HTTP, and sweeps Linear for prompts no delivery brought (R35). It keeps its own
-  record, the `linear_*` tables (R38). Linear's secrets are in `.env.linear` (R46), never `.env.docker`; its setup from
-  scratch is in [docs/RUNTIME.md](docs/RUNTIME.md). Each tick its pass posts what a task does back to Linear (R28 to
-  R34): the issue's move to the first started state, each job's result as an issue comment, a line per ended job, the
-  questions with Approve and Reject, the MR in the session's header, a running line, and the task's end. Its
-  integration runs (linear I1 to I8) passed on Nov 9 2026.
+  approvals and stop ("Stop session" or a typed `/stop`, D21) to the API over HTTP, and sweeps Linear for prompts no
+  delivery brought (R35). It keeps its own record, the `linear_*` tables (R38). Linear's secrets are in `.env.linear`
+  (R46), never `.env.docker`; its setup from scratch is in [docs/RUNTIME.md](docs/RUNTIME.md). Each tick its pass posts
+  what a task does back to Linear (R28 to R34): the issue's move to the first started state, each job's result as an
+  issue comment, a line per ended job, the questions with Approve, Reject and Stop, the MR in the session's header, a
+  running line, and the task's end. Its integration runs (linear I1 to I8) passed on Nov 9 2026.
 - The record is Postgres (127.0.0.1:5433, database and user `factory`); the store suite runs against a database of its
   own with `FACTORY_TEST_DATABASE_URL=postgresql://factory:factory@127.0.0.1:5433/factory_test` (store I2).
 - RabbitMQ keeps its queues on the volume `factory-rabbitmq` (api R22). So `admin` is the user of its first start

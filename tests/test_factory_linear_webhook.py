@@ -1,7 +1,7 @@
-"""The Linear adapter's configuration and endpoint (docs/specs/linear.md A1: R1, R3 to R6), against Christian's three
-redacted payloads: a mention's `created` and a held reply's `prompted` (Nov 8 2026) and the spike's stop (Nov 5
-2026), with Christian's, his organization's, the app user's and the OAuth client's IDs replaced by the fakes of
-`tests/factory_linear.py`."""
+"""The Linear adapter's configuration and endpoint (docs/specs/linear.md A1: R1, R3 to R6, and R18b's hand-off of a
+repeated `prompted` delivery, D22), against Christian's three redacted payloads: a mention's `created` and a held
+reply's `prompted` (Nov 8 2026) and the spike's stop (Nov 5 2026), with Christian's, his organization's, the app
+user's and the OAuth client's IDs replaced by the fakes of `tests/factory_linear.py`."""
 
 from __future__ import annotations
 
@@ -9,10 +9,12 @@ import json
 import logging
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from dataclasses import field
 from datetime import UTC
 from datetime import datetime
 from datetime import timedelta
 from typing import Any
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -207,6 +209,7 @@ class Hook:
     clock: Fixed
     woken: list[bool]
     client: httpx.AsyncClient
+    released: list[str] = field(default_factory=list)  # R18b: the IDs the app handed over, with `releasing`
 
     async def send(self, name_or_payload: str | dict[str, Any], **fields: Any) -> httpx.Response:
         payload = load_payload(name_or_payload) if isinstance(name_or_payload, str) else name_or_payload
@@ -221,6 +224,18 @@ async def hook() -> AsyncIterator[Hook]:
     app = create_app(record, lambda: woken.append(True), clock, WEBHOOK_SECRET)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://linear') as client:
         yield Hook(record, clock, woken, client)
+
+
+@pytest.fixture
+async def releasing() -> AsyncIterator[Hook]:
+    """The app with R18b's hand-off, which records the IDs it is given."""
+    record = MemoryLinearRecord()
+    clock = Fixed(NOW)
+    woken: list[bool] = []
+    released: list[str] = []
+    app = create_app(record, lambda: woken.append(True), clock, WEBHOOK_SECRET, released=released.append)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://linear') as client:
+        yield Hook(record, clock, woken, client, released)
 
 
 @pytest.mark.parametrize('name', FIXTURES)
@@ -325,6 +340,41 @@ async def test_a_repeat_with_another_linear_delivery_stores_nothing_new(hook: Ho
     [row] = hook.record.tables.prompts.values()
     assert row.arrived_at == NOW  # the first's
     assert hook.woken == [True]
+
+
+@pytest.mark.parametrize('name', [HELD_REPLY, STOP])
+async def test_a_repeated_prompted_delivery_hands_its_id_over(releasing: Hook, name: str) -> None:
+    """R6, R18b, D22: a `prompted` delivery of a prompt stored already stores nothing new and is answered 200, and its
+    activity's ID goes to the worker, each time it comes; the first delivery, which stored it, hands nothing over."""
+    payload = load_payload(name)
+    assert payload['action'] == 'prompted'
+    activity_id = at(payload, 'agentActivity.id')
+    assert (await releasing.send(name)).status_code == 200
+    assert (releasing.woken, releasing.released) == ([True], [])
+    releasing.clock.advance(30)
+    assert (await releasing.send(name, delivery_id=str(uuid4()))).status_code == 200
+    assert (await releasing.send(name, delivery_id=str(uuid4()))).status_code == 200
+    [row] = releasing.record.tables.prompts.values()
+    assert row.arrived_at == NOW  # the first's
+    assert releasing.released == [activity_id, activity_id]
+    assert releasing.woken == [True]  # R6: woken for the store; the worker's `released` wakes it for the rest
+
+
+async def test_a_repeated_created_delivery_hands_nothing_over(releasing: Hook) -> None:
+    """R18b, D22: a `created` delivery stored already changes nothing."""
+    assert load_payload(MENTION)['action'] == 'created'
+    for _ in range(2):
+        assert (await releasing.send(MENTION)).status_code == 200
+    assert (releasing.woken, releasing.released) == ([True], [])
+    assert len(releasing.record.tables.prompts) == 1
+
+
+async def test_a_repeat_the_database_failed_hands_nothing_over(releasing: Hook) -> None:
+    """R6, R18b: a repeat answered 503, the record down, hands nothing over; Linear retries it."""
+    assert (await releasing.send(HELD_REPLY)).status_code == 200
+    releasing.record.unavailable = StoreUnavailableError('down')
+    assert (await releasing.send(HELD_REPLY)).status_code == 503
+    assert releasing.released == []
 
 
 async def test_a_permission_change_and_another_action_are_200_with_no_effect(hook: Hook) -> None:

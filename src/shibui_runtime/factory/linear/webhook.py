@@ -7,7 +7,10 @@ reading), then checks, in this order (R4): the signature, the hex HMAC-SHA256 of
 LINEAR_WEBHOOK_SECRET as Linear shows it, compared in constant time (401, nothing parsed); the body, a JSON object
 whose `webhookTimestamp` (milliseconds) is within 60 seconds of now (400). Then R5's events are answered 200 and
 nothing else, and R6's prompt is stored, keyed by its activity's ID, nothing done on a conflict, and the worker woken.
-R6's row is built by `prompt_row`, for a delivery and for the sweep's nodes (R35) alike, each source with its paths.
+A `prompted` delivery of a prompt stored already stores nothing, and its activity's ID goes to the worker (`released`,
+R18b, D22), after the insert's transaction: the worker checks, in its round, whether it reopened a session that has to
+be closed again. R6's row is built by `prompt_row`, for a delivery and for the sweep's nodes (R35) alike, each source
+with its paths.
 
 Every header but the signature is ignored and never logged: `Linear-Delivery` (R6: a repeat is told by the activity's
 ID), `Linear-Event`, and Funnel's `Tailscale-Funnel-Request` and `X-Forwarded-*`. No body, secret or user ID reaches a
@@ -157,7 +160,16 @@ def signed(secret: str, body: bytes, signature: str) -> bool:
     return hmac.compare_digest(expected, signature.encode('latin-1', errors='replace'))
 
 
-def create_app(record: LinearRecord, wake: Callable[[], None], now: Callable[[], datetime], secret: str) -> FastAPI:
+def create_app(
+    record: LinearRecord,
+    wake: Callable[[], None],
+    now: Callable[[], datetime],
+    secret: str,
+    *,
+    released: Callable[[str], None] | None = None,
+) -> FastAPI:
+    """`released` (R18b, D22) takes the activity's ID of a repeated `prompted` delivery, a prompt stored already,
+    which may be Linear's release of a prompt it held (O5); the worker keeps it in memory and wakes."""
     app = FastAPI(title="The factory's Linear adapter")
 
     @app.get('/health')
@@ -220,6 +232,8 @@ def create_app(record: LinearRecord, wake: Callable[[], None], now: Callable[[],
             wake()
         else:
             log.info('webhook: prompt %s is stored already', row.id)
+            if action == 'prompted' and released is not None:  # R6, R18b: maybe a release of a held prompt (D22)
+                released(row.id)
         return Response(status_code=200)
 
     return app

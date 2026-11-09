@@ -1,5 +1,6 @@
-"""A prompt, from its arrival to its outcome (docs/specs/linear.md A3: R11 to R20, A4: R21 to R23, and A5's two parts
-that belong to the prompts), over the fake Linear, the fake API and the in-memory record, through a worker's round.
+"""A prompt, from its arrival to its outcome (docs/specs/linear.md A3: R11 to R20 and D21's typed `/stop`, A4: R21 to
+R23, and A5's two parts that belong to the prompts), over the fake Linear, the fake API and the in-memory record,
+through a worker's round. R18b's check of a released prompt is test_factory_linear_released.py's.
 
 linear A3: what the pass posts after a prompt (an end after a stop, a question R18a sent back) is tested with the pass,
 in test_factory_linear_follow.py; here a stop is `forwarded` with no post, and R18a's reset leaves the link's
@@ -36,7 +37,9 @@ from shibui_runtime.factory.linear.prompts import NOTHING_RUNNING
 from shibui_runtime.factory.linear.prompts import NOTHING_TO_APPROVE
 from shibui_runtime.factory.linear.prompts import OWNER_ONLY
 from shibui_runtime.factory.linear.prompts import WHICH_REPO
+from shibui_runtime.factory.linear.prompts import is_stop
 from shibui_runtime.factory.linear.record.memory import MemoryLinearTx
+from shibui_runtime.factory.linear.render import options
 from shibui_runtime.factory.linear.webhook import prompt_of
 from shibui_runtime.factory.linear.worker import Worker
 from tests.factory_linear import HELD_REPLY
@@ -57,6 +60,7 @@ from tests.factory_linear import issue_node
 from tests.factory_linear import job_view
 from tests.factory_linear import load_payload
 from tests.factory_linear import message_view
+from tests.factory_linear import prompt_row
 from tests.factory_linear import session_url
 from tests.factory_rows import T0
 
@@ -165,7 +169,11 @@ def recorded_without_url(w: World) -> None:
 
 
 def replied(w: World) -> None:
-    assert w.api.bodies('reply') == [{'text': '/approved', 'source': 'linear'}]
+    replied_with(w, '/approved')
+
+
+def replied_with(w: World, text: str) -> None:
+    assert w.api.bodies('reply') == [{'text': text, 'source': 'linear'}]
 
 
 def cancelled(*names: str) -> Callable[[World], None]:
@@ -326,6 +334,60 @@ CASES = [
         prompt=stop(),
         check=lambda w: session_waits(w, False),
     ),
+    # D21: a typed `/stop`, alone and followed by text, is R16's stop; the rest of the body is ignored
+    *[
+        Case(
+            f'd21-typed-stop-{state}-{"alone" if body == "/stop" else "with-text"}',
+            given,
+            'forwarded',
+            [],
+            ['read t1', 'cancel t1'],
+            body=body,
+            check=cancelled('t1'),
+        )
+        for state, given in (('running', lambda w: w.task('running')), ('waiting', asked))
+        for body in ('/stop', '/stop wrong repo, sorry')
+    ],
+    Case(
+        'd21-typed-stop-with-none', lambda w: w.session(), 'noted', [f'response: {NOTHING_RUNNING}'], [], body='/stop'
+    ),
+    Case(
+        'd21-typed-stop-ends-the-wait-for-a-repo',
+        waiting_for_repo,
+        'noted',
+        [f'response: {NOTHING_RUNNING}'],
+        [],
+        body='/stop',
+        check=lambda w: session_waits(w, False),
+    ),
+    Case(
+        'd21-another-users-typed-stop',
+        lambda w: w.task('running'),
+        'noted',
+        [f'thought: {OWNER_ONLY}'],
+        ['read t1'],
+        body='/stop',
+        prompt=other_user(),
+    ),
+    # D21: not a stop, so R19's path: a reply to the waiting task, its text the body as it came
+    *[
+        Case(
+            f'd21-not-a-stop-{name}',
+            asked,
+            'forwarded',
+            [GOT_IT],
+            ['read t1', 'reply t1'],
+            body=body,
+            check=lambda w, body=body: replied_with(w, body),
+        )
+        for name, body in (
+            ('stopped', '/stopped'),
+            ('stops', '/stops'),
+            ('without-the-slash', 'stop'),
+            ('after-a-space', ' /stop'),
+            ('capitalized', '/Stop'),
+        )
+    ],
     # R17
     Case(
         'r17-a-repo-reply',
@@ -523,6 +585,44 @@ async def test_r11_to_r20_table(world: World, case: Case) -> None:
         assert body is None or body['source'] == 'linear'
     if case.check is not None:
         case.check(world)
+
+
+@pytest.mark.parametrize(
+    ('fields', 'expected'),
+    [
+        ({'signal': 'stop', 'body': 'stop'}, True),
+        ({'signal': 'stop', 'body': ''}, True),
+        ({'body': '/stop'}, True),
+        ({'body': '/stop now'}, True),
+        ({'body': '/stop\nplease'}, True),
+        ({'body': '/stop\t'}, True),
+        ({'body': '/stopped'}, False),
+        ({'body': '/stops'}, False),
+        ({'body': 'stop'}, False),
+        ({'body': ' /stop'}, False),
+        ({'body': '/Stop'}, False),
+        ({'body': 'please /stop'}, False),
+        ({'signal': 'select', 'body': 'runtime'}, False),
+    ],
+)
+def test_d21_is_stop(fields: dict[str, Any], expected: bool) -> None:
+    """R16, D21 (decision 3): the signal, or a body that starts with `/stop` followed by white space or the end;
+    anchored, case-sensitive, nothing stripped."""
+    assert is_stop(prompt_row(SESSION, **fields)) is expected
+
+
+async def test_d21_the_stop_options_value_is_a_stop(world: World) -> None:
+    """R28 item 4, D21: a click on the Stop option under a question puts its value into the reply box, which is a
+    stop: the waiting task is cancelled, "Stopped in Linear"."""
+    [stop_option] = [option for option in options()['options'] if option['label'] == 'Stop']
+    assert is_stop(prompt_row(SESSION, body=stop_option['value']))
+    worker = await world.started()
+    asked(world)
+    prompt = world.prompt(stop_option['value'])
+    await worker.round()
+    assert world.outcome(prompt.id) == 'forwarded'
+    assert world.api.ops() == ['read t1', 'cancel t1']
+    cancelled('t1')(world)
 
 
 async def test_r11_records_no_session_and_r15_records_it_after_the_thought(world: World) -> None:

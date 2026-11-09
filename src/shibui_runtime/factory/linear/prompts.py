@@ -1,9 +1,18 @@
-"""A prompt, from its arrival to its outcome (docs/specs/linear.md R9 to R22, D3 to D6, D16, D19).
+"""A prompt, from its arrival to its outcome (docs/specs/linear.md R9 to R22, D3 to D6, D16, D19, D21), and a
+released prompt's check (R18b, D22).
 
 `Prompts.handle` applies R11 to R21 in the spec's order, the first that fits deciding, but for R15, which adds a post
-and goes on; it ends with the prompt's outcome written (R9). It raises when the prompt fails for now (R8): a call to
-Linear that fails for now (`LinearUnavailableError`), an API that took no effect (`ApiUnavailableError`) or a read of a
-task that failed (`FailsForNowError`); the prompt then stays unhandled, and the worker tries it again at the next tick.
+and goes on; it ends with the prompt's outcome written (R9). A stop is the `stop` signal or a typed `/stop` (`is_stop`,
+R16, D21), the one test of a stop here and in the worker's round (R8). It raises when the prompt fails for now (R8): a
+call to Linear that fails for now (`LinearUnavailableError`), an API that took no effect (`ApiUnavailableError`) or a
+read of a task that failed (`FailsForNowError`); the prompt then stays unhandled, and the worker tries it again at the
+next tick.
+
+`Prompts.release` is R18b's check of a handled prompt Linear delivered again as `prompted` (D22: its release of a held
+prompt, which puts the session back to `pending`): with no `running` or `waiting` task in the session, no answer of
+its own still owed (a prompt not yet handled, a task's end not yet posted) and the session `pending`, one `response`
+closes it again, R16's text for a stop and R18a's ended text otherwise, keyed `released:<activity id>`. It says whether
+the worker keeps the ID for the next tick or drops it, and raises R8's errors as `handle` does.
 
 A call to the API that sends something, a reply, an approval, a task or a stop's cancels, is recorded in the prompt's
 `sending` before it goes out (R10, D16): `{"call": "reply" | "approval" | "task" | "cancel", ...}`, with the task's ID,
@@ -13,8 +22,9 @@ R10's note that it may not have gone through.
 
 A prompt's own posts are keyed `<name>:<activity id>` (R25): `received`, R15's thought; `note`, the one note a prompt
 gets; `which-repo`, R22's question; `api-down`, R21's notice; `refused`, R21's error, which ends a session's wait for
-a repo and drops its request. A note's type follows the session's task, so that the session's state does too (the
-spec's words). Logs name a prompt by its activity ID and never hold its text or a user's ID (R1).
+a repo and drops its request; `released`, R18b's `response`. A note's type follows the session's task, so that the
+session's state does too (the spec's words). Logs name a prompt by its activity ID and never hold its text or a user's
+ID (R1).
 """
 
 from __future__ import annotations
@@ -25,6 +35,7 @@ from collections.abc import Awaitable
 from collections.abc import Callable
 from datetime import datetime
 from typing import Any
+from typing import Literal
 from uuid import UUID
 
 from shibui_runtime.factory.client.api import ApiClient
@@ -83,10 +94,23 @@ NOTE_POST = 'note'
 WHICH_REPO_POST = 'which-repo'
 API_DOWN_POST = 'api-down'
 REFUSED_POST = 'refused'
+RELEASED_POST = 'released'  # R18b
 
 STOP = 'stop'  # R16, D12: the prompt's signal
+PENDING = 'pending'  # R18b, O5: the status a released prompt leaves its session in
+Release = Literal['keep', 'drop']  # R18b: whether the worker keeps a released ID for the next tick
 # R18: an approval or a rejection, by the one rule for a button and for typing (D10, D19: `/go` counts as `/approve`)
 _APPROVAL = re.compile(r'(/approve|/go|/reject)(?=\s|$)')
+# R16, R18, D21: a typed stop, by the same rule; the Stop option's value (R28 item 4) is `/stop`
+_STOP_TYPED = re.compile(r'/stop(?=\s|$)')
+
+
+def is_stop(prompt: LinearPromptRow) -> bool:
+    """R16 (D12, D21): a stop is the `stop` signal, Linear's "Stop session", or a body that starts with `/stop`,
+    followed by white space or the end, typed or put into the reply box by the Stop option. Anchored at the body's
+    first character and case-sensitive, like an approval, with nothing stripped: `/stopped`, `stop` and ` /stop` are
+    not stops. The one test of a stop, for the prompt's rules (R16 before R17) and the worker's round (R8)."""
+    return prompt.signal == STOP or _STOP_TYPED.match(prompt.body) is not None
 
 
 def note_type(session: LinearSessionRow | None, task: TaskView | None) -> str:
@@ -130,6 +154,19 @@ class Prompts:
     async def handle(self, prompt: LinearPromptRow) -> Outcome:
         """The prompt to its outcome (R9), which it returns; it raises when the prompt fails for now (R8)."""
         return await _Handling(self, prompt).run()
+
+    async def release(self, activity_id: str) -> Release:
+        """R18b (D22): the check of a prompt delivered again as `prompted`, which the worker runs once its round
+        handled the prompts. A prompt not yet handled isn't handled here: the worker's rounds handle it as any other,
+        and this only drops the ID. A `released:` key recorded already drops it too, with nothing read or posted. It
+        raises when a read or the post fails for now (R8): the worker keeps the ID."""
+        async with self.record.transaction() as tx:
+            prompt = await tx.get_prompt(activity_id)
+            if prompt is None or prompt.handled_at is None:
+                return 'drop'
+            if await tx.get_post(prompt_key(RELEASED_POST, prompt.id)) is not None:
+                return 'drop'
+        return await _Handling(self, prompt).release()
 
 
 class _Handling:
@@ -257,8 +294,8 @@ class _Handling:
         if await self.session() is None:  # R15: before anything else, the API's calls included
             await self.post(RECEIVED_POST, 'thought', RECEIVED.format(issue=prompt.issue_identifier or prompt.issue_id))
             await self.record_session(url=prompt.session_url)
-        if prompt.signal == STOP:
-            return await self.stop()  # R16
+        if is_stop(prompt):
+            return await self.stop()  # R16, D21: the signal or a typed `/stop`
         session = await self.session()
         if session is not None and session.waits_for_repo:
             return await self.repo_reply(session)  # R17
@@ -268,9 +305,10 @@ class _Handling:
         return await self.reply()  # R19
 
     async def stop(self) -> Outcome:
-        """R16 (D12): the session's running and waiting tasks cancelled at once; its older unhandled prompts end
-        `ignored`; a session waiting for a repo stops waiting. With such a task `forwarded`, and the pass posts the
-        end; with none a `response`, since a session in `stopping` waits for one."""
+        """R16 (D12, D21), for the signal and a typed `/stop` alike, the rest of the body ignored: the session's
+        running and waiting tasks cancelled at once; its older unhandled prompts end `ignored`; a session waiting for a
+        repo stops waiting. With such a task `forwarded`, and the pass posts the end; with none a `response`, since a
+        session in `stopping` waits for one."""
         live = [t for t in await self.session_tasks() if t.state in UNFINISHED]
         prompt = self.prompt
         async with self.p.record.transaction() as tx:
@@ -363,6 +401,46 @@ class _Handling:
             await tx.set_seen_seq(task.id, -1)
         log.info('prompt %s was written before %s reached the chat (R18a)', self.prompt.id, key)
         return await self.note(text, 'noted')
+
+    async def release(self) -> Release:
+        """R18b (D22): a handled prompt delivered again may be Linear's release of a prompt it held (O5), which puts
+        the session back to `pending`. A session with a `running` or `waiting` task gets nothing. A session that still
+        owes its own answer keeps the ID (`owes_answer`), so that this doesn't overtake it. Else the session's status
+        is read, and only `pending` gets the one `response` that closes it again: R16's text for a stop (decision 13),
+        R18a's ended text otherwise. Linear's error on the read drops the ID, logged; the post is a prompt's own (R26:
+        logged, not tried again)."""
+        prompt = self.prompt
+        tasks = await self.session_tasks()
+        if any(task.state in UNFINISHED for task in tasks):
+            return 'drop'
+        if await self.owes_answer(tasks):
+            return 'keep'
+        try:
+            status = await self.p.linear.session_status(prompt.session_id)
+        except LinearGraphQLError as e:
+            log.warning('prompt %s: the status of its session could not be read (R18b, R26): %s', prompt.id, e)
+            return 'drop'
+        if status != PENDING:
+            return 'drop'
+        if await self.owes_answer(tasks):  # a prompt stored while the status was read
+            return 'keep'
+        await self.post(RELEASED_POST, 'response', NOTHING_RUNNING if is_stop(prompt) else BEFORE_END)
+        log.info('prompt %s: delivered again to a pending session, which a response closes again (R18b)', prompt.id)
+        return 'drop'
+
+    async def owes_answer(self, tasks: list[TaskView]) -> bool:
+        """R18b: whether the session still owes its own answer, which R18b's `response` must not overtake: a prompt of
+        the session not yet handled, one the round held back (R8) or one stored while the check ran; or a task of the
+        session that ended and whose end (R28 item 5) isn't posted yet, such as the end a stop's cancel leads to (R16),
+        which a delivery Linear repeats can come before."""
+        ends = [end_key(task.id, task.ended_at) for task in tasks if task.state in ENDED and task.ended_at is not None]
+        async with self.p.record.transaction() as tx:
+            if await tx.unhandled_prompts(self.prompt.session_id):
+                return True
+            for key in ends:
+                if await tx.get_post(key) is None:
+                    return True
+        return False
 
     async def forward(self, call: str, task: TaskView, send: Callable[[], Awaitable[Any]]) -> Outcome:
         """R18, R19 with R10: `sending` first; a 202 `forwarded` and the ephemeral "Got it."; a 409 a note with the

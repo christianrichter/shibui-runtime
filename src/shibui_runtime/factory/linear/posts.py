@@ -79,7 +79,8 @@ def question_key(message_id: UUID) -> str:
 
 
 def options_key(message_id: UUID) -> str:
-    """R28 item 4: the Approve and Reject options of a question that names a job, `options:<the message's UUID>`."""
+    """R28 item 4: the Approve, Reject and Stop options of a question that names a job, `options:<the message's
+    UUID>`."""
     return f'options:{message_id}'
 
 
