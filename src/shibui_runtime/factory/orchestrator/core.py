@@ -460,7 +460,7 @@ class Orchestrator:
             body=json.loads(body),
             received_at=self.now(),
         )
-        if not await tx.insert_received(row):
+        if not await tx.insert_received(row):  # R4, contracts R10: a repeat by its ID changes nothing
             log.info('%s %s is a repeat: no change', message.type, message_id)
             return
         if is_command:

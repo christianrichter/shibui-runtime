@@ -4,6 +4,7 @@ events (contracts R6, R7), and the event stream's seq (contracts R16)."""
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from typing import Any
 from unittest.mock import AsyncMock
@@ -157,8 +158,10 @@ async def test_a_failed_setup_closes_the_connection(monkeypatch: pytest.MonkeyPa
     connection.close.assert_awaited_once()
 
 
-async def test_the_status_queue_takes_only_the_orchestrators_events() -> None:
-    """Contracts R4a: a job can route a forged status here through an exchange of its own, but not forge `user_id`."""
+async def test_the_status_queue_takes_only_the_orchestrators_events(caplog: pytest.LogCaptureFixture) -> None:
+    """Contracts R4a: a job can route a forged status here through an exchange of its own, but not forge `user_id`;
+    each one dropped is logged with its sender (contracts A1)."""
+    caplog.set_level(logging.WARNING, logger='shibui_runtime.factory.worker.broker')
     queue = MagicMock(bind=AsyncMock(), consume=AsyncMock())
     channel = MagicMock(declare_queue=AsyncMock(return_value=queue))
     broker = AmqpBroker(MagicMock(), 'default')
@@ -172,6 +175,12 @@ async def test_the_status_queue_takes_only_the_orchestrators_events() -> None:
     assert bodies == []
     await on_message(MagicMock(body=b'real', user_id=c.ORCHESTRATOR_USER))
     assert bodies == [b'real']
+    warned = [r.getMessage() for r in caplog.records if r.name == 'shibui_runtime.factory.worker.broker']
+    assert warned == [
+        'a status event from None, not the orchestrator, is dropped',
+        "a status event from 'factory-worker', not the orchestrator, is dropped",
+        "a status event from 'admin2', not the orchestrator, is dropped",
+    ]
 
 
 def test_the_orchestrators_stamp_is_a_message_property() -> None:

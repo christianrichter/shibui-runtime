@@ -117,6 +117,7 @@ class FakeApi:
         self.refuse: dict[str, tuple[int, str]] = {}
         self.down = False
         self.decisions: list[dict[str, Any]] = []  # GET /tasks/{id}/decisions (api R23)
+        self.answered: list[str] = []  # the message IDs the POSTs of a command (reply, approve, cancel) got
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         if self.down:
@@ -161,7 +162,8 @@ class FakeApi:
         if request.method == 'POST' and path == '/tasks':
             return httpx.Response(201, json={'id': str(TASK)})
         if request.method == 'POST':
-            return httpx.Response(202, json={'id': str(uuid4())})
+            self.answered.append(str(uuid4()))
+            return httpx.Response(202, json={'id': self.answered[-1]})
         if path == '/queues':
             return httpx.Response(
                 200,
@@ -364,14 +366,25 @@ async def test_a_refusal_exits_1_with_the_reason(fake: FakeApi) -> None:
 
 
 async def test_approve_reject_cancel(fake: FakeApi) -> None:
-    assert (await srt(fake, 'approve', 'abcd', 'looks good'))[0] == 0
-    assert (await srt(fake, 'reject', 'abcd'))[0] == 0
-    assert (await srt(fake, 'cancel', 'abcd', 'not needed'))[0] == 0
+    """clients A1, R1: each command's request, exit code and output line, `<command> <message id>`."""
+    for argv in (('approve', 'abcd', 'looks good'), ('reject', 'abcd'), ('cancel', 'abcd', 'not needed')):
+        code, out, _ = await srt(fake, *argv)
+        assert (code, out) == (0, f'{argv[0]} {fake.answered[-1]}\n'), argv
     assert fake.posted() == [
         (f'/tasks/{TASK}/approvals', {'approved': True, 'text': 'looks good', 'source': 'api'}),
         (f'/tasks/{TASK}/approvals', {'approved': False, 'text': '', 'source': 'api'}),
         (f'/tasks/{TASK}/cancel', {'reason': 'not needed', 'source': 'api'}),
     ]
+
+
+def test_ctrl_c_exits_130(monkeypatch: pytest.MonkeyPatch) -> None:
+    """clients A1, R4: a command other than `srt tui` stopped with Ctrl-C exits 130."""
+
+    async def interrupted(argv: list[str], **kwargs: Any) -> int:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli, 'run', interrupted)
+    assert cli.main(['tasks']) == 130
 
 
 async def test_reply_reads_stdin(fake: FakeApi) -> None:
@@ -940,7 +953,7 @@ def decision(call: int = 1, **fields: Any) -> dict[str, Any]:
 
 async def test_show_lists_the_playbook_the_spec_and_the_decisions_in_order(fake: FakeApi) -> None:
     """A decision goes right before the job or the question it led to, though the orchestrator stamps it after them
-    (R34: both in one transaction); a decision that led to nothing at its own time."""
+    (orchestrator R34: both in one transaction); a decision that led to nothing at its own time."""
     later = datetime.fromtimestamp(NOW.timestamp() + 5, UTC).isoformat()
     after = datetime.fromtimestamp(NOW.timestamp() + 6, UTC).isoformat()
     question = {
@@ -1155,8 +1168,8 @@ async def test_replay_cuts_a_stored_prompt_before_it_shrinks_it(
     fake: FakeApi, router: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """R12 (orchestrator R31, D31): a stored input whose first prompt is whole is sent with the prompt cut to 2,000
-    characters and its `cut`; above the cap, R31's 500-character step cuts the text of the prompt cut before, so its
-    `cut` stays (a cut after the shrink would find 500 characters and add none)."""
+    characters and its `cut`; above the cap, orchestrator R31's 500-character step cuts the text of the prompt cut
+    before, so its `cut` stays (a cut after the shrink would find 500 characters and add none)."""
     import copy
 
     from shibui_runtime.factory.client import replay

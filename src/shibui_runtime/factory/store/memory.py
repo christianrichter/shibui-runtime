@@ -239,8 +239,8 @@ class MemoryTx:
 
 
 class MemoryStore:
-    """One transaction at a time. `unavailable` makes every transaction fail as a database outage would (D9);
-    `log` records each commit, so the tests can order it against the broker's actions."""
+    """One transaction at a time. `unavailable` makes every transaction fail as a database outage would (orchestrator
+    D9); `log` records each commit, so the tests can order it against the broker's actions."""
 
     def __init__(self) -> None:
         self.tables = _Tables()

@@ -1,6 +1,6 @@
 """Every prompt the playbooks render, on the paths a task takes, with fixed IDs and times (playbooks D34, linear R43),
 for a task of a GitLab repo (runtime) or a GitHub repo (shibuihq), with a Linear issue or without one. The `job`
-playbook runs its task's template unrendered and has no case. The tests of R43 render these histories."""
+playbook runs its task's template unrendered and has no case. The tests of linear R43 render these histories."""
 
 from __future__ import annotations
 

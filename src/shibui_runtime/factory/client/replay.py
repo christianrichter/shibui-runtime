@@ -3,11 +3,11 @@ playbooks of a checkout, to see before a change goes live whether the router wou
 
 Each stored input keeps its task part, its history, its messages and its trigger; its playbook part (the prose, the
 templates, the limits, the approvals) comes from the given directory's playbook of the same name, the task's `left`
-is computed again from that playbook's limits, the task's first prompt is cut as R31 cuts it (orchestrator D31), so a
-decision stored before that cut shows it too, and R31's cap applies as the orchestrator applies it. The call is the
-orchestrator's (R32), with a temporary `HOME` that holds only the checkout's `docker/claude.json`, and the OAuth token
-from the checkout's `.env.docker` (or FACTORY_ENV_FILE). It reads nothing from the store but through the API and writes
-nothing."""
+is computed again from that playbook's limits, the task's first prompt is cut as orchestrator R31 cuts it (orchestrator
+D31), so a decision stored before that cut shows it too, and orchestrator R31's cap applies as the orchestrator applies
+it. The call is the orchestrator's (orchestrator R32), with a temporary `HOME` that holds only the checkout's
+`docker/claude.json`, and the OAuth token from the checkout's `.env.docker` (or FACTORY_ENV_FILE). It reads nothing from
+the store but through the API and writes nothing."""
 
 from __future__ import annotations
 
@@ -96,8 +96,8 @@ async def replay_decision(
     stored: dict[str, Any], playbook: Playbook, call: Call, model: str | None, task_id: UUID
 ) -> Replayed:
     """One stored decision: its input with the playbook part from `playbook`, the task's `left` from its limits and
-    its first prompt cut (orchestrator R31, D31), shrunk by R31's cap as the orchestrator shrinks it (one still too
-    long is a failed call), the call, and guards 1 and 2 against that playbook (the others need the store)."""
+    its first prompt cut (orchestrator R31, D31), shrunk by orchestrator R31's cap as the orchestrator shrinks it (one
+    still too long is a failed call), the call, and guards 1 and 2 against that playbook (the others need the store)."""
     data = dict(stored['input'])
     data['playbook'] = playbook_part(playbook)
     history = data.get('history') or []

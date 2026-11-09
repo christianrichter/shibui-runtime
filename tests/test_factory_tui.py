@@ -883,7 +883,8 @@ def test_markdown_keeps_escapes_and_a_backslash_that_ends_a_line() -> None:
         'run `x \\\\\\   ',
         'b` y',
     ]
-    assert [line for line in rendered(markdown(text)) if line] == [
+    # D13: the blank lines kept, so a lost paragraph break fails
+    assert rendered(markdown(text)) == [
         'a <b> c and \\<d> e',
         'x a\\ <g>',
         'docker run \\',
@@ -891,8 +892,11 @@ def test_markdown_keeps_escapes_and_a_backslash_that_ends_a_line() -> None:
         'line two\\',
         'three \\\\',
         'end',
+        '',
         'x `<f>` y',
+        '',
         'run docker run \\    --rm x now',  # code spans across the lines: every backslash, then four spaces
+        '',
         'run x \\\\\\    b y',
     ]
 

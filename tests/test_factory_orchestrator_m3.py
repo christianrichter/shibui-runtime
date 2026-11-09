@@ -972,6 +972,81 @@ async def test_a_resume_retry_and_attempt_2_lost_goes_to_the_router(world: World
     }
 
 
+@pytest.mark.parametrize(
+    ('playbook', 'text', 'mode'),
+    [
+        ('test-flow', 'Count the specs.', 'fresh'),
+        ('software-change', 'Make srt session pull fail cleanly.', 'resume'),
+    ],
+    ids=['fresh', 'resume'],
+)
+async def test_a_retry_resets_what_attempt_1_left(world: World, playbook: str, text: str, mode: str) -> None:
+    """A10, R29 (R20, R22): attempt 1 left every field R29 names set, a second run among them (seeded: through
+    messages, a job started twice puts its task into waiting, R13, and R19 retries no waiting task's job). The sweep's
+    retry gives attempt 2, `queued`, with the new spec and session; its publication is attempt 2's own (R20), and the
+    start, end, lease, heartbeat, worker, last message and second run are gone; `JobStatus` (`queued`, attempt 2), the
+    spec published, the task as it was, the router not called."""
+    task_id, job = await start(world, playbook, text)
+    at = world.clock()
+    async with world.store.transaction() as tx:
+        await tx.update_job(
+            job.id,
+            state='running',
+            published_at=at,
+            started_at=at,
+            lease_until=at,
+            last_heartbeat_at=at,
+            worker='w1',
+            heartbeat_s=60,
+            claude_version='2.1.316',
+            last_message_at=at,
+            second_worker='w2',
+            second_run_ended=True,
+            second_final_at=at,
+        )
+    world.clock.advance(1)  # the lease has passed
+    before = await world.task(task_id)
+    calls = len(world.router.calls())
+    world.publisher.events.clear()
+    await world.orch.tick()
+    row = await world.job(job.id)
+    spec = c.ClaudeJob.model_validate(row.spec)
+    old = c.ClaudeJob.model_validate(job.spec)
+    assert (row.state, row.attempt, spec.attempt) == ('queued', 2, 2)
+    assert spec.created_at > at
+    unchanged = {'attempt', 'created_at', 'session'}
+    assert spec.model_dump(mode='json', exclude=unchanged) == old.model_dump(mode='json', exclude=unchanged)
+    if mode == 'fresh':
+        assert spec.session.mode == 'new'
+        assert spec.session.session_id not in (None, job.session_id)
+        assert row.session_id == spec.session.session_id
+    else:
+        assert (spec.session.mode, spec.session.source_session_id) == ('resume', job.session_id)
+        assert row.session_id == job.session_id
+    assert row.published_at is not None
+    assert row.published_at > at  # published again, after the sweep's commit (R20)
+    reset = (
+        row.started_at,
+        row.ended_at,
+        row.lease_until,
+        row.last_heartbeat_at,
+        row.worker,
+        row.last_message_at,
+        row.second_worker,
+        row.second_final_at,
+    )
+    assert reset == (None,) * 8
+    assert row.second_run_ended is False
+    states = [(e.state, e.attempt) for e, _ in world.publisher.events if isinstance(e, c.JobStatus)]
+    assert states == [('lost', 1), ('queued', 2)]
+    assert world.publisher.jobs[-1] == spec
+    task = await world.task(task_id)
+    fields = ('state', 'phase', 'question', 'decision_due_at', 'decision_trigger')
+    assert [getattr(task, f) for f in fields] == [getattr(before, f) for f in fields]
+    assert task.state == 'running'
+    assert len(world.router.calls()) == calls
+
+
 async def test_retry_none_goes_to_the_router(world: World) -> None:
     task_id, count = await count_finished(world)
     world.router.decide(ask('Approve?', count.id))

@@ -820,8 +820,8 @@ async def costs(store: Store, task: UUID) -> tuple[dict[UUID, tuple[float | None
 
 
 async def test_0003_on_i2s_rows() -> None:
-    """store A5, I4: I2's jobs as 0002 left them (each `cost_usd` the reported total) get orchestrator D30's own costs,
-    and the task its jobs' own costs and its router calls'."""
+    """store A5, I4: playbooks I2's jobs as 0002 left them (each `cost_usd` the reported total) get orchestrator D30's
+    own costs, and the task its jobs' own costs and its router calls'."""
     async with as_0002_left_them() as (store, conn):
         task = await add_task(store, playbook='software-change', template=None, cost_usd=I2_RECORDED + 0.03)
         rows = [
@@ -850,7 +850,8 @@ async def test_0003_cases() -> None:
             task, later(3), 'fork', copy, s, resumes_job_id=new.id, state='finished', reported_session_id=copy,
             cost_usd=1.7,
         )  # fmt: skip
-        # R29's resume retry of a fork, which nobody reported: the base of the session its `resumes_job_id` reported
+        # orchestrator R29's resume retry of a fork, which nobody reported: the base of the session its
+        # `resumes_job_id` reported
         retry_fork = session_job(
             task, later(4), 'resume', retried_copy, retried_copy, attempt=2, resumes_job_id=new.id, state='finished',
             reported_session_id=retried_copy, cost_usd=1.6,
@@ -924,7 +925,8 @@ async def test_0003_cases() -> None:
         assert found[first_without.id] == (0.4, pytest.approx(0.4))
         assert found[single.id] == (0.3, pytest.approx(0.3))
         assert found[no_costs.id] == (None, 0.0)  # kept as it was
-        assert found[retry_new.id] == (0.9, pytest.approx(0.9))  # R29's resume retry of a new session: base 0
+        # orchestrator R29's resume retry of a new session: base 0
+        assert found[retry_new.id] == (0.9, pytest.approx(0.9))
         assert found[queued.id] == (None, None)
         assert found[source.id] == (None, None)
         assert found[source_resume.id] == (0.6, pytest.approx(0.6))  # no total for its session before it

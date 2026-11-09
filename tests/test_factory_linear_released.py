@@ -36,6 +36,7 @@ from tests.factory_linear import HELD_REPLY
 from tests.factory_linear import SESSION
 from tests.factory_linear import WEBHOOK_SECRET
 from tests.factory_linear import World
+from tests.factory_linear import api_refused
 from tests.factory_linear import deliver
 from tests.factory_linear import delivery
 from tests.factory_linear import graphql_error
@@ -218,25 +219,37 @@ async def test_a_session_with_an_unfinished_task_gets_nothing(hooked: Hooked, st
 # --- R18b: the failures ---
 
 
-@pytest.mark.parametrize('failing', ['AgentSessionStatus', 'AgentActivityCreate'])
-async def test_failing_for_now_is_tried_at_the_next_tick(hooked: Hooked, failing: str) -> None:
-    """R18b, R8: the read or the post failing for now posts nothing and keeps the ID; a wake doesn't try it again,
-    the next tick does, and posts the `response` once."""
+@pytest.mark.parametrize(
+    ('fake', 'failing'),
+    [('linear', 'AgentSessionStatus'), ('linear', 'AgentActivityCreate'), ('api', 'read')],
+    ids=['AgentSessionStatus', 'AgentActivityCreate', 'api-read'],
+)
+async def test_failing_for_now_is_tried_at_the_next_tick(hooked: Hooked, fake: str, failing: str) -> None:
+    """R18b, R8 (linear A3): the read of the session's status, the post, or the API's read of the session's tasks
+    failing for now posts nothing and keeps the ID; a wake doesn't try it again, the next tick does, and posts the
+    `response` once. The tasks are read before the status (R18b's order), so a failing API read reads no status."""
     w = hooked.world
     _, reply = await a_held_reply_and_the_end(hooked)
     w.linear.session_statuses[SESSION] = 'pending'
-    w.linear.fail(failing, too_many())
+    if fake == 'linear':
+        w.linear.fail(failing, too_many())
+    else:
+        w.api.fail(failing, api_refused())
+    reads = 1 if fake == 'linear' else 0
+    task_reads = w.api.ops().count('read t1')
     await hooked.again(reply)
     await hooked.worker.checkpoint()
     assert keyed(w) == [f'thought: {JOB_RUNNING}', DONE_END]
-    assert status_reads(w) == 1
+    assert status_reads(w) == reads
+    assert w.api.ops().count('read t1') == task_reads + 1  # the check ran, at the checkpoint
     hooked.worker.wake()
     await hooked.worker.checkpoint()
-    assert status_reads(w) == 1
+    assert status_reads(w) == reads
+    assert w.api.ops().count('read t1') == task_reads + 1  # not again on a wake
     await hooked.worker.tick()
     await hooked.worker.tick()
     assert keyed(w) == [f'thought: {JOB_RUNNING}', DONE_END, RELEASED_REPLY]
-    assert status_reads(w) == 2
+    assert status_reads(w) == reads + 1
 
 
 @pytest.mark.parametrize('failing', ['AgentSessionStatus', 'AgentActivityCreate'])
