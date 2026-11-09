@@ -20,6 +20,9 @@ import pytest
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.client import cli
 from shibui_runtime.factory.client.api import ApiClient
+from shibui_runtime.factory.client.api import ApiError
+from shibui_runtime.factory.client.api import ApiMayHaveLandedError
+from shibui_runtime.factory.client.api import ApiUnavailableError
 
 NOW = datetime.now(UTC)
 TASK = UUID('abcd1234-0000-4000-8000-000000000001')
@@ -399,6 +402,112 @@ async def test_an_api_that_fails_exits_3(fake: FakeApi) -> None:
     assert 'the API answered 500: Internal Server Error' in err
     fake.refuse = {'/queues': (503, 'the management API does not answer')}
     assert (await srt(fake, 'queues'))[0] == 3
+
+
+# --- linear R10, the Linear spec's MR 3: the client's timeout, and the two kinds of an API that doesn't answer ---
+
+
+def raising(error: type[httpx.TransportError]) -> Callable[[httpx.Request], httpx.Response]:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise error('scripted', request=request)
+
+    return handler
+
+
+async def test_the_api_clients_timeout_is_an_option() -> None:
+    """linear R7, R10: srt and the TUI keep 30 s and a 60 s read; the Linear adapter passes 5 seconds."""
+    seen: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.extensions['timeout'])
+        return httpx.Response(200, json=[])
+
+    default = ApiClient('http://api', transport=httpx.MockTransport(handler))
+    linear = ApiClient('http://api', source='linear', transport=httpx.MockTransport(handler), timeout=5.0)
+    try:
+        assert default.http.timeout == httpx.Timeout(30, read=60)
+        assert linear.http.timeout == httpx.Timeout(5.0)
+        await default.tasks()
+        await linear.tasks()
+    finally:
+        await default.close()
+        await linear.close()
+    assert seen == [
+        {'connect': 30, 'read': 60, 'write': 30, 'pool': 30},
+        {'connect': 5.0, 'read': 5.0, 'write': 5.0, 'pool': 5.0},
+    ]
+
+
+@pytest.mark.parametrize(
+    ('error', 'landed'),
+    [
+        (httpx.ConnectError, False),
+        (httpx.ConnectTimeout, False),
+        (httpx.PoolTimeout, False),
+        (httpx.ReadTimeout, True),
+        (httpx.WriteTimeout, True),
+        (httpx.RemoteProtocolError, True),
+        (httpx.ReadError, True),
+        (httpx.WriteError, True),
+    ],
+)
+async def test_errors_that_took_no_effect_and_errors_that_may_have_landed(
+    error: type[httpx.TransportError], landed: bool
+) -> None:
+    """linear R10: a request that couldn't connect took no effect (ApiUnavailableError itself); one that failed after
+    connecting may have landed (ApiMayHaveLandedError, a subclass, so srt and the TUI catch it as before)."""
+    api = ApiClient('http://api', transport=httpx.MockTransport(raising(error)))
+    try:
+        with pytest.raises(ApiUnavailableError) as raised:
+            await api.submit({'repo': 'runtime', 'prompt': 'x'})
+    finally:
+        await api.close()
+    assert isinstance(raised.value, ApiMayHaveLandedError) is landed
+    assert 'the API at http://api does not answer' in str(raised.value)
+
+
+async def test_a_5xx_took_no_effect_and_a_4xx_is_a_refusal() -> None:
+    """linear R10: a 5xx is ApiUnavailableError itself; a 4xx stays ApiError with its detail."""
+    answers = iter([httpx.Response(503, json={'detail': 'down'}), httpx.Response(409, json={'detail': 'busy'})])
+    api = ApiClient('http://api', transport=httpx.MockTransport(lambda request: next(answers)))
+    try:
+        with pytest.raises(ApiUnavailableError) as unavailable:
+            await api.reply(TASK, 'x')
+        assert type(unavailable.value) is ApiUnavailableError
+        with pytest.raises(ApiError) as refused:
+            await api.reply(TASK, 'x')
+    finally:
+        await api.close()
+    assert (refused.value.status, refused.value.detail) == (409, 'busy')
+
+
+@pytest.mark.parametrize('error', [httpx.ConnectError, httpx.ReadTimeout])
+async def test_srt_exits_3_for_both_errors(error: type[httpx.TransportError]) -> None:
+    """clients R4 unchanged by linear R10: an API that took no effect and one that may have, both exit 3 with the same
+    message."""
+    out, err = io.StringIO(), io.StringIO()
+    api = ApiClient('http://api', transport=httpx.MockTransport(raising(error)))
+    code = await cli.run(['tasks'], api=api, out=out, err=err)
+    await api.close()
+    assert code == 3
+    assert err.getvalue().startswith('srt: the API at http://api does not answer: ')
+
+
+async def test_submit_carries_linear_issue_and_source() -> None:
+    """linear R21, D13: the adapter puts `linear_issue` into `submit`'s dict; the client adds its `source`."""
+    bodies: list[Any] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content))
+        return httpx.Response(201, json={'id': str(TASK)})
+
+    api = ApiClient('http://api', source='linear', transport=httpx.MockTransport(handler))
+    request = {'playbook': 'software-change', 'repo': 'runtime', 'ref': 'master', 'prompt': 'p', 'linear_issue': 'X-1'}
+    try:
+        assert await api.submit(request) == TASK
+    finally:
+        await api.close()
+    assert bodies == [request | {'source': 'linear'}]
 
 
 async def test_session_pull_needs_a_bucket(fake: FakeApi, monkeypatch: pytest.MonkeyPatch) -> None:

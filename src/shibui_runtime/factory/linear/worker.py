@@ -1,0 +1,203 @@
+"""The Linear adapter's one worker (docs/specs/linear.md R7 to R10, D18): one loop, one thing at a time, so that a
+prompt and a pass never race for a session.
+
+- **A round** handles the prompts not yet handled, oldest first by `(created_at, id)` (R7). It runs when the webhook
+  or the sweep wakes the worker, and on each tick.
+- **Holding back** (R8): a prompt that fails for now holds back its session's later prompts for the rest of the round,
+  and no other session's; a stop is never held back. It isn't tried again before the next tick, a time in memory, so
+  that a wake for another session doesn't repeat it.
+- **The tick**, every FACTORY_LINEAR_POLL_S seconds: a round, then the pass (`follow`, R30), which does nothing until
+  the pass is built. **The sweep** (R35) at start and every FACTORY_LINEAR_SWEEP_S seconds.
+- **The checkpoint**: the pass and the sweep call it between any two calls; it runs a round when the worker was woken,
+  so that a long catch-up doesn't hold back a first activity (R7).
+- **Failures**: a database failure (the store's `is_db_failure`, orchestrator D9) is logged, the loop waits 5 seconds
+  and goes on; any other exception while handling a prompt is logged with its traceback, and the prompt counts as
+  failed for now, so that a bug can't stop the loop.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Awaitable
+from collections.abc import Callable
+from datetime import UTC
+from datetime import datetime
+
+from shibui_runtime.factory.client.api import ApiClient
+from shibui_runtime.factory.client.api import ApiUnavailableError
+from shibui_runtime.factory.linear.client import LinearClient
+from shibui_runtime.factory.linear.client import LinearGraphQLError
+from shibui_runtime.factory.linear.client import LinearUnavailableError
+from shibui_runtime.factory.linear.posts import Poster
+from shibui_runtime.factory.linear.prompts import STOP
+from shibui_runtime.factory.linear.prompts import Prompts
+from shibui_runtime.factory.linear.record import LinearPromptRow
+from shibui_runtime.factory.linear.record import LinearRecord
+from shibui_runtime.factory.linear.sweep import Sweep
+from shibui_runtime.factory.linear.timeline import FailsForNowError
+from shibui_runtime.factory.store.postgres import is_db_failure
+
+log = logging.getLogger(__name__)
+
+POLL_S = 5.0  # R1: FACTORY_LINEAR_POLL_S
+SWEEP_S = 60.0  # R1, D5: FACTORY_LINEAR_SWEEP_S
+DB_RETRY_S = 5.0  # R8, orchestrator D9
+
+# R8: what fails for now, logged without a traceback; any other error is a bug's, logged with one
+_FOR_NOW = (FailsForNowError, LinearUnavailableError, ApiUnavailableError)
+
+
+def utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+class Worker:
+    """Built from Linear's client, the API's client, the record, the owner (LINEAR_OWNER_ID), a clock and the
+    intervals; `follow` stands for the pass (R30), which does nothing until it is built."""
+
+    def __init__(
+        self,
+        *,
+        linear: LinearClient,
+        api: ApiClient,
+        record: LinearRecord,
+        owner: str,
+        now: Callable[[], datetime] = utcnow,
+        poll_s: float = POLL_S,
+        sweep_s: float = SWEEP_S,
+        db_retry_s: float = DB_RETRY_S,
+        follow: Callable[[Worker], Awaitable[None]] | None = None,
+    ) -> None:
+        self.linear = linear
+        self.api = api
+        self.record = record
+        self.owner = owner
+        self.now = now
+        self.poll_s = poll_s
+        self.sweep_s = sweep_s
+        self.db_retry_s = db_retry_s
+        self._follow = follow
+        self.poster = Poster(linear, record, now)
+        self.sweep = Sweep(linear, record, now, self.wake)
+        self._woken = asyncio.Event()
+        self._failed: set[str] = set()  # prompts that failed since the last tick (R8, in memory)
+        self._prompts: Prompts | None = None
+
+    @property
+    def prompts(self) -> Prompts:
+        if self._prompts is None:
+            raise RuntimeError('the worker has not started')
+        return self._prompts
+
+    async def start(self) -> datetime:
+        """R37: the first start and `sweep_from` set to now when no record of a first start exists; the first start,
+        which R11 judges prompts by."""
+        async with self.record.transaction() as tx:
+            state = await tx.start(self.now())
+        self._prompts = Prompts(
+            poster=self.poster,
+            linear=self.linear,
+            api=self.api,
+            record=self.record,
+            now=self.now,
+            owner=self.owner,
+            first_start=state.first_start,
+        )
+        log.info('the first start was %s; the sweep reads from %s', state.first_start, state.sweep_from)
+        return state.first_start
+
+    def wake(self) -> None:
+        """R6: a prompt was stored; the worker handles it in its next round."""
+        self._woken.set()
+
+    @property
+    def woken(self) -> bool:
+        return self._woken.is_set()
+
+    async def round(self) -> None:
+        """R7, R8: the prompts not yet handled, oldest first; a database failure is raised (the loop waits)."""
+        self._woken.clear()
+        async with self.record.transaction() as tx:
+            prompts = await tx.unhandled_prompts()
+        held: set[str] = set()  # the sessions held back for the rest of the round
+        for prompt in prompts:
+            stop = prompt.signal == STOP
+            if prompt.id in self._failed or (prompt.session_id in held and not stop):
+                held.add(prompt.session_id)
+                continue
+            if not await self._handle(prompt):
+                self._failed.add(prompt.id)
+                held.add(prompt.session_id)
+
+    async def _handle(self, prompt: LinearPromptRow) -> bool:
+        """Whether the prompt was handled; False when it failed for now."""
+        try:
+            await self.prompts.handle(prompt)
+        except _FOR_NOW as e:
+            log.warning('prompt %s fails for now, again at the next tick: %s', prompt.id, e)
+            return False
+        except Exception as e:
+            if is_db_failure(e):
+                raise
+            log.exception('prompt %s failed, again at the next tick', prompt.id)
+            return False
+        return True
+
+    async def checkpoint(self) -> None:
+        """R7: between any two calls of the pass and the sweep, a round when the worker was woken."""
+        if self._woken.is_set():
+            await self.round()
+
+    async def tick(self) -> None:
+        """Every FACTORY_LINEAR_POLL_S seconds: a round, in which the prompts that failed are tried again (R8), then
+        the pass (R30)."""
+        self._failed.clear()
+        await self.round()
+        await self.follow()
+
+    async def follow(self) -> None:
+        """R30, the pass: its place in the loop. It does nothing until it is built."""
+        if self._follow is not None:
+            await self._follow(self)
+
+    async def sweep_once(self) -> None:
+        """R35: a sweep; the prompts it stored wake the worker."""
+        await self.sweep.run(self.checkpoint)
+
+    async def guarded(self, step: Callable[[], Awaitable[None]], what: str) -> None:
+        """R8: a database failure waits `db_retry_s`, as the orchestrator's D9 has it; any other error is logged. The
+        loop goes on either way."""
+        try:
+            await step()
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            if is_db_failure(e):
+                log.error('%s: a database failure, the loop goes on in %.0f s: %r', what, self.db_retry_s, e)
+                await asyncio.sleep(self.db_retry_s)
+            elif isinstance(e, (*_FOR_NOW, LinearGraphQLError)):  # R8; R26 for the sweep's reads (R36: it fails)
+                log.warning('%s fails for now: %s', what, e)
+            else:
+                log.exception('%s failed', what)
+
+    async def run(self) -> None:
+        """R7: the sweep at start and on its timer, a tick every poll, a round on each wake; until cancelled."""
+        loop = asyncio.get_running_loop()
+        next_sweep = loop.time()
+        next_tick = loop.time() + self.poll_s
+        while True:
+            now = loop.time()
+            if now >= next_sweep:
+                await self.guarded(self.sweep_once, 'the sweep')
+                next_sweep = loop.time() + self.sweep_s
+            elif now >= next_tick:
+                await self.guarded(self.tick, 'the tick')
+                next_tick = loop.time() + self.poll_s
+            elif self._woken.is_set():
+                await self.guarded(self.round, 'a round')
+            else:
+                try:
+                    await asyncio.wait_for(self._woken.wait(), min(next_sweep, next_tick) - now)
+                except TimeoutError:
+                    pass

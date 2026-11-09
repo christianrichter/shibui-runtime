@@ -1,0 +1,811 @@
+"""A prompt, from its arrival to its outcome (docs/specs/linear.md A3: R11 to R20, A4: R21 to R23, and A5's two parts
+that belong to the prompts), over the fake Linear, the fake API and the in-memory record, through a worker's round.
+
+linear A3: what the pass posts after a prompt (an end after a stop, a question R18a sent back) comes with the pass;
+here a stop is `forwarded` with no post, and R18a's reset leaves the link's `seen_seq` at -1."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from collections.abc import Callable
+from dataclasses import dataclass
+from dataclasses import field
+from datetime import UTC
+from datetime import datetime
+from datetime import timedelta
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from shibui_runtime.factory.linear.posts import end_key
+from shibui_runtime.factory.linear.posts import question_key
+from shibui_runtime.factory.linear.prompts import ALREADY_RUNNING
+from shibui_runtime.factory.linear.prompts import API_DOWN
+from shibui_runtime.factory.linear.prompts import BEFORE_END
+from shibui_runtime.factory.linear.prompts import BEFORE_QUESTION
+from shibui_runtime.factory.linear.prompts import ISSUES_ONLY
+from shibui_runtime.factory.linear.prompts import JOB_RUNNING
+from shibui_runtime.factory.linear.prompts import MAY_NOT_HAVE_GONE_THROUGH
+from shibui_runtime.factory.linear.prompts import NOTHING_RUNNING
+from shibui_runtime.factory.linear.prompts import NOTHING_TO_APPROVE
+from shibui_runtime.factory.linear.prompts import OWNER_ONLY
+from shibui_runtime.factory.linear.prompts import WHICH_REPO
+from shibui_runtime.factory.linear.webhook import prompt_of
+from shibui_runtime.factory.linear.worker import Worker
+from tests.factory_linear import HELD_REPLY
+from tests.factory_linear import ISSUE
+from tests.factory_linear import MENTION
+from tests.factory_linear import OTHER_SESSION
+from tests.factory_linear import OTHER_USER
+from tests.factory_linear import SESSION
+from tests.factory_linear import START
+from tests.factory_linear import STOP
+from tests.factory_linear import World
+from tests.factory_linear import api_answer
+from tests.factory_linear import api_read_timeout
+from tests.factory_linear import api_refused
+from tests.factory_linear import graphql_error
+from tests.factory_linear import issue_node
+from tests.factory_linear import job_view
+from tests.factory_linear import load_payload
+from tests.factory_linear import message_view
+from tests.factory_linear import session_url
+from tests.factory_rows import T0
+
+RECEIVED = 'thought: Received, looking at ENG-1.'
+GOT_IT = 'ephemeral thought: Got it.'
+OTHER_URL = session_url(OTHER_SESSION)
+FIXTURE_ISSUE = '7a8cb2db-9fa3-4037-a5f6-114d2714fa58'
+FIXTURE_SESSION = '510a1a69-6c9b-4c75-b633-b1b11529133c'
+
+
+@pytest.fixture
+async def world() -> AsyncIterator[World]:
+    w = World()
+    yield w
+    await w.close()
+
+
+def asked(
+    w: World, *, approves: bool = True, posted_at: datetime | None = START, session: str = SESSION, **fields: Any
+) -> UUID:
+    """A task waiting on a question, which names a `shape` job to approve; its `question:` key posted at `posted_at`
+    (none when None)."""
+    shape = job_view('shape')
+    question = message_view('question', START - timedelta(hours=2), approves_job_id=shape['id'] if approves else None)
+    task_id = w.task('waiting', session=session, jobs=[shape], messages=[question], **fields)
+    if posted_at is not None:
+        w.post(question_key(UUID(question['id'])), posted_at, session)
+    return task_id
+
+
+def ended(w: World, state: str = 'done', *, posted: bool = True, session: str = SESSION, **fields: Any) -> UUID:
+    """A task that ended, its end posted an hour after it (when `posted`)."""
+    task_id = w.task(state, session=session, **fields)
+    if posted:
+        w.post(end_key(task_id, w.ended_at(task_id)), w.ended_at(task_id) + timedelta(hours=1), session)
+    return task_id
+
+
+@dataclass
+class Case:
+    """One row of A3: what is there (`given`), the prompt (its body and fields), and what follows: its outcome, the
+    activities Linear took (`{t1}` a task's 8 hex digits), and the API's calls in order."""
+
+    id: str
+    given: Callable[[World], Any]
+    outcome: str | None
+    posts: list[str]
+    api: list[str]
+    body: str = 'please go on'
+    prompt: dict[str, Any] = field(default_factory=dict)
+    check: Callable[[World], Any] | None = None
+
+
+def nothing(w: World) -> None:
+    pass
+
+
+def stop(**fields: Any) -> dict[str, Any]:
+    return {'signal': 'stop'} | fields
+
+
+def other_user(**fields: Any) -> dict[str, Any]:
+    return {'user_id': OTHER_USER} | fields
+
+
+def waiting_for_repo(w: World) -> None:
+    w.session(waits_for_repo=True, request='@factory Fix the sweep')
+
+
+def session_waits(w: World, waits: bool, request: str | None = None) -> None:
+    row = w.record.tables.sessions[SESSION]
+    assert (row.waits_for_repo, row.request) == (waits, request)
+
+
+def first_api_call_after_the_thought(w: World) -> None:
+    assert w.order.index('linear AgentActivityCreate') < min(i for i, e in enumerate(w.order) if e.startswith('api'))
+
+
+def submitted(w: World, repo: str, *parts: str, absent: tuple[str, ...] = ()) -> None:
+    [body] = w.api.bodies('submit')
+    assert (body['repo'], body['playbook'], body['ref'], body['linear_issue'], body['source']) == (
+        repo,
+        'software-change',
+        'master',
+        'ENG-1',
+        'linear',
+    )
+    for part in parts:
+        assert part in body['prompt'], part
+    for part in absent:
+        assert part not in body['prompt'], part
+
+
+def started(w: World, *, session: str = SESSION) -> None:
+    """R21: the task the API created last, linked to the session and the issue, `seen_seq` -1."""
+    created = list(w.api.names)[-1]
+    link = w.record.tables.links[created]
+    assert (link.session_id, link.issue_id, link.seen_seq) == (session, ISSUE, -1)
+
+
+def recorded_without_url(w: World) -> None:
+    """R12 records the session too, with an empty URL."""
+    session = w.record.tables.sessions[SESSION]
+    assert (session.url, session.issue_id) == (None, None)
+
+
+def replied(w: World) -> None:
+    assert w.api.bodies('reply') == [{'text': '/approved', 'source': 'linear'}]
+
+
+def cancelled(*names: str) -> Callable[[World], None]:
+    def check(w: World) -> None:
+        assert w.api.bodies('cancel') == [{'reason': 'Stopped in Linear', 'source': 'linear'}] * len(names)
+
+    return check
+
+
+def approval(approved: bool, text: str) -> Callable[[World], None]:
+    def check(w: World) -> None:
+        assert w.api.bodies('approve') == [{'approved': approved, 'text': text, 'source': 'linear'}]
+
+    return check
+
+
+CASES = [
+    # R11
+    Case('r11-before-the-first-start', nothing, 'ignored', [], [], prompt={'at': START - timedelta(seconds=1)}),
+    # R12
+    Case(
+        'r12-a-session-without-an-issue',
+        nothing,
+        'noted',
+        [f'response: {ISSUES_ONLY}'],
+        [],
+        prompt={'issue_id': None, 'issue_identifier': None, 'session_url': None},
+        check=recorded_without_url,
+    ),
+    # R13
+    Case(
+        'r13-another-creators-session',
+        nothing,
+        'noted',
+        [f'response: {OWNER_ONLY}'],
+        [],
+        prompt={'session_creator_id': OTHER_USER, 'user_id': OTHER_USER},
+    ),
+    Case(
+        'r13-another-users-reply',
+        lambda w: w.task('running'),
+        'noted',
+        [f'thought: {OWNER_ONLY}'],
+        ['read t1'],
+        prompt=other_user(),
+    ),
+    Case(
+        'r13-another-users-stop',
+        lambda w: w.task('running'),
+        'noted',
+        [f'thought: {OWNER_ONLY}'],
+        ['read t1'],
+        body='stop',
+        prompt=other_user(signal='stop'),
+    ),
+    Case(
+        'r13-the-note-in-a-session-waiting-for-a-repo',
+        waiting_for_repo,
+        'noted',
+        [f'elicitation: {OWNER_ONLY}'],
+        [],
+        prompt=other_user(),
+    ),
+    # R15: the first thought before any API call
+    Case(
+        'r15-the-api-down',
+        lambda w: (w.task('done', session=OTHER_SESSION), setattr(w.api, 'down', True)),
+        None,
+        [RECEIVED],
+        ['read t1'],
+        check=first_api_call_after_the_thought,
+    ),
+    Case(
+        'r15-the-api-hung',
+        lambda w: w.api.fail('submit', api_read_timeout()),
+        'refused',
+        [RECEIVED, f'response: {MAY_NOT_HAVE_GONE_THROUGH}'],
+        ['submit'],
+        check=first_api_call_after_the_thought,
+    ),
+    # R16
+    Case(
+        'r16-stop-running',
+        lambda w: w.task('running'),
+        'forwarded',
+        [],
+        ['read t1', 'cancel t1'],
+        body='stop',
+        prompt=stop(),
+        check=cancelled('t1'),
+    ),
+    Case(
+        'r16-stop-waiting',
+        lambda w: w.task('waiting'),
+        'forwarded',
+        [],
+        ['read t1', 'cancel t1'],
+        body='stop',
+        prompt=stop(),
+        check=cancelled('t1'),
+    ),
+    *[
+        Case(
+            f'r16-stop-{state}',
+            lambda w, state=state: w.task(state),
+            'noted',
+            [f'response: {NOTHING_RUNNING}'],
+            ['read t1'],
+            body='stop',
+            prompt=stop(),
+        )
+        for state in ('done', 'failed', 'cancelled')
+    ],
+    Case(
+        'r16-stop-an-older-task-brought-back',
+        lambda w: (w.task('waiting'), w.task('done')),
+        'forwarded',
+        [],
+        ['read t1', 'read t2', 'cancel t1'],
+        body='stop',
+        prompt=stop(),
+    ),
+    Case(
+        'r16-stop-two-unfinished',
+        lambda w: (w.task('waiting'), w.task('running')),
+        'forwarded',
+        [],
+        ['read t1', 'read t2', 'cancel t1', 'cancel t2'],
+        body='stop',
+        prompt=stop(),
+        check=cancelled('t1', 't2'),
+    ),
+    Case(
+        'r16-stop-a-409',
+        lambda w: (w.task('running'), w.api.fail('cancel', api_answer(409, 'cancelled already'))),
+        'forwarded',
+        [],
+        ['read t1', 'cancel t1'],
+        body='stop',
+        prompt=stop(),
+    ),
+    Case(
+        'r16-stop-with-none',
+        lambda w: w.session(),
+        'noted',
+        [f'response: {NOTHING_RUNNING}'],
+        [],
+        body='stop',
+        prompt=stop(),
+    ),
+    Case(
+        'r16-stop-while-waiting-for-a-repo',
+        waiting_for_repo,
+        'noted',
+        [f'response: {NOTHING_RUNNING}'],
+        [],
+        body='stop',
+        prompt=stop(),
+        check=lambda w: session_waits(w, False),
+    ),
+    # R17
+    Case(
+        'r17-a-repo-reply',
+        waiting_for_repo,
+        'started',
+        [],
+        ['submit'],
+        body=' gamble\n',
+        check=lambda w: (
+            submitted(w, 'gamble', '\nFix the sweep\n', absent=('@factory',)),
+            started(w),
+            session_waits(w, False),
+        ),
+    ),
+    Case(
+        'r17-not-a-repo',
+        waiting_for_repo,
+        'noted',
+        [f'elicitation[select]: {WHICH_REPO}'],
+        [],
+        body='the second one',
+        check=lambda w: session_waits(w, True, '@factory Fix the sweep'),
+    ),
+    Case(
+        'r17-d6-another-session-started-a-task',
+        lambda w: (waiting_for_repo(w), w.task('running', session=OTHER_SESSION)),
+        'noted',
+        [f'response: {ALREADY_RUNNING.format(url=OTHER_URL, task="{t1}")}'],
+        ['read t1'],
+        body='runtime',
+        check=lambda w: session_waits(w, False),
+    ),
+    # R18
+    *[
+        Case(
+            f'r18-{body.replace("/", "").replace(" ", "-")}',
+            asked,
+            'forwarded',
+            [GOT_IT],
+            ['read t1', 'approve t1'],
+            body=body,
+            check=approval(approved, text),
+        )
+        for body, approved, text in (
+            ('/approve', True, ''),
+            ('/approve and add a test', True, 'and add a test'),
+            ('/go', True, ''),
+            ('/go  looks good ', True, 'looks good'),
+            ('/reject', False, ''),
+            ('/reject\ntoo big, split it', False, 'too big, split it'),
+        )
+    ],
+    Case(
+        'r18-approved-is-a-reply',
+        asked,
+        'forwarded',
+        [GOT_IT],
+        ['read t1', 'reply t1'],
+        body='/approved',
+        check=replied,
+    ),
+    Case(
+        'r18-a-409',
+        lambda w: asked(w, approves=False),
+        'noted',
+        [
+            'elicitation: The factory refused it: the question task {t1id} waits on names no job to approve: '
+            'reply to it instead'
+        ],
+        ['read t1', 'approve t1'],
+        body='/approve',
+    ),
+    Case(
+        'r18-a-422',
+        lambda w: (asked(w), w.api.fail('approve', api_answer(422, 'the text is above 64 KiB of UTF-8'))),
+        'refused',
+        ['elicitation: The factory refused it: the text is above 64 KiB of UTF-8'],
+        ['read t1', 'approve t1'],
+        body='/approve',
+    ),
+    Case(
+        'r18-with-no-task',
+        lambda w: w.session(),
+        'noted',
+        [f'response: {NOTHING_TO_APPROVE}'],
+        [],
+        body='/approve',
+    ),
+    # R19: a reply for each task state
+    Case('r19-waiting', asked, 'forwarded', [GOT_IT], ['read t1', 'reply t1']),
+    Case('r19-running', lambda w: w.task('running'), 'noted', [f'thought: {JOB_RUNNING}'], ['read t1']),
+    *[
+        Case(
+            f'r19-{state}-goes-to-r20',
+            lambda w, state=state: ended(w, state),
+            'started',
+            [],
+            ['read t1', 'submit'],
+            check=lambda w: (submitted(w, 'runtime', 'It follows task', 'please go on'), started(w)),
+        )
+        for state in ('done', 'failed', 'cancelled')
+    ],
+    Case(
+        'r19-a-422',
+        lambda w: (asked(w), w.api.fail('reply', api_answer(422, 'the reply is above 64 KiB of UTF-8'))),
+        'refused',
+        ['elicitation: The factory refused it: the reply is above 64 KiB of UTF-8'],
+        ['read t1', 'reply t1'],
+    ),
+    Case(
+        'r19-a-409',
+        lambda w: (asked(w), w.api.fail('reply', api_answer(409, 'a job of the task is queued or running'))),
+        'noted',
+        ['elicitation: The factory refused it: a job of the task is queued or running'],
+        ['read t1', 'reply t1'],
+    ),
+    # a note's type for each task state
+    *[
+        Case(
+            f'a-notes-type-{state}',
+            lambda w, state=state: w.task(state),
+            'noted',
+            [f'{kind}: {OWNER_ONLY}'],
+            ['read t1'],
+            prompt=other_user(),
+        )
+        for state, kind in (
+            ('running', 'thought'),
+            ('waiting', 'elicitation'),
+            ('done', 'response'),
+            ('failed', 'response'),
+            ('cancelled', 'response'),
+        )
+    ],
+    # D6, D4, D19
+    Case(
+        'd6-in-a-new-session',
+        lambda w: w.task('running', session=OTHER_SESSION),
+        'noted',
+        [RECEIVED, f'response: {ALREADY_RUNNING.format(url=OTHER_URL, task="{t1}")}'],
+        ['read t1'],
+    ),
+    Case(
+        'd6-in-an-old-session',
+        lambda w: (ended(w), w.task('running', session=OTHER_SESSION)),
+        'noted',
+        [f'response: {ALREADY_RUNNING.format(url=OTHER_URL, task="{t2}")}'],
+        ['read t1', 'read t2'],
+    ),
+    Case(
+        'd4-after-it',
+        lambda w: (ended(w), ended(w, 'cancelled', session=OTHER_SESSION, repo='gamble')),
+        'started',
+        [],
+        ['read t1', 'read t2', 'submit'],
+        check=lambda w: submitted(w, 'gamble', 'It follows task {t2}'.format(**w.shorts()), 'which is cancelled'),
+    ),
+    Case(
+        'a-new-session-on-an-ended-task',
+        lambda w: ended(w, session=OTHER_SESSION),
+        'started',
+        [RECEIVED],
+        ['read t1', 'submit'],
+        check=lambda w: (submitted(w, 'runtime', 'It follows task'), started(w)),
+    ),
+    Case(
+        'a-mention-with-no-task',
+        nothing,
+        'started',
+        [RECEIVED],
+        ['submit'],
+        body='@factory fix the sweep',
+        check=lambda w: (submitted(w, 'runtime', '\nfix the sweep\n', absent=('@factory', 'It follows')), started(w)),
+    ),
+]
+
+
+async def handle(w: World, case: Case) -> str:
+    worker = await w.started()
+    case.given(w)
+    prompt = w.prompt(case.body, **case.prompt)
+    await worker.round()
+    return prompt.id
+
+
+@pytest.mark.parametrize('case', CASES, ids=lambda case: case.id)
+async def test_r11_to_r20_table(world: World, case: Case) -> None:
+    """A3: every row, through a round: the outcome, the posts and the API's calls."""
+    prompt_id = await handle(world, case)
+    names = world.shorts() | {f'{name}id': str(task_id) for task_id, name in world.api.names.items()}
+    assert world.outcome(prompt_id) == case.outcome
+    assert world.posts() == [post.format(**names) for post in case.posts]
+    assert world.api.ops() == case.api
+    for _, _, body in world.api.requests:
+        assert body is None or body['source'] == 'linear'
+    if case.check is not None:
+        case.check(world)
+
+
+async def test_r11_records_no_session_and_r15_records_it_after_the_thought(world: World) -> None:
+    """R11 records nothing; R15's thought first, then the session; an R8 failure of the thought leaves the session
+    unrecorded, so the next try posts it again."""
+    worker = await world.started()
+    world.prompt(at=START - timedelta(seconds=1))
+    world.linear.fail('AgentActivityCreate', graphql_error('Rate limit exceeded', 'RATELIMITED'))
+    prompt = world.prompt('Fix it')
+    await worker.round()
+    assert world.record.tables.sessions == {}
+    assert world.outcome(prompt.id) is None
+    await worker.tick()
+    assert world.outcome(prompt.id) == 'started'
+    session = world.record.tables.sessions[SESSION]
+    assert (session.url, session.issue_id, session.creator_id) == (session_url(SESSION), ISSUE, prompt.user_id)
+    assert world.posts() == [RECEIVED]
+
+
+# --- R18a (D19) ---
+
+
+async def test_r18a_written_before_the_question_or_the_end(world: World) -> None:
+    """R18a: an approval and a reply written while the task ran, handled once it waits on a question not yet posted,
+    get the note and go no further; after the question was posted they go on. A reply written after a task's end and
+    before that end was posted, for each end, gets the note; the link's `seen_seq` goes back to -1 (A3: the pass
+    posts what is missing)."""
+    worker = await world.started()
+    task_id = asked(world, posted_at=None)
+    early = [world.prompt('/approve'), world.prompt('a reply')]
+    await worker.round()
+    assert [world.outcome(p.id) for p in early] == ['noted', 'noted']
+    assert world.posts() == [f'elicitation: {BEFORE_QUESTION}'] * 2
+    assert world.record.tables.links[task_id].seen_seq == -1
+    assert world.api.ops() == ['read t1', 'read t1']
+
+    question = world.api.tasks[task_id]['messages'][-1]['id']
+    world.post(question_key(UUID(question)), t0_plus(30))
+    after = world.prompt('/approve', at=t0_plus(31))
+    await worker.round()
+    assert world.outcome(after.id) == 'forwarded'
+    late = world.prompt('/approve', at=t0_plus(29))  # written before the question reached the chat
+    await worker.round()
+    assert world.outcome(late.id) == 'noted'
+
+
+@pytest.mark.parametrize('state', ['done', 'failed', 'cancelled'])
+async def test_r18a_a_reply_before_the_end_was_posted(world: World, state: str) -> None:
+    worker = await world.started()
+    task_id = ended(world, state, posted=False)
+    world.record.tables.links[task_id] = world.record.tables.links[task_id].model_copy(update={'seen_seq': 7})
+    reply = world.prompt('one more thing')
+    await worker.round()
+    assert world.outcome(reply.id) == 'noted'
+    assert world.posts() == [f'response: {BEFORE_END}']
+    assert world.record.tables.links[task_id].seen_seq == -1
+    assert world.api.ops() == ['read t1']
+    world.post(end_key(task_id, world.ended_at(task_id)), t0_plus(60))
+    later = world.prompt('one more thing', at=t0_plus(61))
+    await worker.round()
+    assert world.outcome(later.id) == 'started'
+
+
+def t0_plus(seconds: float) -> datetime:
+    """A prompt's time: the world's prompts are written from the tests' T0 on, a second apart."""
+    return T0 + timedelta(seconds=seconds)
+
+
+def fixture_prompt(w: World, name: str) -> Any:
+    """The fixture's prompt as the webhook stores it, stored."""
+    row, missing = prompt_of(load_payload(name), w.clock())
+    assert row is not None, missing
+    w.record.tables.prompts[row.id] = row
+    return row
+
+
+def fixture_world(w: World) -> None:
+    w.issues[FIXTURE_ISSUE] = issue_node(
+        FIXTURE_ISSUE, 'GAM-223', title='test issue', description='test the linear integration', labels=('Other',)
+    )
+
+
+@pytest.mark.parametrize(
+    ('posted', 'outcome'), [(datetime(2026, 11, 8, 21, 38, tzinfo=UTC), 'noted'), (None, 'started')]
+)
+async def test_r18a_judges_the_held_reply_by_its_createdat(world: World, posted: datetime | None, outcome: str) -> None:
+    """R18a, O5, R6: the held reply was written at 21:36:55 and released at 21:39:35. The task's end, posted at 21:38,
+    reached the chat after it was written: the note, a `response`. With the end posted before it was written, it goes
+    on to R20 and starts a follow-up."""
+    fixture_world(world)
+    worker = await world.started()
+    task_id = world.task('done', session=FIXTURE_SESSION, issue=FIXTURE_ISSUE, linear_issue='GAM-223', repo='gamble')
+    world.record.tables.sessions[FIXTURE_SESSION] = world.record.tables.sessions[FIXTURE_SESSION].model_copy(
+        update={'issue_identifier': 'GAM-223', 'url': session_url(FIXTURE_SESSION)}
+    )
+    key_at = posted or datetime(2026, 11, 8, 21, 36, tzinfo=UTC)
+    world.post(end_key(task_id, world.ended_at(task_id)), key_at, FIXTURE_SESSION)
+    prompt = fixture_prompt(world, HELD_REPLY)
+    assert prompt.created_at == datetime(2026, 11, 8, 21, 36, 55, 505000, tzinfo=UTC)
+    await worker.round()
+    assert world.outcome(prompt.id) == outcome
+    if outcome == 'noted':
+        assert world.posts() == [f'response: {BEFORE_END}']
+        assert world.record.tables.links[task_id].seen_seq == -1
+    else:
+        [body] = world.api.bodies('submit')
+        assert (body['repo'], body['linear_issue']) == ('gamble', 'GAM-223')
+        assert "\nhey, what's up\n" in body['prompt']
+
+
+async def test_the_stop_fixture_cancels_and_is_forwarded_with_no_post(world: World) -> None:
+    """R16, R6, A3: the spike's stop, with a running task in its session: the cancel, `forwarded`, no post (the
+    pass posts the end)."""
+    fixture_world(world)
+    worker = await world.started()
+    world.task('running', session='3aae48be-c0c0-4295-92fc-d34a3fbc0717', issue=FIXTURE_ISSUE)
+    prompt = fixture_prompt(world, STOP)
+    await worker.round()
+    assert world.outcome(prompt.id) == 'forwarded'
+    assert world.posts() == []
+    assert world.api.ops() == ['read t1', 'cancel t1']
+
+
+async def test_a_mention_from_the_fixture_starts_a_task(world: World) -> None:
+    """A3, A4, O4: the mention's `created`, on an issue with no task: R15's thought, then the task, its request
+    without the leading `@factory`; the issue's labels name no repo, so it waits for one first."""
+    fixture_world(world)
+    worker = await world.started()
+    prompt = fixture_prompt(world, MENTION)
+    await worker.round()
+    assert world.outcome(prompt.id) == 'noted'
+    assert world.posts() == ['thought: Received, looking at GAM-223.', f'elicitation[select]: {WHICH_REPO}']
+    session = world.record.tables.sessions[FIXTURE_SESSION]
+    assert (session.waits_for_repo, session.request) == (True, prompt.body)  # R23: R22 stores the raw body
+    reply = world.prompt('runtime', session_id=FIXTURE_SESSION, issue_id=FIXTURE_ISSUE, issue_identifier='GAM-223')
+    await worker.round()
+    assert world.outcome(reply.id) == 'started'
+    [body] = world.api.bodies('submit')
+    assert body['linear_issue'] == 'GAM-223'
+    assert '\nO4 test: read this comment and say what it asks\n' in body['prompt']
+    assert '@factory' not in body['prompt']
+    assert '# GAM-223: test issue' in body['prompt']
+    assert 'test the linear integration' in body['prompt']
+
+
+# --- A4: R21 to R23 ---
+
+
+async def test_the_options_of_which_repo(world: World) -> None:
+    """R22: no label, two, or an unknown name: the session waits, with the request stored, and the question has one
+    option per repo, sorted."""
+    for labels in ((), ('repo:runtime', 'repo:gamble'), ('repo:unknown',)):
+        w = World()
+        w.issues[ISSUE] = issue_node(labels=labels)
+        worker = await w.started()
+        prompt = w.prompt('Fix it')
+        await worker.round()
+        assert w.outcome(prompt.id) == 'noted'
+        [_, question] = w.activities()
+        assert (question['content'], question['signal']) == ({'type': 'elicitation', 'body': WHICH_REPO}, 'select')
+        names = ['gamble', 'gamble2sql', 'runtime', 'shibuihq']
+        assert question['signalMetadata'] == {'options': [{'label': n, 'value': n} for n in names]}
+        session_waits(w, True, 'Fix it')
+        assert w.api.requests == []
+        await w.close()
+
+
+async def test_a_repo_from_r17_and_from_the_newest_task(world: World) -> None:
+    """R21: R17's repo over the labels; else the issue's newest task's (D4) over the labels; else the labels."""
+    worker = await world.started()
+    ended(world, repo='gamble2sql')
+    ended(world, repo='shibuihq')
+    prompt = world.prompt('again')
+    await worker.round()
+    assert world.outcome(prompt.id) == 'started'
+    submitted(world, 'shibuihq')
+
+
+async def test_a_4xx_on_post_tasks_is_an_error_activity_and_refused(world: World) -> None:
+    """R21, R10: the answer stored in `sending` before the `error` activity, with the API's detail; a retry posts it
+    from there without calling the API again."""
+    worker = await world.started()
+    world.session()
+    world.api.fail('submit', api_answer(422, 'the prompt is above 64 KiB of UTF-8'))
+    world.linear.fail('AgentActivityCreate', graphql_error('Service unavailable', 'RATELIMITED'))
+    prompt = world.prompt('Fix it')
+    await worker.round()
+    assert world.outcome(prompt.id) is None
+    assert world.stored(prompt.id).sending == {
+        'call': 'task',
+        'answer': {'status': 422, 'detail': 'the prompt is above 64 KiB of UTF-8'},
+    }
+    await worker.tick()
+    assert world.outcome(prompt.id) == 'refused'
+    assert world.posts() == ['error: The factory refused the task: the prompt is above 64 KiB of UTF-8']
+    assert world.api.ops() == ['submit']
+
+
+async def test_a_request_above_64_kib_is_refused_by_the_api(world: World) -> None:
+    """R23: a request still above 64 KiB is sent, and the API's 422 is R21's `error` activity."""
+    worker = await world.started()
+    world.session()
+    prompt = world.prompt('x' * (64 * 1024 + 1))
+    await worker.round()
+    assert world.outcome(prompt.id) == 'refused'
+    assert world.posts() == ['error: The factory refused the task: the prompt is above 64 KiB of UTF-8']
+
+
+async def test_the_api_down_then_back_with_its_one_notice(world: World) -> None:
+    """R21: an API that can't be reached gets one persistent `thought`, and R8 tries again until it answers."""
+    worker = await world.started()
+    world.session()
+    world.api.fail('submit', api_refused(), times=2)
+    world.api.fail('submit', api_answer(503, 'the database does not answer'))
+    prompt = world.prompt('Fix it')
+    await worker.round()
+    for _ in range(2):
+        assert world.outcome(prompt.id) is None
+        assert world.stored(prompt.id).sending is None  # it took no effect (R10)
+        await worker.tick()
+    await worker.tick()
+    assert world.outcome(prompt.id) == 'started'
+    assert world.posts() == [f'thought: {API_DOWN}']
+    assert world.api.ops() == ['submit'] * 4
+
+
+async def test_the_api_down_and_the_notice_failing_for_now(world: World) -> None:
+    """R21, R8: when the notice itself can't go out, the prompt is tried again all the same."""
+    worker = await world.started()
+    world.session()
+    world.api.fail('submit', api_refused())
+    world.linear.fail('AgentActivityCreate', graphql_error('Rate limit exceeded', 'RATELIMITED'))
+    prompt = world.prompt('Fix it')
+    await worker.round()
+    assert world.outcome(prompt.id) is None
+    await worker.tick()
+    assert world.outcome(prompt.id) == 'started'
+    assert world.posts() == []
+
+
+# --- A5's parts that belong to the prompts (R26) ---
+
+
+async def test_a_reads_r26_error_refuses_its_prompt_with_linears_message(world: World) -> None:
+    """R26: a read the prompt needs (R22, R23) answered with an error refuses it, with a note giving Linear's
+    message; R8's error leaves it unhandled."""
+    worker = await world.started()
+    world.session()
+    world.linear.fail('Issue', graphql_error('Entity not found: Issue', 'INVALID_INPUT'))
+    prompt = world.prompt('Fix it')
+    await worker.round()
+    assert world.outcome(prompt.id) == 'refused'
+    assert world.posts() == [
+        'response: Linear answered with an error: Entity not found: Issue. Send it again to try once more.'
+    ]
+    assert world.api.requests == []
+    world.linear.fail('Issue', graphql_error('Rate limit exceeded', 'RATELIMITED'))
+    again = world.prompt('Fix it')
+    await worker.round()
+    assert world.outcome(again.id) is None
+
+
+async def test_a_prompts_own_post_with_an_r26_error_is_dropped_and_the_prompt_goes_on(world: World) -> None:
+    """R26: a prompt's own post is an answer of the moment: logged, not tried again, and the prompt goes on."""
+    worker = await world.started()
+    world.linear.fail('AgentActivityCreate', graphql_error('Argument Validation Error', 'INPUT_ERROR'))
+    prompt = world.prompt('Fix it')
+    await worker.round()
+    assert world.outcome(prompt.id) == 'started'
+    assert world.posts() == []
+    assert len(world.linear.calls('AgentActivityCreate')) == 1
+    assert SESSION in world.record.tables.sessions
+
+
+async def test_the_session_is_recorded_once_with_its_first_prompt(world: World) -> None:
+    """R12 and R13 record the session too, without the thought; R15's thought goes to a session the record
+    doesn't hold."""
+    worker = await world.started()
+    first = world.prompt('hi', user_id=OTHER_USER)
+    await worker.round()
+    assert world.outcome(first.id) == 'noted'
+    assert SESSION in world.record.tables.sessions
+    second = world.prompt('Fix it')
+    await worker.round()
+    assert world.outcome(second.id) == 'started'
+    assert RECEIVED not in world.posts()
+
+
+async def test_a_worker_without_a_start_has_no_prompts() -> None:
+    w = World()
+    worker: Worker = w.worker()
+    with pytest.raises(RuntimeError, match='not started'):
+        _ = worker.prompts
+    await w.close()

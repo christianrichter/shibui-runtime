@@ -12,6 +12,7 @@ from uuid import UUID
 import httpx
 
 DEFAULT_URL = 'http://127.0.0.1:8000'
+DEFAULT_TIMEOUT = httpx.Timeout(30, read=60)  # srt's and the TUI's (linear R10 leaves them as they are)
 _HEX = re.compile(r'^[0-9a-fA-F-]{1,36}$')
 
 
@@ -26,7 +27,19 @@ class ApiError(Exception):
 
 class ApiUnavailableError(Exception):
     """The API doesn't answer, or answers 500 or above: it is there but fails, without its database for example
-    (clients R4: exit 3)."""
+    (clients R4: exit 3). Raised as such, the request took no effect: the connection was refused, or the API answered
+    500 or above (linear R10)."""
+
+
+class ApiMayHaveLandedError(ApiUnavailableError):
+    """linear R10: the request may have reached the API, which may have acted on it: the connection was made, then the
+    request timed out or the connection was lost. A subclass, so `srt` and the TUI, which catch ApiUnavailableError,
+    show it and exit as before (clients R4: exit 3); the Linear adapter doesn't repeat such a call."""
+
+
+# linear R10: the transport errors raised before the request could reach the API, so it took no effect; every other
+# transport error comes after the connection was made, and the request may have landed
+_NOT_CONNECTED = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
 
 
 class ResolveError(Exception):
@@ -69,10 +82,13 @@ class ApiClient:
         *,
         source: str = 'api',
         transport: httpx.AsyncBaseTransport | None = None,
+        timeout: httpx.Timeout | float | None = DEFAULT_TIMEOUT,
     ) -> None:
+        """`timeout` is httpx's, every request's but the event stream's (linear R7, R10: the Linear adapter's 5
+        seconds); srt and the TUI keep the default."""
         self.url = url or os.environ.get('FACTORY_API_URL') or DEFAULT_URL
         self.source = source
-        self.http = httpx.AsyncClient(base_url=self.url, transport=transport, timeout=httpx.Timeout(30, read=60))
+        self.http = httpx.AsyncClient(base_url=self.url, transport=transport, timeout=timeout)
 
     async def close(self) -> None:
         await self.http.aclose()
@@ -80,8 +96,10 @@ class ApiClient:
     async def _request(self, method: str, path: str, **kwargs: Any) -> Any:
         try:
             response = await self.http.request(method, path, **kwargs)
-        except httpx.TransportError as e:
+        except _NOT_CONNECTED as e:
             raise ApiUnavailableError(f'the API at {self.url} does not answer: {e!r}') from e
+        except httpx.TransportError as e:  # linear R10: after the connection was made
+            raise ApiMayHaveLandedError(f'the API at {self.url} does not answer: {e!r}') from e
         if response.status_code >= 500:
             raise ApiUnavailableError(f'the API answered {response.status_code}: {_detail(response)}')
         if response.status_code >= 400:

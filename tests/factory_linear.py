@@ -1,19 +1,35 @@
-"""A fake Linear on httpx's mock transport (linear A5, decision 14), and rows of the Linear adapter's record (A9).
+"""A fake Linear on httpx's mock transport (linear A5, decision 14), a fake API (the Linear service's tests), the
+webhook's deliveries, and rows of the Linear adapter's record (A9).
 
 `FakeLinear.handler` serves both of Linear's URLs: the token request, checked for its form fields and its Basic auth,
 handing out `token-1`, `token-2`, ...; and GraphQL, keyed on `operationName`. It records every mutation, keeps what the
 creates made, and enforces their `id`s as Linear does (O1): an ID not in the v4 format is refused, and a second create
 with an existing ID gets O1's answer and creates nothing. A second `addedExternalUrls` with one URL leaves one link. It
-can be scripted to fail the next calls of an operation (`fail`), and answers other queries from `answers`.
+can be scripted to fail the next calls of an operation (`fail`), and answers other queries from `answers`;
+`prompt_pages` answers the sweep's `PromptActivities` as Linear does, the newest first, in pages with a cursor.
+
+`FakeApi` holds timelines by task ID, in the API's own `TaskDetail` shape, answers the calls the adapter makes with
+the API's rules for a 409, records each request with its body, and can be scripted to raise httpx's real errors or to
+answer a 5xx or a 4xx. `World` puts the two fakes, the in-memory record and a clock together for the service's tests.
 """
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import contextlib
+import copy
+import hashlib
+import hmac
 import json
+from collections.abc import AsyncIterator
+from collections.abc import Callable
 from dataclasses import dataclass
 from dataclasses import field
+from datetime import UTC
 from datetime import datetime
+from datetime import timedelta
+from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl
 from uuid import RFC_4122
@@ -22,14 +38,21 @@ from uuid import uuid4
 
 import httpx
 
+from shibui_runtime.factory.api.models import TaskDetail
+from shibui_runtime.factory.client.api import ApiClient
 from shibui_runtime.factory.linear.client import GRAPHQL_URL
 from shibui_runtime.factory.linear.client import SCOPE
 from shibui_runtime.factory.linear.client import TOKEN_URL
+from shibui_runtime.factory.linear.client import LinearClient
 from shibui_runtime.factory.linear.record import LinearLinkRow
 from shibui_runtime.factory.linear.record import LinearPostRow
 from shibui_runtime.factory.linear.record import LinearPromptRow
 from shibui_runtime.factory.linear.record import LinearSessionRow
+from shibui_runtime.factory.linear.record import MemoryLinearRecord
+from shibui_runtime.factory.linear.worker import Worker
+from shibui_runtime.factory.worker.repo import REPO_URLS
 from tests.factory_rows import T0
+from tests.factory_rows import Clock
 
 CLIENT_ID = 'linear-client-id-0f3a'
 CLIENT_SECRET = 'linear-client-secret-9b7e5c1d'  # noqa: S105 (a fake)
@@ -173,6 +196,16 @@ class FakeLinear:
     def calls(self, operation: str) -> list[dict[str, Any]]:
         return [variables for name, variables in self.mutations if name == operation]
 
+    def reads(self, operation: str) -> list[dict[str, Any]]:
+        """The variables of every request of a query, failed ones included."""
+        found = []
+        for request in self.requests:
+            if str(request.url) == GRAPHQL_URL:
+                payload = json.loads(request.content)
+                if payload.get('operationName') == operation:
+                    found.append(payload.get('variables') or {})
+        return found
+
     def posted_bodies(self) -> list[str]:
         """The bodies of every activity and comment sent, whatever the answer."""
         bodies = []
@@ -303,3 +336,523 @@ def post_row(key: str, session_id: str, at: datetime = T0, **fields: Any) -> Lin
     values: dict[str, Any] = {'key': key, 'session_id': session_id, 'posted_at': at}
     values.update(fields)
     return LinearPostRow.model_validate(values)
+
+
+# --- Linear's reads (linear R22, R23, R35) ---
+
+OWNER = '11111111-1111-4111-8111-111111111111'  # the fixtures' fake for Christian's user ID, LINEAR_OWNER_ID
+ORGANIZATION = '22222222-2222-4222-8222-222222222222'  # the fixtures' fake organizationId
+APP_USER = '33333333-3333-4333-8333-333333333333'  # the fixtures' fake appUserId, the viewer of FakeLinear
+OAUTH_CLIENT = '44444444444444444444444444444444'  # the fixtures' fake oauthClientId
+OTHER_USER = '55555555-5555-4555-8555-555555555555'
+OTHER_APP = '66666666-6666-4666-8666-666666666666'
+
+
+def activity_node(
+    session_id: str,
+    created_at: datetime,
+    *,
+    activity_id: str | None = None,
+    body: str | None = 'Work on ENG-1',
+    signal: str | None = None,
+    user: str = OWNER,
+    creator: str = OWNER,
+    app_user: str = APP_USER,
+    url: str | None = None,
+    issue: tuple[str, str] | None = ('issue-1', 'ENG-1'),
+    **extra: Any,
+) -> dict[str, Any]:
+    """A node as R35's query returns it (`extra`: fields the query doesn't ask for, such as O5's `queued`)."""
+    return {
+        'id': activity_id or str(uuid4()),
+        'createdAt': created_at.astimezone(UTC).isoformat().replace('+00:00', 'Z'),
+        'signal': signal,
+        'user': {'id': user},
+        'promptAuthor': {'id': user},
+        'content': {} if body is None else {'body': body},
+        'agentSession': {
+            'id': session_id,
+            'url': url if url is not None else f'https://linear.app/acme/agent-session/{session_id}',
+            'creator': {'id': creator},
+            'appUser': {'id': app_user},
+            'issue': None if issue is None else {'id': issue[0], 'identifier': issue[1]},
+        },
+        **extra,
+    }
+
+
+def prompt_pages(nodes: list[dict[str, Any]], page_size: int = 2) -> Callable[[dict[str, Any]], dict[str, Any]]:
+    """`answers['PromptActivities']`: the nodes created from `$after` on, the newest first as Linear orders them
+    (`orderBy: createdAt`), `page_size` a page, each page's `endCursor` the cursor of the next."""
+
+    def answer(variables: dict[str, Any]) -> dict[str, Any]:
+        after = datetime.fromisoformat(variables['after'])
+        found = [n for n in nodes if datetime.fromisoformat(n['createdAt']) >= after]
+        found.sort(key=lambda n: (n['createdAt'], n['id']), reverse=True)
+        start = 0
+        if variables.get('cursor') is not None:
+            start = int(variables['cursor'].removeprefix('cursor-'))
+        page = found[start : start + page_size]
+        end = start + len(page)
+        info = {'hasNextPage': end < len(found), 'endCursor': f'cursor-{end}' if page else None}
+        return {'agentActivities': {'pageInfo': info, 'nodes': page}}
+
+    return answer
+
+
+def issue_node(
+    issue_id: str = 'issue-1',
+    identifier: str = 'ENG-1',
+    *,
+    title: str = 'Fix the thing',
+    description: str | None = 'The thing is broken.',
+    labels: tuple[str, ...] = ('repo:runtime',),
+) -> dict[str, Any]:
+    """An issue as R22's query returns it."""
+    return {
+        'id': issue_id,
+        'identifier': identifier,
+        'title': title,
+        'description': description,
+        'url': f'https://linear.app/acme/issue/{identifier}/fix-the-thing',
+        'labels': {'nodes': [{'id': str(uuid4()), 'name': name} for name in labels]},
+        'team': {'id': 'team-1', 'key': identifier.split('-')[0]},
+        'state': {'id': 'state-1', 'name': 'Todo', 'type': 'unstarted'},
+    }
+
+
+# --- the API (the Linear service's tests) ---
+
+
+def job_view(template: str, state: str = 'finished', result: dict[str, Any] | None = None, **fields: Any) -> dict:
+    values: dict[str, Any] = {
+        'id': str(uuid4()),
+        'kind': 'claude',
+        'template': template,
+        'params': {},
+        'state': state,
+        'attempt': 1,
+        'session_id': None,
+        'reported_session_id': None,
+        'resumes_job_id': None,
+        'worker': None,
+        'claude_version': None,
+        'heartbeat_s': None,
+        'created_at': T0,
+        'published_at': None,
+        'started_at': None,
+        'ended_at': None,
+        'lease_until': None,
+        'last_heartbeat_at': None,
+        'result': result,
+        'failure_reason': None,
+        'failure_detail': None,
+        'cost_usd': None,
+        'num_turns': None,
+        'duration_s': None,
+        'artifact_keys': [],
+        'warnings': [],
+        'second_worker': None,
+        'second_run_ended': False,
+    }
+    values.update(fields)
+    return values
+
+
+def message_view(kind: str, at: datetime = T0, approves_job_id: Any = None, **fields: Any) -> dict[str, Any]:
+    values: dict[str, Any] = {
+        'id': str(uuid4()),
+        'kind': kind,
+        'text': 'Which layout?' if kind == 'question' else 'hello',
+        'approved': None,
+        'source': 'factory' if kind == 'question' else 'linear',
+        'job_id': None,
+        'refused': False,
+        'created_at': at,
+        'taken_at': None,
+        'approves_job_id': approves_job_id,
+    }
+    values.update(fields)
+    return values
+
+
+def timeline(
+    task_id: UUID | None = None,
+    *,
+    state: str = 'running',
+    repo: str = 'runtime',
+    linear_issue: str | None = 'ENG-1',
+    spec: str | None = None,
+    ended_at: datetime | None = None,
+    jobs: list[dict[str, Any]] | None = None,
+    messages: list[dict[str, Any]] | None = None,
+    at: datetime = T0,
+) -> dict[str, Any]:
+    """A task's timeline, validated by the API's own `TaskDetail` (api R8), as `GET /tasks/{id}` answers it."""
+    if ended_at is None and state in ('done', 'failed', 'cancelled'):
+        ended_at = at + timedelta(hours=1)
+    data = {
+        'id': str(task_id or uuid4()),
+        'repo': repo,
+        'ref': 'master',
+        'playbook': 'software-change',
+        'linear_issue': linear_issue,
+        'state': state,
+        'phase': None,
+        'question': None,
+        'cost_usd': 0.0,
+        'status_seq': 3,
+        'source': 'linear',
+        'created_at': at,
+        'updated_at': at,
+        'ended_at': ended_at,
+        'latest_job': None,
+        'template': None,
+        'spec': spec,
+        'workspace': None,
+        'jobs': jobs or [],
+        'messages': messages or [],
+        'decisions': [],
+    }
+    return TaskDetail.model_validate(data).model_dump(mode='json')
+
+
+@dataclass
+class ApiFailure:
+    """One scripted failure of the API: one of httpx's real errors raised, or an answer with a `detail`."""
+
+    error: type[httpx.TransportError] | None = None
+    status: int = 503
+    detail: str = 'the database does not answer'
+
+    def respond(self, request: httpx.Request) -> httpx.Response:
+        if self.error is not None:
+            raise self.error('scripted', request=request)
+        return httpx.Response(self.status, json={'detail': self.detail})
+
+
+def api_refused() -> ApiFailure:
+    return ApiFailure(error=httpx.ConnectError)
+
+
+def api_read_timeout() -> ApiFailure:
+    return ApiFailure(error=httpx.ReadTimeout)
+
+
+def api_dropped() -> ApiFailure:
+    return ApiFailure(error=httpx.RemoteProtocolError)
+
+
+def api_answer(status: int, detail: str) -> ApiFailure:
+    return ApiFailure(status=status, detail=detail)
+
+
+class FakeApi:
+    """The API's endpoints the adapter calls, by operation: `read` (GET /tasks/{id}), `submit` (POST /tasks), `reply`,
+    `approve` and `cancel`. Each request is recorded as (operation, task name or ID, body) before it is answered;
+    `names` gives tasks readable names in `ops()`. `after(operation)` runs once a request was answered, as a test's
+    crash right after the API acted."""
+
+    def __init__(self) -> None:
+        self.tasks: dict[UUID, dict[str, Any]] = {}
+        self.names: dict[UUID, str] = {}
+        self.requests: list[tuple[str, UUID | None, Any]] = []
+        self.down = False
+        self.after: Callable[[str], None] | None = None
+        self.order: list[str] | None = None  # shared with the World's Linear, to show what came first
+        self._failures: dict[str, list[ApiFailure]] = {}
+
+    def transport(self) -> httpx.MockTransport:
+        return httpx.MockTransport(self.handler)
+
+    def fail(self, operation: str, failure: ApiFailure, times: int = 1) -> None:
+        self._failures.setdefault(operation, []).extend([failure] * times)
+
+    def add(self, data: dict[str, Any], name: str | None = None) -> UUID:
+        task_id = UUID(data['id'])
+        self.tasks[task_id] = data
+        self.names[task_id] = name or f't{len(self.names) + 1}'
+        return task_id
+
+    def ops(self) -> list[str]:
+        """Each request as `<operation> <task's name>`, or `submit`."""
+        return [f'{op} {self.names.get(task, task)}' if task else op for op, task, _ in self.requests]
+
+    def bodies(self, operation: str) -> list[Any]:
+        return [body for op, _, body in self.requests if op == operation]
+
+    @staticmethod
+    def _operation(request: httpx.Request) -> tuple[str, UUID | None]:
+        parts = request.url.path.strip('/').split('/')
+        if request.method == 'POST' and parts == ['tasks']:
+            return 'submit', None
+        if request.method == 'GET' and len(parts) == 2:
+            return 'read', UUID(parts[1])
+        if request.method == 'POST' and len(parts) == 3:
+            names = {'messages': 'reply', 'approvals': 'approve', 'cancel': 'cancel'}
+            return names[parts[2]], UUID(parts[1])
+        raise AssertionError(f'the adapter calls no {request.method} {request.url.path}')
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        operation, task_id = self._operation(request)
+        body = json.loads(request.content) if request.content else None
+        self.requests.append((operation, task_id, body))
+        if self.order is not None:
+            self.order.append(f'api {operation}')
+        if self.down:
+            raise httpx.ConnectError('connection refused', request=request)
+        queue = self._failures.get(operation)
+        if queue:
+            return queue.pop(0).respond(request)
+        response = self._answer(operation, task_id, body)
+        if self.after is not None:
+            self.after(operation)
+        return response
+
+    def _answer(self, operation: str, task_id: UUID | None, body: Any) -> httpx.Response:
+        if operation == 'submit':
+            if body['repo'] not in REPO_URLS:
+                return httpx.Response(422, json={'detail': f'repo {body["repo"]!r} is not one the worker knows'})
+            if len(body['prompt'].encode()) > 64 * 1024:
+                return httpx.Response(422, json={'detail': 'the prompt is above 64 KiB of UTF-8'})
+            created = self.add(timeline(repo=body['repo'], linear_issue=body.get('linear_issue')))
+            return httpx.Response(201, json={'id': str(created)})
+        task = self.tasks.get(task_id) if task_id is not None else None
+        if task is None:
+            return httpx.Response(404, json={'detail': f'no task {task_id}'})
+        if operation == 'read':
+            return httpx.Response(200, json=task)
+        state = task['state']
+        if operation == 'reply' and state not in ('done', 'failed', 'waiting'):
+            return httpx.Response(409, json={'detail': f'task {task_id} is {state}: a reply waits for its end'})
+        if operation == 'approve':
+            questions = [m for m in task['messages'] if m['kind'] == 'question']
+            if state != 'waiting':
+                detail = f'task {task_id} is {state}: an approval answers a question it waits on'
+                return httpx.Response(409, json={'detail': detail})
+            if not questions or questions[-1]['approves_job_id'] is None:
+                detail = f'the question task {task_id} waits on names no job to approve: reply to it instead'
+                return httpx.Response(409, json={'detail': detail})
+        if operation == 'cancel' and state == 'cancelled':
+            return httpx.Response(409, json={'detail': f'task {task_id} is cancelled already'})
+        return httpx.Response(202, json={'id': str(uuid4())})
+
+
+# --- the webhook's deliveries (linear R4 to R6) ---
+
+FIXTURES = Path(__file__).parent / 'fixtures' / 'factory' / 'linear'
+WEBHOOK_SECRET = 'lin_wh_test-3c9e51f0a27b84d6'  # noqa: S105 (the tests' own, never Linear's)
+MENTION, HELD_REPLY, STOP = 'created_mention.json', 'prompted_held_reply.json', 'prompted_stop.json'
+
+
+def load_payload(name: str) -> dict[str, Any]:
+    return json.loads((FIXTURES / name).read_text())
+
+
+def sign(body: bytes, secret: str = WEBHOOK_SECRET) -> str:
+    return hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+
+
+def delivery(payload: dict[str, Any], at: datetime, **fields: Any) -> bytes:
+    """The payload as Linear would send it at `at`: its `webhookTimestamp` that time, in milliseconds."""
+    sent = copy.deepcopy(payload) | fields
+    sent['webhookTimestamp'] = round(at.timestamp() * 1000)
+    return json.dumps(sent).encode()
+
+
+async def deliver(
+    client: httpx.AsyncClient,
+    body: bytes,
+    *,
+    signature: str | None = None,
+    delivery_id: str | None = None,
+    headers: dict[str, str] | None = None,
+) -> httpx.Response:
+    """A POST as Linear's: signed, with `Linear-Delivery` and `Linear-Event`."""
+    sent = {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Linear-Signature': sign(body) if signature is None else signature,
+        'Linear-Delivery': delivery_id or str(uuid4()),
+        'Linear-Event': 'AgentSessionEvent',
+    }
+    return await client.post('/hooks/linear', content=body, headers=sent | (headers or {}))
+
+
+# --- a call that hangs (R7) ---
+
+
+@contextlib.asynccontextmanager
+async def hanging_server() -> AsyncIterator[int]:
+    """A server on 127.0.0.1:0 that accepts, reads, and never answers; its port."""
+    writers: list[asyncio.StreamWriter] = []
+
+    async def hang(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        writers.append(writer)
+        with contextlib.suppress(ConnectionError):
+            while await reader.read(65536):
+                pass
+        writer.close()
+
+    server = await asyncio.start_server(hang, '127.0.0.1', 0)
+    try:
+        yield server.sockets[0].getsockname()[1]
+    finally:
+        for writer in writers:
+            writer.close()
+        server.close()
+        await server.wait_closed()
+
+
+class Redirect(httpx.AsyncBaseTransport):
+    """Linear's client's requests sent to 127.0.0.1:<port> through a real transport (a call that hangs, R7)."""
+
+    def __init__(self, port: int) -> None:
+        self.port = port
+        self.inner = httpx.AsyncHTTPTransport()
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        request.url = request.url.copy_with(scheme='http', host='127.0.0.1', port=self.port)
+        return await self.inner.handle_async_request(request)
+
+    async def aclose(self) -> None:
+        await self.inner.aclose()
+
+
+# --- the world of the service's tests ---
+
+START = datetime(2026, 11, 1, 9, 0, tzinfo=UTC)  # the adapter's first start: before T0 and before the fixtures
+ISSUE = 'issue-1'
+SESSION = 'session-1'
+OTHER_SESSION = 'session-2'
+
+
+def session_url(session_id: str) -> str:
+    return f'https://linear.app/acme/agent-session/{session_id}'
+
+
+class World:
+    """The in-memory record, a fake Linear, a fake API and a clock that starts at START; workers over them. Its
+    helpers write the record directly, so that a test's table can set it up in a lambda."""
+
+    def __init__(self) -> None:
+        self.clock = Clock(START)
+        self.record = MemoryLinearRecord()
+        self.order: list[str] = []
+        self.linear = FakeLinear()
+        self.linear.answers['Viewer'] = {'viewer': {'id': APP_USER}}
+        self.issues: dict[str, dict[str, Any]] = {ISSUE: issue_node()}
+        self.linear.answers['Issue'] = lambda variables: {'issue': self.issues.get(variables['id'])}
+        self.api = FakeApi()
+        self.api.order = self.order
+        self._clients: list[LinearClient | ApiClient] = []
+        self._prompts = 0
+        self._links = 0
+
+    def _linear_handler(self, request: httpx.Request) -> httpx.Response:
+        if str(request.url) == GRAPHQL_URL:
+            self.order.append(f'linear {json.loads(request.content).get("operationName")}')
+        return self.linear.handler(request)
+
+    def linear_client(self, **fields: Any) -> LinearClient:
+        client = LinearClient(
+            CLIENT_ID, CLIENT_SECRET, **({'transport': httpx.MockTransport(self._linear_handler)} | fields)
+        )
+        self._clients.append(client)
+        return client
+
+    def api_client(self, url: str = 'http://api', **fields: Any) -> ApiClient:
+        client = ApiClient(url, source='linear', **({'transport': self.api.transport(), 'timeout': 5.0} | fields))
+        self._clients.append(client)
+        return client
+
+    def worker(self, **fields: Any) -> Worker:
+        values: dict[str, Any] = {
+            'linear': self.linear_client(),
+            'api': self.api_client(),
+            'record': self.record,
+            'owner': OWNER,
+            'now': self.clock,
+            'db_retry_s': 0.0,
+        }
+        return Worker(**(values | fields))
+
+    async def started(self, **fields: Any) -> Worker:
+        worker = self.worker(**fields)
+        await worker.start()
+        return worker
+
+    async def close(self) -> None:
+        for client in self._clients:
+            await client.close()
+
+    # --- the record, written directly ---
+
+    def session(self, session_id: str = SESSION, **fields: Any) -> LinearSessionRow:
+        values: dict[str, Any] = {
+            'issue_id': ISSUE,
+            'issue_identifier': 'ENG-1',
+            'url': session_url(session_id),
+            'creator_id': OWNER,
+            'recorded_at': START,
+        }
+        row = session_row(session_id, **(values | fields))
+        self.record.tables.sessions[row.id] = row
+        return row
+
+    def task(self, state: str = 'running', *, session: str = SESSION, issue: str = ISSUE, **fields: Any) -> UUID:
+        """A task in the API, created a day before START (an ended one ended an hour later), linked to the session
+        (its session recorded when it isn't)."""
+        if session not in self.record.tables.sessions:
+            self.session(session, issue_id=issue)
+        task_id = self.api.add(timeline(state=state, **({'at': START - timedelta(days=1)} | fields)))
+        self._links += 1
+        link = link_row(task_id, session, issue, at=START + timedelta(minutes=self._links), seen_seq=3)
+        self.record.tables.links[task_id] = link
+        return task_id
+
+    def post(self, key: str, at: datetime, session: str = SESSION) -> None:
+        self.record.tables.posts[key] = post_row(key, session, at)
+
+    def prompt(self, body: str = 'please go on', *, at: datetime | None = None, **fields: Any) -> LinearPromptRow:
+        """A prompt of the owner in SESSION on ISSUE, each a second after the one before from T0, stored."""
+        self._prompts += 1
+        created = at or T0 + timedelta(seconds=self._prompts)
+        values: dict[str, Any] = {
+            'body': body,
+            'user_id': OWNER,
+            'session_creator_id': OWNER,
+            'issue_id': ISSUE,
+            'session_url': session_url(fields.get('session_id', SESSION)),
+        }
+        row = prompt_row(fields.pop('session_id', SESSION), created, **(values | fields))
+        self.record.tables.prompts[row.id] = row
+        return row
+
+    def shorts(self) -> dict[str, str]:
+        """Each task's name in `FakeApi.ops()` and its 8 hex digits (store D2)."""
+        return {name: str(task_id)[:8] for task_id, name in self.api.names.items()}
+
+    def ended_at(self, task_id: UUID) -> datetime:
+        return datetime.fromisoformat(self.api.tasks[task_id]['ended_at'])
+
+    # --- what happened ---
+
+    def stored(self, prompt_id: str) -> LinearPromptRow:
+        return self.record.tables.prompts[prompt_id]
+
+    def outcome(self, prompt_id: str) -> str | None:
+        return self.stored(prompt_id).outcome
+
+    def activities(self) -> list[dict[str, Any]]:
+        return list(self.linear.activities.values())
+
+    def posts(self) -> list[str]:
+        """Each activity Linear took, as `<type>: <body>`; `ephemeral ` before an ephemeral one's type, and `[select]`
+        after an elicitation with options."""
+        lines = []
+        for values in self.activities():
+            content = values['content']
+            kind = ('ephemeral ' if values.get('ephemeral') else '') + content['type']
+            kind += '[select]' if values.get('signal') == 'select' else ''
+            lines.append(f'{kind}: {content["body"]}')
+        return lines

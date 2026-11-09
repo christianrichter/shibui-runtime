@@ -11,6 +11,10 @@ takes no lock. An answer is sorted into one of three errors, or the call's `data
 
 It logs that a token was fetched, never its value, and an R26 error as the operation's name, Linear's message and its
 code. No secret, token, header, request variables or request body reaches a log or an exception's text (R1).
+
+Its reads are the queries Christian checked live (R22, R23, R35): the app's own user (`viewer_id`), a page of prompts
+(`prompt_activities`) and an issue (`issue`). An answer that lacks what a read needs is R26's error, as Linear's own
+GraphQL errors are.
 """
 
 from __future__ import annotations
@@ -18,6 +22,8 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 import httpx
@@ -49,6 +55,26 @@ _SESSION_UPDATE = """
 mutation AgentSessionUpdate($id: String!, $input: AgentSessionUpdateInput!) {
   agentSessionUpdate(id: $id, input: $input) { success }
 }
+"""
+
+# The reads, as Christian checked them live with the app's client-credentials token (Nov 6 and Nov 8 2026), each
+# given a name, since the client sends named operations only; nothing else in them changes. `viewer { id }` is the one
+# not checked live (linear I6 checks it).
+_VIEWER = 'query Viewer { viewer { id } }'
+# R35: the sweep. `orderBy: createdAt` returns the newest first; a prompt Linear holds (O5) is in it
+_PROMPT_ACTIVITIES = """
+query PromptActivities($after: DateTimeOrDuration!, $cursor: String) {
+  agentActivities(first: 50, after: $cursor, filter: {type: {eq: "prompt"}, createdAt: {gte: $after}}, orderBy: createdAt) {
+    pageInfo { hasNextPage endCursor }
+    nodes { id createdAt signal user { id } promptAuthor { id }
+      content { ... on AgentActivityPromptContent { body } }
+      agentSession { id url creator { id } appUser { id } issue { id identifier } } } } }
+"""
+# R22, R23: the issue, by its UUID; `team` and `state` are for the issue's move (D7, R28), not read here
+_ISSUE = """
+query Issue($id: String!) { issue(id: $id) {
+  id identifier title description url
+  labels { nodes { id name } } team { id key } state { id name type } } }
 """
 
 
@@ -117,15 +143,51 @@ def _json(response: httpx.Response) -> Any:
         return None
 
 
+@dataclass(frozen=True)
+class PromptPage:
+    """A page of R35's `agentActivities`: its nodes as Linear gives them (the sweep maps them to R6's rows), whether
+    another page follows, and the cursor that reads it."""
+
+    nodes: list[dict[str, Any]]
+    has_next: bool
+    end_cursor: str | None
+
+
+@dataclass(frozen=True)
+class LinearIssue:
+    """R22, R23: the issue as Linear holds it now. `labels` are the labels' own names, not their groups' (a label
+    `Other` in the group `Area` comes back as `Other`); a null description is empty."""
+
+    id: str
+    identifier: str
+    title: str
+    description: str
+    url: str
+    labels: tuple[str, ...]
+
+
+def _text(value: Any) -> str | None:
+    return value if isinstance(value, str) else None
+
+
 class LinearClient:
     """Constructed with the app's client ID and secret; it reads no environment variable (R1 is the service's)."""
 
     def __init__(
-        self, client_id: str, client_secret: str, *, transport: httpx.AsyncBaseTransport | None = None
+        self,
+        client_id: str,
+        client_secret: str,
+        *,
+        transport: httpx.AsyncBaseTransport | None = None,
+        timeout: httpx.Timeout | float = TIMEOUT_S,
     ) -> None:
+        """`timeout` is every request's (R7: 5 seconds); a test lowers it to show a hung call ends."""
         self._auth = httpx.BasicAuth(client_id, client_secret)
         self._token: str | None = None
-        self.http = httpx.AsyncClient(transport=transport, timeout=httpx.Timeout(TIMEOUT_S))
+        self._viewer: str | None = None
+        self.http = httpx.AsyncClient(
+            transport=transport, timeout=timeout if isinstance(timeout, httpx.Timeout) else httpx.Timeout(timeout)
+        )
 
     async def close(self) -> None:
         await self.http.aclose()
@@ -239,3 +301,57 @@ class LinearClient:
         """R28's MR link: `agentSessionUpdate` with `addedExternalUrls`, which repeats harmlessly (O1)."""
         variables = {'id': session_id, 'input': {'addedExternalUrls': [{'label': label, 'url': url}]}}
         await self._mutate(_SESSION_UPDATE, variables, 'agentSessionUpdate')
+
+    # --- the reads (R22, R23, R35) ---
+
+    async def viewer_id(self) -> str:
+        """R35: the app's own user, whose sessions count; read once and kept in memory."""
+        if self._viewer is None:
+            data = await self.graphql(_VIEWER)
+            viewer = data.get('viewer')
+            found = _text(viewer.get('id')) if isinstance(viewer, dict) else None
+            if not found:
+                raise self._r26('Viewer', 'an answer without the viewer', None)
+            self._viewer = found
+        return self._viewer
+
+    async def prompt_activities(self, after: datetime, cursor: str | None = None) -> PromptPage:
+        """R35: a page of the prompts created from `after` on, the newest first; `cursor` is the previous page's
+        `end_cursor`. `after` goes in ISO 8601 with its offset."""
+        if after.tzinfo is None:
+            raise ValueError('after: a time with its offset')
+        data = await self.graphql(_PROMPT_ACTIVITIES, {'after': after.isoformat(), 'cursor': cursor})
+        found = data.get('agentActivities')
+        info = found.get('pageInfo') if isinstance(found, dict) else None
+        nodes = found.get('nodes') if isinstance(found, dict) else None
+        has_next = info.get('hasNextPage') if isinstance(info, dict) else None
+        end_cursor = info.get('endCursor') if isinstance(info, dict) else None
+        if (
+            not isinstance(nodes, list)
+            or not isinstance(has_next, bool)
+            or (end_cursor is not None and not isinstance(end_cursor, str))
+            or (has_next and not end_cursor)
+        ):
+            raise self._r26('PromptActivities', 'an answer without its page', None)
+        return PromptPage([n for n in nodes if isinstance(n, dict)], has_next, end_cursor)
+
+    async def issue(self, issue_id: str) -> LinearIssue:
+        """R22, R23: the issue by its UUID, read when a task starts; an issue Linear doesn't give is R26's error."""
+        data = await self.graphql(_ISSUE, {'id': issue_id})
+        issue = data.get('issue')
+        if not isinstance(issue, dict):
+            raise self._r26('Issue', 'no such issue', None)
+        labels = issue.get('labels')
+        nodes = labels.get('nodes') if isinstance(labels, dict) else None
+        names = [_text(n.get('name')) if isinstance(n, dict) else None for n in nodes or []]
+        fields = [_text(issue.get(name)) for name in ('id', 'identifier', 'title', 'url')]
+        description = issue.get('description')
+        if (
+            not isinstance(nodes, list)
+            or any(name is None for name in names)
+            or any(field is None for field in fields)
+            or (description is not None and not isinstance(description, str))
+        ):
+            raise self._r26('Issue', "an answer without the issue's fields", None)
+        id_, identifier, title, url = (field or '' for field in fields)
+        return LinearIssue(id_, identifier, title, description or '', url, tuple(name or '' for name in names))

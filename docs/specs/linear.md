@@ -2,7 +2,8 @@
 
 - **Milestone:** M4, Linear GAM-203.
 - **Status:** agreed, Nov 6 2026; R39 to R44 (a task's issue, D13) implemented, Nov 6 2026; R24, R25, R27 and R38, and
-  R26's hold, implemented, Nov 7 2026; O4 and O5 answered, Nov 8 2026.
+  R26's hold, implemented, Nov 7 2026; O4 and O5 answered, Nov 8 2026; R1 to R13, R15 to R23, R35 to R37 and R45 to
+  R47 (the service, its webhook, the prompts and the sweep) implemented, Nov 8 2026.
 - **Code:** `src/shibui_runtime/factory/linear/` (`python -m shibui_runtime.factory.linear`), the Compose service
   `linear`, migrations `0004` and `0005` of the [store](store.md). It is a client of the [API](api.md). The spike that
   showed what Linear does is recorded on the host (`local_state/linear-spike/FINDINGS.md`); every fact a requirement
@@ -266,6 +267,10 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
     MRs of the issue's tasks; and the spec of the issue's newest task that has one, since a task stopped during its
     first shape has none.
 
+  A follow-up's request loses a leading `@factory` and the white space after it as a first task's does: a mention on
+  an issue whose task has ended starts a follow-up (D4). The request is stripped when the prompt is rendered, so R22
+  stores the body as it came; a `@factory` anywhere else in the text stays.
+
   The issue is read from Linear when the task starts, not taken from the payload. Above 64 KiB of UTF-8 ([api](api.md)
   R5), the earlier spec is cut first, then the description, each with a line that says so.
 
@@ -371,8 +376,11 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
   `sweep_from`, ordered by `createdAt`, all pages, with `id`, `createdAt`, `signal`, `user`, the prompt's `body`, and
   `agentSession`'s `id`, `url`, `creator`, `appUser` and `issue` (`id`, `identifier`). Each whose session's `appUser` is
   `viewer` is stored as R6 stores it, nothing done on a conflict, and marked `sweep`, all of them in one transaction
-  after the last page, so that R7's order holds across pages. The worker handles them like any other, so a session with
-  such a prompt and no task gets one this way.
+  after the last page, so that R7's order holds across pages. `orderBy: createdAt` returns the newest first, so the
+  sweep sorts them oldest first by `(createdAt, id)` before it stores them. A prompt Linear holds (O5: `queued`, no
+  `sentAt`) is among them, since the filter is on `type` and `createdAt` alone, and nothing in the adapter leaves it
+  out: D5's note depends on it. The worker handles them like any other, so a session with such a prompt and no task
+  gets one this way.
 - **R36** After a complete sweep `sweep_from` becomes the sweep's start less 10 minutes, never before the first start; a
   failed one leaves it. The overlap costs nothing: R6's key drops what is stored already.
 - **R37** At the first start, with no record of one, the first start and `sweep_from` are set to now, so nothing from
@@ -526,7 +534,10 @@ against the in-memory record in CI and against Postgres in I1.
   task's end and before that end was posted, for a `done`, a `failed` and a `cancelled` task, the next pass then posting
   it; a repeated question that moved no `status_seq`, reaching the chat through R18a's reset; a note's type for each
   task state; a reply for each task state, a 422, a `done`, `failed` or `cancelled` task's going to R20; D6's refusal in
-  a new session and in an old one, D4 after it, a new session on an ended task; a mention with no task.
+  a new session and in an old one, D4 after it, a new session on an ended task; a mention with no task. Of these, what
+  the pass posts (R18a's "the next pass then posting it", the repeated question reaching the chat through R18a's
+  reset, and the end a pass posts after a stop) is tested in the MR that builds the pass; the MR that builds the rules
+  for prompts tests what comes before it: the link's `seen_seq` back to −1, and a stop `forwarded` with no post.
 - **A4** R21 to R23: the request, from the starting prompt and from R22's store; the repo from one label, in any case,
   from none, two and an unknown name, from R17, and the newest task's; the options; the follow-up's prompt with the spec
   and the MR, and after a task with no spec, carrying the issue's newest spec and its MRs; the 64 KiB cut; a 4xx; the
