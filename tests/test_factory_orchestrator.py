@@ -106,7 +106,13 @@ async def test_a_reply_for_each_task_state(world: World, state: str, job_state: 
         await tx.update_job(job.id, state=job_state, reported_session_id=job.session_id)
         await tx.update_task(task_id, state=state, question='?' if state == 'waiting' else None)
     world.publisher.events.clear()
-    message_id, _ = await world.reply(task_id)
+    reply = message_row(task_id, world.clock(), kind='reply', text='And now?')
+    async with world.store.transaction() as tx:
+        await tx.insert_message(reply)
+    command = c.UserMessage(**world.cmd(task_id), user_message_id=reply.id)
+    await world.command(command)
+    assert await world.effect(command) == effect  # A1, R8: the effect in `received`
+    message_id = reply.id
     jobs = await world.jobs(task_id)
     async with world.store.transaction() as tx:
         message = await tx.get_message(message_id)
@@ -145,6 +151,59 @@ async def test_an_approval_of_a_running_task_is_refused(world: World) -> None:
     assert world.router.calls() == []
 
 
+@pytest.mark.parametrize(
+    ('state', 'job_state'), [('done', 'finished'), ('failed', 'failed'), ('cancelled', 'finished')]
+)
+async def test_an_approval_of_an_ended_task_is_refused(world: World, state: str, job_state: str) -> None:
+    """A1, R9, R6a: an approval to a `done`, `failed` or `cancelled` task is refused, even when the task's newest
+    question names a job; its message is marked refused, and nothing else changes."""
+    task_id, job = await world.submit()
+    question = message_row(
+        task_id, world.clock(), kind='question', text='Approve?', source='factory', approves_job_id=job.id
+    )
+    async with world.store.transaction() as tx:
+        await tx.update_job(job.id, state=job_state, ended_at=world.clock(), reported_session_id=job.session_id)
+        await tx.update_task(task_id, state=state, ended_at=world.clock())
+        await tx.insert_message(question)
+    message = message_row(task_id, world.clock(), kind='approval', approved=True)
+    async with world.store.transaction() as tx:
+        await tx.insert_message(message)
+    before, job_before = await world.task(task_id), await world.job(job.id)
+    world.publisher.events.clear()
+    approval = c.Approval(**world.cmd(task_id), user_message_id=message.id, approved=True)
+    log = await world.command(approval)
+    assert await world.effect(approval) == 'refused'
+    assert (await world.messages(task_id))[-1].refused is True
+    assert await world.task(task_id) == before
+    assert await world.job(job.id) == job_before
+    assert world.status_events(task_id) == []
+    assert log == ['commit', 'ack']
+    assert world.router.calls() == []
+
+
+@pytest.mark.parametrize('state', ['waiting', 'done', 'failed'])
+async def test_task_created_for_a_task_that_isnt_running_is_refused(world: World, state: str) -> None:
+    """A1, R7, R6a: a `task_created` for a task without a job that isn't `running` is refused, its prompt message
+    marked refused, and no job starts (a cancelled one: test_task_created_twice_or_after_a_cancel_is_refused)."""
+    fields: dict[str, Any] = {'state': state}
+    if state == 'waiting':
+        fields['question'] = '?'
+    else:
+        fields['ended_at'] = world.clock()
+    task_id = await world.new_task(**fields)
+    before = await world.task(task_id)
+    command = c.TaskCreated(**world.cmd(task_id))
+    log = await world.command(command)
+    assert await world.effect(command) == 'refused'
+    assert await world.jobs(task_id) == []
+    [prompt] = await world.messages(task_id)
+    assert (prompt.kind, prompt.refused) == ('prompt', True)
+    assert await world.task(task_id) == before
+    assert world.publisher.jobs == []
+    assert world.status_events(task_id) == []
+    assert log == ['commit', 'ack']
+
+
 async def test_a_cancel_ends_the_task_and_leaves_its_job(world: World) -> None:
     task_id, job = await world.submit()
     await world.result(world.started(job))
@@ -165,6 +224,71 @@ async def test_a_cancel_ends_the_task_and_leaves_its_job(world: World) -> None:
     await world.command(again)
     assert await world.effect(again) == 'refused'
     assert await world.messages(task_id) == messages_before
+
+
+@pytest.mark.parametrize(
+    ('state', 'job_state', 'due', 'effect'),
+    [
+        pytest.param('running', 'queued', False, 'applied', id='running-queued'),
+        pytest.param('running', 'running', False, 'applied', id='running-running'),
+        pytest.param('running', 'finished', True, 'applied', id='running-due'),
+        pytest.param('waiting', 'finished', False, 'applied', id='waiting'),
+        pytest.param('done', 'finished', False, 'applied', id='done'),
+        pytest.param('failed', 'failed', False, 'applied', id='failed'),
+        pytest.param('cancelled', 'finished', False, 'refused', id='cancelled'),
+    ],
+)
+async def test_a_cancel_for_each_task_state(world: World, state: str, job_state: str, due: bool, effect: str) -> None:
+    """A1, R10 (store R6): a cancel of a task not yet cancelled makes it `cancelled` and ends it at the cancel's time,
+    its question (store R6: only while it waits) and its decision due cleared, with one `TaskStatus` that takes the old
+    `status_seq`; its job's row stays as it is and nothing is published. A `done` or `failed` task ends again at the
+    cancel: its earlier `ended_at` is replaced (orchestrator R10, api R11, and linear R28's end key, which a new
+    `ended_at` lets the chat post again). A cancelled task refuses it: nothing changes, and no message is marked
+    (R6a)."""
+    task_id, job = await world.submit()
+    at = world.clock()
+    job_fields: dict[str, Any] = {'state': job_state}
+    if job_state != 'queued':
+        job_fields |= {'started_at': at, 'worker': 'w1', 'heartbeat_s': HB, 'lease_until': at + LEASE}
+    if job_state == 'finished':
+        job_fields |= {'ended_at': world.clock(), 'result': {'answer': 'heron'}, 'reported_session_id': job.session_id}
+    elif job_state == 'failed':
+        job_fields |= {'ended_at': world.clock(), 'failure_reason': 'claude_error', 'failure_detail': 'it broke'}
+    task_fields: dict[str, Any] = {'state': state}
+    if state == 'waiting':
+        task_fields['question'] = '?'
+    if state in ('done', 'failed', 'cancelled'):
+        task_fields['ended_at'] = world.clock()  # the earlier end
+    if due:
+        trigger = {'kind': 'result', 'received_id': str(uuid4()), 'job_id': str(job.id), 'attempt': 1}
+        task_fields |= {'decision_due_at': world.clock(), 'decision_trigger': trigger}
+    async with world.store.transaction() as tx:
+        await tx.update_job(job.id, **job_fields)
+        await tx.update_task(task_id, **task_fields)
+    world.clock.advance(60)
+    before, job_before, messages = await world.task(task_id), await world.job(job.id), await world.messages(task_id)
+    published = len(world.publisher.jobs)
+    world.publisher.events.clear()
+    start = world.clock.at
+    cancel = c.Cancel(**world.cmd(task_id), reason='not needed')
+    log = await world.command(cancel)
+    assert await world.effect(cancel) == effect
+    assert await world.job(job.id) == job_before  # R10: the job's row stays as it is
+    assert len(world.publisher.jobs) == published
+    assert await world.messages(task_id) == messages  # the orchestrator marks no message for a cancel (R6a)
+    task = await world.task(task_id)
+    if effect == 'refused':
+        assert task == before
+        assert world.status_events(task_id) == []
+        assert log == ['commit', 'ack']
+        return
+    assert (task.state, task.question, task.decision_due_at, task.decision_trigger) == ('cancelled', None, None, None)
+    assert task.ended_at is not None
+    assert start < task.ended_at <= world.clock.at  # the cancel's time
+    if before.ended_at is not None:
+        assert before.ended_at < task.ended_at  # orchestrator R10, api R11, linear R28: the earlier end replaced
+    assert task.status_seq == before.status_seq + 1
+    assert world.status_events(task_id) == [('task_status', before.status_seq, 'cancelled')]
 
 
 async def test_a_failure_with_the_reason_cancelled_is_taken_like_any_other(world: World) -> None:
@@ -262,7 +386,38 @@ async def test_messages_that_change_nothing(world: World) -> None:
     assert await world.effect(again) == 'after_end'  # R17: no second run
 
 
+@pytest.mark.parametrize('end', ['finished', 'failed'])
+async def test_a_final_message_of_a_queued_job_and_a_started_after_it(world: World, end: str) -> None:
+    """A2, R15, R16: a `finished` or `failed` of a job that is still `queued` ends it, its start never recorded; a
+    first `started` after that came late (R12): `after_end`, no `JobStatus`, and the job as it was but for the time of
+    its attempt's last message (R14)."""
+    task_id, job = await world.submit()
+    final = world.finished(job) if end == 'finished' else world.failed(job)
+    await world.result(final)
+    assert await world.effect(final) == 'applied'
+    before = await world.job(job.id)
+    assert (before.state, before.started_at, before.worker, before.ended_at is not None) == (end, None, None, True)
+    if end == 'finished':
+        assert before.result == {'answer': 'heron'}
+    else:
+        assert (before.failure_reason, before.failure_detail) == ('claude_error', 'it broke')
+    assert before.last_message_at is not None
+    world.publisher.events.clear()
+    published = len(world.publisher.jobs)
+    world.clock.advance(1)
+    started = world.started(job)
+    await world.result(started)
+    assert await world.effect(started) == 'after_end'
+    assert world.status_events(task_id) == []
+    assert len(world.publisher.jobs) == published
+    after = await world.job(job.id)
+    assert after.model_copy(update={'last_message_at': None}) == before.model_copy(update={'last_message_at': None})
+    assert after.last_message_at is not None
+    assert after.last_message_at > before.last_message_at
+
+
 async def test_a_repeat_by_id_changes_nothing(world: World) -> None:
+    """R4, contracts R10: a message takes effect once; a repeat of its ID changes nothing and is acknowledged."""
     task_id, job = await world.submit()
     started = world.started(job)
     await world.result(started)

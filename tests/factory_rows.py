@@ -92,7 +92,7 @@ def session_job(
 
 
 # orchestrator D30: playbooks I2 (task 8f5d10db), shape 1 to report: each job's template, the job whose session it
-# resumes (its index; none for a new session), the total its `finished` reported, and its own cost (R18)
+# resumes (its index; none for a new session), the total its `finished` reported, and its own cost (orchestrator R18)
 I2_JOBS: tuple[tuple[str, int | None, float, float], ...] = (
     ('shape', None, 0.7318011999999999, 0.7318012),
     ('shape', 0, 0.8500584, 0.1182572),
@@ -111,8 +111,8 @@ I2_OWN = 14.37295827  # what they cost
 
 
 def i2_rows(task_id: UUID, start: datetime, **fields: Any) -> list[JobRow]:
-    """I2's jobs as rows of one task, created a second apart, each with its session: a new one, or its resumed job's
-    (and so, down the chain, the session the first of them wrote)."""
+    """playbooks I2's jobs as rows of one task, created a second apart, each with its session: a new one, or its
+    resumed job's (and so, down the chain, the session the first of them wrote)."""
     rows: list[JobRow] = []
     for i, (template, resumes, _, _) in enumerate(I2_JOBS):
         at = start + timedelta(seconds=i)

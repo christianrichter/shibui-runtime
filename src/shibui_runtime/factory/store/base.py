@@ -248,7 +248,8 @@ class Tx(Protocol):
         ...
 
     async def silent_second_runs(self, now: datetime) -> list[JobRow]:
-        """R19b's selection: of those, the ones whose attempt's last message is older than 5 × `heartbeat_s`."""
+        """Orchestrator R19b's selection: of those, the ones whose attempt's last message is older than
+        5 × `heartbeat_s`."""
         ...
 
     async def latest_session_job(self, task_id: UUID) -> JobRow | None:

@@ -193,6 +193,7 @@ def test_events_by_kind() -> None:
 
 
 def test_tool_input_preview_is_capped() -> None:
+    """R18: a `tool_use` carries the tool's input cut at 2,000 characters."""
     with pytest.raises(ValidationError):
         c.ToolUse(
             task_id=uuid4(), job_id=uuid4(), attempt=1, seq=0, sent_at=NOW, name='Write', input_preview='x' * 2001
@@ -213,6 +214,14 @@ def test_commands_by_type() -> None:
 
 
 def test_broker_names() -> None:
+    """A1, R1: the names of contracts.md's table, as literals, and the functions that build the others."""
+    assert (c.COMMANDS_QUEUE, c.RESULTS_QUEUE, c.RESULTS_EXCHANGE, c.EVENTS_EXCHANGE) == (
+        'factory.commands',
+        'factory.results',
+        'factory.results-in',
+        'factory.events',
+    )
+    assert (c.DEAD_LETTER_EXCHANGE, c.DEAD_LETTER_QUEUE) == ('factory.dlx', 'factory.dead-letters')
     task = UUID('00000000-0000-4000-8000-000000000001')
     job_id = UUID('00000000-0000-4000-8000-000000000002')
     assert c.jobs_queue() == 'factory.jobs.default'
@@ -224,6 +233,7 @@ def test_broker_names() -> None:
 
 
 def test_s3_keys() -> None:
+    """R5: the keys `session_key`, `session_dir_prefix` and `artifact_key` build."""
     session = UUID('f4bef325-30b4-402f-a28c-fc4873cc3d03')
     task, job_id = uuid4(), uuid4()
     assert c.session_key(session) == f'sessions/{session}.jsonl'

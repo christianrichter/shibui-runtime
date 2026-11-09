@@ -71,7 +71,7 @@ def task_status_key(task_id: UUID) -> str:
     return f'task.{task_id}.status'
 
 
-# --- S3 keys, in the bucket named by FACTORY_S3_BUCKET. ---
+# --- S3 keys, in the bucket named by FACTORY_S3_BUCKET (contracts R5). ---
 
 
 def session_key(session_id: UUID) -> str:
@@ -324,6 +324,7 @@ class TextDelta(_JobEvent):
 class ToolUse(_JobEvent):
     kind: Literal['tool_use'] = 'tool_use'
     name: str
+    # contracts R18: the cut the worker makes (worker/stream.py's TOOL_INPUT_PREVIEW)
     input_preview: str = Field(max_length=2000, description="The tool's input as JSON, cut at 2,000 characters.")
 
 

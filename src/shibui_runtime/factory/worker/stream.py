@@ -19,7 +19,7 @@ from shibui_runtime.factory.worker.config import redact
 log = logging.getLogger(__name__)
 
 MAX_LINE_BYTES = 10 * 1024 * 1024
-TOOL_INPUT_PREVIEW = 2000
+TOOL_INPUT_PREVIEW = 2000  # contracts R18: the tool's input as JSON, cut at 2,000 characters
 STRUCTURED_OUTPUT_TOOL = 'StructuredOutput'
 MAX_WARNINGS = 20
 CHUNK = 64 * 1024
@@ -313,5 +313,5 @@ class StreamParser:
                 continue
             if tool_use_id:
                 self._seen_tool_uses.add(str(tool_use_id))
-            preview = json.dumps(block.get('input'), ensure_ascii=False)[:TOOL_INPUT_PREVIEW]
+            preview = json.dumps(block.get('input'), ensure_ascii=False)[:TOOL_INPUT_PREVIEW]  # contracts R18
             await self.emit('tool_use', {'name': name, 'input_preview': preview})

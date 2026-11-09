@@ -71,7 +71,7 @@ def now() -> datetime:
 
 
 def amqp_message(message: BaseModel, *, persistent: bool, user_id: str | None = None) -> aio_pika.Message:
-    """Contracts R6 and R7: JSON in UTF-8 with the properties of `amqp_properties()`; `user_id` for R4a."""
+    """Contracts R6 and R7: JSON in UTF-8 with the properties of `amqp_properties()`; `user_id` for contracts R4a."""
     props = c.amqp_properties(message)
     return aio_pika.Message(
         body=message.model_dump_json().encode(),

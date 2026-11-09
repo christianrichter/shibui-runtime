@@ -289,6 +289,8 @@ async def test_a_job_without_credentials(tmp_path: Path) -> None:
     runner = FakeRunner(files={f'{SHA}:rules/SHARED.md': SHARED})
     code, _, s3, runner = await run(tmp_path, spec, runner=runner, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
+    # A12, R31: the workspace file as with the credentials, the factory's file and then the shared text
+    assert (tmp_path / 'work' / 'shibui' / 'CLAUDE.md').read_text() == WORKSPACE_TEXT.rstrip() + '\n\n' + SHARED
     commands = runner.commands()
     clone = commands[0]
     assert clone[:3] == ['git', 'clone', '--no-checkout']  # a full clone: no --filter

@@ -207,6 +207,40 @@ async def test_an_unconfirmed_final_message_exits_4(tmp_path: Path, monkeypatch:
     assert broker.log.count('unconfirmed finished') > 1  # R21: retried until the deadline
 
 
+async def test_heartbeats_go_on_until_the_final_message_is_confirmed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """contracts A2, R12 (R8, R21): the final message's confirm comes 2.5 s after its first try; the heartbeats, every
+    second, go on until it comes, and none goes out after it."""
+    monkeypatch.setattr(job_module, 'FINAL_PUBLISH_S', 30.0)  # well above the wait
+    first: list[float] = []
+
+    def late_finished(message: Any) -> bool:
+        if message.type != 'finished':
+            return False
+        if not first:
+            first.append(time.monotonic())
+        return time.monotonic() - first[0] < 2.5
+
+    spec = job_spec()
+    code, broker, _, _ = await run(
+        tmp_path,
+        spec,
+        broker=FakeBroker(fail=late_finished),
+        cfg=config(heartbeat_s=1),
+        lines=success(spec['session']['session_id']),
+    )
+    assert code == EXIT_FINISHED
+    [finished_at] = [t for t, kind in broker.result_times if kind == 'finished']
+    assert finished_at - first[0] >= 2.5
+    beats = [t for t, kind in broker.result_times if kind == 'heartbeat']
+    assert [t for t in beats if first[0] < t < finished_at]
+    assert [t for t in beats if t > finished_at] == []
+    tried, confirmed = broker.log.index('unconfirmed finished'), broker.log.index('confirmed finished')
+    assert 'confirmed heartbeat' in broker.log[tried:confirmed]
+    assert 'confirmed heartbeat' not in broker.log[confirmed:]
+
+
 async def test_empty_queue_exits_0(tmp_path: Path) -> None:
     broker = FakeBroker()
     worker = Worker(config(), broker, Storage(FakeS3(), 'b'), claude_version='2.1.316', paths=paths(tmp_path))
@@ -591,7 +625,7 @@ async def test_a_missing_transcript_fails_with_session_restore(tmp_path: Path) -
 
 
 async def test_another_storage_error_of_the_restore_fails_with_setup(tmp_path: Path) -> None:
-    """orchestrator R8a (A6): only a missing transcript is `session_restore`; any other storage error is `setup`."""
+    """orchestrator R8a and A6: only a missing transcript is `session_restore`; any other storage error is `setup`."""
     source = uuid4()
     s3 = FakeS3({c.session_key(source): b'{"type":"user"}\n'})
     s3.failing_downloads.add(c.session_key(source))

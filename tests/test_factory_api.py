@@ -235,6 +235,7 @@ async def test_a_timeout_of_three_hours_is_taken(api: Api) -> None:
         ('running', [{'state': 'queued'}], 409),
         ('cancelled', [{'state': 'finished'}], 409),
         ('done', [{'state': 'finished'}, {'state': 'queued'}], 409),
+        ('done', [{'state': 'finished'}, {'state': 'running'}], 409),  # A2, R9: a running job, as a queued one
         ('waiting', [{'state': 'finished', 'second_worker': 'w2'}], 409),
         ('waiting', [{'state': 'finished', 'second_worker': 'w2', 'second_run_ended': True}], 202),
     ],
@@ -269,7 +270,10 @@ async def test_a_reply_that_makes_a_spec_above_1_mib_gives_422(api: Api) -> None
     assert 'above 1 MiB' in response.json()['detail']
 
 
-@pytest.mark.parametrize(('state', 'status'), [('running', 202), ('waiting', 202), ('done', 202), ('cancelled', 409)])
+@pytest.mark.parametrize(
+    ('state', 'status'),
+    [('running', 202), ('waiting', 202), ('done', 202), ('failed', 202), ('cancelled', 409)],  # A2, R11
+)
 async def test_cancels_for_each_task_state(api: Api, state: str, status: int) -> None:
     task_id = await api.task(state=state)
     cancel = await api.client.post(f'/tasks/{task_id}/cancel', json={'reason': 'not needed'})
@@ -425,7 +429,7 @@ async def wait_for(condition: Any, timeout_s: float = 3.0) -> None:
     raise AssertionError('the condition did not hold in time')
 
 
-async def test_two_streams_of_one_task(api: Api) -> None:
+async def test_two_streams_of_one_task(api: Api, caplog: pytest.LogCaptureFixture) -> None:
     task_id = await api.task(status_seq=3)
     api.log.clear()
     async with serve(api.app) as base, httpx.AsyncClient(base_url=base, timeout=5) as client:
@@ -447,6 +451,12 @@ async def test_two_streams_of_one_task(api: Api) -> None:
                 api.hub.dispatch(task_status(task_id, 2), 'factory-worker')  # another sender, dropped
                 api.hub.dispatch(job_status(task_id, 2), 'factory-worker')
                 api.hub.dispatch(task_status(task_id, 3), c.ORCHESTRATOR_USER)
+                dropped = [r.getMessage() for r in caplog.records if 'not the orchestrator' in r.getMessage()]
+                assert dropped == [  # contracts A1, R4a: each dropped status logged, with its sender
+                    'a task_status from None, not the orchestrator, is dropped',
+                    "a task_status from 'factory-worker', not the orchestrator, is dropped",
+                    "a job_status from 'factory-worker', not the orchestrator, is dropped",
+                ]
                 for events in (one, two):
                     kind, data = await events.next()
                     assert (kind, json.loads(data)['text']) == ('text', 'hi')
@@ -476,8 +486,8 @@ async def test_a_state_shows_the_timeline(api: Api) -> None:
 
 
 async def test_no_replay_no_ids_and_last_event_id_ignored(api: Api) -> None:
-    """R16: a reconnecting client's `Last-Event-ID` changes nothing (a new `state`, then the live stream), and no
-    event carries an `id:`."""
+    """R16, contracts R17: a reconnecting client's `Last-Event-ID` changes nothing (a new `state`, then the live
+    stream), and no event carries an `id:`: events are never stored."""
     task_id = await api.task(status_seq=3)
     async with serve(api.app) as base, httpx.AsyncClient(base_url=base, timeout=5) as client:
         headers = {'Last-Event-ID': '2'}
@@ -682,8 +692,8 @@ def test_the_api_and_the_orchestrator_services() -> None:
 
 def test_the_orchestrators_m3_part_of_compose() -> None:
     """orchestrator R23, D19, D20: `init: true`; the checkout's `.env.docker` mounted read-only at its host path, which
-    FACTORY_ENV_FILE names (R40), and no env_file; FACTORY_LINEAR_KEYS=GAM; FACTORY_WORKSPACE_RULES the shared file
-    of Christian's split of shibuihq's WORKSPACE.md, WORKSPACE_SHARED.md."""
+    FACTORY_ENV_FILE names (orchestrator R40), and no env_file; FACTORY_LINEAR_KEYS=GAM; FACTORY_WORKSPACE_RULES the
+    shared file of Christian's split of shibuihq's WORKSPACE.md, WORKSPACE_SHARED.md."""
     service = compose()['services']['orchestrator']
     assert service['init'] is True
     assert 'env_file' not in service
@@ -804,8 +814,10 @@ async def test_an_approval_of_a_question_that_names_a_job(api: Api) -> None:
     [
         ('running', [], True, 'is running: an approval answers a question it waits on'),
         ('done', [], True, 'is done'),
+        ('failed', [], True, 'is failed: an approval answers a question it waits on'),  # A7, R10
         ('cancelled', [], True, 'is cancelled'),
         ('waiting', [{'state': 'queued'}], True, 'is queued or running'),
+        ('waiting', [{'state': 'running'}], True, 'is queued or running'),  # A7, R10: `running` too
         ('waiting', [{'state': 'finished', 'second_worker': 'w2'}], True, 'second run'),
         ('waiting', [], False, 'names no job to approve: reply to it instead'),
     ],

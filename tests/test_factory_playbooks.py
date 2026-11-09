@@ -194,6 +194,11 @@ REFUSALS: list[tuple[str, str, Any]] = [
         'session.Resume.on: List should have at least 1 item',
         lambda f: {'two.md': front(f['two.md'], session='{resume: [one], on: []}')},
     ),
+    (  # playbooks A1, R5: `on` a list, not one trigger
+        'two.md',
+        'session.Resume.on: Input should be a valid list',
+        lambda f: {'two.md': front(f['two.md'], session='{resume: [one], on: reply}')},
+    ),
     (
         'two.md',
         '`on` names reply twice',
@@ -1835,6 +1840,7 @@ def test_the_report_reads_the_heads_pipeline_once(books: dict[str, Playbook]) ->
         'with exactly the one command below',
         "Don't change the MR otherwise, and post nothing else.",
         'Set `posted` to whether `glab mr note create` succeeded',
+        "`note` to the text you posted (or, when it failed, the note and the command's error)",  # A4, D30
         'and `pipeline` as step 1 says.',
         'This is the last step: the command and the note below are its own.',
     ):
@@ -1859,6 +1865,10 @@ def test_the_report_without_a_head_runs_no_command(books: dict[str, Playbook]) -
     assert_report_posts_its_file(prompt, branch)
     assert f"\n```\nglab mr note create {branch} < {NOTE_FILE}\n```\n\nDon't change the MR otherwise" in prompt
     assert 'Set `posted` to whether `glab mr note create` succeeded' in flat(prompt)
+    assert (  # A4, D30: what `note` holds
+        'Set `posted` to whether `glab mr note create` succeeded, and `note` to the text you posted (or, when it '
+        "failed, the note and the command's error)."
+    ) in flat(prompt)
     assert 'Set `pipeline` to `none`, and run no other command: no implement or fix job reported a head' in flat(prompt)
     note = prompt.split("## The factory's report\n\n", 1)[1].splitlines()
     assert note[1:3] == ['', 'Pipeline: not read, since no implement or fix job reported a head.']
@@ -2150,6 +2160,7 @@ def test_the_github_report_reads_the_checks_once(books: dict[str, Playbook]) -> 
         'with exactly the one command below',
         "Don't change the MR otherwise, and post nothing else.",
         'Set `posted` to whether `gh pr comment` succeeded',
+        "`note` to the text you posted (or, when it failed, the note and the command's error)",  # A4, D30
         'and `pipeline` as step 1 says.',
         'This is the last step: the command and the note below are its own.',
     ):
@@ -2172,6 +2183,10 @@ def test_the_github_report_without_a_head_runs_no_command(books: dict[str, Playb
     assert_github_report_posts_its_file(prompt, branch)
     assert f"\n```\n{GITHUB_POSTING.format(branch=branch)}\n```\n\nDon't change the MR otherwise" in prompt
     assert 'Set `posted` to whether `gh pr comment` succeeded' in flat(prompt)
+    assert (  # A4, D30: what `note` holds
+        'Set `posted` to whether `gh pr comment` succeeded, and `note` to the text you posted (or, when it failed, '
+        "the note and the command's error)."
+    ) in flat(prompt)
     assert 'Set `pipeline` to `none`, and run no other command: no implement or fix job reported a head' in flat(prompt)
     note = prompt.split("## The factory's report\n\n", 1)[1].splitlines()
     assert note[1:3] == ['', 'Pipeline: not read, since no implement or fix job reported a head.']
@@ -2253,6 +2268,23 @@ def test_implement_and_fix_close_the_tasks_issue(books: dict[str, Playbook], rep
         assert not LINEAR_ID.search(plain[name]), (repo, name)  # without an issue, none is named
     for name in sorted(set(plain) - set(MR_CASES)):
         assert closing[name] == plain[name], (repo, name)
+
+
+@pytest.mark.parametrize('repo', ['runtime', 'shibuihq'])
+def test_every_template_has_a_prompt_case(books: dict[str, Playbook], repo: str) -> None:
+    """playbooks D34, linear R43: every template of every playbook in `playbooks/` but `job` (which runs its task's
+    template unrendered) has a case in `prompt_cases`, keyed `<playbook>/<template>` or
+    `<playbook>/<template>-<variant>`, so that linear R43's check that every other prompt renders unchanged with an
+    issue covers each template."""
+    cases = set(prompt_cases(books, repo))
+    missing = [
+        f'{name}/{template}'
+        for name, book in sorted(books.items())
+        if name != 'job'
+        for template in sorted(book.templates)
+        if not any(key == f'{name}/{template}' or key.startswith(f'{name}/{template}-') for key in cases)
+    ]
+    assert missing == [], repo
 
 
 def test_rule_1_spares_the_tasks_own_issue(books: dict[str, Playbook]) -> None:
