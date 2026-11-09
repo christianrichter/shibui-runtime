@@ -7,6 +7,7 @@ in test_factory_linear_follow.py; here a stop is `forwarded` with no post, and R
 
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncIterator
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -17,8 +18,10 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
+import httpx
 import pytest
 
+from shibui_runtime.factory.linear.client import GRAPHQL_URL
 from shibui_runtime.factory.linear.follow import DECIDING
 from shibui_runtime.factory.linear.posts import end_key
 from shibui_runtime.factory.linear.posts import question_key
@@ -33,6 +36,7 @@ from shibui_runtime.factory.linear.prompts import NOTHING_RUNNING
 from shibui_runtime.factory.linear.prompts import NOTHING_TO_APPROVE
 from shibui_runtime.factory.linear.prompts import OWNER_ONLY
 from shibui_runtime.factory.linear.prompts import WHICH_REPO
+from shibui_runtime.factory.linear.record.memory import MemoryLinearTx
 from shibui_runtime.factory.linear.webhook import prompt_of
 from shibui_runtime.factory.linear.worker import Worker
 from tests.factory_linear import HELD_REPLY
@@ -45,6 +49,7 @@ from tests.factory_linear import START
 from tests.factory_linear import STOP
 from tests.factory_linear import World
 from tests.factory_linear import api_answer
+from tests.factory_linear import api_dropped
 from tests.factory_linear import api_read_timeout
 from tests.factory_linear import api_refused
 from tests.factory_linear import graphql_error
@@ -714,6 +719,7 @@ async def test_a_4xx_on_post_tasks_is_an_error_activity_and_refused(world: World
     assert world.outcome(prompt.id) == 'refused'
     assert world.posts() == ['error: The factory refused the task: the prompt is above 64 KiB of UTF-8']
     assert world.api.ops() == ['submit']
+    session_waits(world, False)  # R21: a session that never waited for a repo, so nothing was dropped
 
 
 async def test_a_request_above_64_kib_is_refused_by_the_api(world: World) -> None:
@@ -724,6 +730,135 @@ async def test_a_request_above_64_kib_is_refused_by_the_api(world: World) -> Non
     await worker.round()
     assert world.outcome(prompt.id) == 'refused'
     assert world.posts() == ['error: The factory refused the task: the prompt is above 64 KiB of UTF-8']
+    session_waits(world, False)  # R21: a session that never waited for a repo, so nothing was dropped
+
+
+# --- R21: a refused start while the session waits for a repo (R22) ---
+
+BIG = 'x' * (64 * 1024 + 1)  # a request the API refuses: the task's prompt above 64 KiB of UTF-8 (api R5)
+DROPPED = (
+    'error: The factory refused the task: the prompt is above 64 KiB of UTF-8 The request is dropped; send a new one.'
+)
+
+
+async def waits_for_a_repo(w: World, request: str) -> Worker:
+    """R22: an issue with no `repo:` label, and a first prompt whose request the session stores while it waits."""
+    w.issues[ISSUE] = issue_node(labels=())
+    worker = await w.started()
+    first = w.prompt(request)
+    await worker.round()
+    assert w.outcome(first.id) == 'noted'
+    assert w.posts() == [RECEIVED, f'elicitation[select]: {WHICH_REPO}']
+    session_waits(w, True, request)
+    return worker
+
+
+async def test_a_refused_start_ends_the_wait_for_a_repo(world: World) -> None:
+    """R21, R17, R22, A4: a click on a repo sends the stored request, which the API refuses with a 422: the wait ends
+    and the request goes, and the `error` activity says so. A new message, the old button's value again, is then a
+    new request: no second `POST /tasks`, and R22 stores it and asks for the repo again."""
+    worker = await waits_for_a_repo(world, BIG)
+    click = world.prompt('runtime')
+    await worker.round()
+    assert world.outcome(click.id) == 'refused'
+    assert world.posts()[-1] == DROPPED
+    session_waits(world, False)
+    again = world.prompt('runtime')
+    await worker.round()
+    assert world.outcome(again.id) == 'noted'
+    assert world.api.ops() == ['submit']
+    session_waits(world, True, 'runtime')
+    assert world.posts()[2:] == [DROPPED, f'elicitation[select]: {WHICH_REPO}']
+
+
+@pytest.mark.parametrize('failure', [api_read_timeout(), api_dropped()], ids=['read-timeout', 'dropped'])
+async def test_a_start_that_may_have_landed_keeps_the_wait_and_the_click_sends_it_again(
+    world: World, failure: Any
+) -> None:
+    """R21, R10, R17, A4: a `POST /tasks` that may have landed gets R10's note and is `refused`, and the wait and the
+    request stay; the next click on the repo sends the same request again."""
+    worker = await waits_for_a_repo(world, 'Fix it')
+    world.api.fail('submit', failure)
+    click = world.prompt('runtime')
+    await worker.round()
+    assert world.outcome(click.id) == 'refused'
+    assert world.posts()[-1] == f'elicitation: {MAY_NOT_HAVE_GONE_THROUGH}'
+    session_waits(world, True, 'Fix it')
+    again = world.prompt('runtime')
+    await worker.round()
+    assert world.outcome(again.id) == 'started'
+    first, second = world.api.bodies('submit')
+    assert first['prompt'] == second['prompt']
+    assert '\nFix it\n' in first['prompt']
+    session_waits(world, False)
+
+
+def fail_after_the_post(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The record goes away once Linear took the refusal's `error` activity, before the post and the outcome are
+    written."""
+    handler = w.linear.handler
+    tripped: list[bool] = []
+
+    def took(request: httpx.Request) -> httpx.Response:
+        response = handler(request)
+        if not tripped and str(request.url) == GRAPHQL_URL:
+            payload = json.loads(request.content)
+            if payload['operationName'] == 'AgentActivityCreate':
+                if payload['variables']['input']['content']['type'] == 'error':
+                    tripped.append(True)
+                    w.record.unavailable = OSError('the database went away')
+        return response
+
+    monkeypatch.setattr(w.linear, 'handler', took)
+
+
+def fail_in_the_outcomes_transaction(name: str, refusal: Callable[..., bool]) -> Callable[..., None]:
+    """The record goes away in the transaction that writes the refusal's outcome, at `name`, the memory record's
+    method, so that the transaction commits nothing."""
+
+    def arm(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+        real = getattr(MemoryLinearTx, name)
+        tripped: list[bool] = []
+
+        async def wrapped(self: MemoryLinearTx, *args: Any) -> Any:
+            if not tripped and refusal(*args):
+                tripped.append(True)
+                w.record.unavailable = OSError('the database went away')
+            return await real(self, *args)
+
+        monkeypatch.setattr(MemoryLinearTx, name, wrapped)
+
+    return arm
+
+
+@pytest.mark.parametrize(
+    'arm',
+    [
+        fail_after_the_post,
+        fail_in_the_outcomes_transaction('finish_prompt', lambda prompt_id, outcome, *_: outcome == 'refused'),
+        fail_in_the_outcomes_transaction('set_waiting', lambda session_id, waits, *_: not waits),
+    ],
+    ids=['after-the-post', 'finish_prompt', 'set_waiting'],
+)
+async def test_a_failed_write_before_the_refusals_outcome_changes_neither(
+    world: World, monkeypatch: pytest.MonkeyPatch, arm: Callable[..., None]
+) -> None:
+    """R21, R10, A4: the record fails after the `error` activity went out, before the outcome is written or inside the
+    transaction that writes it: neither the outcome nor the wait changes. Once the record is back, a tick ends the
+    prompt `refused`, the wait gone and the request with it, without calling the API again, and the chat shows one
+    error."""
+    worker = await waits_for_a_repo(world, BIG)
+    arm(world, monkeypatch)
+    click = world.prompt('runtime')
+    await worker.guarded(worker.round, 'a round')
+    assert world.outcome(click.id) is None
+    session_waits(world, True, BIG)
+    world.record.unavailable = None
+    await worker.tick()
+    assert world.outcome(click.id) == 'refused'
+    session_waits(world, False)
+    assert world.api.ops() == ['submit']
+    assert [post for post in world.posts() if post.startswith('error:')] == [DROPPED]
 
 
 async def test_the_api_down_then_back_with_its_one_notice(world: World) -> None:

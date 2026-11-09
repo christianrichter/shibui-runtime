@@ -11,6 +11,8 @@ prompt and a pass never race for a session.
   **The sweep** (R35) at start and every FACTORY_LINEAR_SWEEP_S seconds.
 - **The checkpoint**: the pass and the sweep call it between any two calls; it runs a round when the worker was woken,
   so that a long catch-up doesn't hold back a first activity (R7).
+- **The count**: `rounds` counts every round the worker ran, however it came, so that the pass can tell that a round
+  ran during a task's turn and may have reset its `seen_seq` (R18a, R30).
 - **Failures**: a database failure (the store's `is_db_failure`, orchestrator D9) is logged, the loop waits 5 seconds
   and goes on; any other exception while handling a prompt is logged with its traceback, and the prompt counts as
   failed for now, so that a bug can't stop the loop.
@@ -26,10 +28,8 @@ from datetime import UTC
 from datetime import datetime
 
 from shibui_runtime.factory.client.api import ApiClient
-from shibui_runtime.factory.client.api import ApiUnavailableError
 from shibui_runtime.factory.linear.client import LinearClient
 from shibui_runtime.factory.linear.client import LinearGraphQLError
-from shibui_runtime.factory.linear.client import LinearUnavailableError
 from shibui_runtime.factory.linear.follow import Follow
 from shibui_runtime.factory.linear.posts import Poster
 from shibui_runtime.factory.linear.prompts import STOP
@@ -37,7 +37,7 @@ from shibui_runtime.factory.linear.prompts import Prompts
 from shibui_runtime.factory.linear.record import LinearPromptRow
 from shibui_runtime.factory.linear.record import LinearRecord
 from shibui_runtime.factory.linear.sweep import Sweep
-from shibui_runtime.factory.linear.timeline import FailsForNowError
+from shibui_runtime.factory.linear.timeline import FOR_NOW
 from shibui_runtime.factory.store.postgres import is_db_failure
 
 log = logging.getLogger(__name__)
@@ -45,9 +45,6 @@ log = logging.getLogger(__name__)
 POLL_S = 5.0  # R1: FACTORY_LINEAR_POLL_S
 SWEEP_S = 60.0  # R1, D5: FACTORY_LINEAR_SWEEP_S
 DB_RETRY_S = 5.0  # R8, orchestrator D9
-
-# R8: what fails for now, logged without a traceback; any other error is a bug's, logged with one
-_FOR_NOW = (FailsForNowError, LinearUnavailableError, ApiUnavailableError)
 
 
 def utcnow() -> datetime:
@@ -80,10 +77,11 @@ class Worker:
         self.sweep_s = sweep_s
         self.db_retry_s = db_retry_s
         self._follow = follow
+        self.rounds = 0  # the rounds run since the start, a failed one too (R30: a task's turn knows one ran meanwhile)
         self.poster = Poster(linear, record, now)
         self.sweep = Sweep(linear, record, now, self.wake)
         self.following = Follow(
-            poster=self.poster, api=api, record=record, now=now, checkpoint=self.checkpoint, woken=lambda: self.woken
+            poster=self.poster, api=api, record=record, now=now, checkpoint=self.checkpoint, rounds=lambda: self.rounds
         )
         self._woken = asyncio.Event()
         self._failed: set[str] = set()  # prompts that failed since the last tick (R8, in memory)
@@ -121,7 +119,9 @@ class Worker:
         return self._woken.is_set()
 
     async def round(self) -> None:
-        """R7, R8: the prompts not yet handled, oldest first; a database failure is raised (the loop waits)."""
+        """R7, R8: the prompts not yet handled, oldest first; a database failure is raised (the loop waits). Counted in
+        `rounds` before anything else, so that a round that fails partway counts too (R30)."""
+        self.rounds += 1
         self._woken.clear()
         async with self.record.transaction() as tx:
             prompts = await tx.unhandled_prompts()
@@ -136,10 +136,11 @@ class Worker:
                 held.add(prompt.session_id)
 
     async def _handle(self, prompt: LinearPromptRow) -> bool:
-        """Whether the prompt was handled; False when it failed for now."""
+        """Whether the prompt was handled; False when it failed for now. R8's errors (`FOR_NOW`) are logged without a
+        traceback; any other error is a bug's, logged with one."""
         try:
             await self.prompts.handle(prompt)
-        except _FOR_NOW as e:
+        except FOR_NOW as e:
             log.warning('prompt %s fails for now, again at the next tick: %s', prompt.id, e)
             return False
         except Exception as e:
@@ -183,7 +184,7 @@ class Worker:
             if is_db_failure(e):
                 log.error('%s: a database failure, the loop goes on in %.0f s: %r', what, self.db_retry_s, e)
                 await asyncio.sleep(self.db_retry_s)
-            elif isinstance(e, (*_FOR_NOW, LinearGraphQLError)):  # R8; R26 for the sweep's reads (R36: it fails)
+            elif isinstance(e, (*FOR_NOW, LinearGraphQLError)):  # R8; R26 for the sweep's reads (R36: it fails)
                 log.warning('%s fails for now: %s', what, e)
             else:
                 log.exception('%s failed', what)

@@ -21,65 +21,35 @@ from typing import Any
 from shibui_runtime.factory.linear.client import LinearClient
 from shibui_runtime.factory.linear.record import LinearPromptRow
 from shibui_runtime.factory.linear.record import LinearRecord
+from shibui_runtime.factory.linear.webhook import PromptPaths
+from shibui_runtime.factory.linear.webhook import get_path
+from shibui_runtime.factory.linear.webhook import prompt_row
 
 log = logging.getLogger(__name__)
 
 OVERLAP = timedelta(minutes=10)  # R36
 
-
-def _get(node: Any, *path: str) -> Any:
-    for name in path:
-        node = node.get(name) if isinstance(node, dict) else None
-    return node
-
-
-def _parse_time(value: Any) -> datetime | None:
-    if not isinstance(value, str):
-        return None
-    try:
-        parsed = datetime.fromisoformat(value)
-    except ValueError:
-        return None
-    return parsed if parsed.tzinfo is not None else None
+# R35: a node of `agentActivities`, R6's fields where the sweep's query has them
+SWEEP_PATHS = PromptPaths(
+    id='id',
+    created_at='createdAt',
+    user_id='user.id',
+    signal='signal',
+    body='content.body',
+    session_id='agentSession.id',
+    session_url='agentSession.url',
+    session_creator_id='agentSession.creator.id',
+    issue='agentSession.issue',
+)
 
 
 def node_row(node: dict[str, Any], arrived_at: datetime) -> LinearPromptRow | None:
-    """R35: a node mapped to R6's row, `came_by` sweep; None when it lacks a field R6 needs (logged by its ID)."""
-    created_at = _parse_time(node.get('createdAt'))
-    required = {
-        'id': node.get('id'),
-        'user.id': _get(node, 'user', 'id'),
-        'agentSession.id': _get(node, 'agentSession', 'id'),
-        'agentSession.creator.id': _get(node, 'agentSession', 'creator', 'id'),
-    }
-    missing = [name for name, value in required.items() if not isinstance(value, str) or not value]
-    if created_at is None:
-        missing.append('createdAt')
-    signal, body, url = node.get('signal'), _get(node, 'content', 'body'), _get(node, 'agentSession', 'url')
-    issue = _get(node, 'agentSession', 'issue')
-    issue_id, identifier = _get(issue, 'id'), _get(issue, 'identifier')
-    for name, value in (('signal', signal), ('content.body', body), ('agentSession.url', url)):
-        if value is not None and not isinstance(value, str):
-            missing.append(name)
-    if issue is not None and (not isinstance(issue_id, str) or not isinstance(identifier, str)):
-        missing.append('agentSession.issue')
-    if missing or created_at is None:
+    """R35: a node mapped to R6's row by R6's own rules (`webhook.prompt_row`), `came_by` sweep; None when it lacks a
+    field R6 needs (logged by its ID and the fields' paths)."""
+    row, missing = prompt_row(node, SWEEP_PATHS, came_by='sweep', arrived_at=arrived_at)
+    if row is None:
         log.warning('the sweep skips prompt %s: it lacks %s', node.get('id'), ', '.join(missing))
-        return None
-    return LinearPromptRow(
-        id=required['id'],
-        created_at=created_at,
-        user_id=required['user.id'],
-        signal=signal,
-        body=body or '',
-        session_id=required['agentSession.id'],
-        session_url=url,
-        session_creator_id=required['agentSession.creator.id'],
-        issue_id=issue_id if issue is not None else None,
-        issue_identifier=identifier if issue is not None else None,
-        came_by='sweep',
-        arrived_at=arrived_at,
-    )
+    return row
 
 
 class Sweep:
@@ -111,7 +81,7 @@ class Sweep:
             if not page.has_next:
                 break
             cursor = page.end_cursor
-        ours = [node for node in nodes if _get(node, 'agentSession', 'appUser', 'id') == viewer]  # R35, O2
+        ours = [node for node in nodes if get_path(node, 'agentSession.appUser.id') == viewer]  # R35, O2
         rows = [row for row in (node_row(node, start) for node in ours) if row is not None]
         rows.sort(key=lambda row: (row.created_at, row.id))  # Linear's newest first, stored oldest first (R7)
         stored = []
