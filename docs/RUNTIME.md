@@ -55,9 +55,11 @@ are in `.env.linear` (R46), not committed, mode 600, and outside the image (`.do
 Compose reads the file as the service's `env_file`, when it creates the container: after a change to the file, `docker
 compose -f docker/docker-compose.yml up -d linear` recreates it. Saving the app's webhook form can give the webhook a
 new signing secret (Nov 9 2026): copy it into `LINEAR_WEBHOOK_SECRET` and recreate the service, or every delivery gets
-401. A missing file fails `docker compose up`, and not the starter's `docker compose run factory-worker`, which leaves
-other services' env files unread (checked with a dry run, Compose 5.7.0). In a worktree, link it as `.env.docker` is
-linked: `ln -s /home/richter/work/shibui/runtime/.env.linear`.
+401. Linear doesn't retry a delivery refused with 401 (none came 6 hours later), so until then only the sweep brings the
+prompts in, within `FACTORY_LINEAR_SWEEP_S` (linear R35). A missing file fails `docker compose up`, and not the
+starter's `docker compose run factory-worker`, which leaves other services' env files unread (checked with a dry run,
+Compose 5.7.0). In a worktree, link it as `.env.docker` is linked:
+`ln -s /home/richter/work/shibui/runtime/.env.linear`.
 
 The setup from scratch (R47):
 
