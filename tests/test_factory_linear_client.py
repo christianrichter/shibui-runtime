@@ -11,8 +11,11 @@ import json
 import logging
 from collections.abc import AsyncIterator
 from collections.abc import Iterator
+from datetime import UTC
+from datetime import datetime
 from datetime import timedelta
-from pathlib import Path
+from datetime import timezone
+from typing import Any
 from urllib.parse import parse_qsl
 from uuid import UUID
 from uuid import uuid4
@@ -26,6 +29,7 @@ from shibui_runtime.factory.linear.client import TOKEN_URL
 from shibui_runtime.factory.linear.client import LinearClient
 from shibui_runtime.factory.linear.client import LinearGraphQLError
 from shibui_runtime.factory.linear.client import LinearIdConflictError
+from shibui_runtime.factory.linear.client import LinearIssue
 from shibui_runtime.factory.linear.client import LinearUnavailableError
 from shibui_runtime.factory.linear.client import is_id_conflict
 from shibui_runtime.factory.linear.client import operation_name
@@ -33,8 +37,11 @@ from shibui_runtime.factory.linear.posts import HOLD_S
 from shibui_runtime.factory.linear.posts import LIMIT
 from shibui_runtime.factory.linear.posts import NAMESPACE
 from shibui_runtime.factory.linear.posts import Poster
+from shibui_runtime.factory.linear.posts import end_key
 from shibui_runtime.factory.linear.posts import fit
 from shibui_runtime.factory.linear.posts import post_id
+from shibui_runtime.factory.linear.posts import prompt_key
+from shibui_runtime.factory.linear.posts import question_key
 from shibui_runtime.factory.linear.record import LinearPostRow
 from shibui_runtime.factory.linear.record import MemoryLinearRecord
 from tests.factory_linear import CLIENT_ID
@@ -42,12 +49,15 @@ from tests.factory_linear import CLIENT_SECRET
 from tests.factory_linear import TOKEN
 from tests.factory_linear import Failure
 from tests.factory_linear import FakeLinear
+from tests.factory_linear import activity_node
 from tests.factory_linear import conflict
 from tests.factory_linear import connect
 from tests.factory_linear import error_entry
 from tests.factory_linear import graphql_error
 from tests.factory_linear import graphql_errors
+from tests.factory_linear import issue_node
 from tests.factory_linear import post_row
+from tests.factory_linear import prompt_pages
 from tests.factory_linear import rate_limited
 from tests.factory_linear import read_timeout
 from tests.factory_linear import server_error
@@ -378,19 +388,143 @@ async def test_the_fake_refuses_an_id_that_is_not_v4(fake: FakeLinear, client: L
     assert fake.comments == {}
 
 
-def test_nothing_runs_the_adapter_yet() -> None:
-    """Not in scope: no `__main__`, no environment variable read, and no `issueUpdate`, so this MR's code can't set an
-    issue's state (D7)."""
-    from shibui_runtime.factory import linear
+# --- R22, R23, R35: the reads, as Christian checked them live ---
 
-    folder = Path(linear.__file__).parent
-    sources = list(folder.rglob('*.py'))
-    assert len(sources) >= 7
-    assert not (folder / '__main__.py').exists()
-    for source in sources:
-        text = source.read_text()
-        for forbidden in ('issueUpdate', 'os.environ', 'getenv', 'aio_pika', 'amqp'):
-            assert forbidden not in text, (source.name, forbidden)
+# The queries' texts, word for word as Christian checked them live, but for each query's name
+T15A = """
+query PromptActivities($after: DateTimeOrDuration!, $cursor: String) {
+  agentActivities(first: 50, after: $cursor, filter: {type: {eq: "prompt"}, createdAt: {gte: $after}}, orderBy: createdAt) {
+    pageInfo { hasNextPage endCursor }
+    nodes { id createdAt signal user { id } promptAuthor { id }
+      content { ... on AgentActivityPromptContent { body } }
+      agentSession { id url creator { id } appUser { id } issue { id identifier } } } } }
+"""
+T15B = """
+query Issue($id: String!) { issue(id: $id) {
+  id identifier title description url
+  labels { nodes { id name } } team { id key } state { id name type } } }
+"""
+
+
+def folded(text: str) -> str:
+    return ' '.join(text.split())
+
+
+def sent_query(fake: FakeLinear, operation: str) -> str:
+    for request in fake.requests:
+        if str(request.url) == GRAPHQL_URL:
+            payload = json.loads(request.content)
+            if payload['operationName'] == operation:
+                return str(payload['query'])
+    raise AssertionError(f'no {operation}')
+
+
+async def test_the_reads_send_t15s_queries(fake: FakeLinear, client: LinearClient) -> None:
+    """R35: each read sends Christian's query, with its name and nothing else changed."""
+    fake.answers['PromptActivities'] = prompt_pages([])
+    fake.answers['Issue'] = {'issue': issue_node(ISSUE)}
+    await client.viewer_id()
+    await client.prompt_activities(datetime(2026, 11, 8, 21, 0, tzinfo=UTC))
+    await client.issue(ISSUE)
+    assert folded(sent_query(fake, 'Viewer')) == folded(VIEWER)
+    assert folded(sent_query(fake, 'PromptActivities')) == folded(T15A)
+    assert folded(sent_query(fake, 'Issue')) == folded(T15B)
+    assert fake.mutations == []
+
+
+async def test_prompt_activities_pages_and_parsing(fake: FakeLinear, client: LinearClient) -> None:
+    """R35: `$after` in ISO 8601 with its offset, the page's nodes as Linear gives them, and the cursor of the
+    next page passed on."""
+    after = datetime(2026, 11, 8, 22, 0, tzinfo=timezone(timedelta(hours=1)))
+    nodes = [activity_node(SESSION, datetime(2026, 11, 8, 21, minute, tzinfo=UTC)) for minute in (1, 2, 3)]
+    fake.answers['PromptActivities'] = prompt_pages(nodes, page_size=2)
+    first = await client.prompt_activities(after)
+    assert ([n['id'] for n in first.nodes], first.has_next) == ([nodes[2]['id'], nodes[1]['id']], True)
+    second = await client.prompt_activities(after, first.end_cursor)
+    assert ([n['id'] for n in second.nodes], second.has_next) == ([nodes[0]['id']], False)
+    assert fake.reads('PromptActivities') == [
+        {'after': '2026-11-08T22:00:00+01:00', 'cursor': None},
+        {'after': '2026-11-08T22:00:00+01:00', 'cursor': first.end_cursor},
+    ]
+    with pytest.raises(ValueError, match='offset'):
+        await client.prompt_activities(datetime(2026, 11, 8, 21, 0))
+
+
+async def test_issue_parses_labels_and_a_null_description(fake: FakeLinear, client: LinearClient) -> None:
+    """R22: a label comes back by its own name, not its group's (the group Area's label `Other` is `Other`); a null
+    description is empty."""
+    node = issue_node(ISSUE, 'ENG-7', title='T', description=None, labels=('Other', 'repo:Gamble'))
+    fake.answers['Issue'] = lambda variables: {'issue': node if variables == {'id': ISSUE} else None}
+    issue = await client.issue(ISSUE)
+    assert issue == LinearIssue(ISSUE, 'ENG-7', 'T', '', node['url'], ('Other', 'repo:Gamble'))
+
+
+@pytest.mark.parametrize(
+    ('operation', 'data'),
+    [
+        ('Viewer', {'viewer': None}),
+        ('Viewer', {'viewer': {'id': ''}}),
+        ('PromptActivities', {'agentActivities': None}),
+        ('PromptActivities', {'agentActivities': {'nodes': [], 'pageInfo': {'hasNextPage': 'no'}}}),
+        ('PromptActivities', {'agentActivities': {'nodes': [], 'pageInfo': {'hasNextPage': True, 'endCursor': None}}}),
+        ('Issue', {'issue': None}),
+        ('Issue', {'issue': {'id': ISSUE, 'identifier': 'ENG-1', 'title': 'T', 'url': 'u', 'labels': None}}),
+        ('Issue', {'issue': issue_node(ISSUE) | {'description': 7}}),
+    ],
+)
+async def test_a_malformed_read_or_a_null_issue_is_r26s_error(
+    fake: FakeLinear, client: LinearClient, operation: str, data: dict[str, Any]
+) -> None:
+    """R26: an answer that lacks what the read needs is Linear's error, which refuses the prompt that needed it."""
+    fake.answers[operation] = data
+    calls = {
+        'Viewer': client.viewer_id,
+        'PromptActivities': lambda: client.prompt_activities(datetime(2026, 11, 8, tzinfo=UTC)),
+        'Issue': lambda: client.issue(ISSUE),
+    }
+    with pytest.raises(LinearGraphQLError):
+        await calls[operation]()
+
+
+async def test_the_viewer_is_read_once(fake: FakeLinear, client: LinearClient) -> None:
+    """R35: the app's own user, read once and kept in memory."""
+    assert await client.viewer_id() == 'app-user'
+    assert await client.viewer_id() == 'app-user'
+    assert len(fake.reads('Viewer')) == 1
+
+
+async def test_a_read_that_fails_for_now(fake: FakeLinear, client: LinearClient) -> None:
+    """R8: the reads fail for now as the calls do."""
+    fake.answers['Issue'] = {'issue': issue_node(ISSUE)}
+    fake.fail('Issue', too_many())
+    with pytest.raises(LinearUnavailableError):
+        await client.issue(ISSUE)
+    assert (await client.issue(ISSUE)).identifier == 'ENG-1'
+
+
+async def test_the_timeout_is_a_constructor_option(fake: FakeLinear) -> None:
+    """R7: 5 seconds by default; a test lowers it to show a hung call ends."""
+    for timeout, expected in (
+        (None, httpx.Timeout(5.0)),
+        (0.25, httpx.Timeout(0.25)),
+        (httpx.Timeout(1), httpx.Timeout(1)),
+    ):
+        fields: dict[str, Any] = {} if timeout is None else {'timeout': timeout}
+        linear = LinearClient(CLIENT_ID, CLIENT_SECRET, transport=fake.transport(), **fields)
+        assert linear.http.timeout == expected
+        await linear.close()
+
+
+def test_the_key_functions() -> None:
+    """R25: a prompt's own posts and R28's keys that R18a reads, one function each; an end's time in UTC."""
+    message, task = UUID('0a1b2c3d-0000-4000-8000-000000000001'), UUID('9f8e7d6c-0000-4000-8000-000000000002')
+    assert prompt_key('note', 'act-1') == 'note:act-1'
+    assert question_key(message) == f'question:{message}'
+    ended = datetime(2026, 11, 8, 22, 39, 35, 494000, tzinfo=timezone(timedelta(hours=1)))
+    assert end_key(task, ended) == f'end:{task}:2026-11-08T21:39:35.494000+00:00'
+    assert end_key(task, ended) == end_key(task, ended.astimezone(UTC))
+    with pytest.raises(ValueError, match='offset'):
+        end_key(task, datetime(2026, 11, 8))
 
 
 # --- R25: the keyed posts ---

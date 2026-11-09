@@ -653,6 +653,7 @@ def test_every_published_port_is_on_localhost() -> None:
     for port in published:
         assert str(port).startswith('127.0.0.1:'), port
     assert ports['api'] == ['127.0.0.1:8000:8000']
+    assert ports['linear'] == ['127.0.0.1:8010:8010']  # linear R45
     assert ports['rabbitscout'] == ['127.0.0.1:3001:3000']
     assert ports['postgres'] == ['127.0.0.1:5433:5432']
     assert sorted(ports['rabbitmq']) == ['127.0.0.1:15672:15672', '127.0.0.1:5672:5672']

@@ -44,6 +44,27 @@ def post_id(key: str) -> UUID:
     return UUID(bytes=uuid5(NAMESPACE, key).bytes, version=4)
 
 
+# --- the keys (R25, R28), one function each, so that the posts that record them and R18a, which reads them, agree ---
+
+
+def prompt_key(name: str, activity_id: str) -> str:
+    """R25: a prompt's own post, `<name>:<activity id>`, one name per post of R10 to R22 and R26."""
+    return f'{name}:{activity_id}'
+
+
+def question_key(message_id: UUID) -> str:
+    """R28 item 4, read by R18a: the elicitation of a task's question, `question:<the message's UUID>`."""
+    return f'question:{message_id}'
+
+
+def end_key(task_id: UUID, ended_at: datetime) -> str:
+    """R28 item 5, read by R18a: a task's end, `end:<the task's UUID>:<ended_at>`, the timeline's `ended_at` in UTC as
+    `isoformat()`, so that a task that ends again after a reply says so again."""
+    if ended_at.tzinfo is None:
+        raise ValueError('ended_at: a time with its offset')
+    return f'end:{task_id}:{ended_at.astimezone(UTC).isoformat()}'
+
+
 def _cut_line(task_id: UUID | None) -> str:
     if task_id is None:
         return '\n\n(Cut to 50,000 characters.)'

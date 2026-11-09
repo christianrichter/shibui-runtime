@@ -172,11 +172,12 @@ events (SSE). It runs in Compose on the workstation and is reachable from that h
   port `127.0.0.1:8000:8000`, `DATABASE_URL`, `AMQP_URL` and `RABBITMQ_MANAGEMENT_URL`, `restart: unless-stopped`, a
   health check on `/health`, started once `postgres` and `rabbitmq` are healthy. No `.env.docker` (D9).
 - **R22** Every host port of the Compose file is published on 127.0.0.1 only (D2): RabbitMQ's 5672 and 15672,
-  Postgres's 5433, rabbitscout's 3001 (D10) and the API's 8000. `rabbitmq` gets a health check
-  (`rabbitmq-diagnostics ping`) and `restart: unless-stopped`. The file's top-level `name` is `factory`; every service
-  but `factory-worker` has the `container_name` `factory-<service>` (the starter names each worker, starter R4); the
-  volumes are named `factory-pgdata` (store R16) and `factory-rabbitmq`, RabbitMQ's `/var/lib/rabbitmq`, with the
-  hostname `rabbitmq`, since RabbitMQ keeps its data under its node's name, `rabbit@<hostname>` (D13).
+  Postgres's 5433, rabbitscout's 3001 (D10), the API's 8000 and the Linear adapter's 8010 ([linear](linear.md) R45).
+  `rabbitmq` gets a health check (`rabbitmq-diagnostics ping`) and `restart: unless-stopped`. The file's top-level
+  `name` is `factory`; every service but `factory-worker` has the `container_name` `factory-<service>` (the starter
+  names each worker, starter R4); the volumes are named `factory-pgdata` (store R16) and `factory-rabbitmq`,
+  RabbitMQ's `/var/lib/rabbitmq`, with the hostname `rabbitmq`, since RabbitMQ keeps its data under its node's name,
+  `rabbit@<hostname>` (D13).
 
 ### Decisions (M3)
 
@@ -232,8 +233,8 @@ Integration runs with Haiku, in Compose (M3's through `srt`, [orchestrator](orch
 - **I2** A client reconnects (GAM-213's second acceptance line): a follower stopped during a job and started again gets
   a `state` with the job's state and lease, then the live events; after the job, `GET /tasks/{id}` shows the timeline,
   the job with its result and cost, and the messages.
-- **I3** `docker compose up -d` starts every service but `factory-worker`, and `ss -ltn` on the host shows 8000, 5672,
-  15672, 5433 and 3001 listening on 127.0.0.1 only.
+- **I3** `docker compose up -d` starts every service but `factory-worker`, and `ss -ltn` on the host shows 8000, 8010,
+  5672, 15672, 5433 and 3001 listening on 127.0.0.1 only.
 - **I4** (O1) A follower killed: the binding `task.<id>.#` is gone from the API's queue within 15 seconds (the
   management API's bindings).
 

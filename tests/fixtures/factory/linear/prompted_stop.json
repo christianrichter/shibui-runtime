@@ -1,0 +1,97 @@
+{
+  "type": "AgentSessionEvent",
+  "action": "prompted",
+  "createdAt": "2026-11-05T18:56:39.329Z",
+  "organizationId": "22222222-2222-4222-8222-222222222222",
+  "oauthClientId": "44444444444444444444444444444444",
+  "appUserId": "33333333-3333-4333-8333-333333333333",
+  "agentSession": {
+    "id": "3aae48be-c0c0-4295-92fc-d34a3fbc0717",
+    "createdAt": "2026-11-05T18:46:26.037Z",
+    "updatedAt": "2026-11-05T18:56:39.087Z",
+    "archivedAt": null,
+    "creatorId": "11111111-1111-4111-8111-111111111111",
+    "appUserId": "33333333-3333-4333-8333-333333333333",
+    "commentId": "95e4a992-a7cb-4b2f-9495-1fbd064045d2",
+    "sourceCommentId": null,
+    "issueId": "7a8cb2db-9fa3-4037-a5f6-114d2714fa58",
+    "pullRequestId": null,
+    "slugId": "515be30b350df",
+    "status": "stopping",
+    "startedAt": "2026-11-05T18:55:58.329Z",
+    "endedAt": null,
+    "lastAgentReplyAt": "2026-11-05T18:51:40.429Z",
+    "dismissedAt": null,
+    "dismissedById": null,
+    "externalLink": null,
+    "summary": "Work on GAM-223 test issue",
+    "sourceMetadata": null,
+    "modelSelection": null,
+    "plan": null,
+    "workspaceDiff": null,
+    "context": [],
+    "url": "https://linear.app/gamble/agent-session/3aae48be-c0c0-4295-92fc-d34a3fbc0717",
+    "externalUrls": [
+      {
+        "url": "https://gitlab.com/stock2market/runtime/-/merge_requests",
+        "label": "Merge request (spike stand-in)"
+      }
+    ],
+    "organizationId": "22222222-2222-4222-8222-222222222222",
+    "creator": {
+      "id": "11111111-1111-4111-8111-111111111111",
+      "name": "Christian Richter",
+      "email": "<redacted>",
+      "avatarUrl": "<redacted>",
+      "url": "https://linear.app/gamble/profiles/chr.richter"
+    },
+    "comment": {
+      "id": "95e4a992-a7cb-4b2f-9495-1fbd064045d2",
+      "body": "This thread is for an agent session with factory.",
+      "issueId": "7a8cb2db-9fa3-4037-a5f6-114d2714fa58"
+    },
+    "issue": {
+      "id": "7a8cb2db-9fa3-4037-a5f6-114d2714fa58",
+      "title": "test issue",
+      "teamId": "3b1d0606-5cb0-4dc7-b8d4-2e86e532b692",
+      "team": {
+        "id": "3b1d0606-5cb0-4dc7-b8d4-2e86e532b692",
+        "key": "GAM",
+        "name": "Gamble"
+      },
+      "identifier": "GAM-223",
+      "url": "https://linear.app/gamble/issue/GAM-223/test-issue",
+      "description": "test the linear integration"
+    }
+  },
+  "agentActivity": {
+    "id": "3d9f327c-e9fa-4794-8936-268be11e0a43",
+    "createdAt": "2026-11-05T18:56:39.064Z",
+    "updatedAt": "2026-11-05T18:56:39.064Z",
+    "archivedAt": null,
+    "agentSessionId": "3aae48be-c0c0-4295-92fc-d34a3fbc0717",
+    "sourceCommentId": null,
+    "userId": "11111111-1111-4111-8111-111111111111",
+    "sourceMetadata": null,
+    "executionSkippedReason": null,
+    "signal": "stop",
+    "ephemeral": false,
+    "pushSummary": null,
+    "queued": false,
+    "sentAt": null,
+    "signalMetadata": null,
+    "content": {
+      "type": "prompt",
+      "body": "stop"
+    },
+    "user": {
+      "id": "11111111-1111-4111-8111-111111111111",
+      "name": "Christian Richter",
+      "email": "<redacted>",
+      "avatarUrl": "<redacted>",
+      "url": "https://linear.app/gamble/profiles/chr.richter"
+    }
+  },
+  "webhookTimestamp": 1793904999358,
+  "webhookId": "b8865103-b374-43c1-8356-403f15e4672b"
+}

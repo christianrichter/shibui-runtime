@@ -94,6 +94,32 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # The Linear adapter (docs/specs/linear.md R45): Linear's webhook, its prompts and its sweep; the only service that
+  # talks to Linear, and the only one with Linear's secrets, from .env.linear (R46), never .env.docker. It calls the API
+  # over HTTP and never connects to the broker. Not waiting for the API, which needs the broker: the webhook is answered
+  # without it (R3). Funnel publishes only /hooks/linear (R47). On the default network only, so no worker reaches it
+  linear:
+    image: shibui-runtime
+    container_name: factory-linear
+    entrypoint: ["python3", "-m", "shibui_runtime.factory.linear"]
+    init: true
+    ports:
+      - "127.0.0.1:8010:8010"
+    env_file: ../.env.linear
+    environment:
+      - DATABASE_URL=postgresql://factory:factory@postgres/factory
+      - FACTORY_API_URL=http://api:8000
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8010/health', timeout=5)"]
+      interval: 10s
+      timeout: 10s
+      retries: 6
+      start_period: 20s
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
   # The orchestrator (docs/specs/orchestrator.md R23): no ports. It runs the router's `claude -p` and the workspace pin's
   # `git ls-remote`, so it reads CLAUDE_CODE_OAUTH_TOKEN and GITHUB_TOKEN, and nothing else, from .env.docker, mounted
   # read-only at its host path; no env_file (D19, R40). init: true, so that it stops on SIGTERM and reaps the calls.

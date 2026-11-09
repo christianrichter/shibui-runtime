@@ -51,11 +51,21 @@ src/shibui_runtime/       Python package (src-layout, hatchling)
       migrate.py          The runner: in order, under an advisory lock, applied files never change (R1 to R4)
       base.py             The rows and the store's interface; NUL replaced before every write (R12a)
       postgres.py         asyncpg and plain SQL (D1); memory.py: the in-memory store the tests use (A3)
-    linear/               The Linear adapter (docs/specs/linear.md), its lower layers so far, which nothing runs yet
+    linear/               The Linear adapter (docs/specs/linear.md): python3 -m shibui_runtime.factory.linear; its
+                          pass (R28 to R34) comes with the next MR
+      main.py             The start (R1, R2): the configuration, the record, the server and the worker in one loop
+      webhook.py          The endpoint (R3 to R6): /health, /hooks/linear (the signature, the timestamp, the prompt)
+      worker.py           The one loop (R7, R8): the rounds, the hold, the tick and the pass's place, the checkpoint,
+                          the sweep's timer, a database failure
+      prompts.py          A prompt to its outcome (R9 to R22): the notes, the stop, approvals, replies, R10's `sending`
+      start.py            A task's start (R21 to R23): the repo from the labels, the request, the prompt, its cut
+      timeline.py         A task as the adapter reads it (GET /tasks/{id}); a read that fails is R8's
+      sweep.py            The sweep (R35 to R37): every page of the prompts, stored oldest first in one transaction
       record/             Its own tables, which only it touches (R38, D14): base.py (the rows, the interface),
                           memory.py (the in-memory record), postgres.py (over a pool of its own; the store's runner)
-      client.py           Linear's GraphQL API: the token, the calls, R8's and R26's errors, the ID's answer (R24)
-      posts.py            The keyed posts: the ID from the key, R26's hold, R27's cut (R25 to R27)
+      client.py           Linear's GraphQL API: the token, the calls, the reads (the viewer, the prompts, an issue),
+                          R8's and R26's errors, the ID's answer (R24)
+      posts.py            The keyed posts: the ID from the key, the keys, R26's hold, R27's cut (R25 to R27)
     orchestrator/         The orchestrator (docs/specs/orchestrator.md): python3 -m ...factory.orchestrator
       core.py             One unit at a time: commands, results, the sweep, the fresh lease (R2 to R22); the
                           decisions under the lock (R30 to R35, R38), the retry (R29)
@@ -91,13 +101,17 @@ tests/                    test_factory_*.py; factory_fakes.py (stub claude, fake
                           factory_api_server.py (the API served in a process of its own, stopped with SIGTERM);
                           factory_samples.py (software-change's template result samples); factory_prompts.py
                           (every rendered prompt's case, fixed IDs, playbooks D34); factory_linear.py (the fake
-                          Linear on httpx's mock transport, the Linear record's rows); factory_pg.py (the Postgres
-                          test database of the record suites, store I2); fixtures/factory/
+                          Linear on httpx's mock transport, the fake API, the webhook's deliveries, a hanging server,
+                          the Linear record's rows, the World of the Linear service's tests); factory_linear_server.py
+                          (the Linear service in a process of its own, stopped with SIGTERM); factory_pg.py (the
+                          Postgres test database of the record suites, store I2); fixtures/factory/ (linear/:
+                          Christian's three redacted webhook payloads, their IDs replaced by fakes)
 playbooks/                The playbooks (docs/specs/playbooks.md): question, job, software-change, test-flow,
                           test-guards; each playbook.md (front matter, the router's prose) and its templates
 docker/                   Docker support files
-  docker-compose.yml      The factory: rabbitmq, postgres, api, orchestrator, starter, rabbitscout (queue UI, :3001),
-                          factory-worker (profile worker: the starter runs it); host ports on 127.0.0.1 only;
+  docker-compose.yml      The factory: rabbitmq, postgres, api, linear (:8010), orchestrator, starter, rabbitscout
+                          (queue UI, :3001), factory-worker (profile worker: the starter runs it); host ports on
+                          127.0.0.1 only;
                           the network workers: factory-worker and rabbitmq alone (worker D25)
   mcp-servers.json        The factory's MCP catalog (worker D15): the servers a job's tool policy may name
   claude.json             Claude Code account/onboarding state (copied to ~/.claude.json; the router's HOME, R32)
@@ -110,7 +124,8 @@ docs/                     DESIGN.md: why, and how the parts fit; the milestones 
                           the old pipeline, the MRs that built the factory, where the integration runs' records are
 Dockerfile                Ubuntu 24.04 + Claude Code (pinned) + tooling (the Docker CLI for the starter),
                           the MCP catalog, uv's cache
-.dockerignore             Allowlist of the files the image build reads (keeps .env.docker and docker/.env out)
+.dockerignore             Allowlist of the files the image build reads (keeps .env.docker, .env.linear and
+                          docker/.env out)
 Makefile                  init/lint/format/typecheck/test, the CI checks (check), schemas, image
                           build/ci-build/upload/release/pull, clean
 .gitlab-ci.yml            CI: test → build → upload → release, each job one make target but `version`'s
@@ -150,13 +165,15 @@ uv's version is set in three places, moved together: the builder image (`disco-b
 
 `docker compose up` starts the whole factory but the worker, as the project `factory` (containers `factory-<service>`,
 volumes `factory-pgdata` and `factory-rabbitmq`, from whichever checkout): RabbitMQ, Postgres, the API on
-127.0.0.1:8000, the orchestrator, and the starter, which runs one `factory-worker` container per waiting job (at most
-three, starter D2). The API, the orchestrator and the starter run the image (`make build` or `make pull`), as the
-workers do, and the playbooks built into it. In a worktree, copy `docker/.env` from the main checkout ([docs/RUNTIME.md](docs/RUNTIME.md))
-and link `.env.docker` first (`ln -s
-/home/richter/work/shibui/runtime/.env.docker`): the worker's `env_file` and the starter's and the orchestrator's
-mounts read it from the checkout Compose runs in (the orchestrator takes `CLAUDE_CODE_OAUTH_TOKEN` and `GITHUB_TOKEN`
-from it, orchestrator R40).
+127.0.0.1:8000, the Linear adapter on 127.0.0.1:8010, the orchestrator, and the starter, which runs one
+`factory-worker` container per waiting job (at most three, starter D2). The API, the Linear adapter, the orchestrator
+and the starter run the image (`make build` or `make pull`), as the workers do, and the playbooks built into it. In a
+worktree, copy `docker/.env` from the main checkout ([docs/RUNTIME.md](docs/RUNTIME.md)) and link `.env.docker` and
+`.env.linear` first (`ln -s /home/richter/work/shibui/runtime/.env.docker`, `ln -s
+/home/richter/work/shibui/runtime/.env.linear`): the worker's `env_file` and the starter's and the orchestrator's
+mounts read `.env.docker` from the checkout Compose runs in (the orchestrator takes `CLAUDE_CODE_OAUTH_TOKEN` and
+`GITHUB_TOKEN` from it, orchestrator R40), and the Linear adapter's `env_file` reads `.env.linear`, without which
+`docker compose up` fails (linear R46).
 
 ```bash
 docker compose -f docker/docker-compose.yml up -d     # every service but factory-worker; RabbitMQ's UI at :15672 (admin, password in docker/.env)
@@ -182,6 +199,13 @@ FACTORY_S3_BUCKET=shibui-factory-dev srt session pull <session id> <repo>   # th
   so `claude -r <session id>` opens it in `/home/richter/work/shibui/<repo>`. A job's artifacts (`prompt.md`,
   `context.json`, `result.json`, `stderr.log`, `stream.jsonl`) are in the bucket under `artifacts/<task id>/<job id>/`,
   the transcripts under `sessions/` (`artifact_key`, `session_key` in `factory/contracts.py`).
+- The Linear adapter, the service `linear` ([docs/specs/linear.md](docs/specs/linear.md)), is the only part that
+  talks to Linear: it answers Linear's webhook at `/hooks/linear`, which the Funnel on tp2 publishes (linear R47),
+  turns an issue delegated to the factory's Linear app into a `software-change` task, passes the chat's replies,
+  approvals and stop to the API over HTTP, and sweeps Linear for prompts no delivery brought (R35). It keeps its own
+  record, the `linear_*` tables (R38). Linear's secrets are in `.env.linear` (R46), never `.env.docker`; its setup from
+  scratch is in [docs/RUNTIME.md](docs/RUNTIME.md). The pass, which posts what a task does back to Linear (R28 to
+  R34), comes with the next MR.
 - The record is Postgres (127.0.0.1:5433, database and user `factory`); the store suite runs against a database of its
   own with `FACTORY_TEST_DATABASE_URL=postgresql://factory:factory@127.0.0.1:5433/factory_test` (store I2).
 - RabbitMQ keeps its queues on the volume `factory-rabbitmq` (api R22). So `admin` is the user of its first start

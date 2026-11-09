@@ -2,9 +2,10 @@
 
 The Docker image `shibui-runtime` runs every part of the software factory. Its entrypoint is the worker's, `python3 -m
 shibui_runtime.factory.worker` ([specs/worker.md](specs/worker.md)): one job spec per container, from
-`factory.jobs.<pool>`, then it exits. The Compose services `api`, `orchestrator` and `starter` run the same image with
-their own entrypoints ([specs/api.md](specs/api.md) R21, [specs/orchestrator.md](specs/orchestrator.md) R23,
-[specs/starter.md](specs/starter.md) R10). How to run the factory: CLAUDE.md, "Running the factory".
+`factory.jobs.<pool>`, then it exits. The Compose services `api`, `linear`, `orchestrator` and `starter` run the same
+image with their own entrypoints ([specs/api.md](specs/api.md) R21, [specs/linear.md](specs/linear.md) R45,
+[specs/orchestrator.md](specs/orchestrator.md) R23, [specs/starter.md](specs/starter.md) R10). How to run the factory:
+CLAUDE.md, "Running the factory".
 
 ## Environment variables
 
@@ -38,6 +39,46 @@ of the build. It goes into URLs, so it has to be URL-safe, as hex is. To make it
 On a volume that already has `admin`, also run `(. docker/.env; docker exec factory-rabbitmq rabbitmqctl change_password
 admin "$FACTORY_RABBITMQ_PASSWORD")`. In a worktree, copy the file rather than link it: the starter mounts
 `docker/` at the main checkout's path, where a link to that path would point at itself.
+
+## The Linear adapter's setup
+
+The service `linear` ([specs/linear.md](specs/linear.md)) is the only part of the factory with Linear's secrets. They
+are in `.env.linear` (R46), not committed, mode 600, and outside the image (`.dockerignore` is an allowlist); never in
+`.env.docker`, which every job gets:
+
+| Variable | Purpose |
+|---|---|
+| `LINEAR_CLIENT_ID`, `LINEAR_CLIENT_SECRET` | The OAuth app's client credentials: a token by client credentials (R24, D11) |
+| `LINEAR_WEBHOOK_SECRET` | The webhook's signing secret, as Linear shows it, `lin_wh_` included (R4) |
+| `LINEAR_OWNER_ID` | The user whose sessions count, Christian (D3, R13) |
+
+Compose reads the file as the service's `env_file`. A missing file fails `docker compose up`, and not the starter's
+`docker compose run factory-worker`, which leaves other services' env files unread (checked with a dry run, Compose
+5.7.0). In a worktree, link it as `.env.docker` is linked: `ln -s /home/richter/work/shibui/runtime/.env.linear`.
+
+The setup from scratch (R47):
+
+1. The OAuth app, in Linear's API settings: a callback URL such as `http://localhost:8765/callback`, on which nothing
+   needs to listen; not public; client credentials on; the "GitHub username" field empty.
+2. Its webhook, set before the install: the Funnel's URL of `/hooks/linear` (step 4), Agent session events and
+   Permission changes (D12). Its signing secret is shown only after saving: copy it then.
+3. One install by a workspace admin: open the app's authorize URL with `actor=app`, `response_type=code` and
+   `scope=read,write,app:assignable,app:mentionable`. Its code needn't be exchanged.
+4. The Funnel on tp2, by hand, with `tailscaled` enabled (it is since Nov 6 2026): `sudo tailscale funnel --bg
+   --set-path /hooks/linear http://127.0.0.1:8010/hooks/linear`. Only this path is public; `/health` isn't.
+5. `.env.linear` with the four variables above:
+
+   ```bash
+   (umask 077; cat > .env.linear) <<'EOF'
+   LINEAR_CLIENT_ID=...
+   LINEAR_CLIENT_SECRET=...
+   LINEAR_WEBHOOK_SECRET=lin_wh_...
+   LINEAR_OWNER_ID=...
+   EOF
+   ```
+
+6. Any `repo:<name>` labels in Linear, `<name>` one of the repos the worker knows: an issue with exactly one starts
+   its task in that repo; without one, the chat asks which (R22).
 
 ## Build
 

@@ -1,0 +1,98 @@
+{
+  "type": "AgentSessionEvent",
+  "action": "prompted",
+  "createdAt": "2026-11-08T21:39:35.718Z",
+  "organizationId": "22222222-2222-4222-8222-222222222222",
+  "oauthClientId": "44444444444444444444444444444444",
+  "appUserId": "33333333-3333-4333-8333-333333333333",
+  "agentSession": {
+    "id": "510a1a69-6c9b-4c75-b633-b1b11529133c",
+    "createdAt": "2026-11-08T21:35:50.388Z",
+    "updatedAt": "2026-11-08T21:39:35.548Z",
+    "archivedAt": null,
+    "creatorId": "11111111-1111-4111-8111-111111111111",
+    "appUserId": "33333333-3333-4333-8333-333333333333",
+    "commentId": "7da2be0c-c5de-4f4c-b3d1-58539d78ce08",
+    "sourceCommentId": null,
+    "issueId": "7a8cb2db-9fa3-4037-a5f6-114d2714fa58",
+    "pullRequestId": null,
+    "slugId": "48671e2f249ab",
+    "status": "pending",
+    "startedAt": "2026-11-08T21:35:52.945Z",
+    "endedAt": null,
+    "lastAgentReplyAt": "2026-11-08T21:39:35.345Z",
+    "dismissedAt": null,
+    "dismissedById": null,
+    "externalLink": null,
+    "summary": "Interpret test issue comment request",
+    "sourceMetadata": {
+      "type": "comment",
+      "agentSessionMetadata": {
+        "sourceCommentId": "7da2be0c-c5de-4f4c-b3d1-58539d78ce08"
+      }
+    },
+    "modelSelection": null,
+    "plan": null,
+    "workspaceDiff": null,
+    "context": [],
+    "url": "https://linear.app/gamble/agent-session/510a1a69-6c9b-4c75-b633-b1b11529133c",
+    "externalUrls": [],
+    "organizationId": "22222222-2222-4222-8222-222222222222",
+    "creator": {
+      "id": "11111111-1111-4111-8111-111111111111",
+      "name": "Christian Richter",
+      "email": "<redacted>",
+      "avatarUrl": "<redacted>",
+      "url": "https://linear.app/gamble/profiles/chr.richter"
+    },
+    "comment": {
+      "id": "7da2be0c-c5de-4f4c-b3d1-58539d78ce08",
+      "body": "@factory O4 test: read this comment and say what it asks",
+      "userId": "11111111-1111-4111-8111-111111111111",
+      "issueId": "7a8cb2db-9fa3-4037-a5f6-114d2714fa58"
+    },
+    "issue": {
+      "id": "7a8cb2db-9fa3-4037-a5f6-114d2714fa58",
+      "title": "test issue",
+      "teamId": "3b1d0606-5cb0-4dc7-b8d4-2e86e532b692",
+      "team": {
+        "id": "3b1d0606-5cb0-4dc7-b8d4-2e86e532b692",
+        "key": "GAM",
+        "name": "Gamble"
+      },
+      "identifier": "GAM-223",
+      "url": "https://linear.app/gamble/issue/GAM-223/test-issue",
+      "description": "test the linear integration"
+    }
+  },
+  "agentActivity": {
+    "id": "34b2a20b-33f1-429c-89e6-18763a31dbf4",
+    "createdAt": "2026-11-08T21:36:55.505Z",
+    "updatedAt": "2026-11-08T21:39:35.519Z",
+    "archivedAt": null,
+    "agentSessionId": "510a1a69-6c9b-4c75-b633-b1b11529133c",
+    "sourceCommentId": "79f7cfb7-8178-4177-b82b-60ff26d86a0a",
+    "userId": "11111111-1111-4111-8111-111111111111",
+    "sourceMetadata": null,
+    "executionSkippedReason": null,
+    "signal": null,
+    "ephemeral": false,
+    "pushSummary": null,
+    "queued": false,
+    "sentAt": "2026-11-08T21:39:35.494Z",
+    "signalMetadata": null,
+    "content": {
+      "type": "prompt",
+      "body": "hey, what's up"
+    },
+    "user": {
+      "id": "11111111-1111-4111-8111-111111111111",
+      "name": "Christian Richter",
+      "email": "<redacted>",
+      "avatarUrl": "<redacted>",
+      "url": "https://linear.app/gamble/profiles/chr.richter"
+    }
+  },
+  "webhookTimestamp": 1794173975736,
+  "webhookId": "b8865103-b374-43c1-8356-403f15e4672b"
+}
