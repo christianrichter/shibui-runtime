@@ -1,0 +1,254 @@
+"""The pass (docs/specs/linear.md R30 to R32, D15) and the running line (R34, D17): what the adapter posts about the
+tasks it follows, from their timelines and the record, each tick.
+
+**The pass** (R30): the links, oldest first; with any, `GET /tasks?limit=500`. A linked task the list leaves out is
+ignored (D15). A listed one is read (`GET /tasks/{id}`) when its `status_seq` isn't its link's `seen_seq`, and so is a
+running one whose session's last activity is unknown or 10 minutes old, for R34. Its posts are R28's (`render.plan`),
+made in order through the worker's poster, which skips what the record holds (R25); a `done` task's decisions are read
+for its end's summary only while that end isn't recorded (R29). The worker's checkpoint runs before every call to the
+API or Linear (R7), so that a prompt doesn't wait for a long catch-up.
+
+**Left for later** (R26, R31): a post the poster answers `held`, one Linear answers with R26's error (the poster holds
+it), or one whose required key isn't recorded when the pass reaches it (`Post.requires`). The task's later posts go on.
+A post or a read that fails for now (R8) ends the pass. Either way the next pass reads the task again.
+
+**`seen_seq`** (R30, R32): the timeline's `status_seq` becomes it only when no post of the task was left for later,
+in one transaction, and only when the link's `seen_seq` is still the value read before the timeline and no round of
+prompts ran meanwhile: such a round may have reset it to -1 (R18a), which only a pass that reads the task again may
+undo, since a question that repeats moves no `status_seq`.
+
+**The running line** (R34): while the timeline says `running`, after the task's posts, an ephemeral `thought` saying
+what the task does: the newest queued or running job (`<template> is queued`, `<template> is running, <n> min`, with
+the attempt above 1) or `Deciding what comes next`. It goes out when what it shows changed, and when the session's
+last activity is unknown or 10 minutes old. What it showed and the activity times are in memory, so the first pass
+after a start reads every running linked task and posts the line again.
+
+A database failure is raised to the loop (R8). Any other error in a task's turn is logged with its traceback, and the
+pass goes on with the next task, that task's `seen_seq` unchanged. Logs name tasks and keys, never a text (R1).
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Awaitable
+from collections.abc import Callable
+from datetime import datetime
+from datetime import timedelta
+from uuid import UUID
+
+from shibui_runtime.factory.client.api import ApiClient
+from shibui_runtime.factory.client.api import ApiUnavailableError
+from shibui_runtime.factory.linear.client import LinearGraphQLError
+from shibui_runtime.factory.linear.client import LinearUnavailableError
+from shibui_runtime.factory.linear.posts import Poster
+from shibui_runtime.factory.linear.posts import PostOutcome
+from shibui_runtime.factory.linear.record import LinearLinkRow
+from shibui_runtime.factory.linear.record import LinearRecord
+from shibui_runtime.factory.linear.render import Post
+from shibui_runtime.factory.linear.render import current_end_key
+from shibui_runtime.factory.linear.render import done_summary
+from shibui_runtime.factory.linear.render import plan
+from shibui_runtime.factory.linear.timeline import FailsForNowError
+from shibui_runtime.factory.linear.timeline import JobView
+from shibui_runtime.factory.linear.timeline import TaskListed
+from shibui_runtime.factory.linear.timeline import TaskView
+from shibui_runtime.factory.linear.timeline import read_decisions
+from shibui_runtime.factory.linear.timeline import read_task
+from shibui_runtime.factory.linear.timeline import read_tasks
+from shibui_runtime.factory.store.postgres import is_db_failure
+
+log = logging.getLogger(__name__)
+
+REPEAT = timedelta(minutes=10)  # R34, D17: the running line again after 10 minutes without an activity
+
+# R34's texts
+QUEUED = '{template} is queued'
+RUNNING = '{template} is running, {minutes} min'
+ATTEMPT = ', attempt {attempt}'
+DECIDING = 'Deciding what comes next'
+NO_TEMPLATE = 'a job'
+
+# R8: what ends the pass, to be tried again at the next one
+_FOR_NOW = (FailsForNowError, LinearUnavailableError, ApiUnavailableError)
+
+Shown = tuple[str | None, str, int] | None  # what a running line showed: the job's template, state and attempt
+
+
+def current_job(task: TaskView) -> JobView | None:
+    """R34: the newest queued or running job."""
+    active = [job for job in task.jobs if job.state in ('queued', 'running')]
+    return active[-1] if active else None
+
+
+def shown(job: JobView | None) -> Shown:
+    return (job.template, job.state, job.attempt) if job is not None else None
+
+
+def running_line(job: JobView | None, now: datetime) -> str:
+    """R34's text for the task's current job, or `Deciding what comes next` with none."""
+    if job is None:
+        return DECIDING
+    template = job.template or NO_TEMPLATE
+    if job.state == 'running':
+        started = job.started_at or now
+        text = RUNNING.format(template=template, minutes=max(0, int((now - started).total_seconds() // 60)))
+    else:
+        text = QUEUED.format(template=template)
+    return text + (ATTEMPT.format(attempt=job.attempt) if job.attempt > 1 else '')
+
+
+class Follow:
+    """The pass over the worker's poster, the API's client, the record, a clock, the worker's checkpoint, and whether
+    the worker was woken (a round would run at the next checkpoint)."""
+
+    def __init__(
+        self,
+        *,
+        poster: Poster,
+        api: ApiClient,
+        record: LinearRecord,
+        now: Callable[[], datetime],
+        checkpoint: Callable[[], Awaitable[None]],
+        woken: Callable[[], bool],
+    ) -> None:
+        self.poster = poster
+        self.api = api
+        self.record = record
+        self.now = now
+        self._checkpoint = checkpoint
+        self._woken = woken
+        self._rounds = 0  # the rounds the checkpoints ran, so a task's turn knows one ran meanwhile
+        self._shown: dict[UUID, Shown] = {}  # R34: what each task's running line showed last (in memory only)
+
+    async def checkpoint(self) -> None:
+        """R7: before every call; a round when the worker was woken."""
+        if self._woken():
+            self._rounds += 1
+        await self._checkpoint()
+
+    async def run(self) -> None:
+        """R30: one pass. A database failure is raised; a failure for now ends it (R8)."""
+        async with self.record.transaction() as tx:
+            links = await tx.links()
+        if not links:
+            return
+        try:
+            await self.checkpoint()
+            listed = {task.id: task for task in await read_tasks(self.api)}
+            for link in links:
+                task = listed.get(link.task_id)
+                if task is not None and self._due(link, task):
+                    await self._turn(link)
+        except _FOR_NOW as e:
+            log.warning('the pass ends here, again at the next tick: %s', e)
+
+    def _due(self, link: LinearLinkRow, task: TaskListed) -> bool:
+        """R30: a changed `status_seq`; R34: a running task whose session's last activity is unknown or old."""
+        if task.status_seq != link.seen_seq:
+            return True
+        if task.state != 'running':
+            return False
+        last = self.poster.last_activity(link.session_id)
+        return last is None or self.now() - last >= REPEAT
+
+    async def _turn(self, link: LinearLinkRow) -> None:
+        """One task's turn; an error that isn't a database's or R8's is logged, and the pass goes on."""
+        try:
+            await self._follow(link.task_id)
+        except _FOR_NOW:
+            raise
+        except Exception as e:
+            if is_db_failure(e):
+                raise
+            log.exception('the pass failed on task %s, again at the next tick', link.task_id)
+
+    async def _follow(self, task_id: UUID) -> None:
+        await self.checkpoint()
+        rounds = self._rounds
+        async with self.record.transaction() as tx:
+            link = await tx.get_link(task_id)
+            session = await tx.get_session(link.session_id) if link is not None else None
+        if link is None:
+            return
+        seen = link.seen_seq
+        task = await read_task(self.api, task_id)
+        end = current_end_key(task)
+        end_recorded = end is not None and await self._recorded(end)
+        summary = None
+        if task.state == 'done' and end is not None and not end_recorded:
+            await self.checkpoint()
+            summary = done_summary(await read_decisions(self.api, task_id))
+        posts = plan(
+            task,
+            session_url=(session.url if session is not None else None) or '',
+            summary=summary,
+            recorded=lambda key: key == end and end_recorded,
+        )
+        left = []
+        for post in posts:
+            if post.requires is not None and not await self._recorded(post.requires):
+                left.append(post.key)
+                continue
+            await self.checkpoint()
+            try:
+                outcome = await self._send(post, link, task)
+            except LinearGraphQLError:  # R26: the poster logged it and holds the key; the later posts go on
+                left.append(post.key)
+                continue
+            if outcome == 'held':
+                left.append(post.key)
+        if left:
+            log.info('task %s: %d post(s) left for later, seen_seq stays at %d', task_id, len(left), seen)
+        else:
+            await self._seen(task, seen, rounds)
+        if task.state == 'running':
+            await self._running_line(task, link.session_id)
+
+    async def _recorded(self, key: str) -> bool:
+        async with self.record.transaction() as tx:
+            return await tx.get_post(key) is not None
+
+    async def _send(self, post: Post, link: LinearLinkRow, task: TaskView) -> PostOutcome:
+        session, poster = link.session_id, self.poster
+        if post.kind == 'move':
+            return await poster.move(post.key, session, link.issue_id, task_id=task.id)
+        if post.kind == 'comment':
+            return await poster.comment(post.key, session, link.issue_id, post.body, task_id=task.id, tail=post.tail)
+        if post.kind == 'external_url':
+            return await poster.external_url(post.key, session, post.label, post.url, task_id=task.id)
+        return await poster.activity(
+            post.key,
+            session,
+            post.type,
+            post.body,
+            task_id=task.id,
+            tail=post.tail,
+            signal=post.signal,
+            signal_metadata=post.signal_metadata,
+        )
+
+    async def _seen(self, task: TaskView, seen: int, rounds: int) -> None:
+        """R30, R32: the timeline's `status_seq` becomes `seen_seq`, unless a round ran meanwhile or the link changed:
+        then R18a's reset stays, and the next pass reads the task again."""
+        if task.status_seq == seen:
+            return
+        if self._rounds != rounds:
+            log.info('task %s: a round of prompts ran during its turn, so the next pass reads it again', task.id)
+            return
+        async with self.record.transaction() as tx:
+            current = await tx.get_link(task.id)
+            if current is None or current.seen_seq != seen:
+                return
+            await tx.set_seen_seq(task.id, task.status_seq)
+
+    async def _running_line(self, task: TaskView, session_id: str) -> None:
+        """R34: the running line, when what it shows changed or the session's last activity is unknown or old."""
+        job = current_job(task)
+        now = self.now()
+        last = self.poster.last_activity(session_id)
+        stale = last is None or now - last >= REPEAT
+        if not stale and task.id in self._shown and self._shown[task.id] == shown(job):
+            return
+        await self.checkpoint()
+        if await self.poster.ephemeral(session_id, 'thought', running_line(job, now)):
+            self._shown[task.id] = shown(job)

@@ -1,8 +1,9 @@
 """A prompt, from its arrival to its outcome (docs/specs/linear.md A3: R11 to R20, A4: R21 to R23, and A5's two parts
 that belong to the prompts), over the fake Linear, the fake API and the in-memory record, through a worker's round.
 
-linear A3: what the pass posts after a prompt (an end after a stop, a question R18a sent back) comes with the pass;
-here a stop is `forwarded` with no post, and R18a's reset leaves the link's `seen_seq` at -1."""
+linear A3: what the pass posts after a prompt (an end after a stop, a question R18a sent back) is tested with the pass,
+in test_factory_linear_follow.py; here a stop is `forwarded` with no post, and R18a's reset leaves the link's
+`seen_seq` at -1. A test that ticks sees the pass's calls and its running line too."""
 
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ from uuid import UUID
 
 import pytest
 
+from shibui_runtime.factory.linear.follow import DECIDING
 from shibui_runtime.factory.linear.posts import end_key
 from shibui_runtime.factory.linear.posts import question_key
 from shibui_runtime.factory.linear.prompts import ALREADY_RUNNING
@@ -55,6 +57,7 @@ from tests.factory_rows import T0
 
 RECEIVED = 'thought: Received, looking at ENG-1.'
 GOT_IT = 'ephemeral thought: Got it.'
+RUNNING_LINE = f'ephemeral thought: {DECIDING}'  # R34: a new task's, with no job yet
 OTHER_URL = session_url(OTHER_SESSION)
 FIXTURE_ISSUE = '7a8cb2db-9fa3-4037-a5f6-114d2714fa58'
 FIXTURE_SESSION = '510a1a69-6c9b-4c75-b633-b1b11529133c'
@@ -531,7 +534,7 @@ async def test_r11_records_no_session_and_r15_records_it_after_the_thought(world
     assert world.outcome(prompt.id) == 'started'
     session = world.record.tables.sessions[SESSION]
     assert (session.url, session.issue_id, session.creator_id) == (session_url(SESSION), ISSUE, prompt.user_id)
-    assert world.posts() == [RECEIVED]
+    assert world.posts() == [RECEIVED, RUNNING_LINE]  # the tick's pass reads the new task (R34)
 
 
 # --- R18a (D19) ---
@@ -737,8 +740,8 @@ async def test_the_api_down_then_back_with_its_one_notice(world: World) -> None:
         await worker.tick()
     await worker.tick()
     assert world.outcome(prompt.id) == 'started'
-    assert world.posts() == [f'thought: {API_DOWN}']
-    assert world.api.ops() == ['submit'] * 4
+    assert world.posts() == [f'thought: {API_DOWN}', RUNNING_LINE]  # the tick's pass reads the new task (R34)
+    assert world.api.ops() == ['submit'] * 4 + ['list', 'read t1']
 
 
 async def test_the_api_down_and_the_notice_failing_for_now(world: World) -> None:
@@ -752,7 +755,7 @@ async def test_the_api_down_and_the_notice_failing_for_now(world: World) -> None
     assert world.outcome(prompt.id) is None
     await worker.tick()
     assert world.outcome(prompt.id) == 'started'
-    assert world.posts() == []
+    assert world.posts() == [RUNNING_LINE]  # the tick's pass reads the new task (R34)
 
 
 # --- A5's parts that belong to the prompts (R26) ---

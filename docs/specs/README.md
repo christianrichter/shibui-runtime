@@ -50,7 +50,7 @@ that the `software-change` playbook's `shape` job writes ([playbooks.md](playboo
 | [starter.md](starter.md) | M2, GAM-213 | implemented, Nov 2 2026; D7 and R9a Nov 5 2026 |
 | [clients.md](clients.md) | M2, GAM-213; M3 (playbooks, `srt replay`), GAM-214; M4 (a task's Linear issue) | implemented, Nov 2 2026; M3's part Nov 3 2026; the TUI's shutdown and the replay cut Nov 4 2026; the issue in `srt show` Nov 6 2026; the TUI's Markdown detail pane Nov 8 2026 |
 | [playbooks.md](playbooks.md) | M3, GAM-214; M4 (a task's Linear issue) | implemented, Nov 3 2026; D18 to D27 Nov 4 2026; D28 to D30 Nov 5 2026; D31 to D34 Nov 6 2026; plan's resume after a reply (D18) shown in a hand run Nov 5 2026 |
-| [linear.md](linear.md) | M4, GAM-203 | agreed, Nov 6 2026; R39 to R44 implemented Nov 6 2026; R24, R25, R27 and R38, and R26's hold, Nov 7 2026; O4 and O5 answered Nov 8 2026; R1 to R13, R15 to R23, R35 to R37 and R45 to R47 (the service, its webhook, the prompts and the sweep) Nov 8 2026 |
+| [linear.md](linear.md) | M4, GAM-203 | agreed, Nov 6 2026; R39 to R44 implemented Nov 6 2026; R24, R25, R27 and R38, and R26's hold, Nov 7 2026; O4 and O5 answered Nov 8 2026; R1 to R13, R15 to R23, R35 to R37 and R45 to R47 (the service, its webhook, the prompts and the sweep) Nov 8 2026; R28 to R32 and R34 (the pass) Nov 9 2026 |
 | x500, the 5950x pool | M5, M6 | Linear issues only, for now |
 
 ## Implementing a spec

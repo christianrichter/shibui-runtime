@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 runtime (older docs: shibui-runtime) is the software factory: headless Claude Code jobs, one per container, started through RabbitMQ, with their sessions and artifacts in S3, ending in MRs for Christian. The design is [docs/DESIGN.md](docs/DESIGN.md); what each part does is in [docs/specs/](docs/specs/), one spec per component; [docs/OVERVIEW.md](docs/OVERVIEW.md) is a short map of the built factory, and [docs/HISTORY.md](docs/HISTORY.md) holds its history.
 
-Built are M1, the worker ([docs/specs/worker.md](docs/specs/worker.md)): it takes one job spec from `factory.jobs.<pool>`, clones the job's repo, runs `claude -p` with the job's result schema, streams what happens, uploads the session and the artifacts to S3, reports the result and exits; M2: Postgres as the record ([store.md](docs/specs/store.md)), the API ([api.md](docs/specs/api.md)), the orchestrator ([orchestrator.md](docs/specs/orchestrator.md)), the starter, which runs a worker container per waiting job ([starter.md](docs/specs/starter.md)), and `srt` with its TUI ([clients.md](docs/specs/clients.md)); and M3: the router, a Haiku call that picks each task's next step, the guards that check it, and the playbooks, folders of Markdown and JSON Schema that say what a kind of work does (`question`, the default; `job`, M2's templates; `software-change`, from spec to MR through the review loop) ([orchestrator.md](docs/specs/orchestrator.md), [playbooks.md](docs/specs/playbooks.md)); a task's jobs read the shared workspace rules at one pinned shibuihq commit. Each spec's status is in [docs/specs/README.md](docs/specs/README.md). M4 adds the Linear adapter.
+Built are M1, the worker ([docs/specs/worker.md](docs/specs/worker.md)): it takes one job spec from `factory.jobs.<pool>`, clones the job's repo, runs `claude -p` with the job's result schema, streams what happens, uploads the session and the artifacts to S3, reports the result and exits; M2: Postgres as the record ([store.md](docs/specs/store.md)), the API ([api.md](docs/specs/api.md)), the orchestrator ([orchestrator.md](docs/specs/orchestrator.md)), the starter, which runs a worker container per waiting job ([starter.md](docs/specs/starter.md)), and `srt` with its TUI ([clients.md](docs/specs/clients.md)); and M3: the router, a Haiku call that picks each task's next step, the guards that check it, and the playbooks, folders of Markdown and JSON Schema that say what a kind of work does (`question`, the default; `job`, M2's templates; `software-change`, from spec to MR through the review loop) ([orchestrator.md](docs/specs/orchestrator.md), [playbooks.md](docs/specs/playbooks.md)); a task's jobs read the shared workspace rules at one pinned shibuihq commit. Each spec's status is in [docs/specs/README.md](docs/specs/README.md). M4's code, the Linear adapter ([linear.md](docs/specs/linear.md)), is built, its integration runs (linear I1 to I8) pending.
 
 The old pipeline (Plan → Implement → Review, deleted on Nov 2 2026) is at commit `945bbc7`; [docs/HISTORY.md](docs/HISTORY.md) says what was ported and replaced.
 
@@ -51,21 +51,26 @@ src/shibui_runtime/       Python package (src-layout, hatchling)
       migrate.py          The runner: in order, under an advisory lock, applied files never change (R1 to R4)
       base.py             The rows and the store's interface; NUL replaced before every write (R12a)
       postgres.py         asyncpg and plain SQL (D1); memory.py: the in-memory store the tests use (A3)
-    linear/               The Linear adapter (docs/specs/linear.md): python3 -m shibui_runtime.factory.linear; its
-                          pass (R28 to R34) comes with the next MR
+    linear/               The Linear adapter (docs/specs/linear.md): python3 -m shibui_runtime.factory.linear
       main.py             The start (R1, R2): the configuration, the record, the server and the worker in one loop
       webhook.py          The endpoint (R3 to R6): /health, /hooks/linear (the signature, the timestamp, the prompt)
-      worker.py           The one loop (R7, R8): the rounds, the hold, the tick and the pass's place, the checkpoint,
-                          the sweep's timer, a database failure
+      worker.py           The one loop (R7, R8): the rounds, the hold, the tick and the pass, the checkpoint, the
+                          sweep's timer, a database failure
       prompts.py          A prompt to its outcome (R9 to R22): the notes, the stop, approvals, replies, R10's `sending`
       start.py            A task's start (R21 to R23): the repo from the labels, the request, the prompt, its cut
-      timeline.py         A task as the adapter reads it (GET /tasks/{id}); a read that fails is R8's
+      render.py           What a task posts (R28, R29): the posts in order with their keys, the comments' and the
+                          ends' texts; pure
+      follow.py           The pass (R30 to R32): the tasks to read, the posts in order, `seen_seq`; the running line
+                          (R34)
+      timeline.py         A task as the adapter reads it (GET /tasks/{id}, GET /tasks, its decisions); a read that
+                          fails is R8's
       sweep.py            The sweep (R35 to R37): every page of the prompts, stored oldest first in one transaction
       record/             Its own tables, which only it touches (R38, D14): base.py (the rows, the interface),
                           memory.py (the in-memory record), postgres.py (over a pool of its own; the store's runner)
       client.py           Linear's GraphQL API: the token, the calls, the reads (the viewer, the prompts, an issue),
-                          R8's and R26's errors, the ID's answer (R24)
-      posts.py            The keyed posts: the ID from the key, the keys, R26's hold, R27's cut (R25 to R27)
+                          the issue's state and its move (D7), R8's and R26's errors, the ID's answer (R24)
+      posts.py            The keyed posts: the ID from the key, the keys, R26's hold, R27's cut (R25 to R27); the
+                          move; each session's last activity (R34)
     orchestrator/         The orchestrator (docs/specs/orchestrator.md): python3 -m ...factory.orchestrator
       core.py             One unit at a time: commands, results, the sweep, the fresh lease (R2 to R22); the
                           decisions under the lock (R30 to R35, R38), the retry (R29)
@@ -101,8 +106,9 @@ tests/                    test_factory_*.py; factory_fakes.py (stub claude, fake
                           factory_api_server.py (the API served in a process of its own, stopped with SIGTERM);
                           factory_samples.py (software-change's template result samples); factory_prompts.py
                           (every rendered prompt's case, fixed IDs, playbooks D34); factory_linear.py (the fake
-                          Linear on httpx's mock transport, the fake API, the webhook's deliveries, a hanging server,
-                          the Linear record's rows, the World of the Linear service's tests); factory_linear_server.py
+                          Linear on httpx's mock transport, with the teams' workflow states and the move's check
+                          (D7), the fake API, the webhook's deliveries, a hanging server, the Linear record's rows,
+                          the World of the Linear service's tests); factory_linear_server.py
                           (the Linear service in a process of its own, stopped with SIGTERM); factory_pg.py (the
                           Postgres test database of the record suites, store I2); fixtures/factory/ (linear/:
                           Christian's three redacted webhook payloads, their IDs replaced by fakes)
@@ -117,8 +123,9 @@ docker/                   Docker support files
   claude.json             Claude Code account/onboarding state (copied to ~/.claude.json; the router's HOME, R32)
   settings.json           Claude Code settings for jobs (max effort, thinking on; worker D16)
   workspace.md            The factory's workspace file, above every job's repo (worker R23, R31)
-docs/                     DESIGN.md: why, and how the parts fit; the milestones (M1 to M3 built, M4 to M6 planned),
-                          drawn in factory-architecture.excalidraw/.svg; OVERVIEW.md: a short map of the built
+docs/                     DESIGN.md: why, and how the parts fit; the milestones (M1 to M3 built, M4's code built
+                          with its integration runs pending, M5 and M6 planned), drawn in
+                          factory-architecture.excalidraw/.svg; OVERVIEW.md: a short map of the built
                           factory; specs/: what each part does, one per component (README.md: the rules, the
                           template, each spec's status; schemas/: generated); RUNTIME.md: the image; HISTORY.md:
                           the old pipeline, the MRs that built the factory, where the integration runs' records are
@@ -204,8 +211,10 @@ FACTORY_S3_BUCKET=shibui-factory-dev srt session pull <session id> <repo>   # th
   turns an issue delegated to the factory's Linear app into a `software-change` task, passes the chat's replies,
   approvals and stop to the API over HTTP, and sweeps Linear for prompts no delivery brought (R35). It keeps its own
   record, the `linear_*` tables (R38). Linear's secrets are in `.env.linear` (R46), never `.env.docker`; its setup from
-  scratch is in [docs/RUNTIME.md](docs/RUNTIME.md). The pass, which posts what a task does back to Linear (R28 to
-  R34), comes with the next MR.
+  scratch is in [docs/RUNTIME.md](docs/RUNTIME.md). Each tick its pass posts what a task does back to Linear (R28 to
+  R34): the issue's move to the first started state, each job's result as an issue comment, a line per ended job, the
+  questions with Approve and Reject, the MR in the session's header, a running line, and the task's end. Its
+  integration runs (linear I1 to I8) are pending.
 - The record is Postgres (127.0.0.1:5433, database and user `factory`); the store suite runs against a database of its
   own with `FACTORY_TEST_DATABASE_URL=postgresql://factory:factory@127.0.0.1:5433/factory_test` (store I2).
 - RabbitMQ keeps its queues on the volume `factory-rabbitmq` (api R22). So `admin` is the user of its first start
