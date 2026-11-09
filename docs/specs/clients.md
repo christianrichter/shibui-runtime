@@ -2,9 +2,7 @@
 
 - **Milestone:** M2, Linear GAM-213; M3 (playbooks, decisions, `srt replay`), GAM-214; M4 (a task's Linear issue in
   `srt show`, [linear](linear.md) R40).
-- **Status:** implemented: M2 Nov 2 2026; M3's part (D9, D10, R12 and the entries marked "M3") Nov 3 2026; the TUI's
-  shutdown (D12) and the replay cut (R12, [orchestrator](orchestrator.md) D31) Nov 4 2026; M4's line in `srt show`
-  Nov 6 2026; the TUI's detail pane as Markdown with rules (R5, D13) Nov 8 2026.
+- **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `src/shibui_runtime/factory/client/`: `cli.py` (`srt`, the console script in `pyproject.toml`), `api.py`
   (HTTP and SSE), `follow.py` (a task's stream, `srt show`), `replay.py` (`srt replay`) and `tui/`, whose input widget
   and display helpers are ported from `945bbc7:src/shibui_runtime/client/tui/` (`widgets.py`, `format.py`). The API
@@ -183,19 +181,20 @@ both are HTTP and SSE clients of the API and run on the host.
   inputs ([api](api.md) R23). Each decision's stored input, with its playbook part (the prose, the templates, the
   limits, the approvals) taken from `<dir>`'s playbook of the same name (default: the checkout's `playbooks/`, the one
   `srt` is installed from), the task's `left` computed again from that playbook's limits, and its first prompt cut as
-  [orchestrator](orchestrator.md) R31 cuts it (D31: its first 2,000 characters, with `cut`; so a decision stored
-  before that cut shows it too), is shrunk by R31's cap as the orchestrator shrinks it (one still above the cap is a
-  failed call, not sent), rendered with the router's frame and sent in the router's call
-  ([orchestrator](orchestrator.md) R27, R32) on the host, with `--model` or the playbook's `router_model`. The call runs
-  as the orchestrator's does: R32's flags and environment, with `HOME` a new temporary directory holding the image's
-  onboarding state (the checkout's `docker/claude.json` as `.claude.json`), so neither the host's `~/.claude/`
-  (Christian's CLAUDE.md, settings, plugins, login) nor its memory takes part, and `CLAUDE_CODE_OAUTH_TOKEN` from the
-  checkout's `.env.docker` (`FACTORY_ENV_FILE`, as the orchestrator reads it). It prints per decision its task, number
-  and trigger, the stored action and template, the new ones, whether they differ, and whether the new decision passes
-  guards 1 and 2 against the new playbook (the others need the store); then the Claude Code version that made each
-  stored decision ([store](store.md) R17) and the host's, and the calls' cost. It writes nothing. Exit codes (R4): 0 all
-  the same, 8 any differs, 2 when the checkout's `docker/claude.json` or the token is missing, or a playbook it replays
-  is missing or fails its checks (a usage error), 1 and 3 as for the other commands.
+  [orchestrator](orchestrator.md) R31 cuts it ([orchestrator](orchestrator.md) D31: its first 2,000 characters, with
+  `cut`; so a decision stored before that cut shows it too), is shrunk by [orchestrator](orchestrator.md) R31's cap as
+  the orchestrator shrinks it (one still above the cap is a failed call, not sent), rendered with the router's frame and
+  sent in the router's call ([orchestrator](orchestrator.md) R27, R32) on the host, with `--model` or the playbook's
+  `router_model`. The call runs as the orchestrator's does: [orchestrator](orchestrator.md) R32's flags and environment,
+  with `HOME` a new temporary directory holding the image's onboarding state (the checkout's `docker/claude.json` as
+  `.claude.json`), so neither the host's `~/.claude/` (Christian's CLAUDE.md, settings, plugins, login) nor its memory
+  takes part, and `CLAUDE_CODE_OAUTH_TOKEN` from the checkout's `.env.docker` (`FACTORY_ENV_FILE`, as the orchestrator
+  reads it). It prints per decision its task, number and trigger, the stored action and template, the new ones, whether
+  they differ, and whether the new decision passes guards 1 and 2 against the new playbook (the others need the store);
+  then the Claude Code version that made each stored decision ([store](store.md) R17) and the host's, and the calls'
+  cost. It writes nothing. Exit codes (R4): 0 all the same, 8 any differs, 2 when the checkout's `docker/claude.json` or
+  the token is missing, or a playbook it replays is missing or fails its checks (a usage error), 1 and 3 as for the
+  other commands.
 
 ### The dev tool
 
@@ -240,10 +239,10 @@ Offline, in CI, with a fake API (httpx's mock transport):
   `--template` a usage error; `show` with decisions; `reply --follow` waiting up to 180 seconds for `taken_at`; R12's
   environment (a temporary `HOME` with `.claude.json`, the token from the env file, nothing else); R12 with a fake API
   and a stub `claude`: the same decision exits 0, a changed one 8, the playbook part taken from `--playbooks`, `left`
-  from that playbook, an input above the cap not sent, a stored whole prompt cut before the shrink (D31's `cut` kept
-  through R31's 500-character step); a stored `fork` decision whose source job reported no session
-  fails guard 2; `show`'s decision right before the job or question it led to; the TUI's `#<repo>/<playbook>` and
-  `/go`.
+  from that playbook, an input above the cap not sent, a stored whole prompt cut before the shrink
+  ([orchestrator](orchestrator.md) D31's `cut` kept through [orchestrator](orchestrator.md) R31's 500-character step); a
+  stored `fork` decision whose source job reported no session fails guard 2; `show`'s decision right before the job or
+  question it led to; the TUI's `#<repo>/<playbook>` and `/go`.
 - **A6** (D13) The TUI's detail pane, in `tests/test_factory_tui.py`. `srt show`'s lines for a task with every part are
   those it printed before, and its entries join into them (`test_show_entries_are_srt_shows_lines_in_parts`);
   `markdown`'s hard breaks, escapes and fences

@@ -57,6 +57,41 @@ each round. Since M3 the factory builds its own MRs; the MRs marked "factory" ca
 | !93, !94 | Nov 9 | factory: M4's code: the service, its webhook, the prompts and the sweep; the pass |
 | !95 | Nov 9 | factory: a refused start ends the wait for a repo, and the adapter's cleanups |
 | !98 | Nov 9 | M4's integration runs (linear I1 to I8) |
+| !99 | Nov 9 | factory: a Stop from the Linear chat while a question waits; a released reply closes its session again (linear D21, D22) |
+
+## The specs, part by part
+
+What was built when, by the day each spec recorded; a part's MR can have merged a day later (the table above). A
+spec's status now is its row in [specs/README.md](specs/README.md).
+
+- **[contracts](specs/contracts.md):** Nov 1 2026 (!60) and Nov 2 (!62, !65); D7 to D9 Nov 3 (!70); D10 Nov 4 (!77);
+  D11, D12, R4a and R5a Nov 5 (!83).
+- **[worker](specs/worker.md):** M1 Nov 2 2026; M3's part (D20 to D23, R30 to R32 and the entries marked "M3") Nov 3;
+  D24 (`local_state/` in every clone, R9) and D25 Nov 5; D26 Nov 6.
+- **[store](specs/store.md):** migration 0001 Nov 2 2026 (!66); 0002 Nov 3 (!70: D7, R17 to R20); 0003 Nov 4 (!74:
+  D8); 0004 Nov 6 (R21); 0005 Nov 7 (R22).
+- **[api](specs/api.md):** Nov 2 2026 (!66; I1 to I4 run with !67); M3's part (D14, D15, R23 and what is marked "M3")
+  Nov 3 (!71); R20's and D2's additions Nov 5; M4's `linear_issue` and `source` `linear` (what is marked "M4", linear
+  R40) Nov 6; the Linear adapter's port 8010 in R22 and I3 (linear R45), with the service, Nov 8 (!93).
+- **[orchestrator](specs/orchestrator.md):** M2's part Nov 2 2026; M3's (D12 on, R24 on, the requirements marked "M3")
+  Nov 3; D30, D31 and a job rendered with its decision's trigger (R33) Nov 4; R1's additions Nov 5, and the hand run
+  that showed plan's resume after a reply (task 85a45370, under playbooks); the task's own issue in D16 and R36 (linear
+  R42) Nov 6.
+- **[starter](specs/starter.md):** Nov 2 2026 (!66; R11's Docker CLI, I1 to I4 and O1 with !67); D7 and R9a Nov 5.
+- **[clients](specs/clients.md):** M2 Nov 2 2026; M3's part (D9, D10, R12 and the entries marked "M3") Nov 3; the
+  TUI's shutdown (D12) and the replay cut (R12, orchestrator D31) Nov 4; M4's line in `srt show` Nov 6; the TUI's
+  detail pane as Markdown with rules (R5, D13) Nov 8.
+- **[playbooks](specs/playbooks.md):** M3 Nov 3 2026; D18 to D27 Nov 4; D28 to D30 Nov 5; D31 to D34 Nov 6. Plan's
+  resume after a reply (D18) was shown in a hand run, task 85a45370 (Nov 5): plan a978cd19, started by Christian's
+  reply 35d50143 (a change to plan 1), resumed plan 172e4f11's session 591cc86a and returned the whole plan revised in
+  3 turns and $0.38 (its own cost), against plan 1's 41 turns and $1.36; the session's `total_cost_usd` went from
+  $1.3605 to $1.7405, and implement 59ad1850 resumed the same session.
+- **[linear](specs/linear.md):** agreed Nov 6 2026 (!88); R39 to R44 (a task's issue, D13) Nov 6 (!89); R24, R25,
+  R27, R38 and R26's hold Nov 7 (!90); O4 and O5 answered Nov 8 (!91); R1 to R13, R15 to R23, R35 to R37 and R45 to
+  R47 (the service, its webhook, the prompts and the sweep), with R26 for a prompt's own posts and reads, Nov 8 (!93);
+  R28 to R32 and R34 (the pass), with R26 for its posts, Nov 9 (!94); R21's refused start (the wait for a repo ends)
+  and the pass's and the prompts' cleanups Nov 9 (!95); the integration runs I1 to I8 passed Nov 9 (!98); D21 (a
+  typed `/stop`, the Stop option) and D22 (a released reply closes its session again) Nov 9 (!99).
 
 ## The integration runs' records
 

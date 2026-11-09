@@ -1,9 +1,10 @@
 # Starter
 
 - **Milestone:** M2, Linear GAM-213. On k8s (M5) a KEDA ScaledJob takes its place.
-- **Status:** implemented, Nov 2 2026 (!66; R11's Docker CLI, I1 to I4 and O1 with !67); D7 and R9a Nov 5 2026.
-- **Code:** `src/shibui_runtime/factory/starter/` (`python -m shibui_runtime.factory.starter`), and the
-  RabbitMQ management API client it shares with the [API](api.md). The worker it starts: [worker.md](worker.md).
+- **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
+- **Code:** `src/shibui_runtime/factory/starter/` (`python -m shibui_runtime.factory.starter`), and the RabbitMQ
+  management API client it shares with the [API](api.md), `src/shibui_runtime/factory/management.py`. The worker it
+  starts: [worker.md](worker.md).
 
 ## The task
 

@@ -40,6 +40,12 @@ On a volume that already has `admin`, also run `(. docker/.env; docker exec fact
 admin "$FACTORY_RABBITMQ_PASSWORD")`. In a worktree, copy the file rather than link it: the starter mounts
 `docker/` at the main checkout's path, where a link to that path would point at itself.
 
+RabbitMQ keeps its queues on the volume `factory-rabbitmq` ([specs/api.md](specs/api.md) R22). So `admin` is the user
+of its first start (`RABBITMQ_DEFAULT_USER` and `_PASS` apply only then), and the workers' account `factory-worker` is
+the starter's ([specs/starter.md](specs/starter.md) R9a). Before a newer `rabbitmq:4-management` image takes the volume
+over, enable the stored node's feature flags (`docker exec factory-rabbitmq rabbitmqctl enable_feature_flag all`).
+Removing the volume loses the queued jobs ([specs/orchestrator.md](specs/orchestrator.md) "Not in scope").
+
 ## The Linear adapter's setup
 
 The service `linear` ([specs/linear.md](specs/linear.md)) is the only part of the factory with Linear's secrets. They
@@ -93,6 +99,11 @@ and the service runs. Linear retries a failed delivery three times over about 7 
 webhook whose deliveries keep failing; while it is off, Linear opens no agent session for the app, and only a person
 turns it on again (linear R37).
 
+After an unplanned outage (a tp2 reboot, `tailscaled` stopped, the `linear` service down for longer than a restart),
+check that the app's webhook is still enabled in Linear and that `tailscale funnel status` lists `/hooks/linear`. Then
+look in `docker logs factory-linear` for the sweep's warning "which no delivery brought (R37)": each one is a prompt
+whose delivery didn't arrive.
+
 ## Build
 
 ```bash
@@ -105,6 +116,18 @@ The build also copies the factory's MCP catalog `docker/mcp-servers.json`, the p
 factory's workspace file `docker/workspace.md` to `/home/richter/factory/`, and fills uv's cache from throwaway clones
 of the four repos, deleted in the same step (worker R23). The `shibui-runtime` package is installed system-wide with
 `uv pip install --system`.
+
+## CI and releases
+
+CI's `build` job (`make ci-build`) builds the image on x500's Docker, the group runner. The uv cache step's clones need
+the masked project variables `GITHUB_TOKEN` and `GITLAB_TOKEN`, copies of `.env.docker`'s; `ci-build` writes them to a
+temp file for `--secret` and removes it. `upload` pushes `stock2market/runtime:<commit>` of branches and master to
+registry.matheplus.ninja, as gamble's branch images: that registry serves pulls without credentials and is reachable
+only on the local LAN. The image holds no clone of a target repo and no plugin (worker D26), but branch images stay on
+that registry until a check of a built image shows whether uv's cache holds private code, the target repos' own
+packages; then Christian decides whether that limit goes (Nov 6 2026). A release's tag pipeline pushes to ECR
+`stock2market/runtime`: `upload-prod` the `:<commit>`, `release` the `:<version>` and `:latest`. ECR keeps the newest
+10 images, like gamble's. The image goes nowhere else.
 
 ## Run
 

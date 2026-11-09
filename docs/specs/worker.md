@@ -1,8 +1,7 @@
 # Worker
 
 - **Milestone:** M1, Linear GAM-212; M3 (a cancel stops a running job, the workspace rules), GAM-214.
-- **Status:** implemented: M1 Nov 2 2026; M3's part (D20 to D23, R30 to R32 and the entries marked "M3") Nov 3 2026;
-  D24 (`local_state/` in every clone, R9) Nov 5 2026; D25 Nov 5 2026; D26 Nov 6 2026.
+- **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `src/shibui_runtime/factory/worker/` and `src/shibui_runtime/factory/topology.py` (contracts R1 to R3's
   declarations, shared with the API and the orchestrator). Contracts: [contracts.md](contracts.md).
 

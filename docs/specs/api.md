@@ -2,13 +2,11 @@
 
 - **Milestone:** M2, Linear GAM-213; M3 (a task's playbook, the decisions), GAM-214. M4 adds a task's optional Linear
   issue ([linear](linear.md) D13, R40); the webhook is the Linear adapter's, not the API's ([linear](linear.md) D1).
-- **Status:** implemented, Nov 2 2026 (!66; I1 to I4 run with !67); M3's part (D14, D15, R23 and what is marked "M3")
-  Nov 3 2026 (!71); R20's and D2's additions Nov 5 2026; M4's `linear_issue` and `source` `linear` (what is marked
-  "M4", [linear](linear.md) R40) Nov 6 2026.
-- **Code:** `src/shibui_runtime/factory/api/` (`python -m shibui_runtime.factory.api`), with its request
-  and response models in code (FastAPI serves them at `/openapi.json`), and the RabbitMQ management API client it shares
-  with the [starter](starter.md). The store: [store.md](store.md); the contracts: [contracts.md](contracts.md); its
-  clients: [clients.md](clients.md).
+- **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
+- **Code:** `src/shibui_runtime/factory/api/` (`python -m shibui_runtime.factory.api`), with its request and response
+  models in code (FastAPI serves them at `/openapi.json`), and the RabbitMQ management API client it shares with the
+  [starter](starter.md), `src/shibui_runtime/factory/management.py`. The store: [store.md](store.md); the contracts:
+  [contracts.md](contracts.md); its clients: [clients.md](clients.md).
 
 ## The task
 

@@ -4,12 +4,12 @@ The software factory: headless Claude Code jobs, one per container, started thro
 artifacts in S3, ending in merge requests. A Haiku router picks each task's next step from a playbook's rules, and
 guards in code check every pick.
 
-Built: M1, the worker; M2, the API, Postgres, the starter and the clients (`srt` and its TUI); M3, the orchestrator with
-the router, the guards and the playbooks (`question`, `job`, `software-change`); M4, the Linear adapter. Later
-milestones are planned.
+What exists: the worker; the API, Postgres, the starter and the clients (`srt` and its TUI); the orchestrator with the
+router, the guards and the playbooks (`question`, `job`, `software-change`); the Linear adapter. Each milestone's state,
+and what is planned: [docs/DESIGN.md](docs/DESIGN.md) ("Milestones").
 
 - [docs/OVERVIEW.md](docs/OVERVIEW.md): how it works, in short: the parts, a software-change task, what you type.
-- [docs/DESIGN.md](docs/DESIGN.md): why, and how the parts fit; the milestones.
+- [docs/DESIGN.md](docs/DESIGN.md): why, and how the parts fit; the milestones and their state.
 - [docs/specs/](docs/specs/README.md): what each part does exactly, one spec per component, with each one's status.
 - [docs/RUNTIME.md](docs/RUNTIME.md): the image.
 - [docs/HISTORY.md](docs/HISTORY.md): the old pipeline this replaced, and the MRs that built the factory.

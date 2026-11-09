@@ -2,15 +2,12 @@
 
 - **Milestone:** M3, Linear GAM-214; M4 (a task's Linear issue in implement's and fix's prompts, D34,
   [linear](linear.md) R41, R43, R44).
-- **Status:** implemented (M3, Nov 3 2026; D18 to D27, Nov 4 2026; D28 to D30, Nov 5 2026; D31 to D34, Nov 6 2026).
-  Plan's resume after a reply (D18) was shown in a hand run, task 85a45370 (Nov 5 2026): plan a978cd19, started by
-  Christian's reply 35d50143 (a change to plan 1), resumed plan 172e4f11's session 591cc86a and returned the whole plan
-  revised in 3 turns and $0.38 (its own cost), against plan 1's 41 turns and $1.36; the session's `total_cost_usd` went
-  from $1.3605 to $1.7405, and implement 59ad1850 resumed the same session.
+- **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `playbooks/<name>/` (the playbooks, built into the image), `src/shibui_runtime/factory/playbooks/` (loading,
-  checking and rendering them; used by the orchestrator, the API and `srt replay`). Who runs them:
-  [orchestrator.md](orchestrator.md) (the router, the guards); what a job is: [worker.md](worker.md); the job spec:
-  [contracts.md](contracts.md).
+  checking and rendering them; used by the orchestrator, the API and `srt replay`),
+  `src/shibui_runtime/factory/template.py` (a task's job template, which the `job` playbook renders, R4;
+  [api](api.md) D3). Who runs them: [orchestrator.md](orchestrator.md) (the router, the guards); what a job is:
+  [worker.md](worker.md); the job spec: [contracts.md](contracts.md).
 
 ## The task
 
@@ -68,13 +65,13 @@ The orchestrator's code knows none of them.
   Bash command but edits, commits and pushes (the skill's own diff command starts with `(` or `{`, and when it is
   refused the skill reviews whole files, beyond the round); the skill is named exactly (`code-review`: told "the skill
   `code-review`", Haiku ran the plugin's `shibui-workflow:code-review`); and the findings come from the Skill tool's
-  result text, with the subagent's transcript as the fallback (M1's I6b: the skill called `StructuredOutput` itself). A
-  review that finds them in neither, without the skill saying it found nothing, says so (`extraction` `lost`), and the
-  loop asks Christian instead of ending as clean (found by the spec check, Nov 3 2026). A fourth condition, found in I1
-  on Opus 5.5: the skill's arguments state the round's scope (the staged diff; earlier commits for context only), since
-  the job's clone has no upstream, so the skill falls back to a base of its own, master, the base commit's parent, and
-  its range then holds the base commit too (Christian, Nov 3 2026). The plugin left the image on Nov 6 2026
-  ([worker](worker.md) D26; D33); the skill's exact name stays a condition.
+  result text, with the subagent's transcript as the fallback ([worker](worker.md) I6b: the skill called
+  `StructuredOutput` itself). A review that finds them in neither, without the skill saying it found nothing, says so
+  (`extraction` `lost`), and the loop asks Christian instead of ending as clean (found by the spec check, Nov 3 2026). A
+  fourth condition, found in I1 on Opus 5.5: the skill's arguments state the round's scope (the staged diff; earlier
+  commits for context only), since the job's clone has no upstream, so the skill falls back to a base of its own,
+  master, the base commit's parent, and its range then holds the base commit too (Christian, Nov 3 2026). The plugin
+  left the image on Nov 6 2026 ([worker](worker.md) D26; D33); the skill's exact name stays a condition.
 - **D11** A target repo's `.factory/` (DESIGN.md "Playbooks") is not in M3: software-change holds the defaults (the
   skill's level by round (D31), 5 review rounds, the checks the repo's CLAUDE.md names); `.factory/` comes with gamble's
   in M6 (GAM-202 point 6) (Christian, Nov 3 2026).
@@ -108,7 +105,7 @@ The orchestrator's code knows none of them.
     question about a failed plan job.
   - Every other start of plan gets a new session: the first plan (after the shape's approval, or after a reply while
     no plan job has reported a session), a rejection of a plan, a decision after a job's result (a `research` a reply
-    led to included) or after a loss, and R29's `fresh` retry of a lost plan ([orchestrator](orchestrator.md) R29).
+    led to included) or after a loss, and [orchestrator](orchestrator.md) R29's `fresh` retry of a lost plan.
   - The router still can't choose a session mode (D3, DESIGN.md "Guards"): code decides from the kind of the
     decision's trigger, a generic fact (R9's mapping), and no code names a playbook or a template (DESIGN.md
     principle 7).
@@ -446,7 +443,8 @@ The orchestrator's code knows none of them.
   - Without an issue the sentence stands as before, in the `else` branch of `{% if task.linear_issue %}`, its
     whitespace control set so that the prompt is the same, byte for byte. The closing line "never change a Linear
     issue" stays, and no playbook file holds a literal issue ID: an example belongs in the tests.
-  - software-change's rule 1 says "a Linear issue other than the task's own" (R44); nothing else of its prose changes.
+  - software-change's rule 1 says "a Linear issue other than the task's own" ([linear](linear.md) R44); nothing else of
+    its prose changes.
   - Tested on both forges (Christian, Nov 6 2026): `tests/factory_prompts.py` renders, with fixed IDs and times and
     for runtime (GitLab) and shibuihq (GitHub), every template that renders a prompt (software-change's on the paths a
     task takes; question, test-flow and test-guards; not `job`, which runs its task's template unrendered). With an
@@ -568,9 +566,9 @@ The orchestrator's code knows none of them.
   | `decision_trigger` | Trigger |
   |---|---|
   | `{'kind': 'message', …}` ([orchestrator](orchestrator.md) R8) | `reply` |
-  | `{'kind': 'approval', …}` (R9) | `approval` or `rejection`, by the `approved` of the message its `message_id` names |
-  | `{'kind': 'result', …}` (R15, R16) | `result` |
-  | `{'kind': 'lost', …}` (R19) | `lost` |
+  | `{'kind': 'approval', …}` ([orchestrator](orchestrator.md) R9) | `approval` or `rejection`, by the `approved` of the message its `message_id` names |
+  | `{'kind': 'result', …}` ([orchestrator](orchestrator.md) R15, R16) | `result` |
+  | `{'kind': 'lost', …}` ([orchestrator](orchestrator.md) R19) | `lost` |
   | the task's first job ([orchestrator](orchestrator.md) R7) | none |
 
   A `kind` that isn't one of these four, and an `approval` whose message isn't among the task's messages or has
@@ -969,11 +967,11 @@ Integration runs, in Compose, on the image, recorded at the time with their evid
 records are in !73's description and `local_state/factory-design/runs/m3/RUNS.md`:
 
 - **I1** (O1, O2) The review template through the factory, on a test branch of runtime with two planted bugs in two
-  commits (as M1's I6): two tasks of the `job` playbook whose job templates are software-change's `review` job as R7 and
-  R8 render it, round 1 (no earlier review: the merge-base) and round 2 (an earlier review whose `head` is the first
-  commit, and a finished fix whose `review` names it), rendered by a helper of the run (R17's Grep path needs no session
-  ID, so the rendered prompt holds for the job's own session). Round 1 reports both bugs, round 2 only the second
-  commit's; the findings come from the skill's text or the transcript, as `extraction` says; no
+  commits (as [worker](worker.md) I6): two tasks of the `job` playbook whose job templates are software-change's
+  `review` job as R7 and R8 render it, round 1 (no earlier review: the merge-base) and round 2 (an earlier review whose
+  `head` is the first commit, and a finished fix whose `review` names it), rendered by a helper of the run (R17's Grep
+  path needs no session ID, so the rendered prompt holds for the job's own session). Round 1 reports both bugs, round 2
+  only the second commit's; the findings come from the skill's text or the transcript, as `extraction` says; no
   `shibui-workflow:code-review` in the stream. On Opus 5.5.
 - **I2** GAM-214's acceptance (D15): `#runtime/software-change` in the TUI with the task "`srt session pull` ends with a
   clear error and its own exit code, not a traceback, when the session isn't in S3 or AWS fails" (M2's follow-up C-3);
