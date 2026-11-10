@@ -1,7 +1,7 @@
 # Clients
 
 - **Milestone:** M2, Linear GAM-213; M3 (playbooks, decisions, `srt replay`), GAM-214; M4 (a task's Linear issue in
-  `srt show`, [linear](linear.md) R40).
+  `srt show`, [linear](linear.md) R40); M5 (the API's token), GAM-206.
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `src/shibui_runtime/factory/client/`: `cli.py` (`srt`, the console script in `pyproject.toml`), `api.py`
   (HTTP and SSE), `follow.py` (a task's stream, `srt show`), `replay.py` (`srt replay`) and `tui/`, whose input widget
@@ -95,14 +95,23 @@ both are HTTP and SSE clients of the API and run on the host.
     written, and no narrower than that `min_width`: a pane narrower than 78 columns scrolls sideways with or without
     the rules, and after a resize the rules keep their width until the detail is written again (at a selection, a
     status event, a `state` from the stream, or a command the API takes).
+- **D14** (M5) `srt` and the TUI send the API's token ([api](api.md) D16), taken from `FACTORY_API_TOKEN` in their
+  environment when it is set, and otherwise from that variable's line in the checkout's `docker/.env`, the file it is
+  made in (RUNTIME.md), as `srt replay` reads the router's token from the checkout's `.env.docker` (R12). Nothing has to
+  export it: an exported token would be in the environment of every Claude Code session started from that shell, and
+  an `env` there would put it into the session's transcript. Both deployments take it from the same file, so one
+  `srt` reaches either: Compose's on tp2 or x500's on the tailnet ([k8s](k8s.md) R7) (Christian, Nov 9 2026: a bearer
+  token; where the clients read it, proposed with this spec).
 
 ## Requirements
 
 ### srt
 
 - **R1** The console script `srt` (`[project.scripts]` in `pyproject.toml`), installed on the host with `uv tool
-  install` from the checkout. It talks to the global `--api-url`, or else `FACTORY_API_URL` (default
-  `http://127.0.0.1:8000`), and sends `source` `api`.
+  install` from the checkout; from M5 an editable install (`uv tool install --editable .`, as CLAUDE.md has it), since
+  `srt` finds the checkout's `docker/.env` (D14), as `srt replay` finds its `.env.docker` (R12), by the package's own
+  path, which is the checkout's only in an editable install. It talks to the global `--api-url`, or else
+  `FACTORY_API_URL` (default `http://127.0.0.1:8000`), and sends `source` `api`.
 - **R2** The commands:
   - `srt tasks [--state <state>]... [--limit <n>]`: a line per task, newest first, at most `--limit` (1 to 500, default
     50, [api](api.md) R7; another value is a usage error): its 8 hex digits, state, repo, age, cost, and its question
@@ -196,6 +205,15 @@ both are HTTP and SSE clients of the API and run on the host.
   the token is missing, or a playbook it replays is missing or fails its checks (a usage error), 1 and 3 as for the
   other commands.
 
+### M5: the token
+
+- **R13** Every request of `srt` and the TUI to the API, `srt replay`'s and the event streams included, carries
+  `Authorization: Bearer <the token>`, the token as D14 finds it. Without one, a command that calls the API stops before
+  it does, with "FACTORY_API_TOKEN is neither set nor in docker/.env" and exit code 2 (R4: a usage error); `srt session
+  pull`, which doesn't call the API, doesn't need it. A 401 is reported as "the API refused the token
+  (FACTORY_API_TOKEN)", exit code 1 (R4), and the TUI shows it in its status line and goes on. The token is never
+  printed or logged.
+
 ### The dev tool
 
 - **R9** D1: there is no dev tool, so nothing but the orchestrator consumes `factory.results` (the dev tool's `follow`
@@ -203,7 +221,8 @@ both are HTTP and SSE clients of the API and run on the host.
 
 ## Not in scope
 
-- A web UI; the Linear adapter, which has [a spec of its own](linear.md); clients on another host (M5: the API's token).
+- A web UI; the Linear adapter, which has [a spec of its own](linear.md); a token stored anywhere but the environment
+  and the checkout's `docker/.env` (D14).
 - Tags, workflows and deleting tasks (D3).
 
 ## Open checks
@@ -264,6 +283,10 @@ Offline, in CI, with a fake API (httpx's mock transport):
   `` `srt show <8 hex>` `` and fenced code holding `<x>` show unchanged, without a backslash
   (`test_text_renders_as_markdown_*`). The rule spans the pane (`test_the_detail_panes_rule_spans_the_pane`).
   `tests/test_factory_srt.py` passes unchanged.
+- **A7** (M5) R13: every request `srt`, `srt replay` and the TUI make carries the header with the token, from the
+  variable when it is set and from the checkout's `docker/.env` otherwise; without either a command that calls the API
+  exits 2 before any request, and `srt session pull` runs; a 401
+  exits 1 with R13's message, and the TUI goes on; the token is in no output.
 
 Integration runs with Haiku, in Compose, recorded in the descriptions of !67 (I1 to I3) and !73 (I4) (on the host:
 `local_state/factory-design/runs/m2/` and `runs/m3/`):
@@ -278,6 +301,7 @@ Integration runs with Haiku, in Compose, recorded in the descriptions of !67 (I1
   the queue depths change as it goes.
 - **I4** (M3) `srt replay`: [orchestrator](orchestrator.md) I18. The TUI with a playbook, `/go` and `/approve`:
   [playbooks](playbooks.md) I2.
+- **I5** (M5) `srt` and the TUI on tp2 against x500 with the token: [k8s](k8s.md) I2 and I8.
 
 ## Stops
 

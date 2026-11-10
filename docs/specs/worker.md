@@ -1,6 +1,7 @@
 # Worker
 
-- **Milestone:** M1, Linear GAM-212; M3 (a cancel stops a running job, the workspace rules), GAM-214.
+- **Milestone:** M1, Linear GAM-212; M3 (a cancel stops a running job, the workspace rules), GAM-214; M5 (the worker as
+  a k8s Job), GAM-206.
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `src/shibui_runtime/factory/worker/` and `src/shibui_runtime/factory/topology.py` (contracts R1 to R3's
   declarations, shared with the API and the orchestrator). Contracts: [contracts.md](contracts.md).
@@ -101,7 +102,8 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   per clone doesn't contradict it.
 - **D25** A job's container reaches the broker and the other running jobs, and nothing else of the factory (Christian,
   Nov 5 2026). The network
-  `workers` holds `factory-worker` and `rabbitmq`, so the API, which has no authentication ([api](api.md) D2), and the
+  `workers` holds `factory-worker` and `rabbitmq`, so the API, which had no authentication then ([api](api.md) D2; from
+  M5 it asks for a token, [api](api.md) D16), and the
   factory's Postgres don't answer, by name or by address, and the broker's admin password is in nothing a job gets
   ([contracts](contracts.md) R5a). Approvals come only through the API. Before this, on Compose's one network, a
   throwaway container reached `api:8000`, `postgres:5432` and RabbitMQ as `admin/admin` (found Nov 4 2026 in task
@@ -110,10 +112,11 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
     ARP on that bridge and read or forge another worker's plaintext AMQP, past [contracts](contracts.md) R4a, so the
     service drops it. Accepted: one job can reach a port another has open. Docker's switch for that would cut the
     broker too, and a network per worker isn't worth it while no job serves anything.
-  - Accepted until M5's NetworkPolicy, with no firewall now, since that takes root rules on tp2 that M5 replaces: a
-    job's traffic leaves through the host, so it reaches the LAN, the tailnet and the host's ports open on all
-    interfaces. Tested Nov 5 2026: port 22 of the tailnet's servers answers, and no peer runs Tailscale SSH, so keys are
-    still needed.
+  - Accepted, with no firewall: a job's traffic leaves through the host, so it reaches the LAN, the tailnet and the
+    host's ports open on all interfaces. Tested Nov 5 2026: port 22 of the tailnet's servers answers, and no peer runs
+    Tailscale SSH, so keys are still needed. M5 had been meant to close this with a NetworkPolicy; on x500 the cluster's
+    configuration stays as it is and enforces none, and on k8s a job's pod reaches more: every pod and Service of the
+    cluster, kept from the factory by credentials ([k8s](k8s.md) D1, R17) (Christian, Nov 9 2026).
   - Accepted, since tp2 is a development machine: `gamble-postgres-1` publishes `0.0.0.0:15439` and its login is in
     gamble's README, so a job can reach the local dev database. Prod's database isn't on tp2.
 - **D26** The image installs no plugin (Christian, Nov 6 2026). The private `shibui-workflow` plugin left it, with the
@@ -138,9 +141,10 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
 
 - **R1** The configuration comes from the environment: `AMQP_URL` (its account, [contracts](contracts.md) R5a),
   `FACTORY_POOL` (default `default`),
-  `FACTORY_S3_BUCKET`, `AWS_REGION` (default `eu-central-1`), AWS credentials (variables, or the pod's identity on
-  x500), `GITHUB_TOKEN`, `GITLAB_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `FACTORY_HEARTBEAT_S` (default 60),
-  `FACTORY_STOP_GRACE_S` (default 30) and `FACTORY_WORKER_NAME` (default: the host name).
+  `FACTORY_S3_BUCKET`, `AWS_REGION` (default `eu-central-1`), AWS credentials (variables, on k8s too: [k8s](k8s.md)
+  D14), `GITHUB_TOKEN`, `GITLAB_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `FACTORY_HEARTBEAT_S` (default 60),
+  `FACTORY_STOP_GRACE_S` (default 30) and `FACTORY_WORKER_NAME` (default: the host name; on k8s the pod's name, which
+  the record keeps as the job's `worker`, [k8s](k8s.md) D11).
 - **R2** Before it takes a message, the worker checks that every required variable is set and that the S3 bucket
   answers (a `HeadBucket`, which proves the AWS credentials however they are provided), then that `claude --version`
   answers, that R4's git config is written and that the broker answers and has its jobs queue, `factory.results-in` and
@@ -293,7 +297,8 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
 - **R24** The Compose service `factory-worker` runs the runtime image with the entrypoint `python3 -m
   shibui_runtime.factory.worker` (D11), with `init: true` and no volumes. Its environment is
   `.env.docker` plus the R1 variables. Its only network is `workers`, which it shares with `rabbitmq` and no other
-  service, and it drops `NET_RAW` (D25). Running it on Kubernetes (tini, a Job) is M5's.
+  service, and it drops `NET_RAW` (D25). On k8s (M5) a worker is a Job from [k8s](k8s.md) R4's template, which the
+  starter creates ([starter](starter.md) R14); it drops `NET_RAW` too.
 - **R25** The worker never connects to Postgres: its environment has no `DATABASE_URL`.
 
 ### The S3 bucket and the workers' identity
@@ -307,7 +312,8 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
 - **R28** The workers' identity: an IAM user per environment (for example `shibui-factory-worker-dev`) whose only policy
   allows `s3:ListBucket` on the bucket and `s3:GetObject` and `s3:PutObject` on its objects; nothing else, not even
   deleting, which the lifecycle rule does. Its access keys go into `.env.docker` as `AWS_ACCESS_KEY_ID` and
-  `AWS_SECRET_ACCESS_KEY`. On x500 the same policy serves the cluster's identity (M5).
+  `AWS_SECRET_ACCESS_KEY`. On x500 a user of its own, `shibui-factory-worker-x500`, on its own bucket,
+  `shibui-factory-x500`, its keys in `.env.x500` ([k8s](k8s.md) D14, R9).
 - **R29** For M1 the bucket and the user of the Compose environment, `shibui-factory-dev` and
   `shibui-factory-worker-dev`, with R27's and R28's settings, were created by hand by Christian with the `richter`
   profile (D17); the repo holds no policy file and no commands for them. A change to them, and the resources of later
@@ -354,7 +360,7 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
 
 ## Not in scope
 
-- `command` jobs and pools other than `default` (M6); KEDA and Kubernetes Jobs (M5).
+- `command` jobs and pools other than `default` (M6); KEDA ([k8s](k8s.md) D5).
 
 ## Open checks
 

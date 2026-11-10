@@ -97,8 +97,9 @@ can't express: how messages move, when they are acknowledged, how they may chang
   `artifact_key`. `project_dir_name` gives the directory under `~/.claude/projects/` that a session started in a
   working directory belongs to.
 - **R5a** The broker's accounts. `admin` is for the API, the orchestrator, the starter and rabbitscout; its password comes
-  from `docker/.env` ([RUNTIME.md](../RUNTIME.md)) and never from `.env.docker`, which every job gets. It is the Erlang
-  cookie too: RabbitMQ's distribution port answers on `workers`, and the cookie it generates is short. `factory-worker`
+  from `docker/.env` ([RUNTIME.md](../RUNTIME.md)), on k8s through the Secret made from it ([k8s](k8s.md) R9), and
+  never from `.env.docker`, which every job gets. It is the Erlang cookie too: RabbitMQ's distribution port answers on
+  `workers`, and on k8s to every pod, and the cookie it generates is short. `factory-worker`
   is for the workers: no tags, so it can't log in to the management API, made by the starter ([starter](starter.md) R9a).
   Its password in the Compose file is no secret: a job can read it, and the permissions are what limit it. Those are
   `WORKER_*` in `contracts.py`:
