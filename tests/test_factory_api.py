@@ -1150,11 +1150,8 @@ async def test_an_unknown_task_and_a_body_that_does_not_validate_get_401_not_404
 
 
 async def test_with_the_token_each_route_answers_as_before(api: Api) -> None:
-    """A9, R24: with the token, the scheme in any case, each route answers as it did; GET /health needs none."""
+    """A9, R24: with the token, each route answers as it did; GET /health needs none."""
     task_id, _ = await waiting_on(api)
-    for scheme in ('Bearer', 'bearer', 'BEARER'):
-        headers = {'Authorization': f'{scheme} {API_TOKEN}'}
-        assert (await api.bare.get('/tasks', headers=headers)).status_code == 200
     answers = {
         'POST /tasks': (await api.client.post('/tasks', json=JOB)).status_code,
         'GET /tasks': (await api.client.get('/tasks')).status_code,
@@ -1193,37 +1190,61 @@ async def test_with_the_token_each_route_answers_as_before(api: Api) -> None:
 @pytest.mark.parametrize(
     ('value', 'status'),
     [
-        # what D17 lets pass
-        (f'Bearer {API_TOKEN}', 200),
-        (f'Bearer  {API_TOKEN}', 200),  # RFC 7235: 1*SP after the scheme
-        (f'bearer    {API_TOKEN}', 200),  # `Bearer` in any case
-        (f'BEARER {API_TOKEN}', 200),
-        (f'Bearer {API_TOKEN} ', 200),  # RFC 7230: white space around the field's value isn't part of it
-        (f' Bearer {API_TOKEN}\t', 200),
-        (f'\t Bearer {API_TOKEN} \t', 200),
+        # what D17 lets pass: `Bearer`, one or more spaces (RFC 9110 11.4: 1*SP after the scheme), the token
+        pytest.param(f'Bearer {API_TOKEN}', 200, id='one space'),
+        pytest.param(f'Bearer  {API_TOKEN}', 200, id='two spaces after the scheme'),
+        pytest.param(f'Bearer    {API_TOKEN}', 200, id='four spaces after the scheme'),
+        # the scheme in any case (RFC 9110 11.1)
+        pytest.param(f'bearer {API_TOKEN}', 200, id='lower case'),
+        pytest.param(f'BEARER {API_TOKEN}', 200, id='upper case'),
+        # spaces and tabs around the field's value aren't part of it (RFC 9110 5.5)
+        pytest.param(f'Bearer {API_TOKEN} ', 200, id='trailing space'),
+        pytest.param(f' Bearer {API_TOKEN}\t', 200, id='leading space, trailing tab'),
+        pytest.param(f'\t Bearer {API_TOKEN} \t', 200, id='tab and space at both ends'),
         # each form D17 lists as refused: a tab between `Bearer` and the token, alone or with spaces
-        (f'Bearer\t{API_TOKEN}', 401),
-        (f'Bearer \t{API_TOKEN}', 401),
-        (f'Bearer\t {API_TOKEN}', 401),
-        (f'Bearer \t {API_TOKEN}', 401),
+        pytest.param(f'Bearer\t{API_TOKEN}', 401, id='tab after the scheme'),
+        pytest.param(f'Bearer \t{API_TOKEN}', 401, id='space then tab'),
+        pytest.param(f'Bearer\t {API_TOKEN}', 401, id='tab then space'),
+        pytest.param(f'Bearer \t {API_TOKEN}', 401, id='space, tab, space'),
         # `Bearer` with nothing after it
-        ('Bearer', 401),
-        ('Bearer   ', 401),
+        pytest.param('Bearer', 401, id='Bearer alone'),
+        pytest.param('Bearer   ', 401, id='Bearer and spaces'),
         # `Bearer` with the token right after it
-        (f'Bearer{API_TOKEN}', 401),
+        pytest.param(f'Bearer{API_TOKEN}', 401, id='no space'),
         # white space inside the token
-        (f'Bearer {API_TOKEN[:20]} {API_TOKEN[20:]}', 401),
-        (f'Bearer {API_TOKEN[:20]}\t{API_TOKEN[20:]}', 401),
+        pytest.param(f'Bearer {API_TOKEN[:20]} {API_TOKEN[20:]}', 401, id='space inside the token'),
+        pytest.param(f'Bearer {API_TOKEN[:20]}\t{API_TOKEN[20:]}', 401, id='tab inside the token'),
         # another token
-        (f'Bearer {API_TOKEN}x', 401),
-        (f'Bearer {API_TOKEN[:-1]}', 401),
+        pytest.param(f'Bearer {API_TOKEN}x', 401, id='longer token'),
+        pytest.param(f'Bearer {API_TOKEN[:-1]}', 401, id='shorter token'),
+        # another white-space character at either end stays part of the value (RFC 9110 5.5: OWS is SP and HTAB)
+        pytest.param(f'\x0bBearer {API_TOKEN}', 401, id='leading vertical tab'),
+        pytest.param(f'Bearer {API_TOKEN}\x0c', 401, id='trailing form feed'),
+        pytest.param(f'\x0cBearer {API_TOKEN}', 401, id='leading form feed'),
+        pytest.param(f'Bearer {API_TOKEN}\x0b', 401, id='trailing vertical tab'),
     ],
 )
-async def test_the_header_is_read_as_rfc_7235_reads_credentials(api: Api, value: str, status: int) -> None:
-    """A9, R24, D17: what D17 lets pass passes (`Bearer` in any case, one or more spaces, the token, the spaces and
-    tabs at the value's start and end left out), and each form D17 lists as refused gets 401."""
+async def test_the_header_is_read_as_rfc_9110_reads_credentials(api: Api, value: str, status: int) -> None:
+    """A9, R24, D17: each case of api D17, a row: what it lets pass passes, and each form it refuses gets R24's whole
+    401 (`assert_refused`)."""
     response = await api.bare.get('/tasks', headers={'Authorization': value})
-    assert response.status_code == status
+    if status == 401:
+        assert_refused(response)
+    else:
+        assert response.status_code == 200
+
+
+@pytest.mark.parametrize('other', [f'Bearer {OTHER_TOKEN}', f'Basic {API_TOKEN}'], ids=['another token', 'Basic'])
+async def test_only_the_first_authorization_header_is_read(api: Api, other: str) -> None:
+    """A9, R24, D17: of two `Authorization` headers only the first is read: the token first gives 200, the token
+    second 401."""
+    ours = AUTH['Authorization']
+    first = await api.bare.get('/tasks', headers=[('Authorization', ours), ('Authorization', other)])
+    assert first.request.headers.get_list('authorization') == [ours, other]  # httpx sends both lines, in order
+    assert first.status_code == 200
+    second = await api.bare.get('/tasks', headers=[('Authorization', other), ('Authorization', ours)])
+    assert second.request.headers.get_list('authorization') == [other, ours]
+    assert_refused(second)
 
 
 async def test_the_event_stream_asks_for_the_token(api: Api) -> None:

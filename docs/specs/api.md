@@ -76,7 +76,10 @@ reachable on the tailnet ([k8s](k8s.md)); on both it asks every client for its t
   Anything else gets 401, as a header without the token does: a tab between `Bearer` and the token (alone or with
   spaces), `Bearer` with nothing after it, `Bearer` with the token right after it, white space inside the token, or
   another token (taken while implementing, by the session that fixed !104's review, Nov 10 2026: a split at the first
-  space alone refused `Bearer  <the token>`).
+  space alone refused `Bearer  <the token>`). So does a header with another white-space character at either end, a
+  vertical tab or a form feed: RFC 9110 5.5's optional white space is spaces and tabs only, so that character stays
+  part of the value. Only the request's first `Authorization` header is read, since a sender sends the field once
+  (RFC 9110 5.3: it isn't a list); a later one is not looked at (Christian, Nov 10 2026, after !104).
 
 ## Requirements
 
@@ -254,9 +257,15 @@ returns a response only after the app has finished (httpx 0.28.1), and a stream 
   approvals and cancels, their messages and commands carrying it.
 - **A9** (M5) R24: every route but `/health`, the event stream and FastAPI's own included, answers 401 without the
   header, with another token, with a scheme other than `Bearer`, for an unknown task and for a body that doesn't
-  validate, and answers as before with the token; D17's header: what D17 lets pass passes, and each form D17 lists as
-  refused gets 401; nothing is written or published on a 401; the start fails without the variable and with a short
-  one; no log line holds the token. A6: the Compose file gives `api` `FACTORY_API_TOKEN` from `docker/.env`.
+  validate, and answers as before with the token; nothing is written or published on a 401; the start fails without
+  the variable and with a short one; no log line holds the token. A6: the Compose file gives `api` `FACTORY_API_TOKEN`
+  from `docker/.env`. D17's header:
+  - what D17 lets pass passes, including `Bearer` in any case (`Bearer`, `bearer`, `BEARER`), more than one space
+    after the scheme, and spaces and tabs at the value's start and at its end;
+  - each form D17 lists as refused gets 401: a tab between `Bearer` and the token, alone or with spaces; `Bearer`
+    alone, or followed only by spaces; `Bearer` with the token right after it; white space inside the token; another
+    token; another white-space character at either end (a vertical tab, a form feed);
+  - two `Authorization` headers: the token first gives 200, the token second 401.
 
 Integration runs with Haiku, in Compose (M3's through `srt`, [orchestrator](orchestrator.md) I11 to I20):
 
