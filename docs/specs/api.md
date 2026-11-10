@@ -1,7 +1,8 @@
 # API
 
 - **Milestone:** M2, Linear GAM-213; M3 (a task's playbook, the decisions), GAM-214. M4 adds a task's optional Linear
-  issue ([linear](linear.md) D13, R40); the webhook is the Linear adapter's, not the API's ([linear](linear.md) D1).
+  issue ([linear](linear.md) D13, R40); the webhook is the Linear adapter's, not the API's ([linear](linear.md) D1). M5
+  (the token, k8s), GAM-206.
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `src/shibui_runtime/factory/api/` (`python -m shibui_runtime.factory.api`), with its request and response
   models in code (FastAPI serves them at `/openapi.json`), and the RabbitMQ management API client it shares with the
@@ -12,7 +13,8 @@
 
 The API is the clients' only way into the factory (DESIGN.md, principle 5). It stores what comes in, publishes the
 command for it, serves the tasks and their timelines from Postgres, and streams each task's events over server-sent
-events (SSE). It runs in Compose on the workstation and is reachable from that host only.
+events (SSE). It runs in Compose on the workstation, reachable from that host only, and from M5 on x500's k8s cluster,
+reachable on the tailnet ([k8s](k8s.md)); on both it asks every client for its token.
 
 ## Decisions
 
@@ -24,7 +26,8 @@ events (SSE). It runs in Compose on the workstation and is reachable from that h
   D25). Every host port of the Compose file is published on 127.0.0.1 only, so RabbitMQ and Postgres aren't reachable
   from the LAN either. The `linear` service reaches it on Compose's default network, and M4's Funnel route ends at that
   service, not here ([linear](linear.md) D1). A token comes when the API leaves the host (M5's x500); until then it
-  stays off tp2's tailnet, whose other devices are servers (Christian, Nov 2 2026).
+  stays off tp2's tailnet, whose other devices are servers (Christian, Nov 2 2026). M5: D16 adds the token, on Compose
+  too.
 - **D3** A new task carries a job template: the fields of a `ClaudeJob` a client chooses (repo, ref, prompt, result
   schema, tools, model, effort, limits, pool), without the IDs, the attempt and the session. The orchestrator renders
   the job from it (Christian, Nov 2 2026). From M3 only a task whose playbook has `task_template` carries one (D14).
@@ -61,13 +64,19 @@ events (SSE). It runs in Compose on the workstation and is reachable from that h
 - **D15** (M3) An approval is refused while a job of the task is queued or running, as a reply is
   ([orchestrator](orchestrator.md) D15), and when the task's newest question names no job to approve: it would approve
   nothing (Christian, Nov 3 2026; the second from !70's review).
+- **D16** (M5) A bearer token, one for all clients, on Compose and on k8s alike: on x500 the API is on the tailnet, and
+  every pod of the cluster reaches it, a job's included, since the cluster enforces no NetworkPolicy and its
+  configuration stays as it is ([k8s](k8s.md) D1 to D3). One token and no users: Christian is the one user, and `srt`,
+  the TUI and the Linear adapter send it (Christian, Nov 9 2026). The token is `docker/.env`'s, made as the broker's
+  password is (RUNTIME.md), and never `.env.docker`'s, which every job gets.
 
 ## Requirements
 
 ### Start
 
 - **R1** `python -m shibui_runtime.factory.api`, configured by `DATABASE_URL`, `AMQP_URL`, `RABBITMQ_MANAGEMENT_URL`
-  (with its credentials, in Compose `admin` and the password of [contracts](contracts.md) R5a) and `FACTORY_API_PORT` (default 8000). It
+  (with its credentials, in Compose `admin` and the password of [contracts](contracts.md) R5a), `FACTORY_API_PORT`
+  (default 8000) and, from M5, `FACTORY_API_TOKEN` (R24). It
   listens on all interfaces of its container; Compose publishes the port on 127.0.0.1 only (D2, R21).
 - **R2** At start: the store's migrations ([store](store.md) R4); then the broker: it declares `factory.commands`,
   `factory.events` and the dead letters (contracts R3), and its own queue for events (exclusive, auto-delete, no
@@ -168,7 +177,9 @@ events (SSE). It runs in Compose on the workstation and is reachable from that h
 
 - **R21** The Compose service `api`: the runtime image with the entrypoint `python3 -m shibui_runtime.factory.api`, the
   port `127.0.0.1:8000:8000`, `DATABASE_URL`, `AMQP_URL` and `RABBITMQ_MANAGEMENT_URL`, `restart: unless-stopped`, a
-  health check on `/health`, started once `postgres` and `rabbitmq` are healthy. No `.env.docker` (D9).
+  health check on `/health`, started once `postgres` and `rabbitmq` are healthy. No `.env.docker` (D9). M5:
+  `FACTORY_API_TOKEN` from `docker/.env` (R24), and `DATABASE_URL` with Postgres's password ([store](store.md) R23).
+  On k8s: the Deployment `api` ([k8s](k8s.md) R3).
 - **R22** Every host port of the Compose file is published on 127.0.0.1 only (D2): RabbitMQ's 5672 and 15672,
   Postgres's 5433, rabbitscout's 3001 (D10), the API's 8000 and the Linear adapter's 8010 ([linear](linear.md) R45).
   `rabbitmq` gets a health check (`rabbitmq-diagnostics ping`) and `restart: unless-stopped`. The file's top-level
@@ -182,9 +193,19 @@ events (SSE). It runs in Compose on the workstation and is reachable from that h
 - **R23** (M3) `GET /tasks/{id}/decisions`: the task's decisions in order, each as R8 gives it and with its input and
   its output or failure ([store](store.md) R17), for `srt replay` ([clients](clients.md) R12). An unknown task: 404.
 
+### M5: the token
+
+- **R24** `FACTORY_API_TOKEN` is required, at least 32 characters; a missing or shorter one fails the start, naming the
+  variable and not its value. Every route but `GET /health`, FastAPI's own (`/docs`, `/openapi.json`) included, asks
+  for `Authorization: Bearer <the token>`, compared in constant time; without it, or with another, the answer is 401
+  with `WWW-Authenticate: Bearer`, before anything else is read or checked, the body included (a middleware, ahead of
+  FastAPI's routing, which would parse and validate the body first), so neither a 422 nor an unknown task's 404 comes
+  before it. The token is never logged, and neither is the header. `/health` stays open, for people and for Compose's
+  health check.
+
 ## Not in scope
 
-- Authentication, and clients on another host (M5); the webhook, which is the [Linear adapter](linear.md)'s; a web UI.
+- Users, scopes or a token per client (D16); the webhook, which is the [Linear adapter](linear.md)'s; a web UI.
 - S3 and `prompt_key` (D5); deleting tasks.
 
 ## Open checks
@@ -193,7 +214,7 @@ events (SSE). It runs in Compose on the workstation and is reachable from that h
   its binding goes. **Answered (I4) for a connection that closes: it does, sooner;** R18 stays. Still open for a client
   host that vanishes without closing it, once a stream client runs off the API's host: a keep-alive comment can go
   into the kernel's send buffer without an error. The milestone that puts a stream client off the host checks that
-  case (DESIGN.md, "Open decisions").
+  case (DESIGN.md, "Open decisions"): M5, [k8s](k8s.md) O2 and I8.
 
 ## Acceptance
 
@@ -223,6 +244,11 @@ returns a response only after the app has finished (httpx 0.28.1), and a stream 
   `job`, where it stays out of the template; `GET /tasks` and `GET /tasks/{id}` give it, `null` without one; a 422 for
   lower case, no number, the empty string and spaces, nothing written; `source` `linear` taken by tasks, replies,
   approvals and cancels, their messages and commands carrying it.
+- **A9** (M5) R24: every route but `/health`, the event stream and FastAPI's own included, answers 401 without the
+  header, with another token, with a scheme other than `Bearer`, for an unknown task and for a body that doesn't
+  validate, and answers as before with the token; nothing is written or published on a 401; the start fails without the
+  variable and with a short one; no log line holds the token. A6: the Compose file gives `api` `FACTORY_API_TOKEN` from
+  `docker/.env`.
 
 Integration runs with Haiku, in Compose (M3's through `srt`, [orchestrator](orchestrator.md) I11 to I20):
 

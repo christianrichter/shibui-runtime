@@ -2,7 +2,7 @@
 
 - **Milestone:** M2, Linear GAM-213; M3 (migration 0002: the router's table, a task's playbook), GAM-214; migration
   0003 (a job's own cost, D8); M4 (a task's Linear issue, migration 0004, [linear](linear.md) R39; the Linear adapter's
-  record, migration 0005, [linear](linear.md) R38).
+  record, migration 0005, [linear](linear.md) R38); M5 (Postgres's password, k8s), GAM-206.
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `src/shibui_runtime/factory/store/`: the migrations `migrations/NNNN_<name>.sql` (the tables'
   one home), the runner, and the queries the API and the orchestrator share. Who uses it: [api.md](api.md),
@@ -64,6 +64,10 @@ express.
   its sessions aren't checked: they can't stop the factory's start. Of the job a retried fork names (`resumes_job_id`),
   only the session it reported is read, which is the one the fork continued ([playbooks](playbooks.md) R9), whatever the
   session it writes to (the refusals and the fork's session from the review of !74, rounds 1 to 5).
+- **D9** (M5) Postgres gets a password of its own, `FACTORY_POSTGRES_PASSWORD` from `docker/.env`, on Compose and on
+  k8s alike: on k8s every pod reaches Postgres, a job's included, since the cluster enforces no NetworkPolicy
+  ([k8s](k8s.md) D1, D2). The user and the database stay `factory` (Christian, Nov 9 2026: tokens, users and
+  passwords instead of networks; the variable proposed with this spec).
 
 ## Requirements
 
@@ -80,8 +84,8 @@ express.
 - **R4** The API, the orchestrator and the Linear adapter ([linear](linear.md) R2) run the runner at start, before they
   serve or consume anything. A database that doesn't answer within 60 seconds fails the start; Compose restarts the
   component.
-- **R5** The connection comes from `DATABASE_URL` (`postgresql://factory:factory@postgres/factory` in Compose), as an
-  asyncpg pool. The worker never gets it (worker R25).
+- **R5** The connection comes from `DATABASE_URL` (`postgresql://factory:factory@postgres/factory` in Compose; M5:
+  with R23's password), as an asyncpg pool. The worker never gets it (worker R25).
 
 ### The tables
 
@@ -172,9 +176,20 @@ M2's first migration creates them. Each holds at least:
 - **R22** `0005_linear.sql` creates the Linear adapter's tables, the `linear_*` ones; their content's one home is
   [linear](linear.md) R38.
 
+### M5: the password
+
+- **R23** (D9) Compose's `postgres` takes `POSTGRES_PASSWORD` from `docker/.env`'s `FACTORY_POSTGRES_PASSWORD`, and
+  every `DATABASE_URL` of the compose file carries it
+  (`postgresql://factory:${FACTORY_POSTGRES_PASSWORD}@postgres/factory`); `factory` is no longer the password. On k8s
+  the StatefulSet `postgres` and every `DATABASE_URL` take it from the Secret `factory-env` ([k8s](k8s.md) R3, R10).
+  `POSTGRES_PASSWORD` applies only to a new volume: on `factory-pgdata`, which exists, the password is set once by hand
+  (`ALTER USER factory PASSWORD …`, `docs/RUNTIME.md`). The suites' database (I2) takes the same login, so
+  `FACTORY_TEST_DATABASE_URL` carries the password too; while x500's stack is deployed it is on x500's Postgres
+  ([k8s](k8s.md) R15).
+
 ## Not in scope
 
-- Pruning old tasks, backups.
+- Pruning old tasks; scheduled backups: by hand for now ([k8s](k8s.md) D4, R16), gamble-infra's later.
 - Postgres in the test suite: it is mocked (DESIGN.md "S3"), so no SQL runs against Postgres in CI; I2 runs it by
   hand.
 
@@ -207,6 +222,8 @@ Offline, in CI (asyncpg mocked):
   statement that changes a row. In A3's suite, a task's `linear_issue` written and read back, empty without one, and
   an update naming it refused, so I2 covers it in `postgres.py` too.
 - **A7** (M4) Migration 0005's text (R22) and the Linear adapter's record's suite: [linear](linear.md) A9.
+- **A8** (M5) R23, in the Compose file (a test reads it): `postgres`'s `POSTGRES_PASSWORD` and every `DATABASE_URL`'s
+  password are `${FACTORY_POSTGRES_PASSWORD…}`, and no URL holds `factory:factory`; on k8s: [k8s](k8s.md) A2, A6.
 
 Integration runs, in Compose:
 

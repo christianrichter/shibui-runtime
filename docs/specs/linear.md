@@ -1,6 +1,6 @@
 # Linear adapter
 
-- **Milestone:** M4, Linear GAM-203.
+- **Milestone:** M4, Linear GAM-203; M5 (the API's token, k8s), GAM-206.
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `src/shibui_runtime/factory/linear/` (`python -m shibui_runtime.factory.linear`), the Compose service
   `linear`, migrations `0004` and `0005` of the [store](store.md). It is a client of the [API](api.md). The spike that
@@ -78,7 +78,8 @@ Proposed with this spec and approved by Christian (Nov 6 2026), for what D1 to D
   would go against D1, and a file on a volume would be a second record to back up and to move in M5. So DESIGN.md's
   principle 5 gets one exception. The connection uses the shared `factory` login, so that the adapter keeps to its
   tables is a rule, not a permission: an accepted risk, since the service is reachable from the internet only through
-  R4's signature check, and whoever passes it could call the unauthenticated API anyway.
+  R4's signature check, and whoever passes it could call the unauthenticated API anyway (until M5; from then on the API
+  asks for the token, which the adapter holds, D23).
 - **D15 Following a task.** The adapter polls, and doesn't hold streams open. Events are never stored (contracts R17),
   so a restart has to read the timeline anyway; reading the timeline is then the one path, live and after a restart,
   with no stream to reconnect and no event to miss. What gets posted follows from the timeline and the record (R28), and
@@ -160,6 +161,13 @@ From M4's integration runs (Christian, Nov 9 2026, final):
   and the post the session stays `pending`, which is accepted. This settles D5's and O5's account of that delivery:
   R6's key drops it, so R18a, which O5 had answering it, never sees it.
 
+From M5's spec (GAM-206):
+
+- **D23** The adapter sends the API's token ([api](api.md) D16) on every call to the API, as `srt` does (Christian, Nov
+  9 2026, [k8s](k8s.md) D3, which says why). A 401 from the API is a call that fails for now (R8), not a refusal: a
+  wrong token is a mistake in the configuration, and the prompts wait until it is fixed rather than being answered as
+  refused (proposed with this spec).
+
 ## Requirements
 
 Words: a **prompt** is an `agentActivity` of content type `prompt`, which is what Christian's delegation, mention, reply
@@ -175,7 +183,8 @@ closes the session, where a `thought` would leave it open with nothing to come (
 ### Start
 
 - **R1** `python -m shibui_runtime.factory.linear`, configured by `DATABASE_URL`, `FACTORY_API_URL`, `LINEAR_CLIENT_ID`,
-  `LINEAR_CLIENT_SECRET`, `LINEAR_WEBHOOK_SECRET`, `LINEAR_OWNER_ID` (all required), `FACTORY_LINEAR_PORT` (default
+  `LINEAR_CLIENT_SECRET`, `LINEAR_WEBHOOK_SECRET`, `LINEAR_OWNER_ID`, from M5 `FACTORY_API_TOKEN` (R48) (all
+  required), `FACTORY_LINEAR_PORT` (default
   8010), `FACTORY_LINEAR_POLL_S` (default 5) and `FACTORY_LINEAR_SWEEP_S` (default 60, D5). A missing required variable
   exits non-zero and names it. No secret, token or request body is logged.
 - **R2** At start: the store's migrations ([store](store.md) R4), then the endpoint (R4) and the worker (R7). Neither
@@ -212,7 +221,7 @@ closes the session, where a `thought` would leave it open with nothing to come (
   pass or a sweep stops to handle waiting prompts between any two calls, so that a long catch-up doesn't hold back a
   first activity, and every call to Linear or the API times out after 5 seconds, so that a hung one can't either.
 - **R8** A call that fails for now (no answer, a 5xx, a 429 or a GraphQL error whose `extensions.code` is
-  `RATELIMITED`, a 401 after a new token, a token request that fails, R24)
+  `RATELIMITED`, a 401 after a new token, a token request that fails, R24; M5: the API's 401, R48)
   leaves its prompt unhandled, or its post unposted, and the loop tries again at the next pass. A prompt that fails
   holds back the later prompts of its session, to keep their order, and no other session's; a stop, the signal or a
   typed `/stop` (R16, D21), is never held back. A database failure is the same for every prompt and post: the loop
@@ -504,7 +513,8 @@ These change the other specs, in the MR that builds them; [api](api.md), [store]
 
 - **R45** The Compose service `linear`: the runtime image with the entrypoint `python3 -m
   shibui_runtime.factory.linear`, `container_name` `factory-linear`, `init: true`, the port `127.0.0.1:8010:8010`,
-  `env_file: ../.env.linear`, `DATABASE_URL`, `FACTORY_API_URL=http://api:8000`, `restart: unless-stopped`, a health
+  `env_file: ../.env.linear`, `DATABASE_URL`, `FACTORY_API_URL=http://api:8000`, M5: `FACTORY_API_TOKEN` from
+  `docker/.env`, `restart: unless-stopped`, a health
   check on `/health`, started once `postgres` is healthy, and not waiting for the API, which needs the broker, while R3
   says the webhook is answered without it. On the default network only, so no worker reaches it. No `.env.docker`, and
   no broker URL: it never connects to RabbitMQ. [api](api.md) R22's and I3's lists of ports gain 8010 in the MR that
@@ -522,6 +532,16 @@ These change the other specs, in the MR that builds them; [api](api.md), [store]
   with `actor=app`, `response_type=code` and `scope=read,write,app:assignable,app:mentionable`, whose code needn't be
   exchanged; the variables of R46; any `repo:<name>` labels.
 
+### M5: the API's token
+
+- **R48** (M5) Every call to the API carries `Authorization: Bearer <FACTORY_API_TOKEN>` (D23). A 401 from the API is
+  logged as an error that names `FACTORY_API_TOKEN` and not its value, and fails for now (R8): the prompt or post
+  waits for the next pass. It took no effect, since the API answers 401 before anything else ([api](api.md) R24), so
+  it clears R10's record as a 5xx does, and is never one of the 4xx that end a prompt `refused` or `noted` (R18, R19,
+  R21). A stop's cancel answered 401 isn't answered: R10's exception sends it again until it is. On k8s: the
+  StatefulSet `linear` ([k8s](k8s.md) R3, D23), its public route the operator's Funnel Ingress ([k8s](k8s.md) R7), not
+  R47's.
+
 ## Not in scope
 
 - `question` tasks from Linear (D3), a label or the project choosing the playbook.
@@ -533,10 +553,9 @@ These change the other specs, in the MR that builds them; [api](api.md), [store]
 - Comments and issue events (D12): a reply to a result comment, a label change, removing the delegate.
 - The session's `plan` checklist, tool-level progress (D17); attachments and images in an issue's text.
 - A guard that the MR really names the issue (R43), and reading the MR's state from GitLab (D19).
-- An API token (the API stays on the Compose network: [api](api.md) D2), and a Postgres login of the adapter's own
-  (D14).
-- x500 (M5): the Deployment, the operator's Funnel Ingress, Secrets. The adapter's needs stay one replica,
-  `DATABASE_URL`, the API's URL and the four variables, and the API's token when it comes ([api](api.md) D2).
+- A Postgres login of the adapter's own (D14).
+- x500 (M5): the StatefulSet, the operator's Funnel Ingress and the Secrets are [k8s](k8s.md)'s. The adapter's needs
+  stay one replica, `DATABASE_URL`, the API's URL and token, and the four variables.
 - Rendering the mapping generically from marked template fields (D9): a playbook change, deferred.
 
 ## Open checks
@@ -662,7 +681,10 @@ against the in-memory record in CI and against Postgres in I1.
   prompt it got before: [playbooks](playbooks.md) D34 records how that was shown.
 - **A10** R45 and R46: the Compose file (a test reads it): the port on 127.0.0.1, `env_file`, no `.env.docker`, no
   `AMQP_URL`, the default network only, `depends_on` `postgres` alone; `.env.linear` under `.gitignore` and not in
-  `.dockerignore`'s allowlist.
+  `.dockerignore`'s allowlist. M5: `FACTORY_API_TOKEN` from `docker/.env`.
+- **A11** (M5) R48: every call to the API carries the token; the API's 401 leaves the prompt unhandled and the post
+  unposted, clears R10's record, logged without the token, and the next pass tries again; a stop's cancel answered 401
+  is sent again and not taken as answered; the start fails without the variable.
 
 Integration runs, by an interactive session on the host: a job has no `.env.linear`, no Funnel and no Linear app. On a
 test issue, recorded in the last MR's description. GAM-203's three acceptance lines are I2, I3 and I4:

@@ -2,7 +2,7 @@
 
 - **Milestone:** M2 (the minimal orchestrator), Linear GAM-213; M3 (the router, the guards, the retry of a lost job,
   the cancel of a running job, the workspace pin), GAM-214; M4 (a task's Linear issue, the MR guard's own issue,
-  [linear](linear.md) R42).
+  [linear](linear.md) R42); M5 (k8s, Postgres's password), GAM-206.
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `src/shibui_runtime/factory/orchestrator/` (`python -m shibui_runtime.factory.orchestrator`), and from M3
   `src/shibui_runtime/factory/router/` (the router's call, its prompt's frame, the guards; shared with `srt replay`),
@@ -386,7 +386,9 @@ M3's decisions:
   `postgres` and `rabbitmq` are healthy, with no ports. M3 (D19, which changes [api](api.md) D9 for the orchestrator):
   `init: true`; the checkout's `.env.docker` mounted read-only at its host path, named by `FACTORY_ENV_FILE`, and no
   `env_file`; `FACTORY_LINEAR_KEYS=GAM`; `FACTORY_WORKSPACE_RULES=WORKSPACE_SHARED.md`, the shared file of Christian's
-  split (D20).
+  split (D20). M5: `DATABASE_URL` with Postgres's password ([store](store.md) R23). On k8s: the StatefulSet
+  `orchestrator` ([k8s](k8s.md) R3), with the Secret `factory-env-docker-file` mounted read-only at the same path, so
+  R40 reads the same file.
 
 ### M3: the router
 
