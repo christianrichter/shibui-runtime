@@ -4,9 +4,9 @@
   `srt show`, [linear](linear.md) R40); M5 (the API's token), GAM-206.
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `src/shibui_runtime/factory/client/`: `cli.py` (`srt`, the console script in `pyproject.toml`), `api.py`
-  (HTTP and SSE), `follow.py` (a task's stream, `srt show`), `replay.py` (`srt replay`) and `tui/`, whose input widget
-  and display helpers are ported from `945bbc7:src/shibui_runtime/client/tui/` (`widgets.py`, `format.py`). The API
-  they use: [api.md](api.md).
+  (HTTP and SSE), `follow.py` (a task's stream, `srt show`), `replay.py` (`srt replay`), `checkout.py` (the checkout
+  and, M5, the API's token, D14) and `tui/`, whose input widget and display helpers are ported from
+  `945bbc7:src/shibui_runtime/client/tui/` (`widgets.py`, `format.py`). The API they use: [api.md](api.md).
 
 ## The task
 
@@ -172,10 +172,10 @@ both are HTTP and SSE clients of the API and run on the host.
 - **R6** The table comes from `GET /tasks` every 5 seconds (D4). The selected task's stream (`GET /tasks/{id}/events`)
   opens when it is selected and closes when another one is. A dropped stream, one that never opened, or an answer of
   500 or above is opened again after 2 seconds, as R2's `follow` opens a dropped one. While its task is selected, the
-  TUI's stream doesn't end at a final state; only the API's refusal (404: no such task) ends it. Quitting closes the
-  stream. When the TUI begins to quit, before its screens are removed, it stops its poll timer, cancels its workers
-  and starts no new one (D12); no worker or poll writes to a pane from then on, and the pane check stays as a second
-  line once the TUI shuts down.
+  TUI's stream doesn't end at a final state; only the API's refusal (404: no such task; 401: the token, R13) ends it.
+  Quitting closes the stream. When the TUI begins to quit, before its screens are removed, it stops its poll timer,
+  cancels its workers and starts no new one (D12); no worker or poll writes to a pane from then on, and the pane check
+  stays as a second line once the TUI shuts down.
 - **R7** (M3) The input: `#<repo> <prompt>` starts a task of the API's default playbook (the TUI names none),
   `#<repo>/<playbook> <prompt>` one of that playbook (`#runtime/software-change …`); other text replies to the selected
   task; `/approve [<text>]`, its other name `/go [<text>]`, `/reject [<text>]`, `/cancel [<reason>]` and `/help`. The

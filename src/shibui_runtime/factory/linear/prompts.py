@@ -14,6 +14,11 @@ its own still owed (a prompt not yet handled, a task's end not yet posted) and t
 closes it again, R16's text for a stop and R18a's ended text otherwise, keyed `released:<activity id>`. It says whether
 the worker keeps the ID for the next tick or drops it, and raises R8's errors as `handle` does.
 
+M5 (R48): the API's 401 (`ApiTokenError`) is an `ApiUnavailableError`, a call that took no effect, since the API answers
+it before anything else (api R24): a reply's, an approval's or a task's clears R10's record and the prompt waits for the
+next tick (a task's posts R21's notice once, by its key), never ending `refused` or `noted`; a stop's cancel answered
+401 isn't answered, so its `sending` stays and the cancels go again. The worker logs it at ERROR.
+
 A call to the API that sends something, a reply, an approval, a task or a stop's cancels, is recorded in the prompt's
 `sending` before it goes out (R10, D16): `{"call": "reply" | "approval" | "task" | "cancel", ...}`, with the task's ID,
 or the cancels' task IDs, and once the API refused, its answer (`{"status", "detail"}`). A prompt found with `sending`

@@ -27,18 +27,61 @@ The file also carries X API and email-server credentials; nothing in this repo r
 credentials (the AWS keys, `AMQP_URL`, the `FACTORY_*` variables) out of the environment of a job's commands; that is
 no boundary, since a job's tool can read them from the worker's process (worker D18, an accepted risk).
 
-`docker/.env` (not committed, mode 600) holds `FACTORY_RABBITMQ_PASSWORD`, the broker's admin password and Erlang cookie.
-Compose reads the file by itself and hands the password to RabbitMQ, the API, the orchestrator, the starter and rabbitscout, and the worker
-never gets it. It must stay out of `.env.docker`, which every job gets (contracts R5a), and `.dockerignore` keeps it out
-of the build. It goes into URLs, so it has to be URL-safe, as hex is. To make it:
+`docker/.env` (not committed, mode 600) holds three variables. Compose reads the file by itself and hands each to the
+services the table names; the worker gets none of them. They must stay out of `.env.docker`, which every job gets, and
+`.dockerignore` keeps the file out of the build. Each is made with `openssl rand -hex 32`: a value that goes into a URL
+has to be URL-safe, as hex is, and its 64 characters are above the token's 32 ([specs/api.md](specs/api.md) R24).
+
+| Variable | What it is | Who gets it |
+|---|---|---|
+| `FACTORY_RABBITMQ_PASSWORD` | The broker's admin password and Erlang cookie ([specs/contracts.md](specs/contracts.md) R5a) | `rabbitmq`, `api`, `orchestrator`, `starter`, `rabbitscout` |
+| `FACTORY_POSTGRES_PASSWORD` | Postgres's password for the user `factory` ([specs/store.md](specs/store.md) R23) | `postgres`, and the `DATABASE_URL` of `api`, `linear` and `orchestrator` |
+| `FACTORY_API_TOKEN` | The API's bearer token, which every client sends ([specs/api.md](specs/api.md) R24) | `api` and `linear`; `srt` and the TUI on the host read it from this file ([specs/clients.md](specs/clients.md) D14), so nothing exports it |
+
+To make the file, when there is none: the command makes the three values first and writes nothing when one fails
+(`set -e`, so a missing `openssl` leaves no file of empty values behind), and `noclobber` makes it refuse an existing
+file, whose broker's password the volume `factory-rabbitmq` already holds (for tp2's existing file, see below):
 
 ```bash
-(umask 077; echo "FACTORY_RABBITMQ_PASSWORD=$(openssl rand -hex 32)" > docker/.env)
+(set -e; umask 077; r=$(openssl rand -hex 32); p=$(openssl rand -hex 32); t=$(openssl rand -hex 32); set -o noclobber; printf 'FACTORY_RABBITMQ_PASSWORD=%s\nFACTORY_POSTGRES_PASSWORD=%s\nFACTORY_API_TOKEN=%s\n' "$r" "$p" "$t" > docker/.env)
 ```
 
-On a volume that already has `admin`, also run `(. docker/.env; docker exec factory-rabbitmq rabbitmqctl change_password
-admin "$FACTORY_RABBITMQ_PASSWORD")`. In a worktree, copy the file rather than link it: the starter mounts
-`docker/` at the main checkout's path, where a link to that path would point at itself.
+The compose file requires all three, so `docker compose up` fails without one, and so does the starter's `docker
+compose run`, which reads the whole file with `docker/.env`: no worker starts until all three are there. On a volume
+that already has `admin`, also run `(. docker/.env; docker exec factory-rabbitmq rabbitmqctl change_password admin
+"$FACTORY_RABBITMQ_PASSWORD")`. In a worktree, copy the file rather than link it: the starter mounts `docker/` at the
+main checkout's path, where a link to that path would point at itself.
+
+On tp2's running factory, which had neither Postgres's password nor the token (M5), in this order:
+
+1. Both new variables into the existing `docker/.env`, with `>>`, never `>`, which would overwrite the broker's
+   password:
+
+   ```bash
+   (umask 077; for name in FACTORY_POSTGRES_PASSWORD FACTORY_API_TOKEN; do echo "$name=$(openssl rand -hex 32)" >> docker/.env; done)
+   ```
+
+2. `make build`.
+3. The password on the existing volume `factory-pgdata`, where `POSTGRES_PASSWORD` changes nothing (it applies only to a
+   new volume), right before `up`, which recreates the services with the new URL and the token: between the two, a new
+   connection with the old password fails.
+
+   ```bash
+   (. docker/.env; printf "ALTER USER factory PASSWORD '%s';\n" "$FACTORY_POSTGRES_PASSWORD" | docker exec -i factory-postgres psql -U factory -d factory -q -v ON_ERROR_STOP=1)
+   docker compose -f docker/docker-compose.yml up -d
+   ```
+
+   `printf` is a shell builtin, so the value is on no command line and in no `ps`; psql over the container's local
+   socket needs no password, and a hex value needs no quoting beyond the quotes.
+4. `uv tool install --editable .`, so that `srt` finds the checkout's `docker/.env` ([specs/clients.md](specs/clients.md)
+   R1).
+
+No command here prints a value or reads one back to check it. The suites' database (`factory_test`,
+[specs/store.md](specs/store.md) I2) takes the same login, so its URL is built from `docker/.env` by the shell:
+
+```bash
+(. docker/.env; FACTORY_TEST_DATABASE_URL=postgresql://factory:$FACTORY_POSTGRES_PASSWORD@127.0.0.1:5433/factory_test uv run pytest …)
+```
 
 RabbitMQ keeps its queues on the volume `factory-rabbitmq` ([specs/api.md](specs/api.md) R22). So `admin` is the user
 of its first start (`RABBITMQ_DEFAULT_USER` and `_PASS` apply only then), and the workers' account `factory-worker` is

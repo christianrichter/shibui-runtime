@@ -1,4 +1,5 @@
-"""The API's start (api R1, R2): the store's migrations, then (M3) the playbooks, then the broker, then it serves."""
+"""The API's start (api R1, R2): the store's migrations, then (M3) the playbooks, then the broker, then it serves. M5:
+before all of them, the token's check (api R24): FACTORY_API_TOKEN set and at least 32 characters."""
 
 from __future__ import annotations
 
@@ -8,6 +9,7 @@ import logging
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
+from dataclasses import field
 from pathlib import Path
 from typing import Any
 
@@ -29,30 +31,40 @@ from shibui_runtime.factory.playbooks import load_playbooks
 log = logging.getLogger(__name__)
 
 SHUTDOWN_S = 3
+TOKEN_VARIABLE = 'FACTORY_API_TOKEN'  # noqa: S105 (its name, R1, R24)
+MIN_TOKEN_LENGTH = 32  # R24
 
 
 @dataclass(frozen=True)
 class Config:
-    database_url: str
-    amqp_url: str
-    management_url: str
+    """R1: the API's settings, from its environment. The token and the URLs, which hold the passwords, stay out of
+    its repr."""
+
+    database_url: str = field(repr=False)
+    amqp_url: str = field(repr=False)
+    management_url: str = field(repr=False)
+    token: str = field(repr=False)  # R24 (M5)
     port: int = 8000
     playbooks_dir: Path = PLAYBOOKS_DIR  # R2 (M3)
     default_playbook: str = DEFAULT_PLAYBOOK  # R4 (M3)
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> Config:
-        names = ('DATABASE_URL', 'AMQP_URL', 'RABBITMQ_MANAGEMENT_URL')
+        """R1; R24: a missing, empty or short FACTORY_API_TOKEN stops the start, named and never shown."""
+        names = ('DATABASE_URL', 'AMQP_URL', 'RABBITMQ_MANAGEMENT_URL', TOKEN_VARIABLE)
         missing = [name for name in names if not env.get(name)]
         if missing:
             raise SystemExit(f'missing configuration: {", ".join(missing)}')
+        if len(env[TOKEN_VARIABLE]) < MIN_TOKEN_LENGTH:
+            raise SystemExit(f'{TOKEN_VARIABLE} must be at least {MIN_TOKEN_LENGTH} characters')
         return cls(
-            env['DATABASE_URL'],
-            env['AMQP_URL'],
-            env['RABBITMQ_MANAGEMENT_URL'],
-            int(env.get('FACTORY_API_PORT') or 8000),
-            Path(env.get('FACTORY_PLAYBOOKS_DIR') or PLAYBOOKS_DIR),
-            env.get('FACTORY_DEFAULT_PLAYBOOK') or DEFAULT_PLAYBOOK,
+            database_url=env['DATABASE_URL'],
+            amqp_url=env['AMQP_URL'],
+            management_url=env['RABBITMQ_MANAGEMENT_URL'],
+            token=env[TOKEN_VARIABLE],
+            port=int(env.get('FACTORY_API_PORT') or 8000),
+            playbooks_dir=Path(env.get('FACTORY_PLAYBOOKS_DIR') or PLAYBOOKS_DIR),
+            default_playbook=env.get('FACTORY_DEFAULT_PLAYBOOK') or DEFAULT_PLAYBOOK,
         )
 
 
@@ -73,7 +85,7 @@ def playbooks_of(config: Config) -> dict[str, Playbook]:
 async def run(env: Mapping[str, str] | None = None) -> None:
     from shibui_runtime.factory.store.postgres import PgStore
 
-    config = Config.from_env(os.environ if env is None else env)
+    config = Config.from_env(os.environ if env is None else env)  # R24: before the store is reached
     store = await PgStore.connect(config.database_url)  # store R4
     management = ManagementClient(config.management_url)
     try:
@@ -83,7 +95,10 @@ async def run(env: Mapping[str, str] | None = None) -> None:
         broker.on_event = hub.dispatch
         broker.on_restored = hub.restored
         outbox = Outbox(store, broker, utcnow)
-        app = create_app(Deps(store, broker, hub, management, outbox, utcnow, playbooks, config.default_playbook))
+        app = create_app(
+            Deps(store, broker, hub, management, outbox, utcnow, playbooks, config.default_playbook),
+            token=config.token,
+        )
         await server(app, config.port).serve()
     finally:
         await management.close()

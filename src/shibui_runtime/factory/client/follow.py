@@ -22,6 +22,7 @@ from pydantic import ValidationError
 
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.client.api import ApiClient
+from shibui_runtime.factory.client.api import ApiTokenError
 from shibui_runtime.factory.client.api import ApiUnavailableError
 
 EVENTS: TypeAdapter[Any] = TypeAdapter(c.Event)
@@ -143,7 +144,8 @@ async def follow(
     """Until the task leaves `running` (a `TaskStatus`, or a `state` that shows it ended), with the exit code of its
     state; never with `forever`. A dropped stream is opened again after `reconnect_s` (R2); a stream that never opened
     raises ApiUnavailableError (the API doesn't answer, or answers 500 or above: exit 3, R4), and an ApiError (the
-    task doesn't exist) is raised."""
+    task doesn't exist) is raised. The API's 401 (ApiTokenError, R13) is raised whether or not the stream had opened:
+    it ends the command, and nothing opens the stream again."""
     tracker = Tracker()
     opened = False
     while True:
@@ -174,6 +176,8 @@ async def follow(
                 if isinstance(event, c.TaskStatus) and event.state != 'running' and not forever:
                     return EXIT_BY_STATE[event.state]
             printer.line(f'[the stream ended] again in {reconnect_s:.0f} s')
+        except ApiTokenError:  # R13: a 401 ends the command, opened or not, and is never retried
+            raise
         except ApiUnavailableError as e:
             if not opened:
                 raise

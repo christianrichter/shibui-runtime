@@ -57,8 +57,9 @@ def run_command(compose_file: str, name: str) -> list[str]:
 
 def config_command(compose_file: str) -> list[str]:
     """R3: Compose's own view of the file, for the project's name. `--no-env-resolution` leaves out the services' env
-    files (`.env.docker`, the worker's secrets); the project's `.env`, the broker's password, is read, as `run` reads
-    it."""
+    files (`.env.docker`, the worker's secrets); the project's `.env` is read, as `run` reads it: the broker's and
+    Postgres's passwords and the API's token (contracts R5a, store R23, api R24), which the file requires, so neither
+    runs, and no worker starts, until all three are there."""
     return ['docker', 'compose', '-f', compose_file, 'config', '--no-env-resolution', '--format', 'json']
 
 

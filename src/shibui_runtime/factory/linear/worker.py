@@ -18,7 +18,8 @@ prompt and a pass never race for a session.
   ran during a task's turn and may have reset its `seen_seq` (R18a, R30).
 - **Failures**: a database failure (the store's `is_db_failure`, orchestrator D9) is logged, the loop waits 5 seconds
   and goes on; any other exception while handling a prompt is logged with its traceback, and the prompt counts as
-  failed for now, so that a bug can't stop the loop.
+  failed for now, so that a bug can't stop the loop. M5 (R48): the API's 401 fails for now like a 5xx, and its line
+  is an ERROR that names FACTORY_API_TOKEN (`log_for_now`); R8's other failures are warnings.
 """
 
 from __future__ import annotations
@@ -41,6 +42,7 @@ from shibui_runtime.factory.linear.record import LinearPromptRow
 from shibui_runtime.factory.linear.record import LinearRecord
 from shibui_runtime.factory.linear.sweep import Sweep
 from shibui_runtime.factory.linear.timeline import FOR_NOW
+from shibui_runtime.factory.linear.timeline import log_for_now
 from shibui_runtime.factory.store.postgres import is_db_failure
 
 log = logging.getLogger(__name__)
@@ -162,7 +164,7 @@ class Worker:
             try:
                 kept = await self.prompts.release(activity_id) == 'keep'
             except FOR_NOW as e:
-                log.warning('released prompt %s fails for now, again at the next tick: %s', activity_id, e)
+                log_for_now(log, e, 'released prompt %s fails for now, again at the next tick: %s', activity_id, e)
                 kept = True
             except Exception as e:
                 if is_db_failure(e):
@@ -176,11 +178,11 @@ class Worker:
 
     async def _handle(self, prompt: LinearPromptRow) -> bool:
         """Whether the prompt was handled; False when it failed for now. R8's errors (`FOR_NOW`) are logged without a
-        traceback; any other error is a bug's, logged with one."""
+        traceback, the API's 401 at ERROR (R48); any other error is a bug's, logged with one."""
         try:
             await self.prompts.handle(prompt)
         except FOR_NOW as e:
-            log.warning('prompt %s fails for now, again at the next tick: %s', prompt.id, e)
+            log_for_now(log, e, 'prompt %s fails for now, again at the next tick: %s', prompt.id, e)
             return False
         except Exception as e:
             if is_db_failure(e):
@@ -225,7 +227,7 @@ class Worker:
                 log.error('%s: a database failure, the loop goes on in %.0f s: %r', what, self.db_retry_s, e)
                 await asyncio.sleep(self.db_retry_s)
             elif isinstance(e, (*FOR_NOW, LinearGraphQLError)):  # R8; R26 for the sweep's reads (R36: it fails)
-                log.warning('%s fails for now: %s', what, e)
+                log_for_now(log, e, '%s fails for now: %s', what, e)
             else:
                 log.exception('%s failed', what)
 

@@ -24,7 +24,8 @@ make build              # the factory's image, shibui-runtime (needs .env.docker
 
 ## Usage
 
-The first start needs `docker/.env`, the broker's password: [docs/RUNTIME.md](docs/RUNTIME.md) has the command.
+The first start needs `docker/.env`, the broker's and Postgres's passwords and the API's token:
+[docs/RUNTIME.md](docs/RUNTIME.md) has the command.
 
 ```bash
 docker compose -f docker/docker-compose.yml up -d     # the factory: every service but the worker, which the starter runs

@@ -13,8 +13,10 @@ the teams' workflow states and each issue's state (R28 item 1): it answers the m
 
 `FakeApi` holds timelines by task ID, in the API's own `TaskDetail` shape, lists them as `GET /tasks` does, gives a
 task's decisions, answers the calls the adapter makes with the API's rules for a 409, records each request with its
-body, and can be scripted to raise httpx's real errors or to answer a 5xx or a 4xx. `World` puts the two fakes, the
-in-memory record and a clock together for the service's tests.
+body, and can be scripted to raise httpx's real errors or to answer a 5xx or a 4xx. As the API does (api R24), it
+answers 401 to a request without `Authorization: Bearer <token>` (its `token`, the tests' API_TOKEN unless a test
+changes it), after recording it, so every adapter test shows that the header is sent (linear R48, A11). `World` puts
+the two fakes, the in-memory record and a clock together for the service's tests.
 """
 
 from __future__ import annotations
@@ -57,6 +59,7 @@ from shibui_runtime.factory.linear.record import LinearSessionRow
 from shibui_runtime.factory.linear.record import MemoryLinearRecord
 from shibui_runtime.factory.linear.worker import Worker
 from shibui_runtime.factory.worker.repo import REPO_URLS
+from tests.factory_http import API_TOKEN
 from tests.factory_rows import T0
 from tests.factory_rows import Clock
 
@@ -672,6 +675,11 @@ def api_answer(status: int, detail: str) -> ApiFailure:
     return ApiFailure(status=status, detail=detail)
 
 
+def api_token_refused() -> ApiFailure:
+    """api R24: the API's 401, as it answers a token it doesn't take."""
+    return ApiFailure(status=401, detail='the API asks for its token')
+
+
 class FakeApi:
     """The API's endpoints the adapter calls, by operation: `list` (GET /tasks, the timelines as the API's summaries,
     newest first, `limit` honoured), `read` (GET /tasks/{id}), `decisions` (GET /tasks/{id}/decisions, from
@@ -686,6 +694,7 @@ class FakeApi:
         self.names: dict[UUID, str] = {}
         self.requests: list[tuple[str, UUID | None, Any]] = []
         self.down = False
+        self.token = API_TOKEN  # api R24: the token it takes; another value makes every request a 401
         self.after: Callable[[str], None] | None = None
         self.order: list[str] | None = None  # shared with the World's Linear, to show what came first
         self._failures: dict[str, list[ApiFailure]] = {}
@@ -739,6 +748,10 @@ class FakeApi:
             self.order.append(f'api {operation}')
         if self.down:
             raise httpx.ConnectError('connection refused', request=request)
+        if request.headers.get('authorization') != f'Bearer {self.token}':  # api R24, before anything else
+            return httpx.Response(
+                401, json={'detail': 'the API asks for its token'}, headers={'WWW-Authenticate': 'Bearer'}
+            )
         queue = self._failures.get(operation)
         if queue:
             return queue.pop(0).respond(request)
@@ -904,7 +917,9 @@ class World:
         return client
 
     def api_client(self, url: str = 'http://api', **fields: Any) -> ApiClient:
-        client = ApiClient(url, source='linear', **({'transport': self.api.transport(), 'timeout': 5.0} | fields))
+        client = ApiClient(
+            url, token=API_TOKEN, source='linear', **({'transport': self.api.transport(), 'timeout': 5.0} | fields)
+        )
         self._clients.append(client)
         return client
 

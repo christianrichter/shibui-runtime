@@ -35,6 +35,8 @@ from shibui_runtime.factory.playbooks import load_playbooks
 from shibui_runtime.factory.store import MemoryStore
 from shibui_runtime.factory.store import OutboxRow
 from shibui_runtime.factory.store import StoreUnavailableError
+from tests.factory_http import API_TOKEN
+from tests.factory_http import AUTH
 from tests.factory_http import Events
 from tests.factory_http import serve
 from tests.factory_rows import TEMPLATE
@@ -62,6 +64,12 @@ M1_I1_JOB: dict[str, Any] = {  # local_state/factory-design/runs/m1/jobs/i1-new.
     'tools': {'allowed_tools': ['Read']},
     'model': 'haiku',
     'limits': {'timeout_s': 600, 'max_turns': 20, 'max_budget_usd': 0.5},
+}
+START_ENV = {  # R1: what the start needs (M5: the token, R24)
+    'DATABASE_URL': 'postgresql://x',
+    'AMQP_URL': 'amqp://x',
+    'RABBITMQ_MANAGEMENT_URL': 'http://x',
+    'FACTORY_API_TOKEN': API_TOKEN,
 }
 
 
@@ -123,9 +131,14 @@ class Api:
         self.outbox = Outbox(self.store, self.broker, self.clock)
         self.app = create_app(
             Deps(self.store, self.broker, self.hub, self.management, self.outbox, self.clock, BOOKS, default_playbook),
+            token=API_TOKEN,
             start_outbox=False,
         )
-        self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url='http://api')
+        # R24: the token by default; `bare` sends none
+        self.client = httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=self.app), base_url='http://api', headers=AUTH
+        )
+        self.bare = httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url='http://api')
 
     async def task(self, **fields: Any) -> UUID:
         row = task_row(self.clock(), **fields)
@@ -432,7 +445,7 @@ async def wait_for(condition: Any, timeout_s: float = 3.0) -> None:
 async def test_two_streams_of_one_task(api: Api, caplog: pytest.LogCaptureFixture) -> None:
     task_id = await api.task(status_seq=3)
     api.log.clear()
-    async with serve(api.app) as base, httpx.AsyncClient(base_url=base, timeout=5) as client:
+    async with serve(api.app) as base, httpx.AsyncClient(base_url=base, timeout=5, headers=AUTH) as client:
         async with client.stream('GET', f'/tasks/{task_id}/events') as first:
             assert first.status_code == 200
             assert first.headers['content-type'].startswith('text/event-stream')
@@ -477,7 +490,7 @@ async def test_two_streams_of_one_task(api: Api, caplog: pytest.LogCaptureFixtur
 async def test_a_state_shows_the_timeline(api: Api) -> None:
     task_id = await api.task(state='running')
     await api.job(task_id, state='running', lease_until=api.clock(), worker='w1')
-    async with serve(api.app) as base, httpx.AsyncClient(base_url=base, timeout=5) as client:
+    async with serve(api.app) as base, httpx.AsyncClient(base_url=base, timeout=5, headers=AUTH) as client:
         async with client.stream('GET', f'/tasks/{task_id}/events') as response:
             _event, data = await Events(response.aiter_lines()).next()
     state = json.loads(data)
@@ -489,7 +502,7 @@ async def test_no_replay_no_ids_and_last_event_id_ignored(api: Api) -> None:
     """R16, contracts R17: a reconnecting client's `Last-Event-ID` changes nothing (a new `state`, then the live
     stream), and no event carries an `id:`: events are never stored."""
     task_id = await api.task(status_seq=3)
-    async with serve(api.app) as base, httpx.AsyncClient(base_url=base, timeout=5) as client:
+    async with serve(api.app) as base, httpx.AsyncClient(base_url=base, timeout=5, headers=AUTH) as client:
         headers = {'Last-Event-ID': '2'}
         async with client.stream('GET', f'/tasks/{task_id}/events', headers=headers) as response:
             lines: list[str] = []
@@ -518,7 +531,7 @@ async def test_sigterm_cuts_the_open_streams() -> None:
     try:
         assert server.stdout is not None
         port, task_id = (await asyncio.wait_for(server.stdout.readline(), 30)).decode().split()
-        async with httpx.AsyncClient(base_url=f'http://127.0.0.1:{port}', timeout=5) as client:
+        async with httpx.AsyncClient(base_url=f'http://127.0.0.1:{port}', timeout=5, headers=AUTH) as client:
             async with client.stream('GET', f'/tasks/{task_id}/events') as response:
                 events = Events(response.aiter_lines())  # kept: a collected reader closes the response
                 assert (await events.next())[0] == 'state'
@@ -571,7 +584,7 @@ async def test_the_messages_sender_reaches_the_hub(monkeypatch: pytest.MonkeyPat
 
 async def test_an_overflowing_stream_is_cut_off(api: Api) -> None:
     task_id = await api.task()
-    async with serve(api.app) as base, httpx.AsyncClient(base_url=base, timeout=5) as client:
+    async with serve(api.app) as base, httpx.AsyncClient(base_url=base, timeout=5, headers=AUTH) as client:
         async with client.stream('GET', f'/tasks/{task_id}/events') as response:
             events = Events(response.aiter_lines())
             assert (await events.next())[0] == 'state'
@@ -614,7 +627,7 @@ async def test_the_comment_keeps_an_idle_stream_open(api: Api, monkeypatch: pyte
 
     monkeypatch.setattr(fastapi.routing, '_PING_INTERVAL', 0.1)
     task_id = await api.task()
-    async with serve(api.app) as base, httpx.AsyncClient(base_url=base, timeout=5) as client:
+    async with serve(api.app) as base, httpx.AsyncClient(base_url=base, timeout=5, headers=AUTH) as client:
         async with client.stream('GET', f'/tasks/{task_id}/events') as response:
             events = Events(response.aiter_lines(), comments=True)
             assert (await events.next())[0] == 'state'
@@ -656,6 +669,12 @@ def compose() -> dict[str, Any]:
     return yaml.safe_load((ROOT / 'docker' / 'docker-compose.yml').read_text())
 
 
+# M5: the compose file's credentials from docker/.env (store R23, api R21, R24)
+POSTGRES_PASSWORD = '${FACTORY_POSTGRES_PASSWORD:?set it in docker/.env}'  # noqa: S105 (an interpolation, not a value)
+DATABASE_URL = f'postgresql://factory:{POSTGRES_PASSWORD}@postgres/factory'
+API_TOKEN_VALUE = '${FACTORY_API_TOKEN:?set it in docker/.env}'  # noqa: S105 (an interpolation, not a value)
+
+
 def test_every_published_port_is_on_localhost() -> None:
     ports = {name: s.get('ports', []) for name, s in compose()['services'].items()}
     published = [p for service in ports.values() for p in service]
@@ -681,7 +700,7 @@ def test_the_api_and_the_orchestrator_services() -> None:
             'rabbitmq': {'condition': 'service_healthy'},
         }
         env = dict(item.split('=', 1) for item in service['environment'])
-        assert env['DATABASE_URL'] == 'postgresql://factory:factory@postgres/factory'
+        assert env['DATABASE_URL'] == DATABASE_URL  # store R23 (M5)
     assert 'healthcheck' in services['api']
     assert 'ports' not in services['orchestrator']
     assert 'rabbitmq-diagnostics' in services['rabbitmq']['healthcheck']['test']
@@ -722,6 +741,64 @@ def test_the_project_its_containers_and_volumes_have_fixed_names() -> None:
         'factory-rabbitmq': {'name': 'factory-rabbitmq'},
     }
     assert services['rabbitmq']['hostname'] == 'rabbitmq'
+
+
+def test_m5s_credentials_in_compose() -> None:
+    """A6's and store A8's M5 sentences, linear A10's (store R23, D9; api R21, R24): Postgres's password and the API's
+    token come from docker/.env, in the file's style for the broker's password; only the services that use one name
+    it, the worker none; no URL holds `factory:factory`; the header comment names docker/.env's three variables; the
+    health checks are as they were."""
+    file = compose()
+    services = file['services']
+    text = (ROOT / 'docker' / 'docker-compose.yml').read_text()
+    envs = {name: dict(item.split('=', 1) for item in s.get('environment', [])) for name, s in services.items()}
+    assert envs['postgres']['POSTGRES_PASSWORD'] == POSTGRES_PASSWORD
+    urls = {name: env['DATABASE_URL'] for name, env in envs.items() if 'DATABASE_URL' in env}
+    assert urls == dict.fromkeys(('api', 'linear', 'orchestrator'), DATABASE_URL)
+    assert 'factory:factory' not in text
+    assert {name: env['FACTORY_API_TOKEN'] for name, env in envs.items() if 'FACTORY_API_TOKEN' in env} == {
+        'api': API_TOKEN_VALUE,
+        'linear': API_TOKEN_VALUE,
+    }
+    mentions = {
+        variable: {name for name, service in services.items() if variable in yaml.safe_dump(service)}
+        for variable in ('FACTORY_API_TOKEN', 'FACTORY_POSTGRES_PASSWORD')
+    }
+    assert mentions == {
+        'FACTORY_API_TOKEN': {'api', 'linear'},
+        'FACTORY_POSTGRES_PASSWORD': {'postgres', 'api', 'linear', 'orchestrator'},
+    }
+    header = text[: text.index('\nname:')]  # the file's leading comment
+    for variable in ('FACTORY_RABBITMQ_PASSWORD', 'FACTORY_POSTGRES_PASSWORD', 'FACTORY_API_TOKEN'):
+        assert variable in header.replace('\n# ', ' ')
+    assert 'docker/.env' in header
+    health = {name: s['healthcheck'] for name, s in services.items() if 'healthcheck' in s}
+    probe = "import urllib.request; urllib.request.urlopen('http://127.0.0.1:{port}/health', timeout=5)"
+    assert health == {
+        'rabbitmq': {
+            'test': ['CMD', 'rabbitmq-diagnostics', '-q', 'ping'],
+            'interval': '10s',
+            'timeout': '10s',
+            'retries': 6,
+            'start_period': '30s',
+        },
+        'postgres': {
+            'test': ['CMD-SHELL', 'pg_isready -U factory -d factory'],
+            'interval': '5s',
+            'timeout': '5s',
+            'retries': 12,
+        },
+        **{
+            name: {
+                'test': ['CMD', 'python3', '-c', probe.format(port=port)],
+                'interval': '10s',
+                'timeout': '10s',
+                'retries': 6,
+                'start_period': '20s',
+            }
+            for name, port in (('api', 8000), ('linear', 8010))
+        },
+    }
     assert services['rabbitmq']['volumes'] == ['factory-rabbitmq:/var/lib/rabbitmq']
 
 
@@ -898,7 +975,7 @@ def test_the_apis_start_refuses_a_bad_playbook_or_default(tmp_path: Path) -> Non
     from shibui_runtime.factory.api.main import Config
     from shibui_runtime.factory.api.main import playbooks_of
 
-    env = {'DATABASE_URL': 'postgresql://x', 'AMQP_URL': 'amqp://x', 'RABBITMQ_MANAGEMENT_URL': 'http://x'}
+    env = START_ENV
     config = Config.from_env(env | {'FACTORY_PLAYBOOKS_DIR': str(ROOT / 'playbooks')})
     assert config.default_playbook == 'question'
     assert sorted(playbooks_of(config)) == sorted(BOOKS)
@@ -991,3 +1068,267 @@ async def test_source_linear_on_tasks_messages_approvals_and_cancels(api: Api) -
     ]
     refused = await api.client.post('/tasks', json={'repo': 'runtime', 'prompt': 'Hi.', 'source': 'slack'})
     assert refused.status_code == 422
+
+
+# --- A9 (M5): the token (api R24, D16) ---
+
+OTHER_TOKEN = 'other-token-' + 'y' * 32  # the tests' own
+WRONG_HEADERS = {
+    'no header': {},
+    'another token': {'Authorization': f'Bearer {OTHER_TOKEN}'},
+    'Basic': {'Authorization': f'Basic {API_TOKEN}'},
+    'Token': {'Authorization': f'Token {API_TOKEN}'},
+    'the token alone': {'Authorization': API_TOKEN},
+}
+ROUTES = [  # every route but GET /health (R24), FastAPI's own and an unknown path included
+    ('POST', '/tasks', JOB),
+    ('GET', '/tasks', None),
+    ('GET', '/tasks/{task}', None),
+    ('POST', '/tasks/{task}/messages', {'text': 'And then?'}),
+    ('POST', '/tasks/{task}/approvals', {'approved': True}),
+    ('POST', '/tasks/{task}/cancel', {'reason': 'enough'}),
+    ('GET', '/tasks/{task}/decisions', None),
+    ('GET', '/tasks/{task}/events', None),
+    ('GET', '/queues', None),
+    ('GET', '/docs', None),
+    ('GET', '/redoc', None),
+    ('GET', '/openapi.json', None),
+    ('GET', '/docs/oauth2-redirect', None),
+    ('GET', '/nope', None),
+    ('POST', '/health', None),
+]
+
+
+def assert_refused(response: httpx.Response) -> None:
+    """R24: 401 with `WWW-Authenticate: Bearer`, its detail naming neither the token nor what the request sent."""
+    assert response.status_code == 401
+    assert response.headers['www-authenticate'] == 'Bearer'
+    assert response.json() == {'detail': 'the API asks for its token'}
+    for value in (API_TOKEN, OTHER_TOKEN, 'Basic', 'Token'):
+        assert value not in response.text
+
+
+async def nothing_happened(api: Api, tasks: int) -> None:
+    """R24: a refused request reaches neither the store nor the broker: no transaction, no task, no outbox row."""
+    assert api.log == []
+    assert len(api.store.tables.tasks) == tasks
+    assert api.store.tables.outbox == {}
+    assert api.broker.published == []
+
+
+@pytest.mark.parametrize('headers', list(WRONG_HEADERS.values()), ids=list(WRONG_HEADERS))
+@pytest.mark.parametrize(('method', 'path', 'body'), ROUTES, ids=[f'{m} {p}' for m, p, _ in ROUTES])
+async def test_every_route_but_health_asks_for_the_token(
+    api: Api, method: str, path: str, body: Any, headers: dict[str, str]
+) -> None:
+    """A9, R24: every route but GET /health answers 401 without the token, with another one or another scheme;
+    nothing is written or published."""
+    task_id, _ = await waiting_on(api)
+    api.log.clear()
+    response = await api.bare.request(method, path.format(task=task_id), json=body, headers=headers)
+    assert_refused(response)
+    await nothing_happened(api, tasks=1)
+
+
+async def test_an_unknown_task_and_a_body_that_does_not_validate_get_401_not_404_or_422(api: Api) -> None:
+    """A9, R24: the token comes before anything else is read or checked, the body included."""
+    unknown = uuid4()
+    for method, path, body in [
+        ('GET', f'/tasks/{unknown}', None),
+        ('POST', f'/tasks/{unknown}/cancel', {'reason': 'enough'}),
+        ('GET', f'/tasks/{unknown}/events', None),
+        ('POST', '/tasks', {'repo': 'elsewhere', 'playbook': 'deploy'}),
+        ('POST', '/tasks', {'limits': 'not an object'}),
+        ('GET', '/tasks/not-a-uuid', None),
+        ('GET', '/tasks?limit=0', None),
+    ]:
+        assert_refused(await api.bare.request(method, path, json=body))
+        assert_refused(await api.bare.request(method, path, json=body, headers=WRONG_HEADERS['another token']))
+    await nothing_happened(api, tasks=0)
+    assert (await api.client.get(f'/tasks/{unknown}')).status_code == 404  # with the token, as before
+    assert (await api.client.post('/tasks', json={'limits': 'not an object'})).status_code == 422
+
+
+async def test_with_the_token_each_route_answers_as_before(api: Api) -> None:
+    """A9, R24: with the token, the scheme in any case, each route answers as it did; GET /health needs none."""
+    task_id, _ = await waiting_on(api)
+    for scheme in ('Bearer', 'bearer', 'BEARER'):
+        headers = {'Authorization': f'{scheme} {API_TOKEN}'}
+        assert (await api.bare.get('/tasks', headers=headers)).status_code == 200
+    answers = {
+        'POST /tasks': (await api.client.post('/tasks', json=JOB)).status_code,
+        'GET /tasks': (await api.client.get('/tasks')).status_code,
+        'GET /tasks/{id}': (await api.client.get(f'/tasks/{task_id}')).status_code,
+        'POST messages': (await api.client.post(f'/tasks/{task_id}/messages', json={'text': 'Go.'})).status_code,
+        'GET decisions': (await api.client.get(f'/tasks/{task_id}/decisions')).status_code,
+        'GET /queues': (await api.client.get('/queues')).status_code,
+        'GET /docs': (await api.client.get('/docs')).status_code,
+        'GET /redoc': (await api.client.get('/redoc')).status_code,
+        'GET /openapi.json': (await api.client.get('/openapi.json')).status_code,
+        'GET /docs/oauth2-redirect': (await api.client.get('/docs/oauth2-redirect')).status_code,
+        'GET /nope': (await api.client.get('/nope')).status_code,
+        'POST /health': (await api.client.post('/health')).status_code,
+        'POST cancel': (await api.client.post(f'/tasks/{task_id}/cancel', json={})).status_code,
+    }
+    assert answers == {
+        'POST /tasks': 201,
+        'GET /tasks': 200,
+        'GET /tasks/{id}': 200,
+        'POST messages': 202,
+        'GET decisions': 200,
+        'GET /queues': 200,
+        'GET /docs': 200,
+        'GET /redoc': 200,
+        'GET /openapi.json': 200,
+        'GET /docs/oauth2-redirect': 200,
+        'GET /nope': 404,
+        'POST /health': 405,
+        'POST cancel': 202,
+    }
+    for headers in WRONG_HEADERS.values():  # R3, R24: /health stays open, whatever the request carries
+        response = await api.bare.get('/health', headers=headers)
+        assert (response.status_code, response.json()['down']) == (200, [])
+
+
+@pytest.mark.parametrize(
+    ('value', 'status'),
+    [
+        # what D17 lets pass
+        (f'Bearer {API_TOKEN}', 200),
+        (f'Bearer  {API_TOKEN}', 200),  # RFC 7235: 1*SP after the scheme
+        (f'bearer    {API_TOKEN}', 200),  # `Bearer` in any case
+        (f'BEARER {API_TOKEN}', 200),
+        (f'Bearer {API_TOKEN} ', 200),  # RFC 7230: white space around the field's value isn't part of it
+        (f' Bearer {API_TOKEN}\t', 200),
+        (f'\t Bearer {API_TOKEN} \t', 200),
+        # each form D17 lists as refused: a tab between `Bearer` and the token, alone or with spaces
+        (f'Bearer\t{API_TOKEN}', 401),
+        (f'Bearer \t{API_TOKEN}', 401),
+        (f'Bearer\t {API_TOKEN}', 401),
+        (f'Bearer \t {API_TOKEN}', 401),
+        # `Bearer` with nothing after it
+        ('Bearer', 401),
+        ('Bearer   ', 401),
+        # `Bearer` with the token right after it
+        (f'Bearer{API_TOKEN}', 401),
+        # white space inside the token
+        (f'Bearer {API_TOKEN[:20]} {API_TOKEN[20:]}', 401),
+        (f'Bearer {API_TOKEN[:20]}\t{API_TOKEN[20:]}', 401),
+        # another token
+        (f'Bearer {API_TOKEN}x', 401),
+        (f'Bearer {API_TOKEN[:-1]}', 401),
+    ],
+)
+async def test_the_header_is_read_as_rfc_7235_reads_credentials(api: Api, value: str, status: int) -> None:
+    """A9, R24, D17: what D17 lets pass passes (`Bearer` in any case, one or more spaces, the token, the spaces and
+    tabs at the value's start and end left out), and each form D17 lists as refused gets 401."""
+    response = await api.bare.get('/tasks', headers={'Authorization': value})
+    assert response.status_code == status
+
+
+async def test_the_event_stream_asks_for_the_token(api: Api) -> None:
+    """A9, R24, R15: through uvicorn, the stream answers 401 without the token and with another one, and opens with
+    its `state` with the token."""
+    task_id = await api.task(status_seq=3)
+    async with serve(api.app) as base, httpx.AsyncClient(base_url=base, timeout=5) as client:
+        for headers in WRONG_HEADERS.values():
+            async with client.stream('GET', f'/tasks/{task_id}/events', headers=headers) as response:
+                await response.aread()
+                assert_refused(response)
+        assert task_id not in api.hub.streams
+        async with client.stream('GET', f'/tasks/{task_id}/events', headers=AUTH) as response:
+            assert response.status_code == 200
+            event, data = await Events(response.aiter_lines()).next()
+            assert (event, json.loads(data)['status_seq']) == ('state', 3)
+
+
+async def test_the_middleware_reads_no_body_and_passes_lifespan() -> None:
+    """R24: a refused request is answered without `receive` being called, so no body is read; a scope
+    that isn't `http` (the lifespan) and GET /health reach the app untouched; the app gets `send` as it is, so a stream
+    isn't buffered."""
+    from starlette.datastructures import Secret
+
+    from shibui_runtime.factory.api.auth import TokenMiddleware
+
+    reached: list[tuple[str, Any]] = []
+
+    async def app(scope: Any, receive: Any, send: Any) -> None:
+        reached.append((scope['type'], send))
+
+    middleware = TokenMiddleware(app, Secret(API_TOKEN))
+    received: list[str] = []
+    sent: list[dict[str, Any]] = []
+
+    async def receive() -> dict[str, Any]:
+        received.append('receive')
+        return {'type': 'http.request', 'body': b'{}', 'more_body': False}
+
+    async def send(message: dict[str, Any]) -> None:
+        sent.append(message)
+
+    def scope(method: str, path: str, *headers: tuple[bytes, bytes]) -> dict[str, Any]:
+        return {'type': 'http', 'method': method, 'path': path, 'headers': list(headers)}
+
+    await middleware(scope('POST', '/tasks'), receive, send)
+    assert received == []
+    assert reached == []
+    assert sent[0]['status'] == 401
+    assert (b'www-authenticate', b'Bearer') in sent[0]['headers']
+    await middleware({'type': 'lifespan'}, receive, send)
+    await middleware(scope('GET', '/health'), receive, send)
+    await middleware(scope('GET', '/tasks', (b'authorization', f'Bearer {API_TOKEN}'.encode())), receive, send)
+    assert reached == [('lifespan', send), ('http', send), ('http', send)]
+    assert API_TOKEN not in repr(middleware)
+
+
+async def test_the_start_asks_for_a_token_of_32_characters(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A9, R1, R24: without the variable, with an empty one or with 31 characters the start fails, naming the
+    variable and not its value, before the store is reached; 32 characters pass."""
+    from shibui_runtime.factory.api import main as api_main
+    from shibui_runtime.factory.api.main import Config
+    from shibui_runtime.factory.store.postgres import PgStore
+
+    connected: list[str] = []
+
+    async def connect(cls: type, url: str, **fields: Any) -> None:
+        connected.append(url)
+        raise AssertionError('the store is reached')
+
+    monkeypatch.setattr(PgStore, 'connect', classmethod(connect))
+    short = 'z' * 31
+    without = {k: v for k, v in START_ENV.items() if k != 'FACTORY_API_TOKEN'}
+    for env, message in [
+        (without, 'missing configuration: FACTORY_API_TOKEN'),
+        (without | {'FACTORY_API_TOKEN': ''}, 'missing configuration: FACTORY_API_TOKEN'),
+        (without | {'FACTORY_API_TOKEN': short}, 'FACTORY_API_TOKEN must be at least 32 characters'),
+    ]:
+        with pytest.raises(SystemExit) as stopped:
+            await api_main.run(env)
+        assert stopped.value.code == message
+        assert short not in str(stopped.value.code)
+    assert connected == []
+    assert Config.from_env(without | {'FACTORY_API_TOKEN': 'z' * 32}).token == 'z' * 32
+
+
+async def test_no_log_line_and_no_repr_holds_the_token(api: Api, caplog: pytest.LogCaptureFixture) -> None:
+    """A9, R24: neither the token nor the header is logged, refused or not; no repr of the app's middleware or of
+    the start's configuration shows the token or a URL's password."""
+    import logging
+
+    from shibui_runtime.factory.api.main import Config
+
+    caplog.set_level(logging.DEBUG)
+    task_id = await api.task()
+    for headers in [AUTH, *WRONG_HEADERS.values()]:
+        await api.bare.get(f'/tasks/{task_id}', headers=headers)
+        await api.bare.post('/tasks', json={'repo': 'elsewhere'}, headers=headers)
+    async with serve(api.app) as base, httpx.AsyncClient(base_url=base, timeout=5) as client:
+        for headers in [AUTH, WRONG_HEADERS['another token']]:
+            await client.get(f'/tasks/{task_id}', headers=headers)
+    assert caplog.records  # something was logged at DEBUG
+    for value in (API_TOKEN, OTHER_TOKEN):
+        assert value not in caplog.text
+        assert value not in repr(api.app.user_middleware)
+    config = Config.from_env(START_ENV | {'DATABASE_URL': 'postgresql://factory:secret-pw@postgres/factory'})
+    assert API_TOKEN not in repr(config)
+    assert 'secret-pw' not in repr(config)
