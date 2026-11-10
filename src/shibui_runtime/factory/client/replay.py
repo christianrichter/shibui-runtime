@@ -22,6 +22,7 @@ from typing import TextIO
 from uuid import UUID
 
 from shibui_runtime.factory.client.api import ApiClient
+from shibui_runtime.factory.client.checkout import CHECKOUT
 from shibui_runtime.factory.envfile import EnvFileError
 from shibui_runtime.factory.envfile import read_env_file
 from shibui_runtime.factory.playbooks import Playbook
@@ -40,7 +41,6 @@ from shibui_runtime.factory.router.input import playbook_part
 from shibui_runtime.factory.router.input import prompt
 from shibui_runtime.factory.router.input import shrink
 
-CHECKOUT = Path(__file__).resolve().parents[4]  # src/shibui_runtime/factory/client/replay.py: `srt`'s checkout (R1)
 OAUTH_VARIABLE = 'CLAUDE_CODE_OAUTH_TOKEN'
 EXIT_CHANGED = 8  # R4
 

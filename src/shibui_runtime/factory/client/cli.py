@@ -15,6 +15,11 @@ Exit codes (R4): 0 done; 1 the API or the orchestrator refused; 2 a usage error;
 500 or above; 4 a reply not taken within 180 seconds; for a command that follows a task: 5 failed, 6 cancelled,
 7 waiting; 8 `srt replay` found a decision whose action or template changed; 9 `srt session pull` found no transcript
 for the session in the bucket, 10 it failed on S3 or AWS (D11).
+
+M5 (R13, D14): every command that calls the API, `tui` and `replay` included, sends the API's token, found once per
+run before any request: FACTORY_API_TOKEN, or else its line in the checkout's `docker/.env`; without either it stops
+with exit 2. A 401 ends any command with exit 1, a stream that had opened included, and nothing retries it.
+`session pull` doesn't call the API and doesn't look for the token.
 """
 
 from __future__ import annotations
@@ -28,6 +33,7 @@ import sys
 import time
 from collections.abc import Awaitable
 from collections.abc import Callable
+from collections.abc import Mapping
 from datetime import UTC
 from datetime import datetime
 from pathlib import Path
@@ -35,17 +41,22 @@ from typing import Any
 from typing import TextIO
 from uuid import UUID
 
+import httpx
+
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.client.api import ApiClient
 from shibui_runtime.factory.client.api import ApiError
+from shibui_runtime.factory.client.api import ApiTokenError
 from shibui_runtime.factory.client.api import ApiUnavailableError
 from shibui_runtime.factory.client.api import ResolveError
+from shibui_runtime.factory.client.checkout import CHECKOUT
+from shibui_runtime.factory.client.checkout import NoTokenError
+from shibui_runtime.factory.client.checkout import api_token
 from shibui_runtime.factory.client.follow import RECONNECT_S
 from shibui_runtime.factory.client.follow import Printer
 from shibui_runtime.factory.client.follow import follow
 from shibui_runtime.factory.client.follow import short
 from shibui_runtime.factory.client.follow import show_lines
-from shibui_runtime.factory.client.replay import CHECKOUT
 from shibui_runtime.factory.client.replay import Call
 from shibui_runtime.factory.client.replay import ReplayError
 from shibui_runtime.factory.client.replay import replay
@@ -91,20 +102,26 @@ def age(created_at: str) -> str:
 class Cli:
     def __init__(
         self,
-        api: ApiClient,
+        api: ApiClient | None,
         out: TextIO,
         stdin: TextIO,
         sleep: Callable[[float], Awaitable[None]],
         reconnect_s: float = RECONNECT_S,
         call: Call | None = None,
     ) -> None:
-        self.api = api
+        self._api = api  # none for `session pull`, which doesn't call the API (R13)
         self.out = out
         self.stdin = stdin
         self.sleep = sleep
         self.reconnect_s = reconnect_s
         self.call = call  # `srt replay`'s router call; R12's own when none is given
         self.printer = Printer(out)
+
+    @property
+    def api(self) -> ApiClient:
+        """The API's client, which every command but `session pull` has (R13)."""
+        assert self._api is not None, 'a command that calls the API runs without a client'
+        return self._api
 
     def say(self, text: str) -> None:
         self.out.write(text + '\n')
@@ -354,12 +371,25 @@ async def run(
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     reconnect_s: float = RECONNECT_S,
     call: Call | None = None,
+    env: Mapping[str, str] | None = None,
+    checkout: Path | None = None,
+    transport: httpx.AsyncBaseTransport | None = None,
 ) -> int:
+    """`srt`'s commands. Without `api`, a command that calls the API builds its client with the token found once,
+    before any request, from `env` (default the process's) or else `checkout`'s `docker/.env` (default the package's
+    checkout), D14, R13: without either, exit 2; `transport` is httpx's, for the tests."""
     try:
         args = parser().parse_args(argv)
     except SystemExit as e:
         return EXIT_OK if e.code == 0 else EXIT_USAGE
-    client = api or ApiClient(args.api_url)
+    client = api
+    if client is None and args.command != 'session':  # R13: `session pull` doesn't call the API
+        try:
+            token = api_token(env, checkout)
+        except NoTokenError as e:
+            err.write(f'srt: {e}\n')
+            return EXIT_USAGE
+        client = ApiClient(args.api_url, token=token, transport=transport)
     cli = Cli(client, out, stdin, sleep, reconnect_s, call)
     commands: dict[str, Callable[[argparse.Namespace], Awaitable[int]]] = {
         'tasks': cli.tasks,
@@ -385,6 +415,9 @@ async def run(
     except ApiError as e:
         err.write(f'srt: the API refused ({e.status}): {e.detail}\n')
         return EXIT_REFUSED
+    except ApiTokenError as e:  # R13: before ApiUnavailableError, its base; R4: exit 1
+        err.write(f'srt: {e}\n')
+        return EXIT_REFUSED
     except ApiUnavailableError as e:
         err.write(f'srt: {e}\n')
         return EXIT_UNAVAILABLE
@@ -392,7 +425,7 @@ async def run(
         err.write(f'srt: {e}\n')
         return e.code
     finally:
-        if api is None:
+        if api is None and client is not None:
             await client.close()
 
 
@@ -402,10 +435,15 @@ def main(argv: list[str] | None = None) -> int:
         args = parser().parse_args(argv)
     except SystemExit as e:
         return EXIT_OK if e.code == 0 else EXIT_USAGE
-    if args.command == 'tui':  # R5; Textual is imported only here
+    if args.command == 'tui':  # R5; R13: the token found before Textual starts; Textual is imported only here
+        try:
+            token = api_token()
+        except NoTokenError as e:
+            sys.stderr.write(f'srt: {e}\n')
+            return EXIT_USAGE
         from shibui_runtime.factory.client.tui.app import run_tui
 
-        return run_tui(args.api_url)
+        return run_tui(args.api_url, token=token)
     with contextlib.suppress(KeyboardInterrupt):
         return asyncio.run(run(argv))
     return 130

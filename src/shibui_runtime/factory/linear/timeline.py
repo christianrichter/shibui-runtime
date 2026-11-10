@@ -5,11 +5,16 @@ like the TUI, one task at a time; the adapter reads the session's linked tasks a
 prompt that needed it stays unhandled and is tried again at the next tick, and the pass that needed it ends. `FOR_NOW`
 holds the errors that fail for now, R8's, for the worker and the pass alike.
 
+M5 (R48): the API's 401, `ApiTokenError`, fails for now like any other read, and is kept as the `FailsForNowError`'s
+cause, so that `log_for_now` logs it at ERROR, naming FACTORY_API_TOKEN and never its value, wherever it is met; the
+other failures stay warnings.
+
 Only the fields the prompts and the pass need are taken from the API's answers (api R7, R8, R23); the rest is
 ignored."""
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -21,6 +26,7 @@ from pydantic import ValidationError
 
 from shibui_runtime.factory.client.api import ApiClient
 from shibui_runtime.factory.client.api import ApiError
+from shibui_runtime.factory.client.api import ApiTokenError
 from shibui_runtime.factory.client.api import ApiUnavailableError
 from shibui_runtime.factory.linear.client import LinearUnavailableError
 
@@ -34,8 +40,25 @@ class FailsForNowError(Exception):
     pass ends, and the next one reads again."""
 
 
-# R8: what fails for now
+# R8: what fails for now (M5, R48: the API's 401 among them, an ApiUnavailableError)
 FOR_NOW = (FailsForNowError, LinearUnavailableError, ApiUnavailableError)
+
+
+def token_refused(error: BaseException) -> bool:
+    """R48: whether the error is the API's 401, met directly or as the cause of a read's FailsForNowError."""
+    return isinstance(error, ApiTokenError) or isinstance(error.__cause__, ApiTokenError)
+
+
+def log_for_now(logger: logging.Logger, error: BaseException, message: str, *args: object) -> None:
+    """R8's line for an error that fails for now; R48: at ERROR for the API's 401, whose text names FACTORY_API_TOKEN
+    and never its value, a mistake in the configuration that the next pass doesn't mend; at WARNING otherwise."""
+    logger.log(logging.ERROR if token_refused(error) else logging.WARNING, message, *args)
+
+
+def _cause(error: ApiError | ApiUnavailableError) -> ApiTokenError | None:
+    """R48: a read's FailsForNowError keeps the API's 401 as its cause (log_for_now), and no other error, whose text
+    may come from the API's answer."""
+    return error if isinstance(error, ApiTokenError) else None
 
 
 class _View(BaseModel):
@@ -140,7 +163,7 @@ async def read_task(api: ApiClient, task_id: UUID) -> TaskView:
     try:
         data = await api.task(task_id)
     except (ApiError, ApiUnavailableError) as e:
-        raise FailsForNowError(f'reading task {task_id} failed: {e}') from None
+        raise FailsForNowError(f'reading task {task_id} failed: {e}') from _cause(e)
     try:
         return TaskView.model_validate(data)
     except ValidationError:
@@ -154,7 +177,7 @@ async def read_tasks(api: ApiClient, limit: int = LIST_LIMIT) -> list[TaskListed
     try:
         data = await api.tasks(limit=limit)
     except (ApiError, ApiUnavailableError) as e:
-        raise FailsForNowError(f'listing the tasks failed: {e}') from None
+        raise FailsForNowError(f'listing the tasks failed: {e}') from _cause(e)
     try:
         return _TASKS.validate_python(data)
     except ValidationError:
@@ -166,7 +189,7 @@ async def read_decisions(api: ApiClient, task_id: UUID) -> list[DecisionDetail]:
     try:
         data = await api.decisions(task_id)
     except (ApiError, ApiUnavailableError) as e:
-        raise FailsForNowError(f"reading task {task_id}'s decisions failed: {e}") from None
+        raise FailsForNowError(f"reading task {task_id}'s decisions failed: {e}") from _cause(e)
     try:
         return _DECISIONS.validate_python(data)
     except ValidationError:

@@ -141,8 +141,8 @@ M2's first migration creates them. Each holds at least:
 ### Compose
 
 - **R16** The Compose service `postgres` (`postgres:16`) has the volume named `factory-pgdata` ([api](api.md) D13),
-  the database, user and password `factory`, the host port `127.0.0.1:5433`, and a health check (`pg_isready`) that the
-  API and the orchestrator wait on.
+  the database and user `factory`, the password R23's, the host port `127.0.0.1:5433`, and a health check
+  (`pg_isready`) that the API and the orchestrator wait on.
 
 ### M3: migration 0002
 

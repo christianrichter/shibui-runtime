@@ -35,6 +35,7 @@ from textual.worker import Worker
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.client.api import ApiClient
 from shibui_runtime.factory.client.api import ApiError
+from shibui_runtime.factory.client.api import ApiTokenError
 from shibui_runtime.factory.client.api import ApiUnavailableError
 from shibui_runtime.factory.client.follow import EVENTS
 from shibui_runtime.factory.client.follow import RECONNECT_S
@@ -408,9 +409,9 @@ class FactoryTui(App[None]):
     async def follow(self, task_id: UUID) -> None:
         """clients R6: the stream as R2's `follow` reads it (follow.follow), not ending at a task's final state: a
         `state` shows its summary and the detail, the deltas go inline, a gap is named; `overflow`, a dropped stream,
-        one that never opened or an answer of 500 or above opens it again after `reconnect_s`. The API's 404, or the
-        selection of another task, ends it, and so does the TUI's shutdown (R6). A status event refreshes the detail
-        and the table."""
+        one that never opened or an answer of 500 or above opens it again after `reconnect_s`. The API's 404, its 401
+        (the token, R13), or the selection of another task, ends it, and so does the TUI's shutdown (R6); selecting
+        another task and then this one opens it again. A status event refreshes the detail and the table."""
         tracker = Tracker()
         while task_id == self.selected_id and self.is_running:
             try:
@@ -422,6 +423,9 @@ class FactoryTui(App[None]):
                 self._stream_line(task_id, f'[the stream ended] again in {self.reconnect_s:.0f} s')
             except ApiError as e:  # 404: no such task; asking again won't change that
                 self._stream_line(task_id, f'[refused] {e.status}: {e.detail}')
+                return
+            except ApiTokenError as e:  # R13: the token, found once per run; asking again won't change that either
+                self._stream_line(task_id, f'[refused] {e}')
                 return
             except ApiUnavailableError as e:  # the connection failed or dropped, or the API answered 500 or above
                 self._stream_line(task_id, f'[disconnected] {e}; again in {self.reconnect_s:.0f} s')
@@ -545,10 +549,11 @@ def _reason(error: Exception) -> str:
     return str(error) or repr(error)
 
 
-def run_tui(url: str | None = None, history_file: Path | None = None) -> int:
-    """`srt tui` (clients R5): the TUI on the API at `url` (default FACTORY_API_URL), sending `source` `tui` (R7);
-    the history in ~/.srt_history unless `history_file` is given. 0 when Christian quits."""
-    api = ApiClient(url, source='tui')
+def run_tui(url: str | None = None, history_file: Path | None = None, *, token: str) -> int:
+    """`srt tui` (clients R5): the TUI on the API at `url` (default FACTORY_API_URL), sending `source` `tui` (R7) and
+    the API's token, which `srt` found before Textual started (R13, D14); the history in ~/.srt_history unless
+    `history_file` is given. 0 when Christian quits."""
+    api = ApiClient(url, token=token, source='tui')
     app = FactoryTui(api, history_file=history_file or Path.home() / HISTORY_FILE_NAME)
     app.run()
     return app.return_code or 0

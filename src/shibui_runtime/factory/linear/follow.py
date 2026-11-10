@@ -52,6 +52,7 @@ from shibui_runtime.factory.linear.timeline import FOR_NOW
 from shibui_runtime.factory.linear.timeline import JobView
 from shibui_runtime.factory.linear.timeline import TaskListed
 from shibui_runtime.factory.linear.timeline import TaskView
+from shibui_runtime.factory.linear.timeline import log_for_now
 from shibui_runtime.factory.linear.timeline import read_decisions
 from shibui_runtime.factory.linear.timeline import read_task
 from shibui_runtime.factory.linear.timeline import read_tasks
@@ -133,8 +134,8 @@ class Follow:
                 task = listed.get(link.task_id)
                 if task is not None and self._due(link, task):
                     await self._turn(link)
-        except FOR_NOW as e:  # R8: what ends the pass, to be tried again at the next one
-            log.warning('the pass ends here, again at the next tick: %s', e)
+        except FOR_NOW as e:  # R8: what ends the pass, to be tried again at the next one; R48: a 401 at ERROR
+            log_for_now(log, e, 'the pass ends here, again at the next tick: %s', e)
 
     def _due(self, link: LinearLinkRow, task: TaskListed) -> bool:
         """R30: a changed `status_seq`; R34: a running task whose session's last activity is unknown or old."""

@@ -136,7 +136,7 @@ RabbitMQ volume: [docs/RUNTIME.md](docs/RUNTIME.md).
 
 ```bash
 docker compose -f docker/docker-compose.yml up -d     # every service but factory-worker; RabbitMQ's UI at :15672 (admin, password in docker/.env)
-uv tool install --editable .                          # srt on the host (clients R1); FACTORY_API_URL, default :8000
+uv tool install --editable .                          # srt on the host (clients R1); FACTORY_API_URL, default :8000; the API's token from docker/.env
 srt submit runtime 'What does the starter do?' --follow    # the default playbook, question (Sonnet, read-only)
 srt submit runtime '<the task>' --playbook software-change # from spec to MR through the review loop
 srt submit --template job.json --follow               # the job playbook: any template fields (api R4), M1 job specs too
@@ -154,8 +154,14 @@ FACTORY_S3_BUCKET=shibui-factory-dev srt session pull <session id> <repo>   # th
   `artifacts/<task id>/<job id>/`, its transcript under `sessions/` (`artifact_key`, `session_key` in
   `factory/contracts.py`). `srt session pull` downloads a transcript with the host's AWS profile `richter`, so
   `claude -r <session id>` opens it in `/home/richter/work/shibui/<repo>`.
-- The record is Postgres (127.0.0.1:5433, database and user `factory`); the store suite runs against a database of its
-  own with `FACTORY_TEST_DATABASE_URL=postgresql://factory:factory@127.0.0.1:5433/factory_test` (store I2).
+- `docker/.env` holds the broker's and Postgres's passwords and the API's token, never `.env.docker`, which every job
+  gets ([docs/RUNTIME.md](docs/RUNTIME.md)). `srt` and the TUI send the token (api R24): `FACTORY_API_TOKEN` when it is
+  set, or else, installed editable, its line in the checkout's `docker/.env` (clients D14). Nothing exports it: an
+  exported token would be in the environment of every Claude Code session started from that shell.
+- The record is Postgres (127.0.0.1:5433, database and user `factory`, the password `docker/.env`'s
+  `FACTORY_POSTGRES_PASSWORD`, store R23); the store suite runs against a database of its own, its URL built from
+  `docker/.env` by the shell (store I2):
+  `(. docker/.env; FACTORY_TEST_DATABASE_URL=postgresql://factory:$FACTORY_POSTGRES_PASSWORD@127.0.0.1:5433/factory_test uv run pytest …)`.
 
 ## Docker
 

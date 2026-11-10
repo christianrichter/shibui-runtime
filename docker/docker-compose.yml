@@ -1,8 +1,10 @@
 # The software factory on Compose (docs/DESIGN.md "Deployment"). `docker compose -f docker/docker-compose.yml up -d`
 # starts every service but `factory-worker`, which the starter runs, one container per waiting job (starter D4).
 # Every host port is published on 127.0.0.1 only (api D2, R22). The project, its containers and its volumes have fixed
-# names from this file, not from its directory (api D13). FACTORY_RABBITMQ_PASSWORD, the broker's admin password, comes
-# from docker/.env, which Compose reads by itself, and never from .env.docker, which every job gets (contracts R5a).
+# names from this file, not from its directory (api D13). docker/.env, which Compose reads by itself, holds three
+# variables, and .env.docker, which every job gets, holds none of them: FACTORY_RABBITMQ_PASSWORD, the broker's admin
+# password (contracts R5a); FACTORY_POSTGRES_PASSWORD, Postgres's (store R23); FACTORY_API_TOKEN, the API's token,
+# which every client sends (api R24). The worker gets none of them.
 name: factory
 
 services:
@@ -35,7 +37,8 @@ services:
       start_period: 30s
     restart: unless-stopped
 
-  # The factory's record (docs/specs/store.md R16), on its own volume (D5)
+  # The factory's record (docs/specs/store.md R16), on its own volume (D5), with a password of its own (R23): on a
+  # volume that exists already, POSTGRES_PASSWORD changes nothing, and docs/RUNTIME.md says how to set it
   postgres:
     image: postgres:16
     container_name: factory-postgres
@@ -43,7 +46,7 @@ services:
       - "127.0.0.1:5433:5432"
     environment:
       - POSTGRES_USER=factory
-      - POSTGRES_PASSWORD=factory
+      - POSTGRES_PASSWORD=${FACTORY_POSTGRES_PASSWORD:?set it in docker/.env}
       - POSTGRES_DB=factory
     volumes:
       - factory-pgdata:/var/lib/postgresql/data
@@ -78,9 +81,10 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
     environment:
-      - DATABASE_URL=postgresql://factory:factory@postgres/factory
+      - DATABASE_URL=postgresql://factory:${FACTORY_POSTGRES_PASSWORD:?set it in docker/.env}@postgres/factory
       - AMQP_URL=amqp://admin:${FACTORY_RABBITMQ_PASSWORD:?set it in docker/.env}@rabbitmq/
       - RABBITMQ_MANAGEMENT_URL=http://admin:${FACTORY_RABBITMQ_PASSWORD:?set it in docker/.env}@rabbitmq:15672
+      - FACTORY_API_TOKEN=${FACTORY_API_TOKEN:?set it in docker/.env}
     healthcheck:
       test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"]
       interval: 10s
@@ -107,8 +111,9 @@ services:
       - "127.0.0.1:8010:8010"
     env_file: ../.env.linear
     environment:
-      - DATABASE_URL=postgresql://factory:factory@postgres/factory
+      - DATABASE_URL=postgresql://factory:${FACTORY_POSTGRES_PASSWORD:?set it in docker/.env}@postgres/factory
       - FACTORY_API_URL=http://api:8000
+      - FACTORY_API_TOKEN=${FACTORY_API_TOKEN:?set it in docker/.env}
     healthcheck:
       test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8010/health', timeout=5)"]
       interval: 10s
@@ -130,7 +135,7 @@ services:
     entrypoint: ["python3", "-m", "shibui_runtime.factory.orchestrator"]
     init: true
     environment:
-      - DATABASE_URL=postgresql://factory:factory@postgres/factory
+      - DATABASE_URL=postgresql://factory:${FACTORY_POSTGRES_PASSWORD:?set it in docker/.env}@postgres/factory
       - AMQP_URL=amqp://admin:${FACTORY_RABBITMQ_PASSWORD:?set it in docker/.env}@rabbitmq/
       - FACTORY_ENV_FILE=/home/richter/work/shibui/runtime/.env.docker
       - FACTORY_LINEAR_KEYS=GAM

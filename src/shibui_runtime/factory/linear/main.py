@@ -47,16 +47,18 @@ REQUIRED = (
     'LINEAR_CLIENT_SECRET',
     'LINEAR_WEBHOOK_SECRET',
     'LINEAR_OWNER_ID',
+    'FACTORY_API_TOKEN',  # M5: the API's token (R1, R48)
 )
 
 
 @dataclass(frozen=True)
 class Config:
-    """R1: the adapter's settings, from its environment. The secrets, and the database URL with its password, stay
-    out of its repr."""
+    """R1: the adapter's settings, from its environment. The secrets, the API's token (R48) and the database URL with
+    its password stay out of its repr."""
 
     database_url: str = field(repr=False)
     api_url: str
+    api_token: str = field(repr=False)
     client_id: str = field(repr=False)
     client_secret: str = field(repr=False)
     webhook_secret: str = field(repr=False)
@@ -74,6 +76,7 @@ class Config:
         return cls(
             database_url=env['DATABASE_URL'],
             api_url=env['FACTORY_API_URL'],
+            api_token=env['FACTORY_API_TOKEN'],
             client_id=env['LINEAR_CLIENT_ID'],
             client_secret=env['LINEAR_CLIENT_SECRET'],
             webhook_secret=env['LINEAR_WEBHOOK_SECRET'],
@@ -181,7 +184,7 @@ async def run(env: Mapping[str, str] | None = None) -> None:
     config = Config.from_env(os.environ if env is None else env)
     record = await PgLinearRecord.connect(config.database_url)  # R2, store R4: Postgres not answering fails the start
     linear = LinearClient(config.client_id, config.client_secret)
-    api = ApiClient(config.api_url, source='linear', timeout=TIMEOUT_S)  # R7, R10
+    api = ApiClient(config.api_url, token=config.api_token, source='linear', timeout=TIMEOUT_S)  # R7, R10, R48
     try:
         worker = Worker(
             linear=linear, api=api, record=record, owner=config.owner_id, poll_s=config.poll_s, sweep_s=config.sweep_s

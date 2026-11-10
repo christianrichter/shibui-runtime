@@ -69,6 +69,14 @@ reachable on the tailnet ([k8s](k8s.md)); on both it asks every client for its t
   configuration stays as it is ([k8s](k8s.md) D1 to D3). One token and no users: Christian is the one user, and `srt`,
   the TUI and the Linear adapter send it (Christian, Nov 9 2026). The token is `docker/.env`'s, made as the broker's
   password is (RUNTIME.md), and never `.env.docker`'s, which every job gets.
+- **D17** (M5) R24's header is read as HTTP reads credentials, `auth-scheme 1*SP token68` (RFC 9110 11.4, which
+  replaced RFC 7235 with the same grammar). First the spaces and tabs at the start and the end of the field's value are
+  left out, since they aren't part of it (RFC 9110 5.5; uvicorn strips them already, an ASGI transport may not). What
+  is left passes only when it is `Bearer` in any case (RFC 9110 11.1), one or more spaces, and the token, exactly.
+  Anything else gets 401, as a header without the token does: a tab between `Bearer` and the token (alone or with
+  spaces), `Bearer` with nothing after it, `Bearer` with the token right after it, white space inside the token, or
+  another token (taken while implementing, by the session that fixed !104's review, Nov 10 2026: a split at the first
+  space alone refused `Bearer  <the token>`).
 
 ## Requirements
 
@@ -197,11 +205,11 @@ reachable on the tailnet ([k8s](k8s.md)); on both it asks every client for its t
 
 - **R24** `FACTORY_API_TOKEN` is required, at least 32 characters; a missing or shorter one fails the start, naming the
   variable and not its value. Every route but `GET /health`, FastAPI's own (`/docs`, `/openapi.json`) included, asks
-  for `Authorization: Bearer <the token>`, compared in constant time; without it, or with another, the answer is 401
-  with `WWW-Authenticate: Bearer`, before anything else is read or checked, the body included (a middleware, ahead of
-  FastAPI's routing, which would parse and validate the body first), so neither a 422 nor an unknown task's 404 comes
-  before it. The token is never logged, and neither is the header. `/health` stays open, for people and for Compose's
-  health check.
+  for `Authorization: Bearer <the token>`, read as D17 says and compared in constant time; without it, or with
+  another, the answer is 401 with `WWW-Authenticate: Bearer`, before anything else is read or checked, the body
+  included (a middleware, ahead of FastAPI's routing, which would parse and validate the body first), so neither a 422
+  nor an unknown task's 404 comes before it. The token is never logged, and neither is the header. `/health` stays
+  open, for people and for Compose's health check.
 
 ## Not in scope
 
@@ -246,9 +254,9 @@ returns a response only after the app has finished (httpx 0.28.1), and a stream 
   approvals and cancels, their messages and commands carrying it.
 - **A9** (M5) R24: every route but `/health`, the event stream and FastAPI's own included, answers 401 without the
   header, with another token, with a scheme other than `Bearer`, for an unknown task and for a body that doesn't
-  validate, and answers as before with the token; nothing is written or published on a 401; the start fails without the
-  variable and with a short one; no log line holds the token. A6: the Compose file gives `api` `FACTORY_API_TOKEN` from
-  `docker/.env`.
+  validate, and answers as before with the token; D17's header: what D17 lets pass passes, and each form D17 lists as
+  refused gets 401; nothing is written or published on a 401; the start fails without the variable and with a short
+  one; no log line holds the token. A6: the Compose file gives `api` `FACTORY_API_TOKEN` from `docker/.env`.
 
 Integration runs with Haiku, in Compose (M3's through `srt`, [orchestrator](orchestrator.md) I11 to I20):
 
@@ -264,5 +272,6 @@ Integration runs with Haiku, in Compose (M3's through `srt`, [orchestrator](orch
 
 ## Stops
 
-- Anything that needs a token, S3, or a contract change beyond an added optional field.
+- Anything that needs a token other than R24's (users, scopes or a token per client, D16), S3, or a contract change
+  beyond an added optional field.
 - A check of R5 that refuses a job spec M1's integration runs used.

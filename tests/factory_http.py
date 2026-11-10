@@ -10,6 +10,10 @@ from typing import Any
 
 import uvicorn
 
+# The tests' own token (api R24, clients R13, linear R48): 43 characters, above R24's 32, and never a real one
+API_TOKEN = 'test-token-' + 'x' * 32
+AUTH = {'Authorization': f'Bearer {API_TOKEN}'}
+
 
 @contextlib.asynccontextmanager
 async def serve(app: Any) -> AsyncIterator[str]:

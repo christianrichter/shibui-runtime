@@ -1,4 +1,6 @@
-"""The API as the clients see it (clients D6): httpx for the requests and the event streams."""
+"""The API as the clients see it (clients D6): httpx for the requests and the event streams. M5: every request carries
+the API's token, `Authorization: Bearer <FACTORY_API_TOKEN>`, the event streams' included (clients R13, linear R48),
+and a 401 is `ApiTokenError`."""
 
 from __future__ import annotations
 
@@ -35,6 +37,20 @@ class ApiMayHaveLandedError(ApiUnavailableError):
     """linear R10: the request may have reached the API, which may have acted on it: the connection was made, then the
     request timed out or the connection was lost. A subclass, so `srt` and the TUI, which catch ApiUnavailableError,
     show it and exit as before (clients R4: exit 3); the Linear adapter doesn't repeat such a call."""
+
+
+TOKEN_REFUSED = 'the API refused the token (FACTORY_API_TOKEN)'  # noqa: S105 (a message; clients R13, linear R48)
+
+
+class ApiTokenError(ApiUnavailableError):
+    """The API answered 401: it refused the token (api R24), before it read or did anything else, so the request took
+    no effect. A subclass of ApiUnavailableError, and neither an ApiMayHaveLandedError nor an ApiError, so the Linear
+    adapter takes it as a call that fails for now and tries again (linear R48: never a refusal that ends a prompt, and
+    a stop's cancel sent again); `srt` and the TUI catch it first and say so (clients R13). Its message is R13's, and
+    names the variable, never the token."""
+
+    def __init__(self) -> None:
+        super().__init__(TOKEN_REFUSED)
 
 
 # linear R10: the transport errors raised before the request could reach the API, so it took no effect; every other
@@ -80,15 +96,19 @@ class ApiClient:
         self,
         url: str | None = None,
         *,
+        token: str,
         source: str = 'api',
         transport: httpx.AsyncBaseTransport | None = None,
         timeout: httpx.Timeout | float | None = DEFAULT_TIMEOUT,
     ) -> None:
-        """`timeout` is httpx's, every request's but the event stream's (linear R7, R10: the Linear adapter's 5
-        seconds); srt and the TUI keep the default."""
+        """`token` is the API's (clients R13, D14; linear R48), sent on every request as httpx's default header, which
+        httpx's reprs mask, and kept nowhere else. `timeout` is httpx's, every request's but the event stream's (linear
+        R7, R10: the Linear adapter's 5 seconds); srt and the TUI keep the default."""
         self.url = url or os.environ.get('FACTORY_API_URL') or DEFAULT_URL
         self.source = source
-        self.http = httpx.AsyncClient(base_url=self.url, transport=transport, timeout=timeout)
+        self.http = httpx.AsyncClient(
+            base_url=self.url, transport=transport, timeout=timeout, headers={'Authorization': f'Bearer {token}'}
+        )
 
     async def close(self) -> None:
         await self.http.aclose()
@@ -102,6 +122,8 @@ class ApiClient:
             raise ApiMayHaveLandedError(f'the API at {self.url} does not answer: {e!r}') from e
         if response.status_code >= 500:
             raise ApiUnavailableError(f'the API answered {response.status_code}: {_detail(response)}')
+        if response.status_code == 401:  # clients R13, linear R48: the token, before anything else
+            raise ApiTokenError()
         if response.status_code >= 400:
             raise ApiError(response.status_code, _detail(response))
         return response.json()
@@ -160,13 +182,17 @@ class ApiClient:
 
     async def events(self, task_id: UUID) -> AsyncIterator[tuple[str, str]]:
         """The task's stream (api R15): (event, data), until the API closes it. Raises ApiUnavailableError when the
-        connection fails or drops, or the API answers 500 or above (a follower asks again, clients R2, R6), ApiError
-        when the API refuses (404: no such task)."""
+        connection fails or drops, or the API answers 500 or above (a follower asks again, clients R2, R6),
+        ApiTokenError when the API refuses the token (401, clients R13: a follower doesn't ask again), ApiError when
+        the API refuses otherwise (404: no such task)."""
         try:
             async with self.http.stream('GET', f'/tasks/{task_id}/events', timeout=httpx.Timeout(30, read=None)) as r:
                 if r.status_code >= 500:
                     await r.aread()
                     raise ApiUnavailableError(f'the API answered {r.status_code}: {_detail(r)}')
+                if r.status_code == 401:
+                    await r.aread()
+                    raise ApiTokenError()
                 if r.status_code >= 400:
                     await r.aread()
                     raise ApiError(r.status_code, _detail(r))

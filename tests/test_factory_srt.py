@@ -23,6 +23,7 @@ from shibui_runtime.factory.client.api import ApiClient
 from shibui_runtime.factory.client.api import ApiError
 from shibui_runtime.factory.client.api import ApiMayHaveLandedError
 from shibui_runtime.factory.client.api import ApiUnavailableError
+from tests.factory_http import API_TOKEN
 
 NOW = datetime.now(UTC)
 TASK = UUID('abcd1234-0000-4000-8000-000000000001')
@@ -107,9 +108,12 @@ def delta(text: str, seq: int, kind: str = 'text') -> tuple[str, str]:
 class FakeApi:
     """The API's endpoints srt uses; `streams` are the bodies of successive event connections (an exception fails one
     at its start, a status answers it, a (body, exception) drops it mid-stream), `details` the successive answers of
-    GET /tasks/{id}."""
+    GET /tasks/{id}. As the API does (api R24), it answers 401 to a request without `Authorization: Bearer <token>`,
+    so every test shows that srt sends it (clients R13); `authorizations` holds each request's header."""
 
     def __init__(self) -> None:
+        self.token = API_TOKEN
+        self.authorizations: list[str | None] = []
         self.requests: list[tuple[str, str, Any]] = []
         self.tasks = [task()]
         self.details: list[dict[str, Any]] = [task()]
@@ -127,6 +131,11 @@ class FakeApi:
         self.requests.append(
             (request.method, path + (f'?{request.url.query.decode()}' if request.url.query else ''), body)
         )
+        self.authorizations.append(request.headers.get('authorization'))
+        if request.headers.get('authorization') != f'Bearer {self.token}':  # api R24
+            return httpx.Response(
+                401, json={'detail': 'the API asks for its token'}, headers={'WWW-Authenticate': 'Bearer'}
+            )
         for prefix, (code, detail) in self.refuse.items():
             if path.startswith(prefix):
                 return httpx.Response(code, json={'detail': detail})
@@ -200,7 +209,7 @@ async def srt(
     async def no_sleep(seconds: float) -> None:
         await asyncio.sleep(0)  # yields, so a loop that never ends meets COMMAND_TIMEOUT_S
 
-    api = ApiClient('http://api', transport=httpx.MockTransport(fake.handler))
+    api = ApiClient('http://api', token=API_TOKEN, transport=httpx.MockTransport(fake.handler))
     command = cli.run(
         list(argv),
         api=api,
@@ -435,8 +444,10 @@ async def test_the_api_clients_timeout_is_an_option() -> None:
         seen.append(request.extensions['timeout'])
         return httpx.Response(200, json=[])
 
-    default = ApiClient('http://api', transport=httpx.MockTransport(handler))
-    linear = ApiClient('http://api', source='linear', transport=httpx.MockTransport(handler), timeout=5.0)
+    default = ApiClient('http://api', token=API_TOKEN, transport=httpx.MockTransport(handler))
+    linear = ApiClient(
+        'http://api', token=API_TOKEN, source='linear', transport=httpx.MockTransport(handler), timeout=5.0
+    )
     try:
         assert default.http.timeout == httpx.Timeout(30, read=60)
         assert linear.http.timeout == httpx.Timeout(5.0)
@@ -469,7 +480,7 @@ async def test_errors_that_took_no_effect_and_errors_that_may_have_landed(
 ) -> None:
     """linear R10: a request that couldn't connect took no effect (ApiUnavailableError itself); one that failed after
     connecting may have landed (ApiMayHaveLandedError, a subclass, so srt and the TUI catch it as before)."""
-    api = ApiClient('http://api', transport=httpx.MockTransport(raising(error)))
+    api = ApiClient('http://api', token=API_TOKEN, transport=httpx.MockTransport(raising(error)))
     try:
         with pytest.raises(ApiUnavailableError) as raised:
             await api.submit({'repo': 'runtime', 'prompt': 'x'})
@@ -482,7 +493,7 @@ async def test_errors_that_took_no_effect_and_errors_that_may_have_landed(
 async def test_a_5xx_took_no_effect_and_a_4xx_is_a_refusal() -> None:
     """linear R10: a 5xx is ApiUnavailableError itself; a 4xx stays ApiError with its detail."""
     answers = iter([httpx.Response(503, json={'detail': 'down'}), httpx.Response(409, json={'detail': 'busy'})])
-    api = ApiClient('http://api', transport=httpx.MockTransport(lambda request: next(answers)))
+    api = ApiClient('http://api', token=API_TOKEN, transport=httpx.MockTransport(lambda request: next(answers)))
     try:
         with pytest.raises(ApiUnavailableError) as unavailable:
             await api.reply(TASK, 'x')
@@ -499,7 +510,7 @@ async def test_srt_exits_3_for_both_errors(error: type[httpx.TransportError]) ->
     """clients R4 unchanged by linear R10: an API that took no effect and one that may have, both exit 3 with the same
     message."""
     out, err = io.StringIO(), io.StringIO()
-    api = ApiClient('http://api', transport=httpx.MockTransport(raising(error)))
+    api = ApiClient('http://api', token=API_TOKEN, transport=httpx.MockTransport(raising(error)))
     code = await cli.run(['tasks'], api=api, out=out, err=err)
     await api.close()
     assert code == 3
@@ -514,7 +525,7 @@ async def test_submit_carries_linear_issue_and_source() -> None:
         bodies.append(json.loads(request.content))
         return httpx.Response(201, json={'id': str(TASK)})
 
-    api = ApiClient('http://api', source='linear', transport=httpx.MockTransport(handler))
+    api = ApiClient('http://api', token=API_TOKEN, source='linear', transport=httpx.MockTransport(handler))
     request = {'playbook': 'software-change', 'repo': 'runtime', 'ref': 'master', 'prompt': 'p', 'linear_issue': 'X-1'}
     try:
         assert await api.submit(request) == TASK
@@ -815,7 +826,7 @@ async def test_follow_forever_does_not_end(fake: FakeApi) -> None:
             raise StopFollowingError
 
     out = io.StringIO()
-    api = ApiClient('http://api', transport=httpx.MockTransport(fake.handler))
+    api = ApiClient('http://api', token=API_TOKEN, transport=httpx.MockTransport(fake.handler))
     command = cli.run(['follow', 'abcd', '--forever'], api=api, out=out, sleep=stop_after_two, reconnect_s=0)
     with pytest.raises(StopFollowingError):
         await asyncio.wait_for(command, COMMAND_TIMEOUT_S)
@@ -1247,3 +1258,205 @@ async def test_replays_call_environment(router: Any, tmp_path: Any) -> None:
         'CLAUDE_CODE_DISABLE_AUTO_MEMORY',
         'DISABLE_AUTOUPDATER',
     }
+
+
+# --- A7 (M5): the API's token (clients R13, D14) ---
+
+OTHER_TOKEN = 'other-token-' + 'y' * 32  # the tests' own
+API_COMMANDS = [  # every command that calls the API (R13), `replay` included
+    ('tasks',),
+    ('show', 'abcd'),
+    ('submit', 'runtime', 'hi'),
+    ('follow', 'abcd'),
+    ('reply', 'abcd', 'go on'),
+    ('approve', 'abcd'),
+    ('reject', 'abcd'),
+    ('cancel', 'abcd'),
+    ('queues',),
+    ('replay', 'abcd'),
+]
+
+
+async def srt_looking_up(
+    fake: FakeApi, *argv: str, env: dict[str, str], checkout: Any, call: Any = None
+) -> tuple[int, str, str]:
+    """`srt` as it runs, finding the token itself (D14) in `env` or `checkout`'s docker/.env, its requests on the fake
+    API's transport."""
+    out, err = io.StringIO(), io.StringIO()
+
+    async def no_sleep(seconds: float) -> None:
+        await asyncio.sleep(0)
+
+    command = cli.run(
+        list(argv),
+        out=out,
+        err=err,
+        stdin=io.StringIO(''),
+        sleep=no_sleep,
+        reconnect_s=0,
+        call=call,
+        env=env,
+        checkout=checkout,
+        transport=httpx.MockTransport(fake.handler),
+    )
+    code = await asyncio.wait_for(command, COMMAND_TIMEOUT_S)
+    return code, out.getvalue(), err.getvalue()
+
+
+def docker_env(checkout: Any, text: str) -> None:
+    (checkout / 'docker').mkdir(exist_ok=True)
+    (checkout / 'docker' / '.env').write_text(text)
+
+
+async def no_host_version() -> str:
+    return '2.1.317'
+
+
+async def test_every_request_carries_the_token(
+    fake: FakeApi, router: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    """A7, R13: every request of every command, the event streams' and `srt replay`'s included, carries
+    `Authorization: Bearer <token>`, found in the checkout's docker/.env."""
+    from shibui_runtime.factory.client import replay
+
+    monkeypatch.setattr(replay, 'claude_version', no_host_version)
+    docker_env(tmp_path, f'FACTORY_RABBITMQ_PASSWORD=abc\nFACTORY_API_TOKEN={API_TOKEN}\n')
+    fake.streams = [sse(('state', task('done')))] * 3
+    fake.details = [task('done')]
+    for argv in [*API_COMMANDS, ('submit', 'runtime', 'hi', '--follow')]:
+        code, _, err = await srt_looking_up(fake, *argv, env={}, checkout=tmp_path, call=stub_call(router))
+        assert code == 0, (argv, err)
+    paths = {path.split('?')[0] for _, path, _ in fake.requests}
+    assert {'/tasks', f'/tasks/{TASK}', f'/tasks/{TASK}/events', f'/tasks/{TASK}/decisions', '/queues'} <= paths
+    assert fake.authorizations
+    assert set(fake.authorizations) == {f'Bearer {API_TOKEN}'}
+
+
+async def test_the_token_comes_from_the_environment_or_the_checkouts_docker_env(fake: FakeApi, tmp_path: Any) -> None:
+    """A7, D14: FACTORY_API_TOKEN when it is set and not empty, else its line in the checkout's docker/.env, read as
+    Compose reads it; the file's other variables are ignored."""
+    assert (await srt_looking_up(fake, 'tasks', env={'FACTORY_API_TOKEN': API_TOKEN}, checkout=tmp_path))[0] == 0
+    docker_env(tmp_path, f'# the factory\nFACTORY_RABBITMQ_PASSWORD=abc\nFACTORY_API_TOKEN="{API_TOKEN}"\n')
+    assert (await srt_looking_up(fake, 'tasks', env={}, checkout=tmp_path))[0] == 0
+    assert (await srt_looking_up(fake, 'tasks', env={'FACTORY_API_TOKEN': ''}, checkout=tmp_path))[0] == 0
+    assert fake.authorizations == [f'Bearer {API_TOKEN}'] * 3
+    code, out, err = await srt_looking_up(fake, 'tasks', env={'FACTORY_API_TOKEN': OTHER_TOKEN}, checkout=tmp_path)
+    assert (code, out, err) == (1, '', 'srt: the API refused the token (FACTORY_API_TOKEN)\n')  # the variable wins
+    assert fake.authorizations[-1] == f'Bearer {OTHER_TOKEN}'
+
+
+@pytest.mark.parametrize('argv', API_COMMANDS, ids=[argv[0] for argv in API_COMMANDS])
+async def test_without_a_token_each_api_command_exits_2_before_any_request(
+    fake: FakeApi, tmp_path: Any, argv: tuple[str, ...]
+) -> None:
+    """A7, R13, R4: neither the variable nor a line in docker/.env (none, no line, an empty value, a directory in its
+    place): exit 2 with R13's message, and no request."""
+    for n, text in enumerate([None, 'FACTORY_RABBITMQ_PASSWORD=abc\n', 'FACTORY_API_TOKEN=\n', 'directory']):
+        checkout = tmp_path / str(n)
+        checkout.mkdir()
+        if text == 'directory':
+            (checkout / 'docker' / '.env').mkdir(parents=True)
+        elif text is not None:
+            docker_env(checkout, text)
+        code, out, err = await srt_looking_up(fake, *argv, env={'FACTORY_API_TOKEN': ''}, checkout=checkout)
+        assert (code, out, err) == (2, '', 'srt: FACTORY_API_TOKEN is neither set nor in docker/.env\n'), text
+    assert fake.requests == []
+
+
+async def test_session_pull_needs_no_token(fake: FakeApi, monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
+    """A7, R13: `srt session pull` doesn't call the API, so it runs without the token."""
+    from shibui_runtime.factory.worker import storage
+    from tests.factory_fakes import FakeS3
+
+    s3 = FakeS3({c.session_key(SESSION): b'{"type":"user"}\n'})
+    monkeypatch.setattr(storage, 's3_client', lambda region, profile=None: s3)
+    monkeypatch.setenv('HOME', str(tmp_path))
+    argv = ('session', 'pull', str(SESSION), 'runtime', '--bucket', 'shibui-factory-dev')
+    code, out, _ = await srt_looking_up(fake, *argv, env={}, checkout=tmp_path)
+    assert code == 0
+    assert f'claude -r {SESSION}' in out
+    assert fake.requests == []
+
+
+def test_srt_tui_looks_for_the_token_before_textual_starts(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A7, R13: `srt tui` without a token exits 2 with R13's message and starts nothing; with one, the TUI gets it."""
+    from shibui_runtime.factory.client import checkout
+    from shibui_runtime.factory.client.tui import app as tui_app
+
+    started: list[dict[str, Any]] = []
+
+    def run_tui(url: str | None = None, history_file: Any = None, *, token: str) -> int:
+        started.append({'url': url, 'token': token})
+        return 0
+
+    monkeypatch.setattr(tui_app, 'run_tui', run_tui)
+    monkeypatch.setattr(checkout, 'CHECKOUT', tmp_path)
+    monkeypatch.delenv('FACTORY_API_TOKEN', raising=False)
+    assert cli.main(['tui']) == 2
+    assert capsys.readouterr().err == 'srt: FACTORY_API_TOKEN is neither set nor in docker/.env\n'
+    assert started == []
+    docker_env(tmp_path, f'FACTORY_API_TOKEN={API_TOKEN}\n')
+    assert cli.main(['--api-url', 'http://api.test', 'tui']) == 0
+    assert started == [{'url': 'http://api.test', 'token': API_TOKEN}]
+    assert API_TOKEN not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize('argv', API_COMMANDS, ids=[argv[0] for argv in API_COMMANDS])
+async def test_a_401_exits_1_with_r13s_message(
+    fake: FakeApi, router: Any, monkeypatch: pytest.MonkeyPatch, argv: tuple[str, ...]
+) -> None:
+    """A7, R13, R4: the API's 401 ends every command with exit 1 and R13's message; the token is in no output."""
+    from shibui_runtime.factory.client import replay
+
+    monkeypatch.setattr(replay, 'claude_version', no_host_version)
+    fake.token = OTHER_TOKEN  # the API takes another token than srt's
+    code, out, err = await srt(fake, *argv, call=stub_call(router))
+    assert (code, out, err) == (1, '', 'srt: the API refused the token (FACTORY_API_TOKEN)\n')
+    assert len(fake.requests) == 1  # nothing retried
+
+
+async def test_follow_ends_at_a_401_on_its_first_open(fake: FakeApi) -> None:
+    """A7, R13: a 401 at the stream's first open exits 1, with no second connection."""
+    fake.streams = [401, sse(('state', task('done')))]
+    code, _, err = await srt(fake, 'follow', str(TASK))
+    assert (code, err) == (1, 'srt: the API refused the token (FACTORY_API_TOKEN)\n')
+    assert [path for _, path, _ in fake.requests] == [f'/tasks/{TASK}/events']
+
+
+async def test_follow_ends_at_a_401_after_its_stream_had_opened(fake: FakeApi) -> None:
+    """A7, R13: once the stream had opened, a 401 at its reconnect ends the command with exit 1 and doesn't open it
+    again, unlike a drop or a 5xx (R2)."""
+    fake.streams = [
+        (sse(('state', task()), delta('one', 0)), httpx.ReadError('reset')),  # dropped mid-stream
+        503,
+        401,
+        sse(('state', task('done'))),
+    ]
+    code, out, err = await srt(fake, 'follow', str(TASK))
+    assert (code, err) == (1, 'srt: the API refused the token (FACTORY_API_TOKEN)\n')
+    assert out.count('[disconnected]') == 2
+    assert len([path for _, path, _ in fake.requests if path.endswith('/events')]) == 3
+
+
+async def test_reply_follow_ends_at_a_401_while_it_waits(fake: FakeApi) -> None:
+    """A7, R13: `reply --follow`'s wait for its message's `taken_at` ends at a 401 with exit 1, asking no more."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == 'GET':
+            fake.token = OTHER_TOKEN
+        return fake.handler(request)
+
+    out, err = io.StringIO(), io.StringIO()
+    api = ApiClient('http://api', token=API_TOKEN, transport=httpx.MockTransport(handler))
+    code = await asyncio.wait_for(
+        cli.run(['reply', str(TASK), 'go on', '--follow'], api=api, out=out, err=err, reconnect_s=0),
+        COMMAND_TIMEOUT_S,
+    )
+    await api.close()
+    assert (code, err.getvalue()) == (1, 'srt: the API refused the token (FACTORY_API_TOKEN)\n')
+    assert [(method, path) for method, path, _ in fake.requests] == [
+        ('POST', f'/tasks/{TASK}/messages'),
+        ('GET', f'/tasks/{TASK}'),
+    ]

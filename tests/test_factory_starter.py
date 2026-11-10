@@ -361,6 +361,9 @@ def test_the_worker_has_its_own_account_and_no_admin_password() -> None:
     starter = dict(item.split('=', 1) for item in services['starter']['environment'])
     assert worker['AMQP_URL'] == starter['FACTORY_WORKER_AMQP_URL'] == 'amqp://factory-worker:factory-worker@rabbitmq/'
     assert 'FACTORY_RABBITMQ_PASSWORD' not in str(services['factory-worker'])
+    # M5 (store R23, api R24): neither Postgres's password nor the API's token, and no DATABASE_URL (worker R25)
+    for name in ('FACTORY_POSTGRES_PASSWORD', 'FACTORY_API_TOKEN', 'DATABASE_URL'):
+        assert name not in str(services['factory-worker']), name
     text = (ROOT / 'docker' / 'docker-compose.yml').read_text()
     assert 'admin:admin' not in text
     assert 'RABBITMQ_DEFAULT_PASS=${FACTORY_RABBITMQ_PASSWORD:?' in text

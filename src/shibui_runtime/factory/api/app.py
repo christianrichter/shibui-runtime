@@ -1,6 +1,7 @@
 """The API's endpoints (docs/specs/api.md R3 to R20; M3: R4 to R10 with playbooks, R23). The API names no playbook
 (DESIGN.md principle 7): the default is a setting, and a playbook's front matter says whether its tasks carry a job
-template (`task_template`, playbooks D7)."""
+template (`task_template`, playbooks D7). M5: every route but `GET /health` asks for the token, in a middleware ahead
+of the routing (api R24, `auth.py`)."""
 
 from __future__ import annotations
 
@@ -28,8 +29,10 @@ from fastapi.sse import EventSourceResponse
 from fastapi.sse import ServerSentEvent
 from pydantic import BaseModel
 from pydantic import ValidationError
+from starlette.datastructures import Secret
 
 from shibui_runtime.factory import contracts as c
+from shibui_runtime.factory.api.auth import TokenMiddleware
 from shibui_runtime.factory.api.events import OVERFLOW
 from shibui_runtime.factory.api.events import STATE
 from shibui_runtime.factory.api.events import EventHub
@@ -161,7 +164,9 @@ async def timeline(tx: Tx, task: TaskRow) -> TaskDetail:
     )
 
 
-def create_app(deps: Deps, *, start_outbox: bool = True) -> FastAPI:
+def create_app(deps: Deps, *, token: str, start_outbox: bool = True) -> FastAPI:
+    """The app, asking every client for `token` (R24), which it holds as Starlette's `Secret`, out of any repr."""
+
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         task = asyncio.create_task(deps.outbox.run()) if start_outbox else None
@@ -174,6 +179,7 @@ def create_app(deps: Deps, *, start_outbox: bool = True) -> FastAPI:
                     await task
 
     app = FastAPI(title='The software factory', lifespan=lifespan)
+    app.add_middleware(TokenMiddleware, token=Secret(token))  # R24: ahead of the routing
 
     async def existing_task(task_id: UUID) -> TaskRow:
         async with deps.store.transaction() as tx:

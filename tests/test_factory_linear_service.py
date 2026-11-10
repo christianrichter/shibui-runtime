@@ -29,6 +29,7 @@ from shibui_runtime.factory.linear.record import MemoryLinearRecord
 from shibui_runtime.factory.linear.record.postgres import PgLinearRecord
 from shibui_runtime.factory.linear.webhook import create_app
 from shibui_runtime.factory.linear.worker import Worker
+from tests.factory_http import API_TOKEN
 from tests.factory_linear import CLIENT_ID
 from tests.factory_linear import CLIENT_SECRET
 from tests.factory_linear import HELD_REPLY
@@ -56,6 +57,7 @@ ENV = {
     'LINEAR_CLIENT_SECRET': CLIENT_SECRET,
     'LINEAR_WEBHOOK_SECRET': WEBHOOK_SECRET,
     'LINEAR_OWNER_ID': OWNER,
+    'FACTORY_API_TOKEN': API_TOKEN,  # R1, R48 (M5)
 }
 
 
@@ -107,6 +109,7 @@ async def test_run_builds_the_service_in_r2s_order(monkeypatch: pytest.MonkeyPat
     assert worker.linear.http.timeout == httpx.Timeout(5.0)
     assert worker.api.http.timeout == httpx.Timeout(5.0)
     assert (worker.api.url, worker.api.source, worker.owner) == ('http://api:8000', 'linear', OWNER)
+    assert worker.api.http.headers['authorization'] == f'Bearer {API_TOKEN}'  # R48 (M5)
     assert worker.linear.http.is_closed
     assert worker.api.http.is_closed
     assert closed == ['record']
@@ -252,7 +255,8 @@ def compose() -> dict[str, Any]:
 
 def test_the_linear_service_in_compose() -> None:
     """A10, R45: the port on 127.0.0.1, `env_file` .env.linear and no .env.docker, no broker URL, the default
-    network only, started once `postgres` is healthy and not waiting for the API."""
+    network only, started once `postgres` is healthy and not waiting for the API; M5: FACTORY_API_TOKEN from
+    docker/.env (R48)."""
     services = compose()['services']
     service = services['linear']
     assert service['image'] == 'shibui-runtime'
@@ -262,9 +266,10 @@ def test_the_linear_service_in_compose() -> None:
     assert service['ports'] == ['127.0.0.1:8010:8010']
     assert service['env_file'] == '../.env.linear'
     env = dict(item.split('=', 1) for item in service['environment'])
-    assert env == {
-        'DATABASE_URL': 'postgresql://factory:factory@postgres/factory',
+    assert env == {  # M5: Postgres's password (store R23) and the API's token (R48), both from docker/.env
+        'DATABASE_URL': 'postgresql://factory:${FACTORY_POSTGRES_PASSWORD:?set it in docker/.env}@postgres/factory',
         'FACTORY_API_URL': 'http://api:8000',
+        'FACTORY_API_TOKEN': '${FACTORY_API_TOKEN:?set it in docker/.env}',
     }
     assert service['restart'] == 'unless-stopped'
     assert 'http://127.0.0.1:8010/health' in service['healthcheck']['test'][-1]

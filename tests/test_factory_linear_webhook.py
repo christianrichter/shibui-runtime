@@ -25,6 +25,7 @@ from shibui_runtime.factory.linear.record import MemoryLinearRecord
 from shibui_runtime.factory.linear.webhook import MAX_BODY
 from shibui_runtime.factory.linear.webhook import create_app
 from shibui_runtime.factory.store import StoreUnavailableError
+from tests.factory_http import API_TOKEN
 from tests.factory_linear import APP_USER
 from tests.factory_linear import HELD_REPLY
 from tests.factory_linear import MENTION
@@ -66,6 +67,7 @@ ENV = {
     'LINEAR_CLIENT_SECRET': 'client-secret-b8a3e09c',
     'LINEAR_WEBHOOK_SECRET': WEBHOOK_SECRET,
     'LINEAR_OWNER_ID': OWNER,
+    'FACTORY_API_TOKEN': API_TOKEN,  # R1, R48 (M5)
 }
 
 
@@ -87,6 +89,8 @@ def test_the_defaults_and_their_values() -> None:
     shown = repr(config)
     for secret in (ENV['LINEAR_CLIENT_ID'], ENV['LINEAR_CLIENT_SECRET'], WEBHOOK_SECRET, OWNER, ENV['DATABASE_URL']):
         assert secret not in shown
+    assert config.api_token == API_TOKEN
+    assert API_TOKEN not in shown  # R48 (M5)
     set_ = {'FACTORY_LINEAR_PORT': '8011', 'FACTORY_LINEAR_POLL_S': '0.5', 'FACTORY_LINEAR_SWEEP_S': '120'}
     config = Config.from_env(ENV | set_)
     assert (config.port, config.poll_s, config.sweep_s) == (8011, 0.5, 120.0)

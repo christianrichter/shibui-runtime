@@ -35,6 +35,7 @@ from shibui_runtime.factory.api.models import JobView
 from shibui_runtime.factory.api.models import MessageView
 from shibui_runtime.factory.api.models import TaskDetail
 from shibui_runtime.factory.api.models import TaskSummary
+from shibui_runtime.factory.client.api import TOKEN_REFUSED
 from shibui_runtime.factory.client.api import ApiClient
 from shibui_runtime.factory.client.follow import Tracker
 from shibui_runtime.factory.client.follow import clock
@@ -58,6 +59,7 @@ from shibui_runtime.factory.client.tui.format import queues_str
 from shibui_runtime.factory.client.tui.format import write_detail
 from shibui_runtime.factory.client.tui.format import write_result
 from shibui_runtime.factory.client.tui.widgets import HistoryTextArea
+from tests.factory_http import API_TOKEN
 
 NOW = datetime.now(UTC)
 A = UUID('aaaaaaaa-0000-4000-8000-000000000001')
@@ -200,7 +202,9 @@ def sse(*items: tuple[str, str]) -> bytes:
 
 class FakeApi:
     """The API on httpx's mock transport: GET /tasks, /tasks/{id}, /tasks/{id}/events and /queues, and the commands,
-    each recorded; `refuse` answers a (method, path) with an error, `down` fails every connection."""
+    each recorded; `refuse` answers a (method, path) with an error, `down` fails every connection. As the API does
+    (api R24), it answers 401 to a request without `Authorization: Bearer <token>`, so every test shows that the TUI
+    sends it (clients R13)."""
 
     def __init__(
         self,
@@ -215,11 +219,16 @@ class FakeApi:
         self.refuse: dict[tuple[str, str], tuple[int, str]] = {}
         self.down = False
         self.created = UUID('eeeeeeee-0000-4000-8000-000000000005')
+        self.token = API_TOKEN
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
         if self.down:
             raise httpx.ConnectError('connection refused', request=request)
+        if request.headers.get('authorization') != f'Bearer {self.token}':  # api R24
+            return httpx.Response(
+                401, json={'detail': 'the API asks for its token'}, headers={'WWW-Authenticate': 'Bearer'}
+            )
         method, path = request.method, request.url.path
         if (method, path) in self.refuse:
             status, reason = self.refuse[method, path]
@@ -258,7 +267,7 @@ def _terminal_width(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def api_client(fake: FakeApi) -> ApiClient:
-    return ApiClient('http://api.test', source='tui', transport=httpx.MockTransport(fake))
+    return ApiClient('http://api.test', token=API_TOKEN, source='tui', transport=httpx.MockTransport(fake))
 
 
 def make_app(
@@ -1638,9 +1647,82 @@ def test_run_tui_starts_the_app_with_source_tui(monkeypatch: pytest.MonkeyPatch,
     started: list[FactoryTui] = []
     monkeypatch.setattr(tui_app.FactoryTui, 'run', lambda self: started.append(self))
     monkeypatch.setenv('HOME', str(tmp_path))
-    assert run_tui('http://api.test:8000') == 0
+    assert run_tui('http://api.test:8000', token=API_TOKEN) == 0
     assert started[0].api.url == 'http://api.test:8000'
     assert started[0].api.source == 'tui'
+    assert started[0].api.http.headers['authorization'] == f'Bearer {API_TOKEN}'  # clients R13
     assert started[0].history_file == tmp_path / '.srt_history'
-    assert run_tui(history_file=tmp_path / 'h') == 0
+    assert run_tui(history_file=tmp_path / 'h', token=API_TOKEN) == 0
     assert started[1].history_file == tmp_path / 'h'
+
+
+# --- A7 (M5): the API's 401 (clients R13, R6) ---
+
+OTHER_TOKEN = 'other-token-' + 'y' * 32  # the tests' own
+REFUSED_TOKEN = TOKEN_REFUSED  # R13's message
+
+
+def no_token_shown(app: FactoryTui) -> None:
+    """R13: the token is in no pane."""
+    for text in (log_text(app, '#detail'), log_text(app, '#stream'), footer(app)):
+        assert API_TOKEN not in text
+        assert OTHER_TOKEN not in text
+
+
+async def test_a_401_shows_in_the_footer_and_the_poll_goes_on(tmp_path: Path) -> None:
+    """A7, R13: the poll's 401 shows in the footer, the TUI's status line, and the poll goes on every `poll_s`; once
+    the API takes the token again, the table fills."""
+    fake = FakeApi([summary(A)])
+    fake.token = OTHER_TOKEN  # the API takes another token than the TUI's
+    app = make_app(fake, tmp_path, poll_s=0.05)
+    async with app.run_test(size=(200, 50)) as pilot:
+        await until(pilot, lambda: footer(app).startswith(f'GET /tasks: {REFUSED_TOKEN}'))
+        await until(pilot, lambda: len(fake.sent('GET', '/tasks')) >= 2)
+        assert app.query_one('#tasks', DataTable).row_count == 0
+        assert f'GET /queues: {REFUSED_TOKEN}' in footer(app)
+        no_token_shown(app)
+        fake.token = API_TOKEN
+        await until(pilot, lambda: app.query_one('#tasks', DataTable).row_count == 1)
+        await until(pilot, lambda: footer(app) == queues_str(QUEUES))
+
+
+async def test_a_commands_401_is_a_notice(tmp_path: Path) -> None:
+    """A7, R13: a command's 401 is a notice in the detail pane with R13's message; the TUI goes on."""
+    fake = FakeApi([summary(A)], details={A: detail(A)})
+    app = make_app(fake, tmp_path)
+    async with app.run_test(size=(200, 60)) as pilot:
+        app.select_task(A)
+        await until(pilot, lambda: f'task {A}' in log_text(app, '#detail'))
+        fake.token = OTHER_TOKEN
+        await send(app, pilot, '#runtime hello')
+        await send(app, pilot, 'Use the main branch.')
+        assert log_text(app, '#detail').count(REFUSED_TOKEN) == 2
+        assert app.selected_id == A
+        no_token_shown(app)
+        fake.token = API_TOKEN
+        await send(app, pilot, 'Use the main branch.')
+        assert 'sent to task aaaaaaaa' in log_text(app, '#detail')
+
+
+async def test_a_401_ends_the_stream(tmp_path: Path) -> None:
+    """A7, R6, R13: the stream's 401 ends it, as a 404 does, with R13's message in the stream pane, and nothing opens
+    it again; selecting another task and then this one opens it again."""
+    fake = FakeApi(
+        [summary(A), summary(B)],
+        details={A: detail(A), B: detail(B)},
+        events={A: sse(('state', json.dumps(detail(A)))), B: sse(('state', json.dumps(detail(B))))},
+    )
+    fake.refuse['GET', f'/tasks/{A}/events'] = (401, 'the API asks for its token')
+    app = make_app(fake, tmp_path, streams=True, reconnect_s=0.01)
+    async with app.run_test(size=(200, 60)) as pilot:
+        app.select_task(A)
+        await until(pilot, lambda: f'[refused] {REFUSED_TOKEN}' in log_text(app, '#stream'))
+        await until(pilot, lambda: not [w for w in app.workers if w.group == 'stream' and w.is_running])
+        await pilot.pause(0.05)
+        assert len(fake.sent('GET', f'/tasks/{A}/events')) == 1
+        no_token_shown(app)
+        app.select_task(B)
+        await until(pilot, lambda: '[state] task bbbbbbbb' in log_text(app, '#stream'))
+        app.select_task(A)
+        await until(pilot, lambda: len(fake.sent('GET', f'/tasks/{A}/events')) == 2)
+        await until(pilot, lambda: f'[refused] {REFUSED_TOKEN}' in log_text(app, '#stream'))

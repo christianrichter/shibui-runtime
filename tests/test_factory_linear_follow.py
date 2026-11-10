@@ -40,6 +40,7 @@ from shibui_runtime.factory.linear.timeline import read_decisions
 from shibui_runtime.factory.linear.timeline import read_task
 from shibui_runtime.factory.linear.timeline import read_tasks
 from shibui_runtime.factory.linear.worker import Worker
+from tests.factory_http import API_TOKEN
 from tests.factory_linear import SESSION
 from tests.factory_linear import START
 from tests.factory_linear import World
@@ -164,7 +165,7 @@ async def test_every_read_failure_is_r8s(world: World, operation: str, failure: 
 async def test_an_answer_that_is_not_a_list_or_a_timeline_is_r8s() -> None:
     """R8: an answer of another shape is R8's too, with no text of it in the error."""
     transport = httpx.MockTransport(lambda request: httpx.Response(200, json={'unexpected': 'answer text'}))
-    api = ApiClient('http://api', source='linear', transport=transport)
+    api = ApiClient('http://api', token=API_TOKEN, source='linear', transport=transport)
     for read in (read_tasks(api), read_task(api, uuid4()), read_decisions(api, uuid4())):
         with pytest.raises(FailsForNowError) as caught:
             await read
