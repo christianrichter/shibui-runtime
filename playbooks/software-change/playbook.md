@@ -112,15 +112,16 @@ question was settled above, before rule 2):
 - After a `review` job finished:
   - its `extraction` is `lost` (the skill's findings reached neither its result nor its transcript): `ask_user`,
     naming that review job;
-  - it has no findings (`extraction` `clean`, or every finding in `suppressed`, so `counts` are all 0):
-    `start_job report`;
-  - otherwise: `start_job fix`.
+  - its `counts` are all 0 (the skill found nothing and the review no test gap, or every finding is in
+    `suppressed`), whatever its `extraction`: `start_job report`;
+  - otherwise (a finding of the skill, or a test gap the review found, also with `extraction` `clean`):
+    `start_job fix`.
 - After a `fix` job finished, the first that fits:
   - it has `questions`: `ask_user` (its questions follow your question);
   - its `review` is empty, or it has a `commit` with the `outcome` `nothing_to_fix`: `start_job review` (its commit
     is unreviewed work);
   - `outcome` `ask`: `ask_user`, naming the findings sorted `ask`;
-  - `outcome` `nothing_to_fix` or `wording_only`: `start_job report` (the round's commit is the last; no review
+  - `outcome` `nothing_to_fix` or `prose_only`: `start_job report` (the round's commit is the last; no review
     follows it);
   - `outcome` `fixed`: `start_job review`.
 

@@ -39,7 +39,9 @@ from tests.factory_rows import Clock
 from tests.factory_rows import job_row
 from tests.factory_rows import message_row
 from tests.factory_rows import task_row
+from tests.factory_samples import KINDS
 from tests.factory_samples import disposition
+from tests.factory_samples import finding
 from tests.factory_samples import fix_result
 from tests.factory_samples import review_result
 from tests.factory_samples import sample
@@ -1030,7 +1032,7 @@ RESULT_FIELDS = {
     'implement': [
         'branch', 'head', 'mr_url', 'mr_title', 'mr_description', 'checks', 'handoff', 'proposals', 'questions',
     ],
-    'review': ['base', 'head', 'reviewed', 'extraction', 'findings', 'counts', 'suppressed'],
+    'review': ['base', 'head', 'reviewed', 'extraction', 'mutations', 'findings', 'counts', 'suppressed'],
     'fix': [
         'review', 'dispositions', 'commit', 'head', 'branch', 'mr_title', 'mr_description', 'checks', 'outcome',
         'questions',
@@ -1056,10 +1058,12 @@ def test_each_schema_takes_a_sample_and_refuses_one_without_a_required_field(
 
 
 def test_r16s_nested_required_fields(books: dict[str, Playbook]) -> None:
+    """R16, D35 to D37, A4."""
     schemas = {t: books['software-change'].templates[t].schema for t in RESULT_FIELDS}
     items = {
         ('plan', 'steps'): {'files', 'tests', 'proof'},
         ('implement', 'checks'): {'command', 'exit_code'},
+        ('review', 'mutations'): {'file', 'line', 'change', 'command', 'caught'},
         ('review', 'findings'): {'file', 'line', 'kind', 'summary', 'failure_scenario'},
         ('review', 'suppressed'): {'file', 'summary', 'matches'},
         ('fix', 'dispositions'): {'finding', 'file', 'kind', 'disposition', 'evidence'},
@@ -1068,11 +1072,18 @@ def test_r16s_nested_required_fields(books: dict[str, Playbook]) -> None:
         assert required <= set(schemas[template]['properties'][name]['items']['required']), (template, name)  # type: ignore[index]
     review = schemas['review']['properties']  # type: ignore[index]
     assert review['extraction']['enum'] == ['text', 'transcript', 'clean', 'lost']
-    assert review['findings']['items']['properties']['kind']['enum'] == ['code', 'test', 'docs', 'wording']
-    assert set(review['counts']['required']) == {'code', 'test', 'docs', 'wording'}
+    assert review['mutations']['items']['properties']['caught']['type'] == 'boolean'
+    assert review['findings']['items']['properties']['kind']['enum'] == list(KINDS)
+    assert review['counts']['required'] == list(KINDS)
+    assert list(review['counts']['properties']) == list(KINDS)
     fix = schemas['fix']['properties']  # type: ignore[index]
+    assert fix['dispositions']['items']['properties']['kind']['enum'] == list(KINDS)
     assert fix['dispositions']['items']['properties']['disposition']['enum'] == ['fix', 'reject', 'leave', 'ask']
-    assert fix['outcome']['enum'] == ['ask', 'nothing_to_fix', 'wording_only', 'fixed']
+    assert fix['outcome']['enum'] == ['ask', 'nothing_to_fix', 'prose_only', 'fixed']
+    validator = Draft202012Validator(schemas['review'])  # type: ignore[arg-type]
+    broken = sample('review')
+    del broken['mutations'][0]['caught']
+    assert list(validator.iter_errors(broken))
 
 
 READ_ONLY = c.ToolPolicy(
@@ -1344,6 +1355,90 @@ def test_the_skills_level_follows_the_reviews_base(books: dict[str, Playbook]) -
     assert (review_base(history), review_level(history)) == ('3' * 40, 'medium')
 
 
+def review_steps(prompt: str) -> dict[int, str]:
+    """The review's numbered steps before "Not findings", each flattened (an indented list stays in its step)."""
+    parts = re.split(r'\n(\d+)\. ', prompt.split('## Not findings', 1)[0])
+    return {int(n): flat(text) for n, text in zip(parts[1::2], parts[2::2], strict=True)}
+
+
+# D37: the test-gap step's sentences, in order
+TEST_GAPS = (
+    'When `extraction` is `lost`, skip this step: `mutations` is empty, and the review returns no findings.',
+    "for each behaviour this round's staged diff changes, name a change to the code that the tests wouldn't catch: a "
+    'changed operator or constant, a dropped branch or call, `strip(_OWS)` made a plain `strip()`.',
+    'A round that changes no behaviour (docs or tests only) names none.',
+    'Mutate no file whose path holds `commit` or `push`: its restore below would match the deny rule '
+    '`Bash(*git*commit*)` or `Bash(*git*push*)` and be refused, and the file would stay mutated.',
+    'Run at most 3 of them, where a run is cheap, one at a time:',
+    '- apply it with Bash;',
+    "- run only the tests that cover it: the repo's test command narrowed to those files (for runtime "
+    '`uv run pytest <files>`);',
+    "- restore the file with `git checkout -- <file>` (step 1's reset left git's index at the branch's head);",
+    '- check that `git diff --stat` prints nothing, before the next mutation and before you return.',
+    'Record each one you ran in `mutations`: its file, its line, the change, the command, and whether a test that '
+    'covers the change failed (`caught`).',
+    'A mutation that survives (the tests pass) is a finding of the kind `test` at the mutated line: its summary names '
+    'the change and the tests run, its failure scenario what a later change could break unnoticed.',
+    'A mutation the tests catch (a test that covers the change fails) is no finding, whatever was skipped beside it.',
+    'A run in which no test that covers the change failed while some of them were skipped (a test that needs a '
+    "service skips without it, and pytest still exits 0; pytest's verbose output names each skipped test, for runtime "
+    '`uv run pytest -vv <files>`, since its pytest options hold `-q`) proves nothing: leave it out of `mutations`, and '
+    "take it as a gap you don't run.",
+    "A gap you don't run (no cheap run: its tests need a service, which the tests then skip, or are too slow) is a "
+    'finding only when no test reaches the changed line, as a search of the tests with the Grep tool shows, and its '
+    'summary says it was not run.',
+)
+# D35: the five kinds, defined in the sort, in the schemas' order
+KIND_LINES = (
+    "- `code`: the code does something wrong, or something the spec doesn't ask for;",
+    '- `test`: a test is missing or wrong, or a change to the code would pass every test (step 4);',
+    "- `docs`: a text (a spec, CLAUDE.md, a README, a docstring, a comment, the MR's description) disagrees with the "
+    'code or the record, or states something false;',
+    '- `precision`: a text is true but could be said more exactly;',
+    '- `wording`: how a text reads (a typo, grammar, phrasing), its meaning unchanged.',
+)
+
+
+@pytest.mark.parametrize('later', [False, True])
+def test_the_review_defines_the_kinds_and_looks_for_test_gaps(books: dict[str, Playbook], later: bool) -> None:
+    """R16, R17 (review), D35, D37, A4."""
+    history = sc(books)
+    history.add('implement')
+    if later:
+        r1 = history.add('review', result=review_result('1' * 40))
+        history.add('fix', result=fix_result(str(r1.id), [disposition('fix')]))
+    assert review_level(history) == ('medium' if later else 'high')
+    job = history.render('review')
+    prompt = job.spec.prompt or ''
+    whole = flat(prompt)
+    steps = review_steps(prompt)
+    assert list(steps) == [1, 2, 3, 4, 5, 6]
+    for sentence in TEST_GAPS:
+        assert (steps[4].count(sentence), whole.count(sentence)) == (1, 1), sentence
+    places = [steps[4].index(s) for s in TEST_GAPS]
+    assert places == sorted(places)
+    assert "Take its findings from the skill's result" in steps[3]
+    assert 'mutation' not in steps[3]
+    assert steps[5].startswith("Sort each finding, the skill's and step 4's:")
+    assert 'as the skill or step 4 gave them' in steps[5]
+    for line in KIND_LINES:
+        assert (steps[5].count(line), whole.count(line)) == (1, 1), line
+    places = [steps[5].index(line) for line in KIND_LINES]
+    assert places == sorted(places)
+    assert steps[5].index(KIND_LINES[-1]) < steps[5].index('Count the findings per kind in `counts`.')
+    assert steps[6].startswith('Return your structured output.')
+    intro = flat(prompt.split('\n1. ', 1)[0])
+    assert (
+        'you change no file but the mutations of step 4, each undone before the next, and you commit nothing and push '
+        "nothing. Work through every step below; don't end your turn before step 6."
+    ) in intro
+    assert 'you change no file, commit nothing' not in whole
+    assert '`docs` or `wording`' not in whole
+    assert job.spec.tools == REVIEW
+    assert (job.spec.model, job.spec.effort) == ('claude-opus-5-5', 'high')
+    assert (job.spec.limits.timeout_s, job.spec.limits.max_turns) == (3600, 100)
+
+
 def test_the_review_writes_not_findings_from_finished_jobs_only(books: dict[str, Playbook]) -> None:
     history = sc(books)
     history.add('implement')
@@ -1386,8 +1481,7 @@ def fix_review(history: History) -> str | None:
 
 
 def test_a_fixs_review(books: dict[str, Playbook]) -> None:
-    """A4: empty after implement, after an `ask` round, after a lost or clean review and after one whose findings
-    were all suppressed; named otherwise, also after a failed fix."""
+    """R16 (a fix's review), A4."""
     history = sc(books)
     history.add('implement')
     assert fix_review(history) is None  # the MR guard's remedy
@@ -1425,32 +1519,86 @@ def expected_outcome(result: dict[str, Any]) -> str:
         return 'ask'
     if not sorted_fix:
         return 'nothing_to_fix'
-    if all(d['kind'] == 'wording' for d in sorted_fix):
-        return 'wording_only'
+    if all(d['kind'] in ('wording', 'precision') for d in sorted_fix):
+        return 'prose_only'
     return 'fixed'
 
 
+OUTCOME_ORDER = (
+    'the first that fits, in this order: 1. `ask`: a finding is sorted `ask`; 2. `nothing_to_fix`: no finding is '
+    'sorted `fix`; 3. `prose_only`: every finding sorted `fix` is of the kind `wording` or `precision`; 4. `fixed`: '
+    'otherwise.'
+)
+
+
 def test_r16s_outcome_order(books: dict[str, Playbook]) -> None:
-    """A4: a finding sorted ask and none fix, and ask with a wording fix: both `ask`; the fix prompt states the order."""
+    """R16's order, D36, A4."""
     review = str(uuid4())
-    ask_only = fix_result(review, [disposition('ask'), disposition('reject')], commit='', outcome='ask')
-    ask_and_wording = fix_result(review, [disposition('ask'), disposition('fix', kind='wording')], outcome='ask')
+    wording, precision = disposition('fix', kind='wording'), disposition('fix', kind='precision')
+    cases = [
+        ([disposition('ask'), disposition('reject')], 'ask'),
+        ([disposition('ask'), wording], 'ask'),
+        ([disposition('ask'), precision], 'ask'),
+        ([wording], 'prose_only'),
+        ([precision], 'prose_only'),
+        ([wording, precision], 'prose_only'),
+        ([precision, disposition('reject'), disposition('leave')], 'prose_only'),
+        ([precision, disposition('fix', kind='docs')], 'fixed'),
+        ([wording, precision, disposition('fix', kind='test')], 'fixed'),
+        ([disposition('reject')], 'nothing_to_fix'),
+    ]
     validator = Draft202012Validator(books['software-change'].templates['fix'].schema)  # type: ignore[arg-type]
-    for result in (ask_only, ask_and_wording):
-        assert list(validator.iter_errors(result)) == []
-        assert expected_outcome(result) == result['outcome'] == 'ask'
-    assert expected_outcome(fix_result(review, [disposition('fix', kind='wording')])) == 'wording_only'
-    assert expected_outcome(fix_result(review, [disposition('reject')])) == 'nothing_to_fix'
+    for dispositions, outcome in cases:
+        result = fix_result(review, dispositions, outcome=outcome)
+        assert list(validator.iter_errors(result)) == [], dispositions
+        assert expected_outcome(result) == outcome, dispositions
     assert expected_outcome(fix_result('', [], commit='')) == 'nothing_to_fix'
+    assert expected_outcome(fix_result('', [])) == 'fixed'
     history = sc(books)
     history.add('implement')
     history.add('review')
-    prompt = re.sub(r'\s+', ' ', history.render('fix').spec.prompt or '')
-    assert (
-        'the first that fits, in this order: 1. `ask`: a finding is sorted `ask`; 2. `nothing_to_fix`: no finding is '
-        'sorted `fix`; 3. `wording_only`: every finding sorted `fix` is of the kind `wording`; 4. `fixed`: otherwise.'
-    ) in prompt
+    prompt = flat(history.render('fix').spec.prompt)
+    assert prompt.count(OUTCOME_ORDER) == 1
+    assert 'wording_only' not in prompt
     assert 'A fix without a review: `fixed` when it pushed a commit, `nothing_to_fix` otherwise.' in prompt
+
+
+# the fix bullet's sentences after D22's on `wording` (D36, D37), and the kind rule after the four sorts (D35)
+PRECISION_SORT = (
+    'A finding of the kind `precision` that holds is `fix`, not `leave`: make the text exact, and change nothing else.'
+)
+MUTATION_SORT = (
+    'A `test` finding of a mutation that survived is `fix` when the behaviour it leaves untested is one that the '
+    "task's spec, a requirement or acceptance item of the repo's specs, or this MR's own change states: add the test "
+    "that kills the mutation, and give the mutation's run before and after it in `evidence`; otherwise it is `leave`, "
+    'a test that could be stronger;'
+)
+KIND_RULE = (
+    "Each disposition's `kind` is the review's, with one exception: when your reproduction shows that a `precision` "
+    'or `wording` finding is a contradiction (its text disagrees with the code or the record, or states something '
+    'false), give it the kind `docs` and say so in `evidence`. Never lower a kind.'
+)
+
+
+def test_the_fix_sorts_precision_and_surviving_mutations_and_keeps_the_kind(books: dict[str, Playbook]) -> None:
+    """D35, D36, D37, R17 (fix)."""
+    history = sc(books)
+    history.add('implement')
+    history.add('review')
+    prompt = flat(history.render('fix').spec.prompt)
+    sorts = prompt.split('Reproduce every finding first', 1)[1].split('Set `review` to', 1)[0]
+    fix = sorts.split('- `fix`: ', 1)[1].split('- `reject`: ', 1)[0]
+    wording = 'not where it could read better.'
+    for sentence in (PRECISION_SORT, MUTATION_SORT):
+        assert (fix.count(sentence), prompt.count(sentence)) == (1, 1), sentence
+    assert fix.index(wording) < fix.index(PRECISION_SORT) < fix.index(MUTATION_SORT)
+    assert fix.rstrip().endswith(MUTATION_SORT)
+    after = sorts.split('- `ask`: ', 1)[1]
+    assert (after.count(KIND_RULE), prompt.count(KIND_RULE)) == (1, 1)
+    schema = books['software-change'].templates['fix'].schema
+    kind = schema['properties']['dispositions']['items']['properties']['kind']  # type: ignore[index]
+    assert 'raised to docs only' in kind['description']
+    assert 'never lowered' in kind['description']
 
 
 def test_the_fix_fixes_only_what_breaks_something_written_down(books: dict[str, Playbook]) -> None:
@@ -1780,6 +1928,23 @@ def test_the_report_says_what_each_round_left(books: dict[str, Playbook]) -> Non
     assert 'Nothing to sort' in rounds[3]
     assert 'they are open' in rounds[4]
     assert all('they are open' not in r for r in rounds[:4])
+
+
+def test_the_report_counts_five_kinds_old_results_too(books: dict[str, Playbook]) -> None:
+    """R17 (report), D36."""
+    history = sc(books)
+    history.add('implement')
+    history.add('review', result=review_result('1' * 40, [finding(kind='precision')]))
+    old = review_result('2' * 40)
+    del old['counts']['precision'], old['mutations']
+    history.add('review', result=old)
+    rounds = (history.render('report').spec.prompt or '').split('### Round ')[1:]
+    assert len(rounds) == 2
+    assert '0 code, 0 test, 0 docs, 1 precision, 0 wording; 0 suppressed' in rounds[0]
+    assert 'Nothing to sort' not in rounds[0]
+    assert 'they are open' in rounds[0]
+    assert '1 code, 0 test, 0 docs, 0 precision, 0 wording; 0 suppressed' in rounds[1]
+    assert 'they are open' in rounds[1]
 
 
 NOTE_FILE = 'local_state/factory-note.md'
@@ -2285,6 +2450,37 @@ def test_every_template_has_a_prompt_case(books: dict[str, Playbook], repo: str)
         if not any(key == f'{name}/{template}' or key.startswith(f'{name}/{template}-') for key in cases)
     ]
     assert missing == [], repo
+
+
+def test_rule_6_ends_a_prose_round_and_decides_a_review_on_its_counts(books: dict[str, Playbook]) -> None:
+    """R18 (the review loop), D36."""
+    prose = flat(books['software-change'].prose)
+    rule6 = prose.split('## 6.', 1)[1].split('## 7.', 1)[0]
+    after_review = rule6.split('- After a `fix` job finished', 1)[0]
+    lost = '- its `extraction` is `lost`'
+    clean = (
+        '- its `counts` are all 0 (the skill found nothing and the review no test gap, or every finding is in '
+        '`suppressed`), whatever its `extraction`: `start_job report`;'
+    )
+    fix = (
+        '- otherwise (a finding of the skill, or a test gap the review found, also with `extraction` `clean`): '
+        '`start_job fix`.'
+    )
+    assert after_review.index(lost) < after_review.index(clean) < after_review.index(fix)
+    assert (
+        "- `outcome` `nothing_to_fix` or `prose_only`: `start_job report` (the round's commit is the last; no review "
+        'follows it);'
+    ) in rule6
+    assert '- `outcome` `fixed`: `start_job review`.' in rule6
+    assert 'wording_only' not in prose
+
+
+def test_a_fix_takes_a_clean_review_that_found_a_test_gap(books: dict[str, Playbook]) -> None:
+    """R16 (a fix's review), D36, A4."""
+    history = sc(books)
+    history.add('implement')
+    review = history.add('review', result=review_result('1' * 40, [finding(kind='test')], extraction='clean'))
+    assert fix_review(history) == str(review.id)
 
 
 def test_rule_1_spares_the_tasks_own_issue(books: dict[str, Playbook]) -> None:

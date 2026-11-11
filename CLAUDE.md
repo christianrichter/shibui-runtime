@@ -45,8 +45,10 @@ the factory into a task.
 - **Submit** with `/shibui-workflow:submit`. GitLab squashes with the template `fix: %{title}`, so MR titles are plain
   imperatives without a `fix:`/`feat:` prefix (a prefixed title gives `fix: feat: ...`, as in 8d71718).
 - **Specs.** `docs/specs/README.md` holds the rules: one home per fact, requirements cited by number in code, tests and
-  commits ("worker R9"), and a change that deviates from a spec changes it in the same MR. The contracts are code
-  (`factory/contracts.py`); `make schemas` regenerates `docs/specs/schemas/`, and a test fails when they are stale.
+  commits ("worker R9"), and a change that deviates from a spec changes it in the same MR. A test's docstring cites
+  the spec's number (for example "playbooks D22") instead of restating the rule, so that a later change to the spec
+  can't leave the test describing the old rule. The contracts are code (`factory/contracts.py`); `make schemas`
+  regenerates `docs/specs/schemas/`, and a test fails when they are stale.
 - **Jobs run the image, not this checkout.** The package and the `docker/*.json` configs reach the factory worker only
   after `make build` (or `make pull` of a release). Each job clones its own repo afresh, at its ref (worker R9).
 - **The repos a job can target are listed in two places** that must agree (a test checks it): `REPO_URLS` in

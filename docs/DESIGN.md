@@ -344,7 +344,7 @@ The `software-change` playbook's templates:
 | `shape` | one per task, resumed for each of Christian's messages | read-only; no tokens | `reply`, `spec` (the task, the decisions, not in scope, the bar, the stops), `open_questions`, `ready` |
 | `plan` | new, resumed after a reply | read-only; no tokens | `steps` (files, tests, the proof per step), `questions` |
 | `implement` | resumes the plan's | full; push and MR with `glab` or `gh` | `branch`, `head`, `mr_url`, `checks`, `handoff`, `proposals` |
-| `review` | new, every round | no edits, commits or pushes; no tokens | `findings` (`file`, `line`, `kind`: code, test, docs or wording, `summary`, `failure_scenario`), `suppressed` |
+| `review` | new, every round | no edits but its own mutations, each undone; no commits or pushes; no tokens | `findings` (`file`, `line`, `kind`: code, test, docs, precision or wording, `summary`, `failure_scenario`), `suppressed` |
 | `fix` | resumes the implement session | full | per finding a `disposition` (fix, reject with evidence, leave as a follow-up, ask), `commit`, `checks` |
 | `research` | new | read-only | `answer`, `sources` |
 | `ask` | forks an ended job's session (`finished` or `failed`) | none | `answer` |
@@ -358,7 +358,9 @@ The `software-change` playbook's templates:
   (`git reset --soft <base>`) and the skill reviews "the current diff"; it runs the skill through the Skill tool, takes
   the findings from the tool's result (its transcript as the fallback, "Running Claude Code"), drops those that match
   "Not findings" into `suppressed`, and returns the rest (decided Nov 3 2026 after six Haiku runs,
-  [specs/playbooks.md](specs/playbooks.md) D10).
+  [specs/playbooks.md](specs/playbooks.md) D10). Each round the job also looks for test gaps itself: it names changes
+  to the code the tests wouldn't catch and runs up to three, and one that survives is a `test` finding
+  ([specs/playbooks.md](specs/playbooks.md) D37).
 - **`proposals` replace memory writes:** doc or rule changes a job suggests, with the reason. Christian promotes them,
   as a doc MR.
 - **`ask` is gamble's "asking the previous session":** a question to the session that did earlier work, on a copy of it,
@@ -379,7 +381,7 @@ The `software-change` playbook's templates:
    loop:
    - a finding sorted `ask`: the task waits for Christian;
    - no findings, or none left to fix: done;
-   - a round whose fixed findings are all `wording`: done after its commit;
+   - a round whose fixed findings are all `wording` or `precision`: done after its commit;
    - after round 5: the task waits for Christian;
    - the next round's "Not findings", written by the `review` template from the spec and the earlier `fix` results:
      the spec's decisions, the rejected findings with their evidence, the suggestions left as follow-ups.

@@ -1,7 +1,7 @@
 # Playbooks
 
 - **Milestone:** M3, Linear GAM-214; M4 (a task's Linear issue in implement's and fix's prompts, D34,
-  [linear](linear.md) R41, R43, R44).
+  [linear](linear.md) R41, R43, R44); GAM-247 (the review loop's prose stop and test gaps, D35 to D37).
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `playbooks/<name>/` (the playbooks, built into the image), `src/shibui_runtime/factory/playbooks/` (loading,
   checking and rendering them; used by the orchestrator, the API and `srt replay`),
@@ -71,16 +71,18 @@ The orchestrator's code knows none of them.
   fourth condition, found in I1 on Opus 5.5: the skill's arguments state the round's scope (the staged diff; earlier
   commits for context only), since the job's clone has no upstream, so the skill falls back to a base of its own,
   master, the base commit's parent, and its range then holds the base commit too (Christian, Nov 3 2026). The plugin
-  left the image on Nov 6 2026 ([worker](worker.md) D26; D33); the skill's exact name stays a condition.
+  left the image on Nov 6 2026 ([worker](worker.md) D26; D33); the skill's exact name stays a condition. Since D37
+  the job's Bash also edits: it applies the mutations of step 4 and undoes each, its only edits, so a deny rule for
+  edits through Bash would disable that step.
 - **D11** A target repo's `.factory/` (DESIGN.md "Playbooks") is not in M3: software-change holds the defaults (the
   skill's level by round (D31), 5 review rounds, the checks the repo's CLAUDE.md names); `.factory/` comes with gamble's
   in M6 (GAM-202 point 6) (Christian, Nov 3 2026).
 - **D12** software-change ends with a `report` job on Haiku that posts one note on the MR, then `complete`. Nothing goes
   to Linear before M4 (proposed with this spec; Christian, Nov 3 2026).
 - **D13** software-change's jobs per template: review 5, fix 5, plan 3, implement 2, shape 20, research 5, ask 5,
-  report 2; 40 in all. A `fix` result names the round's outcome (`nothing_to_fix`, `wording_only`, `fixed`, `ask`), from
-  which the playbook's prose takes the stop rule; the 5 reviews are a guard (proposed with this spec; Christian, Nov 3
-  2026).
+  report 2; 40 in all. A `fix` result names the round's outcome (`nothing_to_fix`, `prose_only`, `fixed`, `ask`;
+  `wording_only` until D36), from which the playbook's prose takes the stop rule; the 5 reviews are a guard (proposed
+  with this spec; Christian, Nov 3 2026).
 - **D14** An MR's branch is `factory/<the task's 8 hex digits>` (proposed with this spec; Christian, Nov 3 2026).
 - **D15** The integration runs: two test playbooks on Haiku show the router, the guards, the approvals, the retry and
   the replay; GAM-214's acceptance is one real runtime task through software-change on its own models (Christian, Nov 3
@@ -183,7 +185,8 @@ The orchestrator's code knows none of them.
   contradicts the spec. `reject` and `ask` as R17 has them; D13's stop rule and caps stay. Found in tasks 80ce1032 and
   9605a937 (!74, !75): with `fix` meaning "it holds", neither review loop ended before its caps, since fixing true but
   minor points added code or prose the next round found new points in, and each review of the same code samples
-  different edge cases.
+  different edge cases. D36 makes a `precision` finding that holds `fix`, and D37 adds the sort of a surviving
+  mutation.
 - **D23** The front matter's approvals decide when the router asks for one (Christian, Nov 4 2026). R18's rules 2, 3
   and 7 ask for a shape's or a plan's approval only when an approval rule of the front matter names that template as
   its `after`; without one, rule 2 starts the plan, rule 3 the implement, and rule 7 asks what remains. A variant
@@ -453,6 +456,89 @@ The orchestrator's code knows none of them.
     template renders as without one. Without an issue, every case was rendered for both repos once with master's code
     and playbooks and once with this change's: the diff is empty (shown in !89's description, as for D32). Christian
     chose this one render over golden files checked in CI (Nov 6 2026), so CI doesn't check it.
+- **D35** A finding's kind is one of five, each defined in review's prompt (proposed with GAM-247's spec; Christian,
+  Nov 10 2026). Found in task 1da9f90d (M5's first MR, $41.28): its last two review rounds were about how one spec
+  decision words the token header's parsing, findings about spec text, which the review sorted `docs` whether they were
+  contradictions or matters of precision. `wording_only` (D13) counted only `wording`, so the loop didn't end, and
+  review's limit of 5 ended it with the last fix's commit unreviewed.
+  - The kind is `code`, `test`, `docs`, `precision` or `wording`, in this order, in review's `findings` and in fix's
+    `dispositions`; `counts` requires all five. `precision` is a kind, not a field on `docs`: the enum stays flat;
+    `counts` shows precision per round, for the router, the report and Linear; fix copies it as it copies `kind`; and
+    no conditional schema (`if kind == docs then required …`) is needed, which Claude Code's `--json-schema` might not
+    enforce.
+  - `docs` keeps its name, narrowed: a text (a spec, CLAUDE.md, a README, a docstring, a comment, the MR's
+    description) that disagrees with the code or the record, or states something false.
+  - review's sort (step 5) defines each kind in one line, where it only listed them: `code`, the code does something
+    wrong, or something the spec doesn't ask for; `test`, a test is missing or wrong, or a change to the code would
+    pass every test (D37); `docs`, as above; `precision`, a text that is true but could be said more exactly;
+    `wording`, how a text reads (a typo, grammar, phrasing), its meaning unchanged.
+  - fix keeps the review's kind. The one exception: when its reproduction shows that a `precision` or `wording` finding
+    is a contradiction, it raises the kind to `docs` and says so in `evidence`. It never lowers a kind, so a
+    relabelling can't end the loop (D36).
+- **D36** A round whose fixed findings are all `wording` or `precision` ends after its fix, with the report: the
+  outcome `wording_only` becomes `prose_only` (the rule Christian's, Nov 10 2026; the rename and the rest proposed with
+  GAM-247's spec; Christian, Nov 10 2026).
+  - fix's outcomes, the first that fits: `ask` (a finding sorted `ask`), `nothing_to_fix` (no finding sorted `fix`),
+    `prose_only` (every finding sorted `fix` is `wording` or `precision`), `fixed` (otherwise). A fix without a review
+    stays `fixed` with a commit and `nothing_to_fix` otherwise.
+  - Rule 6 (R18): after a fix, `nothing_to_fix` or `prose_only` leads to `start_job report` (the round's commit is the
+    last; no review follows it), and `fixed` to `start_job review`. Code, test and contradiction (`docs`) fixes keep
+    the loop going, as before. The rule reads the fix's sorting, as `wording_only` did: a `code` finding sorted
+    `reject` or `leave` beside a fixed `precision` finding still ends the loop, since a `leave` alone never kept it
+    going (D22).
+  - No compatibility branch for `wording_only`: rule 6 reads a fix's outcome only in the decision right after that
+    fix, so no task in flight is decided on an old value.
+  - fix sorts a `precision` finding that holds as `fix` (Christian, Nov 10 2026: "a precision finding is real but
+    cheap: one fix settles it"): the text is made exact, and nothing else changes. This amends D22's `leave` for "a
+    text that could read better", for `precision` only. `wording` stays as D22 has it, `fix` only where the text is
+    false or contradicts the spec; `docs` is `fix` under D22's "a text that disagrees with the code or the record".
+  - `extraction` is about the skill only, and rule 6 decides a review on its `counts`: all 0 leads to `start_job
+    report`, whether the skill found nothing (`clean`) or every finding is suppressed; a review whose skill was `clean`
+    but whose own step found a gap (D37) leads to `start_job fix`, and that fix takes it as its review (R16, which asks
+    for a finding outside `suppressed`, not an `extraction`). `lost` still asks Christian first.
+  - report's counts line names all five kinds ("… docs, … precision, … wording") and sums them. A review result
+    without `counts.precision` (one from a task still running when the image changes) renders 0, with `| default(0)`.
+- **D37** Every review round looks for test gaps by naming mutations and running a few (Christian, Nov 10 2026: in
+  software-change's review, and later in the lighter playbook's; the details proposed with GAM-247's spec; Christian,
+  Nov 10 2026). Found in task 1da9f90d: replacing `strip(_OWS)` with a plain `strip()` in the API's token check passes
+  every test, and none of its five review rounds found it.
+  - Where: a step of the review job itself, step 4, in every round (`high` and `medium`, D31), after the skill's
+    findings are taken (step 3) and before the sort (step 5). It is not part of the skill's arguments: the rendered
+    prompt holds it and the tests check it, while the skill's recipe is Claude Code's.
+  - What: for each behaviour the round's staged diff changes, a change to the code that the tests wouldn't catch: a
+    changed operator or constant, a dropped branch or call, `strip(_OWS)` to `strip()`. A round that changes no
+    behaviour (docs or tests only) names none.
+  - How: at most 3 per round, where a run is cheap, one at a time. Each is applied with Bash (the job's tools don't
+    change: no Edit or Write, R16); only the tests that cover it run, the repo's test command narrowed to those files
+    (for runtime `uv run pytest <files>`); the file is restored with `git checkout -- <file>`, since step 1's reset
+    leaves the index at the branch's head; and `git diff --stat` (unstaged) is empty before the next mutation and
+    before the job returns.
+  - What it reports: a mutation that survives (the tests pass) is a `test` finding at the mutated line, its summary
+    naming the change and the tests run, its failure scenario what a later change could break unnoticed. A mutation
+    the tests catch is no finding. A gap not run (no cheap run: its tests need a service, or are too slow) is a
+    finding only when no test reaches the changed line, as a search of the tests shows, and its summary says it was
+    not run. A mutation is caught when a test that covers the change fails, whatever was skipped beside it; a failing
+    test that doesn't cover the change catches nothing. A run in which no test that covers the change failed while
+    some of them were skipped proves nothing: it stays out of `mutations` and counts as a gap not run, since a test
+    that needs a service skips without it and pytest still exits 0 (found in !106's review: the store suite without
+    `FACTORY_TEST_DATABASE_URL` skips and exits 0). pytest's `-rs` summary folds the skips a shared fixture raises
+    into one line at the fixture, naming no test, so the prompt names the verbose output, for runtime `-vv`, since
+    its pytest options hold `-q`.
+  - The record (D6): the review's result gains a required `mutations`, each mutation run with `file`, `line`,
+    `change`, `command` and `caught` (a boolean), empty when none ran. It is not a `router_field`, and report's note
+    doesn't list it.
+  - The intro's "you change no file" becomes: no file but the mutations of step 4, each undone before the next.
+  - When `extraction` is `lost`, the step is skipped and the review returns no findings, as before.
+  - Its findings go through the same sort as the skill's, so "Not findings" suppresses a gap left in an earlier round.
+  - fix sorts a surviving mutation as `fix` when the behaviour it leaves untested is one that the task's spec, a
+    requirement or acceptance item of the repo's specs, or this MR's own change states: it adds the test that kills
+    the mutation, and its evidence is the mutation run before and after. Otherwise it sorts it `leave` (D22's "a test
+    that could be stronger"). The sentence stands in fix's `fix` bullet.
+  - The review's tools, deny list, limits, model and effort stay as R16 has them. Its deny list refuses a Bash command
+    whose text holds one of its patterns (`*gh *` and `*git*commit*` among them), so a mutation whose command does is
+    refused, and the round runs fewer. The restore, `git checkout -- <file>`, holds `git`, so for a file whose path
+    holds `commit` or `push` the rules `*git*commit*` and `*git*push*` refuse it while the mutation's own command
+    passes, and the file would stay mutated: step 4 mutates no such file (found in !106's review).
 
 ## Requirements
 
@@ -612,7 +698,7 @@ The orchestrator's code knows none of them.
   | `shape` | shape | resume shape | resume | Opus 5.5, high | read-only plus | 1 h, 100 turns | `reply`, `spec`, `open_questions`, `ready` |
   | `plan` | plan | resume plan on a reply, else new | fresh | Opus 5.5, xhigh | read-only plus | 1 h, 150 turns | `summary`, `steps` (each `files`, `tests`, `proof`), `questions` |
   | `implement` | implement | resume plan | resume | Opus 5.5, xhigh | full | 3 h, 400 turns | `branch`, `head`, `mr_url`, `mr_title`, `mr_description`, `checks` (each `command`, `exit_code`), `handoff`, `proposals`, `questions` |
-  | `review` | review | new | fresh | Opus 5.5, high | review | 1 h, 100 turns | `base`, `head`, `reviewed`, `extraction` (`text`, `transcript`, `clean` or `lost`), `findings` (each `file`, `line`, `kind`, `summary`, `failure_scenario`), `counts`, `suppressed` (each `file`, `summary`, `matches`) |
+  | `review` | review | new | fresh | Opus 5.5, high | review | 1 h, 100 turns | `base`, `head`, `reviewed`, `extraction` (`text`, `transcript`, `clean` or `lost`), `mutations` (each `file`, `line`, `change`, `command`, `caught`), `findings` (each `file`, `line`, `kind`, `summary`, `failure_scenario`), `counts`, `suppressed` (each `file`, `summary`, `matches`) |
   | `fix` | review | resume implement, fix | resume | Opus 5.5, xhigh | full | 3 h, 400 turns | `review` (a job ID or empty), `dispositions` (each `finding`, `file`, `kind`, `disposition`, `evidence`), `commit`, `head`, `branch`, `mr_title`, `mr_description`, `checks`, `outcome`, `questions` |
   | `research` | research | new | fresh | Sonnet 5.5, medium | read-only, web | 30 min, 100 turns | `answer`, `sources` |
   | `ask` | ask | fork chosen | none | Sonnet 5.5, medium | none | 15 min, 20 turns | `answer` |
@@ -650,16 +736,19 @@ The orchestrator's code knows none of them.
     and `Bash(gh pr view *)` allowed, in this order (D19, D30; both forges' commands, D32); disallowed NotebookEdit.
     Edit and Write left the deny list, since a deny rule wins over an allow rule, and a write outside `local_state/`
     matches no allow rule and is refused (D30).
-  - `kind` of a finding is `code`, `test`, `docs` or `wording`; `counts` the findings per kind; `disposition` is `fix`
-    (it holds and breaks something written down, D22), `reject`, `leave` (it holds and breaks nothing written down) or
-    `ask`; `outcome`, the first that fits: `ask` (any finding sorted `ask`), `nothing_to_fix` (no finding sorted
-    `fix`), `wording_only` (every finding sorted `fix` is `wording`), `fixed`. A fix's review is decided
+  - `kind` of a finding is `code`, `test`, `docs`, `precision` or `wording` (D35), in review's `findings` and fix's
+    `dispositions`, where it is the review's, raised to `docs` only; `counts` the findings per kind, all five;
+    `mutations` the mutations review's step 4 ran (D37); `disposition` is `fix` (it holds and breaks something written
+    down, D22, D36, D37), `reject`, `leave` (it holds and breaks nothing written down) or `ask`; `outcome`, the first
+    that fits: `ask` (any finding sorted `ask`), `nothing_to_fix` (no finding sorted `fix`), `prose_only` (every
+    finding sorted `fix` is `wording` or `precision`, D36), `fixed`. A fix's review is decided
     when its prompt is rendered, from the jobs before it: the newest finished review that came after the newest finished
     implement or fix job (or, when none has finished, any of the task's reviews), whose `extraction` isn't `lost` and
     that has a finding outside `suppressed`; the fix's result names it as `review` (the template renders the ID into the
     prompt, and the result repeats it). A fix without one (the MR guard's remedy, a fix after an `ask` round, after a
-    `lost` or a `clean` review, or one Christian asked for) has an empty `review`, is `fixed` when it pushed a commit,
-    else `nothing_to_fix`, and either way a review follows it (R18).
+    `lost` review or one whose `counts` are all 0, or one Christian asked for) has an empty `review`, is `fixed` when
+    it pushed a commit, else `nothing_to_fix`, and either way a review follows it (R18). A `clean` review whose own
+    step found a test gap has a finding, so its fix takes it (D36).
   - `router_fields`: shape `ready`, `open_questions`; plan `questions`; implement `mr_url`, `head`, `checks`,
     `questions`; review `counts`, `extraction`, `head`; fix `review`, `outcome`, `commit`, `questions`; research and ask
     `answer`; report `posted`. `user_field`: shape `reply`, plan `summary`, implement and fix `questions`, ask `answer`.
@@ -735,7 +824,9 @@ The orchestrator's code knows none of them.
     that prefix removed in the `gh pr edit` that keeps the MR current, then `gh pr ready` only when `gh pr view --json
     isDraft` says it is a draft; `mr_title` as the PR holds it; D21's placement of the draft and ready commands as on
     GitLab. On a GitLab repo the prompts are those of the bullets above, unchanged.
-  - `review`, in order: (1) `git rev-parse HEAD` recorded as `head`, before anything moves it; then `git reset --soft
+  - `review`: its intro says the job changes no file but the mutations of step 4, each undone before the next, and
+    commits and pushes nothing (D37); then, in order: (1) `git rev-parse HEAD` recorded as `head`, before anything
+    moves it; then `git reset --soft
     <base>`, where `<base>` is the `head` of the newest review that a finished `fix` names as its `review` (the commit
     the last sorted round reviewed), and `git merge-base origin/{{ task.ref }} HEAD` when there is none, recorded as
     `base` (so the commits of every fix since are reviewed, and a review after a `lost` or a `clean` one, or after a fix
@@ -750,20 +841,36 @@ The orchestrator's code knows none of them.
     `"type":"tool_use","id":"[^"]+","name":"(StructuredOutput|ReportFindings)"` in
     `~/.claude/projects/{{job.project_dir}}`, files `*/subagents/*.jsonl` (a new session's container holds no other
     session), the last such call's input (`transcript`); `clean` when the skill's result says it found nothing or either
-    source gives an empty list, `lost` when neither source yields findings and the result doesn't say so; (4) each
-    finding that matches an item of "Not findings" into `suppressed`, with the item. "Not findings", rendered: the
+    source gives an empty list, `lost` when neither source yields findings and the result doesn't say so; (4) the
+    test gaps (D37), skipped when `extraction` is `lost`: for each behaviour the staged diff changes, a change to the
+    code the tests wouldn't catch, none for a round without one, and none in a file whose path holds `commit` or
+    `push` (its restore would be refused); at most 3 run, where a run is cheap, one at a time, each applied with Bash,
+    the covering tests run alone (for runtime `uv run pytest <files>`), the file restored with `git checkout --
+    <file>`, and `git diff --stat` empty before the next and before returning; each run recorded in `mutations`; a
+    survivor a `test` finding at the mutated line, a caught one (a covering test failed) none, whatever was skipped
+    beside it, a run in which no covering test failed while some were skipped left out of `mutations` and taken as
+    not run, and a gap not run a finding only when a search of the tests shows that none reaches the changed line, its
+    summary saying it was not run; (5) each finding,
+    the skill's and step 4's, that matches an item of "Not findings" into `suppressed`, with the item, and
+    every other into `findings` with its kind, the five kinds defined there one line each (D35); `counts` per kind.
+    "Not findings", rendered: the
     spec's decisions, every finding an earlier finished `fix` sorted `reject` (with its evidence) or `leave`, and every
     finding an earlier finished review put in `suppressed`; failed jobs, whose `result` is empty, are passed over.
   - `fix` (resumed): its review's findings (R16), or, without one, only the router's notes; each finding reproduced
-    first, then sorted as D22 says: `fix` with its reproduction and what changed as the evidence, `reject` with its
-    evidence (a test, a command and its output), `leave` (a follow-up, which doesn't keep the loop going), or `ask`; one
+    first, then sorted as D22 says: `fix` with its reproduction and what changed as the evidence (a `precision` finding
+    that holds, the text made exact and nothing else, D36; a surviving mutation of a behaviour the spec, the repo's
+    specs or the MR's own change states, with the test that kills it and the mutation's run before and after, D37),
+    `reject` with its evidence (a test, a command and its output), `leave` (a follow-up, which doesn't keep the loop
+    going; a surviving mutation of any other behaviour), or `ask`; each disposition's `kind` the review's, raised to
+    `docs` with a word in `evidence` when the reproduction shows a `precision` or `wording` finding is a contradiction,
+    never lowered (D35); one
     commit for the round, pushed to `factory/{{ task.short }}`; the checks again, recorded as D21 says; the MR's title
     and description as they stand afterwards, naming no Linear issue, or, for a task with one (D34), none but the task's
     own, the description still ending with the line `Closes <the issue>` after the update keeps it current, on both
     forges; the MR marked ready when the round's final checks pass and `questions` is empty; the round's `outcome`,
     chosen as R16 orders it (the prompt states the order: `ask` if any finding is sorted `ask`, else `nothing_to_fix` if
-    none is sorted `fix`, else `wording_only` if every finding sorted `fix` is `wording`, else `fixed`; a fix without a
-    review: `fixed` with a commit, else `nothing_to_fix`).
+    none is sorted `fix`, else `prose_only` if every finding sorted `fix` is `wording` or `precision`, else `fixed`; a
+    fix without a review: `fixed` with a commit, else `nothing_to_fix`).
   - `report`: one note on the MR with the forge's command (`glab mr note create`, on GitHub `gh pr comment`, D32),
     rendered from `jobs`: per review round the findings fixed, rejected,
     left and open, the commits (from finished jobs only; a failed job is listed with its reason), and each job's cost
@@ -821,11 +928,13 @@ The orchestrator's code knows none of them.
     (`start_job review`) or for the report (then `start_job review` first when the newest fix pushed a commit after the
     newest review that wasn't `lost` and review's limit isn't reached, and `start_job report` otherwise); a fix without
     a review still gets one after it (R16).
-  - **The review loop:** a review whose `extraction` is `lost`: ask the user, naming it. A review with no findings
-    (`clean`, or every finding suppressed): `start_job report`. Otherwise `start_job fix`. After a fix: with
+  - **The review loop:** a review whose `extraction` is `lost`: ask the user, naming it. A review whose `counts` are
+    all 0, whatever its `extraction` (the skill found nothing and the review no test gap, or every finding
+    suppressed): `start_job report`. Otherwise `start_job fix`, also when the skill was `clean` and the review's own
+    step found a test gap (D36, D37). After a fix: with
     `questions`, ask the user; with an empty `review` (R16), or a `commit` with the outcome `nothing_to_fix` (a fix that
     sorted nothing `fix` commits only what D21 asks after a failing final check, unreviewed work), `start_job review`;
-    otherwise by its `outcome`: `ask`: ask the user; `nothing_to_fix` or `wording_only`: `start_job report` (the round's
+    otherwise by its `outcome`: `ask`: ask the user; `nothing_to_fix` or `prose_only`: `start_job report` (the round's
     commit is the last; no review follows it); `fixed`: `start_job review`.
   - **The caps:** every `start_job` of these rules: unless the task's `max_jobs` or `max_cost_usd`, or the template's
     per-task limit, has been reached (D8, D13); then ask the user what remains, and at shape's or plan's limit, when
@@ -876,9 +985,11 @@ Offline, in CI:
   review a finished fix names as its `review`: R1, F1, R2 gives R2 R1's `head`; R1, F1, R2 `lost`, F2, R3 gives R3 R1's
   `head`; a review after a `lost` one or a failed fix gets the same base again; its "Not findings" from earlier
   `reject`, `leave` and `suppressed` entries; a fix's `review` is empty after implement, after an `ask` round, after a
-  `lost` or a `clean` review and after one whose findings were all suppressed, and names the review otherwise, also
-  after a failed fix; review, fix and report render their `ref` as the MR's branch, and render with a failed fix and a
-  failed review among `jobs`; the fix prompt names the branch; `finished` passes over a failed job; a fix after a
+  `lost` review, after a `clean` one without findings and after one whose findings were all suppressed (`counts` all
+  0), and names the review otherwise, also after a failed fix and after a `clean` review whose own step found a test
+  gap (D36); review, fix and report render
+  their `ref` as the MR's branch, and render with a failed fix and a failed review among `jobs`; the fix prompt names
+  the branch; `finished` passes over a failed job; a fix after a
   failed implement takes the task's review; a sample fix result with a finding sorted `ask` and none `fix`, and one
   with `ask` and a `wording` fix, both have the outcome `ask`; the rendered fix prompt states R16's order of the
   outcomes; the rendered implement prompt continues an existing `factory/<8 hex>` branch. D18 to D20: report's schema
@@ -957,7 +1068,25 @@ Offline, in CI:
   `StrictUndefined`; with an example issue, the six implement and fix cases of `tests/factory_prompts.py` on both
   forges (runtime and shibuihq) hold the `Closes` line's instruction once, in their MR step, every match of
   orchestrator R36's pattern (any case) and of a Linear ID of any key is the task's, and nothing else of the prompt
-  changes; the other cases render as without one; rule 1's words; no playbook file names an issue ID.
+  changes; the other cases render as without one; rule 1's words; no playbook file names an issue ID. D35 to D37:
+  review's `kind` enum and fix's dispositions' are `code`, `test`, `docs`, `precision`, `wording`, in this order;
+  `counts` requires the five; review requires `mutations`, each item `file`, `line`, `change`, `command` and `caught`
+  (a boolean), and refuses a sample without it; fix's `outcome` enum is `ask`, `nothing_to_fix`, `prose_only`,
+  `fixed`; the Linear adapter's counts name the five. The outcome order: `wording` and `precision` fixes, alone or
+  together, and beside a finding sorted `reject` or `leave`, give `prose_only`; a `docs` or `test` fix beside them
+  gives `fixed`; `ask` still wins; the rendered fix prompt states the order once and names no `wording_only`. The
+  rendered review prompt, round 1 (`high`) and a later round (`medium`): the test-gap step once, as step 4, between
+  taking the skill's findings and the sort, its sentences in order (the skip on `lost`, no file whose path holds
+  `commit` or `push`, the cap of 3, the narrowed test run, `git checkout -- <file>`, `git diff --stat` empty,
+  `mutations`, a survivor a `test` finding, a caught one (a covering test failed) none, whatever was skipped beside
+  it, a run with skipped covering tests and none failed taken as not run, the condition for a gap not run); the five
+  kinds' definitions once, in the sort (step 5), in order; the intro allowing only those mutations and ending the
+  turn at step 6; R16's tools, model, effort and limits. The rendered fix prompt holds the `precision` sort and the
+  surviving-mutation sort in its `fix` bullet, after D22's `wording` sentence, and the kind rule after the four
+  sorts, each once. Rule 6: `lost` first, then `counts` all 0 to `start_job report` whatever the `extraction`, then
+  `start_job fix`; after a fix, `nothing_to_fix` or `prose_only` to `start_job report`; no `wording_only` in the
+  prose. report renders a round with a `precision` finding, and an older result without `counts.precision` or
+  `mutations` with 0 precision, its counts line naming the five kinds.
 - **A5** The version (R6) changes when a file changes and not otherwise.
 - **A6** `task_template` (R4, R5): the `job` playbook loads without a schema file; a second template, a schema file or a
   `router_fields` in such a playbook is refused; a later job's prompt is the newest reply's text, unrendered (a reply

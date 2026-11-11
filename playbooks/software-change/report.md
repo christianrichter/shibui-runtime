@@ -25,7 +25,8 @@ router_fields: [posted]
     pipeline is read once, for the head of the newest finished implement or fix, without waiting; without one, not at
     all (D19). The note is written to a file in `local_state/` and posted from that file, not inside the command (D30).
     On GitHub (D32) the pipeline is the head's checks, read with `gh pr view`, and the note a `gh pr comment`; the
-    GitLab text stands unchanged. -#}
+    GitLab text stands unchanged. D36: the counts line names the five kinds; a review result from before them, without
+    `counts.precision`, renders 0. -#}
 {%- set branch = 'factory/' ~ task.short -%}
 {%- set github = task.forge == 'github' -%}
 {%- set poster = 'gh pr comment' if github else 'glab mr note create' -%}
@@ -121,8 +122,8 @@ Pipeline: not read, since no implement or fix job reported a head.
 ### Round {{ round.n }}: review `{{ r.id[:8] }}`, {{ r.state }}{{ ', $%.2f' | format(r.cost_usd) if r.cost_usd is not none else '' }}, session `{{ r.reported_session_id or 'none' }}`
 {% if r.state == 'finished' %}
 Reviewed `{{ r.result.base[:12] }}..{{ r.result.head[:12] }}` (extraction `{{ r.result.extraction }}`):
-{{ r.result.counts.code }} code, {{ r.result.counts.test }} test, {{ r.result.counts.docs }} docs, {{ r.result.counts.wording }} wording; {{ r.result.suppressed | length }} suppressed as "Not findings".
-{%- set found = r.result.counts.code + r.result.counts.test + r.result.counts.docs + r.result.counts.wording %}
+{{ r.result.counts.code }} code, {{ r.result.counts.test }} test, {{ r.result.counts.docs }} docs, {{ r.result.counts.precision | default(0) }} precision, {{ r.result.counts.wording }} wording; {{ r.result.suppressed | length }} suppressed as "Not findings".
+{%- set found = r.result.counts.code + r.result.counts.test + r.result.counts.docs + (r.result.counts.precision | default(0)) + r.result.counts.wording %}
 {%- set fixes = jobs | selectattr('template', 'equalto', 'fix') | selectattr('state', 'equalto', 'finished') | selectattr('result.review', 'equalto', r.id) | list %}
 {%- if r.result.extraction == 'lost' %}
 

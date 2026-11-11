@@ -86,7 +86,7 @@ yours.
               │    fix (sorts each finding: fix / reject / leave / ask)
               │      │
               └──────┤ something fixed ─► next round
-                     │ nothing to fix, or wording only
+                     │ nothing to fix, or prose only
                      ▼
                   report ──► a note on the MR (rounds, costs, sessions, the pipeline)
                      │
