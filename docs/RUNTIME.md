@@ -303,6 +303,19 @@ wait for the Secrets, and each master pipeline's `deploy-k8s` fails at its rollo
 - **While jobs run** (R12): running workers keep their image to the end, and the next ones take the new starter's
   (D10); a restarted starter takes over the running workers, a restarted orchestrator gives every running job a fresh
   lease. The starter reads the worker's template at its start (starter R12), and every deploy restarts it.
+- **The API's gap** (R3, D23): the API is a Deployment, not a StatefulSet as the singletons are, and its strategy is
+  `Recreate`: every deploy, CI's `deploy-k8s` or `make -C k8s apply` by hand, stops the old pod before it starts the
+  new one, as does a `rollout restart deployment/api` ("The Secrets"), so for a few seconds there is no API. Meanwhile
+  `srt`, the TUI and the Linear adapter get no answer: the adapter logs a warning for its follow pass, and for each
+  prompt that needs the API then, and tries them again at its next tick (linear R8). Seen on Nov 11 2026, at the first
+  CI deploy that passed: the adapter logged twice, 5 s apart, "the pass ends here, again at the next tick: listing the
+  tasks failed: the API at http://api:8000 does not answer", then nothing more. Nothing needs doing: an `srt` command
+  that doesn't follow and hits the gap ends with exit code 3 (clients R4) and is run again, and a line typed into the
+  TUI then shows the failure in red and is sent again. A stream that had opened, of `srt follow`, `submit --follow`,
+  `reply --follow` or the TUI, opens again every 2 s until the API answers, and the TUI lists the tasks again every 5 s
+  (clients R2, R6). The three commands end with 3 too when the gap comes before their stream opened; what `submit` or
+  `reply` sent is in once it printed its ID, so `srt follow <task id>` follows the task, where running them again
+  would send it twice.
 
 ### K8S_CONFIG
 
