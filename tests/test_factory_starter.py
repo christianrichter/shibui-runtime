@@ -1,127 +1,67 @@
-"""The starter (docs/specs/starter.md A1 to A4), with a fake Docker and a stubbed management API; the Docker CLI's
-calls through a stub `docker` on PATH."""
+"""The starter (docs/specs/starter.md A1 to A6), with a stubbed management API. The shared loop's rules (A1 to A3, A5,
+A6's) run on both backends: the fake Docker and the k8s backend over a stub `kubectl` (tests/factory_starter.py). The
+Compose backend's calls (A4, R18) go through a stub `docker` on PATH; the k8s backend's own are in
+test_factory_starter_k8s.py."""
 
 from __future__ import annotations
 
-import asyncio
 import json
+import logging
 import os
 import sys
 import time
+from collections.abc import AsyncIterator
+from collections.abc import Awaitable
+from collections.abc import Callable
 from datetime import UTC
 from datetime import datetime
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
-import httpx
 import pytest
 import yaml
 
 from shibui_runtime.factory import contracts as c
-from shibui_runtime.factory.management import ManagementClient
 from shibui_runtime.factory.management import split_credentials
-from shibui_runtime.factory.starter.docker import Container
+from shibui_runtime.factory.starter.backend import LaunchEnd
+from shibui_runtime.factory.starter.backend import Worker
 from shibui_runtime.factory.starter.docker import DockerCli
 from shibui_runtime.factory.starter.docker import config_command
 from shibui_runtime.factory.starter.docker import parse_time
 from shibui_runtime.factory.starter.docker import run_command
 from shibui_runtime.factory.starter.main import Config
-from shibui_runtime.factory.starter.main import Starter
+from tests.factory_starter import COMPOSE_FILE
+from tests.factory_starter import NOW
+from tests.factory_starter import WORKER_CREDENTIALS
+from tests.factory_starter import Harness
+from tests.factory_starter import harness
 
 ROOT = Path(__file__).resolve().parents[1]
-NOW = datetime(2026, 11, 2, 12, 0, tzinfo=UTC)
-WORKER_CREDENTIALS = ('factory-worker', 'its-password')
-COMPOSE_FILE = '/home/richter/work/shibui/runtime/docker/docker-compose.yml'
+
+Make = Callable[..., Awaitable[Harness]]
 
 
-class FakeDocker:
-    """Containers by name; a launched worker runs until the test ends it with `exit(name, code)`."""
+@pytest.fixture(params=['fake-docker', 'stub-kubectl'])
+async def make(request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Make]:
+    """The shared loop on either backend (starter D8: one set of rules)."""
+    made: list[Harness] = []
 
-    def __init__(self) -> None:
-        self.containers: dict[str, Container] = {}
-        self.calls: list[str] = []
-        self.exits: dict[str, asyncio.Future[int]] = {}
-        self.lines: dict[str, list[str]] = {}
-
-    def add(self, name: str, status: str = 'running', age_s: float = 10) -> None:
-        self.containers[name] = Container(f'id-{name}', name, status, NOW - timedelta(seconds=age_s))
-
-    async def workers(self) -> list[Container]:
-        return list(self.containers.values())
-
-    async def launch(self, name: str, on_line: Any) -> int:
-        self.calls.append(f'launch {name}')
-        self.add(name, age_s=0)
-        for line in self.lines.get(name, ['taking one job']):
-            on_line(line)
-        self.exits[name] = asyncio.get_running_loop().create_future()
-        code = await self.exits[name]
-        del self.containers[name]
-        return code
-
-    def exit(self, name: str, code: int) -> None:
-        self.exits[name].set_result(code)
-
-    async def stop(self, container: str) -> None:
-        self.calls.append(f'stop {container}')
-
-    async def remove(self, container: str) -> None:
-        self.calls.append(f'remove {container}')
-        self.containers = {n: ct for n, ct in self.containers.items() if ct.id != container}
-
-
-class Clock:
-    def __init__(self) -> None:
-        self.t = 1000.0
-
-    def __call__(self) -> float:
-        return self.t
-
-
-class Harness:
-    def __init__(self, ready: int | None = 0, *, max_containers: int = 3, deadline_s: float = 16_200) -> None:
-        self.ready = ready  # None: the queue doesn't exist
-        self.down = False
-        self.puts_fail = False
-        self.puts: list[tuple[str, dict[str, Any]]] = []
-        self.docker = FakeDocker()
-        self.clock = Clock()
-
-        def handler(request: httpx.Request) -> httpx.Response:
-            if self.down:
-                raise httpx.ConnectError('refused', request=request)
-            if request.method == 'PUT':
-                if self.puts_fail:
-                    return httpx.Response(500)
-                self.puts.append((request.url.raw_path.decode(), json.loads(request.content)))
-                return httpx.Response(204)
-            assert request.url.raw_path.decode() == f'/api/queues/%2F/{c.jobs_queue()}'
-            if self.ready is None:
-                return httpx.Response(404)
-            return httpx.Response(200, json={'messages_ready': self.ready, 'messages_unacknowledged': 0})
-
-        config = Config(
-            'http://admin:admin@rabbitmq:15672',
-            WORKER_CREDENTIALS,
+    async def make_(ready: int | None = 0, *, max_containers: int = 3, deadline_s: float = 16_200) -> Harness:
+        h = await harness(
+            request.param,
+            tmp_path / f'k8s-{len(made)}',
+            monkeypatch,
+            ready,
             max_containers=max_containers,
             deadline_s=deadline_s,
         )
-        self.starter = Starter(
-            config,
-            self.docker,
-            ManagementClient(config.management_url, transport=httpx.MockTransport(handler)),
-            clock=self.clock,
-            utcnow=lambda: NOW,
-        )
+        made.append(h)
+        return h
 
-    async def poll(self) -> int:
-        started = await self.starter.poll()
-        await asyncio.sleep(0)  # the launches begin
-        return started
-
-    def launched(self) -> list[str]:
-        return [call.split()[1] for call in self.docker.calls if call.startswith('launch')]
+    yield make_
+    for h in made:
+        await h.close()
 
 
 # --- A1: the launches (R3) ---
@@ -131,16 +71,18 @@ class Harness:
     ('ready', 'running', 'maximum', 'expected'),
     [(0, 0, 3, 0), (1, 0, 3, 1), (5, 0, 3, 3), (5, 2, 3, 1), (5, 3, 3, 0), (2, 1, 5, 2), (1, 4, 3, 0)],
 )
-async def test_the_launches_never_pass_the_maximum(ready: int, running: int, maximum: int, expected: int) -> None:
-    h = Harness(ready, max_containers=maximum)
+async def test_the_launches_never_pass_the_maximum(
+    make: Make, ready: int, running: int, maximum: int, expected: int
+) -> None:
+    h = await make(ready, max_containers=maximum)
     for i in range(running):
-        h.docker.add(f'factory-worker-other{i}')  # taken over: started by someone else (R8)
+        h.fleet.add(f'factory-worker-other{i}')  # taken over: started by someone else (R8)
     assert await h.poll() == expected
     assert len(h.launched()) == expected
 
 
-async def test_a_starting_container_counts_against_the_queue_for_60_seconds() -> None:
-    h = Harness(2, max_containers=6)
+async def test_a_starting_container_counts_against_the_queue_for_60_seconds(make: Make) -> None:
+    h = await make(2, max_containers=6)
     assert await h.poll() == 2
     assert await h.poll() == 0  # the two messages are theirs until they take them
     h.ready = 3
@@ -151,28 +93,62 @@ async def test_a_starting_container_counts_against_the_queue_for_60_seconds() ->
     # past 60 s the three count as running only (D3): the three messages still ready get three more
     assert await h.poll() == 3
     for name in h.launched():
-        h.docker.exit(name, 0)
-    await asyncio.sleep(0)
+        await h.exit(name, 0)
     assert h.starter.launches == {}
 
 
-async def test_its_own_workers_count_before_docker_lists_them() -> None:
-    h = Harness(5)
+async def test_its_own_workers_count_before_they_are_listed(make: Make) -> None:
+    """R3 (M5, D8): its own launches not listed yet count as running and starting, without a time limit."""
+    h = await make(5)
+    h.fleet.hold_launches()  # not listed yet (on k8s: their `kubectl create` hasn't returned)
     assert await h.poll() == 3
-    h.docker.containers.clear()  # not visible yet
     h.clock.t += 61
     assert await h.poll() == 0
 
 
-# --- A2: the pause, the deadline, the takeover (R6 to R8) ---
+async def test_a_launch_not_listed_yet_counts_as_starting_without_a_time_limit(make: Make) -> None:
+    """R3 (M5, D8): its own launches whose names aren't listed yet count as starting, however long ago they began."""
+    h = await make(2, max_containers=6)
+    h.fleet.hold_launches()
+    assert await h.poll() == 2
+    h.clock.t += 120
+    assert await h.poll() == 0  # still starting: the two messages are theirs
+    h.ready = 3
+    assert await h.poll() == 1
+    await h.release_launches()
+    assert len(h.launched()) == 3
+    assert await h.poll() == 0  # listed now, started at their release: starting for 60 s more
 
 
-async def test_an_exit_with_3_pauses_the_launches_for_60_seconds(caplog: pytest.LogCaptureFixture) -> None:
-    h = Harness(1)
+async def test_a_listed_worker_without_a_start_counts_as_starting_own_or_taken_over(make: Make) -> None:
+    """R3 (M5, D8): a worker whose container hasn't started counts as starting, whoever launched it."""
+    h = await make(1, max_containers=6)
+    h.fleet.add('factory-worker-pulling', created_age_s=120, started_age_s=None, reason='ContainerCreating')
+    assert await h.poll() == 0  # taken over, without a start: the message is its
+    h.ready = 2
+    h.fleet.unstarted_launches()
+    assert await h.poll() == 1
+    h.clock.t += 120
+    assert await h.poll() == 0  # its own, listed without a start 120 s after its launch: still starting
+
+
+async def test_a_worker_started_60_seconds_ago_no_longer_counts_as_starting(make: Make) -> None:
+    """R3 (M5, D8): by the start the backend lists."""
+    h = await make(1, max_containers=6)
+    h.fleet.add('factory-worker-a', created_age_s=70, started_age_s=59)
+    assert await h.poll() == 0
+    h.clock.t += 1
+    assert await h.poll() == 1
+
+
+# --- A2: the pause, the deadline, the takeover (R6 to R8, R17) ---
+
+
+async def test_an_exit_with_3_pauses_the_launches_for_60_seconds(make: Make, caplog: pytest.LogCaptureFixture) -> None:
+    h = await make(1)
     assert await h.poll() == 1
     [name] = h.launched()
-    h.docker.exit(name, 3)
-    await asyncio.sleep(0)
+    await h.exit(name, 3)
     assert 'the configuration check failed' in caplog.text
     h.clock.t += 59
     assert await h.poll() == 0  # the job is still in the queue
@@ -180,60 +156,151 @@ async def test_an_exit_with_3_pauses_the_launches_for_60_seconds(caplog: pytest.
     assert await h.poll() == 1
 
 
-async def test_exit_codes_are_logged_with_their_meaning(caplog: pytest.LogCaptureFixture) -> None:
-    import logging
-
+async def test_exit_codes_are_logged_with_their_meaning(make: Make, caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.INFO)
-    h = Harness(1)
+    h = await make(1)
     await h.poll()
     [name] = h.launched()
-    h.docker.exit(name, 1)
-    await asyncio.sleep(0)
+    await h.exit(name, 1)
     assert f'{name} | taking one job' in caplog.text  # R5: its output, prefixed
     assert f'{name} exited 1 (`failed` sent, or `docker compose` itself failed' in caplog.text
 
 
-async def test_a_worker_past_the_deadline_is_stopped_once() -> None:
-    h = Harness(0, deadline_s=60)
-    h.docker.add('factory-worker-old', age_s=61)
-    h.docker.add('factory-worker-young', age_s=30)
+async def test_a_worker_past_the_deadline_is_stopped_once(make: Make) -> None:
+    """R7 (M5, D8): the seconds count from the worker's creation."""
+    h = await make(0, deadline_s=60)
+    h.fleet.add('factory-worker-old', created_age_s=61, started_age_s=60)
+    h.fleet.add('factory-worker-young', created_age_s=30, started_age_s=29)
     await h.poll()
     await h.poll()
-    assert h.docker.calls == ['stop id-factory-worker-old']
+    assert h.fleet.stopped() == ['factory-worker-old']
 
 
-async def test_the_takeover_counts_running_workers_and_removes_exited_ones() -> None:
-    h = Harness(3)
-    h.docker.add('factory-worker-a')
-    h.docker.add('factory-worker-b', status='exited')
-    h.docker.add('factory-worker-c', status='created')
-    assert await h.poll() == 2
-    assert 'remove id-factory-worker-b' in h.docker.calls
-    assert 'remove id-factory-worker-c' not in h.docker.calls
+async def test_the_deadline_counts_from_the_creation_a_worker_without_a_start_included(
+    make: Make, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R7 (M5, D8): a worker stuck before its start is stopped at the deadline too, and R7's stop pauses nothing."""
+    h = await make(3, max_containers=6, deadline_s=60)
+    h.fleet.add('factory-worker-late', created_age_s=61, started_age_s=10)
+    h.fleet.add('factory-worker-stuck', created_age_s=61, started_age_s=None, reason='ErrImagePull')
+    h.fleet.add('factory-worker-young', created_age_s=59, started_age_s=None, reason='ErrImagePull')
+    assert await h.poll() == 0  # all three starting, and listed until they are gone: the messages are theirs
+    assert sorted(h.fleet.stopped()) == ['factory-worker-late', 'factory-worker-stuck']
+    assert 'factory-worker-stuck was created 61 s ago, past the deadline of 60 s' in caplog.text
+    assert 'has not started' not in caplog.text
+    h.ready = 4
+    assert await h.poll() == 1  # no pause
 
 
-async def test_its_own_exited_launch_is_left_to_its_compose_run() -> None:
-    """D5: an exited container whose `docker compose run` hasn't returned yet is its own launch's, which `--rm`
-    removes; only one left behind by another starter is removed."""
-    h = Harness(1)
+async def test_a_worker_not_started_after_5_minutes_is_stopped_and_its_own_launch_pauses(
+    make: Make, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R17, D9: its message stays queued, and launches pause for 60 s, as after an exit with 3."""
+    h = await make(1)
+    h.fleet.unstarted_launches()
     assert await h.poll() == 1
     [name] = h.launched()
-    h.docker.add(name, status='exited')  # the worker exited; its compose client hasn't returned yet
+    h.clock.t += 299
+    assert await h.poll() == 0  # starting: the message is its
+    assert h.fleet.stopped() == []
+    h.clock.t += 1
+    h.ready = 2
+    assert await h.poll() == 0  # R17's stop, and the pause from this poll on
+    assert h.fleet.stopped() == [name]
+    assert f'{name} has not started 300 s after its creation (' in caplog.text
+    assert 'no launch for 60 s' in caplog.text
+    await h.gone(name)
+    h.clock.t += 59
+    assert await h.poll() == 0
+    h.clock.t += 2
+    assert await h.poll() == 2
+
+
+async def test_a_failed_r17_stop_is_tried_again_and_pauses_the_launches_once(
+    make: Make, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R17: launches pause for 60 s; a stop that fails is logged and tried again at the next poll (as R7's), and the
+    retry doesn't move the pause."""
+    h = await make(1)
+    h.fleet.unstarted_launches()
+    assert await h.poll() == 1
+    [name] = h.launched()
+
+    async def failing(worker: Worker) -> None:
+        raise RuntimeError('`kubectl delete job` exited 1: the server is currently unable to handle the request')
+
+    monkeypatch.setattr(h.starter.backend, 'stop', failing)
+    h.clock.t += 300
+    await h.poll()
+    paused_until = h.clock() + 60
+    assert h.starter.paused_until == paused_until
+    h.clock.t += 2
+    await h.poll()
+    assert caplog.text.count(f'stopping {name} failed') == 2
+    assert caplog.text.count('no launch for 60 s') == 1
+    assert f'{name} has not started 302 s after its creation (' in caplog.text
+    assert 'stopping it again' in caplog.text
+    assert h.starter.paused_until == paused_until
+
+
+async def test_a_taken_over_worker_not_started_is_stopped_without_a_pause(
+    make: Make, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R17, D6: a worker taken over at a restart is stopped the same way, and pauses nothing."""
+    h = await make(2)
+    h.fleet.add('factory-worker-pulling', created_age_s=300, started_age_s=None, reason='ImagePullBackOff')
+    assert await h.poll() == 1  # stopped, still listed until it is gone, and no pause
+    assert h.fleet.stopped() == ['factory-worker-pulling']
+    assert (
+        'factory-worker-pulling, taken over, has not started 300 s after its creation (ImagePullBackOff)' in caplog.text
+    )
+    await h.poll()
+    assert h.fleet.stopped() == ['factory-worker-pulling']  # once
+
+
+async def test_a_launch_without_an_exit_code_is_logged_with_its_reason_and_pauses_nothing(
+    make: Make, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R5 (M5, D8)."""
+    h = await make(1)
+    assert await h.poll() == 1
+    [name] = h.launched()
+    await h.gone(name)
+    assert f'{name} ended without an exit code: the Job or its pod is gone' in caplog.text
+    assert await h.poll() == 1
+
+
+async def test_the_takeover_counts_running_workers_and_removes_exited_ones(make: Make) -> None:
+    """R8, D5; R3 (M5, D8) and R18: a worker without a start (Compose: `created`) counts as running and starting."""
+    h = await make(3)
+    h.fleet.add('factory-worker-a')
+    h.fleet.add('factory-worker-b', finished=True)
+    h.fleet.add('factory-worker-c', started_age_s=None)
+    assert await h.poll() == 1
+    assert 'factory-worker-b' in h.fleet.removed()
+    assert 'factory-worker-c' not in h.fleet.removed()
+
+
+async def test_its_own_exited_launch_is_left_to_its_launch(make: Make) -> None:
+    """D5: a finished worker whose launch hasn't returned yet is its own launch's (Compose: `--rm` removes it); only
+    one left behind is removed."""
+    h = await make(1)
+    assert await h.poll() == 1
+    [name] = h.launched()
+    h.fleet.finish(name)  # the worker exited; its launch hasn't returned yet
     h.ready = 0
     await h.poll()
-    assert f'remove id-{name}' not in h.docker.calls
-    h.docker.exit(name, 0)
-    await asyncio.sleep(0)
-    h.docker.add(name, status='exited')  # left behind after its compose client went
+    assert name not in h.fleet.removed()
+    await h.release(name)  # its launch returned, the worker left behind
     await h.poll()
-    assert f'remove id-{name}' in h.docker.calls
+    assert name in h.fleet.removed()
 
 
 # --- A3: the management API (R2) ---
 
 
-async def test_a_missing_queue_counts_0(caplog: pytest.LogCaptureFixture) -> None:
-    h = Harness(None)
+async def test_a_missing_queue_counts_0(make: Make, caplog: pytest.LogCaptureFixture) -> None:
+    h = await make(None)
     assert await h.starter.ready() == 0  # not None: the management API answered
     assert await h.poll() == 0
     assert 'nothing starts this poll' not in caplog.text
@@ -241,13 +308,25 @@ async def test_a_missing_queue_counts_0(caplog: pytest.LogCaptureFixture) -> Non
     assert await h.starter.ready() is None
 
 
-async def test_a_management_api_that_does_not_answer_starts_nothing(caplog: pytest.LogCaptureFixture) -> None:
-    h = Harness(5)
+async def test_a_management_api_that_does_not_answer_starts_nothing(
+    make: Make, caplog: pytest.LogCaptureFixture
+) -> None:
+    h = await make(5)
     h.down = True
     assert await h.poll() == 0
     assert 'does not answer' in caplog.text
     h.down = False
     assert await h.poll() == 3
+
+
+async def test_a_failed_listing_starts_nothing(make: Make, caplog: pytest.LogCaptureFixture) -> None:
+    """R3: a listing that fails (a failing `docker compose config` among its causes on Compose) starts nothing that
+    poll and is logged; the next poll asks again."""
+    h = await make(3)
+    h.fleet.fail_listing()
+    assert await h.poll() == 0
+    assert h.launched() == []
+    assert 'listing the worker containers failed' in caplog.text
 
 
 # --- A4: the command line and the Compose file (R4, R10) ---
@@ -283,8 +362,8 @@ def test_the_project_name_is_composes() -> None:
     ]
 
 
-async def test_a_launch_is_named_with_8_hex_digits() -> None:
-    h = Harness(1)
+async def test_a_launch_is_named_with_8_hex_digits(make: Make) -> None:
+    h = await make(1)
     await h.poll()
     [name] = h.launched()
     assert name.startswith('factory-worker-')
@@ -309,6 +388,7 @@ def test_the_configuration_from_the_environment() -> None:
     assert (config.max_containers, config.deadline_s, config.poll_s, config.pool) == (5, 60, 2, 'default')
     assert config.compose_file == COMPOSE_FILE
     assert config.worker_credentials == WORKER_CREDENTIALS
+    assert config.backend == 'compose'  # R12: the default
     management = {'RABBITMQ_MANAGEMENT_URL': 'http://admin:admin@rabbitmq:15672'}
     for env in ({}, management, {**management, 'FACTORY_WORKER_AMQP_URL': 'amqp://rabbitmq/'}):
         with pytest.raises(SystemExit):
@@ -389,7 +469,7 @@ def test_the_image_has_the_docker_cli_and_its_compose_plugin() -> None:
     assert 'docker-compose-plugin' in packages
 
 
-# --- A4, R3 to R8: the Docker CLI as DockerCli calls it, through a stub `docker` on PATH ---
+# --- A4, R3 to R8, R18: the Docker CLI as DockerCli calls it, through a stub `docker` on PATH ---
 
 STUB_DOCKER = """#!{python}
 import json, os, sys, time
@@ -450,8 +530,24 @@ class StubDocker:
         return [json.loads(line) for line in self.log_file.read_text().splitlines()]
 
 
-def inspected(name: str, status: str, started: str = '2026-11-02T16:34:46.123456789Z') -> dict[str, Any]:
-    return {'Id': f'id-{name}', 'Name': f'/{name}', 'State': {'Status': status, 'StartedAt': started}}
+CREATED = '2026-11-02T16:34:45.987654321Z'
+STARTED = '2026-11-02T16:34:46.123456789Z'
+NEVER = '0001-01-01T00:00:00Z'  # Docker's StartedAt for a container that never started
+
+
+def inspected(
+    name: str, status: str, started: str = STARTED, *, created: str = CREATED, code: int = 0
+) -> dict[str, Any]:
+    return {
+        'Id': f'id-{name}',
+        'Name': f'/{name}',
+        'Created': created,
+        'State': {'Status': status, 'StartedAt': started, 'ExitCode': code},
+    }
+
+
+def docker_time(at: datetime) -> str:
+    return at.strftime('%Y-%m-%dT%H:%M:%S.000000000Z')
 
 
 @pytest.fixture
@@ -460,15 +556,16 @@ def stub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> StubDocker:
 
 
 async def test_the_workers_by_composes_labels(stub: StubDocker) -> None:
-    """R3, R8: every container of the service, by Compose's labels for the compose file's project."""
+    """R3, R8: every container of the service, by Compose's labels for the compose file's project; R18: its creation,
+    its start, whether it has finished, its exit code once it has."""
     stub.set(
         ps=['id-factory-worker-a', 'id-factory-worker-b'],
         inspect={
             'id-factory-worker-a': inspected('factory-worker-a', 'running'),
-            'id-factory-worker-b': inspected('factory-worker-b', 'exited'),
+            'id-factory-worker-b': inspected('factory-worker-b', 'exited', code=4),
         },
     )
-    containers = await DockerCli(COMPOSE_FILE).workers()
+    workers = await DockerCli(COMPOSE_FILE).workers()
     assert stub.calls() == [
         config_command(COMPOSE_FILE)[1:],
         [
@@ -483,11 +580,94 @@ async def test_the_workers_by_composes_labels(stub: StubDocker) -> None:
         ],
         ['inspect', 'id-factory-worker-a', 'id-factory-worker-b'],
     ]
+    created = datetime(2026, 11, 2, 16, 34, 45, 987654, tzinfo=UTC)
     started = datetime(2026, 11, 2, 16, 34, 46, 123456, tzinfo=UTC)
-    assert containers == [
-        Container('id-factory-worker-a', 'factory-worker-a', 'running', started),
-        Container('id-factory-worker-b', 'factory-worker-b', 'exited', started),
+    assert workers == [
+        Worker('factory-worker-a', created, started, False, None, '', 'id-factory-worker-a'),
+        Worker('factory-worker-b', created, started, True, 4, '', 'id-factory-worker-b'),
     ]
+
+
+async def test_dockers_states_as_r18_counts_them(stub: StubDocker) -> None:
+    """R18: `exited`, `dead` and `removing` have finished; `created`, `running`, `paused` and `restarting` haven't. A
+    container that never started has no start, and the reason R17 logs."""
+    states = {
+        'created': inspected('factory-worker-created', 'created', NEVER),
+        'running': inspected('factory-worker-running', 'running'),
+        'paused': inspected('factory-worker-paused', 'paused'),
+        'restarting': inspected('factory-worker-restarting', 'restarting'),
+        'exited': inspected('factory-worker-exited', 'exited', code=3),
+        'dead': inspected('factory-worker-dead', 'dead', code=137),
+        'removing': inspected('factory-worker-removing', 'removing', code=143),
+    }
+    stub.set(ps=[data['Id'] for data in states.values()], inspect={data['Id']: data for data in states.values()})
+    listed = await DockerCli(COMPOSE_FILE).workers()
+    workers = {worker.name.removeprefix('factory-worker-'): worker for worker in listed}
+    assert {name for name, worker in workers.items() if worker.finished} == {'exited', 'dead', 'removing'}
+    assert {name: worker.exit_code for name, worker in workers.items() if worker.exit_code is not None} == {
+        'exited': 3,
+        'dead': 137,
+        'removing': 143,
+    }
+    assert workers['created'].started is None
+    assert workers['created'].reason == 'its container never started (`created`)'
+    others = [worker for name, worker in workers.items() if name != 'created']
+    assert all(worker.started is not None and worker.reason == '' for worker in others)
+
+
+async def test_a_container_without_a_creation_time_fails_the_listing(stub: StubDocker) -> None:
+    """R18: the deadline counts from the creation (R7), so a listing without one counts nothing (R3)."""
+    data = inspected('factory-worker-a', 'running', created='')
+    stub.set(ps=['id-factory-worker-a'], inspect={'id-factory-worker-a': data})
+    with pytest.raises(RuntimeError, match='no creation time'):
+        await DockerCli(COMPOSE_FILE).workers()
+
+
+async def test_a_container_left_in_created_is_removed_with_rm_f_after_5_minutes(
+    stub: StubDocker, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R17, R18: `docker stop` would leave it where it is; taken over, it pauses nothing."""
+    h = Harness(DockerCli(COMPOSE_FILE))
+    created = docker_time(h.clock.utcnow() - timedelta(seconds=299))
+    data = inspected('factory-worker-a', 'created', NEVER, created=created)
+    stub.set(ps=['id-factory-worker-a'], inspect={'id-factory-worker-a': data})
+    await h.poll()
+    assert ['rm', '-f', 'id-factory-worker-a'] not in stub.calls()
+    h.clock.t += 1
+    await h.poll()
+    h.clock.t += 2
+    await h.poll()  # still listed, as the stub doesn't remove it: stopped once
+    assert stub.calls().count(['rm', '-f', 'id-factory-worker-a']) == 1
+    assert ['stop', 'id-factory-worker-a'] not in stub.calls()
+    assert (
+        'factory-worker-a, taken over, has not started 300 s after its creation '
+        '(its container never started (`created`))' in caplog.text
+    )
+    assert h.starter.paused_until == 0
+    await h.close()
+
+
+async def test_r7_on_a_container_left_in_created_is_rm_f_once(stub: StubDocker) -> None:
+    """R7, R18 (Christian, Nov 10 2026): with a deadline under 5 minutes, R7 stops it first, with `docker rm -f`."""
+    h = Harness(DockerCli(COMPOSE_FILE), deadline_s=60)
+    created = docker_time(h.clock.utcnow() - timedelta(seconds=61))
+    data = inspected('factory-worker-a', 'created', NEVER, created=created)
+    stub.set(ps=['id-factory-worker-a'], inspect={'id-factory-worker-a': data})
+    await h.poll()
+    await h.poll()
+    assert [call for call in stub.calls() if call[0] in ('rm', 'stop')] == [['rm', '-f', 'id-factory-worker-a']]
+    await h.close()
+
+
+async def test_a_started_containers_stop_is_still_docker_stop(stub: StubDocker) -> None:
+    """R7: a container that started is stopped with `docker stop`, so the worker gets SIGTERM first."""
+    h = Harness(DockerCli(COMPOSE_FILE), deadline_s=60)
+    created = docker_time(h.clock.utcnow() - timedelta(seconds=61))
+    data = inspected('factory-worker-a', 'running', created=created)
+    stub.set(ps=['id-factory-worker-a'], inspect={'id-factory-worker-a': data})
+    await h.poll()
+    assert [call for call in stub.calls() if call[0] in ('rm', 'stop')] == [['stop', 'id-factory-worker-a']]
+    await h.close()
 
 
 async def test_a_container_gone_before_its_inspect_is_left_out(stub: StubDocker) -> None:
@@ -535,20 +715,6 @@ async def test_an_inspect_error_is_taken_only_when_every_line_names_a_missing_ob
     )
     with pytest.raises(RuntimeError, match='exited 1'):
         await DockerCli(COMPOSE_FILE).workers()
-
-
-async def test_a_failed_listing_starts_nothing(caplog: pytest.LogCaptureFixture) -> None:
-    """R3: a listing that fails (a failing `docker compose config` among its causes) starts nothing that poll and is
-    logged; the next poll asks again."""
-    h = Harness(3)
-
-    async def failing() -> list[Container]:
-        raise RuntimeError('`docker inspect` exited 1: failed to connect to the docker API')
-
-    h.docker.workers = failing  # type: ignore[method-assign]
-    assert await h.poll() == 0
-    assert h.launched() == []
-    assert 'listing the worker containers failed' in caplog.text
 
 
 async def test_no_workers_and_a_failing_docker(stub: StubDocker) -> None:
@@ -608,16 +774,26 @@ async def test_the_launch_runs_the_command_line_and_its_output(stub: StubDocker)
     """R4, R5: the command line exactly, each line of the output, the exit code."""
     stub.set(lines=['taking one job', 'done'], code=4)
     lines: list[str] = []
-    assert await DockerCli(COMPOSE_FILE).launch('factory-worker-0a1b2c3d', lines.append) == 4
+    assert await DockerCli(COMPOSE_FILE).launch('factory-worker-0a1b2c3d', lines.append) == LaunchEnd(4)
     assert lines == ['taking one job', 'done']
     assert stub.calls() == [run_command(COMPOSE_FILE, 'factory-worker-0a1b2c3d')[1:]]
 
 
+def listed(name: str, *, started: bool = True) -> Worker:
+    return Worker(name, NOW, NOW if started else None, False, id=f'id-{name}')
+
+
 async def test_stop_and_remove(stub: StubDocker) -> None:
+    """R7, R17, R18, R8."""
     cli = DockerCli(COMPOSE_FILE)
-    await cli.stop('id-factory-worker-a')
-    await cli.remove('id-factory-worker-b')
-    assert stub.calls() == [['stop', 'id-factory-worker-a'], ['rm', 'id-factory-worker-b']]
+    await cli.stop(listed('factory-worker-a'))
+    await cli.stop(listed('factory-worker-c', started=False))
+    await cli.remove(listed('factory-worker-b'))
+    assert stub.calls() == [
+        ['stop', 'id-factory-worker-a'],
+        ['rm', '-f', 'id-factory-worker-c'],
+        ['rm', 'id-factory-worker-b'],
+    ]
 
 
 async def test_a_docker_call_that_hangs_is_cut_off(stub: StubDocker) -> None:
@@ -626,15 +802,15 @@ async def test_a_docker_call_that_hangs_is_cut_off(stub: StubDocker) -> None:
     cli = DockerCli(COMPOSE_FILE, timeout_s=0.5)
     started = time.monotonic()
     with pytest.raises(RuntimeError, match='did not return within'):
-        await cli.stop('id-factory-worker-a')
+        await cli.stop(listed('factory-worker-a'))
     assert time.monotonic() - started < 10
 
 
 # --- A5: the workers' broker account (R9a) ---
 
 
-async def test_the_account_is_made_before_every_launch() -> None:
-    h = Harness(1)
+async def test_the_account_is_made_before_every_launch(make: Make) -> None:
+    h = await make(1)
     assert await h.poll() == 1
     expected = [
         ('/api/users/factory-worker', {'password': 'its-password', 'tags': ''}),
@@ -654,14 +830,14 @@ async def test_the_account_is_made_before_every_launch() -> None:
     assert h.puts == expected * 2
 
 
-async def test_no_job_no_account() -> None:
-    h = Harness(0)
+async def test_no_job_no_account(make: Make) -> None:
+    h = await make(0)
     assert await h.poll() == 0
     assert h.puts == []
 
 
-async def test_a_failure_starts_nothing_and_is_asked_again(caplog: pytest.LogCaptureFixture) -> None:
-    h = Harness(1)
+async def test_a_failure_starts_nothing_and_is_asked_again(make: Make, caplog: pytest.LogCaptureFixture) -> None:
+    h = await make(1)
     h.puts_fail = True
     with caplog.at_level('WARNING'):
         assert await h.poll() == 0
@@ -672,9 +848,11 @@ async def test_a_failure_starts_nothing_and_is_asked_again(caplog: pytest.LogCap
     assert len(h.puts) == 3
 
 
-async def test_an_exit_with_3_during_the_accounts_calls_still_pauses(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_an_exit_with_3_during_the_accounts_calls_still_pauses(
+    make: Make, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """R6: the calls are the one wait between the pause's check and the launches."""
-    h = Harness(1)
+    h = await make(1)
 
     async def exits_meanwhile(*_: Any) -> None:
         h.starter.paused_until = h.clock() + 60

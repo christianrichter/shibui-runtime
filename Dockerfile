@@ -1,12 +1,14 @@
 # Build: docker build --secret id=env,src=.env.docker -t shibui-runtime .
 FROM ubuntu:24.04
 
-# Add external repos (Node.js, Kubernetes, GitHub CLI, Docker)
+# Add external repos (Node.js, Kubernetes, GitHub CLI, Docker). kubectl from the Kubernetes apt repository of v1.36, the
+# minor version of x500's cluster (factory k8s R5): kubectl supports one minor version of skew, and the starter's k8s
+# backend runs it against that cluster (starter R12)
 RUN apt-get update && \
     apt-get install -y --no-install-recommends curl ca-certificates gnupg && \
     curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && \
-    curl -fsSL https://pkgs.k8s.io/core:/stable:/v1.32/deb/Release.key | gpg --dearmor -o /etc/apt/keyrings/kubernetes-apt-keyring.gpg && \
-    echo "deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.k8s.io/core:/stable:/v1.32/deb/ /" > /etc/apt/sources.list.d/kubernetes.list && \
+    curl -fsSL https://pkgs.k8s.io/core:/stable:/v1.36/deb/Release.key | gpg --dearmor -o /etc/apt/keyrings/kubernetes-apt-keyring.gpg && \
+    echo "deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.k8s.io/core:/stable:/v1.36/deb/ /" > /etc/apt/sources.list.d/kubernetes.list && \
     curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | tee /etc/apt/keyrings/githubcli-archive-keyring.gpg > /dev/null && \
     chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg && \
     echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" > /etc/apt/sources.list.d/github-cli.list && \
@@ -17,7 +19,7 @@ RUN apt-get update && \
 
 # Install all apt packages. The Docker CLI and its compose plugin (factory starter R11): the starter runs `docker compose
 # run` per worker through the host's socket, which no other service gets; the API, the orchestrator and a worker have
-# the CLI but no socket
+# the CLI but no socket. tini is the first process on k8s (`tini --`), where Compose has `init: true` (factory k8s D18)
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
         ubuntu-standard \
@@ -27,6 +29,7 @@ RUN apt-get update && \
         gh \
         nodejs \
         kubectl \
+        tini \
         docker-ce-cli docker-compose-plugin \
         python3-pip python3-dev python3-venv && \
     apt-get clean && rm -rf /var/lib/apt/lists/*

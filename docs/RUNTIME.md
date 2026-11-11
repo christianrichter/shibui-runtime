@@ -191,7 +191,9 @@ docker run -it --rm --env-file .env.docker --entrypoint zsh shibui-runtime   # a
 - Python 3.12+ with pip, venv, dev headers
 - uv (Astral)
 - Node.js 22
-- kubectl
+- kubectl, from the Kubernetes apt repository of v1.36, the cluster's minor version (k8s R5); the starter's k8s backend
+  runs it with its pod's ServiceAccount (starter R12)
+- tini, the first process on k8s (`tini --`), where Compose has `init: true` (k8s D18)
 - The Docker CLI and its compose plugin (`docker-ce-cli`, `docker-compose-plugin`, from Docker's apt repository): the
   starter runs `docker compose run` per worker through the host's socket, which only its service mounts (starter R10,
   R11)

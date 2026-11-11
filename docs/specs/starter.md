@@ -3,8 +3,9 @@
 - **Milestone:** M2, Linear GAM-213; M5 (the k8s backend), GAM-206.
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `src/shibui_runtime/factory/starter/` (`python -m shibui_runtime.factory.starter`), and the RabbitMQ
-  management API client it shares with the [API](api.md), `src/shibui_runtime/factory/management.py`. M5: the k8s
-  backend, `starter/k8s.py`; the worker's Job template is [k8s](k8s.md)'s (R4 there). The worker it starts:
+  management API client it shares with the [API](api.md), `src/shibui_runtime/factory/management.py`. M5: the protocol
+  both backends implement, `starter/backend.py`, and the k8s backend, `starter/k8s.py`; the worker's Job template is
+  [k8s](k8s.md)'s (R4 there). The worker it starts:
   [worker.md](worker.md).
 
 ## The task
@@ -178,8 +179,8 @@ and, from M5, as a Job on k8s ([k8s](k8s.md)). It only counts: each worker takes
 - **R18** (M5) The Compose backend's listing (D8): each container of the service `factory-worker`, with its name, its
   creation (Docker's `Created`), its start (`State.StartedAt`, empty for a container that never started) and its
   state: `exited`, `dead` and `removing` have finished; `created`, `running`, `paused` and `restarting` haven't, and
-  count as running (R3). R17's stop of a container that never started is `docker rm -f`, since `docker stop` leaves a
-  `created` container where it is.
+  count as running (R3). R7's or R17's stop of a container that never started is `docker rm -f`, since `docker stop`
+  leaves a `created` container where it is (Christian, Nov 10 2026, while shaping).
 
 ## Not in scope
 
