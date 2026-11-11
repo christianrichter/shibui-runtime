@@ -80,6 +80,11 @@ reachable on the tailnet ([k8s](k8s.md)); on both it asks every client for its t
   vertical tab or a form feed: RFC 9110 5.5's optional white space is spaces and tabs only, so that character stays
   part of the value. Only the request's first `Authorization` header is read, since a sender sends the field once
   (RFC 9110 5.3: it isn't a list); a later one is not looked at (Christian, Nov 10 2026, after !104).
+- **D18** (M5; proposed Nov 11 2026 with the MR that marks M5 built, for Christian's review) No send timeout and no TCP
+  keepalive on the streams. On k8s the API's peer is the operator's proxy, which kept its connection while the client's
+  host was off the tailnet, and the same stream resumed with every event ([k8s](k8s.md) O2): a keepalive would reach
+  only the proxy, and a send timeout would fire only once the proxy's and the kernels' buffers are full (not tested). A
+  stale stream costs its buffer and its task's binding until its connection fails (R18).
 
 ## Requirements
 
@@ -175,7 +180,9 @@ reachable on the tailnet ([k8s](k8s.md)); on both it asks every client for its t
   and is closed; the other streams don't wait for it (DESIGN.md "Backend API": every client independent of the
   others).
 - **R18** A comment line every 15 seconds keeps an idle stream open. A client that disconnects is noticed by the next
-  one at the latest; its buffer goes, and after a task's last stream the task's binding.
+  one at the latest; its buffer goes, and after a task's last stream the task's binding. M5: a client whose host
+  vanishes without closing its connection isn't noticed by the next comment, and the stream stays until its connection
+  fails (D18, [k8s](k8s.md) O2).
 - **R19** When the API's broker connection was lost and is back (aio-pika's robust connection restores the queue and
   its bindings), every open stream gets a new `state` event, since events were missed meanwhile (D8).
 - **R20** Each event is validated against the contracts' `Event` before it is sent; an invalid one is dropped and
@@ -222,10 +229,9 @@ reachable on the tailnet ([k8s](k8s.md)); on both it asks every client for its t
 ## Open checks
 
 - **O1** Whether FastAPI's SSE response notices a client that went away by the next keep-alive comment (R18), so that
-  its binding goes. **Answered (I4) for a connection that closes: it does, sooner;** R18 stays. Still open for a client
-  host that vanishes without closing it, once a stream client runs off the API's host: a keep-alive comment can go
-  into the kernel's send buffer without an error. The milestone that puts a stream client off the host checks that
-  case (DESIGN.md, "Open decisions"): M5, [k8s](k8s.md) O2 and I8.
+  its binding goes. **Answered (I4) for a connection that closes: it does, sooner;** R18 stays. **Answered for a client
+  host that vanishes without closing it** (M5, [k8s](k8s.md) O2, Nov 11 2026): it isn't noticed by the next comment; R18
+  and D18 say what such a stream keeps.
 
 ## Acceptance
 

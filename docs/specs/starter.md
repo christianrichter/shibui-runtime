@@ -69,9 +69,10 @@ and, from M5, as a Job on k8s ([k8s](k8s.md)). It only counts: each worker takes
   doesn't race its own stop; it removes finished Jobs (D5) rather than leaving them to a TTL.
 - **D9** (M5) A worker whose container hasn't started 5 minutes after its creation (on k8s: its image can't be pulled,
   no node takes it, or the Job can't make a pod) would hold its slot until the deadline: so it is stopped, and launches
-  pause as after an exit with 3 (R6), since the next one would wait the same way; its message stays queued. The rule
-  is the shared loop's, on both backends; on Compose, where `docker compose run` starts the container at once or fails,
-  it fires only for a container left in `created` (R18) (proposed with this spec).
+  pause as after an exit with 3 (R6), since the next one would wait the same way; its message stays queued. The rule is
+  the shared loop's, on both backends; on Compose, where `docker compose run` starts the container at once or fails, it
+  fires only for a container left in `created` (R18) (proposed with this spec). On x500 a node's first pull of the image
+  is well within the 5 minutes ([k8s](k8s.md) O6).
 
 ## Requirements
 
@@ -172,10 +173,10 @@ and, from M5, as a Job on k8s ([k8s](k8s.md)). It only counts: each worker takes
   --wait=false`): k8s sends the worker SIGTERM and kills it after the pod's grace period, as `docker stop` does after
   Docker's, and the Job stays, being deleted, until its pod is gone (R15). Removing one (R8, D5) deletes a finished Job.
 - **R17** D9, in the shared loop: a worker whose container hasn't started 5 minutes after its creation is stopped (on
-  k8s R16's delete) and logged as an error with the backend's reason (on k8s the worker container's waiting reason,
-  such as `ErrImagePull` or `ImagePullBackOff`; for a pod not yet scheduled, the reason of its `PodScheduled`
-  condition, such as `Unschedulable`; or "no pod" when the Job has none), and launches pause for 60
-  seconds, as R6's do; one taken over at a restart (R8) is stopped the same way, and pauses nothing (D6).
+  k8s R16's delete) and logged as an error with the backend's reason (on k8s the worker container's waiting reason, such
+  as `ErrImagePull` or `ImagePullBackOff`; for a pod not yet scheduled, the reason of its `PodScheduled` condition, such
+  as `Unschedulable`; or "no pod" when the Job has none), and launches pause for 60 seconds, as R6's do; one taken over
+  at a restart (R8) is stopped the same way, and pauses nothing (D6).
 - **R18** (M5) The Compose backend's listing (D8): each container of the service `factory-worker`, with its name, its
   creation (Docker's `Created`), its start (`State.StartedAt`, empty for a container that never started) and its
   state: `exited`, `dead` and `removing` have finished; `created`, `running`, `paused` and `restarting` haven't, and

@@ -100,12 +100,15 @@ Proposed with this spec:
     (Christian, Nov 11 2026: the variable stays, and so does the deploy of every merge). Those deploys applied the
     manifests, and the pods wait for the Secrets, which R14 makes only once tp2's factory is stopped: so no pipeline
     starts x500's factory beside tp2's, and each master pipeline's `deploy-k8s` fails at its rollout wait until the
-    first deploy is done. One deploy runs at a time, and an older pipeline's never follows a newer one's (R5). A deploy
-    that fails, or whose pods don't become ready, fails its job, and so its pipeline, which is how it shows (R11);
-  - the same `make -C k8s apply` by hand, from tp2, serves the first deploy (R14), a redeploy, and going back to an
-    earlier commit, but not across a migration: a component refuses to start when the record holds a migration its
-    code doesn't know ([store](store.md) R3), and no dump was taken before it, so past a migration the way is forward,
-    a new merge.
+    first deploy is done. One deploy runs at a time, and an older pipeline's never follows a newer one's by itself
+    (R5). A deploy that fails, or whose pods don't become ready, fails its job, and so its pipeline, which is how it
+    shows (R11);
+  - the same `make -C k8s apply` by hand, from tp2, serves the first deploy's step 4 (R14), a redeploy, and going back
+    to an earlier commit; a retry of an earlier pipeline's `deploy-k8s`, which GitLab runs as a rollback (R5), goes back
+    too (found in I9, with the project's setting "Allow job retries for rollback deployments" already on, and kept:
+    Christian, Nov 11 2026); neither crosses a migration: a component refuses to start when the record holds a migration
+    its code doesn't know ([store](store.md) R3), and no dump was taken before it, so past a migration the way is
+    forward, a new merge.
 
   The control plane restarts on every merge, as tp2's does on `docker compose up -d`, and running jobs finish on their
   image (R12). A merge that changes the pinned Claude Code version deploys too: a running task whose next job resumes
@@ -170,12 +173,11 @@ Proposed with this spec:
   stopping, whatever its strategy, and two orchestrators, adapters or starters must never run at once
   ([orchestrator](orchestrator.md) D1, [linear](linear.md) D18, [starter](starter.md) R3's count). A StatefulSet starts
   the replacement once the old pod is gone. They use `podManagementPolicy: Parallel`: with the default, `OrderedReady`,
-  a rollout waits for the old pod to be ready before replacing it, so a deploy that leaves a singleton crashing can't
-  be mended by deploying the fix (Kubernetes documents this "forced rollback" for `OrderedReady`); one replica still
-  means one pod, by its name. Whether 1.36, whose StatefulSets have `maxUnavailable` on by default, then replaces a
-  crashing pod by itself is O8; until it is shown, `docs/RUNTIME.md` says to delete such a pod (R11). The
-  API, of which two for a moment do no harm (its outbox's double publish is taken once, [api](api.md) D4), stays a
-  Deployment.
+  a rollout waits for the old pod to be ready before replacing it, so a deploy that leaves a singleton crashing can't be
+  mended by deploying the fix (Kubernetes documents this "forced rollback" for `OrderedReady`); one replica still means
+  one pod, by its name. On 1.36 with `Parallel`, k8s replaces a crashing singleton's pod by itself once an apply mends
+  its template, within seconds (O8), so nothing is deleted by hand (R11). The API, of which two for a moment do no harm
+  (its outbox's double publish is taken once, [api](api.md) D4), stays a Deployment.
 - **D24** Readiness on k8s means the port listens, not `/health`: k8s takes a pod that isn't ready out of its Service,
   which Compose's health checks don't, and `/health` answers 503 while the broker or Postgres is away ([api](api.md)
   R3, [linear](linear.md) R3), when the API still serves reads from Postgres and the adapter still has to answer
@@ -186,7 +188,8 @@ Christian's, Nov 10 2026, after the spec checks:
 - **D25** The CI runner's risk (R17's first accepted item) is accepted for now: every branch a job pushes runs CI on
   x500 with the host's Docker socket. Closing it is a later task for x500, not M5's.
 - **D26** Nothing moves from tp2 (Christian, Nov 10 2026: "there is nothing to migrate"): x500 starts on an empty
-  record, and tp2's factory doesn't run while x500's stack is deployed (D16). No drain, dump, restore or way back.
+  record, and tp2's factory doesn't run while x500's stack is deployed (D16). No drain, dump, restore or way back to
+  tp2.
 - **D27** The factory's manifests are Kustomize, as gamble2sql's were, and not a Helm chart (Christian, Nov 10 2026):
   one environment, and one value that changes per deploy, the image's tag. A chart can come when a second environment
   does (a factory for tp2 on a Linear app of its own), or when deleting by hand the objects a commit removes (R11)
@@ -258,16 +261,15 @@ Christian's, Nov 10 2026, after the spec checks:
 
 - **R4** The worker's Job template, `k8s/base/worker-job.yaml`, in a ConfigMap mounted into the starter's pod as the
   directory `/home/richter/factory/k8s/`, with `FACTORY_K8S_JOB_TEMPLATE=/home/richter/factory/k8s/worker-job.yaml`, and
-  never applied as an object itself: a Job with `backoffLimit: 0` and
-  `restartPolicy: Never` ([worker](worker.md) R22: k8s never retries it); R2's pod settings,
-  `automountServiceAccountToken: false` among them (the starter refuses a template without it, [starter](starter.md)
-  R12); no
-  image (the starter sets it, D10); the command `tini -- python3 -m shibui_runtime.factory.worker`; `envFrom` the
-  Secret `factory-env-docker` and nothing else of R9's, plus [worker](worker.md) R24's
-  `AMQP_URL=amqp://factory-worker:factory-worker@rabbitmq/`, `FACTORY_POOL=default` and `AWS_REGION=eu-central-1`; no
-  `DATABASE_URL`; the capability `NET_RAW` dropped ([worker](worker.md) D25: pods on a node share a bridge too); D7's
-  memory and R6's CPU; a topology spread over the nodes (`maxSkew: 1`, `whenUnsatisfiable: ScheduleAnyway`); R1's
-  labels, `app.kubernetes.io/name: factory-worker` and `app.kubernetes.io/part-of: factory`, on the Job and its pod.
+  never applied as an object itself: a Job with `backoffLimit: 0` and `restartPolicy: Never` ([worker](worker.md) R22:
+  k8s never retries it); R2's pod settings, `automountServiceAccountToken: false` among them (the starter refuses a
+  template without it, [starter](starter.md) R12); no image (the starter sets it, D10); the command `tini -- python3 -m
+  shibui_runtime.factory.worker`; `envFrom` the Secret `factory-env-docker` and nothing else of R9's, plus
+  [worker](worker.md) R24's `AMQP_URL=amqp://factory-worker:factory-worker@rabbitmq/`, `FACTORY_POOL=default` and
+  `AWS_REGION=eu-central-1`; no `DATABASE_URL`; the capability `NET_RAW` dropped ([worker](worker.md) D25: pods on a
+  node share a bridge too); D7's memory and R6's CPU, and no `ephemeral-storage` (R6); a topology spread over the nodes
+  (`maxSkew: 1`, `whenUnsatisfiable: ScheduleAnyway`); R1's labels, `app.kubernetes.io/name: factory-worker` and
+  `app.kubernetes.io/part-of: factory`, on the Job and its pod.
 - **R5** Every container of the runtime image runs `registry.matheplus.ninja/stock2market/runtime:<commit hash>` (D9),
   with `imagePullPolicy: IfNotPresent`; the base names the image without a tag, and the overlay's `images:` sets it
   (R11).
@@ -275,14 +277,16 @@ Christian's, Nov 10 2026, after the spec checks:
   --abbrev=8`, the commit's first 8 or more hex digits: more when 8 are ambiguous among the objects of the clone that
   makes it). RabbitMQ and Postgres run the images Compose names. The image installs `tini`
   (D18), and its kubectl comes from the Kubernetes apt repository of v1.36, the cluster's minor version (kubectl
-  supports one minor version of skew; the Dockerfile names v1.32 today). CI (D9):
+  supports one minor version of skew). CI (D9):
   - the stages `test`, `build`, `upload`, `release`, `deploy`, as gamble's and gamble2sql's;
   - `upload` runs on master's pipelines only; `build` still runs on every branch;
   - the template `.common` writes `/kubeconfig` from the variable `K8S_CONFIG` (base64), as gamble2sql's did;
   - the job `deploy-k8s` extends `.common`, in the stage `deploy`, with `environment: x500` and `resource_group: x500`
-    (one deploy at a time), only on master and only when `K8S_CONFIG` is set (`rules:` on the branch and the
-    variable), and runs `make -C k8s apply env=x500`, leaving `version` to `k8s/Makefile` (R11). The project's setting
-    "Prevent outdated deployment jobs" is on, so that GitLab skips an older pipeline's deploy after a newer one's;
+    (one deploy at a time), only on master and only when `K8S_CONFIG` is set (`rules:` on the branch and the variable),
+    and runs `make -C k8s apply env=x500`, leaving `version` to `k8s/Makefile` (R11). The project's setting "Prevent
+    outdated deployment jobs" is on, so that GitLab skips an older pipeline's deploy after a newer one's. Its "Allow job
+    retries for rollback deployments" is on too, so a retry of an older pipeline's `deploy-k8s`, by hand, runs and
+    deploys that commit: a way back (D9, R11);
   - `K8S_CONFIG` is a kubeconfig that can do anything in the cluster. It is the GitLab group `stock2market`'s
     variable, set for gamble2sql's k8s deploy (removed Nov 5 2026), neither protected nor masked, so every pipeline of
     the group's projects has it, a branch's that a job pushed included (R17) (Christian, Nov 11 2026: it stays).
@@ -300,12 +304,18 @@ Christian's, Nov 10 2026, after the spec checks:
   | `linear` | 50m | | 128 Mi | 512 Mi |
   | `starter` | 50m | | 128 Mi | 512 Mi (a `kubectl logs -f` per worker it follows, and its poll's two listings every 2 seconds, [starter](starter.md) R14, R15) |
 
+  No pod requests or limits `ephemeral-storage`: a worker on gamble, the largest clone, writes far less than a node's
+  free disk (O3).
+
 - **R7** Two Ingresses of the class `tailscale` (D6), both TLS on the tailnet's names:
   - `factory-hooks`: the annotation `tailscale.com/funnel: "true"`, `tls.hosts: [factory-hooks]`, one rule with one
     path, `/hooks/linear`, of type `Prefix`, to `linear:8010`, and no default backend. Its URL:
     `https://factory-hooks.tail464dff.ts.net/hooks/linear`.
   - `factory-api`: no Funnel annotation, `tls.hosts: [factory-api]`, the default backend `api:8000`. Its URL, the
     clients' `FACTORY_API_URL`: `https://factory-api.tail464dff.ts.net`.
+
+  The operator's proxy passes `/hooks/linear` and every path below it to the adapter whole, and answers every other
+  path itself with a plain-text 404 (O1): so a 401 from the hook's name is the adapter's.
 - **R8** No Service of the factory is a NodePort or a LoadBalancer, and the factory has no other Ingress: it answers
   nothing on the LAN, and on the tailnet only through R7.
 
@@ -390,16 +400,18 @@ Christian's, Nov 10 2026, after the spec checks:
   - `dry-run`: the same without the rollout, with `--dry-run=client`; `test`: `kustomize build <env>` alone;
     `secrets`: R9.
 
-  The committed overlay names the tag `unset`, which no image has, so the manifests applied without `apply` (a
-  `kubectl apply -k` by hand) can't start an image by chance. Applied client-side, a field the manifests set and that
-  was changed by hand (`kubectl set env`, `kubectl edit`) goes back to the manifest's at the next apply; a field they
-  don't set, such as an environment variable added by hand, stays until it is removed by hand (`kubectl set env …
-  NAME-`). It prunes nothing: an object a later commit removes is deleted by hand, as the MR that removes it says. By
-  hand, `apply` deploys the checkout it runs in, its manifests and the image of its commit; going back to an earlier
-  commit is `apply` in a worktree of that commit, not across a migration (D9); a commit whose image the weekly cleanup
-  removed is built and pushed again by retrying its pipeline's `build` and `upload` jobs. A singleton whose pod is still
-  unready after an apply is deleted by hand (`kubectl delete pod <name>-0`), so that it takes the new template, as
-  `docs/RUNTIME.md` says, until O8 shows whether k8s does it by itself; the rollout check makes the job fail meanwhile.
+  The committed overlay names the tag `unset`, which no image has, so the manifests applied without `apply` (a `kubectl
+  apply -k` by hand) can't start an image by chance. Applied client-side, a field the manifests set and that was changed
+  by hand (`kubectl set env`, `kubectl edit`) goes back to the manifest's at the next apply; a field they don't set,
+  such as an environment variable added by hand, stays until it is removed by hand (`kubectl set env … NAME-`). It
+  prunes nothing: an object a later commit removes is deleted by hand, as the MR that removes it says. By hand, `apply`
+  deploys the checkout it runs in, its manifests and the image of its commit; going back to an earlier commit is `apply`
+  in a worktree of that commit, or a retry of that commit's pipeline's `deploy-k8s` (R5), neither across a migration
+  (D9); a commit whose image the weekly cleanup removed is built and pushed again by retrying its pipeline's `build` and
+  `upload` jobs. k8s replaces a singleton crashing at its start by itself once an apply mends its template (O8, D23):
+  nothing is deleted by hand. A singleton that runs but is still unready when the rollout wait fails, which only
+  `linear` can, having a readiness probe, wasn't tried: its pod is deleted by hand (`kubectl delete pod linear-0`), so
+  that it starts again on the current template.
   `secrets` runs `python -m shibui_runtime.factory.k8s_secrets`, so that its logic is tested offline (A8). `kustomize`
   is CI's builder's (5.4.1, as gamble2sql's job used it) and tp2's own for a by-hand apply.
 - **R12** A deploy while jobs run is safe: a worker's Job doesn't depend on the starter's pod, and a restarted starter
@@ -414,12 +426,11 @@ Christian's, Nov 10 2026, after the spec checks:
   (Devices Core and Auth Keys, write, at least; recent versions also ask for Services, write) and the tag
   `tag:k8s-operator`. The tailnet policy gets `tagOwners` for `tag:k8s-operator` and `tag:k8s`, `nodeAttrs` with
   `funnel` for `tag:k8s`, and, if its access rules don't already let Christian's devices reach every node, a rule from
-  them to `tag:k8s` on port 443. MagicDNS and HTTPS are on already (tp2's Funnel uses them). The install is a
-  component of gamble-infra (D20), for example `gamble-infra/k8s/tailscale-operator/`: a Makefile that runs `helm
-  upgrade --install` with the pinned chart version and a committed values file, the OAuth client's ID and secret read
-  from a local file and never committed. Factory jobs can't change gamble-infra (it isn't one of the worker's repos),
-  so that component is made in a session there, and its README holds the OAuth client's and the tailnet policy's
-  steps (D20).
+  them to `tag:k8s` on port 443. MagicDNS and HTTPS are on already (tp2's Funnel uses them). The install is a component
+  of gamble-infra (D20), `gamble-infra/k8s/tailscale-operator/` (gamble-infra !32): a Makefile that runs `helm upgrade
+  --install` with the pinned chart version and a committed values file, the OAuth client's ID and secret read from a
+  local file and never committed. Factory jobs can't change gamble-infra (it isn't one of the worker's repos), so that
+  component is made in a session there, and its README holds the OAuth client's and the tailnet policy's steps (D20).
 
 ### The first deploy
 
@@ -430,16 +441,16 @@ Christian's, Nov 10 2026, after the spec checks:
      head in the registry (R5). No Secrets yet.
   2. On tp2: the factory stopped (`docker compose -f docker/docker-compose.yml stop`) and its Funnel off for
      `/hooks/linear`. From here to step 6's mention, nobody writes in Linear's agent sessions (D21).
-  3. `make -C k8s secrets env=x500`, only now: the Secrets start the applied workloads, `linear` among them, which
-     mustn't run beside tp2's (R15).
-  4. On x500: `make -C k8s apply env=x500` from a checkout of master's head, on empty volumes: the migrations make the
-     tables ([store](store.md) R4), and the adapter records its first start ([linear](linear.md) R37), so no prompt
-     written before it counts ([linear](linear.md) R11). The rollout finishes; a singleton still unready afterwards is
-     deleted (R11).
+  3. `make -C k8s secrets env=x500`, only now: the Secrets start the applied workloads on their empty volumes, `linear`
+     among them, which mustn't run beside tp2's (R15). The migrations make the tables ([store](store.md) R4), and the
+     adapter records its first start ([linear](linear.md) R37), so no prompt written before it counts
+     ([linear](linear.md) R11).
+  4. `make -C k8s apply env=x500` from a checkout of master's head, which replaces no pod when CI's last deploy was
+     that commit. The rollout finishes.
   5. `srt` on tp2 with `FACTORY_API_URL` at R7's API name (it reads the token from `docker/.env`,
      [clients](clients.md) D14): `srt tasks` answers, with no task. Then the probe of R7's hook name: an unsigned
-     delivery from outside, repeated until it gets 401 (M4's `deliver.py`); as the first connection to that name it
-     also provisions its certificate (O5), before any delivery of Linear's.
+     delivery from outside, repeated until it gets 401 (M4's `deliver.py`), so that the name answers with its
+     certificate before any delivery of Linear's (O5).
   6. In Linear: the Factory app's webhook URL changed to R7's, and saved. If saving gave it a new signing secret: into
      `.env.linear`, `make -C k8s secrets env=x500`, `kubectl rollout restart statefulset/linear`. Then a mention on a
      test issue arrives as a prompt `came_by` `webhook` and starts a task on x500.
@@ -459,8 +470,9 @@ Christian's, Nov 10 2026, after the spec checks:
 
 - **R17** Accepted (D1), and written in DESIGN.md's "Security" and `docs/RUNTIME.md`: a job's pod reaches every pod and
   Service of the cluster, the LAN, x500's host and its open ports (gamble's dev database on 15439, whose login is in
-  gamble's README, as on tp2: [worker](worker.md) D25), possibly the tailnet (O4), and the internet. It holds no
-  ServiceAccount token (R2, R4), so the k8s API answers it 401. What keeps it from the factory:
+  gamble's README, as on tp2: [worker](worker.md) D25), the tailnet through x500's NAT (every device and port the
+  tailnet policy lets x500 reach, O4), and the internet. It holds no ServiceAccount token (R2, R4), so the k8s API
+  answers it 401. What keeps it from the factory:
   - the API: the token ([api](api.md) R24), which no job gets;
   - Postgres: its password ([store](store.md) R23), which no job gets;
   - RabbitMQ: the workers' account and its permissions ([contracts](contracts.md) R5a); the admin password is in no
@@ -510,30 +522,50 @@ Christian's, Nov 10 2026, after the spec checks:
 
 ## Open checks
 
+All answered on Nov 11 2026, in the integration runs on x500, which the description of the MR that marks M5 built
+records.
+
 - **O1** Whether a request to R7's `/hooks/linear` reaches the adapter as `/hooks/linear`: an unsigned delivery gets
   the adapter's 401, not its 404. And what `/`, `/health` and `/hooks` answer from outside, and whether `tls.hosts`
-  gives the names R7 says. Tailscale documents only `Prefix` paths for its Ingresses, not whether the path reaches the
-  backend whole. Changes R7 (a rewrite, or other names) if not. I1, I5.
+  gives the names R7 says. **Answered (I1, I5):** the names are R7's, with no suffix. From outside through Funnel, an
+  unsigned and a forged delivery get the adapter's 401, `GET /hooks/linear` its 405 and `/hooks/linear/x` its 404;
+  the proxy itself answers "404 page not found" to `/`, `/hooks`, `/hooks/`, `/hooks/linearx`, `/health`, `/tasks`,
+  `/docs` and `/hooks/linear/../health`, which never reach the adapter (`Prefix` matches whole path segments). R7 says
+  so.
 - **O7** Whether CI's pushes are a single manifest, Docker v2 or OCI (Docker 29 on x500), or an index: x500's cleanup
   keeps only the manifest a kept tag points to, so an index's untagged children would be deleted and pulls would fail.
-  Changes R5 (the build passes `--provenance=false --sbom=false`) if it is an index. I1.
+  **Answered (I1):** a single Docker v2 manifest (`application/vnd.docker.distribution.manifest.v2+json`). R5
+  stands.
 - **O8** Whether a deploy that mends a crashing singleton replaces its pod by itself (`Parallel`, k8s 1.36, D23), or
-  the pod has to be deleted (R11). I12.
+  the pod has to be deleted (R11). **Answered (I12):** by itself. The starter, crashing at each start (exit 1,
+  `CrashLoopBackOff`), had its pod replaced 2 seconds after `make -C k8s apply` set its template back, none deleted
+  by hand. R11, D23 and `docs/RUNTIME.md` say so.
 - **O2** Server-sent events through R7's tailnet Ingress: whether `srt follow` gets each event as it comes (no
   buffering), and whether an idle stream stays open past the API's 15-second comments. Also [api](api.md) O1, which
   waits for a client off the API's host: when tp2's network goes while it follows a task, whether the API's binding
-  goes. Changes [api](api.md) R18 or the clients. I8.
+  goes. **Answered (I8):** each event comes as it happens, and a stream stayed open through 71 seconds without an event.
+  With tp2's tailnet down for about 70 seconds, the API kept the proxy's connection, since it never sees tp2; the
+  client's connection survived too, and its held events came in one burst about 40 seconds after the tailnet was back,
+  none lost or doubled, with no reconnect. [api](api.md) R18 and [api](api.md) D18 say what a vanished client host
+  leaves. A much longer cut wasn't tried; `srt follow`'s stream has no read timeout (`client/api.py`), so after one it
+  may wait silently instead of reconnecting.
 - **O3** A worker's disk: the largest clone with its `make init` (gamble's) in the pod's writable layer, on a 78 GiB
-  node disk that also holds the 2.7 GB image. Sets an `ephemeral-storage` request and limit in R4 and R6, or none. I3.
-- **O4** Whether a pod reaches the tailnet's addresses (100.64.0.0/10) through x500's NAT. Recorded in R17; changes
-  nothing. I6.
-- **O5** The operator provisions a name's certificate on its first connection, which can be slow or time out
-  (Tailscale's limitations for the operator): how long R14 step 5's first probe takes to get its 401, which provisions
-  it before Linear's first delivery. Recorded in `docs/RUNTIME.md`; the probe is repeated until it answers, so it
-  changes no requirement. I1.
+  node disk that also holds the 2.7 GB image. **Answered (I6, I3):** gamble's clone with its `.venv` takes 739 MiB,
+  runtime's 133 MiB, by `du` in the pod; `make init` adds little to the uv cache (`~/.cache/uv` 985 MiB in gamble's job,
+  all of `~/.cache`, mostly uv's, about 980 MiB in runtime's); worker1's disk had 55 GiB free. About 0.8 GiB per gamble
+  job, an estimate (the writable layer itself wasn't read), 3.2 GiB for four: R6 sets no `ephemeral-storage`.
+- **O4** Whether a pod reaches the tailnet's addresses (100.64.0.0/10) through x500's NAT. **Answered (I6):** it
+  does: a job connected to the API proxy's tailnet address on 443, and tp2's tailnet address refused its port 22, so
+  the packets got there. R17 says so.
+- **O5** The operator may provision a name's certificate on its first connection, which can be slow or time out
+  (Tailscale's limitations for the operator): how long R14 step 5's first probe takes to get its 401, before Linear's
+  first delivery. **Answered (I1):** the hook's name answered its first connection quickly, its certificate likely
+  fetched when its proxy started, and the probe got its 401 at its first try; only the API's name waited for its
+  certificate. The times are in `docs/RUNTIME.md`; no requirement changes.
 - **O6** How long a worker's pod takes from the Job's creation to its container's start on a node without the image
-  (2.7 GB from the LAN registry), against [starter](starter.md) R17's 5 minutes. Changes starter R17's time, or adds a
-  pull of the new image on every node to R11, if it is near 5 minutes. I9.
+  (from the LAN registry), against [starter](starter.md) R17's 5 minutes. **Answered (I7):** 70 seconds on master, all
+  of it the image's pull ("Image size: 993884734 bytes", as the kubelet reported it, against the 2.7 GB the image takes
+  unpacked). [starter](starter.md) R17's 5 minutes stand, and R11 pulls nothing ahead.
 
 ## Acceptance
 
@@ -621,10 +653,10 @@ Integration runs on x500, by Christian and a session, recorded in the descriptio
   `FACTORY_S3_BUCKET` that doesn't exist, and the starter restarted, [starter](starter.md) R12) pausing launches for 60
   seconds, the job still queued; then the template put back and the starter restarted again.
 - **I8** O2: `srt follow` through R7's name during a job, and tp2's network cut while it follows.
-- **I9** R12 and D9: a merge to master while a job runs; CI's `deploy-k8s` deploys it, that job ends on its image,
-  and the next job's pod runs the new tag; a branch's pipeline pushes no image and has no `deploy-k8s`; two merges in
-  quick succession deploy one at a time, never the older over the newer; a deploy whose pods don't become ready fails
-  its job; O6 measured on a node that hadn't pulled the image.
+- **I9** R12 and D9: a merge to master while a job runs; CI's `deploy-k8s` deploys it, that job ends on its image, and
+  the next job's pod runs the new tag; a branch's pipeline pushes no image and has no `deploy-k8s`; two merges in quick
+  succession deploy one at a time, never the older over the newer; a deploy whose pods don't become ready fails its job;
+  O6 measured on a node that hadn't pulled the image (see O6).
 - **I10** x500 rebooted (Christian, with `x500-check`): the factory comes back by itself, a task that waited before can
   be approved from Linear after it, and the adapter's sweep brings any prompt whose delivery failed meanwhile.
 - **I11** R16: a dump from x500 restored into a scratch database on x500's own Postgres (`factory_restore_check`,

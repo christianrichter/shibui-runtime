@@ -58,6 +58,13 @@ each round. Since M3 the factory builds its own MRs; the MRs marked "factory" ca
 | !95 | Nov 9 | factory: a refused start ends the wait for a repo, and the adapter's cleanups |
 | !98 | Nov 9 | M4's integration runs (linear I1 to I8) |
 | !99 | Nov 9 | factory: a Stop from the Linear chat while a question waits; a released reply closes its session again (linear D21, D22) |
+| !103 | Nov 10 | M5's spec: the factory on k8s beside Compose |
+| !104, !105 | Nov 10 | factory: M5's token for the API and Postgres's password, on Compose and k8s alike; only the first Authorization header read |
+| !107 | Nov 11 | factory: M5's starter, a k8s backend, with the rules both backends share in its loop |
+| !108, !109 | Nov 11 | factory: M5's manifests, `k8s/Makefile`, the Secrets target and CI's deploy; the target's failing calls reported in full |
+| !111 | Nov 11 | The deploy docs for the group's `K8S_CONFIG`: CI deploys every merge, the Secrets only after tp2's factory stops |
+| !112, !113 | Nov 11 | factory: the first two `software-change` tasks on x500 (k8s I3, I4), two notes in RUNTIME.md, from the first deploy and from the first CI deploy that passed |
+| !115 | Nov 11 | M5's first deploy and integration runs (k8s I1 to I13), its open checks answered: M5 built |
 
 ## The specs, part by part
 
@@ -67,20 +74,25 @@ spec's status now is its row in [specs/README.md](specs/README.md).
 - **[contracts](specs/contracts.md):** Nov 1 2026 (!60) and Nov 2 (!62, !65); D7 to D9 Nov 3 (!70); D10 Nov 4 (!77);
   D11, D12, R4a and R5a Nov 5 (!83).
 - **[worker](specs/worker.md):** M1 Nov 2 2026; M3's part (D20 to D23, R30 to R32 and the entries marked "M3") Nov 3;
-  D24 (`local_state/` in every clone, R9) and D25 Nov 5; D26 Nov 6.
+  D24 (`local_state/` in every clone, R9) and D25 Nov 5; D26 Nov 6; M5's worker as a Job (R24's k8s sentence, k8s R4)
+  Nov 11 (!108).
 - **[store](specs/store.md):** migration 0001 Nov 2 2026 (!66); 0002 Nov 3 (!70: D7, R17 to R20); 0003 Nov 4 (!74:
-  D8); 0004 Nov 6 (R21); 0005 Nov 7 (R22).
+  D8); 0004 Nov 6 (R21); 0005 Nov 7 (R22); M5's password (D9, R23, A8) Nov 10 (!104).
 - **[api](specs/api.md):** Nov 2 2026 (!66; I1 to I4 run with !67); M3's part (D14, D15, R23 and what is marked "M3")
   Nov 3 (!71); R20's and D2's additions Nov 5; M4's `linear_issue` and `source` `linear` (what is marked "M4", linear
-  R40) Nov 6; the Linear adapter's port 8010 in R22 and I3 (linear R45), with the service, Nov 8 (!93).
+  R40) Nov 6; the Linear adapter's port 8010 in R22 and I3 (linear R45), with the service, Nov 8 (!93); M5's token
+  (D16, D17, R24, A9) Nov 10 (!104, !105); O1 answered for a vanished client host, R18's sentence on it and D18
+  (proposed) Nov 11 (!115).
 - **[orchestrator](specs/orchestrator.md):** M2's part Nov 2 2026; M3's (D12 on, R24 on, the requirements marked "M3")
   Nov 3; D30, D31 and a job rendered with its decision's trigger (R33) Nov 4; R1's additions Nov 5, and the hand run
   that showed plan's resume after a reply (task 85a45370, under playbooks); the task's own issue in D16 and R36 (linear
-  R42) Nov 6.
-- **[starter](specs/starter.md):** Nov 2 2026 (!66; R11's Docker CLI, I1 to I4 and O1 with !67); D7 and R9a Nov 5.
+  R42) Nov 6; M5's `DATABASE_URL` with Postgres's password Nov 10 (!104).
+- **[starter](specs/starter.md):** Nov 2 2026 (!66; R11's Docker CLI, I1 to I4 and O1 with !67); D7 and R9a Nov 5; M5's
+  k8s backend and the rules both backends share (D8, D9, R12 to R18, A6) Nov 11 (!107), and I5 on x500 (k8s I7) Nov 11.
 - **[clients](specs/clients.md):** M2 Nov 2 2026; M3's part (D9, D10, R12 and the entries marked "M3") Nov 3; the
   TUI's shutdown (D12) and the replay cut (R12, orchestrator D31) Nov 4; M4's line in `srt show` Nov 6; the TUI's
-  detail pane as Markdown with rules (R5, D13) Nov 8.
+  detail pane as Markdown with rules (R5, D13) Nov 8; M5's token (D14, R13, A7) Nov 10 (!104), and I5 on x500 (k8s I2,
+  I8) Nov 11.
 - **[playbooks](specs/playbooks.md):** M3 Nov 3 2026; D18 to D27 Nov 4; D28 to D30 Nov 5; D31 to D34 Nov 6; D35 to
   D37 (the review loop's prose stop, test gaps) Nov 10. Plan's
   resume after a reply (D18) was shown in a hand run, task 85a45370 (Nov 5): plan a978cd19, started by Christian's
@@ -92,18 +104,25 @@ spec's status now is its row in [specs/README.md](specs/README.md).
   R47 (the service, its webhook, the prompts and the sweep), with R26 for a prompt's own posts and reads, Nov 8 (!93);
   R28 to R32 and R34 (the pass), with R26 for its posts, Nov 9 (!94); R21's refused start (the wait for a repo ends)
   and the pass's and the prompts' cleanups Nov 9 (!95); the integration runs I1 to I8 passed Nov 9 (!98); D21 (a
-  typed `/stop`, the Stop option) and D22 (a released reply closes its session again) Nov 9 (!99).
+  typed `/stop`, the Stop option) and D22 (a released reply closes its session again) Nov 9 (!99); M5's token (D23,
+  R48, A11) Nov 10 (!104).
+- **[k8s](specs/k8s.md):** agreed Nov 10 2026 (!103); the manifests, `k8s/Makefile`, the Secrets target and CI's deploy
+  (R1 to R11, A1 to A8) Nov 11 (!108, !109); the Tailscale operator (R13) Nov 11, in gamble-infra (its !32); the first
+  deploy (R14) and the integration runs I1 to I13 Nov 11, O1 to O8 answered (!115); of I9, two merges in quick
+  succession not run.
 
 ## The integration runs' records
 
-Each milestone's MR description says what its integration runs did and showed: !63 (M1), !67 (M2), !73 (M3), !74
-(store I2, I4 with migration 0003 on the factory's own database, orchestrator I21), !98 (M4, linear I1 to I8, on the
-test issues GAM-235 to GAM-237; GAM-237's two tasks merged as !96 and !97). On Christian's host, the run books, their
-scripts and the job templates are in `local_state/factory-design/runs/`: `m1/`, `m2/`, `m3/` (with M3's spec checks:
-`router-check/`, `partial-clone-check/`, `code-review-check/`), `m4/`, `own-cost/` and `cross-repo/` (task 85a45370,
-gamble2sql's "Remove the k8s deployment", the first task outside runtime, which showed plan's resume after a reply,
-playbooks D18). The raw run logs and the review rounds' transcripts were deleted on Nov 4 2026; a job's own record
-stays in S3 until the bucket expires it.
+Each milestone's MR description says what its integration runs did and showed: !63 (M1), !67 (M2), !73 (M3), !74 (store
+I2, I4 with migration 0003 on the factory's own database, orchestrator I21), !98 (M4, linear I1 to I8, on the test
+issues GAM-235 to GAM-237; GAM-237's two tasks merged as !96 and !97), !115 (M5, k8s I1 to I13 on x500, on the test
+issues GAM-255 and GAM-257; the tasks of k8s I3 and I4 merged as !112 and !113). On Christian's host, the run books,
+their scripts and the job templates are in `local_state/factory-design/runs/`: `m1/`, `m2/`, `m3/` (with M3's spec
+checks: `router-check/`, `partial-clone-check/`, `code-review-check/`), `m4/`, `own-cost/` and `cross-repo/` (task
+85a45370, gamble2sql's "Remove the k8s deployment", the first task outside runtime, which showed plan's resume after a
+reply, playbooks D18); M5's, RUNS.md with its templates and logs, are in `local_state/factory-design/m5/`. The earlier
+milestones' raw run logs and the review rounds' transcripts were deleted on Nov 4 2026; a job's own record stays in S3
+until the bucket expires it.
 
 ## What the first factory runs taught (Nov 3 to 5 2026)
 
