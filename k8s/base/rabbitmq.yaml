@@ -1,0 +1,102 @@
+# RabbitMQ, Compose's service `rabbitmq` (k8s R3): its image, its variables, its health check as a readiness probe, its
+# data on a claim on worker2 (D13). The admin password and the Erlang cookie come from the Secret factory-env by key
+# (R10), defined before the values that use them: k8s leaves a `$(X)` it can't expand as it is, which would make the
+# public text the cookie. Its node is rabbit@rabbitmq-0, the pod's name (R3).
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: rabbitmq
+  labels:
+    app.kubernetes.io/name: rabbitmq
+spec:
+  replicas: 1
+  serviceName: rabbitmq-pods
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: rabbitmq
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: rabbitmq
+        app.kubernetes.io/part-of: factory
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 10
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      nodeSelector:
+        kubernetes.io/hostname: worker2
+      containers:
+        - name: rabbitmq
+          image: rabbitmq:4-management
+          env:
+            - name: FACTORY_RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: factory-env
+                  key: FACTORY_RABBITMQ_PASSWORD
+            - name: RABBITMQ_DEFAULT_USER
+              value: admin
+            - name: RABBITMQ_DEFAULT_PASS
+              value: $(FACTORY_RABBITMQ_PASSWORD)
+            - name: RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS
+              value: -setcookie $(FACTORY_RABBITMQ_PASSWORD)
+            - name: RABBITMQ_CTL_ERL_ARGS
+              value: -setcookie $(FACTORY_RABBITMQ_PASSWORD)
+          readinessProbe:
+            exec:
+              command: [rabbitmq-diagnostics, -q, ping]
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 10
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 1Gi
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/rabbitmq
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          app.kubernetes.io/name: rabbitmq
+          app.kubernetes.io/part-of: factory
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 5Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rabbitmq
+  labels:
+    app.kubernetes.io/name: rabbitmq
+spec:
+  selector:
+    app.kubernetes.io/name: rabbitmq
+  ports:
+    - name: amqp
+      port: 5672
+      targetPort: 5672
+    - name: management
+      port: 15672
+      targetPort: 15672
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rabbitmq-pods
+  labels:
+    app.kubernetes.io/name: rabbitmq
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: rabbitmq

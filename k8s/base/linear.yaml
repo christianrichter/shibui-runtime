@@ -1,0 +1,88 @@
+# The Linear adapter, Compose's service `linear` (k8s R3; linear R45, R48): a StatefulSet of one, `Parallel` (D23);
+# `tini --` first (D18). Linear's secrets are the Secret factory-env-linear, all of it, Compose's `env_file`; Postgres's
+# password and the API's token come from factory-env by key, before the URL that uses one (R10). Ready when its port
+# listens (D24); its public route is the Funnel Ingress factory-hooks (R7).
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: linear
+  labels:
+    app.kubernetes.io/name: linear
+spec:
+  replicas: 1
+  serviceName: linear-pods
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: linear
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: linear
+        app.kubernetes.io/part-of: factory
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 10
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: linear
+          image: registry.matheplus.ninja/stock2market/runtime
+          imagePullPolicy: IfNotPresent
+          command: [tini, --, python3, -m, shibui_runtime.factory.linear]
+          envFrom:
+            - secretRef:
+                name: factory-env-linear
+          env:
+            - name: FACTORY_POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: factory-env
+                  key: FACTORY_POSTGRES_PASSWORD
+            - name: FACTORY_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: factory-env
+                  key: FACTORY_API_TOKEN
+            - name: DATABASE_URL
+              value: postgresql://factory:$(FACTORY_POSTGRES_PASSWORD)@postgres/factory
+            - name: FACTORY_API_URL
+              value: http://api:8000
+          readinessProbe:
+            tcpSocket:
+              port: 8010
+            periodSeconds: 10
+            timeoutSeconds: 10
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: linear
+  labels:
+    app.kubernetes.io/name: linear
+spec:
+  selector:
+    app.kubernetes.io/name: linear
+  ports:
+    - port: 8010
+      targetPort: 8010
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: linear-pods
+  labels:
+    app.kubernetes.io/name: linear
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: linear

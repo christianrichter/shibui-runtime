@@ -7,6 +7,13 @@ stages:
   - build
   - upload
   - release
+  - deploy
+
+# The deploy's kubeconfig, from the masked, protected project variable K8S_CONFIG (base64), as gamble2sql's .common
+# wrote it: only a protected branch's pipeline gets it, and a branch a job pushes doesn't (docs/specs/k8s.md R5)
+.common:
+  before_script:
+    - printf '%s' "$K8S_CONFIG" | base64 -d > /kubeconfig
 
 # make check (Makefile), on every pipeline; as the first stage it gates the build, the uploads and the release. The
 # reports show in the pipeline's Tests tab and the MR (test summary, coverage).
@@ -30,18 +37,18 @@ build:
   script:
     - make ci-build
 
-# Branch images go to registry.matheplus.ninja, as gamble's do. It serves pulls without credentials and is reachable
-# only on the local LAN, so private code in branch images is accepted: the clones of the four private target repos
-# until Nov 2 2026 (accepted Nov 1 2026), since !63 a private plugin (accepted Nov 2 2026), which left the image on
-# Nov 6 2026 (worker D26). Branch images stay here until a check of a built image shows whether uv's cache holds
-# private code, the target repos' own packages; then Christian decides whether this limit goes. Releases go to ECR
-# only.
+# Only master's image goes to registry.matheplus.ninja, `stock2market/runtime:<commit>`, the image x500's cluster runs
+# (docs/specs/k8s.md D9, R5): a branch builds its image, to show it builds, and pushes nothing, so the registry holds
+# only merged commits. The registry serves pulls without credentials and is reachable only on the local LAN, so
+# private code in its images is accepted (Nov 1 and Nov 2 2026; worker D26), until a check of a built image shows
+# whether uv's cache holds private code, the target repos' own packages; then Christian decides whether this limit
+# goes. Releases go to ECR only.
 upload:
   stage: upload
   script:
     - make upload
-  except:
-    - tags
+  only:
+    - master
 
 upload-prod:
   stage: upload
@@ -69,4 +76,17 @@ release:
   script:
     - make release version=$(echo $CI_COMMIT_TAG | tr -d '[:alpha:]') registry=123456789012.dkr.ecr.eu-central-1.amazonaws.com
 
-# No deploy job: the workers run on the workstation, which takes a release with `make pull`.
+# Every master pipeline deploys its commit to x500's cluster after its upload, migrations included (docs/specs/k8s.md
+# D9, R5, R11): `make -C k8s apply` checks that the registry has the commit's tag, applies, and fails when a workload's
+# rollout doesn't finish within 5 minutes. The job exists only once K8S_CONFIG is set, at the end of the first deploy
+# (R14); one deploy at a time, and the project's "Prevent outdated deployment jobs" skips an older pipeline's after a
+# newer one's. Compose on the workstation takes a release with `make pull`, or a local `make build`.
+deploy-k8s:
+  extends: .common
+  stage: deploy
+  environment: x500
+  resource_group: x500
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "master" && $K8S_CONFIG'
+  script:
+    - make -C k8s apply env=x500

@@ -1,0 +1,10 @@
+# x500's overlay (k8s R1, R5, R11): the namespace, and the image's tag, `unset` as committed, which no image has.
+# `make -C k8s apply env=x500` sets the deployed commit's tag here, applies, and puts this file back.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: factory
+resources:
+  - ../base
+images:
+  - name: registry.matheplus.ninja/stock2market/runtime
+    newTag: unset

@@ -1,0 +1,30 @@
+# The factory's manifests (docs/specs/k8s.md R1): every workload the Compose service of its name (R3), with the
+# differences R3 lists and no other (D2). No Secret: `make secrets` makes them from the env files (R9). The worker's
+# Job template is no resource: it goes into the ConfigMap the starter mounts (R4), without a hash suffix, since an
+# apply prunes nothing and every deploy restarts the starter, which then reads the deployed template (starter R12).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - starter-rbac.yaml
+  - rabbitmq.yaml
+  - postgres.yaml
+  - api.yaml
+  - orchestrator.yaml
+  - linear.yaml
+  - starter.yaml
+  - ingresses.yaml
+# R1's part-of on every object's own labels; the pod and claim templates carry it in the files, and the selectors
+# only app.kubernetes.io/name
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: factory
+    includeSelectors: false
+configMapGenerator:
+  - name: factory-worker-job
+    files:
+      - worker-job.yaml
+    options:
+      disableNameSuffixHash: true
+      labels:
+        app.kubernetes.io/name: starter

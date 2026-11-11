@@ -1,0 +1,78 @@
+# The starter, Compose's service `starter` (k8s R3; starter R10, R12 to R18): a StatefulSet of one, `Parallel` (D23);
+# `tini --` first (D18). Its k8s backend in place of Compose's: no FACTORY_COMPOSE_FILE, no Docker socket; the worker's
+# Job template from the ConfigMap factory-worker-job, mounted as a directory (R4), read once at its start (starter
+# R12); at most 4 workers (D17). Its pod alone mounts a ServiceAccount token, factory-starter's (R2, D8), and its one
+# container's image is the one every worker runs (starter R13, D10). The broker's password comes from factory-env by
+# key, before the URL (R10).
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: starter
+  labels:
+    app.kubernetes.io/name: starter
+spec:
+  replicas: 1
+  serviceName: starter-pods
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: starter
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: starter
+        app.kubernetes.io/part-of: factory
+    spec:
+      serviceAccountName: factory-starter
+      automountServiceAccountToken: true
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 10
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: starter
+          image: registry.matheplus.ninja/stock2market/runtime
+          imagePullPolicy: IfNotPresent
+          command: [tini, --, python3, -m, shibui_runtime.factory.starter]
+          env:
+            - name: FACTORY_RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: factory-env
+                  key: FACTORY_RABBITMQ_PASSWORD
+            - name: RABBITMQ_MANAGEMENT_URL
+              value: http://admin:$(FACTORY_RABBITMQ_PASSWORD)@rabbitmq:15672
+            - name: FACTORY_WORKER_AMQP_URL
+              value: amqp://factory-worker:factory-worker@rabbitmq/
+            - name: FACTORY_STARTER_BACKEND
+              value: k8s
+            - name: FACTORY_K8S_JOB_TEMPLATE
+              value: /home/richter/factory/k8s/worker-job.yaml
+            - name: FACTORY_STARTER_MAX_CONTAINERS
+              value: '4'
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+          volumeMounts:
+            - name: worker-job
+              mountPath: /home/richter/factory/k8s
+              readOnly: true
+      volumes:
+        - name: worker-job
+          configMap:
+            name: factory-worker-job
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: starter-pods
+  labels:
+    app.kubernetes.io/name: starter
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: starter

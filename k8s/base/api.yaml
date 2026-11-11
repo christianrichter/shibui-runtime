@@ -1,0 +1,82 @@
+# The API, Compose's service `api` (k8s R3; api R21, R24): a Deployment, not a StatefulSet as the singletons are, since
+# two of it for a moment do no harm (D23); its strategy is R3's `Recreate`, so that a rollout stops the old pod before
+# it starts the new one. Ready when its port listens, not on /health, which answers 503 while the broker or Postgres is
+# away (D24).
+# The passwords and the token come from the Secret factory-env by key, before the URLs that use them (R10).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  labels:
+    app.kubernetes.io/name: api
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: api
+        app.kubernetes.io/part-of: factory
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 10
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: api
+          image: registry.matheplus.ninja/stock2market/runtime
+          imagePullPolicy: IfNotPresent
+          command: [python3, -m, shibui_runtime.factory.api]
+          env:
+            - name: FACTORY_RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: factory-env
+                  key: FACTORY_RABBITMQ_PASSWORD
+            - name: FACTORY_POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: factory-env
+                  key: FACTORY_POSTGRES_PASSWORD
+            - name: FACTORY_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: factory-env
+                  key: FACTORY_API_TOKEN
+            - name: DATABASE_URL
+              value: postgresql://factory:$(FACTORY_POSTGRES_PASSWORD)@postgres/factory
+            - name: AMQP_URL
+              value: amqp://admin:$(FACTORY_RABBITMQ_PASSWORD)@rabbitmq/
+            - name: RABBITMQ_MANAGEMENT_URL
+              value: http://admin:$(FACTORY_RABBITMQ_PASSWORD)@rabbitmq:15672
+          readinessProbe:
+            tcpSocket:
+              port: 8000
+            periodSeconds: 10
+            timeoutSeconds: 10
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+  labels:
+    app.kubernetes.io/name: api
+spec:
+  selector:
+    app.kubernetes.io/name: api
+  ports:
+    - port: 8000
+      targetPort: 8000
