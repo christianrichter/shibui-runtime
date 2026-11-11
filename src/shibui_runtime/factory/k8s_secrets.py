@@ -6,10 +6,9 @@ reads a line differently from Compose, so only lines both read alike pass. Each 
 server-side from stdin (a client-side apply would copy the values into an annotation), with the SHA-256 of its content
 as an annotation; the old one is read back, never the values, so the end names the restarts the changed Secrets need.
 Nothing here prints, logs or writes a value, and no file is written: a refusal names the file and the line's number, or
-a variable R9 asks for, never a line's text; of a failed call's stderr it shows only the start of a line of a known form,
-kubectl's own words (a reason, the server's address, the context), with every value read hidden in it, and withholds the
-rest of that line and any other message: kubectl can write an object it was given there, or quote a value in any
-encoding."""
+a variable R9 asks for, never a line's text. Of kubectl's output only the stderr of the probe (`get namespace`, the first
+call) and of `create namespace`, which neither send nor read a Secret, is printed; a failed hash read or apply names its
+call or its Secret and the exit code, and a failed apply ends with the restarts of the Secrets changed so far (R9)."""
 
 from __future__ import annotations
 
@@ -20,7 +19,6 @@ import json
 import re
 import subprocess
 import sys
-from collections.abc import Iterable
 from collections.abc import Mapping
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -43,28 +41,22 @@ WORKLOADS = (
     'statefulset/starter',
 )
 TIMEOUT_S = 60
-HIDDEN = '<a value>'
-WITHHELD = "its message withheld: only kubectl's messages of a known form are shown, since another could hold a value"
+# after a failed apply (R9), the module's own text
+RERUN = 'running `make -C k8s secrets env={env}` again is safe, and reports what changed (by the hash annotations)'
+SO_FAR = (
+    'restarts needed once a run succeeds (the next run finds the Secrets already stored unchanged), of the Secrets '
+    'changed so far:'
+)
 
 _ASSIGNMENT = re.compile(r'([A-Za-z_][A-Za-z0-9_]*)=(.*)')
 _COMMENT = re.compile(r'\s*#')
 _NOT_FOUND = '(NotFound)'  # kubectl's "Error from server (NotFound): …"
-# The kubectl messages a refusal shows, from the start of a line, as kubectl 1.36 writes them: kubectl's own words, with
-# nothing of an object it was given (an error's details are left out); anything else is withheld (R9: no value printed,
-# in whatever encoding)
-_KNOWN = (
-    re.compile(r'Error from server \([A-Za-z]+\)'),
-    re.compile(r'error: You must be logged in to the server \([A-Za-z ]{1,80}\)'),
-    re.compile(r'The connection to the server [A-Za-z0-9.:\[\]-]{1,255} was refused'),
-    re.compile(r'Unable to connect to the server'),
-    re.compile(r'Error in configuration: context was not found for specified context: [A-Za-z0-9._@:/-]{1,253}'),
-    re.compile(r'error: error executing jsonpath'),
-)
 
 
 class RefusedError(Exception):
-    """A file, a line or a call that stops the target. Its text names files, line numbers, variables and kubectl's
-    arguments, never a value."""
+    """A file, a line or a call that stops the target. Its text names files, line numbers, variables, kubectl's
+    arguments and exit codes, and holds kubectl's stderr only for a call that neither sends nor reads a Secret (R9);
+    never a value."""
 
 
 @dataclass(frozen=True)
@@ -187,59 +179,31 @@ def secrets(read: Mapping[str, Mapping[str, str]]) -> list[Secret]:
     ]
 
 
-def hidden(read: Mapping[str, Mapping[str, str]], made: Iterable[Secret]) -> list[str]:
-    """The texts a refusal hides in what it shows of kubectl's message: every value read, as it is and in base64, and
-    every value of a Secret's manifest (base64: the rendered `.env.docker` too)."""
-    texts = {value for values in read.values() for value in values.values()}
-    texts |= {base64.b64encode(text.encode()).decode('ascii') for text in texts}
-    for secret in made:
-        texts |= set(secret.manifest()['data'].values())
-    return sorted(text for text in texts if text)
-
-
-def _hide(text: str, hide: Iterable[str], end: int) -> str:
-    """`text[:end]` with every character of an occurrence of a text of `hide` in all of `text` hidden (occurrences that
-    overlap, lie inside one another or run past `end` included), each run of them by one HIDDEN."""
-    covered = [False] * len(text)
-    for value in hide:
-        at = text.find(value)
-        while at >= 0:
-            covered[at : at + len(value)] = [True] * len(value)
-            at = text.find(value, at + 1)
-    parts = []
-    for index, char in enumerate(text[:end]):
-        if not covered[index]:
-            parts.append(char)
-        elif index == 0 or not covered[index - 1]:
-            parts.append(HIDDEN)
-    return ''.join(parts)
-
-
-def message(stderr: str, hide: Iterable[str]) -> str:
-    """What a refusal shows of a failed call's stderr (R9): of the first line that starts, white space aside, with a known
-    form (_KNOWN), the form's text, every text of `hide` found in the whole line hidden where it reaches into it;
-    WITHHELD when no line does."""
-    for line in stderr.splitlines():
-        text = line.strip()
-        for form in _KNOWN:
-            match = form.match(text)
-            if match is not None:
-                return _hide(text, hide, match.end())
-    return WITHHELD if stderr.strip() else 'nothing on stderr'
-
-
 class Kubectl:
-    """`kubectl` with the context; its stdout is never printed, its stdin (a Secret) never named, and of its stderr only
-    what `message` leaves."""
+    """`kubectl` with the context (R9); its stdout is never printed, its stdin (a Secret) never named, and its stderr
+    printed only for a call made with `show_stderr`, one that neither sends nor reads a Secret."""
 
-    def __init__(self, context: str, hide: Sequence[str] = ()) -> None:
+    def __init__(self, context: str) -> None:
         self.context = context
-        self.hide = hide
 
-    def __call__(self, *args: str, stdin: str | None = None, missing_ok: bool = False) -> str | None:
-        """The call's stdout; None for a NotFound when `missing_ok`; any other failure raises."""
+    def shown(self, *args: str) -> str:
+        """A call as a refusal names it: kubectl, the context and `args`."""
+        return '`' + ' '.join(['kubectl', '--context', self.context, *args]) + '`'
+
+    def __call__(
+        self,
+        *args: str,
+        stdin: str | None = None,
+        missing_ok: bool = False,
+        show_stderr: bool = False,
+        named: str | None = None,
+    ) -> str | None:
+        """The call's stdout; None for a NotFound when `missing_ok` (its stderr read, never printed). Any other failure,
+        or a call that doesn't end within TIMEOUT_S, raises, naming `named` (by default the call) and the exit code, and
+        kubectl's stderr in full only with `show_stderr` (R9)."""
         command = ['kubectl', '--context', self.context, *args]
-        shown = ' '.join(command)
+        if named is None:
+            named = self.shown(*args)
         try:
             done = subprocess.run(  # noqa: S603 (kubectl from PATH, with names and flags only)
                 command,
@@ -252,32 +216,48 @@ class Kubectl:
         except FileNotFoundError:
             raise RefusedError('kubectl is not on PATH') from None
         except subprocess.TimeoutExpired:
-            raise RefusedError(f'`{shown}` did not end within {TIMEOUT_S} s') from None
+            raise RefusedError(f'{named} did not end within {TIMEOUT_S} s') from None
         if done.returncode == 0:
             return done.stdout
         if missing_ok and _NOT_FOUND in done.stderr:
             return None
-        raise RefusedError(f'`{shown}` exited {done.returncode}: {message(done.stderr, self.hide)}')
+        failed = f'{named} exited {done.returncode}'
+        if not show_stderr:
+            raise RefusedError(failed)
+        stderr = done.stderr.rstrip('\n')
+        raise RefusedError(f'{failed}:\n{stderr}' if stderr.strip() else f'{failed}: nothing on stderr')
 
 
 def ensure_namespace(kubectl: Kubectl) -> bool:
-    """R9: the namespace made when it is missing; True when it was made."""
-    if kubectl('get', 'namespace', NAMESPACE, missing_ok=True) is not None:
+    """R9's probe, the first kubectl call, and the namespace made when it is missing; True when it was made. Neither call
+    sends or reads a Secret, so a failure shows kubectl's stderr."""
+    if kubectl('get', 'namespace', NAMESPACE, missing_ok=True, show_stderr=True) is not None:
         return False
-    kubectl('create', 'namespace', NAMESPACE)
+    kubectl('create', 'namespace', NAMESPACE, show_stderr=True)
     return True
 
 
 def stored_digest(kubectl: Kubectl, name: str) -> str | None:
-    """The hash annotation of the Secret in the cluster, and nothing else of it; None when the Secret is missing."""
+    """The hash annotation of the Secret in the cluster, and nothing else of it; None when the Secret is missing. A
+    failure names the call without its `-o` and shows nothing of kubectl's output (R9)."""
     path = HASH_ANNOTATION.replace('.', '\\.')
     out = kubectl(
-        '-n', NAMESPACE, 'get', 'secret', name, '-o', f'jsonpath={{.metadata.annotations.{path}}}', missing_ok=True
+        '-n',
+        NAMESPACE,
+        'get',
+        'secret',
+        name,
+        '-o',
+        f'jsonpath={{.metadata.annotations.{path}}}',
+        missing_ok=True,
+        named=kubectl.shown('-n', NAMESPACE, 'get', 'secret', name),
     )
     return out.strip() if out is not None else None
 
 
 def apply(kubectl: Kubectl, secret: Secret) -> None:
+    """The Secret applied server-side from stdin; a failure names the Secret and shows nothing of kubectl's output
+    (R9)."""
     kubectl(
         '-n',
         NAMESPACE,
@@ -287,6 +267,7 @@ def apply(kubectl: Kubectl, secret: Secret) -> None:
         '-f',
         '-',
         stdin=json.dumps(secret.manifest()),
+        named=f'{secret.name}: its apply',
     )
 
 
@@ -311,44 +292,27 @@ def report(secret: Secret, changed: bool, context: str) -> str:
     return f'{secret.name}: changed; {hint(secret.name, context)}' if changed else f'{secret.name}: unchanged'
 
 
-def stored_anyway(kubectl: Kubectl, secret: Secret, context: str) -> list[str]:
-    """After a changed Secret's apply failed, the restart it needs (R9), which a run that finds it unchanged wouldn't
-    name: when its hash, read again, shows the server stored it all the same, that restart; else that restart in case
-    the next run finds it unchanged, since a write that timed out can still be stored after the read (a run that finds
-    it changed names it itself)."""
-    try:
-        stored = stored_digest(kubectl, secret.name) == secret.digest
-    except RefusedError as e:
-        state = f'whether it was stored all the same is unknown ({e})'
-    else:
-        if stored:
-            return ['stored all the same, with the restart it needs:', report(secret, True, context)]
-        state = 'not stored when its hash was read right after'
-    return [f'{secret.name}: {state}; if the next run finds it unchanged, it needs: {hint(secret.name, context)}']
+def restarts(made: Sequence[Secret], changed: Mapping[str, bool], context: str) -> list[str]:
+    """After a failed apply, the restarts of the Secrets the run found changed among `made`, in their order, under SO_FAR
+    (R9); SO_FAR with `none` when none changed. The hash is not read again."""
+    listed = [report(secret, True, context) for secret in made if changed[secret.name]]
+    return [SO_FAR, *listed] if listed else [f'{SO_FAR} none']
 
 
 def run(root: Path, env: str, context: str) -> list[str]:
-    """The lines to print: the namespace, then each Secret, changed or not, with its restart. An apply that fails stops
-    the run, naming the Secrets applied before it with their restarts, and the one whose apply failed with the restart
-    it needs if it was stored (`stored_anyway`): a run after it finds those unchanged."""
+    """The lines to print: the namespace, then each Secret, changed or not, with its restart (R9). An apply that fails
+    or doesn't end stops the run: its Secret, RERUN and the restarts of the Secrets changed up to and including it."""
     read = read_files(root, env)
     made = secrets(read)
-    kubectl = Kubectl(context, hidden(read, made))
+    kubectl = Kubectl(context)
     lines = [f'made the namespace {NAMESPACE}'] if ensure_namespace(kubectl) else []
     changed = {secret.name: stored_digest(kubectl, secret.name) != secret.digest for secret in made}
     for index, secret in enumerate(made):
         try:
             apply(kubectl, secret)
         except RefusedError as e:
-            applied = [report(before, changed[before.name], context) for before in made[:index]]
-            listed = (
-                ['applied before it, with the restarts they need:', *applied]
-                if applied
-                else ['applied before it: none']
-            )
-            if changed[secret.name]:
-                listed += stored_anyway(kubectl, secret, context)
-            raise RefusedError('\n'.join([str(e), *listed])) from None
+            listed = restarts(made[: index + 1], changed, context)
+            raise RefusedError('\n'.join([str(e), RERUN.format(env=env), *listed])) from None
     return lines + [report(secret, changed[secret.name], context) for secret in made]
 
 
