@@ -11,14 +11,31 @@ def finding(file: str = 'src/a.py', kind: str = 'code', summary: str = 'an off-b
     return {'file': file, 'line': 3, 'kind': kind, 'summary': summary, 'failure_scenario': 'the last item is lost'}
 
 
+KINDS = ('code', 'test', 'docs', 'precision', 'wording')  # playbooks D35, in the schemas' order
+
+
+def mutation(**fields: Any) -> dict[str, Any]:
+    """One mutation the review's step 4 ran (playbooks D37)."""
+    values: dict[str, Any] = {
+        'file': 'src/a.py',
+        'line': 3,
+        'change': '`<` made `<=`',
+        'command': 'uv run pytest tests/test_a.py',
+        'caught': True,
+    }
+    values.update(fields)
+    return values
+
+
 def review_result(head: str, findings: list[dict[str, Any]] | None = None, **fields: Any) -> dict[str, Any]:
     findings = [finding()] if findings is None else findings
-    counts = {k: sum(1 for f in findings if f['kind'] == k) for k in ('code', 'test', 'docs', 'wording')}
+    counts = {k: sum(1 for f in findings if f['kind'] == k) for k in KINDS}
     result = {
         'base': 'b' * 40,
         'head': head,
         'reviewed': ' src/a.py | 2 +-',
         'extraction': 'text' if findings else 'clean',
+        'mutations': [],
         'findings': findings,
         'counts': counts,
         'suppressed': [],
@@ -71,7 +88,7 @@ SAMPLES: dict[str, dict[str, Any]] = {
         'proposals': [{'proposal': 'Name the exit codes in CLAUDE.md', 'reason': 'srt has eight'}],
         'questions': [],
     },
-    'review': review_result('c' * 40),
+    'review': review_result('c' * 40, mutations=[mutation()]),
     'fix': fix_result(),
     'research': {'answer': 'It does.', 'sources': ['src/a.py:3']},
     'ask': {'answer': 'Because the spec says so.'},

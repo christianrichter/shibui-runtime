@@ -4,7 +4,23 @@
     "base": {"type": "string", "description": "The commit git reset --soft moved to: the round's start."},
     "head": {"type": "string", "description": "git rev-parse HEAD before anything moved it: the branch's head the round reviewed."},
     "reviewed": {"type": "string", "description": "The output of git diff --cached --stat after the reset."},
-    "extraction": {"type": "string", "enum": ["text", "transcript", "clean", "lost"], "description": "Where the findings came from: the skill's result text, the subagent's transcript, none found (clean), or neither source yielded any (lost)."},
+    "extraction": {"type": "string", "enum": ["text", "transcript", "clean", "lost"], "description": "Where the skill's findings came from: the skill's result text, the subagent's transcript, none found (clean), or neither source yielded any (lost). About the skill only: the test gaps of step 4 don't change it."},
+    "mutations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "file": {"type": "string"},
+          "line": {"type": "integer", "minimum": 1},
+          "change": {"type": "string", "description": "The change made to the code, for example `strip(_OWS)` made a plain `strip()`."},
+          "command": {"type": "string", "description": "The narrowed test command run on it."},
+          "caught": {"type": "boolean", "description": "Whether a test that covers the change failed."}
+        },
+        "required": ["file", "line", "change", "command", "caught"],
+        "additionalProperties": false
+      },
+      "description": "Each mutation step 4 ran, each undone before the next; empty when none ran."
+    },
     "findings": {
       "type": "array",
       "items": {
@@ -12,7 +28,7 @@
         "properties": {
           "file": {"type": "string"},
           "line": {"type": "integer", "minimum": 0, "description": "0 when the review names no line."},
-          "kind": {"type": "string", "enum": ["code", "test", "docs", "wording"]},
+          "kind": {"type": "string", "enum": ["code", "test", "docs", "precision", "wording"]},
           "summary": {"type": "string"},
           "failure_scenario": {"type": "string"}
         },
@@ -27,9 +43,10 @@
         "code": {"type": "integer", "minimum": 0},
         "test": {"type": "integer", "minimum": 0},
         "docs": {"type": "integer", "minimum": 0},
+        "precision": {"type": "integer", "minimum": 0},
         "wording": {"type": "integer", "minimum": 0}
       },
-      "required": ["code", "test", "docs", "wording"],
+      "required": ["code", "test", "docs", "precision", "wording"],
       "additionalProperties": false,
       "description": "The findings per kind."
     },
@@ -48,6 +65,6 @@
       "description": "The findings that match an item of Not findings."
     }
   },
-  "required": ["base", "head", "reviewed", "extraction", "findings", "counts", "suppressed"],
+  "required": ["base", "head", "reviewed", "extraction", "mutations", "findings", "counts", "suppressed"],
   "additionalProperties": false
 }

@@ -9,7 +9,7 @@
         "properties": {
           "finding": {"type": "string", "description": "The finding, as the review summarised it."},
           "file": {"type": "string"},
-          "kind": {"type": "string", "enum": ["code", "test", "docs", "wording"]},
+          "kind": {"type": "string", "enum": ["code", "test", "docs", "precision", "wording"], "description": "The review's kind, raised to docs only where the reproduction shows that a precision or wording finding is a contradiction; never lowered."},
           "disposition": {"type": "string", "enum": ["fix", "reject", "leave", "ask"]},
           "evidence": {"type": "string", "description": "fix: the reproduction and what changed; reject: the evidence (a test, a command and its output); leave: the follow-up; ask: what Christian must decide."}
         },
@@ -36,7 +36,7 @@
       },
       "description": "Only the checks the repo's CLAUDE.md names, each run once on the round's final head (its commit, or the branch's head without one), before any push: the state of the branch's head after the round. Not earlier runs, nor other commands. A failing one is named in questions too."
     },
-    "outcome": {"type": "string", "enum": ["ask", "nothing_to_fix", "wording_only", "fixed"], "description": "The first that fits: ask, nothing_to_fix, wording_only, fixed."},
+    "outcome": {"type": "string", "enum": ["ask", "nothing_to_fix", "prose_only", "fixed"], "description": "The first that fits: ask, nothing_to_fix, prose_only, fixed."},
     "questions": {"type": "array", "items": {"type": "string"}, "description": "What Christian must answer; empty when nothing is open."}
   },
   "required": ["review", "dispositions", "commit", "head", "branch", "mr_title", "mr_description", "checks", "outcome", "questions"],

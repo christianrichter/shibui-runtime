@@ -95,7 +95,7 @@ ROWS: dict[str, str] = {
         'Done; the review is next.'
     ),
     'review': (
-        '**Counts:** code 1, test 0, docs 0, wording 0\n\n**Extraction:** text\n\n'
+        '**Counts:** code 1, test 0, docs 0, precision 0, wording 0\n\n**Extraction:** text\n\n'
         '**Reviewed:**\n```\n src/a.py | 2 +-\n```\n\n'
         '**Findings:**\n- `src/a.py:3` (code): an off-by-one. Failure scenario: the last item is lost'
     ),
@@ -231,13 +231,12 @@ def test_a_finished_job_without_a_result_has_its_line_only() -> None:
 
 
 def test_the_job_lines_text() -> None:
-    """R28 item 2 (D17): the template, the job, its state, its cost, `review`'s counts and `fix`'s outcome; a queued or
-    running job has no line yet."""
+    """R28 item 2, D17; playbooks D35."""
     review = job_view('review', result=sample('review'), id=str(JOB), cost_usd=1.2)
     fix = job_view('fix', result=sample('fix'), cost_usd=0.456)
     view = task('running', jobs=[review, fix, job_view('report', 'running'), job_view('ask', 'queued')])
     assert [p.body for p in posts(view) if p.key.startswith('line:')] == [
-        'review job 0b1c2d3e: finished, $1.20, findings code 1, test 0, docs 0, wording 0',
+        'review job 0b1c2d3e: finished, $1.20, findings code 1, test 0, docs 0, precision 0, wording 0',
         f'fix job {fix["id"][:8]}: finished, $0.46, outcome fixed',
     ]
     untemplated = task(jobs=[job_view('x', id=str(JOB)) | {'template': None}]).jobs[0]

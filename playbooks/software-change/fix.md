@@ -31,7 +31,8 @@ mr_fields: [branch, mr_title, mr_description]
 ---
 {#- playbooks R16, R17, D22, D25: fix. Its review, decided here from the jobs before it: the newest finished review
     after the newest finished implement or fix (any review when none has finished), whose extraction isn't lost and
-    that has a finding outside `suppressed`; none otherwise. -#}
+    that has a finding outside `suppressed`; none otherwise. D35: the review's kind kept, raised to `docs` only; D36: a
+    `precision` finding that holds is `fix`, and the outcome `prose_only`; D37: a surviving mutation's sort. -#}
 {%- set ns = namespace(after=-1, review=none) -%}
 {%- for j in jobs -%}
 {%- if j.template in ['implement', 'fix'] and j.state == 'finished' -%}{%- set ns.after = loop.index0 -%}{%- endif -%}
@@ -77,7 +78,11 @@ Reproduce every finding first (a test, a command and its output, the line that s
   test that fails on the branch, a case the code gets wrong on a path the spec names), or a text that disagrees with
   the code or the record (a spec line, a comment, a docstring). Give the reproduction and what you changed in
   `evidence`, and fix it, with a test where the finding is about behaviour. A finding of the kind `wording` is `fix`
-  only where the text says something false or contradicts the spec, not where it could read better;
+  only where the text says something false or contradicts the spec, not where it could read better. A finding of the
+  kind `precision` that holds is `fix`, not `leave`: make the text exact, and change nothing else. A `test` finding of
+  a mutation that survived is `fix` when the behaviour it leaves untested is one that the task's spec, a requirement or
+  acceptance item of the repo's specs, or this MR's own change states: add the test that kills the mutation, and give
+  the mutation's run before and after it in `evidence`; otherwise it is `leave`, a test that could be stronger;
 - `reject`: it doesn't hold; give the evidence in `evidence` (a test, a command and its output, the line that shows
   it), never an opinion;
 - `leave`: it holds, but it breaks nothing written down: an edge case on a path no requirement names, a refactor, a
@@ -85,6 +90,10 @@ Reproduce every finding first (a test, a command and its output, the line that s
   follow-up, named in `evidence`. A `leave` alone doesn't keep the review loop going;
 - `ask`: only Christian can decide it (a decision outside the spec); say what he must decide in `evidence` and in
   `questions`.
+
+Each disposition's `kind` is the review's, with one exception: when your reproduction shows that a `precision` or
+`wording` finding is a contradiction (its text disagrees with the code or the record, or states something false), give
+it the kind `docs` and say so in `evidence`. Never lower a kind.
 
 Set `review` to `{{ review.id }}` in your result.
 {%- else -%}
@@ -164,7 +173,7 @@ Keep the MR's title and description current (`glab mr update`), and record them 
 5. Choose the round's `outcome`, the first that fits, in this order:
    1. `ask`: a finding is sorted `ask`;
    2. `nothing_to_fix`: no finding is sorted `fix`;
-   3. `wording_only`: every finding sorted `fix` is of the kind `wording`;
+   3. `prose_only`: every finding sorted `fix` is of the kind `wording` or `precision`;
    4. `fixed`: otherwise.
 
    A fix without a review: `fixed` when it pushed a commit, `nothing_to_fix` otherwise.
