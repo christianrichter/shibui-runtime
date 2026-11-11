@@ -45,7 +45,8 @@ IMAGE = 'registry.matheplus.ninja/stock2market/runtime:0a1b2c3d'
 NOT_STARTED = 'its container never started (`created`)'  # the fake Docker's R17 reason, as the Compose backend's
 WAIT_S = 10.0  # the longest any helper waits for a launch
 
-# The worker's Job template as the tests have it (k8s R4's is MR 3's): labels of its own, but not R14's two
+# The worker's Job template as the tests have it (k8s R4's is k8s/base/worker-job.yaml, which test_factory_k8s.py
+# checks): labels of its own, but not R14's two
 TEMPLATE: dict[str, Any] = {
     'apiVersion': 'batch/v1',
     'kind': 'Job',

@@ -1,0 +1,41 @@
+# The factory's only ways in, through the Tailscale operator (k8s R7, R8, D6): /hooks/linear on the internet through
+# Funnel, and the API on the tailnet, where srt and the TUI send its token (api R24). No Service is a NodePort or a
+# LoadBalancer, and there is no other Ingress.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: factory-hooks
+  labels:
+    app.kubernetes.io/name: linear
+  annotations:
+    tailscale.com/funnel: 'true'
+spec:
+  ingressClassName: tailscale
+  tls:
+    - hosts: [factory-hooks]
+  rules:
+    - http:
+        paths:
+          - path: /hooks/linear
+            pathType: Prefix
+            backend:
+              service:
+                name: linear
+                port:
+                  number: 8010
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: factory-api
+  labels:
+    app.kubernetes.io/name: api
+spec:
+  ingressClassName: tailscale
+  tls:
+    - hosts: [factory-api]
+  defaultBackend:
+    service:
+      name: api
+      port:
+        number: 8000

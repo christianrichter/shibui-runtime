@@ -1,0 +1,39 @@
+# The starter's ServiceAccount, the only one of the factory whose token a pod mounts (k8s R2, D8; starter R12). The Role
+# binds nothing while the cluster's RBAC is off (k8s D1); it says what the starter needs: its Jobs (starter R14 to R16),
+# their pods and logs (R13 to R15).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: factory-starter
+  labels:
+    app.kubernetes.io/name: starter
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: factory-starter
+  labels:
+    app.kubernetes.io/name: starter
+rules:
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [create, get, list, delete]
+  - apiGroups: ['']
+    resources: [pods, pods/log]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: factory-starter
+  labels:
+    app.kubernetes.io/name: starter
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: factory-starter
+subjects:
+  # the namespace written out: Kustomize's namespace sets only a subject named `default`
+  - kind: ServiceAccount
+    name: factory-starter
+    namespace: factory

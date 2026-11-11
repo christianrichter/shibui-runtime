@@ -1,0 +1,16 @@
+# The factory's namespace (k8s R1, D12), and its `default` ServiceAccount, which mounts no token (k8s R2, D8): with
+# AlwaysAllow a token is the whole cluster. Only the starter's pod runs as another one, factory-starter.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: factory
+  labels:
+    app.kubernetes.io/name: factory
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: default
+  labels:
+    app.kubernetes.io/name: factory
+automountServiceAccountToken: false

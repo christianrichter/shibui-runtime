@@ -1,0 +1,81 @@
+# The orchestrator, Compose's service `orchestrator` (k8s R3; orchestrator R23, R40): a StatefulSet of one, `Parallel`
+# (D23), so that a replacement starts only once the old pod is gone; `tini --` first, where Compose has `init: true`
+# (D18). Its `.env.docker` is the Secret factory-env-docker-file, mounted at the host path FACTORY_ENV_FILE names; a
+# changed Secret takes effect at its restart (R9). The passwords come from factory-env by key, before the URLs (R10).
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: orchestrator
+  labels:
+    app.kubernetes.io/name: orchestrator
+spec:
+  replicas: 1
+  serviceName: orchestrator-pods
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: orchestrator
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: orchestrator
+        app.kubernetes.io/part-of: factory
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 10
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: orchestrator
+          image: registry.matheplus.ninja/stock2market/runtime
+          imagePullPolicy: IfNotPresent
+          command: [tini, --, python3, -m, shibui_runtime.factory.orchestrator]
+          env:
+            - name: FACTORY_RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: factory-env
+                  key: FACTORY_RABBITMQ_PASSWORD
+            - name: FACTORY_POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: factory-env
+                  key: FACTORY_POSTGRES_PASSWORD
+            - name: DATABASE_URL
+              value: postgresql://factory:$(FACTORY_POSTGRES_PASSWORD)@postgres/factory
+            - name: AMQP_URL
+              value: amqp://admin:$(FACTORY_RABBITMQ_PASSWORD)@rabbitmq/
+            - name: FACTORY_ENV_FILE
+              value: /home/richter/work/shibui/runtime/.env.docker
+            - name: FACTORY_LINEAR_KEYS
+              value: GAM
+            - name: FACTORY_WORKSPACE_RULES
+              value: WORKSPACE_SHARED.md
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 1Gi
+          volumeMounts:
+            - name: env-docker
+              mountPath: /home/richter/work/shibui/runtime/.env.docker
+              subPath: .env.docker
+              readOnly: true
+      volumes:
+        - name: env-docker
+          secret:
+            secretName: factory-env-docker-file
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: orchestrator-pods
+  labels:
+    app.kubernetes.io/name: orchestrator
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: orchestrator

@@ -15,17 +15,17 @@ yours.
 ## The parts
 
 ```
- you ── Linear chat ──► Funnel ──► linear (127.0.0.1:8010)
+ you ── Linear chat ──► Funnel ──► linear (:8010)
                                      │
                       ┌──────────────┘
                       ▼
- you ── srt / TUI ──► API (127.0.0.1:8000) ──► RabbitMQ ──► orchestrator ──► router (Haiku) + guards
-                                                   │              │
-                                                   │              └── Postgres: tasks, jobs, messages, decisions
-                                                   ▼
-                                     starter ──► worker container (at most 3 at once)
-                                                   │  a fresh clone of the repo, `claude -p` with the job's prompt
-                                                   └─► S3: the session's transcript and the job's artifacts
+ you ── srt / TUI ──► API (:8000) ──► RabbitMQ ──► orchestrator ──► router (Haiku) + guards
+                                          │              │
+                                          │              └── Postgres: tasks, jobs, messages, decisions
+                                          ▼
+                            starter ──► worker (at most 4 at once on x500, 3 on Compose)
+                                          │  a fresh clone of the repo, `claude -p` with the job's prompt
+                                          └─► S3: the session's transcript and the job's artifacts
 ```
 
 - **API:** what `srt`, the TUI and the Linear adapter talk to. **Orchestrator:** takes the results and your messages,
@@ -36,8 +36,16 @@ yours.
   stop to the API, and posts what the task does back to the issue ("From Linear", below).
 - **Postgres** is the record. **S3** holds each job's transcript (`sessions/`) and artifacts (`artifacts/<task>/<job>/`:
   `prompt.md`, `context.json`, `result.json`, `stderr.log`, `stream.jsonl`).
-- It runs with Docker Compose on the workstation; the API, the Linear adapter, the orchestrator, the starter and the
-  workers run one image, `shibui-runtime`, and S3 is AWS's (CLAUDE.md, "Running the factory").
+- **Where it runs:** on x500's microk8s cluster, in the namespace `factory` ([specs/k8s.md](specs/k8s.md)), deployed
+  by CI on every merge to master. RabbitMQ and Postgres are StatefulSets with their volumes on one node, the API a
+  Deployment, the orchestrator, the Linear adapter and the starter StatefulSets of one; the starter creates a Job per
+  worker, at most 4 at once. The Tailscale operator publishes `/hooks/linear` through Funnel and puts the API on the
+  tailnet, at `https://factory-api.tail464dff.ts.net`, where `srt` and the TUI reach it with the API's token
+  (`FACTORY_API_URL`). Docker Compose on the workstation (tp2) stays, as alike as possible, with the API on
+  127.0.0.1:8000, the adapter on 127.0.0.1:8010 behind the host's Funnel, and at most 3 workers; it runs only while
+  x500's stack isn't deployed, one factory at a time. Both run one image, CI's build of a master commit on x500 and the
+  local `shibui-runtime` on Compose, and S3 is AWS's, a bucket per platform (CLAUDE.md, "Running the factory";
+  docs/RUNTIME.md, "The factory on x500").
 
 ## The words
 
@@ -167,9 +175,9 @@ The Linear adapter's rules are in [specs/linear.md](specs/linear.md).
 
 | Layer | Holds | To change it |
 |---|---|---|
-| **Code**: orchestrator, worker, guards, store, contracts | the mechanics: queues, sessions, costs, the record, the guards | an MR, the merge, `make build`, `docker compose -f docker/docker-compose.yml up -d` |
-| **Playbook**: `playbooks/<name>/playbook.md` | front matter the code enforces (templates, the first one, limits, approvals); prose the router follows | edit the folder; then the same rebuild |
-| **Template**: `<template>.md` and `.schema.json` | one job kind: model, effort, tools, session, retry, limits; the prompt; the result's shape and who sees which field | edit the files; then the same rebuild |
+| **Code**: orchestrator, worker, guards, store, contracts | the mechanics: queues, sessions, costs, the record, the guards | an MR and the merge, which CI deploys to x500; on Compose `make build`, `docker compose -f docker/docker-compose.yml up -d` |
+| **Playbook**: `playbooks/<name>/playbook.md` | front matter the code enforces (templates, the first one, limits, approvals); prose the router follows | edit the folder; then the same merge or rebuild |
+| **Template**: `<template>.md` and `.schema.json` | one job kind: model, effort, tools, session, retry, limits; the prompt; the result's shape and who sees which field | edit the files; then the same merge or rebuild |
 
 The orchestrator's and the API's code name no playbook (the one name in the code is the default, `question`): a new
 kind of work (a backfill, a QA run) is a new folder, not new code.
@@ -188,24 +196,29 @@ kind of work (a backfill, a QA run) is a new folder, not new code.
 
 ## Constraints
 
-- **A change reaches the factory with a build, in two steps** (playbooks alone also through a host directory and a
-  restart, above). `make build` moves the image's tag, so the next job's worker already runs the new worker code,
-  `docker/*.json` and `workspace.md`. The orchestrator, the API and the starter, and the playbooks the first two read
-  when they start, change only when `docker compose -f docker/docker-compose.yml up -d` restarts them; then every task's
-  next decisions and jobs follow the new playbooks. A task's own MR changes nothing for it until the factory runs a
-  build of that MR.
+- **A change reaches the factory with a build.** On x500 every merge to master is built and deployed by CI: the
+  orchestrator, the API, the Linear adapter and the starter restart on the merged commit's image, and the next workers
+  run the starter's image, while running ones finish on theirs. On Compose it takes two steps (playbooks alone also
+  through a host directory and a restart, above): `make build` moves the image's tag, so the next job's worker already
+  runs the new worker code, `docker/*.json` and `workspace.md`; the orchestrator, the API and the starter, and the
+  playbooks the first two read when they start, change only when `docker compose -f docker/docker-compose.yml up -d`
+  restarts them. Then every task's next decisions and jobs follow the new playbooks. A task's own MR changes nothing
+  for it until the factory runs a build of that MR.
 - **Jobs start with nothing from the host:** a fresh clone, no memory, not the host's `local_state/`. A task's text has
   to carry every number and row the job needs.
 - **Jobs are not sandboxed.** A job gets git's tokens (shape, plan and review don't) and `.env.docker`'s other secrets
-  (worker D22), and it can read the worker's own credentials (worker D18). Its container reaches the broker, with an
-  account that can't touch the commands, and other running jobs, and nothing else of the factory, but it does reach the
-  internet, the LAN and the tailnet (contracts R5a, worker D25). These are deferred with the other security items.
+  (worker D22), and it can read the worker's own credentials (worker D18). On Compose its container reaches the broker,
+  with an account that can't touch the commands, and other running jobs, and nothing else of the factory, but it does
+  reach the internet, the LAN and the tailnet (contracts R5a, worker D25). On x500 its pod reaches every pod and
+  Service of the cluster, and credentials keep it from the factory: the API's token, Postgres's password, the broker's
+  accounts, Linear's signature, and no ServiceAccount token in its pod (k8s R17). These are deferred with the other
+  security items.
 - **The router can't change a template's session mode, tools or model, and can't skip a gate.** It picks only which
   ended job an `ask` forks. Code enforces the rest.
 - **The factory never merges or approves an MR.** The review job runs without the GitLab and GitHub tokens (worker
   D22: no hard boundary, but no ready path).
-- **One job at a time per task, three at once overall**, on the workstation: heavy work on the host slows jobs and can
-  make timing-sensitive tests fail.
+- **One job at a time per task; four at once overall on x500, three on the workstation**: heavy work on the host slows
+  jobs and can make timing-sensitive tests fail.
 - **The soft layers are models reading text.** An ambiguous rule gets inconsistent decisions, and a prompt is guidance,
   not a guarantee. When something goes wrong, look for the gap between a prompt, a rule and what the jobs did.
 
