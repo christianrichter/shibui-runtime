@@ -259,7 +259,10 @@ wait for the Secrets, and each master pipeline's `deploy-k8s` fails at its rollo
 2. On tp2: the factory stopped (`docker compose -f docker/docker-compose.yml stop`) and its Funnel off for
    `/hooks/linear` (`sudo tailscale funnel --set-path /hooks/linear off`; `tailscale funnel status` no longer lists
    it). From here to step 6's mention, nobody writes in Linear's agent sessions.
-3. `make -C k8s secrets env=x500` ("The Secrets", above), only now, with tp2's factory stopped: the pods start.
+3. `make -C k8s secrets env=x500` ("The Secrets", above), only now, with tp2's factory stopped: the pods start. On
+   this first run all four Secrets are new, so it reports each as changed, with its restart and, for `factory-env`, the
+   password step. None of that applies yet: no pod has started and the volumes are empty, so the pods that waited for
+   the Secrets start by themselves.
 4. From a checkout of master's head on tp2: `make -C k8s apply env=x500`, on empty volumes: the migrations make the
    tables (store R4), and the adapter records its first start (linear R37). `kubectl --context microk8s -n factory get
    pods` shows every pod ready; one that couldn't reach Postgres or the broker at its start has restarted meanwhile
