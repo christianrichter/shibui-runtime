@@ -840,7 +840,7 @@ SECRET_NAMES = ('factory-env-docker', 'factory-env-docker-file', 'factory-env-li
 APPLY = ['-n', 'factory', 'apply', '--server-side', '--field-manager=factory-k8s-secrets', '-f', '-']
 
 FAKE_KUBECTL = r"""#!{python}
-import json, os, sys
+import base64, json, os, sys
 
 JSONPATH = {jsonpath}
 ANNOTATION = {annotation}
@@ -899,16 +899,16 @@ elif rest == ['apply', '--server-side', '--field-manager=factory-k8s-secrets', '
         sys.exit(1)
     secret = json.loads(stdin)
     if secret['metadata']['name'] == control.get('fail_apply'):
+        decoded = [base64.b64decode(value).decode() for value in secret['data'].values()]
+        for text in [*control.get('echo', []), *decoded, stdin]:
+            encoded = base64.b64encode(text.encode()).decode()
+            for form in (text, encoded, json.dumps(text)[1:-1], json.dumps(text, ensure_ascii=False)[1:-1]):
+                print(form)
+                print(form, file=sys.stderr)
         print('Error from server (InternalError): etcdserver: request timed out', file=sys.stderr)
         sys.exit(1)
     cluster['secrets'][secret['metadata']['name']] = secret
     save('cluster.json', cluster)
-    if secret['metadata']['name'] == control.get('fail_apply_stored'):
-        if control.get('then_fail_reads'):
-            control['fail'] = {'get secret': [1, 'The connection to the server 10.0.0.1:16443 was refused']}
-            save('control.json', control)
-        print('Error from server (InternalError): etcdserver: request timed out', file=sys.stderr)
-        sys.exit(1)
     print('secret/%s serverside-applied' % secret['metadata']['name'])
 else:
     print('fake kubectl: an unknown call: %s' % args, file=sys.stderr)
@@ -919,8 +919,9 @@ else:
 class FakeKubectl:
     """`kubectl` on PATH, with a namespace and Secrets of its own under `state` (outside the root), recording every
     call and its stdin; a call named in `fail` by its first two words fails with a code and a message, and so does the
-    apply of the Secret `fail_apply` names, and that of `fail_apply_stored`'s once it has stored it (a timeout), after
-    which, with `then_fail_reads`, every `get secret` fails."""
+    apply of the Secret `fail_apply` names, which stores nothing and first writes every text of `echo`, each value of
+    the Secret it was given and its stdin to stdout and stderr, as they are, in base64 and JSON-escaped (with and
+    without `ensure_ascii`)."""
 
     def __init__(self, state: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         self.state = state
@@ -991,8 +992,8 @@ def merged(docker: Mapping[str, str] = DOCKER_ENV, x500: Mapping[str, str] = X50
 
 class Secrets:
     """k8s_secrets.main in-process (so that coverage counts it), on a root of the test's own env files, against the
-    fake; after every run: no value in its output or in kubectl's arguments, no call that would print a Secret's
-    values, and no file written under the root."""
+    fake; after every run: no value in its output (as it is, in base64 or JSON-escaped) or in kubectl's arguments, no
+    call that would print a Secret's values, and no file written under the root."""
 
     def __init__(self, root: Path, fake: FakeKubectl, capsys: pytest.CaptureFixture[str]) -> None:
         self.root = root
@@ -1017,7 +1018,8 @@ class Secrets:
         out, err = self.capsys.readouterr()
         assert snapshot(self.root) == before  # no file written
         for value in self.values:
-            for form in (value, b64(value)):  # as it is, and as a Secret's manifest holds it
+            # as it is, as a Secret's manifest holds it, and JSON-escaped as kubectl may quote it
+            for form in (value, b64(value), json.dumps(value)[1:-1], json.dumps(value, ensure_ascii=False)[1:-1]):
                 assert form not in out, value
                 assert form not in err, value
         for call in self.fake.calls():
@@ -1271,51 +1273,41 @@ def test_an_env_other_than_x500_is_refused_by_k8s_secrets(secrets: Secrets, fake
     assert fake.calls() == []
 
 
+UNAUTHORIZED = 'error: You must be logged in to the server (Unauthorized)'
+RESTART = 'kubectl --context microk8s -n factory rollout restart'
+RERUN = 'running `make -C k8s secrets env=x500` again is safe, and reports what changed (by the hash annotations)'
+SO_FAR = (
+    'restarts needed once a run succeeds (the next run finds the Secrets already stored unchanged), of the Secrets '
+    'changed so far:'
+)
+
+
+def changed_line(name: str) -> str:
+    """A changed Secret's line, with its restart."""
+    return f'{name}: changed; {k8s_secrets.hint(name, "microk8s")}'
+
+
 @pytest.mark.parametrize(
-    ('call', 'shown', 'applied'),
+    ('call', 'named', 'shown'),
     [
-        ('get namespace', 'get namespace factory', None),
-        ('create namespace', 'create namespace factory', None),
-        ('get secret', '-n factory get secret factory-env-docker -o', None),
-        ('apply --server-side', '-n factory apply --server-side', 'none'),
+        ('get namespace', '`kubectl --context microk8s get namespace factory` exited 1:', True),
+        ('create namespace', '`kubectl --context microk8s create namespace factory` exited 1:', True),
+        ('get secret', '`kubectl --context microk8s -n factory get secret factory-env-docker` exited 1', False),
+        ('apply --server-side', 'factory-env-docker: its apply exited 1', False),
     ],
 )
 def test_a_failing_call_stops_and_names_it(
-    secrets: Secrets, fake: FakeKubectl, call: str, shown: str, applied: str | None
+    secrets: Secrets, fake: FakeKubectl, call: str, named: str, shown: bool
 ) -> None:
-    """k8s A8: R9, a call that fails otherwise than with NotFound stops the target, naming the call and kubectl's
-    message, and no value."""
-    fake.set(fail={call: [1, 'error: You must be logged in to the server (Unauthorized)']})
+    """k8s A8: R9, a call that fails otherwise than with NotFound stops the target, naming the call, or the Secret of an
+    apply, and its exit code; kubectl's stderr only for the probe and create namespace."""
+    fake.set(fail={call: [1, UNAUTHORIZED]})
     code, out, err = secrets.run()
     assert code == 1
     assert not out
-    assert f'`kubectl --context microk8s {shown}' in err
-    assert 'exited 1: error: You must be logged in to the server (Unauthorized)' in err
-    assert (f'applied before it: {applied}' in err) == (applied is not None)
+    assert err.splitlines()[:2] == ['k8s secrets: stopped:', named]
+    assert (UNAUTHORIZED in err) == shown
     assert not fake.cluster()['secrets']
-
-
-def test_kubectls_stderr_shows_no_value(secrets: Secrets, fake: FakeKubectl) -> None:
-    """k8s A8: R9, no value in any output: of a failed call's stderr only a known form's text; the rest of its line and
-    the object kubectl writes after it (a jsonpath error's debugging output) left out, the cluster's own values
-    included."""
-    old = 'v-old-cluster-value-2f9e'
-    secrets.values.append(old)
-    debugging = (
-        'error: error executing jsonpath "{.metadata.annotations.x}": Error executing template: '
-        f'{COMPOSE_ENV["FACTORY_API_TOKEN"]} {b64(DOCKER_ENV["GITHUB_TOKEN"])}. '
-        'Printing more information for debugging the template:\n'
-        '\ttemplate was:\n\t\t{.metadata.annotations.x}\n'
-        '\tobject given to jsonpath engine was:\n'
-        f'\t\tmap[string]interface {{}}{{"data":map[string]interface {{}}{{"A":"{b64(old)}", "B":"{old}"}}}}'
-    )
-    fake.set(fail={'get secret': [1, debugging]})
-    code, out, err = secrets.run()
-    assert code == 1
-    assert not out
-    assert err.splitlines()[1].endswith('exited 1: error: error executing jsonpath')
-    assert 'Error executing template' not in err
-    assert 'object given' not in err
 
 
 # kubectl 1.36.6's stderr for a server that answers 401 and for an unknown context, as it wrote them (Nov 11 2026)
@@ -1325,191 +1317,184 @@ KLOG_401 = (
 )
 LOGGED_IN = 'error: You must be logged in to the server (the server has asked for the client to provide credentials)'
 NO_CONTEXT = 'Error in configuration: context was not found for specified context: nope'
+REFUSED = (
+    'E1111 10:02:02.871137     209 memcache.go:265] "Unhandled Error" err="couldn\'t get current server API group'
+    ' list"\nThe connection to the server 127.0.0.1:16443 was refused - did you specify the right host or port?'
+)
+MIXED = 'v-\xe9&<>\x01\x7f\b\N{LINE SEPARATOR}\U0001f511\\-41'  # non-ASCII, HTML's three, control characters, U+2028, astral
+
+
+# a blank first line, indented lines and spaces at its end, all kept (only trailing newlines are dropped)
+INDENTED = f'\n  {NO_CONTEXT}\n\t{LOGGED_IN}  '
 
 
 @pytest.mark.parametrize(
-    ('stderr', 'shown'),
-    [
-        (
-            'Error from server (Forbidden): namespaces "factory" is forbidden: User "u" cannot get resource',
-            'Error from server (Forbidden)',
-        ),
-        ('\n'.join([KLOG_401] * 5 + [LOGGED_IN]), LOGGED_IN),
-        ('error: You must be logged in to the server (Unauthorized)', None),
-        (
-            'E1111 10:02:02.871137     209 memcache.go:265] "Unhandled Error" err="couldn\'t get current server API group'
-            ' list"\nThe connection to the server 127.0.0.1:16443 was refused - did you specify the right host or port?',
-            'The connection to the server 127.0.0.1:16443 was refused',
-        ),
-        ('Unable to connect to the server: dial tcp 10.0.0.1:16443: i/o timeout', 'Unable to connect to the server'),
-        (NO_CONTEXT, None),
-        ('  Error from server (Forbidden): secrets "factory-env" is forbidden', 'Error from server (Forbidden)'),
-        ('', 'nothing on stderr'),
-    ],
-    ids=['reason', 'logged-in', 'unauthorized', 'refused', 'unreachable', 'context', 'indented', 'empty'],
+    'stderr',
+    [NO_CONTEXT, '\n'.join([KLOG_401] * 5 + [LOGGED_IN]), REFUSED, INDENTED, ''],
+    ids=['context', 'logged-in', 'refused', 'indented', 'empty'],
 )
-def test_a_known_form_of_kubectls_message_is_shown(
-    secrets: Secrets, fake: FakeKubectl, stderr: str, shown: str | None
+def test_a_failing_probe_shows_its_stderr_and_calls_nothing_else(
+    secrets: Secrets, fake: FakeKubectl, stderr: str
 ) -> None:
-    """k8s A8: R9, of a failed call's stderr the text of the first line that starts, white space aside, with a known
-    form, from any of its lines; the forms as kubectl 1.36 writes them."""
+    """k8s A8: R9's probe: its call, its exit code and its stderr in full, every line of it, and no other call."""
     fake.set(fail={'get namespace': [1, stderr]})
-    code, _, err = secrets.run()
+    code, out, err = secrets.run()
     assert code == 1
-    assert err.splitlines()[1].endswith(f'exited 1: {shown or stderr}')
+    assert not out
+    named = '`kubectl --context microk8s get namespace factory` exited 1'
+    shown = f'{named}:\n{stderr}' if stderr else f'{named}: nothing on stderr'
+    assert err == f'k8s secrets: stopped:\n{shown}\n'
+    assert [call['args'][2:] for call in fake.calls()] == [['get', 'namespace', 'factory']]
 
 
-def test_a_later_apply_that_fails_names_the_secrets_applied_before_it(secrets: Secrets, fake: FakeKubectl) -> None:
-    """k8s A8: R9, the restart each changed Secret needs, also when a later apply stops the run, since a run after it
-    finds those Secrets unchanged."""
-    restart = 'kubectl --context microk8s -n factory rollout restart'
+def test_a_failing_create_namespace_shows_its_stderr(secrets: Secrets, fake: FakeKubectl) -> None:
+    """k8s A8: R9, create namespace as the probe: its call, its exit code and its stderr in full, and no other call
+    after it."""
+    forbidden = (
+        'Error from server (Forbidden): namespaces is forbidden: User "u" cannot create resource "namespaces"\n'
+        'a second line'
+    )
+    fake.set(fail={'create namespace': [1, forbidden]})
+    code, out, err = secrets.run()
+    assert code == 1
+    assert not out
+    named = '`kubectl --context microk8s create namespace factory` exited 1'
+    assert err == f'k8s secrets: stopped:\n{named}:\n{forbidden}\n'
+    calls = [call['args'][2:] for call in fake.calls()]
+    assert calls == [['get', 'namespace', 'factory'], ['create', 'namespace', 'factory']]
+
+
+def test_a_failing_hash_read_shows_only_the_call_and_its_exit_code(secrets: Secrets, fake: FakeKubectl) -> None:
+    """k8s A8: R9, a failed hash read: the call without its -o and the exit code, nothing of kubectl's output whatever
+    it holds (a jsonpath error's dump of the object, the cluster's own values, in any encoding); no apply."""
+    old = 'v-old-cluster-value-2f9e'
+    secrets.values.append(old)
+    secrets.text('docker', env_text({**DOCKER_ENV, 'MIXED': MIXED}), MIXED)
+    debugging = (
+        'error: error executing jsonpath "{.metadata.annotations.x}": Error executing template: '
+        f'{COMPOSE_ENV["FACTORY_API_TOKEN"]} {b64(DOCKER_ENV["GITHUB_TOKEN"])}. '
+        'Printing more information for debugging the template:\n'
+        '\ttemplate was:\n\t\t{.metadata.annotations.x}\n'
+        '\tobject given to jsonpath engine was:\n'
+        f'\t\tmap[string]interface {{}}{{"data":map[string]interface {{}}{{"A":"{b64(old)}", "B":"{old}", '
+        f'"C":{json.dumps(MIXED)}, "D":{json.dumps(MIXED, ensure_ascii=False)}}}}}'
+    )
+    fake.set(fail={'get secret': [1, debugging]})
+    code, out, err = secrets.run()
+    assert code == 1
+    assert not out
+    assert err.splitlines() == [
+        'k8s secrets: stopped:',
+        '`kubectl --context microk8s -n factory get secret factory-env-docker` exited 1',
+    ]
+    assert not [call for call in fake.calls() if 'apply' in call['args']]
+
+
+@pytest.mark.parametrize('failed', SECRET_NAMES)
+def test_a_failing_apply_shows_no_value(secrets: Secrets, fake: FakeKubectl, failed: str) -> None:
+    """k8s A8: R9, a failed apply whose kubectl writes every value, the Secret it was given and its stdin to stdout and
+    stderr, as they are, in base64 and JSON-escaped: only the Secret's name, the exit code, the rerun line and the
+    restarts of the Secrets changed up to and including it."""
+    secrets.text('docker', env_text({**DOCKER_ENV, 'MIXED': MIXED}), MIXED)
+    fake.set(fail_apply=failed, echo=secrets.values)
+    code, out, err = secrets.run()
+    assert code == 1
+    assert not out
+    upto = SECRET_NAMES[: SECRET_NAMES.index(failed) + 1]
+    assert err.splitlines() == [
+        'k8s secrets: stopped:',
+        f'{failed}: its apply exited 1',
+        RERUN,
+        SO_FAR,
+        *(changed_line(name) for name in upto),
+    ]
+    assert 'etcdserver' not in err
+    assert 'apiVersion' not in err
+
+
+def test_a_failed_apply_names_the_restarts_of_the_secrets_changed_so_far(secrets: Secrets, fake: FakeKubectl) -> None:
+    """k8s A8: R9, after a failed apply the restarts of the Secrets the run found changed, up to and including the
+    failed one, none after it, and none when none changed."""
     fake.set(fail_apply='factory-env-linear')
     code, out, err = secrets.run()
     assert code == 1
     assert not out
-    assert '`kubectl --context microk8s -n factory apply --server-side' in err
     assert set(fake.cluster()['secrets']) == {'factory-env-docker', 'factory-env-docker-file'}
-    assert err.splitlines()[-4:] == [
-        'applied before it, with the restarts they need:',
+    assert err.splitlines() == [
+        'k8s secrets: stopped:',
+        'factory-env-linear: its apply exited 1',
+        RERUN,
+        SO_FAR,
         'factory-env-docker: changed; no restart: the next workers take it, and running ones keep theirs',
-        f'factory-env-docker-file: changed; restart the orchestrator: {restart} statefulset/orchestrator',
-        'factory-env-linear: not stored when its hash was read right after; if the next run finds it unchanged, it '
-        f'needs: restart the Linear adapter: {restart} statefulset/linear',
+        f'factory-env-docker-file: changed; restart the orchestrator: {RESTART} statefulset/orchestrator',
+        f'factory-env-linear: changed; restart the Linear adapter: {RESTART} statefulset/linear',
     ]
     fake.set()
-    lines = secrets.lines()
-    assert lines['factory-env-docker-file'] == 'unchanged'
-    assert lines['factory-env-linear'].startswith('changed;')
-    secrets.files(linear={**LINEAR_ENV, 'LINEAR_OWNER_ID': 'v-linear-owner-new-1d3b'})
+    code, _, err = secrets.run()
+    assert code == 0, err
+    secrets.files(compose={**COMPOSE_ENV, 'FACTORY_POSTGRES_PASSWORD': 'v-compose-postgres-new-5e1a'})
     fake.set(fail_apply='factory-env')
     code, _, err = secrets.run()
     assert code == 1
-    assert err.splitlines()[-4:] == [
-        'applied before it, with the restarts they need:',
-        'factory-env-docker: unchanged',
-        'factory-env-docker-file: unchanged',
-        f'factory-env-linear: changed; restart the Linear adapter: {restart} statefulset/linear',
+    lines = err.splitlines()
+    assert lines == [
+        'k8s secrets: stopped:',
+        'factory-env: its apply exited 1',
+        RERUN,
+        SO_FAR,
+        changed_line('factory-env'),
+    ]
+    assert in_order(lines[-1], ['rabbitmqctl change_password', 'ALTER USER', RESTART])
+    fake.set(fail_apply='factory-env-docker')
+    code, _, err = secrets.run()
+    assert code == 1
+    assert err.splitlines() == [
+        'k8s secrets: stopped:',
+        'factory-env-docker: its apply exited 1',
+        RERUN,
+        f'{SO_FAR} none',
     ]
 
 
-def test_an_apply_that_fails_after_the_server_stored_it_names_its_restart(secrets: Secrets, fake: FakeKubectl) -> None:
-    """k8s A8: R9, the restart each changed Secret needs: an apply that fails (a timeout) may have been stored, and a
-    run after it finds that Secret unchanged."""
-    secrets.run()
-    secrets.files(compose={**COMPOSE_ENV, 'FACTORY_POSTGRES_PASSWORD': 'v-compose-postgres-new-5e1a'})
-    fake.set(fail_apply_stored='factory-env')
+def test_a_run_after_a_failed_one_names_the_restarts_still_needed(secrets: Secrets, fake: FakeKubectl) -> None:
+    """k8s A8: R9, the run after a failed one: the Secrets the failed one stored unchanged, the others changed, with
+    their restarts."""
+    fake.set(fail_apply='factory-env-linear')
+    code, _, _ = secrets.run()
+    assert code == 1
+    fake.set()
+    assert secrets.lines() == {
+        'factory-env-docker': 'unchanged',
+        'factory-env-docker-file': 'unchanged',
+        'factory-env-linear': changed_line('factory-env-linear').split(': ', 1)[1],
+        'factory-env': changed_line('factory-env').split(': ', 1)[1],
+    }
+
+
+def test_an_apply_that_does_not_end_names_its_secret_and_the_restarts(
+    secrets: Secrets, fake: FakeKubectl, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """k8s A8: R9, an apply that doesn't end within its timeout: the Secret and the timeout, the rerun line and the
+    restarts of the Secrets changed up to and including it."""
+    real = subprocess.run
+
+    def timing_out(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        if 'apply' in command and json.loads(kwargs['input'])['metadata']['name'] == 'factory-env-linear':
+            raise subprocess.TimeoutExpired(command, kwargs['timeout'])
+        return real(command, **kwargs)
+
+    monkeypatch.setattr(k8s_secrets.subprocess, 'run', timing_out)
     code, out, err = secrets.run()
     assert code == 1
     assert not out
-    assert err.splitlines()[-6:] == [
-        'applied before it, with the restarts they need:',
-        'factory-env-docker: unchanged',
-        'factory-env-docker-file: unchanged',
-        'factory-env-linear: unchanged',
-        'stored all the same, with the restart it needs:',
-        f'factory-env: changed; {k8s_secrets.hint("factory-env", "microk8s")}',
+    assert err.splitlines() == [
+        'k8s secrets: stopped:',
+        'factory-env-linear: its apply did not end within 60 s',
+        RERUN,
+        SO_FAR,
+        *(changed_line(name) for name in SECRET_NAMES[:3]),
     ]
-    fake.set()
-    assert secrets.lines()['factory-env'] == 'unchanged'
-
-
-def test_a_failed_apply_whose_storing_is_unknown_says_so(secrets: Secrets, fake: FakeKubectl) -> None:
-    """k8s A8: R9, a failed apply's Secret whose hash can't be read again: the restart it needs if the next run finds
-    it unchanged."""
-    secrets.run()
-    secrets.files(compose={**COMPOSE_ENV, 'FACTORY_API_TOKEN': 'v-compose-api-token-new-2c8d-0123456789abcdef'})
-    fake.set(fail_apply_stored='factory-env', then_fail_reads=True)
-    code, _, err = secrets.run()
-    assert code == 1
-    assert err.splitlines()[-1] == (
-        'factory-env: whether it was stored all the same is unknown (`kubectl --context microk8s -n factory get secret '
-        f'factory-env -o {JSONPATH}` exited 1: The connection to the server 10.0.0.1:16443 was refused); if the next '
-        f'run finds it unchanged, it needs: {k8s_secrets.hint("factory-env", "microk8s")}'
-    )
-
-
-MIXED = 'v-\u00e9&<>\x01\x7f\b\u2028\U0001f511\\-41'  # non-ASCII, HTML's three, control characters, U+2028, astral
-
-
-@pytest.mark.parametrize(
-    'line',
-    [
-        f'Error: {MIXED}',  # as it is
-        'Error: ' + json.dumps(MIXED, ensure_ascii=False)[1:-1].replace('\u2028', '\\u2028'),  # Go's JSON
-        'Error: ' + json.dumps(MIXED, ensure_ascii=False)[1:-1].replace('&', '\\u0026').replace('<', '\\u003c'),
-        'Error: ' + json.dumps(MIXED)[1:-1],  # ASCII-only JSON
-        'Error: ' + json.dumps(MIXED)[1:-1].replace('\\b', '\\u0008'),  # Go's JSON before 1.22
-        'Error: v-\\u00e9&<>\\x01\\x7f\\b\\u2028\\U0001f511\\\\-41',  # %+q
-        f'Error: {b64(MIXED)}',
-        f'Secret "factory-env-docker" is invalid: data[MIXED]: Invalid value: "{MIXED}"',
-        f'Error: {b64(MIXED)} Error from server (Forbidden)',  # a known form, but not at the line's start
-    ],
-    ids=['raw', 'go-json', 'go-json-html', 'json-ascii', 'go-json-old', 'go-q-ascii', 'base64', 'invalid', 'mid-line'],
-)
-def test_a_line_of_no_known_form_is_withheld(secrets: Secrets, fake: FakeKubectl, line: str) -> None:
-    """k8s A8: R9, no value in any output: a message of no known form is withheld, whatever encoding a value has in
-    it."""
-    secrets.text('docker', env_text({**DOCKER_ENV, 'MIXED': MIXED}), MIXED)
-    fake.set(fail={'get secret': [1, f'{line}\n\t{MIXED}']})
-    code, _, err = secrets.run()
-    assert code == 1
-    assert err.splitlines()[1].endswith(f'exited 1: {k8s_secrets.WITHHELD}')
-    assert 'Error:' not in err
-    assert 'v-\\u00e9' not in err
-
-
-def test_every_value_is_hidden_in_a_known_form(secrets: Secrets, fake: FakeKubectl) -> None:
-    """k8s A8: R9, no value in any output: in a known form's text, a value inside a longer one, two that overlap, the
-    base64 of a value no Secret holds (.env.docker's, which .env.x500's replaces), and a value that is a part of the
-    marker, each hidden whole, a run of hidden characters by one marker."""
-    old = 'v-old-aws-secret-0k4z'  # its base64 holds letters and digits only, as an address may
-    extra = {
-        'INNER': 'v-inner-31',
-        'OUTER': 'xx-v-inner-31-yy-77',
-        'LEFT': 'v-left-part-48',
-        'RIGHT': 'part-48-v-right',
-        'SHORT': 'a',  # in the marker, and in the form's own text
-    }
-    docker = {**DOCKER_ENV, 'AWS_SECRET_ACCESS_KEY': old, **extra}
-    secrets.text('docker', env_text(docker), old, *(value for name, value in extra.items() if name != 'SHORT'))
-    server = f'{extra["OUTER"]}:v-left-part-48-v-right:{b64(old)}'
-    fake.set(fail={'get secret': [1, f'The connection to the server {server} was refused']})
-    code, _, err = secrets.run()
-    assert code == 1
-    shown = 'The connection to the server <a value>:<a value>:<a value> w<a value>s refused'
-    assert err.splitlines()[1].endswith(f'exited 1: {shown}')
-
-
-def test_a_value_reaching_into_a_known_form_is_hidden(secrets: Secrets, fake: FakeKubectl) -> None:
-    """k8s A8: R9, no value in any output: a value found in the whole line, hidden where it reaches into the known
-    form's text."""
-    value = '16443 was refused - did you'
-    secrets.text('docker', env_text({**DOCKER_ENV, 'ACROSS': value}), value)
-    line = 'The connection to the server 127.0.0.1:16443 was refused - did you specify the right host or port?'
-    fake.set(fail={'get secret': [1, line]})
-    code, _, err = secrets.run()
-    assert code == 1
-    assert err.splitlines()[1].endswith('exited 1: The connection to the server 127.0.0.1:<a value>')
-
-
-def test_a_failed_apply_not_stored_yet_keeps_its_restart(secrets: Secrets, fake: FakeKubectl) -> None:
-    """k8s A8: R9, the restart each changed Secret needs: a failed apply's write, not stored when its hash is read right
-    after, can still be stored (a timeout), and a run after it then finds that Secret unchanged."""
-    secrets.run()
-    secrets.files(compose={**COMPOSE_ENV, 'FACTORY_POSTGRES_PASSWORD': 'v-compose-postgres-late-3f7a'})
-    fake.set(fail_apply='factory-env')
-    code, _, err = secrets.run()
-    assert code == 1
-    assert err.splitlines()[-1] == (
-        'factory-env: not stored when its hash was read right after; if the next run finds it unchanged, it needs: '
-        f'{k8s_secrets.hint("factory-env", "microk8s")}'
-    )
-    late = [call['stdin'] for call in fake.calls() if 'apply' in call['args']][-1]
-    cluster = fake.cluster()
-    cluster['secrets']['factory-env'] = json.loads(late)  # the write stored after the read
-    fake.put_cluster(cluster)
-    fake.set()
-    assert secrets.lines()['factory-env'] == 'unchanged'
+    assert set(fake.cluster()['secrets']) == {'factory-env-docker', 'factory-env-docker-file'}
 
 
 def test_the_context_is_the_one_given(secrets: Secrets, fake: FakeKubectl) -> None:

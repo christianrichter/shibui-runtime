@@ -339,6 +339,17 @@ Christian's, Nov 10 2026, after the spec checks:
   holds the commands. Neither the target nor `docs/RUNTIME.md` reads a Secret's values back (`kubectl get secret` with
   `-o yaml`, `-o json` or a `jsonpath`): they would reach the session's transcript. `kubectl describe secret` shows only
   the keys and their sizes, and is the check to use.
+
+  A `kubectl` call that fails stops the target. `kubectl` can echo an object it was given or read, in any encoding, so
+  only a call that neither sends nor reads a Secret shows its message. The first call, after the files' check, is a
+  probe, `kubectl --context <K8S_CONTEXT> get namespace factory`: on NotFound the namespace is created; on any other
+  failure the target prints the call, its exit code and its stderr in full, and makes no other call. A failed `create
+  namespace` prints the same. A failed hash read prints only the call without its `-o` and its exit code; its stderr is
+  read for a NotFound, which counts as changed, and never printed. A failed apply prints the Secret's name and its exit
+  code, or that it did not end within its timeout, and nothing of `kubectl`'s output; then that running the target
+  again is safe and reports what changed; then, under a heading, the restart each Secret the run found changed needs,
+  in apply order up to and including the failed one ("none" when none changed), since the next run finds those already
+  stored unchanged. These lines are the target's own text, and it doesn't read the hash again.
 - **R10** Which pod gets which Secret, and nothing else of them:
 
   | Pod | Secrets |
@@ -557,7 +568,15 @@ renders (kubectl's own kustomize: the factory's image has kubectl and no `kustom
   leaving its hash and the restart hints as they were; the env files' check,
   each refused form refused with the file and the line's number and no value in the output; server-side apply; the
   hash annotation, and the restart hints only for the Secrets whose hash changed, with the password step when
-  `factory-env` does; no value in any output and no file written.
+  `factory-env` does; a failing probe with its call, its exit code and its stderr in full (a multi-line one too, and one
+  with a blank first line, indented lines and spaces at its end, all kept; only its trailing newlines are dropped) and
+  no other call, and a failing `create namespace` with its stderr; a failing hash read, its stderr holding values,
+  with only the call and the exit code; a failing apply of each Secret, whose `kubectl` writes every value, the Secret
+  it was given and its stdin to stdout and stderr, as they are, in base64 and JSON-escaped, with only the Secret's
+  name, the exit code, the rerun line and the restarts of the Secrets changed up to and including it (the password
+  step with `factory-env`, "none" when none changed); an apply that doesn't end, with its timeout in place of the exit
+  code and the same lines; the run after a failed one, with the Secrets not yet stored changed and their restarts; no
+  value in any output, as it is, in base64 or JSON-escaped, and no file written.
 
 Integration runs on x500, by Christian and a session, recorded in the description of the MR that marks M5 built:
 

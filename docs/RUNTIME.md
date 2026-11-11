@@ -220,14 +220,14 @@ not the values, so that it prints which Secrets changed and the restart each nee
 next workers take it, running ones keep theirs); `kubectl --context microk8s -n factory rollout restart
 statefulset/orchestrator` for `factory-env-docker-file`; `statefulset/linear` for `factory-env-linear`; all six
 workloads for `factory-env`, after the password step below. A comment or `DOCKER_GID` changes no hash. A `kubectl`
-call that fails stops it. Of `kubectl`'s message it shows only the start of a line of a known form, `kubectl`'s own
-words: the server's reason (`Error from server (Forbidden)`), a failed login, the address of a server that refused the
-connection, `Unable to connect to the server` without its cause, an unknown context, or a jsonpath error. Every value
-it read is hidden in that text, as it is and in base64; the rest of the line and any other message are withheld,
-since they could hold a value in any encoding. When an apply fails, it names the Secrets applied before it with their
-restarts, and the one whose apply failed: with its restart when its hash, read again, shows the server stored it all
-the same, or else with the restart it needs if the next run finds it unchanged, since a write that timed out can still
-be stored.
+call that fails stops it. Its first call is a probe, `kubectl --context microk8s get namespace factory`, which sends and
+reads no Secret: when it fails, or `create namespace` does, it prints the call, its exit code and `kubectl`'s whole
+message, so a wrong context, a refused connection or a missing login shows there. A failed hash read prints only
+`kubectl --context microk8s -n factory get secret <name>` and its exit code, and a failed apply only the Secret's name
+and its exit code, or that it did not end within 60 s: `kubectl` can echo a Secret it was given or read, in any
+encoding, so nothing of its output is printed. After a failed apply it says that running `make -C k8s secrets
+env=x500` again is safe, and lists the restarts of the Secrets it found changed up to and including the failed one: do
+them once a run succeeds, since that run finds those already stored unchanged.
 
 To check a Secret, `kubectl --context microk8s -n factory describe secret <name>` shows its keys and their sizes.
 Never read one with `kubectl get secret` and `-o yaml`, `-o json` or a `jsonpath`: the values would reach the terminal,
