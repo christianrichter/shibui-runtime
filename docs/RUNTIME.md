@@ -337,6 +337,12 @@ jobs" (CI/CD, General pipelines) is on, so that GitLab skips an older pipeline's
 - Logs: `kubectl --context microk8s -n factory logs statefulset/<name>` (`deployment/api` for the API); every worker's
   lines are in the starter's (starter R5), and `kubectl get jobs` shows only the running workers (the starter removes
   finished Jobs).
+- Events (`kubectl --context microk8s -n factory get events`): x500's cluster keeps them for only a few minutes, so for
+  a pod's events (its scheduling, the image pull and how long it took, a failed mount), read them while the pod starts.
+  Seen on Nov 11 2026 (UTC): a deploy's events from 19:33 were gone by 19:46, and a worker's from 19:41 by about 19:48;
+  why so soon was not checked. Afterwards the pod keeps only its creation and start times, `.metadata.creationTimestamp`
+  and `.status.containerStatuses[0].state.running.startedAt`, the two k8s O6 is measured with, and a worker's pod keeps
+  them only until the starter deletes its Job, and the pod with it (starter R16).
 - The suites' Postgres side (store I2, linear I1, k8s R15): `kubectl --context microk8s -n factory port-forward
   svc/postgres 5433:5432`, then the `FACTORY_TEST_DATABASE_URL` command of "Environment variables", which builds the URL
   from `docker/.env`; the suites refuse every database but `factory_test`.
