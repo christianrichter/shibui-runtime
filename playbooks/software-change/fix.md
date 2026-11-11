@@ -32,7 +32,9 @@ mr_fields: [branch, mr_title, mr_description]
 {#- playbooks R16, R17, D22, D25: fix. Its review, decided here from the jobs before it: the newest finished review
     after the newest finished implement or fix (any review when none has finished), whose extraction isn't lost and
     that has a finding outside `suppressed`; none otherwise. D35: the review's kind kept, raised to `docs` only; D36: a
-    `precision` finding that holds is `fix`, and the outcome `prose_only`; D37: a surviving mutation's sort. -#}
+    `precision` finding that holds is `fix`, and the outcome `prose_only`; D37: a surviving mutation's sort. D38: step
+    1's pointer to the workspace file's rule; D41: over-building sorted in the `fix` bullet. D40: the previous round,
+    the newest finished fix with a review, and the findings it sorted `fix`, shown with the churn rule. -#}
 {%- set ns = namespace(after=-1, review=none) -%}
 {%- for j in jobs -%}
 {%- if j.template in ['implement', 'fix'] and j.state == 'finished' -%}{%- set ns.after = loop.index0 -%}{%- endif -%}
@@ -43,6 +45,10 @@ mr_fields: [branch, mr_title, mr_description]
 {%- endif -%}
 {%- endfor -%}
 {%- set review = ns.review -%}
+{%- set rounds = jobs | selectattr('template', 'equalto', 'fix') | selectattr('state', 'equalto', 'finished')
+    | selectattr('result.review') | list -%}
+{%- set fixed = (rounds | last).result.dispositions | selectattr('disposition', 'equalto', 'fix') | list
+    if rounds else [] -%}
 {%- set branch = 'factory/' ~ task.short -%}
 {%- set resumed = jobs | selectattr('reported_session_id', 'equalto', job.session_id) | list | length > 0 -%}
 {#- D32: on GitHub the MR is the branch's pull request, with `gh pr` in place of `glab mr`; the GitLab text stands
@@ -75,14 +81,19 @@ Reproduce every finding first (a test, a command and its output, the line that s
 
 - `fix`: it holds, and it breaks something written down: the task's spec or its decisions, a requirement, decision
   or acceptance item of the repo's specs, the repo's CLAUDE.md, a check, what this MR's own change says it does (a
-  test that fails on the branch, a case the code gets wrong on a path the spec names), or a text that disagrees with
-  the code or the record (a spec line, a comment, a docstring). Give the reproduction and what you changed in
-  `evidence`, and fix it, with a test where the finding is about behaviour. A finding of the kind `wording` is `fix`
-  only where the text says something false or contradicts the spec, not where it could read better. A finding of the
-  kind `precision` that holds is `fix`, not `leave`: make the text exact, and change nothing else. A `test` finding of
-  a mutation that survived is `fix` when the behaviour it leaves untested is one that the task's spec, a requirement or
-  acceptance item of the repo's specs, or this MR's own change states: add the test that kills the mutation, and give
-  the mutation's run before and after it in `evidence`; otherwise it is `leave`, a test that could be stronger;
+  test that fails on the branch, a case the code gets wrong on a path the spec names), the workspace file's rule
+  *Build the least that meets the spec* (code that does something the spec doesn't ask for), or a text that disagrees
+  with the code or the record (a spec line, a comment, a docstring). Give the reproduction and what you changed in
+  `evidence`, and fix it, with a test where the finding is about behaviour. A finding that the code does something
+  the spec doesn't ask for, or that a simpler design meets the spec, is `fix` when it holds: remove or narrow the
+  code, and add nothing. It is `ask` instead when the removal would leave the spec unmet, or when the simpler design
+  departs from the design of the plan Christian approved: say what he must decide in `evidence` and in `questions`. A
+  finding of the kind `wording` is `fix` only where the text says something false or contradicts the spec, not where
+  it could read better. A finding of the kind `precision` that holds is `fix`, not `leave`: make the text exact, and
+  change nothing else. A `test` finding of a mutation that survived is `fix` when the behaviour it leaves untested is
+  one that the task's spec, a requirement or acceptance item of the repo's specs, or this MR's own change states: add
+  the test that kills the mutation, and give the mutation's run before and after it in `evidence`; otherwise it is
+  `leave`, a test that could be stronger;
 - `reject`: it doesn't hold; give the evidence in `evidence` (a test, a command and its output, the line that shows
   it), never an opinion;
 - `leave`: it holds, but it breaks nothing written down: an edge case on a path no requirement names, a refactor, a
@@ -96,6 +107,20 @@ Each disposition's `kind` is the review's, with one exception: when your reprodu
 it the kind `docs` and say so in `evidence`. Never lower a kind.
 
 Set `review` to `{{ review.id }}` in your result.
+{%- if fixed %}
+
+## The previous round
+
+The previous round's fix sorted these findings `fix` and changed the code for them:
+{% for d in fixed %}
+- `{{ d.file }}` ({{ d.kind }}): {{ d.finding }}
+{%- endfor %}
+
+A `code` or `test` finding of this review on code that round added or changed for the same concern isn't patched
+again. Either simplify: sort it `fix`, remove or narrow the mechanism while the spec stays met, and say in `evidence`
+what you removed and which finding above it concerns. Or sort it `ask`, and name the simpler alternative in `evidence`
+and in `questions`. Findings of the kinds `docs`, `precision` and `wording` are outside this rule.
+{%- endif %}
 {%- else -%}
 ## No review this round
 
@@ -109,7 +134,8 @@ an empty list.
 Work through every step; don't end your turn before the last one.
 
 1. Make the changes{{ ' the findings you sort `fix` need' if review else ' the notes ask for' }}. Keep to the task's
-   spec; no change beyond it.
+   spec and build the least that meets it (the workspace file's rule *Build the least that meets the spec*); no change
+   beyond it.
 2. Run the checks the repo's CLAUDE.md names again (for example `make check`) while you work, and fix what fails.
    These runs are for you: step 3 records the final ones.
 3. One commit for the round, with a message that says what it fixes, or none when there is nothing to commit. Then,

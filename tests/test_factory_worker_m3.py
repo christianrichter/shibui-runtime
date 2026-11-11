@@ -464,6 +464,7 @@ async def test_a_local_state_that_is_no_directory_fails_the_job(tmp_path: Path, 
 
 
 def test_the_image_holds_the_playbooks_and_the_workspace_file() -> None:
+    """R23, R31, D27."""
     dockerfile = (ROOT / 'Dockerfile').read_text()
     assert f'COPY --chown=richter:richter playbooks {PLAYBOOKS_DIR}\n' in dockerfile
     assert f'COPY --chown=richter:richter docker/workspace.md {WORKSPACE_FILE}\n' in dockerfile
@@ -475,6 +476,14 @@ def test_the_image_holds_the_playbooks_and_the_workspace_file() -> None:
     for point in ('fresh clone', 'local_state/', '.local/', 'No memory', 'schema', 'proposal'):
         assert point in text
     assert 'The worker creates an empty `local_state/` in the clone' in ' '.join(text.split())  # R9, D24
+    flat = ' '.join(text.split())
+    for sentence in (
+        '- **Build the least that meets the spec.**',
+        "No behaviour the spec doesn't ask for.",
+        'Remove or narrow code before adding any.',
+        'When a requirement can be met by not doing something (staying silent, refusing), do that.',
+    ):
+        assert flat.count(sentence) == 1, sentence
 
 
 def test_the_image_installs_no_plugin() -> None:

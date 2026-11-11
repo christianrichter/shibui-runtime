@@ -32,8 +32,9 @@ router_fields: [counts, extraction, head]
 {#- playbooks R16, R17: review. The base is the head of the newest review a finished fix names as its review (the
     commit the last sorted round reviewed), else the merge-base with the task's ref. The skill's level in step 2
     follows the same base (D31): `high` without one (the round reviews the whole MR), `medium` with one (fix
-    commits). D35: the five kinds, each defined in the sort (step 5). D37: the test-gap step (4), after the skill's
-    findings are taken and before the sort, skipped when they are lost. -#}
+    commits). D35: the five kinds, each defined in the sort (step 6). D37: the test-gap step (4), after the skill's
+    findings are taken and before the sort, skipped when they are lost. D41: code no spec requires (step 4's rule),
+    the over-building step (5), skipped when the findings are lost, and the hardening item of "Not findings". -#}
 {%- set named = jobs | selectattr('template', 'equalto', 'fix') | selectattr('state', 'equalto', 'finished')
     | map(attribute='result') | map(attribute='review') | select | list -%}
 {%- set ns = namespace(base=none) -%}
@@ -44,7 +45,7 @@ router_fields: [counts, extraction, head]
 You review one round's changes of a merge request in the repo `{{ task.repo }}`, branch `factory/{{ task.short }}`.
 This checkout is the job's own clone at the branch's head, in a container, without GitLab or GitHub credentials; you
 change no file but the mutations of step 4, each undone before the next, and you commit nothing and push nothing. Work
-through every step below; don't end your turn before step 6.
+through every step below; don't end your turn before step 7.
 
 1. Run `git rev-parse HEAD` and record its output as `head`, before anything moves it. Then run `git reset --soft
    {{ base_command }}`, and record the commit it reset to as `base` (`git rev-parse HEAD`). The files on disk stay at
@@ -77,16 +78,25 @@ through every step below; don't end your turn before step 6.
    Record each one you ran in `mutations`: its file, its line, the change, the command, and whether a test that covers
    the change failed (`caught`). A mutation that survives (the tests pass) is a finding of the kind `test` at the
    mutated line: its summary names the change and the tests run, its failure scenario what a later change could break
-   unnoticed. A mutation the tests catch (a test that covers the change fails) is no finding, whatever was skipped
-   beside it. A run in which no test that covers the change failed while some of them were skipped (a test that needs
-   a service skips without it, and pytest still exits 0; pytest's verbose output names each skipped test, for runtime
-   `uv run pytest -vv <files>`, since its pytest options hold `-q`) proves nothing: leave it out of `mutations`, and
-   take it as a gap you don't run. A gap you don't run (no cheap run: its tests need a service, which the tests then
-   skip, or are too slow) is a finding only when no test reaches the changed line, as a search of the tests with the
-   Grep tool shows, and its summary says it was not run.
-5. Sort each finding, the skill's and step 4's: one that matches an item of "Not findings" below goes into
+   unnoticed. A mutation that survives in code that the task's spec, the repo's specs and its CLAUDE.md don't require
+   is a finding of the kind `code`, not `test`, its summary "remove the code: …". A mutation the tests catch (a test
+   that covers the change fails) is no finding, whatever was skipped beside it. A run in which no test that covers the
+   change failed while some of them were skipped (a test that needs a service skips without it, and pytest still
+   exits 0; pytest's verbose output names each skipped test, for runtime `uv run pytest -vv <files>`, since its pytest
+   options hold `-q`) proves nothing: leave it out of `mutations`, and take it as a gap you don't run. A gap you don't
+   run (no cheap run: its tests need a service, which the tests then skip, or are too slow) is a finding only when no
+   test reaches the changed line, as a search of the tests with the Grep tool shows, and its summary says it was not
+   run.
+5. Look for over-building. When `extraction` is `lost`, skip this step. Otherwise read this round's staged diff
+   against the task's spec, below, and report as findings of the kind `code`:
+   - a materially simpler design that meets the spec, the summary naming it;
+   - code that guards against a case, or does something, that the task's spec, the repo's specs and its CLAUDE.md
+     don't require, the summary saying "remove" or "narrow".
+
+   A round that changes no behaviour reports none.
+6. Sort each finding, the skill's, step 4's and step 5's: one that matches an item of "Not findings" below goes into
    `suppressed`, with the item it matches as `matches`; every other one goes into `findings`, with its file, its line,
-   its `kind`, its summary and its failure scenario as the skill or step 4 gave them. Its `kind` is one of:
+   its `kind`, its summary and its failure scenario as the skill, step 4 or step 5 gave them. Its `kind` is one of:
    - `code`: the code does something wrong, or something the spec doesn't ask for;
    - `test`: a test is missing or wrong, or a change to the code would pass every test (step 4);
    - `docs`: a text (a spec, CLAUDE.md, a README, a docstring, a comment, the MR's description) disagrees with the
@@ -95,11 +105,14 @@ through every step below; don't end your turn before step 6.
    - `wording`: how a text reads (a typo, grammar, phrasing), its meaning unchanged.
 
    Count the findings per kind in `counts`.
-6. Return your structured output.
+7. Return your structured output.
 
 ## Not findings
 
 - The decisions in the task's spec, below.
+- Hardening beyond what the spec requires: a guard, a check or a fallback against a case that the task's spec, the
+  repo's specs and its CLAUDE.md don't ask to handle. This item never covers a defect that makes the change itself leak
+  a secret, lose data or break existing behaviour.
 {%- for f in jobs if f.template == 'fix' and f.state == 'finished' %}
 {%- for d in f.result.dispositions if d.disposition in ['reject', 'leave'] %}
 - `{{ d.file }}`: {{ d.finding }} ({{ 'rejected in an earlier round, with this evidence: ' ~ d.evidence if d.disposition == 'reject' else 'left as a follow-up in an earlier round' }})

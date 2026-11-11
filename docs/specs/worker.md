@@ -134,6 +134,14 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   The Claude Code step's `claude plugin marketplace add` of the two public marketplaces,
   `anthropics/claude-plugins-official` and `anthropics/knowledge-work-plugins`, stays: it installs nothing. Replaces
   D13. D11's "no plugin install at the start" still holds.
+- **D27** The factory's workspace file holds the principle *Build the least that meets the spec* (Christian, Nov 11
+  2026), its text in `docker/workspace.md` (R31), so every job of every playbook reads it from one place;
+  software-change's plan, implement and fix point to it by its title ([playbooks](playbooks.md) D38). Found in task
+  968b6cf0 (M5's manifests, $42.64): implement built more than [k8s](k8s.md) R9 asked, four fix rounds patched one
+  module up to 373 lines until review's limit, and the follow-up task dd22a45e deleted the mechanism. The file is
+  written only when the job spec carries `workspace` ([orchestrator](orchestrator.md) R39, `FACTORY_WORKSPACE_RULES`,
+  set by Compose and by x500's `k8s/base/orchestrator.yaml`); a job without it doesn't read the principle, and no prompt
+  carries a copy: accepted.
 
 ## Requirements
 
@@ -342,7 +350,8 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   (what holds for every job: a fresh clone at the host's path, the host's `local_state/` and `.local/` absent, the
   worker creating `local_state/` in the clone (R9, D24) and a job's scratch files going there, never under `/tmp`
   ([playbooks](playbooks.md) D25), no memory, the result through the schema, proposals instead of memory writes,
-  nobody answering questions during the job), a blank line, then the shared file's text. The temporary clone is removed. A failure fails the job with `setup`.
+  nobody answering questions during the job, and the principle *Build the least that meets the spec*, D27), a blank
+  line, then the shared file's text. The temporary clone is removed. A failure fails the job with `setup`.
   `context.json` (R13) records the commit and the path. Without `workspace`, no file is written.
 - **R32** A job without credentials (D22): when the spec's `tools.credentials` is `false`, the worker makes R9's clone
   (a full one) and its checkout, and all of R31 (its clone, its `git show`, the file it writes), with the credentials,

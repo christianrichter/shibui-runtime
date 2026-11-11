@@ -28,8 +28,9 @@ router_fields: [mr_url, head, checks, questions]
 user_field: questions
 mr_fields: [branch, mr_title, mr_description]
 ---
-{#- playbooks R16, R17, D25: implement. The plan's session is resumed; without one, the plan is given here. On GitHub
-    (D32) the MR is the branch's pull request, with `gh pr` in place of `glab mr`; the GitLab text stands unchanged. -#}
+{#- playbooks R16, R17, D25, D38: implement. The plan's session is resumed; without one, the plan is given here. On
+    GitHub (D32) the MR is the branch's pull request, with `gh pr` in place of `glab mr`; the GitLab text stands
+    unchanged. -#}
 {%- set resumed = jobs | selectattr('reported_session_id', 'equalto', job.session_id) | list | length > 0 -%}
 {%- set branch = 'factory/' ~ task.short -%}
 {%- set plan = finished.plan.result if finished.plan else none -%}
@@ -70,7 +71,8 @@ Work through every step; don't end your turn before the last one.
 1. The branch is `{{ branch }}`. Run `git fetch origin`. When `origin/{{ branch }}` exists (an earlier implement
    pushed it), continue it: `git checkout -B {{ branch }} origin/{{ branch }}`, and read what it holds first.
    Otherwise start it from the task's ref: `git checkout -b {{ branch }}`.
-2. Implement each step of the plan, with its tests. Keep to the spec; no change beyond it.
+2. Implement each step of the plan, with its tests. Keep to the spec and build the least that meets it (the workspace
+   file's rule *Build the least that meets the spec*); no change beyond it.
 3. Run the checks the repo's CLAUDE.md names (for example `make check`) while you work, and fix what fails. These runs
    are for you: step 4 records the final ones.
 4. Commit, with messages that say what and why. Then, before the push, run those checks once more, on the final

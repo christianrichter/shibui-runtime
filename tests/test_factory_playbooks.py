@@ -1401,7 +1401,7 @@ KIND_LINES = (
 
 @pytest.mark.parametrize('later', [False, True])
 def test_the_review_defines_the_kinds_and_looks_for_test_gaps(books: dict[str, Playbook], later: bool) -> None:
-    """R16, R17 (review), D35, D37, A4."""
+    """R16, R17 (review), D35, D37, D41, A4."""
     history = sc(books)
     history.add('implement')
     if later:
@@ -1412,31 +1412,69 @@ def test_the_review_defines_the_kinds_and_looks_for_test_gaps(books: dict[str, P
     prompt = job.spec.prompt or ''
     whole = flat(prompt)
     steps = review_steps(prompt)
-    assert list(steps) == [1, 2, 3, 4, 5, 6]
+    assert list(steps) == [1, 2, 3, 4, 5, 6, 7]
     for sentence in TEST_GAPS:
         assert (steps[4].count(sentence), whole.count(sentence)) == (1, 1), sentence
     places = [steps[4].index(s) for s in TEST_GAPS]
     assert places == sorted(places)
     assert "Take its findings from the skill's result" in steps[3]
     assert 'mutation' not in steps[3]
-    assert steps[5].startswith("Sort each finding, the skill's and step 4's:")
-    assert 'as the skill or step 4 gave them' in steps[5]
+    assert steps[6].startswith("Sort each finding, the skill's, step 4's and step 5's:")
+    assert 'as the skill, step 4 or step 5 gave them' in steps[6]
     for line in KIND_LINES:
-        assert (steps[5].count(line), whole.count(line)) == (1, 1), line
-    places = [steps[5].index(line) for line in KIND_LINES]
+        assert (steps[6].count(line), whole.count(line)) == (1, 1), line
+    places = [steps[6].index(line) for line in KIND_LINES]
     assert places == sorted(places)
-    assert steps[5].index(KIND_LINES[-1]) < steps[5].index('Count the findings per kind in `counts`.')
-    assert steps[6].startswith('Return your structured output.')
+    assert steps[6].index(KIND_LINES[-1]) < steps[6].index('Count the findings per kind in `counts`.')
+    assert steps[7].startswith('Return your structured output.')
     intro = flat(prompt.split('\n1. ', 1)[0])
     assert (
         'you change no file but the mutations of step 4, each undone before the next, and you commit nothing and push '
-        "nothing. Work through every step below; don't end your turn before step 6."
+        "nothing. Work through every step below; don't end your turn before step 7."
     ) in intro
     assert 'you change no file, commit nothing' not in whole
     assert '`docs` or `wording`' not in whole
     assert job.spec.tools == REVIEW
     assert (job.spec.model, job.spec.effort) == ('claude-opus-5-5', 'high')
     assert (job.spec.limits.timeout_s, job.spec.limits.max_turns) == (3600, 100)
+
+
+# D41: step 4's rule for code no spec requires, the over-building step (5), and the hardening item of "Not findings"
+UNREQUIRED_SURVIVOR = (
+    "A mutation that survives in code that the task's spec, the repo's specs and its CLAUDE.md don't require is a "
+    'finding of the kind `code`, not `test`, its summary "remove the code: …".'
+)
+OVER_BUILDING_STEP = (
+    "Look for over-building. When `extraction` is `lost`, skip this step. Otherwise read this round's staged diff "
+    "against the task's spec, below, and report as findings of the kind `code`: - a materially simpler design that "
+    "meets the spec, the summary naming it; - code that guards against a case, or does something, that the task's "
+    'spec, the repo\'s specs and its CLAUDE.md don\'t require, the summary saying "remove" or "narrow". A round that '
+    'changes no behaviour reports none.'
+)
+HARDENING = (
+    "- Hardening beyond what the spec requires: a guard, a check or a fallback against a case that the task's spec, "
+    "the repo's specs and its CLAUDE.md don't ask to handle. This item never covers a defect that makes the change "
+    'itself leak a secret, lose data or break existing behaviour.'
+)
+
+
+@pytest.mark.parametrize('later', [False, True])
+def test_the_review_looks_for_over_building(books: dict[str, Playbook], later: bool) -> None:
+    """D41, A4."""
+    history = sc(books)
+    history.add('implement')
+    if later:
+        r1 = history.add('review', result=review_result('1' * 40))
+        history.add('fix', result=fix_result(str(r1.id), [disposition('fix')]))
+    prompt = history.render('review').spec.prompt or ''
+    whole = flat(prompt)
+    steps = review_steps(prompt)
+    assert (steps[4].count(UNREQUIRED_SURVIVOR), whole.count(UNREQUIRED_SURVIVOR)) == (1, 1)
+    assert steps[4].index(TEST_GAPS[10]) < steps[4].index(UNREQUIRED_SURVIVOR) < steps[4].index(TEST_GAPS[11])
+    assert (steps[5], whole.count(OVER_BUILDING_STEP)) == (OVER_BUILDING_STEP, 1)
+    not_findings = flat(prompt.split('## Not findings', 1)[1])
+    assert not_findings.startswith(f" - The decisions in the task's spec, below. {HARDENING} ")
+    assert whole.count(HARDENING) == 1
 
 
 def test_the_review_writes_not_findings_from_finished_jobs_only(books: dict[str, Playbook]) -> None:
@@ -1632,6 +1670,89 @@ def test_the_fix_fixes_only_what_breaks_something_written_down(books: dict[str, 
     schema = books['software-change'].templates['fix'].schema
     evidence = schema['properties']['dispositions']['items']['properties']['evidence']  # type: ignore[index]
     assert evidence['description'].startswith('fix: the reproduction and what changed;')
+
+
+OVER_BUILDING_ITEM = (
+    "the workspace file's rule *Build the least that meets the spec* (code that does something the spec doesn't ask "
+    'for),'
+)
+OVER_BUILDING_SORT = (
+    "A finding that the code does something the spec doesn't ask for, or that a simpler design meets the spec, is "
+    '`fix` when it holds: remove or narrow the code, and add nothing. It is `ask` instead when the removal would leave '
+    'the spec unmet, or when the simpler design departs from the design of the plan Christian approved: say what he '
+    'must decide in `evidence` and in `questions`.'
+)
+
+
+def test_the_fix_removes_over_building_or_asks(books: dict[str, Playbook]) -> None:
+    """D41: the workspace file's rule in D22's list, and the sort of over-building, each once in the `fix` bullet."""
+    history = sc(books)
+    history.add('implement')
+    history.add('review')
+    prompt = flat(history.render('fix').spec.prompt)
+    fix = prompt.split('Reproduce every finding first', 1)[1].split('- `fix`: ', 1)[1].split('- `reject`: ', 1)[0]
+    for text in (OVER_BUILDING_ITEM, OVER_BUILDING_SORT):
+        assert (fix.count(text), prompt.count(text)) == (1, 1), text
+    assert fix.index('says it does') < fix.index(OVER_BUILDING_ITEM) < fix.index('or a text that disagrees')
+
+
+# D40: the previous round's section, the rule's sentences in order
+PREVIOUS_ROUND = '## The previous round'
+CHURN_RULE = (
+    "A `code` or `test` finding of this review on code that round added or changed for the same concern isn't patched "
+    'again.',
+    'Either simplify: sort it `fix`, remove or narrow the mechanism while the spec stays met, and say in `evidence` '
+    'what you removed and which finding above it concerns.',
+    'Or sort it `ask`, and name the simpler alternative in `evidence` and in `questions`.',
+    'Findings of the kinds `docs`, `precision` and `wording` are outside this rule.',
+)
+
+
+@pytest.mark.parametrize('repo', ['runtime', 'shibuihq'])
+def test_a_second_fix_round_shows_the_churn_rule(books: dict[str, Playbook], repo: str) -> None:
+    """D40: the previous round's findings sorted `fix`, and the rule, once, after the review's sorts; a first round
+    and a fix without a review render neither."""
+    cases = prompt_cases(books, repo)
+    prompt = cases['software-change/fix-second-round']
+    assert prompt.count(PREVIOUS_ROUND) == 1
+    assert prompt.index('Set `review` to') < prompt.index(PREVIOUS_ROUND) < prompt.index('## The steps')
+    section = prompt.split(PREVIOUS_ROUND, 1)[1].split('## The steps', 1)[0]
+    assert section.startswith(
+        "\n\nThe previous round's fix sorted these findings `fix` and changed the code for them:\n\n"
+        '- `src/a.py` (code): an off-by-one\n- `tests/test_a.py` (test): a missing test\n\n'
+    )
+    places = [flat(section).index(s) for s in CHURN_RULE]
+    assert places == sorted(places)
+    for sentence in CHURN_RULE:
+        assert flat(prompt).count(sentence) == 1, sentence
+    assert '`src/b.py`' not in prompt  # rejected
+    assert '`src/c.py`' not in prompt  # left
+    for name in ('fix-review-new', 'fix-review-resumed', 'fix-no-review-new', 'fix-no-review-resumed'):
+        other = cases[f'software-change/{name}']
+        assert PREVIOUS_ROUND not in other, name
+        assert CHURN_RULE[0] not in flat(other), name
+
+
+def test_the_previous_round_is_the_newest_fix_with_a_review_that_fixed_something(books: dict[str, Playbook]) -> None:
+    """playbooks D40."""
+    history = sc(books)
+    history.add('implement')
+    r1 = history.add('review', result=review_result('1' * 40))
+    history.add('fix', result=fix_result(str(r1.id), [disposition('reject')]))
+    r2 = history.add('review', result=review_result('2' * 40))
+    assert PREVIOUS_ROUND not in (history.render('fix').spec.prompt or '')
+    history.add('fix', result=fix_result(str(r2.id), [disposition('fix', file='src/d.py')]))
+    no_review = history.render('fix').spec.prompt or ''
+    assert '## No review this round' in no_review
+    assert PREVIOUS_ROUND not in no_review
+    history.add('fix', result=fix_result(''))  # the MR guard's fix, finished without a review
+    r3 = history.add('review', result=review_result('3' * 40))
+    assert '- `src/d.py` (code): an off-by-one' in (history.render('fix').spec.prompt or '')
+    history.add('fix', result=fix_result(str(r3.id), [disposition('fix', file='src/e.py')]))
+    history.add('review', result=review_result('4' * 40))
+    prompt = history.render('fix').spec.prompt or ''
+    assert '- `src/e.py` (code): an off-by-one' in prompt
+    assert 'src/d.py' not in prompt
 
 
 def test_implement_continues_an_existing_factory_branch(books: dict[str, Playbook]) -> None:
@@ -2643,6 +2764,48 @@ def test_shape_and_plan_run_without_tokens(books: dict[str, Playbook]) -> None:
     implement = history.render('implement', trigger='approval')
     assert implement.spec.tools.credentials is True
     assert 'without GitLab or GitHub credentials' not in flat(implement.spec.prompt)
+
+
+POINTER = "(the workspace file's rule *Build the least that meets the spec*)"
+PLAN_STEP_2 = (
+    'Write the plan as steps, in the order they are implemented, for the simplest design that meets the spec (the '
+    "workspace file's rule *Build the least that meets the spec*). Each step names"
+)
+PLAN_DESIGN = (
+    'Write `summary`: the plan for Christian to approve, in prose. It opens with the design: the simplest design that '
+    'meets the spec; the more elaborate alternatives it rejects, each with a reason; and a rough size (the files '
+    "touched, the lines added and removed, roughly). Then the steps in a few lines each, what it doesn't do, the "
+    'risks; your questions last.'
+)
+IMPLEMENT_STEP_2 = (
+    'Implement each step of the plan, with its tests. Keep to the spec and build the least that meets it (the '
+    "workspace file's rule *Build the least that meets the spec*); no change beyond it."
+)
+FIX_STEP_1 = (
+    "Keep to the task's spec and build the least that meets it (the workspace file's rule *Build the least that meets "
+    'the spec*); no change beyond it.'
+)
+
+
+@pytest.mark.parametrize('repo', ['runtime', 'shibuihq'])
+def test_plan_implement_and_fix_point_to_the_rule(books: dict[str, Playbook], repo: str) -> None:
+    """D38, D39: plan's step 2 and its design in step 3, implement's step 2 and fix's step 1, new and resumed (and
+    fix with a review and without), each point to the workspace file's rule once; the old sentence is gone."""
+    cases = prompt_cases(books, repo)
+    for name in ('plan-new', 'plan-resumed'):
+        prompt = cases[f'software-change/{name}'].split(REFERENCE)[0]
+        steps = steps_of(prompt)
+        assert steps[2].startswith(PLAN_STEP_2), name
+        assert flat(prompt).count(POINTER) == 1, name
+        assert (steps[3], flat(prompt).count(PLAN_DESIGN)) == (PLAN_DESIGN, 1), name
+    for name in ('implement-new', 'implement-resumed'):
+        prompt = cases[f'software-change/{name}']
+        assert (steps_of(prompt)[2], flat(prompt).count(POINTER)) == (IMPLEMENT_STEP_2, 1), name
+        assert 'Keep to the spec; no change beyond it' not in flat(prompt), name
+    for name in ('fix-review-new', 'fix-review-resumed', 'fix-no-review-new', 'fix-no-review-resumed'):
+        prompt = cases[f'software-change/{name}']
+        assert (steps_of(prompt)[1].count(FIX_STEP_1), flat(prompt).count(POINTER)) == (1, 1), name
+        assert 'spec; no change beyond it' not in flat(prompt), name
 
 
 # --- A5: the version (R6) ---

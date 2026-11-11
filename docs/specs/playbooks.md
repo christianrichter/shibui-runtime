@@ -1,7 +1,8 @@
 # Playbooks
 
 - **Milestone:** M3, Linear GAM-214; M4 (a task's Linear issue in implement's and fix's prompts, D34,
-  [linear](linear.md) R41, R43, R44); GAM-247 (the review loop's prose stop and test gaps, D35 to D37).
+  [linear](linear.md) R41, R43, R44); GAM-247 (the review loop's prose stop and test gaps, D35 to D37); GAM-253
+  (build the least that meets the spec, D38 to D41).
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `playbooks/<name>/` (the playbooks, built into the image), `src/shibui_runtime/factory/playbooks/` (loading,
   checking and rendering them; used by the orchestrator, the API and `srt replay`),
@@ -178,15 +179,16 @@ The orchestrator's code knows none of them.
     another reason with passing checks leaves the MR as it was (Christian, Nov 4 2026, in !75's review).
 - **D22** A fix round fixes only what breaks something written down (Christian, Nov 4 2026). It reproduces every finding
   first, then sorts it: `fix` when it holds and breaks the task's spec or decisions, a requirement, decision or
-  acceptance item of the repo's specs, the repo's CLAUDE.md, a check, what the MR's own change says it does, or a text
-  that disagrees with the code or the record, with the reproduction and the change as its evidence; `leave` when it
-  holds but breaks nothing written down (an edge case on a path no requirement names, a refactor, a cleanup, a text that
-  could read better, a test that could be stronger); a `wording` finding is `fix` only where the text is false or
-  contradicts the spec. `reject` and `ask` as R17 has them; D13's stop rule and caps stay. Found in tasks 80ce1032 and
-  9605a937 (!74, !75): with `fix` meaning "it holds", neither review loop ended before its caps, since fixing true but
-  minor points added code or prose the next round found new points in, and each review of the same code samples
-  different edge cases. D36 makes a `precision` finding that holds `fix`, and D37 adds the sort of a surviving
-  mutation.
+  acceptance item of the repo's specs, the repo's CLAUDE.md, a check, what the MR's own change says it does, the
+  workspace file's rule *Build the least that meets the spec* (code that does something the spec doesn't ask for,
+  D41), or a text that disagrees with the code or the record, with the reproduction and the change as its evidence;
+  `leave` when it holds but breaks nothing written down (an edge case on a path no requirement names, a refactor, a
+  cleanup, a text that could read better, a test that could be stronger); a `wording` finding is `fix` only where the
+  text is false or contradicts the spec. `reject` and `ask` as R17 has them; D13's stop rule and caps stay. Found in
+  tasks 80ce1032 and 9605a937 (!74, !75): with `fix` meaning "it holds", neither review loop ended before its caps,
+  since fixing true but minor points added code or prose the next round found new points in, and each review of the
+  same code samples different edge cases. D36 makes a `precision` finding that holds `fix`, D37 adds the sort of a
+  surviving mutation, and D41 the workspace file's rule and the sort of over-building.
 - **D23** The front matter's approvals decide when the router asks for one (Christian, Nov 4 2026). R18's rules 2, 3
   and 7 ask for a shape's or a plan's approval only when an approval rule of the front matter names that template as
   its `after`; without one, rule 2 starts the plan, rule 3 the implement, and rule 7 asks what remains. A variant
@@ -468,10 +470,10 @@ The orchestrator's code knows none of them.
     enforce.
   - `docs` keeps its name, narrowed: a text (a spec, CLAUDE.md, a README, a docstring, a comment, the MR's
     description) that disagrees with the code or the record, or states something false.
-  - review's sort (step 5) defines each kind in one line, where it only listed them: `code`, the code does something
-    wrong, or something the spec doesn't ask for; `test`, a test is missing or wrong, or a change to the code would
-    pass every test (D37); `docs`, as above; `precision`, a text that is true but could be said more exactly;
-    `wording`, how a text reads (a typo, grammar, phrasing), its meaning unchanged.
+  - review's sort (step 5; step 6 since D41) defines each kind in one line, where it only listed them: `code`, the
+    code does something wrong, or something the spec doesn't ask for; `test`, a test is missing or wrong, or a change
+    to the code would pass every test (D37); `docs`, as above; `precision`, a text that is true but could be said more
+    exactly; `wording`, how a text reads (a typo, grammar, phrasing), its meaning unchanged.
   - fix keeps the review's kind. The one exception: when its reproduction shows that a `precision` or `wording` finding
     is a contradiction, it raises the kind to `docs` and says so in `evidence`. It never lowers a kind, so a
     relabelling can't end the loop (D36).
@@ -503,8 +505,8 @@ The orchestrator's code knows none of them.
   Nov 10 2026). Found in task 1da9f90d: replacing `strip(_OWS)` with a plain `strip()` in the API's token check passes
   every test, and none of its five review rounds found it.
   - Where: a step of the review job itself, step 4, in every round (`high` and `medium`, D31), after the skill's
-    findings are taken (step 3) and before the sort (step 5). It is not part of the skill's arguments: the rendered
-    prompt holds it and the tests check it, while the skill's recipe is Claude Code's.
+    findings are taken (step 3) and before the sort (step 5; step 6 since D41). It is not part of the skill's
+    arguments: the rendered prompt holds it and the tests check it, while the skill's recipe is Claude Code's.
   - What: for each behaviour the round's staged diff changes, a change to the code that the tests wouldn't catch: a
     changed operator or constant, a dropped branch or call, `strip(_OWS)` to `strip()`. A round that changes no
     behaviour (docs or tests only) names none.
@@ -539,6 +541,66 @@ The orchestrator's code knows none of them.
     refused, and the round runs fewer. The restore, `git checkout -- <file>`, holds `git`, so for a file whose path
     holds `commit` or `push` the rules `*git*commit*` and `*git*push*` refuse it while the mutation's own command
     passes, and the file would stay mutated: step 4 mutates no such file (found in !106's review).
+- **D38** plan, implement and fix point to the workspace file's rule *Build the least that meets the spec*
+  ([worker](worker.md) D27) (the rule's home Christian's, Nov 11 2026; the pointers proposed with GAM-253's spec;
+  Christian, Nov 11 2026). Found in task 968b6cf0 (M5's manifests, $42.64): implement built more than [k8s](k8s.md) R9
+  asked, and four fix rounds patched that one module until review's limit, each round's mutations asking for more
+  tests and more code; the follow-up task dd22a45e deleted the mechanism.
+  - Each names the rule by its title, "(the workspace file's rule *Build the least that meets the spec*)", and none
+    restates it: plan's step 2 asks for the simplest design that meets the spec; implement's step 2 says to keep to
+    the spec and build the least that meets it; fix's step 1 says the same of the task's spec, with a review and
+    without one. shape's, review's and report's prompts don't name it.
+  - A job whose spec carries no `workspace` doesn't read the rule ([worker](worker.md) D27): accepted, and no prompt
+    carries a copy.
+  - The lighter playbook's templates, when they come, take D38 to D41 too (Christian, Nov 11 2026).
+- **D39** The plan names its design, so that Christian sees it where changing it costs least (Christian, Nov 11 2026;
+  the form proposed with GAM-253's spec; Christian, Nov 11 2026). plan's step 3 says that `summary` opens with the
+  design: the simplest design that meets the spec; the more elaborate alternatives it rejects, each with a reason;
+  and a rough size (the files touched, the lines added and removed, roughly). The steps, what it doesn't do, the risks
+  and the questions follow, as before. The step stands in "The steps", which the new and resumed prompts share, so a
+  revised plan returns its design again. No schema field: `plan.schema.json` stays as it is, and implement's prompt
+  without the plan's session, which renders `summary`, receives the design.
+- **D40** A fix doesn't patch again what the previous round patched for the same concern (Christian, Nov 11 2026: the
+  trigger is the same concern in two consecutive rounds; the mechanics proposed with GAM-253's spec; Christian, Nov 11
+  2026). Found in task 968b6cf0, whose fix rounds hid kubectl's values in its errors, then their encodings, then built
+  an allowlist.
+  - The previous round is the newest finished `fix` whose `review` isn't empty. When this fix has a review and that
+    round sorted a finding `fix`, the prompt shows "## The previous round" after the sorts: those findings (file, kind,
+    finding), none sorted `reject`, `leave` or `ask`, and the rule. Without a review, without a previous round, or
+    after a round that sorted nothing `fix`, nothing renders (the last case decided in the plan Christian approved,
+    Nov 11 2026).
+  - The rule: a `code` or `test` finding on code the previous round added or changed for the same concern isn't
+    patched again. fix simplifies it (sorts it `fix`, removes or narrows the mechanism while the spec stays met, and
+    says in `evidence` what it removed and which earlier finding it concerns), or sorts it `ask`, naming the simpler
+    alternative in `evidence` and in `questions`. `docs`, `precision` and `wording` findings are outside the rule: D36
+    ends a prose round, and a contradiction is still fixed.
+  - No new disposition or outcome: `ask` already makes the router ask Christian (R18), before review's limit.
+- **D41** review looks for over-building, and fix removes it (Christian, Nov 11 2026: review checks for over-building
+  and stops asking for hardening the spec doesn't require, and a test gap in code the spec doesn't require becomes
+  "remove the code"; the placement, the item's limit and fix's sort proposed with GAM-253's spec; Christian, Nov 11
+  2026).
+  - Step 4 (D37): a surviving mutation in code that the task's spec, the repo's specs and its CLAUDE.md don't require
+    is a `code` finding, its summary "remove the code: …", not a `test` finding.
+  - Step 5, new, in every round (`high` and `medium`), skipped when `extraction` is `lost` as step 4 is: the job reads
+    the round's staged diff against the task's spec and reports as `code` findings a materially simpler design that
+    meets the spec, the summary naming it, and code that guards against a case, or does something, that the task's
+    spec, the repo's specs and its CLAUDE.md don't require, the summary saying "remove" or "narrow"; a round that
+    changes no behaviour reports none. It is a step of the review job, not part of the skill's arguments: the skill
+    runs as a subagent without the task's spec, and the rendered step can be tested. Its findings go through the same
+    sort and "Not findings".
+  - The sort becomes step 6 and the return step 7, and the intro ends the turn at step 7. Step 4 keeps its number, so
+    "the mutations of step 4" and D37 stay true.
+  - "Not findings" gains one static item, right after the spec's decisions, in every round: hardening beyond what the
+    spec requires, a guard, a check or a fallback against a case that the task's spec, the repo's specs and its
+    CLAUDE.md don't ask to handle. It never covers a defect that makes the change itself leak a secret, lose data or
+    break existing behaviour, and its text says so.
+  - fix: D22's `fix` list gains the workspace file's rule (code that does something the spec doesn't ask for). An
+    over-building finding that holds is `fix`: the code is removed or narrowed, and nothing is added. It is `ask` when
+    the removal would leave the spec unmet, or when the simpler design departs from the design of the plan Christian
+    approved; `evidence` and `questions` say what he must decide.
+  - D37's sort of a surviving mutation stays; its `leave` now covers only behaviour the change needs but no spec
+    states, since step 4 reports code no spec requires as `code`.
+  - The review's tools, deny list, model, effort and limits stay as R16 has them.
 
 ## Requirements
 
@@ -775,13 +837,15 @@ The orchestrator's code knows none of them.
     (D18), Christian's newest `reply`, the whole plan revised to it and returned again (`steps`, `summary`,
     `questions`, not a diff), re-reading only what the answer touches, and, when the job whose session it resumes
     failed, its `failure_reason` and to finish the plan; then, both, read the repo; the steps, each with its files,
-    its tests and its proof; `summary` is the plan for Christian to approve, in prose, with the questions last. A
-    resumed prompt ends with a reference section, its heading saying it is for a session that doesn't already hold
-    them (a retry in a new session): the spec, and the newest finished plan's `summary` and steps (`what`, `files`,
+    its tests and its proof, for the simplest design that meets the spec, with the pointer to the workspace file's
+    rule (D38); `summary` is the plan for Christian to approve, in prose, opening with the design, the alternatives it
+    rejects and a rough size (D39), with the questions last. A resumed prompt ends with a reference section, its
+    heading saying it is for a session that doesn't already hold them (a retry in a new session): the spec, and the newest finished plan's `summary` and steps (`what`, `files`,
     `tests`, `proof`), or the spec alone when no plan finished.
   - `implement`: the spec and the plan (resumed); a branch `factory/{{ task.short }}` from the task's ref, or, when
-    `origin/factory/{{ task.short }}` exists (an earlier implement pushed), that branch continued; the code, the tests
-    and the checks the repo's CLAUDE.md names, recorded in `checks` as D21 says; push; an MR with the forge's command
+    `origin/factory/{{ task.short }}` exists (an earlier implement pushed), that branch continued; the code and the
+    tests, kept to the spec and the least that meets it, with the pointer to the workspace file's rule (D38), and the
+    checks the repo's CLAUDE.md names, recorded in `checks` as D21 says; push; an MR with the forge's command
     (`glab mr create`, on GitHub `gh pr create`, D32), its title a plain imperative and its title, description and
     branch naming no Linear issue (the MR guard), or, for a task with one (D34), its title and description none but the
     task's own, its branch and commits none, and its description ending with the line `Closes <the issue>`, on both
@@ -847,23 +911,29 @@ The orchestrator's code knows none of them.
     `push` (its restore would be refused); at most 3 run, where a run is cheap, one at a time, each applied with Bash,
     the covering tests run alone (for runtime `uv run pytest <files>`), the file restored with `git checkout --
     <file>`, and `git diff --stat` empty before the next and before returning; each run recorded in `mutations`; a
-    survivor a `test` finding at the mutated line, a caught one (a covering test failed) none, whatever was skipped
-    beside it, a run in which no covering test failed while some were skipped left out of `mutations` and taken as
-    not run, and a gap not run a finding only when a search of the tests shows that none reaches the changed line, its
-    summary saying it was not run; (5) each finding,
-    the skill's and step 4's, that matches an item of "Not findings" into `suppressed`, with the item, and
-    every other into `findings` with its kind, the five kinds defined there one line each (D35); `counts` per kind.
-    "Not findings", rendered: the
-    spec's decisions, every finding an earlier finished `fix` sorted `reject` (with its evidence) or `leave`, and every
-    finding an earlier finished review put in `suppressed`; failed jobs, whose `result` is empty, are passed over.
+    survivor a `test` finding at the mutated line, or a `code` finding "remove the code: …" in code no spec requires
+    (D41), a caught one (a covering test failed) none, whatever was skipped beside it, a run in which no covering test
+    failed while some were skipped left out of `mutations` and taken as not run, and a gap not run a finding only when
+    a search of the tests shows that none reaches the changed line, its summary saying it was not run; (5)
+    over-building (D41), skipped when `extraction` is `lost`: the staged diff read against the task's spec, a
+    materially simpler design that meets it and code that guards against a case, or does something, no spec requires
+    each a `code` finding, none for a round that changes no behaviour; (6) each finding, the skill's, step 4's and
+    step 5's, that matches an item of "Not findings" into `suppressed`, with the item, and every other into
+    `findings` with its kind, the five kinds defined there one line each (D35); `counts` per kind; (7) the result, the
+    intro ending the turn there. "Not findings", rendered: the spec's decisions, the hardening item with its limit
+    (D41), every finding an earlier finished `fix` sorted `reject` (with its evidence) or `leave`, and every finding
+    an earlier finished review put in `suppressed`; failed jobs, whose `result` is empty, are passed over.
   - `fix` (resumed): its review's findings (R16), or, without one, only the router's notes; each finding reproduced
     first, then sorted as D22 says: `fix` with its reproduction and what changed as the evidence (a `precision` finding
     that holds, the text made exact and nothing else, D36; a surviving mutation of a behaviour the spec, the repo's
-    specs or the MR's own change states, with the test that kills it and the mutation's run before and after, D37),
-    `reject` with its evidence (a test, a command and its output), `leave` (a follow-up, which doesn't keep the loop
-    going; a surviving mutation of any other behaviour), or `ask`; each disposition's `kind` the review's, raised to
-    `docs` with a word in `evidence` when the reproduction shows a `precision` or `wording` finding is a contradiction,
-    never lowered (D35); one
+    specs or the MR's own change states, with the test that kills it and the mutation's run before and after, D37;
+    over-building, the workspace file's rule in D22's list, removed or narrowed with nothing added, or `ask` when the
+    removal would leave the spec unmet or the simpler design departs from the approved plan's, D41), `reject` with its
+    evidence (a test, a command and its output), `leave` (a follow-up, which doesn't keep the loop going; a surviving
+    mutation of any other behaviour), or `ask`; each disposition's `kind` the review's, raised to `docs` with a word in
+    `evidence` when the reproduction shows a `precision` or `wording` finding is a contradiction, never lowered (D35);
+    after the sorts, when the previous round sorted findings `fix`, those findings and the rule of D40; the changes
+    kept to the task's spec and the least that meets it, with the pointer to the workspace file's rule (D38); one
     commit for the round, pushed to `factory/{{ task.short }}`; the checks again, recorded as D21 says; the MR's title
     and description as they stand afterwards, naming no Linear issue, or, for a task with one (D34), none but the task's
     own, the description still ending with the line `Closes <the issue>` after the update keeps it current, on both
@@ -1080,13 +1150,26 @@ Offline, in CI:
   `commit` or `push`, the cap of 3, the narrowed test run, `git checkout -- <file>`, `git diff --stat` empty,
   `mutations`, a survivor a `test` finding, a caught one (a covering test failed) none, whatever was skipped beside
   it, a run with skipped covering tests and none failed taken as not run, the condition for a gap not run); the five
-  kinds' definitions once, in the sort (step 5), in order; the intro allowing only those mutations and ending the
-  turn at step 6; R16's tools, model, effort and limits. The rendered fix prompt holds the `precision` sort and the
+  kinds' definitions once, in the sort (step 6 since D41), in order; the intro allowing only those mutations and
+  ending the turn at step 7 (D41); R16's tools, model, effort and limits. The rendered fix prompt holds the `precision`
+  sort and the
   surviving-mutation sort in its `fix` bullet, after D22's `wording` sentence, and the kind rule after the four
   sorts, each once. Rule 6: `lost` first, then `counts` all 0 to `start_job report` whatever the `extraction`, then
   `start_job fix`; after a fix, `nothing_to_fix` or `prose_only` to `start_job report`; no `wording_only` in the
   prose. report renders a round with a `precision` finding, and an older result without `counts.precision` or
-  `mutations` with 0 precision, its counts line naming the five kinds.
+  `mutations` with 0 precision, its counts line naming the five kinds. D38 to D41: the workspace file holds the
+  rule's title and its three sentences once each ([worker](worker.md) R23's test); plan's rendered prompt, new and
+  resumed, holds the pointer once, in step 2, and the design sentence once, in step 3; implement's, new and resumed,
+  the pointer once, in step 2, and its old sentence no more; fix's, on its four paths, the pointer once, in step 1.
+  `tests/factory_prompts.py`'s second fix round (implement, review, a fix that sorts a `code` and a `test` finding
+  `fix` and others `reject` and `leave`, review, then fix) renders, after the sorts, the previous round's fixed
+  findings (file, kind, finding) and not the others, and the rule once, its sentences in order (`code` and `test`,
+  simplify with `evidence`, or `ask` naming the alternative, the kinds outside it); a first round, a fix without a
+  review, and a fix after a round that sorted nothing `fix` render neither; a third round lists only the second's
+  fixes. fix's `fix` bullet holds the workspace file's rule in D22's list and the sort of over-building once each.
+  The rendered review prompt, round 1 and a later round: step 4's rule for code no spec requires once, after the
+  survivor sentence; the over-building step once, as step 5, with its skip on `lost`; the sort as step 6 and the
+  return as step 7; the hardening item once, right after the spec's decisions, with its limit.
 - **A5** The version (R6) changes when a file changes and not otherwise.
 - **A6** `task_template` (R4, R5): the `job` playbook loads without a schema file; a second template, a schema file or a
   `router_fields` in such a playbook is refused; a later job's prompt is the newest reply's text, unrendered (a reply
