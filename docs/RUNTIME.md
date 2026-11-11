@@ -250,27 +250,29 @@ A new `FACTORY_API_TOKEN` needs only the last two; `srt` and the TUI read it fro
 
 ### The first deploy
 
-By hand, in this order (k8s R14, D21, D26); x500 starts on an empty record, and nothing moves from tp2:
+By hand, in this order (k8s R14, D21, D26); x500 starts on an empty record, and nothing moves from tp2. CI has
+applied the manifests on every merge since before it ("K8S_CONFIG", below): the workloads exist, on empty volumes, and
+wait for the Secrets, and each master pipeline's `deploy-k8s` fails at its rollout wait until this is done.
 
-1. Before: the steps above; then `make -C k8s secrets env=x500`; and the image of master's head in the registry
-   (master's pipeline pushed it). `K8S_CONFIG` isn't set yet, so no merge deploys meanwhile.
+1. Before: the steps above, and the image of master's head in the registry (master's pipeline pushed it). No Secrets
+   yet: they start the applied workloads, `linear` among them.
 2. On tp2: the factory stopped (`docker compose -f docker/docker-compose.yml stop`) and its Funnel off for
    `/hooks/linear` (`sudo tailscale funnel --set-path /hooks/linear off`; `tailscale funnel status` no longer lists
-   it). From here to step 5's mention, nobody writes in Linear's agent sessions.
-3. From a checkout of master's head on tp2: `make -C k8s apply env=x500`, on empty volumes: the migrations make the
+   it). From here to step 6's mention, nobody writes in Linear's agent sessions.
+3. `make -C k8s secrets env=x500` ("The Secrets", above), only now, with tp2's factory stopped: the pods start.
+4. From a checkout of master's head on tp2: `make -C k8s apply env=x500`, on empty volumes: the migrations make the
    tables (store R4), and the adapter records its first start (linear R37). `kubectl --context microk8s -n factory get
    pods` shows every pod ready; one that couldn't reach Postgres or the broker at its start has restarted meanwhile
-   (R3's start order).
-4. `FACTORY_API_URL=https://factory-api.tail464dff.ts.net srt tasks` on tp2 answers, with no task. Then the probe of
+   (R3's start order). A singleton still unready after the rollout: "Deploying", below.
+5. `FACTORY_API_URL=https://factory-api.tail464dff.ts.net srt tasks` on tp2 answers, with no task. Then the probe of
    the hook's name from outside the tailnet: an unsigned delivery (M4's `deliver.py`) to
    `https://factory-hooks.tail464dff.ts.net/hooks/linear`, repeated until it gets 401. The first connection to the name
    provisions its certificate, before any delivery of Linear's, and can be slow (k8s O5: how long it took goes here
    after the first deploy).
-5. In Linear: the Factory app's webhook URL changed to `https://factory-hooks.tail464dff.ts.net/hooks/linear`, and
+6. In Linear: the Factory app's webhook URL changed to `https://factory-hooks.tail464dff.ts.net/hooks/linear`, and
    saved. If saving gave it a new signing secret: into `.env.linear`, `make -C k8s secrets env=x500`, `kubectl
    --context microk8s -n factory rollout restart statefulset/linear`. Then a mention on a test issue arrives as a prompt
    `came_by` `webhook` and starts a task on x500.
-6. `K8S_CONFIG` set in GitLab by Christian (below); from the next merge on, CI deploys.
 
 ### Deploying
 
@@ -301,12 +303,13 @@ By hand, in this order (k8s R14, D21, D26); x500 starts on an empty record, and 
 
 ### K8S_CONFIG
 
-The kubeconfig CI's `.common` writes to `/kubeconfig` (R5). It can do anything in the cluster, so Christian makes it and
-sets it in GitLab's settings (CI/CD, Variables) by hand, at the end of the first deploy, outside any Claude Code session
-and never through `glab` or a command whose output a session would hold: type Variable, masked, protected (only a
-protected branch's pipeline gets it, and a branch a job pushes doesn't), its value the kubeconfig in base64 on one line
-(`base64 -w0`). The project's setting "Prevent outdated deployment jobs" (CI/CD, General pipelines) is on, so that
-GitLab skips an older pipeline's deploy after a newer one's. Until `K8S_CONFIG` is set, no pipeline has `deploy-k8s`.
+The kubeconfig CI's `.common` writes to `/kubeconfig` (R5), its value the kubeconfig in base64 on one line
+(`base64 -w0`). It is the GitLab group `stock2market`'s variable, set for gamble2sql's k8s deploy and neither
+protected nor masked, so every pipeline of the group's projects has it, a branch's included (k8s R17), and every
+master pipeline of runtime has `deploy-k8s` (Christian, Nov 11 2026: it stays). It can do anything in the cluster:
+Christian manages it in the group's settings (CI/CD, Variables) by hand, outside any Claude Code session and never
+through `glab` or a command whose output a session would hold. The project's setting "Prevent outdated deployment
+jobs" (CI/CD, General pipelines) is on, so that GitLab skips an older pipeline's deploy after a newer one's.
 
 ### Operating
 
@@ -335,8 +338,9 @@ authorization allows everything (k8s D1). It holds no ServiceAccount token, so t
 keep it from the factory: the API's token and Postgres's password, which no job gets; the broker's workers' account and
 its permissions (contracts R5a); Linear's signature on every delivery (linear R4); the operator's keys in the namespace
 `tailscale`. Accepted as well (k8s R17, D25): CI, where every branch a job pushes runs on x500's runner with its Docker
-socket; every other pod's token that can do anything; the registry, where a job can push and delete, the factory's
-tags included; RabbitMQ's metrics on 15692 and other running jobs' open ports.
+socket and with `K8S_CONFIG`, which a branch's CI can print into a log the job reads; every other pod's token that can
+do anything; the registry, where a job can push and delete, the factory's tags included; RabbitMQ's metrics on 15692
+and other running jobs' open ports.
 
 ## Build
 
