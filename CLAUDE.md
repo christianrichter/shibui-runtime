@@ -77,7 +77,8 @@ tests/                       test_factory_*.py and their helpers: factory_fakes.
                              factory_world.py (the orchestrator's world), factory_http.py and factory_api_server.py
                              (the API served), factory_samples.py, factory_prompts.py (every rendered prompt's case),
                              factory_linear.py and factory_linear_server.py (a fake Linear, the service served),
-                             factory_pg.py (the record suites' Postgres), fixtures/factory/
+                             factory_pg.py (the record suites' Postgres), factory_starter.py (the starter's fake
+                             Docker, stub kubectl and harness), fixtures/factory/
 playbooks/                   question, job, software-change, test-flow, test-guards (playbooks.md)
 docker/                      docker-compose.yml (the factory), mcp-servers.json (worker D15), claude.json (the
                              onboarding state), settings.json (worker D16), workspace.md (above every job's repo, R31)
