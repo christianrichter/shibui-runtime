@@ -209,10 +209,10 @@ kind of work (a backfill, a QA run) is a new folder, not new code.
 - **Jobs are not sandboxed.** A job gets git's tokens (shape, plan and review don't) and `.env.docker`'s other secrets
   (worker D22), and it can read the worker's own credentials (worker D18). On Compose its container reaches the broker,
   with an account that can't touch the commands, and other running jobs, and nothing else of the factory, but it does
-  reach the internet, the LAN and the tailnet (contracts R5a, worker D25). On x500 its pod reaches every pod and
-  Service of the cluster, and credentials keep it from the factory: the API's token, Postgres's password, the broker's
-  accounts, Linear's signature, and no ServiceAccount token in its pod (k8s R17). These are deferred with the other
-  security items.
+  reach the internet, the LAN and the tailnet (contracts R5a, worker D25). On x500 its pod reaches every pod and Service
+  of the cluster, besides the internet, the LAN and the tailnet, and credentials keep it from the factory: the
+  API's token, Postgres's password, the broker's accounts, Linear's signature, and no ServiceAccount token in its pod
+  (k8s R17). These are deferred with the other security items.
 - **The router can't change a template's session mode, tools or model, and can't skip a gate.** It picks only which
   ended job an `ask` forks. Code enforces the rest.
 - **The factory never merges or approves an MR.** The review job runs without the GitLab and GitHub tokens (worker

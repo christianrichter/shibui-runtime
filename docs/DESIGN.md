@@ -1,8 +1,8 @@
 # Software factory design
 
-The rebuild of runtime, written Nov 1 2026. What exists: the worker; the API, Postgres, the starter and the clients;
-the orchestrator with the router, the guards and the playbooks; the Linear adapter. "Milestones" has each milestone's
-state and what is planned, [specs/README.md](specs/README.md) each spec's status.
+The rebuild of runtime, written Nov 1 2026. What exists: the worker; the API, Postgres, the starter and the clients; the
+orchestrator with the router, the guards and the playbooks; the Linear adapter; the factory on x500's k8s cluster.
+"Milestones" has each milestone's state and what is planned, [specs/README.md](specs/README.md) each spec's status.
 [OVERVIEW.md](OVERVIEW.md) is a shorter map of what is built; [HISTORY.md](HISTORY.md) has the old pipeline this
 replaces and how each milestone was built.
 
@@ -423,7 +423,7 @@ the path `/hooks/linear` only, to the service `linear`. The API stays off the in
 - **Compose** (built): `rabbitmq`, `postgres`, `api`, `orchestrator`, the starter and `rabbitscout` (a queue UI); the
   starter runs one `factory-worker` container per waiting job. From M4 also `linear`, the Funnel's one target. The
   factory's services and its workers run one image, `shibui-runtime`. S3 is AWS's.
-- **x500** (M5, [specs/k8s.md](specs/k8s.md)): microk8s in three VMs, its configuration as it is (flannel, which
+- **x500** (built, M5, [specs/k8s.md](specs/k8s.md)): microk8s in three VMs, its configuration as it is (flannel, which
   enforces no NetworkPolicy; RBAC off). One replica of each: the API as a Deployment; the orchestrator, the `linear`
   service and the starter as StatefulSets, so that two of one never run at once; Postgres and RabbitMQ as StatefulSets
   with their volumes; the starter creates a Job per worker; the Tailscale Kubernetes operator for the Funnel Ingress of
@@ -451,8 +451,8 @@ the path `/hooks/linear` only, to the service `linear`. The API stays off the in
   the broker's accounts, Linear's signature, and no ServiceAccount token in any
   pod of the factory but the starter's. Every other pod of the cluster holds a token that can do anything, so a flaw in
   an add-on a job can reach would give it the cluster (Christian, Nov 9 2026: "it's just me on a local LAN";
-  [specs/k8s.md](specs/k8s.md) D1, R17). On both it reaches the internet and the LAN, and the tailnet from tp2 (on k8s
-  open, [specs/k8s.md](specs/k8s.md) O4): accepted.
+  [specs/k8s.md](specs/k8s.md) D1, R17). On both it reaches the internet, the LAN and the tailnet (on k8s through
+  x500's NAT, [specs/k8s.md](specs/k8s.md) O4): accepted.
 - Transcripts and artifacts are private, encrypted and expire.
 - The broker, the database and the API are never reachable from the internet; only `/hooks/linear` of the `linear`
   service is, through Funnel, and only signed, fresh deliveries get past it. That service alone holds the Linear
@@ -467,12 +467,11 @@ the path `/hooks/linear` only, to the service `linear`. The API stays off the in
 | M2 | The API, Postgres, the four RabbitMQ parts, the starter and SSE; a minimal orchestrator (a command starts one job, results and leases are kept); `srt` and the TUI over HTTP; one `claude` job kind | Two clients stream the same job independently | built, Nov 2 2026 |
 | M3 | The full orchestrator: the router, the guards and the `software-change` playbook | A task on runtime itself goes from spec to MR through the review loop, with the approval step on | built, Nov 3 2026 |
 | M4 | The Linear adapter, with the Funnel route | A Linear issue goes through shape, questions and answers in its agent session, to an MR whose merge closes it | built, Nov 9 2026 |
-| M5 | x500: the factory on k8s beside Compose, the API's token, Postgres's password | A software-change task runs on the cluster as on Compose, a pod killed in a job is found by its lease, and from the internet only `/hooks/linear` answers ([specs/k8s.md](specs/k8s.md)) | planned, spec drafted Nov 9 2026 |
+| M5 | x500: the factory on k8s beside Compose, the API's token, Postgres's password | A software-change task runs on the cluster as on Compose, a pod killed in a job is found by its lease, and from the internet only `/hooks/linear` answers ([specs/k8s.md](specs/k8s.md)) | built, Nov 11 2026 |
 | M6 | gamble's balance-sheet work: the data as services, the lock, the 5950x pool, gamble's `.factory/` | One balance-sheet MR goes through the factory with every approval step on | planned |
 
 ## Open decisions
 
-- **A stream client whose host vanishes** (once a stream client runs off the API's host): whether the API needs a send
-  timeout or TCP keepalive on its streams, or R18 a weaker bound, for a client host that vanishes without closing its
-  connection ([specs/api.md](specs/api.md) O1). Found in M2's runs, Nov 2 2026; M5 checks it
-  ([specs/k8s.md](specs/k8s.md) O2).
+- **A stream client whose host vanishes** without closing its connection (found in M2's runs, Nov 2 2026): answered in
+  M5 ([specs/k8s.md](specs/k8s.md) O2); settled once Christian approves [specs/api.md](specs/api.md) D18, proposed
+  with the MR that marks M5 built.

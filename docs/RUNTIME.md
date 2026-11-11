@@ -259,19 +259,21 @@ wait for the Secrets, and each master pipeline's `deploy-k8s` fails at its rollo
 2. On tp2: the factory stopped (`docker compose -f docker/docker-compose.yml stop`) and its Funnel off for
    `/hooks/linear` (`sudo tailscale funnel --set-path /hooks/linear off`; `tailscale funnel status` no longer lists
    it). From here to step 6's mention, nobody writes in Linear's agent sessions.
-3. `make -C k8s secrets env=x500` ("The Secrets", above), only now, with tp2's factory stopped: the pods start. On
-   this first run all four Secrets are new, so it reports each as changed, with its restart and, for `factory-env`, the
+3. `make -C k8s secrets env=x500` ("The Secrets", above), only now, with tp2's factory stopped: the pods start. On this
+   first run all four Secrets are new, so it reports each as changed, with its restart and, for `factory-env`, the
    password step. None of that applies yet: no pod has started and the volumes are empty, so the pods that waited for
-   the Secrets start by themselves.
-4. From a checkout of master's head on tp2: `make -C k8s apply env=x500`, on empty volumes: the migrations make the
-   tables (store R4), and the adapter records its first start (linear R37). `kubectl --context microk8s -n factory get
-   pods` shows every pod ready; one that couldn't reach Postgres or the broker at its start has restarted meanwhile
-   (R3's start order). A singleton still unready after the rollout: "Deploying", below.
-5. `FACTORY_API_URL=https://factory-api.tail464dff.ts.net srt tasks` on tp2 answers, with no task. Then the probe of
-   the hook's name from outside the tailnet: an unsigned delivery (M4's `deliver.py`) to
-   `https://factory-hooks.tail464dff.ts.net/hooks/linear`, repeated until it gets 401. The first connection to the name
-   provisions its certificate, before any delivery of Linear's, and can be slow (k8s O5: how long it took goes here
-   after the first deploy).
+   the Secrets start by themselves. The migrations make the tables (store R4), and the adapter records its first start
+   (linear R37). `kubectl --context microk8s -n factory get pods` shows every pod ready; one that couldn't reach
+   Postgres or the broker at its start has restarted meanwhile (R3's start order).
+4. From a checkout of master's head on tp2: `make -C k8s apply env=x500`, which replaces no pod when CI's last deploy
+   was that commit (`postgres` and `rabbitmq` may show `configured`, a change of metadata only); the rollout finishes.
+5. `FACTORY_API_URL=https://factory-api.tail464dff.ts.net srt tasks` on tp2 answers, with no task. Then the probe of the
+   hook's name from outside the tailnet: an unsigned delivery (M4's `deliver.py`) to
+   `https://factory-hooks.tail464dff.ts.net/hooks/linear`, repeated until it gets 401, so that the name answers with its
+   certificate before any delivery of Linear's. A name's first connection can provision its certificate and be slow (k8s
+   O5). On Nov 11 2026 the hook's name answered its first connection in 0.48 seconds, its certificate likely fetched
+   when its proxy started (not verified), and the probe got its 401 at its first try; the API's name's first connection
+   took 6.2 seconds, all of it the TLS handshake.
 6. In Linear: the Factory app's webhook URL changed to `https://factory-hooks.tail464dff.ts.net/hooks/linear`, and
    saved. If saving gave it a new signing secret: into `.env.linear`, `make -C k8s secrets env=x500`, `kubectl
    --context microk8s -n factory rollout restart statefulset/linear`. Then a mention on a test issue arrives as a prompt
@@ -289,17 +291,19 @@ wait for the Secrets, and each master pipeline's `deploy-k8s` fails at its rollo
   can give 9 digits where CI's shallow clone gave 8, and then `version=<the tag the pipeline's upload pushed>` names it.
   The overlay's `kustomization.yaml` is put back as committed, whatever failed. `K8S_CONTEXT` (default `microk8s`)
   names the context.
-- **Going back** to an earlier commit is `apply` in a worktree of that commit, but not across a migration: a component
-  refuses to start on a record that holds a migration its code doesn't know (store R3), so past one the way is forward,
-  a new merge. A commit whose image x500's weekly cleanup removed is pushed again by retrying its pipeline's `build` and
-  `upload` jobs.
+- **Going back** to an earlier commit is `apply` in a worktree of that commit, or a retry of that commit's pipeline's
+  `deploy-k8s` in GitLab, which runs as a rollback (R5; shown on Nov 11 2026), but neither across a migration: a
+  component refuses to start on a record that holds a migration its code doesn't know (store R3), so past one the way
+  is forward, a new merge. Retrying the newest pipeline's `deploy-k8s` brings master's head back. A commit whose image
+  x500's weekly cleanup removed is pushed again by retrying its pipeline's `build` and `upload` jobs.
 - **What an apply leaves:** it prunes nothing, so an object a commit removes is deleted by hand, as the MR that removes
   it says. A field the manifests set and that was changed by hand (`kubectl set env`, `kubectl edit`) goes back to the
   manifest's; a field they don't set, such as a variable added by hand, stays until it is removed by hand (`kubectl set
   env statefulset/<name> NAME-`).
-- **A singleton still unready after an apply** (`orchestrator`, `linear`, `starter`): `kubectl --context microk8s -n
-  factory delete pod <name>-0`, so that it takes the new template, until k8s O8 shows whether k8s replaces it by itself;
-  the rollout check fails the job meanwhile.
+- **A singleton crashing at its start** (`orchestrator`, `linear`, `starter`): k8s replaces its pod by itself once the
+  apply mends its template, within seconds (k8s O8, D23), so nothing is deleted by hand. `linear` running but still
+  unready when the apply's rollout wait fails (not tried): `kubectl --context microk8s -n factory delete pod linear-0`,
+  so that it starts again on the current template.
 - **While jobs run** (R12): running workers keep their image to the end, and the next ones take the new starter's
   (D10); a restarted starter takes over the running workers, a restarted orchestrator gives every running job a fresh
   lease. The starter reads the worker's template at its start (starter R12), and every deploy restarts it.
@@ -325,7 +329,9 @@ protected nor masked, so every pipeline of the group's projects has it, a branch
 master pipeline of runtime has `deploy-k8s` (Christian, Nov 11 2026: it stays). It can do anything in the cluster:
 Christian manages it in the group's settings (CI/CD, Variables) by hand, outside any Claude Code session and never
 through `glab` or a command whose output a session would hold. The project's setting "Prevent outdated deployment
-jobs" (CI/CD, General pipelines) is on, so that GitLab skips an older pipeline's deploy after a newer one's.
+jobs" (CI/CD, General pipelines) is on, so that GitLab skips an older pipeline's deploy after a newer one's, and so is
+"Allow job retries for rollback deployments", so that a retry by hand of an older pipeline's `deploy-k8s` runs ("Going
+back", above).
 
 ### Operating
 
@@ -354,15 +360,15 @@ jobs" (CI/CD, General pipelines) is on, so that GitLab skips an older pipeline's
 
 ### What a job reaches
 
-A job's pod reaches every pod and Service of the cluster, the LAN, x500's host and its open ports (gamble's dev
-database on 15439), possibly the tailnet (k8s O4), and the internet; the cluster enforces no NetworkPolicy and its
-authorization allows everything (k8s D1). It holds no ServiceAccount token, so the k8s API answers it 401. Credentials
-keep it from the factory: the API's token and Postgres's password, which no job gets; the broker's workers' account and
-its permissions (contracts R5a); Linear's signature on every delivery (linear R4); the operator's keys in the namespace
-`tailscale`. Accepted as well (k8s R17, D25): CI, where every branch a job pushes runs on x500's runner with its Docker
-socket and with `K8S_CONFIG`, which a branch's CI can print into a log the job reads; every other pod's token that can
-do anything; the registry, where a job can push and delete, the factory's tags included; RabbitMQ's metrics on 15692
-and other running jobs' open ports.
+A job's pod reaches every pod and Service of the cluster, the LAN, x500's host and its open ports (gamble's dev database
+on 15439), the tailnet through x500's NAT (every device and port the tailnet policy lets x500 reach, k8s O4), and the
+internet; the cluster enforces no NetworkPolicy and its authorization allows everything (k8s D1). It holds no
+ServiceAccount token, so the k8s API answers it 401. Credentials keep it from the factory: the API's token and
+Postgres's password, which no job gets; the broker's workers' account and its permissions (contracts R5a); Linear's
+signature on every delivery (linear R4); the operator's keys in the namespace `tailscale`. Accepted as well (k8s R17,
+D25): CI, where every branch a job pushes runs on x500's runner with its Docker socket and with `K8S_CONFIG`, which a
+branch's CI can print into a log the job reads; every other pod's token that can do anything; the registry, where a job
+can push and delete, the factory's tags included; RabbitMQ's metrics on 15692 and other running jobs' open ports.
 
 ## Build
 
