@@ -9,8 +9,8 @@ stages:
   - release
   - deploy
 
-# The deploy's kubeconfig, from the masked, protected project variable K8S_CONFIG (base64), as gamble2sql's .common
-# wrote it: only a protected branch's pipeline gets it, and a branch a job pushes doesn't (docs/specs/k8s.md R5)
+# The deploy's kubeconfig, from the GitLab group's variable K8S_CONFIG (base64), as gamble2sql's .common wrote it
+# (docs/specs/k8s.md R5)
 .common:
   before_script:
     - printf '%s' "$K8S_CONFIG" | base64 -d > /kubeconfig
@@ -78,9 +78,9 @@ release:
 
 # Every master pipeline deploys its commit to x500's cluster after its upload, migrations included (docs/specs/k8s.md
 # D9, R5, R11): `make -C k8s apply` checks that the registry has the commit's tag, applies, and fails when a workload's
-# rollout doesn't finish within 5 minutes. The job exists only once K8S_CONFIG is set, at the end of the first deploy
-# (R14); one deploy at a time, and the project's "Prevent outdated deployment jobs" skips an older pipeline's after a
-# newer one's. Compose on the workstation takes a release with `make pull`, or a local `make build`.
+# rollout doesn't finish within 5 minutes. The group's K8S_CONFIG is set, so every master pipeline has the job (D9);
+# one deploy at a time, and the project's "Prevent outdated deployment jobs" skips an older pipeline's after a newer
+# one's. Compose on the workstation takes a release with `make pull`, or a local `make build`.
 deploy-k8s:
   extends: .common
   stage: deploy

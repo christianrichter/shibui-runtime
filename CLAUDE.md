@@ -133,8 +133,8 @@ kustomize):
   only: `:<commit>` to registry.matheplus.ninja); **`version`** (manual, master) tags the next semver with go-semrel
   (the squash template's `fix:` gives a patch), and the tag's pipeline pushes to ECR. The registries:
   [docs/RUNTIME.md](docs/RUNTIME.md) ("CI and releases").
-- **`deploy-k8s`** (master only, and only once the masked, protected `K8S_CONFIG` is set; `.common` writes it to
-  `/kubeconfig`): `make -C k8s apply env=x500` after `upload`, so every merge deploys to x500, one at a time
+- **`deploy-k8s`** (master only, with the GitLab group's `K8S_CONFIG`, which `.common` writes to `/kubeconfig`;
+  RUNTIME.md's "K8S_CONFIG"): `make -C k8s apply env=x500` after `upload`, so every merge deploys to x500, one at a time
   (`resource_group: x500`); a failed apply or rollout fails the pipeline (k8s D9, R5, R11). Compose on tp2 takes a
   release with `make pull`, or a local `make build`.
 

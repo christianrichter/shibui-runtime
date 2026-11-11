@@ -95,10 +95,13 @@ Proposed with this spec:
   - a `deploy-k8s` job runs `make -C k8s apply env=x500` after each master pipeline's `upload`, always, a merge that
     brings a migration included: the services apply it at their start ([store](store.md) R4), with no dump taken first.
     The pipeline's structure is gamble's and gamble2sql's, with a `deploy` stage and the `.common` template that writes
-    the kubeconfig, as gamble2sql's `deploy-k8s` had it. The job exists only once `K8S_CONFIG` is set, which happens at
-    the end of the first deploy (R14), so no pipeline before it starts x500's factory beside tp2's; one deploy runs at a
-    time, and an older pipeline's never follows a newer one's (R5). A deploy that fails, or whose pods don't become
-    ready, fails its job, and so its pipeline, which is how it shows (R11);
+    the kubeconfig, as gamble2sql's `deploy-k8s` had it. `K8S_CONFIG` was set before M5, as the GitLab group's
+    variable (R5), so every master pipeline has deployed since the job was added (Nov 11 2026), before the first deploy
+    (Christian, Nov 11 2026: the variable stays, and so does the deploy of every merge). Those deploys applied the
+    manifests, and the pods wait for the Secrets, which R14 makes only once tp2's factory is stopped: so no pipeline
+    starts x500's factory beside tp2's, and each master pipeline's `deploy-k8s` fails at its rollout wait until the
+    first deploy is done. One deploy runs at a time, and an older pipeline's never follows a newer one's (R5). A deploy
+    that fails, or whose pods don't become ready, fails its job, and so its pipeline, which is how it shows (R11);
   - the same `make -C k8s apply` by hand, from tp2, serves the first deploy (R14), a redeploy, and going back to an
     earlier commit, but not across a migration: a component refuses to start when the record holds a migration its
     code doesn't know ([store](store.md) R3), and no dump was taken before it, so past a migration the way is forward,
@@ -275,15 +278,16 @@ Christian's, Nov 10 2026, after the spec checks:
   supports one minor version of skew; the Dockerfile names v1.32 today). CI (D9):
   - the stages `test`, `build`, `upload`, `release`, `deploy`, as gamble's and gamble2sql's;
   - `upload` runs on master's pipelines only; `build` still runs on every branch;
-  - the template `.common` writes `/kubeconfig` from the masked, protected project variable `K8S_CONFIG` (base64), as
-    gamble2sql's did, so that only a protected branch's pipeline gets it, and a branch pushed by a job doesn't;
+  - the template `.common` writes `/kubeconfig` from the variable `K8S_CONFIG` (base64), as gamble2sql's did;
   - the job `deploy-k8s` extends `.common`, in the stage `deploy`, with `environment: x500` and `resource_group: x500`
     (one deploy at a time), only on master and only when `K8S_CONFIG` is set (`rules:` on the branch and the
     variable), and runs `make -C k8s apply env=x500`, leaving `version` to `k8s/Makefile` (R11). The project's setting
     "Prevent outdated deployment jobs" is on, so that GitLab skips an older pipeline's deploy after a newer one's;
-  - `K8S_CONFIG` is the cluster's kubeconfig, which can do anything in the cluster: Christian makes it and sets it in
-    GitLab's settings by hand, outside any Claude Code session, at the end of the first deploy (R14), never through
-    `glab` or a command whose output a session would hold.
+  - `K8S_CONFIG` is a kubeconfig that can do anything in the cluster. It is the GitLab group `stock2market`'s
+    variable, set for gamble2sql's k8s deploy (removed Nov 5 2026), neither protected nor masked, so every pipeline of
+    the group's projects has it, a branch's that a job pushed included (R17) (Christian, Nov 11 2026: it stays).
+    Christian manages it in GitLab's settings by hand, outside any Claude Code session, never through `glab` or a
+    command whose output a session would hold.
 - **R6** Resources (D7, D17):
 
   | Pod | CPU request | CPU limit | Memory request | Memory limit |
@@ -419,24 +423,26 @@ Christian's, Nov 10 2026, after the spec checks:
 
 ### The first deploy
 
-- **R14** By hand, in this order, as `docs/RUNTIME.md` writes it (D21, D26):
+- **R14** By hand, in this order, as `docs/RUNTIME.md` writes it (D21, D26). CI's deploys have applied the manifests
+  before it (D9): the workloads exist, on empty volumes, and wait for the Secrets.
   1. Before: R13; x500's bucket and IAM user made (D14), their three variables in `.env.x500`;
-     `FACTORY_POSTGRES_PASSWORD` and `FACTORY_API_TOKEN` in `docker/.env` (`docs/RUNTIME.md`); then `make -C k8s
-     secrets env=x500`; the image of master's head in the registry (R5). `K8S_CONFIG` isn't set yet, so no merge
-     deploys meanwhile (D9).
+     `FACTORY_POSTGRES_PASSWORD` and `FACTORY_API_TOKEN` in `docker/.env` (`docs/RUNTIME.md`); the image of master's
+     head in the registry (R5). No Secrets yet.
   2. On tp2: the factory stopped (`docker compose -f docker/docker-compose.yml stop`) and its Funnel off for
-     `/hooks/linear`. From here to step 5's mention, nobody writes in Linear's agent sessions (D21).
-  3. On x500: `make -C k8s apply env=x500` from a checkout of master's head, on empty volumes: the migrations make the
+     `/hooks/linear`. From here to step 6's mention, nobody writes in Linear's agent sessions (D21).
+  3. `make -C k8s secrets env=x500`, only now: the Secrets start the applied workloads, `linear` among them, which
+     mustn't run beside tp2's (R15).
+  4. On x500: `make -C k8s apply env=x500` from a checkout of master's head, on empty volumes: the migrations make the
      tables ([store](store.md) R4), and the adapter records its first start ([linear](linear.md) R37), so no prompt
-     written before it counts ([linear](linear.md) R11).
-  4. `srt` on tp2 with `FACTORY_API_URL` at R7's API name (it reads the token from `docker/.env`,
+     written before it counts ([linear](linear.md) R11). The rollout finishes; a singleton still unready afterwards is
+     deleted (R11).
+  5. `srt` on tp2 with `FACTORY_API_URL` at R7's API name (it reads the token from `docker/.env`,
      [clients](clients.md) D14): `srt tasks` answers, with no task. Then the probe of R7's hook name: an unsigned
      delivery from outside, repeated until it gets 401 (M4's `deliver.py`); as the first connection to that name it
      also provisions its certificate (O5), before any delivery of Linear's.
-  5. In Linear: the Factory app's webhook URL changed to R7's, and saved. If saving gave it a new signing secret: into
+  6. In Linear: the Factory app's webhook URL changed to R7's, and saved. If saving gave it a new signing secret: into
      `.env.linear`, `make -C k8s secrets env=x500`, `kubectl rollout restart statefulset/linear`. Then a mention on a
      test issue arrives as a prompt `came_by` `webhook` and starts a task on x500.
-  6. `K8S_CONFIG` set in GitLab by Christian (R5); from the next merge on, CI deploys.
 - **R15** tp2's factory stays stopped while x500's stack is deployed (D16), its `linear` included: started on its old
   record, its sweep would read the Factory app's prompts from its old `sweep_from` on and start again every task x500
   had started from Linear ([linear](linear.md) R35, R36). Running both at once is not in scope (a second Linear app for
@@ -467,9 +473,11 @@ Christian's, Nov 10 2026, after the spec checks:
   - CI: every branch a job pushes (implement and fix push as their work) runs that branch's `.gitlab-ci.yml` on x500's
     group runner, which builds through x500's Docker socket. So a job can run code as root on x500, and from there
     reach the cluster as its admin (`lxc exec master -- microk8s kubectl`), read every Secret, or retag the image
-    master's `upload` is about to push. This held before M5 for x500; M5 puts the factory's secrets there. Closing it
-    takes a change to the runner (no socket for branch pipelines, or a runner for protected branches only), which is
-    x500's configuration, not this spec's (D1);
+    master's `upload` is about to push. That pipeline also has `K8S_CONFIG` (R5), unmasked: a branch whose CI prints
+    it puts the cluster's admin kubeconfig into a job log, which the job reads with its GitLab token, and from its own
+    pod it then reaches the k8s API as its admin; the same reach by a shorter way. This held before M5 for x500; M5
+    puts the factory's secrets there. Closing the socket's way takes a change to the runner (no socket for branch
+    pipelines, or a runner for protected branches only), which is x500's configuration, not this spec's (D1);
   - every other pod of the cluster holds a token that can do anything (the add-ons, the operator and its proxies), so
     a job that runs code in one of them holds the cluster, the factory's Secrets included. What stands in the way is
     each add-on's own surface: the ingress runs without its admission webhook, the dashboard asks for a token, the
@@ -520,7 +528,7 @@ Christian's, Nov 10 2026, after the spec checks:
 - **O4** Whether a pod reaches the tailnet's addresses (100.64.0.0/10) through x500's NAT. Recorded in R17; changes
   nothing. I6.
 - **O5** The operator provisions a name's certificate on its first connection, which can be slow or time out
-  (Tailscale's limitations for the operator): how long R14 step 4's first probe takes to get its 401, which provisions
+  (Tailscale's limitations for the operator): how long R14 step 5's first probe takes to get its 401, which provisions
   it before Linear's first delivery. Recorded in `docs/RUNTIME.md`; the probe is repeated until it answers, so it
   changes no requirement. I1.
 - **O6** How long a worker's pod takes from the Job's creation to its container's start on a node without the image
@@ -614,10 +622,9 @@ Integration runs on x500, by Christian and a session, recorded in the descriptio
   seconds, the job still queued; then the template put back and the starter restarted again.
 - **I8** O2: `srt follow` through R7's name during a job, and tp2's network cut while it follows.
 - **I9** R12 and D9: a merge to master while a job runs; CI's `deploy-k8s` deploys it, that job ends on its image,
-  and the next job's pod runs the new tag; a branch's pipeline pushes no image and has no `K8S_CONFIG`; a master
-  pipeline from before `K8S_CONFIG` was set has no `deploy-k8s`; two merges in quick succession deploy one at a time,
-  never the older over the newer; a deploy whose pods don't become ready fails its job; O6 measured on a node that
-  hadn't pulled the image.
+  and the next job's pod runs the new tag; a branch's pipeline pushes no image and has no `deploy-k8s`; two merges in
+  quick succession deploy one at a time, never the older over the newer; a deploy whose pods don't become ready fails
+  its job; O6 measured on a node that hadn't pulled the image.
 - **I10** x500 rebooted (Christian, with `x500-check`): the factory comes back by itself, a task that waited before can
   be approved from Linear after it, and the adapter's sweep brings any prompt whose delivery failed meanwhile.
 - **I11** R16: a dump from x500 restored into a scratch database on x500's own Postgres (`factory_restore_check`,
