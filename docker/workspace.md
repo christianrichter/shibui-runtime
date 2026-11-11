@@ -20,3 +20,5 @@ the task pinned. What holds for every job of the factory:
   result as a proposal, with its reason; Christian decides which to take.
 - **Nobody answers questions during the job.** Where you would ask, decide within the prompt's rules, or stop and put
   the question into the result, as the prompt says.
+- **Build the least that meets the spec.** No behaviour the spec doesn't ask for. Remove or narrow code before adding
+  any. When a requirement can be met by not doing something (staying silent, refusing), do that.

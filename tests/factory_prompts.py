@@ -25,7 +25,8 @@ from tests.factory_samples import sample
 TASK_ID = UUID('7a51c0de-0000-4000-8000-000000000000')
 PROMPT = 'Make `srt session pull` fail cleanly.'
 SPEC = '## The task\nMake srt session pull fail cleanly.'
-# decision 7's six cases of implement and fix, each with the step that holds the MR's title and description
+# decision 7's six cases of implement and fix, and playbooks D40's second fix round, each with the step that holds the
+# MR's title and description
 MR_CASES = {
     'software-change/implement-new': 5,
     'software-change/implement-resumed': 5,
@@ -33,6 +34,7 @@ MR_CASES = {
     'software-change/fix-review-resumed': 4,
     'software-change/fix-no-review-new': 4,
     'software-change/fix-no-review-resumed': 4,
+    'software-change/fix-second-round': 4,
 }
 
 
@@ -176,6 +178,14 @@ def _software_change(book: Playbook, repo: str, task_fields: dict[str, Any]) -> 
     s = planned()
     s.add('implement', 'failed', failure_reason='max_turns', reported=False)
     cases['report-without-a-head'] = s.render('report', trigger='result')
+
+    s = planned()  # playbooks D40: the previous round fixed a `code` and a `test` finding, and rejected and left two
+    s.add('implement')
+    r1 = s.add('review', result=review_result('1' * 40))
+    fixed = [disposition('fix'), disposition('fix', kind='test', file='tests/test_a.py', finding='a missing test')]
+    s.add('fix', result=fix_result(str(r1.id), fixed + dispositions[1:]))
+    s.add('review', result=review_result('2' * 40))
+    cases['fix-second-round'] = s.render('fix', trigger='result')
     return cases
 
 

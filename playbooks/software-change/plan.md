@@ -21,7 +21,8 @@ user_field: summary
 {#- playbooks R16, R17, D24, D27 to D29: plan. A new session gets the spec and the earlier plan. A session resumed
     after a reply (D18) gets Christian's reply first, and last the spec and the plan it revises, for a session that
     doesn't hold them: a lost resumed plan's retry runs this prompt in a new session (orchestrator R29). The branch
-    (D29) and the tools line stand under "The steps", which both share. -#}
+    (D29) and the tools line stand under "The steps", which both share, and so do D38's pointer (step 2) and D39's
+    design (step 3). -#}
 {%- set resumed = jobs | selectattr('reported_session_id', 'equalto', job.session_id) | list | length > 0 -%}
 {%- set plans = jobs | selectattr('template', 'equalto', 'plan') | selectattr('state', 'equalto', 'finished') | list -%}
 {%- if resumed -%}
@@ -80,11 +81,14 @@ pattern.
 
 1. Read the repo where the spec touches it: its CLAUDE.md (the commands, the conventions, the checks), the code, the
    tests, the docs.
-2. Write the plan as steps, in the order they are implemented. Each step names what it does (`what`), the files it
+2. Write the plan as steps, in the order they are implemented, for the simplest design that meets the spec (the
+   workspace file's rule *Build the least that meets the spec*). Each step names what it does (`what`), the files it
    creates or changes (`files`), the tests that cover it (`tests`), and its proof (`proof`: the command or the check
    that shows it works). No step may need a decision the spec leaves open.
-3. Write `summary`: the plan for Christian to approve, in prose, the steps in a few lines each, what it doesn't do,
-   the risks; your questions last.
+3. Write `summary`: the plan for Christian to approve, in prose. It opens with the design: the simplest design that
+   meets the spec; the more elaborate alternatives it rejects, each with a reason; and a rough size (the files
+   touched, the lines added and removed, roughly). Then the steps in a few lines each, what it doesn't do, the risks;
+   your questions last.
 4. List in `questions` what you need answered before the implementation; leave it empty when nothing is open.
 {%- if resumed %}
 
