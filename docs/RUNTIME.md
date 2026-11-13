@@ -161,14 +161,15 @@ the route the Ingress `factory-hooks`.
 ## Adding a target repo
 
 The repos a job can target are the tables of `src/shibui_runtime/factory/repos.toml` ([specs/worker.md](specs/worker.md)
-D29); the worker, the API, the orchestrator and the Linear adapter read them through `REPO_URLS`. To add one:
+D29, D30); the worker, the API, the orchestrator and the Linear adapter read them through `REPO_URLS`. To add one:
 
 1. In that repo: a `make init` target (one that installs nothing is fine; the worker runs it in every job's clone,
    worker R9); `local_state` and `.local` in its `.gitignore`; and a CLAUDE.md whose rules hold for a headless job and
    that names the checks a job runs, or says CI is the check.
 2. Here: its table in `repos.toml`, its URL on github.com or gitlab.com, the hosts `FORGES` knows (a test checks it,
-   [specs/playbooks.md](specs/playbooks.md) D32). CI deploys the merge to x500; Compose takes it with `make build` or
-   `make pull`.
+   [specs/playbooks.md](specs/playbooks.md) D32), and its `context` list, the other repos its jobs read beside it; a
+   public repo gets none, so a job there has no private repo to copy from (worker D30, R33). Another repo's list may
+   name it too. CI deploys the merge to x500; Compose takes it with `make build` or `make pull`.
 3. The factory's tokens reach it: the GitHub token's repository list, or GitLab's group.
 4. In Linear: a `repo:<name>` label in team Gamble, outside any label group ("The Linear adapter's setup", step 6).
 5. In shibuihq: `WORKSPACE_SHARED.md`'s lists of the repos a job clones, from a session in shibuihq.

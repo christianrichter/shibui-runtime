@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -18,13 +19,21 @@ MCP_CATALOG = Path('/home/richter/factory/mcp-servers.json')
 NO_HOOKS_SETTINGS = json.dumps({'disableAllHooks': True})
 
 
-def flag_settings(job: ClaudeJob) -> str:
+def flag_settings(job: ClaudeJob, context_dirs: Sequence[Path] = ()) -> str:
     """The `--settings` value (R14): no hooks, and the job's effort as CLAUDE_CODE_EFFORT_LEVEL (D16). The image's
     settings set that variable to max, and it outranks `--effort` and the process's environment; the flag settings'
-    `env` outranks theirs (2.1.316, checked in the MR's review, Nov 2 2026)."""
-    if not job.effort:
-        return NO_HOOKS_SETTINGS
-    return json.dumps({'disableAllHooks': True, 'env': {'CLAUDE_CODE_EFFORT_LEVEL': job.effort}})
+    `env` outranks theirs (2.1.316, checked in the MR's review, Nov 2 2026). With context repos (R33, D30), their
+    directories as `additionalDirectories`, which grants reading them and loads none of their configuration, and a
+    deny rule against edits under each (`//` makes the path absolute)."""
+    settings: dict[str, Any] = {'disableAllHooks': True}
+    if job.effort:
+        settings['env'] = {'CLAUDE_CODE_EFFORT_LEVEL': job.effort}
+    if context_dirs:
+        settings['permissions'] = {
+            'additionalDirectories': [str(d) for d in context_dirs],
+            'deny': [f'Edit(/{d}/**)' for d in context_dirs],
+        }
+    return json.dumps(settings)
 
 
 def expected_session_id(job: ClaudeJob) -> UUID | None:
@@ -46,8 +55,11 @@ def select_mcp_servers(names: tuple[str, ...], catalog_path: Path = MCP_CATALOG)
     return {'mcpServers': {name: catalog[name] for name in names}}
 
 
-def build_command(job: ClaudeJob, *, mcp_config: Path | None, claude_bin: str = 'claude') -> list[str]:
-    """R14. The prompt is never an argument: it goes on stdin, since an option that takes a list swallows it."""
+def build_command(
+    job: ClaudeJob, *, mcp_config: Path | None, claude_bin: str = 'claude', context_dirs: Sequence[Path] = ()
+) -> list[str]:
+    """R14. The prompt is never an argument: it goes on stdin, since an option that takes a list swallows it. The
+    context repos (R33) reach Claude Code only through the flag settings, never `--add-dir` (D30)."""
     cmd = [
         claude_bin,
         '-p',
@@ -61,7 +73,7 @@ def build_command(job: ClaudeJob, *, mcp_config: Path | None, claude_bin: str = 
         job.tools.permission_mode,
         '--strict-mcp-config',
         '--settings',
-        flag_settings(job),
+        flag_settings(job, context_dirs),
     ]
     session = job.session
     if session.mode == 'new':

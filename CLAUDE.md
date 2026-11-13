@@ -67,7 +67,8 @@ builds.
 src/shibui_runtime/factory/  The factory (Python, src-layout, hatchling)
   contracts.py               The messages, broker names, S3 keys (contracts.md); schemas.py: `make schemas`
   topology.py                The queues and exchanges (contracts R1 to R3), declared by the worker, API, orchestrator
-  repos.toml                 The repos a job can target (worker D29), read through worker/repo.py's REPO_URLS
+  repos.toml                 The repos a job can target and their context repos (worker D29, D30), read through
+                             worker/repo.py's REPO_URLS and REPO_CONTEXT
   worker/                    worker.md: one job per container, the image's entrypoint
   store/                     store.md: migrations/NNNN_<name>.sql (the tables' one home; applied files never change)
   api/                       api.md
@@ -209,7 +210,8 @@ and `.venv` stay out of the layers. A new file the build reads goes into both.
 ## What a job loads
 
 A job is a headless `claude -p` session in a fresh clone of its repo, at the host's path
-(`/home/richter/work/shibui/<repo>`, worker D7). It loads ([docs/specs/worker.md](docs/specs/worker.md) R10, R14, R15):
+(`/home/richter/work/shibui/<repo>`, worker D7). It loads ([docs/specs/worker.md](docs/specs/worker.md) R10, R14, R15,
+R33):
 
 - the repo's committed CLAUDE.md and, above it, the factory's workspace file `/home/richter/work/shibui/CLAUDE.md`,
   which the worker writes when the job spec carries `workspace` (R31, D21): `docker/workspace.md`, then shibuihq's
@@ -219,6 +221,10 @@ A job is a headless `claude -p` session in a fresh clone of its repo, at the hos
 - no memory (`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, D5) and nothing from the host: no mounts;
 - no repo hooks (`--settings` with `disableAllHooks`, D14) and no repo `.mcp.json` (`--strict-mcp-config`); only the
   MCP servers its tool policy names, from `docker/mcp-servers.json` (D15);
+- its repo's context repos (`repos.toml`'s `context`, R33, D30), cloned at master beside the repo: the same
+  `--settings` JSON lists them as `permissions.additionalDirectories`, so the job reads them, and denies `Edit` under
+  them, and they have no push URL. Not `--add-dir`, so nothing of them loads: no CLAUDE.md, rules, skills, commands,
+  agents, settings or hooks;
 - no plugin its image installs (D26), and the image's `docker/settings.json`: max effort unless the job sets `effort`
   (D16);
 - its prompt on stdin, and its result schema as `--json-schema` (D2).

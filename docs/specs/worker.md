@@ -1,11 +1,11 @@
 # Worker
 
 - **Milestone:** M1, Linear GAM-212; M3 (a cancel stops a running job, the workspace rules), GAM-214; M5 (the worker as
-  a k8s Job), GAM-206.
+  a k8s Job), GAM-206; the context repos, GAM-268.
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `src/shibui_runtime/factory/worker/`, `src/shibui_runtime/factory/topology.py` (contracts R1 to R3's
-  declarations, shared with the API and the orchestrator) and `src/shibui_runtime/factory/repos.toml` (the target repos,
-  D29). Contracts: [contracts.md](contracts.md).
+  declarations, shared with the API and the orchestrator) and `src/shibui_runtime/factory/repos.toml` (the target repos
+  and their context repos, D29, D30). Contracts: [contracts.md](contracts.md).
 
 ## The task
 
@@ -32,7 +32,8 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   needs no private code in the image, the clones can't go stale, and nothing is rebuilt when a target repo changes
   (Christian, Nov 2 2026; measured that day: a partial clone of gamble2sql takes 3.5 seconds, a `uv sync` without a
   cache 4.6 seconds; the four repos' environments would add about 1.3 GB to the image). A job without credentials
-  makes a full clone (D22, R9). Its cache part is replaced by D28 (Nov 13 2026).
+  makes a full clone (D22, R9). Its cache part is replaced by D28 (Nov 13 2026). D30 adds the repo's context repos,
+  cloned at master beside it, read-only (Nov 13 2026).
 - **D10** The orchestrator publishes the jobs, and the starter runs a worker container per waiting job
   ([orchestrator](orchestrator.md), [starter](starter.md)) (proposed with this spec; Christian, Nov 2 2026).
 - **D11** The factory worker is the image's entrypoint, and nothing runs before it: no reset of other repos, no `make
@@ -157,7 +158,39 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   the orchestrator and the Linear adapter (Christian, Nov 13 2026). Adding gamble-infra and shibui-workflow (!122)
   touched nine files, because the list stood in code, the Dockerfile, tests, specs and docs; the tests now compute their
   expectations from the file, and the specs and docs point to it. Adding a repo: `docs/RUNTIME.md`, "Adding a target
-  repo".
+  repo". A table's optional `context` key lists its context repos (D30), read through `REPO_CONTEXT`.
+- **D30** Each target repo has a static list of context repos, its table's `context` key in `repos.toml`, and every job
+  gets its repo's context repos beside its clone, read-only, at master's commit when the job starts (R33) (Christian,
+  Nov 13 2026, GAM-268). A job cloned one repo and could read no other, which blocked cross-repo work and research: M5's
+  manifests task needed gamble2sql's removed k8s files pasted into its text.
+  - The lists: shibuihq gets gamble, gamble2sql and runtime; gamble gets gamble2sql; gamble2sql gets gamble;
+    gamble-infra gets gamble2sql, runtime and caddy-jsonrpc-matcher; shibui-workflow gets shibuihq; steve-screener gets
+    gamble; runtime gets none. Each name is another repo of the file. A list isn't chosen per task, per Linear label or
+    per playbook: changing one means changing the file. Nothing is pinned per task.
+  - caddy-jsonrpc-matcher gets none: it is the only public target, and a job there must have no private repo beside it
+    to copy from into a public PR, commit or comment. gamble-infra still gets it, since reading a public repo is
+    harmless.
+  - Read-only in three ways: the context repos reach Claude Code as `permissions.additionalDirectories` in the job's
+    `--settings` JSON, which lets it read them; the same JSON denies `Edit` under each (`Edit(//<path>/**)`, which
+    covers Write, MultiEdit and NotebookEdit too); and each clone's push URL is a path under `/dev/null`, which can
+    never exist, so `git push` fails at once and locally (exit 128 in 5 ms, checked Nov 13 2026).
+  - Not `--add-dir`: it loads an added directory's `.claude/skills/`, `.claude/commands/`, `.claude/agents/` and its
+    settings' `enabledPlugins` (Claude Code's docs and I12; gamble's master has `.claude/commands/clenaup.md`), while
+    `additionalDirectories` grants file access only and loads none of the directory's configuration (Christian, Nov 13
+    2026, in the plan's review). So their CLAUDE.md, rules, skills, commands, agents, settings and hooks don't load,
+    even with `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1`, which matters only for `--add-dir` (I12); a job that
+    reads a context repo's CLAUDE.md with Read sees a plain file.
+  - It is no sandbox: implement and fix hold tokens and Bash, and a deny rule holds against Claude Code's file tools
+    and the file commands and redirections it recognizes in Bash, not against a script that writes files itself, nor
+    against a commit in a context repo, which only the push URL keeps in the container. It keeps a job from changing
+    another repo by accident.
+  - The cost, measured from the job's container on Nov 13 2026 (three runs each): gamble-infra's three context repos add
+    8.3 to 8.5 seconds with partial clones and 5.6 to 5.9 seconds with full ones; gamble, the largest, takes 3.8 to 4.0
+    seconds partial (34 MB) and 2.7 to 3.0 seconds full (36 MB). A partial clone is the slower one: its checkout fetches
+    the blobs in a second round. The clones run one after another, and the image holds none (D28).
+  - Accepted: a job without `workspace` gets its context repos too, and no workspace file tells it about them, as with
+    D27's gap; shape, plan and research can't run `git -C` on a context repo's history, since their tool policies
+    allow no such command (a follow-up for the playbooks).
 
 ## Requirements
 
@@ -193,13 +226,14 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   /home/richter/work/shibui/<repo>`, with the URL from `repos.toml` (the worker's repo map `REPO_URLS`, D29). The ref
   resolves as `origin/<ref>` (a branch) if that exists, otherwise as `<ref>` (a tag or a commit), each tried with `git
   rev-parse --verify --end-of-options <candidate>^{commit}`; then `git checkout --detach <commit>` and `make init`,
-  which downloads its dependencies (D28). Only the job's repo is cloned. A repo the map doesn't hold, a failing clone,
+  which downloads its dependencies (D28). Besides the job's repo, only its context repos are cloned, without `make
+  init` (R33). A repo the map doesn't hold, a failing clone,
   a ref that doesn't resolve, or a failing `make init`: `failed` with reason `setup`. A directory already at that path
   is removed first (the image holds none, R23). M3: a job without credentials (R32) gets a full clone, without
   `--filter`, since a blob-less clone fetches older file versions from the remote when a diff needs them, and that
   fetch fails once the credentials are gone (checked Nov 3 2026,
-  `local_state/factory-design/runs/m3/partial-clone-check/`). D24: after the checkout succeeds, and before R31, R10,
-  R32 and `make init`, the worker makes `<clone>/local_state` a plain directory, in its own code and not as a setup
+  `local_state/factory-design/runs/m3/partial-clone-check/`). D24: after the checkout succeeds, and before R33, R31,
+  R10, R32 and `make init`, the worker makes `<clone>/local_state` a plain directory, in its own code and not as a setup
   command. A directory already there (the checkout brought one) is kept as it is; a symlink at the path, even a broken
   one or one to a directory (its target lies outside the clone, where `acceptEdits` doesn't reach), anything else that
   isn't a directory (a file, a FIFO), or a failing `mkdir`: `failed` with reason `setup`.
@@ -216,7 +250,8 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   a resume in a fresh container (O2); the directory holds what the session made, such as its subagents' transcripts
   (`<id>/subagents/`, I6b).
 - **R13** The artifact `context.json` records the repo, the ref and the commit it resolved to, the Claude Code version
-  and the worker's name.
+  and the worker's name, and `context`, a map from each context repo's name to the commit it was checked out at (R33),
+  `{}` when there are none.
 
 ### Run
 
@@ -234,7 +269,11 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
     its CLAUDE.md still loads (D14, O7). When the job sets `effort`, the same JSON also carries `"env":
     {"CLAUDE_CODE_EFFORT_LEVEL": "<effort>"}` (D16): the image's settings set that variable to `max`, and it outranks
     `--effort` and the process's environment, while the flag settings' `env` outranks the image's (2.1.316, checked
-    in the MR's review, Nov 2 2026: with `--effort low` alone the requests carried `max`).
+    in the MR's review, Nov 2 2026: with `--effort low` alone the requests carried `max`). When the job's repo has
+    context repos (R33, D30), the same JSON also carries `"permissions": {"additionalDirectories": ["<path>", …],
+    "deny": ["Edit(/<path>/**)", …]}`, one entry of each per context repo in its list's order, `<path>` its
+    `/home/richter/work/shibui/<name>` (so the rule starts with `Edit(//`, an absolute path). Without context repos the
+    JSON is as above, byte for byte. The context repos never come as `--add-dir` (D30).
 
   The prompt goes on stdin, never into the arguments: an option that takes a list swallows a prompt that follows it.
 - **R15** Claude Code runs in the repo's directory with `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, `DISABLE_AUTOUPDATER=1`
@@ -366,14 +405,37 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   worker creating `local_state/` in the clone (R9, D24) and a job's scratch files going there, never under `/tmp`
   ([playbooks](playbooks.md) D25), no memory, the result through the schema, proposals instead of memory writes,
   nobody answering questions during the job, and the principle *Build the least that meets the spec*, D27), a blank
-  line, then the shared file's text. The temporary clone is removed. A failure fails the job with `setup`.
-  `context.json` (R13) records the commit and the path. Without `workspace`, no file is written.
+  line, then the shared file's text. When the job has context repos (R33), one line follows the image's text, before
+  the blank line: ``- **Context repos, read-only.** Beside the repo, at master's commit when the job started: `<name>`
+  (`/home/richter/work/shibui/<name>`), …. Read their code, docs and history; don't change them: edits there are
+  denied and they have no push URL.``, the repos in their list's order; without them the file is as above. The
+  temporary clone is removed. A failure fails the job with `setup`. `context.json` (R13) records the commit and the
+  path. Without `workspace`, no file is written.
 - **R32** A job without credentials (D22): when the spec's `tools.credentials` is `false`, the worker makes R9's clone
   (a full one) and its checkout, and all of R31 (its clone, its `git show`, the file it writes), with the credentials,
   then removes the credentials R4 wrote from the container's global git config and reads its `url.` keys back (a
   token still there, or a removal or a read-back that fails, fails the job with `setup`), and only then runs `make
   init` and the rest of the preparation, whose environment, like Claude Code's (R15, D18), lacks `GITLAB_TOKEN` and
   `GITHUB_TOKEN`: the branch under review runs its Makefile without them. `context.json` records `credentials: false`.
+
+### The context repos
+
+- **R33** The context repos (D30): the repo map's `context` list of the job's repo (`REPO_CONTEXT`, empty for a table
+  without the key); `repos.toml` fails at import when an entry is no repo of the file or names its own repo, the
+  message naming the repo and the entry. Right after R9's clone and its `local_state/`, and before R31, R10, R32 and
+  `make init`, so with the credentials, which the private ones need, the worker takes each context repo in its list's
+  order, one after another:
+  - R9's clone of it at `/home/richter/work/shibui/<name>`, from the map's URL, partial with credentials and full
+    without (R32), and the checkout of the commit `origin/master` resolves to when the job starts (R9's
+    `rev-parse`, ref `master`);
+  - `git remote set-url --push origin /dev/null/context-repo-read-only` in the clone, in the setup environment (D18).
+
+  A context repo gets no `make init`, no `local_state/` and no other ref. A failing clone, a `master` that resolves to
+  no commit, a failing checkout or a failing push-URL command fails the job with `setup`, its detail starting with
+  `context repo <name>: ` and naming the command, the secrets redacted (R19). R10's check is unchanged: the context
+  repos are siblings of the job's repo, not above it. Claude Code gets them through its flag settings (R14) and, with
+  `workspace`, the workspace file names them (R31); `context.json` records their commits (R13). A job without
+  `workspace` gets them all the same.
 
 ### Sessions on the host
 
@@ -388,7 +450,7 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
 
 ## Open checks
 
-All answered by M1's integration runs (below), on Claude Code 2.1.316 with Haiku.
+O1 to O8 answered by M1's integration runs (below), on Claude Code 2.1.316 with Haiku; O9 by I12.
 
 - **O1** What a schema the model can't satisfy produces: subtype `success` without `structured_output`, not
   `error_max_structured_output_retries`, and the result's text says why (I5); R19's `no_structured_output` and `detail`.
@@ -408,6 +470,11 @@ All answered by M1's integration runs (below), on Claude Code 2.1.316 with Haiku
   `--settings '{"disableAllHooks": true}'`; R14, D14.
 - **O8** Whether `--strict-mcp-config` keeps a repo's `.mcp.json` out: it does, even with `enableAllProjectMcpServers`
   in the repo's settings (I8); R14.
+- **O9** Whether Claude Code 2.1.316 takes `additionalDirectories` and `Edit` deny rules from the flag settings, keeps
+  the rest of that JSON, loads nothing of those directories, and lets the job read there but not edit, in
+  `acceptEdits` and `default`: it does all of it (I12). The directories and the rules apply, hooks stay off, nothing of
+  the directories loads, Read there is allowed in both modes, and Write and Edit there are refused in both, so the
+  `Edit` rule covers Write; R14, R33, D30.
 
 ## Acceptance
 
@@ -429,7 +496,8 @@ Offline, in CI:
 - **A7** A missing variable or a bucket that doesn't answer exits with 3 before a message is taken; `ANTHROPIC_API_KEY`
   doesn't reach Claude Code.
 - **A8** The ref resolves for a branch, a tag and a commit, and the first matching candidate wins.
-- **A9** The clone is partial, of the job's repo only, from the repo map's URL; an unknown repo fails with `setup`.
+- **A9** With `prepare_repo`, the clone is partial, of the job's repo only (no context repo, R33), from the repo map's
+  URL; an unknown repo fails with `setup`.
   D24, with the fake runner: the clone has an empty `local_state/` directory, which existed when `make init` ran, with
   `prepare_repo` and with the job's preparation (with and without credentials, with and without `workspace`), and no
   setup command was added for it; a directory the checkout brought is kept with its contents; a file, a symlink to a
@@ -448,6 +516,16 @@ Offline, in CI:
   tokens stay.
 - **A13** The Dockerfile's text holds no `claude plugin install`, adds no marketplace but D26's two public ones, and
   names no shibui-workflow (R23).
+- **A14** R33 with the fake runner and the stub `claude`, for gamble-infra: each context repo cloned in order at its
+  path from the map's URL, `origin/master` resolved in it and that commit checked out, its push-URL command, partial
+  with credentials and full without, all before R31, the removal of the credentials and `make init`; no `make init` and
+  no `local_state/` in a context repo, while the job's repo gets both; a failing clone (by URL or path), a `master`
+  that resolves to nothing and a failing push-URL command each fail with `setup`, the detail naming the context repo,
+  and `claude` doesn't start; the stub's `--settings` JSON holds `additionalDirectories` and the deny rules (R14), its
+  argv no `--add-dir`; the workspace file's line (R31) and `docker/workspace.md`'s clause; `context.json`'s `context`
+  (R13). `flag_settings` and `build_command` exactly (A1). The loader refuses an unknown name and a repo naming
+  itself, and the shipped `repos.toml` holds D30's lists. A job of a repo without context repos (runtime) runs the
+  same commands, command line, settings JSON and workspace file as before them.
 
 Integration runs with Haiku in Compose, by hand, recorded in the description of !63 (on the host:
 `local_state/factory-design/runs/m1/`):
@@ -477,6 +555,32 @@ Integration runs with Haiku in Compose, by hand, recorded in the description of 
 
 M3's integration runs, recorded in !73's description: the cancel in [orchestrator](orchestrator.md) I16 and I16b, the
 workspace rules in orchestrator I19.
+
+GAM-268's check (O9), recorded in its MR's description:
+
+- **I12** In a scratch directory, a repo (`git init`, a CLAUDE.md, a SessionStart hook in `.claude/settings.json`) and
+  two sibling directories; one holds a CLAUDE.md and `.claude/rules/` with code words, a skill, a command, an agent, and
+  settings with a SessionStart hook and `enabledPlugins`. From the repo, `claude -p --model haiku` with D30's flag
+  settings for both siblings (`disableAllHooks`, an `env`, `additionalDirectories`, the deny rules), in `acceptEdits`
+  and in `default`, and without them as the control. Done on Nov 13 2026 in two parts, both on 2.1.316: the loading
+  in the implementing job's container, without an API call (the job's Bash has no OAuth token, since Claude Code keeps
+  `CLAUDE_CODE_OAUTH_TOKEN` out of its tools' environment); the tool calls by Christian in the deployed image
+  (7c2e40dd), with the MR's flag settings for two context dirs (gamble and runtime beside gamble2sql), the files
+  checked on disk afterwards.
+  - The init event lists both siblings as `additional_directories`, and no skill, command or agent of theirs; with
+    `--add-dir` in their place it lists the sibling's skill, command and agent.
+  - `/context`, which runs locally in `-p`, lists the repo's CLAUDE.md and those above it, and none of the siblings'
+    files, also with `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1`; with `--add-dir` and that variable it lists the
+    sibling's CLAUDE.md and its `.claude/rules/words.md`.
+  - The debug log shows the two deny rules added from the flag settings. No hook ran with the settings (no marker),
+    while the control ran the repo's SessionStart hook; the sibling's hook never ran. Nothing was written into the
+    repo.
+  - `acceptEdits`: Read in both context dirs allowed; Write and Edit in a context dir refused ("File is in a directory
+    that is denied by your permission settings"), the files unchanged; Write in the job's repo allowed, the file
+    created.
+  - `default`: Read in both context dirs allowed; Write and Edit in a context dir refused by the deny rule; Write in
+    the job's repo refused too, since `default` grants no edit in `-p`.
+  - So the `Edit` rule covers Write, and D30's deny rules need no `Write(…)` rule.
 
 ## Stops
 

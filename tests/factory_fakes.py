@@ -237,7 +237,10 @@ class FakeRunner:
         self.make_delay_s = 0.0  # a `make init` that takes this long (R30's cancel during the setup)
         self.calls: list[tuple[list[str], Path | None]] = []
         self.envs: list[Mapping[str, str] | None] = []  # each call's env, in the order of `calls`
-        self.failing: set[str] = set()  # e.g. {'clone', 'make', 'config'}
+        self.failing: set[str] = set()  # e.g. {'clone', 'make', 'config', 'remote'}
+        self.failing_clones: set[str] = set()  # a `git clone` whose URL or target path is in it fails (worker R33)
+        # rev-parse answers of a clone by its directory's name (a context repo's own commit, R33); others use `refs`
+        self.repo_refs: dict[str, dict[str, str]] = {}
         self.log: list[str] | None = None  # a shared log, to order setup against broker actions
         # opt-in, empty by default: what `git checkout` leaves in the clone (the fake clone is a fresh directory, so a
         # test can't place anything there before), a file by its relative path and text, or a symlink by its target
@@ -269,6 +272,8 @@ class FakeRunner:
         name = args[1] if args[0] == 'git' else args[0]
         if name in self.failing:
             return CmdResult(1, '', f'{name} failed with gl-secret in the output')
+        if args[:2] == ['git', 'clone'] and self.failing_clones & set(args[-2:]):
+            return CmdResult(128, '', 'fatal: clone failed with gl-secret in the output')
         if args[:2] == ['git', 'clone']:
             Path(args[-1]).mkdir(parents=True)
             (Path(args[-1]) / '.git').mkdir()
@@ -281,8 +286,9 @@ class FakeRunner:
                 (cwd / relative).symlink_to(target)
         elif args[:2] == ['git', 'rev-parse']:
             candidate = args[-1].removesuffix('^{commit}')
-            if candidate in self.refs:
-                return CmdResult(0, self.refs[candidate] + '\n', '')
+            refs = self.repo_refs.get(cwd.name, self.refs) if cwd is not None else self.refs
+            if candidate in refs:
+                return CmdResult(0, refs[candidate] + '\n', '')
             return CmdResult(128, '', 'fatal: Needed a single revision')
         elif args[:2] == ['git', 'show']:
             if args[2] in self.files:

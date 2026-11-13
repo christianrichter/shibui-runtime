@@ -1,27 +1,36 @@
-# The repos a factory job can target, every one of them a target: one table per repo, its URL its only key. The
-# factory reads them through REPO_URLS in factory/worker/repo.py (docs/specs/worker.md R9, D29), in this order. To add
-# one: docs/RUNTIME.md, "Adding a target repo".
+# The repos a factory job can target, every one of them a target: one table per repo, with its URL and an optional
+# `context`, the other repos of this file a job there gets beside its clone, read-only, at master (none without the
+# key). The factory reads them through REPO_URLS and REPO_CONTEXT in factory/worker/repo.py (docs/specs/worker.md R9,
+# R33, D29, D30), in this order. To add one: docs/RUNTIME.md, "Adding a target repo".
 
 [repos.shibuihq]
 url = "https://github.com/Shibui-Finance/shibuihq.git"
+context = ["gamble", "gamble2sql", "runtime"]
 
 [repos.gamble]
 url = "https://gitlab.com/stock2market/gamble.git"
+context = ["gamble2sql"]
 
 [repos.gamble2sql]
 url = "https://gitlab.com/stock2market/gamble2sql.git"
+context = ["gamble"]
 
 [repos.runtime]
 url = "https://gitlab.com/stock2market/runtime.git"
 
 [repos.gamble-infra]
 url = "https://gitlab.com/stock2market/gamble-infra.git"
+context = ["gamble2sql", "runtime", "caddy-jsonrpc-matcher"]
 
 [repos.shibui-workflow]
 url = "https://github.com/Shibui-Finance/shibui-workflow.git"
+context = ["shibuihq"]
 
 [repos.steve-screener]
 url = "https://github.com/Shibui-Finance/steve-screener.git"
+context = ["gamble"]
 
+# No context: the only public target, so a job here has no private repo beside it to copy from into a public PR, commit
+# or comment (worker D30).
 [repos.caddy-jsonrpc-matcher]
 url = "https://github.com/Shibui-Finance/caddy-jsonrpc-matcher.git"

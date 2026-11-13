@@ -1,5 +1,5 @@
-"""Worker A8 (the ref, against real git), A9 (the partial clone and its `local_state/`, R9, D24), R4 (git's
-credentials), R10 (no workspace rules)."""
+"""Worker A8 (the ref, against real git), A9 (the partial clone and its `local_state/`, R9, D24), A14 (the context
+lists' loader, R33, D30), R4 (git's credentials), R10 (no workspace rules)."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ import pytest
 
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.worker import repo as repo_module
+from shibui_runtime.factory.worker.repo import REPO_CONTEXT
 from shibui_runtime.factory.worker.repo import REPO_URLS
 from shibui_runtime.factory.worker.repo import CmdResult
 from shibui_runtime.factory.worker.repo import Runner
@@ -123,7 +124,7 @@ async def test_the_first_matching_candidate_wins() -> None:
 
 
 async def test_the_clone_is_partial_of_the_jobs_repo_only(tmp_path: Path) -> None:
-    """A9, R9."""
+    """A9, R9; R33: gamble2sql has a context repo, and prepare_repo clones none."""
     runner = FakeRunner()
     work = tmp_path / 'work' / 'shibui'
     assert await prepare_repo(runner, 'gamble2sql', 'master', work_root=work) == COMMIT
@@ -139,6 +140,53 @@ async def test_the_clone_is_partial_of_the_jobs_repo_only(tmp_path: Path) -> Non
 def test_the_repo_map_is_repos_toml_in_order() -> None:
     """R9, D29."""
     assert list(REPO_URLS.items()) == [(name, table['url']) for name, table in repo_tables().items()]
+
+
+def test_the_context_lists_are_those_decided() -> None:
+    """R33, D30: the shipped repos.toml."""
+    assert list(REPO_CONTEXT.items()) == [
+        ('shibuihq', ('gamble', 'gamble2sql', 'runtime')),
+        ('gamble', ('gamble2sql',)),
+        ('gamble2sql', ('gamble',)),
+        ('runtime', ()),
+        ('gamble-infra', ('gamble2sql', 'runtime', 'caddy-jsonrpc-matcher')),
+        ('shibui-workflow', ('shibuihq',)),
+        ('steve-screener', ('gamble',)),
+        ('caddy-jsonrpc-matcher', ()),
+    ]
+    assert list(REPO_CONTEXT) == list(REPO_URLS)
+
+
+TWO_REPOS = """\
+[repos.a]
+url = "https://gitlab.com/x/a.git"
+context = ["{entry}"]
+
+[repos.b]
+url = "https://gitlab.com/x/b.git"
+"""
+
+
+def test_the_loader_reads_the_context_lists() -> None:
+    """R33, D30: a table with `context` and one without."""
+    assert repo_module.load_repos(TWO_REPOS.format(entry='b')) == (
+        {'a': 'https://gitlab.com/x/a.git', 'b': 'https://gitlab.com/x/b.git'},
+        {'a': ('b',), 'b': ()},
+    )
+
+
+@pytest.mark.parametrize(
+    ('entry', 'error'),
+    [
+        ('c', "repo 'a' names the context repo 'c', which is no repo of the file"),
+        ('a', "repo 'a' names itself as a context repo"),
+    ],
+    ids=['unknown', 'itself'],
+)
+def test_a_context_entry_that_is_no_other_repo_fails(entry: str, error: str) -> None:
+    """R33, D30: an unknown name and the repo itself."""
+    with pytest.raises(ValueError, match=error):
+        repo_module.load_repos(TWO_REPOS.format(entry=entry))
 
 
 def test_every_repo_has_a_contracts_name_and_a_forge() -> None:
