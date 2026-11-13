@@ -2,7 +2,7 @@
 
 - **Milestone:** M2 (the minimal orchestrator), Linear GAM-213; M3 (the router, the guards, the retry of a lost job,
   the cancel of a running job, the workspace pin), GAM-214; M4 (a task's Linear issue, the MR guard's own issue,
-  [linear](linear.md) R42); M5 (k8s, Postgres's password), GAM-206.
+  [linear](linear.md) R42); M5 (k8s, Postgres's password), GAM-206; GAM-264 (the limits per stint, D32, R41).
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `src/shibui_runtime/factory/orchestrator/` (`python -m shibui_runtime.factory.orchestrator`), and from M3
   `src/shibui_runtime/factory/router/` (the router's call, its prompt's frame, the guards; shared with `srt replay`),
@@ -128,9 +128,10 @@ M3's decisions:
 - **D24** The router's call is `claude -p` with `--tools ""`, `--json-schema`, `--no-session-persistence`, no hooks, no
   MCP servers, effort `low`, in an empty directory without memory; its cost counts toward the task's (DESIGN.md "The
   router"; the flags proposed with this spec, Christian, Nov 3 2026).
-- **D25** A job's budget is the smaller of its template's and what is left of the task's; the MR guard's pattern is the
-  Linear team keys (`GAM-<n>`), not any `ABC-123`, which would match "UTF-8" (proposed with this spec; Christian, Nov
-  3 2026), matched in any case, since Linear's branch names are lower case (`gam-213-…`; the spec check).
+- **D25** A job's budget is the smaller of its template's and what is left of its stint's (R41, D32; before D32, of the
+  task's); the MR guard's pattern is the Linear team keys (`GAM-<n>`), not any `ABC-123`, which would match "UTF-8"
+  (proposed with this spec; Christian, Nov 3 2026), matched in any case, since Linear's branch names are lower case
+  (`gam-213-…`; the spec check).
 - **D26** The newest job's `user_field` value in R34's question "as it stands": a string as it is, a list of strings
   one item per line (`- <item>`), any other value as indented JSON, and nothing for an empty value (none, `""`, `[]`,
   `{}`); implement's and fix's `questions` are lists (taken while implementing, by the implementing session, Nov 3
@@ -213,6 +214,29 @@ M3's decisions:
   router's input's only: a job's rendering context still gets every message whole ([playbooks](playbooks.md) R7).
   The cut is idempotent (a message that has `cut` is left as it is), and `srt replay` applies it to a stored input
   before R31's cap, so a decision stored before this cut shows it too ([clients](clients.md) R12).
+- **D32** A playbook's limits count per stint (Christian, Nov 13 2026, GAM-264). Until then they counted over a task's
+  whole life, so a task that reached one could run no more, neither after it ended nor at the limit's question: task
+  1da9f90d reached its review limit on Nov 10 2026 with one finding open, and only a playbook override on the host
+  could go on. The limits stand in for Christian's checkpoint, so a stint starts only from his own message (R8, R41):
+  - a reply to a task that is `done` or `failed`, or to a `waiting` task whose newest `question` message the router
+    asked at a limit and flagged `at_limit` (R24, R34); the first stint starts with the task. An approval or a
+    rejection (R9), a message R8 refuses, and R8's re-pin start none;
+  - every limit counts per stint: the jobs per template, the jobs in all, and the cost, the router's calls included.
+    There is no ceiling on the whole task, and the code names no playbook (DESIGN.md principle 7), so a reply to an
+    ended `question` or `job` task gets fresh limits too;
+  - the task's cost stays its total, recorded and shown (R18; [store](store.md) R6): the API, `srt`, the TUI and
+    Linear show it, the router sees it beside the stint's, and software-change's summary names it
+    ([playbooks](playbooks.md) D42). A stint's cost exists only where a limit is checked: guard 3, `left`, a job's
+    budget and `srt replay`'s `left`;
+  - a stint's jobs are those created at or after its start: R8 takes a message only while no job is queued or running,
+    so the start splits them; a cost that arrives later for an earlier job (a lost job's late result, D5) counts in the
+    stint in which it arrives, since the stint's cost is the total less the cost at its start;
+  - the flag is the router's (R24, R34), with no other check: a missing flag only brings the limit's question back,
+    and a wrong one only gives fresh limits on Christian's own reply. The factory's own questions (R7, R13, R17, R19b,
+    R30, R35, R39) are never flagged.
+
+  The word is "stint", not "round": a round is software-change's review round, a review and its fix (Christian, Nov
+  13 2026).
 
 ## Requirements
 
@@ -262,12 +286,15 @@ M3's decisions:
 - **R8** (M3) `message` (D12): a task in `done`, `failed` or `waiting`, with no job queued or running, no second run
   still going (R13) and no decision due: the message is the trigger of a decision (R30). The unit marks the decision
   due, marks the message taken ([store](store.md) R19), makes the task `running` and clears its question, with a
-  `TaskStatus`; the decision follows (R30). A task whose workspace pin failed (it has no job and no pin while
-  `FACTORY_WORKSPACE_RULES` is set): the pin again, before the unit's transaction (R39), and, pinned, the first job as
-  R7 starts it, rendered from the task's prompt alone (D29), the message taken; not pinned, the task waits again with
-  R39's question, the message taken too (D29).
-  Any other task: `refused`. (A job resuming the newest session a job of the task reported, passing over one a later
-  job found missing (R8a), is how [playbooks](playbooks.md) R9 finds the session of a `resume` template.)
+  `TaskStatus`; the decision follows (R30). When the task is `done` or `failed`, or its newest `question` message has
+  `at_limit` (R34), the same unit starts a new stint (R41, D32): the task's stint start becomes the time the message is
+  marked taken, and its stint's base its cost then ([store](store.md) R24), with no `TaskStatus` of its own. A task
+  whose workspace pin failed (it has no job and no pin while `FACTORY_WORKSPACE_RULES` is set): the pin again, before
+  the unit's transaction (R39), and, pinned, the first job as R7 starts it, rendered from the task's prompt alone
+  (D29), the message taken; not pinned, the task waits again with R39's question, the message taken too (D29); either
+  way no stint starts. Any other task: `refused`. (A job resuming the newest session a job of the task reported,
+  passing over one a later job found missing (R8a), is how [playbooks](playbooks.md) R9 finds the session of a
+  `resume` template.)
 - **R8a** `session_restore` means that the transcript to resume isn't in S3 (worker R12, contracts' `FailureReason`),
   not that S3 failed: the worker sends it for a missing transcript only (`MissingObjectError`), and `setup` for any
   other storage error of the restore, so a passing S3 failure never makes R8 pass over a session that is there.
@@ -350,7 +377,8 @@ M3's decisions:
 
   Every error this rule accepts, the cases the clamp at 0 covers among them, and how a lost job's spend counts, are
   D30's. A task's cost is the sum of its jobs' own costs, each added with the final message that carries it, the
-  second run's of R17 included, and of its router calls' costs (R32), each added when its call ends.
+  second run's of R17 included, and of its router calls' costs (R32), each added when its call ends. It is the total
+  across the task's stints (R41, D32): a new stint changes nothing of it.
 
 ### The sweep
 
@@ -395,12 +423,14 @@ M3's decisions:
 - **R24** A decision (D23) validates as the router package's `Decision` model, whose JSON Schema is the call's
   `--json-schema`: `action` (`start_job`, `ask_user`, `complete` or `fail`) and `reason` (not empty), always; for
   `start_job`, `template`, `params` (an object, empty by default), `source_job` (a job's full ID, as R31's history gives
-  it, for a template whose session is `fork`) and `notes`; for `ask_user`, `question` and `approve_job` (a job's full
-  ID, when the question asks for an approval of it); for `complete`, `summary`. Fields another action uses are
-  ignored.
+  it, for a template whose session is `fork`) and `notes`; for `ask_user`, `question`, `approve_job` (a job's full
+  ID, when the question asks for an approval of it) and `at_limit` (a boolean, false by default: true when the router
+  asks because a limit in `task.left` has been reached, R34, R41); for `complete`, `summary`. Fields another action
+  uses are ignored.
 - **R25** The router's prompt is a frame in the router package (`router/prompt.md`), the same for every playbook: that
-  it picks the next step of one task; the four actions and their fields; that it picks a template the playbook allows
-  and fills its `params`, and that its own words reach a job only as `notes`; that it decides by the playbook's prose;
+  it picks the next step of one task; the four actions and their fields, `ask_user`'s `at_limit` with what Christian's
+  reply then does (a new stint with fresh limits, R41); that it picks a template the playbook allows and fills its
+  `params`, and that its own words reach a job only as `notes`; that it decides by the playbook's prose;
   then the input (R31) as JSON. The frame's SHA-256 is recorded with each decision, as the playbook's version is.
 - **R26** Each call is recorded in `decisions` ([store](store.md) R17) once it ends: a broken call in a transaction of
   its own, an applied one in R34's. The row holds the task; the trigger (the received message, the reply or approval, or
@@ -443,7 +473,9 @@ M3's decisions:
   - the playbook: its name, version and prose, and each template it allows with its `description`, `params` and
     session mode (D27), a resume's naming the triggers it resumes on when it has `on` (`resume (plan) on reply`,
     [playbooks](playbooks.md) R3, D18); its limits and approvals;
-  - the task: ID, repo, ref, spec, phase, state, cost, and what is left of its limits (jobs in all, per template, cost);
+  - the task: ID, repo, ref, spec, phase, state, cost (the total, R18), its stint's start (`stint_started_at`, null in
+    the first stint) and cost (`stint_cost_usd`), and what is left of its limits in that stint (`left`: jobs in all,
+    per template, cost; R41);
   - the history: each job, oldest first, with its ID, template, state, attempt, failure reason, cost, whether it
     reported a session, `created_at` (D27) and, of its result, its template's `router_fields`; the newest job's whole
     result;
@@ -481,8 +513,9 @@ M3's decisions:
      `params`; for a `fork`, `source_job` is a job of the task that ended (`finished` or `failed`) and reported a
      session; for `ask_user`, an `approve_job` is the task's newest job of a template that is the `after` of one of the
      playbook's approval rules, and has `finished`;
-  3. `limit` (`start_job`): the task's jobs of that template are below its `per_template` limit, its jobs in all below
-     `max_jobs`, its cost below `max_cost_usd`;
+  3. `limit` (`start_job`): the stint's jobs of that template are below its `per_template` limit, its jobs in all below
+     `max_jobs`, its cost (the router's calls of this decision included) below `max_cost_usd` (R41); the verdicts name
+     the stint (`limit: the stint has 5 review jobs, the limit is 5`);
   4. `approval` (`start_job`): for each approval rule whose `before` is the template, the task's newest job of `after`
      has `finished`, and the newest approval taken for that job (R9) has `approved` true. An approval of an earlier job,
      of no job, a refused one, or one followed by a rejection of the same job doesn't count;
@@ -498,9 +531,10 @@ M3's decisions:
     the job published after the commit (R20);
   - `ask_user`: a `question` message, the decision's `question` and, when the newest job's template has a `user_field`
     and its result a value there, a blank line and that value as it stands (D23, D26), with the decision's
-    `approve_job` as the job it approves ([store](store.md) R19); when it names one, a last line written by code,
-    "/approve approves <template> job <8 hex digits>; /reject rejects it.", so Christian sees what his approval counts
-    for whatever the router wrote; the task `waiting` with it;
+    `approve_job` as the job it approves ([store](store.md) R19), and the decision's `at_limit` (R41,
+    [store](store.md) R24); when it names one, a last line written by code, "/approve approves <template> job <8 hex
+    digits>; /reject rejects it.", so Christian sees what his approval counts for whatever the router wrote; the task
+    `waiting` with it;
   - `complete`: the task `done` and ended, the summary on the decision;
   - `fail`: the task `failed` and ended, the reason on the decision;
 
@@ -519,9 +553,9 @@ M3's decisions:
   that isn't the task's own Linear issue (its `linear_issue`, compared in any case, [linear](linear.md) R42) is a
   violation, naming the field and the ID. The verdict on the task's newest result that has `mr_fields` goes into the
   router's input (R31) and refuses a `complete` (R33).
-- **R37** A job's budget (D25): its `limits.max_budget_usd` is the smaller of its template's (when set) and the task's
-  `max_cost_usd` less its cost (R18: its jobs' own costs and its router calls'; [playbooks](playbooks.md) R8). A task
-  with nothing left is refused by guard 3 first.
+- **R37** A job's budget (D25): its `limits.max_budget_usd` is the smaller of its template's (when set) and the
+  playbook's `max_cost_usd` less its stint's cost (R41: the task's cost, R18, its router calls' included, less the
+  cost at the stint's start; [playbooks](playbooks.md) R8). A stint with nothing left is refused by guard 3 first.
 - **R38** At start, after the unpublished jobs (R1), and in each sweep, after its unit (R19): every task with a decision
   due, oldest first, gets its decision (R30), each under the lock on its own, so a message waiting meanwhile goes in
   between, and none while the sweep is off (R19a, D29). Each is taken only if, when its turn comes, the task is still
@@ -544,6 +578,19 @@ M3's decisions:
   `.env.docker` is written) for `CLAUDE_CODE_OAUTH_TOKEN`, required, and `GITHUB_TOKEN`, required when
   `FACTORY_WORKSPACE_RULES` is set, and for nothing else; it logs neither. The router's call gets the first (R32),
   `git ls-remote` the second, each with `HOME` and `PATH` and nothing else.
+
+### The stints
+
+- **R41** A task's playbook's limits ([playbooks](playbooks.md) R2) count per stint (D32). The first stint starts with
+  the task; R8 starts a new one, and nothing else does. The task records its stint's start (`stint_started_at`, empty
+  in the first stint) and its cost at that start (`stint_base_cost_usd`, 0 in the first) ([store](store.md) R24).
+  - The stint's jobs are the task's jobs whose `created_at` is at or after its start, every job in the first stint.
+  - The stint's cost is the task's cost (R18) less its base, so a cost that arrives in a stint counts in it, whatever
+    job it is of.
+  - Guard 3 (R33.3), `left` (R31), a job's budget (R37) and `srt replay`'s `left` ([clients](clients.md) R12) count
+    the stint's jobs and cost; nothing else does. The router's history, the job's rendering context
+    ([playbooks](playbooks.md) R7) and the task's cost (R18), which the API, the clients and Linear show, keep every
+    job and the total.
 
 ## Not in scope
 
@@ -640,6 +687,18 @@ returns a decision a test sets, as the worker's tests stub Claude Code) and `git
   and a reply that pins again; R40: only the two variables read, neither logged; R7 to R9 of [playbooks](playbooks.md)
   for the first job of each of M3's playbooks; R23's Compose service (`init`, the env file read-only at the path
   `FACTORY_ENV_FILE` names, `FACTORY_LINEAR_KEYS`, `FACTORY_WORKSPACE_RULES=WORKSPACE_SHARED.md`).
+- **A14** (D32) R41, R8, R24, R34, R35: a reply to a `done` task and to a `failed` one, at all 20 jobs and $10 of
+  `question`, starts a stint in R8's unit (its start the message's `taken_at`, after every earlier job, its base the
+  task's cost then), the router's `start_job` passes guard 3, its input's `left` is whole beside `stint_cost_usd` 0
+  and the total `cost_usd`, and the total goes on rising after it; the router's `ask_user` with `at_limit` stores the
+  flag on its question, one without stores false, and a reply to the flagged question starts a stint and the start
+  the cost limit refused passes; a reply to an unflagged newest question after a flagged one starts none and guard 3
+  refuses both of the router's starts, and R35's question after those two `limit:` verdicts is unflagged; an approval,
+  a refused message and the re-pin start none; a job's budget after a new stint is what is left of the stint's. In the
+  router's tests, at software-change's limits (review 5 of 5, 40 jobs, $100): guard 3 refuses in the first stint and
+  passes once a stint started after those jobs, `left` whole and the history whole; a base of $100 with the task at
+  $100.5 gives $0.5 spent to guard 3, `left` and the budget at $99.5, and the input's `cost_usd` 100.5 beside
+  `stint_cost_usd` 0.5; a job created at the stint's start is the stint's.
 
 Integration runs with Haiku, in Compose, with `srt` ([clients](clients.md)):
 

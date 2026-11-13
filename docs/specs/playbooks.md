@@ -2,7 +2,7 @@
 
 - **Milestone:** M3, Linear GAM-214; M4 (a task's Linear issue in implement's and fix's prompts, D34,
   [linear](linear.md) R41, R43, R44); GAM-247 (the review loop's prose stop and test gaps, D35 to D37); GAM-253
-  (build the least that meets the spec, D38 to D41).
+  (build the least that meets the spec, D38 to D41); GAM-264 (the limits per stint, D42).
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `playbooks/<name>/` (the playbooks, built into the image), `src/shibui_runtime/factory/playbooks/` (loading,
   checking and rendering them; used by the orchestrator, the API and `srt replay`),
@@ -49,10 +49,11 @@ The orchestrator's code knows none of them.
   (`task_template`), so neither the API nor the orchestrator names `job`, and the default playbook is a setting (found
   by the spec check, Nov 3 2026: naming it would be workflow in code, DESIGN.md principle 7).
 - **D8** software-change's models: shape, plan, implement, fix and review on Opus 5.5 (effort `high` for shape,
-  `xhigh` for plan, implement and fix); research and ask on Sonnet 5.5; the report on Haiku 5.5. A task: at most 40
-  jobs and $100 (Claude Code's estimate; on the OAuth token it measures usage). A job: its template's time limit, at
-  most 3 hours ([api](api.md) D7) (Christian, Nov 3 2026). No template sets a job's own budget, so a job's is what is
-  left of the task's ([orchestrator](orchestrator.md) R37).
+  `xhigh` for plan, implement and fix); research and ask on Sonnet 5.5; the report on Haiku 5.5. A stint (D42,
+  [orchestrator](orchestrator.md) R41): at most 40 jobs and $100 (Claude Code's estimate; on the OAuth token it
+  measures usage). A job: its template's time limit, at most 3 hours ([api](api.md) D7) (Christian, Nov 3 2026; per
+  stint, Nov 13 2026). No template sets a job's own budget, so a job's is what is left of the stint's
+  ([orchestrator](orchestrator.md) R37).
 - **D9** Christian's two approvals are guards, declared in the playbook's front matter: `plan` needs his approval of
   the newest `shape` job (the spec, `/go`), and `implement` his approval of the newest `plan` job (DESIGN.md "Guards")
   (Christian, Nov 3 2026). An approval is tied to the job it approves ([orchestrator](orchestrator.md) D15), and `fix`,
@@ -81,9 +82,9 @@ The orchestrator's code knows none of them.
 - **D12** software-change ends with a `report` job on Haiku that posts one note on the MR, then `complete`. Nothing goes
   to Linear before M4 (proposed with this spec; Christian, Nov 3 2026).
 - **D13** software-change's jobs per template: review 5, fix 5, plan 3, implement 2, shape 20, research 5, ask 5,
-  report 2; 40 in all. A `fix` result names the round's outcome (`nothing_to_fix`, `prose_only`, `fixed`, `ask`;
-  `wording_only` until D36), from which the playbook's prose takes the stop rule; the 5 reviews are a guard (proposed
-  with this spec; Christian, Nov 3 2026).
+  report 2; 40 in all; each per stint since D42. A `fix` result names the round's outcome (`nothing_to_fix`,
+  `prose_only`, `fixed`, `ask`; `wording_only` until D36), from which the playbook's prose takes the stop rule; the 5
+  reviews are a guard (proposed with this spec; Christian, Nov 3 2026).
 - **D14** An MR's branch is `factory/<the task's 8 hex digits>` (proposed with this spec; Christian, Nov 3 2026).
 - **D15** The integration runs: two test playbooks on Haiku show the router, the guards, the approvals, the retry and
   the replay; GAM-214's acceptance is one real runtime task through software-change on its own models (Christian, Nov 3
@@ -227,9 +228,9 @@ The orchestrator's code knows none of them.
     When it doesn't: `start_job ask`, with the question as `params.question` and as `source_job` the job the question
     is about (for the spec the newest finished `shape`, for the router's question about a failed job that job,
     otherwise the job the question names, or the newest job), one that ended and reported a session (guard 2); without
-    one, or at ask's or the task's limits (rule 7), `ask_user` saying so. After that `ask` job: `ask_user` with its
-    `answer`, never a second `ask` for the same question, or naming its failure, so applying the rules again after it
-    (the introduction) can't loop.
+    one, or at ask's or the stint's limits (rule 7, D42), `ask_user` saying so. After that `ask` job: `ask_user` with
+    its `answer`, never a second `ask` for the same question, or naming its failure, so applying the rules again after
+    it (the introduction) can't loop.
   - Every `ask_user` of the paragraph names the job the task's newest `question` message names (`approves_job_id`) as
     `approve_job`, and none when it names none, so `/approve` and `/reject` still answer the open approval
     ([orchestrator](orchestrator.md) R9). Guard 2 accepts it: the job is still the newest finished job of its
@@ -601,6 +602,19 @@ The orchestrator's code knows none of them.
   - D37's sort of a surviving mutation stays; its `leave` now covers only behaviour the change needs but no spec
     states, since step 4 reports code no spec requires as `code`.
   - The review's tools, deny list, model, effort and limits stay as R16 has them.
+- **D42** A playbook's limits count per stint ([orchestrator](orchestrator.md) D32, R41; Christian, Nov 13 2026). The
+  first stint starts with the task; Christian's reply to a task that ended, or to a question the router asked at a
+  limit, starts a new one with fresh limits. "Stint", not "round": a round stays the review loop's, a review and its
+  fix (Christian, Nov 13 2026).
+  - R2's `limits` count per stint; software-change keeps 40 jobs, $100 and D13's `per_template`, each per stint (D8);
+    the other playbooks' limits stay.
+  - Rule 7 (R18's caps) names the stint's limits, says that the limits count per stint and that such a reply starts a
+    new stint, and every `ask_user` of the rule sets `at_limit: true` ([orchestrator](orchestrator.md) R24, R34); the
+    paragraph about a reply that only asks a question (D26) names the stint's limits, with `at_limit` as rule 7 says.
+  - The task's cost stays the total across its stints. Rule 8's `complete` summary names it, `task.cost_usd`, across
+    all its stints, so Linear's closing post shows it ([linear](linear.md) R29); the report's cost line already sums
+    every job of the task, the earlier stints' included, and stays as it is (R17).
+  - Prose only beyond the orchestrator's R41: rule 5, shape and the other playbooks' prose don't change.
 
 ## Requirements
 
@@ -616,8 +630,9 @@ The orchestrator's code knows none of them.
   - `description`: one line, shown by `srt` and the TUI;
   - `first`: the template a new task starts with;
   - `templates`: the templates the router may start;
-  - `limits`: `max_jobs` (a task's jobs in all, retries not counted), `max_cost_usd` (a task's cost, the router's
-    calls included), `per_template` (a template's jobs per task; a template not named has no limit of its own);
+  - `limits`, each per stint ([orchestrator](orchestrator.md) R41, D42): `max_jobs` (a stint's jobs in all, retries
+    not counted), `max_cost_usd` (a stint's cost, the router's calls included), `per_template` (a template's jobs per
+    stint; a template not named has no limit of its own);
   - `approvals`: a list of `{before: <template>, after: <template>}`: a job of `before` needs Christian's approval of
     the task's newest job of `after`, which must have finished ([orchestrator](orchestrator.md) R9, R33);
   - `task_template`: `true` when a task of this playbook carries a job template (R4), default `false`;
@@ -697,9 +712,9 @@ The orchestrator's code knows none of them.
 - **R8** The job spec: `repo` the task's; `ref` the rendered `ref`; `session` per R9; `prompt` the rendered prompt and,
   when the decision has `notes`, a last section `## Notes from the router` with them; `result_schema` the template's
   schema; `tools`, `model`, `effort` and `limits` from the front matter, with `limits.max_budget_usd` the smaller of the
-  template's and what is left of the task's `max_cost_usd` ([orchestrator](orchestrator.md) R37); `workspace` the task's
-  pin ([orchestrator](orchestrator.md) R39); `pool` `default`. It must validate as a `ClaudeJob`, and its JSON is at
-  most 1 MiB ([api](api.md) D5).
+  template's and what is left of the stint's `max_cost_usd` ([orchestrator](orchestrator.md) R37, R41); `workspace` the
+  task's pin ([orchestrator](orchestrator.md) R39); `pool` `default`. It must validate as a `ClaudeJob`, and its JSON
+  is at most 1 MiB ([api](api.md) D5).
 - **R9** The session: for `new`, a new session ID. For `{resume: [...]}`, the session the newest job of those templates
   reported (orchestrator R8's "reported", passing over a session a later job found missing), resumed; with none, a
   new session. A `resume` with `on` resumes only for a decision whose trigger it names, and otherwise starts a new
@@ -751,8 +766,8 @@ The orchestrator's code knows none of them.
 ### software-change
 
 - **R15** `playbook.md`'s front matter: `first: shape`; `templates`: shape, plan, implement, review, fix, research,
-  ask, report; `limits`: 40 jobs, $100, and `per_template` as D13; `approvals`: `{before: plan, after: shape}`,
-  `{before: implement, after: plan}` and `{before: fix, after: plan}` (D9).
+  ask, report; `limits`: 40 jobs, $100, and `per_template` as D13, each per stint (D42); `approvals`: `{before: plan,
+  after: shape}`, `{before: implement, after: plan}` and `{before: fix, after: plan}` (D9).
 - **R16** The templates (D8, D13):
 
   | Template | Phase | Session | Retry | Model, effort | Tools | Limits | Result (required fields) |
@@ -1006,13 +1021,14 @@ The orchestrator's code knows none of them.
     sorted nothing `fix` commits only what D21 asks after a failing final check, unreviewed work), `start_job review`;
     otherwise by its `outcome`: `ask`: ask the user; `nothing_to_fix` or `prose_only`: `start_job report` (the round's
     commit is the last; no review follows it); `fixed`: `start_job review`.
-  - **The caps:** every `start_job` of these rules: unless the task's `max_jobs` or `max_cost_usd`, or the template's
-    per-task limit, has been reached (D8, D13); then ask the user what remains, and at shape's or plan's limit, when
-    its newest job finished and isn't approved and an approval rule names that template as its `after`, for that job's
-    approval (`approve_job`), since no new one can start; without such a rule, what remains, as for the other
-    templates (D23).
-  - **Done:** after a `report` that `posted` its note, `complete` with a summary for the MR; one that didn't: ask the
-    user.
+  - **The caps:** every `start_job` of these rules: unless the stint's `max_jobs` or `max_cost_usd`, or the template's
+    per-stint limit, has been reached (D8, D13, D42); then ask the user what remains, and at shape's or plan's limit,
+    when its newest job finished and isn't approved and an approval rule names that template as its `after`, for that
+    job's approval (`approve_job`), since no new one can start; without such a rule, what remains, as for the other
+    templates (D23). The limits count per stint, a reply to a task that ended or to such a question starts a new one,
+    and every such question sets `at_limit: true` (D42).
+  - **Done:** after a `report` that `posted` its note, `complete` with a summary for the MR, which names the task's
+    total cost, `task.cost_usd`, across all its stints (D42); one that didn't: ask the user.
   - **Failures:** a failed or lost job: ask the user, naming its reason.
   - **Research and ask:** before any rule's `start_job`, when carrying it out needs information nobody in the history
     has, `start_job research`, or, for a question about an earlier job's work, `start_job ask` forking that job; after
@@ -1174,6 +1190,11 @@ Offline, in CI:
 - **A6** `task_template` (R4, R5): the `job` playbook loads without a schema file; a second template, a schema file or a
   `router_fields` in such a playbook is refused; a later job's prompt is the newest reply's text, unrendered (a reply
   holding `{{` stays as it is).
+- **A7** (D42) software-change's prose: rule 7's stint's limits with the front matter's values and "per stint", its
+  sentence on the stints and `at_limit`, the reply paragraph's stint's limits, and rule 8's total cost; the router's
+  prompt in a task's second stint (`tests/factory_prompts.py`'s `router_prompt`) holds the frame's `at_limit`
+  sentence, rule 7's and rule 8's, and the task's stint start and cost beside its total; a report rendered after a new
+  stint's start sums every job of the task; a job's budget (R8) is what is left of the stint's.
 
 Integration runs, in Compose, on the image, recorded at the time with their evidence; I1's and I2's
 records are in !73's description and `local_state/factory-design/runs/m3/RUNS.md`:

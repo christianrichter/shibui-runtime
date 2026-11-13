@@ -1,6 +1,7 @@
 """Every prompt the playbooks render, on the paths a task takes, with fixed IDs and times (playbooks D34, linear R43),
 for a task of a GitLab repo (runtime) or a GitHub repo (shibuihq), with a Linear issue or without one. The `job`
-playbook runs its task's template unrendered and has no case. The tests of linear R43 render these histories."""
+playbook runs its task's template unrendered and has no case. The tests of linear R43 render these histories. And the
+router's prompt, the frame and software-change's prose with its input (playbooks A7, orchestrator R25, R31)."""
 
 from __future__ import annotations
 
@@ -10,6 +11,8 @@ from uuid import UUID
 from shibui_runtime.factory.playbooks import Playbook
 from shibui_runtime.factory.playbooks import Trigger
 from shibui_runtime.factory.playbooks import render_job
+from shibui_runtime.factory.router.input import build_input
+from shibui_runtime.factory.router.input import prompt
 from shibui_runtime.factory.store import JobRow
 from shibui_runtime.factory.store import MessageRow
 from shibui_runtime.factory.store import TaskRow
@@ -213,3 +216,23 @@ def prompt_cases(books: dict[str, Playbook], repo: str, **task_fields: Any) -> d
     s.add('step', result={'done': True})
     cases['test-guards/mr'] = s.render('mr', params={'title': 'Fix the title check'}, trigger='result')
     return cases
+
+
+def router_prompt(books: dict[str, Playbook], repo: str = 'runtime') -> str:
+    """The router's prompt as sent (orchestrator R25, R31) for a software-change task in its second stint (orchestrator
+    R41): review's limit reached in the first, the router's question asked at it (`at_limit`), and Christian's reply,
+    which started the stint and is the trigger."""
+    s = Story(books['software-change'], repo)
+    s.add('shape')
+    s.add('plan')
+    s.add('implement', cost_usd=3.5)
+    for _ in range(5):
+        s.add('review', result=review_result('c' * 40), cost_usd=1.25)
+    s.say('question', 'Review has reached its limit of 5. Go on?', source='factory', at_limit=True)
+    reply = s.say('reply', 'Go on.')
+    task = s.task.model_copy(update={'cost_usd': 12.5, 'stint_started_at': s.clock(), 'stint_base_cost_usd': 12.5})
+    trigger = {'kind': 'message', 'received_id': str(s.next_id()), 'message_id': str(reply.id)}
+    data = build_input(
+        s.book, task=task, jobs=s.jobs, messages=s.messages, decisions=[], trigger=trigger, mr_guard=None
+    )
+    return prompt(data)

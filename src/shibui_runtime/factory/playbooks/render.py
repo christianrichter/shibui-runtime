@@ -207,15 +207,17 @@ def with_notes(prompt: str, notes: str | None) -> str:
 
 
 def budget(template_budget: float | None, playbook: Playbook, task: TaskRow) -> float | None:
-    """R8, orchestrator R37: the smaller of the template's budget and what is left of the task's `max_cost_usd`."""
+    """R8, orchestrator R37, R41: the smaller of the template's budget and what is left of the stint's
+    `max_cost_usd`."""
     cap = playbook.front.limits.max_cost_usd
-    left = None if cap is None else cap - task.cost_usd
+    spent = task.stint_cost_usd
+    left = None if cap is None else cap - spent
     candidates = [b for b in (template_budget, left) if b is not None]
     if not candidates:
         return None
     value = min(candidates)
     if value <= 0:
-        raise RenderError(f'nothing is left of the task budget (${cap:.2f}, spent ${task.cost_usd:.2f})')
+        raise RenderError(f"nothing is left of the stint's budget (${cap:.2f}, spent ${spent:.2f})")
     return value
 
 

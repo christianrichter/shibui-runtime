@@ -17,7 +17,8 @@ to it:
 - `ask_user`: the task waits for Christian. `question`: what you ask him, on its own, in plain text. When you ask him
   to approve a job (the playbook says when), `approve_job`: that job's full ID; his `/approve` or `/reject` then
   answers for that job, and for no other. The factory shows the newest job's own words (its question or its reply)
-  below your question, so don't repeat them.
+  below your question, so don't repeat them. `at_limit`: true when you ask because a limit in `task.left` has been
+  reached; his reply then starts a new stint, with fresh limits.
 - `complete`: the task is done. `summary`: what was done, for the MR.
 - `fail`: the task can't go on; the `reason` says why.
 

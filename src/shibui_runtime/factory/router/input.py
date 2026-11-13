@@ -1,4 +1,4 @@
-"""The router's input (docs/specs/orchestrator.md D14, D23, D31, R31, R35) and its prompt (R25).
+"""The router's input (docs/specs/orchestrator.md D14, D23, D31, R31, R35, R41) and its prompt (R25).
 
 The input is built from the store as JSON and capped at 100,000 characters, shrunk in R31's order while it is longer;
 the stored input is what was sent. The task's first prompt is cut to 2,000 characters with a note of its own (D31),
@@ -99,10 +99,15 @@ def playbook_part(playbook: Playbook) -> dict[str, Any]:
     }
 
 
+def stint_jobs(jobs: Sequence[JobRow], started_at: datetime | None) -> list[JobRow]:
+    """R41: the stint's jobs, those created at or after its start; every job in the first stint (no start)."""
+    return [job for job in jobs if started_at is None or job.created_at >= started_at]
+
+
 def left(playbook: Playbook, templates: Sequence[str | None], cost_usd: float) -> dict[str, Any]:
-    """R31: what is left of the task's limits, from its jobs' templates (one per job) and its cost: jobs in all, per
-    template, cost (none where the playbook sets none). `srt replay` computes it again for the playbook it is given
-    (clients R12)."""
+    """R31, R41: what is left of the limits in the task's stint, from the stint's jobs' templates (one per job) and its
+    cost: jobs in all, per template, cost (none where the playbook sets none). `srt replay` computes it again for the
+    playbook it is given (clients R12)."""
     limits = playbook.front.limits
     return {
         'jobs': None if limits.max_jobs is None else max(limits.max_jobs - len(templates), 0),
@@ -224,8 +229,9 @@ def build_input(
     mr_guard: Mapping[str, Any] | None,
 ) -> dict[str, Any]:
     """R31, before the cap. The messages a job sees: a refused one changed nothing (playbooks D16); the task's first
-    prompt cut (D31), its spec whole."""
+    prompt cut (D31), its spec whole. The task's cost is its total; `left` is the stint's (R41)."""
     shown = visible_messages(messages)
+    stint = stint_jobs(jobs, task.stint_started_at)
     return {
         'playbook': playbook_part(playbook),
         'task': {
@@ -236,7 +242,9 @@ def build_input(
             'phase': task.phase,
             'state': task.state,
             'cost_usd': round(task.cost_usd, 4),
-            'left': left(playbook, [job.template for job in jobs], task.cost_usd),
+            'stint_started_at': _time(task.stint_started_at),
+            'stint_cost_usd': round(task.stint_cost_usd, 4),
+            'left': left(playbook, [job.template for job in stint], task.stint_cost_usd),
         },
         'history': [_job(playbook, job, i == len(jobs) - 1) for i, job in enumerate(jobs)],
         'messages': cut_prompt([_message(m) for m in shown]),

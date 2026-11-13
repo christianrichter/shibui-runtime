@@ -34,6 +34,7 @@ from shibui_runtime.factory.worker.repo import ForgeError
 from shibui_runtime.factory.worker.repo import forge
 from tests.factory_prompts import MR_CASES
 from tests.factory_prompts import prompt_cases
+from tests.factory_prompts import router_prompt
 from tests.factory_rows import TEMPLATE
 from tests.factory_rows import Clock
 from tests.factory_rows import job_row
@@ -568,7 +569,8 @@ def test_the_notes_section_comes_last(tmp_path: Path) -> None:
 
 
 def test_max_budget_usd_is_the_smaller_one(tmp_path: Path) -> None:
-    """R8, orchestrator R37: the template's budget and what is left of the task's `max_cost_usd` ($1 here)."""
+    """R8 (orchestrator R37, R41): playbook `x` ($1), with a template's budget and without, in a first stint and a
+    later one."""
     book = context_playbook(tmp_path, 'x', limits='{timeout_s: 60, max_budget_usd: 0.5}')
     assert History(book).render('one').spec.limits.max_budget_usd == 0.5
     assert History(book, cost_usd=0.75).render('one').spec.limits.max_budget_usd == pytest.approx(0.25)
@@ -576,6 +578,12 @@ def test_max_budget_usd_is_the_smaller_one(tmp_path: Path) -> None:
     assert History(unbudgeted, cost_usd=0.1).render('one').spec.limits.max_budget_usd == pytest.approx(0.9)
     with pytest.raises(RenderError, match='nothing is left'):
         History(book, cost_usd=1.0).render('one')
+    # orchestrator R41: what is left of the stint's, the task's cost less its stint's base
+    assert History(book, cost_usd=1.25, stint_base_cost_usd=1.0).render('one').spec.limits.max_budget_usd == 0.5
+    stint = History(unbudgeted, cost_usd=1.75, stint_base_cost_usd=1.0).render('one')
+    assert stint.spec.limits.max_budget_usd == pytest.approx(0.25)
+    with pytest.raises(RenderError, match="nothing is left of the stint's budget"):
+        History(book, cost_usd=2.0, stint_base_cost_usd=1.0).render('one')
 
 
 def test_the_job_spec_carries_the_pin_and_the_templates_fields(tmp_path: Path) -> None:
@@ -871,6 +879,14 @@ def test_r11_to_r14s_prompts(books: dict[str, Playbook]) -> None:
     assert (guards.render('mr', params={'title': 'Fix GAM-1'}).spec.prompt or '').endswith('\n\nFix GAM-1\n')
 
 
+STINTS = (
+    "The limits count per stint: the first stint starts with the task, and Christian's reply to a task that ended, or "
+    'to a question asked at a limit, starts a new stint with fresh limits (`task.left`). Every `ask_user` of this rule '
+    'sets `at_limit: true`.'
+)
+TOTAL_COST = "and the task's total cost, `task.cost_usd`, across all its stints"
+
+
 def test_the_reply_rules_follow_the_tasks_phase(books: dict[str, Playbook]) -> None:
     """R18: a reply goes to shape until a plan exists, to plan until an implement exists, then to rule 5, so a reply to
     a failed shape's or plan's question never starts an implement; a rejection of the spec re-shapes; an approval
@@ -879,8 +895,9 @@ def test_the_reply_rules_follow_the_tasks_phase(books: dict[str, Playbook]) -> N
     a request to end the task completes it with an MR and starts no job without one, and so does a rejection's text
     asking it; a re-sent approval passes both texts, and every implement gets the plan approval's; rule 5 completes
     after a posted report and reaches the report at review's limit, before its fix fallback; only implement reports an
-    `mr_url`; the caps cover the task's limits and every template's, and ask for the approval at shape's and plan's;
-    research and ask come before any rule's start, and the rules apply again after them."""
+    `mr_url`; the caps cover the stint's limits and every template's, and ask for the approval at shape's and plan's
+    (D42: the stints, `at_limit`, and the summary's total cost); research and ask come before any rule's start, and the
+    rules apply again after them."""
     book = books['software-change']
     flat = ' '.join(book.prose.split())
     intro = flat.split('## 1.', 1)[0]
@@ -938,12 +955,18 @@ def test_the_reply_rules_follow_the_tasks_phase(books: dict[str, Playbook]) -> N
     assert caps.startswith(' Before every `start_job` of any rule here')
     limits = book.front.limits
     assert (
-        f"- When the task's jobs in all or its cost have reached the playbook's limits ({limits.max_jobs} jobs, "
-        f'${limits.max_cost_usd:g}), no job can start: `ask_user` instead, naming the limit and what remains open.'
+        f"- When the stint's jobs in all or its cost have reached the playbook's limits ({limits.max_jobs} jobs, "
+        f'${limits.max_cost_usd:g} per stint), no job can start: `ask_user` instead, naming the limit and what remains '
+        'open.'
     ) in caps
+    assert "- When the stint's jobs of that template have reached its limit" in caps
     for template, limit in limits.per_template.items():
         assert re.search(rf'(?<![\w-]){template} {limit}(?!\d)', caps), template
     assert "At shape's or plan's limit, when the newest job of that template finished, Christian hasn't" in caps
+    assert STINTS in caps  # D42, orchestrator R41
+    assert "task's" not in caps  # every limit is the stint's
+    done = flat.split('## 8. Done', 1)[1].split('## 9.', 1)[0]
+    assert TOTAL_COST in done  # D42: the summary names the total, whatever the stints
 
 
 APPROVAL_CONDITIONS = {
@@ -1005,7 +1028,7 @@ def test_a_reply_that_only_asks_is_answered_before_rule_2(books: dict[str, Playb
         "- When the input doesn't hold the answer: `start_job ask`, with the question as `params.question` and as "
         '`source_job` the job the question is about',
         "when there is none, `ask_user`, saying that the input doesn't hold the answer.",
-        "At ask's limit or the task's limits (rule 7): `ask_user`, saying so.",
+        "At ask's limit or the stint's limits (rule 7): `ask_user`, saying so, with `at_limit` as rule 7 says.",
         'no second `ask` for the same question',
     ):
         assert part in paragraph, part
@@ -2028,6 +2051,18 @@ def test_the_report_lists_the_rounds_and_the_jobs(books: dict[str, Playbook]) ->
     assert prompt.count('\n| `') == 5
 
 
+def test_the_report_sums_every_stints_jobs(books: dict[str, Playbook]) -> None:
+    """A7, D42 (orchestrator R41): the report rendered in a task's second stint."""
+    history = sc(books, cost_usd=100.5)
+    history.add('implement', cost_usd=60.0)
+    history.add('review', cost_usd=40.0)
+    history.task = history.task.model_copy(update={'stint_started_at': history.clock(), 'stint_base_cost_usd': 100.0})
+    history.add('review', result=review_result('f' * 40, []), cost_usd=0.5)
+    rendered = history.render('report')
+    assert 'Jobs: 3, $100.50 in all' in (rendered.spec.prompt or '')
+    assert rendered.spec.limits.max_budget_usd == pytest.approx(99.5)
+
+
 def test_the_report_says_what_each_round_left(books: dict[str, Playbook]) -> None:
     """R17: the findings open per round; a clean round, one whose findings were all suppressed, one whose findings
     were lost and a lost job each say so, and only a round with findings no fix sorted calls them open."""
@@ -2610,6 +2645,26 @@ def test_rule_1_spares_the_tasks_own_issue(books: dict[str, Playbook]) -> None:
     prose = flat(books['software-change'].prose)
     assert "(a branch, title or description that names a Linear issue other than the task's own)" in prose
     assert 'names a Linear issue):' not in prose
+
+
+def test_the_router_prompt_shows_the_stints(books: dict[str, Playbook]) -> None:
+    """A7, D42 (orchestrator R25, R31, R41): the router's prompt in a task's second stint (`router_prompt`)."""
+    text = router_prompt(books)
+    frame, sent = text.split('```json\n', 1)
+    data = json.loads(sent.rsplit('\n```', 1)[0])
+    assert (
+        '`at_limit`: true when you ask because a limit in `task.left` has been reached; his reply then starts a new '
+        'stint, with fresh limits.'
+    ) in flat(frame)
+    prose = flat(data['playbook']['prose'])
+    assert STINTS in prose
+    assert TOTAL_COST in prose
+    assert "At ask's limit or the stint's limits (rule 7)" in prose
+    task = data['task']
+    assert (task['cost_usd'], task['stint_cost_usd'], task['stint_started_at'] is not None) == (12.5, 0.0, True)
+    assert task['left']['per_template']['review'] == 5
+    assert len(data['history']) == 8
+    assert data['trigger'] == {'kind': 'reply', 'text': 'Go on.', 'source': 'api'}
 
 
 def test_shape_renders_the_conversation_new_and_the_newest_message_resumed(books: dict[str, Playbook]) -> None:

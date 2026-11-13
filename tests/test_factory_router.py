@@ -10,6 +10,7 @@ import json
 import os
 import re
 import time
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -22,6 +23,7 @@ from shibui_runtime.factory.envfile import parse_env
 from shibui_runtime.factory.envfile import read_env_file
 from shibui_runtime.factory.playbooks import Playbook
 from shibui_runtime.factory.playbooks import load_playbooks
+from shibui_runtime.factory.playbooks.render import budget
 from shibui_runtime.factory.router.call import SETTINGS
 from shibui_runtime.factory.router.call import RouterCall
 from shibui_runtime.factory.router.call import claude_version
@@ -50,6 +52,7 @@ from shibui_runtime.factory.router.input import playbook_part
 from shibui_runtime.factory.router.input import prompt
 from shibui_runtime.factory.router.input import serialize
 from shibui_runtime.factory.router.input import shrink
+from shibui_runtime.factory.router.input import stint_jobs
 from shibui_runtime.factory.router.input import with_broken
 from tests.factory_router import RouterStub
 from tests.factory_rows import Clock
@@ -78,7 +81,10 @@ def test_the_decision_schema_is_the_models() -> None:
     assert schema['properties']['action']['enum'] == ['start_job', 'ask_user', 'complete', 'fail']
     assert set(schema['properties']) == {
         'action', 'reason', 'template', 'params', 'source_job', 'notes', 'question', 'approve_job', 'summary',
+        'at_limit',
     }  # fmt: skip
+    assert schema['properties']['at_limit']['type'] == 'boolean'  # R24: a flag of ask_user, not required (R41)
+    assert 'at_limit' not in schema['required']
     assert all(prop.get('description') for prop in schema['properties'].values())  # they reach the model
     assert schema['description'].startswith('The next step of the task')  # the docstring reaches it too
     assert not re.search(r'\bR\d+\b', DECISION_SCHEMA_JSON)  # so no requirement numbers
@@ -89,7 +95,11 @@ def test_the_decision_schema_is_the_models() -> None:
     [
         ({'action': 'start_job', 'reason': 'r', 'template': 'plan'}, None),
         ({'action': 'ask_user', 'reason': 'r', 'question': 'q?', 'approve_job': str(uuid4())}, None),
-        ({'action': 'complete', 'reason': 'r', 'summary': 's'}, None),
+        ({'action': 'ask_user', 'reason': 'r', 'question': 'q?', 'at_limit': True}, None),
+        (
+            {'action': 'complete', 'reason': 'r', 'summary': 's', 'at_limit': True},
+            None,
+        ),  # ignored with another action        ({'action': 'complete', 'reason': 'r', 'summary': 's'}, None),
         ({'action': 'fail', 'reason': 'r', 'template': 'ignored'}, None),  # another action's field is ignored
         ({'action': 'start_job', 'reason': 'r'}, 'start_job needs `template`'),
         ({'action': 'ask_user', 'reason': 'r', 'question': '  '}, 'ask_user needs `question`'),
@@ -122,7 +132,8 @@ def test_the_prompt_is_the_frame_then_the_input_as_json() -> None:
     assert json.loads(text.split('```json\n', 1)[1].rsplit('\n```', 1)[0]) == data
     assert frame_version() == hashlib.sha256(FRAME_PATH.read_bytes()).hexdigest()
     frame = FRAME_PATH.read_text()
-    for said in ('start_job', 'ask_user', 'complete', 'fail', '`notes`', 'prose', '`params`', 'broken'):
+    said_words = ('start_job', 'ask_user', 'complete', 'fail', '`notes`', 'prose', '`params`', 'broken', '`at_limit`')
+    for said in (*said_words, 'new stint'):  # R25, orchestrator R41
         assert said in frame
 
 
@@ -176,6 +187,12 @@ def test_the_input_holds_what_r31_names(books: dict[str, Playbook]) -> None:
         'cost_usd': 98.5,  # software-change's $100 (playbooks D8) less the task's $1.5
         'per_template': {**book.front.limits.per_template, 'shape': 19, 'plan': 2},
     }
+    # R41: the first stint, from the task's start, its cost the task's
+    assert (data['task']['stint_started_at'], data['task']['stint_cost_usd'], data['task']['cost_usd']) == (
+        None,
+        1.5,
+        1.5,
+    )
     assert data['task']['spec'] == 'Make srt session pull fail cleanly.'  # D5: the first message until a spec
     older, newest = data['history']
     assert older['result'] == {'ready': True, 'open_questions': []}  # router_fields only (D14)
@@ -612,15 +629,81 @@ def test_guard_3_the_limits(books: dict[str, Playbook]) -> None:
     rows = [job_row(task.id, clock(), template='count', state='finished') for _ in range(5)]
     start = Decision(action='start_job', reason='r', template='confirm')
     assert check_limit(start, book, rows, 0.5).ok
-    assert check_limit(start, book, rows, 1.0).text == 'limit: the task cost $1.00, the limit is $1.00'
+    assert check_limit(start, book, rows, 1.0).text == 'limit: the stint cost $1.00, the limit is $1.00'
     rows.append(job_row(task.id, clock(), template='count', state='finished'))
-    assert check_limit(start, book, rows, 0.5).text == 'limit: the task has 6 jobs, the limit is 6'
+    assert check_limit(start, book, rows, 0.5).text == 'limit: the stint has 6 jobs, the limit is 6'
     review = books['software-change']
     reviews = [job_row(task.id, clock(), template='review', state='finished') for _ in range(5)]
     assert check_limit(start.model_copy(update={'template': 'review'}), review, reviews, 0).text == (
-        'limit: the task has 5 review jobs, the limit is 5'
+        'limit: the stint has 5 review jobs, the limit is 5'
     )
     assert check_limit(Decision(action='ask_user', reason='r', question='q'), book, rows, 9).ok
+
+
+def at_a_limit(limit: str) -> tuple[Any, list[Any], Decision, str]:
+    """A software-change task at one of its limits (playbooks D8, D13): 5 review jobs, 40 jobs, or $100; the decision
+    that the limit refuses, and the verdict."""
+    clock = Clock()
+    task = task_row(clock(), playbook='software-change', template=None, cost_usd=100.0 if limit == 'cost' else 20.0)
+    templates = {
+        'review': ['review'] * 5,
+        'jobs': ['shape'] * 20 + ['research', 'ask'] * 5 + ['review', 'fix'] * 5,
+        'cost': ['review'],
+    }[limit]
+    jobs = [job_row(task.id, clock(), template=t, state='finished') for t in templates]
+    start = Decision(action='start_job', reason='r', template='plan' if limit == 'jobs' else 'review')
+    verdict = {
+        'review': 'limit: the stint has 5 review jobs, the limit is 5',
+        'jobs': 'limit: the stint has 40 jobs, the limit is 40',
+        'cost': 'limit: the stint cost $100.00, the limit is $100.00',
+    }[limit]
+    return task, jobs, start, verdict
+
+
+@pytest.mark.parametrize('limit', ['review', 'jobs', 'cost'])
+def test_guard_3_and_left_count_the_stint(books: dict[str, Playbook], limit: str) -> None:
+    """R33.3, R31, R41 (orchestrator A14): software-change at each limit, in its first stint and in a later one."""
+    book = books['software-change']
+    task, jobs, start, verdict = at_a_limit(limit)
+
+    def guard(task: Any) -> str:
+        return check_limit(start, book, stint_jobs(jobs, task.stint_started_at), task.stint_cost_usd).text
+
+    assert guard(task) == verdict
+    started = jobs[-1].created_at + timedelta(seconds=1)
+    later_task = task.model_copy(update={'stint_started_at': started, 'stint_base_cost_usd': task.cost_usd})
+    assert guard(later_task) == 'ok'
+    trigger = {'kind': 'message', 'message_id': str(uuid4())}
+    data = build_input(book, task=later_task, jobs=jobs, messages=[], decisions=[], trigger=trigger, mr_guard=None)
+    limits = book.front.limits
+    assert data['task']['left'] == {
+        'jobs': limits.max_jobs,
+        'cost_usd': limits.max_cost_usd,
+        'per_template': dict(limits.per_template),
+    }
+    assert len(data['history']) == len(jobs)  # the router still sees the whole history (R31)
+    assert data['task']['stint_started_at'] == started.isoformat()
+
+
+def test_the_stints_cost_counts_from_its_start(books: dict[str, Playbook]) -> None:
+    """R41, R37, R31, playbooks R8 (orchestrator A14): a base of $100, the task at $100.5, and a job created at the
+    stint's start."""
+    book = books['software-change']
+    clock = Clock()
+    task = task_row(clock(), playbook='software-change', template=None, cost_usd=100.5)
+    old = job_row(task.id, clock(), template='review', state='finished', cost_usd=100.0)
+    started = clock()
+    task = task.model_copy(update={'stint_started_at': started, 'stint_base_cost_usd': 100.0})
+    new = job_row(task.id, started, template='fix', state='finished', cost_usd=0.5)  # R41: at its start, the stint's
+    start = Decision(action='start_job', reason='r', template='review')
+    assert check_limit(start, book, stint_jobs([old, new], task.stint_started_at), task.stint_cost_usd).ok
+    trigger = {'kind': 'result', 'job_id': str(new.id), 'attempt': 1}
+    data = build_input(book, task=task, jobs=[old, new], messages=[], decisions=[], trigger=trigger, mr_guard=None)
+    assert (data['task']['cost_usd'], data['task']['stint_cost_usd']) == (100.5, 0.5)
+    assert data['task']['left']['cost_usd'] == 99.5
+    assert data['task']['left']['jobs'] == 39  # the stint's one job
+    assert data['task']['left']['per_template']['review'] == 5  # the review was the earlier stint's
+    assert budget(None, book, task) == pytest.approx(99.5)
 
 
 def test_guard_4_the_approvals(books: dict[str, Playbook]) -> None:

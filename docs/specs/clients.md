@@ -1,7 +1,8 @@
 # Clients
 
 - **Milestone:** M2, Linear GAM-213; M3 (playbooks, decisions, `srt replay`), GAM-214; M4 (a task's Linear issue in
-  `srt show`, [linear](linear.md) R40); M5 (the API's token), GAM-206.
+  `srt show`, [linear](linear.md) R40); M5 (the API's token), GAM-206; GAM-264 (`srt replay`'s `left` per stint,
+  R12).
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `src/shibui_runtime/factory/client/`: `cli.py` (`srt`, the console script in `pyproject.toml`), `api.py`
   (HTTP and SSE), `follow.py` (a task's stream, `srt show`), `replay.py` (`srt replay`), `checkout.py` (the checkout
@@ -205,12 +206,15 @@ both are HTTP and SSE clients of the API and run on the host.
 - **R12** `srt replay <id>... [--playbooks <dir>] [--model <model>]` (D9): for each task, its decisions with their
   inputs ([api](api.md) R23). Each decision's stored input, with its playbook part (the prose, the templates, the
   limits, the approvals) taken from `<dir>`'s playbook of the same name (default: the checkout's `playbooks/`, the one
-  `srt` is installed from), the task's `left` computed again from that playbook's limits, and its first prompt cut as
-  [orchestrator](orchestrator.md) R31 cuts it ([orchestrator](orchestrator.md) D31: its first 2,000 characters, with
-  `cut`; so a decision stored before that cut shows it too), is shrunk by [orchestrator](orchestrator.md) R31's cap as
-  the orchestrator shrinks it (one still above the cap is a failed call, not sent), rendered with the router's frame and
-  sent in the router's call ([orchestrator](orchestrator.md) R27, R32) on the host, with `--model` or the playbook's
-  `router_model`. The call runs as the orchestrator's does: [orchestrator](orchestrator.md) R32's flags and environment,
+  `srt` is installed from), the task's `left` computed again from that playbook's limits and the stored input alone
+  (per stint, [orchestrator](orchestrator.md) R41: the history items whose `created_at` is at or after the task's
+  `stint_started_at`, and its `stint_cost_usd`; for an input without a stint's start, the whole history and the task's
+  `cost_usd`), and its first prompt cut as [orchestrator](orchestrator.md) R31 cuts it ([orchestrator](orchestrator.md)
+  D31: its first 2,000 characters, with `cut`; so a decision stored before that cut shows it too), is shrunk by
+  [orchestrator](orchestrator.md) R31's cap as the orchestrator shrinks it (one still above the cap is a failed call,
+  not sent), rendered with the router's frame and sent in the router's call ([orchestrator](orchestrator.md) R27, R32)
+  on the host, with `--model` or the playbook's `router_model`. The call runs as the orchestrator's does:
+  [orchestrator](orchestrator.md) R32's flags and environment,
   with `HOME` a new temporary directory holding the image's onboarding state (the checkout's `docker/claude.json` as
   `.claude.json`), so neither the host's `~/.claude/` (Christian's CLAUDE.md, settings, plugins, login) nor its memory
   takes part, and `CLAUDE_CODE_OAUTH_TOKEN` from the checkout's `.env.docker` (`FACTORY_ENV_FILE`, as the orchestrator
@@ -274,7 +278,8 @@ Offline, in CI, with a fake API (httpx's mock transport):
   `--template` a usage error; `show` with decisions; `reply --follow` waiting up to 180 seconds for `taken_at`; R12's
   environment (a temporary `HOME` with `.claude.json`, the token from the env file, nothing else); R12 with a fake API
   and a stub `claude`: the same decision exits 0, a changed one 8, the playbook part taken from `--playbooks`, `left`
-  from that playbook, an input above the cap not sent, a stored whole prompt cut before the shrink
+  from that playbook, from the stint's start (an item at the start included) and cost or, without them, from the whole
+  history and the task's cost, an input above the cap not sent, a stored whole prompt cut before the shrink
   ([orchestrator](orchestrator.md) D31's `cut` kept through [orchestrator](orchestrator.md) R31's 500-character step); a
   stored `fork` decision whose source job reported no session fails guard 2; `show`'s decision right before the job or
   question it led to; the TUI's `#<repo>/<playbook>` and `/go`.

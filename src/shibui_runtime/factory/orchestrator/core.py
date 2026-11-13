@@ -52,6 +52,7 @@ from shibui_runtime.factory.router.input import build_input
 from shibui_runtime.factory.router.input import frame_version
 from shibui_runtime.factory.router.input import prompt
 from shibui_runtime.factory.router.input import shrink
+from shibui_runtime.factory.router.input import stint_jobs
 from shibui_runtime.factory.router.input import with_broken
 from shibui_runtime.factory.store import ACTIVE_JOB_STATES
 from shibui_runtime.factory.store import DecisionRow
@@ -512,10 +513,16 @@ class Orchestrator:
         )
 
     async def _ask(
-        self, tx: Tx, fx: Effects, task: TaskRow, question: str, approves: UUID | None = None
+        self,
+        tx: Tx,
+        fx: Effects,
+        task: TaskRow,
+        question: str,
+        approves: UUID | None = None,
+        at_limit: bool = False,
     ) -> tuple[TaskRow, MessageRow]:
-        """The task waits for Christian: the question as a message (R9: every question a task waits on), and on the
-        task; a decision due is cleared."""
+        """The task waits for Christian: the question as a message (R9: every question a task waits on), flagged when
+        the router asked it at a limit (R34, R41), and on the task; a decision due is cleared."""
         message = MessageRow(
             id=uuid4(),
             task_id=task.id,
@@ -524,6 +531,7 @@ class Orchestrator:
             source='factory',
             created_at=self.now(),
             approves_job_id=approves,
+            at_limit=at_limit,
         )
         await tx.insert_message(message)
         new = await self._set_task(
@@ -531,8 +539,11 @@ class Orchestrator:
         )
         return new, message
 
-    async def _mark_due(self, tx: Tx, fx: Effects, task: TaskRow, trigger: dict[str, Any]) -> TaskRow:
-        """R30: the decision due, marked in the change's own transaction; the task `running`, its question cleared."""
+    async def _mark_due(
+        self, tx: Tx, fx: Effects, task: TaskRow, trigger: dict[str, Any], **task_fields: Any
+    ) -> TaskRow:
+        """R30: the decision due, marked in the change's own transaction; the task `running`, its question cleared;
+        with `task_fields`, a new stint's start too (R8, R41)."""
         new = await self._set_task(
             tx,
             fx,
@@ -542,6 +553,7 @@ class Orchestrator:
             ended_at=None,
             decision_due_at=self.now(),
             decision_trigger=trigger,
+            **task_fields,
         )
         fx.decide = task.id
         return new
@@ -683,7 +695,8 @@ class Orchestrator:
         return job
 
     async def _reply(self, tx: Tx, fx: Effects, task: TaskRow, command: c.UserMessage, pinned: Pinned | None) -> Effect:
-        """R8: a reply is the trigger of a decision; to a task whose pin failed, the pin again and the first job."""
+        """R8: a reply is the trigger of a decision, and a new stint's start to a task that ended or waits on a
+        question asked at a limit (R41); to a task whose pin failed, the pin again and the first job, and no stint."""
         message = await tx.get_message(command.user_message_id)
         if message is None or message.task_id != task.id:
             return 'unknown'
@@ -700,10 +713,22 @@ class Orchestrator:
         if task.state not in ('done', 'failed', 'waiting') or busy or task.decision_due_at is not None:
             await tx.update_message(message.id, refused=True)  # R6a
             return 'refused'
-        await tx.update_message(message.id, taken_at=self.now())  # store R19
+        now = self.now()
+        await tx.update_message(message.id, taken_at=now)  # store R19
         trigger = {'kind': 'message', 'received_id': str(command.command_id), 'message_id': str(message.id)}
-        await self._mark_due(tx, fx, task, trigger)
+        stint: dict[str, Any] = {}
+        if await self._starts_stint(tx, task):
+            stint = {'stint_started_at': now, 'stint_base_cost_usd': task.cost_usd}  # R41, store R24
+        await self._mark_due(tx, fx, task, trigger, **stint)
         return 'applied'
+
+    @staticmethod
+    async def _starts_stint(tx: Tx, task: TaskRow) -> bool:
+        """R8, R41: a reply to a task that is `done` or `failed`, or whose newest question has `at_limit`."""
+        if task.state in ('done', 'failed'):
+            return True
+        questions = [m for m in await tx.messages_of_task(task.id) if m.kind == 'question']
+        return bool(questions) and questions[-1].at_limit
 
     async def _approval(self, tx: Tx, fx: Effects, task: TaskRow, command: c.Approval) -> Effect:
         """R9 (D15): an approval or a rejection of a waiting task whose newest question names a job is the trigger of
@@ -1032,8 +1057,9 @@ class Orchestrator:
         spent: float,
         trigger: Trigger | None,
     ) -> Attempt:
-        """R31's cap, R32's call, R33's guards in order; the first that fails is the verdict. A job renders with the
-        kind of the decision's trigger (R33's `render`, playbooks R9)."""
+        """R31's cap, R32's call, R33's guards in order; the first that fails is the verdict. Guard 3 counts the stint's
+        jobs and cost (R41); a job renders with every job of the task, and with the kind of the decision's trigger
+        (R33's `render`, playbooks R9)."""
         sent, too_long = shrink(full)
         if too_long is not None:
             result = CallResult(None, too_long, None, 0.0)
@@ -1047,7 +1073,8 @@ class Orchestrator:
         spent += result.cost_usd or 0.0
         verdict = check_template(decision, playbook, [JobFact.of(j) for j in jobs])
         if verdict.ok:
-            verdict = check_limit(decision, playbook, jobs, spent)
+            stint = stint_jobs(jobs, task.stint_started_at)
+            verdict = check_limit(decision, playbook, stint, spent - task.stint_base_cost_usd)
         if verdict.ok:
             verdict = check_approval(decision, playbook, jobs, messages)
         rendered = None
@@ -1154,7 +1181,7 @@ class Orchestrator:
             elif decision.action == 'ask_user':
                 jobs = await tx.jobs_of_task(task_id)
                 text, approves = self._question(decision, jobs, task)
-                task, question = await self._ask(tx, fx, task, text, approves)
+                task, question = await self._ask(tx, fx, task, text, approves, decision.at_limit)  # R34
                 message_id = question.id
             elif decision.action == 'complete':
                 task = await self._end_task(tx, fx, task, 'done')
