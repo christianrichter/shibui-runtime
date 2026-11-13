@@ -3,8 +3,9 @@
 - **Milestone:** M1, Linear GAM-212; M3 (a cancel stops a running job, the workspace rules), GAM-214; M5 (the worker as
   a k8s Job), GAM-206.
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
-- **Code:** `src/shibui_runtime/factory/worker/` and `src/shibui_runtime/factory/topology.py` (contracts R1 to R3's
-  declarations, shared with the API and the orchestrator). Contracts: [contracts.md](contracts.md).
+- **Code:** `src/shibui_runtime/factory/worker/`, `src/shibui_runtime/factory/topology.py` (contracts R1 to R3's
+  declarations, shared with the API and the orchestrator) and `src/shibui_runtime/factory/repos.toml` (the target repos,
+  D29). Contracts: [contracts.md](contracts.md).
 
 ## The task
 
@@ -31,7 +32,7 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   needs no private code in the image, the clones can't go stale, and nothing is rebuilt when a target repo changes
   (Christian, Nov 2 2026; measured that day: a partial clone of gamble2sql takes 3.5 seconds, a `uv sync` without a
   cache 4.6 seconds; the four repos' environments would add about 1.3 GB to the image). A job without credentials
-  makes a full clone (D22, R9).
+  makes a full clone (D22, R9). Its cache part is replaced by D28 (Nov 13 2026).
 - **D10** The orchestrator publishes the jobs, and the starter runs a worker container per waiting job
   ([orchestrator](orchestrator.md), [starter](starter.md)) (proposed with this spec; Christian, Nov 2 2026).
 - **D11** The factory worker is the image's entrypoint, and nothing runs before it: no reset of other repos, no `make
@@ -98,9 +99,9 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   then ran `mkdir -p local_state`, while implement's and fix's prompts and the workspace file told them to put
   scratch files there. Every target repo's `.gitignore` lists `local_state` (checked on each master, Nov 5 2026:
   runtime line 14, gamble line 19, gamble2sql line 25, shibuihq line 30; Nov 13 2026: gamble-infra line 6,
-  shibui-workflow line 3); the worker doesn't check it, the workspace
-  rule holds it. D11's "no shared `local_state`" means the host's shared one, which stays absent: an empty directory
-  per clone doesn't contradict it.
+  shibui-workflow line 3, steve-screener line 9, caddy-jsonrpc-matcher line 3); the worker doesn't check it, the
+  workspace rule holds it. D11's "no shared `local_state`" means the host's shared one, which stays absent: an empty
+  directory per clone doesn't contradict it.
 - **D25** A job's container reaches the broker and the other running jobs, and nothing else of the factory (Christian,
   Nov 5 2026). The network
   `workers` holds `factory-worker` and `rabbitmq`, so the API, which had no authentication then ([api](api.md) D2; from
@@ -134,9 +135,8 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
 
   The Claude Code step's `claude plugin marketplace add` of the two public marketplaces,
   `anthropics/claude-plugins-official` and `anthropics/knowledge-work-plugins`, stays: it installs nothing. Replaces
-  D13. D11's "no plugin install at the start" still holds. Since Nov 13 2026 shibui-workflow is a target repo (R9): the
-  uv cache step clones it as it clones the others and deletes the clone in the same step, so no layer holds it, and
-  its `make init` installs nothing.
+  D13. D11's "no plugin install at the start" still holds. Since Nov 13 2026 shibui-workflow is a target repo (R9): a
+  job clones it like any other, and the image holds no clone of it (R23).
 - **D27** The factory's workspace file holds the principle *Build the least that meets the spec* (Christian, Nov 11
   2026), its text in `docker/workspace.md` (R31), so every job of every playbook reads it from one place;
   software-change's plan, implement and fix point to it by its title ([playbooks](playbooks.md) D38). Found in task
@@ -145,6 +145,19 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   written only when the job spec carries `workspace` ([orchestrator](orchestrator.md) R39, `FACTORY_WORKSPACE_RULES`,
   set by Compose and by x500's `k8s/base/orchestrator.yaml`); a job without it doesn't read the principle, and no prompt
   carries a copy: accepted.
+- **D28** The image holds no uv cache, and a job's `make init` downloads its dependencies from PyPI (Christian, Nov 13
+  2026). This replaces D9's cache part. The cache was for a factory on a laptop with an unreliable connection; x500 is
+  on the home line, where a `uv sync` without a cache took 1.6 to 8.0 seconds (measured on tp2, on the same line, Nov 13
+  2026: gamble 8.0 s and 710 MB, steve-screener 4.5 s, gamble2sql 2.6 s, runtime 2.3 s, shibuihq 1.6 s). So the build
+  needs no secret and clones no repo (R23). Accepted: a PyPI outage fails a job's setup (reason `setup`), and the router
+  asks Christian about the failed job. Every target repo keeps its `make init`, which the worker runs in every job's
+  clone (R9).
+- **D29** The repos a job can target are in one file in the package, `src/shibui_runtime/factory/repos.toml`, one table
+  per repo with its URL, which every component reads through the worker's `REPO_URLS`: the worker (R9, R31), the API,
+  the orchestrator and the Linear adapter (Christian, Nov 13 2026). Adding gamble-infra and shibui-workflow (!122)
+  touched nine files, because the list stood in code, the Dockerfile, tests, specs and docs; the tests now compute their
+  expectations from the file, and the specs and docs point to it. Adding a repo: `docs/RUNTIME.md`, "Adding a target
+  repo".
 
 ## Requirements
 
@@ -177,20 +190,19 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
 ### Prepare
 
 - **R9** The repo (D9): a partial clone, `git clone --filter=blob:none --no-checkout <url>
-  /home/richter/work/shibui/<repo>`, with the URL from the worker's repo map (shibuihq and shibui-workflow on GitHub,
-  gamble, gamble2sql, gamble-infra and runtime on GitLab; the same repos the image's uv cache step clones, R23). The
-  ref resolves as `origin/<ref>` (a
-  branch) if that exists, otherwise as `<ref>` (a tag or a commit), each tried with `git rev-parse --verify
-  --end-of-options <candidate>^{commit}`; then `git checkout --detach <commit>` and `make init`, with uv's cache from
-  the image. Only the job's repo is cloned. A repo the map doesn't hold, a failing clone, a ref that doesn't resolve, or
-  a failing `make init`: `failed` with reason `setup`. A directory already at that path is removed first (the image
-  holds none, R23). M3: a job without credentials (R32) gets a full clone, without `--filter`, since a blob-less clone
-  fetches older file versions from the remote when a diff needs them, and that fetch fails once the credentials are gone
-  (checked Nov 3 2026, `local_state/factory-design/runs/m3/partial-clone-check/`). D24: after the checkout succeeds,
-  and before R31, R10, R32 and `make init`, the worker makes `<clone>/local_state` a plain directory, in its own code
-  and not as a setup command. A directory already there (the checkout brought one) is kept as it is; a symlink at the
-  path, even a broken one or one to a directory (its target lies outside the clone, where `acceptEdits` doesn't
-  reach), anything else that isn't a directory (a file, a FIFO), or a failing `mkdir`: `failed` with reason `setup`.
+  /home/richter/work/shibui/<repo>`, with the URL from `repos.toml` (the worker's repo map `REPO_URLS`, D29). The ref
+  resolves as `origin/<ref>` (a branch) if that exists, otherwise as `<ref>` (a tag or a commit), each tried with `git
+  rev-parse --verify --end-of-options <candidate>^{commit}`; then `git checkout --detach <commit>` and `make init`,
+  which downloads its dependencies (D28). Only the job's repo is cloned. A repo the map doesn't hold, a failing clone,
+  a ref that doesn't resolve, or a failing `make init`: `failed` with reason `setup`. A directory already at that path
+  is removed first (the image holds none, R23). M3: a job without credentials (R32) gets a full clone, without
+  `--filter`, since a blob-less clone fetches older file versions from the remote when a diff needs them, and that
+  fetch fails once the credentials are gone (checked Nov 3 2026,
+  `local_state/factory-design/runs/m3/partial-clone-check/`). D24: after the checkout succeeds, and before R31, R10,
+  R32 and `make init`, the worker makes `<clone>/local_state` a plain directory, in its own code and not as a setup
+  command. A directory already there (the checkout brought one) is kept as it is; a symlink at the path, even a broken
+  one or one to a directory (its target lies outside the clone, where `acceptEdits` doesn't reach), anything else that
+  isn't a directory (a file, a FIFO), or a failing `mkdir`: `failed` with reason `setup`.
 - **R10** No workspace rules but the factory's (D12, D21): the container has no `/home/richter/work/shibui/CLAUDE.md`,
   so a job loads only its repo's CLAUDE.md, unless its spec carries `workspace` and the worker wrote that file (R31).
   The worker checks it: a `CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md` or a file under `.claude/rules/` in any
@@ -300,12 +312,11 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
 ### Image and Compose
 
 - **R23** The image pins the Claude Code version (a build argument), sets `DISABLE_AUTOUPDATER=1`, installs no plugin
-  (D26), and holds the MCP catalog `docker/mcp-servers.json` (D15) and a uv package cache (D9). The build fills the
-  cache by cloning the target repos and installing their dependencies, then deletes the clones and their environments
-  in the same build step, so no layer keeps them. The image's entrypoint is the factory worker (D11); it
-  holds no clone of a target repo. M3: it also holds the playbooks at `/home/richter/factory/playbooks/`
-  ([playbooks](playbooks.md) R1) and the factory's workspace file (`docker/workspace.md`) at
-  `/home/richter/factory/workspace.md` (R31); both are in `.dockerignore`'s allowlist.
+  (D26), and holds the MCP catalog `docker/mcp-servers.json` (D15). It holds no uv cache, and the build clones no repo
+  and reads no secret (D28). The image's entrypoint is the factory worker (D11); it holds no clone of a target repo.
+  M3: it also holds the playbooks at `/home/richter/factory/playbooks/` ([playbooks](playbooks.md) R1) and the
+  factory's workspace file (`docker/workspace.md`) at `/home/richter/factory/workspace.md` (R31); both are in
+  `.dockerignore`'s allowlist.
 - **R24** The Compose service `factory-worker` runs the runtime image with the entrypoint `python3 -m
   shibui_runtime.factory.worker` (D11), with `init: true` and no volumes. Its environment is
   `.env.docker` plus the R1 variables. Its only network is `workers`, which it shares with `rabbitmq` and no other
@@ -436,7 +447,7 @@ Offline, in CI:
   remote is then removed, `git diff` against an older commit works; with the default, the clone is partial and both
   tokens stay.
 - **A13** The Dockerfile's text holds no `claude plugin install`, adds no marketplace but D26's two public ones, and
-  names shibui-workflow only in the uv cache step's clone (R23).
+  names no shibui-workflow (R23).
 
 Integration runs with Haiku in Compose, by hand, recorded in the description of !63 (on the host:
 `local_state/factory-design/runs/m1/`):

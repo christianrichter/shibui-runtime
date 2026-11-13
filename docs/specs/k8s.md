@@ -445,8 +445,8 @@ Christian's, Nov 13 2026:
   them to `tag:k8s` on port 443. MagicDNS and HTTPS are on already (tp2's Funnel uses them). The install is a component
   of gamble-infra (D20), `gamble-infra/k8s/tailscale-operator/` (gamble-infra !32): a Makefile that runs `helm upgrade
   --install` with the pinned chart version and a committed values file, the OAuth client's ID and secret read from a
-  local file and never committed. Factory jobs can't change gamble-infra (it isn't one of the worker's repos), so that
-  component is made in a session there, and its README holds the OAuth client's and the tailnet policy's steps (D20).
+  local file and never committed. That component is made in a session there, and its README holds the OAuth client's
+  and the tailnet policy's steps (D20).
 
 ### The first deploy
 
@@ -572,7 +572,10 @@ records.
   node disk that also holds the 2.7 GB image. **Answered (I6, I3):** gamble's clone with its `.venv` takes 739 MiB,
   runtime's 133 MiB, by `du` in the pod; `make init` adds little to the uv cache (`~/.cache/uv` 985 MiB in gamble's job,
   all of `~/.cache`, mostly uv's, about 980 MiB in runtime's); worker1's disk had 55 GiB free. About 0.8 GiB per gamble
-  job, an estimate (the writable layer itself wasn't read), 3.2 GiB for four: R6 sets no `ephemeral-storage`.
+  job, an estimate (the writable layer itself wasn't read), 3.2 GiB for four: R6 sets no `ephemeral-storage`. Since Nov
+  13 2026 ([worker](worker.md) D28) the image has no uv cache, and a job's `make init` fills its own `~/.cache/uv` in
+  the pod's writable layer, so a job's disk grows by its download (gamble's 710 MB, measured on tp2); not measured in a
+  pod.
 - **O4** Whether a pod reaches the tailnet's addresses (100.64.0.0/10) through x500's NAT. **Answered (I6):** it
   does: a job connected to the API proxy's tailnet address on 443, and tp2's tailnet address refused its port 22, so
   the packets got there. R17 says so.

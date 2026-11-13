@@ -1,5 +1,6 @@
-"""The job's repo: git's credentials (worker R4), the clone at the job's ref and its `local_state/` (R9, D24), the
-workspace rules (R10, R31), a job without credentials (R32), and the repo's forge (playbooks D32)."""
+"""The job's repo: the target repos from repos.toml (worker R9, D29), git's credentials (R4), the clone at the job's ref
+and its `local_state/` (R9, D24), the workspace rules (R10, R31), a job without credentials (R32), and the repo's forge
+(playbooks D32)."""
 
 from __future__ import annotations
 
@@ -9,9 +10,11 @@ import logging
 import shutil
 import signal
 import tempfile
+import tomllib
 from collections.abc import Mapping
 from collections.abc import Sequence
 from dataclasses import dataclass
+from importlib import resources
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
@@ -29,18 +32,19 @@ WORK_ROOT = Path('/home/richter/work/shibui')
 WORKSPACE_FILE = Path('/home/richter/factory/workspace.md')
 WORKSPACE_REPO = 'shibuihq'  # where the shared rules file lives (orchestrator R39)
 
-# The repos a job can target (R9); the Dockerfile's uv cache step clones the same ones (R23, a test checks it).
-REPO_URLS: dict[str, str] = {
-    'shibuihq': 'https://github.com/Shibui-Finance/shibuihq.git',
-    'gamble': 'https://gitlab.com/stock2market/gamble.git',
-    'gamble2sql': 'https://gitlab.com/stock2market/gamble2sql.git',
-    'runtime': 'https://gitlab.com/stock2market/runtime.git',
-    'gamble-infra': 'https://gitlab.com/stock2market/gamble-infra.git',
-    'shibui-workflow': 'https://github.com/Shibui-Finance/shibui-workflow.git',
-}
+
+def load_repo_urls() -> dict[str, str]:
+    """R9, D29: each repo's URL from the package's repos.toml, in the file's order. Nothing is checked here: the tests
+    check the file that ships, and a missing or broken one fails at import."""
+    text = resources.files('shibui_runtime.factory').joinpath('repos.toml').read_text()
+    return {name: table['url'] for name, table in tomllib.loads(text)['repos'].items()}
+
+
+# The repos a job can target, loaded from repos.toml (R9, D29)
+REPO_URLS: dict[str, str] = load_repo_urls()
 
 Forge = Literal['github', 'gitlab']
-# The forge of a repo, by its URL's host (playbooks D32): a new repo needs only its line in REPO_URLS.
+# The forge of a repo, by its URL's host (playbooks D32): a new repo needs only its table in repos.toml.
 FORGES: dict[str, Forge] = {'github.com': 'github', 'gitlab.com': 'gitlab'}
 
 # A setup command that hangs would keep its job alive on heartbeats forever (D19).
@@ -332,7 +336,7 @@ async def remove_git_credentials(run: Runner, github_token: str, gitlab_token: s
 async def init_repo(
     run: Runner, path: Path, *, env: Mapping[str, str] | None = None, secrets: tuple[str, ...] = ()
 ) -> None:
-    """R9: `make init`, with uv's cache from the image."""
+    """R9: `make init`, which downloads its dependencies (D28)."""
     result = await run(['make', 'init'], cwd=path, env=env)
     if result.returncode != 0:
         raise SetupError(describe_failure(['make', 'init'], result, secrets))

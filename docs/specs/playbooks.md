@@ -211,7 +211,7 @@ The orchestrator's code knows none of them.
   Write outside it are refused. Bash can write to `/tmp`, but Read and Write then can't reach what it wrote. Every
   target repo's `.gitignore` ignores `local_state` (a workspace rule), so the files are never committed (checked on
   each master, Nov 5 2026: runtime line 14, gamble line 19, gamble2sql line 25, shibuihq line 30; Nov 13 2026:
-  gamble-infra line 6, shibui-workflow line 3). The worker creates
+  gamble-infra line 6, shibui-workflow line 3, steve-screener line 9, caddy-jsonrpc-matcher line 3). The worker creates
   `local_state/` in every clone ([worker](worker.md) R9, D24; Nov 5 2026): in task 85a45370, implement 59ad1850's
   `make check > local_state/make-check-final.log 2>&1` failed with "no such file or directory" until it ran `mkdir -p
   local_state`. implement's and fix's scratch line says the worker creates it. implement's list of the host's rules
@@ -364,7 +364,7 @@ The orchestrator's code knows none of them.
   - `task.forge` (R7) is `github` or `gitlab`, from the host of the repo's URL in the worker's `REPO_URLS`
     (`github.com`, `gitlab.com`; `forge()` in `worker/repo.py`). An unknown repo or host raises, and never defaults to
     GitLab; a render for it is a `RenderError` naming the repo, the decision's verdict. There is no setting, no
-    `.factory/`, no task field and nothing in the contracts: a new repo needs only its line in `REPO_URLS`.
+    `.factory/`, no task field and nothing in the contracts: a new repo needs only its table in `repos.toml`.
   - implement, fix and report hold each forge's commands in `{% if task.forge == 'github' %}` branches inside their
     steps. The GitLab text stands in the `else` branches, so a task on a GitLab repo gets the prompts it got before,
     byte for byte. Shown by rendering the three templates for runtime on every path the tests render (implement new
@@ -1133,9 +1133,8 @@ Offline, in CI:
   disallowed); the rendered report, with a head and without one, names `local_state/factory-note.md` and the Write
   tool, holds exactly `glab mr note create factory/<8 hex> < local_state/factory-note.md` once, in a flush-left block,
   and names neither `--message` nor the old heredoc's delimiter; with a head, step 2 writes the file before the command.
-  D32: `forge` is `github` for shibuihq and shibui-workflow and `gitlab` for gamble, gamble2sql, gamble-infra and
-  runtime; an unknown repo or host is an
-  error, and a render for it a `RenderError` naming the repo; `task.forge` is in the context. implement, fix and report
+  D32: `forge` of every repo in `repos.toml` follows its URL's host; an unknown repo or host is an error, and a render
+  for it a `RenderError` naming the repo; `task.forge` is in the context. implement, fix and report
   rendered on every path (implement new and resumed; fix with a review and without one, resumed and not; report with a
   head and without one) hold no `glab` for shibuihq and no `gh pr` for runtime. For shibuihq: implement, new and
   resumed, holds the pull-request sentence once, every `gh pr` command of D32's table in its step 5 (create, list,

@@ -492,9 +492,7 @@ def test_the_image_installs_no_plugin() -> None:
     assert 'claude plugin install' not in dockerfile
     added = re.findall(r'claude plugin marketplace add (\S+)', dockerfile)
     assert added == ['anthropics/claude-plugins-official', 'anthropics/knowledge-work-plugins']
-    [line] = [line.strip() for line in dockerfile.splitlines() if 'shibui-workflow' in line]
-    assert line.startswith('git clone --depth 1 ')
-    assert line.endswith('"$fill/shibui-workflow" && \\')
+    assert 'shibui-workflow' not in dockerfile
 
 
 def test_the_workspace_repo_is_in_the_map() -> None:

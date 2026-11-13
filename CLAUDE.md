@@ -53,10 +53,10 @@ the factory into a task.
 - **Jobs run the image, not this checkout.** The package and the `docker/*.json` configs reach the factory worker only
   in a built image: on x500 CI's build of a merged commit, which `deploy-k8s` deploys ("CI"); on Compose after `make
   build` (or `make pull` of a release). Each job clones its own repo afresh, at its ref (worker R9).
-- **The repos a job can target are listed in two places** that must agree (a test checks it): `REPO_URLS` in
-  `factory/worker/repo.py` and the `git clone` list of the uv cache step in `Dockerfile`. Each target repo keeps a
-  `make init` target (a workspace rule): the worker runs it in every job's clone, and the image build runs it to fill
-  uv's cache.
+- **The repos a job can target are in one file,** `src/shibui_runtime/factory/repos.toml`, read through `REPO_URLS` by
+  the worker, the API, the orchestrator and the Linear adapter. Adding one: [docs/RUNTIME.md](docs/RUNTIME.md) ("Adding
+  a target repo"). Each target repo keeps a `make init` target (a workspace rule), which the worker runs in every job's
+  clone.
 
 ## Repository Structure
 
@@ -67,6 +67,7 @@ builds.
 src/shibui_runtime/factory/  The factory (Python, src-layout, hatchling)
   contracts.py               The messages, broker names, S3 keys (contracts.md); schemas.py: `make schemas`
   topology.py                The queues and exchanges (contracts R1 to R3), declared by the worker, API, orchestrator
+  repos.toml                 The repos a job can target (worker D29), read through worker/repo.py's REPO_URLS
   worker/                    worker.md: one job per container, the image's entrypoint
   store/                     store.md: migrations/NNNN_<name>.sql (the tables' one home; applied files never change)
   api/                       api.md
@@ -129,7 +130,7 @@ kustomize):
 - **`test`**, on every pipeline: `make check`, which runs `uv lock --check` first (`uv sync` and `uv run` would rewrite
   a stale lock). Its JUnit and coverage reports show in the pipeline and the MR. A failing `test` stops the pipeline,
   and the project merges an MR only on a green pipeline.
-- **`build`** (`make ci-build`, on x500, every pipeline: a branch builds and pushes nothing) and **`upload`** (master
+- **`build`** (`make build`, on x500, every pipeline: a branch builds and pushes nothing) and **`upload`** (master
   only: `:<commit>` to registry.matheplus.ninja); **`version`** (manual, master) tags the next semver with go-semrel
   (the squash template's `fix:` gives a patch), and the tag's pipeline pushes to ECR. The registries:
   [docs/RUNTIME.md](docs/RUNTIME.md) ("CI and releases").
@@ -195,8 +196,7 @@ kubectl --context microk8s -n factory get pods        # x500's workloads and its
 ## Docker
 
 ```bash
-make build                  # docker build --secret id=env,src=.env.docker, tagged shibui-runtime and stock2market/runtime
-                            # (in a worktree: build_env=/home/richter/work/shibui/runtime/.env.docker)
+make build                  # docker build, tagged shibui-runtime and stock2market/runtime
 make pull                   # or take a release from ECR (see CI)
 docker run -it --rm --env-file .env.docker --entrypoint zsh shibui-runtime   # a shell in the image
 ```
