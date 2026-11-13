@@ -18,8 +18,8 @@ the checkout's copy on the host (or `FACTORY_ENV_FILE`'s) for the router's token
 
 | Variable | Source | Purpose |
 |---|---|---|
-| `GITHUB_TOKEN` | GitHub PAT | The build: the shibuihq clone. A job: git and `gh` for GitHub (worker R4) |
-| `GITLAB_TOKEN` | GitLab PAT | The build: the gamble, gamble2sql and runtime clones. A job: git and `glab` for GitLab (R4) |
+| `GITHUB_TOKEN` | GitHub PAT | The build: the shibuihq and shibui-workflow clones. A job: git and `gh` for GitHub (worker R4) |
+| `GITLAB_TOKEN` | GitLab PAT | The build: the gamble, gamble2sql, gamble-infra and runtime clones. A job: git and `glab` for GitLab (R4) |
 | `CLAUDE_CODE_OAUTH_TOKEN` | Anthropic | Claude Code auth |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | IAM user `shibui-factory-worker-dev` | The worker's S3 access ([specs/worker.md](specs/worker.md) R28) |
 | `FACTORY_S3_BUCKET` | `shibui-factory-dev` | The factory's bucket (worker R27) |
@@ -375,7 +375,7 @@ The Claude Code version is pinned by the build argument `CLAUDE_CODE_VERSION` (t
 differs) and auto-update is off (`DISABLE_AUTOUPDATER=1`): a session resumes reliably only on the version that wrote it.
 The build also copies the factory's MCP catalog `docker/mcp-servers.json`, the playbooks (`playbooks/`) and the
 factory's workspace file `docker/workspace.md` to `/home/richter/factory/`, and fills uv's cache from throwaway clones
-of the four repos, deleted in the same step (worker R23). The `shibui-runtime` package is installed system-wide with
+of the target repos, deleted in the same step (worker R23). The `shibui-runtime` package is installed system-wide with
 `uv pip install --system`.
 
 ## CI and releases
@@ -407,7 +407,7 @@ docker run -it --rm --env-file .env.docker --entrypoint zsh shibui-runtime   # a
 
 - Claude Code (native installer, ~/.local/bin/claude), the version of `CLAUDE_CODE_VERSION`, auto-update off
 - Under `/home/richter/factory/` the MCP catalog `mcp-servers.json`, the playbooks and `workspace.md`; uv's package
-  cache for the four repos
+  cache for the target repos
 - The shibui-runtime package (system-wide: the factory worker, the API, the orchestrator, the starter and `srt`)
 - Python 3.12+ with pip, venv, dev headers
 - uv (Astral)

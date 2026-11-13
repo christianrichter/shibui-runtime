@@ -210,7 +210,8 @@ The orchestrator's code knows none of them.
   2026; found in task f05e585f, !77). Their permission mode, `acceptEdits`, covers only the clone, so their Read and
   Write outside it are refused. Bash can write to `/tmp`, but Read and Write then can't reach what it wrote. Every
   target repo's `.gitignore` ignores `local_state` (a workspace rule), so the files are never committed (checked on
-  each master, Nov 5 2026: runtime line 14, gamble line 19, gamble2sql line 25, shibuihq line 30). The worker creates
+  each master, Nov 5 2026: runtime line 14, gamble line 19, gamble2sql line 25, shibuihq line 30; Nov 13 2026:
+  gamble-infra line 6, shibui-workflow line 3). The worker creates
   `local_state/` in every clone ([worker](worker.md) R9, D24; Nov 5 2026): in task 85a45370, implement 59ad1850's
   `make check > local_state/make-check-final.log 2>&1` failed with "no such file or directory" until it ran `mkdir -p
   local_state`. implement's and fix's scratch line says the worker creates it. implement's list of the host's rules
@@ -1132,7 +1133,8 @@ Offline, in CI:
   disallowed); the rendered report, with a head and without one, names `local_state/factory-note.md` and the Write
   tool, holds exactly `glab mr note create factory/<8 hex> < local_state/factory-note.md` once, in a flush-left block,
   and names neither `--message` nor the old heredoc's delimiter; with a head, step 2 writes the file before the command.
-  D32: `forge` is `github` for shibuihq and `gitlab` for gamble, gamble2sql and runtime; an unknown repo or host is an
+  D32: `forge` is `github` for shibuihq and shibui-workflow and `gitlab` for gamble, gamble2sql, gamble-infra and
+  runtime; an unknown repo or host is an
   error, and a render for it a `RenderError` naming the repo; `task.forge` is in the context. implement, fix and report
   rendered on every path (implement new and resumed; fix with a review and without one, resumed and not; report with a
   head and without one) hold no `glab` for shibuihq and no `gh pr` for runtime. For shibuihq: implement, new and
