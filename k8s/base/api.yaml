@@ -1,7 +1,7 @@
 # The API, Compose's service `api` (k8s R3; api R21, R24): a Deployment, not a StatefulSet as the singletons are, since
-# two of it for a moment do no harm (D23); its strategy is R3's `Recreate`, so that a rollout stops the old pod before
-# it starts the new one. Ready when its port listens, not on /health, which answers 503 while the broker or Postgres is
-# away (D24).
+# two of it for a moment do no harm (D23); a rollout starts the new pod beside the old one and stops the old one once
+# the new one is ready (D28). Ready when its port listens, not on /health, which answers 503 while the broker or
+# Postgres is away (D24).
 # The passwords and the token come from the Secret factory-env by key, before the URLs that use them (R10).
 apiVersion: apps/v1
 kind: Deployment
@@ -12,7 +12,10 @@ metadata:
 spec:
   replicas: 1
   strategy:
-    type: Recreate
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
   selector:
     matchLabels:
       app.kubernetes.io/name: api

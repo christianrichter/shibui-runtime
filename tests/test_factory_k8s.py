@@ -275,7 +275,7 @@ def test_pods_claims_and_selectors_carry_only_their_workloads_name(rendered: lis
 
 @pytest.mark.parametrize('name', WORKLOADS)
 def test_each_workload_is_its_compose_service(rendered: list[dict[str, Any]], name: str) -> None:
-    """k8s A2: R3 (D2), with the differences R3 lists and each one's k8s side; D13, D18, D23, D24; R6; R10's
+    """k8s A2: R3 (D2), with the differences R3 lists and each one's k8s side; D13, D18, D23, D24, D28; R6; R10's
     variables."""
     service = compose()['services'][name]
     workload = workloads(rendered)[name]
@@ -363,7 +363,7 @@ def test_each_workload_is_its_compose_service(rendered: list[dict[str, Any]], na
         assert not mounts
         assert not volumes
 
-    # the Services of the name, Compose's ports, and the headless one of each StatefulSet; the kinds (D23)
+    # the Services of the name, Compose's ports, and the headless one of each StatefulSet; the kinds (D23, D28)
     services = by_kind(rendered, 'Service')
     ports = sorted(int(str(port).rsplit(':', 1)[1]) for port in service.get('ports', []))
     if ports:
@@ -380,7 +380,10 @@ def test_each_workload_is_its_compose_service(rendered: list[dict[str, Any]], na
         assert workload['spec']['serviceName'] == f'{name}-pods'
         assert workload['spec'].get('podManagementPolicy') == ('Parallel' if name in SINGLETONS else None)
     else:
-        assert workload['spec']['strategy'] == {'type': 'Recreate'}
+        assert workload['spec']['strategy'] == {
+            'type': 'RollingUpdate',
+            'rollingUpdate': {'maxSurge': 1, 'maxUnavailable': 0},
+        }
         assert f'{name}-pods' not in services
 
     # RabbitMQ's node is rabbit@rabbitmq-0, the pod's name (R3); nothing published on a node (R3, R8)

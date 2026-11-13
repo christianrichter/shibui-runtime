@@ -177,7 +177,7 @@ Proposed with this spec:
   mended by deploying the fix (Kubernetes documents this "forced rollback" for `OrderedReady`); one replica still means
   one pod, by its name. On 1.36 with `Parallel`, k8s replaces a crashing singleton's pod by itself once an apply mends
   its template, within seconds (O8), so nothing is deleted by hand (R11). The API, of which two for a moment do no harm
-  (its outbox's double publish is taken once, [api](api.md) D4), stays a Deployment.
+  (its outbox's double publish is taken once, [api](api.md) D4), stays a Deployment, its strategy D28's.
 - **D24** Readiness on k8s means the port listens, not `/health`: k8s takes a pod that isn't ready out of its Service,
   which Compose's health checks don't, and `/health` answers 503 while the broker or Postgres is away ([api](api.md)
   R3, [linear](linear.md) R3), when the API still serves reads from Postgres and the adapter still has to answer
@@ -195,6 +195,21 @@ Christian's, Nov 10 2026, after the spec checks:
   does (a factory for tp2 on a Linear app of its own), or when deleting by hand the objects a commit removes (R11)
   gets tedious; Helm then takes the existing objects over by its labels and annotations, the volumes kept. Third-party
   parts, such as the Tailscale operator, are installed from their own Helm charts (R13).
+
+Christian's, Nov 13 2026:
+
+- **D28** The API's Deployment rolls out with `RollingUpdate`, `maxSurge: 1` and `maxUnavailable: 0`, its readiness
+  D24's (Christian, Nov 13 2026): a deploy, or a `kubectl rollout restart deployment/api`, starts the new pod beside the
+  old one and stops the old one once the new one is ready, so neither leaves a time without an API; until then a
+  rollout stopped the old pod first, and left a few seconds without one. The API listens only once its start has
+  succeeded ([api](api.md) R2), so a new API that fails its start never becomes ready and never replaces a running
+  one: the old one keeps serving, and the deploy fails at R11's rollout wait. Two APIs for that moment do no harm
+  (D23): each has its own events queue ([api](api.md) D6), and a command both outboxes publish is taken once
+  ([api](api.md) D4). The API migrates before it reads its playbooks and reaches the broker, so the old API serves on
+  a schema newer than its code from a deploy's migrations until it stops: for seconds at a deploy that brings a
+  migration, and until the fix is deployed when the new one fails after its migrations. Accepted, as the singletons
+  run old code on a just-migrated schema for seconds at such a deploy too ([store](store.md) R4); a migration that
+  drops or renames what the API reads is the case to reconsider.
 
 ## Requirements
 
@@ -226,7 +241,7 @@ Christian's, Nov 10 2026, after the spec checks:
   |---|---|---|---|---|
   | `rabbitmq` | StatefulSet, a 5 Gi claim at `/var/lib/rabbitmq`, on worker2 (D13) | `rabbitmq`, the same image | 5672, 15672 | `rabbitmq-diagnostics -q ping` succeeds, every 10 s, 10 s timeout, 6 failures, after 30 s (Compose's) |
   | `postgres` | StatefulSet, a 5 Gi claim at `/var/lib/postgresql/data`, on worker2 | `postgres`, the same image | 5432 | `pg_isready -U factory -d factory` succeeds, every 5 s, 5 s timeout, 12 failures (Compose's) |
-  | `api` | Deployment, `Recreate` | `api` | 8000 | port 8000 listens |
+  | `api` | Deployment, `RollingUpdate` (D28) | `api` | 8000 | port 8000 listens |
   | `orchestrator` | StatefulSet, `Parallel` (D23) | `orchestrator` | none | |
   | `linear` | StatefulSet, `Parallel` (D23) | `linear` | 8010 | port 8010 listens |
   | `starter` | StatefulSet, `Parallel` (D23) | `starter` | none | |
@@ -408,10 +423,11 @@ Christian's, Nov 10 2026, after the spec checks:
   deploys the checkout it runs in, its manifests and the image of its commit; going back to an earlier commit is `apply`
   in a worktree of that commit, or a retry of that commit's pipeline's `deploy-k8s` (R5), neither across a migration
   (D9); a commit whose image the weekly cleanup removed is built and pushed again by retrying its pipeline's `build` and
-  `upload` jobs. k8s replaces a singleton crashing at its start by itself once an apply mends its template (O8, D23):
-  nothing is deleted by hand. A singleton that runs but is still unready when the rollout wait fails, which only
-  `linear` can, having a readiness probe, wasn't tried: its pod is deleted by hand (`kubectl delete pod linear-0`), so
-  that it starts again on the current template.
+  `upload` jobs. A deploy whose new API never becomes ready leaves the old one serving and fails at the rollout wait
+  (D28); the fix is deployed as usual, and nothing is deleted by hand. k8s replaces a singleton crashing at its start
+  by itself once an apply mends its template (O8, D23): nothing is deleted by hand. A singleton that runs but is still
+  unready when the rollout wait fails, which only `linear` can, having a readiness probe, wasn't tried: its pod is
+  deleted by hand (`kubectl delete pod linear-0`), so that it starts again on the current template.
   `secrets` runs `python -m shibui_runtime.factory.k8s_secrets`, so that its logic is tested offline (A8). `kustomize`
   is CI's builder's (5.4.1, as gamble2sql's job used it) and tp2's own for a by-hand apply.
 - **R12** A deploy while jobs run is safe: a worker's Job doesn't depend on the starter's pod, and a restarted starter
@@ -581,10 +597,10 @@ renders (kubectl's own kustomize: the factory's image has kubectl and no `kustom
   `FACTORY_STARTER_BACKEND=k8s`, `FACTORY_STARTER_MAX_CONTAINERS=4`, `FACTORY_K8S_JOB_TEMPLATE` naming the template's
   key inside the ConfigMap's mounted directory (R4), the orchestrator's Secret mounted at `FACTORY_ENV_FILE`'s path, the
   claims' sizes and paths and worker2's node selector (D13); `tini --` exactly where Compose has `init: true`; the
-  Services' names and ports, and the headless `<name>-pods`; the kinds, `Recreate` and `Parallel` (D23); the readiness
-  probes with their timeouts and thresholds, and no liveness probe; R6's requests and limits on every pod; R1's labels
-  on every object; no Job among the rendered objects (R4); every `$(X)` in a value names a variable defined earlier in
-  the same container, by its `env` or its `envFrom` (R10).
+  Services' names and ports, and the headless `<name>-pods`; the kinds, the API's `RollingUpdate` (D28) and the
+  singletons' `Parallel` (D23); the readiness probes with their timeouts and thresholds, and no liveness probe; R6's
+  requests and limits on every pod; R1's labels on every object; no Job among the rendered objects (R4); every `$(X)`
+  in a value names a variable defined earlier in the same container, by its `env` or its `envFrom` (R10).
 - **A3** R4: the worker template has `backoffLimit: 0`, `restartPolicy: Never`, R2's pod settings, no image, `tini --`
   before the worker, `envFrom` only `factory-env-docker`, the three variables of [worker](worker.md) R24, no
   `DATABASE_URL`, no reference to `factory-env` or `factory-env-linear`, `NET_RAW` dropped, R6's resources, the spread,
