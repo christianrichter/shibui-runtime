@@ -408,10 +408,11 @@ class FactoryTui(App[None]):
     @_work(group='stream', exclusive=True)
     async def follow(self, task_id: UUID) -> None:
         """clients R6: the stream as R2's `follow` reads it (follow.follow), not ending at a task's final state: a
-        `state` shows its summary and the detail, the deltas go inline, a gap is named; `overflow`, a dropped stream,
-        one that never opened or an answer of 500 or above opens it again after `reconnect_s`. The API's 404, its 401
-        (the token, R13), or the selection of another task, ends it, and so does the TUI's shutdown (R6); selecting
-        another task and then this one opens it again. A status event refreshes the detail and the table."""
+        `state` shows its summary and the detail, the deltas go inline, a gap is named; `overflow`, a dropped stream
+        (D15: a silent one too), one that never opened or an answer of 500 or above opens it again after `reconnect_s`.
+        The API's 404, its 401 (the token, R13), or the selection of another task, ends it, and so does the TUI's
+        shutdown (R6); selecting another task and then this one opens it again. A status event refreshes the detail and
+        the table."""
         tracker = Tracker()
         while task_id == self.selected_id and self.is_running:
             try:

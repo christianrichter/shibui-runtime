@@ -142,10 +142,10 @@ async def follow(
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
 ) -> int:
     """Until the task leaves `running` (a `TaskStatus`, or a `state` that shows it ended), with the exit code of its
-    state; never with `forever`. A dropped stream is opened again after `reconnect_s` (R2); a stream that never opened
-    raises ApiUnavailableError (the API doesn't answer, or answers 500 or above: exit 3, R4), and an ApiError (the
-    task doesn't exist) is raised. The API's 401 (ApiTokenError, R13) is raised whether or not the stream had opened:
-    it ends the command, and nothing opens the stream again."""
+    state; never with `forever`. A dropped stream (D15: a silent one too) is opened again after `reconnect_s` (R2); a
+    stream that never opened raises ApiUnavailableError (the API doesn't answer, or answers 500 or above: exit 3, R4),
+    and an ApiError (the task doesn't exist) is raised. The API's 401 (ApiTokenError, R13) is raised whether or not the
+    stream had opened: it ends the command, and nothing opens the stream again."""
     tracker = Tracker()
     opened = False
     while True:
