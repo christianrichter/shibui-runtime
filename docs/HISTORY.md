@@ -64,6 +64,7 @@ each round. Since M3 the factory builds its own MRs; the MRs marked "factory" ca
 | !108, !109 | Nov 11 | factory: M5's manifests, `k8s/Makefile`, the Secrets target and CI's deploy; the target's failing calls reported in full |
 | !111 | Nov 11 | The deploy docs for the group's `K8S_CONFIG`: CI deploys every merge, the Secrets only after tp2's factory stops |
 | !112, !113 | Nov 11 | factory: the first two `software-change` tasks on x500 (k8s I3, I4), two notes in RUNTIME.md, from the first deploy and from the first CI deploy that passed |
+| !114 | Nov 11 | factory: k8s I10's task, a note in RUNTIME.md that the cluster keeps a pod's events only minutes |
 | !115 | Nov 11 | M5's first deploy and integration runs (k8s I1 to I13), its open checks answered: M5 built |
 
 ## The specs, part by part
@@ -108,21 +109,21 @@ spec's status now is its row in [specs/README.md](specs/README.md).
   R48, A11) Nov 10 (!104).
 - **[k8s](specs/k8s.md):** agreed Nov 10 2026 (!103); the manifests, `k8s/Makefile`, the Secrets target and CI's deploy
   (R1 to R11, A1 to A8) Nov 11 (!108, !109); the Tailscale operator (R13) Nov 11, in gamble-infra (its !32); the first
-  deploy (R14) and the integration runs I1 to I13 Nov 11, O1 to O8 answered (!115); of I9, two merges in quick
-  succession not run.
+  deploy (R14) and the integration runs I1 to I13 Nov 11, O1 to O8 answered (!115), and I9's two merges in quick
+  succession, which were !114 and !115 themselves (!116).
 
 ## The integration runs' records
 
 Each milestone's MR description says what its integration runs did and showed: !63 (M1), !67 (M2), !73 (M3), !74 (store
 I2, I4 with migration 0003 on the factory's own database, orchestrator I21), !98 (M4, linear I1 to I8, on the test
 issues GAM-235 to GAM-237; GAM-237's two tasks merged as !96 and !97), !115 (M5, k8s I1 to I13 on x500, on the test
-issues GAM-255 and GAM-257; the tasks of k8s I3 and I4 merged as !112 and !113). On Christian's host, the run books,
-their scripts and the job templates are in `local_state/factory-design/runs/`: `m1/`, `m2/`, `m3/` (with M3's spec
-checks: `router-check/`, `partial-clone-check/`, `code-review-check/`), `m4/`, `own-cost/` and `cross-repo/` (task
-85a45370, gamble2sql's "Remove the k8s deployment", the first task outside runtime, which showed plan's resume after a
-reply, playbooks D18); M5's, RUNS.md with its templates and logs, are in `local_state/factory-design/m5/`. The earlier
-milestones' raw run logs and the review rounds' transcripts were deleted on Nov 4 2026; a job's own record stays in S3
-until the bucket expires it.
+issues GAM-255 and GAM-257; the tasks of k8s I3 and I4 merged as !112 and !113) and !116 (I9's two quick merges, !114
+and !115). On Christian's host, the run books, their scripts and the job templates are in
+`local_state/factory-design/runs/`: `m1/`, `m2/`, `m3/` (with M3's spec checks: `router-check/`, `partial-clone-check/`,
+`code-review-check/`), `m4/`, `own-cost/` and `cross-repo/` (task 85a45370, gamble2sql's "Remove the k8s deployment",
+the first task outside runtime, which showed plan's resume after a reply, playbooks D18); M5's, RUNS.md with its
+templates and logs, are in `local_state/factory-design/m5/`. The earlier milestones' raw run logs and the review rounds'
+transcripts were deleted on Nov 4 2026; a job's own record stays in S3 until the bucket expires it.
 
 ## What the first factory runs taught (Nov 3 to 5 2026)
 
