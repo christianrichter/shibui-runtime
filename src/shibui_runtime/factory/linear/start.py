@@ -1,8 +1,8 @@
-"""Starting a task from Linear (docs/specs/linear.md R21 to R23, D3, D4): the repo an issue's labels name, the request
+"""Starting a task from Linear (docs/specs/linear.md R21 to R23, D3, D24): the repo an issue's labels name, the request
 without its mention, the task's prompt, and the request to `POST /tasks`. Pure functions: the prompts' handling
 (`prompts.py`) reads the issue and the timelines and sends the request.
 
-The prompt is Markdown under fixed headings. It holds what the new task can't see by itself (D4): for a first task the
+The prompt is Markdown under fixed headings. It holds what the new task can't see by itself (D24): for a first task the
 issue and the request; for a follow-up also the task it follows, the MRs of the issue's tasks and the newest spec.
 Above 64 KiB of UTF-8 (api R5) the earlier spec is cut first, then the description, each on a character boundary and
 with a line that says so; a request that is still too long is sent as it is, and the API's 422 refuses it (R21)."""
@@ -130,7 +130,7 @@ def first_prompt(issue: LinearIssue, request: str) -> str:
 
 
 def follow_up_prompt(issue: LinearIssue, request: str, tasks: list[TaskView]) -> str:
-    """R23 (D4): a follow-up's prompt, `tasks` the issue's tasks oldest first: the request; that it follows the
+    """R23 (D24): a follow-up's prompt, `tasks` the issue's tasks oldest first: the request; that it follows the
     newest, with a branch and an MR of its own; that task's state; the issue's title and description; the MRs of the
     issue's tasks; and the spec of the issue's newest task that has one (a task stopped in its first shape has none)."""
     newest = tasks[-1]

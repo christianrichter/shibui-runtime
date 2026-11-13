@@ -1,12 +1,13 @@
-"""A prompt, from its arrival to its outcome (docs/specs/linear.md R9 to R22, D3 to D6, D16, D19, D21), and a
+"""A prompt, from its arrival to its outcome (docs/specs/linear.md R9 to R22, D3, D5, D6, D16, D19, D21, D24), and a
 released prompt's check (R18b, D22).
 
 `Prompts.handle` applies R11 to R21 in the spec's order, the first that fits deciding, but for R15, which adds a post
 and goes on; it ends with the prompt's outcome written (R9). A stop is the `stop` signal or a typed `/stop` (`is_stop`,
-R16, D21), the one test of a stop here and in the worker's round (R8). It raises when the prompt fails for now (R8): a
-call to Linear that fails for now (`LinearUnavailableError`), an API that took no effect (`ApiUnavailableError`) or a
-read of a task that failed (`FailsForNowError`); the prompt then stays unhandled, and the worker tries it again at the
-next tick.
+R16, D21), the one test of a stop here and in the worker's round (R8). A reply to a `done` or `failed` task goes by the
+issue's state, read from Linear now (R19, D24), and `/new` always starts a new task (R18c). It raises when the prompt
+fails for now (R8): a call to Linear that fails for now (`LinearUnavailableError`), an API that took no effect
+(`ApiUnavailableError`) or a read of a task that failed (`FailsForNowError`); the prompt then stays unhandled, and the
+worker tries it again at the next tick.
 
 `Prompts.release` is R18b's check of a handled prompt Linear delivered again as `prompted` (D22: its release of a held
 prompt, which puts the session back to `pending`): with no `running` or `waiting` task in the session, no answer of
@@ -90,7 +91,8 @@ MAY_NOT_HAVE_GONE_THROUGH = "This may not have gone through. Check, and send it 
 REFUSED = 'The factory refused it: {detail}'  # R18, R19: the API's 4xx
 TASK_REFUSED = 'The factory refused the task: {detail}'  # R21: the API's 4xx, an `error` activity
 REQUEST_DROPPED = ' The request is dropped; send a new one.'  # R21: after TASK_REFUSED, when a wait for a repo ends
-READ_FAILED = 'Linear answered with an error: {message}. Send it again to try once more.'  # R26, a read of R22, R23
+READ_FAILED = 'Linear answered with an error: {message}. Send it again to try once more.'  # R26: R19's, R22's, R23's
+NEW_WITHOUT_REQUEST = 'Add the request after `/new`, as in `/new <request>`.'  # R18c
 
 # --- the keys' names (R25) ---
 
@@ -108,6 +110,9 @@ Release = Literal['keep', 'drop']  # R18b: whether the worker keeps a released I
 _APPROVAL = re.compile(r'(/approve|/go|/reject)(?=\s|$)')
 # R16, R18, D21: a typed stop, by the same rule; the Stop option's value (R28 item 4) is `/stop`
 _STOP_TYPED = re.compile(r'/stop(?=\s|$)')
+# R18, R18c: a new task, by the same rule
+_NEW = re.compile(r'/new(?=\s|$)')
+CLOSED = ('completed', 'canceled')  # R19, D24: the state types of a closed issue, whose reply starts a new task
 
 
 def is_stop(prompt: LinearPromptRow) -> bool:
@@ -307,6 +312,9 @@ class _Handling:
         approval = _APPROVAL.match(prompt.body)
         if approval is not None:
             return await self.approval(approval)  # R18
+        new = _NEW.match(prompt.body)
+        if new is not None:
+            return await self.new(prompt.body[new.end() :].strip())  # R18c
         return await self.reply()  # R19
 
     async def stop(self) -> Outcome:
@@ -373,8 +381,17 @@ class _Handling:
         text = self.prompt.body[approval.end() :].strip()
         return await self.forward('approval', task, lambda: self.p.api.approve(task.id, approved, text))
 
+    async def new(self, request: str) -> Outcome:
+        """R18c: `/new <request>` goes to R20's gate, with no R18a check; without a request, a note. R20's refusal is
+        the spec's note here, so that a session whose task runs or waits stays open."""
+        if not request:
+            return await self.note(NEW_WITHOUT_REQUEST, 'noted')
+        return await self.gate(request, note=True)
+
     async def reply(self) -> Outcome:
-        """R19, by the state of the session's task."""
+        """R19, by the state of the session's task. A `done` or `failed` task (D24): R20's check of the issue's
+        unfinished tasks first (D19), then the issue's state, read from Linear now; while the issue is open the reply
+        goes to that task, as for a `waiting` one, and once it is closed R21 starts a new task, as after `cancelled`."""
         task = await self.session_task()
         if task is None:
             return await self.gate(self.prompt.body)
@@ -382,9 +399,19 @@ class _Handling:
             return await self.note(JOB_RUNNING, 'noted')  # D5
         if (early := await self.too_early(task)) is not None:
             return early
-        if task.state == 'waiting':
-            return await self.forward('reply', task, lambda: self.p.api.reply(task.id, self.prompt.body))
-        return await self.gate(self.prompt.body)  # done, failed, cancelled (D4, D19)
+        if task.state in ('done', 'failed'):
+            tasks = await self.issue_tasks()
+            if (refused := await self.already_running(tasks)) is not None:
+                return refused
+            try:
+                kind = await self.p.linear.issue_state_type(self.prompt.issue_id or '')
+            except LinearGraphQLError as e:  # R26: a read the prompt needs
+                return await self.note(READ_FAILED.format(message=e.message), 'refused')
+            if kind in CLOSED:  # R20's check passed above: R21 starts the task
+                return await self.start(self.prompt.body, None, [t for _, t in tasks])
+        elif task.state == 'cancelled':  # D24: the API refuses a reply to a cancelled task
+            return await self.gate(self.prompt.body)
+        return await self.forward('reply', task, lambda: self.p.api.reply(task.id, self.prompt.body))
 
     async def too_early(self, task: TaskView) -> Outcome | None:
         """R18a (D19): a prompt older than what it would answer, the task's newest question or its end, gets a note;
@@ -511,22 +538,35 @@ class _Handling:
         log.warning('prompt %s: its %s may have gone through (R10)', self.prompt.id, sending.get('call'))
         return await self.note(MAY_NOT_HAVE_GONE_THROUGH, 'refused')
 
-    async def gate(self, request: str, repo: str | None = None) -> Outcome:
-        """R20 (D3, D4, D6, D19): an unfinished task of the issue, in whatever session, starts nothing."""
+    async def gate(self, request: str, repo: str | None = None, *, note: bool = False) -> Outcome:
+        """R20 (D3, D6, D19, D24): an unfinished task of the issue, in whatever session, starts nothing; otherwise R21
+        starts the task. `note` is R18c's: the refusal as the spec's note."""
         tasks = await self.issue_tasks()
-        unfinished = [(link, task) for link, task in tasks if task.state in UNFINISHED]
-        if unfinished:
-            link, task = unfinished[-1]
-            async with self.p.record.transaction() as tx:
-                other = await tx.get_session(link.session_id)
-            url = (other.url if other is not None else None) or ''
-            await self.post(NOTE_POST, 'response', ALREADY_RUNNING.format(url=url, task=task.short))
-            await self.stop_waiting()
-            return await self.finish('noted')
+        if (refused := await self.already_running(tasks, note=note)) is not None:
+            return refused
         return await self.start(request, repo, [task for _, task in tasks])
 
+    async def already_running(
+        self, tasks: list[tuple[LinearLinkRow, TaskView]], *, note: bool = False
+    ) -> Outcome | None:
+        """R20 (D19): with an unfinished task among the issue's `tasks`, in whatever session, "Already running",
+        `noted`, and the session stops waiting for a repo; a `response`, or with `note` (R18c) the spec's note. None
+        without one."""
+        unfinished = [(link, task) for link, task in tasks if task.state in UNFINISHED]
+        if not unfinished:
+            return None
+        link, task = unfinished[-1]
+        async with self.p.record.transaction() as tx:
+            other = await tx.get_session(link.session_id)
+        url = (other.url if other is not None else None) or ''
+        text = ALREADY_RUNNING.format(url=url, task=task.short)
+        kind = note_type(await self.session(), await self.session_task()) if note else 'response'
+        await self.post(NOTE_POST, kind, text)
+        await self.stop_waiting()
+        return await self.finish('noted')
+
     async def start(self, request: str, repo: str | None, tasks: list[TaskView]) -> Outcome:
-        """R21 to R23: the repo, R17's, else the issue's newest task's (D4), else R22's; the issue read from Linear;
+        """R21 to R23: the repo, R17's, else the issue's newest task's (D24), else R22's; the issue read from Linear;
         `POST /tasks`; the link and the outcome in one transaction. A 4xx is `answered`'s, which ends a wait for a
         repo (R21); a call that may have landed (R10) leaves the wait and the request, so that a click on the repo
         sends the same request again (R17)."""

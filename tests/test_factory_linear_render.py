@@ -31,7 +31,7 @@ from shibui_runtime.factory.linear.record import MemoryLinearRecord
 from shibui_runtime.factory.linear.render import APPROVE_IT
 from shibui_runtime.factory.linear.render import DONE
 from shibui_runtime.factory.linear.render import DONE_LINE
-from shibui_runtime.factory.linear.render import NEW_TASK_LINE
+from shibui_runtime.factory.linear.render import FAILED_LINE
 from shibui_runtime.factory.linear.render import STOPPED
 from shibui_runtime.factory.linear.render import Post
 from shibui_runtime.factory.linear.render import comment
@@ -345,9 +345,9 @@ def test_each_end() -> None:
     decisions = [decision_view('fail', reason='the review lost its findings twice')]
     failed_job = job_view('review', 'failed', failure_reason='timeout')
     failed = end(task('failed', decisions=decisions, jobs=[failed_job]))
-    assert (failed.type, failed.body) == ('error', f'the review lost its findings twice\n\n{NEW_TASK_LINE}')
-    assert end(task('failed', jobs=[failed_job])).body == f'timeout\n\n{NEW_TASK_LINE}'
-    assert end(task('failed')).body == NEW_TASK_LINE
+    assert (failed.type, failed.body) == ('error', f'the review lost its findings twice\n\n{FAILED_LINE}')
+    assert end(task('failed', jobs=[failed_job])).body == f'timeout\n\n{FAILED_LINE}'
+    assert end(task('failed')).body == FAILED_LINE
 
 
 def test_done_summary_is_the_newest_applied_complete() -> None:

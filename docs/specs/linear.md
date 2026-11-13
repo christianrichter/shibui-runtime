@@ -1,6 +1,6 @@
 # Linear adapter
 
-- **Milestone:** M4, Linear GAM-203; M5 (the API's token, k8s), GAM-206.
+- **Milestone:** M4, Linear GAM-203; M5 (the API's token, k8s), GAM-206; GAM-265 (a reply to an ended task, `/new`).
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `src/shibui_runtime/factory/linear/` (`python -m shibui_runtime.factory.linear`), the Compose service
   `linear`, migrations `0004` and `0005` of the [store](store.md). It is a client of the [API](api.md). The spike that
@@ -31,16 +31,16 @@ Christian's seven for M4 (Nov 6 2026), final, numbered as he numbered them:
 - **D3** A delegation starts `software-change`, with the issue's title and description as the task text, and only
   sessions Christian started count. The repo comes from a `repo:<name>` label, else a choice of the four repos with
   buttons. A `question` playbook can come later.
-- **D4** A reply after the task is done starts a new task, with its own branch and MR, in the same Linear session (`srt
-  reply` keeps going to the same task). The adapter passes along what the new task needs, since it starts without the
-  old one's context: at least the old task's spec.
+- **D4** (reversed by D24) A reply after the task is done starts a new task, with its own branch and MR, in the same
+  Linear session (`srt reply` keeps going to the same task). The adapter passes along what the new task needs, since it
+  starts without the old one's context: at least the old task's spec.
 - **D5** A reply while a job runs is answered and dropped: a short note such as "a job is running, I'll ask when it's
   done". The API refuses it with a 409 anyway ([api](api.md) R9); no queue. Linear holds such a reply until the
   session's next `response` (O5), which a running task never posts, so the sweep finds it (R35), at most
   `FACTORY_LINEAR_SWEEP_S` after it was written, and the note goes out then; the reply's own delivery comes after the
   task's end, R6's key drops it, and R18b closes again the session it reopened (D22).
 - **D6** A new session on an issue with an unfinished task (an `@factory` mention, a second delegation) gets "already
-  running" and starts nothing. After the task is done it counts as D4.
+  running" and starts nothing. After the task is done it counts as D24's new task.
 - **D7** The factory moves the issue to the first started state when the task starts, and never to Done. The MR names
   the issue, so Christian's merge closes it. That changes `implement`'s and `fix`'s prompts; D13 gives them, and the MR
   guard, the issue.
@@ -73,7 +73,7 @@ Proposed with this spec and approved by Christian (Nov 6 2026), for what D1 to D
 
 - **D14 The record.** Tables of the adapter's own in the factory's Postgres (R38), which only it reads and writes, over
   its own connection; everything about a task itself goes through the API. It answers what the API can't: which session
-  holds which task, which prompts were handled, what was posted. A session has many tasks (D4) and an issue many
+  holds which task, which prompts were handled, what was posted. A session has many tasks (D24) and an issue many
   sessions (D6), and a session can wait for a repo with no task yet, so columns on `tasks` wouldn't do. New endpoints
   would go against D1, and a file on a volume would be a second record to back up and to move in M5. So DESIGN.md's
   principle 5 gets one exception. The connection uses the shared `factory` login, so that the adapter keeps to its
@@ -87,7 +87,9 @@ Proposed with this spec and approved by Christian (Nov 6 2026), for what D1 to D
   nothing marks a task as finished with, so a task that comes back after an `srt reply`, or a job that ends after its
   task was cancelled, is seen like any other change. The price is up to 5 seconds of lag, which suits a chat, no
   tool-level progress, and a limit: only the 500 newest tasks are looked at, about five weeks of work at today's rate,
-  far longer than a task stays open.
+  far longer than a task runs. A `done` or `failed` task can come back later: by a reply while its issue is open
+  (D24), or by `srt reply`. One that has left the 500 newest by then isn't followed (R30), so nothing of its new run
+  reaches the chat.
 - **D16 Not posting twice.** Every activity and comment but the ephemeral lines has a stable key, and from it a
   client-chosen Linear ID (`id` on `agentActivityCreate` and `commentCreate`, a UUID in v4 format). A crash between
   Linear's answer and the record makes the next try send the same ID, which Linear refuses (O1), and the adapter counts
@@ -105,9 +107,8 @@ Proposed with this spec and approved by Christian (Nov 6 2026), for what D1 to D
 - **D18 One worker.** As in the orchestrator (D1 there): one loop does one thing at a time, so that a prompt and a pass
   never race for a session, and one replica only, on x500 too. The webhook handler only stores and answers.
 - **D19 The cases D1 to D7 don't name.**
-  - A reply after `cancelled` or `failed` starts a new task, as after `done`: the API refuses a reply to a cancelled
-    task, and the router has never ended a task with `fail` (none of 240 decisions, Nov 6 2026), so one rule serves all
-    three. `srt reply` still reaches a failed task.
+  - A reply after `failed` goes as one after `done` does, by D24: the API takes a reply to a failed task as to a done
+    one. A reply after `cancelled` starts a new task, since the API refuses a reply to a cancelled task.
   - D6's rule holds whenever a prompt would start a task, in any session: an issue has at most one unfinished task
     through Linear. "Unfinished" is `running` or `waiting`. `srt reply` isn't held to it: with an older task brought
     back beside a newer one in a session, Linear's answers go to the newer (the session's task), and the older one is
@@ -122,8 +123,8 @@ Proposed with this spec and approved by Christian (Nov 6 2026), for what D1 to D
     task's newest question reached the chat, or before the task's end, is answered with a note and goes no further
     (R18a).
   - `/go` counts as `/approve`, as in the TUI ([clients](clients.md) D10): the router's question says "`/go`".
-  - D4's new task starts from `master`, like every task, and a merge not yet made isn't in it. The adapter can't tell,
-    since it has no GitLab access, so the message at a task's end says so.
+  - D24's new task, through `/new` or once the issue is closed, starts from `master`, like every task, and a merge not
+    yet made isn't in it. A `done` task's end says that `/new` starts a new task from master (R29).
   - D7's move follows Linear's guidance: only from a state of the type `triage`, `backlog` or `unstarted`, so a state of
     the type `started`, `completed`, `canceled` or `duplicate` stays. A follow-up on a merged issue leaves it closed,
     and its own MR names the issue all the same.
@@ -167,6 +168,30 @@ From M5's spec (GAM-206):
   9 2026, [k8s](k8s.md) D3, which says why). A 401 from the API is a call that fails for now (R8), not a refusal: a
   wrong token is a mistake in the configuration, and the prompts wait until it is fixed rather than being answered as
   refused (proposed with this spec).
+
+From GAM-265 (Christian, Nov 13 2026):
+
+- **D24 A reply to an ended task goes by the issue's state** (reverses D4). Under D4 a reply after the task's end
+  started a new task from master, with its own branch and MR, while `srt reply` continued the task on its branch and
+  MR; the adapter has no GitLab access and can't tell whether the MR was merged. On Nov 10 2026 a follow-up written as
+  a reply became a new task (5347f776) with its own MR: 9 jobs and $8.62, where a fix and a review on the open MR would
+  have done. The issue's state tells a merge apart: the MR's `Closes` line (R43) moves the issue to Done when it
+  merges. So:
+  - a reply to a `done` or `failed` task goes by the type of the issue's state, read from Linear now with D7's read.
+    Neither `completed` nor `canceled` (so `triage`, `backlog`, `unstarted`, `started`, and `duplicate` by the rule's
+    letter): the reply goes to that task, as to a `waiting` one, on its branch and MR, and starts a new stint with
+    fresh limits ([orchestrator](orchestrator.md) D32, R41). `completed` or `canceled`: R20 and a new task, its prompt
+    R23's follow-up, as D4 had it;
+  - D19's rule comes first: with an unfinished task of the issue, in whatever session, the reply gets R20's "Already
+    running", and the state isn't read;
+  - a `cancelled` task's reply starts a new task, with no read: the API refuses a reply to a cancelled task;
+  - `/new <request>` always starts a new task (R18c), for an MR that was dropped while its issue stays open. R20 then
+    refuses it as the spec's note, so that a session whose task runs or waits stays open, where R20's `response` would
+    close it;
+  - a new session on an issue whose task has ended still starts a new task (D6): continuing a task from another session
+    would link one task to two sessions, which R38's one row per task doesn't hold;
+  - a merge Linear's GitLab integration misses leaves the issue open, so a reply continues the merged task's branch;
+    `/new` covers that case, and no guard checks for it.
 
 ## Requirements
 
@@ -264,7 +289,8 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
   `noted`.
 - **R18** A body that starts with `/approve`, `/go` or `/reject`, each followed by white space or the end, is an
   approval, or a rejection, by the one rule for a button and for typing: a click puts the option's value into the reply
-  box, verbatim. The rest of the body, stripped, is its text. `/stop`, by the same rule, is R16's (D21).
+  box, verbatim. The rest of the body, stripped, is its text. `/stop`, by the same rule, is R16's (D21); `/new`, by the
+  same rule, is R18c's.
   - With a task in the session: `POST /tasks/{id}/approvals` on the session's task, `forwarded`, followed by an
     ephemeral `thought`, "Got it.". A 409 gets a note with the API's `detail`, `noted`; another 4xx the same, `refused`.
   - Without one: a note, "There is nothing to approve here.", `noted`.
@@ -295,20 +321,37 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
   at the next tick and not on a wake, as R8 retries a prompt. Linear's error on the read (R26) drops it, logged; the
   post is a prompt's own (R26's second case). A database failure is the loop's (R8). A restart forgets the IDs: the
   session then stays `pending`.
+- **R18c** A body that starts with `/new`, followed by white space or the end, is a new task (D24), by R18's rule:
+  anchored at the body's first character, case-sensitive, nothing stripped first, so `/news`, `/new-ish idea`,
+  `/new.`, ` /new` and `/New` are replies (R19). The rest of the body, stripped, is the request.
+  - With a request: R20, whatever the session's task, and R21; R23 gives the first task's prompt or the follow-up's, as
+    the issue's tasks say, and R21's repo rule holds. R20's refusal is the spec's note here, not a `response`: a
+    `thought` while the session's task is `running`, an `elicitation` while it is `waiting`, so that the session stays
+    open; a `response` otherwise.
+  - Without one: a note, "Add the request after `/new`, as in `/new <request>`.", `noted`.
+
+  It takes no R18a check, since it answers nothing, and R8's "never held back" stays a stop's. A session waiting for a
+  repo gets R22's question again (R17 comes first).
 - **R19** Any other body, by the state of the session's task, read from the API:
   - `waiting`: `POST /tasks/{id}/messages`, `forwarded`, followed by the ephemeral "Got it.". A 409 or another 4xx as in
     R18.
   - `running`: a note, "A job is running, I'll ask when it's done.", `noted`, and the reply is dropped (D5).
-  - `done`, `failed`, `cancelled`, or no task in the session: R20. The body is the request (R23).
-- **R20** The gate before any task (D3, D4, D6, D19). With an unfinished task of the issue, in whatever session, the
+  - `done` or `failed` (D24): first, with an unfinished task of the issue, in whatever session, R20's `response`,
+    `noted`, and no further. Otherwise the type of the issue's state is read from Linear now, with D7's read (R28 item
+    1). Neither `completed` nor `canceled`: as for `waiting`, `POST /tasks/{id}/messages` on that task, `forwarded`,
+    followed by "Got it.", a 409 or another 4xx as in R18. `completed` or `canceled`: R20, the body the request (R23). A
+    read that fails for now is R8's: the prompt stays unhandled, with no `sending` (R10), and holds back its session's
+    later prompts; R26's error refuses it (R26's third case).
+  - `cancelled`, or no task in the session: R20, with no read of the issue's state. The body is the request (R23).
+- **R20** The gate before any task (D3, D6, D19, D24). With an unfinished task of the issue, in whatever session, the
   prompt gets a `response`, "Already running in <that session's URL>, task <8 hex>. Nothing was started.", `noted`, and
-  the session stops waiting for a repo. Otherwise R21 starts the task.
+  the session stops waiting for a repo; for `/new`, the spec's note instead (R18c). Otherwise R21 starts the task.
 
 ### Starting a task
 
 - **R21** A task is started with `POST /tasks`: `playbook` `software-change`, `repo`, `ref` `master`, `prompt`,
   `linear_issue` the issue's identifier, `source` `linear`. The repo is R17's when the prompt chose one, or else the
-  issue's newest task's (D4), or else R22's. The answer's ID is linked in the record in the transaction that writes the
+  issue's newest task's (D24), or else R22's. The answer's ID is linked in the record in the transaction that writes the
   prompt's outcome, `started`, and the session stops waiting for a repo. A 4xx is an `error` activity with the API's
   `detail`, and the prompt is `refused`. When the session waits for a repo (R22), the wait ends and the stored request
   goes, in the transaction that writes the outcome, and the `error` activity's text ends with " The request is dropped;
@@ -322,8 +365,8 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
   `elicitation`, "Which repo?", goes out with `signal` `select` and `signalMetadata`
   `{"options": [{"label": <name>, "value": <name>}, ...]}`, one option per name of `REPO_URLS`, sorted, the prompt
   `noted`.
-- **R23** The prompt, for a task with a task of the issue before it, or without (D3, D4). The request is the body of the
-  prompt that starts the task, or the one R22 stored:
+- **R23** The prompt, for a task with a task of the issue before it, or without (D3, D24). The request is the body of
+  the prompt that starts the task, or the one R22 stored:
   - a first task's: the issue's title, its description, its identifier and URL, and the request, which for a mention
     is the comment's text without its leading `@factory` (the app's label, as the mention's body starts, in any case)
     and the white space after it (O4);
@@ -333,8 +376,8 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
     first shape has none.
 
   A follow-up's request loses a leading `@factory` and the white space after it as a first task's does: a mention on
-  an issue whose task has ended starts a follow-up (D4). The request is stripped when the prompt is rendered, so R22
-  stores the body as it came; a `@factory` anywhere else in the text stays.
+  an issue whose task has ended starts a follow-up (D6, D24). The request is stripped when the prompt is rendered, so
+  R22 stores the body as it came; a `@factory` anywhere else in the text stays.
 
   The issue is read from Linear when the task starts, not taken from the payload. Above 64 KiB of UTF-8 ([api](api.md)
   R5), the earlier spec is cut first, then the description, each with a line that says so.
@@ -361,8 +404,8 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
     Christian has to enable again (O3), and a result once dropped would never come back. R28's later posts go on
     meanwhile, so that one bad post can't hide a question; `seen_seq` stays until it is through;
   - a prompt's own post is an answer of the moment: logged and not tried again, and the prompt goes on;
-  - a read that a prompt needs (R22, R23): the prompt is `refused`, with a note that gives Linear's message, and
-    Christian can send it again.
+  - a read that a prompt needs (R19's issue state, R22, R23): the prompt is `refused`, with a note that gives Linear's
+    message, and Christian can send it again.
 - **R27** No text goes out longer than 50,000 characters, the length shown to work for a question: a longer one is cut
   with a line that says so and names `srt show <8 hex>`; R29's chat link stays last.
 
@@ -411,17 +454,18 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
   <the session's URL>" (D8). A field that is absent, empty, or not of its schema's type is left out, so that no result
   fails the pass. A job whose template is null takes the "any other" row, and a `finished` job whose result is null has
   its job line and no comment. The ends:
-  - `done`: a `response` with the `summary` of the newest applied `complete`, its MR's URL, and the line "A reply here
-    starts a new task from master, with its own branch and MR; merge this one first if it should build on it." (D19).
+  - `done`: a `response` with the `summary` of the newest applied `complete`, its MR's URL, and the line "While the
+    issue is open, a reply here goes on with this task, on its branch and MR; `/new <request>` starts a new task from
+    master." (D19, D24).
     The summary is the `output.summary` of the newest decision whose `action` is `complete` and whose verdict is `ok`
     ([orchestrator](orchestrator.md) R34), read from `GET /tasks/{id}/decisions` only while the task's end isn't
     recorded; without one, "Done.". Its MR is the newest of the task's finished `implement` jobs' `mr_url`s, and the
     MR line is left out when there is none;
   - `cancelled`: a `response`, "Stopped.", and, for a cancel from outside Linear, its reason when it has one: the text
     of the newest `cancel` message whose `source` isn't `linear`, when it isn't empty;
-  - `failed`: an `error` activity with the newest decision's `reason`, and the line "A reply here starts a new task."
-    Without a decision that has a reason, the reason is the newest failed or lost job's `failure_reason`, and without
-    that there is no reason line.
+  - `failed`: an `error` activity with the newest decision's `reason`, and the line "While the issue is open, a reply
+    here goes on with this task; `/new <request>` starts a new one." (D24). Without a decision that has a reason, the
+    reason is the newest failed or lost job's `failure_reason`, and without that there is no reason line.
 
 ### Following
 
@@ -630,8 +674,8 @@ against the in-memory record in CI and against Postgres in I1.
   once the task waits on a question not yet posted, and one after that question was posted, a reply written after a
   task's end and before that end was posted, for a `done`, a `failed` and a `cancelled` task, the next pass then posting
   it; a repeated question that moved no `status_seq`, reaching the chat through R18a's reset; a note's type for each
-  task state; a reply for each task state, a 422, a `done`, `failed` or `cancelled` task's going to R20; D6's refusal in
-  a new session and in an old one, D4 after it, a new session on an ended task; a mention with no task. Of these, what
+  task state; a reply for each task state, a 422; D6's refusal in a new session and in an old one, D24 after it, the
+  issue closed and open, a new session on an ended task; a mention with no task. Of these, what
   the pass posts (R18a's "the next pass then posting it", the repeated question reaching the chat through R18a's
   reset, and the end a pass posts after a stop) is tested in the MR that builds the pass; the MR that builds the rules
   for prompts tests what comes before it: the link's `seen_seq` back to −1, and a stop `forwarded` with no post. D21:
@@ -642,7 +686,18 @@ against the in-memory record in CI and against Postgres in I1.
   or `active`, a repeated `created` delivery, and a session with a `running` or `waiting` task, getting nothing; a
   read or the post failing for now, posted at the next tick and not on a wake; Linear's error on either dropping the
   ID; a session held back by a failing prompt, one with a prompt stored while the check reads, and a stop's repeat
-  before its end is posted, keeping it; an unhandled prompt's ID dropped; a bug keeping it.
+  before its end is posted, keeping it; an unhandled prompt's ID dropped; a bug keeping it. D24: a reply to a `done`
+  and to a `failed` task forwarded to it while the issue is `triage`, `backlog`, `unstarted`, `started` or
+  `duplicate`, and starting a new task with the follow-up's prompt once it is `completed` or `canceled`; a `cancelled`
+  task's reply and a new session's prompt starting a new task with no read of the issue's state; the read failing for
+  now (a 5xx, a 429), the prompt unhandled with no `sending` and its session's next prompt held back, both forwarded
+  at the next tick; R26's error on the read refusing the prompt; the issue's unfinished task in another session
+  refusing the reply with no read; R18a's note for a reply written before the end was posted, with no read. R18c:
+  `/new <request>` after a `done` task with the issue open, and with no task, starting a task whose request is the
+  rest, stripped; `/new` and `/new   ` getting the note; `/news`, `/new-ish idea`, `/new.`, ` /new` and `/New` as
+  replies; `/new x` while the session's task is `running` and `waiting`, R20's text as a `thought` and as an
+  `elicitation`, nothing started, and a `response` for another session's task; R22's question again while the session
+  waits for a repo; another user's `/new`, R13's note.
 - **A4** R21 to R23: the request, from the starting prompt and from R22's store; the repo from one label, in any case,
   from none, two and an unknown name, from R17, and the newest task's; the options; the follow-up's prompt with the spec
   and the MR, and after a task with no spec, carrying the issue's newest spec and its MRs; the 64 KiB cut; a 4xx; a 4xx
@@ -705,8 +760,8 @@ test issue, recorded in the last MR's description. GAM-203's three acceptance li
   the next sweep starts the task.
 - **I7** Stop during a job: the job stops, the task is `cancelled`, the session `complete` and still so after the job
   ended. D5, a reply during a job (O5): its note within `FACTORY_LINEAR_SWEEP_S`, and no second answer when the task's
-  end releases it. D6, a mention during a task, and after it. D4, a reply after done: a new task,
-  its prompt holding the spec, its own MR.
+  end releases it. D6, a mention during a task, and after it. D24, a reply after done with the issue open: it goes on
+  with the task, on its MR; and `/new <request>`: a new task, its prompt holding the spec, its own MR.
 - **I8** The merge: the MR's description names the issue, the guard passes, the issue moved to the first started state
   when the task started and to Done only by Christian's merge.
 

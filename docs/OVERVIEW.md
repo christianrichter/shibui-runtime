@@ -170,7 +170,9 @@ The Linear adapter's rules are in [specs/linear.md](specs/linear.md).
 - **What comes back:** each job's result as a comment on the issue (shape's and plan's only once approved), a line per
   ended job and a running line in the chat, the MR in the session's header, and the task's end. The MR's description
   ends with `Closes <the issue>`, so your merge closes the issue; the factory never moves it to Done.
-- **After the end:** a reply in the same session starts a new task from master, with its own branch and MR.
+- **After the end:** while the issue is open, a reply in the same session goes on with a done or failed task, on its
+  branch and MR. `/new <request>` starts a new task from master, with its own branch and MR, and so does a reply once
+  the issue is closed, or after a stop.
 
 ## Three layers: what changes how
 

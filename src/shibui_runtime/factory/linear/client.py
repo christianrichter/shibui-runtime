@@ -20,7 +20,7 @@ The issue's move (R28 item 1, D7, D19) is one method, `move_to_first_started`: i
 team's workflow states of the type `started` (`IssueState`), and moves the issue to the one with the lowest `position`
 only from a state of the type `triage`, `backlog` or `unstarted`. No method takes a state from its caller, and the
 mutation that sets an issue's state is written once in the code. O4 checked that mutation live, not `IssueState`:
-linear I8 checks it.
+linear I8 checks it. R19's read of the issue's state type (D24, `issue_state_type`) is the same `IssueState` read.
 """
 
 from __future__ import annotations
@@ -389,13 +389,11 @@ class LinearClient:
             raise self._r26('AgentSessionStatus', "an answer without the session's status", None)
         return status
 
-    # --- the issue's move (R28 item 1, D7, D19) ---
+    # --- the issue's state and its move (R28 item 1, D7, D19; R19, D24) ---
 
-    async def move_to_first_started(self, issue_id: str) -> bool:
-        """R28 item 1 (D7, D19): when the issue's state, read from Linear now, is of the type `triage`, `backlog` or
-        `unstarted`, the issue moves to the workflow state of the type `started` with the lowest `position` in its
-        team (the lowest ID first among equals); a state of any other type stays. Whether it moved. An issue Linear
-        doesn't give, an answer without its state, and a team with no started state to move to are R26's errors."""
+    async def _issue_state(self, issue_id: str) -> tuple[str, dict[str, Any]]:
+        """D7's read, `IssueState`: the type of the issue's state, read from Linear now, and the issue as answered. An
+        issue Linear doesn't give, and an answer without its state, are R26's errors."""
         data = await self.graphql(_ISSUE_STATE, {'id': issue_id})
         issue = data.get('issue')
         if not isinstance(issue, dict):
@@ -404,6 +402,19 @@ class LinearClient:
         kind = _text(state.get('type')) if isinstance(state, dict) else None
         if not kind:
             raise self._r26('IssueState', "an answer without the issue's state", None)
+        return kind, issue
+
+    async def issue_state_type(self, issue_id: str) -> str:
+        """R19 (D24): the type of the issue's state, read from Linear now with the move's read (D7)."""
+        kind, _ = await self._issue_state(issue_id)
+        return kind
+
+    async def move_to_first_started(self, issue_id: str) -> bool:
+        """R28 item 1 (D7, D19): when the issue's state, read from Linear now, is of the type `triage`, `backlog` or
+        `unstarted`, the issue moves to the workflow state of the type `started` with the lowest `position` in its
+        team (the lowest ID first among equals); a state of any other type stays. Whether it moved. An issue Linear
+        doesn't give, an answer without its state, and a team with no started state to move to are R26's errors."""
+        kind, issue = await self._issue_state(issue_id)
         if kind not in MOVABLE:
             return False
         team = issue.get('team')
