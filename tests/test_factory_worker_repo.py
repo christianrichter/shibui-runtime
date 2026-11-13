@@ -3,14 +3,16 @@ credentials), R10 (no workspace rules)."""
 
 from __future__ import annotations
 
-import re
 import subprocess
 import sys
 import time
+import tomllib
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.worker import repo as repo_module
 from shibui_runtime.factory.worker.repo import REPO_URLS
 from shibui_runtime.factory.worker.repo import CmdResult
@@ -19,6 +21,7 @@ from shibui_runtime.factory.worker.repo import SetupError
 from shibui_runtime.factory.worker.repo import check_no_workspace_rules
 from shibui_runtime.factory.worker.repo import configure_git
 from shibui_runtime.factory.worker.repo import describe_failure
+from shibui_runtime.factory.worker.repo import forge
 from shibui_runtime.factory.worker.repo import prepare_repo
 from shibui_runtime.factory.worker.repo import resolve_ref
 from tests.factory_fakes import COMMIT
@@ -26,6 +29,15 @@ from tests.factory_fakes import LONG_TOKEN
 from tests.factory_fakes import FakeRunner
 from tests.factory_fakes import ended
 from tests.factory_fakes import kill_if_alive
+
+ROOT = Path(__file__).resolve().parents[1]
+REPOS_TOML = ROOT / 'src' / 'shibui_runtime' / 'factory' / 'repos.toml'
+
+
+def repo_tables() -> dict[str, dict[str, Any]]:
+    """The source tree's repos.toml, read apart from the loader: its tables by repo name, in the file's order."""
+    return tomllib.loads(REPOS_TOML.read_text())['repos']
+
 
 GIT_ENV = {
     'GIT_AUTHOR_NAME': 't',
@@ -124,11 +136,24 @@ async def test_the_clone_is_partial_of_the_jobs_repo_only(tmp_path: Path) -> Non
     ]
 
 
-def test_the_repo_map_matches_the_images_uv_cache_clones() -> None:
-    """R9, R23: the image fills uv's cache from clones of exactly the repos a job can target."""
-    dockerfile = (Path(__file__).resolve().parents[1] / 'Dockerfile').read_text()
-    cloned = re.findall(r'git clone --depth 1 (\S+) "\$fill/([\w-]+)"', dockerfile)
-    assert {repo: url for url, repo in cloned} == REPO_URLS
+def test_the_repo_map_is_repos_toml_in_order() -> None:
+    """R9, D29."""
+    assert list(REPO_URLS.items()) == [(name, table['url']) for name, table in repo_tables().items()]
+
+
+def test_every_repo_has_a_contracts_name_and_a_forge() -> None:
+    """R9, D29; playbooks D32: each name is one the contracts take as a repo, and each URL's host is in FORGES."""
+    for name in REPO_URLS:
+        assert c._NAME.fullmatch(name), name
+        assert forge(name) in ('github', 'gitlab'), name
+
+
+def test_the_image_build_clones_no_repo_and_reads_no_secret() -> None:
+    """R23, D28."""
+    dockerfile = (ROOT / 'Dockerfile').read_text()
+    for text in ('git clone', 'type=secret', '/run/secrets', *REPO_URLS.values()):
+        assert text not in dockerfile, text
+    assert '--secret' not in (ROOT / 'Makefile').read_text()
 
 
 async def test_an_unknown_repo_fails_before_any_command(tmp_path: Path) -> None:

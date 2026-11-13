@@ -18,8 +18,8 @@ the checkout's copy on the host (or `FACTORY_ENV_FILE`'s) for the router's token
 
 | Variable | Source | Purpose |
 |---|---|---|
-| `GITHUB_TOKEN` | GitHub PAT | The build: the shibuihq and shibui-workflow clones. A job: git and `gh` for GitHub (worker R4) |
-| `GITLAB_TOKEN` | GitLab PAT | The build: the gamble, gamble2sql, gamble-infra and runtime clones. A job: git and `glab` for GitLab (R4) |
+| `GITHUB_TOKEN` | GitHub PAT | A job: git and `gh` for GitHub (worker R4) |
+| `GITLAB_TOKEN` | GitLab PAT | A job: git and `glab` for GitLab (R4) |
 | `CLAUDE_CODE_OAUTH_TOKEN` | Anthropic | Claude Code auth |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | IAM user `shibui-factory-worker-dev` | The worker's S3 access ([specs/worker.md](specs/worker.md) R28) |
 | `FACTORY_S3_BUCKET` | `shibui-factory-dev` | The factory's bucket (worker R27) |
@@ -158,6 +158,21 @@ look in `docker logs factory-linear` for the sweep's warning "which no delivery 
 whose delivery didn't arrive. On x500 the log is `kubectl --context microk8s -n factory logs statefulset/linear`, and
 the route the Ingress `factory-hooks`.
 
+## Adding a target repo
+
+The repos a job can target are the tables of `src/shibui_runtime/factory/repos.toml` ([specs/worker.md](specs/worker.md)
+D29); the worker, the API, the orchestrator and the Linear adapter read them through `REPO_URLS`. To add one:
+
+1. In that repo: a `make init` target (one that installs nothing is fine; the worker runs it in every job's clone,
+   worker R9); `local_state` and `.local` in its `.gitignore`; and a CLAUDE.md whose rules hold for a headless job and
+   that names the checks a job runs, or says CI is the check.
+2. Here: its table in `repos.toml`, its URL on github.com or gitlab.com, the hosts `FORGES` knows (a test checks it,
+   [specs/playbooks.md](specs/playbooks.md) D32). CI deploys the merge to x500; Compose takes it with `make build` or
+   `make pull`.
+3. The factory's tokens reach it: the GitHub token's repository list, or GitLab's group.
+4. In Linear: a `repo:<name>` label in team Gamble, outside any label group ("The Linear adapter's setup", step 6).
+5. In shibuihq: `WORKSPACE_SHARED.md`'s lists of the repos a job clones, from a session in shibuihq.
+
 ## The factory on x500
 
 The factory runs on x500's microk8s cluster, in the namespace `factory`, as it runs on Compose: one image, the same
@@ -178,7 +193,7 @@ included, stays stopped while x500's stack is deployed (D16, R15). The manifests
 ### Before the first deploy
 
 1. The Tailscale operator: a component of gamble-infra, installed by Christian with Helm, with the tailnet's OAuth
-   client and policy steps in its README (R13, D20). Factory jobs can't change gamble-infra.
+   client and policy steps in its README (R13, D20).
 2. x500's bucket and IAM user, `shibui-factory-x500` and `shibui-factory-worker-x500` (D14): worker R27's settings, and
    R28's policy on that bucket only, as one inline policy `factory-s3`. Christian makes both by hand from the commands
    that made the development ones (the host keeps them in `local_state/factory-design/AWS_SETUP.md`), and checks them as
@@ -368,27 +383,24 @@ can push and delete, the factory's tags included; RabbitMQ's metrics on 15692 an
 ## Build
 
 ```bash
-make build                  # docker build --secret id=env,src=.env.docker -t shibui-runtime ...
+make build                  # docker build -t shibui-runtime ...
 ```
 
 The Claude Code version is pinned by the build argument `CLAUDE_CODE_VERSION` (the build fails if `claude --version`
 differs) and auto-update is off (`DISABLE_AUTOUPDATER=1`): a session resumes reliably only on the version that wrote it.
 The build also copies the factory's MCP catalog `docker/mcp-servers.json`, the playbooks (`playbooks/`) and the
-factory's workspace file `docker/workspace.md` to `/home/richter/factory/`, and fills uv's cache from throwaway clones
-of the target repos, deleted in the same step (worker R23). The `shibui-runtime` package is installed system-wide with
-`uv pip install --system`.
+factory's workspace file `docker/workspace.md` to `/home/richter/factory/` (worker R23). The `shibui-runtime` package
+is installed system-wide with `uv pip install --system`. The build reads no secret and clones no repo, and a job's
+`make init` downloads its dependencies (worker D28).
 
 ## CI and releases
 
-CI's `build` job (`make ci-build`) builds the image on x500's Docker, the group runner, on every pipeline. The uv cache
-step's clones need the masked project variables `GITHUB_TOKEN` and `GITLAB_TOKEN`, copies of `.env.docker`'s;
-`ci-build` writes them to a temp file for `--secret` and removes it. A branch builds the image, to show it builds, and
-pushes nothing. A master pipeline's `upload` pushes `stock2market/runtime:<commit>` to registry.matheplus.ninja, so
-that registry holds only merged commits, the ones x500 runs, and its `deploy-k8s` deploys that tag to x500's cluster
-("The factory on x500", [specs/k8s.md](specs/k8s.md) D9, R5). That registry serves pulls without credentials and is
-reachable only on the local LAN. The image holds no clone of a target repo and no plugin (worker D26), but its images
-stay on that registry until a check of a built image shows whether uv's cache holds private code, the target repos'
-own packages; then Christian decides whether that limit goes (Nov 6 2026). A release's tag pipeline pushes to ECR
+CI's `build` job (`make build`) builds the image on x500's Docker, the group runner, on every pipeline. A branch builds
+the image, to show it builds, and pushes nothing. A master pipeline's `upload` pushes `stock2market/runtime:<commit>`
+to registry.matheplus.ninja, so that registry holds only merged commits, the ones x500 runs, and its `deploy-k8s`
+deploys that tag to x500's cluster ("The factory on x500", [specs/k8s.md](specs/k8s.md) D9, R5). That registry serves
+pulls without credentials and is reachable only on the local LAN. The image holds no clone of a target repo and no
+plugin (worker D26), but its images stay on that registry (Nov 6 2026). A release's tag pipeline pushes to ECR
 `stock2market/runtime`: `upload-prod` the `:<commit>`, `release` the `:<version>` and `:latest`. ECR keeps the newest
 10 images, like gamble's. The image goes nowhere else.
 
@@ -406,8 +418,7 @@ docker run -it --rm --env-file .env.docker --entrypoint zsh shibui-runtime   # a
 ## Installed tooling
 
 - Claude Code (native installer, ~/.local/bin/claude), the version of `CLAUDE_CODE_VERSION`, auto-update off
-- Under `/home/richter/factory/` the MCP catalog `mcp-servers.json`, the playbooks and `workspace.md`; uv's package
-  cache for the target repos
+- Under `/home/richter/factory/` the MCP catalog `mcp-servers.json`, the playbooks and `workspace.md`
 - The shibui-runtime package (system-wide: the factory worker, the API, the orchestrator, the starter and `srt`)
 - Python 3.12+ with pip, venv, dev headers
 - uv (Astral)

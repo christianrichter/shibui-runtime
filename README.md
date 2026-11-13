@@ -19,7 +19,7 @@ and what is planned: [docs/DESIGN.md](docs/DESIGN.md) ("Milestones").
 ```bash
 make init               # uv sync: runtime deps + dev tooling
 make check              # what CI runs: lock, lint, format, mypy, tests (kubectl on PATH)
-make build              # the factory's image, shibui-runtime (needs .env.docker as the build secret)
+make build              # the factory's image, shibui-runtime
 ```
 
 ## Usage

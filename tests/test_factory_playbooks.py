@@ -9,6 +9,7 @@ import re
 import shutil
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 import pytest
@@ -48,6 +49,7 @@ from tests.factory_samples import review_result
 from tests.factory_samples import sample
 from tests.test_factory_worker_repo import commit
 from tests.test_factory_worker_repo import git
+from tests.test_factory_worker_repo import repo_tables
 
 PLAYBOOKS = Path(__file__).resolve().parents[1] / 'playbooks'
 SRC = Path(__file__).resolve().parents[1] / 'src'
@@ -509,14 +511,9 @@ BITBUCKET = 'https://bitbucket.org/stock2market/runtime.git'  # a host that is n
 def test_the_forge_follows_the_host_of_the_repos_url(monkeypatch: pytest.MonkeyPatch) -> None:
     """D32: `github` or `gitlab`, by the host of the repo's URL in REPO_URLS; an unknown repo or host raises, and
     nothing defaults to GitLab."""
-    assert {repo: forge(repo) for repo in REPO_URLS} == {
-        'shibuihq': 'github',
-        'gamble': 'gitlab',
-        'gamble2sql': 'gitlab',
-        'runtime': 'gitlab',
-        'gamble-infra': 'gitlab',
-        'shibui-workflow': 'github',
-    }
+    by_host = {'github.com': 'github', 'gitlab.com': 'gitlab'}
+    expected = {name: by_host[urlsplit(table['url']).hostname or ''] for name, table in repo_tables().items()}
+    assert {repo: forge(repo) for repo in REPO_URLS} == expected
     with pytest.raises(ForgeError, match="unknown repo 'elsewhere'"):
         forge('elsewhere')
     monkeypatch.setitem(REPO_URLS, 'runtime', BITBUCKET)

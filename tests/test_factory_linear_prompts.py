@@ -44,6 +44,7 @@ from shibui_runtime.factory.linear.record.memory import MemoryLinearTx
 from shibui_runtime.factory.linear.render import options
 from shibui_runtime.factory.linear.webhook import prompt_of
 from shibui_runtime.factory.linear.worker import Worker
+from shibui_runtime.factory.worker.repo import REPO_URLS
 from tests.factory_linear import HELD_REPLY
 from tests.factory_linear import ISSUE
 from tests.factory_linear import MENTION
@@ -990,7 +991,7 @@ async def test_the_options_of_which_repo(world: World) -> None:
         assert w.outcome(prompt.id) == 'noted'
         [_, question] = w.activities()
         assert (question['content'], question['signal']) == ({'type': 'elicitation', 'body': WHICH_REPO}, 'select')
-        names = ['gamble', 'gamble-infra', 'gamble2sql', 'runtime', 'shibui-workflow', 'shibuihq']
+        names = sorted(REPO_URLS)
         assert question['signalMetadata'] == {'options': [{'label': n, 'value': n} for n in names]}
         session_waits(w, True, 'Fix it')
         assert w.api.requests == []

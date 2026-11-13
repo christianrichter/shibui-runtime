@@ -775,7 +775,7 @@ def run_recipe(line: str, root: Path, *, date: bool = False, **env: str) -> tupl
 )
 def test_apply_puts_the_overlay_back_whatever_failed(tmp_path: Path, codes: dict[str, str], status: int) -> None:
     """k8s A7: R11, the overlay's file put back as committed after the apply, whatever failed, and the first failing
-    step's status kept, as the top Makefile's ci-build keeps its status."""
+    step's status kept."""
     for target in ('apply', 'dry-run'):
         deploy = recipe(target)[1]
         code, log, _ = run_recipe(deploy, tmp_path, **codes)

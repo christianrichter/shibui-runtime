@@ -107,7 +107,7 @@ The wrapper around `claude -p`: one job per container, then it exits.
    confirmed `started` ("Acknowledgements and leases").
 2. Makes a partial clone of the target repo (a full one for a job without credentials) at the job's ref, at
    `/home/richter/work/shibui/<repo>`, the host's path, so that a session can be pulled to the host and opened there
-   with `claude -r`. Its dependencies install from a uv cache in the image, which holds no private code.
+   with `claude -r`. Its `make init` installs its dependencies from PyPI ([worker](specs/worker.md) D28).
 3. For a resumed job, downloads the session from S3 to `~/.claude/projects/<encoded cwd>/<session id>.jsonl`.
 4. Runs Claude Code ("Running Claude Code" below), publishes its stream to `events`, and a `heartbeat` to `results`
    about every minute.

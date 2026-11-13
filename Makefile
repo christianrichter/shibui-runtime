@@ -7,11 +7,6 @@ version ?= $(COMMIT_HASH)
 registry ?= registry.matheplus.ninja
 TARGET_DOCKER_REGISTRY = $(registry)
 
-# the image build's secret: GITHUB_TOKEN and GITLAB_TOKEN for the uv cache clones (Docker section of
-# CLAUDE.md). A worktree has none, so pass the main checkout's:
-# make build build_env=/home/richter/work/shibui/runtime/.env.docker
-build_env ?= .env.docker
-
 # AWS: locally the profile richter; CI has the group's AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
 ifdef CI
 AWS = aws
@@ -64,21 +59,10 @@ check: lock-check init lint format-check typecheck test
 .PHONY: build
 build:
 	docker build \
-	--secret id=env,src=$(build_env) \
 	-f Dockerfile \
 	-t shibui-runtime \
 	-t $(PROJECT_SCOPE)/$(TARGET_IMAGE_NAME):latest \
 	-t $(PROJECT_SCOPE)/$(TARGET_IMAGE_NAME):$(COMMIT_HASH) .
-
-# the CI build job. CI has no .env.docker: write the build secret from the masked GITHUB_TOKEN and GITLAB_TOKEN project
-# variables to a file outside the build context, and remove it after the build
-CI_BUILD_ENV = /tmp/runtime-build.env
-
-.PHONY: ci-build
-ci-build:
-	@test -n "$$GITHUB_TOKEN" && test -n "$$GITLAB_TOKEN" || { echo 'ci-build: the CI variables GITHUB_TOKEN and GITLAB_TOKEN are required' >&2; exit 1; }
-	@umask 077 && printf 'GITHUB_TOKEN=%s\nGITLAB_TOKEN=%s\n' "$$GITHUB_TOKEN" "$$GITLAB_TOKEN" > $(CI_BUILD_ENV)
-	$(MAKE) build build_env=$(CI_BUILD_ENV); status=$$?; rm -f $(CI_BUILD_ENV); exit $$status
 
 .PHONY: login
 login:

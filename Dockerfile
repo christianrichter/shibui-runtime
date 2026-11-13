@@ -1,4 +1,4 @@
-# Build: docker build --secret id=env,src=.env.docker -t shibui-runtime .
+# Build: make build (docker build -t shibui-runtime .)
 FROM ubuntu:24.04
 
 # Add external repos (Node.js, Kubernetes, GitHub CLI, Docker). kubectl from the Kubernetes apt repository of v1.36, the
@@ -67,26 +67,6 @@ RUN curl -fsSL https://claude.ai/install.sh | bash -s "${CLAUDE_CODE_VERSION}" &
       { echo "claude --version is not ${CLAUDE_CODE_VERSION}: $(claude --version)" >&2; exit 1; }; } && \
     claude plugin marketplace add anthropics/claude-plugins-official && \
     claude plugin marketplace add anthropics/knowledge-work-plugins
-
-# The factory's uv package cache (worker D9, R23): a job's `make init` installs from ~/.cache/uv. Filled from shallow
-# clones of the target repos (the same list as REPO_URLS in factory/worker/repo.py; a test checks it), each one's
-# `make init`, then the clones deleted with their environments in the same step, so no layer keeps them
-RUN --mount=type=secret,id=env,uid=1000 \
-    GITHUB_TOKEN=$(grep '^GITHUB_TOKEN=' /run/secrets/env | cut -d= -f2-) && \
-    GITLAB_TOKEN=$(grep '^GITLAB_TOKEN=' /run/secrets/env | cut -d= -f2-) && \
-    git config --global url."https://x-access-token:${GITHUB_TOKEN}@github.com/".insteadOf "https://github.com/" && \
-    git config --global url."https://oauth2:${GITLAB_TOKEN}@gitlab.com/".insteadOf "https://gitlab.com/" && \
-    fill=$(mktemp -d) && \
-    git clone --depth 1 https://github.com/Shibui-Finance/shibuihq.git "$fill/shibuihq" && \
-    git clone --depth 1 https://gitlab.com/stock2market/gamble.git "$fill/gamble" && \
-    git clone --depth 1 https://gitlab.com/stock2market/gamble2sql.git "$fill/gamble2sql" && \
-    git clone --depth 1 https://gitlab.com/stock2market/runtime.git "$fill/runtime" && \
-    git clone --depth 1 https://gitlab.com/stock2market/gamble-infra.git "$fill/gamble-infra" && \
-    git clone --depth 1 https://github.com/Shibui-Finance/shibui-workflow.git "$fill/shibui-workflow" && \
-    for repo in "$fill"/*; do make -C "$repo" init || exit 1; done && \
-    rm -rf "$fill" && \
-    git config --global --remove-section "url.https://x-access-token:${GITHUB_TOKEN}@github.com/" && \
-    git config --global --remove-section "url.https://oauth2:${GITLAB_TOKEN}@gitlab.com/"
 
 # Install shibui-runtime package (system-wide so it works outside venvs). Only the files the package build reads:
 # never `COPY .`, which would bake .env.docker and the checkout into a layer (.dockerignore is the other guard)

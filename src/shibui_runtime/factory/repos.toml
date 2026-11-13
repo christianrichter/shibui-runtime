@@ -1,0 +1,27 @@
+# The repos a factory job can target, every one of them a target: one table per repo, its URL its only key. The
+# factory reads them through REPO_URLS in factory/worker/repo.py (docs/specs/worker.md R9, D29), in this order. To add
+# one: docs/RUNTIME.md, "Adding a target repo".
+
+[repos.shibuihq]
+url = "https://github.com/Shibui-Finance/shibuihq.git"
+
+[repos.gamble]
+url = "https://gitlab.com/stock2market/gamble.git"
+
+[repos.gamble2sql]
+url = "https://gitlab.com/stock2market/gamble2sql.git"
+
+[repos.runtime]
+url = "https://gitlab.com/stock2market/runtime.git"
+
+[repos.gamble-infra]
+url = "https://gitlab.com/stock2market/gamble-infra.git"
+
+[repos.shibui-workflow]
+url = "https://github.com/Shibui-Finance/shibui-workflow.git"
+
+[repos.steve-screener]
+url = "https://github.com/Shibui-Finance/steve-screener.git"
+
+[repos.caddy-jsonrpc-matcher]
+url = "https://github.com/Shibui-Finance/caddy-jsonrpc-matcher.git"
