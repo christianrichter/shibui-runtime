@@ -1,6 +1,6 @@
-"""The store (docs/specs/store.md): the runner (A1), the migrations' texts (A2, A4, A5, A6), and one suite of queries
-(A3) that runs against the in-memory store in CI and against Postgres with `FACTORY_TEST_DATABASE_URL` (I2), where 0003
-also runs on rows as 0002 left them (A5)."""
+"""The store (docs/specs/store.md): the runner (A1), the migrations' texts (A2, A4, A5, A6, A9), and one suite of
+queries (A3) that runs against the in-memory store in CI and against Postgres with `FACTORY_TEST_DATABASE_URL` (I2),
+where 0003 also runs on rows as 0002 left them (A5)."""
 
 from __future__ import annotations
 
@@ -345,6 +345,26 @@ def test_migration_0004_adds_a_tasks_linear_issue() -> None:
     statements = [line for line in sql.splitlines() if line.strip() and not line.startswith('--')]
     assert statements == ['ALTER TABLE tasks ADD COLUMN linear_issue text;']
     assert not re.search(r'UPDATE |INSERT |DELETE |DROP |DEFAULT|NOT NULL|CHECK|BEGIN;|COMMIT', '\n'.join(statements))
+
+
+# --- A9: migration 0006's text (R24, orchestrator R41) ---
+
+
+def test_migration_0006_adds_the_stints() -> None:
+    """store A9, R24, D10 (orchestrator R41, D32)."""
+    migration = package_migrations()[5]
+    assert migration.filename == '0006_stints.sql'
+    sql = migration.sql
+    header = ' '.join(line for line in sql.splitlines() if line.startswith('--'))
+    assert 'store.md R24' in header
+    assert 'orchestrator R41' in header
+    statements = [line for line in sql.splitlines() if line.strip() and not line.startswith('--')]
+    assert statements == [
+        'ALTER TABLE tasks ADD COLUMN stint_started_at timestamptz;',
+        'ALTER TABLE tasks ADD COLUMN stint_base_cost_usd double precision NOT NULL DEFAULT 0;',
+        'ALTER TABLE messages ADD COLUMN at_limit boolean NOT NULL DEFAULT false;',
+    ]
+    assert not re.search(r'UPDATE |INSERT |DELETE |DROP |BEGIN;|COMMIT', '\n'.join(statements))
 
 
 # --- A3: the suite, against the in-memory store and (I2) against Postgres (tests/factory_pg.py) ---
@@ -707,6 +727,27 @@ async def test_a_tasks_linear_issue_is_written_and_read_back(store: Store) -> No
         row = await tx.get_task(own)
         assert row is not None
         assert (row.linear_issue, row.phase) == ('GAM-7', 'shape')
+
+
+async def test_a_tasks_stint_and_a_questions_flag_are_written_and_read_back(store: Store) -> None:
+    """store A3, A9, R24 (orchestrator R41, R34): a task's stint fields and a question's `at_limit`, without and with
+    them."""
+    task = await add_task(store, playbook='software-change', template=None, cost_usd=100.5)
+    plain = message_row(task, later(1), kind='question', text='Approve?', source='factory')
+    flagged = message_row(task, later(2), kind='question', text='The limit?', source='factory', at_limit=True)
+    async with store.transaction() as tx:
+        row = await tx.get_task(task)
+        assert row is not None
+        assert (row.stint_started_at, row.stint_base_cost_usd, row.stint_cost_usd) == (None, 0.0, 100.5)
+        await tx.insert_message(plain)
+        await tx.insert_message(flagged)
+        await tx.update_task(task, stint_started_at=later(3), stint_base_cost_usd=100.0)
+    async with store.transaction() as tx:
+        row = await tx.get_task(task)
+        assert row is not None
+        assert (row.stint_started_at, row.stint_base_cost_usd, row.cost_usd) == (later(3), 100.0, 100.5)
+        assert row.stint_cost_usd == pytest.approx(0.5)
+        assert [m.at_limit for m in await tx.messages_of_task(task)] == [False, True]
 
 
 MIGRATION_0003 = '0003_own_cost.sql'

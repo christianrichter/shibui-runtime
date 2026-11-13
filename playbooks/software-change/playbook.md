@@ -44,7 +44,7 @@ none.
   the job the question is about: for the spec, the newest finished `shape`; for your question about a failed job, that
   job; otherwise the job the question names, or the newest job. It must be a job that ended (finished or failed) and
   reported a session; when there is none, `ask_user`, saying that the input doesn't hold the answer. At ask's limit or
-  the task's limits (rule 7): `ask_user`, saying so.
+  the stint's limits (rule 7): `ask_user`, saying so, with `at_limit` as rule 7 says.
 - After the `ask` job this paragraph started: when it finished, `ask_user` (its `answer` follows your question), and
   no second `ask` for the same question; when it failed or was lost, `ask_user`, naming its reason.
 
@@ -129,18 +129,22 @@ question was settled above, before rule 2):
 
 Before every `start_job` of any rule here (the input says what is left of each limit):
 
-- When the task's jobs in all or its cost have reached the playbook's limits (40 jobs, $100), no job can start:
-  `ask_user` instead, naming the limit and what remains open.
-- When the task's jobs of that template have reached its limit (shape 20, plan 3, implement 2, fix 5, review 5,
+- When the stint's jobs in all or its cost have reached the playbook's limits (40 jobs, $100 per stint), no job can
+  start: `ask_user` instead, naming the limit and what remains open.
+- When the stint's jobs of that template have reached its limit (shape 20, plan 3, implement 2, fix 5, review 5,
   research 5, ask 5, report 2): `ask_user` what remains instead, naming the open findings or questions. At shape's or
   plan's limit, when the newest job of that template finished, Christian hasn't approved it, and an approval rule
   names that template as its `after`, ask whether he approves it instead, with its ID as `approve_job`, since no new
   one can start; without such a rule, ask what remains, as for the other templates.
 
+The limits count per stint: the first stint starts with the task, and Christian's reply to a task that ended, or to a
+question asked at a limit, starts a new stint with fresh limits (`task.left`). Every `ask_user` of this rule sets
+`at_limit: true`.
+
 ## 8. Done
 
 - After a `report` job that `posted` its note: `complete`, with a summary for the MR (what changed, the rounds, the
-  open points).
+  open points, and the task's total cost, `task.cost_usd`, across all its stints).
 - After a `report` job that didn't post: `ask_user`, with its `note`.
 
 ## 9. Failures and questions

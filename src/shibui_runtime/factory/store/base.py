@@ -39,7 +39,8 @@ class _Row(BaseModel):
 
 class TaskRow(_Row):
     """store R6; from M3 (R18) its playbook, its spec, the pinned workspace and the decision due; from 0004 (R21) its
-    Linear issue, which the API writes with the task and nothing changes afterwards."""
+    Linear issue, which the API writes with the task and nothing changes afterwards; from 0006 (R24) its stint's start
+    and cost base (orchestrator R41)."""
 
     id: UUID
     repo: str
@@ -57,9 +58,16 @@ class TaskRow(_Row):
     cost_usd: float = 0.0
     source: str
     linear_issue: str | None = None  # R21, linear R39
+    stint_started_at: datetime | None = None  # R24: empty in the first stint
+    stint_base_cost_usd: float = 0.0  # R24: the task's cost when its stint started
     created_at: datetime
     updated_at: datetime
     ended_at: datetime | None = None
+
+    @property
+    def stint_cost_usd(self) -> float:
+        """orchestrator R41: the stint's cost, the task's less its base."""
+        return self.cost_usd - self.stint_base_cost_usd
 
 
 class JobRow(_Row):
@@ -121,6 +129,7 @@ class MessageRow(_Row):
     created_at: datetime
     taken_at: datetime | None = None  # R19: when the orchestrator took it as a decision's trigger
     approves_job_id: UUID | None = None  # R19: the job a question asks to approve, and its answer approves
+    at_limit: bool = False  # R24: a question the router asked at a limit (orchestrator R34, R41)
 
 
 class DecisionRow(_Row):

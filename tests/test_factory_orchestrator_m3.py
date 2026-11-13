@@ -36,6 +36,7 @@ from shibui_runtime.factory.store import DecisionRow
 from shibui_runtime.factory.store import JobRow
 from shibui_runtime.factory.worker.repo import REPO_URLS
 from shibui_runtime.factory.worker.repo import CmdResult
+from tests.factory_rows import job_row
 from tests.factory_rows import message_row
 from tests.factory_rows import task_row
 from tests.factory_samples import sample
@@ -202,7 +203,8 @@ async def test_the_question_carries_the_jobs_user_field(world: World) -> None:
     await finish(world, job, {'answer': 'It starts workers.'})
     task = await world.task(task_id)
     assert task.question == 'Is that enough?\n\nIt starts workers.'
-    assert (await world.messages(task_id))[-1].approves_job_id is None
+    question = (await world.messages(task_id))[-1]
+    assert (question.approves_job_id, question.at_limit) == (None, False)  # R34: not asked at a limit
     assert task_status(world, task_id)[-1] == ('waiting', task.question)  # A7: its TaskStatus (R22, R34)
 
 
@@ -299,7 +301,7 @@ async def test_the_limit_guard(world: World) -> None:
     world.router.decide(begin('confirm'), COMPLETE)
     await answer(world, task_id)
     rows = await decisions(world, task_id)
-    assert rows[-2].verdict.startswith('limit: the task cost $1.00')
+    assert rows[-2].verdict.startswith('limit: the stint cost $1.00')  # R33.3, R41: the first stint, from the start
     assert (await world.task(task_id)).state == 'done'
 
 
@@ -432,6 +434,7 @@ async def test_a_reply_while_a_decision_is_due_is_refused(world: World) -> None:
         await tx.update_task(task_id, state='running', decision_due_at=world.clock(), decision_trigger={'kind': 'x'})
     reply_id, _ = await world.reply(task_id)
     assert (await message(world, reply_id)).refused is True
+    assert (await world.task(task_id)).stint_started_at is None  # a refused message starts no stint (R41)
 
 
 async def test_an_approval_to_a_question_that_names_no_job_is_refused(world: World) -> None:
@@ -1100,17 +1103,116 @@ async def test_a_started_of_a_cancelled_tasks_job_repeats_the_cancel(world: Worl
     assert len(world.router.calls()) == calls  # nothing follows
 
 
+# --- A14: the stints (R8, R34, R35, R41, D32) ---
+
+
+AT_LIMIT = {
+    'action': 'ask_user',
+    'reason': 'rule 7: the cost limit',
+    'question': 'The limit is reached. Go on?',
+    'at_limit': True,
+}
+
+
+@pytest.mark.parametrize('end', ['done', 'failed'])
+async def test_a_reply_to_an_ended_task_starts_a_stint(world: World, end: str) -> None:
+    """A14 (R8, R18, R31, R41, D32): a reply to a `done` or `failed` task at `question`'s limits."""
+    task_id, job = await start(world, 'question')
+    await world.result(world.started(job))
+    if end == 'done':
+        await world.result(world.finished(job, cost=None, result={'answer': 'a'}))  # the stub's rule: complete
+    else:
+        await world.result(world.failed(job))  # the stub's rule: fail
+    assert (await world.task(task_id)).state == end
+    async with world.store.transaction() as tx:  # the playbook's limits, all reached
+        for _ in range(19):
+            await tx.insert_job(job_row(task_id, world.clock(), template='answer', state='finished'))
+        await tx.update_task(task_id, cost_usd=10.0)
+    world.router.decide(begin('answer'))
+    reply_id, _ = await world.reply(task_id, 'Go on.')
+    task = await world.task(task_id)
+    taken = (await message(world, reply_id)).taken_at
+    jobs = await world.jobs(task_id)
+    assert (task.stint_started_at, task.stint_base_cost_usd) == (taken, 10.0)
+    assert all(j.created_at < taken for j in jobs[:-1])
+    [row] = [r for r in await decisions(world, task_id) if r.trigger['kind'] == 'message']
+    assert (row.action, row.verdict, row.job_id) == ('start_job', 'ok', jobs[-1].id)
+    assert (len(jobs), jobs[-1].state) == (21, 'queued')
+    sent = world.router.inputs()[-1]['task']
+    assert sent['left'] == {'jobs': 20, 'cost_usd': 10.0, 'per_template': {}}
+    assert (sent['cost_usd'], sent['stint_cost_usd'], sent['stint_started_at']) == (10.0, 0.0, taken.isoformat())
+    await finish(world, jobs[-1], {'answer': 'b'}, cost=0.5)  # the stub's rule: complete
+    sent = world.router.inputs()[-1]['task']
+    assert sent['cost_usd'] == pytest.approx(10.0 + ROUTER + 0.5)  # the total goes on rising (R18)
+    assert sent['stint_cost_usd'] == pytest.approx(ROUTER + 0.5)
+    assert sent['left']['jobs'] == 19
+    task = await world.task(task_id)
+    assert (task.state, task.cost_usd) == ('done', pytest.approx(10.0 + 2 * ROUTER + 0.5))
+
+
+async def test_a_reply_to_a_question_asked_at_a_limit_starts_a_stint(world: World) -> None:
+    """A14 (R8, R34, R41): the router's `ask_user` with `at_limit`, and a reply to it."""
+    task_id, job = await start(world, 'question')
+    world.router.decide(AT_LIMIT)
+    await finish(world, job, {'answer': 'a'}, cost=10.0)  # question's $10
+    task = await world.task(task_id)
+    question = (await world.messages(task_id))[-1]
+    assert (task.state, question.kind, question.at_limit) == ('waiting', 'question', True)
+    world.router.decide(begin('answer'))
+    await world.reply(task_id, 'Go on.')
+    after = await world.task(task_id)
+    assert (after.stint_started_at is not None, after.stint_base_cost_usd) == (True, task.cost_usd)
+    row = (await decisions(world, task_id))[-1]
+    assert (row.action, row.verdict) == ('start_job', 'ok')
+    assert (await world.jobs(task_id))[-1].state == 'queued'
+
+
+async def test_an_unflagged_newest_question_starts_no_stint(world: World) -> None:
+    """A14 (R8, R35, R41, D32): a reply to an unflagged newest question after a flagged one, and R35's question after
+    it."""
+    task_id, job = await start(world, 'question')
+    world.router.decide(AT_LIMIT)
+    await finish(world, job, {'answer': 'a'}, cost=10.0)
+    async with world.store.transaction() as tx:  # a newer question of the factory's own, unflagged (R9)
+        await tx.insert_message(
+            message_row(task_id, world.clock(), kind='question', text='Something else?', source='factory')
+        )
+    world.router.decide(begin('answer'), begin('answer'))
+    await world.reply(task_id, 'Go on.')
+    task = await world.task(task_id)
+    assert (task.stint_started_at, task.stint_base_cost_usd, task.state) == (None, 0.0, 'waiting')
+    rows = await decisions(world, task_id)
+    assert [r.verdict[: len('limit: the stint cost $10.00')] for r in rows[-2:]] == ['limit: the stint cost $10.00'] * 2
+    question = (await world.messages(task_id))[-1]
+    assert question.text.startswith("The router's decisions broke the guards twice: 1. limit: the stint cost $10.00")
+    assert (question.source, question.at_limit) == ('factory', False)
+
+
+async def test_an_approval_starts_no_stint(world: World) -> None:
+    """A14 (R9, R41, D32): an approval of a question asked at a limit."""
+    task_id, count = await count_finished(world)
+    world.router.decide(AT_LIMIT | {'approve_job': str(count.id)})
+    await finish(world, count, COUNT)
+    assert (await world.messages(task_id))[-1].at_limit is True
+    world.router.decide(begin('confirm'))
+    _, approval = await answer(world, task_id)
+    assert await world.effect(approval) == 'applied'
+    assert (await world.task(task_id)).stint_started_at is None
+
+
 # --- A12: the budget (R37) ---
 
 
-async def test_a_jobs_budget_is_what_is_left_of_the_tasks(world: World) -> None:
+async def test_a_jobs_budget_is_what_is_left_of_the_stints(world: World) -> None:
+    """A12, A14 (R37, R41): a job's budget, in the task's first stint and in the stint a reply to it started."""
     task_id, job = await start(world, 'question')
     assert c.ClaudeJob.model_validate(job.spec).limits.max_budget_usd == 10.0  # question's $10, nothing spent
     await finish(world, job, {'answer': 'a'}, cost=9.5)
     world.router.decide(begin('answer'), cost=0.25)
     await world.reply(task_id, 'More?')
     spec = c.ClaudeJob.model_validate((await world.jobs(task_id))[-1].spec)
-    assert spec.limits.max_budget_usd == pytest.approx(10 - 9.5 - ROUTER - 0.25)
+    assert spec.limits.max_budget_usd == pytest.approx(10 - 0.25)
+    assert (await world.task(task_id)).cost_usd == pytest.approx(9.5 + ROUTER + 0.25)  # the total (R18)
 
 
 async def test_an_input_that_cannot_be_shrunk_is_a_failed_call(world: World) -> None:
@@ -1281,6 +1383,7 @@ async def test_a_failed_pin_waits_and_a_reply_pins_again(world: World) -> None:
     assert spec.prompt.strip() == 'Count the specs.'
     assert len(world.router.calls()) == calls
     assert len(git.calls) == 3
+    assert (await world.task(task_id)).stint_started_at is None  # R8's re-pin starts no stint (R41)
 
 
 async def test_pin_master_fails_cleanly() -> None:

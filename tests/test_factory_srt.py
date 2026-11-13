@@ -1210,6 +1210,37 @@ async def test_replay_cuts_a_stored_prompt_before_it_shrinks_it(
     assert fake.decisions == before
 
 
+async def test_replay_counts_left_from_the_stints_start(
+    fake: FakeApi, router: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R12, A5 (orchestrator R41): a stored input with a stint's start, a history item at that start, and one without
+    the stint's fields."""
+    from shibui_runtime.factory.client import replay
+
+    async def version() -> str:
+        return '2.1.316'
+
+    monkeypatch.setattr(replay, 'claude_version', version)
+    output = {'action': 'ask_user', 'reason': 'r', 'question': 'Go on?'}
+    history = [
+        {'id': str(uuid4()), 'template': 'count', 'state': 'finished', 'created_at': f'2026-11-13T09:0{i}:00+00:00'}
+        for i in range(3)
+    ]
+    stint = replay_input(history)
+    # the stint starts at the second item's `created_at`: that item and the third are the stint's
+    stint['task'] |= {'cost_usd': 0.9, 'stint_started_at': '2026-11-13T09:01:00+00:00', 'stint_cost_usd': 0.25}
+    whole = replay_input(history)
+    whole['task'] |= {'cost_usd': 0.5}
+    fake.decisions = [stored('test-flow', d, output) for d in (stint, whole)]
+    router.decide(output, output)
+    code, _out, _ = await srt(fake, 'replay', 'abcd', call=stub_call(router))
+    first, second = router.inputs()
+    assert first['task']['left'] == {'jobs': 4, 'cost_usd': 0.75, 'per_template': {}}  # test-flow: 6 jobs, $1
+    assert len(first['history']) == 3  # the router still sees the whole history
+    assert second['task']['left'] == {'jobs': 3, 'cost_usd': 0.5, 'per_template': {}}
+    assert code == 0
+
+
 def test_replays_call_runs_as_the_orchestrators(tmp_path: Any) -> None:
     """R12: the checkout's docker/claude.json as the temporary HOME's .claude.json, the token from FACTORY_ENV_FILE
     or the checkout's .env.docker, the host's PATH; nothing else."""

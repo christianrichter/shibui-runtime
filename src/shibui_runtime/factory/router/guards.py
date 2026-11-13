@@ -124,8 +124,8 @@ def check_template(decision: Decision, playbook: Playbook, jobs: Sequence[JobFac
 
 
 def check_limit(decision: Decision, playbook: Playbook, jobs: Sequence[JobRow], spent_usd: float) -> Verdict:
-    """For `start_job`: the task's jobs of the template below its `per_template` limit, its jobs in all below
-    `max_jobs`, its cost (the router's calls included) below `max_cost_usd`."""
+    """R33.3, R41: for `start_job`, the stint's jobs (`jobs`) of the template below its `per_template` limit, its jobs
+    in all below `max_jobs`, its cost (`spent_usd`, the router's calls included) below `max_cost_usd`."""
     if decision.action != 'start_job':
         return OK
     limits = playbook.front.limits
@@ -133,11 +133,11 @@ def check_limit(decision: Decision, playbook: Playbook, jobs: Sequence[JobRow], 
     per = limits.per_template.get(name)
     count = sum(1 for j in jobs if j.template == name)
     if per is not None and count >= per:
-        return Verdict('limit', f'the task has {count} {name} jobs, the limit is {per}')
+        return Verdict('limit', f'the stint has {count} {name} jobs, the limit is {per}')
     if limits.max_jobs is not None and len(jobs) >= limits.max_jobs:
-        return Verdict('limit', f'the task has {len(jobs)} jobs, the limit is {limits.max_jobs}')
+        return Verdict('limit', f'the stint has {len(jobs)} jobs, the limit is {limits.max_jobs}')
     if limits.max_cost_usd is not None and spent_usd >= limits.max_cost_usd:
-        return Verdict('limit', f'the task cost ${spent_usd:.2f}, the limit is ${limits.max_cost_usd:.2f}')
+        return Verdict('limit', f'the stint cost ${spent_usd:.2f}, the limit is ${limits.max_cost_usd:.2f}')
     return OK
 
 

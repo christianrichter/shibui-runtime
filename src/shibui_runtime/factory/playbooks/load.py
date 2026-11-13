@@ -69,9 +69,11 @@ class Approval(_Front):
 
 
 class PlaybookLimits(_Front):
-    max_jobs: int | None = Field(default=None, gt=0, description="A task's jobs in all, retries not counted.")
-    max_cost_usd: float | None = Field(default=None, gt=0, description="A task's cost, the router's calls included.")
-    per_template: dict[str, int] = Field(default_factory=dict, description="A template's jobs per task.")
+    """R2: every limit counts per stint (orchestrator R41)."""
+
+    max_jobs: int | None = Field(default=None, gt=0, description="A stint's jobs in all, retries not counted.")
+    max_cost_usd: float | None = Field(default=None, gt=0, description="A stint's cost, the router's calls included.")
+    per_template: dict[str, int] = Field(default_factory=dict, description="A template's jobs per stint.")
 
 
 class PlaybookFront(_Front):

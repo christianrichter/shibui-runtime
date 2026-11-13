@@ -2,7 +2,8 @@
 
 - **Milestone:** M2, Linear GAM-213; M3 (migration 0002: the router's table, a task's playbook), GAM-214; migration
   0003 (a job's own cost, D8); M4 (a task's Linear issue, migration 0004, [linear](linear.md) R39; the Linear adapter's
-  record, migration 0005, [linear](linear.md) R38); M5 (Postgres's password, k8s), GAM-206.
+  record, migration 0005, [linear](linear.md) R38); M5 (Postgres's password, k8s), GAM-206; GAM-264 (a task's stint,
+  migration 0006, D10, R24).
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `src/shibui_runtime/factory/store/`: the migrations `migrations/NNNN_<name>.sql` (the tables'
   one home), the runner, and the queries the API and the orchestrator share. Who uses it: [api.md](api.md),
@@ -68,6 +69,10 @@ express.
   k8s alike: on k8s every pod reaches Postgres, a job's included, since the cluster enforces no NetworkPolicy
   ([k8s](k8s.md) D1, D2). The user and the database stay `factory` (Christian, Nov 9 2026: tokens, users and
   passwords instead of networks; the variable proposed with this spec).
+- **D10** Migration `0006` records a task's stint ([orchestrator](orchestrator.md) R41, D32): one start and one cost
+  base per task, read where the limits are counted, and a flag on a question the router asked at a limit (Christian,
+  Nov 13 2026). No table of stints, and no stint on a job: a stint's jobs are those created since its start, and its
+  cost the task's less its base, so the task's cost stays the one total that every client shows.
 
 ## Requirements
 
@@ -95,7 +100,8 @@ M2's first migration creates them. Each holds at least:
   [api](api.md) R4, as JSON), its state (contracts' `TaskState`), its phase (the `phase` of its newest job's template,
   [playbooks](playbooks.md) R10), its question while it waits, `status_seq` (the next `seq` of the task's status stream,
   contracts R16), its cost (the sum of its jobs' own costs and of its router calls', [orchestrator](orchestrator.md)
-  R18), where it came from (the command's `source`), and when it was created, last changed and ended.
+  R18, the total across its stints), where it came from (the command's `source`), and when it was created, last
+  changed and ended; from 0006 its stint's start and cost base (R24).
 - **R7** `jobs`: its ID and task, its kind (`claude`), its template (the name of its playbook's template,
   [playbooks](playbooks.md) R3; `job` for the jobs M2 wrote, R18), its state (contracts' `JobState`),
   its current attempt, its spec (the `ClaudeJob` as published, as JSON), the session it writes to and the job whose
@@ -110,7 +116,8 @@ M2's first migration creates them. Each holds at least:
 - **R8** `messages`: its ID (the `user_message_id` of a command), its task, its kind (`prompt`, the task's first;
   `reply`; `approval`; `cancel`; `question`, which the factory asked), its text, whether an approval approves, where it
   came from (the command's `source`, or `factory` for a question), the job it started, whether the orchestrator
-  refused its command ([orchestrator](orchestrator.md) R6a), and when it was written.
+  refused its command ([orchestrator](orchestrator.md) R6a), and when it was written; from 0006 whether a question was
+  asked at a limit (R24).
 - **R9** `received`: every command and result message the orchestrator took, keyed by its ID (`command_id` or
   `message_id`): the queue, the type, the task, job and attempt it names, its body (JSON), its effect, and when it
   arrived. The effect is `applied`, or why it changed nothing: `stale_attempt` (contracts R14), `after_end`,
@@ -187,6 +194,15 @@ M2's first migration creates them. Each holds at least:
   `FACTORY_TEST_DATABASE_URL` carries the password too; while x500's stack is deployed it is on x500's Postgres
   ([k8s](k8s.md) R15).
 
+### Migration 0006: a task's stint
+
+- **R24** (D10) `0006_stints.sql` adds `tasks.stint_started_at` (a time, empty for the first stint, which counts from
+  the task's start), `tasks.stint_base_cost_usd` (double precision, not null, default 0: the task's cost when its stint
+  started) and `messages.at_limit` (boolean, not null, default false: a question the router asked at a limit,
+  [orchestrator](orchestrator.md) R34). It changes no row: every task is in its first stint with base 0, and every
+  question is unflagged. The orchestrator writes them ([orchestrator](orchestrator.md) R8, R34, R41); the API's views
+  and the clients leave them out.
+
 ## Not in scope
 
 - Pruning old tasks; scheduled backups: by hand for now ([k8s](k8s.md) D4, R16), gamble-infra's later.
@@ -224,6 +240,9 @@ Offline, in CI (asyncpg mocked):
 - **A7** (M4) Migration 0005's text (R22) and the Linear adapter's record's suite: [linear](linear.md) A9.
 - **A8** (M5) R23, in the Compose file (a test reads it): `postgres`'s `POSTGRES_PASSWORD` and every `DATABASE_URL`'s
   password are `${FACTORY_POSTGRES_PASSWORD…}`, and no URL holds `factory:factory`; on k8s: [k8s](k8s.md) A2, A6.
+- **A9** Migration 0006's text (R24): its three columns, with their types and defaults, and no statement that changes
+  a row. In A3's suite, a task's stint start and base and a question's `at_limit` written and read back, empty, 0 and
+  false without them, so I2 covers them in `postgres.py` too, and 0006 runs there.
 
 Integration runs, in Compose:
 
