@@ -487,11 +487,14 @@ def test_the_image_holds_the_playbooks_and_the_workspace_file() -> None:
 
 
 def test_the_image_installs_no_plugin() -> None:
-    """A13, R23, D26: the image installs no plugin: the Dockerfile names no shibui-workflow and runs no `claude plugin
-    install`."""
+    """A13, R23, D26."""
     dockerfile = (ROOT / 'Dockerfile').read_text()
-    assert 'shibui-workflow' not in dockerfile
     assert 'claude plugin install' not in dockerfile
+    added = re.findall(r'claude plugin marketplace add (\S+)', dockerfile)
+    assert added == ['anthropics/claude-plugins-official', 'anthropics/knowledge-work-plugins']
+    [line] = [line.strip() for line in dockerfile.splitlines() if 'shibui-workflow' in line]
+    assert line.startswith('git clone --depth 1 ')
+    assert line.endswith('"$fill/shibui-workflow" && \\')
 
 
 def test_the_workspace_repo_is_in_the_map() -> None:

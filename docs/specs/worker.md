@@ -97,7 +97,8 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   59ad1850's `make check > local_state/make-check-final.log 2>&1` failed with "no such file or directory", and it
   then ran `mkdir -p local_state`, while implement's and fix's prompts and the workspace file told them to put
   scratch files there. Every target repo's `.gitignore` lists `local_state` (checked on each master, Nov 5 2026:
-  runtime line 14, gamble line 19, gamble2sql line 25, shibuihq line 30); the worker doesn't check it, the workspace
+  runtime line 14, gamble line 19, gamble2sql line 25, shibuihq line 30; Nov 13 2026: gamble-infra line 6,
+  shibui-workflow line 3); the worker doesn't check it, the workspace
   rule holds it. D11's "no shared `local_state`" means the host's shared one, which stays absent: an empty directory
   per clone doesn't contradict it.
 - **D25** A job's container reaches the broker and the other running jobs, and nothing else of the factory (Christian,
@@ -133,7 +134,9 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
 
   The Claude Code step's `claude plugin marketplace add` of the two public marketplaces,
   `anthropics/claude-plugins-official` and `anthropics/knowledge-work-plugins`, stays: it installs nothing. Replaces
-  D13. D11's "no plugin install at the start" still holds.
+  D13. D11's "no plugin install at the start" still holds. Since Nov 13 2026 shibui-workflow is a target repo (R9): the
+  uv cache step clones it as it clones the others and deletes the clone in the same step, so no layer holds it, and
+  its `make init` installs nothing.
 - **D27** The factory's workspace file holds the principle *Build the least that meets the spec* (Christian, Nov 11
   2026), its text in `docker/workspace.md` (R31), so every job of every playbook reads it from one place;
   software-change's plan, implement and fix point to it by its title ([playbooks](playbooks.md) D38). Found in task
@@ -174,8 +177,9 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
 ### Prepare
 
 - **R9** The repo (D9): a partial clone, `git clone --filter=blob:none --no-checkout <url>
-  /home/richter/work/shibui/<repo>`, with the URL from the worker's repo map (shibuihq on GitHub, gamble, gamble2sql and
-  runtime on GitLab; the same repos the image's uv cache step clones, R23). The ref resolves as `origin/<ref>` (a
+  /home/richter/work/shibui/<repo>`, with the URL from the worker's repo map (shibuihq and shibui-workflow on GitHub,
+  gamble, gamble2sql, gamble-infra and runtime on GitLab; the same repos the image's uv cache step clones, R23). The
+  ref resolves as `origin/<ref>` (a
   branch) if that exists, otherwise as `<ref>` (a tag or a commit), each tried with `git rev-parse --verify
   --end-of-options <candidate>^{commit}`; then `git checkout --detach <commit>` and `make init`, with uv's cache from
   the image. Only the job's repo is cloned. A repo the map doesn't hold, a failing clone, a ref that doesn't resolve, or
@@ -431,7 +435,8 @@ Offline, in CI:
   they start; with `workspace` too, R31's file is written before the removal; in a full clone of a test repo whose
   remote is then removed, `git diff` against an older commit works; with the default, the clone is partial and both
   tokens stay.
-- **A13** The Dockerfile's text names neither the plugin D26 removed nor `claude plugin install` (R23).
+- **A13** The Dockerfile's text holds no `claude plugin install`, adds no marketplace but D26's two public ones, and
+  names shibui-workflow only in the uv cache step's clone (R23).
 
 Integration runs with Haiku in Compose, by hand, recorded in the description of !63 (on the host:
 `local_state/factory-design/runs/m1/`):

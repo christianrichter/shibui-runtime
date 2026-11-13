@@ -990,7 +990,7 @@ async def test_the_options_of_which_repo(world: World) -> None:
         assert w.outcome(prompt.id) == 'noted'
         [_, question] = w.activities()
         assert (question['content'], question['signal']) == ({'type': 'elicitation', 'body': WHICH_REPO}, 'select')
-        names = ['gamble', 'gamble2sql', 'runtime', 'shibuihq']
+        names = ['gamble', 'gamble-infra', 'gamble2sql', 'runtime', 'shibui-workflow', 'shibuihq']
         assert question['signalMetadata'] == {'options': [{'label': n, 'value': n} for n in names]}
         session_waits(w, True, 'Fix it')
         assert w.api.requests == []

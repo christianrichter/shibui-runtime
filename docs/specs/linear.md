@@ -29,7 +29,7 @@ Christian's seven for M4 (Nov 6 2026), final, numbered as he numbered them:
   came back and Funnel didn't. The sweep finds sessions with no task, since Linear gives up after 3 retries over about 7
   hours and may disable the webhook.
 - **D3** A delegation starts `software-change`, with the issue's title and description as the task text, and only
-  sessions Christian started count. The repo comes from a `repo:<name>` label, else a choice of the four repos with
+  sessions Christian started count. The repo comes from a `repo:<name>` label, else a choice of the target repos with
   buttons. A `question` playbook can come later.
 - **D4** (reversed by D24) A reply after the task is done starts a new task, with its own branch and MR, in the same
   Linear session (`srt reply` keeps going to the same task). The adapter passes along what the new task needs, since it

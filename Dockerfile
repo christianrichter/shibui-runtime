@@ -81,6 +81,8 @@ RUN --mount=type=secret,id=env,uid=1000 \
     git clone --depth 1 https://gitlab.com/stock2market/gamble.git "$fill/gamble" && \
     git clone --depth 1 https://gitlab.com/stock2market/gamble2sql.git "$fill/gamble2sql" && \
     git clone --depth 1 https://gitlab.com/stock2market/runtime.git "$fill/runtime" && \
+    git clone --depth 1 https://gitlab.com/stock2market/gamble-infra.git "$fill/gamble-infra" && \
+    git clone --depth 1 https://github.com/Shibui-Finance/shibui-workflow.git "$fill/shibui-workflow" && \
     for repo in "$fill"/*; do make -C "$repo" init || exit 1; done && \
     rm -rf "$fill" && \
     git config --global --remove-section "url.https://x-access-token:${GITHUB_TOKEN}@github.com/" && \

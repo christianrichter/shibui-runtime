@@ -514,6 +514,8 @@ def test_the_forge_follows_the_host_of_the_repos_url(monkeypatch: pytest.MonkeyP
         'gamble': 'gitlab',
         'gamble2sql': 'gitlab',
         'runtime': 'gitlab',
+        'gamble-infra': 'gitlab',
+        'shibui-workflow': 'github',
     }
     with pytest.raises(ForgeError, match="unknown repo 'elsewhere'"):
         forge('elsewhere')

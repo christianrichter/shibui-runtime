@@ -35,6 +35,8 @@ REPO_URLS: dict[str, str] = {
     'gamble': 'https://gitlab.com/stock2market/gamble.git',
     'gamble2sql': 'https://gitlab.com/stock2market/gamble2sql.git',
     'runtime': 'https://gitlab.com/stock2market/runtime.git',
+    'gamble-infra': 'https://gitlab.com/stock2market/gamble-infra.git',
+    'shibui-workflow': 'https://github.com/Shibui-Finance/shibui-workflow.git',
 }
 
 Forge = Literal['github', 'gitlab']
