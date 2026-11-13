@@ -31,7 +31,7 @@ from shibui_runtime.factory.linear.prompts import BEFORE_QUESTION
 from shibui_runtime.factory.linear.render import APPROVE_IT
 from shibui_runtime.factory.linear.render import DONE
 from shibui_runtime.factory.linear.render import DONE_LINE
-from shibui_runtime.factory.linear.render import NEW_TASK_LINE
+from shibui_runtime.factory.linear.render import FAILED_LINE
 from shibui_runtime.factory.linear.render import STOPPED
 from shibui_runtime.factory.linear.render import job_line
 from shibui_runtime.factory.linear.timeline import FailsForNowError
@@ -444,7 +444,7 @@ async def test_two_mrs_in_a_session_both_kept(world: World) -> None:
 
 @pytest.mark.parametrize(
     ('state', 'end'),
-    [('done', DONE_END), ('failed', f'error: {NEW_TASK_LINE}'), ('cancelled', f'response: {STOPPED}')],
+    [('done', DONE_END), ('failed', f'error: {FAILED_LINE}'), ('cancelled', f'response: {STOPPED}')],
 )
 async def test_r18a_the_next_pass_posts_the_end(world: World, state: str, end: str) -> None:
     """A3, R18a: a reply written before the task's end reached the chat gets the note, and the link's `seen_seq` goes

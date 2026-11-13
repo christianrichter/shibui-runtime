@@ -33,9 +33,11 @@ from shibui_runtime.factory.linear.prompts import BEFORE_QUESTION
 from shibui_runtime.factory.linear.prompts import ISSUES_ONLY
 from shibui_runtime.factory.linear.prompts import JOB_RUNNING
 from shibui_runtime.factory.linear.prompts import MAY_NOT_HAVE_GONE_THROUGH
+from shibui_runtime.factory.linear.prompts import NEW_WITHOUT_REQUEST
 from shibui_runtime.factory.linear.prompts import NOTHING_RUNNING
 from shibui_runtime.factory.linear.prompts import NOTHING_TO_APPROVE
 from shibui_runtime.factory.linear.prompts import OWNER_ONLY
+from shibui_runtime.factory.linear.prompts import READ_FAILED
 from shibui_runtime.factory.linear.prompts import WHICH_REPO
 from shibui_runtime.factory.linear.prompts import is_stop
 from shibui_runtime.factory.linear.record.memory import MemoryLinearTx
@@ -49,6 +51,7 @@ from tests.factory_linear import OTHER_SESSION
 from tests.factory_linear import OTHER_USER
 from tests.factory_linear import SESSION
 from tests.factory_linear import START
+from tests.factory_linear import STATE_OF_TYPE
 from tests.factory_linear import STOP
 from tests.factory_linear import World
 from tests.factory_linear import api_answer
@@ -61,12 +64,15 @@ from tests.factory_linear import job_view
 from tests.factory_linear import load_payload
 from tests.factory_linear import message_view
 from tests.factory_linear import prompt_row
+from tests.factory_linear import server_error
 from tests.factory_linear import session_url
+from tests.factory_linear import too_many
 from tests.factory_rows import T0
 
 RECEIVED = 'thought: Received, looking at ENG-1.'
 GOT_IT = 'ephemeral thought: Got it.'
 RUNNING_LINE = f'ephemeral thought: {DECIDING}'  # R34: a new task's, with no job yet
+THIS_URL = session_url(SESSION)
 OTHER_URL = session_url(OTHER_SESSION)
 FIXTURE_ISSUE = '7a8cb2db-9fa3-4037-a5f6-114d2714fa58'
 FIXTURE_SESSION = '510a1a69-6c9b-4c75-b633-b1b11529133c'
@@ -166,6 +172,17 @@ def recorded_without_url(w: World) -> None:
     """R12 records the session too, with an empty URL."""
     session = w.record.tables.sessions[SESSION]
     assert (session.url, session.issue_id) == (None, None)
+
+
+def issue_in(w: World, kind: str | None) -> None:
+    """The issue's state in the fake Linear: one of the type `kind`, or none (Linear gives no such issue). Without
+    it, the fake's issue is `unstarted`, which is open (D24)."""
+    w.linear.issue_states[ISSUE] = None if kind is None else STATE_OF_TYPE[kind]
+
+
+def state_reads(w: World, count: int) -> None:
+    """R19, D24: how many times the issue's state was read (`IssueState`)."""
+    assert len(w.linear.reads('IssueState')) == count
 
 
 def replied(w: World) -> None:
@@ -476,20 +493,178 @@ CASES = [
         [],
         body='/approve',
     ),
+    # R18c: `/new <request>` goes to R20 and R21, the request the rest of the body, stripped
+    Case(
+        'r18c-new-after-done-with-the-issue-open',
+        ended,
+        'started',
+        [],
+        ['read t1', 'submit'],
+        body='/new  add a test \n',
+        check=lambda w: (
+            submitted(w, 'runtime', 'It follows task', '\nadd a test\n', absent=('/new',)),
+            started(w),
+            state_reads(w, 0),
+        ),
+    ),
+    Case(
+        'r18c-new-with-no-task',
+        lambda w: w.session(),
+        'started',
+        [],
+        ['submit'],
+        body='/new fix the sweep',
+        check=lambda w: (submitted(w, 'runtime', '\nfix the sweep\n', absent=('/new', 'It follows')), started(w)),
+    ),
+    *[
+        Case(
+            f'r18c-new-without-a-request-{name}',
+            ended,
+            'noted',
+            [f'response: {NEW_WITHOUT_REQUEST}'],
+            ['read t1'],
+            body=body,
+        )
+        for name, body in (('alone', '/new'), ('blank', '/new   '))
+    ],
+    # R18c: not `/new`, so R19's path: a reply to the waiting task, its text the body as it came
+    *[
+        Case(
+            f'r18c-not-new-{name}',
+            asked,
+            'forwarded',
+            [GOT_IT],
+            ['read t1', 'reply t1'],
+            body=body,
+            check=lambda w, body=body: replied_with(w, body),
+        )
+        for name, body in (
+            ('news', '/news'),
+            ('after-a-space', ' /new'),
+            ('capitalized', '/New'),
+            ('a-hyphen', '/new-ish idea'),
+            ('a-full-stop', '/new.'),
+        )
+    ],
+    # R18c, R20: refused while the session's task runs or waits, as the spec's note, which keeps the session open
+    Case(
+        'r18c-new-while-running',
+        lambda w: w.task('running'),
+        'noted',
+        [f'thought: {ALREADY_RUNNING.format(url=THIS_URL, task="{t1}")}'],
+        ['read t1'],
+        body='/new x',
+    ),
+    Case(
+        'r18c-new-while-waiting',
+        asked,
+        'noted',
+        [f'elicitation: {ALREADY_RUNNING.format(url=THIS_URL, task="{t1}")}'],
+        ['read t1'],
+        body='/new x',
+    ),
+    Case(
+        'r18c-new-refused-for-another-session',
+        lambda w: (ended(w), w.task('running', session=OTHER_SESSION)),
+        'noted',
+        [f'response: {ALREADY_RUNNING.format(url=OTHER_URL, task="{t2}")}'],
+        ['read t1', 'read t2'],
+        body='/new x',
+    ),
+    Case(
+        'r18c-new-while-waiting-for-a-repo',
+        waiting_for_repo,
+        'noted',
+        [f'elicitation[select]: {WHICH_REPO}'],
+        [],
+        body='/new runtime',
+        check=lambda w: session_waits(w, True, '@factory Fix the sweep'),
+    ),
+    Case(
+        'r18c-another-users-new',
+        lambda w: w.task('running'),
+        'noted',
+        [f'thought: {OWNER_ONLY}'],
+        ['read t1'],
+        body='/new x',
+        prompt=other_user(),
+    ),
     # R19: a reply for each task state
     Case('r19-waiting', asked, 'forwarded', [GOT_IT], ['read t1', 'reply t1']),
     Case('r19-running', lambda w: w.task('running'), 'noted', [f'thought: {JOB_RUNNING}'], ['read t1']),
+    # R19, D24: a `done` or `failed` task goes by the issue's state; a closed issue's reply goes to R20
     *[
         Case(
             f'r19-{state}-goes-to-r20',
-            lambda w, state=state: ended(w, state),
+            lambda w, state=state: (ended(w, state), issue_in(w, 'completed')),
             'started',
             [],
             ['read t1', 'submit'],
-            check=lambda w: (submitted(w, 'runtime', 'It follows task', 'please go on'), started(w)),
+            check=lambda w: (
+                submitted(w, 'runtime', 'It follows task', 'please go on'),
+                started(w),
+                state_reads(w, 1),
+            ),
         )
-        for state in ('done', 'failed', 'cancelled')
+        for state in ('done', 'failed')
     ],
+    Case(
+        'r19-cancelled-goes-to-r20',
+        lambda w: ended(w, 'cancelled'),
+        'started',
+        [],
+        ['read t1', 'submit'],
+        check=lambda w: (submitted(w, 'runtime', 'It follows task', 'please go on'), started(w), state_reads(w, 0)),
+    ),
+    # D24: while the issue is open, the reply goes to the ended task, as to a waiting one
+    *[
+        Case(
+            f'd24-{state}-continues-while-the-issue-is-{kind}',
+            lambda w, state=state, kind=kind: (ended(w, state), issue_in(w, kind)),
+            'forwarded',
+            [GOT_IT],
+            ['read t1', 'reply t1'],
+            check=lambda w: (replied_with(w, 'please go on'), state_reads(w, 1)),
+        )
+        for state in ('done', 'failed')
+        for kind in ('triage', 'backlog', 'unstarted', 'started', 'duplicate')
+    ],
+    *[
+        Case(
+            f'd24-{state}-a-new-task-once-the-issue-is-canceled',
+            lambda w, state=state: (ended(w, state), issue_in(w, 'canceled')),
+            'started',
+            [],
+            ['read t1', 'submit'],
+            check=lambda w: (
+                submitted(w, 'runtime', 'It follows task', 'please go on'),
+                started(w),
+                state_reads(w, 1),
+            ),
+        )
+        for state in ('done', 'failed')
+    ],
+    # D24, D19: the issue's unfinished task in another session first, with no read of its state
+    *[
+        Case(
+            f'd24-{state}-d19-before-the-state',
+            lambda w, state=state: (ended(w, state), w.task('running', session=OTHER_SESSION)),
+            'noted',
+            [f'response: {ALREADY_RUNNING.format(url=OTHER_URL, task="{t2}")}'],
+            ['read t1', 'read t2'],
+            check=lambda w: state_reads(w, 0),
+        )
+        for state in ('done', 'failed')
+    ],
+    # D24, R26: Linear's error on the read refuses the prompt
+    Case(
+        'd24-r26-no-such-issue',
+        lambda w: (ended(w), issue_in(w, None)),
+        'refused',
+        [f'response: {READ_FAILED.format(message="no such issue")}'],
+        ['read t1'],
+        check=lambda w: state_reads(w, 1),
+    ),
     Case(
         'r19-a-422',
         lambda w: (asked(w), w.api.fail('reply', api_answer(422, 'the reply is above 64 KiB of UTF-8'))),
@@ -539,11 +714,19 @@ CASES = [
     ),
     Case(
         'd4-after-it',
-        lambda w: (ended(w), ended(w, 'cancelled', session=OTHER_SESSION, repo='gamble')),
+        lambda w: (ended(w), ended(w, 'cancelled', session=OTHER_SESSION, repo='gamble'), issue_in(w, 'completed')),
         'started',
         [],
         ['read t1', 'read t2', 'submit'],
         check=lambda w: submitted(w, 'gamble', 'It follows task {t2}'.format(**w.shorts()), 'which is cancelled'),
+    ),
+    Case(
+        'd24-after-it-while-the-issue-is-open',
+        lambda w: (ended(w), ended(w, 'cancelled', session=OTHER_SESSION, repo='gamble')),
+        'forwarded',
+        [GOT_IT],
+        ['read t1', 'read t2', 'reply t1'],
+        check=lambda w: (replied_with(w, 'please go on'), state_reads(w, 1)),
     ),
     Case(
         'a-new-session-on-an-ended-task',
@@ -551,7 +734,7 @@ CASES = [
         'started',
         [RECEIVED],
         ['read t1', 'submit'],
-        check=lambda w: (submitted(w, 'runtime', 'It follows task'), started(w)),
+        check=lambda w: (submitted(w, 'runtime', 'It follows task'), started(w), state_reads(w, 0)),
     ),
     Case(
         'a-mention-with-no-task',
@@ -671,7 +854,10 @@ async def test_r18a_written_before_the_question_or_the_end(world: World) -> None
 
 @pytest.mark.parametrize('state', ['done', 'failed', 'cancelled'])
 async def test_r18a_a_reply_before_the_end_was_posted(world: World, state: str) -> None:
+    """R18a before R19 (D24): the note, with no read of the issue's state; once the end was posted, a reply goes on,
+    here to a new task, the issue closed."""
     worker = await world.started()
+    issue_in(world, 'completed')
     task_id = ended(world, state, posted=False)
     world.record.tables.links[task_id] = world.record.tables.links[task_id].model_copy(update={'seen_seq': 7})
     reply = world.prompt('one more thing')
@@ -680,10 +866,30 @@ async def test_r18a_a_reply_before_the_end_was_posted(world: World, state: str) 
     assert world.posts() == [f'response: {BEFORE_END}']
     assert world.record.tables.links[task_id].seen_seq == -1
     assert world.api.ops() == ['read t1']
+    state_reads(world, 0)
     world.post(end_key(task_id, world.ended_at(task_id)), t0_plus(60))
     later = world.prompt('one more thing', at=t0_plus(61))
     await worker.round()
     assert world.outcome(later.id) == 'started'
+
+
+@pytest.mark.parametrize('failure', [server_error(), too_many()], ids=['5xx', '429'])
+async def test_d24_a_state_read_failing_for_now_holds_the_session_back(world: World, failure: Any) -> None:
+    """R19, D24, R8: the read of the issue's state failing for now leaves the reply unhandled, with no `sending`, and
+    holds back the session's next prompt; the next tick, Linear back, forwards both, in their order."""
+    worker = await world.started()
+    ended(world)
+    world.linear.fail('IssueState', failure)
+    reply = world.prompt('one more thing')
+    later = world.prompt('and another')
+    await worker.round()
+    assert (world.outcome(reply.id), world.stored(reply.id).sending) == (None, None)
+    assert world.outcome(later.id) is None
+    assert world.api.ops() == ['read t1']
+    assert world.posts() == []
+    await worker.tick()
+    assert (world.outcome(reply.id), world.outcome(later.id)) == ('forwarded', 'forwarded')
+    assert [body['text'] for body in world.api.bodies('reply')] == ['one more thing', 'and another']
 
 
 def t0_plus(seconds: float) -> datetime:
@@ -711,8 +917,9 @@ def fixture_world(w: World) -> None:
 async def test_r18a_judges_the_held_reply_by_its_createdat(world: World, posted: datetime | None, outcome: str) -> None:
     """R18a, O5, R6: the held reply was written at 21:36:55 and released at 21:39:35. The task's end, posted at 21:38,
     reached the chat after it was written: the note, a `response`. With the end posted before it was written, it goes
-    on to R20 and starts a follow-up."""
+    on, and with the issue closed (D24) to R20, which starts a follow-up."""
     fixture_world(world)
+    world.linear.issue_states[FIXTURE_ISSUE] = STATE_OF_TYPE['completed']
     worker = await world.started()
     task_id = world.task('done', session=FIXTURE_SESSION, issue=FIXTURE_ISSUE, linear_issue='GAM-223', repo='gamble')
     world.record.tables.sessions[FIXTURE_SESSION] = world.record.tables.sessions[FIXTURE_SESSION].model_copy(
@@ -791,8 +998,10 @@ async def test_the_options_of_which_repo(world: World) -> None:
 
 
 async def test_a_repo_from_r17_and_from_the_newest_task(world: World) -> None:
-    """R21: R17's repo over the labels; else the issue's newest task's (D4) over the labels; else the labels."""
+    """R21: R17's repo over the labels; else the issue's newest task's (D24) over the labels; else the labels. The
+    issue is closed, so that the reply starts a task (D24)."""
     worker = await world.started()
+    issue_in(world, 'completed')
     ended(world, repo='gamble2sql')
     ended(world, repo='shibuihq')
     prompt = world.prompt('again')

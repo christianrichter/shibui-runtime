@@ -33,7 +33,9 @@ from shibui_runtime.factory.linear.render import STOPPED
 from shibui_runtime.factory.linear.webhook import create_app
 from shibui_runtime.factory.linear.worker import Worker
 from tests.factory_linear import HELD_REPLY
+from tests.factory_linear import ISSUE
 from tests.factory_linear import SESSION
+from tests.factory_linear import STATE_OF_TYPE
 from tests.factory_linear import WEBHOOK_SECRET
 from tests.factory_linear import World
 from tests.factory_linear import api_refused
@@ -273,10 +275,11 @@ async def test_r26s_error_drops_the_id(hooked: Hooked, caplog: pytest.LogCapture
 
 async def test_a_session_held_back_by_a_failing_prompt_keeps_the_id(hooked: Hooked) -> None:
     """R18b, R8: a newer prompt of the session fails for now, so the round holds the session back, and the check
-    keeps the ID rather than overtake the session's own answer. At the next tick the newer prompt starts a task, which
-    runs, so the released reply gets nothing."""
+    keeps the ID rather than overtake the session's own answer. At the next tick the newer prompt starts a task (the
+    issue closed, D24), which runs, so the released reply gets nothing."""
     w = hooked.world
     _, reply = await a_held_reply_and_the_end(hooked)
+    w.linear.issue_states[ISSUE] = STATE_OF_TYPE['completed']
     w.linear.session_statuses[SESSION] = 'pending'
     w.linear.fail('Issue', too_many())
     newer = w.prompt('one more thing')
@@ -295,9 +298,10 @@ async def test_a_session_held_back_by_a_failing_prompt_keeps_the_id(hooked: Hook
 async def test_a_prompt_stored_while_the_check_runs_keeps_the_id(hooked: Hooked, during: str) -> None:
     """R18b, R8: a new reply the webhook stores while the check reads the session's task or its status is an answer
     the session still owes, so the check keeps the ID rather than close the session before it. At the next tick the
-    new reply has started a task, which runs, so the released reply gets nothing."""
+    new reply has started a task (the issue closed, D24), which runs, so the released reply gets nothing."""
     w = hooked.world
     _, reply = await a_held_reply_and_the_end(hooked)
+    w.linear.issue_states[ISSUE] = STATE_OF_TYPE['completed']
     w.linear.session_statuses[SESSION] = 'pending'
     stored: list[LinearPromptRow] = []
 

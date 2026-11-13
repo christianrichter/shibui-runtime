@@ -42,12 +42,14 @@ REJECT = {'label': 'Reject', 'value': '/reject'}  # R28 item 4
 STOP_OPTION = {'label': 'Stop', 'value': '/stop'}  # R28 item 4, D21: a typed `/stop` is a stop (R16)
 DONE = 'Done.'  # R29: a `done` task's end without an applied `complete`'s summary
 MR_LINE = 'MR: {url}'  # R29: a `done` task's MR
-DONE_LINE = (  # R29, D19: a new task starts from master
-    'A reply here starts a new task from master, with its own branch and MR; merge this one first if it should build '
-    'on it.'
+DONE_LINE = (  # R29, D24: a reply goes on with the task while the issue is open; `/new` starts one from master
+    'While the issue is open, a reply here goes on with this task, on its branch and MR; `/new <request>` starts a new '
+    'task from master.'
 )
 STOPPED = 'Stopped.'  # R29: a `cancelled` task's end
-NEW_TASK_LINE = 'A reply here starts a new task.'  # R29: a `failed` task's end
+FAILED_LINE = (  # R29, D24: a `failed` task's end
+    'While the issue is open, a reply here goes on with this task; `/new <request>` starts a new one.'
+)
 NO_TEMPLATE = 'untemplated'  # R29: a job without a template, rendered by the "any other" row
 MR_LABEL = 'MR'  # R28 item 3: the link's label in the session's header
 
@@ -181,7 +183,7 @@ def job_line(job: JobView) -> str:
 
 
 def end_post(task: TaskView, key: str, summary: str | None) -> Post:
-    """R29's ends (D19): `done` and `cancelled` a `response`, `failed` an `error` activity."""
+    """R29's ends (D24): `done` and `cancelled` a `response`, `failed` an `error` activity."""
     if task.state == 'done':
         lines = [summary or DONE]
         urls = task.mr_urls()
@@ -195,7 +197,7 @@ def end_post(task: TaskView, key: str, summary: str | None) -> Post:
             lines.append(reason)
         return Post(key, 'activity', body='\n\n'.join(lines), type='response')
     lines = [reason] if (reason := failure_reason(task)) else []
-    lines.append(NEW_TASK_LINE)
+    lines.append(FAILED_LINE)
     return Post(key, 'activity', body='\n\n'.join(lines), type='error')
 
 

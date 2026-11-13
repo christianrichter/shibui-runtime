@@ -52,6 +52,7 @@ from shibui_runtime.factory.linear.record import MemoryLinearRecord
 from tests.factory_linear import CLIENT_ID
 from tests.factory_linear import CLIENT_SECRET
 from tests.factory_linear import FIRST_STARTED
+from tests.factory_linear import STATE_OF_TYPE
 from tests.factory_linear import TOKEN
 from tests.factory_linear import Failure
 from tests.factory_linear import FakeLinear
@@ -489,6 +490,23 @@ async def test_the_issue_move_sends_its_query(fake: FakeLinear, client: LinearCl
     with pytest.raises(LinearGraphQLError, match='did not succeed'):
         await client.move_to_first_started(ISSUE)
     assert fake.calls('IssueUpdate')[-1] == {'id': ISSUE, 'input': {'stateId': 'a'}}  # the lowest ID among equals
+
+
+async def test_the_issue_state_type_read(fake: FakeLinear, client: LinearClient) -> None:
+    """R19, D24: the type of the issue's state, by the move's `IssueState` read and nothing else; no mutation. An
+    issue Linear doesn't give, and an answer without its state, are R26's errors."""
+    assert await client.issue_state_type(ISSUE) == 'unstarted'
+    fake.issue_states[ISSUE] = STATE_OF_TYPE['completed']
+    assert await client.issue_state_type(ISSUE) == 'completed'
+    assert folded(sent_query(fake, 'IssueState')) == folded(ISSUE_STATE)
+    assert fake.reads('IssueState') == [{'id': ISSUE}] * 2
+    assert fake.mutations == []
+    fake.issue_states['issue-gone'] = None
+    with pytest.raises(LinearGraphQLError, match='no such issue'):
+        await client.issue_state_type('issue-gone')
+    fake.answers['IssueState'] = {'issue': {'id': ISSUE, 'state': None, 'team': None}}
+    with pytest.raises(LinearGraphQLError, match="without the issue's state"):
+        await client.issue_state_type(ISSUE)
 
 
 # R18b, D22 (decision 6): the session's status, as read with the app's token on Nov 9 2026
