@@ -1,4 +1,5 @@
-"""Worker A1: the command line for each session mode, tool policy, effort and MCP selection (R14), exactly."""
+"""Worker A1: the command line for each session mode, tool policy, effort, MCP selection and the context repos' flag
+settings (R14, R33), exactly."""
 
 import json
 from pathlib import Path
@@ -9,6 +10,7 @@ import pytest
 from shibui_runtime.factory.worker.command import NO_HOOKS_SETTINGS
 from shibui_runtime.factory.worker.command import build_command
 from shibui_runtime.factory.worker.command import expected_session_id
+from shibui_runtime.factory.worker.command import flag_settings
 from shibui_runtime.factory.worker.command import select_mcp_servers
 from shibui_runtime.factory.worker.repo import SetupError
 from tests.factory_fakes import RESULT_SCHEMA
@@ -131,6 +133,34 @@ def test_empty_lists_add_no_options() -> None:
     assert json.loads(cmd[cmd.index('--settings') + 1]) == {'disableAllHooks': True}  # the image's effort holds
     assert '--mcp-config' not in cmd
     assert '--dangerously-skip-permissions' not in cmd
+
+
+def test_context_repos_go_into_the_flag_settings() -> None:
+    """A1, R14, R33, D30: two context repos, with and without effort."""
+    sid = uuid4()
+    dirs = [Path('/home/richter/work/shibui/gamble2sql'), Path('/home/richter/work/shibui/runtime')]
+    permissions = (
+        '"permissions": {"additionalDirectories": ["/home/richter/work/shibui/gamble2sql", '
+        '"/home/richter/work/shibui/runtime"], "deny": ["Edit(//home/richter/work/shibui/gamble2sql/**)", '
+        '"Edit(//home/richter/work/shibui/runtime/**)"]}'
+    )
+    job = make_job(session={'mode': 'new', 'session_id': str(sid)})
+    assert flag_settings(job, dirs) == '{"disableAllHooks": true, ' + permissions + '}'
+    expected = [*BASE, '--session-id', str(sid)]
+    expected[expected.index(NO_HOOKS_SETTINGS)] = flag_settings(job, dirs)
+    assert build_command(job, mcp_config=None, context_dirs=dirs) == expected
+    job = make_job(session={'mode': 'new', 'session_id': str(sid)}, effort='low')
+    effort = '"env": {"CLAUDE_CODE_EFFORT_LEVEL": "low"}'
+    assert flag_settings(job, dirs) == '{"disableAllHooks": true, ' + effort + ', ' + permissions + '}'
+    assert '--add-dir' not in build_command(job, mcp_config=None, context_dirs=dirs)
+
+
+def test_no_context_repos_leave_the_settings_as_they_were() -> None:
+    """A1, R14, R33: no context repos, with and without effort."""
+    assert flag_settings(make_job()) == NO_HOOKS_SETTINGS == '{"disableAllHooks": true}'
+    effort = make_job(effort='medium')
+    assert flag_settings(effort) == '{"disableAllHooks": true, "env": {"CLAUDE_CODE_EFFORT_LEVEL": "medium"}}'
+    assert build_command(effort, mcp_config=None, context_dirs=()) == build_command(effort, mcp_config=None)
 
 
 def test_mcp_selection_takes_only_the_named_servers(tmp_path: Path) -> None:

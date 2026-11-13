@@ -1,5 +1,5 @@
 """One job, from the message to the exit code (worker R5 to R22), and from M3 its task's cancel (R30), the workspace
-rules (R31) and a job without credentials (R32)."""
+rules (R31), a job without credentials (R32) and its context repos (R33)."""
 
 from __future__ import annotations
 
@@ -40,12 +40,15 @@ from shibui_runtime.factory.worker.outcome import Outcome
 from shibui_runtime.factory.worker.outcome import decide
 from shibui_runtime.factory.worker.process import Control
 from shibui_runtime.factory.worker.process import run_claude
+from shibui_runtime.factory.worker.repo import REPO_CONTEXT
 from shibui_runtime.factory.worker.repo import WORK_ROOT
 from shibui_runtime.factory.worker.repo import WORKSPACE_FILE
 from shibui_runtime.factory.worker.repo import Runner
 from shibui_runtime.factory.worker.repo import SetupError
 from shibui_runtime.factory.worker.repo import check_no_workspace_rules
+from shibui_runtime.factory.worker.repo import clone_context_repos
 from shibui_runtime.factory.worker.repo import clone_repo
+from shibui_runtime.factory.worker.repo import create_local_state
 from shibui_runtime.factory.worker.repo import init_repo
 from shibui_runtime.factory.worker.repo import remove_git_credentials
 from shibui_runtime.factory.worker.repo import repo_dir
@@ -140,6 +143,7 @@ class JobRun:
         self.env = env
         self.secrets = (config.github_token, config.gitlab_token, config.oauth_token)  # R19
         self.repo_path = repo_dir(job.repo, paths.work_root)
+        self.context_repos = REPO_CONTEXT.get(job.repo, ())  # R33
         self.project_dir = paths.claude_home / 'projects' / c.project_dir_name(str(self.repo_path))
         self.prompt: str | None = job.prompt
         self.context: dict[str, Any] = {
@@ -150,6 +154,7 @@ class JobRun:
             'worker': config.worker_name,
             'workspace': job.workspace.model_dump() if job.workspace else None,  # R31
             'credentials': job.tools.credentials,  # R32
+            'context': {},  # R13, R33: each context repo's commit
         }
         self.events = EventSink(broker, job)
         self.parser = StreamParser(
@@ -172,7 +177,7 @@ class JobRun:
     # --- prepare: R9 to R13 ---
 
     async def prepare(self) -> Path | None:
-        """R9 to R13, R31, R32. Returns the `--mcp-config` file, if the job names MCP servers."""
+        """R9 to R13, R31 to R33. Returns the `--mcp-config` file, if the job names MCP servers."""
         setup_env = job_env(self.env)  # D18
         path, self.context['commit'] = await clone_repo(
             self.runner,
@@ -183,6 +188,16 @@ class JobRun:
             secrets=self.secrets,
             full=not self.credentials,  # R32: a diff later can't fetch the blobs a partial clone lacks
         )
+        create_local_state(path)  # D24
+        # R33: with the credentials still there (R32), which the private context repos need
+        self.context['context'] = await clone_context_repos(
+            self.runner,
+            self.context_repos,
+            work_root=self.paths.work_root,
+            env=setup_env,
+            secrets=self.secrets,
+            full=not self.credentials,
+        )
         rules = None
         if self.job.workspace is not None:  # R31, with the credentials still there (R32)
             rules = await write_workspace_rules(
@@ -192,6 +207,7 @@ class JobRun:
                 workspace_file=self.paths.workspace_file,
                 env=setup_env,
                 secrets=self.secrets,
+                context=self.context_repos,
             )
         check_no_workspace_rules(path, allowed=rules)  # R10
         if not self.credentials:  # R32: before the repo's code runs
@@ -235,7 +251,8 @@ class JobRun:
 
     async def run(self, mcp_config: Path | None) -> Outcome:
         assert self.prompt is not None
-        cmd = build_command(self.job, mcp_config=mcp_config, claude_bin=self.claude_bin)
+        context_dirs = [repo_dir(name, self.paths.work_root) for name in self.context_repos]  # R33
+        cmd = build_command(self.job, mcp_config=mcp_config, claude_bin=self.claude_bin, context_dirs=context_dirs)
         log.info('running claude in %s: %s', self.repo_path, ' '.join(cmd[:2] + cmd[3:]))
         result = await run_claude(
             cmd,

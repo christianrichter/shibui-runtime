@@ -477,6 +477,9 @@ def test_the_image_holds_the_playbooks_and_the_workspace_file() -> None:
         assert point in text
     assert 'The worker creates an empty `local_state/` in the clone' in ' '.join(text.split())  # R9, D24
     flat = ' '.join(text.split())
+    # R31, R33: "this file" is the image's part, which the context repos' line follows, before the shared rules
+    clause = 'no other repo of the workspace is there but the context repos named at the end of this file, when the job'
+    assert f'{clause} has any.' in flat
     for sentence in (
         '- **Build the least that meets the spec.**',
         "No behaviour the spec doesn't ask for.",

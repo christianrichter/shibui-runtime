@@ -24,7 +24,8 @@ yours.
                                           │              └── Postgres: tasks, jobs, messages, decisions
                                           ▼
                             starter ──► worker (at most 4 at once on x500, 3 on Compose)
-                                          │  a fresh clone of the repo, `claude -p` with the job's prompt
+                                          │  a fresh clone of the repo, its context repos read-only beside it,
+                                          │  `claude -p` with the job's prompt
                                           └─► S3: the session's transcript and the job's artifacts
 ```
 
@@ -207,8 +208,9 @@ kind of work (a backfill, a QA run) is a new folder, not new code.
   playbooks the first two read when they start, change only when `docker compose -f docker/docker-compose.yml up -d`
   restarts them. Then every task's next decisions and jobs follow the new playbooks. A task's own MR changes nothing
   for it until the factory runs a build of that MR.
-- **Jobs start with nothing from the host:** a fresh clone, no memory, not the host's `local_state/`. A task's text has
-  to carry every number and row the job needs.
+- **Jobs start with nothing from the host:** a fresh clone, no memory, not the host's `local_state/`. Beside the clone,
+  its repo's context repos (`repos.toml`), at master and read-only (worker D30); any other repo isn't there. A task's
+  text has to carry every number and row the job needs.
 - **Jobs are not sandboxed.** A job gets git's tokens (shape, plan and review don't) and `.env.docker`'s other secrets
   (worker D22), and it can read the worker's own credentials (worker D18). On Compose its container reaches the broker,
   with an account that can't touch the commands, and other running jobs, and nothing else of the factory, but it does

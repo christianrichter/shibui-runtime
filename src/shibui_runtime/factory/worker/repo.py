@@ -1,6 +1,6 @@
-"""The job's repo: the target repos from repos.toml (worker R9, D29), git's credentials (R4), the clone at the job's ref
-and its `local_state/` (R9, D24), the workspace rules (R10, R31), a job without credentials (R32), and the repo's forge
-(playbooks D32)."""
+"""The job's repo: the target repos and their context repos from repos.toml (worker R9, R33, D29, D30), git's
+credentials (R4), the clone at the job's ref and its `local_state/` (R9, D24), the context repos' clones (R33), the
+workspace rules (R10, R31), a job without credentials (R32), and the repo's forge (playbooks D32)."""
 
 from __future__ import annotations
 
@@ -33,15 +33,26 @@ WORKSPACE_FILE = Path('/home/richter/factory/workspace.md')
 WORKSPACE_REPO = 'shibuihq'  # where the shared rules file lives (orchestrator R39)
 
 
-def load_repo_urls() -> dict[str, str]:
-    """R9, D29: each repo's URL from the package's repos.toml, in the file's order. Nothing is checked here: the tests
-    check the file that ships, and a missing or broken one fails at import."""
-    text = resources.files('shibui_runtime.factory').joinpath('repos.toml').read_text()
-    return {name: table['url'] for name, table in tomllib.loads(text)['repos'].items()}
+def load_repos(text: str) -> tuple[dict[str, str], dict[str, tuple[str, ...]]]:
+    """R9, R33, D29, D30: each repo's URL and its context repos from repos.toml's text, in the file's order, `()` for a
+    table without `context`. A context entry that is no repo of the file, or that names its own repo, raises ValueError;
+    the rest isn't checked here: the tests check the file that ships, and a missing or broken one fails at import."""
+    tables = tomllib.loads(text)['repos']
+    for name, table in tables.items():
+        for entry in table.get('context', ()):
+            if entry == name:
+                raise ValueError(f'repos.toml: repo {name!r} names itself as a context repo')
+            if entry not in tables:
+                raise ValueError(
+                    f'repos.toml: repo {name!r} names the context repo {entry!r}, which is no repo of the file'
+                )
+    urls = {name: table['url'] for name, table in tables.items()}
+    context = {name: tuple(table.get('context', ())) for name, table in tables.items()}
+    return urls, context
 
 
-# The repos a job can target, loaded from repos.toml (R9, D29)
-REPO_URLS: dict[str, str] = load_repo_urls()
+# The repos a job can target and each one's context repos, loaded from repos.toml (R9, R33, D29, D30)
+REPO_URLS, REPO_CONTEXT = load_repos(resources.files('shibui_runtime.factory').joinpath('repos.toml').read_text())
 
 Forge = Literal['github', 'gitlab']
 # The forge of a repo, by its URL's host (playbooks D32): a new repo needs only its table in repos.toml.
@@ -59,6 +70,8 @@ MEMORY_FILES = ('CLAUDE.md', 'CLAUDE.local.md', '.claude/CLAUDE.md')
 RULES_DIR = '.claude/rules'
 # The clone's scratch directory, which every target repo's .gitignore ignores (R9, D24; playbooks D25)
 LOCAL_STATE = 'local_state'
+# A context repo's push URL (R33, D30): a path under /dev/null can never exist, so a push fails at once and locally.
+NO_PUSH_URL = '/dev/null/context-repo-read-only'
 
 
 class SetupError(Exception):
@@ -231,9 +244,9 @@ async def clone_repo(
     secrets: tuple[str, ...] = (),
     full: bool = False,
 ) -> tuple[Path, str]:
-    """R9: the clone of the job's repo only, at the host's path, the checkout of the resolved commit, and the clone's
-    `local_state/` (D24). A partial clone (`--filter=blob:none`), or with `full` a full one: a job without credentials
-    (R32) can't fetch the blobs a diff needs later. Returns the path and the commit."""
+    """R9, R33: the clone of a repo of the map, the job's or a context repo, at the host's path, and the checkout of the
+    resolved commit. A partial clone (`--filter=blob:none`), or with `full` a full one: a job without credentials (R32)
+    can't fetch the blobs a diff needs later. Returns the path and the commit."""
     url = REPO_URLS.get(repo)
     if url is None:
         raise SetupError(f'unknown repo {repo!r}: the worker knows {", ".join(sorted(REPO_URLS))}')
@@ -253,14 +266,41 @@ async def clone_repo(
     result = await run(checkout, cwd=path, env=env)
     if result.returncode != 0:
         raise SetupError(describe_failure(checkout, result, secrets))
-    create_local_state(path)
     return path, commit
 
 
+async def clone_context_repos(
+    run: Runner,
+    names: Sequence[str],
+    *,
+    work_root: Path = WORK_ROOT,
+    env: Mapping[str, str] | None = None,
+    secrets: tuple[str, ...] = (),
+    full: bool = False,
+) -> dict[str, str]:
+    """R33, D30: each context repo, in order, cloned at the host's path and checked out at the commit `origin/master`
+    resolves to (R9's clone, partial or with `full` a full one), then given a push URL that can't exist. No `make init`
+    and no `local_state/`. A failure names the context repo. Returns each repo's commit."""
+    commits = {}
+    for name in names:
+        try:
+            path, commits[name] = await clone_repo(
+                run, name, 'master', work_root=work_root, env=env, secrets=secrets, full=full
+            )
+            args = ['git', 'remote', 'set-url', '--push', 'origin', NO_PUSH_URL]
+            result = await run(args, cwd=path, env=env)
+            if result.returncode != 0:
+                raise SetupError(describe_failure(args, result, secrets))
+        except SetupError as e:
+            raise SetupError(f'context repo {name}: {e}') from e
+    return commits
+
+
 def create_local_state(path: Path) -> None:
-    """R9, D24: `local_state/` in the clone, an empty directory for a job's scratch files, made here rather than as a
-    setup command, before R31, R10, R32 and `make init`. A directory the checkout brought is kept; a symlink (its
-    target lies outside the clone, where `acceptEdits` doesn't reach), even a broken one, or anything else fails."""
+    """R9, D24: `local_state/` in the job's clone, an empty directory for a job's scratch files, made here rather than
+    as a setup command, right after the clone, before R33, R31, R10, R32 and `make init`; a context repo gets none
+    (R33). A directory the checkout brought is kept; a symlink (its target lies outside the clone, where `acceptEdits`
+    doesn't reach), even a broken one, or anything else fails."""
     local_state = path / LOCAL_STATE
     # a symlink first: `is_dir()` follows one to a directory, and `exists()` is false for a broken one
     found = 'a symlink' if local_state.is_symlink() else 'not a directory'
@@ -273,6 +313,17 @@ def create_local_state(path: Path) -> None:
         raise SetupError(str(e)) from e
 
 
+def context_line(context: Sequence[str], work_root: Path = WORK_ROOT) -> str:
+    """R31, R33: the workspace file's line naming the context repos, with its newline; empty without any."""
+    if not context:
+        return ''
+    repos = ', '.join(f'`{name}` (`{repo_dir(name, work_root)}`)' for name in context)
+    return (
+        f"- **Context repos, read-only.** Beside the repo, at master's commit when the job started: {repos}. Read their"
+        " code, docs and history; don't change them: edits there are denied and they have no push URL.\n"
+    )
+
+
 async def write_workspace_rules(
     run: Runner,
     workspace: c.Workspace,
@@ -281,10 +332,11 @@ async def write_workspace_rules(
     workspace_file: Path = WORKSPACE_FILE,
     env: Mapping[str, str] | None = None,
     secrets: tuple[str, ...] = (),
+    context: Sequence[str] = (),
 ) -> Path:
-    """R31: `<work root>/CLAUDE.md` from the image's workspace file, a blank line, and the shared rules file of
-    shibuihq at the task's pinned commit, read from a partial clone in a new temporary directory outside the work root,
-    which is removed. Returns the file written."""
+    """R31: `<work root>/CLAUDE.md` from the image's workspace file, with one line naming the job's `context` repos
+    when it has any (R33), a blank line, and the shared rules file of shibuihq at the task's pinned commit, read from a
+    partial clone in a new temporary directory outside the work root, which is removed. Returns the file written."""
     try:
         own = workspace_file.read_text()
     except OSError as e:
@@ -303,7 +355,7 @@ async def write_workspace_rules(
             raise SetupError(f'the workspace rules: {describe_failure(show, result, secrets)}')
         target = work_root / 'CLAUDE.md'
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(f'{own.rstrip()}\n\n{result.stdout}')
+        target.write_text(f'{own.rstrip()}\n{context_line(context, work_root)}\n{result.stdout}')
         return target
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
@@ -351,13 +403,15 @@ async def prepare_repo(
     env: Mapping[str, str] | None = None,
     secrets: tuple[str, ...] = (),
 ) -> str:
-    """R9 and R10 for a job with credentials and no workspace rules: the partial clone of the job's repo only, the
-    checkout of the resolved commit, its `local_state/` (D24), the check above the repo, `make init`. Returns the commit.
+    """R9 and R10 for a job with credentials and no workspace rules: the partial clone of the job's repo only, no
+    context repo (R33), the checkout of the resolved commit, its `local_state/` (D24), the check above the repo, `make
+    init`. Returns the commit.
 
     Every command runs in `env`, the job's environment without the worker's credentials (D18): `make init` runs the
     repo's code at the job's ref, which an earlier job may have written.
     """
     path, commit = await clone_repo(run, repo, ref, work_root=work_root, env=env, secrets=secrets)
+    create_local_state(path)
     check_no_workspace_rules(path)
     await init_repo(run, path, env=env, secrets=secrets)
     return commit

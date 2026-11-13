@@ -841,7 +841,7 @@ async def test_setup_commands_run_without_the_workers_credentials(
 
 
 async def test_context_json_records_the_run(tmp_path: Path) -> None:
-    """R13."""
+    """R13; R33: an empty `context` for a repo without context repos."""
     spec = job_spec(ref='feature-x')
     runner = FakeRunner({'origin/feature-x': 'c0ffee' * 6 + 'abcd'})
     code, _, s3, _ = await run(tmp_path, spec, runner=runner, lines=success(spec['session']['session_id']))
@@ -855,6 +855,7 @@ async def test_context_json_records_the_run(tmp_path: Path) -> None:
         'worker': 'factory-worker-test',
         'workspace': None,
         'credentials': True,
+        'context': {},
     }
 
 
