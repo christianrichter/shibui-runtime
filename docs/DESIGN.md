@@ -472,6 +472,5 @@ the path `/hooks/linear` only, to the service `linear`. The API stays off the in
 
 ## Open decisions
 
-- **A stream client whose host vanishes** without closing its connection (found in M2's runs, Nov 2 2026): answered in
-  M5 ([specs/k8s.md](specs/k8s.md) O2); settled once Christian approves [specs/api.md](specs/api.md) D18, proposed
-  with the MR that marks M5 built.
+None. The last one, a stream client whose host vanishes without closing its connection, was settled by
+[specs/api.md](specs/api.md) D18 (Christian, Nov 13 2026).

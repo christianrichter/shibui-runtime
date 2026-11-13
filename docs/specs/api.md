@@ -80,7 +80,7 @@ reachable on the tailnet ([k8s](k8s.md)); on both it asks every client for its t
   vertical tab or a form feed: RFC 9110 5.5's optional white space is spaces and tabs only, so that character stays
   part of the value. Only the request's first `Authorization` header is read, since a sender sends the field once
   (RFC 9110 5.3: it isn't a list); a later one is not looked at (Christian, Nov 10 2026, after !104).
-- **D18** (M5; proposed Nov 11 2026 with the MR that marks M5 built, for Christian's review) No send timeout and no TCP
+- **D18** (M5; proposed Nov 11 2026 with the MR that marks M5 built; Christian, Nov 13 2026) No send timeout and no TCP
   keepalive on the streams. On k8s the API's peer is the operator's proxy, which kept its connection while the client's
   host was off the tailnet, and the same stream resumed with every event ([k8s](k8s.md) O2): a keepalive would reach
   only the proxy, and a send timeout would fire only once the proxy's and the kernels' buffers are full (not tested). A
