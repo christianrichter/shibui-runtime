@@ -15,6 +15,7 @@ import httpx
 
 DEFAULT_URL = 'http://127.0.0.1:8000'
 DEFAULT_TIMEOUT = httpx.Timeout(30, read=60)  # srt's and the TUI's (linear R10 leaves them as they are)
+EVENTS_READ_TIMEOUT_S = 45.0  # clients D15: a stream silent this long is dropped (three of api R18's comments missed)
 _HEX = re.compile(r'^[0-9a-fA-F-]{1,36}$')
 
 
@@ -182,11 +183,13 @@ class ApiClient:
 
     async def events(self, task_id: UUID) -> AsyncIterator[tuple[str, str]]:
         """The task's stream (api R15): (event, data), until the API closes it. Raises ApiUnavailableError when the
-        connection fails or drops, or the API answers 500 or above (a follower asks again, clients R2, R6),
-        ApiTokenError when the API refuses the token (401, clients R13: a follower doesn't ask again), ApiError when
-        the API refuses otherwise (404: no such task)."""
+        connection fails or drops (clients D15: nothing for EVENTS_READ_TIMEOUT_S, not even a comment, counts as
+        dropped), or the API answers 500 or above (a follower asks again, clients R2, R6), ApiTokenError when the API
+        refuses the token (401, clients R13: a follower doesn't ask again), ApiError when the API refuses otherwise
+        (404: no such task)."""
+        timeout = httpx.Timeout(30, read=EVENTS_READ_TIMEOUT_S)  # clients D15, taken when the stream opens
         try:
-            async with self.http.stream('GET', f'/tasks/{task_id}/events', timeout=httpx.Timeout(30, read=None)) as r:
+            async with self.http.stream('GET', f'/tasks/{task_id}/events', timeout=timeout) as r:
                 if r.status_code >= 500:
                     await r.aread()
                     raise ApiUnavailableError(f'the API answered {r.status_code}: {_detail(r)}')

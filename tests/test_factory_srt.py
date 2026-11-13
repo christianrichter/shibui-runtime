@@ -18,12 +18,15 @@ import httpx
 import pytest
 
 from shibui_runtime.factory import contracts as c
+from shibui_runtime.factory.client import api as client_api
 from shibui_runtime.factory.client import cli
 from shibui_runtime.factory.client.api import ApiClient
 from shibui_runtime.factory.client.api import ApiError
 from shibui_runtime.factory.client.api import ApiMayHaveLandedError
 from shibui_runtime.factory.client.api import ApiUnavailableError
 from tests.factory_http import API_TOKEN
+from tests.factory_http import SilentStream
+from tests.factory_http import serve
 
 NOW = datetime.now(UTC)
 TASK = UUID('abcd1234-0000-4000-8000-000000000001')
@@ -1460,3 +1463,65 @@ async def test_reply_follow_ends_at_a_401_while_it_waits(fake: FakeApi) -> None:
         ('POST', f'/tasks/{TASK}/messages'),
         ('GET', f'/tasks/{TASK}'),
     ]
+
+
+# --- A8 (M5): D15, a stream that goes silent ---
+
+
+async def follow_on_a_socket(stream: SilentStream) -> tuple[int, str, str]:
+    """`srt follow` on `stream`, served on a socket: httpx's mock transport enforces no timeout."""
+    out, err = io.StringIO(), io.StringIO()
+    async with serve(stream) as base:
+        api = ApiClient(base, token=API_TOKEN)
+        try:
+            command = cli.run(['follow', str(TASK)], api=api, out=out, err=err, reconnect_s=0)
+            code = await asyncio.wait_for(command, COMMAND_TIMEOUT_S)
+        finally:
+            await api.close()
+    return code, out.getvalue(), err.getvalue()
+
+
+async def test_follow_opens_a_silent_stream_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A8, D15, R2."""
+    # small, with room for the first answer, whose headers the read timeout bounds too (D15)
+    monkeypatch.setattr(client_api, 'EVENTS_READ_TIMEOUT_S', 1.0)
+    stream = SilentStream(sse(('state', task())).encode(), sse(('state', task('done', status_seq=5))).encode())
+    code, out, err = await follow_on_a_socket(stream)
+    assert (code, err) == (0, '')
+    assert out.count('[state]') == 2
+    disconnected = [line for line in out.splitlines() if line.startswith('[disconnected]')]
+    assert len(disconnected) == 1
+    assert f'the stream of task {TASK} dropped: ReadTimeout' in disconnected[0]
+    assert stream.requests == 2
+
+
+async def test_follow_exits_3_when_the_streams_headers_do_not_come(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A8, D15's wait for headers, R2, R4."""
+    monkeypatch.setattr(client_api, 'EVENTS_READ_TIMEOUT_S', 0.2)
+    stream = SilentStream(None, sse(('state', task('done'))).encode())
+    code, out, err = await follow_on_a_socket(stream)
+    assert code == 3
+    assert err.startswith(f'srt: the stream of task {TASK} dropped: ReadTimeout')
+    assert (out, stream.requests) == ('', 1)
+
+
+async def test_only_the_event_stream_has_d15s_read_timeout() -> None:
+    """A8, D15."""
+    seen: dict[str, Any] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen[request.url.path] = request.extensions['timeout']
+        if request.url.path.endswith('/events'):
+            return httpx.Response(200, text=sse(('state', task('done'))), headers={'content-type': 'text/event-stream'})
+        return httpx.Response(200, json=[])
+
+    api = ApiClient('http://api', token=API_TOKEN, transport=httpx.MockTransport(handler))
+    try:
+        await api.tasks()
+        assert [name async for name, _ in api.events(TASK)] == ['state']
+    finally:
+        await api.close()
+    assert seen == {
+        '/tasks': {'connect': 30, 'read': 60, 'write': 30, 'pool': 30},
+        f'/tasks/{TASK}/events': {'connect': 30, 'read': 45.0, 'write': 30, 'pool': 30},
+    }

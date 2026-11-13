@@ -102,6 +102,20 @@ both are HTTP and SSE clients of the API and run on the host.
   an `env` there would put it into the session's transcript. Both deployments take it from the same file, so one
   `srt` reaches either: Compose's on tp2 or x500's on the tailnet ([k8s](k8s.md) R7) (Christian, Nov 9 2026: a bearer
   token; where the clients read it, proposed with this spec).
+- **D15** (M5) A task's event stream that brings nothing for 45 seconds, not even one of [api](api.md) R18's
+  keep-alive comments, counts as dropped: three of the 15-second comments missed (Christian, Nov 13 2026). A client
+  host that loses its network without the connection closing (a laptop that sleeps, a tailnet that goes down) would
+  leave the stream waiting silently for as long as nothing reaches it, possibly for good: the client only reads, so
+  TCP's retransmission limit (about 15 minutes on Linux), which applies to data sent and not acknowledged, never ends
+  its connection, and httpx sets no TCP keepalive on its sockets. The client is the side that can tell, since the API
+  keeps such a stream ([api](api.md) D18, [k8s](k8s.md) O2). `ApiClient.events` opens the stream
+  with a read timeout of `EVENTS_READ_TIMEOUT_S` (45 seconds; connect, write and pool stay at 30), which every read
+  from the network starts again, a comment's too; every other request keeps `DEFAULT_TIMEOUT` (30 seconds, a read 60).
+  httpx's `ReadTimeout` is a transport error, so it becomes the dropped stream's `ApiUnavailableError`, and `srt
+  follow` (R2) and the TUI (R6) open the stream again after 2 seconds and print the new `state`, as after any drop.
+  The timeout also bounds the wait for the stream's response headers: a stream whose headers don't come within 45
+  seconds counts as one that never opened, so `srt follow` exits 3 (R2, R4) and the TUI opens it again after 2 seconds
+  (R6).
 
 ## Requirements
 
@@ -133,8 +147,9 @@ both are HTTP and SSE clients of the API and run on the host.
     inline and every other event on its own line. It ends when the task leaves
     `running`, with the exit code of its state (D7, R4): at a `TaskStatus` that isn't `running`, or at once when the
     `state` shows a task that isn't `running`; never with `--forever`. A dropped connection, or an answer of 500 or
-    above, is opened again after 2 seconds, and the new `state` printed (contracts R17); a stream that never opened
-    ends with 3 (R4). A gap in a stream's `seq` is named.
+    above, is opened again after 2 seconds, and the new `state` printed (contracts R17); a stream that brings nothing
+    for 45 seconds counts as a dropped connection (D15); a stream that never opened ends with 3 (R4). A gap in a
+    stream's `seq` is named.
   - `srt reply <id> <text> [--follow]` (`-` reads stdin), `srt approve <id> [<text>]`, `srt reject <id> [<text>]`, `srt
     cancel <id> [<reason>]`. `submit --follow` and `reply --follow` don't end at a `state` from before their command
     reached the orchestrator. `submit --follow` follows as `follow` does: the API creates the task `running`, so a
@@ -171,8 +186,9 @@ both are HTTP and SSE clients of the API and run on the host.
   Ctrl+Enter submits; the history in `~/.srt_history`).
 - **R6** The table comes from `GET /tasks` every 5 seconds (D4). The selected task's stream (`GET /tasks/{id}/events`)
   opens when it is selected and closes when another one is. A dropped stream, one that never opened, or an answer of
-  500 or above is opened again after 2 seconds, as R2's `follow` opens a dropped one. While its task is selected, the
-  TUI's stream doesn't end at a final state; only the API's refusal (404: no such task; 401: the token, R13) ends it.
+  500 or above is opened again after 2 seconds, as R2's `follow` opens a dropped one; a stream that brings nothing for
+  45 seconds counts as dropped (D15). While its task is selected, the TUI's stream doesn't end at a final state; only
+  the API's refusal (404: no such task; 401: the token, R13) ends it.
   Quitting closes the stream. When the TUI begins to quit, before its screens are removed, it stops its poll timer,
   cancels its workers and starts no new one (D12); no worker or poll writes to a pane from then on, and the pane check
   stays as a second line once the TUI shuts down.
@@ -287,6 +303,14 @@ Offline, in CI, with a fake API (httpx's mock transport):
   variable when it is set and from the checkout's `docker/.env` otherwise; without either a command that calls the API
   exits 2 before any request, and `srt session pull` runs; a 401
   exits 1 with R13's message, and the TUI goes on; the token is in no output.
+- **A8** (M5) D15, on a socket, since httpx's mock transport enforces no timeout: `tests/factory_http.py`'s `serve`
+  (uvicorn on 127.0.0.1) serves a stream that sends its `state` and then nothing. With the read timeout set small,
+  `srt follow` opens it again, with one `[disconnected]` line naming `ReadTimeout`, and prints the new `state`
+  (`test_follow_opens_a_silent_stream_again`), and the TUI writes the new `state` to its stream pane after the
+  `[disconnected]` line (`test_a_silent_stream_is_opened_again`, its other requests on the fake API). A stream whose
+  headers don't come makes `srt follow` exit 3 (`test_follow_exits_3_when_the_streams_headers_do_not_come`). The
+  stream's request asks for D15's read timeout of 45 seconds and `GET /tasks` for `DEFAULT_TIMEOUT`'s 60
+  (`test_only_the_event_stream_has_d15s_read_timeout`).
 
 Integration runs with Haiku, in Compose, recorded in the descriptions of !67 (I1 to I3) and !73 (I4) (on the host:
 `local_state/factory-design/runs/m2/` and `runs/m3/`):

@@ -35,6 +35,7 @@ from shibui_runtime.factory.api.models import JobView
 from shibui_runtime.factory.api.models import MessageView
 from shibui_runtime.factory.api.models import TaskDetail
 from shibui_runtime.factory.api.models import TaskSummary
+from shibui_runtime.factory.client import api as client_api
 from shibui_runtime.factory.client.api import TOKEN_REFUSED
 from shibui_runtime.factory.client.api import ApiClient
 from shibui_runtime.factory.client.follow import Tracker
@@ -60,6 +61,8 @@ from shibui_runtime.factory.client.tui.format import write_detail
 from shibui_runtime.factory.client.tui.format import write_result
 from shibui_runtime.factory.client.tui.widgets import HistoryTextArea
 from tests.factory_http import API_TOKEN
+from tests.factory_http import SilentStream
+from tests.factory_http import serve
 
 NOW = datetime.now(UTC)
 A = UUID('aaaaaaaa-0000-4000-8000-000000000001')
@@ -1389,6 +1392,40 @@ async def test_a_dropped_stream_is_opened_again(tmp_path: Path) -> None:
         assert 'http://api.test does not answer' in log_text(app, '#stream')  # a refused connection
         fake.down = False
         await until(pilot, lambda: '[state] task aaaaaaaa' in log_text(app, '#stream'))
+
+
+class StreamsOnASocket(httpx.AsyncBaseTransport):
+    """The event streams to a served app's socket, every other request to the fake API on httpx's mock transport."""
+
+    def __init__(self, fake: FakeApi) -> None:
+        self.socket = httpx.AsyncHTTPTransport()
+        self.mock = httpx.MockTransport(fake)
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith('/events'):
+            return await self.socket.handle_async_request(request)
+        return await self.mock.handle_async_request(request)
+
+    async def aclose(self) -> None:
+        await self.socket.aclose()
+
+
+async def test_a_silent_stream_is_opened_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A8, D15, R6, on a socket: httpx's mock transport enforces no timeout."""
+    # small, with room for the first answer, whose headers the read timeout bounds too (D15)
+    monkeypatch.setattr(client_api, 'EVENTS_READ_TIMEOUT_S', 1.0)
+    fake = FakeApi([summary(A)], details={A: detail(A)})
+    stream = SilentStream(sse(('state', json.dumps(detail(A)))), sse(('state', json.dumps(detail(A, 'done')))))
+    async with serve(stream) as base:
+        api = ApiClient(base, token=API_TOKEN, source='tui', transport=StreamsOnASocket(fake))
+        app = FactoryTui(api, history_file=tmp_path / 'history', poll_s=3600, reconnect_s=0.01, streams=True)
+        async with app.run_test(size=(200, 60)) as pilot:
+            app.select_task(A)
+            await until(pilot, lambda: '[state] task aaaaaaaa done' in log_text(app, '#stream'))
+            text = log_text(app, '#stream')
+    first = text.index('[state] task aaaaaaaa running')
+    dropped = text.index(f'[disconnected] the stream of task {A} dropped: ReadTimeout')
+    assert first < dropped < text.index('[state] task aaaaaaaa done')
 
 
 async def test_a_broken_state_is_named_and_the_stream_opened_again(tmp_path: Path) -> None:

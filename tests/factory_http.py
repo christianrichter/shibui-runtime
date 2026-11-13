@@ -33,6 +33,31 @@ async def serve(app: Any) -> AsyncIterator[str]:
         await task
 
 
+class SilentStream:
+    """An ASGI event stream for clients D15 (A8), served with `serve`: the first request gets `first` (None: not even
+    the headers) and then nothing until the client goes away; every later one gets `then`, and its stream ends.
+    `requests` counts them."""
+
+    def __init__(self, first: bytes | None, then: bytes) -> None:
+        self.first = first
+        self.then = then
+        self.requests = 0
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        assert scope['type'] == 'http'
+        self.requests += 1
+        start = {'type': 'http.response.start', 'status': 200, 'headers': [(b'content-type', b'text/event-stream')]}
+        if self.requests > 1:
+            await send(start)
+            await send({'type': 'http.response.body', 'body': self.then})
+            return
+        if self.first is not None:
+            await send(start)
+            await send({'type': 'http.response.body', 'body': self.first, 'more_body': True})
+        while (await receive())['type'] != 'http.disconnect':
+            pass
+
+
 class Events:
     """The events of one stream, as (event, data); comment lines are kept as ('', comment) when asked for."""
 

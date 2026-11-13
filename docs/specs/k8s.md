@@ -563,8 +563,11 @@ records.
   With tp2's tailnet down for about 70 seconds, the API kept the proxy's connection, since it never sees tp2; the
   client's connection survived too, and its held events came in one burst about 40 seconds after the tailnet was back,
   none lost or doubled, with no reconnect. [api](api.md) R18 and [api](api.md) D18 say what a vanished client host
-  leaves. A much longer cut wasn't tried; `srt follow`'s stream has no read timeout (`client/api.py`), so after one it
-  may wait silently instead of reconnecting.
+  leaves. A much longer cut wasn't tried. I8 ran before [clients](clients.md) D15, by which `srt follow` and the TUI
+  count 45 seconds without a line as a drop, and no cut was run since. By D15 a cut like I8's would end the client's
+  connection instead of keeping it, and the clients would open the stream again after the tailnet is back; how long
+  after wasn't measured. They get a new `state`, not the events held during the cut, which a new stream doesn't replay
+  ([api](api.md) R16).
 - **O3** A worker's disk: the largest clone with its `make init` (gamble's) in the pod's writable layer, on a 78 GiB
   node disk that also holds the 2.7 GB image. **Answered (I6, I3):** gamble's clone with its `.venv` takes 739 MiB,
   runtime's 133 MiB, by `du` in the pod; `make init` adds little to the uv cache (`~/.cache/uv` 985 MiB in gamble's job,
