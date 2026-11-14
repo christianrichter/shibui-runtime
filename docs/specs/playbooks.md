@@ -244,9 +244,11 @@ The orchestrator's code knows none of them.
   the tokens sit among them ([worker](worker.md) R4), and they need no token: they neither push nor open an MR (the
   risk found by !78's plan).
   - In the worker, [worker](worker.md) R32 makes a full clone with the token, removes the token from the
-    global git config, then runs `make init` and Claude Code without `GITLAB_TOKEN` and `GITHUB_TOKEN`. A full clone
-    costs a few seconds ([worker](worker.md) D9, R9). runtime's `make init` needs no token (`uv sync`, no git sources
-    in `pyproject.toml`); the other target repos' first shape job shows theirs.
+    global git config, then runs `make init` and Claude Code without `GITLAB_TOKEN` and `GITHUB_TOKEN`. Since Nov 14
+    2026 (GAM-273) the global git config holds no token ([worker](worker.md) R4, D32): git reads the tokens from the
+    environment, which these jobs lack, and R32 removes nothing but checks the config for a token before `make init`.
+    A full clone costs a few seconds ([worker](worker.md) D9, R9). runtime's `make init` needs no token (`uv sync`, no
+    git sources in `pyproject.toml`); the other target repos' first shape job shows theirs.
   - Their new prompts' intro sentence says the checkout has no GitLab or GitHub credentials, as review's does; the
     resumed prompts don't repeat it, since their session saw the intro.
   - implement, fix and report keep their tokens: implement creates the branch, commits, pushes and opens the MR

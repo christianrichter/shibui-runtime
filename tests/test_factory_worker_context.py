@@ -18,6 +18,7 @@ from shibui_runtime.factory.worker.repo import REPO_URLS
 from tests.factory_fakes import COMMIT
 from tests.factory_fakes import WORKSPACE_TEXT
 from tests.factory_fakes import FakeRunner
+from tests.factory_fakes import config
 from tests.factory_fakes import job_spec
 from tests.factory_fakes import recorded
 from tests.test_factory_worker_job import final
@@ -52,8 +53,8 @@ def settings_of(argv: list[str]) -> Any:
 async def test_the_context_repos_are_cloned_in_order_before_the_credentials_go(
     tmp_path: Path, credentials: bool
 ) -> None:
-    """A14, R33 and its setup environment (D18), R32: a gamble-infra job with `workspace`, with and without
-    credentials."""
+    """A14, R33 and its setup environment (D18), R32; A12, R9, D32: a gamble-infra job with `workspace`, with and
+    without credentials."""
     tools = {} if credentials else {'tools': {'credentials': False}}
     spec = workspace_spec(repo='gamble-infra', **tools)
     code, _, _, runner = await run(
@@ -79,8 +80,17 @@ async def test_the_context_repos_are_cloned_in_order_before_the_credentials_go(
     envs = runner.envs[: len(expected)]  # R33: all in the setup environment, the job's own clone's
     assert envs == [envs[0]] * len(expected)
     rest = [args[:2] for args, _ in runner.calls[len(expected) :]]
-    removal = [] if credentials else [['git', 'config']] * 3
-    assert rest == [['git', 'clone'], ['git', 'show'], *removal, ['make', 'init']]
+    guard = [] if credentials else [['git', 'config']]
+    assert rest == [['git', 'clone'], ['git', 'show'], *guard, ['make', 'init']]
+    if not credentials:
+        assert runner.commands()[-2] == ['git', 'config', '--global', '--list']
+    tokens = (config().github_token, config().gitlab_token)
+    for args, env in zip(runner.commands(), runner.envs, strict=True):
+        if args[:2] == ['git', 'config']:
+            continue  # R32's guard reads the global config only
+        assert env is not None
+        with_tokens = args[0] == 'git' or credentials  # R9's git commands always; `make init` only with them (R32)
+        assert (env.get('GITHUB_TOKEN'), env.get('GITLAB_TOKEN')) == (tokens if with_tokens else (None, None)), args
 
 
 async def test_the_context_repos_get_no_setup(tmp_path: Path) -> None:

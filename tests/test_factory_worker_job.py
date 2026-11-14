@@ -1,4 +1,4 @@
-"""The worker end to end, with a stubbed broker, S3, git and `claude` (worker A2 to A7)."""
+"""The worker end to end, with a stubbed broker, S3, git and `claude` (worker A2 to A7, A17)."""
 
 from __future__ import annotations
 
@@ -764,6 +764,123 @@ async def test_a_failing_upload_becomes_a_warning(tmp_path: Path) -> None:
     assert s3.uploaded().count(key) == 3
 
 
+# --- A17: the uploaded session holds no token (R20, D33) ---
+
+SECRETS = (b'gh-secret', b'gl-secret', b'oauth-secret')  # config()'s tokens, R19's list
+# bytes that aren't UTF-8: every byte value, an encoded surrogate, a stray lead byte, with a token among them
+NOT_UTF8 = bytes(range(256)) + b'gh-secret' + b'\xed\xa0\x80\xc3'
+
+
+def session_files(proj: Path, session: str) -> dict[str, Path]:
+    return {
+        'transcript': proj / f'{session}.jsonl',
+        'subagent': proj / session / 'subagents' / 'agent-1.jsonl',
+        'plain': proj / session / 'tool-results' / 'plain.txt',
+        'binary': proj / session / 'tool-results' / 'binary.bin',
+    }
+
+
+def write_session(proj: Path, session: str) -> dict[str, str]:
+    """The binary file, written now; the text files, for the stub to write (its `write_files`)."""
+    files = session_files(proj, session)
+    files['binary'].parent.mkdir(parents=True)
+    files['binary'].write_bytes(NOT_UTF8)
+    return {
+        str(files['transcript']): '{"type":"user","text":"gh-secret gl-secret oauth-secret"}\n',
+        str(files['subagent']): '{"text":"gl-secret and oauth-secret"}\n',
+        str(files['plain']): 'nothing secret\n',
+    }
+
+
+async def test_the_uploaded_session_holds_no_token(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A17, R20, D33, R19."""
+    spec = job_spec()
+    session = spec['session']['session_id']
+    proj = project_dir(paths(tmp_path))
+    text_files = write_session(proj, session)
+    written: list[Path] = []
+    write_bytes = Path.write_bytes
+
+    def spy(self: Path, data: Any) -> int:
+        written.append(self)
+        return write_bytes(self, data)
+
+    monkeypatch.setattr(Path, 'write_bytes', spy)
+    code, broker, s3, _ = await run(tmp_path, spec, lines=success(session), write_files=text_files)
+    assert code == EXIT_FINISHED
+    assert final(broker).warnings == ()
+    prefix = c.session_dir_prefix(UUID(session))
+    assert [key for key in s3.uploaded() if key.startswith('sessions/')] == [
+        c.session_key(UUID(session)),
+        f'{prefix}subagents/agent-1.jsonl',
+        f'{prefix}tool-results/binary.bin',
+        f'{prefix}tool-results/plain.txt',
+    ]
+    assert s3.objects[c.session_key(UUID(session))] == b'{"type":"user","text":"*** *** ***"}\n'
+    assert s3.objects[f'{prefix}subagents/agent-1.jsonl'] == b'{"text":"*** and ***"}\n'
+    assert s3.objects[f'{prefix}tool-results/binary.bin'] == bytes(range(256)) + b'***' + b'\xed\xa0\x80\xc3'
+    assert s3.objects[f'{prefix}tool-results/plain.txt'] == b'nothing secret\n'  # byte-identical
+    for key, body in s3.objects.items():
+        if key.startswith('sessions/'):
+            assert not [secret for secret in SECRETS if secret in body], key
+    files = session_files(proj, session)
+    rewritten = sorted(path for path in written if proj in path.parents)
+    assert rewritten == sorted([files['transcript'], files['subagent'], files['binary']])  # not plain.txt
+
+
+async def test_a_session_file_whose_redaction_fails_is_not_uploaded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A17, R20, D33."""
+    spec = job_spec()
+    session = spec['session']['session_id']
+    proj = project_dir(paths(tmp_path))
+    text_files = write_session(proj, session)
+    refused = session_files(proj, session)['subagent']
+    read_bytes = Path.read_bytes
+
+    def refuse(self: Path) -> bytes:
+        if self == refused:
+            raise PermissionError(13, 'Permission denied', str(self))
+        return read_bytes(self)
+
+    monkeypatch.setattr(Path, 'read_bytes', refuse)
+    code, broker, s3, _ = await run(tmp_path, spec, lines=success(session), write_files=text_files)
+    assert code == EXIT_FINISHED
+    prefix = c.session_dir_prefix(UUID(session))
+    assert [key for key in s3.uploaded() if key.startswith('sessions/')] == [
+        c.session_key(UUID(session)),
+        f'{prefix}tool-results/binary.bin',
+        f'{prefix}tool-results/plain.txt',
+    ]
+    assert final(broker).warnings == (f"redacting {refused}: [Errno 13] Permission denied: '{refused}'",)
+
+
+async def test_a_resume_restores_the_redacted_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A17, D33, R12."""
+    spec = job_spec()
+    session = spec['session']['session_id']
+    first, second = tmp_path / 'first', tmp_path / 'second'
+    first.mkdir()
+    second.mkdir()
+    transcript = str(project_dir(paths(first)) / f'{session}.jsonl')
+    code, _, s3, _ = await run(first, spec, lines=success(session), write_files={transcript: 'token gh-secret\n'})
+    assert code == EXIT_FINISHED
+    restored: list[str] = []
+    restore = Storage.restore_session
+
+    async def recording(self: Storage, session_id: UUID, proj: Path) -> list[Path]:
+        written = await restore(self, session_id, proj)
+        restored.append((proj / f'{session_id}.jsonl').read_text())
+        return written
+
+    monkeypatch.setattr(Storage, 'restore_session', recording)
+    resume = job_spec(session={'mode': 'resume', 'source_session_id': session})
+    code, _, _, _ = await run(second, resume, s3=s3, lines=success(session), write_transcript=False)
+    assert code == EXIT_FINISHED
+    assert restored == ['token ***\n']
+
+
 async def test_the_prompt_from_prompt_key(tmp_path: Path) -> None:
     """R11."""
     s3 = FakeS3({'artifacts/t/j/prompt.md': b'the prompt from S3'})
@@ -816,7 +933,7 @@ async def test_anthropic_api_key_does_not_reach_claude(tmp_path: Path, monkeypat
 async def test_setup_commands_run_without_the_workers_credentials(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """D18: `make init` runs the repo's code at the job's ref, so the setup commands get the job's environment."""
+    """D18, R9, D32."""
     spec = job_spec()
     original = scenario_env
 
@@ -835,7 +952,7 @@ async def test_setup_commands_run_without_the_workers_credentials(
     ]
     for env in runner.envs:
         assert env is not None
-        assert env['GITLAB_TOKEN'] == ENV['GITLAB_TOKEN']  # git's credentials are in the global config; glab needs it
+        assert (env['GITHUB_TOKEN'], env['GITLAB_TOKEN']) == (ENV['GITHUB_TOKEN'], ENV['GITLAB_TOKEN'])
         for name in ('AMQP_URL', 'FACTORY_S3_BUCKET', 'AWS_SECRET_ACCESS_KEY', 'ANTHROPIC_API_KEY'):
             assert name not in env
 

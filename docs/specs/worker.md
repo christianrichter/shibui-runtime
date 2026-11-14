@@ -1,7 +1,8 @@
 # Worker
 
 - **Milestone:** M1, Linear GAM-212; M3 (a cancel stops a running job, the workspace rules), GAM-214; M5 (the worker as
-  a k8s Job), GAM-206; the context repos, GAM-268; the MCP servers per target repo, GAM-270.
+  a k8s Job), GAM-206; the context repos, GAM-268; the MCP servers per target repo, GAM-270; git's tokens through a
+  credential helper and the redacted session, GAM-273.
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `src/shibui_runtime/factory/worker/`, `src/shibui_runtime/factory/topology.py` (contracts R1 to R3's
   declarations, shared with the API and the orchestrator) and `src/shibui_runtime/factory/repos.toml` (the target
@@ -87,7 +88,8 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   (`X_CONSUMER_KEY`, `X_CONSUMER_SECRET`, `X_BEARER_TOKEN`, `X_ACCESS_TOKEN`, `X_ACCESS_TOKEN_SECRET`) and its email
   server's password (`MCP_EMAIL_SERVER_PASSWORD`), which nothing in the factory reads, aren't dropped (D18 drops only
   the worker's own variables) and reach every job, the review job included: an accepted risk for now (Christian, Nov 3
-  2026, in !70's review).
+  2026, in !70's review). Since Nov 14 2026 (GAM-273) there is nothing to remove from git's config: git finds no token
+  in such a job, since the global config holds none (D32) and its environment lacks both (R32).
 - **D23** (M3) The worker names its status queue (R30) `factory.worker.<the job's 8 hex digits>.<8 random hex digits>`
   rather than leaving the name to the broker: aio-pika's robust channel declares a queue again by its name after a
   reconnect, which a broker-named queue (`amq.gen-…`) can't be, and the management API shows whose queue it is, as the
@@ -226,6 +228,40 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
     `src/gamble2sql/tools/query.py:43` at 51fd9c2); the others have none (`get_database_schema` and
     `load_screening_workflow` were called with `{}`). The allowed job passed a `user_prompt` starting with `factory ` to
     `stock_data_query`, and the query succeeded.
+- **D32** Git gets the GitHub and GitLab tokens through credential helpers that read them from git's environment, not
+  from URLs in the global config that hold them (Christian, Nov 13 2026, GAM-273). The URLs
+  `url.https://x-access-token:<token>@github.com/.insteadOf` and `url.https://oauth2:<token>@gitlab.com/.insteadOf`
+  put a token into `git remote -v`, `git config -l` and git's own error messages: on Nov 13 2026 an implement job ran
+  `git remote -v` in a context clone, the GitHub token landed in its session transcript, and the worker uploaded that
+  transcript unredacted (D33).
+  - R4's entries, in this order: an empty `credential.helper` first, since git reads helpers in the files' order and an
+    empty value clears every helper read before it, so after the per-forge helpers it would clear them too;
+    `credential.https://github.com.helper` and `credential.https://gitlab.com.helper`, each a shell function `!f() {
+    echo username=<user>; echo "password=$<variable>"; }; f` (`x-access-token` with `GITHUB_TOKEN`, `oauth2` with
+    `GITLAB_TOKEN`), built by the function that builds the orchestrator's pin's helper ([orchestrator](orchestrator.md)
+    D28); the rewrite of `git@github.com:` to `https://github.com/`, which holds no token, so an SSH-style URL goes
+    through the helper too; the identity.
+  - What runs with the tokens in its environment authenticates: the worker's setup git commands (R9), and with
+    credentials `make init` and Claude Code's tools (R15, D18). A job without credentials has neither (R32), and the
+    helpers answer an empty password.
+  - Checked by Christian on Nov 14 2026 in the image `runtime:0b924328` (git 2.43.0, `/bin/sh` is dash): clone, fetch,
+    `ls-remote` and `push --dry-run` against GitLab and GitHub, the `git@github.com:` form included, with no token in
+    the config, in `git remote -v` or in any output. Without the tokens in the environment a private GitLab repo fails
+    at once (exit 128, no prompt).
+- **D33** Before it uploads a job's session (R20), the worker replaces each of R19's secrets with `***` in the
+  transcript and in every file of the session's directory (Christian, Nov 13 2026, GAM-273). R19 redacted only
+  `stream.jsonl` and `stderr.log`, while the transcript holds a tool's output in full (D32's leak).
+  - Each file is rewritten in place just before its upload: read as bytes, decoded as UTF-8 with
+    `errors='surrogateescape'`, redacted, and encoded back the same way. The round trip is byte-exact for any file, so
+    every file is treated alike and none is guessed to be binary. A file is written back only when its content
+    changed.
+  - A file whose read or write fails isn't uploaded (proposed in shaping): a failed redaction must not send a token to
+    S3.
+  - Only the job's own session: a fork's source is neither redacted nor uploaded. A later job that resumes the session
+    restores the redacted copy, which resumes (`claude -p --resume`, checked by Christian on Nov 14 2026), and gets its
+    tokens through its environment.
+  - `result.json`, `prompt.md`, `context.json` and the result in `finished` aren't redacted: a token the model writes
+    into its structured output still reaches S3, the broker and Postgres.
 
 ## Requirements
 
@@ -243,8 +279,20 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   `factory.events` ([contracts](contracts.md) R3). A failure exits with 3 and takes no message.
 - **R3** `ANTHROPIC_API_KEY` is removed from the environment Claude Code runs in: it would take precedence over the OAuth
   token. So are the worker's own credentials (D18).
-- **R4** Git gets credentials for github.com and gitlab.com from `GITHUB_TOKEN` and `GITLAB_TOKEN`, in the container's
-  global git config (never in a repo's `.git/config`), and the identity `Claude` / `claude@shibui.finance`.
+- **R4** Git gets credentials for github.com and gitlab.com from `GITHUB_TOKEN` and `GITLAB_TOKEN` in its environment,
+  through credential helpers (D32). The worker writes these entries to the container's global git config (never to a
+  repo's `.git/config`), in this order, each with `git config --global --replace-all`, so a second run leaves one value
+  of each:
+  1. `credential.helper` empty;
+  2. `credential.https://github.com.helper` =
+     `!f() { echo username=x-access-token; echo "password=$GITHUB_TOKEN"; }; f`;
+  3. `credential.https://gitlab.com.helper` =
+     `!f() { echo username=oauth2; echo "password=$GITLAB_TOKEN"; }; f`;
+  4. `url.https://github.com/.insteadOf` = `git@github.com:`;
+  5. `user.name` = `Claude`;
+  6. `user.email` = `claude@shibui.finance`.
+
+  The global config holds no token. A failing command's output is redacted (R19), and the worker exits with 3 (R2).
 - **R5** The worker takes one message from `factory.jobs.<pool>`. An empty queue: it exits with 0.
 - **R6** A message that doesn't validate as a job spec is rejected without requeue ([contracts](contracts.md) R8); the
   worker exits with 2.
@@ -263,10 +311,12 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   rev-parse --verify --end-of-options <candidate>^{commit}`; then `git checkout --detach <commit>` and `make init`,
   which downloads its dependencies (D28). Besides the job's repo, only its context repos are cloned, without `make
   init` (R33). A repo the map doesn't hold, a failing clone,
-  a ref that doesn't resolve, or a failing `make init`: `failed` with reason `setup`. A directory already at that path
-  is removed first (the image holds none, R23). M3: a job without credentials (R32) gets a full clone, without
-  `--filter`, since a blob-less clone fetches older file versions from the remote when a diff needs them, and that
-  fetch fails once the credentials are gone (checked Nov 3 2026,
+  a ref that doesn't resolve, or a failing `make init`: `failed` with reason `setup`. Every git command of the setup
+  (this clone, its `rev-parse` and its checkout, R33's clones and push-URL command, R31's clone and `git show`) runs in
+  the setup environment (D18), which holds both tokens (R1), and authenticates through R4's helpers (D32). A directory
+  already at that path is removed first (the image holds none, R23). M3: a job without credentials (R32) gets a full
+  clone, without `--filter`, since a blob-less clone fetches older file versions from the remote when a diff needs
+  them, and that fetch fails once the credentials are gone (checked Nov 3 2026,
   `local_state/factory-design/runs/m3/partial-clone-check/`). D24: after the checkout succeeds, and before R33, R31,
   R10, R32 and `make init`, the worker makes `<clone>/local_state` a plain directory, in its own code and not as a setup
   command. A directory already there (the checkout brought one) is kept as it is; a symlink at the path, even a broken
@@ -357,7 +407,8 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   D10); `failed` carries its `total_cost_usd` when there is one, and the job's session ID when its transcript exists.
   For a resume or a fork, `total_cost_usd` is the session's running total, its earlier runs included; the orchestrator
   computes the job's own cost ([orchestrator](orchestrator.md) R18). The GitHub, GitLab and OAuth tokens are replaced
-  by `***` in `detail`, the warnings, `stderr.log` and `stream.jsonl`, before a text is cut.
+  by `***` in `detail`, the warnings, `stderr.log` and `stream.jsonl`, before a text is cut, and in the uploaded
+  session (R20, D33).
 - **R20** Uploads, after a failure too: the job's own session (`session_id`, or for a `fork` the init event's ID),
   meaning its transcript and its directory when they exist, and never the source session; and the artifacts
   `prompt.md`, `context.json`, `result.json` (the `result` event), `stderr.log` and `stream.jsonl`. `stream.jsonl` is
@@ -367,7 +418,11 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   the others are emptied, before the oldest lines are cut. The transcript isn't the stream (it has no partial deltas and
   no `result` event), so this is what a stream fixture or a debugging session needs. Each upload is tried three times.
   One that still fails becomes a warning on `finished`, or part of `detail` on `failed`; it doesn't turn a finished job
-  into a failed one.
+  into a failed one. Just before each file of the session is uploaded (the transcript, then each file under its
+  directory), the worker redacts it in place (D33): R19's secrets become `***`, through a UTF-8 round trip with
+  `surrogateescape`, and the file is written back only when it changed. A file whose read or write fails isn't
+  uploaded, and `redacting <path>: <error>` becomes a warning on `finished`, or part of `detail` on `failed`, as a
+  failed upload does; the rest of the session is uploaded.
 - **R21** `finished` or `failed` is published persistently with a confirm, retried for up to 5 minutes. Still not
   confirmed: the worker exits with 4; the orchestrator finds the job by its lease, and the uploaded session lets a retry
   resume.
@@ -451,11 +506,12 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   servers the file is as above. The temporary clone is removed. A failure fails the job with `setup`. `context.json`
   (R13) records the commit and the path. Without `workspace`, no file is written.
 - **R32** A job without credentials (D22): when the spec's `tools.credentials` is `false`, the worker makes R9's clone
-  (a full one) and its checkout, and all of R31 (its clone, its `git show`, the file it writes), with the credentials,
-  then removes the credentials R4 wrote from the container's global git config and reads its `url.` keys back (a
-  token still there, or a removal or a read-back that fails, fails the job with `setup`), and only then runs `make
-  init` and the rest of the preparation, whose environment, like Claude Code's (R15, D18), lacks `GITLAB_TOKEN` and
-  `GITHUB_TOKEN`: the branch under review runs its Makefile without them. `context.json` records `credentials: false`.
+  (a full one) and its checkout, R33's context repos, and all of R31 (its clone, its `git show`, the file it writes),
+  with the credentials (R9's setup environment), then runs a guard, `git config --global --list` (a token in its
+  output, or a command that fails, fails the job with `setup`, its detail redacted), and only then runs `make init` and
+  the rest of the preparation, whose environment, like Claude Code's (R15, D18), lacks `GITLAB_TOKEN` and
+  `GITHUB_TOKEN`: the branch under review runs its Makefile without them, and R4's helpers answer an empty password
+  (D32). `context.json` records `credentials: false`.
 
 ### The context repos
 
@@ -557,16 +613,19 @@ Offline, in CI:
 - **A11** (M3) R31 with the fake runner: the shibuihq clone in a temporary directory, `git show` of the commit and path,
   the file's text (the image's file, a blank line, the shared text), the clone removed; R10 accepting that file and
   refusing any other; a failure fails with `setup`; without `workspace`, no clone and no file.
-- **A12** (M3) R32: with `credentials: false`, the clone is full (no `--filter`) and made with the credentials; `make
-  init` and the stub `claude` see neither token in their environment, and the global git config holds no credential when
-  they start; with `workspace` too, R31's file is written before the removal; in a full clone of a test repo whose
-  remote is then removed, `git diff` against an older commit works; with the default, the clone is partial and both
-  tokens stay.
+- **A12** (M3) R32: with `credentials: false`, the clone is full (no `--filter`) and made with the credentials; every
+  git command of R9, R33 and R31 gets both tokens, equal to the configuration's, with and without credentials; `make
+  init` and the stub `claude` see neither token in their environment; with `workspace` too, R31's file is written
+  before the guard, `git config --global --list`, which runs after R31's `git show` and before `make init`; a guard
+  whose answer holds a token, or whose command fails, fails the job with `setup` before `make init`, the token
+  redacted, and against real git the guard passes on R4's config and fails once a token is in it; in a full clone of a
+  test repo whose remote is then removed, `git diff` against an older commit works; with the default, the clone is
+  partial, no guard runs and both tokens stay.
 - **A13** The Dockerfile's text holds no `claude plugin install`, adds no marketplace but D26's two public ones, and
   names no shibui-workflow (R23).
 - **A14** R33 with the fake runner and the stub `claude`, for gamble-infra: each context repo cloned in order at its
   path from the map's URL, `origin/master` resolved in it and that commit checked out, its push-URL command, partial
-  with credentials and full without, all before R31, the removal of the credentials and `make init`; no `make init` and
+  with credentials and full without, all before R31, R32's guard and `make init`; no `make init` and
   no `local_state/` in a context repo, while the job's repo gets both; a failing clone (by URL or path), a `master`
   that resolves to nothing and a failing push-URL command each fail with `setup`, the detail naming the context repo,
   and `claude` doesn't start; the stub's `--settings` JSON holds `additionalDirectories` and the deny rules (R14), its
@@ -579,6 +638,20 @@ Offline, in CI:
   R31 with the fake runner and the stub `claude`: a runtime job with `shibui-finance` gets the workspace file with
   the line, its task's 8 hex digits in it; a gamble2sql job gets it right after the context repos' line; a job without
   servers gets the file as before (A11's and A14's tests, unchanged).
+- **A16** R4, D32, against real git and a temporary global config (`GIT_CONFIG_GLOBAL`): after `configure_git` runs
+  twice, the config holds neither token and one value per key, in R4's order; `git credential fill` for
+  `https://github.com` and `https://gitlab.com` answers `x-access-token` with `GITHUB_TOKEN` and `oauth2` with
+  `GITLAB_TOKEN` when both are in its environment, also past a helper of the system config, and without them its
+  output holds no token and nothing prompts (`GIT_TERMINAL_PROMPT=0`); in a local repo with the remotes
+  `https://github.com/Shibui-Finance/shibuihq.git` and `git@github.com:Shibui-Finance/shibuihq.git`, `git remote -v`
+  with the tokens in its environment shows no token, and the SSH one as `https://github.com/…`. With the fake runner,
+  `configure_git`'s exact commands, and a failing `git config` names no token. The orchestrator's pin command is
+  unchanged ([orchestrator](orchestrator.md) D28).
+- **A17** R20, D33, with the fake S3 and the stub `claude`: a job whose transcript and session-directory files (a text
+  file under `subagents/` and a file with non-UTF-8 bytes) hold each of the three tokens uploads objects that hold
+  none of them, `***` in their place and every other byte unchanged; a file without a secret is uploaded byte-identical
+  and isn't written; a file whose redaction fails isn't uploaded, and its problem is in the final message; a later
+  `resume` job restores the redacted copy; after a fork only the copy is uploaded (A6).
 
 Integration runs with Haiku in Compose, by hand, recorded in the description of !63 (on the host:
 `local_state/factory-design/runs/m1/`):

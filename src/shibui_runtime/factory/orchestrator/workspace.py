@@ -16,13 +16,13 @@ from shibui_runtime.factory.worker.config import redact
 from shibui_runtime.factory.worker.repo import REPO_URLS
 from shibui_runtime.factory.worker.repo import WORKSPACE_REPO
 from shibui_runtime.factory.worker.repo import CmdResult
+from shibui_runtime.factory.worker.repo import credential_helper
 
 PIN_TIMEOUT_S = 30.0  # R39
 BRANCH = 'refs/heads/master'
 TOKEN_VARIABLE = 'GITHUB_TOKEN'  # noqa: S105 (a variable's name)
-# `!` runs the helper in a shell; it answers git's `get` with the token from the environment. The empty helper first
-# drops any helper a git config of HOME would add.
-CREDENTIAL_HELPER = f'!f() {{ echo username=x-access-token; echo "password=${TOKEN_VARIABLE}"; }}; f'
+# The worker's helper function (worker D32). The empty helper first drops any helper a git config of HOME would add.
+CREDENTIAL_HELPER = credential_helper('x-access-token', TOKEN_VARIABLE)
 _LINE = re.compile(rf'^([0-9a-f]{{40}})\t{re.escape(BRANCH)}$', re.MULTILINE)
 TAIL = 500
 
