@@ -1,5 +1,5 @@
 """One job, from the message to the exit code (worker R5 to R22), and from M3 its task's cancel (R30), the workspace
-rules (R31), a job without credentials (R32) and its context repos (R33)."""
+rules (R31), a job without credentials (R32), its context repos (R33) and its MCP servers' line (R34)."""
 
 from __future__ import annotations
 
@@ -203,11 +203,13 @@ class JobRun:
             rules = await write_workspace_rules(
                 self.runner,
                 self.job.workspace,
+                task_id=self.job.task_id,
                 work_root=self.paths.work_root,
                 workspace_file=self.paths.workspace_file,
                 env=setup_env,
                 secrets=self.secrets,
                 context=self.context_repos,
+                mcp_servers=self.job.tools.mcp_servers,  # R34: the spec's, which the render merged (playbooks D43)
             )
         check_no_workspace_rules(path, allowed=rules)  # R10
         if not self.credentials:  # R32: before the repo's code runs

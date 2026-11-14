@@ -1,6 +1,6 @@
-"""The job's repo: the target repos and their context repos from repos.toml (worker R9, R33, D29, D30), git's
-credentials (R4), the clone at the job's ref and its `local_state/` (R9, D24), the context repos' clones (R33), the
-workspace rules (R10, R31), a job without credentials (R32), and the repo's forge (playbooks D32)."""
+"""The job's repo: the target repos, their context repos and their MCP servers from repos.toml (worker R9, R33, R34,
+D29 to D31), git's credentials (R4), the clone at the job's ref and its `local_state/` (R9, D24), the context repos'
+clones (R33), the workspace rules (R10, R31), a job without credentials (R32), and the repo's forge (playbooks D32)."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
+from uuid import UUID
 
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.worker.config import redact
@@ -33,10 +34,11 @@ WORKSPACE_FILE = Path('/home/richter/factory/workspace.md')
 WORKSPACE_REPO = 'shibuihq'  # where the shared rules file lives (orchestrator R39)
 
 
-def load_repos(text: str) -> tuple[dict[str, str], dict[str, tuple[str, ...]]]:
-    """R9, R33, D29, D30: each repo's URL and its context repos from repos.toml's text, in the file's order, `()` for a
-    table without `context`. A context entry that is no repo of the file, or that names its own repo, raises ValueError;
-    the rest isn't checked here: the tests check the file that ships, and a missing or broken one fails at import."""
+def load_repos(text: str) -> tuple[dict[str, str], dict[str, tuple[str, ...]], dict[str, tuple[str, ...]]]:
+    """R9, R33, R34, D29 to D31: each repo's URL, its context repos and its MCP servers from repos.toml's text, in the
+    file's order, `()` for a table without `context` or `mcp_servers`. A context entry that is no repo of the file, or
+    that names its own repo, raises ValueError; the rest isn't checked here (an MCP server's name neither: the catalog
+    is the image's file, D31): the tests check the file that ships, and a missing or broken one fails at import."""
     tables = tomllib.loads(text)['repos']
     for name, table in tables.items():
         for entry in table.get('context', ()):
@@ -48,11 +50,15 @@ def load_repos(text: str) -> tuple[dict[str, str], dict[str, tuple[str, ...]]]:
                 )
     urls = {name: table['url'] for name, table in tables.items()}
     context = {name: tuple(table.get('context', ())) for name, table in tables.items()}
-    return urls, context
+    mcp_servers = {name: tuple(table.get('mcp_servers', ())) for name, table in tables.items()}
+    return urls, context, mcp_servers
 
 
-# The repos a job can target and each one's context repos, loaded from repos.toml (R9, R33, D29, D30)
-REPO_URLS, REPO_CONTEXT = load_repos(resources.files('shibui_runtime.factory').joinpath('repos.toml').read_text())
+# The repos a job can target, each one's context repos and its MCP servers, loaded from repos.toml (R9, R33, R34, D29 to
+# D31); the render reads REPO_MCP_SERVERS (playbooks D43), the worker only the spec's servers (R14)
+REPO_URLS, REPO_CONTEXT, REPO_MCP_SERVERS = load_repos(
+    resources.files('shibui_runtime.factory').joinpath('repos.toml').read_text()
+)
 
 Forge = Literal['github', 'gitlab']
 # The forge of a repo, by its URL's host (playbooks D32): a new repo needs only its table in repos.toml.
@@ -324,19 +330,34 @@ def context_line(context: Sequence[str], work_root: Path = WORK_ROOT) -> str:
     )
 
 
+def mcp_line(servers: Sequence[str], task_id: UUID) -> str:
+    """R31, R34, D31: the workspace file's line naming the job's MCP servers and the `user_prompt` prefix, for a tool
+    that takes one, with the task's 8 hex digits, with its newline; empty without servers."""
+    if not servers:
+        return ''
+    names = ', '.join(f'`{name}`' for name in servers)
+    return (
+        f'- **MCP servers.** This job has {names}. Start every `user_prompt` you pass to a tool of theirs with `factory'
+        f" {str(task_id)[:8]}: `, so the server's logs tell the factory's queries apart.\n"
+    )
+
+
 async def write_workspace_rules(
     run: Runner,
     workspace: c.Workspace,
     *,
+    task_id: UUID,
     work_root: Path = WORK_ROOT,
     workspace_file: Path = WORKSPACE_FILE,
     env: Mapping[str, str] | None = None,
     secrets: tuple[str, ...] = (),
     context: Sequence[str] = (),
+    mcp_servers: Sequence[str] = (),
 ) -> Path:
     """R31: `<work root>/CLAUDE.md` from the image's workspace file, with one line naming the job's `context` repos
-    when it has any (R33), a blank line, and the shared rules file of shibuihq at the task's pinned commit, read from a
-    partial clone in a new temporary directory outside the work root, which is removed. Returns the file written."""
+    when it has any (R33), then one naming its `mcp_servers` when it has any (R34, D31), a blank line, and the shared
+    rules file of shibuihq at the task's pinned commit, read from a partial clone in a new temporary directory outside
+    the work root, which is removed. Returns the file written."""
     try:
         own = workspace_file.read_text()
     except OSError as e:
@@ -355,7 +376,8 @@ async def write_workspace_rules(
             raise SetupError(f'the workspace rules: {describe_failure(show, result, secrets)}')
         target = work_root / 'CLAUDE.md'
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(f'{own.rstrip()}\n{context_line(context, work_root)}\n{result.stdout}')
+        lines = context_line(context, work_root) + mcp_line(mcp_servers, task_id)
+        target.write_text(f'{own.rstrip()}\n{lines}\n{result.stdout}')
         return target
     finally:
         shutil.rmtree(scratch, ignore_errors=True)

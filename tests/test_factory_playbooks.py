@@ -1,6 +1,6 @@
-"""The playbooks (docs/specs/playbooks.md A1 to A6): every playbook in `playbooks/` loads, each check of R5 refuses a
-playbook built in a temporary directory, rendering (R7 to R9) gives the job specs software-change's loop needs, and
-the version (R6) follows the files."""
+"""The playbooks (docs/specs/playbooks.md A1 to A8): every playbook in `playbooks/` loads, each check of R5 refuses a
+playbook built in a temporary directory, rendering (R7 to R9) gives the job specs software-change's loop needs, with
+the repo's MCP servers (D43), and the version (R6) follows the files."""
 
 from __future__ import annotations
 
@@ -602,6 +602,56 @@ def test_the_job_spec_carries_the_pin_and_the_templates_fields(tmp_path: Path) -
     assert spec.tools == c.ToolPolicy(disallowed_tools=('Edit',), allowed_tools=('Bash(ls *)',), credentials=False)
     assert spec.result_schema == book.templates['one'].schema
     assert History(book).render('one').spec.workspace is None
+
+
+# --- A8: the repo's MCP servers (D43, R8; worker R34, D31) ---
+
+
+def test_a_data_repos_job_gets_its_mcp_servers_after_the_templates(books: dict[str, Playbook]) -> None:
+    """A8, D43, R8: a gamble2sql job, of a playbook template and of the `job` playbook's task template."""
+    history = sc(books, repo='gamble2sql')
+    history.add('shape')
+    history.add('plan')
+    own = books['software-change'].templates['implement'].tools
+    assert own is not None
+    assert history.render('implement').spec.tools == own.model_copy(
+        update={'allowed_tools': ('Bash', 'mcp__shibui-finance'), 'mcp_servers': ('shibui-finance',)}
+    )
+    tools = {'allowed_tools': ['Read'], 'disallowed_tools': ['Edit'], 'mcp_servers': ['other']}
+    job = History(books['job'], repo='gamble2sql', template={**TEMPLATE, 'repo': 'gamble2sql', 'tools': tools})
+    assert job.render('job').spec.tools == c.ToolPolicy(
+        allowed_tools=('Read', 'mcp__shibui-finance'),
+        disallowed_tools=('Edit',),
+        mcp_servers=('other', 'shibui-finance'),
+    )
+
+
+@pytest.mark.parametrize('repo', ['runtime', 'gamble-infra', 'shibui-workflow', 'caddy-jsonrpc-matcher'])
+def test_a_job_of_a_repo_without_servers_keeps_its_templates_tools(books: dict[str, Playbook], repo: str) -> None:
+    """A8, D43: a repo without `mcp_servers` (worker R34), of a playbook template and of a task template."""
+    history = sc(books, repo=repo)
+    history.add('shape')
+    history.add('plan')
+    assert history.render('implement').spec.tools == books['software-change'].templates['implement'].tools
+    tools = {'allowed_tools': ['Read'], 'mcp_servers': ['shibui-finance']}
+    job = History(books['job'], repo=repo, template={**TEMPLATE, 'repo': repo, 'tools': tools})
+    assert job.render('job').spec.tools == c.ToolPolicy(allowed_tools=('Read',), mcp_servers=('shibui-finance',))
+
+
+def test_a_template_that_names_the_server_gets_it_once(books: dict[str, Playbook], tmp_path: Path) -> None:
+    """A8, D43: a playbook template that names the server and allows its rule, and a task template that names only
+    the server, each rendered for gamble2sql."""
+    book = context_playbook(
+        tmp_path, 'x', tools="{mcp_servers: [shibui-finance], allowed_tools: ['mcp__shibui-finance', Bash]}"
+    )
+    assert History(book, repo='gamble2sql').render('one').spec.tools == c.ToolPolicy(
+        allowed_tools=('mcp__shibui-finance', 'Bash'), mcp_servers=('shibui-finance',)
+    )
+    tools = {'allowed_tools': ['Read'], 'mcp_servers': ['shibui-finance']}
+    job = History(books['job'], repo='gamble2sql', template={**TEMPLATE, 'repo': 'gamble2sql', 'tools': tools})
+    assert job.render('job').spec.tools == c.ToolPolicy(
+        allowed_tools=('Read', 'mcp__shibui-finance'), mcp_servers=('shibui-finance',)
+    )
 
 
 def test_a_ref_that_renders_invalid_is_refused(tmp_path: Path) -> None:

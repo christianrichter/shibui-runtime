@@ -1,4 +1,5 @@
-"""Worker A14: the context repos (R33, D30), with the fake runner and the stub `claude`."""
+"""Worker A14: the context repos (R33, D30), and A15: the MCP servers' line in the workspace file (R31, R34, D31),
+with the fake runner and the stub `claude`."""
 
 from __future__ import annotations
 
@@ -177,6 +178,48 @@ async def test_the_workspace_file_names_the_context_repos(tmp_path: Path) -> Non
         "Read their code, docs and history; don't change them: edits there are denied and they have no push URL."
     )
     assert (w / 'CLAUDE.md').read_text() == WORKSPACE_TEXT.rstrip() + '\n' + line + '\n\n' + SHARED
+
+
+# --- A15: the MCP servers' line (R31, R34, D31) ---
+
+CATALOG = {'shibui-finance': {'type': 'http', 'url': 'https://mcp.shibui.finance/mcp'}}
+
+
+def mcp_line(task_id: str) -> str:
+    return (
+        '- **MCP servers.** This job has `shibui-finance`. Start every `user_prompt` you pass to a tool of theirs with '
+        f"`factory {task_id[:8]}: `, so the server's logs tell the factory's queries apart."
+    )
+
+
+async def test_the_workspace_file_names_the_mcp_servers(tmp_path: Path) -> None:
+    """A15, R31, R34: a runtime job (no context repos) with `shibui-finance`."""
+    spec = workspace_spec(tools={'mcp_servers': ['shibui-finance'], 'allowed_tools': ['mcp__shibui-finance']})
+    runner = FakeRunner(files={f'{SHA}:rules/SHARED.md': SHARED})
+    code, _, _, _ = await run(
+        tmp_path, spec, runner=runner, catalog=CATALOG, lines=success(spec['session']['session_id'])
+    )
+    assert code == EXIT_FINISHED
+    text = (work(tmp_path) / 'CLAUDE.md').read_text()
+    assert text == WORKSPACE_TEXT.rstrip() + '\n' + mcp_line(spec['task_id']) + '\n\n' + SHARED
+
+
+async def test_the_mcp_line_follows_the_context_line(tmp_path: Path) -> None:
+    """A15, R31, R33, R34: a gamble2sql job, whose context repo is gamble."""
+    spec = workspace_spec(repo='gamble2sql', tools={'mcp_servers': ['shibui-finance']})
+    runner = FakeRunner(files={f'{SHA}:rules/SHARED.md': SHARED})
+    code, _, _, _ = await run(
+        tmp_path, spec, runner=runner, catalog=CATALOG, lines=success(spec['session']['session_id'])
+    )
+    assert code == EXIT_FINISHED
+    w = work(tmp_path)
+    context = (
+        "- **Context repos, read-only.** Beside the repo, at master's commit when the job started: "
+        f"`gamble` (`{w}/gamble`). Read their code, docs and history; don't change them: edits there are denied and "
+        'they have no push URL.'
+    )
+    expected = WORKSPACE_TEXT.rstrip() + '\n' + context + '\n' + mcp_line(spec['task_id']) + '\n\n' + SHARED
+    assert (w / 'CLAUDE.md').read_text() == expected
 
 
 async def test_a_job_without_context_runs_as_before(tmp_path: Path) -> None:

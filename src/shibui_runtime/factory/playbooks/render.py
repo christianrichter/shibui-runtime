@@ -2,7 +2,8 @@
 
 The context is the task, its messages and its earlier jobs as the store holds them (R7); the decision adds the
 template's `params`, a fork's `source_job` and the router's `notes`, which reach the prompt only in the section code
-appends (D2, R8). A rendering error is the decision's verdict (orchestrator R33's `render`).
+appends (D2, R8). Every job of a repo gets the repo's MCP servers in its tools (D43). A rendering error is the
+decision's verdict (orchestrator R33's `render`).
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ from shibui_runtime.factory.store.base import JobRow
 from shibui_runtime.factory.store.base import MessageRow
 from shibui_runtime.factory.store.base import TaskRow
 from shibui_runtime.factory.template import JobTemplate
+from shibui_runtime.factory.worker.repo import REPO_MCP_SERVERS
 from shibui_runtime.factory.worker.repo import WORK_ROOT
 from shibui_runtime.factory.worker.repo import ForgeError
 from shibui_runtime.factory.worker.repo import forge
@@ -221,6 +223,19 @@ def budget(template_budget: float | None, playbook: Playbook, task: TaskRow) -> 
     return value
 
 
+def with_repo_servers(tools: dict[str, Any], servers: Sequence[str]) -> dict[str, Any]:
+    """D43, R8 (worker R34, D31): the template's `mcp_servers` followed by the repo's that aren't there yet, and its
+    `allowed_tools` followed by `mcp__<name>` for each of them not there yet; nothing else changes."""
+    mcp_servers = list(tools.get('mcp_servers', ()))
+    allowed = list(tools.get('allowed_tools', ()))
+    for name in servers:
+        if name not in mcp_servers:
+            mcp_servers.append(name)
+        if f'mcp__{name}' not in allowed:
+            allowed.append(f'mcp__{name}')
+    return {**tools, 'mcp_servers': mcp_servers, 'allowed_tools': allowed}
+
+
 def render_job(
     playbook: Playbook,
     template_name: str,
@@ -288,6 +303,7 @@ def render_job(
         }
         template_budget = template.limits.max_budget_usd
     fields['repo'] = task.repo
+    fields['tools'] = with_repo_servers(fields['tools'], REPO_MCP_SERVERS.get(task.repo, ()))  # D43
     fields['limits'] = {**fields['limits'], 'max_budget_usd': budget(template_budget, playbook, task)}
     try:
         spec = c.ClaudeJob.model_validate(
