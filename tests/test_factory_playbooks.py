@@ -2879,7 +2879,8 @@ PLAN_DESIGN = (
     'Write `summary`: the plan for Christian to approve, in prose. It opens with the design: the simplest design that '
     'meets the spec; the more elaborate alternatives it rejects, each with a reason; and a rough size (the files '
     "touched, the lines added and removed, roughly). Then the steps in a few lines each, what it doesn't do, the "
-    'risks; your questions last.'
+    'risks. It ends with your questions written out in full, each as it stands in `questions`, or says that there are '
+    'none; never a pointer to them elsewhere ("listed below", "see `questions`").'
 )
 IMPLEMENT_STEP_2 = (
     'Implement each step of the plan, with its tests. Keep to the spec and build the least that meets it (the '
@@ -2893,8 +2894,9 @@ FIX_STEP_1 = (
 
 @pytest.mark.parametrize('repo', ['runtime', 'shibuihq'])
 def test_plan_implement_and_fix_point_to_the_rule(books: dict[str, Playbook], repo: str) -> None:
-    """D38, D39: plan's step 2 and its design in step 3, implement's step 2 and fix's step 1, new and resumed (and
-    fix with a review and without), each point to the workspace file's rule once; the old sentence is gone."""
+    """D38: plan's step 2, implement's step 2 and fix's step 1, new and resumed (and fix with a review and without),
+    each point to the workspace file's rule once, and implement's and fix's old sentences are gone. D39, D44: plan's
+    step 3, new and resumed, is `PLAN_DESIGN`, once."""
     cases = prompt_cases(books, repo)
     for name in ('plan-new', 'plan-resumed'):
         prompt = cases[f'software-change/{name}'].split(REFERENCE)[0]

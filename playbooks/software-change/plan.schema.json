@@ -1,7 +1,7 @@
 {
   "type": "object",
   "properties": {
-    "summary": {"type": "string", "description": "The plan for Christian to approve, in prose (Markdown), the questions last."},
+    "summary": {"type": "string", "description": "The plan for Christian to approve, in prose (Markdown), ending with the questions written out in full as in `questions`, or saying there are none."},
     "steps": {
       "type": "array",
       "minItems": 1,
