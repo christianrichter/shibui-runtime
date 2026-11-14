@@ -629,9 +629,10 @@ The orchestrator's code knows none of them.
 
   The order is kept and nothing stands twice: a template that already names the server, or already allows its rule,
   has it once. `disallowed_tools` and the rest of `tools` stay as the template has them, and a repo without servers
-  renders as before. The job message, `srt show` and `srt replay` show the servers; a retry copies the stored spec
-  ([orchestrator](orchestrator.md) R29), so it keeps them. The templates and the API's check of a task's job template
-  ([api](api.md) R5) don't change.
+  renders as before. The job message carries the servers, and the store keeps it (`jobs.spec`); a retry copies that
+  spec ([orchestrator](orchestrator.md) R29), so it keeps them. `srt show`, the API's `GET /tasks/{id}` ([api](api.md)
+  R8) and `srt replay` show no job's `tools`, so only the store shows the merge (seen on x500, Nov 14 2026). The
+  templates and the API's check of a task's job template ([api](api.md) R5) don't change.
 
 ## Requirements
 
