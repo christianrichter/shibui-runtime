@@ -42,7 +42,8 @@ the factory into a task.
 - **Run `make check` before pushing:** a push runs it as the CI `test` job ("CI"). Check the branch's pipeline is green
   before asking for a merge (`glab api 'projects/stock2market%2Fruntime/pipelines?ref=<branch>' | cat`); GitLab merges
   only on a green pipeline. Keep the suite free of RabbitMQ, S3 and the network: the tests use the fakes in
-  `tests/factory_fakes.py` (a stub `claude`, a broker, S3, git).
+  `tests/factory_fakes.py` (a stub `claude`, a broker, S3, git). The Postgres side runs only against CI's service, or
+  by hand, through `tests/factory_pg.py`.
 - **Submit** with `/shibui-workflow:submit`. GitLab squashes with the template `fix: %{title}`, so MR titles are plain
   imperatives without a `fix:`/`feat:` prefix (a prefixed title gives `fix: feat: ...`, as in 8d71718).
 - **Specs.** `docs/specs/README.md` holds the rules: one home per fact, requirements cited by number in code, tests and
@@ -129,8 +130,9 @@ builder image `disco-builder` (the `default: image`, with uv, a Python 3.12, Doc
 kustomize):
 
 - **`test`**, on every pipeline: `make check`, which runs `uv lock --check` first (`uv sync` and `uv run` would rewrite
-  a stale lock). Its JUnit and coverage reports show in the pipeline and the MR. A failing `test` stops the pipeline,
-  and the project merges an MR only on a green pipeline.
+  a stale lock), with a `postgres:16` service, so the Postgres side runs, and fails instead of skipping without its URL
+  (store I2). Its JUnit and coverage reports show in the pipeline and the MR. A failing `test` stops the pipeline, and
+  the project merges an MR only on a green pipeline.
 - **`build`** (`make build`, on x500, every pipeline: a branch builds and pushes nothing) and **`upload`** (master
   only: `:<commit>` to registry.matheplus.ninja); **`version`** (manual, master) tags the next semver with go-semrel
   (the squash template's `fix:` gives a patch), and the tag's pipeline pushes to ECR. The registries:
@@ -190,8 +192,8 @@ kubectl --context microk8s -n factory get pods        # x500's workloads and its
   exported token would be in the environment of every Claude Code session started from that shell.
 - The record is Postgres (127.0.0.1:5433, on x500 through `kubectl --context microk8s -n factory port-forward
   svc/postgres 5433:5432`, k8s R15; database and user `factory`, the password `docker/.env`'s
-  `FACTORY_POSTGRES_PASSWORD`, store R23); the store suite runs against a database of its own, its URL built from
-  `docker/.env` by the shell (store I2):
+  `FACTORY_POSTGRES_PASSWORD`, store R23); the store suite runs against a database of its own, in CI on every pipeline;
+  for a run by hand against x500's Postgres, its URL is built from `docker/.env` by the shell (store I2):
   `(. docker/.env; FACTORY_TEST_DATABASE_URL=postgresql://factory:$FACTORY_POSTGRES_PASSWORD@127.0.0.1:5433/factory_test uv run pytest …)`.
 
 ## Docker

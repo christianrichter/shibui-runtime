@@ -744,8 +744,8 @@ against the in-memory record in CI and against Postgres in I1.
 Integration runs, by an interactive session on the host: a job has no `.env.linear`, no Funnel and no Linear app. On a
 test issue, recorded in the last MR's description. GAM-203's three acceptance lines are I2, I3 and I4:
 
-- **I1** The record's suite against Postgres (`FACTORY_TEST_DATABASE_URL`, as [store](store.md) I2); migrations 0004 and
-  0005 on the factory's own volume, after a `pg_dump`.
+- **I1** The record's suite against Postgres (`FACTORY_TEST_DATABASE_URL`) runs in CI, as [store](store.md) I2;
+  migrations 0004 and 0005 on the factory's own volume, after a `pg_dump`, stay with this interactive session.
 - **I2** One task, retries included: a delivery that fails (the service stopped for over a minute) and Linear's retry,
   with the sweep in between: exactly one task, one first `thought`.
 - **I3** A whole task: delegation, a `repo:` label and without one (the buttons), shape's questions answered in the

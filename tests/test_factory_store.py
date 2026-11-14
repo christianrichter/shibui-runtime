@@ -24,6 +24,7 @@ from shibui_runtime.factory.store.migrate import MigrationError
 from shibui_runtime.factory.store.migrate import migrate
 from shibui_runtime.factory.store.migrate import package_migrations
 from shibui_runtime.factory.store.migrate import wait_for
+from tests.factory_pg import database_url
 from tests.factory_pg import postgres_store
 from tests.factory_rows import I2_JOBS
 from tests.factory_rows import I2_OWN
@@ -377,6 +378,24 @@ async def store(request: pytest.FixtureRequest) -> AsyncIterator[Store]:
         return
     async with postgres_store() as pg:
         yield pg
+
+
+@pytest.mark.parametrize('ci', ['true', '1'])
+def test_the_postgres_side_fails_in_ci_without_its_url(monkeypatch: pytest.MonkeyPatch, ci: str) -> None:
+    """store I2. A skip in the failure's place fails this test instead of skipping it."""
+    monkeypatch.delenv('FACTORY_TEST_DATABASE_URL', raising=False)
+    monkeypatch.setenv('CI', ci)
+    with pytest.raises((pytest.fail.Exception, pytest.skip.Exception), match='FACTORY_TEST_DATABASE_URL') as raised:
+        database_url()
+    assert raised.type is pytest.fail.Exception
+
+
+def test_the_postgres_side_is_skipped_outside_ci_without_its_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    """store I2."""
+    monkeypatch.delenv('FACTORY_TEST_DATABASE_URL', raising=False)
+    monkeypatch.delenv('CI', raising=False)
+    with pytest.raises(pytest.skip.Exception):
+        database_url()
 
 
 async def add_task(store: Store, at: datetime = T0, **fields: Any) -> UUID:

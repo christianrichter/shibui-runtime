@@ -84,8 +84,9 @@ On tp2's running factory, which had neither Postgres's password nor the token (M
 4. `uv tool install --editable .`, so that `srt` finds the checkout's `docker/.env` ([specs/clients.md](specs/clients.md)
    R1).
 
-No command here prints a value or reads one back to check it. The suites' database (`factory_test`,
-[specs/store.md](specs/store.md) I2) takes the same login, so its URL is built from `docker/.env` by the shell:
+No command here prints a value or reads one back to check it. By hand, against x500's Postgres, the suites' database
+(`factory_test`, [specs/store.md](specs/store.md) I2) takes the same login, so its URL is built from `docker/.env` by
+the shell:
 
 ```bash
 (. docker/.env; FACTORY_TEST_DATABASE_URL=postgresql://factory:$FACTORY_POSTGRES_PASSWORD@127.0.0.1:5433/factory_test uv run pytest …)
@@ -378,9 +379,10 @@ back", above).
   why so soon was not checked. Afterwards the pod keeps only its creation and start times, `.metadata.creationTimestamp`
   and `.status.containerStatuses[0].state.running.startedAt`, the two k8s O6 is measured with, and a worker's pod keeps
   them only until the starter deletes its Job, and the pod with it (starter R16).
-- The suites' Postgres side (store I2, linear I1, k8s R15): `kubectl --context microk8s -n factory port-forward
-  svc/postgres 5433:5432`, then the `FACTORY_TEST_DATABASE_URL` command of "Environment variables", which builds the URL
-  from `docker/.env`; the suites refuse every database but `factory_test`.
+- The suites' Postgres side (store I2, linear I1, k8s R15), by hand; CI runs it on every pipeline: `kubectl --context
+  microk8s -n factory port-forward svc/postgres 5433:5432`, then the `FACTORY_TEST_DATABASE_URL` command of
+  "Environment variables", which builds the URL from `docker/.env`; the suites refuse every database but
+  `factory_test`.
 - A backup, by hand, when Christian wants one (R16, D4); a deploy doesn't wait for one:
 
   ```bash
@@ -413,6 +415,10 @@ is installed system-wide with `uv pip install --system`. The build reads no secr
 `make init` downloads its dependencies (worker D28).
 
 ## CI and releases
+
+CI's `test` job (`make check`) runs with a `postgres:16` service, its login CI-only and written in `.gitlab-ci.yml`, so
+the store's and the Linear record's suites run against Postgres on every pipeline ([specs/store.md](specs/store.md)
+I2).
 
 CI's `build` job (`make build`) builds the image on x500's Docker, the group runner, on every pipeline. A branch builds
 the image, to show it builds, and pushes nothing. A master pipeline's `upload` pushes `stock2market/runtime:<commit>`

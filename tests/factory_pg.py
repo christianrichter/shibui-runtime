@@ -1,10 +1,10 @@
 """The Postgres side of the record's suites: the store's (store A3, I2) and the Linear adapter's (linear A9, I1).
 
-A database of their own on Compose's server, `factory_test`, which the first test to need it drops and creates once per
-run and migrates with the runner, named by `FACTORY_TEST_DATABASE_URL`. Without it that side is skipped, so CI stays
-offline; a URL that names any other database fails, so the factory's own is never touched. Each test works on one
-connection, in a transaction rolled back at its end, so no test sees another's rows. Nothing here is named `test_*`, so
-pytest collects none of it where it is imported."""
+A database of their own, `factory_test`, which the first test to need it drops and creates once per run and migrates
+with the runner, named by `FACTORY_TEST_DATABASE_URL`: on CI's `postgres:16` service, or by hand on x500's Postgres.
+Without it that side fails in CI (`CI` set) and is skipped elsewhere; a URL that names any other database fails, so the
+factory's own is never touched. Each test works on one connection, in a transaction rolled back at its end, so no test
+sees another's rows. Nothing here is named `test_*`, so pytest collects none of it where it is imported."""
 
 from __future__ import annotations
 
@@ -51,10 +51,13 @@ async def _prepare_test_database(url: str) -> None:
 
 
 def database_url() -> str:
-    """`FACTORY_TEST_DATABASE_URL`; the test skipped without it, failed when it names another database (store I2)."""
+    """`FACTORY_TEST_DATABASE_URL`; without it the test fails in CI and is skipped elsewhere, and it fails when the URL
+    names another database (store I2)."""
     url = os.environ.get('FACTORY_TEST_DATABASE_URL')
     if not url:
-        pytest.skip('FACTORY_TEST_DATABASE_URL is not set: the Postgres side of the suite runs by hand (store I2)')
+        if os.environ.get('CI'):
+            pytest.fail('FACTORY_TEST_DATABASE_URL is not set: CI runs the Postgres side of the suite (store I2)')
+        pytest.skip('FACTORY_TEST_DATABASE_URL is not set: the Postgres side runs in CI, or by hand with it (store I2)')
     if urlsplit(url).path.strip('/') != TEST_DATABASE:
         pytest.fail(f'FACTORY_TEST_DATABASE_URL must name the database {TEST_DATABASE}, never the factory own')
     return url
