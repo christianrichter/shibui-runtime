@@ -21,8 +21,8 @@ user_field: summary
 {#- playbooks R16, R17, D24, D27 to D29: plan. A new session gets the spec and the earlier plan. A session resumed
     after a reply (D18) gets Christian's reply first, and last the spec and the plan it revises, for a session that
     doesn't hold them: a lost resumed plan's retry runs this prompt in a new session (orchestrator R29). The branch
-    (D29) and the tools line stand under "The steps", which both share, and so do D38's pointer (step 2) and D39's
-    design (step 3). -#}
+    (D29) and the tools line stand under "The steps", which both share, and so do D38's pointer (step 2), D39's design
+    and D44's questions (step 3). -#}
 {%- set resumed = jobs | selectattr('reported_session_id', 'equalto', job.session_id) | list | length > 0 -%}
 {%- set plans = jobs | selectattr('template', 'equalto', 'plan') | selectattr('state', 'equalto', 'finished') | list -%}
 {%- if resumed -%}
@@ -87,8 +87,9 @@ pattern.
    that shows it works). No step may need a decision the spec leaves open.
 3. Write `summary`: the plan for Christian to approve, in prose. It opens with the design: the simplest design that
    meets the spec; the more elaborate alternatives it rejects, each with a reason; and a rough size (the files
-   touched, the lines added and removed, roughly). Then the steps in a few lines each, what it doesn't do, the risks;
-   your questions last.
+   touched, the lines added and removed, roughly). Then the steps in a few lines each, what it doesn't do, the risks.
+   It ends with your questions written out in full, each as it stands in `questions`, or says that there are none;
+   never a pointer to them elsewhere ("listed below", "see `questions`").
 4. List in `questions` what you need answered before the implementation; leave it empty when nothing is open.
 {%- if resumed %}
 

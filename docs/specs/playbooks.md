@@ -561,10 +561,10 @@ The orchestrator's code knows none of them.
 - **D39** The plan names its design, so that Christian sees it where changing it costs least (Christian, Nov 11 2026;
   the form proposed with GAM-253's spec; Christian, Nov 11 2026). plan's step 3 says that `summary` opens with the
   design: the simplest design that meets the spec; the more elaborate alternatives it rejects, each with a reason;
-  and a rough size (the files touched, the lines added and removed, roughly). The steps, what it doesn't do, the risks
-  and the questions follow, as before. The step stands in "The steps", which the new and resumed prompts share, so a
-  revised plan returns its design again. No schema field: `plan.schema.json` stays as it is, and implement's prompt
-  without the plan's session, which renders `summary`, receives the design.
+  and a rough size (the files touched, the lines added and removed, roughly). The steps, what it doesn't do and the
+  risks follow, and the questions close it (D44). The step stands in "The steps", which the new and resumed prompts
+  share, so a revised plan returns its design again. No new schema field: D39 adds none to `plan.schema.json`, and
+  implement's prompt without the plan's session, which renders `summary`, receives the design.
 - **D40** A fix doesn't patch again what the previous round patched for the same concern (Christian, Nov 11 2026: the
   trigger is the same concern in two consecutive rounds; the mechanics proposed with GAM-253's spec; Christian, Nov 11
   2026). Found in task 968b6cf0, whose fix rounds hid kubectl's values in its errors, then their encodings, then built
@@ -635,6 +635,21 @@ The orchestrator's code knows none of them.
   spec ([orchestrator](orchestrator.md) R29), so it keeps them. `srt show`, the API's `GET /tasks/{id}` ([api](api.md)
   R8) and `srt replay` show no job's `tools`, so only the store shows the merge (seen on x500, Nov 14 2026). The
   templates and the API's check of a task's job template ([api](api.md) R5) don't change.
+- **D44** A plan's `summary` ends with its questions written out in full, each as it stands in `questions`, or says
+  that there are none, and never points to them elsewhere ("listed below", "see `questions`") (Christian, Nov 14
+  2026, GAM-277). The question Christian sees is the router's, then plan's `summary` word for word (its `user_field`),
+  then the approval line when the router asks for one ([orchestrator](orchestrator.md) D23, R34). "Your questions
+  last" was read two ways: task d6e96551's plan job 1d496e3b wrote its question out, the model; task 99c815ef's plan
+  job 71aaeaa7 wrote "There is one, listed below." and nothing followed, since the question stood at the top.
+  - The order stays (Christian, Nov 14 2026): the router's question first, then the summary, then the approval line.
+    The task tables of `srt tasks` and the TUI ([clients](clients.md) R2, R5) keep showing the router's sentence, and
+    someone reading the chat finds the question again at the end. Showing the question twice is accepted.
+  - Rejected: the job's text first in the orchestrator's `_question`, which would put "## Design" where the task tables
+    show a question; and dropping the questions from the summary, which loses the copy at the end.
+  - Prose only (Christian, Nov 14 2026): plan's step 3, in "The steps" that the new and resumed prompts share, and the
+    `summary` description in `plan.schema.json` say it; step 4 (`questions`) stays. The orchestrator, the router's
+    prose, the Linear adapter, the clients and implement's prompt, which renders `summary`, don't change, and no code
+    checks the summary's text.
 
 ## Requirements
 
@@ -875,9 +890,10 @@ The orchestrator's code knows none of them.
     failed, its `failure_reason` and to finish the plan; then, both, read the repo; the steps, each with its files,
     its tests and its proof, for the simplest design that meets the spec, with the pointer to the workspace file's
     rule (D38); `summary` is the plan for Christian to approve, in prose, opening with the design, the alternatives it
-    rejects and a rough size (D39), with the questions last. A resumed prompt ends with a reference section, its
-    heading saying it is for a session that doesn't already hold them (a retry in a new session): the spec, and the newest finished plan's `summary` and steps (`what`, `files`,
-    `tests`, `proof`), or the spec alone when no plan finished.
+    rejects and a rough size (D39), and ending with the questions written out in full, or saying that there are none
+    (D44). A resumed prompt ends with a reference section, its heading saying it is for a session that doesn't already
+    hold them (a retry in a new session): the spec, and the newest finished plan's `summary` and steps (`what`,
+    `files`, `tests`, `proof`), or the spec alone when no plan finished.
   - `implement`: the spec and the plan (resumed); a branch `factory/{{ task.short }}` from the task's ref, or, when
     `origin/factory/{{ task.short }}` exists (an earlier implement pushed), that branch continued; the code and the
     tests, kept to the spec and the least that meets it, with the pointer to the workspace file's rule (D38), and the
@@ -1194,9 +1210,9 @@ Offline, in CI:
   sorts, each once. Rule 6: `lost` first, then `counts` all 0 to `start_job report` whatever the `extraction`, then
   `start_job fix`; after a fix, `nothing_to_fix` or `prose_only` to `start_job report`; no `wording_only` in the
   prose. report renders a round with a `precision` finding, and an older result without `counts.precision` or
-  `mutations` with 0 precision, its counts line naming the five kinds. D38 to D41: the workspace file holds the
-  rule's title and its three sentences once each ([worker](worker.md) R23's test); plan's rendered prompt, new and
-  resumed, holds the pointer once, in step 2, and the design sentence once, in step 3; implement's, new and resumed,
+  `mutations` with 0 precision, its counts line naming the five kinds. D38 to D41 and D44: the workspace file holds
+  the rule's title and its three sentences once each ([worker](worker.md) R23's test); plan's rendered prompt, new
+  and resumed, holds the pointer once, in step 2, and its whole step 3 once (D39, D44); implement's, new and resumed,
   the pointer once, in step 2, and its old sentence no more; fix's, on its four paths, the pointer once, in step 1.
   `tests/factory_prompts.py`'s second fix round (implement, review, a fix that sorts a `code` and a `test` finding
   `fix` and others `reject` and `leave`, review, then fix) renders, after the sorts, the previous round's fixed

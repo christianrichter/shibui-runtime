@@ -54,7 +54,7 @@ part was built. What was built when is in [HISTORY.md](../HISTORY.md) ("The spec
 | [orchestrator.md](orchestrator.md) | M2, GAM-213; M3 (the router, the guards), GAM-214; M4 (a task's Linear issue); GAM-264 (limits per stint) | implemented, Nov 13 2026 |
 | [starter.md](starter.md) | M2, GAM-213 | implemented, Nov 5 2026 |
 | [clients.md](clients.md) | M2, GAM-213; M3 (playbooks, `srt replay`), GAM-214; M4 (a task's Linear issue); GAM-264 (limits per stint: `srt replay`'s `left`) | implemented, Nov 13 2026 |
-| [playbooks.md](playbooks.md) | M3, GAM-214; M4 (a task's Linear issue); GAM-247 (the review loop's prose stop, test gaps); GAM-253 (build the least that meets the spec); GAM-264 (limits per stint); GAM-270 (the repo's MCP servers in every job) | implemented, Nov 14 2026 |
+| [playbooks.md](playbooks.md) | M3, GAM-214; M4 (a task's Linear issue); GAM-247 (the review loop's prose stop, test gaps); GAM-253 (build the least that meets the spec); GAM-264 (limits per stint); GAM-270 (the repo's MCP servers in every job); GAM-277 (a plan's questions written out in its summary) | implemented, Nov 14 2026 |
 | [linear.md](linear.md) | M4, GAM-203; GAM-265 (a reply to an ended task, `/new`) | implemented, Nov 13 2026 |
 | [k8s.md](k8s.md) | M5, GAM-206; with M5's parts of api.md, clients.md, linear.md, orchestrator.md, starter.md, store.md and worker.md, marked M5 there | implemented, Nov 11 2026 |
 | the 5950x pool | M6 | its Linear issue only, for now |
