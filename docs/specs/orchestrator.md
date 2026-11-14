@@ -147,7 +147,8 @@ M3's decisions:
 - **D28** The pin's credential (R39, R40): `git -c credential.helper= -c credential.helper=<a shell function that
   prints the token from git's environment> ls-remote <url> refs/heads/master`, with `HOME`, `PATH` and `GITHUB_TOKEN` as
   its environment: the token is in no command line, a URL with it never reaches an error, and every error is redacted
-  as well (taken while implementing, by the implementing session, Nov 3 2026).
+  as well (taken while implementing, by the implementing session, Nov 3 2026). The helper's string is built by the
+  function that builds the worker's helpers, [worker](worker.md) D32 (Nov 14 2026).
 - **D29** The decisions due at start (R1, R38) are taken once the consumers run, so a message waiting meanwhile goes in
   between, as in a sweep; no decision due is taken while the sweep is off (R19a), since its leases aren't fresh yet;
   and a reply to a task whose pin failed (R8) is taken whether or not the pin works this time (taken while

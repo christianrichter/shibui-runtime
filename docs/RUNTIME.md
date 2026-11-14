@@ -18,8 +18,8 @@ the checkout's copy on the host (or `FACTORY_ENV_FILE`'s) for the router's token
 
 | Variable | Source | Purpose |
 |---|---|---|
-| `GITHUB_TOKEN` | GitHub PAT | A job: git and `gh` for GitHub (worker R4) |
-| `GITLAB_TOKEN` | GitLab PAT | A job: git and `glab` for GitLab (R4) |
+| `GITHUB_TOKEN` | GitHub PAT | A job: git, through its credential helper, which reads it from the environment, and `gh` for GitHub (worker R4, D32) |
+| `GITLAB_TOKEN` | GitLab PAT | A job: git, through its credential helper, which reads it from the environment, and `glab` for GitLab (worker R4, D32) |
 | `CLAUDE_CODE_OAUTH_TOKEN` | Anthropic | Claude Code auth |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | IAM user `shibui-factory-worker-dev` | The worker's S3 access ([specs/worker.md](specs/worker.md) R28) |
 | `FACTORY_S3_BUCKET` | `shibui-factory-dev` | The factory's bucket (worker R27) |

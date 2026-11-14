@@ -45,12 +45,12 @@ from shibui_runtime.factory.worker.repo import WORK_ROOT
 from shibui_runtime.factory.worker.repo import WORKSPACE_FILE
 from shibui_runtime.factory.worker.repo import Runner
 from shibui_runtime.factory.worker.repo import SetupError
+from shibui_runtime.factory.worker.repo import check_no_git_token
 from shibui_runtime.factory.worker.repo import check_no_workspace_rules
 from shibui_runtime.factory.worker.repo import clone_context_repos
 from shibui_runtime.factory.worker.repo import clone_repo
 from shibui_runtime.factory.worker.repo import create_local_state
 from shibui_runtime.factory.worker.repo import init_repo
-from shibui_runtime.factory.worker.repo import remove_git_credentials
 from shibui_runtime.factory.worker.repo import repo_dir
 from shibui_runtime.factory.worker.repo import write_workspace_rules
 from shibui_runtime.factory.worker.storage import MissingObjectError
@@ -178,7 +178,7 @@ class JobRun:
 
     async def prepare(self) -> Path | None:
         """R9 to R13, R31 to R33. Returns the `--mcp-config` file, if the job names MCP servers."""
-        setup_env = job_env(self.env)  # D18
+        setup_env = job_env(self.env)  # D18; with both tokens, which git's helpers read (R9, D32)
         path, self.context['commit'] = await clone_repo(
             self.runner,
             self.job.repo,
@@ -189,7 +189,7 @@ class JobRun:
             full=not self.credentials,  # R32: a diff later can't fetch the blobs a partial clone lacks
         )
         create_local_state(path)  # D24
-        # R33: with the credentials still there (R32), which the private context repos need
+        # R33: in the setup environment, whose tokens the private context repos need (R9, D32)
         self.context['context'] = await clone_context_repos(
             self.runner,
             self.context_repos,
@@ -199,7 +199,7 @@ class JobRun:
             full=not self.credentials,
         )
         rules = None
-        if self.job.workspace is not None:  # R31, with the credentials still there (R32)
+        if self.job.workspace is not None:  # R31, in the setup environment, with its tokens (R9, D32)
             rules = await write_workspace_rules(
                 self.runner,
                 self.job.workspace,
@@ -212,8 +212,8 @@ class JobRun:
                 mcp_servers=self.job.tools.mcp_servers,  # R34: the spec's, which the render merged (playbooks D43)
             )
         check_no_workspace_rules(path, allowed=rules)  # R10
-        if not self.credentials:  # R32: before the repo's code runs
-            await remove_git_credentials(self.runner, self.config.github_token, self.config.gitlab_token)
+        if not self.credentials:  # R32's guard: before the repo's code runs
+            await check_no_git_token(self.runner, self.config.github_token, self.config.gitlab_token)
         await init_repo(self.runner, path, env=job_env(self.env, credentials=self.credentials), secrets=self.secrets)
         if self.prompt is None:
             assert self.job.prompt_key is not None
@@ -312,7 +312,8 @@ class JobRun:
         return files
 
     async def upload(self) -> tuple[list[str], list[str]]:
-        """R20: the artifacts and the job's own session, never the source of a fork. Returns (keys, problems)."""
+        """R20: the artifacts and the job's own session, its files redacted (D33), never the source of a fork. Returns
+        (keys, problems)."""
         keys, problems = [], []
         try:
             files = self.write_artifacts()
@@ -328,7 +329,7 @@ class JobRun:
                 keys.append(key)
         session_id = self.own_session_id()
         if session_id is not None:
-            problems += await self.storage.upload_session(session_id, self.project_dir)
+            problems += await self.storage.upload_session(session_id, self.project_dir, self.secrets)
         return keys, problems
 
     async def prepare_unless_cancelled(self) -> Path | None:

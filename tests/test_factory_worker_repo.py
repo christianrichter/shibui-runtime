@@ -1,5 +1,6 @@
 """Worker A8 (the ref, against real git), A9 (the partial clone and its `local_state/`, R9, D24), A14 (the context
-lists' loader, R33, D30), A15 (the MCP server lists, R34, D31), R4 (git's credentials), R10 (no workspace rules)."""
+lists' loader, R33, D30), A15 (the MCP server lists, R34, D31), A16 (git's credential helpers, R4, D32), R10 (no
+workspace rules)."""
 
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ from typing import Any
 import pytest
 
 from shibui_runtime.factory import contracts as c
+from shibui_runtime.factory.orchestrator.workspace import CREDENTIAL_HELPER
 from shibui_runtime.factory.worker import repo as repo_module
 from shibui_runtime.factory.worker.repo import REPO_CONTEXT
 from shibui_runtime.factory.worker.repo import REPO_MCP_SERVERS
@@ -23,6 +25,7 @@ from shibui_runtime.factory.worker.repo import Runner
 from shibui_runtime.factory.worker.repo import SetupError
 from shibui_runtime.factory.worker.repo import check_no_workspace_rules
 from shibui_runtime.factory.worker.repo import configure_git
+from shibui_runtime.factory.worker.repo import credential_helper
 from shibui_runtime.factory.worker.repo import describe_failure
 from shibui_runtime.factory.worker.repo import forge
 from shibui_runtime.factory.worker.repo import prepare_repo
@@ -94,6 +97,31 @@ def clone(tmp_path: Path) -> tuple[Path, dict[str, str]]:
 class GitRunner(Runner):
     async def __call__(self, args, *, cwd=None, env=None, timeout_s=60):  # type: ignore[no-untyped-def]
         return await super().__call__(args, cwd=cwd, env=GIT_ENV, timeout_s=timeout_s)
+
+
+class GlobalGit(Runner):
+    """Real git whose global config is the temporary file `config`, whatever environment the caller passes."""
+
+    def __init__(self, config: Path) -> None:
+        self.config = config
+
+    async def __call__(self, args, *, cwd=None, env=None, timeout_s=60):  # type: ignore[no-untyped-def]
+        env = {**GIT_ENV, 'GIT_CONFIG_GLOBAL': str(self.config)}
+        return await super().__call__(args, cwd=cwd, env=env, timeout_s=timeout_s)
+
+
+def git_global(config: Path, cwd: Path, *args: str, stdin: str = '', **env: str) -> subprocess.CompletedProcess[str]:
+    """Real git with the global config `config`, no terminal prompt, and `env` added (the tokens, a system config)."""
+    return subprocess.run(  # noqa: S603 (git from PATH, as the worker runs it)
+        ['git', *args],  # noqa: S607
+        cwd=cwd,
+        env={**GIT_ENV, 'GIT_CONFIG_GLOBAL': str(config), 'GIT_TERMINAL_PROMPT': '0', **env},
+        input=stdin,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
 
 
 async def test_a_branch_a_tag_and_a_commit_resolve(clone: tuple[Path, dict[str, str]]) -> None:
@@ -331,35 +359,103 @@ async def test_an_empty_rules_dir_above_the_repo_is_no_rule(tmp_path: Path) -> N
     await prepare_repo(FakeRunner(), 'runtime', 'master', work_root=tmp_path / 'work')
 
 
-async def test_git_credentials_are_global(tmp_path: Path) -> None:
-    """R4: in the global config, never a repo's .git/config, with the identity Claude."""
+TOKENS = {'GITHUB_TOKEN': 'gh-token-1', 'GITLAB_TOKEN': 'gl-token-2'}  # fakes
+# R4's entries, in its order, written out apart from the code
+R4_ENTRIES = [
+    ('credential.helper', ''),
+    (
+        'credential.https://github.com.helper',
+        '!f() { echo username=x-access-token; echo "password=$GITHUB_TOKEN"; }; f',
+    ),
+    ('credential.https://gitlab.com.helper', '!f() { echo username=oauth2; echo "password=$GITLAB_TOKEN"; }; f'),
+    ('url.https://github.com/.insteadOf', 'git@github.com:'),
+    ('user.name', 'Claude'),
+    ('user.email', 'claude@shibui.finance'),
+]
+
+
+async def test_configure_git_writes_the_helpers_in_order() -> None:
+    """R4, D32, A16."""
     runner = FakeRunner()
-    await configure_git(runner, 'GH', 'GL')
-    commands = runner.commands()
-    assert all(cmd[:3] == ['git', 'config', '--global'] for cmd in commands)
-    assert [cmd[3:] for cmd in commands] == [
-        ['--replace-all', 'url.https://x-access-token:GH@github.com/.insteadOf', 'https://github.com/'],
-        ['--add', 'url.https://x-access-token:GH@github.com/.insteadOf', 'git@github.com:'],
-        ['--replace-all', 'url.https://oauth2:GL@gitlab.com/.insteadOf', 'https://gitlab.com/'],
-        ['--replace-all', 'user.name', 'Claude'],
-        ['--replace-all', 'user.email', 'claude@shibui.finance'],
+    await configure_git(runner, 'gh-secret', 'gl-secret')
+    assert runner.calls == [
+        (['git', 'config', '--global', '--replace-all', key, value], None) for key, value in R4_ENTRIES
     ]
+    assert runner.envs == [None] * len(R4_ENTRIES)
 
 
-async def test_git_config_against_real_git(tmp_path: Path) -> None:
+async def test_the_global_config_holds_no_token_against_real_git(tmp_path: Path) -> None:
+    """R4, D32, A16."""
     config = tmp_path / 'gitconfig'
+    await configure_git(GlobalGit(config), *TOKENS.values())
+    await configure_git(GlobalGit(config), *TOKENS.values())
+    listed = git_global(config, tmp_path, 'config', '--global', '--list')
+    assert listed.returncode == 0, listed.stderr
+    expected = []
+    for key, value in R4_ENTRIES:  # `--list` lowercases a key's last part
+        section, name = key.rsplit('.', 1)
+        expected.append(f'{section}.{name.lower()}={value}')
+    assert listed.stdout.splitlines() == expected
+    for token in TOKENS.values():
+        assert token not in config.read_text()
 
-    class Global(Runner):
-        async def __call__(self, args, *, cwd=None, env=None, timeout_s=60):  # type: ignore[no-untyped-def]
-            return await super().__call__(args, cwd=cwd, env={**GIT_ENV, 'GIT_CONFIG_GLOBAL': str(config)})
 
-    await configure_git(Global(), 'GH', 'GL')
-    await configure_git(Global(), 'GH', 'GL')  # twice: still one value each, two for github
-    text = config.read_text()
-    assert text.count('git@github.com:') == 1
-    assert text.count('insteadOf = https://github.com/') == 1
-    assert 'name = Claude' in text
-    assert 'email = claude@shibui.finance' in text
+SYSTEM_HELPER = '[credential]\n\thelper = "!f() { echo username=system; echo password=from-the-system; }; f"\n'
+
+
+@pytest.mark.parametrize(
+    ('host', 'username', 'variable'),
+    [('github.com', 'x-access-token', 'GITHUB_TOKEN'), ('gitlab.com', 'oauth2', 'GITLAB_TOKEN')],
+)
+async def test_the_helpers_answer_from_the_environment(tmp_path: Path, host: str, username: str, variable: str) -> None:
+    """R4, D32, A16."""
+    config = tmp_path / 'gitconfig'
+    await configure_git(GlobalGit(config), *TOKENS.values())
+    system_file = tmp_path / 'system-gitconfig'
+    system_file.write_text(SYSTEM_HELPER)
+    system = {'GIT_CONFIG_NOSYSTEM': '0', 'GIT_CONFIG_SYSTEM': str(system_file)}
+    request = f'protocol=https\nhost={host}\n\n'
+    # the control: without R4's entries, the system config's helper answers
+    control = git_global(Path('/dev/null'), tmp_path, 'credential', 'fill', stdin=request, **system)
+    assert 'password=from-the-system' in control.stdout.splitlines()
+    for extra in ({}, system):
+        filled = git_global(config, tmp_path, 'credential', 'fill', stdin=request, **TOKENS, **extra)
+        assert filled.returncode == 0, filled.stderr
+        lines = filled.stdout.splitlines()
+        assert f'username={username}' in lines
+        assert f'password={TOKENS[variable]}' in lines
+        assert 'from-the-system' not in filled.stdout
+    without = git_global(config, tmp_path, 'credential', 'fill', stdin=request)
+    assert without.returncode == 0, without.stderr
+    assert 'password=' in without.stdout.splitlines()
+    for token in TOKENS.values():
+        assert token not in without.stdout + without.stderr
+
+
+async def test_git_remote_v_shows_no_token(tmp_path: Path) -> None:
+    """R4, D32, A16: an https remote and an SSH-style one, the tokens in git's environment."""
+    config = tmp_path / 'gitconfig'
+    await configure_git(GlobalGit(config), *TOKENS.values())
+    repo = tmp_path / 'repo'
+    repo.mkdir()
+    git(repo, 'init', '-q')
+    git(repo, 'remote', 'add', 'https', 'https://github.com/Shibui-Finance/shibuihq.git')
+    git(repo, 'remote', 'add', 'ssh', 'git@github.com:Shibui-Finance/shibuihq.git')
+    shown = git_global(config, repo, 'remote', '-v', **TOKENS)
+    assert shown.returncode == 0, shown.stderr
+    assert shown.stdout.splitlines() == [
+        f'{name}\thttps://github.com/Shibui-Finance/shibuihq.git ({use})'
+        for name in ('https', 'ssh')
+        for use in ('fetch', 'push')
+    ]
+    for token in TOKENS.values():
+        assert token not in shown.stdout + shown.stderr
+
+
+def test_the_pins_helper_is_built_by_the_workers_function() -> None:
+    """worker D32, orchestrator D28."""
+    assert credential_helper('x-access-token', 'GITHUB_TOKEN') == CREDENTIAL_HELPER
+    assert CREDENTIAL_HELPER == '!f() { echo username=x-access-token; echo "password=$GITHUB_TOKEN"; }; f'
 
 
 async def test_the_runner_reports_a_missing_binary_and_a_timeout(tmp_path: Path) -> None:
@@ -409,13 +505,16 @@ async def test_the_runner_reads_output_larger_than_a_pipe_buffer() -> None:
 
 
 async def test_a_failing_git_config_names_no_token() -> None:
-    """R4: the URL keys hold the tokens; the error names a label instead, and the output is redacted."""
+    """R4, D32, R19, A16."""
     runner = FakeRunner()
     runner.failing.add('config')
     with pytest.raises(SetupError) as error:
         await configure_git(runner, 'gh-secret', 'gl-secret')
     message = str(error.value)
-    assert 'url.<github>.insteadOf' in message
+    assert (
+        message
+        == '`git config --global --replace-all credential.helper ` exited 1: config failed with *** in the output'
+    )
     assert 'gh-secret' not in message
     assert 'gl-secret' not in message
 

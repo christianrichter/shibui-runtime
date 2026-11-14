@@ -32,9 +32,10 @@ from shibui_runtime.factory.worker.repo import REPO_URLS
 from shibui_runtime.factory.worker.repo import WORKSPACE_FILE
 from shibui_runtime.factory.worker.repo import CmdResult
 from shibui_runtime.factory.worker.repo import Runner
+from shibui_runtime.factory.worker.repo import SetupError
+from shibui_runtime.factory.worker.repo import check_no_git_token
 from shibui_runtime.factory.worker.repo import clone_repo
 from shibui_runtime.factory.worker.repo import configure_git
-from shibui_runtime.factory.worker.repo import remove_git_credentials
 from tests.factory_fakes import ENV
 from tests.factory_fakes import WORKSPACE_TEXT
 from tests.factory_fakes import FakeBroker
@@ -48,6 +49,8 @@ from tests.test_factory_worker_job import final
 from tests.test_factory_worker_job import run
 from tests.test_factory_worker_job import success
 from tests.test_factory_worker_repo import GIT_ENV
+from tests.test_factory_worker_repo import TOKENS
+from tests.test_factory_worker_repo import GlobalGit
 from tests.test_factory_worker_repo import commit
 from tests.test_factory_worker_repo import git
 
@@ -283,8 +286,11 @@ async def test_without_a_workspace_nothing_is_cloned_or_written(tmp_path: Path) 
 
 # --- A12: a job without credentials (R32) ---
 
+GUARD = ['git', 'config', '--global', '--list']  # R32's guard
+
 
 async def test_a_job_without_credentials(tmp_path: Path) -> None:
+    """A12, R32, R9, D32."""
     spec = workspace_spec(tools={'credentials': False})
     runner = FakeRunner(files={f'{SHA}:rules/SHARED.md': SHARED})
     code, _, s3, runner = await run(tmp_path, spec, runner=runner, lines=success(spec['session']['session_id']))
@@ -295,19 +301,18 @@ async def test_a_job_without_credentials(tmp_path: Path) -> None:
     clone = commands[0]
     assert clone[:3] == ['git', 'clone', '--no-checkout']  # a full clone: no --filter
     assert '--filter=blob:none' not in clone
-    removals = [i for i, args in enumerate(commands) if args[:4] == ['git', 'config', '--global', '--remove-section']]
-    assert [commands[i][4] for i in removals] == [
-        'url.https://x-access-token:gh-secret@github.com/',
-        'url.https://oauth2:gl-secret@gitlab.com/',
-    ]
+    assert commands.count(GUARD) == 1
     show = commands.index(['git', 'show', f'{SHA}:rules/SHARED.md'])
-    make = commands.index(['make', 'init'])
-    assert commands.index(clone) < show < removals[0] < removals[-1] < make  # all of R31 with the credentials
-    for args, env in zip(runner.calls, runner.envs, strict=True):
-        if args[0] == ['make', 'init']:
+    assert commands.index(GUARD) == show + 1
+    assert commands.index(['make', 'init']) == show + 2
+    for args, env in zip(runner.commands(), runner.envs, strict=True):
+        if args == ['make', 'init']:
             assert env is not None
             assert 'GITHUB_TOKEN' not in env
             assert 'GITLAB_TOKEN' not in env
+        elif args != GUARD:  # R9: every git command of the setup gets both tokens
+            assert env is not None
+            assert (env['GITHUB_TOKEN'], env['GITLAB_TOKEN']) == (ENV['GITHUB_TOKEN'], ENV['GITLAB_TOKEN'])
     claude_env = json.loads((tmp_path / 'record.json').read_text())['env']
     assert 'GITHUB_TOKEN' not in claude_env
     assert 'GITLAB_TOKEN' not in claude_env
@@ -316,11 +321,12 @@ async def test_a_job_without_credentials(tmp_path: Path) -> None:
 
 
 async def test_by_default_the_clone_is_partial_and_the_tokens_stay(tmp_path: Path) -> None:
+    """A12, R32."""
     spec = job_spec()
     code, _, _, runner = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
     assert runner.commands()[0][:3] == ['git', 'clone', '--filter=blob:none']
-    assert not [args for args in runner.commands() if '--remove-section' in args]
+    assert not [args for args in runner.commands() if args[:2] == ['git', 'config']]
     claude_env = json.loads((tmp_path / 'record.json').read_text())['env']
     assert (claude_env['GITHUB_TOKEN'], claude_env['GITLAB_TOKEN']) == (ENV['GITHUB_TOKEN'], ENV['GITLAB_TOKEN'])
 
@@ -329,56 +335,52 @@ async def test_by_default_the_clone_is_partial_and_the_tokens_stay(tmp_path: Pat
     ('answer', 'error'),
     [
         (
-            CmdResult(0, 'url.https://oauth2:gl-secret@gitlab.com/.insteadof https://gitlab.com/\n', ''),
-            'a token is still in the global git config',
+            CmdResult(0, 'url.https://oauth2:gl-secret@gitlab.com/.insteadof=https://gitlab.com/\n', ''),
+            'checking the global git config: a token is in it',
         ),
-        (CmdResult(2, '', 'error: could not read the config'), '`git config` exited 2'),
+        (
+            CmdResult(0, 'user.name=Claude\n', 'warning: bad config line 3 in file: gh-secret\n'),
+            'checking the global git config: a token is in it',
+        ),
+        (
+            CmdResult(2, '', 'error: could not read gl-secret'),
+            'checking the global git config: `git config --global --list` exited 2: error: could not read ***',
+        ),
     ],
-    ids=['a token left', 'the read fails'],
+    ids=['a token in the answer', 'a token on stderr', 'the command fails'],
 )
-async def test_the_read_back_after_the_removal_fails_the_setup(tmp_path: Path, answer: CmdResult, error: str) -> None:
-    """R32: after the removal the worker reads the global config's `url.` keys back; a token still there, or a read
-    that fails, fails the job with `setup` before `make init`, the token redacted."""
+async def test_a_token_in_the_global_git_config_fails_the_setup(tmp_path: Path, answer: CmdResult, error: str) -> None:
+    """A12, R32."""
 
-    class Left(FakeRunner):
+    class Guarded(FakeRunner):
         async def __call__(self, args, *, cwd=None, env=None, timeout_s=0):  # type: ignore[no-untyped-def]
             result = await super().__call__(args, cwd=cwd, env=env, timeout_s=timeout_s)
-            return answer if list(args[:4]) == ['git', 'config', '--global', '--get-regexp'] else result
+            return answer if list(args) == GUARD else result
 
     spec = job_spec(tools={'credentials': False})
-    code, broker, _, runner = await run(tmp_path, spec, runner=Left(), lines=success('x'))
+    code, broker, _, runner = await run(tmp_path, spec, runner=Guarded(), lines=success('x'))
     failed = final(broker)
     assert (code, failed.reason) == (EXIT_FAILED, 'setup')
-    assert error in failed.detail
-    assert 'gl-secret' not in failed.detail
+    assert failed.detail == error
     assert ['make', 'init'] not in runner.commands()
 
 
-async def test_a_failed_removal_fails_the_setup(tmp_path: Path) -> None:
-    spec = job_spec(tools={'credentials': False})
-    runner = FakeRunner()
-    runner.failing.add('config')
-    code, broker, _, runner = await run(tmp_path, spec, runner=runner, lines=success('x'))
-    failed = final(broker)
-    assert (code, failed.reason) == (EXIT_FAILED, 'setup')
-    assert 'url.<github>' in failed.detail
-    assert 'gh-secret' not in failed.detail
-    assert ['make', 'init'] not in runner.commands()
-
-
-async def test_the_removal_against_real_git(tmp_path: Path) -> None:
+async def test_the_guard_against_real_git(tmp_path: Path) -> None:
+    """A12, R32, R4."""
     config = tmp_path / 'gitconfig'
-
-    class Global(Runner):
-        async def __call__(self, args, *, cwd=None, env=None, timeout_s=60):  # type: ignore[no-untyped-def]
-            return await super().__call__(args, cwd=cwd, env={**GIT_ENV, 'GIT_CONFIG_GLOBAL': str(config)})
-
-    await configure_git(Global(), 'gh-token-1', 'gl-token-2')
-    assert 'gh-token-1' in config.read_text()
-    await remove_git_credentials(Global(), 'gh-token-1', 'gl-token-2')
-    text = config.read_text()
-    assert 'token' not in text
-    assert 'name = Claude' in text  # the identity stays
+    await configure_git(GlobalGit(config), *TOKENS.values())
+    await check_no_git_token(GlobalGit(config), *TOKENS.values())
+    git(
+        tmp_path,
+        'config',
+        '--file',
+        str(config),
+        'url.https://x:gh-token-1@github.com/.insteadOf',
+        'https://github.com/',
+    )
+    with pytest.raises(SetupError) as error:
+        await check_no_git_token(GlobalGit(config), *TOKENS.values())
+    assert str(error.value) == 'checking the global git config: a token is in it'
 
 
 async def test_a_full_clone_diffs_without_its_remote(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

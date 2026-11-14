@@ -1,6 +1,7 @@
 """The job's repo: the target repos, their context repos and their MCP servers from repos.toml (worker R9, R33, R34,
-D29 to D31), git's credentials (R4), the clone at the job's ref and its `local_state/` (R9, D24), the context repos'
-clones (R33), the workspace rules (R10, R31), a job without credentials (R32), and the repo's forge (playbooks D32)."""
+D29 to D31), git's credential helpers (R4, D32), the clone at the job's ref and its `local_state/` (R9, D24), the
+context repos' clones (R33), the workspace rules (R10, R31), a job without credentials (R32), and the repo's forge
+(playbooks D32)."""
 
 from __future__ import annotations
 
@@ -186,26 +187,33 @@ def describe_failure(args: Sequence[str], result: CmdResult, secrets: tuple[str,
     return f'`{" ".join(args)}` exited {result.returncode}: {output[-OUTPUT_TAIL:]}'
 
 
+def credential_helper(username: str, variable: str) -> str:
+    """D32, orchestrator D28: a git credential helper that answers git's `get` with `username` and the value of the
+    environment variable `variable`. `!` runs it in a shell, so the token is in no config and no command line."""
+    return f'!f() {{ echo username={username}; echo "password=${variable}"; }}; f'
+
+
+# R4, D32: the global config's entries, in this order. The empty helper first: it clears every helper read before it,
+# and would clear the per-forge helpers too if it came after them. No key or value holds a token.
+GIT_SETTINGS = (
+    ('credential.helper', ''),
+    ('credential.https://github.com.helper', credential_helper('x-access-token', 'GITHUB_TOKEN')),
+    ('credential.https://gitlab.com.helper', credential_helper('oauth2', 'GITLAB_TOKEN')),
+    ('url.https://github.com/.insteadOf', 'git@github.com:'),
+    ('user.name', 'Claude'),
+    ('user.email', 'claude@shibui.finance'),
+)
+
+
 async def configure_git(run: Runner, github_token: str, gitlab_token: str) -> None:
-    """R4: the tokens and the identity in the container's global git config, never in a repo's .git/config."""
-    github = f'https://x-access-token:{github_token}@github.com/'
-    # (key, value, the key as an error names it: the URL keys hold the tokens)
-    settings = [
-        (f'url.{github}.insteadOf', 'https://github.com/', 'url.<github>.insteadOf'),
-        (f'url.{github}.insteadOf', 'git@github.com:', 'url.<github>.insteadOf'),
-        (f'url.https://oauth2:{gitlab_token}@gitlab.com/.insteadOf', 'https://gitlab.com/', 'url.<gitlab>.insteadOf'),
-        ('user.name', 'Claude', 'user.name'),
-        ('user.email', 'claude@shibui.finance', 'user.email'),
-    ]
-    seen: set[str] = set()
-    for key, value, label in settings:
-        # the first value of a key replaces what's there, a second one is added (two insteadOf for github)
-        args = ['git', 'config', '--global', '--add' if key in seen else '--replace-all', key, value]
-        seen.add(key)
+    """R4, D32: the credential helpers, the `git@github.com:` rewrite and the identity in the container's global git
+    config, never in a repo's .git/config; `--replace-all`, so a second run leaves one value of each. A failure's
+    output is redacted (R19)."""
+    for key, value in GIT_SETTINGS:
+        args = ['git', 'config', '--global', '--replace-all', key, value]
         result = await run(args)
         if result.returncode != 0:
-            failure = describe_failure(['git', 'config', '--global', label, '…'], result, (github_token, gitlab_token))
-            raise SetupError(failure)
+            raise SetupError(describe_failure(args, result, (github_token, gitlab_token)))
 
 
 def repo_dir(repo: str, work_root: Path = WORK_ROOT) -> Path:
@@ -383,28 +391,16 @@ async def write_workspace_rules(
         shutil.rmtree(scratch, ignore_errors=True)
 
 
-async def remove_git_credentials(run: Runner, github_token: str, gitlab_token: str) -> None:
-    """R32: the credentials R4 wrote leave the container's global git config, and none is left there afterwards."""
-    sections = [
-        (f'url.https://x-access-token:{github_token}@github.com/', 'url.<github>'),
-        (f'url.https://oauth2:{gitlab_token}@gitlab.com/', 'url.<gitlab>'),
-    ]
+async def check_no_git_token(run: Runner, github_token: str, gitlab_token: str) -> None:
+    """R32's guard: the container's global git config holds neither token (R4, D32). A failing `git config --global
+    --list` fails too, its output redacted (R19); a token found is named by neither the message nor the output."""
+    args = ['git', 'config', '--global', '--list']
     secrets = (github_token, gitlab_token)
-    for section, label in sections:
-        result = await run(['git', 'config', '--global', '--remove-section', section])
-        if result.returncode != 0:
-            raise SetupError(
-                describe_failure(['git', 'config', '--global', '--remove-section', label], result, secrets)
-            )
-    result = await run(['git', 'config', '--global', '--get-regexp', r'^url\.'])
-    left = [token for token in secrets if token and token in result.stdout]
-    if left or result.returncode not in (0, 1):
-        what = (
-            'a token is still in the global git config'
-            if left
-            else describe_failure(['git', 'config'], result, secrets)
-        )
-        raise SetupError(f'removing the credentials: {what}')
+    result = await run(args)
+    if result.returncode != 0:
+        raise SetupError(f'checking the global git config: {describe_failure(args, result, secrets)}')
+    if any(token and token in result.stdout + result.stderr for token in secrets):
+        raise SetupError('checking the global git config: a token is in it')
 
 
 async def init_repo(
