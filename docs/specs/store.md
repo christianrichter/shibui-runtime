@@ -3,7 +3,7 @@
 - **Milestone:** M2, Linear GAM-213; M3 (migration 0002: the router's table, a task's playbook), GAM-214; migration
   0003 (a job's own cost, D8); M4 (a task's Linear issue, migration 0004, [linear](linear.md) R39; the Linear adapter's
   record, migration 0005, [linear](linear.md) R38); M5 (Postgres's password, k8s), GAM-206; GAM-264 (a task's stint,
-  migration 0006, D10, R24).
+  migration 0006, D10, R24); GAM-275 (the Postgres side in CI, I2).
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `src/shibui_runtime/factory/store/`: the migrations `migrations/NNNN_<name>.sql` (the tables'
   one home), the runner, and the queries the API and the orchestrator share. Who uses it: [api.md](api.md),
@@ -190,9 +190,9 @@ M2's first migration creates them. Each holds at least:
   (`postgresql://factory:${FACTORY_POSTGRES_PASSWORD}@postgres/factory`); `factory` is no longer the password. On k8s
   the StatefulSet `postgres` and every `DATABASE_URL` take it from the Secret `factory-env` ([k8s](k8s.md) R3, R10).
   `POSTGRES_PASSWORD` applies only to a new volume: on `factory-pgdata`, which exists, the password is set once by hand
-  (`ALTER USER factory PASSWORD …`, `docs/RUNTIME.md`). The suites' database (I2) takes the same login, so
-  `FACTORY_TEST_DATABASE_URL` carries the password too; while x500's stack is deployed it is on x500's Postgres
-  ([k8s](k8s.md) R15).
+  (`ALTER USER factory PASSWORD …`, `docs/RUNTIME.md`). By hand, the suites' database (I2) takes the same login, so
+  `FACTORY_TEST_DATABASE_URL` carries the password too, and it is on x500's Postgres ([k8s](k8s.md) R15); in CI it
+  takes the service's own login (I2).
 
 ### Migration 0006: a task's stint
 
@@ -206,8 +206,8 @@ M2's first migration creates them. Each holds at least:
 ## Not in scope
 
 - Pruning old tasks; scheduled backups: by hand for now ([k8s](k8s.md) D4, R16), gamble-infra's later.
-- Postgres in the test suite: it is mocked (DESIGN.md "S3"), so no SQL runs against Postgres in CI; I2 runs it by
-  hand.
+- Postgres in the rest of the test suite: the other suites use the in-memory store (DESIGN.md "S3"); CI runs I2
+  against its service.
 
 ## Open checks
 
@@ -250,11 +250,12 @@ Integration runs, in Compose:
   `schema_migrations`, no error in the other component's log); `\d` shows the tables, foreign keys and indexes of R6
   to R11; a restart applies nothing; an applied file edited by hand stops the start with R3's error.
 - **I2** A3's suite against Postgres, and with it the Linear adapter's record's suite (A7, [linear](linear.md) I1): a
-  database of its own on Compose's server, `factory_test`, which the suites drop and create once per run, before the
-  first test that needs it, and migrate with the runner (`tests/factory_pg.py`), named by `FACTORY_TEST_DATABASE_URL`
-  (the suites skip that side without it, so CI stays offline, and refuse a URL whose database isn't `factory_test`, so
-  the factory's own is never touched). Each test runs in a transaction that is rolled back, so no test sees another's
-  rows.
+  database of its own, `factory_test`, which the suites drop and create once per run, before the first test that needs
+  it, and migrate with the runner (`tests/factory_pg.py`), named by `FACTORY_TEST_DATABASE_URL`. CI's `test` job runs
+  it on every pipeline against a `postgres:16` service with a CI-only login; in CI (`CI` set) the suites fail without
+  the URL instead of skipping that side, as they do elsewhere. By hand it is only for a run against x500's Postgres
+  ([k8s](k8s.md) R15). The suites refuse a URL whose database isn't `factory_test`, so the factory's own is never
+  touched. Each test runs in a transaction that is rolled back, so no test sees another's rows.
 - **I3** (M3) `0002` on the factory's own volume, which holds M2's tasks: applied once at the first start of M3's
   image; M2's tasks show as playbook `job` with their templates and their jobs as template `job`, `srt show` still
   reads them, and a reply to one resumes its newest session; I2 again with M3's suite.

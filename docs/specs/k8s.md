@@ -473,9 +473,10 @@ Christian's, Nov 13 2026:
 - **R15** tp2's factory stays stopped while x500's stack is deployed (D16), its `linear` included: started on its old
   record, its sweep would read the Factory app's prompts from its old `sweep_from` on and start again every task x500
   had started from Linear ([linear](linear.md) R35, R36). Running both at once is not in scope (a second Linear app for
-  tp2, below). The test suites' Postgres side ([store](store.md) I2, [linear](linear.md) I1) runs against a database
-  `factory_test` on x500's Postgres, reached through `kubectl port-forward svc/postgres 5433:5432`, with its URL built
-  from `docker/.env` by the shell; the suites refuse every other database, so the factory's own is never touched.
+  tp2, below). By hand, the test suites' Postgres side ([store](store.md) I2, [linear](linear.md) I1) runs against a
+  database `factory_test` on x500's Postgres, reached through `kubectl port-forward svc/postgres 5433:5432`, with its
+  URL built from `docker/.env` by the shell; CI runs the suites against its own service ([store](store.md) I2). The
+  suites refuse every other database, so the factory's own is never touched.
 
 ### Backups (D4)
 

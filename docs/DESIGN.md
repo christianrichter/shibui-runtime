@@ -153,7 +153,8 @@ AWS S3 (decided Nov 1 2026), in eu-central-1, in Compose and on x500 alike: one 
   moves the API, not the clients, which stay on tp2, so `srt session pull` keeps using the host's own AWS profile, and
   the API has no S3 access (decided Nov 2 2026, [specs/api.md](specs/api.md) D5). x500 has a bucket and an IAM user
   of its own, `shibui-factory-x500` and `shibui-factory-worker-x500` ([specs/k8s.md](specs/k8s.md) D14).
-- The test suite stays offline: S3 is mocked, as RabbitMQ and Postgres are.
+- The test suite stays offline: S3 and RabbitMQ are mocked, and Postgres too, except for the store's and the Linear
+  record's suites, which CI runs against a `postgres:16` service ([specs/store.md](specs/store.md) I2).
 
 ## Messages and state
 
