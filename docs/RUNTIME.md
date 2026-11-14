@@ -454,6 +454,6 @@ docker run -it --rm --env-file .env.docker --entrypoint zsh shibui-runtime   # a
 - The Docker CLI and its compose plugin (`docker-ce-cli`, `docker-compose-plugin`, from Docker's apt repository): the
   starter runs `docker compose run` per worker through the host's socket, which only its service mounts (starter R10,
   R11)
-- ripgrep, jq, git, curl, zsh, sudo, build-essential; gh from GitHub's apt repo (pinned over Ubuntu's), glab from
+- ripgrep, jq, bc, git, curl, zsh, sudo, build-essential; gh from GitHub's apt repo (pinned over Ubuntu's), glab from
   GitLab's release `.deb`, its version and SHA-256 pinned in the Dockerfile (Ubuntu's 1.36.0 can't create an MR)
 - ubuntu-standard meta package

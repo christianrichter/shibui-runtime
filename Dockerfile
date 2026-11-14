@@ -25,7 +25,7 @@ RUN apt-get update && \
         ubuntu-standard \
         build-essential \
         software-properties-common \
-        git jq ripgrep sudo openssh-client zsh unzip zip less \
+        git jq ripgrep bc sudo openssh-client zsh unzip zip less \
         gh \
         nodejs \
         kubectl \
