@@ -1,11 +1,11 @@
 # Worker
 
 - **Milestone:** M1, Linear GAM-212; M3 (a cancel stops a running job, the workspace rules), GAM-214; M5 (the worker as
-  a k8s Job), GAM-206; the context repos, GAM-268.
+  a k8s Job), GAM-206; the context repos, GAM-268; the MCP servers per target repo, GAM-270.
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `src/shibui_runtime/factory/worker/`, `src/shibui_runtime/factory/topology.py` (contracts R1 to R3's
-  declarations, shared with the API and the orchestrator) and `src/shibui_runtime/factory/repos.toml` (the target repos
-  and their context repos, D29, D30). Contracts: [contracts.md](contracts.md).
+  declarations, shared with the API and the orchestrator) and `src/shibui_runtime/factory/repos.toml` (the target
+  repos, their context repos and their MCP servers, D29 to D31). Contracts: [contracts.md](contracts.md).
 
 ## The task
 
@@ -50,7 +50,8 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
 - **D14** A target repo's hooks don't run in a job. They are conveniences for interactive sessions (shibuihq's
   SessionEnd hook commits and pushes to master), and the factory has its own guards (from the spec check; Christian, Nov 2 2026).
 - **D15** A job gets only the MCP servers its tool policy names, from a catalog in the image
-  (`docker/mcp-servers.json`); a repo's `.mcp.json` is ignored (from the spec check; Christian, Nov 2 2026).
+  (`docker/mcp-servers.json`); a repo's `.mcp.json` is ignored (from the spec check; Christian, Nov 2 2026). The
+  render adds the servers of the job's repo to that policy, and the catalog's rules are D31's (Nov 13 2026).
 - **D16** Effort is set per job (`effort`, passed as `--effort`). Without it the image's setting holds, today `max`
   with thinking always on (`docker/settings.json`) (from the spec check; Christian, Nov 2 2026).
 - **D17** The S3 bucket and the workers' AWS identity were created by hand for M1, with one-off AWS CLI commands that
@@ -158,7 +159,8 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   the orchestrator and the Linear adapter (Christian, Nov 13 2026). Adding gamble-infra and shibui-workflow (!122)
   touched nine files, because the list stood in code, the Dockerfile, tests, specs and docs; the tests now compute their
   expectations from the file, and the specs and docs point to it. Adding a repo: `docs/RUNTIME.md`, "Adding a target
-  repo". A table's optional `context` key lists its context repos (D30), read through `REPO_CONTEXT`.
+  repo". A table's optional `context` key lists its context repos (D30), read through `REPO_CONTEXT`, and its
+  optional `mcp_servers` key its MCP servers (D31), read through `REPO_MCP_SERVERS`.
 - **D30** Each target repo has a static list of context repos, its table's `context` key in `repos.toml`, and every job
   gets its repo's context repos beside its clone, read-only, at master's commit when the job starts (R33) (Christian,
   Nov 13 2026, GAM-268). A job cloned one repo and could read no other, which blocked cross-repo work and research: M5's
@@ -191,6 +193,39 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   - Accepted: a job without `workspace` gets its context repos too, and no workspace file tells it about them, as with
     D27's gap; shape, plan and research can't run `git -C` on a context repo's history, since their tool policies
     allow no such command (a follow-up for the playbooks).
+- **D31** Each target repo has a static list of MCP servers from the image's catalog, its table's `mcp_servers` key in
+  `repos.toml`, and every job of that repo gets them: the render merges them into the job spec's tool policy (R34,
+  [playbooks](playbooks.md) D43) (Christian, Nov 13 2026, GAM-270). No template named `shibui-finance`, so no job
+  could query Shibui Finance's data: on Nov 13 2026 a gamble2sql task had to hand a live-data check of a new SQL
+  pattern to Christian.
+  - The lists: gamble2sql, gamble, shibuihq and steve-screener get `shibui-finance`; runtime, gamble-infra,
+    shibui-workflow and caddy-jsonrpc-matcher get none. A list isn't chosen per task or per template beyond what the
+    templates already name: changing one means changing the file, reviewed in runtime. Each name is a key of the
+    catalog's `mcpServers`. The loader doesn't check it, since the catalog is `docker/`'s file and not the package's; a
+    test checks the shipped file, and a spec naming a server the catalog lacks still fails its job with `setup` (R14).
+  - The catalog's rules (Christian, Nov 13 2026): remote HTTP servers only, no local commands (`npx`, `uvx`), which
+    would run fetched code with the job's tokens; no server that needs an interactive login (such as Linear's) or acts
+    outward (such as email); adding a server is a change to `docker/mcp-servers.json` in runtime
+    ([RUNTIME.md](../RUNTIME.md), "The MCP catalog"). A repo's own `.mcp.json` stays ignored (D15): it serves
+    interactive sessions, and a job's branch could change it.
+  - With `workspace`, the workspace file names the job's servers and asks that every `user_prompt` the job passes to a
+    tool of theirs start with `factory <the task's 8 hex digits>: ` (R31), so Shibui Finance's logs and reports can
+    tell the factory's queries apart. Accepted: a job without `workspace` gets its servers and no line, as with D27's
+    and D30's gaps.
+  - Rate limits accepted (Christian, Nov 13 2026): gamble2sql's Caddy allows 150 `tools/call` an hour and 350 a day per
+    client IP, and every job on x500 shares its home IP. A job that hits the limit gets the tool's error and reports
+    it.
+  - Checked on Nov 14 2026 on x500 (Claude Code 2.1.316, a gamble2sql job in `default` mode): the server connects, and
+    its tools work only with the allow rule `mcp__shibui-finance`, which allows every tool of the server. Without it,
+    in the control job 988c7935 (task 6cdf657d), every call was refused, once per call, with Claude Code's own refusal
+    in a headless job for any tool without an allow rule, which names an MCP tool by its full name:
+    `Claude requested permissions to use mcp__<server>__<tool>, but you haven't granted it yet.` (Claude Code 2.1.316;
+    [playbooks](playbooks.md) D30's probe table records the same refusal for the Write tool without an `Edit(...)`
+    rule). So the render adds `mcp__<name>` for each of the repo's servers ([playbooks](playbooks.md) D43). Of Shibui
+    Finance's tools only `stock_data_query` takes a `user_prompt`, a required string (gamble2sql's
+    `src/gamble2sql/tools/query.py:43` at 51fd9c2); the others have none (`get_database_schema` and
+    `load_screening_workflow` were called with `{}`). The allowed job passed a `user_prompt` starting with `factory ` to
+    `stock_data_query`, and the query succeeded.
 
 ## Requirements
 
@@ -408,9 +443,13 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   line, then the shared file's text. When the job has context repos (R33), one line follows the image's text, before
   the blank line: ``- **Context repos, read-only.** Beside the repo, at master's commit when the job started: `<name>`
   (`/home/richter/work/shibui/<name>`), …. Read their code, docs and history; don't change them: edits there are
-  denied and they have no push URL.``, the repos in their list's order; without them the file is as above. The
-  temporary clone is removed. A failure fails the job with `setup`. `context.json` (R13) records the commit and the
-  path. Without `workspace`, no file is written.
+  denied and they have no push URL.``, the repos in their list's order; without them the file is as above. When the
+  spec's `tools.mcp_servers` isn't empty (R34, D31), one more line follows the image's text, right after the context
+  repos' line when there is one, before the blank line: ``- **MCP servers.** This job has `<name>`, …. Start every
+  `user_prompt` you pass to a tool of theirs with `factory <8 hex>: `, so the server's logs tell the factory's queries
+  apart.``, the servers in the spec's order and `<8 hex>` the first 8 hex digits of the spec's `task_id`; without
+  servers the file is as above. The temporary clone is removed. A failure fails the job with `setup`. `context.json`
+  (R13) records the commit and the path. Without `workspace`, no file is written.
 - **R32** A job without credentials (D22): when the spec's `tools.credentials` is `false`, the worker makes R9's clone
   (a full one) and its checkout, and all of R31 (its clone, its `git show`, the file it writes), with the credentials,
   then removes the credentials R4 wrote from the container's global git config and reads its `url.` keys back (a
@@ -436,6 +475,15 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   repos are siblings of the job's repo, not above it. Claude Code gets them through its flag settings (R14) and, with
   `workspace`, the workspace file names them (R31); `context.json` records their commits (R13). A job without
   `workspace` gets them all the same.
+
+### The MCP servers
+
+- **R34** The MCP servers (D31): the repo map's `mcp_servers` list of each repo (`REPO_MCP_SERVERS`, in the list's
+  order, empty for a table without the key), read without a check against the catalog. The render reads it
+  ([playbooks](playbooks.md) R8, D43) and merges it into every job spec of that repo, in `tools.mcp_servers` and, as
+  `mcp__<name>`, in `tools.allowed_tools`. The worker reads only the spec's `tools.mcp_servers`: R14's `--mcp-config`
+  and its refusal of a name the catalog lacks are unchanged, and with `workspace` the workspace file names them
+  (R31). A job without servers gets the same command line, settings JSON and workspace file as before.
 
 ### Sessions on the host
 
@@ -526,6 +574,11 @@ Offline, in CI:
   (R13). `flag_settings` and `build_command` exactly (A1). The loader refuses an unknown name and a repo naming
   itself, and the shipped `repos.toml` holds D30's lists. A job of a repo without context repos (runtime) runs the
   same commands, command line, settings JSON and workspace file as before them.
+- **A15** R34, D31: the loader reads a table's `mcp_servers` in its order and `()` for a table without the key; the
+  shipped `repos.toml` holds D31's lists, and every name in it is a key of `docker/mcp-servers.json`'s `mcpServers`.
+  R31 with the fake runner and the stub `claude`: a runtime job with `shibui-finance` gets the workspace file with
+  the line, its task's 8 hex digits in it; a gamble2sql job gets it right after the context repos' line; a job without
+  servers gets the file as before (A11's and A14's tests, unchanged).
 
 Integration runs with Haiku in Compose, by hand, recorded in the description of !63 (on the host:
 `local_state/factory-design/runs/m1/`):

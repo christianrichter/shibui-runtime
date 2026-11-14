@@ -2,7 +2,8 @@
 
 - **Milestone:** M3, Linear GAM-214; M4 (a task's Linear issue in implement's and fix's prompts, D34,
   [linear](linear.md) R41, R43, R44); GAM-247 (the review loop's prose stop and test gaps, D35 to D37); GAM-253
-  (build the least that meets the spec, D38 to D41); GAM-264 (the limits per stint, D42).
+  (build the least that meets the spec, D38 to D41); GAM-264 (the limits per stint, D42); GAM-270 (the repo's MCP
+  servers in every job, D43).
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `playbooks/<name>/` (the playbooks, built into the image), `src/shibui_runtime/factory/playbooks/` (loading,
   checking and rendering them; used by the orchestrator, the API and `srt replay`),
@@ -616,6 +617,21 @@ The orchestrator's code knows none of them.
     all its stints, so Linear's closing post shows it ([linear](linear.md) R29); the report's cost line already sums
     every job of the task, the earlier stints' included, and stays as it is (R17).
   - Prose only beyond the orchestrator's R41: rule 5, shape and the other playbooks' prose don't change.
+- **D43** Every job of a repo gets the repo's MCP servers ([worker](worker.md) D31, R34) (Christian, Nov 13 2026,
+  GAM-270). The choice is the repo's, not the playbooks': the data repos need Shibui Finance's data in every kind of
+  job, and a template's tools say what a kind of work may do, not which repo it runs in. The render merges the servers
+  into the job spec's `tools` after both of its sources, a template's front matter (R8) and the task's job template
+  (R4):
+  - `mcp_servers` is the template's own servers followed by the repo's that aren't there yet;
+  - `allowed_tools` is the template's own rules followed by `mcp__<name>` for each of the repo's servers that isn't
+    there yet, the rule without which a headless job is refused every tool of the server ([worker](worker.md) D31's
+    check).
+
+  The order is kept and nothing stands twice: a template that already names the server, or already allows its rule,
+  has it once. `disallowed_tools` and the rest of `tools` stay as the template has them, and a repo without servers
+  renders as before. The job message, `srt show` and `srt replay` show the servers; a retry copies the stored spec
+  ([orchestrator](orchestrator.md) R29), so it keeps them. The templates and the API's check of a task's job template
+  ([api](api.md) R5) don't change.
 
 ## Requirements
 
@@ -712,10 +728,11 @@ The orchestrator's code knows none of them.
   ([orchestrator](orchestrator.md) R33).
 - **R8** The job spec: `repo` the task's; `ref` the rendered `ref`; `session` per R9; `prompt` the rendered prompt and,
   when the decision has `notes`, a last section `## Notes from the router` with them; `result_schema` the template's
-  schema; `tools`, `model`, `effort` and `limits` from the front matter, with `limits.max_budget_usd` the smaller of the
-  template's and what is left of the stint's `max_cost_usd` ([orchestrator](orchestrator.md) R37, R41); `workspace` the
-  task's pin ([orchestrator](orchestrator.md) R39); `pool` `default`. It must validate as a `ClaudeJob`, and its JSON
-  is at most 1 MiB ([api](api.md) D5).
+  schema; `tools`, `model`, `effort` and `limits` from the front matter, with the repo's MCP servers merged into `tools`
+  (D43; the same for a task's job template, R4) and `limits.max_budget_usd` the smaller of the template's and what is
+  left of the stint's `max_cost_usd` ([orchestrator](orchestrator.md) R37, R41); `workspace` the task's pin
+  ([orchestrator](orchestrator.md) R39); `pool` `default`. It must validate as a `ClaudeJob`, and its JSON is at most 1
+  MiB ([api](api.md) D5).
 - **R9** The session: for `new`, a new session ID. For `{resume: [...]}`, the session the newest job of those templates
   reported (orchestrator R8's "reported", passing over a session a later job found missing), resumed; with none, a
   new session. A `resume` with `on` resumes only for a decision whose trigger it names, and otherwise starts a new
@@ -1196,6 +1213,11 @@ Offline, in CI:
   prompt in a task's second stint (`tests/factory_prompts.py`'s `router_prompt`) holds the frame's `at_limit`
   sentence, rule 7's and rule 8's, and the task's stint start and cost beside its total; a report rendered after a new
   stint's start sums every job of the task; a job's budget (R8) is what is left of the stint's.
+- **A8** (D43, R8) A gamble2sql job gets `shibui-finance` in `tools.mcp_servers` and `mcp__shibui-finance` in
+  `tools.allowed_tools`, after its template's own entries, of software-change's implement and of the `job`
+  playbook's task template; a job of runtime, gamble-infra, shibui-workflow and caddy-jsonrpc-matcher gets its
+  template's `tools` as they are, of both; a template that already names the server, with its rule (a playbook built
+  in a temporary directory) or without it (a task template), has each exactly once.
 
 Integration runs, in Compose, on the image, recorded at the time with their evidence; I1's and I2's
 records are in !73's description and `local_state/factory-design/runs/m3/RUNS.md`:

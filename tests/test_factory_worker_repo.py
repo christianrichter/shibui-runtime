@@ -1,8 +1,9 @@
 """Worker A8 (the ref, against real git), A9 (the partial clone and its `local_state/`, R9, D24), A14 (the context
-lists' loader, R33, D30), R4 (git's credentials), R10 (no workspace rules)."""
+lists' loader, R33, D30), A15 (the MCP server lists, R34, D31), R4 (git's credentials), R10 (no workspace rules)."""
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 import time
@@ -15,6 +16,7 @@ import pytest
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.worker import repo as repo_module
 from shibui_runtime.factory.worker.repo import REPO_CONTEXT
+from shibui_runtime.factory.worker.repo import REPO_MCP_SERVERS
 from shibui_runtime.factory.worker.repo import REPO_URLS
 from shibui_runtime.factory.worker.repo import CmdResult
 from shibui_runtime.factory.worker.repo import Runner
@@ -168,11 +170,42 @@ url = "https://gitlab.com/x/b.git"
 
 
 def test_the_loader_reads_the_context_lists() -> None:
-    """R33, D30: a table with `context` and one without."""
+    """R33, D30: a table with `context` and one without; R34: `()` for a table without `mcp_servers`."""
     assert repo_module.load_repos(TWO_REPOS.format(entry='b')) == (
         {'a': 'https://gitlab.com/x/a.git', 'b': 'https://gitlab.com/x/b.git'},
         {'a': ('b',), 'b': ()},
+        {'a': (), 'b': ()},
     )
+
+
+def test_the_loader_reads_the_mcp_server_lists() -> None:
+    """R34, D31: a table's `mcp_servers` in its order, unchecked against the catalog."""
+    text = TWO_REPOS.format(entry='b') + 'mcp_servers = ["one", "two"]\n'
+    assert repo_module.load_repos(text)[2] == {'a': (), 'b': ('one', 'two')}
+
+
+def test_the_mcp_server_lists_are_those_decided() -> None:
+    """R34, D31: the shipped repos.toml."""
+    assert list(REPO_MCP_SERVERS.items()) == [
+        ('shibuihq', ('shibui-finance',)),
+        ('gamble', ('shibui-finance',)),
+        ('gamble2sql', ('shibui-finance',)),
+        ('runtime', ()),
+        ('gamble-infra', ()),
+        ('shibui-workflow', ()),
+        ('steve-screener', ('shibui-finance',)),
+        ('caddy-jsonrpc-matcher', ()),
+    ]
+    assert list(REPO_MCP_SERVERS) == list(REPO_URLS)
+
+
+def test_every_mcp_server_of_repos_toml_is_in_the_catalog() -> None:
+    """R34, D31: the loader doesn't check the names, so this test checks the shipped file against the image's
+    catalog."""
+    catalog = json.loads((ROOT / 'docker' / 'mcp-servers.json').read_text())['mcpServers']
+    named = {name for servers in REPO_MCP_SERVERS.values() for name in servers}
+    assert named
+    assert named <= set(catalog), named - set(catalog)
 
 
 @pytest.mark.parametrize(

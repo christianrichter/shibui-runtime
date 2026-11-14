@@ -67,8 +67,8 @@ builds.
 src/shibui_runtime/factory/  The factory (Python, src-layout, hatchling)
   contracts.py               The messages, broker names, S3 keys (contracts.md); schemas.py: `make schemas`
   topology.py                The queues and exchanges (contracts R1 to R3), declared by the worker, API, orchestrator
-  repos.toml                 The repos a job can target and their context repos (worker D29, D30), read through
-                             worker/repo.py's REPO_URLS and REPO_CONTEXT
+  repos.toml                 The repos a job can target, their context repos and their MCP servers (worker D29 to D31),
+                             read through worker/repo.py's REPO_URLS, REPO_CONTEXT and REPO_MCP_SERVERS
   worker/                    worker.md: one job per container, the image's entrypoint
   store/                     store.md: migrations/NNNN_<name>.sql (the tables' one home; applied files never change)
   api/                       api.md

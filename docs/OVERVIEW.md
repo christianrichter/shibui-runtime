@@ -209,8 +209,9 @@ kind of work (a backfill, a QA run) is a new folder, not new code.
   restarts them. Then every task's next decisions and jobs follow the new playbooks. A task's own MR changes nothing
   for it until the factory runs a build of that MR.
 - **Jobs start with nothing from the host:** a fresh clone, no memory, not the host's `local_state/`. Beside the clone,
-  its repo's context repos (`repos.toml`), at master and read-only (worker D30); any other repo isn't there. A task's
-  text has to carry every number and row the job needs.
+  its repo's context repos (`repos.toml`), at master and read-only (worker D30); any other repo isn't there. Its MCP
+  servers are its template's and its repo's (`repos.toml`; Shibui Finance for the data repos, worker D31), never a
+  repo's `.mcp.json`. A task's text has to carry every number and row the job needs.
 - **Jobs are not sandboxed.** A job gets git's tokens (shape, plan and review don't) and `.env.docker`'s other secrets
   (worker D22), and it can read the worker's own credentials (worker D18). On Compose its container reaches the broker,
   with an account that can't touch the commands, and other running jobs, and nothing else of the factory, but it does

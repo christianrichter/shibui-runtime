@@ -161,7 +161,7 @@ the route the Ingress `factory-hooks`.
 ## Adding a target repo
 
 The repos a job can target are the tables of `src/shibui_runtime/factory/repos.toml` ([specs/worker.md](specs/worker.md)
-D29, D30); the worker, the API, the orchestrator and the Linear adapter read them through `REPO_URLS`. To add one:
+D29 to D31); the worker, the API, the orchestrator and the Linear adapter read them through `REPO_URLS`. To add one:
 
 1. In that repo: a `make init` target (one that installs nothing is fine; the worker runs it in every job's clone,
    worker R9); `local_state` and `.local` in its `.gitignore`; and a CLAUDE.md whose rules hold for a headless job and
@@ -169,10 +169,28 @@ D29, D30); the worker, the API, the orchestrator and the Linear adapter read the
 2. Here: its table in `repos.toml`, its URL on github.com or gitlab.com, the hosts `FORGES` knows (a test checks it,
    [specs/playbooks.md](specs/playbooks.md) D32), and its `context` list, the other repos its jobs read beside it; a
    public repo gets none, so a job there has no private repo to copy from (worker D30, R33). Another repo's list may
-   name it too. CI deploys the merge to x500; Compose takes it with `make build` or `make pull`.
+   name it too. Its `mcp_servers` list, the servers of the MCP catalog every job there gets (below; worker D31, R34),
+   or no key for none. CI deploys the merge to x500; Compose takes it with `make build` or `make pull`.
 3. The factory's tokens reach it: the GitHub token's repository list, or GitLab's group.
 4. In Linear: a `repo:<name>` label in team Gamble, outside any label group ("The Linear adapter's setup", step 6).
 5. In shibuihq: `WORKSPACE_SHARED.md`'s lists of the repos a job clones, from a session in shibuihq.
+
+## The MCP catalog
+
+A job gets the MCP servers its template's tool policy names and those of its repo's `mcp_servers` list in
+`repos.toml`, which the render adds to that policy, each with its allow rule `mcp__<name>`
+([specs/worker.md](specs/worker.md) D31, R34; [specs/playbooks.md](specs/playbooks.md) D43). Every name comes from the
+catalog `docker/mcp-servers.json`, in the image at `/home/richter/factory/mcp-servers.json`; a repo's own `.mcp.json`
+is ignored (worker D15). Today the catalog holds `shibui-finance`, which gamble2sql, gamble, shibuihq and
+steve-screener get. The catalog's rules (worker D31):
+
+- Remote HTTP servers only: no local commands (`npx`, `uvx`), which would run fetched code with the job's tokens.
+- No server that needs an interactive login (such as Linear's) or acts outward (such as email).
+- Adding a server is a change here: its entry in `docker/mcp-servers.json`, then the `mcp_servers` lists of the repos
+  whose jobs get it (a test checks every name against the catalog). Jobs get it with the image of that merge.
+
+gamble2sql's Caddy allows 150 `tools/call` an hour and 350 a day per client IP, and every job on x500 shares its home
+IP; a job that hits the limit gets the tool's error and reports it (worker D31).
 
 ## The factory on x500
 
