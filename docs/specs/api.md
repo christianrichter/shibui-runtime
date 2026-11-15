@@ -52,7 +52,7 @@ token.
   with `task_template` (M3's `job`) carries M2's job template (Christian, Nov 3 2026).
 - **D15** (M3) An approval is refused while a job of the task is queued or running, as a reply is
   ([orchestrator](orchestrator.md) D15), and when the task's newest question names no job to approve: it would approve
-  nothing (Christian, Nov 3 2026; the second from !70's review).
+  nothing (Christian, Nov 3 2026).
 - **D16** (M5) A bearer token, one for all clients: on x500 the API is on the tailnet, and
   every pod of the cluster reaches it, a job's included, since the cluster enforces no NetworkPolicy and its
   configuration stays as it is ([k8s](k8s.md) D1 to D3). One token and no users: Christian is the one user, and `srt`,
@@ -64,12 +64,11 @@ token.
   is left passes only when it is `Bearer` in any case (RFC 9110 11.1), one or more spaces, and the token, exactly.
   Anything else gets 401, as a header without the token does: a tab between `Bearer` and the token (alone or with
   spaces), `Bearer` with nothing after it, `Bearer` with the token right after it, white space inside the token, or
-  another token (taken while implementing, by the session that fixed !104's review, Nov 10 2026: a split at the first
-  space alone refused `Bearer  <the token>`). So does a header with another white-space character at either end, a
-  vertical tab or a form feed: RFC 9110 5.5's optional white space is spaces and tabs only, so that character stays
-  part of the value. Only the request's first `Authorization` header is read, since a sender sends the field once
-  (RFC 9110 5.3: it isn't a list); a later one is not looked at (Christian, Nov 10 2026, after !104).
-- **D18** (M5; proposed Nov 11 2026 with the MR that marks M5 built; Christian, Nov 13 2026) No send timeout and no TCP
+  another token (taken while implementing, Nov 10 2026). So does a header with another white-space character at either
+  end, a vertical tab or a form feed: RFC 9110 5.5's optional white space is spaces and tabs only, so that character
+  stays part of the value. Only the request's first `Authorization` header is read, since a sender sends the field
+  once (RFC 9110 5.3: it isn't a list); a later one is not looked at (Christian, Nov 10 2026).
+- **D18** (M5; proposed Nov 11 2026; Christian, Nov 13 2026) No send timeout and no TCP
   keepalive on the streams. On k8s the API's peer is the operator's proxy, which kept its connection while the client's
   host was off the tailnet, and the same stream resumed with every event ([k8s](k8s.md) O2): a keepalive would reach
   only the proxy, and a send timeout would fire only once the proxy's and the kernels' buffers are full (not tested). A
@@ -213,14 +212,12 @@ token.
 
 ## Open checks
 
-- **O1** Whether FastAPI's SSE response notices a client that went away by the next keep-alive comment (R18), so that
-  its binding goes. **Answered (I4) for a connection that closes: it does, sooner;** R18 stays. **Answered for a client
-  host that vanishes without closing it** (M5, [k8s](k8s.md) O2, Nov 11 2026): it isn't noticed by the next comment; R18
-  and D18 say what such a stream keeps.
+- **O1** Answered: see R18 and D18.
 
 ## Acceptance
 
-Offline, in CI, with a fake store and a fake broker (`tests/factory_fakes.py`); the requests through httpx's ASGI
+Offline, in CI, with the in-memory store `MemoryStore` (`shibui_runtime.factory.store`) and the fake broker
+`FakeApiBroker` (`tests/test_factory_api.py`); the requests through httpx's ASGI
 transport, the event streams through uvicorn on `127.0.0.1:0` in the test's process, since httpx's ASGI transport
 returns a response only after the app has finished (httpx 0.28.1), and a stream doesn't finish (R20):
 
@@ -248,15 +245,11 @@ returns a response only after the app has finished (httpx 0.28.1), and a stream 
   header, with another token, with a scheme other than `Bearer`, for an unknown task and for a body that doesn't
   validate, and answers as before with the token; nothing is written or published on a 401; the start fails without
   the variable and with a short one; no log line holds the token. [k8s](k8s.md) A6: the Deployment takes
-  `FACTORY_API_TOKEN` from the Secret `factory-env`. D17's header:
-  - what D17 lets pass passes, including `Bearer` in any case (`Bearer`, `bearer`, `BEARER`), more than one space
-    after the scheme, and spaces and tabs at the value's start and at its end;
-  - each form D17 lists as refused gets 401: a tab between `Bearer` and the token, alone or with spaces; `Bearer`
-    alone, or followed only by spaces; `Bearer` with the token right after it; white space inside the token; another
-    token; another white-space character at either end (a vertical tab, a form feed);
-  - two `Authorization` headers: the token first gives 200, the token second 401.
+  `FACTORY_API_TOKEN` from the Secret `factory-env`. D17's header: each form D17 lets pass passes, and each form it
+  refuses gets 401; with two `Authorization` headers, the token first gives 200, the token second 401.
 
-Integration runs with Haiku, in Compose (M3's through `srt`, [orchestrator](orchestrator.md) I11 to I20):
+Integration runs with Haiku (M3's through `srt`, [orchestrator](orchestrator.md) I11 to I20); their records are in
+HISTORY.md ("The integration runs' records"):
 
 - **I1** The outbox: with RabbitMQ stopped, `POST /tasks` answers 201; once the broker is back, the command goes out and
   the task runs.

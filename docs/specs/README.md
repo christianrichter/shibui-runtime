@@ -17,6 +17,15 @@ parts fit together; a spec adds precision and doesn't repeat the design.
 - **A spec stays true.** When an implementation has to deviate from its spec, the same MR changes the spec. A spec
   describes what is built or about to be built, never what was once planned.
 - **Requirements have numbers,** and commits, tests and reviews cite them: "worker R9".
+- **A decision is its rule, who decided it and when, and one line of why.** When it replaces an earlier decision, that
+  line names the old one and why it was replaced ("reverses D4: …").
+- **A number is never reused.** A replaced or removed item keeps its number as a one-line stub that names the date or
+  the change that removed it, and where the rule lives now, if anywhere: "**D4** Replaced by D24 (Nov 13 2026).",
+  "**O3** Answered: see R14.", "**R12** Removed (Nov 15 2026)."
+- **A spec holds rules only.** Facts (measurements, costs, probe results, the integration runs' results) go to
+  [HISTORY.md](../HISTORY.md), and setup done by hand to [RUNTIME.md](../RUNTIME.md). Stories go: how a decision came
+  about, task and job IDs, who said what, which review round changed something; git and the MRs keep them. An item
+  whose facts moved may say "(HISTORY.md)" in its why line.
 - **An ID of another spec is always qualified,** also after a qualified one in the same sentence: "orchestrator R31",
   never a bare "R31" in clients.md. Applied migrations keep their comments (store R3); new ones follow the rule.
 - **A spec is written when its milestone is next,** not earlier, so what the previous milestone taught goes into it.
@@ -31,19 +40,23 @@ that the `software-change` playbook's `shape` job writes ([playbooks.md](playboo
 1. **Header:** the milestone, the Linear issue, a **Status** line that points to the spec's row below, the code it
    governs.
 2. **The task:** a paragraph.
-3. **Decisions:** D1, D2, …, each with who decided it and when. A decision taken while implementing is added here
-   and marked as such.
+3. **Decisions:** D1, D2, …, each its rule, who decided it and when, and one line of why, naming what it replaced. A
+   decision taken while implementing is added here and marked as such.
 4. **Requirements:** R1, R2, …, each one testable.
 5. **Not in scope.**
 6. **Open checks:** O1, O2, …: what isn't known yet, how to find out, and which requirements the answer can change.
+   An answered check becomes a stub that points to the requirements holding the answer; what the probe found goes to
+   HISTORY.md.
 7. **Acceptance:** A1, A2, … are offline tests that run in CI; I1, I2, … are integration runs, by hand or in a test
-   environment, each with what it must show.
+   environment, each with what it must show. Their results go to HISTORY.md ("The integration runs' records").
 8. **Stops:** when an implementing session stops and asks instead of deciding.
 
 ## The specs
 
 A row's status is draft, agreed or implemented, with the day it was reached: for implemented, the day the spec's newest
-part was built. What was built when is in [HISTORY.md](../HISTORY.md) ("The specs, part by part").
+part was built. A part counts as built when a change to the spec's code or its manifests landed, a removal included;
+a change to docs alone moves no date. What was built when is in [HISTORY.md](../HISTORY.md) ("The specs, part by
+part").
 
 | Spec | Milestone | Status |
 |---|---|---|
@@ -54,9 +67,9 @@ part was built. What was built when is in [HISTORY.md](../HISTORY.md) ("The spec
 | [orchestrator.md](orchestrator.md) | M2, GAM-213; M3 (the router, the guards), GAM-214; M4 (a task's Linear issue); GAM-264 (limits per stint); GAM-281 (the ready file); GAM-294 (x500 only: R13's question, the StatefulSet `orchestrator`) | implemented, Nov 15 2026 |
 | [starter.md](starter.md) | M2, GAM-213; GAM-281 (a failed launch pauses, the ready file); GAM-294 (the k8s backend only) | implemented, Nov 15 2026 |
 | [clients.md](clients.md) | M2, GAM-213; M3 (playbooks, `srt replay`), GAM-214; M4 (a task's Linear issue); GAM-264 (limits per stint: `srt replay`'s `left`); GAM-278 (a tool's result in the stream); GAM-294 (x500 only: the token's file) | implemented, Nov 15 2026 |
-| [playbooks.md](playbooks.md) | M3, GAM-214; M4 (a task's Linear issue); GAM-247 (the review loop's prose stop, test gaps); GAM-253 (build the least that meets the spec); GAM-264 (limits per stint); GAM-270 (the repo's MCP servers in every job); GAM-277 (a plan's questions written out in its summary) | implemented, Nov 14 2026 |
+| [playbooks.md](playbooks.md) | M3, GAM-214; M4 (a task's Linear issue); GAM-247 (the review loop's prose stop, test gaps); GAM-253 (build the least that meets the spec); GAM-264 (limits per stint); GAM-270 (the repo's MCP servers in every job); GAM-277 (a plan's questions written out in its summary) | implemented, Nov 15 2026 |
 | [linear.md](linear.md) | M4, GAM-203; GAM-265 (a reply to an ended task, `/new`); GAM-294 (x500 only: the StatefulSet `linear`, the Funnel Ingress) | implemented, Nov 15 2026 |
-| [k8s.md](k8s.md) | M5, GAM-206; with M5's parts of api.md, clients.md, linear.md, orchestrator.md, starter.md, store.md and worker.md, marked M5 there; GAM-281 (the orchestrator's and the starter's readiness); GAM-294 (the factory on x500 only, D30; A2's direct checks) | implemented, Nov 15 2026 |
+| [k8s.md](k8s.md) | M5, GAM-206; with M5's parts of api.md, clients.md, linear.md, orchestrator.md, starter.md, store.md and worker.md, named in each one's Milestone line; GAM-281 (the orchestrator's and the starter's readiness); GAM-294 (the factory on x500 only, D30; A2's direct checks) | implemented, Nov 15 2026 |
 | the 5950x pool | M6 | its Linear issue only, for now |
 
 ## Implementing a spec

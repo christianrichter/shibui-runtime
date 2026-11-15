@@ -20,9 +20,9 @@ express.
 ## Decisions
 
 - **D1** asyncpg and plain SQL, no ORM; the schema is numbered SQL files applied by a small runner. SQLAlchemy and
-  Alembic stay possible later: Alembic can take over an existing schema (Christian, Nov 2 2026, after asking whether
-  they were worth it: six tables and about one migration per milestone, queries that are Postgres-specific anyway, and
-  Alembic's autogenerate needs a live database, which the offline suite doesn't have).
+  Alembic stay possible later: Alembic can take over an existing schema (Christian, Nov 2 2026: six tables and about
+  one migration per milestone, queries that are Postgres-specific anyway, and Alembic's autogenerate needs a live
+  database, which the offline suite doesn't have).
 - **D2** UUIDs for tasks, jobs and messages, as the contracts use; clients show the first 8 hex digits and accept a
   unique prefix (proposed with this spec; Christian, Nov 2 2026).
 - **D3** The tables in M2: `tasks`, `jobs` (one row per job, `attempt` its current attempt), `messages`, `received`
@@ -30,8 +30,7 @@ express.
   router's `decisions` comes with M3's migration (proposed with this spec; Christian, Nov 2 2026).
 - **D4** The API inserts a new task, a message and the command that goes with it, in one transaction; every later
   change of a task or a job is the orchestrator's, which owns every state change (DESIGN.md "Orchestrator") (proposed
-  with this spec; Christian, Nov 2 2026). The Linear adapter's tables, the `linear_*` ones (R22), are the one
-  exception: only the adapter reads or writes them, and it touches no other ([linear](linear.md) D14).
+  with this spec; Christian, Nov 2 2026). The one exception, the Linear adapter's tables, is R14's.
 - **D5** The factory's Postgres has the database and user `factory` (Christian, Nov 2 2026; the names proposed with this
   spec).
 - **D6** `jobs.second_final_at` records when the second final message of an attempt started twice arrived, so that
@@ -44,26 +43,10 @@ express.
   it is specific to a workflow (DESIGN.md principle 7): a workflow's data stays in its jobs' results (proposed with this
   spec; Christian, Nov 3 2026).
 - **D8** Migration `0003` records a job's own cost ([orchestrator](orchestrator.md) R18, D30): `jobs.cost_usd` becomes
-  the job's own cost, and a new column `jobs.session_cost_usd` (double precision, empty until the job reports one)
-  keeps the running total its final message reported. In one transaction (R1), it adds the column, then computes the
-  jobs and the tasks recorded so far again: each job's total from its `cost_usd`, or for a job started twice, whose
-  `cost_usd` holds both runs' totals added, from its attempt's applied `finished` and `failed` messages in `received`,
-  by arrival (the first with a cost); each job's base by orchestrator R18 from those totals alone, so no step reads an
-  own cost already computed; each job's own cost, its total less its base, at least 0, and for a job started twice the
-  sum of each run's against the same base; each task's cost, its jobs' own costs and its router calls'. A job without a
-  total keeps its cost. The worker and the messages don't change (Christian, Nov 4 2026); `finished`'s cost became
-  optional afterwards ([contracts](contracts.md) D10).
-  Data the rule doesn't cover stops it with an error that names the job, so nothing is applied: a job started twice
-  without a final message in `received`, a job with more than one final message of its attempt and no second one
-  recorded (a third `started`, orchestrator D11), and a job with a total whose session its spec doesn't explain: one
-  the orchestrator's `SessionSpec` refuses (a mode it doesn't know; `new` without its own ID or with a source; a
-  resume or fork without a source; a resume writing another session than its source; a fork writing its source), a
-  reported session other than the one it writes to, and, with a message of its own, a session ID in a form 0003's cast
-  to a UUID or `SessionSpec` can't read (both read 32 hex digits, or 8-4-4-4-12 with or without braces, in either case).
-  So no job passes 0003 that the orchestrator can't read. A job without a total is never a base and keeps its cost, so
-  its sessions aren't checked: they can't stop the factory's start. Of the job a retried fork names (`resumes_job_id`),
-  only the session it reported is read, which is the one the fork continued ([playbooks](playbooks.md) R9), whatever the
-  session it writes to (the refusals and the fork's session from the review of !74, rounds 1 to 5).
+  the job's own cost, a new column `jobs.session_cost_usd` (double precision, empty until the job reports one) keeps
+  the running total its final message reported, and the jobs and tasks recorded before are computed again, in one
+  transaction (R1) that data the rule doesn't cover stops; the migration's comments hold the detail (Christian, Nov 4
+  2026; HISTORY.md).
 - **D9** (M5) Postgres gets a password of its own, `FACTORY_POSTGRES_PASSWORD` from `docker/.env`: on k8s every pod
   reaches Postgres, a job's included, since the cluster enforces no NetworkPolicy ([k8s](k8s.md) D1). The user and the
   database stay `factory` (Christian, Nov 9 2026: tokens, users and passwords instead of networks; the variable proposed
@@ -137,10 +120,10 @@ M2's first migration creates them. Each holds at least:
 
 - **R13** The API writes only (D4): a new task, in state `running`, with its first message (`prompt`) and its
   `TaskCreated` in `outbox`; a reply, an approval or a cancel as a message with its command in `outbox`; and an outbox
-  row's publication time. Each of the first two in one transaction. The Linear adapter's `linear_*` tables are the one
-  exception to this and to R14: only the adapter writes them ([linear](linear.md) D14).
+  row's publication time. Each of the first two in one transaction. R14's exception holds here too.
 - **R14** Everything else is the orchestrator's: the jobs, every change of a task, the questions, `received`. The one
-  exception is the Linear adapter's `linear_*` tables, which only the adapter writes ([linear](linear.md) D14).
+  exception is the Linear adapter's tables, the `linear_*` ones (R22): only the adapter reads or writes them, and it
+  touches no other ([linear](linear.md) D14).
 - **R15** The orchestrator takes a status event's `seq` from the task's `status_seq` and increments it in the
   transaction of the change the event reports ([orchestrator](orchestrator.md) R22).
 
@@ -212,7 +195,8 @@ None.
 
 ## Acceptance
 
-Offline, in CI (asyncpg mocked):
+Offline, in CI: A1's runner tests against a fake connection; A3's suite against the in-memory store and, as I2,
+against Postgres in CI; the others on the migrations' texts, the manifests and the Linear adapter's record:
 
 - **A1** The runner: it takes the advisory lock first, applies only the missing files, in order, each with its row in
   one transaction; a changed or missing applied file stops it; the package's migration files are numbered without
@@ -229,7 +213,8 @@ Offline, in CI (asyncpg mocked):
   `received` for a job started twice, and the sessions' refusal for the jobs with one; the bases by
   [orchestrator](orchestrator.md) R18, reading the totals alone; the own costs, clamped at 0; the tasks' costs, with
   their router calls'; no deletion, and no transaction of its own. As part of I2, 0003 run on rows as 0002 left them:
-  I2's jobs of [orchestrator](orchestrator.md) D30 get its table's own costs, each case of orchestrator R17 and R18 its
+  I2's jobs of [orchestrator](orchestrator.md) D30 get its table's own costs (HISTORY.md), each case of orchestrator
+  R17 and R18 its
   numbers, each refusal its error, and jobs without a total keep their empty costs whatever their sessions.
 - **A6** (M4) Migration 0004's text (R21): the one nullable text column on `tasks`, no default and no check, and no
   statement that changes a row. In A3's suite, a task's `linear_issue` written and read back, empty without one, and
@@ -241,7 +226,7 @@ Offline, in CI (asyncpg mocked):
   a row. In A3's suite, a task's stint start and base and a question's `at_limit` written and read back, empty, 0 and
   false without them, so I2 covers them in `postgres.py` too, and 0006 runs there.
 
-Integration runs, in Compose:
+Integration runs; their records are in HISTORY.md ("The integration runs' records"):
 
 - **I1** From an empty volume, with the API and the orchestrator started together: `0001` is applied once (one row in
   `schema_migrations`, no error in the other component's log); `\d` shows the tables, foreign keys and indexes of R6
@@ -257,9 +242,9 @@ Integration runs, in Compose:
   image; M2's tasks show as playbook `job` with their templates and their jobs as template `job`, `srt show` still
   reads them, and a reply to one resumes its newest session; I2 again with M3's suite.
 - **I4** `0003` on the factory's own volume, after a `pg_dump` of its database: applied once at the first start of the
-  image that carries it; the jobs of [playbooks](playbooks.md) I2 match [orchestrator](orchestrator.md) D30's table,
-  and the task's cost is their own costs and its router calls'; `srt show` reads the task; I2 again, 0003's tests
-  included. Run with !74 (its description; on the host, `local_state/factory-design/runs/own-cost/`).
+  image that carries it; the jobs of [playbooks](playbooks.md) I2 match [orchestrator](orchestrator.md) D30's table
+  (HISTORY.md), and the task's cost is their own costs and its router calls'; `srt show` reads the task; I2 again,
+  0003's tests included.
 
 ## Stops
 
