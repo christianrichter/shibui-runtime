@@ -293,9 +293,10 @@ class FactoryTui(App[None]):
         await self.refresh_tasks()
         await self.refresh_queues()
 
-    @_work(group='poll')
+    @_work(group='poll', exclusive=True)
     async def poll_now(self) -> None:
-        """A poll out of turn: at the start, after a status event and after a command."""
+        """A poll out of turn: at the start, after a status event and after a command. Exclusive (R6): a newer one
+        cancels one still in flight, so an older answer can't overwrite a newer one."""
         await self.poll()
 
     async def refresh_tasks(self) -> None:

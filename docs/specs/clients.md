@@ -154,8 +154,10 @@ both are HTTP and SSE clients of the API and run on the host.
     `running`, with the exit code of its state (D7, R4): at a `TaskStatus` that isn't `running`, or at once when the
     `state` shows a task that isn't `running`; never with `--forever`. A dropped connection, or an answer of 500 or
     above, is opened again after 2 seconds, and the new `state` printed (contracts R17); a stream that brings nothing
-    for 45 seconds counts as a dropped connection (D15); a stream that never opened ends with 3 (R4). A gap in a
-    stream's `seq` is named.
+    for 45 seconds counts as a dropped connection (D15); a stream that never opened ends with 3 (R4). A `state` that
+    fails anywhere in its handling (not JSON, not an object, without `state` or `status_seq`, failing to print, or a
+    `state` value with no exit code) ends that read with `[error] <the exception's repr>; again in 2 s`, and the stream
+    is opened again as after a drop. A gap in a stream's `seq` is named.
   - `srt reply <id> <text> [--follow]` (`-` reads stdin), `srt approve <id> [<text>]`, `srt reject <id> [<text>]`, `srt
     cancel <id> [<reason>]`. `submit --follow` and `reply --follow` don't end at a `state` from before their command
     reached the orchestrator. `submit --follow` follows as `follow` does: the API creates the task `running`, so a
@@ -165,7 +167,9 @@ both are HTTP and SSE clients of the API and run on the host.
     [store](store.md) R19), then follows as `follow` does: the orchestrator takes it and makes the task
     `running` in one transaction, so every `state` and `TaskStatus` from then on comes after the reply; a reply the
     orchestrator refused ([orchestrator](orchestrator.md) R6a) ends with 1 and says so; a reply that has neither after
-    that time ends with 4, saying it may still run (the orchestrator may be down).
+    that time ends with 4, saying it may still run (the orchestrator may be down). In that wait, a `GET` the API doesn't
+    answer, or answers with 500 or above, prints `[disconnected] <the error>; again in 2 s` and is asked again after 2
+    seconds, within the same 180 seconds; its 401 (R13) and its other refusals end the command as before.
   - `srt queues`: [api](api.md) R14.
   - `srt session pull <session id> <repo> [--bucket <bucket>] [--profile <profile>] [--region <region>]`:
     [worker](worker.md) R26, from `--bucket` or else `FACTORY_S3_BUCKET` (neither: a usage error), with `--profile`
@@ -190,7 +194,9 @@ both are HTTP and SSE clients of the API and run on the host.
   and each job's result after a horizontal rule (D13); a result's top-level fields one by one; M3: the decisions), the
   queue depths in the footer ([api](api.md) R14, every 5 seconds), and the input (`HistoryTextArea`, ported;
   Ctrl+Enter submits; the history in `~/.srt_history`).
-- **R6** The table comes from `GET /tasks` every 5 seconds (D4). The selected task's stream (`GET /tasks/{id}/events`)
+- **R6** The table comes from `GET /tasks` every 5 seconds (D4). A poll out of turn (at the start, after a status
+  event, after a command) cancels an earlier one still in flight, so that an older answer never replaces a newer one
+  in the table; the 5-second poll isn't one of them. The selected task's stream (`GET /tasks/{id}/events`)
   opens when it is selected and closes when another one is. A dropped stream, one that never opened, or an answer of
   500 or above is opened again after 2 seconds, as R2's `follow` opens a dropped one; a stream that brings nothing for
   45 seconds counts as dropped (D15). While its task is selected, the TUI's stream doesn't end at a final state; only

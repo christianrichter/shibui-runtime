@@ -24,6 +24,7 @@ from shibui_runtime.factory.api.app import Deps
 from shibui_runtime.factory.api.app import create_app
 from shibui_runtime.factory.api.broker import AmqpApiBroker
 from shibui_runtime.factory.api.events import OVERFLOW
+from shibui_runtime.factory.api.events import STATE
 from shibui_runtime.factory.api.events import STREAM_BUFFER
 from shibui_runtime.factory.api.events import EventHub
 from shibui_runtime.factory.api.events import Item
@@ -79,6 +80,7 @@ class FakeApiBroker:
         self.connected = True
         self.published: list[OutboxRow] = []
         self.failing: set[UUID] = set()  # tasks whose commands go unconfirmed
+        self.fail_unbind = False  # the connection is down: every unbind fails
 
     async def publish_command(self, row: OutboxRow) -> None:
         if row.task_id in self.failing:
@@ -91,6 +93,9 @@ class FakeApiBroker:
         self.log.append(f'bind {task_id}')
 
     async def unbind(self, task_id: UUID) -> None:
+        if self.fail_unbind:
+            self.log.append(f'unbind failed {task_id}')
+            raise RuntimeError('the connection is down')
         self.log.append(f'unbind {task_id}')
 
 
@@ -620,6 +625,33 @@ async def test_a_slow_stream_does_not_hold_up_another() -> None:
     assert slow.closed
     assert slow.queue.get_nowait() is OVERFLOW
     assert slow.queue.empty()
+
+
+async def test_an_unbind_that_failed_is_done_once_the_connection_is_back() -> None:
+    """api R19."""
+    log: list[str] = []
+    broker = FakeApiBroker(log)
+    hub = EventHub(broker.bind, broker.unbind)
+    gone, back = uuid4(), uuid4()
+    streams = [await hub.open(gone), await hub.open(back)]
+    broker.fail_unbind = True
+    for stream in streams:
+        hub.close(stream)
+    await hub.wait_unbound()
+    assert hub.bound == {gone, back}
+    reopened = await hub.open(back)
+    assert log.count(f'bind {back}') == 1  # still bound: no second binding
+    hub.restored()
+    await hub.wait_unbound()
+    assert log[-1] == f'unbind failed {gone}'
+    assert hub.bound == {gone, back}
+    broker.fail_unbind = False
+    hub.restored()
+    await hub.wait_unbound()
+    assert log[-1] == f'unbind {gone}'
+    assert f'unbind {back}' not in log
+    assert hub.bound == {back}
+    assert (reopened.queue.get_nowait(), reopened.queue.get_nowait()) == (STATE, STATE)
 
 
 async def test_the_comment_keeps_an_idle_stream_open(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:

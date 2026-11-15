@@ -98,9 +98,12 @@ class EventHub:
         cancelled request's cleanup; the unbinding runs as its own task."""
         stream.closed = True
         if self._drop(stream):
-            task = asyncio.get_running_loop().create_task(self._unbind_if_unused(stream.task_id))
-            self._unbinding.add(task)
-            task.add_done_callback(self._unbinding.discard)
+            self._start_unbind(stream.task_id)
+
+    def _start_unbind(self, task_id: UUID) -> None:
+        task = asyncio.get_running_loop().create_task(self._unbind_if_unused(task_id))
+        self._unbinding.add(task)
+        task.add_done_callback(self._unbinding.discard)
 
     async def _unbind_if_unused(self, task_id: UUID) -> None:
         async with self._lock:
@@ -108,8 +111,9 @@ class EventHub:
                 return  # a new stream opened meanwhile
             try:
                 await self._unbind(task_id)
-            except Exception as e:
+            except Exception as e:  # R19: still bound, as aio-pika keeps it to restore; `restored` tries again
                 log.warning('unbinding task %s failed: %r', task_id, e)
+                return
             self.bound.discard(task_id)
 
     def dispatch(self, body: bytes, sender: str | None) -> None:
@@ -129,11 +133,15 @@ class EventHub:
             stream.put(item)
 
     def restored(self) -> None:
-        """R19: the broker connection is back; events were missed meanwhile, so every stream gets a new `state`."""
+        """R19: the broker connection is back; events were missed meanwhile, so every stream gets a new `state`; and a
+        task still bound without a stream, whose unbind failed, is unbound now. Synchronous: the broker's reconnect
+        callback calls it."""
         log.info('the broker connection is back: a new state for %d task(s)', len(self.streams))
         for streams in self.streams.values():
             for stream in streams:
                 stream.put(STATE)
+        for task_id in [t for t in self.bound if t not in self.streams]:
+            self._start_unbind(task_id)
 
     async def wait_unbound(self) -> None:
         """For the tests: the unbinding tasks have finished."""

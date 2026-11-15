@@ -1040,7 +1040,7 @@ The orchestrator's code knows none of them.
     `implement` job exists (a failed job's question included), `start_job plan` with its text as notes. The shape's
     approval is asked the same way, under the same condition, naming the newest shape job.
   - **The MR guard first:** when the trigger's MR-guard verdict is a violation, `start_job fix` with notes naming what
-    to rename, before any rule below.
+    to change in the title or the description, before any rule below.
   - **Implement:** with `questions` or a failing check, ask the user; with an `mr_url`, `start_job review`.
   - **After a reply** once an `implement` job exists (to an implement's, a fix's or a review's question, or to a failed
     job's): when no implement has reported an `mr_url` (`fix` has none; the branch or its MR doesn't exist yet),
@@ -1050,9 +1050,9 @@ The orchestrator's code knows none of them.
     (`start_job review`) or for the report (then `start_job review` first when the newest fix pushed a commit after the
     newest review that wasn't `lost` and review's limit isn't reached, and `start_job report` otherwise); a fix without
     a review still gets one after it (R16).
-  - **The review loop:** a review whose `extraction` is `lost`: ask the user, naming it. A review whose `counts` are
-    all 0, whatever its `extraction` (the skill found nothing and the review no test gap, or every finding
-    suppressed): `start_job report`. Otherwise `start_job fix`, also when the skill was `clean` and the review's own
+  - **The review loop:** a review whose `extraction` is `lost`: ask the user, naming it. Otherwise, a review whose
+    `counts` are all 0 (the skill found nothing and the review no test gap, or every finding suppressed):
+    `start_job report`. Otherwise `start_job fix`, also when the skill was `clean` and the review's own
     step found a test gap (D36, D37). After a fix: with
     `questions`, ask the user; with an empty `review` (R16), or a `commit` with the outcome `nothing_to_fix` (a fix that
     sorted nothing `fix` commits only what D21 asks after a failing final check, unreviewed work), `start_job review`;

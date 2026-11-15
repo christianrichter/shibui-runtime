@@ -199,20 +199,28 @@ class Cli:
         # until it is taken (store R19); the task is `running` from then on, so every `state` after it is the reply's
         deadline = time.monotonic() + REPLY_WAIT_S
         while True:
-            task = await self.api.task(task_id)
-            message = next((m for m in task['messages'] if m['id'] == str(message_id)), None)
-            if message is not None and message.get('refused'):
-                self.say(f'the orchestrator refused the reply: task {short(task_id)} is {task["state"]}')
-                return EXIT_REFUSED
-            if message is not None and message.get('taken_at'):
-                self.say(f'the reply was taken at {message["taken_at"]}')
-                return await follow(self.api, task_id, self.printer, reconnect_s=self.reconnect_s, sleep=self.sleep)
+            pause = 1.0
+            try:
+                task = await self.api.task(task_id)
+            except ApiTokenError:  # R13: never asked again
+                raise
+            except ApiUnavailableError as e:  # R2: asked again, within the same wait
+                self.say(f'[disconnected] {e}; again in {self.reconnect_s:.0f} s')
+                pause = self.reconnect_s
+            else:
+                message = next((m for m in task['messages'] if m['id'] == str(message_id)), None)
+                if message is not None and message.get('refused'):
+                    self.say(f'the orchestrator refused the reply: task {short(task_id)} is {task["state"]}')
+                    return EXIT_REFUSED
+                if message is not None and message.get('taken_at'):
+                    self.say(f'the reply was taken at {message["taken_at"]}')
+                    return await follow(self.api, task_id, self.printer, reconnect_s=self.reconnect_s, sleep=self.sleep)
             if time.monotonic() >= deadline:
                 self.say(
                     f'the reply was not taken after {REPLY_WAIT_S:.0f} s: it may still be (is the orchestrator up?)'
                 )
                 return EXIT_NOT_TAKEN
-            await self.sleep(1.0)
+            await self.sleep(pause)
 
     async def approve(self, args: argparse.Namespace) -> int:
         message_id = await self.api.approve(await self.api.resolve(args.id), args.command == 'approve', args.text or '')

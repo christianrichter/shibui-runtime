@@ -61,6 +61,12 @@ def short(value: UUID) -> str:
     return str(value)[:8]
 
 
+def validation_errors(error: ValidationError) -> str:
+    """A spec that doesn't validate, on one line (R8; orchestrator R21a): each error's dotted `loc`, or `(job)`, and
+    its `msg`, joined with `; `; not pydantic's multi-line text with its URLs."""
+    return '; '.join(f'{".".join(map(str, e["loc"])) or "(job)"}: {e["msg"]}' for e in error.errors())
+
+
 def project_dir(repo: str) -> str:
     """The directory under `~/.claude/projects/` a job's transcript is written to (contracts' `project_dir_name`)."""
     return c.project_dir_name(str(WORK_ROOT / repo))
@@ -320,8 +326,7 @@ def render_job(
             }
         )
     except ValidationError as e:
-        invalid = '; '.join(f'{".".join(map(str, err["loc"])) or "(job)"}: {err["msg"]}' for err in e.errors())
-        raise RenderError(f'the job spec of {template_name} does not validate: {invalid}') from None
+        raise RenderError(f'the job spec of {template_name} does not validate: {validation_errors(e)}') from None
     size = len(spec.model_dump_json().encode())
     if size > MAX_SPEC_BYTES:
         raise RenderError(f'the job spec of {template_name} is {size} bytes, above {MAX_SPEC_BYTES} (1 MiB)')

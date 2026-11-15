@@ -184,7 +184,9 @@ reachable on the tailnet ([k8s](k8s.md)); on both it asks every client for its t
   vanishes without closing its connection isn't noticed by the next comment, and the stream stays until its connection
   fails (D18, [k8s](k8s.md) O2).
 - **R19** When the API's broker connection was lost and is back (aio-pika's robust connection restores the queue and
-  its bindings), every open stream gets a new `state` event, since events were missed meanwhile (D8).
+  its bindings), every open stream gets a new `state` event, since events were missed meanwhile (D8). A binding whose
+  unbind failed while the connection was down stays recorded, as aio-pika keeps it to restore, and once the connection
+  is back it is unbound if the task still has no stream.
 - **R20** Each event is validated against the contracts' `Event` before it is sent; an invalid one is dropped and
   logged (contracts R8; events are transient, and the API's queue has no dead-letter exchange), and so is a status from
   anyone but the orchestrator (contracts R4a). A stream doesn't end on

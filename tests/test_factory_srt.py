@@ -205,7 +205,12 @@ class FakeApi:
 
 
 async def srt(
-    fake: FakeApi, *argv: str, stdin: str = '', sleep: Callable[..., Any] | None = None, call: Any = None
+    fake: FakeApi,
+    *argv: str,
+    stdin: str = '',
+    sleep: Callable[..., Any] | None = None,
+    call: Any = None,
+    reconnect_s: float = 0,
 ) -> tuple[int, str, str]:
     out, err = io.StringIO(), io.StringIO()
 
@@ -220,7 +225,7 @@ async def srt(
         err=err,
         stdin=io.StringIO(stdin),
         sleep=sleep or no_sleep,
-        reconnect_s=0,
+        reconnect_s=reconnect_s,
         call=call,
     )
     code = await asyncio.wait_for(command, COMMAND_TIMEOUT_S)  # a broken end check fails instead of hanging
@@ -316,8 +321,18 @@ async def test_a_prefix_that_matches_none_or_several(fake: FakeApi) -> None:
     assert code == 2
     assert str(TASK) in err
     assert other in err
+    assert "srt: 'abcd' matches 2 tasks: " in err  # R3: below the lookup's limit, the exact count
     code, _, _ = await srt(fake, 'show', 'not-hex!')
     assert code == 2
+
+
+async def test_a_prefix_that_matches_as_many_as_the_lookup_asks_for(fake: FakeApi) -> None:
+    """R3."""
+    fake.tasks += [task(id=f'abcd{n:04x}-0000-4000-8000-000000000009') for n in range(19)]
+    code, _, err = await srt(fake, 'show', 'abcd')
+    assert code == 2
+    assert err.startswith("srt: 'abcd' matches 20 or more tasks: ")
+    assert fake.requests[0][1] == '/tasks?limit=20&id_prefix=abcd'
 
 
 async def test_submit_names_no_playbook_unless_told(fake: FakeApi) -> None:
@@ -800,6 +815,26 @@ async def test_follow_reconnects_and_prints_the_new_state(fake: FakeApi) -> None
     assert '[disconnected]' in out
 
 
+async def test_follow_opens_a_stream_again_after_a_malformed_state(fake: FakeApi) -> None:
+    """R2."""
+    fake.streams = [
+        sse(('state', 'not json')),
+        sse(('state', {k: v for k, v in task().items() if k != 'state'})),
+        sse(('state', task()), status('done', 2)),
+    ]
+    code, out, _ = await srt(fake, 'follow', str(TASK))
+    assert code == 0
+    errors = [line for line in out.splitlines() if line.startswith('[error]')]
+    assert len(errors) == 2
+    assert errors[0].startswith('[error] JSONDecodeError(')
+    assert errors[1] == "[error] KeyError('state'); again in 0 s"
+    assert all(line.endswith('; again in 0 s') for line in errors)
+    assert '[the stream ended]' not in out
+    assert out.count('[state]') == 1
+    assert '[task_status #2] done' in out
+    assert len([path for _, path, _ in fake.requests if path.endswith('/events')]) == 3
+
+
 class StopFollowingError(Exception):
     pass
 
@@ -944,6 +979,39 @@ async def test_reply_follow_not_taken_after_180_seconds_exits_4(fake: FakeApi, m
     code, out, _ = await srt(fake, 'reply', 'abcd', 'go on', '--follow', sleep=short_sleep)
     assert code == 4
     assert 'the reply was not taken after 0 s: it may still be' in out
+
+
+async def test_reply_follow_asks_again_when_the_api_does_not_answer_while_it_waits(fake: FakeApi) -> None:
+    """R2."""
+    message_id = str(uuid4())
+    original = fake.handler
+    dropped: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == 'POST':
+            return httpx.Response(202, json={'id': message_id})
+        if request.url.path == f'/tasks/{TASK}' and not dropped:
+            dropped.append(request.url.path)
+            raise httpx.ConnectError('connection refused', request=request)
+        return original(request)
+
+    fake.handler = handler  # type: ignore[method-assign]
+    taken = NOW.isoformat()
+    fake.details = [reply_detail(message_id, taken_at=taken)]
+    fake.streams = [sse(('state', task('running')), delta('again', 0), status('done', 2))]
+    slept: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        slept.append(seconds)
+        await asyncio.sleep(0)
+
+    code, out, _ = await srt(fake, 'reply', 'abcd', 'go on', '--follow', sleep=sleep, reconnect_s=3)
+    assert code == 0
+    assert '[disconnected] the API at http://api does not answer: ' in out
+    assert 'again in 3 s' in out
+    assert slept == [3]  # the pause it names, not the wait's 1 second
+    assert f'the reply was taken at {taken}' in out
+    assert '[text] again' in out
 
 
 def test_reply_follow_waits_180_seconds() -> None:

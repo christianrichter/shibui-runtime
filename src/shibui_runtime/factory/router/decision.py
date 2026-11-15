@@ -61,7 +61,7 @@ class Decision(BaseModel):
         description="ask_user, when you ask because a limit in `task.left` has been reached: true. Christian's reply "
         'then starts a new stint with fresh limits.',
     )
-    summary: str | None = Field(default=None, description='complete: the summary for the MR (and Linear, later).')
+    summary: str | None = Field(default=None, description='complete: the summary for the MR and Linear.')
 
     @model_validator(mode='after')
     def _fields_of_the_action(self) -> Self:

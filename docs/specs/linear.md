@@ -479,9 +479,13 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
   when Linear answers it with R26's error, or when the key it requires isn't recorded when the pass reaches it:
   `options:<Q>` requires `question:<Q>`, so that the options never go out alone and are never passed over in the pass
   that posts the question. The task's later posts go on meanwhile. A post that fails for now (R8) ends the pass, as a
-  read does. `seen_seq` is written in one transaction, and only when the link's `seen_seq` is still the value read
-  before the timeline and no round of prompts ran during the task's turn: such a round may have reset it to −1 (R18a),
-  and that reset stays for the next pass, even when the value read was −1 already.
+  read does. `seen_seq` is written in one transaction, at the turn's end, after R34's running line, and only when the
+  link's `seen_seq` is still the value read before the timeline and no round of prompts ran during the task's turn:
+  such a round may have reset it to −1 (R18a), and that reset stays for the next pass, even when the value read was −1
+  already. A round that runs at a checkpoint of the turn after its first (before the decisions' read, before a post,
+  before R34's running line) ends the turn there, since it may have changed the task (a reply taken, a question
+  answered): no further post and no running line go out, `seen_seq` stays, and the next pass reads the task again and
+  builds what is left, so no stale question is posted.
 - **R31** So a post that failed is tried again, at the next pass (R8) or after 5 minutes (R26), and after a restart a
   pass catches up by itself, however long the adapter was away: no step of its own, and R28's list leaves out a question
   nobody waits on any more. A task that comes back, or a job that ends after its task's end, changes `status_seq` like

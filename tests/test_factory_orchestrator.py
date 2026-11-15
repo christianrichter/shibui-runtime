@@ -26,6 +26,7 @@ from asyncpg.exceptions._base import DataError as ClientDataError
 
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.orchestrator.core import default_db_failure
+from shibui_runtime.factory.orchestrator.core import invalid_spec_question
 from shibui_runtime.factory.orchestrator.main import AmqpPublisher
 from shibui_runtime.factory.orchestrator.main import consume
 from shibui_runtime.factory.orchestrator.main import watch_connection
@@ -37,6 +38,7 @@ from tests.factory_rows import I2_OWN
 from tests.factory_rows import I2_RECORDED
 from tests.factory_rows import TEMPLATE
 from tests.factory_rows import i2_rows
+from tests.factory_rows import job_row
 from tests.factory_rows import message_row
 from tests.factory_rows import session_job
 from tests.factory_samples import sample
@@ -926,6 +928,122 @@ async def test_the_unpublished_jobs_go_out_at_start_oldest_first(tmp_path: Path)
     restarted = w.orchestrator()
     await restarted.start()
     assert [j.job_id for j in w.publisher.jobs] == [job1.id, job2.id]
+
+
+STALE = 'version: Input should be 1'  # what validation_errors makes of a spec of contract version 2
+
+
+async def stored_by_an_older_image(w: World, job: JobRow) -> None:
+    """The job's stored spec no longer validates as a `ClaudeJob`."""
+    async with w.store.transaction() as tx:
+        await tx.update_job(job.id, spec={**job.spec, 'version': 2})
+
+
+async def unpublished(w: World) -> tuple[UUID, JobRow]:
+    w.publisher.fail_jobs = True
+    task_id, job = await w.submit()
+    w.publisher.fail_jobs = False
+    return task_id, job
+
+
+async def test_a_stored_spec_that_no_longer_validates_fails_at_start(tmp_path: Path) -> None:
+    """Orchestrator R21a, at start (R1)."""
+    w = World(tmp_path)
+    task_id, stale = await unpublished(w)
+    _other, valid = await unpublished(w)
+    await stored_by_an_older_image(w, stale)
+    w.publisher.events.clear()
+    await w.orchestrator().start()
+    assert [j.job_id for j in w.publisher.jobs] == [valid.id]
+    row = await w.job(stale.id)
+    assert (row.state, row.failure_reason, row.failure_detail, row.published_at) == (
+        'failed',
+        'invalid_spec',
+        STALE,
+        None,
+    )
+    assert row.ended_at is not None
+    question = f"The job job {str(stale.id)[:8]} couldn't be published: its stored spec no longer validates: {STALE}."
+    task = await w.task(task_id)
+    assert (task.state, task.question) == ('waiting', question)
+    message = (await w.messages(task_id))[-1]
+    assert (message.kind, message.source, message.text, message.approves_job_id) == (
+        'question',
+        'factory',
+        question,
+        None,
+    )
+    assert w.status_events(task_id) == [('job_status', 2, 'failed'), ('task_status', 3, 'waiting')]
+
+
+async def test_a_stored_spec_that_no_longer_validates_fails_in_the_sweep_and_the_decisions_due_follow(
+    world: World,
+) -> None:
+    """Orchestrator R21a, in the sweep (R19, R38)."""
+    task_id, stale = await unpublished(world)
+    await stored_by_an_older_image(world, stale)
+    other, job = await world.submit()
+    await world.run_job(other, job)
+    due = {'kind': 'result', 'received_id': str(uuid4()), 'job_id': str(job.id), 'attempt': 1}
+    async with world.store.transaction() as tx:
+        await tx.update_task(other, state='running', decision_due_at=world.clock(), decision_trigger=due)
+    calls = len(world.router.calls())
+    await world.orch.tick()
+    row = await world.job(stale.id)
+    assert (row.state, row.failure_reason) == ('failed', 'invalid_spec')
+    assert (await world.task(task_id)).state == 'waiting'
+    assert len(world.router.calls()) == calls + 1
+    task = await world.task(other)
+    assert (task.state, task.decision_due_at) == ('done', None)
+
+
+async def test_a_reply_to_r21as_question_goes_to_the_router(world: World) -> None:
+    """Orchestrator R21a, R8."""
+    task_id, stale = await unpublished(world)
+    await stored_by_an_older_image(world, stale)
+    await world.orch.tick()
+    calls = len(world.router.calls())
+    message_id, _log = await world.reply(task_id, 'Start it again.')
+    async with world.store.transaction() as tx:
+        message = await tx.get_message(message_id)
+    assert message is not None
+    assert message.taken_at is not None
+    assert len(world.router.calls()) == calls + 1
+    sent = world.router.inputs()[-1]
+    assert sent['trigger']['kind'] == 'reply'
+    assert [(j['id'], j['state'], j['failure_reason']) for j in sent['history']] == [
+        (str(stale.id), 'failed', 'invalid_spec')
+    ]
+    jobs = await world.jobs(task_id)
+    assert (len(jobs), jobs[-1].state) == (2, 'queued')  # the router started the template again, rendered afresh
+
+
+@pytest.mark.parametrize(('state', 'question'), [('cancelled', None), ('waiting', 'Which one?')])
+async def test_a_stored_spec_that_no_longer_validates_fails_without_a_question(
+    world: World, state: str, question: str | None
+) -> None:
+    """Orchestrator R21a."""
+    task_id, stale = await unpublished(world)
+    await stored_by_an_older_image(world, stale)
+    async with world.store.transaction() as tx:
+        await tx.update_task(task_id, state=state, question=question)
+    messages = await world.messages(task_id)
+    world.publisher.events.clear()
+    await world.orch.tick()
+    row = await world.job(stale.id)
+    assert (row.state, row.failure_reason, row.failure_detail) == ('failed', 'invalid_spec', STALE)
+    task = await world.task(task_id)
+    assert (task.state, task.question) == (state, question)
+    assert await world.messages(task_id) == messages
+    assert [(e[0], e[2]) for e in world.status_events(task_id)] == [('job_status', 'failed')]
+
+
+def test_r21as_question_for_a_job_without_a_template() -> None:
+    """Orchestrator R21a."""
+    job = job_row(uuid4(), template=None)
+    assert invalid_spec_question(job, 'x') == (
+        f"The job {str(job.id)[:8]} couldn't be published: its stored spec no longer validates: x."
+    )
 
 
 async def test_the_fresh_lease_at_start(tmp_path: Path) -> None:
