@@ -1,7 +1,7 @@
 # The factory on k8s
 
 - **Milestone:** M5, Linear GAM-206; GAM-281 (the orchestrator's and the starter's readiness, D29); GAM-294 (the factory
-  on x500 only, D30).
+  on x500 only, D30); GAM-289 (the Secrets and the deploy made simpler, D31, D32).
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `k8s/` (the manifests, `base/` and the overlay `x500/`, and `k8s/Makefile`, as gamble2sql's `k8s/` was
   until Nov 5 2026), `src/shibui_runtime/factory/k8s_secrets.py` (`make -C k8s secrets`), the `deploy` stage of
@@ -193,6 +193,16 @@ Christian's, Nov 15 2026 (GAM-294):
   file with rabbitscout, the image's Docker CLI and compose plugin, and `make pull`. Nothing will need that backend
   again: M6's 5950x has no Docker. tp2's volumes and Funnel are Christian's to delete by hand.
 
+Christian's, Nov 15 2026 (GAM-289):
+
+- **D31** `make -C k8s secrets` applies the four Secrets server-side and, on success, ends with one fixed line naming
+  the restarts (R9). It keeps no hash of a Secret's content, so it names no restart per Secret, reports nothing of
+  what changed, and after a failed apply names no restarts so far: these cost more code than they were worth, and
+  restarts that weren't needed are accepted. The line check and the `.env.x500` merge (D15) stay.
+- **D32** `apply` and `dry-run` pipe the build through `sed`, which replaces the committed tag `unset` with `version`
+  (R11), instead of setting the tag in the overlay with `kustomize edit` and putting the file back with `git checkout`
+  whatever failed: one pipe, and the checkout is never touched.
+
 ## Requirements
 
 ### The manifests
@@ -239,7 +249,8 @@ Christian's, Nov 15 2026 (GAM-294):
 - **R4** The worker's Job template, `k8s/base/worker-job.yaml`, in a ConfigMap mounted into the starter's pod as the
   directory `/home/richter/factory/k8s/`, with `FACTORY_K8S_JOB_TEMPLATE=/home/richter/factory/k8s/worker-job.yaml`, and
   never applied as an object itself: a Job with `backoffLimit: 0` and `restartPolicy: Never` ([worker](worker.md) R22:
-  k8s never retries it); R2's pod settings, `automountServiceAccountToken: false` among them (the starter refuses a
+  k8s never retries it); `ttlSecondsAfterFinished: 3600`, so that k8s deletes a finished Job, with its pod and its
+  log, an hour after it ended ([starter](starter.md) D5); R2's pod settings, `automountServiceAccountToken: false` among them (the starter refuses a
   template without it, [starter](starter.md) R12); no image (the starter sets it, D10); the command `tini -- python3 -m
   shibui_runtime.factory.worker`; `envFrom` the Secret `factory-env-docker` and nothing else of R9's, plus
   [worker](worker.md) R24's `AMQP_URL=amqp://factory-worker:factory-worker@rabbitmq/`, `FACTORY_POOL=default` and
@@ -312,37 +323,46 @@ Christian's, Nov 15 2026 (GAM-294):
     `FACTORY_POSTGRES_PASSWORD` ([store](store.md) R23) and `FACTORY_API_TOKEN` ([api](api.md) R24). Any other
     variable of `docker/.env` is no secret and changes no pod. One of the three missing is refused, naming it.
 
-  The target reads each value as written, as `kubectl create secret --from-env-file` would, and that is what the pods'
-  environment gets; `envfile.parse_env`, which reads the orchestrator's mounted `.env.docker`
-  ([orchestrator](orchestrator.md) R40) and `srt`'s `docker/.env` ([clients](clients.md) D14, R12), takes quotes,
-  `export`, white space at either end and a comment after the value (a `#` after white space) away, and a shell that
-  sources `docker/.env` (`docs/RUNTIME.md`'s commands) expands a `$`. So that a line means the same to each, the target
-  first checks that each file holds only `NAME=value` lines, blank lines and whole-line comments, with no quote in a
-  value, no `export`, no `#` (any `#`, the simpler rule, though one that follows no white space is read alike), no `$`
-  and no white space at either end of a value, and refuses otherwise, naming the file and the line's number, never its
-  text. It applies each Secret with `kubectl apply --server-side` (a client-side apply would copy the values into the
-  annotation `last-applied-configuration`), writes nothing to disk and prints no value. Each Secret carries an
-  annotation with the SHA-256 of its source's content; the target reads that annotation (not the values) before it
-  applies, and so knows which Secrets change; for `factory-env` the hash is of its three variables, not of the whole
-  file. A pod reads a changed Secret only when it is recreated, so the target ends by naming the `kubectl rollout
-  restart` each changed Secret needs. A new `FACTORY_RABBITMQ_PASSWORD` or `FACTORY_POSTGRES_PASSWORD` takes effect in
-  the broker or the database only on an empty volume (`RABBITMQ_DEFAULT_PASS`, `POSTGRES_PASSWORD`), so it is set in the
-  running one first (`rabbitmqctl change_password`, `ALTER USER`, through `kubectl exec`, the value from `docker/.env`
-  by the shell, never typed or printed), then `make -C k8s secrets env=x500`, then the restarts; the target says so when
-  `factory-env` changes, and `docs/RUNTIME.md` holds the commands. Neither the target nor `docs/RUNTIME.md` reads a
-  Secret's values back (`kubectl get secret` with `-o yaml`, `-o json` or a `jsonpath`): they would reach the session's
+  A line can mean one thing as written, which is what `kubectl create secret --from-env-file` would read, and another
+  to `envfile.parse_env`, which reads the orchestrator's mounted `.env.docker` ([orchestrator](orchestrator.md) R40)
+  and `srt`'s `docker/.env` ([clients](clients.md) D14, R12): it takes quotes, `export`, white space at either end and
+  a comment after the value (a `#` after white space) away, and splits a line at every line break `str.splitlines()`
+  knows; and a shell that sources `docker/.env` (`docs/RUNTIME.md`'s commands) expands a `$`. So that a line means the
+  same to each, the target first checks every line of the four files: each file is UTF-8, and holds only `NAME=value`
+  lines, blank lines and whole-line comments, with no quote in a value, no `export`, no `#` (any `#`, the simpler rule,
+  though one that follows no white space is read alike), no `$`, no white space at either end of a value, and in no
+  line a line break other than `\n` (`\r`, `\x0b`, `\x0c`, `\x1c` to `\x1e`, `\x85`, U+2028, U+2029). It refuses
+  otherwise, naming the file and the line's number (the file alone when it isn't UTF-8), never its text. Once every
+  line of every file passes, the values come from `envfile.parse_env`, the one reader, which reads each as written; a
+  name given twice keeps its first place and its last value. The target applies each Secret with `kubectl apply
+  --server-side` (a client-side apply would copy the values into the annotation `last-applied-configuration`), writes
+  nothing to disk and prints no value. A Secret carries no annotation: the `source-sha256` annotation an earlier
+  version of the target set is dropped by its next apply, with the same field manager.
+
+  A pod reads a Secret only when it is recreated, so a run that succeeds ends, after `made the namespace factory` when
+  it made it, with this line, `<context>` the one given (D31):
+
+  `restart what reads the Secrets: kubectl --context <context> -n factory rollout restart deployment/api
+  statefulset/orchestrator statefulset/linear statefulset/starter; after a new FACTORY_RABBITMQ_PASSWORD or
+  FACTORY_POSTGRES_PASSWORD, set first in the running broker and database, statefulset/rabbitmq statefulset/postgres
+  too (docs/RUNTIME.md, "The Secrets")`
+
+  The workers need no restart: the next ones take the Secret, and running ones keep theirs. `rabbitmq` and `postgres`
+  are left out of the plain restart, which would cost the broker and the database for a moment. A new
+  `FACTORY_RABBITMQ_PASSWORD` or `FACTORY_POSTGRES_PASSWORD` takes effect in the broker or the database only on an
+  empty volume (`RABBITMQ_DEFAULT_PASS`, `POSTGRES_PASSWORD`), so it is set in the running one first (`rabbitmqctl
+  change_password`, `ALTER USER`, through `kubectl exec`, the value from `docker/.env` by the shell, never typed or
+  printed), then `make -C k8s secrets env=x500`, then the restarts, these two included; `docs/RUNTIME.md` holds the
+  commands. Running the target again is safe. Neither the target nor `docs/RUNTIME.md` reads a Secret back (`kubectl
+  get secret`, which with `-o yaml`, `-o json` or a `jsonpath` shows the values): they would reach the session's
   transcript. `kubectl describe secret` shows only the keys and their sizes, and is the check to use.
 
   A `kubectl` call that fails stops the target. `kubectl` can echo an object it was given or read, in any encoding, so
   only a call that neither sends nor reads a Secret shows its message. The first call, after the files' check, is a
   probe, `kubectl --context <K8S_CONTEXT> get namespace factory`: on NotFound the namespace is created; on any other
   failure the target prints the call, its exit code and its stderr in full, and makes no other call. A failed `create
-  namespace` prints the same. A failed hash read prints only the call without its `-o` and its exit code; its stderr is
-  read for a NotFound, which counts as changed, and never printed. A failed apply prints the Secret's name and its exit
-  code, or that it did not end within its timeout, and nothing of `kubectl`'s output; then that running the target
-  again is safe and reports what changed; then, under a heading, the restart each Secret the run found changed needs,
-  in apply order up to and including the failed one ("none" when none changed), since the next run finds those already
-  stored unchanged. These lines are the target's own text, and it doesn't read the hash again.
+  namespace` prints the same. A failed apply prints only the Secret's name and its exit code, or that it did not end
+  within its timeout, and nothing of `kubectl`'s output, and the target stops.
 - **R10** Which pod gets which Secret, and nothing else of them:
 
   | Pod | Secrets |
@@ -371,28 +391,30 @@ Christian's, Nov 15 2026 (GAM-294):
   `upload` pushed from the same commit (R5). Its targets:
   - `apply`: checks that the registry has `stock2market/runtime:<version>` (a `HEAD` of its manifest), refusing
     otherwise and naming the tag (by hand in a full clone, `git describe` can give 9 digits where CI's shallow clone
-    gave 8: `version=` then takes the tag the pipeline's `upload` pushed); then `kustomize edit set image
-    registry.matheplus.ninja/stock2market/runtime=…:<version>` in the overlay, `kustomize build <env> | kubectl apply -f
-    -` (with `--kubeconfig=/kubeconfig` in CI and the context `K8S_CONTEXT`, default `microk8s`, on tp2), and the
-    overlay's file put back as committed, so a by-hand apply leaves the checkout as it was; then `kubectl rollout
-    status` of every Deployment and StatefulSet, at most 5 minutes, and a rollout that doesn't finish fails it;
-  - `dry-run`: the same without the rollout, with `--dry-run=client`; `test`: `kustomize build <env>` alone;
-    `secrets`: R9.
+    gave 8: `version=` then takes the tag the pipeline's `upload` pushed); then one pipe (D32), `kustomize build <env> |
+    sed 's|registry.matheplus.ninja/stock2market/runtime:unset|…:<version>|' | kubectl apply -f -` (with
+    `--kubeconfig=/kubeconfig` in CI and the context `K8S_CONTEXT`, default `microk8s`, on tp2), run by bash with
+    `pipefail`, so that a failing `kustomize`, `sed` or `kubectl` fails it; the checkout is never touched; then
+    `kubectl rollout status` of every Deployment and StatefulSet, at most 5 minutes, and a rollout that doesn't finish
+    fails it;
+  - `dry-run`: the same pipe without the rollout, with `kubectl apply --dry-run=client -f -`; `test`: `kustomize build
+    <env>` alone; `secrets`: R9.
 
   The committed overlay names the tag `unset`, which no image has, so the manifests applied without `apply` (a `kubectl
-  apply -k` by hand) can't start an image by chance. Applied client-side, a field the manifests set and that was changed
-  by hand (`kubectl set env`, `kubectl edit`) goes back to the manifest's at the next apply; a field they don't set,
-  such as an environment variable added by hand, stays until it is removed by hand (`kubectl set env … NAME-`). It
-  prunes nothing: an object a later commit removes is deleted by hand, as the MR that removes it says. By hand, `apply`
-  deploys the checkout it runs in, its manifests and the image of its commit; going back to an earlier commit is `apply`
-  in a worktree of that commit, or a retry of that commit's pipeline's `deploy-k8s` (R5), neither across a migration
-  (D9); a commit whose image the weekly cleanup removed is built and pushed again by retrying its pipeline's `build` and
-  `upload` jobs. A deploy whose new API never becomes ready leaves the old one serving and fails at the rollout wait
-  (D28); the fix is deployed as usual, and nothing is deleted by hand. k8s replaces a singleton crashing at its start
-  by itself once an apply mends its template (O8, D23): nothing is deleted by hand. A singleton that runs but is still
-  unready when the rollout wait fails, which `linear`, `orchestrator` and `starter` can, having a readiness probe
-  (D24, D29), wasn't tried: its pod is deleted by hand (`kubectl delete pod linear-0`, `orchestrator-0` or
-  `starter-0`), so that it starts again on the current template.
+  apply -k` by hand) can't start an image by chance, and `apply`'s `sed` finds the tag it replaces. Applied
+  client-side, a field the manifests set and that was changed by hand (`kubectl set env`, `kubectl edit`) goes back to
+  the manifest's at the next apply; a field they don't set, such as an environment variable added by hand, stays until
+  it is removed by hand (`kubectl set env … NAME-`). It prunes nothing: an object a later commit removes is deleted by
+  hand, as the MR that removes it says. By hand, `apply` deploys the checkout it runs in, its manifests and the image
+  of its commit; going back to an earlier commit is `apply` in a worktree of that commit, or a retry of that commit's
+  pipeline's `deploy-k8s` (R5), neither across a migration (D9); a commit whose image the weekly cleanup removed is
+  built and pushed again by retrying its pipeline's `build` and `upload` jobs. A deploy whose new API never becomes
+  ready leaves the old one serving and fails at the rollout wait (D28); the fix is deployed as usual, and nothing is
+  deleted by hand. k8s replaces a singleton crashing at its start by itself once an apply mends its template (O8,
+  D23): nothing is deleted by hand. A singleton that runs but is still unready when the rollout wait fails, which
+  `linear`, `orchestrator` and `starter` can, having a readiness probe (D24, D29), wasn't tried: its pod is deleted by
+  hand (`kubectl delete pod linear-0`, `orchestrator-0` or `starter-0`), so that it starts again on the current
+  template.
   `secrets` runs `python -m shibui_runtime.factory.k8s_secrets`, so that its logic is tested offline (A8). `kustomize`
   is CI's builder's (5.4.1, as gamble2sql's job used it) and tp2's own for a by-hand apply.
 - **R12** A deploy while jobs run is safe: a worker's Job doesn't depend on the starter's pod, and a restarted starter
@@ -513,7 +535,7 @@ renders (kubectl's own kustomize: the factory's image has kubectl and no `kustom
 
 - **A1** R2: every pod but the starter's sets `automountServiceAccountToken: false`, and every pod
   `enableServiceLinks: false`, `RuntimeDefault` and a 10-second grace period; the namespace's `default` ServiceAccount
-  sets it too; the starter's runs as `factory-starter`, with its Role and binding.
+  sets it too; the starter's runs as `factory-starter`.
 - **A2** R3, R1, R6, R10, read from the rendered objects alone, with no value copied but those named here:
   - the workloads are exactly R3's six (no third-party queue UI, D19), each with one replica and one container of its
     name, of R3's kind: the API a Deployment with D28's `RollingUpdate` (`maxSurge: 1`, `maxUnavailable: 0`), the
@@ -532,7 +554,9 @@ renders (kubectl's own kustomize: the factory's image has kubectl and no `kustom
   - a ClusterIP Service of the name for `rabbitmq`, `postgres`, `api` and `linear`, its `targetPort` equal to its
     `port`, each port named when there are more, and none for the others; the headless `<name>-pods` of each
     StatefulSet, its `serviceName`; no `hostname`, `subdomain`, `hostNetwork` or `hostPort`;
-  - R6's requests and limits on every pod; R1's labels on every object; no Job among the rendered objects (R4);
+  - every container, the worker's included, requests CPU and memory and limits memory (R6, D17; the values aren't
+    checked); R1's two labels and the namespace on every object, its name label a workload's or `factory`, and no Job
+    (R4) or Secret (R9) among the rendered objects; each Service selects the name label of its own;
   - by name, the variables a requirement makes load-bearing: `rabbitmq`'s `RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS` and
     `RABBITMQ_CTL_ERL_ARGS` start with `-setcookie $(FACTORY_RABBITMQ_PASSWORD)` ([contracts](contracts.md) R5a); the
     starter's `FACTORY_WORKER_AMQP_URL` equals the worker template's `AMQP_URL` ([contracts](contracts.md) R5a,
@@ -543,39 +567,36 @@ renders (kubectl's own kustomize: the factory's image has kubectl and no `kustom
   - every `$(X)` in a value names a variable defined earlier in the same container, by its `env` (R10).
 - **A3** R4: the worker template has `backoffLimit: 0`, `restartPolicy: Never`, R2's pod settings, no image, `tini --`
   before the worker, `envFrom` only `factory-env-docker`, the three variables of [worker](worker.md) R24, no
-  `DATABASE_URL`, no reference to `factory-env` or `factory-env-linear`, `NET_RAW` dropped, R6's resources, the spread,
-  both labels.
+  `DATABASE_URL`, no reference to `factory-env` or `factory-env-linear`, `NET_RAW` dropped, a request of CPU and memory
+  and a memory limit (R6), `ttlSecondsAfterFinished: 3600` ([starter](starter.md) D5), the spread, both labels.
 - **A4** R5: every runtime container's image is `registry.matheplus.ninja/stock2market/runtime`, untagged in the
   base and tagged `unset` by the committed overlay's `images:`, with `imagePullPolicy: IfNotPresent`, and `rabbitmq` and
-  `postgres` run R5's images; the
-  Dockerfile installs `tini` and takes kubectl from v1.36's repository; in `.gitlab-ci.yml` (a test reads it): the
-  five stages, `upload` only on master, `build` on every branch, `.common` writing `/kubeconfig` from `K8S_CONFIG`, and
-  `deploy-k8s` extending it, in `deploy`, with `environment: x500` and `resource_group: x500`, only on master and only
-  with `K8S_CONFIG`, running `make -C k8s apply env=x500` without a `version`.
-- **A5** R7, R8: both Ingresses have `ingressClassName: tailscale` and R7's `tls.hosts`; `factory-hooks` has exactly one
-  path, `/hooks/linear`, `Prefix`, to `linear:8010`, no default backend, and is the only one with the Funnel annotation;
-  `factory-api` has the default backend `api:8000` and no rule; each backend's port is a port of its Service; no
-  NodePort, no LoadBalancer, no other Ingress.
+  `postgres` run R5's images; `…/runtime:unset` appears in the rendered output only as the four runtime workloads'
+  image, which R11's `sed` replaces (D32); the Dockerfile installs `tini` and takes kubectl from v1.36's repository; in
+  `.gitlab-ci.yml` (a test reads it): the five stages, `upload` only on master, `build` on every branch, `.common`
+  writing `/kubeconfig` from `K8S_CONFIG`, and only `.common` and `deploy-k8s` naming it; `deploy-k8s` the only job
+  extending `.common`, its rule only on master and only with `K8S_CONFIG`, `resource_group: x500`, running `make -C k8s
+  apply env=x500` without a `version`.
+- **A5** R7, R8: exactly the two Ingresses, both of class `tailscale`; the Funnel annotation only on `factory-hooks`,
+  which has exactly one path, `/hooks/linear`, `Prefix`, to `linear:8010`, and no default backend; `factory-api` has no
+  rule, and its default backend is the Service `api`; each backend's port is a port of its Service; no NodePort, no
+  LoadBalancer.
 - **A6** R9, R10: no Secret in `k8s/`; each pod references only the Secrets and keys R10 gives it; `.dockerignore`
   keeps `docker/.env*` out of the image ([contracts](contracts.md) R5a).
-- **A7** R1, R11: `kubectl kustomize k8s/x500` renders (offline); `k8s/Makefile`'s default `version` is the top
-  Makefile's `COMMIT_HASH` command, an `env` other than `x500` is refused, and `apply` checks the tag, puts the
-  overlay's file back and waits for the rollout (its recipe, read as text).
-- **A8** R9, with a fake `kubectl`: the namespace made when missing; `.env.x500`'s three
-  variables in place of `.env.docker`'s in both of R9's Secrets made from it, and a missing file, an extra variable or
-  a missing one refused; `factory-env` with exactly the three keys, one missing refused, and a change of another
-  variable of `docker/.env` leaving its hash and the restart hints as they were; the env files' check,
-  each refused form refused with the file and the line's number and no value in the output; server-side apply; the
-  hash annotation, and the restart hints only for the Secrets whose hash changed, with the password step when
-  `factory-env` does; a failing probe with its call, its exit code and its stderr in full (a multi-line one too, and one
+- **A7** R1, R11: `kubectl kustomize k8s/x500` renders (offline).
+- **A8** R9, D31, with a fake `kubectl`: the namespace made when missing, and kept at a second run; `.env.x500`'s three
+  variables in place of `.env.docker`'s, or appended, in both of R9's Secrets made from it, and a missing file, an
+  extra variable or a missing one refused; a name given twice taking its last value; `factory-env` with exactly the
+  three keys, one missing refused; the env files' check, each refused form refused with the file and the line's number
+  and no value in the output, the line breaks other than `\n` among them, and a file that isn't UTF-8 refused by its
+  name; server-side apply, with no annotation on any Secret and no `kubectl get secret`; the fixed line, with the
+  context given; a failing probe with its call, its exit code and its stderr in full (a multi-line one too, and one
   with a blank first line, indented lines and spaces at its end, all kept; only its trailing newlines are dropped) and
-  no other call, and a failing `create namespace` with its stderr; a failing hash read, its stderr holding values,
-  with only the call and the exit code; a failing apply of each Secret, whose `kubectl` writes every value, the Secret
-  it was given and its stdin to stdout and stderr, as they are, in base64 and JSON-escaped, with only the Secret's
-  name, the exit code, the rerun line and the restarts of the Secrets changed up to and including it (the password
-  step with `factory-env`, "none" when none changed); an apply that doesn't end, with its timeout in place of the exit
-  code and the same lines; the run after a failed one, with the Secrets not yet stored changed and their restarts; no
-  value in any output, as it is, in base64 or JSON-escaped, and no file written.
+  no other call, and a failing `create namespace` with its stderr; a failing apply of each Secret, whose `kubectl`
+  writes every value, the Secret it was given and its stdin to stdout and stderr, as they are, in base64 and
+  JSON-escaped, with only the Secret's name and the exit code; an apply that doesn't end, with only its Secret and the
+  timeout; every call with the context; `kubectl` missing; no value in any output, as it is, in base64 or
+  JSON-escaped, and no file written.
 
 Integration runs on x500, by Christian and a session; their records are in HISTORY.md ("The integration runs'
 records"):
@@ -587,7 +608,7 @@ records"):
   200, and `srt tasks` works with it.
 - **I3** GAM-206's first line: a `software-change` task on runtime, delegated in Linear, goes from shape to its MR, its
   review loop and its report. One Job per job run (the starter's log of its launches against the
-  record's jobs; the starter removes finished Jobs, so `kubectl get jobs` shows only the running ones), never two runs
+  record's jobs; finished Jobs stay listed for an hour, [starter](starter.md) D5), never two runs
   of one attempt (no job with a second `started`); the workers' account in `rabbitmqctl list_users` after the first
   launch ([starter](starter.md) R9a); O3 measured on its implement job.
 - **I4** GAM-206's second line: a worker's pod deleted in the middle of a `review` job (`kubectl delete pod --force

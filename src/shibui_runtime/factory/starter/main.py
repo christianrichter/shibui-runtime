@@ -3,8 +3,8 @@ management API and starts `min(ready - starting, max - running)` workers (R2, R3
 itself. It never touches AMQP or the database (R9), and it makes sure the workers' broker account exists (R9a). The
 rules are here, over its backend, k8s's (D8, D9): the starting workers by their listed start (R3), the deadline from
 their creation (R7), the stop of a worker not started after 5 minutes (R17), a launch's end with or without an exit
-code (R5, R6), the takeover and the removal of finished workers (R8, D5). Once its first poll has returned, it writes
-`READY_FILE`, which k8s's readiness probe looks for (R19, k8s D29)."""
+code (R5, R6), the takeover (R8), and finished workers counted for nothing and left to the Job template's TTL (D5).
+Once its first poll has returned, it writes `READY_FILE`, which k8s's readiness probe looks for (R19, k8s D29)."""
 
 from __future__ import annotations
 
@@ -142,13 +142,8 @@ class Starter:
             log.error('listing the worker containers failed: %r', e)
             return 0
         now = self.utcnow()
-        for worker in workers:
-            if worker.finished:
-                if worker.name not in self.launches:  # R8, D5: whoever started it
-                    log.info('removing the finished worker %s', worker.name)
-                    with contextlib.suppress(Exception):
-                        await self.backend.remove(worker)
-            elif worker.name not in self.stopping:
+        for worker in workers:  # a finished worker counts for nothing, and k8s deletes it after an hour (R8, D5)
+            if not worker.finished and worker.name not in self.stopping:
                 await self._stop_if_due(worker, now)
         unfinished = {worker.name for worker in workers if not worker.finished}
         self.stopping &= unfinished

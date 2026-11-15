@@ -514,18 +514,15 @@ class K8sFleet:
     def launched(self) -> list[str]:
         return self.stub.names()
 
-    def _deleted(self, foreground: bool) -> list[str]:
-        return [
-            call[4]
-            for call in self.stub.calls()
-            if call[2:4] == ['delete', 'job'] and ('--cascade=foreground' in call) == foreground
-        ]
+    def deleted(self) -> list[str]:
+        """Every Job a `kubectl delete job` named."""
+        return [call[4] for call in self.stub.calls() if call[2:4] == ['delete', 'job']]
 
     def stopped(self) -> list[str]:
-        return self._deleted(True)
-
-    def removed(self) -> list[str]:
-        return self._deleted(False)
+        """The Jobs R16's stop deleted, in the foreground."""
+        return [
+            call[4] for call in self.stub.calls() if call[2:4] == ['delete', 'job'] and '--cascade=foreground' in call
+        ]
 
     def _terminate(self, name: str, code: int) -> None:
         now = self.clock.utcnow()
@@ -545,14 +542,6 @@ class K8sFleet:
 
     def exit(self, name: str, code: int) -> None:
         self._terminate(name, code)
-
-    def finish(self, name: str, code: int = 0) -> None:
-        """Its container terminated and its Job finished; its launch hasn't returned, its log not read to its end."""
-        self.stub.flag(name, 'hang')
-        self._terminate(name, code)
-
-    def release(self, name: str) -> None:
-        self.stub.flag(name, 'hang', on=False)
 
     def gone(self, name: str) -> None:
         self.stub.gone(name)
@@ -627,11 +616,6 @@ class Harness:
         """Its worker exits with `code`, and its launch returns."""
         task = self.task(name)
         self.fleet.exit(name, code)
-        await self.fleet.settle(task)
-
-    async def release(self, name: str) -> None:
-        task = self.task(name)
-        self.fleet.release(name)
         await self.fleet.settle(task)
 
     async def gone(self, name: str) -> None:

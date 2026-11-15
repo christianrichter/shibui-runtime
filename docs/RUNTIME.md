@@ -96,7 +96,7 @@ are in `.env.linear` (R46), not committed, mode 600, and outside the image (`.do
 | `LINEAR_OWNER_ID` | The user whose sessions count, Christian (D3, R13) |
 
 The workload `linear` gets the file as the Secret `factory-env-linear` when its pod starts: after a change to the file,
-`make -C k8s secrets env=x500`, then the restart it names ("The factory on x500"). Saving the app's webhook form can
+`make -C k8s secrets env=x500`, then the restarts its last line names ("The Secrets"). Saving the app's webhook form can
 give the webhook a new signing secret (HISTORY.md, linear R47): copy it into `LINEAR_WEBHOOK_SECRET`, make the Secrets
 and restart `linear`, or every delivery gets 401. Linear doesn't retry a delivery refused with 401, so until then only
 the sweep brings the prompts in, within `FACTORY_LINEAR_SWEEP_S` (linear R35). `make -C k8s secrets`
@@ -197,15 +197,13 @@ and makes or replaces the four Secrets in the namespace `factory`, with the cont
 which Secret holds what, and which pod gets which, are k8s R9 and R10. Write every value unquoted, on a `NAME=value`
 line: the target refuses the forms k8s R9 names, naming the file and the line's number, before any `kubectl` call.
 
-It names the Secrets that changed and the restart each needs; do them:
+It doesn't say which Secrets changed (k8s D31). A run that succeeds ends with one fixed line, which names the restarts:
+`kubectl --context microk8s -n factory rollout restart deployment/api statefulset/orchestrator statefulset/linear
+statefulset/starter`, and `statefulset/rabbitmq statefulset/postgres` too after a new `FACTORY_RABBITMQ_PASSWORD` or
+`FACTORY_POSTGRES_PASSWORD`, which is set in the running broker and database first (below). The workers need no
+restart: the next ones take the Secret, and running ones keep theirs.
 
-- `factory-env-docker`: none; the next workers take it, running ones keep theirs;
-- `factory-env-docker-file`: `kubectl --context microk8s -n factory rollout restart statefulset/orchestrator`;
-- `factory-env-linear`: `kubectl --context microk8s -n factory rollout restart statefulset/linear`;
-- `factory-env`: the password step below, then all six workloads.
-
-A run that fails stops at the failing `kubectl` call and prints what k8s R9 lets it print. Run it again, which is safe,
-and do the restarts the failed run listed once a run succeeds: that run finds those Secrets already stored unchanged.
+A run that fails stops at the failing `kubectl` call and prints what k8s R9 lets it print. Running it again is safe.
 
 To check a Secret, `kubectl --context microk8s -n factory describe secret <name>` shows its keys and their sizes. Never
 `kubectl get secret` with `-o yaml`, `-o json` or a `jsonpath` (k8s R9): the values would reach the terminal, and a
@@ -253,9 +251,8 @@ Linear's agent sessions (k8s R14, D21).
    4. `FACTORY_POSTGRES_PASSWORD` and `FACTORY_API_TOKEN` in `docker/.env` ("Environment variables", above).
    5. The image of master's head in the registry (master's pipeline pushed it). No Secrets yet: they start the applied
       workloads, `linear` among them.
-2. `make -C k8s secrets env=x500` ("The Secrets", above): the pods start. On this first run all four Secrets are new, so
-   it reports each as changed, with its restart and, for `factory-env`, the password step. None of that applies yet:
-   no pod has started and the volumes are empty, so the pods that waited for the Secrets start by themselves. The
+2. `make -C k8s secrets env=x500` ("The Secrets", above): the pods start. The restarts its last line names don't apply
+   yet: no pod has started and the volumes are empty, so the pods that waited for the Secrets start by themselves. The
    migrations make the tables (store R4), and the adapter records its first start (linear R37). `kubectl --context
    microk8s -n factory get pods` shows every pod ready; one that couldn't reach Postgres or the broker at its start has
    restarted meanwhile (k8s R3).
@@ -276,7 +273,8 @@ Linear's agent sessions (k8s R14, D21).
 - **CI** (k8s D9, R5): every merge to master deploys itself: its pipeline's `deploy-k8s` runs `make -C k8s apply
   env=x500` after `upload`. A deploy that fails shows as a failed `deploy-k8s`, and so a failed pipeline (k8s R11).
 - **By hand**, from tp2 (k8s R11): `make -C k8s apply env=x500` deploys the checkout it runs in, its manifests and the
-  image of its commit; `make -C k8s dry-run env=x500` applies with `--dry-run=client`; `make -C k8s test env=x500` only
+  image of its commit, whose tag `sed` puts into the build in place of `unset`, so the checkout is never touched (k8s
+  D32); `make -C k8s dry-run env=x500` applies with `--dry-run=client`; `make -C k8s test env=x500` only
   builds. When `apply` refuses a tag the registry doesn't have, name the one the pipeline's `upload` pushed:
   `version=<tag>`. `K8S_CONTEXT` (default `microk8s`) names the context.
 - **Going back** to an earlier commit: `apply` in a worktree of that commit, or a retry of that commit's pipeline's
@@ -313,13 +311,15 @@ and "Allow job retries for rollback deployments" stay on (k8s R5; "Going back", 
   15672:15672`, then `http://127.0.0.1:15672` (admin, the password in `docker/.env`).
 - Logs: `kubectl --context microk8s -n factory logs statefulset/<name>` (`deployment/api` for the API). The starter's
   log holds the lines of the workers that starter launched (starter R5); a worker it took over at a restart, and every
-  deploy restarts it, isn't followed (starter D6). A worker's pod, and its log, goes with its Job at the poll after the
-  worker ends (starter D5, D8, R16), so `kubectl get jobs` shows only the running workers.
+  deploy restarts it, isn't followed (starter D6). A worker's log, taken over or not, can be read for an hour after it
+  ends: `kubectl --context microk8s -n factory logs job/<name>`. Then k8s deletes its Job, and the pod and its log with
+  it (starter D5), so `kubectl get jobs` lists finished workers for an hour. A worker the starter stopped (at its
+  deadline, or not started, starter R7, R17) loses its log: the stop deletes its Job.
 - Events (`kubectl --context microk8s -n factory get events`): x500's cluster keeps them for only a few minutes
   (HISTORY.md, k8s), so for a pod's events (its scheduling, the image pull and how long it took, a failed mount), read
   them while the pod starts. Afterwards the pod keeps only its creation and start times, `.metadata.creationTimestamp`
-  and `.status.containerStatuses[0].state.running.startedAt`, and a worker's pod keeps them only until the starter
-  deletes its Job, and the pod with it (starter R16).
+  and `.status.containerStatuses[0].state.running.startedAt`, and a worker's pod keeps them only until k8s deletes its
+  Job, an hour after it ends, and the pod with it (starter D5).
 - The suites' Postgres side (store I2, linear I1, k8s R15), by hand; CI runs it on every pipeline: `kubectl --context
   microk8s -n factory port-forward svc/postgres 5433:5432`, then the `FACTORY_TEST_DATABASE_URL` command of
   "Environment variables", which builds the URL from `docker/.env`; the suites refuse every database but

@@ -253,29 +253,17 @@ async def test_a_launch_without_an_exit_code_is_logged_with_its_reason_and_pause
     assert await h.poll() == 1
 
 
-async def test_the_takeover_counts_running_workers_and_removes_exited_ones(make: Make) -> None:
-    """R8, D5; R3 (M5, D8): a worker without a start (a Job without a pod) counts as running and starting."""
+async def test_the_takeover_counts_running_workers_and_leaves_finished_ones(make: Make) -> None:
+    """R8, D5; R3 (M5, D8): a worker without a start (a Job without a pod) counts as running and starting; a finished
+    one counts for nothing, and the starter never deletes it."""
     h = await make(3)
     h.fleet.add('factory-worker-a')
-    h.fleet.add('factory-worker-b', finished=True)
+    past_deadline = h.starter.config.deadline_s + 1  # R7
+    h.fleet.add('factory-worker-b', created_age_s=past_deadline, finished=True)
     h.fleet.add('factory-worker-c', started_age_s=None)
     assert await h.poll() == 1
-    assert 'factory-worker-b' in h.fleet.removed()
-    assert 'factory-worker-c' not in h.fleet.removed()
-
-
-async def test_its_own_exited_launch_is_left_to_its_launch(make: Make) -> None:
-    """D5: a finished worker whose launch hasn't returned yet is its own launch's; only one left behind is removed."""
-    h = await make(1)
-    assert await h.poll() == 1
-    [name] = h.launched()
-    h.fleet.finish(name)  # the worker exited; its launch hasn't returned yet
-    h.ready = 0
     await h.poll()
-    assert name not in h.fleet.removed()
-    await h.release(name)  # its launch returned, the worker left behind
-    await h.poll()
-    assert name in h.fleet.removed()
+    assert 'factory-worker-b' not in h.fleet.deleted()
 
 
 # --- A3: the management API (R2) ---

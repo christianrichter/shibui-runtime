@@ -1,5 +1,6 @@
 # x500's overlay (k8s R1, R5, R11): the namespace, and the image's tag, `unset` as committed, which no image has.
-# `make -C k8s apply env=x500` sets the deployed commit's tag here, applies, and puts this file back.
+# `make -C k8s apply env=x500` replaces it with the deployed commit's tag in the build's output (D32); this file is
+# never edited.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: factory
