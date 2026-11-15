@@ -38,6 +38,7 @@ from shibui_runtime.factory.playbooks import RenderError
 from shibui_runtime.factory.playbooks import Template
 from shibui_runtime.factory.playbooks import Trigger
 from shibui_runtime.factory.playbooks import render_job
+from shibui_runtime.factory.playbooks import validation_errors
 from shibui_runtime.factory.router.call import CallResult
 from shibui_runtime.factory.router.decision import Decision
 from shibui_runtime.factory.router.decision import parse_decision
@@ -87,7 +88,7 @@ def short(value: UUID | str) -> str:
     return str(value)[:8]
 
 
-# --- the factory's questions (R7, R13, R17, R30, R34, R35, R39) ---
+# --- the factory's questions (R7, R13, R17, R21a, R30, R34, R35, R39) ---
 
 
 def started_twice_question(job: JobRow, second_worker: str) -> str:
@@ -109,6 +110,12 @@ def both_ended_question(job: JobRow) -> str:
 def first_job_question(playbook: str, error: str) -> str:
     """R7's question."""
     return f"The first job of playbook {playbook} couldn't be rendered: {error}."
+
+
+def invalid_spec_question(job: JobRow, error: str) -> str:
+    """R21a's question."""
+    what = f'The {job.template} job' if job.template else 'The job'
+    return f"{what} {short(job.id)} couldn't be published: its stored spec no longer validates: {error}."
 
 
 def pin_question(error: str) -> str:
@@ -362,11 +369,33 @@ class Orchestrator:
                 self.outage('the database failed')
 
     async def publish_unpublished(self) -> None:
-        """R21: the queued jobs not yet published, oldest first."""
+        """R21: the queued jobs not yet published, oldest first; R21a: a stored spec that no longer validates fails its
+        job, and the others go out."""
         async with self.store.transaction() as tx:
             rows = await tx.unpublished_jobs()
         for row in rows:
-            await self._publish_job(c.ClaudeJob.model_validate(row.spec))
+            try:
+                spec = c.ClaudeJob.model_validate(row.spec)
+            except ValidationError as e:
+                error = validation_errors(e)
+                log.error('job %s: its stored spec no longer validates, it fails: %s', row.id, error)
+                await self._fail_invalid(row, error)
+                continue
+            await self._publish_job(spec)
+
+    async def _fail_invalid(self, job: JobRow, error: str) -> None:
+        """R21a, as one unit: the job `failed` (`invalid_spec`), and a `running` task waits with R21a's question."""
+
+        async def work(tx: Tx, fx: Effects) -> None:
+            await tx.update_job(
+                job.id, state='failed', ended_at=self.now(), failure_reason='invalid_spec', failure_detail=error
+            )
+            await self._job_status(tx, fx, job, 'failed')
+            task = await tx.get_task(job.task_id)
+            if task is not None and task.state == 'running':
+                await self._ask(tx, fx, task, invalid_spec_question(job, error))
+
+        await self._after(await self._unit(work))
 
     async def start(self) -> None:
         """R1, after the migrations and the declarations: the fresh lease, then the unpublished jobs. The decisions due

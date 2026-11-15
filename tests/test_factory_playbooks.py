@@ -2664,8 +2664,8 @@ def test_rule_6_ends_a_prose_round_and_decides_a_review_on_its_counts(books: dic
     after_review = rule6.split('- After a `fix` job finished', 1)[0]
     lost = '- its `extraction` is `lost`'
     clean = (
-        '- its `counts` are all 0 (the skill found nothing and the review no test gap, or every finding is in '
-        '`suppressed`), whatever its `extraction`: `start_job report`;'
+        '- otherwise, its `counts` are all 0 (the skill found nothing and the review no test gap, or every finding is '
+        'in `suppressed`): `start_job report`;'
     )
     fix = (
         '- otherwise (a finding of the skill, or a test gap the review found, also with `extraction` `clean`): '

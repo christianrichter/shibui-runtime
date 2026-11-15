@@ -504,8 +504,7 @@ async def test_the_end_a_pass_posts_after_a_stop(world: World) -> None:
 
 @pytest.mark.parametrize('before', [-1, 3])
 async def test_the_r18a_reset_survives_a_pass_that_read_the_timeline_before_it(world: World, before: int) -> None:
-    """Decision 9, R18a, R30: a prompt handled at a checkpoint during the task's turn resets `seen_seq` to -1 after the
-    pass read the timeline; the pass doesn't move `seen_seq` past that reset, even from -1, and the next pass does."""
+    """Decision 9, R18a, R30: a prompt handled at a checkpoint of the turn, after the pass read the timeline."""
     worker = await world.started()
     question = message_view('question', START, text='Which name?')
     task_id = world.task('waiting', seen=before, messages=[question], status_seq=4)
@@ -523,7 +522,7 @@ async def test_the_r18a_reset_survives_a_pass_that_read_the_timeline_before_it(w
     await worker.tick()
     [reply] = arrived
     assert world.outcome(reply.id) == 'noted'
-    assert world.posts() == [f'elicitation: {BEFORE_QUESTION}', 'elicitation: Which name?']
+    assert world.posts() == [f'elicitation: {BEFORE_QUESTION}']
     assert seen(world, task_id) == -1
     await worker.tick()
     assert seen(world, task_id) == 4
@@ -531,9 +530,7 @@ async def test_the_r18a_reset_survives_a_pass_that_read_the_timeline_before_it(w
 
 
 async def test_the_r18a_reset_survives_a_round_the_woken_flag_never_showed(world: World) -> None:
-    """R30, R18a: the pass counts the rounds the worker ran, not the wakes it saw. A round that runs during the task's
-    turn without a wake (here the fake Linear runs it in the middle of the move's call) resets `seen_seq` to -1, the
-    value read before the timeline; the pass leaves it, and the next pass writes it."""
+    """R30, R18a: a round without a wake, run in the middle of the move's call."""
     worker = await world.started()
     question = message_view('question', START, text='Which name?')
     task_id = world.task('waiting', seen=-1, messages=[question], status_seq=4)
@@ -552,11 +549,65 @@ async def test_the_r18a_reset_survives_a_round_the_woken_flag_never_showed(world
     await worker.tick()
     [reply] = arrived
     assert world.outcome(reply.id) == 'noted'
-    assert world.posts() == [f'elicitation: {BEFORE_QUESTION}', 'elicitation: Which name?']
+    assert world.posts() == [f'elicitation: {BEFORE_QUESTION}']
     assert seen(world, task_id) == -1
     await worker.tick()
     assert seen(world, task_id) == 4
     assert world.posts() == [f'elicitation: {BEFORE_QUESTION}', 'elicitation: Which name?']
+
+
+async def test_a_round_at_a_posts_checkpoint_ends_the_turn_and_no_stale_question_goes_out(world: World) -> None:
+    """R30, R18a: the round at the checkpoint before the question's post."""
+    worker = await world.started()
+    stale = message_view('question', START - timedelta(hours=1), text='Which name?')
+    task_id = world.task('waiting', seen=-1, messages=[stale], status_seq=4)
+    current = message_view('question', START, text='Which layout?')
+    arrived = []
+    handler = world.linear.handler
+
+    def during(request: httpx.Request) -> httpx.Response:
+        if not arrived and str(request.url) == GRAPHQL_URL:
+            if json.loads(request.content)['operationName'] == 'IssueState':  # the move, before the question
+                world.update(task_id, messages=[stale, current], status_seq=6)  # the task asked again meanwhile
+                arrived.append(world.prompt('a reply'))
+                worker.wake()
+        return handler(request)
+
+    world.linear.handler = during  # type: ignore[method-assign]
+    await worker.tick()
+    [reply] = arrived
+    assert world.outcome(reply.id) == 'noted'  # R18a, against the question the task waits on now
+    assert world.posts() == [f'elicitation: {BEFORE_QUESTION}']
+    assert seen(world, task_id) == -1
+    await worker.tick()
+    assert world.posts() == [f'elicitation: {BEFORE_QUESTION}', 'elicitation: Which layout?']
+    assert seen(world, task_id) == 6
+    no_doubles(world)
+
+
+async def test_a_round_at_the_running_lines_checkpoint_ends_the_turn(world: World) -> None:
+    """R30, R34: the round at the running line's checkpoint, the move being the turn's only post."""
+    worker = await world.started()
+    task_id = world.task('running', seen=-1, jobs=[job_view('implement', 'running', started_at=START)], status_seq=4)
+    woken = []
+    handler = world.linear.handler
+
+    def during(request: httpx.Request) -> httpx.Response:
+        if not woken and str(request.url) == GRAPHQL_URL:
+            if json.loads(request.content)['operationName'] == 'IssueState':  # the move
+                woken.append(worker.rounds)
+                worker.wake()
+        return handler(request)
+
+    world.linear.handler = during  # type: ignore[method-assign]
+    await worker.tick()
+    [before] = woken
+    assert worker.rounds == before + 1  # the round ran, at the running line's checkpoint
+    assert world.posts() == []
+    assert seen(world, task_id) == -1
+    await worker.tick()
+    assert world.posts() == ['ephemeral thought: implement is running, 0 min']
+    assert seen(world, task_id) == 4
 
 
 # --- R34: the running line ---

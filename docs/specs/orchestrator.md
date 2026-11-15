@@ -235,7 +235,7 @@ M3's decisions:
     stint in which it arrives, since the stint's cost is the total less the cost at its start;
   - the flag is the router's (R24, R34), with no other check: a missing flag only brings the limit's question back,
     and a wrong one only gives fresh limits on Christian's own reply. The factory's own questions (R7, R13, R17, R19b,
-    R30, R35, R39) are never flagged.
+    R21a, R30, R35, R39) are never flagged.
 
   The word is "stint", not "round": a round is software-change's review round, a review and its fix (Christian, Nov
   13 2026).
@@ -305,9 +305,10 @@ M3's decisions:
   whose newest question names a job (R34's `approve_job`): the approval, or the rejection, is the trigger of a decision,
   as R8 handles a message, and the unit records that job as the one it approves ([store](store.md) R19). A task whose
   workspace pin failed (R8) refuses it: only a reply pins again. Any other task, one whose newest question names no job
-  included: `refused` (R6a marks its message). Every question a task waits on, the factory's (R7, R13, R17, R19b, R30,
-  R35, R39) and the router's (R34), is a `question` message ([store](store.md) R8), with an `approves_job_id` only when
-  it names a job (R34's `approve_job`, R35's), so the task's newest `question` message is the one it waits on.
+  included: `refused` (R6a marks its message). Every question a task waits on, the factory's (R7, R13, R17, R19b,
+  R21a, R30, R35, R39) and the router's (R34), is a `question` message ([store](store.md) R8), with an
+  `approves_job_id` only when it names a job (R34's `approve_job`, R35's), so the task's newest `question` message is
+  the one it waits on.
 - **R10** (M3) `cancel` (D17): a task not yet cancelled becomes `cancelled` and ends, its decision due cleared, with a
   `TaskStatus` (`cancelled`), the event the worker of a queued or running job of the task listens for
   ([worker](worker.md) R30). The jobs' rows stay as they are until their final messages arrive (R15, R16). A cancelled
@@ -404,6 +405,16 @@ M3's decisions:
 - **R20** A job is published after its unit's commit, persistent and with a confirm (contracts R6, R7), to
   `factory.jobs.<pool>`, and the confirm is recorded. Without the confirm it stays unpublished for the next sweep (D7).
 - **R21** At start and in each sweep the `queued` jobs not yet published are published, oldest first.
+- **R21a** Each of R21's jobs is validated as a `ClaudeJob` on its own. A stored spec that no longer validates (one an
+  older image stored) isn't published: in one unit (R2), the job becomes `failed`, with its end, the `failure_reason`
+  `invalid_spec` and as `failure_detail` the validation's errors, each one's dotted location and its message, joined
+  with `; ` (as for a rendered spec that doesn't validate, [playbooks](playbooks.md) R8), and a `JobStatus`
+  (`failed`); when its task is `running`, the task waits with the question "The <template> job <8 hex digits>
+  couldn't be published: its stored spec no longer validates: <the errors>." ("The job <8 hex digits> …" for a job
+  without a template), a `question` message that names no job, which a reply hands to the router (R8). A task in
+  another state isn't asked: an ended one needs no question, and a waiting one keeps the question it waits on. The
+  other jobs are published as R21 has it, and the start (R1) and the sweep (R19) go on (Christian, Nov 15 2026,
+  GAM-282).
 - **R22** Status events: a `JobStatus` for each change of a job's state (or attempt, R29), a `TaskStatus` for each
   change of a task's state, phase or question (and R12's repeat of `cancelled`), under `task.<task id>.status`
   (contracts R4), transient and without a confirm (contracts R7), after the commit. Each takes its `seq` from the

@@ -57,7 +57,7 @@ the job you then start, or in your question.
 
 When the input's MR-guard verdict is a violation (a branch, title or description that names a Linear issue other
 than the task's own): `start_job fix`, with notes that name each field, the issue ID it holds, and that it must go
-(rename the branch, change the title or the description), before any rule below.
+(change the title or the description), before any rule below.
 
 ## 2. Shape
 
@@ -112,8 +112,8 @@ question was settled above, before rule 2):
 - After a `review` job finished:
   - its `extraction` is `lost` (the skill's findings reached neither its result nor its transcript): `ask_user`,
     naming that review job;
-  - its `counts` are all 0 (the skill found nothing and the review no test gap, or every finding is in
-    `suppressed`), whatever its `extraction`: `start_job report`;
+  - otherwise, its `counts` are all 0 (the skill found nothing and the review no test gap, or every finding is in
+    `suppressed`): `start_job report`;
   - otherwise (a finding of the skill, or a test gap the review found, also with `extraction` `clean`):
     `start_job fix`.
 - After a `fix` job finished, the first that fits:

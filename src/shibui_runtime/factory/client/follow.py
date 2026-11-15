@@ -149,22 +149,29 @@ async def follow(
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
 ) -> int:
     """Until the task leaves `running` (a `TaskStatus`, or a `state` that shows it ended), with the exit code of its
-    state; never with `forever`. A dropped stream (D15: a silent one too) is opened again after `reconnect_s` (R2); a
-    stream that never opened raises ApiUnavailableError (the API doesn't answer, or answers 500 or above: exit 3, R4),
-    and an ApiError (the task doesn't exist) is raised. The API's 401 (ApiTokenError, R13) is raised whether or not the
-    stream had opened: it ends the command, and nothing opens the stream again."""
+    state; never with `forever`. A dropped stream (D15: a silent one too), or one whose `state` fails to parse or to
+    show, is opened again after `reconnect_s` (R2); a stream that never opened raises ApiUnavailableError (the API
+    doesn't answer, or answers 500 or above: exit 3, R4), and an ApiError (the task doesn't exist) is raised. The API's
+    401 (ApiTokenError, R13) is raised whether or not the stream had opened: it ends the command, and nothing opens the
+    stream again."""
     tracker = Tracker()
     opened = False
     while True:
+        ended = f'[the stream ended] again in {reconnect_s:.0f} s'
         try:
             async for name, data in api.events(task_id):
                 opened = True
                 if name == 'state':
-                    state = json.loads(data)
-                    tracker.state(state)
-                    printer.state(state)
-                    if not forever and state['state'] != 'running':
-                        return EXIT_BY_STATE[state['state']]
+                    try:  # R2: a malformed `state` ends the read, named, and the stream is opened again
+                        state = json.loads(data)
+                        tracker.state(state)
+                        printer.state(state)
+                        code = None if forever or state['state'] == 'running' else EXIT_BY_STATE[state['state']]
+                    except Exception as e:
+                        ended = f'[error] {e!r}; again in {reconnect_s:.0f} s'
+                        break
+                    if code is not None:
+                        return code
                     continue
                 if name == 'overflow':
                     printer.line('[overflow] the stream fell too far behind and was closed')
@@ -182,7 +189,7 @@ async def follow(
                 printer.event(event)
                 if isinstance(event, c.TaskStatus) and event.state != 'running' and not forever:
                     return EXIT_BY_STATE[event.state]
-            printer.line(f'[the stream ended] again in {reconnect_s:.0f} s')
+            printer.line(ended)
         except ApiTokenError:  # R13: a 401 ends the command, opened or not, and is never retried
             raise
         except ApiUnavailableError as e:

@@ -16,6 +16,7 @@ import httpx
 DEFAULT_URL = 'http://127.0.0.1:8000'
 DEFAULT_TIMEOUT = httpx.Timeout(30, read=60)  # srt's and the TUI's (linear R10 leaves them as they are)
 EVENTS_READ_TIMEOUT_S = 45.0  # clients D15: a stream silent this long is dropped (three of api R18's comments missed)
+RESOLVE_LIMIT = 20  # clients R3: the matches a prefix's lookup asks for; as many back may mean more
 _HEX = re.compile(r'^[0-9a-fA-F-]{1,36}$')
 
 
@@ -173,13 +174,14 @@ class ApiClient:
             pass
         if not _HEX.match(ident):
             raise ResolveError(f'{ident!r} is not a task ID or a prefix of one')
-        matches = await self.tasks(id_prefix=ident.lower(), limit=20)
+        matches = await self.tasks(id_prefix=ident.lower(), limit=RESOLVE_LIMIT)
         if len(matches) == 1:
             return UUID(matches[0]['id'])
         if not matches:
             raise ResolveError(f'no task matches {ident!r}')
         names = ', '.join(m['id'] for m in matches)
-        raise ResolveError(f'{ident!r} matches {len(matches)} tasks: {names}')
+        count = f'{RESOLVE_LIMIT} or more' if len(matches) >= RESOLVE_LIMIT else str(len(matches))
+        raise ResolveError(f'{ident!r} matches {count} tasks: {names}')
 
     async def events(self, task_id: UUID) -> AsyncIterator[tuple[str, str]]:
         """The task's stream (api R15): (event, data), until the API closes it. Raises ApiUnavailableError when the

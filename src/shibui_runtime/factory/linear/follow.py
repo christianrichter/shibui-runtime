@@ -12,11 +12,16 @@ API or Linear (R7), so that a prompt doesn't wait for a long catch-up.
 it), or one whose required key isn't recorded when the pass reaches it (`Post.requires`). The task's later posts go on.
 A post or a read that fails for now (R8) ends the pass. Either way the next pass reads the task again.
 
-**`seen_seq`** (R30, R32): the timeline's `status_seq` becomes it only when no post of the task was left for later,
-in one transaction, and only when the link's `seen_seq` is still the value read before the timeline and no round of
-prompts ran meanwhile: such a round may have reset it to -1 (R18a), which only a pass that reads the task again may
-undo, since a question that repeats moves no `status_seq`. A round counts by the worker's own count of the rounds it
-ran, read after the turn's first checkpoint, whether a wake or anything else ran it.
+**`seen_seq`** (R30, R32): the timeline's `status_seq` becomes it at the turn's end, after the running line, only when
+no post of the task was left for later, in one transaction, and only when the link's `seen_seq` is still the value
+read before the timeline and no round of prompts ran meanwhile: such a round may have reset it to -1 (R18a), which
+only a pass that reads the task again may undo, since a question that repeats moves no `status_seq`. A round counts
+by the worker's own count of the rounds it ran, read after the turn's first checkpoint, whether a wake or anything
+else ran it. Such a round, at any later checkpoint of the turn (before the decisions' read, before a post, before the
+running line), lets nothing more go out and leaves `seen_seq`: at the checkpoint before the decisions' read or a post,
+`_follow` returns at once; at the running line's checkpoint, the line is left out and the turn goes on to the
+left-for-later log or to `_seen`, which writes nothing after a round. So the next pass reads the task again and builds
+what is left from the timeline as it is then, never a question the round made stale.
 
 **The running line** (R34): while the timeline says `running`, after the task's posts, an ephemeral `thought` saying
 what the task does: the newest queued or running job (`<template> is queued`, `<template> is running, <n> min`, with
@@ -174,6 +179,8 @@ class Follow:
         summary = None
         if task.state == 'done' and end is not None and not end_recorded:
             await self.checkpoint()
+            if self._round_ran(task_id, rounds):
+                return
             summary = done_summary(await read_decisions(self.api, task_id))
         posts = plan(
             task,
@@ -187,6 +194,8 @@ class Follow:
                 left.append(post.key)
                 continue
             await self.checkpoint()
+            if self._round_ran(task_id, rounds):
+                return
             try:
                 outcome = await self._send(post, link, task)
             except LinearGraphQLError:  # R26: the poster logged it and holds the key; the later posts go on
@@ -194,12 +203,12 @@ class Follow:
                 continue
             if outcome == 'held':
                 left.append(post.key)
+        if task.state == 'running':
+            await self._running_line(task, link.session_id, rounds)
         if left:
             log.info('task %s: %d post(s) left for later, seen_seq stays at %d', task_id, len(left), seen)
         else:
             await self._seen(task, seen, rounds)
-        if task.state == 'running':
-            await self._running_line(task, link.session_id)
 
     async def _recorded(self, key: str) -> bool:
         async with self.record.transaction() as tx:
@@ -229,8 +238,7 @@ class Follow:
         then R18a's reset stays, and the next pass reads the task again."""
         if task.status_seq == seen:
             return
-        if self._rounds() != rounds:
-            log.info('task %s: a round of prompts ran during its turn, so the next pass reads it again', task.id)
+        if self._round_ran(task.id, rounds):
             return
         async with self.record.transaction() as tx:
             current = await tx.get_link(task.id)
@@ -238,8 +246,16 @@ class Follow:
                 return
             await tx.set_seen_seq(task.id, task.status_seq)
 
-    async def _running_line(self, task: TaskView, session_id: str) -> None:
-        """R34: the running line, when what it shows changed or the session's last activity is unknown or old."""
+    def _round_ran(self, task_id: UUID, rounds: int) -> bool:
+        """R30: whether a round of prompts ran since the turn's first checkpoint, logged when one did."""
+        if self._rounds() == rounds:
+            return False
+        log.info('task %s: a round of prompts ran during its turn, so the next pass reads it again', task_id)
+        return True
+
+    async def _running_line(self, task: TaskView, session_id: str, rounds: int) -> None:
+        """R34: the running line, when what it shows changed or the session's last activity is unknown or old; not
+        when a round ran at its checkpoint (R30)."""
         job = current_job(task)
         now = self.now()
         last = self.poster.last_activity(session_id)
@@ -247,5 +263,7 @@ class Follow:
         if not stale and task.id in self._shown and self._shown[task.id] == shown(job):
             return
         await self.checkpoint()
+        if self._round_ran(task.id, rounds):
+            return
         if await self.poster.ephemeral(session_id, 'thought', running_line(job, now)):
             self._shown[task.id] = shown(job)

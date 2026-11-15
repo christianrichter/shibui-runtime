@@ -1278,6 +1278,31 @@ async def test_the_table_keeps_the_cursor_on_its_task(tmp_path: Path) -> None:
         assert [row[1] for row in rows(app)] == ['cccccccc', 'aaaaaaaa', 'bbbbbbbb']
 
 
+async def test_a_poll_out_of_turn_cancels_an_older_one_still_in_flight(tmp_path: Path) -> None:
+    """R6."""
+    fake = FakeApi([summary(A)])
+    late = asyncio.Event()
+    held: list[httpx.Request] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        answer = fake(request)  # the table as it is when the request arrives
+        if request.method == 'GET' and request.url.path == '/tasks' and not held:
+            held.append(request)
+            await late.wait()
+        return answer
+
+    api = ApiClient('http://api.test', token=API_TOKEN, source='tui', transport=httpx.MockTransport(handler))
+    app = FactoryTui(api, history_file=tmp_path / 'history', poll_s=3600, streams=False)
+    async with app.run_test(size=(200, 50)) as pilot:
+        await until(pilot, lambda: bool(held))
+        fake.tasks = [summary(B)]
+        app.poll_now()
+        await until(pilot, lambda: [row[1] for row in rows(app)] == ['bbbbbbbb'])
+        late.set()
+        await pilot.pause(0.1)
+        assert [row[1] for row in rows(app)] == ['bbbbbbbb']
+
+
 async def test_an_api_that_does_not_answer_shows_in_the_footer(tmp_path: Path) -> None:
     fake = FakeApi()
     fake.down = True
