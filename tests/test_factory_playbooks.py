@@ -26,13 +26,13 @@ from shibui_runtime.factory.playbooks import load_playbook
 from shibui_runtime.factory.playbooks import load_playbooks
 from shibui_runtime.factory.playbooks import render_job
 from shibui_runtime.factory.playbooks.load import version_of
+from shibui_runtime.factory.repos import REPO_URLS
+from shibui_runtime.factory.repos import ForgeError
+from shibui_runtime.factory.repos import forge
 from shibui_runtime.factory.router.guards import issue_pattern
 from shibui_runtime.factory.store import JobRow
 from shibui_runtime.factory.store import MessageRow
 from shibui_runtime.factory.store import TaskRow
-from shibui_runtime.factory.worker.repo import REPO_URLS
-from shibui_runtime.factory.worker.repo import ForgeError
-from shibui_runtime.factory.worker.repo import forge
 from tests.factory_prompts import MR_CASES
 from tests.factory_prompts import prompt_cases
 from tests.factory_prompts import router_prompt
@@ -293,7 +293,11 @@ REFUSALS: list[tuple[str, str, Any]] = [
         '`limits`: fields the contracts do not know: max_turn',
         lambda f: {'one.md': front(f['one.md'], limits='{timeout_s: 60, max_turn: 5}')},
     ),
-    ('one.md', 'above 10800', lambda f: {'one.md': front(f['one.md'], limits='{timeout_s: 10801}')}),
+    (
+        'one.md',
+        'timeout_s: Input should be less than or equal to 10800',
+        lambda f: {'one.md': front(f['one.md'], limits='{timeout_s: 10801}')},
+    ),
     ('one.md', '`limits` is missing', lambda f: {'one.md': front(f['one.md'], limits='')}),
     ('one.md', 'no front matter', lambda f: {'one.md': 'Count.\n'}),
     ('two.schema.json', 'missing', lambda f: {'two.schema.json': ''}),

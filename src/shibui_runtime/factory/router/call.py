@@ -5,7 +5,6 @@ onboarding state, and an environment of five variables. The orchestrator and `sr
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import json
 import logging
 import os
@@ -17,10 +16,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from shibui_runtime.factory.proc import send_signal
+from shibui_runtime.factory.proc import spawn
+from shibui_runtime.factory.proc import supervise
+from shibui_runtime.factory.proc import wait_exit
+from shibui_runtime.factory.redact import redact
 from shibui_runtime.factory.router.decision import DECISION_SCHEMA_JSON
-from shibui_runtime.factory.worker.config import redact
-from shibui_runtime.factory.worker.process import send_signal
-from shibui_runtime.factory.worker.process import wait_exit
 
 log = logging.getLogger(__name__)
 
@@ -128,61 +129,25 @@ class RouterCall:
         return redact(text, (self.oauth_token,))
 
     async def _run(self, prompt: str, model: str, workdir: Path, home: Path, started: float) -> CallResult:
-        proc = await asyncio.create_subprocess_exec(
-            *command(model, self.claude),
-            cwd=workdir,
-            env=environment(home, self.oauth_token, self.path),
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            start_new_session=True,
+        proc = await spawn(
+            command(model, self.claude), cwd=workdir, env=environment(home, self.oauth_token, self.path), stdin=True
         )
-        assert proc.stdin is not None
-        assert proc.stdout is not None
-        assert proc.stderr is not None
-        out, err = bytearray(), bytearray()
 
-        async def read(stream: asyncio.StreamReader, into: bytearray) -> None:
-            while chunk := await stream.read(64 * 1024):
-                into.extend(chunk)
-
-        async def write() -> None:
-            with contextlib.suppress(BrokenPipeError, ConnectionResetError):
-                proc.stdin.write(prompt.encode())  # type: ignore[union-attr]
-                await proc.stdin.drain()  # type: ignore[union-attr]
-                proc.stdin.close()  # type: ignore[union-attr]
-
-        tasks = {
-            asyncio.create_task(read(proc.stdout, out)),
-            asyncio.create_task(read(proc.stderr, err)),
-            asyncio.create_task(write()),
-        }
-        stopped = False
-        try:
+        async def stop(process: asyncio.subprocess.Process) -> int:
+            """R32: SIGINT to the process alone, then after `stop_grace_s` SIGKILL to its group, and the exit."""
+            send_signal(process, signal.SIGINT)
             try:
-                code = await asyncio.wait_for(wait_exit(proc), self.timeout_s)
+                return await asyncio.wait_for(wait_exit(process), self.stop_grace_s)
             except TimeoutError:
-                stopped = True
-                send_signal(proc, signal.SIGINT)
-                try:
-                    code = await asyncio.wait_for(wait_exit(proc), self.stop_grace_s)
-                except TimeoutError:
-                    send_signal(proc, signal.SIGKILL, group=True)
-                    code = await wait_exit(proc)
-            _, pending = await asyncio.wait(tasks, timeout=PIPE_WAIT_S)
-            if pending:
-                send_signal(proc, signal.SIGKILL, group=True)
-        except asyncio.CancelledError:
-            send_signal(proc, signal.SIGKILL, group=True)
-            raise
-        finally:
-            for task in tasks:
-                task.cancel()
-            for task in tasks:
-                with contextlib.suppress(asyncio.CancelledError, BrokenPipeError, ConnectionResetError):
-                    await task
+                send_signal(process, signal.SIGKILL, group=True)
+                return await wait_exit(process)
+
+        exited = await supervise(
+            proc, timeout_s=self.timeout_s, on_timeout=stop, pipe_wait_s=PIPE_WAIT_S, stdin=prompt.encode()
+        )
+        assert exited.returncode is not None  # `stop` always waits for the exit
         duration = time.monotonic() - started
-        return self._outcome(code, stopped, out.decode(errors='replace'), err.decode(errors='replace'), duration)
+        return self._outcome(exited.returncode, exited.timed_out, exited.stdout, exited.stderr, duration)
 
     def _outcome(self, code: int, stopped: bool, stdout: str, stderr: str, duration: float) -> CallResult:
         result = result_of(stdout)

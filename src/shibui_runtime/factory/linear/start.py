@@ -16,7 +16,7 @@ from typing import Any
 
 from shibui_runtime.factory.linear.client import LinearIssue
 from shibui_runtime.factory.linear.timeline import TaskView
-from shibui_runtime.factory.worker.repo import REPO_URLS
+from shibui_runtime.factory.repos import REPO_URLS
 
 PLAYBOOK = 'software-change'  # D3
 REF = 'master'  # R21, D19: every task starts from master

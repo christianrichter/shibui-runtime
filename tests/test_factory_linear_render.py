@@ -14,6 +14,7 @@ from uuid import UUID
 
 import pytest
 
+from shibui_runtime.factory.api_models import DecisionDetail
 from shibui_runtime.factory.linear.client import GRAPHQL_URL
 from shibui_runtime.factory.linear.client import MOVABLE
 from shibui_runtime.factory.linear.client import LinearClient
@@ -38,7 +39,6 @@ from shibui_runtime.factory.linear.render import comment
 from shibui_runtime.factory.linear.render import done_summary
 from shibui_runtime.factory.linear.render import job_line
 from shibui_runtime.factory.linear.render import plan
-from shibui_runtime.factory.linear.timeline import DecisionDetail
 from shibui_runtime.factory.linear.timeline import TaskView
 from tests.factory_linear import CLIENT_ID
 from tests.factory_linear import CLIENT_SECRET

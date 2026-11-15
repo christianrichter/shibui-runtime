@@ -26,16 +26,15 @@ from shibui_runtime.factory.playbooks.load import Playbook
 from shibui_runtime.factory.playbooks.load import Resume
 from shibui_runtime.factory.playbooks.load import Template
 from shibui_runtime.factory.playbooks.load import Trigger
+from shibui_runtime.factory.repos import REPO_MCP_SERVERS
+from shibui_runtime.factory.repos import WORK_ROOT
+from shibui_runtime.factory.repos import ForgeError
+from shibui_runtime.factory.repos import forge
 from shibui_runtime.factory.store.base import JobRow
 from shibui_runtime.factory.store.base import MessageRow
 from shibui_runtime.factory.store.base import TaskRow
 from shibui_runtime.factory.template import JobTemplate
-from shibui_runtime.factory.worker.repo import REPO_MCP_SERVERS
-from shibui_runtime.factory.worker.repo import WORK_ROOT
-from shibui_runtime.factory.worker.repo import ForgeError
-from shibui_runtime.factory.worker.repo import forge
 
-MAX_SPEC_BYTES = 1024 * 1024  # R8: a job spec's JSON is at most 1 MiB (api D5)
 NOTES_HEADING = '## Notes from the router'  # R8
 ENDED = ('finished', 'failed')  # an ended job a fork may name (D3, R9)
 
@@ -328,6 +327,6 @@ def render_job(
     except ValidationError as e:
         raise RenderError(f'the job spec of {template_name} does not validate: {validation_errors(e)}') from None
     size = len(spec.model_dump_json().encode())
-    if size > MAX_SPEC_BYTES:
-        raise RenderError(f'the job spec of {template_name} is {size} bytes, above {MAX_SPEC_BYTES} (1 MiB)')
+    if size > c.MAX_SPEC_BYTES:  # R8: a job spec's JSON is at most 1 MiB (api D5)
+        raise RenderError(f'the job spec of {template_name} is {size} bytes, above {c.MAX_SPEC_BYTES} (1 MiB)')
     return RenderedJob(spec, template_name, template.front.phase, params, session_id, resumes)

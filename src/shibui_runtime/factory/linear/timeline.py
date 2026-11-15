@@ -9,25 +9,25 @@ M5 (R48): the API's 401, `ApiTokenError`, fails for now like any other read, and
 cause, so that `log_for_now` logs it at ERROR, naming FACTORY_API_TOKEN and never its value, wherever it is met; the
 other failures stay warnings.
 
-Only the fields the prompts and the pass need are taken from the API's answers (api R7, R8, R23); the rest is
-ignored."""
+The API's answers are read through the API's own models (`api_models`, api R7, R8, R23): an answer they refuse is R8's
+too."""
 
 from __future__ import annotations
 
 import logging
-from datetime import datetime
-from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel
-from pydantic import ConfigDict
 from pydantic import TypeAdapter
 from pydantic import ValidationError
 
-from shibui_runtime.factory.client.api import ApiClient
-from shibui_runtime.factory.client.api import ApiError
-from shibui_runtime.factory.client.api import ApiTokenError
-from shibui_runtime.factory.client.api import ApiUnavailableError
+from shibui_runtime.factory.api_client import ApiClient
+from shibui_runtime.factory.api_client import ApiError
+from shibui_runtime.factory.api_client import ApiTokenError
+from shibui_runtime.factory.api_client import ApiUnavailableError
+from shibui_runtime.factory.api_models import DecisionDetail
+from shibui_runtime.factory.api_models import MessageView
+from shibui_runtime.factory.api_models import TaskDetail
+from shibui_runtime.factory.api_models import TaskSummary
 from shibui_runtime.factory.linear.client import LinearUnavailableError
 
 UNFINISHED = ('running', 'waiting')  # D19: an unfinished task
@@ -61,66 +61,18 @@ def _cause(error: ApiError | ApiUnavailableError) -> ApiTokenError | None:
     return error if isinstance(error, ApiTokenError) else None
 
 
-class _View(BaseModel):
-    model_config = ConfigDict(extra='ignore')
+def short(id: UUID) -> str:
+    """store D2: the first 8 hex digits."""
+    return str(id)[:8]
 
 
-class JobView(_View):
-    id: UUID
-    template: str | None = None
-    state: str
-    attempt: int = 1
-    started_at: datetime | None = None
-    ended_at: datetime | None = None
-    result: dict[str, Any] | None = None
-    failure_reason: str | None = None
-    cost_usd: float | None = None
+class TaskView(TaskDetail):
+    """A task's timeline, as `GET /tasks/{id}` gives it (api R8), with what the prompts and the pass ask of it."""
 
     @property
     def short(self) -> str:
         """store D2: the first 8 hex digits."""
-        return str(self.id)[:8]
-
-
-class MessageView(_View):
-    id: UUID
-    kind: str
-    text: str = ''
-    approved: bool | None = None
-    refused: bool = False
-    source: str = ''
-    created_at: datetime
-    approves_job_id: UUID | None = None
-
-
-class DecisionView(_View):
-    """A router call as the timeline gives it (api R8): its action, its reason and its verdict."""
-
-    action: str | None = None
-    reason: str | None = None
-    verdict: str = ''
-    created_at: datetime
-
-
-class TaskView(_View):
-    """A task's state, its end, its spec, its jobs, its messages and its decisions, as `GET /tasks/{id}` gives them,
-    and its `status_seq` (R30)."""
-
-    id: UUID
-    repo: str
-    state: str
-    status_seq: int
-    ended_at: datetime | None = None
-    spec: str | None = None
-    linear_issue: str | None = None
-    jobs: list[JobView] = []
-    messages: list[MessageView] = []
-    decisions: list[DecisionView] = []
-
-    @property
-    def short(self) -> str:
-        """store D2: the first 8 hex digits."""
-        return str(self.id)[:8]
+        return short(self.id)
 
     def newest_question(self) -> MessageView | None:
         """R18a, R28 item 4: the question the task waits on, its newest."""
@@ -137,25 +89,8 @@ class TaskView(_View):
         return urls
 
 
-class TaskListed(_View):
-    """A task as `GET /tasks` lists it (api R7): what R30 compares with a link's `seen_seq`."""
-
-    id: UUID
-    state: str
-    status_seq: int
-
-
-class DecisionDetail(_View):
-    """A decision as `GET /tasks/{id}/decisions` gives it (api R23): R29 reads a `complete`'s summary from its
-    output."""
-
-    action: str | None = None
-    verdict: str = ''
-    output: dict[str, Any] | None = None
-
-
-_TASKS = TypeAdapter(list[TaskListed])
-_DECISIONS = TypeAdapter(list[DecisionDetail])
+_TASKS = TypeAdapter(list[TaskSummary])  # R30 compares each one's `status_seq` with a link's `seen_seq`
+_DECISIONS = TypeAdapter(list[DecisionDetail])  # R29 reads a `complete`'s summary from its output
 
 
 async def read_task(api: ApiClient, task_id: UUID) -> TaskView:
@@ -172,7 +107,7 @@ async def read_task(api: ApiClient, task_id: UUID) -> TaskView:
         ) from None
 
 
-async def read_tasks(api: ApiClient, limit: int = LIST_LIMIT) -> list[TaskListed]:
+async def read_tasks(api: ApiClient, limit: int = LIST_LIMIT) -> list[TaskSummary]:
     """R30: the newest tasks, newest first; any failure is R8's, as `read_task`'s."""
     try:
         data = await api.tasks(limit=limit)

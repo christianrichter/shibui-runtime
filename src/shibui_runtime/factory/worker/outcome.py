@@ -9,7 +9,7 @@ from jsonschema import exceptions as schema_errors
 from jsonschema import validators
 
 from shibui_runtime.factory.contracts import FailureReason
-from shibui_runtime.factory.worker.config import redact
+from shibui_runtime.factory.redact import redact
 
 DETAIL_STDERR = 2000
 DETAIL_TEXT = 500

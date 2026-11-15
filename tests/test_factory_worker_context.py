@@ -11,10 +11,10 @@ from uuid import UUID
 import pytest
 
 from shibui_runtime.factory import contracts as c
+from shibui_runtime.factory.repos import REPO_URLS
 from shibui_runtime.factory.worker.command import NO_HOOKS_SETTINGS
 from shibui_runtime.factory.worker.job import EXIT_FAILED
 from shibui_runtime.factory.worker.job import EXIT_FINISHED
-from shibui_runtime.factory.worker.repo import REPO_URLS
 from tests.factory_fakes import COMMIT
 from tests.factory_fakes import WORKSPACE_TEXT
 from tests.factory_fakes import FakeRunner

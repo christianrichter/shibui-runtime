@@ -10,6 +10,8 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from dataclasses import field
+from datetime import UTC
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +23,6 @@ from shibui_runtime.factory.api.broker import AmqpApiBroker
 from shibui_runtime.factory.api.events import EventHub
 from shibui_runtime.factory.api.outbox import Outbox
 from shibui_runtime.factory.management import ManagementClient
-from shibui_runtime.factory.orchestrator.core import utcnow
 from shibui_runtime.factory.playbooks import DEFAULT_PLAYBOOK
 from shibui_runtime.factory.playbooks import PLAYBOOKS_DIR
 from shibui_runtime.factory.playbooks import Playbook
@@ -33,6 +34,10 @@ log = logging.getLogger(__name__)
 SHUTDOWN_S = 3
 TOKEN_VARIABLE = 'FACTORY_API_TOKEN'  # noqa: S105 (its name, R1, R24)
 MIN_TOKEN_LENGTH = 32  # R24
+
+
+def now() -> datetime:
+    return datetime.now(UTC)
 
 
 @dataclass(frozen=True)
@@ -94,9 +99,9 @@ async def run(env: Mapping[str, str] | None = None) -> None:
         hub = EventHub(broker.bind, broker.unbind)
         broker.on_event = hub.dispatch
         broker.on_restored = hub.restored
-        outbox = Outbox(store, broker, utcnow)
+        outbox = Outbox(store, broker, now)
         app = create_app(
-            Deps(store, broker, hub, management, outbox, utcnow, playbooks, config.default_playbook),
+            Deps(store, broker, hub, management, outbox, now, playbooks, config.default_playbook),
             token=config.token,
         )
         await server(app, config.port).serve()

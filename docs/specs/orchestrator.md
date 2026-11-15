@@ -472,11 +472,13 @@ M3's decisions:
   `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` and `DISABLE_AUTOUPDATER=1` only. `HOME` is a second new temporary directory
   holding only the image's onboarding state (`docker/claude.json` as `.claude.json`), so the image's
   `~/.claude/settings.json` (thinking, verbose) and plugins don't take part, and `srt replay` makes the same call
-  ([clients](clients.md) R12). After `FACTORY_ROUTER_TIMEOUT_S` (60) it is stopped (SIGINT, then SIGKILL 5 seconds
-  later). Its `result` message (the output: one JSON object with the temporary `HOME`, or, if Claude Code writes an
-  array, its last element) gives the call's cost, `total_cost_usd`, added to the task's (R18), and the decision,
-  `structured_output`. An exit other than 0, a timeout, no result, a subtype other than `success`, or no
-  `structured_output`: the call failed, and its verdict is `call: <the detail>` (D22).
+  ([clients](clients.md) R12). After `FACTORY_ROUTER_TIMEOUT_S` (60) it is stopped (SIGINT, then SIGKILL to its
+  process group 5 seconds later). Once it has exited, its output is read until it closes, for up to 5 seconds; if it
+  is still open then, SIGKILL goes to its process group and nothing more is read. Its `result` message (the output:
+  one JSON object with the temporary `HOME`, or, if Claude Code writes an array, its last element) gives the call's
+  cost, `total_cost_usd`, added to the task's (R18), and the decision, `structured_output`. An exit other than 0, a
+  timeout, no result, a subtype other than `success`, or no `structured_output`: the call failed, and its verdict is
+  `call: <the detail>` (D22).
 - **R33** The guards (D15, D16, D22), in this order; the first that fails is the verdict, `<guard>: <detail>`:
   1. `call`: the call didn't fail (R32), and its decision validates (R24);
   2. `template` (`start_job`): the template is among the playbook's `templates`; `params` validate against its

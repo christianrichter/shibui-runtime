@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Any
-from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel
@@ -24,13 +23,13 @@ class JobTemplate(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra='ignore')
 
-    repo: str = Field(pattern=r'^[a-z0-9][a-z0-9-]*$')
-    ref: str = Field(default='master', pattern=r'^[^-\s]\S*$')
+    repo: str = Field(pattern=c.NAME_PATTERN.pattern)
+    ref: str = Field(default='master', pattern=c.REF_PATTERN.pattern)
     prompt: str
     result_schema: dict[str, Any]
     tools: c.ToolPolicy = c.ToolPolicy()
     model: str | None = None
-    effort: Literal['low', 'medium', 'high', 'xhigh', 'max'] | None = None
+    effort: c.Effort | None = None
     limits: c.Limits
     pool: str = c.DEFAULT_POOL
 

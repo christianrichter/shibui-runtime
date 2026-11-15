@@ -16,7 +16,7 @@ from uuid import UUID
 
 import pytest
 
-from shibui_runtime.factory.client.api import ApiTokenError
+from shibui_runtime.factory.api_client import ApiTokenError
 from shibui_runtime.factory.linear.prompts import API_DOWN
 from shibui_runtime.factory.linear.prompts import MAY_NOT_HAVE_GONE_THROUGH
 from shibui_runtime.factory.linear.render import STOPPED

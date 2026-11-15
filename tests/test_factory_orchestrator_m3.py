@@ -34,13 +34,13 @@ from shibui_runtime.factory.orchestrator.main import run
 from shibui_runtime.factory.orchestrator.workspace import CREDENTIAL_HELPER
 from shibui_runtime.factory.orchestrator.workspace import PinError
 from shibui_runtime.factory.orchestrator.workspace import pin_master
+from shibui_runtime.factory.proc import CmdResult
+from shibui_runtime.factory.repos import REPO_URLS
 from shibui_runtime.factory.router.decision import DECISION_SCHEMA_JSON
 from shibui_runtime.factory.store import DecisionRow
 from shibui_runtime.factory.store import JobRow
 from shibui_runtime.factory.store import MemoryStore
 from shibui_runtime.factory.store.postgres import PgStore
-from shibui_runtime.factory.worker.repo import REPO_URLS
-from shibui_runtime.factory.worker.repo import CmdResult
 from tests.factory_rows import job_row
 from tests.factory_rows import message_row
 from tests.factory_rows import task_row

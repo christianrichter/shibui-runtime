@@ -35,7 +35,6 @@ from shibui_runtime.factory import contracts as c
 # R1: the image's copy; the orchestrator and the API read FACTORY_PLAYBOOKS_DIR, default this path (`srt replay`
 # takes --playbooks)
 PLAYBOOKS_DIR = Path('/home/richter/factory/playbooks')
-MAX_TIMEOUT_S = 10_800  # R3, R5: a job's time limit, at most 3 hours (api D7)
 DEFAULT_ROUTER_MODEL = 'claude-haiku-5-5'  # R2
 DEFAULT_PLAYBOOK = 'question'  # R1: FACTORY_DEFAULT_PLAYBOOK's default, the API's setting (api R4)
 
@@ -123,7 +122,7 @@ class TemplateFront(_Front):
     retry: Retry
     ref: str | None = None
     model: str | None = None
-    effort: Literal['low', 'medium', 'high', 'xhigh', 'max'] | None = None
+    effort: c.Effort | None = None
     tools: dict[str, Any] = {}
     limits: dict[str, Any] | None = None
     params: dict[str, Any] | None = None
@@ -316,9 +315,7 @@ def _load_template(env: SandboxedEnvironment, folder: Path, name: str, task_temp
     tools = _contract(c.ToolPolicy, path, front.tools, '`tools`')
     if front.limits is None:
         raise PlaybookError(path, '`limits` is missing (at least `timeout_s`)')
-    limits = _contract(c.Limits, path, front.limits, '`limits`')
-    if limits.timeout_s > MAX_TIMEOUT_S:
-        raise PlaybookError(path, f'`limits.timeout_s` is {limits.timeout_s}, above {MAX_TIMEOUT_S} (api D7)')
+    limits = _contract(c.Limits, path, front.limits, '`limits`')  # R3, R5: at most 3 hours (api D7)
     ref = _compile(env, path, front.ref, '`ref`') if front.ref is not None else None
     prompt = _compile(env, path, body, 'the prompt')
     return Template(name, path, front, body, prompt, ref, schema, params, tools, limits)

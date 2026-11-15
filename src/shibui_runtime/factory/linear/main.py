@@ -27,7 +27,7 @@ from typing import Any
 
 import uvicorn
 
-from shibui_runtime.factory.client.api import ApiClient
+from shibui_runtime.factory.api_client import ApiClient
 from shibui_runtime.factory.linear.client import TIMEOUT_S
 from shibui_runtime.factory.linear.client import LinearClient
 from shibui_runtime.factory.linear.webhook import create_app

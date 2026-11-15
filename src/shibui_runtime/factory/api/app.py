@@ -36,25 +36,29 @@ from shibui_runtime.factory.api.auth import TokenMiddleware
 from shibui_runtime.factory.api.events import OVERFLOW
 from shibui_runtime.factory.api.events import STATE
 from shibui_runtime.factory.api.events import EventHub
-from shibui_runtime.factory.api.models import Created
-from shibui_runtime.factory.api.models import DecisionDetail
-from shibui_runtime.factory.api.models import DecisionView
-from shibui_runtime.factory.api.models import JobView
-from shibui_runtime.factory.api.models import MessageView
-from shibui_runtime.factory.api.models import NewApproval
-from shibui_runtime.factory.api.models import NewCancel
-from shibui_runtime.factory.api.models import NewMessage
-from shibui_runtime.factory.api.models import NewTask
-from shibui_runtime.factory.api.models import Queues
-from shibui_runtime.factory.api.models import QueueView
-from shibui_runtime.factory.api.models import TaskDetail
-from shibui_runtime.factory.api.models import TaskSummary
 from shibui_runtime.factory.api.outbox import Outbox
+from shibui_runtime.factory.api_models import Created
+from shibui_runtime.factory.api_models import DecisionDetail
+from shibui_runtime.factory.api_models import DecisionView
+from shibui_runtime.factory.api_models import JobView
+from shibui_runtime.factory.api_models import LatestJob
+from shibui_runtime.factory.api_models import MessageView
+from shibui_runtime.factory.api_models import NewApproval
+from shibui_runtime.factory.api_models import NewCancel
+from shibui_runtime.factory.api_models import NewMessage
+from shibui_runtime.factory.api_models import NewTask
+from shibui_runtime.factory.api_models import Queues
+from shibui_runtime.factory.api_models import QueueView
+from shibui_runtime.factory.api_models import TaskDetail
+from shibui_runtime.factory.api_models import TaskSummary
 from shibui_runtime.factory.management import ManagementClient
 from shibui_runtime.factory.management import ManagementUnavailableError
 from shibui_runtime.factory.playbooks import DEFAULT_PLAYBOOK
 from shibui_runtime.factory.playbooks import Playbook
+from shibui_runtime.factory.repos import REPO_URLS
 from shibui_runtime.factory.store import ACTIVE_JOB_STATES
+from shibui_runtime.factory.store import DecisionRow
+from shibui_runtime.factory.store import JobRow
 from shibui_runtime.factory.store import MessageRow
 from shibui_runtime.factory.store import OutboxRow
 from shibui_runtime.factory.store import Store
@@ -62,12 +66,9 @@ from shibui_runtime.factory.store import TaskRow
 from shibui_runtime.factory.store import Tx
 from shibui_runtime.factory.template import JobTemplate
 from shibui_runtime.factory.template import render_job
-from shibui_runtime.factory.worker.repo import REPO_URLS
 
 log = logging.getLogger(__name__)
 
-MAX_TIMEOUT_S = 10_800  # D7, R5: 3 hours; the starter's deadline is 4.5 (starter D2)
-MAX_SPEC_BYTES = 1024 * 1024  # D5, D7, R5
 MAX_TEXT_BYTES = 64 * 1024  # R5 (M3), R9, R10, R11
 QUEUES = (c.jobs_queue(), c.COMMANDS_QUEUE, c.RESULTS_QUEUE, c.DEAD_LETTER_QUEUE)  # R14
 
@@ -96,13 +97,12 @@ class Deps:
 
 
 def check_template(template: JobTemplate, prompt: str | None = None) -> None:
-    """R5 (and R9 for a reply, whose text is the prompt): each a 422 with its reason."""
+    """R5 (and R9 for a reply, whose text is the prompt): each a 422 with its reason. The time limit of 3 hours is
+    `Limits`'s, so the template's validation refuses it (D7)."""
     if template.repo not in REPO_URLS:
         raise HTTPException(422, f'repo {template.repo!r} is not one the worker knows: {", ".join(sorted(REPO_URLS))}')
     if template.pool != c.DEFAULT_POOL:
         raise HTTPException(422, f'pool {template.pool!r}: only {c.DEFAULT_POOL!r} exists before M6')
-    if template.limits.timeout_s > MAX_TIMEOUT_S:
-        raise HTTPException(422, f'limits.timeout_s {template.limits.timeout_s} is above {MAX_TIMEOUT_S} (3 hours)')
     try:
         job = render_job(
             template,
@@ -115,7 +115,7 @@ def check_template(template: JobTemplate, prompt: str | None = None) -> None:
     except ValidationError as e:
         raise HTTPException(422, f'the job spec does not validate: {e.errors()[0]["msg"]}') from e
     size = len(job.model_dump_json().encode())
-    if size > MAX_SPEC_BYTES:
+    if size > c.MAX_SPEC_BYTES:  # D5, D7, R5
         raise HTTPException(422, f'the job spec is {size} bytes, above 1 MiB (prompts in S3 come later, api D5)')
 
 
@@ -146,21 +146,51 @@ def task_template_of(new: NewTask, playbook: Playbook) -> JobTemplate | None:
     return template
 
 
+def task_summary(task: TaskRow, latest: JobRow | None) -> TaskSummary:
+    """R7: a task as `GET /tasks` lists it, with its latest job."""
+    return TaskSummary(
+        **task.model_dump(exclude={'template'}),
+        latest_job=LatestJob(id=latest.id, state=latest.state, attempt=latest.attempt) if latest else None,
+    )
+
+
+def job_view(job: JobRow) -> JobView:
+    """R8: a job of the timeline, without its spec."""
+    return JobView.model_validate(job.model_dump(exclude={'spec'}))
+
+
+def message_view(message: MessageRow) -> MessageView:
+    """R8: a message of the timeline."""
+    return MessageView.model_validate(message.model_dump(exclude={'task_id'}))
+
+
+def decision_view(row: DecisionRow) -> DecisionView:
+    """R8 (M3): a decision of the timeline; `template` is the one a `start_job` named."""
+    template = (row.output or {}).get('template') if row.action == 'start_job' else None
+    return DecisionView.model_validate(row.model_dump() | {'template': template if isinstance(template, str) else None})
+
+
+def decision_detail(row: DecisionRow) -> DecisionDetail:
+    """R23: a decision with its input and its output or failure, its template as `decision_view` gives it."""
+    view = decision_view(row)
+    return DecisionDetail.model_validate(row.model_dump() | {'template': view.template})
+
+
 async def timeline(tx: Tx, task: TaskRow) -> TaskDetail:
     """R8; M3: the playbook, the spec, the workspace, each job's template and params, each message's `taken_at` and
     `approves_job_id`, and the decisions without their input and output."""
     jobs = await tx.jobs_of_task(task.id)
     messages = await tx.messages_of_task(task.id)
     decisions = await tx.decisions_of_task(task.id)
-    summary = TaskSummary.of(task, jobs[-1] if jobs else None)
+    summary = task_summary(task, jobs[-1] if jobs else None)
     return TaskDetail(
         **summary.model_dump(),
         template=task.template,
         spec=task.spec,
         workspace=task.workspace,
-        jobs=[JobView.of(j) for j in jobs],
-        messages=[MessageView.of(m) for m in messages],
-        decisions=[DecisionView.of(d) for d in decisions],
+        jobs=[job_view(j) for j in jobs],
+        messages=[message_view(m) for m in messages],
+        decisions=[decision_view(d) for d in decisions],
     )
 
 
@@ -285,7 +315,7 @@ def create_app(deps: Deps, *, token: str, start_outbox: bool = True) -> FastAPI:
         async with deps.store.transaction() as tx:
             tasks = await tx.list_tasks(states=state or (), id_prefix=id_prefix, limit=limit)
             latest = await tx.latest_jobs([t.id for t in tasks])
-        return [TaskSummary.of(t, latest.get(t.id)) for t in tasks]
+        return [task_summary(t, latest.get(t.id)) for t in tasks]
 
     @app.get('/tasks/{task_id}')
     async def get_task(task_id: UUID) -> TaskDetail:
@@ -399,7 +429,7 @@ def create_app(deps: Deps, *, token: str, start_outbox: bool = True) -> FastAPI:
             if task is None:
                 raise HTTPException(404, f'no task {task_id}')
             rows = await tx.decisions_of_task(task_id)
-        return [DecisionDetail.of(row) for row in rows]
+        return [decision_detail(row) for row in rows]
 
     @app.get('/queues')
     async def queues() -> Queues:

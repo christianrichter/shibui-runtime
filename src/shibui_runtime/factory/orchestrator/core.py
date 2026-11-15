@@ -1281,6 +1281,6 @@ async def _reject(delivery: Delivery, *, requeue: bool) -> None:
 
 
 def default_db_failure(error: BaseException) -> bool:
-    from shibui_runtime.factory.store.postgres import is_db_failure
+    from shibui_runtime.factory.store import is_db_failure
 
     return is_db_failure(error)

@@ -37,7 +37,7 @@ from fastapi.responses import Response
 from shibui_runtime.factory.linear.record import CameBy
 from shibui_runtime.factory.linear.record import LinearPromptRow
 from shibui_runtime.factory.linear.record import LinearRecord
-from shibui_runtime.factory.store.postgres import is_db_failure
+from shibui_runtime.factory.store import is_db_failure
 
 log = logging.getLogger(__name__)
 

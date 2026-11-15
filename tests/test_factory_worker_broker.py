@@ -16,13 +16,13 @@ import pytest
 from pydantic import BaseModel
 
 from shibui_runtime.factory import contracts as c
+from shibui_runtime.factory.contracts import amqp_message
 from shibui_runtime.factory.topology import declare_orchestrator_topology
 from shibui_runtime.factory.topology import find_worker_topology
 from shibui_runtime.factory.worker.broker import AmqpBroker
 from shibui_runtime.factory.worker.broker import EventSink
 from shibui_runtime.factory.worker.broker import Heartbeats
 from shibui_runtime.factory.worker.broker import PublishFailedError
-from shibui_runtime.factory.worker.broker import amqp_message
 from shibui_runtime.factory.worker.broker import heartbeat_factory
 from shibui_runtime.factory.worker.broker import job_ids
 from tests.factory_fakes import LONG_TOKEN

@@ -4,10 +4,11 @@
   `srt show`, [linear](linear.md) R40); M5 (the API's token), GAM-206; GAM-264 (`srt replay`'s `left` per stint,
   R12); GAM-278 (a tool's result in the stream, D16).
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
-- **Code:** `src/shibui_runtime/factory/client/`: `cli.py` (`srt`, the console script in `pyproject.toml`), `api.py`
-  (HTTP and SSE), `follow.py` (a task's stream, `srt show`), `replay.py` (`srt replay`), `checkout.py` (the checkout
-  and, M5, the API's token, D14) and `tui/`, its input widget in `widgets.py` and its display helpers in `format.py`.
-  The API they use: [api.md](api.md).
+- **Code:** `src/shibui_runtime/factory/client/`: `cli.py` (`srt`, the console script in `pyproject.toml`),
+  `follow.py` (a task's stream, `srt show`), `replay.py` (`srt replay`), `checkout.py` (the checkout
+  and, M5, the API's token, D14) and `tui/`, its input widget in `widgets.py` and its display helpers in `format.py`;
+  and `src/shibui_runtime/factory/api_client.py` (HTTP and SSE, shared with the Linear adapter). The API they use:
+  [api.md](api.md).
 
 ## The task
 

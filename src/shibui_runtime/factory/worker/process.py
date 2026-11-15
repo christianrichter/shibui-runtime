@@ -6,7 +6,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-import os
 import signal
 import time
 from collections.abc import Awaitable
@@ -17,6 +16,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from shibui_runtime.factory.proc import send_signal
+from shibui_runtime.factory.proc import wait_exit
 from shibui_runtime.factory.worker.stream import OversizedLine
 from shibui_runtime.factory.worker.stream import read_lines
 
@@ -26,7 +27,6 @@ STDERR_KEEP = 5 * 1024 * 1024  # the tail of stderr kept for stderr.log
 # Trimmed back to STDERR_KEEP only past STDERR_KEEP + STDERR_SLACK: each trim scans the buffer for the secrets, which on
 # every small read past the limit took a core
 STDERR_SLACK = 1024 * 1024
-EXIT_POLL_S = 0.1
 
 
 @dataclass
@@ -48,27 +48,6 @@ class Control:
 
 
 LineHandler = Callable[[bytes | OversizedLine, Control], Awaitable[None]]
-
-
-def send_signal(proc: asyncio.subprocess.Process, sig: int, *, group: bool = False) -> None:
-    """`sig` to the process, or with `group` to its process group (it was started with `start_new_session`)."""
-    with contextlib.suppress(ProcessLookupError, PermissionError):
-        if group:
-            os.killpg(proc.pid, sig)
-        else:
-            proc.send_signal(sig)
-
-
-async def wait_exit(proc: asyncio.subprocess.Process) -> int:
-    """The exit code, as soon as the process exits.
-
-    Not `proc.wait()`: in Python 3.12 it returns only once every pipe of the process is closed, and a process it
-    started that outlives it (a tool, a server, `git`'s remote helper) can hold them open for as long as it runs.
-    `returncode` is set at the exit.
-    """
-    while proc.returncode is None:
-        await asyncio.sleep(EXIT_POLL_S)
-    return proc.returncode
 
 
 async def _exited_within(exited: asyncio.Future[int], seconds: float) -> bool:

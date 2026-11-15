@@ -364,8 +364,8 @@ The orchestrator's code knows none of them.
   github.com, ran shape, plan and implement, pushed its branch, and failed at the MR step. Christian approved the
   decisions below, proposed in the shaping sessions, the schema's two descriptions and the two test edits, on Nov 6
   2026. D32 extends D19 to D30 to GitHub; they stay as written.
-  - `task.forge` (R7) is `github` or `gitlab`, from the host of the repo's URL in the worker's `REPO_URLS`
-    (`github.com`, `gitlab.com`; `forge()` in `worker/repo.py`). An unknown repo or host raises, and never defaults to
+  - `task.forge` (R7) is `github` or `gitlab`, from the host of the repo's URL in the factory's `REPO_URLS`
+    (`github.com`, `gitlab.com`; `forge()` in `repos.py`). An unknown repo or host raises, and never defaults to
     GitLab; a render for it is a `RenderError` naming the repo, the decision's verdict. There is no setting, no
     `.factory/`, no task field and nothing in the contracts: a new repo needs only its table in `repos.toml`.
   - implement, fix and report hold each forge's commands in `{% if task.forge == 'github' %}` branches inside their
@@ -725,7 +725,7 @@ The orchestrator's code knows none of them.
 - **R7** A template's prompt and `ref` are rendered with Jinja2's `SandboxedEnvironment`, `StrictUndefined`, no
   autoescaping, and this context:
   - `task`: `id`, `short` (8 hex digits), `repo`, `ref`, `playbook`, `spec`, `phase`, `forge` (`github` or `gitlab`,
-    from the host of the repo's URL in the worker's `REPO_URLS`, D32), `linear_issue` (the task's Linear issue, none
+    from the host of the repo's URL in the factory's `REPO_URLS`, D32), `linear_issue` (the task's Linear issue, none
     without one, D34, [linear](linear.md) R41);
   - `messages`: the task's messages, oldest first, but those refused (D16): `kind`, `text`, `source`, `approved`,
     `created_at`; for the first job [orchestrator](orchestrator.md) R7 starts (at the task's creation, or after a

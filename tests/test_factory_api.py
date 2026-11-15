@@ -213,7 +213,7 @@ async def test_m1s_job_spec_serves_as_a_template(api: Api) -> None:
     [
         ({'repo': 'elsewhere'}, 'is not one the worker knows'),
         ({'pool': '5950x'}, "only 'default'"),
-        ({'limits': {'timeout_s': 10_801}}, 'above 10800'),
+        ({'limits': {'timeout_s': 10_801}}, 'limits.timeout_s: Input should be less than or equal to 10800'),
         ({'prompt': 'x' * (1024 * 1024)}, 'above 1 MiB'),
         ({'result_schema': {'type': 'string'}}, 'does not validate'),
     ],

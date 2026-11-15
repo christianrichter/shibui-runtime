@@ -31,7 +31,7 @@ from collections.abc import Callable
 from datetime import UTC
 from datetime import datetime
 
-from shibui_runtime.factory.client.api import ApiClient
+from shibui_runtime.factory.api_client import ApiClient
 from shibui_runtime.factory.linear.client import LinearClient
 from shibui_runtime.factory.linear.client import LinearGraphQLError
 from shibui_runtime.factory.linear.follow import Follow
@@ -43,7 +43,7 @@ from shibui_runtime.factory.linear.record import LinearRecord
 from shibui_runtime.factory.linear.sweep import Sweep
 from shibui_runtime.factory.linear.timeline import FOR_NOW
 from shibui_runtime.factory.linear.timeline import log_for_now
-from shibui_runtime.factory.store.postgres import is_db_failure
+from shibui_runtime.factory.store import is_db_failure
 
 log = logging.getLogger(__name__)
 

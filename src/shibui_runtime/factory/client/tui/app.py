@@ -33,10 +33,10 @@ from textual.widgets import Static
 from textual.worker import Worker
 
 from shibui_runtime.factory import contracts as c
-from shibui_runtime.factory.client.api import ApiClient
-from shibui_runtime.factory.client.api import ApiError
-from shibui_runtime.factory.client.api import ApiTokenError
-from shibui_runtime.factory.client.api import ApiUnavailableError
+from shibui_runtime.factory.api_client import ApiClient
+from shibui_runtime.factory.api_client import ApiError
+from shibui_runtime.factory.api_client import ApiTokenError
+from shibui_runtime.factory.api_client import ApiUnavailableError
 from shibui_runtime.factory.client.follow import EVENTS
 from shibui_runtime.factory.client.follow import RECONNECT_S
 from shibui_runtime.factory.client.follow import Tracker

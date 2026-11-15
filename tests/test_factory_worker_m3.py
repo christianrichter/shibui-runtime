@@ -23,15 +23,15 @@ import pytest
 from aio_pika.robust_channel import RobustChannel
 
 from shibui_runtime.factory import contracts as c
+from shibui_runtime.factory import repos
 from shibui_runtime.factory.playbooks import PLAYBOOKS_DIR
-from shibui_runtime.factory.worker import repo as repo_module
+from shibui_runtime.factory.proc import CmdResult
+from shibui_runtime.factory.proc import Runner
+from shibui_runtime.factory.repos import REPO_URLS
 from shibui_runtime.factory.worker.broker import AmqpBroker
 from shibui_runtime.factory.worker.job import EXIT_FAILED
 from shibui_runtime.factory.worker.job import EXIT_FINISHED
-from shibui_runtime.factory.worker.repo import REPO_URLS
 from shibui_runtime.factory.worker.repo import WORKSPACE_FILE
-from shibui_runtime.factory.worker.repo import CmdResult
-from shibui_runtime.factory.worker.repo import Runner
 from shibui_runtime.factory.worker.repo import SetupError
 from shibui_runtime.factory.worker.repo import check_no_git_token
 from shibui_runtime.factory.worker.repo import clone_repo
@@ -525,4 +525,4 @@ def test_the_image_installs_the_locked_dependencies() -> None:
 
 
 def test_the_workspace_repo_is_in_the_map() -> None:
-    assert repo_module.WORKSPACE_REPO in REPO_URLS
+    assert repos.WORKSPACE_REPO in REPO_URLS

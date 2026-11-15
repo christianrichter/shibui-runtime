@@ -81,7 +81,7 @@ can't express: how messages move, when they are acknowledged, how they may chang
   | `factory.events` | durable topic exchange | events, workers and orchestrator to each API instance's own queue |
   | `factory.dlx`, `factory.dead-letters` | durable fanout exchange, durable classic queue | messages no consumer could take |
 
-  The functions in `contracts.py` build the names (`jobs_queue`, `job_event_key`, `task_status_key`).
+  The functions in `contracts.py` build the names (`jobs_queue`, `job_event_key`, `task_status_key`, `events_key`).
 - **R2** Every durable queue but `factory.dead-letters` is declared with `DURABLE_QUEUE_ARGUMENTS`: classic, dead-lettering
   to `factory.dlx`, with no TTL and no length limit.
 - **R3** The orchestrator and the API declare, at start, the queues and exchanges they use, and also `factory.dlx` and

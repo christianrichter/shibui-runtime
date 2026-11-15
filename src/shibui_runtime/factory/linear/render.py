@@ -21,6 +21,8 @@ from typing import Any
 from typing import Literal
 from uuid import UUID
 
+from shibui_runtime.factory.api_models import DecisionDetail
+from shibui_runtime.factory.api_models import JobView
 from shibui_runtime.factory.linear.posts import comment_key
 from shibui_runtime.factory.linear.posts import end_key
 from shibui_runtime.factory.linear.posts import line_key
@@ -29,9 +31,8 @@ from shibui_runtime.factory.linear.posts import options_key
 from shibui_runtime.factory.linear.posts import question_key
 from shibui_runtime.factory.linear.posts import started_key
 from shibui_runtime.factory.linear.timeline import ENDED
-from shibui_runtime.factory.linear.timeline import DecisionDetail
-from shibui_runtime.factory.linear.timeline import JobView
 from shibui_runtime.factory.linear.timeline import TaskView
+from shibui_runtime.factory.linear.timeline import short
 
 # --- the texts ---
 
@@ -169,7 +170,7 @@ def question_text(task: TaskView, text: str, approves: UUID | None) -> str:
 def job_line(job: JobView) -> str:
     """R28 item 2 (D17): `<template> job <8 hex>: <state>`, its cost, and `review`'s counts, `fix`'s outcome or a
     failed job's reason."""
-    parts = [f'{job.template or NO_TEMPLATE} job {job.short}: {job.state}']
+    parts = [f'{job.template or NO_TEMPLATE} job {short(job.id)}: {job.state}']
     if job.cost_usd is not None:
         parts.append(f'${job.cost_usd:.2f}')
     result = job.result or {}
@@ -223,7 +224,7 @@ def failure_reason(task: TaskView) -> str | None:
 def comment(task: TaskView, job: JobView) -> str:
     """R29: the line naming the template, the job and the task, then the fields of the template's row; the chat link
     is the post's tail."""
-    head = f'**{job.template or NO_TEMPLATE}** job {job.short}, task {task.short}'
+    head = f'**{job.template or NO_TEMPLATE}** job {short(job.id)}, task {task.short}'
     result = job.result or {}
     render = _ROWS.get(job.template or '')
     blocks = [block(result) for block in render] if render is not None else [_json(result)]

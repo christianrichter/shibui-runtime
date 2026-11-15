@@ -16,6 +16,7 @@ from uuid import uuid4
 import pytest
 
 from shibui_runtime.factory import contracts as c
+from shibui_runtime.factory.storage import Storage
 from shibui_runtime.factory.worker import job as job_module
 from shibui_runtime.factory.worker import process as process_module
 from shibui_runtime.factory.worker import stream as stream_module
@@ -26,7 +27,6 @@ from shibui_runtime.factory.worker.job import EXIT_FINISHED
 from shibui_runtime.factory.worker.job import EXIT_INVALID
 from shibui_runtime.factory.worker.job import Worker
 from shibui_runtime.factory.worker.process import Control
-from shibui_runtime.factory.worker.storage import Storage
 from tests.factory_fakes import ENV
 from tests.factory_fakes import FIXTURES
 from tests.factory_fakes import LONG_TOKEN
@@ -725,7 +725,7 @@ def named_errors() -> list[Exception]:
 async def test_the_restore_wraps_the_named_errors(tmp_path: Path, error: Exception, where: str) -> None:
     """clients D11: S3's, AWS's, the network's and the disk's failures become RestoreError, a StorageError, with
     the files written before."""
-    from shibui_runtime.factory.worker.storage import RestoreError
+    from shibui_runtime.factory.storage import RestoreError
 
     source = uuid4()
     file_key = f'{c.session_dir_prefix(source)}tool-results/r1.txt'
