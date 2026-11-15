@@ -20,8 +20,8 @@ reads the checkout's copy on the host (or `FACTORY_ENV_FILE`'s) for the router's
 | `GITHUB_TOKEN` | GitHub PAT | A job: git, through its credential helper, which reads it from the environment, and `gh` for GitHub (worker R4, D32) |
 | `GITLAB_TOKEN` | GitLab PAT | A job: git, through its credential helper, which reads it from the environment, and `glab` for GitLab (worker R4, D32) |
 | `CLAUDE_CODE_OAUTH_TOKEN` | Anthropic | Claude Code auth |
-| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | IAM user `shibui-factory-worker-dev` | The worker's S3 access ([specs/worker.md](specs/worker.md) R28) |
-| `FACTORY_S3_BUCKET` | `shibui-factory-dev` | The factory's bucket (worker R27) |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | IAM user `shibui-factory-worker-dev` | The worker's S3 access ("The S3 bucket and the workers' identity", below) |
+| `FACTORY_S3_BUCKET` | `shibui-factory-dev` | The factory's bucket ("The S3 bucket and the workers' identity", below) |
 
 On x500 the workers and the orchestrator get the same file through Secrets, with `.env.x500`'s three variables, x500's
 bucket and IAM user, in place of its `FACTORY_S3_BUCKET`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`
@@ -63,6 +63,25 @@ RabbitMQ keeps its queues on its claim ([specs/k8s.md](specs/k8s.md) R3, D13). S
 start (`RABBITMQ_DEFAULT_USER` and `_PASS` apply only then), and the workers' account `factory-worker` is the
 starter's ([specs/starter.md](specs/starter.md) R9a). Removing the volume loses the queued jobs
 ([specs/orchestrator.md](specs/orchestrator.md) "Not in scope").
+
+## The S3 bucket and the workers' identity
+
+Each environment has a bucket and an IAM user for its workers, both made by hand by Christian with the AWS profile
+`richter` ([specs/worker.md](specs/worker.md) D17): the development environment's `shibui-factory-dev` and
+`shibui-factory-worker-dev`, and x500's `shibui-factory-x500` and `shibui-factory-worker-x500`
+([specs/k8s.md](specs/k8s.md) D14). The repo holds no policy file and no commands for them. A change to them, and the
+resources of another environment, are Christian's or need his go, until gamble-infra's Terraform project manages them.
+
+- **The bucket,** its name including the environment, in eu-central-1, with:
+  - all four Block Public Access settings on, and ACLs disabled (bucket owner enforced);
+  - default encryption (SSE-S3);
+  - a lifecycle rule that expires every object 90 days after it was written, and aborts incomplete multipart uploads
+    after 7 days.
+- **The workers' identity:** an IAM user whose only policy allows `s3:ListBucket` on the bucket and `s3:GetObject` and
+  `s3:PutObject` on its objects; nothing else, not even deleting, which the lifecycle rule does
+  ([specs/worker.md](specs/worker.md) R28). Its access keys go into `.env.docker` as `AWS_ACCESS_KEY_ID` and
+  `AWS_SECRET_ACCESS_KEY`; x500's go into `.env.x500` ([specs/k8s.md](specs/k8s.md) D14, R9; "Before the first deploy",
+  below).
 
 ## The Linear adapter's setup
 
@@ -175,8 +194,9 @@ manifests are `k8s/base/` and the overlay `k8s/x500/` (Kustomize), applied by `k
 
 1. The Tailscale operator: a component of gamble-infra, installed by Christian with Helm, with the tailnet's OAuth
    client and policy steps in its README (R13, D20).
-2. x500's bucket and IAM user, `shibui-factory-x500` and `shibui-factory-worker-x500` (D14): worker R27's settings, and
-   R28's policy on that bucket only, as one inline policy `factory-s3`. Christian makes both by hand from the commands
+2. x500's bucket and IAM user, `shibui-factory-x500` and `shibui-factory-worker-x500` (D14): the settings and the
+   policy of "The S3 bucket and the workers' identity" (above), the policy on that bucket only, as one inline policy
+   `factory-s3`. Christian makes both by hand from the commands
    that made the development ones (the host keeps them in `local_state/factory-design/AWS_SETUP.md`), and checks them as
    k8s I13 says.
 3. `.env.x500` at the checkout's root, ignored by git's `.env*`, mode 600, with exactly the three variables (the

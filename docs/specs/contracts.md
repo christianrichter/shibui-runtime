@@ -32,11 +32,11 @@ can't express: how messages move, when they are acknowledged, how they may chang
   before any worker sends it: both change in the same MR and run on the same image (Christian, Nov 3 2026).
 - **D8** (M3) `ClaudeJob` gains `workspace`, optional: the shibuihq `commit` the orchestrator pinned for the task and
   the `path` of the shared rules file in it ([orchestrator](orchestrator.md) R39, [worker](worker.md) R31). An added
-  optional field: `version` 1, nothing else (R9) (Christian, Nov 3 2026, as `workspace_commit`; the path joined it while
-  the spec was written, so that a task's commit and the file's path can't disagree after a rename in shibuihq).
+  optional field: `version` 1, nothing else (R9) (Christian, Nov 3 2026; the path proposed with this spec, so that a
+  task's commit and the file's path can't disagree after a rename in shibuihq).
 - **D9** (M3) `ToolPolicy` gains `credentials`, optional, default `true`: `false` runs the job without the GitLab and
   GitHub tokens ([worker](worker.md) D22, R32). An added optional field: `version` 1, nothing else (R9) (Christian, Nov
-  3 2026, for the review job, after the spec check found that a job with Bash and the tokens gets past any deny list).
+  3 2026, for the review job, after the spec check: a job with Bash and the tokens gets past any deny list).
 - **D10** `JobFinished`'s `cost_usd` becomes optional, default none, as `JobFailed`'s is: a `success` result event
   without `total_cost_usd` gave a `finished` with 0.0, which the orchestrator recorded as the session's total. A field
   made optional is more than an added one, so, as D7 asks, its consumer, the orchestrator, takes it before any worker
@@ -54,11 +54,10 @@ can't express: how messages move, when they are acknowledged, how they may chang
 - **D12** Only the orchestrator's task and job statuses count, and the broker vouches for who sent one (R4a; Christian,
   Nov 5 2026). Permissions can't say it: the worker needs `configure` for its status queue, RabbitMQ's patterns don't
   tell queues from exchanges, so a job can declare an exchange under the same name and bind it into `factory.events`,
-  and a topic permission is checked only at the exchange a message is published to. Found in this change's review and
-  shown on a real broker: a forged `TaskStatus` reached a watcher that way. And a body can claim any kind under any
-  routing key. Validated `user_id` closes both, since RabbitMQ refuses a `user_id` that isn't the sender's login. An
-  exchange for statuses that workers may only read would also stop R5a's replay, at the price of a second binding per
-  followed task in the API and of the consumers still telling the two apart; not now.
+  and a topic permission is checked only at the exchange a message is published to (HISTORY.md). And a body can claim
+  any kind under any routing key. Validated `user_id` closes both, since RabbitMQ refuses a `user_id` that isn't the
+  sender's login. An exchange for statuses that workers may only read would also stop R5a's replay, at the price of a
+  second binding per followed task in the API and of the consumers still telling the two apart; not now.
 - **D13** A new job event kind, `tool_result`: `ToolResult`, with `name` (the tool's, from its tool use), `is_error`
   and `preview` (the result's text, at most 2,000 characters), one per tool result in Claude Code's stream
   ([worker](worker.md) R16), so that a job's live stream shows what each tool returned, not only its call (Christian,
@@ -117,7 +116,7 @@ can't express: how messages move, when they are acknowledged, how they may chang
     `task.<task id>.#` is the API's alone. The binding limit holds; the publishing limit only stops the direct way (D12),
     and R4a is what stops a forged status.
 
-  What that leaves a job holding the login, shown on a real broker in I2:
+  What that leaves a job holding the login:
   - it can take or purge queued jobs;
   - it can send a result or a job event for a task or job whose IDs it knows, which a stream shows;
   - it can follow the status of a task whose ID it knows, questions included, and a queued job shows a task's ID;
@@ -160,7 +159,7 @@ can't express: how messages move, when they are acknowledged, how they may chang
   `failed`. A heartbeat can arrive after the attempt's final message: the worker sends them until the final message is
   confirmed, and a confirm can be lost after the message arrived. It changes no state; the orchestrator records when it
   arrived, which tells that the second run of a job started twice is still going ([orchestrator](orchestrator.md) R14,
-  R19b) (Christian, Nov 2 2026, from the review of the worker).
+  R19b) (Christian, Nov 2 2026).
 - **R13** A job whose lease runs out before its `finished` or `failed` arrives is lost. The orchestrator's spec (M2) sets
   the lease; it is at least three of the job's `heartbeat_s`.
 - **R14** A message for an attempt that is no longer the job's current one (it arrived after the job was declared lost
@@ -185,7 +184,7 @@ can't express: how messages move, when they are acknowledged, how they may chang
 
 ## Open checks
 
-- **O1** Answered ([clients](clients.md) O1, I1): one event per delta isn't too chatty for several clients; R18 stays.
+- **O1** Answered: see R18 ([clients](clients.md) I1).
 
 ## Acceptance
 
@@ -195,15 +194,13 @@ can't express: how messages move, when they are acknowledged, how they may chang
   event keys), and the committed schemas equal the generated ones. The API's, the worker's and the orchestrator's tests show R4a.
 - **A2** (CI, M1) The worker's tests show R11 and R12 with a stubbed broker.
 - **I1** (M1) A job spec with `version` 2 lands in `factory.dead-letters`.
-- **I2** R5a on a real RabbitMQ 4.4, by hand, recorded in the MR's description: the account refused for the default
+- **I2** R5a on a real RabbitMQ 4.4, by hand (its record is in HISTORY.md): the account refused for the default
   exchange, `amq.direct`, `amq.topic`, a task status, the binding keys `#`, `task.#` and `task.<id>.job.#`, reading the
   commands, results and dead-letter queues, deleting queues, declaring outside its prefix, a dead-letter or alternate
   route to the default exchange or `amq.direct`, binding `factory.commands`, reading `task.#` through an exchange of its
   own, `user_id` set to `admin`, and the management API; and `AmqpBroker`'s whole path working, also after a broker
-  restart, with `admin` unaffected by the worker's topic permissions. A forged status through an exchange of its own
-  does arrive, without `admin`'s `user_id` (D12), and a genuine one replayed by dead-lettering arrives with it. The
-  same refusals hold over AMQP 1.0, which the port serves too: nothing reached `factory.commands` or a jobs queue, and
-  the broker refused `user_id` and the reads.
+  restart, with `admin` unaffected by the worker's topic permissions; and over AMQP 1.0, which the port serves too, the
+  same refusals.
 
 ## Stops
 

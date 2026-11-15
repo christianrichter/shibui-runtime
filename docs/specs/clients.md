@@ -6,8 +6,8 @@
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `src/shibui_runtime/factory/client/`: `cli.py` (`srt`, the console script in `pyproject.toml`), `api.py`
   (HTTP and SSE), `follow.py` (a task's stream, `srt show`), `replay.py` (`srt replay`), `checkout.py` (the checkout
-  and, M5, the API's token, D14) and `tui/`, whose input widget and display helpers are ported from
-  `945bbc7:src/shibui_runtime/client/tui/` (`widgets.py`, `format.py`). The API they use: [api.md](api.md).
+  and, M5, the API's token, D14) and `tui/`, its input widget in `widgets.py` and its display helpers in `format.py`.
+  The API they use: [api.md](api.md).
 
 ## The task
 
@@ -16,17 +16,14 @@ both are HTTP and SSE clients of the API and run on the host.
 
 ## Decisions
 
-- **D1** `srt` replaces M1's dev tool (`devtool.py`, deleted with its tests), and `srt session pull` takes over its
-  `session pull` ([worker](worker.md) R26) (Christian, Nov 2 2026).
+- **D1** Removed (Nov 15 2026, GAM-283); `srt session pull` is R2's, and R9 holds the rest.
 - **D2** `srt session pull` downloads with the host's AWS profile `richter`, not through the API ([api](api.md) D5)
   (Christian, Nov 2 2026).
 - **D3** The TUI keeps the old TUI's layout and the commands that still apply; workflows, tags, `/advance` and deleting
   tasks go (Christian, Nov 2 2026).
 - **D4** The TUI polls `GET /tasks` every 5 seconds for its table and streams only the selected task. A line with
   `#<repo>` starts a task; other text replies to the selected one (proposed with this spec; Christian, Nov 2 2026).
-- **D5** The default template, for a plain prompt: read-only (`disallowed_tools` Edit, Write and NotebookEdit), the
-  result `{"answer": string}`, effort `medium`, 30 minutes, 50 turns (proposed with this spec; Christian, Nov 2 2026).
-  Replaced in M3 by the `question` playbook, which names its model ([playbooks](playbooks.md) D7, R11).
+- **D5** Replaced by the `question` playbook (Nov 3 2026; [playbooks](playbooks.md) D7, R11).
 - **D6** httpx for HTTP and SSE, Textual for the TUI (proposed with this spec; Christian, Nov 2 2026).
 - **D7** A command that follows a task ends with an exit code per final state, so that a script can tell them apart: 0
   done, 5 failed, 6 cancelled, 7 waiting (after the spec check; Christian, Nov 2 2026).
@@ -51,10 +48,9 @@ both are HTTP and SSE clients of the API and run on the host.
   unchanged. A pull that fails after writing files leaves them and says it is incomplete and that running it again
   overwrites them (Christian, Nov 3 2026).
 - **D12** The TUI stops its own work when it begins to quit, before Textual removes the screens: its poll timer
-  stopped, every worker of the App cancelled, and no new worker started from then on (Christian, Nov 4 2026). !77
-  kept late writes off the panes with a check in `_pane` alone, while `_stream_item` and `run_command` still started
-  workers after the shutdown had begun (!77's review, job f52a2c08, finding 1; its fix job 9dc9c70e left it as a
-  follow-up).
+  stopped, every worker of the App cancelled, and no new worker started from then on (Christian, Nov 4 2026): a check
+  in `_pane` alone kept late writes off the panes, while `_stream_item` and `run_command` still started workers after
+  the shutdown had begun.
   - The hook: `FactoryTui` overrides `App._shutdown`, calling its stop first and then Textual's. In Textual 8.2.8 `run`
     ends the message loop, cancels the App's workers and stops its timers before it calls `_shutdown`; `run_test`
     calls `_shutdown` directly, which removes the screens before the workers and the timers stop. The start of
@@ -142,7 +138,10 @@ both are HTTP and SSE clients of the API and run on the host.
     an approval or a rejection approves (its 8 hex digits and template), and the decisions in order among the jobs and
     messages, each right before the job or question it led to: the action, the template, the reason, the verdict and
     the cost. M4: the task's Linear issue, `linear issue <ID>` right after the playbook line, only when it has one
-    ([linear](linear.md) R40); a task without one shows as before.
+    ([linear](linear.md) R40); a task without one shows as before. Each only when there is one: the header line
+    `workspace rules: shibuihq <commit, its first 12 hex digits> <path>`; a job's `params <JSON>`, `resumes job <id>`,
+    `worker <name>, Claude Code <version>`, `started twice: second worker <name>, ended` (or `still going`), its
+    started, ended and lease times on one line, and a `warning: <text>` line per warning.
   - (M3) `srt submit [<repo> <prompt>] [--playbook <name>] [--template <file>] [--ref <ref>] [--follow]`: with
     `--template`, a task of the `job` playbook from the template file (any template field, [api](api.md) R4), the
     arguments overriding the file; otherwise a task of `--playbook` with the repo, the prompt and the ref, and without
@@ -153,15 +152,14 @@ both are HTTP and SSE clients of the API and run on the host.
     inline and every other event on its own line, a tool's result as D16's line. It ends when the task leaves
     `running`, with the exit code of its state (D7, R4): at a `TaskStatus` that isn't `running`, or at once when the
     `state` shows a task that isn't `running`; never with `--forever`. A dropped connection, or an answer of 500 or
-    above, is opened again after 2 seconds, and the new `state` printed (contracts R17); a stream that brings nothing
-    for 45 seconds counts as a dropped connection (D15); a stream that never opened ends with 3 (R4). A `state` that
+    above, is opened again after 2 seconds, and the new `state` printed (contracts R17); a silent stream counts as a
+    dropped connection (D15); a stream that never opened ends with 3 (R4). A `state` that
     fails anywhere in its handling (not JSON, not an object, without `state` or `status_seq`, failing to print, or a
     `state` value with no exit code) ends that read with `[error] <the exception's repr>; again in 2 s`, and the stream
     is opened again as after a drop. A gap in a stream's `seq` is named.
   - `srt reply <id> <text> [--follow]` (`-` reads stdin), `srt approve <id> [<text>]`, `srt reject <id> [<text>]`, `srt
     cancel <id> [<reason>]`. `submit --follow` and `reply --follow` don't end at a `state` from before their command
-    reached the orchestrator. `submit --follow` follows as `follow` does: the API creates the task `running`, so a
-    `state` that shows it ended came after the orchestrator or a cancel (D8). `reply --follow` first waits, asking `GET
+    reached the orchestrator. `submit --follow` follows as `follow` does (D8). `reply --follow` first waits, asking `GET
     /tasks/{id}` every second for up to 180 seconds (the orchestrator takes a message only between decisions, each up to
     about two minutes, [orchestrator](orchestrator.md) D13), until its message is taken (its `taken_at`,
     [store](store.md) R19), then follows as `follow` does: the orchestrator takes it and makes the task
@@ -171,16 +169,20 @@ both are HTTP and SSE clients of the API and run on the host.
     answer, or answers with 500 or above, prints `[disconnected] <the error>; again in 2 s` and is asked again after 2
     seconds, within the same 180 seconds; its 401 (R13) and its other refusals end the command as before.
   - `srt queues`: [api](api.md) R14.
-  - `srt session pull <session id> <repo> [--bucket <bucket>] [--profile <profile>] [--region <region>]`:
-    [worker](worker.md) R26, from `--bucket` or else `FACTORY_S3_BUCKET` (neither: a usage error), with `--profile`
-    (default `richter`, D2) in `--region` (default `AWS_REGION`, or else `eu-central-1`); its failures end with R4's 9
-    and 10 (D11).
+  - `srt session pull <session id> <repo> [--bucket <bucket>] [--profile <profile>] [--region <region>]`: a job's
+    session opens on the host: its transcript and its directory, downloaded as [worker](worker.md) R12 restores them,
+    to `~/.claude/projects/<project_dir_name(repo path)>/`, so that `claude -r <session id>` opens it in
+    `/home/richter/work/shibui/<repo>` ([worker](worker.md) D7). From `--bucket` or else `FACTORY_S3_BUCKET` (neither:
+    a usage error), with the host's AWS profile, `--profile` (default `richter`, D2), not the workers' identity
+    ([worker](worker.md) R28), in `--region` (default `AWS_REGION`, or else `eu-central-1`); its failures end with R4's
+    9 and 10 (D11).
   - `srt tui`: R5.
   - (M3) `srt replay <id>... [--playbooks <dir>] [--model <model>]`: R12.
 - **R3** An `<id>` is a full ID or a unique prefix ([store](store.md) D2); a prefix that matches no task, or several,
   fails and names the matches.
 - **R4** Exit codes: 0 done (and, for a command that follows, the task `done`); 1 the API or the orchestrator refused,
-  with the reason (an answer from 400 to 499, or R2's refused reply); 2 a usage error; 3 the API doesn't answer, or
+  with the reason (an answer from 400 to 499, or R2's refused reply); 2 a usage error, and a prefix that matches no
+  task, or several (R3); 3 the API doesn't answer, or
   answers 500 or above (it is there but fails, without its database for example); 4 `reply --follow`'s reply not
   taken in time (R2); for a command that follows (D7): 5 the task `failed`, 6 `cancelled`, 7 `waiting`; M3: 8
   `srt replay` found a decision whose action or template changed; 9 `srt session pull` found no transcript for the
@@ -189,17 +191,16 @@ both are HTTP and SSE clients of the API and run on the host.
 ### The TUI
 
 - **R5** `srt tui`, in Textual: the task table (a state icon, the 8 hex digits, repo, state, age, cost, the question;
-  M3: the playbook and the phase), the stream of the selected task (a tool's result as D16's line), its detail (the timeline as `srt show` gives it,
-  but without the spec under the header, which a job's result shows, each message's text as Markdown, and each message
-  and each job's result after a horizontal rule (D13); a result's top-level fields one by one; M3: the decisions), the
-  queue depths in the footer ([api](api.md) R14, every 5 seconds), and the input (`HistoryTextArea`, ported;
-  Ctrl+Enter submits; the history in `~/.srt_history`).
+  M3: the playbook and the phase), the stream of the selected task (a tool's result as D16's line), its detail (the
+  timeline as `srt show` gives it, rendered as D13 says; a result's top-level fields one by one; M3: the decisions),
+  the queue depths in the footer ([api](api.md) R14, every 5 seconds), and the input (`HistoryTextArea`; Ctrl+Enter
+  submits; the history in `~/.srt_history`).
 - **R6** The table comes from `GET /tasks` every 5 seconds (D4). A poll out of turn (at the start, after a status
   event, after a command) cancels an earlier one still in flight, so that an older answer never replaces a newer one
   in the table; the 5-second poll isn't one of them. The selected task's stream (`GET /tasks/{id}/events`)
   opens when it is selected and closes when another one is. A dropped stream, one that never opened, or an answer of
-  500 or above is opened again after 2 seconds, as R2's `follow` opens a dropped one; a stream that brings nothing for
-  45 seconds counts as dropped (D15). While its task is selected, the TUI's stream doesn't end at a final state; only
+  500 or above is opened again after 2 seconds, as R2's `follow` opens a dropped one; a silent stream counts as dropped
+  (D15). While its task is selected, the TUI's stream doesn't end at a final state; only
   the API's refusal (404: no such task; 401: the token, R13) ends it.
   Quitting closes the stream. When the TUI begins to quit, before its screens are removed, it stops its poll timer,
   cancels its workers and starts no new one (D12); no worker or poll writes to a pane from then on, and the pane check
@@ -209,32 +210,30 @@ both are HTTP and SSE clients of the API and run on the host.
   task; `/approve [<text>]`, its other name `/go [<text>]`, `/reject [<text>]`, `/cancel [<reason>]` and `/help`. The
   API's refusals (a reply or an approval while a job runs, an approval of a question that names no job: 409) show in
   the detail pane. The TUI sends `source` `tui`.
-- **R8** The display helpers (`format.py`: the icons, the age, a result's fields) and the input widget are ported with
-  their tests; nothing refers to the old `TaskEnvelope`, its workflows or its stages.
+- **R8** The display helpers (`format.py`: the icons, the age, a result's fields) and the input widget have their
+  tests; nothing refers to the old `TaskEnvelope`, its workflows or its stages.
 
 ### Replay (M3)
 
 - **R12** `srt replay <id>... [--playbooks <dir>] [--model <model>]` (D9): for each task, its decisions with their
   inputs ([api](api.md) R23). Each decision's stored input, with its playbook part (the prose, the templates, the
   limits, the approvals) taken from `<dir>`'s playbook of the same name (default: the checkout's `playbooks/`, the one
-  `srt` is installed from), the task's `left` computed again from that playbook's limits and the stored input alone
-  (per stint, [orchestrator](orchestrator.md) R41: the history items whose `created_at` is at or after the task's
-  `stint_started_at`, and its `stint_cost_usd`; for an input without a stint's start, the whole history and the task's
-  `cost_usd`), and its first prompt cut as [orchestrator](orchestrator.md) R31 cuts it ([orchestrator](orchestrator.md)
-  D31: its first 2,000 characters, with `cut`; so a decision stored before that cut shows it too), is shrunk by
+  `srt` is installed from), the task's `left` computed again from that playbook's limits and the stored input alone,
+  per stint ([orchestrator](orchestrator.md) R41; for an input without a stint's start, the whole history and the
+  task's `cost_usd`), and its first prompt cut as [orchestrator](orchestrator.md) D31 cuts it, is shrunk by
   [orchestrator](orchestrator.md) R31's cap as the orchestrator shrinks it (one still above the cap is a failed call,
   not sent), rendered with the router's frame and sent in the router's call ([orchestrator](orchestrator.md) R27, R32)
-  on the host, with `--model` or the playbook's `router_model`. The call runs as the orchestrator's does:
-  [orchestrator](orchestrator.md) R32's flags and environment,
-  with `HOME` a new temporary directory holding the image's onboarding state (the checkout's `docker/claude.json` as
-  `.claude.json`), so neither the host's `~/.claude/` (Christian's CLAUDE.md, settings, plugins, login) nor its memory
-  takes part, and `CLAUDE_CODE_OAUTH_TOKEN` from the checkout's `.env.docker` (`FACTORY_ENV_FILE`, as the orchestrator
-  reads it). It prints per decision its task, number and trigger, the stored action and template, the new ones, whether
-  they differ, and whether the new decision passes guards 1 and 2 against the new playbook (the others need the store);
-  then the Claude Code version that made each stored decision ([store](store.md) R17) and the host's, and the calls'
-  cost. It writes nothing. Exit codes (R4): 0 all the same, 8 any differs, 2 when the checkout's `docker/claude.json` or
-  the token is missing, or a playbook it replays is missing or fails its checks (a usage error), 1 and 3 as for the
-  other commands.
+  on the host, with `--model` or the playbook's `router_model`. The call runs as the orchestrator's does
+  ([orchestrator](orchestrator.md) R32), its `HOME`'s onboarding state the checkout's `docker/claude.json`, so neither
+  the host's `~/.claude/` (Christian's CLAUDE.md, settings, plugins, login) nor its memory takes part, and
+  `CLAUDE_CODE_OAUTH_TOKEN` from the checkout's `.env.docker` (`FACTORY_ENV_FILE`, as the orchestrator reads it). A
+  change to a template's `router_fields` can't be replayed: the stored history was already cut with the stored
+  playbook's fields. It prints per decision its task, number and trigger, the stored action and template, the new
+  ones, whether they differ, and whether the new decision passes guards 1 and 2 against the new playbook (the others
+  need the store); then the Claude Code version that made each stored decision ([store](store.md) R17) and the host's,
+  and the calls' cost. It writes nothing. Exit codes (R4): 0 all the same, 8 any differs, 2 when the checkout's
+  `docker/claude.json` or the token is missing, or a playbook it replays is missing or fails its checks (a usage
+  error), 1 and 3 as for the other commands.
 
 ### M5: the token
 
@@ -247,8 +246,7 @@ both are HTTP and SSE clients of the API and run on the host.
 
 ### The dev tool
 
-- **R9** D1: there is no dev tool, so nothing but the orchestrator consumes `factory.results` (the dev tool's `follow`
-  acknowledged every message there); `srt` reads a task's events only through the API.
+- **R9** Nothing but the orchestrator consumes `factory.results`; `srt` reads a task's events only through the API.
 
 ## Not in scope
 
@@ -258,9 +256,7 @@ both are HTTP and SSE clients of the API and run on the host.
 
 ## Open checks
 
-- **O1** Contracts O1: whether one event per delta is too chatty with two clients on a long run (a client missing an
-  event, lagging more than a second behind the worker's `sent_at`, or the API above 20 % of a core): it isn't (I1), so
-  worker R16 and contracts R18 stay.
+- **O1** Answered: see I1.
 
 ## Acceptance
 
@@ -277,10 +273,10 @@ Offline, in CI, with a fake API (httpx's mock transport):
   `running`, and `reply --follow` doesn't end at a first `state` of `done`, waits until its message is taken (its
   `taken_at`; a job alone doesn't do), ends with 1 on a refused reply and with 4 after R2's 180 seconds without either;
   after a dropped connection it reconnects and prints the new `state`.
-- **A3** The TUI: the ported helpers and widget; the stream pane's writer, a `tool_result` as D16's line, dim, and red
-  when `is_error`; the input's parsing (`#<repo>`, the slash commands); the table from a `GET /tasks` answer
-  (Textual's test pilot, offline); once the TUI has stopped, a `state` from the stream, the detail,
-  a notice and the table's and the footer's polls write to no pane and raise nothing (R6,
+- **A3** The TUI: the display helpers and the input widget; the stream pane's writer, a `tool_result` as D16's line,
+  dim, and red when `is_error`; the input's parsing (`#<repo>`, the slash commands); the table from a `GET /tasks`
+  answer (Textual's test pilot, offline); once the TUI has stopped, a `state` from the stream, the detail, a notice
+  and the table's and the footer's polls write to no pane and raise nothing (R6,
   `test_nothing_writes_to_a_pane_once_the_tui_has_stopped`). D12: the stop stops the poll timer (no poll after it)
   and cancels the running workers; after it, inside `run_test` and after `run_test` has shut the app down, a status
   event through `_stream_item` (`JobStatus` and `TaskStatus`), the return of a command whose API call finishes after
@@ -296,47 +292,38 @@ Offline, in CI, with a fake API (httpx's mock transport):
   ([orchestrator](orchestrator.md) D31's `cut` kept through [orchestrator](orchestrator.md) R31's 500-character step); a
   stored `fork` decision whose source job reported no session fails guard 2; `show`'s decision right before the job or
   question it led to; the TUI's `#<repo>/<playbook>` and `/go`.
-- **A6** (D13) The TUI's detail pane, in `tests/test_factory_tui.py`. `srt show`'s lines for a task with every part are
-  those it printed before, and its entries join into them (`test_show_entries_are_srt_shows_lines_in_parts`);
-  `markdown`'s hard breaks, escapes and fences
-  (`test_markdown_makes_line_breaks_hard_and_escapes_angle_brackets_outside_code`), an escaped `<` kept, an escaped
-  backtick opening no code span, a backslash before a code span's closing backtick escaping nothing, and a backslash
-  that ends a line shown, the line still broken, with a run of three showing two outside a code span and all three in
-  a code span that goes on to the next line
-  (`test_markdown_keeps_escapes_and_a_backslash_that_ends_a_line`), and code blocks in a
-  blockquote, in a nested list item and indented, and a fence after a `<div>` line, kept as they are
-  (`test_markdown_keeps_the_code_blocks_rich_parses_as_they_are`). With a recording log: each
-  message's text as Markdown; no `spec:` line and none of the spec's lines above the timeline, while the spec shows in
-  its job's result; a rule right before each message block and each result block and nowhere else; the other header
-  lines, the job lines and the decision lines as before; a message without text with its rule and header line and no
-  Markdown (`test_write_detail_writes_each_messages_text_as_markdown`, `..._leaves_out_the_spec_under_the_header`,
-  `..._rules_come_before_each_message_and_result_only`, `..._writes_the_header_job_and_decision_lines_as_before`,
-  `..._a_message_without_text_has_no_markdown`). Through a Rich console without colour, 80 columns wide, for a message
-  and for a long result field (`write_result`): a three-line plain text shows as three lines; a heading, a numbered
-  list, a table and fenced code render as Markdown; `task <8 hex>` and `<name>` in prose keep their brackets;
-  `` `srt show <8 hex>` `` and fenced code holding `<x>` show unchanged, without a backslash
-  (`test_text_renders_as_markdown_*`). The rule spans the pane (`test_the_detail_panes_rule_spans_the_pane`).
-  `tests/test_factory_srt.py` passes unchanged.
+- **A6** (D13) The TUI's detail pane. `srt show`'s lines for a task with every part are those it printed before, and its
+  entries join into them; `markdown`'s hard breaks, escapes and fences, an escaped `<` kept, an escaped backtick
+  opening no code span, a backslash before a code span's closing backtick escaping nothing, and a backslash that ends a
+  line shown, the line still broken, with a run of three showing two outside a code span and all three in a code span
+  that goes on to the next line, and code blocks in a blockquote, in a nested list item and indented, and a fence after
+  a `<div>` line, kept as they are. With a recording log: each message's text as Markdown; no `spec:` line and none of
+  the spec's lines above the timeline, while the spec shows in its job's result; a rule right before each message
+  block and each result block and nowhere else; the other header lines, the job lines and the decision lines as
+  before; a message without text with its rule and header line and no Markdown. Through a Rich console without colour,
+  80 columns wide, for a message and for a long result field (`write_result`): a three-line plain text shows as three
+  lines; a heading, a numbered list, a table and fenced code render as Markdown; `task <8 hex>` and `<name>` in prose
+  keep their brackets; `` `srt show <8 hex>` `` and fenced code holding `<x>` show unchanged, without a backslash. The
+  rule spans the pane.
 - **A7** (M5) R13: every request `srt`, `srt replay` and the TUI make carries the header with the token, from the
   variable when it is set and from the checkout's `docker/.env` otherwise; without either a command that calls the API
   exits 2 before any request, and `srt session pull` runs; a 401
   exits 1 with R13's message, and the TUI goes on; the token is in no output.
-- **A8** (M5) D15, on a socket, since httpx's mock transport enforces no timeout: `tests/factory_http.py`'s `serve`
-  (uvicorn on 127.0.0.1) serves a stream that sends its `state` and then nothing. With the read timeout set small,
-  `srt follow` opens it again, with one `[disconnected]` line naming `ReadTimeout`, and prints the new `state`
-  (`test_follow_opens_a_silent_stream_again`), and the TUI writes the new `state` to its stream pane after the
-  `[disconnected]` line (`test_a_silent_stream_is_opened_again`, its other requests on the fake API). A stream whose
-  headers don't come makes `srt follow` exit 3 (`test_follow_exits_3_when_the_streams_headers_do_not_come`). The
-  stream's request asks for D15's read timeout of 45 seconds and `GET /tasks` for `DEFAULT_TIMEOUT`'s 60
-  (`test_only_the_event_stream_has_d15s_read_timeout`).
+- **A8** (M5) D15, on a socket, since httpx's mock transport enforces no timeout: a server on 127.0.0.1 serves a stream
+  that sends its `state` and then nothing. With the read timeout set small, `srt follow` opens it again, with one
+  `[disconnected]` line naming `ReadTimeout`, and prints the new `state`, and the TUI, its other requests on the fake
+  API, writes the new `state` to its stream pane after the `[disconnected]` line. A stream whose headers don't come
+  makes `srt follow` exit 3. The stream's request asks for D15's read timeout, and `GET /tasks` for D15's
+  `DEFAULT_TIMEOUT`.
 
-Integration runs with Haiku, in Compose, recorded in the descriptions of !67 (I1 to I3) and !73 (I4) (on the host:
-`local_state/factory-design/runs/m2/` and `runs/m3/`):
+Integration runs with Haiku; their records are in HISTORY.md ("The integration runs' records"):
 
-- **I1** Two clients stream the same job independently (GAM-213's first acceptance line; O1): `srt follow` and the TUI,
+- **I1** Two clients stream the same job independently (GAM-213's first acceptance line): `srt follow` and the TUI,
   or two `srt follow`, on one job that streams for at least 10 minutes (for example, a summary of each file of a repo
   in turn). Both get every event of the attempt (`seq` without gaps) and the same status events; the lag from each
-  event's `sent_at` to each client, and the API's CPU, are measured against O1's limits.
+  event's `sent_at` to each client, and the API's CPU, are measured against these limits: no client misses an event or
+  lags more than a second behind the worker's `sent_at`, and the API stays below 20 % of a core, or one event per
+  delta is too chatty ([worker](worker.md) R16, [contracts](contracts.md) R18).
 - **I2** `srt` end to end: `submit`, `follow`, `show`, `reply`, `approve`, `cancel`, `queues`, and `session pull`,
   whose transcript opens with `claude -r` on the host.
 - **I3** The TUI by hand: a task started with `#runtime`, followed, replied to, approved and cancelled; the table and
@@ -348,4 +335,4 @@ Integration runs with Haiku, in Compose, recorded in the descriptions of !67 (I1
 ## Stops
 
 - A TUI or `srt` feature that needs an endpoint [api.md](api.md) doesn't have.
-- O1 found too chatty.
+- One event per delta found too chatty (I1).

@@ -81,7 +81,10 @@ One process: code plus the router. It consumes `commands` and `results`, owns ev
 publishes jobs and status events.
 
 - **Deterministic paths in code,** kept few: a new task starts its playbook's first job; a job whose lease ran out is
-  retried once, if its template allows it ("Acknowledgements and leases"); a cancel ends the task.
+  retried once, if its template allows it ("Acknowledgements and leases"); a cancel ends the task; a reply to a task
+  whose workspace pin failed pins again and, pinned, starts the first job
+  ([specs/orchestrator.md](specs/orchestrator.md) R8, D29). When something underneath fails, the factory asks Christian itself, without the router
+  ([specs/orchestrator.md](specs/orchestrator.md) R7, R13, R17, R19b, R21a, R30, R35, R39).
 - **Everything else goes through the router** (below).
 - It acknowledges a message only after its state change is committed. A message delivered twice is recognised by its ID
   and ignored.
@@ -289,8 +292,8 @@ In code, not in the router:
 - The templates a playbook allows, and each template's tools and session mode, as the playbook declares them. The
   router can't change either: a reviewer can't edit, commit, push or merge, runs without the GitLab and GitHub tokens,
   and always starts a fresh session.
-- Limits per task: jobs per template as the playbook declares them (`software-change`: 5 reviews), jobs in total,
-  cost, wall-clock time per job.
+- Limits per stint ([specs/orchestrator.md](specs/orchestrator.md) D32): jobs per template as the playbook declares
+  them (`software-change`: 5 reviews), jobs in total, cost; wall-clock time stays per job.
 - Christian's approvals, as the playbook's front matter lists them (`software-change`: the spec before `plan`, the
   plan before `implement` and `fix`; decided Nov 1 2026, relaxed per repo once the factory has earned it).
 - The MR guard: the title, description and branch name no Linear issue but the task's own. Linear's GitLab
