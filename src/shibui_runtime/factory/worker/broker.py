@@ -1,5 +1,6 @@
 """The worker's side of RabbitMQ: one job message (worker R5), result messages with confirms (R7, R21), heartbeats
-from a background task (R8), the events (R16; contracts R6, R7, R16) and its task's status events, for a cancel (R30)."""
+from a background task (R8), the events, redacted and cut (R16, D34; contracts R6, R7, R16, R18) and its task's status
+events, for a cancel (R30)."""
 
 from __future__ import annotations
 
@@ -22,11 +23,14 @@ from pydantic import BaseModel
 
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.topology import find_worker_topology
+from shibui_runtime.factory.worker.config import redact
 
 log = logging.getLogger(__name__)
 
 EVENT_PUBLISH_TIMEOUT_S = 2.0
 RETRY_PAUSE_S = 2.0
+PREVIEW_CHARS = 2000  # contracts R18, worker D34: `tool_use`'s input and `tool_result`'s text, cut after the redaction
+PREVIEW_FIELDS = ('input_preview', 'preview')
 
 
 class PublishFailedError(Exception):
@@ -194,27 +198,36 @@ class AmqpBroker:
 class EventSink:
     """A job attempt's event stream: the IDs, `attempt` and `seq` from 0 (contracts R16), routed by R4's key.
 
-    `emit` only queues the event; a background task publishes it, so a slow broker never holds up the reading of
-    Claude Code's stdout. Events that don't fit the queue are dropped and leave a gap in `seq`.
+    Every event is redacted here, whatever its kind, and only then are the tool previews cut (worker D34, contracts
+    R18), so a cut never leaves part of a secret. `emit` only queues the event; a background task publishes it, so a
+    slow broker never holds up the reading of Claude Code's stdout. Events that don't fit the queue are dropped and
+    leave a gap in `seq`.
     """
 
     MODELS: ClassVar[dict[str, type[BaseModel]]] = {
         'thinking': c.ThinkingDelta,
         'text': c.TextDelta,
         'tool_use': c.ToolUse,
+        'tool_result': c.ToolResult,
         'result_delta': c.ResultDelta,
     }
     QUEUE_SIZE = 10_000
 
-    def __init__(self, broker: Broker, job: c.ClaudeJob) -> None:
+    def __init__(self, broker: Broker, job: c.ClaudeJob, secrets: tuple[str, ...]) -> None:
+        """`secrets`: worker R19's, replaced by `***` in every event (D34)."""
         self.broker = broker
         self.job = job
+        self.secrets = secrets
         self.seq = 0
         self.dropped = 0
         self._queue: asyncio.Queue[tuple[BaseModel, str]] = asyncio.Queue(self.QUEUE_SIZE)
         self._task: asyncio.Task[None] | None = None
 
     async def emit(self, kind: str, fields: dict[str, Any]) -> None:
+        fields = {k: redact(v, self.secrets) if isinstance(v, str) else v for k, v in fields.items()}
+        for name in PREVIEW_FIELDS:
+            if name in fields:
+                fields[name] = fields[name][:PREVIEW_CHARS]
         event = self.MODELS[kind](
             task_id=self.job.task_id,
             job_id=self.job.job_id,

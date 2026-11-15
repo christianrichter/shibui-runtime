@@ -59,6 +59,13 @@ can't express: how messages move, when they are acknowledged, how they may chang
   routing key. Validated `user_id` closes both, since RabbitMQ refuses a `user_id` that isn't the sender's login. An
   exchange for statuses that workers may only read would also stop R5a's replay, at the price of a second binding per
   followed task in the API and of the consumers still telling the two apart; not now.
+- **D13** A new job event kind, `tool_result`: `ToolResult`, with `name` (the tool's, from its tool use), `is_error`
+  and `preview` (the result's text, at most 2,000 characters), one per tool result in Claude Code's stream
+  ([worker](worker.md) R16), so that a job's live stream shows what each tool returned, not only its call (Christian,
+  Nov 15 2026, GAM-278). An added event kind keeps `version` 1 (R9), and its consumers take it before any worker sends
+  it: the API relays any `Event` unchanged ([api](api.md) R20) and runs on the workers' image, and `srt` and the TUI
+  print it as one line ([clients](clients.md) D16). An `srt` or a TUI older than this change prints an
+  `[invalid event]` line and a gap in `seq` for it, and goes on.
 
 ## Requirements
 
@@ -167,7 +174,8 @@ can't express: how messages move, when they are acknowledged, how they may chang
   orchestrator. Within its stream `seq` starts at 0 and grows by one, so a client can tell when it missed events.
 - **R17** Events are never stored. A client that reconnects gets the state from the API and the live stream from then
   on.
-- **R18** Workers forward deltas as they arrive; `tool_use` carries the tool's input as JSON, cut at 2,000 characters.
+- **R18** Workers forward deltas as they arrive. The worker redacts every job event ([worker](worker.md) D34), then
+  cuts `tool_use`'s input, as JSON, and `tool_result`'s text at 2,000 characters (D13).
 
 ## Not in scope
 
@@ -181,9 +189,10 @@ can't express: how messages move, when they are acknowledged, how they may chang
 
 ## Acceptance
 
-- **A1** (CI) `tests/test_factory_contracts.py`: the models' rules, the names, the queue arguments, the AMQP properties,
-  the S3 keys, the session directory names, the worker's patterns against the real names (R5a), and the committed
-  schemas equal the generated ones. The API's, the worker's and the orchestrator's tests show R4a.
+- **A1** (CI) `tests/test_factory_contracts.py`: the models' rules (`ToolResult` through `Event`, its `preview` capped
+  at 2,000 characters as `ToolUse`'s input is, D13, R18), the names, the queue arguments, the AMQP properties, the S3
+  keys, the session directory names, the worker's patterns against the real names (R5a; `tool_result` among the job
+  event keys), and the committed schemas equal the generated ones. The API's, the worker's and the orchestrator's tests show R4a.
 - **A2** (CI, M1) The worker's tests show R11 and R12 with a stubbed broker.
 - **I1** (M1) A job spec with `version` 2 lands in `factory.dead-letters`.
 - **I2** R5a on a real RabbitMQ 4.4, by hand, recorded in the MR's description: the account refused for the default

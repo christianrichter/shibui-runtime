@@ -57,16 +57,110 @@ def assistant(*blocks: dict[str, Any]) -> bytes:
     return line({'type': 'assistant', 'message': {'content': list(blocks)}, 'parent_tool_use_id': None})
 
 
-async def test_tool_use_input_is_cut_at_2000_characters_and_sent_once() -> None:
+async def test_tool_use_is_sent_once_with_its_whole_input() -> None:
+    """R16, D34."""
     collect = Collect()
     parser = StreamParser(collect, None)
     block = {'type': 'tool_use', 'id': 'toolu_1', 'name': 'Write', 'input': {'content': 'ü' * 5000}}
     await parser.feed(assistant(block))
     await parser.feed(assistant(block))  # the same block again: not a second event
-    assert len(collect.events) == 1
-    kind, fields = collect.events[0]
-    assert (kind, fields['name'], len(fields['input_preview'])) == ('tool_use', 'Write', 2000)
-    assert fields['input_preview'].startswith('{"content": "üü')
+    assert collect.events == [('tool_use', {'name': 'Write', 'input_preview': '{"content": "' + 'ü' * 5000 + '"}'})]
+
+
+# --- tool results (R16) ---
+
+
+def user(*blocks: Any, parent: str | None = None) -> bytes:
+    return line({'type': 'user', 'message': {'role': 'user', 'content': list(blocks)}, 'parent_tool_use_id': parent})
+
+
+def tool_result(tool_use_id: str, content: Any, **flags: Any) -> dict[str, Any]:
+    return {'tool_use_id': tool_use_id, 'type': 'tool_result', 'content': content, **flags}
+
+
+def tool_use(tool_use_id: str, name: str = 'Bash') -> dict[str, Any]:
+    return {'type': 'tool_use', 'id': tool_use_id, 'name': name, 'input': {}}
+
+
+async def test_a_tool_result_carries_its_error_flag() -> None:
+    """R16."""
+    collect = Collect()
+    parser = StreamParser(collect, None)
+    await parser.feed(assistant(tool_use('toolu_1'), tool_use('toolu_2', 'Read')))
+    await parser.feed(user(tool_result('toolu_1', 'exit 1', is_error=True), tool_result('toolu_2', 'text')))
+    assert collect.events[2:] == [
+        ('tool_result', {'name': 'Bash', 'is_error': True, 'preview': 'exit 1'}),
+        ('tool_result', {'name': 'Read', 'is_error': False, 'preview': 'text'}),
+    ]
+
+
+@pytest.mark.parametrize(
+    ('content', 'text'),
+    [
+        (
+            [
+                {'type': 'text', 'text': 'first'},
+                'not a block',
+                {'type': 'image', 'source': {'type': 'base64', 'data': 'iVBOR'}},
+                {'type': 'tool_reference', 'name': 'x'},
+                {'type': 'text', 'text': 'second\nline'},
+            ],
+            'first\n[image]\nsecond\nline',
+        ),
+        ('a string, as it is\n', 'a string, as it is\n'),
+        ({'type': 'text', 'text': 'a dict'}, ''),
+        (None, ''),
+    ],
+)
+async def test_a_tool_results_text_from_its_content(content: Any, text: str) -> None:
+    """R16."""
+    collect = Collect()
+    parser = StreamParser(collect, None)
+    await parser.feed(assistant(tool_use('toolu_1')))
+    await parser.feed(user(tool_result('toolu_1', content)))
+    assert collect.events[1] == ('tool_result', {'name': 'Bash', 'is_error': False, 'preview': text})
+
+
+async def test_a_result_for_an_unknown_tool_use_is_named_question_mark() -> None:
+    """R16: the tool use's line skipped as over 10 MB."""
+    collect = Collect()
+    parser = StreamParser(collect, None)
+    await parser.feed(OversizedLine(11 * 1024 * 1024))
+    await parser.feed(user(tool_result('toolu_9', 'out')))
+    assert collect.events == [('tool_result', {'name': '?', 'is_error': False, 'preview': 'out'})]
+
+
+async def test_a_subagents_tool_result_is_published() -> None:
+    """R16."""
+    collect = Collect()
+    parser = StreamParser(collect, None)
+    subagent_use = {'type': 'assistant', 'message': {'content': [tool_use('toolu_5', 'Grep')]}}
+    await parser.feed(line({**subagent_use, 'parent_tool_use_id': 'toolu_1'}))
+    await parser.feed(user(tool_result('toolu_5', 'match'), parent='toolu_1'))
+    assert collect.events == [
+        ('tool_use', {'name': 'Grep', 'input_preview': '{}'}),
+        ('tool_result', {'name': 'Grep', 'is_error': False, 'preview': 'match'}),
+    ]
+
+
+async def test_the_structured_output_tools_result_is_not_published() -> None:
+    """R16."""
+    collect = Collect()
+    parser = StreamParser(collect, None)
+    await parser.feed(assistant(tool_use('toolu_1', 'StructuredOutput')))
+    await parser.feed(user(tool_result('toolu_1', 'Structured output provided successfully')))
+    assert collect.events == []
+
+
+async def test_a_user_message_without_tool_results_publishes_nothing() -> None:
+    """R16."""
+    collect = Collect()
+    parser = StreamParser(collect, None)
+    await parser.feed(assistant(tool_use('toolu_1')))
+    await parser.feed(line({'type': 'user', 'message': {'role': 'user', 'content': 'toolu_1 the prompt'}}))
+    await parser.feed(line({'type': 'user', 'message': 'not a dict'}))
+    await parser.feed(user({'type': 'text', 'text': 'more'}, 'not a block'))
+    assert collect.events == [('tool_use', {'name': 'Bash', 'input_preview': '{}'})]
 
 
 async def test_structured_output_is_a_result_delta_not_a_tool_use() -> None:

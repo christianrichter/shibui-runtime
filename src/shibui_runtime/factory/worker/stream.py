@@ -19,7 +19,6 @@ from shibui_runtime.factory.worker.config import redact
 log = logging.getLogger(__name__)
 
 MAX_LINE_BYTES = 10 * 1024 * 1024
-TOOL_INPUT_PREVIEW = 2000  # contracts R18: the tool's input as JSON, cut at 2,000 characters
 STRUCTURED_OUTPUT_TOOL = 'StructuredOutput'
 MAX_WARNINGS = 20
 CHUNK = 64 * 1024
@@ -186,7 +185,8 @@ class StreamLog:
                 f.write(line.data + b'\n')
 
 
-# emit(kind, fields): publishes one job event; the sink adds the IDs, `attempt` and `seq` (contracts R16)
+# emit(kind, fields): publishes one job event; the sink adds the IDs, `attempt` and `seq` (contracts R16), redacts
+# every field and cuts the tool previews (D34, contracts R18), so the parser hands it whole texts
 Emit = Callable[[str, dict[str, Any]], Awaitable[None]]
 
 
@@ -222,7 +222,7 @@ class StreamParser:
         self.state = StreamState()
         self._line_no = 0
         self._blocks: dict[tuple[str | None, int], str] = {}  # (parent tool use, block index) -> tool name
-        self._seen_tool_uses: set[str] = set()
+        self._tool_names: dict[str, str] = {}  # tool use ID -> tool name, each tool use seen
 
     def _warn(self, text: str) -> None:
         self.state.skipped_lines += 1
@@ -256,6 +256,8 @@ class StreamParser:
             await self._stream_event(event)
         elif kind == 'assistant':
             await self._assistant(event)
+        elif kind == 'user':
+            await self._user(event)
         elif kind == 'system' and event.get('subtype') == 'init':
             self._init(event)
         elif kind == 'result':
@@ -309,9 +311,50 @@ class StreamParser:
                 continue
             name = str(block.get('name'))
             tool_use_id = block.get('id')
-            if name == STRUCTURED_OUTPUT_TOOL or tool_use_id in self._seen_tool_uses:
-                continue
             if tool_use_id:
-                self._seen_tool_uses.add(str(tool_use_id))
-            preview = json.dumps(block.get('input'), ensure_ascii=False)[:TOOL_INPUT_PREVIEW]  # contracts R18
-            await self.emit('tool_use', {'name': name, 'input_preview': preview})
+                if str(tool_use_id) in self._tool_names:
+                    continue  # once per tool use ID: assistant messages repeat
+                self._tool_names[str(tool_use_id)] = name  # the StructuredOutput tool's too, for its result
+            if name == STRUCTURED_OUTPUT_TOOL:
+                continue
+            # the whole input: the sink redacts it, then cuts it (D34, contracts R18)
+            input_json = json.dumps(block.get('input'), ensure_ascii=False)
+            await self.emit('tool_use', {'name': name, 'input_preview': input_json})
+
+    async def _user(self, event: dict[str, Any]) -> None:
+        """Each `tool_result` block as a `tool_result` event, but the StructuredOutput tool's (R16)."""
+        message = event.get('message')
+        content = message.get('content') if isinstance(message, dict) else None
+        if not isinstance(content, list):
+            return
+        for block in content:
+            if not isinstance(block, dict) or block.get('type') != 'tool_result':
+                continue
+            name = self._tool_names.get(str(block.get('tool_use_id')), '?')  # `?`: a tool use never seen
+            if name == STRUCTURED_OUTPUT_TOOL:
+                continue  # its input is the result_delta
+            fields = {
+                'name': name,
+                'is_error': block.get('is_error') is True,
+                'preview': result_text(block.get('content')),
+            }
+            await self.emit('tool_result', fields)
+
+
+def result_text(content: Any) -> str:
+    """A `tool_result` block's text (R16), whole: a string as it is; of a list, its `text` blocks' texts joined by
+    newlines, `[image]` for an `image` block, other blocks skipped; anything else ''."""
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list):
+        return ''
+    parts = []
+    for item in content:
+        if not isinstance(item, dict):
+            continue
+        if item.get('type') == 'text':
+            text = item.get('text')
+            parts.append(text if isinstance(text, str) else '')
+        elif item.get('type') == 'image':
+            parts.append('[image]')
+    return '\n'.join(parts)

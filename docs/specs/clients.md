@@ -2,7 +2,7 @@
 
 - **Milestone:** M2, Linear GAM-213; M3 (playbooks, decisions, `srt replay`), GAM-214; M4 (a task's Linear issue in
   `srt show`, [linear](linear.md) R40); M5 (the API's token), GAM-206; GAM-264 (`srt replay`'s `left` per stint,
-  R12).
+  R12); GAM-278 (a tool's result in the stream, D16).
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `src/shibui_runtime/factory/client/`: `cli.py` (`srt`, the console script in `pyproject.toml`), `api.py`
   (HTTP and SSE), `follow.py` (a task's stream, `srt show`), `replay.py` (`srt replay`), `checkout.py` (the checkout
@@ -117,6 +117,11 @@ both are HTTP and SSE clients of the API and run on the host.
   The timeout also bounds the wait for the stream's response headers: a stream whose headers don't come within 45
   seconds counts as one that never opened, so `srt follow` exits 3 (R2, R4) and the TUI opens it again after 2 seconds
   (R6).
+- **D16** A `tool_result` event ([contracts](contracts.md) D13) is one line in both clients: `[tool_result #<seq>]
+  <name> <text>`, where `<text>` is the preview's first 300 characters with their line breaks shown as the two
+  characters `\n`, so that the line stays one line, as a `tool_use`'s JSON does (`follow.py`'s `tool_result_line`).
+  `srt follow` prints it as a plain line; the TUI's stream pane writes it dim, and red when its `is_error` is true.
+  `srt follow`'s line has no error marker (Christian, Nov 15 2026, GAM-278, the one-line rule proposed in shaping).
 
 ## Requirements
 
@@ -145,7 +150,7 @@ both are HTTP and SSE clients of the API and run on the host.
     `job` with `--template` is a usage error. It prints the task's ID; with `--follow`
     it then follows it.
   - `srt follow <id> [--forever]`: the task's stream ([api](api.md) R15): the `state` as a summary, then the deltas
-    inline and every other event on its own line. It ends when the task leaves
+    inline and every other event on its own line, a tool's result as D16's line. It ends when the task leaves
     `running`, with the exit code of its state (D7, R4): at a `TaskStatus` that isn't `running`, or at once when the
     `state` shows a task that isn't `running`; never with `--forever`. A dropped connection, or an answer of 500 or
     above, is opened again after 2 seconds, and the new `state` printed (contracts R17); a stream that brings nothing
@@ -180,7 +185,7 @@ both are HTTP and SSE clients of the API and run on the host.
 ### The TUI
 
 - **R5** `srt tui`, in Textual: the task table (a state icon, the 8 hex digits, repo, state, age, cost, the question;
-  M3: the playbook and the phase), the stream of the selected task, its detail (the timeline as `srt show` gives it,
+  M3: the playbook and the phase), the stream of the selected task (a tool's result as D16's line), its detail (the timeline as `srt show` gives it,
   but without the spec under the header, which a job's result shows, each message's text as Markdown, and each message
   and each job's result after a horizontal rule (D13); a result's top-level fields one by one; M3: the decisions), the
   queue depths in the footer ([api](api.md) R14, every 5 seconds), and the input (`HistoryTextArea`, ported;
@@ -261,12 +266,14 @@ Offline, in CI, with a fake API (httpx's mock transport):
   credentials that fail while the client is built (a failing `credential_process`), a failing listing (the transcript
   stays, the pull called incomplete), a failing session file and a local write error 10. The restore wraps only D11's
   error classes; a missing transcript is still `session_restore` in a job, a failing listing or file `setup`.
-- **A2** `follow`: a stream with `state`, deltas and status events prints as expected; a gap in `seq` is named; it ends
-  when the task leaves `running`, and `reply --follow` doesn't end at a first `state` of `done`, waits until its message
-  is taken (its `taken_at`; a job alone doesn't do), ends with 1 on a refused reply and with 4 after R2's 180 seconds
-  without either; after a dropped connection it reconnects and prints the new `state`.
-- **A3** The TUI: the ported helpers and widget; the input's parsing (`#<repo>`, the slash commands); the table from a
-  `GET /tasks` answer (Textual's test pilot, offline); once the TUI has stopped, a `state` from the stream, the detail,
+- **A2** `follow`: a stream with `state`, deltas and status events prints as expected; a `tool_result` prints D16's
+  line, its line breaks as `\n`, cut at 300 characters; a gap in `seq` is named; it ends when the task leaves
+  `running`, and `reply --follow` doesn't end at a first `state` of `done`, waits until its message is taken (its
+  `taken_at`; a job alone doesn't do), ends with 1 on a refused reply and with 4 after R2's 180 seconds without either;
+  after a dropped connection it reconnects and prints the new `state`.
+- **A3** The TUI: the ported helpers and widget; the stream pane's writer, a `tool_result` as D16's line, dim, and red
+  when `is_error`; the input's parsing (`#<repo>`, the slash commands); the table from a `GET /tasks` answer
+  (Textual's test pilot, offline); once the TUI has stopped, a `state` from the stream, the detail,
   a notice and the table's and the footer's polls write to no pane and raise nothing (R6,
   `test_nothing_writes_to_a_pane_once_the_tui_has_stopped`). D12: the stop stops the poll timer (no poll after it)
   and cancels the running workers; after it, inside `run_test` and after `run_test` has shut the app down, a status

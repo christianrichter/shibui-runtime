@@ -19,6 +19,7 @@ from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.client.follow import short
 from shibui_runtime.factory.client.follow import show_entries
 from shibui_runtime.factory.client.follow import state_lines
+from shibui_runtime.factory.client.follow import tool_result_line
 
 # One per task state (contracts' TaskState); `waiting` takes the old `awaiting` icon.
 STATUS_ICONS = {
@@ -256,6 +257,8 @@ class StreamWriter:
             self.delta(event.kind, event.partial_json)
         elif isinstance(event, c.ToolUse):
             self.line(Text(f'[tool_use #{event.seq}] {event.name} {event.input_preview[:300]}', style='magenta'))
+        elif isinstance(event, c.ToolResult):
+            self.line(Text(tool_result_line(event), style='red' if event.is_error else 'dim'))  # D16
         elif isinstance(event, c.JobStatus):
             self.line(
                 Text(

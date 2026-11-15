@@ -740,6 +740,24 @@ async def test_follow_ends_with_the_code_of_the_final_state(fake: FakeApi, state
     assert f'[task_status #2] {state}' in out
 
 
+async def test_follow_prints_a_tool_result_on_one_line(fake: FakeApi) -> None:
+    """Clients D16, R2."""
+    result = c.ToolResult(
+        task_id=TASK,
+        job_id=JOB,
+        attempt=1,
+        seq=0,
+        sent_at=NOW,
+        name='Bash',
+        is_error=True,
+        preview='a\nb\n' + 'x' * 400,
+    )
+    fake.streams = [sse(('state', task()), ('tool_result', result.model_dump_json()), status('done', 2))]
+    code, out, _ = await srt(fake, 'follow', 'abcd')
+    assert code == 0
+    assert '[tool_result #0] Bash a\\nb\\n' + 'x' * 296 in out.splitlines()
+
+
 async def test_follow_ends_at_once_on_a_state_that_is_not_running(fake: FakeApi) -> None:
     fake.streams = [sse(('state', task('failed')))]
     assert (await srt(fake, 'follow', str(TASK)))[0] == 5

@@ -2,7 +2,8 @@
 
 - **Milestone:** M1, Linear GAM-212; M3 (a cancel stops a running job, the workspace rules), GAM-214; M5 (the worker as
   a k8s Job), GAM-206; the context repos, GAM-268; the MCP servers per target repo, GAM-270; git's tokens through a
-  credential helper and the redacted session, GAM-273.
+  credential helper and the redacted session, GAM-273; the tool results in the events and every event redacted,
+  GAM-278.
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `src/shibui_runtime/factory/worker/`, `src/shibui_runtime/factory/topology.py` (contracts R1 to R3's
   declarations, shared with the API and the orchestrator) and `src/shibui_runtime/factory/repos.toml` (the target
@@ -262,6 +263,17 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
     tokens through its environment.
   - `result.json`, `prompt.md`, `context.json` and the result in `finished` aren't redacted: a token the model writes
     into its structured output still reaches S3, the broker and Postgres.
+- **D34** Every job event is redacted before it leaves the worker (Christian, Nov 15 2026, GAM-278). `text`,
+  `thinking`, `tool_use` and `result_delta` went to the broker and the clients unredacted, and a tool's output in a
+  `tool_result` ([contracts](contracts.md) D13), from `env` or an error message, can hold a token.
+  - One place does it, the event sink (`EventSink.emit` in `worker/broker.py`, which takes R19's secrets): each secret
+    becomes `***` in every string field of every kind. Only then are `tool_use`'s input and `tool_result`'s text cut
+    at 2,000 characters (`PREVIEW_CHARS`, [contracts](contracts.md) R18), so a cut never leaves part of a secret. The
+    parser (R16) hands the sink whole texts.
+  - Accepted: a secret that two consecutive deltas carry in pieces isn't redacted in the live events, since each event
+    is redacted alone. `stream.jsonl`'s redaction (R20) handles that case there, and the live events don't take on its
+    machinery.
+  - The result in `finished` stays unredacted (D33); `detail` and the warnings already are (R19).
 
 ## Requirements
 
@@ -368,9 +380,17 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   ([contracts](contracts.md) R16 to R18):
   - `thinking_delta` as `thinking`, `text_delta` as `text`;
   - the `input_json_delta` of the `StructuredOutput` tool as `result_delta`;
-  - each other `tool_use` block of an assistant message as `tool_use`, once per tool use ID.
+  - each other `tool_use` block of an assistant message as `tool_use`, once per tool use ID, with its whole input as
+    JSON, which the sink redacts and cuts (D34);
+  - each `tool_result` block of a `user` event's `message.content` as `tool_result`, but the `StructuredOutput`
+    tool's, in the stream's order: `name` the tool's, from the `tool_use` block with its `tool_use_id` (`?` for a tool
+    use never seen, for example on a line skipped as too long); `is_error` the block's flag, false when it has none;
+    `preview` the result's whole text: a `content` that is a string as it is, a list's `text` blocks' texts joined by
+    `\n` with `[image]` for an `image` block (other blocks skipped), anything else `''`. Results aren't de-duplicated:
+    Claude Code writes each one once.
 
-  An empty delta (Claude Code sends one at the start of a block) isn't published; in `-p` every `thinking_delta` is
+  A subagent's tool uses and results (`parent_tool_use_id` set) are published as the main thread's, without
+  attribution. An empty delta (Claude Code sends one at the start of a block) isn't published; in `-p` every `thinking_delta` is
   empty on 2.1.316 with Haiku 5.5 and Sonnet 5.5, so no `thinking` events come yet (I1; Sonnet checked in the MR's
   review). Events are queued and published by a background task, so a slow broker doesn't hold up the reading of
   stdout; past 10,000 queued events the worker drops them, which leaves a gap in `seq`.
@@ -407,8 +427,8 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   D10); `failed` carries its `total_cost_usd` when there is one, and the job's session ID when its transcript exists.
   For a resume or a fork, `total_cost_usd` is the session's running total, its earlier runs included; the orchestrator
   computes the job's own cost ([orchestrator](orchestrator.md) R18). The GitHub, GitLab and OAuth tokens are replaced
-  by `***` in `detail`, the warnings, `stderr.log` and `stream.jsonl`, before a text is cut, and in the uploaded
-  session (R20, D33).
+  by `***` in `detail`, the warnings, `stderr.log`, `stream.jsonl` and every job event (D34), before a text is cut,
+  and in the uploaded session (R20, D33).
 - **R20** Uploads, after a failure too: the job's own session (`session_id`, or for a `fork` the init event's ID),
   meaning its transcript and its directory when they exist, and never the source session; and the artifacts
   `prompt.md`, `context.json`, `result.json` (the `result` event), `stderr.log` and `stream.jsonl`. `stream.jsonl` is
@@ -587,7 +607,8 @@ Offline, in CI:
 - **A1** The command line for each session mode, tool policy, effort and MCP selection, exactly; the prompt is never in
   it.
 - **A2** A recorded stream (I1's, trimmed) gives the expected events, each with `attempt` and `seq` from 0, and the
-  expected result message.
+  expected result message: among them one `tool_result`, the `Read` tool's text right after its `tool_use`, and none
+  for the `StructuredOutput` tool (R16).
 - **A3** Each case of R19 gives its message and reason, a `success` after the stop and a non-zero exit after a `success`
   included.
 - **A4** With a stubbed broker: `started` is confirmed before the acknowledgement; without the confirm there's no
@@ -652,13 +673,22 @@ Offline, in CI:
   none of them, `***` in their place and every other byte unchanged; a file without a secret is uploaded byte-identical
   and isn't written; a file whose redaction fails isn't uploaded, and its problem is in the final message; a later
   `resume` job restores the redacted copy; after a fork only the copy is uploaded (A6).
+- **A18** R16, D34: the parser's `tool_result` (the error flag, false when absent; a list's texts and `[image]`, a
+  string as it is, anything else `''`; `?` for an unknown tool use; a subagent's result published; the
+  `StructuredOutput` tool's not; a `user` event without a list content publishing nothing), and `tool_use`'s whole
+  input. The sink: a secret in each kind's string fields (`text`, `thinking`, `tool_use`'s `name` and `input_preview`,
+  `result_delta`, `tool_result`'s `preview`) published as `***`; a secret across character 2,000 of `tool_use`'s
+  input and of `tool_result`'s text redacted whole, both previews at most 2,000 characters; a secret split across two
+  `text` deltas published as it came (the accepted case). With the stub `claude`, the three tokens in a tool's input,
+  its result and a text delta reach no event.
 
 Integration runs with Haiku in Compose, by hand, recorded in the description of !63 (on the host:
 `local_state/factory-design/runs/m1/`):
 
 - **I1** A `new` job in the `factory-worker` container, without volumes, that reads a file with a tool and is told a code
   word: `finished`, a valid result, the transcript in S3, the events in `srt submit --template <job.json> --follow`.
-  Its stream, with `tool_use` and `result_delta`, is A2's fixture (`tests/fixtures/factory/stream_i1.jsonl`).
+  Its stream, with `tool_use`, the tool's result and `result_delta`, is A2's fixture
+  (`tests/fixtures/factory/stream_i1.jsonl`).
 - **I2** A `resume` job in a new container: the model recalls I1's code word, under the same session ID (O2).
 - **I3** A `fork` job: the copy's session ID (O3), and the source unchanged in S3. I3b, a fork without a given ID.
 - **I4** A job stopped at a 20-second limit (O5), then a job that resumes it (O6): stopped while the model streams

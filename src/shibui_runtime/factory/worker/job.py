@@ -156,7 +156,7 @@ class JobRun:
             'credentials': job.tools.credentials,  # R32
             'context': {},  # R13, R33: each context repo's commit
         }
-        self.events = EventSink(broker, job)
+        self.events = EventSink(broker, job, self.secrets)  # D34
         self.parser = StreamParser(
             self.events.emit,
             expected_session_id(job),

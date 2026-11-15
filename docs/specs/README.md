@@ -47,13 +47,13 @@ part was built. What was built when is in [HISTORY.md](../HISTORY.md) ("The spec
 
 | Spec | Milestone | Status |
 |---|---|---|
-| [contracts.md](contracts.md) | every milestone, first used by M1 | implemented, Nov 5 2026 |
-| [worker.md](worker.md) | M1, GAM-212; M3 (the cancel, the workspace rules), GAM-214; GAM-253 (the principle in the workspace file); GAM-267 (the target repos in repos.toml, the build without clones or secret); GAM-268 (the context repos); GAM-270 (the MCP servers per target repo); GAM-273 (git's tokens through a credential helper, the redacted session) | implemented, Nov 14 2026 |
+| [contracts.md](contracts.md) | every milestone, first used by M1; GAM-278 (the `tool_result` event) | implemented, Nov 15 2026 |
+| [worker.md](worker.md) | M1, GAM-212; M3 (the cancel, the workspace rules), GAM-214; GAM-253 (the principle in the workspace file); GAM-267 (the target repos in repos.toml, the build without clones or secret); GAM-268 (the context repos); GAM-270 (the MCP servers per target repo); GAM-273 (git's tokens through a credential helper, the redacted session); GAM-278 (the tool results in the events, every event redacted) | implemented, Nov 15 2026 |
 | [store.md](store.md) | M2, GAM-213; M3 (migration 0002), GAM-214; migration 0003 (a job's own cost); M4 (migration 0004, a task's Linear issue; migration 0005, the Linear adapter's record); GAM-264 (limits per stint: migration 0006); GAM-275 (the Postgres side in CI) | implemented, Nov 14 2026 |
 | [api.md](api.md) | M2, GAM-213; M3 (playbooks, decisions), GAM-214; M4 (a task's Linear issue) | implemented, Nov 8 2026 |
 | [orchestrator.md](orchestrator.md) | M2, GAM-213; M3 (the router, the guards), GAM-214; M4 (a task's Linear issue); GAM-264 (limits per stint) | implemented, Nov 13 2026 |
 | [starter.md](starter.md) | M2, GAM-213 | implemented, Nov 5 2026 |
-| [clients.md](clients.md) | M2, GAM-213; M3 (playbooks, `srt replay`), GAM-214; M4 (a task's Linear issue); GAM-264 (limits per stint: `srt replay`'s `left`) | implemented, Nov 13 2026 |
+| [clients.md](clients.md) | M2, GAM-213; M3 (playbooks, `srt replay`), GAM-214; M4 (a task's Linear issue); GAM-264 (limits per stint: `srt replay`'s `left`); GAM-278 (a tool's result in the stream) | implemented, Nov 15 2026 |
 | [playbooks.md](playbooks.md) | M3, GAM-214; M4 (a task's Linear issue); GAM-247 (the review loop's prose stop, test gaps); GAM-253 (build the least that meets the spec); GAM-264 (limits per stint); GAM-270 (the repo's MCP servers in every job); GAM-277 (a plan's questions written out in its summary) | implemented, Nov 14 2026 |
 | [linear.md](linear.md) | M4, GAM-203; GAM-265 (a reply to an ended task, `/new`) | implemented, Nov 13 2026 |
 | [k8s.md](k8s.md) | M5, GAM-206; with M5's parts of api.md, clients.md, linear.md, orchestrator.md, starter.md, store.md and worker.md, marked M5 there | implemented, Nov 11 2026 |
