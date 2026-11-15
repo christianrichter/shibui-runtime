@@ -438,7 +438,7 @@ class _Handling:
         """R18b (D22): a handled prompt delivered again may be Linear's release of a prompt it held (O5), which puts
         the session back to `pending`. A session with a `running` or `waiting` task gets nothing. A session that still
         owes its own answer keeps the ID (`owes_answer`), so that this doesn't overtake it. Else the session's status
-        is read, and only `pending` gets the one `response` that closes it again: R16's text for a stop (decision 13),
+        is read, and only `pending` gets the one `response` that closes it again: R16's text for a stop (D22),
         R18a's ended text otherwise. Linear's error on the read drops the ID, logged; the post is a prompt's own (R26:
         logged, not tried again)."""
         prompt = self.prompt

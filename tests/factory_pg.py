@@ -94,7 +94,7 @@ async def postgres_store() -> AsyncIterator[Store]:
 @contextlib.asynccontextmanager
 async def postgres_store_and_record() -> AsyncIterator[tuple[Store, LinearRecord]]:
     """The store and the Linear adapter's record over one connection: a test inserts the tasks its links name through
-    the store (linear decision 4), and both see each other's rows inside the test's transaction."""
+    the store (linear R38), and both see each other's rows inside the test's transaction."""
     from shibui_runtime.factory.linear.record.postgres import PgLinearRecord
     from shibui_runtime.factory.store.postgres import PgStore
 

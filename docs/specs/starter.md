@@ -21,8 +21,8 @@ The starter starts one worker per job waiting in `factory.jobs.default`, up to a
 - **D2** At most three workers at once, and a deadline of 4.5 hours per container, both set by the environment. The API
   refuses a job longer than 3 hours ([api](api.md) R5), so a job fits even at every limit: five setup commands at
   worker D19's 15 minutes, 3 hours of run, two stop grace periods, the uploads' retries and 5 minutes for the final
-  message (worker R21) come to about 4 hours 22 minutes; a normal setup takes about 22 seconds (Christian, Nov 2 2026:
-  three at once and 4 hours; the deadline raised to 4.5 hours after the spec check found the worst case above 4).
+  message (worker R21) come to about 4 hours 22 minutes (Christian, Nov 2 2026: three at once, and 4.5 hours, since
+  the worst case is above 4).
 - **D3** It polls every 2 seconds. A container it started counts against the queue for its first 60 seconds: the old
   pipeline's watcher subtracted every running container from the queue's depth, which left slots unused while long jobs
   ran. After a worker exits with 3, launches pause for 60 seconds. A restart takes over the workers already running and
@@ -30,12 +30,12 @@ The starter starts one worker per job waiting in `factory.jobs.default`, up to a
 - **D4** Nothing but the starter starts a worker: the worker's Job template is never applied as an object
   ([k8s](k8s.md) R4), so a deploy starts no worker outside the starter's count (Christian, Nov 2 2026).
 - **D5** A finished worker that isn't one of its own running launches is removed at every poll, not only at start, so
-  a worker whose launch went with a stopped starter goes once it has finished (R8) (taken while implementing, by the
-  implementing session, Nov 2 2026).
+  a worker whose launch went with a stopped starter goes once it has finished (R8) (taken while implementing, Nov 2
+  2026).
 - **D6** A worker taken over at a restart (R8) is counted and kept to its deadline, but its output from the starter's
   stop on and its exit code don't reach the starter's log, and its exit with 3 pauses nothing (R6; D3's pause covers
   the workers the starter started): the starter follows only its own launches' logs (R14), and a launch goes with the
-  starter that made it (taken while implementing, by the implementing session, Nov 2 2026).
+  starter that made it (taken while implementing, Nov 2 2026).
 - **D7** The starter makes the workers' broker account (R9a), through the management API it already uses (Christian,
   Nov 5 2026). It runs before every worker, and a new volume and an existing one take the same path, with no step by
   hand.
@@ -62,7 +62,7 @@ The starter starts one worker per job waiting in `factory.jobs.default`, up to a
   takes it, or the Job can't make a pod) would hold its slot until the deadline: so it is stopped, and launches pause
   as after an exit with 3 (R6), since the next one would wait the same way; its message stays queued. The rule is the
   shared loop's (proposed with this spec). On x500 a node's first pull of the image is well within the 5 minutes
-  ([k8s](k8s.md) O6).
+  (HISTORY.md, k8s O6).
 
 ## Requirements
 
@@ -90,7 +90,9 @@ The starter starts one worker per job waiting in `factory.jobs.default`, up to a
   GAM-281). A worker it took over pauses nothing (D6).
 - **R7** A worker created `FACTORY_STARTER_DEADLINE_S` seconds ago (M5, D8: the seconds count from its creation) is
   stopped (R16's delete), and that is logged. The worker sends no final message; the orchestrator finds the job lost by
-  its lease ([orchestrator](orchestrator.md) D5).
+  its lease ([orchestrator](orchestrator.md) D5). A worker is stopped once
+  (`test_a_worker_past_the_deadline_is_stopped_once`), and a stop whose delete fails is logged and tried again at the
+  next poll.
 - **R8** Stopping or restarting the starter doesn't stop a running worker. At start it takes over the running workers
   by R15's listing: it counts them, and applies R7 and R17 from their creation (M5, D8). A finished worker it finds is
   removed.
@@ -125,17 +127,25 @@ The starter starts one worker per job waiting in `factory.jobs.default`, up to a
   its pod, R13's image, and `activeDeadlineSeconds` of `FACTORY_STARTER_DEADLINE_S` plus 300 (D8). It learns its worker
   container's state from the poll's listing (R15), at every poll (`FACTORY_STARTER_POLL_S`), and makes no reads of its
   own: once the listing shows the container started (running, or already ended), it follows the container's log
-  (`kubectl logs -f --timestamps`, the pod found by the label k8s gives it, `batch.kubernetes.io/job-name`) into the
-  starter's log as R5 says, line by line: a line above 1 MiB is dropped whole when its end has come, and otherwise its
-  first MiB is, and its rest comes as a line of its own. A stream that ends while the listing shows the container
-  running is followed again from the time of the last line that carried one (`--since-time`), and lines already
-  logged, by their time and text, are dropped; the rest of a line above 1 MiB, which carries no time, is logged as it
-  comes. Once the listing shows the container terminated, the launch reads the rest of the log until its stream ends,
-  at most 30 seconds, so that the last lines (a configuration check's reason before an exit with 3) reach the starter's
-  log; then it ends with the exit code the listing gave, read also while the pod is being deleted: R7's stop gives 143
-  or 137. When the listing no longer shows the Job or its pod before a code was read, the launch ends without one (D8),
-  logged with the reason the starter knows: its own stop (R7, R17), or, when k8s ended the Job, its `Failed`
-  condition's reason (`DeadlineExceeded`, D8's backstop); it pauses nothing. A failed `kubectl create` ends the launch
+  (`kubectl logs -f --timestamps --tail=-1`, the pod found by the label k8s gives it, `batch.kubernetes.io/job-name`;
+  without `--tail=-1` kubectl gives only the last 10 lines of a pod found by a label,
+  `test_a_log_followed_late_gets_every_line`) into the starter's log as R5 says, line by line: a line above 1 MiB is
+  dropped whole when its end has come, and otherwise its first MiB is, and its rest comes as a line of its own. A
+  stream that ends while the listing shows the container running is followed again from the time of the last line that
+  carried one (`--since-time`), and lines already logged, by their time and text, are dropped; the rest of a line above
+  1 MiB, which carries no time, is logged as it comes. Once the listing shows the container terminated, the launch
+  reads the rest of the log until its stream ends, at most 30 seconds, so that the last lines (a configuration check's
+  reason before an exit with 3) reach the starter's log; then it ends with the exit code the listing gave, read also
+  while the pod is being deleted: R7's stop gives 143 or 137. When the listing no longer shows the Job or its pod
+  before a code was read, the launch ends without one (D8), logged with the reason the starter knows: its own stop (R7,
+  R17), or, when k8s ended the Job, its `Failed` condition's reason, or before that one is set its `FailureTarget`
+  condition's (`DeadlineExceeded`, D8's backstop; `test_a_job_ended_by_k8s_is_logged_with_deadline_exceeded`); it
+  pauses nothing. The launch also ends without a code, logged and pausing nothing, when the listing shows its Job
+  finished while its pod is still listed with neither a running nor a terminated worker container, such as a pod the
+  kubelet rejected before the container started, so that the finished Job is removed (R8, D5) and its slot freed; its
+  reason is one of those, or else "the Job finished without its container's exit code"
+  (`test_a_job_that_failed_before_its_container_started_ends_its_launch`,
+  `test_a_job_that_finished_without_a_code_or_a_reason_is_not_called_gone`). A failed `kubectl create` ends the launch
   with an error, logged, and pauses the launches for 60 seconds (R6); a create that timed out may still have made the
   Job, which then shows in R15's listing and counts like a worker taken over (R8). A log stream that fails is logged and
   tried again at the next poll; a log that can't be read loses only its lines, not the exit code. A listing that fails
@@ -153,7 +163,9 @@ The starter starts one worker per job waiting in `factory.jobs.default`, up to a
   (R16's delete) and logged as an error with the backend's reason (the worker container's waiting reason, such as
   `ErrImagePull` or `ImagePullBackOff`; for a pod not yet scheduled, the reason of its `PodScheduled` condition, such
   as `Unschedulable`; or "no pod" when the Job has none), and launches pause for 60 seconds, as R6's do; one taken over
-  at a restart (R8) is stopped the same way, and pauses nothing (D6).
+  at a restart (R8) is stopped the same way, and pauses nothing (D6). A stop whose delete fails is logged and tried
+  again at the next poll, as R7's, and the retry doesn't pause the launches again: the pause comes once per worker
+  (`test_a_failed_r17_stop_is_tried_again_and_pauses_the_launches_once`).
 - **R18** Removed (GAM-294).
 
 ### Readiness
@@ -188,20 +200,31 @@ Offline, in CI, with a stub `kubectl` and a stubbed management API:
 - **A5** R9a: the account's three `PUT`s before every launch; none without a job to start; a failure starts nothing and
   is tried again; an exit with 3 during the calls still pauses; the URL's credentials decoded, and refused without a
   password or with a privileged user.
-- **A6** (M5) D8, D9 in the shared loop: a launch not listed yet, and a listed worker without a container start, its
-  own or taken over, count as starting; one started 60 seconds ago no longer does; R7's deadline from the creation, a
-  worker without a start included; R17's stop after 5 minutes without a start, its pause, and none for a worker taken
-  over; a launch without an exit code logged and pausing nothing. The k8s backend (R12 to R16): the configuration and
-  its start's failures, a missing `FACTORY_K8S_JOB_TEMPLATE` and a template without `automountServiceAccountToken:
-  false` among them; the template read once; R13's image in every Job; R14's Job (the name, both labels, the image, the
-  deadline plus 300 seconds), no reads of its own but the poll's listing, the log followed once the listing shows the
-  container started, a stream that ends early followed again without a line twice, a failed log stream tried again
-  without ending the launch, the exit code from the pod's status, and a Job that ended without one logged with its
-  reason; R15's listing, a pending pod and a Job being deleted running, a Job without a pod listed without a start;
-  R16's foreground delete; R17's reasons, a pod not yet scheduled's from its `PodScheduled` condition; the log read to
-  its end after the container terminated, a line above 1 MiB as R14 says; a stopped worker's 143 read while its pod is
-  deleted, and a Job gone before any code logged with the starter's own stop as its reason; a failed create logged and
-  pausing the launches for 60 seconds (R6, `test_a_failed_create_is_logged_and_ends_the_launch`).
+- **A6** (M5)
+  - D8, D9 in the shared loop:
+    - a launch not listed yet, and a listed worker without a container start, its own or taken over, count as
+      starting;
+    - one started 60 seconds ago no longer does;
+    - R7's deadline from the creation, a worker without a start included;
+    - R17's stop after 5 minutes without a start, its pause, and none for a worker taken over;
+    - a launch without an exit code logged and pausing nothing.
+  - The k8s backend (R12 to R16):
+    - the configuration and its start's failures, a missing `FACTORY_K8S_JOB_TEMPLATE` and a template without
+      `automountServiceAccountToken: false` among them;
+    - the template read once;
+    - R13's image in every Job;
+    - R14's Job (the name, both labels, the image, the deadline plus 300 seconds), no reads of its own but the poll's
+      listing, the log followed once the listing shows the container started, a stream that ends early followed again
+      without a line twice, a failed log stream tried again without ending the launch, the exit code from the pod's
+      status, and a Job that ended without one logged with its reason;
+    - R15's listing, a pending pod and a Job being deleted running, a Job without a pod listed without a start;
+    - R16's foreground delete;
+    - R17's reasons, a pod not yet scheduled's from its `PodScheduled` condition;
+    - the log read to its end after the container terminated, a line above 1 MiB as R14 says;
+    - a stopped worker's 143 read while its pod is deleted, and a Job gone before any code logged with the starter's
+      own stop as its reason;
+    - a failed create logged and pausing the launches for 60 seconds (R6,
+      `test_a_failed_create_is_logged_and_ends_the_launch`).
 - **A7** R19, with the file's path under the test's directory: a k8s backend whose start fails writes no file; a first
   poll that raises writes none; once the first poll has returned, the next one finds the file
   (`test_the_ready_file_once_the_first_poll_has_returned`).

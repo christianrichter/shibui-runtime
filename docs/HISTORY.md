@@ -119,9 +119,9 @@ spec's status now is its row in [specs/README.md](specs/README.md).
 
 ## What the specs measured and checked
 
-The facts that the items of six specs rest on, which left those specs with GAM-283: measurements, costs, probe results
-and what was found. Each entry names the item it backs, which still holds its rule; the integration runs' own results
-are in the next section.
+The facts that the items of nine specs, and RUNTIME.md's steps, rest on, which left them with GAM-283 and GAM-284:
+measurements, costs, probe results and what was found. Each entry names the item it backs, which still holds its
+rule; the integration runs' own results are in the next section.
 
 ### contracts
 
@@ -270,11 +270,147 @@ are in the next section.
   - O3 (I11 to I20, playbooks I2): a call with its input near the cap takes 3.6 to 11.0 s, against R32's 60 seconds
     and D13's bound.
 
+### starter
+
+- **starter D2** (M2, Nov 2 2026): a normal setup takes about 22 seconds.
+
 ### clients
 
 - **clients O1** (M2, Nov 2 2026, I1; also contracts O1): one event per delta isn't too chatty with two clients on a
   long run: no client missed an event or lagged more than a second behind the worker's `sent_at`, and the API stayed
   below 20 % of a core.
+
+### linear
+
+- **linear D20** (Nov 6 2026): the factory stayed up while Funnel was gone: `tailscaled` was `disabled` on tp2, so
+  after the reboot of Nov 6 2026 12:26 the factory came back and Funnel didn't, and a sweep at start alone wouldn't
+  have noticed. The spike left six sessions on GAM-223, whose prompts are older than the adapter's first start.
+- **linear D22** (Nov 9 2026, I7): a reply written during a job at 12:07:37 UTC was held by Linear (O5), stored by the
+  sweep and answered with D5's note at 12:08:02; the cancel came at 12:12:52, and "Stopped." went out at 12:12:55.96.
+  That `response` released the reply: its `prompted` delivery came at 12:12:57.0, "stored already" by R6's key, so
+  nothing answered it, and the session was `pending` from 12:12:56 on, "thinking" for a task that had ended.
+  `agentSession(id) { status }`, read with the app's token, gave `pending` for the stuck session, while Linear's
+  retries of a delivery were seen leaving a session `awaitingInput` and `complete`.
+- **linear D24** (Nov 10 2026): a follow-up written as a reply became a new task with its own MR: 9 jobs and $8.62,
+  where a fix and a review on the open MR would have done.
+- **linear R43** (Nov 6 2026): the line `Closes <the issue>` at the end of a pull request's description closed the
+  issue at its merge on GitHub (PR #140); GitLab's MRs have always closed theirs.
+- **linear R47** (Nov 9 2026; RUNTIME.md, "The Linear adapter's setup"): saving the app's webhook form gave the webhook
+  a new signing secret, and Linear didn't retry a delivery refused with 401: none came 6 hours later.
+- **linear O1 to O5** (M4): O1, O2 and part of O3 and O4 answered on Nov 6 2026, by hand with `.env.linear`, on the
+  test issue GAM-223; the rest of O4, and O5, on Nov 8 2026, with live deliveries: the spike's `listener.py` behind a
+  temporary Funnel (`sudo tailscale funnel --bg --set-path /hooks http://127.0.0.1:8790`), session `510a1a69` on
+  GAM-223 (recorded on the host, FINDINGS.md's last section).
+  - O1: a second `agentActivityCreate` or `commentCreate` with one `id` answers HTTP 200 with the GraphQL error
+    `conflict on insert of AgentActivity` or `conflict on insert of Comment`, type `invalid input`, code
+    `INPUT_ERROR`, and creates nothing; R25's derived ID is taken. A second `addedExternalUrls` with one URL leaves one
+    link.
+  - O2: the client-credentials token reads root `agentActivities` with R35's filter. It found all 18 prompts the
+    spike's deliveries hold, with the same IDs, the same `user.id` as their `userId`, the same bodies, and the stop
+    with its `signal`. Only one app has sessions in the workspace, so R35 keeps its filter on `appUser`.
+  - O3, in part: an activity on a `complete` session is taken, a `thought` moves it to `active`, and a `response`
+    closes it again, so R28's silence after a task's end is needed (D17). What is left of O3 is by hand from an
+    interactive session on the host, or seen in the integration runs.
+  - O4: `issueUpdate` by the app moved GAM-223 to In Progress and back, although the app's user is in no team (Nov 6
+    2026). A mention (Nov 8 2026): only a mention picked from the editor's list opens a session; typed text "@Factory"
+    stays plain text. Its `created` arrived 2.6 seconds after the comment and carries an `agentActivity` of type
+    `prompt`, its `sourceCommentId` the comment, its body the comment's text starting with the app's label, `@factory
+    O4 test: read this comment and say what it asks`; the activity's `userId` and the session's `creatorId` are the
+    mentioner's. So R23 leaves the leading `@factory` out of the request.
+  - O5 (Nov 8 2026): Linear holds a prompt written while the session is `active`: `agentActivities` shows it within
+    seconds, `queued` `true` and `sentAt` empty, and no delivery comes. Neither two minutes nor an `elicitation` (the
+    session `awaitingInput`) released it; a `response` did, within 3 seconds: `sentAt` set, then `prompted` with the
+    same activity ID and its original `createdAt`, and the session back to `pending` until the next `response`. So the
+    spike's held "and add a test" (delivered 8.4 seconds after it was written, against 0.75 to 1.65 for every other
+    prompt) was released by the `response` 7 seconds later.
+- **linear, the spike** (Nov 5 2026), without a requirement behind it: whether buttons need a reload only in a session
+  already open in the browser, or every time (they showed only after a reload). A question's text still names
+  `/approve` and `/reject`, which work typed.
+
+### k8s
+
+- **k8s, the cluster as found** (Nov 9 2026, read-only, `kubectl --context microk8s`, `ssh x500`; D1, D8, D13, D17, R2,
+  R5): the facts the requirements rest on, which a job can't look up. gamble-infra's `X500.md` is x500's runbook (its
+  notes on gamble2sql's k8s deployment predate that deployment's removal on Nov 5 2026).
+  - microk8s v1.36.2 with containerd 2.2.3 in three LXD VMs on x500 (AMD 5700G, 8 cores and 16 threads, 64 GB):
+    `master`, `worker1`, `worker2`, each 4 vCPUs, 6 GiB (about 5.95 GB allocatable) and a 78 GiB disk, none tainted. In
+    use: master 1.2 GB (most system pods), the workers about 0.5 GB each; CPU near idle.
+  - **The network plugin is flannel** (`args/cni-network/flannel.conflist`, the service `microk8s.daemon-flanneld`
+    active, the `ha-cluster` add-on disabled). Flannel enforces no NetworkPolicy: the API server stores one, and
+    nothing applies it.
+  - **Authorization allows everything:** the `rbac` add-on is disabled and the API server runs with
+    `--authorization-mode=AlwaysAllow`, so any authenticated request may do anything, a pod's ServiceAccount token
+    included, and every pod of the add-ons holds such a token. A request without credentials gets 401 (checked from
+    x500's host on `/version` and on a list of Secrets). The kubelets run with `--anonymous-auth=false` and
+    `--read-only-port=0`; the datastore's port on master, 12379, gave no answer without a client certificate.
+  - Storage: one StorageClass, `microk8s-hostpath` (default, `WaitForFirstConsumer`, no expansion). A volume is a
+    directory on the node where its pod first ran, and stays there.
+  - Running: only infrastructure. The ingress (ingress-nginx v1.5.1, class `public`, without its admission webhook) on
+    MetalLB's one LAN address, 192.168.178.232; cert-manager; external-dns; the dashboard (login by token, no skip);
+    metrics-server; CoreDNS; Helm 3 (an add-on); and the registry `registry.matheplus.ninja` (namespace
+    `container-registry`, Service `registry:5000`, on worker1, no authentication: anyone on the LAN, or in the cluster,
+    can push and delete). No KEDA, no Tailscale operator.
+  - CI pushes `stock2market/runtime:<commit>` of every branch and of master to that registry, 30 to 40 a day, and pulls
+    its own builder image from it by tag (`discoemail/disco-builder:0.0.13`). x500's weekly cleanup keeps each repo's
+    20 newest tags and every tag a cluster pod or workload names as `<repo>:<tag>`, and deletes every other manifest by
+    digest; an image named by digest alone counts as unused.
+  - Also on x500: the GitLab runner (Docker executor, 5 jobs at once), gamble's dev stack in Docker (its Postgres
+    published on `0.0.0.0:15439`), Tailscale on the host. The VMs reach the LAN on `br0` and the internet through
+    x500's NAT.
+- **k8s D7** (Nov 9 2026): a worker's memory, measured on GAM-239's task, every 2 seconds: peaks of 654 MiB
+  (implement, with `make check`), 541 (fix), 402 (review), 243 (report), and about 1.3 cores; every target repo's
+  pytest runs in one process today.
+- **k8s D9** (Nov 11 2026): `K8S_CONFIG` was set before M5, as the GitLab group's variable (R5), so every master
+  pipeline has deployed since the job was added (Nov 11 2026), before the first deploy. Those deploys applied the
+  manifests, and the pods waited for the Secrets, which R14 made only once tp2's factory was stopped: so no pipeline
+  started x500's factory beside tp2's, and each master pipeline's `deploy-k8s` failed at its rollout wait until the
+  first deploy was done. The retry of an earlier pipeline's `deploy-k8s` as a rollback was found in I9, with the
+  project's setting "Allow job retries for rollback deployments" already on.
+- **k8s D14** (Nov 10 2026): the development user's policy is one inline policy, `factory-s3`, checked.
+- **k8s R14** (Nov 11 2026): at the first deploy's step 2, tp2's factory was stopped and its Funnel turned off for
+  `/hooks/linear`.
+- **k8s, the cluster's events** (Nov 11 2026, UTC; RUNTIME.md, "Operating"): a deploy's events from 19:33 were gone by
+  19:46, and a worker's from 19:41 by about 19:48; why so soon was not checked.
+- **k8s O1 to O8** (M5, Nov 11 2026, answered by the integration runs on x500):
+  - O1 (I1, I5), whether a request to R7's `/hooks/linear` reaches the adapter as `/hooks/linear`, what `/`, `/health`
+    and `/hooks` answer from outside, and whether `tls.hosts` gives the names R7 says: the names are R7's, with no
+    suffix. From outside through Funnel, an unsigned and a forged delivery get the adapter's 401, `GET /hooks/linear`
+    its 405 and `/hooks/linear/x` its 404; the proxy itself answers "404 page not found" to `/`, `/hooks`, `/hooks/`,
+    `/hooks/linearx`, `/health`, `/tasks`, `/docs` and `/hooks/linear/../health`, which never reach the adapter
+    (`Prefix` matches whole path segments).
+  - O7 (I1), whether CI's pushes are a single manifest, Docker v2 or OCI (Docker 29 on x500), or an index, whose
+    untagged children x500's cleanup would delete: a single Docker v2 manifest
+    (`application/vnd.docker.distribution.manifest.v2+json`).
+  - O8 (I12), whether a deploy that mends a crashing singleton replaces its pod by itself (`Parallel`, k8s 1.36, D23):
+    by itself. The starter, crashing at each start (exit 1, `CrashLoopBackOff`), had its pod replaced 2 seconds after
+    `make -C k8s apply` set its template back, none deleted by hand.
+  - O2 (I8), server-sent events through R7's tailnet Ingress, and api O1's client off the API's host: each event comes
+    as it happens, and a stream stayed open through 71 seconds without an event. With tp2's tailnet down for about 70
+    seconds, the API kept the proxy's connection, since it never sees tp2; the client's connection survived too, and
+    its held events came in one burst about 40 seconds after the tailnet was back, none lost or doubled, with no
+    reconnect. A much longer cut wasn't tried. I8 ran before clients D15, by which `srt follow` and the TUI count 45
+    seconds without a line as a drop, and no cut was run since. By clients D15 a cut like I8's would end the client's
+    connection instead of keeping it, and the clients would open the stream again after the tailnet is back; how long
+    after wasn't measured. They get a new `state`, not the events held during the cut, which a new stream doesn't
+    replay (api R16).
+  - O3 (I6, I3), a worker's disk, the largest clone with its `make init` (gamble's) in the pod's writable layer, on a
+    78 GiB node disk that also holds the 2.7 GB image: gamble's clone with its `.venv` takes 739 MiB, runtime's 133
+    MiB, by `du` in the pod; `make init` adds little to the uv cache (`~/.cache/uv` 985 MiB in gamble's job, all of
+    `~/.cache`, mostly uv's, about 980 MiB in runtime's); worker1's disk had 55 GiB free. About 0.8 GiB per gamble
+    job, an estimate (the writable layer itself wasn't read), 3.2 GiB for four. Since Nov 13 2026 (worker D28) the
+    image has no uv cache, and a job's `make init` fills its own `~/.cache/uv` in the pod's writable layer, so a job's
+    disk grows by its download (gamble's 710 MB, measured on tp2); not measured in a pod.
+  - O4 (I6), whether a pod reaches the tailnet's addresses (100.64.0.0/10) through x500's NAT: it does: a job connected
+    to the API proxy's tailnet address on 443, and tp2's tailnet address refused its port 22, so the packets got
+    there.
+  - O5 (I1), how long R14 step 5's first probe takes to get its 401, since the operator may provision a name's
+    certificate on its first connection: the hook's name answered its first connection in 0.48 seconds, its
+    certificate likely fetched when its proxy started (not verified), and the probe got its 401 at its first try; only
+    the API's name waited for its certificate: its first connection took 6.2 seconds, all of it the TLS handshake.
+  - O6 (I7), how long a worker's pod takes from the Job's creation to its container's start on a node without the
+    image (from the LAN registry), against starter R17's 5 minutes: 70 seconds on master, all of it the image's pull
+    ("Image size: 993884734 bytes", as the kubelet reported it, against the 2.7 GB the image takes unpacked), measured
+    with the pod's `.metadata.creationTimestamp` and `.status.containerStatuses[0].state.running.startedAt`.
 
 ## The integration runs' records
 
@@ -304,6 +440,10 @@ stays in S3 until the bucket expires it.
 - **M5 (!115, Nov 11 2026):** k8s I1 to I13 on x500, on the test issues GAM-255 and GAM-257; the tasks of k8s I3 and I4
   merged as !112 and !113; and !116, I9's two quick merges, !114 and !115. M5's RUNS.md, with its templates and logs,
   is in `local_state/factory-design/m5/`.
+  - I9: a retry of an earlier pipeline's `deploy-k8s` in GitLab ran as a rollback (k8s D9, R5).
+  - I12 made the starter crash at its start with `kubectl set env statefulset/starter FACTORY_STARTER_BACKEND=none`,
+    an unknown backend then (starter R12); that variable went with Compose (k8s D30) and no longer exists. What I12
+    showed is k8s O8's answer, above.
 - **The context repos (GAM-268, Nov 13 2026):** worker I12, recorded in its MR's description, in two parts, both on
   2.1.316: the loading in the implementing job's container, without an API call (the job's Bash has no OAuth token,
   since Claude Code keeps `CLAUDE_CODE_OAUTH_TOKEN` out of its tools' environment); the tool calls by Christian in the

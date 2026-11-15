@@ -1,5 +1,5 @@
 """The Linear adapter's client, its keyed posts and the cut (docs/specs/linear.md R24 to R27; A5's items that need no
-pass and no prompt, decision 13), over the fake Linear on httpx's mock transport (tests/factory_linear.py).
+pass and no prompt), over the fake Linear on httpx's mock transport (tests/factory_linear.py).
 
 Every test runs with every logger at DEBUG, and afterwards no log record holds the client secret, the Basic header, a
 token or a body that was posted (R1)."""
@@ -244,7 +244,7 @@ async def test_a_token_request_that_fails_fails_for_now(
     ids=['connect', 'read-timeout', '500', '503', '429', 'ratelimited-200', 'ratelimited-400', 'ratelimited-401'],
 )
 async def test_what_fails_for_now(fake: FakeLinear, client: LinearClient, failure: Failure, reason: str) -> None:
-    """R8, decision 7: no answer, a 5xx, a 429, and a GraphQL error whose code is RATELIMITED whatever the status; a
+    """R8: no answer, a 5xx, a 429, and a GraphQL error whose code is RATELIMITED whatever the status; a
     RATELIMITED 401 fetches no new token."""
     await client.graphql(VIEWER)
     fake.fail('Viewer', failure)
@@ -279,7 +279,7 @@ async def test_what_is_r26s_error(
     message: str,
     code: str | None,
 ) -> None:
-    """R26, decision 7: every other answer that isn't a success, with Linear's message and code, logged with the
+    """R26: every other answer that isn't a success, with Linear's message and code, logged with the
     operation's name."""
     fake.fail('Viewer', failure)
     with pytest.raises(LinearGraphQLError) as raised:
@@ -290,7 +290,7 @@ async def test_what_is_r26s_error(
 
 
 async def test_a_mutation_that_does_not_succeed_is_r26s_error(fake: FakeLinear, client: LinearClient) -> None:
-    """R26, decision 7: a mutation whose payload says `success: false`."""
+    """R26: a mutation whose payload says `success: false`."""
     fake.fail('CommentCreate', unsuccessful())
     with pytest.raises(LinearGraphQLError, match='commentCreate did not succeed'):
         await client.create_comment(str(post_id('comment:a')), ISSUE, BODY)
@@ -298,7 +298,7 @@ async def test_a_mutation_that_does_not_succeed_is_r26s_error(fake: FakeLinear, 
 
 
 def test_is_id_conflict() -> None:
-    """R25, decision 8: HTTP 200, and one error with the code INPUT_ERROR and the message `conflict on insert of`."""
+    """R25: HTTP 200, and one error with the code INPUT_ERROR and the message `conflict on insert of`."""
     found = conflict('Comment')
     assert found == {
         'message': 'conflict on insert of Comment',
@@ -326,7 +326,7 @@ def test_is_id_conflict() -> None:
 
 
 async def test_an_id_conflict_is_its_own_error(fake: FakeLinear, client: LinearClient) -> None:
-    """R25, decision 8: Linear's answer that the ID exists raises neither R8's error nor R26's, and creates nothing."""
+    """R25: Linear's answer that the ID exists raises neither R8's error nor R26's, and creates nothing."""
     item = str(post_id('comment:b'))
     await client.create_comment(item, ISSUE, BODY)
     with pytest.raises(LinearIdConflictError) as raised:
@@ -388,7 +388,7 @@ async def test_graphql_answers_a_named_query(fake: FakeLinear, client: LinearCli
 
 
 async def test_the_fake_refuses_an_id_that_is_not_v4(fake: FakeLinear, client: LinearClient) -> None:
-    """Decision 14: Linear asks for IDs in the v4 format; anything else is a GraphQL error, R26's."""
+    """R25: Linear asks for IDs in the v4 format; anything else is a GraphQL error, R26's."""
     for wrong in ('not-a-uuid', str(uuid5(NAMESPACE, 'comment:c')), str(uuid4()).upper()):
         with pytest.raises(LinearGraphQLError, match='Argument Validation Error'):
             await client.create_comment(wrong, ISSUE, BODY)
@@ -509,12 +509,12 @@ async def test_the_issue_state_type_read(fake: FakeLinear, client: LinearClient)
         await client.issue_state_type(ISSUE)
 
 
-# R18b, D22 (decision 6): the session's status, as read with the app's token on Nov 9 2026
+# R18b, D22: the session's status, as read with the app's token on Nov 9 2026
 SESSION_STATUS = 'query AgentSessionStatus($id: String!) { agentSession(id: $id) { status } }'
 
 
 async def test_the_session_status_read(fake: FakeLinear, client: LinearClient) -> None:
-    """R18b (decision 6): the named query, the session by its ID, the status string; an answer without a session or
+    """R18b: the named query, the session by its ID, the status string; an answer without a session or
     without a string status is R26's error; R8's errors fail for now, as for every read."""
     fake.session_statuses[SESSION] = 'pending'
     assert await client.session_status(SESSION) == 'pending'
@@ -790,7 +790,7 @@ async def test_another_key_goes_out_while_one_is_held(fake: FakeLinear, poster: 
 async def test_r8s_error_holds_nothing(
     fake: FakeLinear, poster: Poster, record: MemoryLinearRecord, failure: Failure
 ) -> None:
-    """R8, decision 11: an error that fails for now, RATELIMITED included, is raised with no hold and no record, so
+    """R8: an error that fails for now, RATELIMITED included, is raised with no hold and no record, so
     the next try goes out at once."""
     key = 'comment:job-12'
     fake.fail('CommentCreate', failure)
@@ -820,7 +820,7 @@ async def test_r8s_error_holds_nothing(
 async def test_r26s_error_is_not_the_ids_answer(
     fake: FakeLinear, poster: Poster, record: MemoryLinearRecord, failure: Failure
 ) -> None:
-    """R25, R26, decision 8: only both conditions on one error, at HTTP 200, count as posted; anything else is R26's
+    """R25, R26: only both conditions on one error, at HTTP 200, count as posted; anything else is R26's
     error, its key held and not recorded."""
     key = 'comment:job-13'
     fake.fail('CommentCreate', failure)
@@ -869,7 +869,7 @@ async def test_an_ephemeral_line_has_no_key_no_id_and_no_record(
 async def test_the_poster_keeps_each_sessions_last_activity(
     fake: FakeLinear, poster: Poster, record: MemoryLinearRecord, clock: Clock
 ) -> None:
-    """R34, decision 10: the time each session last got an activity the poster sent, keyed or ephemeral; not for a
+    """R34: the time each session last got an activity the poster sent, keyed or ephemeral; not for a
     comment, an MR link, a held or recorded key, a failure, or Linear's answer that the ID exists. In memory only."""
     assert poster.last_activity(SESSION) is None
     await poster.comment('comment:job-20', SESSION, ISSUE, BODY)

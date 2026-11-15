@@ -790,7 +790,7 @@ async def test_r11_to_r20_table(world: World, case: Case) -> None:
     ],
 )
 def test_d21_is_stop(fields: dict[str, Any], expected: bool) -> None:
-    """R16, D21 (decision 3): the signal, or a body that starts with `/stop` followed by white space or the end;
+    """R16, D21: the signal, or a body that starts with `/stop` followed by white space or the end;
     anchored, case-sensitive, nothing stripped."""
     assert is_stop(prompt_row(SESSION, **fields)) is expected
 

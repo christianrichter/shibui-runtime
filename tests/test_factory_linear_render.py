@@ -121,7 +121,7 @@ def test_each_row_of_the_mapping(template: str) -> None:
 
 
 def test_a_job_without_a_template_takes_the_any_other_row() -> None:
-    """R29, decision 5: a job whose template is null takes the "any other" row."""
+    """R29: a job whose template is null takes the "any other" row."""
     job = job_view('x', result={'answer': 'heron'}, id=str(JOB)) | {'template': None}
     assert comment(task('done'), task('done', jobs=[job]).jobs[0]) == (
         f'**untemplated** job 0b1c2d3e, task 7a5c0e1f\n\n{ROWS["other"]}'
@@ -162,7 +162,7 @@ def test_the_rows_lists_and_their_fields() -> None:
 
 
 def test_empty_and_absent_fields_are_left_out() -> None:
-    """R29, decision 6: an implement without an MR, checks, handoff or questions is its first line alone."""
+    """R29: an implement without an MR, checks, handoff or questions is its first line alone."""
     empty = {'branch': '', 'head': '', 'mr_url': '', 'mr_title': '', 'mr_description': '', 'checks': [], 'handoff': ''}
     view = task('done', jobs=[job_view('implement', result=empty | {'proposals': [], 'questions': []}, id=str(JOB))])
     assert comment(view, view.jobs[0]) == HEAD.format(template='implement')
@@ -351,7 +351,7 @@ def test_each_end() -> None:
 
 
 def test_done_summary_is_the_newest_applied_complete() -> None:
-    """R29, decision 4: the summary of the newest `complete` with the verdict `ok`."""
+    """R29: the summary of the newest `complete` with the verdict `ok`."""
 
     def decisions(*items: dict[str, Any]) -> list[DecisionDetail]:
         return [DecisionDetail.model_validate(item) for item in items]
@@ -440,7 +440,7 @@ async def test_the_issue_move_from_each_state_type(mover: tuple[FakeLinear, Post
 async def test_a_team_without_a_started_state_or_no_issue_is_held_and_tried_after_5_minutes(
     mover: tuple[FakeLinear, Poster, Clock],
 ) -> None:
-    """R26 (decision 7): no started state to move to, or an issue Linear doesn't give, is R26's error: held for 5
+    """R26: no started state to move to, or an issue Linear doesn't give, is R26's error: held for 5
     minutes, its key unrecorded, never given up; once the team has one, the move goes out."""
     fake, poster, clock = mover
     fake.teams['team-2'] = [s for s in TEAM_STATES if s['type'] != 'started']

@@ -283,7 +283,7 @@ async def test_seen_seq_held_while_the_next_post_goes_out(world: World) -> None:
 
 
 async def test_options_left_for_later_when_the_question_fails(world: World) -> None:
-    """R28 item 4, decision 2: the options require their question's text; while it is held, they are left for later
+    """R28 item 4: the options require their question's text; while it is held, they are left for later
     too, and never sent alone."""
     worker = await world.started()
     shape = finished(job_view('shape'))
@@ -504,7 +504,7 @@ async def test_the_end_a_pass_posts_after_a_stop(world: World) -> None:
 
 @pytest.mark.parametrize('before', [-1, 3])
 async def test_the_r18a_reset_survives_a_pass_that_read_the_timeline_before_it(world: World, before: int) -> None:
-    """Decision 9, R18a, R30: a prompt handled at a checkpoint of the turn, after the pass read the timeline."""
+    """R18a, R30: a prompt handled at a checkpoint of the turn, after the pass read the timeline."""
     worker = await world.started()
     question = message_view('question', START, text='Which name?')
     task_id = world.task('waiting', seen=before, messages=[question], status_seq=4)

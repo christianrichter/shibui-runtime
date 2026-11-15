@@ -1,4 +1,4 @@
-"""A released prompt closes its session again (docs/specs/linear.md R18b, D22, decision 13; A3's R18b cases, A1's
+"""A released prompt closes its session again (docs/specs/linear.md R18b, D22; A3's R18b cases, A1's
 hand-off), over the World: the fake Linear, the fake API and the in-memory record, with the webhook's app in front of
 the worker, as `main.py` builds it.
 
@@ -6,7 +6,7 @@ Linear holds a reply written while a job runs (O5); the sweep stores it, and D5'
 `response`, releases it: Linear delivers it again as `prompted` and puts the session back to `pending`. R6's key drops
 that delivery, and the webhook hands its activity's ID to the worker, which checks it at the end of its round: with no
 `running` or `waiting` task in the session and the session `pending`, one `response` closes it again, R18a's ended
-text, or R16's "Nothing is running here." for a released stop (decision 13), keyed `released:<activity id>`."""
+text, or R16's "Nothing is running here." for a released stop (D22), keyed `released:<activity id>`."""
 
 from __future__ import annotations
 
@@ -142,7 +142,7 @@ async def test_a_released_reply_closes_its_session_once(hooked: Hooked) -> None:
 
 
 async def test_a_released_stop_gets_nothing_is_running(hooked: Hooked) -> None:
-    """R18b, decision 13: a `/stop` typed while a job runs, stored by the sweep, cancels the task, and the pass posts
+    """R18b, D22: a `/stop` typed while a job runs, stored by the sweep, cancels the task, and the pass posts
     the end; the same activity delivered again with the session `pending` gets one `response`, R16's "Nothing is
     running here.", keyed `released:<id>`. A third delivery posts nothing."""
     w = hooked.world
@@ -376,7 +376,7 @@ async def test_an_unhandled_prompt_is_handled_as_any_other_and_the_id_goes(hooke
 async def test_a_bug_in_the_check_keeps_the_id(
     hooked: Hooked, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """R18b, R8 (decision 7): a bug's exception in the check is logged with its traceback and keeps the ID; the next
+    """R18b, R8: a bug's exception in the check is logged with its traceback and keeps the ID; the next
     tick posts."""
     w = hooked.world
     _, reply = await a_held_reply_and_the_end(hooked)
