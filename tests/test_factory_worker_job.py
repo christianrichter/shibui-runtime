@@ -1,4 +1,5 @@
-"""The worker end to end, with a stubbed broker, S3, git and `claude` (worker A2 to A7, A17)."""
+"""The worker end to end, with a stubbed broker, S3, git and `claude` (worker A2 to A7, A17), the cancel (A10, R30)
+and a job without credentials (A12, R32)."""
 
 from __future__ import annotations
 
@@ -30,12 +31,17 @@ from shibui_runtime.factory.worker.process import Control
 from tests.factory_fakes import ENV
 from tests.factory_fakes import FIXTURES
 from tests.factory_fakes import LONG_TOKEN
+from tests.factory_fakes import NOW
+from tests.factory_fakes import SHA
+from tests.factory_fakes import SHARED
+from tests.factory_fakes import WORKSPACE_TEXT
 from tests.factory_fakes import FakeBroker
 from tests.factory_fakes import FakeDelivery
 from tests.factory_fakes import FakeRunner
 from tests.factory_fakes import FakeS3
 from tests.factory_fakes import config
 from tests.factory_fakes import ended
+from tests.factory_fakes import final
 from tests.factory_fakes import init_event
 from tests.factory_fakes import job_spec
 from tests.factory_fakes import kill_if_alive
@@ -43,8 +49,11 @@ from tests.factory_fakes import paths
 from tests.factory_fakes import project_dir
 from tests.factory_fakes import recorded
 from tests.factory_fakes import result_event
+from tests.factory_fakes import run
 from tests.factory_fakes import scenario_env
-from tests.factory_fakes import stub_claude
+from tests.factory_fakes import success
+from tests.factory_fakes import until
+from tests.factory_fakes import workspace_spec
 
 # I1's session and result schema (worker I1, Nov 2 2026): the stream fixture is that run's stream.jsonl
 FIXTURE_SESSION = UUID('b79457d3-be3d-4000-aa98-0d919afe3669')
@@ -57,57 +66,6 @@ I1_RESULT_SCHEMA = {
     'required': ['heading', 'code_word'],
     'additionalProperties': False,
 }
-
-
-async def run(
-    tmp_path: Path,
-    spec: dict[str, Any] | bytes,
-    *,
-    lines: list[Any] | None = None,
-    broker: FakeBroker | None = None,
-    s3: FakeS3 | None = None,
-    runner: FakeRunner | None = None,
-    catalog: dict[str, Any] | None = None,
-    write_transcript: bool = True,
-    cfg: Any = None,
-    **scenario: Any,
-) -> tuple[int, FakeBroker, FakeS3, FakeRunner]:
-    """One worker run on `spec`; the stub claude prints `lines` and does what `scenario` says (factory_fakes.STUB)."""
-    body = spec if isinstance(spec, bytes) else json.dumps(spec).encode()
-    if broker is None:
-        broker = FakeBroker(body)
-    else:
-        broker.bodies.append(body)
-    s3 = s3 or FakeS3()
-    runner = runner or FakeRunner()
-    p = paths(tmp_path, catalog)
-    if write_transcript and isinstance(spec, dict):
-        session = spec['session']
-        own = session.get('session_id') or session.get('source_session_id')
-        scenario.setdefault('write_files', {str(project_dir(p, spec['repo']) / f'{own}.jsonl'): '{"type":"user"}\n'})
-    env = scenario_env(tmp_path, lines=lines or [], **scenario)
-    worker = Worker(
-        cfg or config(),
-        broker,
-        Storage(s3, 'shibui-factory-test', retry_pause_s=0),
-        claude_version='2.1.316',
-        runner=runner,  # type: ignore[arg-type]
-        paths=p,
-        claude_bin=str(stub_claude(tmp_path)),
-        env=env,
-    )
-    code = await worker.run()
-    return code, broker, s3, runner
-
-
-def success(session_id: object) -> list[Any]:
-    return [init_event(session_id), result_event(session_id)]
-
-
-def final(broker: FakeBroker) -> Any:
-    finals = [m for m in broker.results if m.type in ('finished', 'failed')]
-    assert len(finals) == 1, 'exactly one final message (contracts R12)'
-    return finals[0]
 
 
 # --- A2: a recorded stream gives the expected events and result message ---
@@ -909,6 +867,31 @@ async def test_a_resume_restores_the_redacted_session(tmp_path: Path, monkeypatc
     assert restored == ['token ***\n']
 
 
+ALL_TOKENS = 'gh-secret gl-secret oauth-secret'  # config()'s tokens
+
+
+@pytest.mark.parametrize('name', ARTIFACTS)
+async def test_each_artifact_is_uploaded_without_a_token(tmp_path: Path, name: str) -> None:
+    """R19, R20, D33: each artifact's source holds the three tokens (the prompt, the worker's name in context.json, the
+    result event, stderr, a stdout line); the result in `finished` keeps them (D33, D34)."""
+    spec = job_spec(prompt=f'The prompt, with {ALL_TOKENS}.')
+    sid = spec['session']['session_id']
+    result = result_event(sid, structured_output={'code_word': ALL_TOKENS}, result=f'Done, {ALL_TOKENS}.')
+    code, broker, s3, _ = await run(
+        tmp_path,
+        spec,
+        lines=[init_event(sid), f'not json, with {ALL_TOKENS}', result],
+        stderr=f'a warning with {ALL_TOKENS}\n',
+        cfg=config(worker_name=f'worker {ALL_TOKENS}'),
+    )
+    assert code == EXIT_FINISHED
+    body = s3.objects[c.artifact_key(UUID(spec['task_id']), UUID(spec['job_id']), name)]
+    assert b'***' in body
+    assert not [secret for secret in SECRETS if secret in body]
+    if name == 'result.json':
+        assert final(broker).result == {'code_word': ALL_TOKENS}
+
+
 async def test_the_prompt_from_prompt_key(tmp_path: Path) -> None:
     """R11."""
     s3 = FakeS3({'artifacts/t/j/prompt.md': b'the prompt from S3'})
@@ -965,7 +948,7 @@ async def test_anthropic_api_key_does_not_reach_claude(tmp_path: Path, monkeypat
     def with_key(path: Path, **scenario: Any) -> dict[str, str]:
         return {**original(path, **scenario), 'ANTHROPIC_API_KEY': 'sk-x', 'AWS_SECRET_ACCESS_KEY': 'aws-x'}
 
-    monkeypatch.setattr(f'{__name__}.scenario_env', with_key)
+    monkeypatch.setattr('tests.factory_fakes.scenario_env', with_key)
     code, _, _, _ = await run(tmp_path, spec, lines=success(sid))
     assert code == EXIT_FINISHED
     env = recorded(tmp_path)['env']
@@ -983,7 +966,7 @@ async def test_setup_commands_run_without_the_workers_credentials(
     def with_credentials(path: Path, **scenario: Any) -> dict[str, str]:
         return {**original(path, **scenario), 'AWS_SECRET_ACCESS_KEY': 'aws-x', 'ANTHROPIC_API_KEY': 'sk-x'}
 
-    monkeypatch.setattr(f'{__name__}.scenario_env', with_credentials)
+    monkeypatch.setattr('tests.factory_fakes.scenario_env', with_credentials)
     runner = FakeRunner()
     code, _, _, _ = await run(tmp_path, spec, runner=runner, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
@@ -1008,8 +991,7 @@ async def test_setup_commands_run_without_the_oauth_token(tmp_path: Path, creden
     runner = FakeRunner()
     code, _, _, _ = await run(tmp_path, spec, runner=runner, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
-    guard = ['git', 'config', '--global', '--list']  # R32's guard runs in the worker's own environment, as before
-    commands = [(args, env) for args, env in zip(runner.commands(), runner.envs, strict=True) if args != guard]
+    commands = list(zip(runner.commands(), runner.envs, strict=True))
     assert ['make', 'init'] in [args for args, _ in commands]
     for args, env in commands:
         assert env is not None, args
@@ -1070,3 +1052,148 @@ async def test_a_crash_in_the_job_still_sends_one_failed(tmp_path: Path, monkeyp
     assert code == EXIT_FAILED
     assert final(broker).reason == 'claude_error'
     assert 'a bug' in final(broker).detail
+
+
+# --- A10: the cancel (R30) ---
+
+
+def status(task_id: str | UUID, state: c.TaskState, seq: int = 3) -> c.TaskStatus:
+    return c.TaskStatus(task_id=UUID(str(task_id)), seq=seq, sent_at=NOW, state=state)
+
+
+async def test_the_status_queue_is_bound_before_started(tmp_path: Path) -> None:
+    spec = job_spec()
+    broker = FakeBroker()
+    code, broker, _, _ = await run(tmp_path, spec, broker=broker, lines=success(spec['session']['session_id']))
+    assert code == EXIT_FINISHED
+    assert broker.log.index('watch') < broker.log.index('confirmed started')
+    assert [task for task, _ in broker.watchers] == [UUID(spec['task_id'])]
+
+
+async def test_a_watch_that_fails_leaves_the_job_running(tmp_path: Path) -> None:
+    """R30: a failure to declare or bind is logged, and the job runs to its end, as one whose cancel was missed."""
+    spec = job_spec()
+    broker = FakeBroker()
+    broker.watch_fails = True
+    code, broker, _, _ = await run(tmp_path, spec, broker=broker, lines=success(spec['session']['session_id']))
+    assert code == EXIT_FINISHED
+    assert broker.log[:3] == ['get', 'watch failed', 'confirmed started']
+
+
+async def test_a_cancel_during_the_setup_kills_it_and_claude_never_starts(tmp_path: Path) -> None:
+    spec = job_spec()
+    broker = FakeBroker()
+    runner = FakeRunner()
+    runner.make_delay_s = 30
+    started = time.monotonic()
+    worker = asyncio.create_task(run(tmp_path, spec, broker=broker, runner=runner, lines=success('x')))
+    await until(lambda: ['make', 'init'] in runner.commands())
+    broker.deliver_status(status(spec['task_id'], 'cancelled'))
+    code, broker, s3, _ = await worker
+    assert time.monotonic() - started < 10
+    assert code == EXIT_FAILED
+    failed = final(broker)
+    assert (failed.reason, failed.session_id) == ('cancelled', None)
+    assert 'during the preparation' in failed.detail
+    assert not (tmp_path / 'record.json').exists()  # claude never started
+    assert c.artifact_key(UUID(spec['task_id']), UUID(spec['job_id']), 'context.json') in s3.objects
+
+
+async def test_a_cancel_during_the_run_stops_it_as_at_the_limit(tmp_path: Path) -> None:
+    spec = job_spec(limits={'timeout_s': 60})
+    session = spec['session']['session_id']
+    broker = FakeBroker()
+    started = time.monotonic()
+    worker = asyncio.create_task(
+        run(
+            tmp_path,
+            spec,
+            broker=broker,
+            lines=[init_event(session)],
+            sleep_s=30,
+            on_stop=[result_event(session, 'error_during_execution')],
+            stop_exit_code=0,
+        )
+    )
+    await until(lambda: (tmp_path / 'record.json').exists())
+    await asyncio.sleep(0.2)
+    broker.deliver_status(status(spec['task_id'], 'cancelled'))
+    code, broker, s3, _ = await worker
+    assert time.monotonic() - started < 15
+    assert code == EXIT_FAILED
+    failed = final(broker)
+    assert failed.reason == 'cancelled'
+    assert "stopped on the task's cancel" in failed.detail
+    assert failed.session_id == UUID(session)  # its transcript was written and uploaded
+    assert c.session_key(UUID(session)) in s3.objects
+    signals = (tmp_path / 'record.json.signals').read_text().split()
+    assert signals[0] == '2'  # SIGINT first (R18)
+
+
+async def test_a_success_before_the_stop_stays_finished(tmp_path: Path) -> None:
+    spec = job_spec()
+    session = spec['session']['session_id']
+    broker = FakeBroker()
+    worker = asyncio.create_task(run(tmp_path, spec, broker=broker, lines=success(session), sleep_s=30))
+    await until(lambda: (tmp_path / 'record.json').exists())
+    await asyncio.sleep(0.3)
+    broker.deliver_status(status(spec['task_id'], 'cancelled'))
+    code, broker, _, _ = await worker
+    assert code == EXIT_FINISHED
+    assert isinstance(final(broker), c.JobFinished)
+
+
+async def test_other_states_and_invalid_events_change_nothing(tmp_path: Path) -> None:
+    spec = job_spec()
+    session = spec['session']['session_id']
+    broker = FakeBroker()
+    worker = asyncio.create_task(run(tmp_path, spec, broker=broker, lines=[init_event(session)], sleep_s=1.5))
+    await until(lambda: (tmp_path / 'record.json').exists())
+    broker.deliver_status(status(spec['task_id'], 'running'))
+    broker.deliver_status(status(spec['task_id'], 'waiting'))
+    broker.deliver_status(status(uuid4(), 'cancelled'))  # another task's
+    broker.deliver_status(b'{"kind": "task_status", "state": "cancelled"}')  # doesn't validate
+    broker.deliver_status(b'not json')
+    code, broker, _, _ = await worker
+    failed = final(broker)
+    assert (code, failed.reason) == (EXIT_FAILED, 'claude_error')  # no result event: not a cancel
+    assert not (tmp_path / 'record.json.signals').exists()
+
+
+# --- A12: a job without credentials (R32) ---
+
+
+async def test_a_job_without_credentials(tmp_path: Path) -> None:
+    """A12, R32, R9, D32."""
+    spec = workspace_spec(tools={'credentials': False})
+    runner = FakeRunner(files={f'{SHA}:rules/SHARED.md': SHARED})
+    code, _, s3, runner = await run(tmp_path, spec, runner=runner, lines=success(spec['session']['session_id']))
+    assert code == EXIT_FINISHED
+    # A12, R31: the workspace file as with the credentials, the factory's file and then the shared text
+    assert (tmp_path / 'work' / 'shibui' / 'CLAUDE.md').read_text() == WORKSPACE_TEXT.rstrip() + '\n\n' + SHARED
+    commands = runner.commands()
+    show = commands.index(['git', 'show', f'{SHA}:rules/SHARED.md'])
+    assert commands.index(['make', 'init']) == show + 1
+    for args, env in zip(runner.commands(), runner.envs, strict=True):
+        assert env is not None
+        if args == ['make', 'init']:
+            assert 'GITHUB_TOKEN' not in env
+            assert 'GITLAB_TOKEN' not in env
+        else:  # R9: every git command of the setup gets both tokens
+            assert (env['GITHUB_TOKEN'], env['GITLAB_TOKEN']) == (ENV['GITHUB_TOKEN'], ENV['GITLAB_TOKEN'])
+        assert 'CLAUDE_CODE_OAUTH_TOKEN' not in env  # D18: no setup command, R31's clone and `git show` included
+    claude_env = json.loads((tmp_path / 'record.json').read_text())['env']
+    assert 'GITHUB_TOKEN' not in claude_env
+    assert 'GITLAB_TOKEN' not in claude_env
+    assert claude_env['CLAUDE_CODE_OAUTH_TOKEN'] == ENV['CLAUDE_CODE_OAUTH_TOKEN']  # R15
+    context = json.loads(s3.objects[c.artifact_key(UUID(spec['task_id']), UUID(spec['job_id']), 'context.json')])
+    assert context['credentials'] is False
+
+
+async def test_by_default_the_tokens_stay(tmp_path: Path) -> None:
+    """A12, R32."""
+    spec = job_spec()
+    code, _, _, _ = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
+    assert code == EXIT_FINISHED
+    claude_env = json.loads((tmp_path / 'record.json').read_text())['env']
+    assert (claude_env['GITHUB_TOKEN'], claude_env['GITLAB_TOKEN']) == (ENV['GITHUB_TOKEN'], ENV['GITLAB_TOKEN'])

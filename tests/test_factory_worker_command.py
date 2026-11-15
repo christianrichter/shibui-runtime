@@ -7,12 +7,12 @@ from uuid import uuid4
 
 import pytest
 
-from shibui_runtime.factory.worker.command import NO_HOOKS_SETTINGS
 from shibui_runtime.factory.worker.command import build_command
 from shibui_runtime.factory.worker.command import expected_session_id
 from shibui_runtime.factory.worker.command import flag_settings
 from shibui_runtime.factory.worker.command import select_mcp_servers
 from shibui_runtime.factory.worker.repo import SetupError
+from tests.factory_fakes import NO_HOOKS_SETTINGS
 from tests.factory_fakes import RESULT_SCHEMA
 from tests.factory_fakes import make_job
 

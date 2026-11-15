@@ -14,14 +14,12 @@ from shibui_runtime.factory.worker.repo import SetupError
 # The image's catalog of MCP servers a job may name (D15, R23).
 MCP_CATALOG = Path('/home/richter/factory/mcp-servers.json')
 
-# Keeps the repo's hooks from running, SessionEnd included, while its CLAUDE.md still loads (D14; O7, checked by I8
-# and I9 on 2.1.316): the flag settings win over the project's.
-NO_HOOKS_SETTINGS = json.dumps({'disableAllHooks': True})
-
 
 def flag_settings(job: ClaudeJob, context_dirs: Sequence[Path] = ()) -> str:
-    """The `--settings` value (R14): no hooks, and the job's effort as CLAUDE_CODE_EFFORT_LEVEL (D16). The image's
-    settings set that variable to max, and it outranks `--effort` and the process's environment; the flag settings'
+    """The `--settings` value (R14): no hooks, and the job's effort as CLAUDE_CODE_EFFORT_LEVEL (D16).
+    `disableAllHooks` keeps the repo's hooks from running, SessionEnd included, while its CLAUDE.md still loads: the
+    flag settings win over the project's (D14; O7, checked by I8 and I9 on 2.1.316). The image's settings set
+    CLAUDE_CODE_EFFORT_LEVEL to max, and it outranks `--effort` and the process's environment; the flag settings'
     `env` outranks theirs (2.1.316, checked in the MR's review, Nov 2 2026). With context repos (R33, D30), their
     directories as `additionalDirectories`, which grants reading them and loads none of their configuration, and a
     deny rule against edits under each (`//` makes the path absolute)."""

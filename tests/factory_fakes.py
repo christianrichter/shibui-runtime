@@ -1,4 +1,6 @@
-"""Stand-ins for RabbitMQ, S3, git and `claude` in the factory worker's tests (worker A1 to A9): no network."""
+"""Stand-ins for RabbitMQ, S3, git and `claude` in the factory worker's tests (worker A1 to A18): no network. Also the
+helpers the worker's test modules share: one worker run (`run`), real git in a temporary repo, repos.toml read apart
+from the loader, a job spec with `workspace`."""
 
 from __future__ import annotations
 
@@ -9,8 +11,10 @@ import json
 import os
 import signal
 import stat
+import subprocess
 import sys
 import time
+import tomllib
 from collections.abc import Callable
 from collections.abc import Mapping
 from collections.abc import Sequence
@@ -26,9 +30,13 @@ from pydantic import BaseModel
 
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.proc import CmdResult
+from shibui_runtime.factory.proc import Runner
+from shibui_runtime.factory.redact import Redactor
+from shibui_runtime.factory.storage import Storage
 from shibui_runtime.factory.worker.broker import PublishFailedError
 from shibui_runtime.factory.worker.config import Config
 from shibui_runtime.factory.worker.job import Paths
+from shibui_runtime.factory.worker.job import Worker
 
 NOW = datetime(2026, 11, 2, 9, 0, tzinfo=UTC)
 COMMIT = '3e1f2a9c0d4b5e6f708192a3b4c5d6e7f8091a2b'
@@ -42,6 +50,9 @@ FIXTURES = Path(__file__).parent / 'fixtures' / 'factory'
 WORKSPACE_TEXT = "# The factory's workspace\n\nA fresh clone, in a container.\n"  # the image's file, in the tests
 # long enough that a cut through it leaves a recognisable part (R19's redaction before the cut)
 LONG_TOKEN = 'glpat-ABCDEFGHIJKLMNOP'  # noqa: S105 (a fake)
+NO_SECRETS = Redactor(())  # for the calls whose test isn't about the redaction
+# R14's `--settings` value of a job without effort and without context repos (D14)
+NO_HOOKS_SETTINGS = json.dumps({'disableAllHooks': True})
 
 
 def job_spec(**overrides: Any) -> dict[str, Any]:
@@ -433,3 +444,125 @@ def paths(tmp_path: Path, catalog: Mapping[str, Any] | None = None) -> Paths:
 
 def project_dir(p: Paths, repo: str = 'runtime') -> Path:
     return p.claude_home / 'projects' / c.project_dir_name(str(p.work_root / repo))
+
+
+async def until(check: Any, within_s: float = 10.0) -> None:
+    deadline = time.monotonic() + within_s
+    while not check():
+        assert time.monotonic() < deadline, 'timed out waiting'
+        await asyncio.sleep(0.02)
+
+
+# --- one worker run ---
+
+
+async def run(
+    tmp_path: Path,
+    spec: dict[str, Any] | bytes,
+    *,
+    lines: list[Any] | None = None,
+    broker: FakeBroker | None = None,
+    s3: FakeS3 | None = None,
+    runner: FakeRunner | None = None,
+    catalog: dict[str, Any] | None = None,
+    write_transcript: bool = True,
+    cfg: Any = None,
+    **scenario: Any,
+) -> tuple[int, FakeBroker, FakeS3, FakeRunner]:
+    """One worker run on `spec`; the stub claude prints `lines` and does what `scenario` says (STUB)."""
+    body = spec if isinstance(spec, bytes) else json.dumps(spec).encode()
+    if broker is None:
+        broker = FakeBroker(body)
+    else:
+        broker.bodies.append(body)
+    s3 = s3 or FakeS3()
+    runner = runner or FakeRunner()
+    p = paths(tmp_path, catalog)
+    if write_transcript and isinstance(spec, dict):
+        session = spec['session']
+        own = session.get('session_id') or session.get('source_session_id')
+        scenario.setdefault('write_files', {str(project_dir(p, spec['repo']) / f'{own}.jsonl'): '{"type":"user"}\n'})
+    env = scenario_env(tmp_path, lines=lines or [], **scenario)
+    worker = Worker(
+        cfg or config(),
+        broker,
+        Storage(s3, 'shibui-factory-test', retry_pause_s=0),
+        claude_version='2.1.316',
+        runner=runner,  # type: ignore[arg-type]
+        paths=p,
+        claude_bin=str(stub_claude(tmp_path)),
+        env=env,
+    )
+    code = await worker.run()
+    return code, broker, s3, runner
+
+
+def success(session_id: object) -> list[Any]:
+    return [init_event(session_id), result_event(session_id)]
+
+
+def final(broker: FakeBroker) -> Any:
+    finals = [m for m in broker.results if m.type in ('finished', 'failed')]
+    assert len(finals) == 1, 'exactly one final message (contracts R12)'
+    return finals[0]
+
+
+# --- the workspace rules (worker R31) ---
+
+SHA = 'a' * 40
+SHARED = '# Shared rules\n\nShowcase queries: $5-10B.\n'
+
+
+def workspace_spec(**overrides: Any) -> dict[str, Any]:
+    return job_spec(workspace={'commit': SHA, 'path': 'rules/SHARED.md'}, **overrides)
+
+
+# --- real git, and repos.toml ---
+
+REPOS_TOML = Path(__file__).resolve().parents[1] / 'src' / 'shibui_runtime' / 'factory' / 'repos.toml'
+TOKENS = {'GITHUB_TOKEN': 'gh-token-1', 'GITLAB_TOKEN': 'gl-token-2'}  # fakes
+
+GIT_ENV = {
+    'GIT_AUTHOR_NAME': 't',
+    'GIT_AUTHOR_EMAIL': 't@example.com',
+    'GIT_COMMITTER_NAME': 't',
+    'GIT_COMMITTER_EMAIL': 't@example.com',
+    'GIT_CONFIG_GLOBAL': '/dev/null',
+    'GIT_CONFIG_NOSYSTEM': '1',
+    'HOME': '/nonexistent',
+    'PATH': '/usr/bin:/bin:/usr/local/bin',
+}
+
+
+def repo_tables() -> dict[str, dict[str, Any]]:
+    """The source tree's repos.toml, read apart from the loader: its tables by repo name, in the file's order."""
+    return tomllib.loads(REPOS_TOML.read_text())['repos']
+
+
+def git(cwd: Path, *args: str) -> str:
+    return subprocess.run(  # noqa: S603 (git from PATH, as the worker runs it)
+        ['git', *args],  # noqa: S607
+        cwd=cwd,
+        env=GIT_ENV,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+def commit(repo: Path, name: str) -> str:
+    (repo / name).write_text(name)
+    git(repo, 'add', name)
+    git(repo, 'commit', '-q', '-m', name)
+    return git(repo, 'rev-parse', 'HEAD')
+
+
+class GlobalGit(Runner):
+    """Real git whose global config is the temporary file `config`, whatever environment the caller passes."""
+
+    def __init__(self, config: Path) -> None:
+        self.config = config
+
+    async def __call__(self, args, *, cwd=None, env=None, timeout_s=60):  # type: ignore[no-untyped-def]
+        env = {**GIT_ENV, 'GIT_CONFIG_GLOBAL': str(self.config)}
+        return await super().__call__(args, cwd=cwd, env=env, timeout_s=timeout_s)

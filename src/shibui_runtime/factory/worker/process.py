@@ -18,6 +18,7 @@ from typing import Any
 
 from shibui_runtime.factory.proc import send_signal
 from shibui_runtime.factory.proc import wait_exit
+from shibui_runtime.factory.redact import Redactor
 from shibui_runtime.factory.worker.stream import OversizedLine
 from shibui_runtime.factory.worker.stream import read_lines
 
@@ -33,7 +34,6 @@ STDERR_SLACK = 1024 * 1024
 class RunResult:
     exit_code: int | None
     stopped_at_limit: bool  # R18: the worker stopped the run at limits.timeout_s
-    stopped_on_request: bool  # the stream asked for a stop (R17)
     stderr: bytes
     duration_s: float
     stopped_on_cancel: bool = False  # R30: the task was cancelled during the run
@@ -67,7 +67,7 @@ async def run_claude(
     timeout_s: float,
     grace_s: float,
     on_line: LineHandler,
-    secrets: tuple[str, ...] = (),
+    redactor: Redactor,
     cancel: asyncio.Event | None = None,
 ) -> RunResult:
     """Run the command until it exits.
@@ -80,7 +80,7 @@ async def run_claude(
       `grace_s` again; a process that left the group and holds a pipe is left behind.
 
     Claude Code runs in its own process group, so the SIGKILL also ends the tools it started. stderr keeps at least its
-    last STDERR_KEEP bytes (at most STDERR_SLACK more), the `secrets` redacted before each cut (R19).
+    last STDERR_KEEP bytes (at most STDERR_SLACK more), the `redactor`'s secrets redacted before each cut (R19).
     """
     started = time.monotonic()
     proc = await asyncio.create_subprocess_exec(
@@ -112,9 +112,7 @@ async def run_claude(
             if len(stderr) > STDERR_KEEP + STDERR_SLACK:
                 # R19: redacted before the cut, since a token cut in two no longer matches; a token still arriving
                 # sits at the end, far from the cut
-                for secret in secrets:
-                    if secret:
-                        stderr[:] = stderr.replace(secret.encode(), b'***')
+                stderr[:] = redactor.bytes(bytes(stderr))
                 del stderr[: max(0, len(stderr) - STDERR_KEEP)]
 
     async def read_stdout() -> None:
@@ -179,7 +177,6 @@ async def run_claude(
     return RunResult(
         exit_code=exit_code,
         stopped_at_limit=stopped_at_limit,
-        stopped_on_request=control.stop_requested.is_set(),
         stopped_on_cancel=stopped_on_cancel,
         stderr=bytes(stderr),
         duration_s=time.monotonic() - started,

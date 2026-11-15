@@ -1,16 +1,15 @@
-"""Worker A8 (the ref, against real git), A9 (the partial clone and its `local_state/`, R9, D24), A14 (the context
-lists' loader, R33, D30), A15 (the MCP server lists, R34, D31), A16 (git's credential helpers, R4, D32), R10 (no
-workspace rules)."""
+"""Worker A8 (the ref, against real git), A9 (the clone and its `local_state/`, R9, D24), A12 (the diff of a
+clone without its remote, R9), A14 (the context lists' loader, R33, D30), A15 (the MCP server lists, R34, D31), A16
+(git's credential helpers, R4, D32), R10 (no workspace rules), D19 and R30 (the setup runner's process group)."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import subprocess
 import sys
 import time
-import tomllib
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -20,61 +19,43 @@ from shibui_runtime.factory import repos
 from shibui_runtime.factory.orchestrator.workspace import CREDENTIAL_HELPER
 from shibui_runtime.factory.proc import CmdResult
 from shibui_runtime.factory.proc import Runner
+from shibui_runtime.factory.redact import Redactor
 from shibui_runtime.factory.repos import REPO_CONTEXT
 from shibui_runtime.factory.repos import REPO_MCP_SERVERS
 from shibui_runtime.factory.repos import REPO_URLS
 from shibui_runtime.factory.repos import credential_helper
 from shibui_runtime.factory.repos import forge
 from shibui_runtime.factory.worker import repo as repo_module
+from shibui_runtime.factory.worker.job import EXIT_FAILED
+from shibui_runtime.factory.worker.job import EXIT_FINISHED
 from shibui_runtime.factory.worker.repo import SetupError
 from shibui_runtime.factory.worker.repo import check_no_workspace_rules
+from shibui_runtime.factory.worker.repo import clone_repo
 from shibui_runtime.factory.worker.repo import configure_git
 from shibui_runtime.factory.worker.repo import describe_failure
-from shibui_runtime.factory.worker.repo import prepare_repo
 from shibui_runtime.factory.worker.repo import resolve_ref
-from tests.factory_fakes import COMMIT
+from tests.factory_fakes import GIT_ENV
 from tests.factory_fakes import LONG_TOKEN
+from tests.factory_fakes import NO_SECRETS
+from tests.factory_fakes import SHA
+from tests.factory_fakes import SHARED
+from tests.factory_fakes import TOKENS
 from tests.factory_fakes import FakeRunner
+from tests.factory_fakes import GlobalGit
+from tests.factory_fakes import commit
+from tests.factory_fakes import config
 from tests.factory_fakes import ended
+from tests.factory_fakes import final
+from tests.factory_fakes import git
+from tests.factory_fakes import job_spec
 from tests.factory_fakes import kill_if_alive
+from tests.factory_fakes import repo_tables
+from tests.factory_fakes import run
+from tests.factory_fakes import success
+from tests.factory_fakes import until
+from tests.factory_fakes import workspace_spec
 
 ROOT = Path(__file__).resolve().parents[1]
-REPOS_TOML = ROOT / 'src' / 'shibui_runtime' / 'factory' / 'repos.toml'
-
-
-def repo_tables() -> dict[str, dict[str, Any]]:
-    """The source tree's repos.toml, read apart from the loader: its tables by repo name, in the file's order."""
-    return tomllib.loads(REPOS_TOML.read_text())['repos']
-
-
-GIT_ENV = {
-    'GIT_AUTHOR_NAME': 't',
-    'GIT_AUTHOR_EMAIL': 't@example.com',
-    'GIT_COMMITTER_NAME': 't',
-    'GIT_COMMITTER_EMAIL': 't@example.com',
-    'GIT_CONFIG_GLOBAL': '/dev/null',
-    'GIT_CONFIG_NOSYSTEM': '1',
-    'HOME': '/nonexistent',
-    'PATH': '/usr/bin:/bin:/usr/local/bin',
-}
-
-
-def git(cwd: Path, *args: str) -> str:
-    return subprocess.run(  # noqa: S603 (git from PATH, as the worker runs it)
-        ['git', *args],  # noqa: S607
-        cwd=cwd,
-        env=GIT_ENV,
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
-
-
-def commit(repo: Path, name: str) -> str:
-    (repo / name).write_text(name)
-    git(repo, 'add', name)
-    git(repo, 'commit', '-q', '-m', name)
-    return git(repo, 'rev-parse', 'HEAD')
 
 
 @pytest.fixture
@@ -99,17 +80,6 @@ def clone(tmp_path: Path) -> tuple[Path, dict[str, str]]:
 class GitRunner(Runner):
     async def __call__(self, args, *, cwd=None, env=None, timeout_s=60):  # type: ignore[no-untyped-def]
         return await super().__call__(args, cwd=cwd, env=GIT_ENV, timeout_s=timeout_s)
-
-
-class GlobalGit(Runner):
-    """Real git whose global config is the temporary file `config`, whatever environment the caller passes."""
-
-    def __init__(self, config: Path) -> None:
-        self.config = config
-
-    async def __call__(self, args, *, cwd=None, env=None, timeout_s=60):  # type: ignore[no-untyped-def]
-        env = {**GIT_ENV, 'GIT_CONFIG_GLOBAL': str(self.config)}
-        return await super().__call__(args, cwd=cwd, env=env, timeout_s=timeout_s)
 
 
 def git_global(config: Path, cwd: Path, *args: str, stdin: str = '', **env: str) -> subprocess.CompletedProcess[str]:
@@ -155,38 +125,16 @@ async def test_the_first_matching_candidate_wins() -> None:
     assert runner.commands()[0][:4] == ['git', 'rev-parse', '--verify', '--end-of-options']
 
 
-async def test_the_clone_is_partial_of_the_jobs_repo_only(tmp_path: Path) -> None:
-    """A9, R9; R33: gamble2sql has a context repo, and prepare_repo clones none."""
-    runner = FakeRunner()
-    work = tmp_path / 'work' / 'shibui'
-    assert await prepare_repo(runner, 'gamble2sql', 'master', work_root=work) == COMMIT
-    path = work / 'gamble2sql'
-    assert runner.calls == [
-        (['git', 'clone', '--filter=blob:none', '--no-checkout', REPO_URLS['gamble2sql'], str(path)], None),
-        (['git', 'rev-parse', '--verify', '--end-of-options', 'origin/master^{commit}'], path),
-        (['git', 'checkout', '--detach', COMMIT], path),
-        (['make', 'init'], path),
-    ]
-
-
 def test_the_repo_map_is_repos_toml_in_order() -> None:
     """R9, D29."""
     assert list(REPO_URLS.items()) == [(name, table['url']) for name, table in repo_tables().items()]
 
 
-def test_the_context_lists_are_those_decided() -> None:
-    """R33, D30: the shipped repos.toml."""
+def test_the_context_lists_are_repos_toml_in_order() -> None:
+    """R33, D29, D30."""
     assert list(REPO_CONTEXT.items()) == [
-        ('shibuihq', ('gamble', 'gamble2sql', 'runtime')),
-        ('gamble', ('gamble2sql',)),
-        ('gamble2sql', ('gamble',)),
-        ('runtime', ()),
-        ('gamble-infra', ('gamble2sql', 'runtime', 'caddy-jsonrpc-matcher')),
-        ('shibui-workflow', ('shibuihq',)),
-        ('steve-screener', ('gamble',)),
-        ('caddy-jsonrpc-matcher', ()),
+        (name, tuple(table.get('context', []))) for name, table in repo_tables().items()
     ]
-    assert list(REPO_CONTEXT) == list(REPO_URLS)
 
 
 TWO_REPOS = """\
@@ -214,19 +162,11 @@ def test_the_loader_reads_the_mcp_server_lists() -> None:
     assert repos.load_repos(text)[2] == {'a': (), 'b': ('one', 'two')}
 
 
-def test_the_mcp_server_lists_are_those_decided() -> None:
-    """R34, D31: the shipped repos.toml."""
+def test_the_mcp_server_lists_are_repos_toml_in_order() -> None:
+    """R34, D29, D31."""
     assert list(REPO_MCP_SERVERS.items()) == [
-        ('shibuihq', ('shibui-finance',)),
-        ('gamble', ('shibui-finance',)),
-        ('gamble2sql', ('shibui-finance',)),
-        ('runtime', ()),
-        ('gamble-infra', ()),
-        ('shibui-workflow', ()),
-        ('steve-screener', ('shibui-finance',)),
-        ('caddy-jsonrpc-matcher', ()),
+        (name, tuple(table.get('mcp_servers', []))) for name, table in repo_tables().items()
     ]
-    assert list(REPO_MCP_SERVERS) == list(REPO_URLS)
 
 
 def test_every_mcp_server_of_repos_toml_is_in_the_catalog() -> None:
@@ -268,9 +208,11 @@ def test_the_image_build_clones_no_repo_and_reads_no_secret() -> None:
 
 
 async def test_an_unknown_repo_fails_before_any_command(tmp_path: Path) -> None:
-    runner = FakeRunner()
-    with pytest.raises(SetupError, match="unknown repo 'other'"):
-        await prepare_repo(runner, 'other', 'master', work_root=tmp_path)
+    """A9, R9."""
+    code, broker, _, runner = await run(tmp_path, job_spec(repo='other'), lines=success('x'))
+    failed = final(broker)
+    assert (code, failed.reason) == (EXIT_FAILED, 'setup')
+    assert "unknown repo 'other'" in failed.detail
     assert runner.calls == []
 
 
@@ -278,53 +220,20 @@ async def test_a_pre_clone_at_the_path_is_replaced(tmp_path: Path) -> None:
     """R9: a directory already at the repo path is replaced by a fresh clone."""
     old = tmp_path / 'runtime'
     (old / 'stale').mkdir(parents=True)
-    await prepare_repo(FakeRunner(), 'runtime', 'master', work_root=tmp_path)
+    await clone_repo(FakeRunner(), 'runtime', 'master', work_root=tmp_path, redactor=NO_SECRETS)
     assert not (old / 'stale').exists()
     assert (old / '.git').is_dir()
-
-
-async def test_the_clone_gets_an_empty_local_state_before_make_init(tmp_path: Path) -> None:
-    """R9, D24: the worker makes `local_state/` after the checkout, not as a setup command, before `make init`."""
-    runner = FakeRunner()
-    await prepare_repo(runner, 'runtime', 'master', work_root=tmp_path)
-    local_state = tmp_path / 'runtime' / 'local_state'
-    assert local_state.is_dir()
-    assert not local_state.is_symlink()
-    assert list(local_state.iterdir()) == []
-    assert runner.local_state_at_init == [True]
 
 
 async def test_an_existing_local_state_directory_is_kept(tmp_path: Path) -> None:
     """R9, D24: a directory the checkout brought stays as it is, with its contents."""
     runner = FakeRunner()
     runner.checkout_files = {'local_state/notes.txt': 'kept'}
-    await prepare_repo(runner, 'runtime', 'master', work_root=tmp_path)
-    assert (tmp_path / 'runtime' / 'local_state' / 'notes.txt').read_text() == 'kept'
+    spec = job_spec()
+    code, _, _, runner = await run(tmp_path, spec, runner=runner, lines=success(spec['session']['session_id']))
+    assert code == EXIT_FINISHED
+    assert (tmp_path / 'work' / 'shibui' / 'runtime' / 'local_state' / 'notes.txt').read_text() == 'kept'
     assert runner.local_state_at_init == [True]
-
-
-@pytest.mark.parametrize(
-    ('found', 'error'),
-    [('file', 'is not a directory'), ('symlink', 'is a symlink'), ('broken symlink', 'is a symlink')],
-)
-async def test_a_local_state_that_is_no_directory_fails_the_setup(tmp_path: Path, found: str, error: str) -> None:
-    """R9, D24: a file, a symlink to a directory (outside the clone) and a broken symlink each fail the setup before
-    `make init`, and the symlink's target stays as it was."""
-    outside = tmp_path / 'outside'
-    outside.mkdir()
-    runner = FakeRunner()
-    if found == 'file':
-        runner.checkout_files = {'local_state': 'a file'}
-    else:
-        runner.checkout_links = {'local_state': str(outside if found == 'symlink' else tmp_path / 'gone')}
-    with pytest.raises(SetupError, match=f'`local_state` in the clone {error}: the worker creates it as a directory'):
-        await prepare_repo(runner, 'runtime', 'master', work_root=tmp_path / 'work')
-    assert ['make', 'init'] not in runner.commands()
-    assert runner.local_state_at_init == []
-    local_state = tmp_path / 'work' / 'runtime' / 'local_state'
-    assert local_state.is_symlink() == (found != 'file')
-    assert list(outside.iterdir()) == []
-    assert not (tmp_path / 'gone').exists()
 
 
 def test_a_failing_mkdir_of_local_state_is_a_setup_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -340,28 +249,32 @@ def test_a_failing_mkdir_of_local_state_is_a_setup_failure(tmp_path: Path, monke
 
 @pytest.mark.parametrize('step', ['clone', 'checkout', 'make'])
 async def test_a_failing_step_is_a_setup_failure(tmp_path: Path, step: str) -> None:
+    """R9."""
     runner = FakeRunner()
     runner.failing.add(step)
-    with pytest.raises(SetupError, match='exited 1'):
-        await prepare_repo(runner, 'runtime', 'master', work_root=tmp_path)
+    code, broker, _, _ = await run(tmp_path, job_spec(), runner=runner, lines=success('x'))
+    failed = final(broker)
+    assert (code, failed.reason) == (EXIT_FAILED, 'setup')
+    assert 'exited 1' in failed.detail
+    assert not (tmp_path / 'record.json').exists()  # claude never started
 
 
 @pytest.mark.parametrize('name', ['CLAUDE.md', 'CLAUDE.local.md', '.claude/CLAUDE.md', '.claude/rules/words.md'])
-async def test_workspace_rules_above_the_repo_fail_the_setup(tmp_path: Path, name: str) -> None:
+def test_workspace_rules_above_the_repo_fail_the_setup(tmp_path: Path, name: str) -> None:
     """R10, D12: each file Claude Code loads from a directory above its working directory."""
     (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
     (tmp_path / name).write_text('workspace rules')
     with pytest.raises(SetupError, match='loads no workspace rules'):
-        await prepare_repo(FakeRunner(), 'runtime', 'master', work_root=tmp_path / 'work')
+        check_no_workspace_rules(tmp_path / 'work' / 'runtime')
     check_no_workspace_rules(Path('/nonexistent-root/work/shibui/runtime'))
 
 
-async def test_an_empty_rules_dir_above_the_repo_is_no_rule(tmp_path: Path) -> None:
+def test_an_empty_rules_dir_above_the_repo_is_no_rule(tmp_path: Path) -> None:
+    """R10."""
     (tmp_path / '.claude' / 'rules').mkdir(parents=True)
-    await prepare_repo(FakeRunner(), 'runtime', 'master', work_root=tmp_path / 'work')
+    check_no_workspace_rules(tmp_path / 'work' / 'runtime')
 
 
-TOKENS = {'GITHUB_TOKEN': 'gh-token-1', 'GITLAB_TOKEN': 'gl-token-2'}  # fakes
 # R4's entries, in its order, written out apart from the code
 R4_ENTRIES = [
     ('credential.helper', ''),
@@ -379,7 +292,7 @@ R4_ENTRIES = [
 async def test_configure_git_writes_the_helpers_in_order() -> None:
     """R4, D32, A16."""
     runner = FakeRunner()
-    await configure_git(runner, 'gh-secret', 'gl-secret')
+    await configure_git(runner, Redactor(('gh-secret', 'gl-secret')))
     assert runner.calls == [
         (['git', 'config', '--global', '--replace-all', key, value], None) for key, value in R4_ENTRIES
     ]
@@ -389,8 +302,8 @@ async def test_configure_git_writes_the_helpers_in_order() -> None:
 async def test_the_global_config_holds_no_token_against_real_git(tmp_path: Path) -> None:
     """R4, D32, A16."""
     config = tmp_path / 'gitconfig'
-    await configure_git(GlobalGit(config), *TOKENS.values())
-    await configure_git(GlobalGit(config), *TOKENS.values())
+    await configure_git(GlobalGit(config), Redactor(tuple(TOKENS.values())))
+    await configure_git(GlobalGit(config), Redactor(tuple(TOKENS.values())))
     listed = git_global(config, tmp_path, 'config', '--global', '--list')
     assert listed.returncode == 0, listed.stderr
     expected = []
@@ -412,7 +325,7 @@ SYSTEM_HELPER = '[credential]\n\thelper = "!f() { echo username=system; echo pas
 async def test_the_helpers_answer_from_the_environment(tmp_path: Path, host: str, username: str, variable: str) -> None:
     """R4, D32, A16."""
     config = tmp_path / 'gitconfig'
-    await configure_git(GlobalGit(config), *TOKENS.values())
+    await configure_git(GlobalGit(config), Redactor(tuple(TOKENS.values())))
     system_file = tmp_path / 'system-gitconfig'
     system_file.write_text(SYSTEM_HELPER)
     system = {'GIT_CONFIG_NOSYSTEM': '0', 'GIT_CONFIG_SYSTEM': str(system_file)}
@@ -437,7 +350,7 @@ async def test_the_helpers_answer_from_the_environment(tmp_path: Path, host: str
 async def test_git_remote_v_shows_no_token(tmp_path: Path) -> None:
     """R4, D32, A16: an https remote and an SSH-style one, the tokens in git's environment."""
     config = tmp_path / 'gitconfig'
-    await configure_git(GlobalGit(config), *TOKENS.values())
+    await configure_git(GlobalGit(config), Redactor(tuple(TOKENS.values())))
     repo = tmp_path / 'repo'
     repo.mkdir()
     git(repo, 'init', '-q')
@@ -530,11 +443,11 @@ async def test_the_runner_reads_output_larger_than_a_pipe_buffer() -> None:
 
 
 async def test_a_failing_git_config_names_no_token() -> None:
-    """R4, D32, R19, A16."""
+    """R4, D32, R19, A16; the OAuth token too, since the worker has one redactor (R19)."""
     runner = FakeRunner()
     runner.failing.add('config')
     with pytest.raises(SetupError) as error:
-        await configure_git(runner, 'gh-secret', 'gl-secret')
+        await configure_git(runner, config().redactor)
     message = str(error.value)
     assert (
         message
@@ -543,11 +456,115 @@ async def test_a_failing_git_config_names_no_token() -> None:
     assert 'gh-secret' not in message
     assert 'gl-secret' not in message
 
+    async def oauth_in_the_output(args: list[str], **_: object) -> CmdResult:
+        return CmdResult(1, '', 'config failed with oauth-secret in the output')
+
+    with pytest.raises(SetupError) as error:
+        await configure_git(oauth_in_the_output, config().redactor)  # type: ignore[arg-type]
+    message = str(error.value)
+    assert message.endswith(': config failed with *** in the output')
+    assert 'oauth-secret' not in message
+
 
 def test_a_secret_is_redacted_before_the_output_is_cut() -> None:
     """R19: the tail of the output starts inside the token; the cut part must not stay in clear."""
     token = LONG_TOKEN
     result = CmdResult(2, '', token + 'y' * 1990)
-    message = describe_failure(['make', 'init'], result, (token,))
+    message = describe_failure(['make', 'init'], result, Redactor((token,)))
     assert 'KLMNOP' not in message
     assert message.endswith('***' + 'y' * 1990)
+
+
+async def test_the_runner_kills_its_process_group_when_cancelled(tmp_path: Path) -> None:
+    """R30 with D19's runner: the setup command that runs is killed with what it started."""
+    pid_file = tmp_path / 'child.pid'
+    try:
+        task = asyncio.create_task(Runner()(['sh', '-c', f'sleep 30 & echo $! > {pid_file}; wait'], timeout_s=60))
+        await until(pid_file.exists)
+        await until(lambda: pid_file.read_text().strip() != '')
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert ended(int(pid_file.read_text()))
+    finally:
+        kill_if_alive(pid_file)
+
+
+async def test_a_full_clone_diffs_without_its_remote(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A12, R9, D9: R9's clone, its remote gone afterwards, diffs against an older commit."""
+    origin = tmp_path / 'origin'
+    origin.mkdir()
+    git(origin, 'init', '-q', '-b', 'master')
+    base = commit(origin, 'f.txt')
+    (origin / 'f.txt').write_text('changed')
+    git(origin, 'commit', '-q', '-am', 'change')
+    bare = tmp_path / 'origin.git'
+    git(tmp_path, 'clone', '-q', '--bare', str(origin), str(bare))
+
+    monkeypatch.setitem(REPO_URLS, 'runtime', f'file://{bare}')
+    clone, _ = await clone_repo(GitRunner(), 'runtime', 'master', work_root=tmp_path / 'work', redactor=NO_SECRETS)
+    bare.rename(tmp_path / 'gone.git')
+    git(clone, 'reset', '-q', '--soft', base)
+    diff = subprocess.run(
+        ['git', 'diff', '--cached', '--stat'],  # noqa: S607
+        cwd=clone,
+        env=GIT_ENV,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert diff.returncode == 0, diff.stderr
+    assert 'f.txt | 2 +-' in diff.stdout
+
+
+# --- R9, D24: `local_state/` in every clone ---
+
+
+@pytest.mark.parametrize('credentials', [True, False], ids=['credentials', 'no credentials'])
+@pytest.mark.parametrize('workspace', [True, False], ids=['workspace', 'no workspace'])
+async def test_every_setup_path_creates_local_state_before_make_init(
+    tmp_path: Path, credentials: bool, workspace: bool
+) -> None:
+    """R9, D24: with and without credentials (R32), with and without `workspace` (R31), the clone has an empty
+    `local_state/` when `make init` runs, and no setup command was added for it."""
+    tools = {} if credentials else {'tools': {'credentials': False}}
+    spec = workspace_spec(**tools) if workspace else job_spec(**tools)
+    runner = FakeRunner(files={f'{SHA}:rules/SHARED.md': SHARED})
+    code, _, _, runner = await run(tmp_path, spec, runner=runner, lines=success(spec['session']['session_id']))
+    assert code == EXIT_FINISHED
+    local_state = tmp_path / 'work' / 'shibui' / 'runtime' / 'local_state'
+    assert local_state.is_dir()
+    assert not local_state.is_symlink()
+    assert list(local_state.iterdir()) == []
+    assert runner.local_state_at_init == [True]
+    assert not [args for args in runner.commands() if 'local_state' in ' '.join(args)]
+
+
+@pytest.mark.parametrize(
+    ('found', 'error'),
+    [('file', 'is not a directory'), ('symlink', 'is a symlink'), ('broken symlink', 'is a symlink')],
+)
+async def test_a_local_state_that_is_no_directory_fails_the_job(tmp_path: Path, found: str, error: str) -> None:
+    """R9, D24: a file, a symlink to a directory outside the clone and a broken symlink at `local_state` each fail the
+    job with `setup` before `make init`, and the symlink's target stays as it was."""
+    outside = tmp_path / 'outside'
+    outside.mkdir()
+    runner = FakeRunner()
+    if found == 'file':
+        runner.checkout_files = {'local_state': 'a file'}
+    else:
+        runner.checkout_links = {'local_state': str(outside if found == 'symlink' else tmp_path / 'gone')}
+    code, broker, _, runner = await run(tmp_path, job_spec(), runner=runner, lines=success('x'))
+    failed = final(broker)
+    assert (code, failed.reason) == (EXIT_FAILED, 'setup')
+    assert f'`local_state` in the clone {error}: the worker creates it as a directory' in failed.detail
+    assert ['make', 'init'] not in runner.commands()
+    assert runner.local_state_at_init == []
+    local_state = tmp_path / 'work' / 'shibui' / 'runtime' / 'local_state'
+    assert local_state.is_symlink() == (found != 'file')
+    assert list(outside.iterdir()) == []
+    assert not (tmp_path / 'gone').exists()
+
+
+def test_the_workspace_repo_is_in_the_map() -> None:
+    assert repos.WORKSPACE_REPO in REPO_URLS

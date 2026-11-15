@@ -1,12 +1,15 @@
-"""Worker A7: the configuration check exits with 3 before a message is taken (R1, R2); R3's environment."""
+"""Worker A7: the configuration check exits with 3 before a message is taken (R1, R2); R3's environment. A13 and R23:
+the image's files, no plugin (D26, D27), the locked dependencies (D28)."""
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from shibui_runtime.factory.playbooks import PLAYBOOKS_DIR
 from shibui_runtime.factory.proc import CmdResult
 from shibui_runtime.factory.storage import Storage
 from shibui_runtime.factory.worker.config import Config
@@ -16,6 +19,7 @@ from shibui_runtime.factory.worker.job import EXIT_CONFIG
 from shibui_runtime.factory.worker.job import EXIT_FINISHED
 from shibui_runtime.factory.worker.main import claude_version
 from shibui_runtime.factory.worker.main import run_worker
+from shibui_runtime.factory.worker.repo import WORKSPACE_FILE
 from shibui_runtime.factory.worker.repo import SetupError
 from tests.factory_fakes import ENV
 from tests.factory_fakes import FakeBroker
@@ -23,6 +27,8 @@ from tests.factory_fakes import FakeRunner
 from tests.factory_fakes import FakeS3
 from tests.factory_fakes import config
 from tests.factory_fakes import paths
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 class Start:
@@ -121,6 +127,13 @@ async def test_all_checks_pass_then_one_message_is_taken(tmp_path: Path) -> None
     assert ['git', 'config', '--global', '--replace-all', 'user.name', 'Claude'] in start.runner.commands()
 
 
+def test_the_redactor_is_built_once_from_the_three_tokens() -> None:
+    """R19."""
+    cfg = Config.from_env(ENV)
+    assert cfg.redactor.secrets == ('gh-secret', 'gl-secret', 'oauth-secret')
+    assert cfg.redactor is cfg.redactor
+
+
 def test_defaults() -> None:
     cfg = Config.from_env(ENV)
     assert (cfg.pool, cfg.region, cfg.heartbeat_s, cfg.stop_grace_s) == ('default', 'eu-central-1', 60, 30)
@@ -170,3 +183,61 @@ async def test_claude_version() -> None:
 
     with pytest.raises(SetupError):
         await claude_version(broken)  # type: ignore[arg-type]
+
+
+# --- R23: the image holds the playbooks and the workspace file ---
+
+
+def test_the_image_holds_the_playbooks_and_the_workspace_file() -> None:
+    """R23, R31, D27."""
+    dockerfile = (ROOT / 'Dockerfile').read_text()
+    assert f'COPY --chown=richter:richter playbooks {PLAYBOOKS_DIR}\n' in dockerfile
+    assert f'COPY --chown=richter:richter docker/workspace.md {WORKSPACE_FILE}\n' in dockerfile
+    allowed = (ROOT / '.dockerignore').read_text().splitlines()
+    assert '!playbooks' in allowed
+    assert '!docker' in allowed
+    assert (ROOT / 'docker' / 'workspace.md').is_file()
+    text = (ROOT / 'docker' / 'workspace.md').read_text()
+    for point in ('fresh clone', 'local_state/', '.local/', 'No memory', 'schema', 'proposal'):
+        assert point in text
+    assert 'The worker creates an empty `local_state/` in the clone' in ' '.join(text.split())  # R9, D24
+    flat = ' '.join(text.split())
+    # R31, R33: "this file" is the image's part, which the context repos' line follows, before the shared rules
+    clause = 'no other repo of the workspace is there but the context repos named at the end of this file, when the job'
+    assert f'{clause} has any.' in flat
+    for sentence in (
+        '- **Build the least that meets the spec.**',
+        "No behaviour the spec doesn't ask for.",
+        'Remove or narrow code before adding any.',
+        'When a requirement can be met by not doing something (staying silent, refusing), do that.',
+    ):
+        assert flat.count(sentence) == 1, sentence
+
+
+def test_the_image_installs_no_plugin() -> None:
+    """A13, R23, D26."""
+    dockerfile = (ROOT / 'Dockerfile').read_text()
+    assert 'claude plugin install' not in dockerfile
+    added = re.findall(r'claude plugin marketplace add (\S+)', dockerfile)
+    assert added == ['anthropics/claude-plugins-official', 'anthropics/knowledge-work-plugins']
+    assert 'shibui-workflow' not in dockerfile
+
+
+def test_the_image_installs_the_locked_dependencies() -> None:
+    """A13, R23, D28: the dependencies at uv.lock's versions, exported with their hashes, then the package without its
+    own; no install from pyproject.toml alone, and no uv cache in the layer."""
+    dockerfile = (ROOT / 'Dockerfile').read_text().replace('\\\n', ' ')
+    assert 'COPY --chown=richter:richter pyproject.toml README.md uv.lock /tmp/runtime-pkg/\n' in dockerfile
+    calls = [call.strip() for call in re.findall(r'\buv (?:export|pip install)\b[^&\n]*', dockerfile)]
+    [export] = [call.split() for call in calls if call.startswith('uv export')]
+    for flag in ('--frozen', '--no-dev', '--no-emit-project'):
+        assert flag in export, flag
+    assert export[export.index('-o') + 1] == '/tmp/runtime-pkg/requirements.txt'
+    assert '--no-hashes' not in export
+    installs = [call for call in calls if call.startswith('uv pip install')]
+    assert len(installs) == 2
+    assert installs[0].endswith('-r /tmp/runtime-pkg/requirements.txt')
+    assert installs[1].endswith('--no-deps /tmp/runtime-pkg/')
+    for call in calls:
+        assert '--no-cache' in call.split(), call
+    assert '!uv.lock' in (ROOT / '.dockerignore').read_text().splitlines()

@@ -4,9 +4,11 @@ from uuid import uuid4
 
 import pytest
 
+from shibui_runtime.factory.redact import Redactor
 from shibui_runtime.factory.worker.outcome import decide
 from shibui_runtime.factory.worker.outcome import schema_errors_of
 from tests.factory_fakes import LONG_TOKEN
+from tests.factory_fakes import NO_SECRETS
 from tests.factory_fakes import RESULT_SCHEMA
 from tests.factory_fakes import result_event
 
@@ -14,7 +16,14 @@ SID = uuid4()
 
 
 def outcome(result: dict | None, *, stopped: bool = False, exit_code: int | None = 0, stderr: str = '') -> tuple:
-    o = decide(result, result_schema=RESULT_SCHEMA, stopped_at_limit=stopped, exit_code=exit_code, stderr=stderr)
+    o = decide(
+        result,
+        result_schema=RESULT_SCHEMA,
+        stopped_at_limit=stopped,
+        exit_code=exit_code,
+        stderr=stderr,
+        redactor=NO_SECRETS,
+    )
     return o.reason, o.result
 
 
@@ -71,6 +80,7 @@ def test_session_mismatch_fails_even_a_success() -> None:
         exit_code=0,
         stderr='',
         session_mismatch='the init event carries session x, the job expects y',
+        redactor=NO_SECRETS,
     )
     assert o.reason == 'claude_error'
     assert o.detail.startswith('the init event carries session x')
@@ -84,6 +94,7 @@ def test_detail_carries_subtype_exit_code_and_the_end_of_stderr() -> None:
         stopped_at_limit=False,
         exit_code=1,
         stderr=stderr,
+        redactor=NO_SECRETS,
     )
     assert 'subtype error_during_execution' in o.detail
     assert 'exit code 1' in o.detail
@@ -106,14 +117,19 @@ def test_detail_carries_subtype_exit_code_and_the_end_of_stderr() -> None:
 )
 def test_a_failed_success_carries_the_result_text(result: dict, reason: str) -> None:
     """R19, O1: a schema the model can't satisfy ends with `success` and no structured_output (I5); the text says why."""
-    o = decide(result, result_schema=RESULT_SCHEMA, stopped_at_limit=False, exit_code=0, stderr='')
+    o = decide(result, result_schema=RESULT_SCHEMA, stopped_at_limit=False, exit_code=0, stderr='', redactor=NO_SECRETS)
     assert o.reason == reason
     assert 'result: The bounds contradict each other.' in o.detail
 
 
 def test_a_finished_job_carries_no_result_text() -> None:
     o = decide(
-        result_event(SID, result='Done.'), result_schema=RESULT_SCHEMA, stopped_at_limit=False, exit_code=0, stderr=''
+        result_event(SID, result='Done.'),
+        result_schema=RESULT_SCHEMA,
+        stopped_at_limit=False,
+        exit_code=0,
+        stderr='',
+        redactor=NO_SECRETS,
     )
     assert o.finished
     assert 'Done.' not in o.detail
@@ -126,6 +142,7 @@ def test_invalid_result_names_the_problem() -> None:
         stopped_at_limit=False,
         exit_code=0,
         stderr='',
+        redactor=NO_SECRETS,
     )
     assert 'code_word: 7 is not of type' in o.detail
 
@@ -148,7 +165,7 @@ def test_secrets_are_redacted_before_the_texts_are_cut() -> None:
         stopped_at_limit=False,
         exit_code=1,
         stderr=token + 'y' * 1990,
-        secrets=(token,),
+        redactor=Redactor((token,)),
     )
     assert 'glpat' not in o.detail
     assert 'KLMNOP' not in o.detail

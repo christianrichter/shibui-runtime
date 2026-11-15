@@ -4,7 +4,7 @@
   a k8s Job), GAM-206; the context repos, GAM-268; the MCP servers per target repo, GAM-270; git's tokens through a
   credential helper and the redacted session, GAM-273; the tool results in the events and every event redacted,
   GAM-278; the OAuth token out of the setup (D18), the image's dependencies from `uv.lock` (R23) and the whole command
-  in the log (A1), GAM-281.
+  in the log (A1), GAM-281; one redactor, full clones and every artifact redacted, GAM-288.
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `src/shibui_runtime/factory/worker/`, and modules it shares in `src/shibui_runtime/factory/`:
   `topology.py` (contracts R1 to R3's declarations, shared with the API and the orchestrator), `repos.py` with
@@ -33,11 +33,13 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
 - **D8** Claude Code's config directory is the container's own `~/.claude`: one container runs one job, so it is per job
   already. `CLAUDE_CONFIG_DIR` would only matter for a worker that runs several jobs (proposed with this spec;
   Christian, Nov 2 2026).
-- **D9** No pre-cloned repos for the factory worker: each job makes a partial clone of its own repo only, so the factory
-  needs no private code in the image, the clones can't go stale, and nothing is rebuilt when a target repo changes
-  (Christian, Nov 2 2026; HISTORY.md). A job without credentials makes a full clone (D22, R9). Its cache part, `make
-  init` from a uv package cache built into the image, is replaced by D28 (Nov 13 2026). D30 adds the repo's context
-  repos, cloned at master beside it, read-only (Nov 13 2026).
+- **D9** No pre-cloned repos for the factory worker: each job clones its own repo only, so the factory needs no private
+  code in the image, the clones can't go stale, and nothing is rebuilt when a target repo changes (Christian, Nov 2
+  2026; HISTORY.md). Each job makes a full clone of its own repo, and of its context repos (D30), where a job with
+  credentials made partial ones: one clone mode for these clones instead of two (R31's temporary clone of shibuihq
+  stays partial), and as fast as a partial clone or faster for the measured targets (Christian, Nov 15 2026, GAM-288;
+  HISTORY.md). Its cache part, `make init` from a uv package cache built into the image, is replaced by D28 (Nov 13
+  2026). D30 adds the repo's context repos, cloned at master beside it, read-only (Nov 13 2026).
 - **D10** The orchestrator publishes the jobs, and the starter runs a worker container per waiting job
   ([orchestrator](orchestrator.md), [starter](starter.md)) (proposed with this spec; Christian, Nov 2 2026).
 - **D11** The factory worker is the image's entrypoint, and nothing runs before it: no reset of other repos, no `make
@@ -166,8 +168,8 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
     and the file commands and redirections it recognizes in Bash, not against a script that writes files itself, nor
     against a commit in a context repo, which only the push URL keeps in the container. It keeps a job from changing
     another repo by accident.
-  - The cost: a few seconds per context repo (HISTORY.md). A partial clone is the slower one: its checkout fetches the
-    blobs in a second round. The clones run one after another, and the image holds none (D28).
+  - The cost: a few seconds per context repo (HISTORY.md). Their clones are D9's full clones; they run one after
+    another, and the image holds none (D28).
   - Accepted: a job without `workspace` gets its context repos too, and no workspace file tells it about them, as with
     D27's gap; shape, plan and research can't run `git -C` on a context repo's history, since their tool policies
     allow no such command (a follow-up for the playbooks).
@@ -222,8 +224,8 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   - Only the job's own session: a fork's source is neither redacted nor uploaded. A later job that resumes the session
     restores the redacted copy, which resumes (`claude -p --resume`, HISTORY.md), and gets its tokens through its
     environment.
-  - `result.json`, `prompt.md`, `context.json` and the result in `finished` aren't redacted: a token the model writes
-    into its structured output still reaches S3, the broker and Postgres.
+  - Every artifact is redacted too (R20; Christian, Nov 15 2026, GAM-288). Only the result in `finished` isn't, so a
+    token the model writes into its structured output still reaches the broker and Postgres.
 - **D34** Every job event is redacted before it leaves the worker (Christian, Nov 15 2026, GAM-278). `text`,
   `thinking`, `tool_use` and `result_delta` went to the broker and the clients unredacted, and a tool's output in a
   `tool_result` ([contracts](contracts.md) D13), from `env` or an error message, can hold a token.
@@ -278,8 +280,10 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
 
 ### Prepare
 
-- **R9** The repo (D9): a partial clone, `git clone --filter=blob:none --no-checkout <url>
-  /home/richter/work/shibui/<repo>`, with the URL from `repos.toml` (the worker's repo map `REPO_URLS`, D29). The ref
+- **R9** The repo (D9): a full clone, `git clone --no-checkout <url> /home/richter/work/shibui/<repo>`, with the URL
+  from `repos.toml` (`REPO_URLS` in the factory's `repos.py`, D29). Full as D9 decides, and since a job without
+  credentials (R32) diffs once its remote can't be reached: a blob-less clone fetches older file versions from the
+  remote when a diff needs them, and that fetch fails once the credentials are gone (HISTORY.md). The ref
   resolves as `origin/<ref>` (a branch) if that exists, otherwise as `<ref>` (a tag or a commit), each tried with `git
   rev-parse --verify --end-of-options <candidate>^{commit}`; then `git checkout --detach <commit>` and `make init`,
   which downloads its dependencies (D28). Besides the job's repo, only its context repos are cloned, without `make
@@ -287,9 +291,7 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   a ref that doesn't resolve, or a failing `make init`: `failed` with reason `setup`. Every git command of the setup
   (this clone, its `rev-parse` and its checkout, R33's clones and push-URL command, R31's clone and `git show`) runs in
   the setup environment (D18), which holds both tokens (R1), and authenticates through R4's helpers (D32). A directory
-  already at that path is removed first (the image holds none, R23). M3: a job without credentials (R32) gets a full
-  clone, without `--filter`, since a blob-less clone fetches older file versions from the remote when a diff needs
-  them, and that fetch fails once the credentials are gone (HISTORY.md). D24: after the checkout succeeds, the worker
+  already at that path is removed first (the image holds none, R23). D24: after the checkout succeeds, the worker
   makes `<clone>/local_state` a plain directory, in its own code and not as a setup command. A directory already there
   (the checkout brought one) is kept as it is; a symlink at the path, even a broken one or one to a directory (its
   target lies outside the clone, where `acceptEdits` doesn't reach), anything else that isn't a directory (a file, a
@@ -301,11 +303,10 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   3. the context repos (R33);
   4. the workspace file (R31), when the spec carries `workspace`;
   5. R10's check;
-  6. R32's guard, when the spec's `tools.credentials` is `false`;
-  7. `make init`;
-  8. the prompt (R11);
-  9. the MCP config (R14), when the tool policy names servers;
-  10. the restore (R12), for `resume` and `fork`.
+  6. `make init`;
+  7. the prompt (R11);
+  8. the MCP config (R14), when the tool policy names servers;
+  9. the restore (R12), for `resume` and `fork`.
 - **R10** No workspace rules but the factory's (D12, D21): the container has no `/home/richter/work/shibui/CLAUDE.md`,
   so a job loads only its repo's CLAUDE.md, unless its spec carries `workspace` and the worker wrote that file (R31).
   The worker checks it: a `CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md` or a file under `.claude/rules/` in any
@@ -398,11 +399,12 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   D10); `failed` carries its `total_cost_usd` when there is one, and the job's session ID when its transcript exists.
   For a resume or a fork, `total_cost_usd` is the session's running total, its earlier runs included; the orchestrator
   computes the job's own cost ([orchestrator](orchestrator.md) R18). The GitHub, GitLab and OAuth tokens are replaced
-  by `***` in `detail`, the warnings, `stderr.log`, `stream.jsonl` and every job event (D34), before a text is cut,
-  and in the uploaded session (R20, D33).
+  by `***` in `detail`, the warnings, every artifact (`prompt.md`, `context.json`, `result.json`, `stderr.log`,
+  `stream.jsonl`, R20) and every job event (D34), before a text is cut, and in the uploaded session (R20, D33).
 - **R20** Uploads, after a failure too: the job's own session (`session_id`, or for a `fork` the init event's ID),
   meaning its transcript and its directory when they exist, and never the source session; and the artifacts
-  `prompt.md`, `context.json`, `result.json` (the `result` event), `stderr.log` and `stream.jsonl`. `stream.jsonl` is
+  `prompt.md`, `context.json`, `result.json` (the `result` event), `stderr.log` and `stream.jsonl`, each redacted
+  (R19, D33): `prompt.md`, `context.json` and `result.json` as they are written. `stream.jsonl` is
   Claude Code's stdout as the worker read it, line by line, each line redacted (R19), its newest whole lines within
   5 MB; a line R16 skips as too long isn't in it. `stderr.log` keeps at least the last 5 MB of stderr: each time it
   passes 6 MB it is cut back to the last 5 MB, and it is never cut at the end (`process.py`, `STDERR_KEEP`,
@@ -491,12 +493,11 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   servers the file is as above. The temporary clone is removed. A failure fails the job with `setup`. `context.json`
   (R13) records the commit and the path. Without `workspace`, no file is written.
 - **R32** A job without credentials (D22): when the spec's `tools.credentials` is `false`, the worker makes R9's steps 1
-  to 5, R9's clone a full one, with the credentials (R9's setup environment), then runs a guard (step 6), `git config
-  --global --list` (a token in its output, or a command that fails, fails the job with `setup`, its detail redacted),
-  and only then runs `make init` and the rest of the preparation, whose environment, like Claude Code's (R15, D18),
-  lacks `GITLAB_TOKEN` and `GITHUB_TOKEN`: the branch under review runs its Makefile without them, and R4's helpers
-  answer an empty password (D32). That environment also lacks `CLAUDE_CODE_OAUTH_TOKEN`, as every job's setup does
-  (D18), while Claude Code gets it (R15). `context.json` records `credentials: false`.
+  to 5 with the credentials (R9's setup environment), then runs `make init` and the rest of the preparation, whose
+  environment, like Claude Code's (R15, D18), lacks `GITLAB_TOKEN` and `GITHUB_TOKEN`: the branch under review runs its
+  Makefile without them, and R4's helpers answer an empty password (D32). That environment also lacks
+  `CLAUDE_CODE_OAUTH_TOKEN`, as every job's setup does (D18), while Claude Code gets it (R15). `context.json` records
+  `credentials: false`.
 
 ### The context repos
 
@@ -504,9 +505,8 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   without the key); `repos.toml` fails at import when an entry is no repo of the file or names its own repo, the
   message naming the repo and the entry. As step 3 of R9's order, so with the credentials, which the private ones need,
   the worker takes each context repo in its list's order, one after another:
-  - R9's clone of it at `/home/richter/work/shibui/<name>`, from the map's URL, partial with credentials and full
-    without (R32), and the checkout of the commit `origin/master` resolves to when the job starts (R9's
-    `rev-parse`, ref `master`);
+  - R9's clone of it at `/home/richter/work/shibui/<name>`, from the map's URL, and the checkout of the commit
+    `origin/master` resolves to when the job starts (R9's `rev-parse`, ref `master`);
   - `git remote set-url --push origin /dev/null/context-repo-read-only` in the clone, in the setup environment (D18).
 
   A context repo gets no `make init`, no `local_state/` and no other ref. A failing clone, a `master` that resolves to
@@ -569,13 +569,12 @@ Offline, in CI:
 - **A7** A missing variable or a bucket that doesn't answer exits with 3 before a message is taken; `ANTHROPIC_API_KEY`
   doesn't reach Claude Code.
 - **A8** The ref resolves for a branch, a tag and a commit, and the first matching candidate wins.
-- **A9** With `prepare_repo`, the clone is partial, of the job's repo only (no context repo, R33), from the repo map's
-  URL; an unknown repo fails with `setup`.
-  D24 (R9's step 2), with the fake runner: the clone has an empty `local_state/` directory, which existed when `make
-  init` ran, with
-  `prepare_repo` and with the job's preparation (with and without credentials, with and without `workspace`), and no
-  setup command was added for it; a directory the checkout brought is kept with its contents; a file, a symlink to a
-  directory and a broken symlink each fail with `setup` before `make init`; a failing `mkdir` fails with `setup`.
+- **A9** With the job's preparation (the fake runner, the stub `claude`), the clone is full, of the job's repo, from
+  `REPO_URLS`'s URL at the host's path, and an unknown repo fails with `setup` before any command. D24 (R9's step 2),
+  with the fake runner: the clone has an empty `local_state/` directory, which existed when `make init` ran, with the
+  job's preparation (with and without credentials, with and without `workspace`), and no setup command was added for
+  it; a directory the checkout brought is kept with its contents; a file, a symlink to a directory and a broken
+  symlink each fail with `setup` before `make init`; a failing `mkdir` fails with `setup`.
 - **A10** (M3) R30 with a stubbed broker and the stub `claude`: the status queue bound before `started`; a `cancelled`
   during the setup kills it and fails with `cancelled` without starting `claude`; during the run it stops it as at the
   limit (SIGINT first) and fails with `cancelled`; a `success` before the stop stays `finished`; a `TaskStatus` of
@@ -583,32 +582,29 @@ Offline, in CI:
 - **A11** (M3) R31 with the fake runner: the shibuihq clone in a temporary directory, `git show` of the commit and path,
   the file's text (the image's file, a blank line, the shared text), the clone removed; R10 accepting that file and
   refusing any other; a failure fails with `setup`; without `workspace`, no clone and no file.
-- **A12** (M3) R32: with `credentials: false`, the clone is full (no `--filter`) and made with the credentials; every
-  git command of R9, R33 and R31 gets both tokens, equal to the configuration's, with and without credentials; `make
-  init` and the stub `claude` see neither token in their environment; with `workspace` too, R31's file, the guard (`git
-  config --global --list`) and `make init` come in R9's order; a guard
-  whose answer holds a token, or whose command fails, fails the job with `setup` before `make init`, the token
-  redacted, and against real git the guard passes on R4's config and fails once a token is in it; in a full clone of a
-  test repo whose remote is then removed, `git diff` against an older commit works; with the default, the clone is
-  partial, no guard runs and both tokens stay. D18: no setup command but the guard (which runs in the worker's own
-  environment) gets `CLAUDE_CODE_OAUTH_TOKEN`, with and without credentials, and the stub `claude` does
-  (`test_setup_commands_run_without_the_oauth_token`).
+- **A12** (M3) R32: with `credentials: false`, the clone is made with the credentials; every git command of R9, R33
+  and R31 gets both tokens, equal to the configuration's, with and without credentials; `make init` and the stub
+  `claude` see neither token in their environment; with `workspace` too, R31's file and `make init` come in R9's
+  order; in R9's clone of a test repo whose remote is then removed, `git diff` against an older commit works; with the
+  default, both tokens stay. D18: no setup command gets `CLAUDE_CODE_OAUTH_TOKEN`, with and without credentials, and
+  the stub `claude` does (`test_setup_commands_run_without_the_oauth_token`).
 - **A13** The Dockerfile's text holds no `claude plugin install`, adds no marketplace but D26's two public ones, and
   names no shibui-workflow (R23). It copies `uv.lock`, exports it with `--frozen` and its hashes, installs that list
   and then the package with `--no-deps`, every `uv` call with `--no-cache`, and `!uv.lock` is in `.dockerignore`
   (`test_the_image_installs_the_locked_dependencies`, R23).
 - **A14** R33 with the fake runner and the stub `claude`, for gamble-infra: each context repo cloned in order at its
-  path from the map's URL, `origin/master` resolved in it and that commit checked out, its push-URL command, partial
-  with credentials and full without, in R9's order (step 3); no `make init` and
-  no `local_state/` in a context repo, while the job's repo gets both; a failing clone (by URL or path), a `master`
-  that resolves to nothing and a failing push-URL command each fail with `setup`, the detail naming the context repo,
-  and `claude` doesn't start; the stub's `--settings` JSON holds `additionalDirectories` and the deny rules (R14), its
-  argv no `--add-dir`; the workspace file's line (R31) and `docker/workspace.md`'s clause; `context.json`'s `context`
-  (R13). `flag_settings` and `build_command` exactly (A1). The loader refuses an unknown name and a repo naming
-  itself, and the shipped `repos.toml` holds D30's lists. A job of a repo without context repos (runtime) runs the
-  same commands, command line, settings JSON and workspace file as before them.
-- **A15** R34, D31: the loader reads a table's `mcp_servers` in its order and `()` for a table without the key; the
-  shipped `repos.toml` holds D31's lists, and every name in it is a key of `docker/mcp-servers.json`'s `mcpServers`.
+  path from the map's URL, `origin/master` resolved in it and that commit checked out, its push-URL command, the clone
+  full, in R9's order (step 3); no `make init` and no `local_state/` in a context repo, while the job's repo gets
+  both; a failing clone (by URL or path), a `master` that resolves to nothing and a failing push-URL command each fail
+  with `setup`, the detail naming the context repo, and `claude` doesn't start; the stub's `--settings` JSON holds
+  `additionalDirectories` and the deny rules (R14), its argv no `--add-dir`; the workspace file's line (R31) and
+  `docker/workspace.md`'s clause; `context.json`'s `context` (R13). `flag_settings` and `build_command` exactly (A1).
+  The loader refuses an unknown name and a repo naming itself, and `REPO_CONTEXT` equals the file's tables, read apart
+  from the loader (D29). A job of a repo without context repos (runtime) runs the same commands, command line,
+  settings JSON and workspace file as before them.
+- **A15** R34, D31: the loader reads a table's `mcp_servers` in its order and `()` for a table without the key;
+  `REPO_MCP_SERVERS` equals the file's tables, read apart from the loader (D29), and every name in the shipped
+  `repos.toml` is a key of `docker/mcp-servers.json`'s `mcpServers`.
   R31 with the fake runner and the stub `claude`: a runtime job with `shibui-finance` gets the workspace file with
   the line, its task's 8 hex digits in it; a gamble2sql job gets it right after the context repos' line; a job without
   servers gets the file as before (A11's and A14's tests, unchanged).

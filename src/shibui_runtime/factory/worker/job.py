@@ -22,7 +22,6 @@ from pydantic import ValidationError
 
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.proc import Runner
-from shibui_runtime.factory.redact import redact
 from shibui_runtime.factory.repos import REPO_CONTEXT
 from shibui_runtime.factory.repos import WORK_ROOT
 from shibui_runtime.factory.repos import repo_dir
@@ -49,7 +48,6 @@ from shibui_runtime.factory.worker.process import Control
 from shibui_runtime.factory.worker.process import run_claude
 from shibui_runtime.factory.worker.repo import WORKSPACE_FILE
 from shibui_runtime.factory.worker.repo import SetupError
-from shibui_runtime.factory.worker.repo import check_no_git_token
 from shibui_runtime.factory.worker.repo import check_no_workspace_rules
 from shibui_runtime.factory.worker.repo import clone_context_repos
 from shibui_runtime.factory.worker.repo import clone_repo
@@ -141,7 +139,7 @@ class JobRun:
         self.paths = paths
         self.claude_bin = claude_bin
         self.env = env
-        self.secrets = (config.github_token, config.gitlab_token, config.oauth_token)  # R19
+        self.redactor = config.redactor  # R19
         self.repo_path = repo_dir(job.repo, paths.work_root)
         self.context_repos = REPO_CONTEXT.get(job.repo, ())  # R33
         self.project_dir = paths.claude_home / 'projects' / c.project_dir_name(str(self.repo_path))
@@ -156,14 +154,14 @@ class JobRun:
             'credentials': job.tools.credentials,  # R32
             'context': {},  # R13, R33: each context repo's commit
         }
-        self.events = EventSink(broker, job, self.secrets)  # D34
+        self.events = EventSink(broker, job, self.redactor)  # D34
         self.parser = StreamParser(
             self.events.emit,
             expected_session_id(job),
             job.session.source_session_id if job.session.mode == 'fork' else None,
-            secrets=self.secrets,
+            redactor=self.redactor,
         )
-        self.stream_log = StreamLog(self.secrets)
+        self.stream_log = StreamLog(self.redactor)
         self.stderr: bytes | None = None  # None: claude never ran
         self.scratch = paths.scratch or Path(tempfile.mkdtemp(prefix=f'factory-{job.job_id}-'))
 
@@ -185,8 +183,7 @@ class JobRun:
             self.job.ref,
             work_root=self.paths.work_root,
             env=setup_env,
-            secrets=self.secrets,
-            full=not self.credentials,  # R32: a diff later can't fetch the blobs a partial clone lacks
+            redactor=self.redactor,
         )
         create_local_state(path)  # D24
         # R33: in the setup environment, whose tokens the private context repos need (R9, D32)
@@ -195,8 +192,7 @@ class JobRun:
             self.context_repos,
             work_root=self.paths.work_root,
             env=setup_env,
-            secrets=self.secrets,
-            full=not self.credentials,
+            redactor=self.redactor,
         )
         rules = None
         if self.job.workspace is not None:  # R31, in the setup environment, with its tokens (R9, D32)
@@ -207,14 +203,12 @@ class JobRun:
                 work_root=self.paths.work_root,
                 workspace_file=self.paths.workspace_file,
                 env=setup_env,
-                secrets=self.secrets,
+                redactor=self.redactor,
                 context=self.context_repos,
                 mcp_servers=self.job.tools.mcp_servers,  # R34: the spec's, which the render merged (playbooks D43)
             )
         check_no_workspace_rules(path, allowed=rules)  # R10
-        if not self.credentials:  # R32's guard: before the repo's code runs
-            await check_no_git_token(self.runner, self.config.github_token, self.config.gitlab_token)
-        await init_repo(self.runner, path, env=job_env(self.env, credentials=self.credentials), secrets=self.secrets)
+        await init_repo(self.runner, path, env=job_env(self.env, credentials=self.credentials), redactor=self.redactor)
         if self.prompt is None:
             assert self.job.prompt_key is not None
             try:
@@ -264,7 +258,7 @@ class JobRun:
             timeout_s=self.job.limits.timeout_s,
             grace_s=self.config.stop_grace_s,
             on_line=self.on_line,
-            secrets=self.secrets,
+            redactor=self.redactor,
             cancel=self.cancelled,
         )
         self.stderr = result.stderr
@@ -276,7 +270,7 @@ class JobRun:
             exit_code=result.exit_code,
             stderr=result.stderr.decode(errors='replace'),
             session_mismatch=self.session_problem(),
-            secrets=self.secrets,
+            redactor=self.redactor,
             stopped_on_cancel=result.stopped_on_cancel,
         )
 
@@ -292,20 +286,21 @@ class JobRun:
     # --- end: R20 ---
 
     def write_artifacts(self) -> list[Path]:
+        """R20: every artifact redacted (R19, D33); `stream.jsonl` line by line as it was read."""
         out = self.scratch / 'artifacts'
         out.mkdir(parents=True, exist_ok=True)
         files = []
         if self.prompt is not None:
             files.append(out / 'prompt.md')
-            files[-1].write_text(self.prompt)
+            files[-1].write_text(self.redactor.text(self.prompt))
         files.append(out / 'context.json')
-        files[-1].write_text(json.dumps(self.context, indent=2) + '\n')
+        files[-1].write_text(self.redactor.text(json.dumps(self.context, indent=2) + '\n'))
         if self.parser.state.result is not None:
             files.append(out / 'result.json')
-            files[-1].write_text(json.dumps(self.parser.state.result, indent=2) + '\n')
+            files[-1].write_text(self.redactor.text(json.dumps(self.parser.state.result, indent=2) + '\n'))
         if self.stderr is not None:
             files.append(out / 'stderr.log')
-            files[-1].write_text(redact(self.stderr.decode(errors='replace'), self.secrets))
+            files[-1].write_text(self.redactor.text(self.stderr.decode(errors='replace')))
         if self.stderr is not None or self.stream_log.lines:  # the lines read before a crash, too
             files.append(out / 'stream.jsonl')
             self.stream_log.write(files[-1])
@@ -329,7 +324,7 @@ class JobRun:
                 keys.append(key)
         session_id = self.own_session_id()
         if session_id is not None:
-            problems += await self.storage.upload_session(session_id, self.project_dir, self.secrets)
+            problems += await self.storage.upload_session(session_id, self.project_dir, self.redactor)
         return keys, problems
 
     async def prepare_unless_cancelled(self) -> Path | None:
@@ -366,28 +361,27 @@ class JobRun:
         await self.events.close()
 
         keys, problems = await self.upload()
-        warnings = [redact(w, self.secrets) for w in self.parser.state.warnings + problems]
+        warnings = [self.redactor.text(w) for w in self.parser.state.warnings + problems]
         result_event = self.parser.state.result or {}
         cost = result_event.get('total_cost_usd')
         cost = float(cost) if isinstance(cost, int | float) and cost >= 0 else None
         session_id = self.own_session_id()
         if outcome.finished:
-            if session_id is not None:  # always, since session_problem() fails a run without its own session
-                assert outcome.result is not None
-                duration_ms = result_event.get('duration_ms')
-                return c.JobFinished(
-                    **job_ids(self.job),
-                    result=outcome.result,
-                    session_id=session_id,
-                    cost_usd=cost,  # R19, contracts D10: none when the result event has no total
-                    num_turns=max(0, int(result_event.get('num_turns') or 0)),
-                    duration_s=max(0.0, float(duration_ms) / 1000) if isinstance(duration_ms, int | float) else 0.0,
-                    artifact_keys=tuple(keys),
-                    warnings=tuple(warnings),
-                )
-            outcome = Outcome('claude_error', None, 'the run finished without a session ID')
+            assert session_id is not None  # R17: session_problem() fails a run without its own session
+            assert outcome.result is not None
+            duration_ms = result_event.get('duration_ms')
+            return c.JobFinished(
+                **job_ids(self.job),
+                result=outcome.result,
+                session_id=session_id,
+                cost_usd=cost,  # R19, contracts D10: none when the result event has no total
+                num_turns=max(0, int(result_event.get('num_turns') or 0)),
+                duration_s=max(0.0, float(duration_ms) / 1000) if isinstance(duration_ms, int | float) else 0.0,
+                artifact_keys=tuple(keys),
+                warnings=tuple(warnings),
+            )
         transcript_exists = session_id is not None and (self.project_dir / f'{session_id}.jsonl').is_file()
-        detail = redact('\n'.join([outcome.detail, *warnings]), self.secrets)
+        detail = self.redactor.text('\n'.join([outcome.detail, *warnings]))
         assert outcome.reason is not None
         return c.JobFailed(
             **job_ids(self.job),

@@ -134,6 +134,22 @@ rule; the integration runs' own results are in the next section.
 
 - **worker D9** (M1, Nov 2 2026): a partial clone of gamble2sql took 3.5 seconds, and a `uv sync` without a cache 4.6
   seconds; the four repos' environments would have added about 1.3 GB to the image.
+- **worker D9** (GAM-288, Nov 15 2026): full against partial clones of the eight targets, measured in the implement
+  job's container on x500: three runs of each kind per repo, the kinds alternating; each run timed as `git clone
+  --no-checkout <url>` (with `--filter=blob:none` for a partial clone) plus `git checkout --detach origin/master`, and
+  `.git`'s size taken after the checkout. A full clone was as fast as a partial one or faster for every target, since
+  a partial clone's checkout fetches the blobs in a second round:
+
+  | Repo | Full, median (min–max) | Partial, median (min–max) | Full `.git` | Partial `.git` |
+  |---|---|---|---|---|
+  | shibuihq | 1.0 s (0.9–1.1) | 1.5 s (1.5–1.6) | 4.0 MB | 3.3 MB |
+  | gamble | 2.9 s (2.7–3.0) | 4.0 s (4.0–4.0) | 8.0 MB | 4.0 MB |
+  | gamble2sql | 2.6 s (2.6–2.6) | 3.9 s (3.7–3.9) | 8.9 MB | 4.5 MB |
+  | runtime | 2.3 s (2.2–2.3) | 3.4 s (3.4–3.7) | 3.2 MB | 1.4 MB |
+  | gamble-infra | 1.7 s (1.6–1.9) | 2.7 s (2.6–2.7) | 0.3 MB | 0.3 MB |
+  | shibui-workflow | 0.8 s (0.8–0.9) | 1.3 s (1.3–1.5) | 0.5 MB | 0.4 MB |
+  | steve-screener | 0.8 s (0.8–1.0) | 1.3 s (1.3–1.4) | 0.4 MB | 0.3 MB |
+  | caddy-jsonrpc-matcher | 0.6 s (0.6–0.8) | 1.0 s (1.0–1.0) | 0.2 MB | 0.2 MB |
 - **worker D24** (Nov 5 and 13 2026): every target repo's `.gitignore` lists `local_state`, checked on each master: on
   Nov 5 runtime line 14, gamble line 19, gamble2sql line 25 and shibuihq line 30; on Nov 13 gamble-infra line 6,
   shibui-workflow line 3, steve-screener line 9 and caddy-jsonrpc-matcher line 3.
