@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+import logging
 import signal
 import time
 from pathlib import Path
@@ -940,6 +941,21 @@ async def test_claude_gets_the_prompt_on_stdin_and_a_clean_environment(tmp_path:
     assert rec['env']['GITLAB_TOKEN'] == ENV['GITLAB_TOKEN']  # glab and gh need them
 
 
+async def test_the_log_line_holds_the_whole_command_and_no_prompt(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R14, A1: the worker logs the command it runs, `--output-format stream-json` included; the prompt is on stdin."""
+    caplog.set_level(logging.INFO, logger=job_module.__name__)
+    spec = job_spec()
+    code, _, _, _ = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
+    assert code == EXIT_FINISHED
+    [line] = [r.getMessage() for r in caplog.records if r.getMessage().startswith('running claude in ')]
+    argv = recorded(tmp_path)['argv']
+    assert line.endswith(': ' + ' '.join([str(tmp_path / 'bin' / 'claude'), *argv]))  # the stub's path, its argv
+    assert '-p --output-format stream-json' in line
+    assert spec['prompt'] not in line
+
+
 async def test_anthropic_api_key_does_not_reach_claude(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A7, R3."""
     spec = job_spec()
@@ -982,6 +998,23 @@ async def test_setup_commands_run_without_the_workers_credentials(
         assert (env['GITHUB_TOKEN'], env['GITLAB_TOKEN']) == (ENV['GITHUB_TOKEN'], ENV['GITLAB_TOKEN'])
         for name in ('AMQP_URL', 'FACTORY_S3_BUCKET', 'AWS_SECRET_ACCESS_KEY', 'ANTHROPIC_API_KEY'):
             assert name not in env
+
+
+@pytest.mark.parametrize('credentials', [True, False])
+async def test_setup_commands_run_without_the_oauth_token(tmp_path: Path, credentials: bool) -> None:
+    """D18, R32, R15: with and without credentials, no setup command (the clone, its checkout, `make init`) gets the
+    OAuth token; Claude Code does."""
+    spec = job_spec(tools={'credentials': credentials})
+    runner = FakeRunner()
+    code, _, _, _ = await run(tmp_path, spec, runner=runner, lines=success(spec['session']['session_id']))
+    assert code == EXIT_FINISHED
+    guard = ['git', 'config', '--global', '--list']  # R32's guard runs in the worker's own environment, as before
+    commands = [(args, env) for args, env in zip(runner.commands(), runner.envs, strict=True) if args != guard]
+    assert ['make', 'init'] in [args for args, _ in commands]
+    for args, env in commands:
+        assert env is not None, args
+        assert 'CLAUDE_CODE_OAUTH_TOKEN' not in env, args
+    assert recorded(tmp_path)['env']['CLAUDE_CODE_OAUTH_TOKEN'] == ENV['CLAUDE_CODE_OAUTH_TOKEN']
 
 
 async def test_context_json_records_the_run(tmp_path: Path) -> None:

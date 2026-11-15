@@ -336,9 +336,10 @@ wait for the Secrets, and each master pipeline's `deploy-k8s` fails at its rollo
   manifest's; a field they don't set, such as a variable added by hand, stays until it is removed by hand (`kubectl set
   env statefulset/<name> NAME-`).
 - **A singleton crashing at its start** (`orchestrator`, `linear`, `starter`): k8s replaces its pod by itself once the
-  apply mends its template, within seconds (k8s O8, D23), so nothing is deleted by hand. `linear` running but still
-  unready when the apply's rollout wait fails (not tried): `kubectl --context microk8s -n factory delete pod linear-0`,
-  so that it starts again on the current template.
+  apply mends its template, within seconds (k8s O8, D23), so nothing is deleted by hand. `linear`, `orchestrator` or
+  `starter` running but still unready when the apply's rollout wait fails (not tried; the orchestrator and the starter
+  are ready once they wrote `/tmp/ready`, k8s D29): `kubectl --context microk8s -n factory delete pod linear-0` (or
+  `orchestrator-0`, `starter-0`), so that it starts again on the current template.
 - **While jobs run** (R12): running workers keep their image to the end, and the next ones take the new starter's
   (D10); a restarted starter takes over the running workers, a restarted orchestrator gives every running job a fresh
   lease. The starter reads the worker's template at its start (starter R12), and every deploy restarts it.
@@ -411,8 +412,9 @@ The Claude Code version is pinned by the build argument `CLAUDE_CODE_VERSION` (t
 differs) and auto-update is off (`DISABLE_AUTOUPDATER=1`): a session resumes reliably only on the version that wrote it.
 The build also copies the factory's MCP catalog `docker/mcp-servers.json`, the playbooks (`playbooks/`) and the
 factory's workspace file `docker/workspace.md` to `/home/richter/factory/` (worker R23). The `shibui-runtime` package
-is installed system-wide with `uv pip install --system`. The build reads no secret and clones no repo, and a job's
-`make init` downloads its dependencies (worker D28).
+is installed system-wide with `uv pip install --system`, its dependencies at `uv.lock`'s versions, the ones CI tested:
+the lock exported with `uv export --frozen --no-dev` and its hashes, then the package with `--no-deps`, without a uv
+cache. The build reads no secret and clones no repo, and a job's `make init` downloads its dependencies (worker D28).
 
 ## CI and releases
 

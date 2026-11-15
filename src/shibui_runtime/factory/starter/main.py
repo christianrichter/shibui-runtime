@@ -3,7 +3,8 @@ management API and starts `min(ready - starting, max - running)` workers (R2, R3
 itself. It never touches AMQP or the database (R9), and it makes sure the workers' broker account exists (R9a). The
 rules are one set, here, on both backends, Compose's and k8s's (R12; D8, D9): the starting workers by their listed start
 (R3), the deadline from their creation (R7), the stop of a worker not started after 5 minutes (R17), a launch's end with
-or without an exit code (R5, R6), the takeover and the removal of finished workers (R8, D5)."""
+or without an exit code (R5, R6), the takeover and the removal of finished workers (R8, D5). Once its first poll has
+returned, it writes `READY_FILE`, which k8s's readiness probe looks for (R19, k8s D29)."""
 
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC
 from datetime import datetime
+from pathlib import Path
 
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.management import ManagementClient
@@ -35,6 +37,7 @@ NOT_STARTED_S = 300.0  # R17, D9: a worker whose container hasn't started 5 minu
 CONFIG_PAUSE_S = 60.0  # R6, R17
 EXIT_CONFIG = 3
 BACKENDS = ('compose', 'k8s')  # R12
+READY_FILE = Path('/tmp/ready')  # noqa: S108 (R19, k8s D29: the readiness probe's file, written once)
 
 # worker R22
 EXIT_MEANINGS = {
@@ -243,8 +246,9 @@ class Starter:
     async def _run(self, name: str) -> None:
         try:
             end = await self.backend.launch(name, lambda line: log.info('%s | %s', name, line))  # R5
-        except Exception as e:
-            log.error('%s: the launch failed: %r', name, e)
+        except Exception as e:  # R6: the next launch would fail the same way
+            self.paused_until = self.clock() + CONFIG_PAUSE_S
+            log.error('%s: the launch failed: %r: no launch for %.0f s', name, e, CONFIG_PAUSE_S)
             return
         finally:
             self.launches.pop(name, None)
@@ -283,9 +287,11 @@ async def run(env: Mapping[str, str] | None = None) -> None:
         config.poll_s,
     )
     try:
+        await starter.poll()
+        READY_FILE.touch()  # R19: the start has succeeded, whatever the first poll found
         while True:
-            await starter.poll()
             await asyncio.sleep(config.poll_s)
+            await starter.poll()
     finally:
         await management.close()
 

@@ -18,6 +18,7 @@ from typing import Any
 
 import pytest
 
+from shibui_runtime.factory.starter import main as starter_main
 from shibui_runtime.factory.starter.backend import LaunchEnd
 from shibui_runtime.factory.starter.backend import Worker
 from shibui_runtime.factory.starter.docker import LINE_LIMIT
@@ -25,6 +26,7 @@ from shibui_runtime.factory.starter.docker import DockerCli
 from shibui_runtime.factory.starter.k8s import STOPPED
 from shibui_runtime.factory.starter.k8s import K8sCli
 from shibui_runtime.factory.starter.main import Config
+from shibui_runtime.factory.starter.main import Starter
 from shibui_runtime.factory.starter.main import make_backend
 from shibui_runtime.factory.starter.main import run
 from tests.factory_starter import COMPOSE_FILE
@@ -262,14 +264,48 @@ async def test_a_failing_get_pod_or_an_empty_image_fails_the_start(
         await k8s_backend(stub, template)
 
 
-async def test_run_exits_non_zero_when_the_k8s_start_fails(stub: StubKubectl, tmp_path: Path) -> None:
-    """R12: before the management API is asked anything."""
+async def test_run_exits_non_zero_when_the_k8s_start_fails(
+    stub: StubKubectl, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R12: before the management API is asked anything; R19: no ready file."""
+    ready = tmp_path / 'ready'
+    monkeypatch.setattr(starter_main, 'READY_FILE', ready)
     job = copy.deepcopy(TEMPLATE)
     job['spec']['template']['spec']['automountServiceAccountToken'] = True
     path = write_template(tmp_path / 'worker-job.yaml', job)
     with pytest.raises(SystemExit) as failed:
         await run(env(FACTORY_STARTER_BACKEND='k8s', FACTORY_K8S_JOB_TEMPLATE=str(path), FACTORY_K8S_NAMESPACE='f'))
     assert failed.value.code not in (0, None)
+    assert not ready.exists()
+
+
+@pytest.mark.parametrize('first', ['raises', 'returns'])
+async def test_the_ready_file_once_the_first_poll_has_returned(
+    stub: StubKubectl, template: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first: str
+) -> None:
+    """R19, k8s D29: the file is written once the first poll has returned, whatever it found, and not when an exception
+    escapes it."""
+    ready = tmp_path / 'ready'
+    monkeypatch.setattr(starter_main, 'READY_FILE', ready)
+    seen: list[bool] = []
+
+    async def poll(self: Starter) -> int:
+        seen.append(ready.exists())
+        if first == 'raises' or len(seen) == 2:
+            raise RuntimeError('the test ends the run here')
+        return 0
+
+    monkeypatch.setattr(Starter, 'poll', poll)
+    variables = env(
+        FACTORY_STARTER_BACKEND='k8s',
+        FACTORY_K8S_JOB_TEMPLATE=str(template),
+        FACTORY_K8S_NAMESPACE=NAMESPACE,
+        FACTORY_STARTER_POLL_S='0.01',
+    )
+    with pytest.raises(RuntimeError, match='ends the run here'):
+        await run(variables)
+    assert seen == ([False] if first == 'raises' else [False, True])
+    assert ready.exists() == (first == 'returns')
 
 
 async def test_the_template_is_read_once(stub: StubKubectl, template: Path) -> None:
@@ -579,13 +615,21 @@ async def test_a_job_that_finished_without_a_code_or_a_reason_is_not_called_gone
 
 
 async def test_a_failed_create_is_logged_and_ends_the_launch(k8s: Harness, caplog: pytest.LogCaptureFixture) -> None:
-    """R14: a failed `kubectl create` ends the launch with an error, logged."""
+    """R14, R6: a failed `kubectl create` ends the launch with an error, logged, and pauses the launches for 60 s."""
     k8s.ready = 1
     stub_of(k8s).set(create_code=1)
     assert await k8s.poll() == 1
     await until(lambda: not k8s.starter.launches)
     assert ': the launch failed: RuntimeError(' in caplog.text
     assert 'jobs.batch is forbidden' in caplog.text
+    assert ': no launch for 60 s' in caplog.text
+    stub_of(k8s).set(create_code=0)
+    assert await k8s.poll() == 0  # the job is still ready; the launches wait
+    k8s.clock.t += 59
+    assert await k8s.poll() == 0
+    k8s.clock.t += 1
+    assert await k8s.poll() == 1
+    assert len(k8s.launched()) == 1
 
 
 # --- R15 to R17: the listing, the stop, the reasons ---

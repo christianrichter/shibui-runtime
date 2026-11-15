@@ -1,6 +1,7 @@
 # Starter
 
-- **Milestone:** M2, Linear GAM-213; M5 (the k8s backend), GAM-206.
+- **Milestone:** M2, Linear GAM-213; M5 (the k8s backend), GAM-206; GAM-281 (a failed launch pauses, R6; the ready
+  file, R19).
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `src/shibui_runtime/factory/starter/` (`python -m shibui_runtime.factory.starter`), and the RabbitMQ
   management API client it shares with the [API](api.md), `src/shibui_runtime/factory/management.py`. M5: the protocol
@@ -102,8 +103,10 @@ and, from M5, as a Job on k8s ([k8s](k8s.md)). It only counts: each worker takes
   with the backend's reason. Of a worker it took over (R8), the starter's log holds
   neither the output from the starter's stop on nor the exit code (D6).
 - **R6** A worker it started that exits with 3 (its configuration check, worker R2) pauses all launches for 60
-  seconds, logged as an error: the next one would fail the same way, and the job stays in the queue. A worker it took
-  over pauses nothing (D6).
+  seconds, logged as an error: the next one would fail the same way, and the job stays in the queue. A launch that
+  fails (the backend's launch raises, such as a `kubectl create` the cluster refuses, R14) pauses all launches for 60
+  seconds too, as an exit with 3 does, logged as an error naming the failure and the pause (Christian, Nov 15 2026,
+  GAM-281). A worker it took over pauses nothing (D6).
 - **R7** A worker whose container has run `FACTORY_STARTER_DEADLINE_S` seconds is stopped (`docker stop`), and that is
   logged. M5 (D8): the seconds count from the worker's creation, on both backends. The worker sends no final message;
   the orchestrator finds the job lost by its lease ([orchestrator](orchestrator.md) D5).
@@ -159,7 +162,7 @@ and, from M5, as a Job on k8s ([k8s](k8s.md)). It only counts: each worker takes
   longer shows the Job or its pod before a code was read, the launch ends without one (D8), logged with the reason the
   starter knows: its own stop (R7, R17), or, when k8s ended the Job, its `Failed` condition's reason
   (`DeadlineExceeded`, D8's backstop); it pauses nothing. A failed `kubectl create` ends the launch with an error,
-  logged; a create that timed out may still have made the Job, which then shows in R15's listing and counts like a
+  logged, and pauses the launches for 60 seconds (R6); a create that timed out may still have made the Job, which then shows in R15's listing and counts like a
   worker taken over (R8). A log stream that fails is logged and tried again at the next poll; a log that can't be read
   loses only its lines, not the exit code. A listing that fails is R3's: that poll starts nothing, and the launches wait
   for the next.
@@ -182,6 +185,14 @@ and, from M5, as a Job on k8s ([k8s](k8s.md)). It only counts: each worker takes
   state: `exited`, `dead` and `removing` have finished; `created`, `running`, `paused` and `restarting` haven't, and
   count as running (R3). R7's or R17's stop of a container that never started is `docker rm -f`, since `docker stop`
   leaves a `created` container where it is (Christian, Nov 10 2026, while shaping).
+
+### Readiness
+
+- **R19** Once its first poll has returned, whatever that poll found (R2: a management API that doesn't answer, R3: a
+  listing that fails, are the poll's own, logged, and asked again), the starter writes `/tmp/ready`, an empty file,
+  which k8s's readiness probe looks for ([k8s](k8s.md) D29). A configuration that fails (R1, R12), a k8s backend whose
+  start fails (R12, R13), or an exception that escapes the first poll leaves no file. The starter never removes the
+  file or writes it again, so a crash later on isn't caught (Christian, Nov 15 2026, GAM-281).
 
 ## Not in scope
 
@@ -223,9 +234,13 @@ Offline, in CI, with a fake Docker and a stubbed management API:
   reason; R15's listing, a pending pod and a Job being deleted running, a Job without a pod listed without a start;
   R16's foreground delete; R17's reasons, a pod not yet scheduled's from its `PodScheduled` condition; the log read to
   its end after the container terminated, its lines through the Docker backend's reader; a stopped worker's 143 read
-  while its pod is deleted, and a Job gone before any code logged with the starter's own stop as its reason. R18:
+  while its pod is deleted, and a Job gone before any code logged with the starter's own stop as its reason; a failed
+  create logged and pausing the launches for 60 seconds (R6, `test_a_failed_create_is_logged_and_ends_the_launch`). R18:
   Docker's states counted as it says, and a container left in `created` removed with `docker rm -f` after 5 minutes. A1
   to A3 and A5 pass with either backend.
+- **A7** R19, with the file's path under the test's directory: a k8s backend whose start fails writes no file; a first
+  poll that raises writes none; once the first poll has returned, the next one finds the file
+  (`test_the_ready_file_once_the_first_poll_has_returned`).
 
 Integration runs with Haiku, in Compose:
 

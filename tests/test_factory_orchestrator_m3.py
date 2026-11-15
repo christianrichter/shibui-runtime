@@ -19,9 +19,12 @@ from unittest.mock import MagicMock
 from uuid import UUID
 from uuid import uuid4
 
+import aio_pika
 import pytest
 
 from shibui_runtime.factory import contracts as c
+from shibui_runtime.factory.orchestrator import main as orchestrator_main
+from shibui_runtime.factory.orchestrator.core import Orchestrator
 from shibui_runtime.factory.orchestrator.core import trigger_kind
 from shibui_runtime.factory.orchestrator.core import user_words
 from shibui_runtime.factory.orchestrator.main import AmqpPublisher
@@ -34,6 +37,8 @@ from shibui_runtime.factory.orchestrator.workspace import pin_master
 from shibui_runtime.factory.router.decision import DECISION_SCHEMA_JSON
 from shibui_runtime.factory.store import DecisionRow
 from shibui_runtime.factory.store import JobRow
+from shibui_runtime.factory.store import MemoryStore
+from shibui_runtime.factory.store.postgres import PgStore
 from shibui_runtime.factory.worker.repo import REPO_URLS
 from shibui_runtime.factory.worker.repo import CmdResult
 from tests.factory_rows import job_row
@@ -41,6 +46,7 @@ from tests.factory_rows import message_row
 from tests.factory_rows import task_row
 from tests.factory_samples import sample
 from tests.factory_world import LEASE
+from tests.factory_world import PLAYBOOKS
 from tests.factory_world import ROUTER
 from tests.factory_world import World
 
@@ -1443,8 +1449,13 @@ def test_only_the_two_credentials_are_read_and_neither_logged(tmp_path: Path, ca
         assert secret not in caplog.text
 
 
-async def test_a_playbook_that_fails_its_checks_stops_the_start(tmp_path: Path) -> None:
-    """R1: the playbooks are checked before anything else, the database included."""
+async def test_a_playbook_that_fails_its_checks_stops_the_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R1: the playbooks are checked before anything else, the database included; R42: a failed start writes no ready
+    file."""
+    ready = tmp_path / 'ready'
+    monkeypatch.setattr(orchestrator_main, 'READY_FILE', ready)
     bad = tmp_path / 'playbooks' / 'broken'
     bad.mkdir(parents=True)
     (bad / 'playbook.md').write_text('no front matter\n')
@@ -1460,6 +1471,51 @@ async def test_a_playbook_that_fails_its_checks_stops_the_start(tmp_path: Path) 
     bad.rmdir()
     with pytest.raises(SystemExit, match=r'has no CLAUDE_CODE_OAUTH_TOKEN|cannot be read'):
         await run(env)
+    assert not ready.exists()
+
+
+async def test_the_ready_file_once_the_consumers_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """R42, R1, k8s D29: the start runs (the in-memory store, a broker connection that answers), and the file exists
+    once the consumers run, before the decisions due."""
+    ready = tmp_path / 'ready'
+    monkeypatch.setattr(orchestrator_main, 'READY_FILE', ready)
+    seen: dict[str, bool] = {}
+
+    async def connect(url: str) -> MemoryStore:
+        return MemoryStore()
+
+    async def connect_robust(url: str, **_: Any) -> MagicMock:
+        return MagicMock(is_closed=False)
+
+    async def setup(self: AmqpPublisher) -> None:
+        pass
+
+    async def consume(self: AmqpPublisher, orchestrator: Orchestrator) -> None:
+        seen['consume'] = ready.exists()
+
+    async def take_due(self: Orchestrator) -> None:
+        seen['take_due'] = ready.exists()
+        raise RuntimeError('the test ends the run here')
+
+    monkeypatch.setattr(PgStore, 'connect', connect)
+    monkeypatch.setattr(aio_pika, 'connect_robust', connect_robust)
+    monkeypatch.setattr(AmqpPublisher, 'setup', setup)
+    monkeypatch.setattr(AmqpPublisher, 'consume', consume)
+    monkeypatch.setattr(Orchestrator, 'take_due', take_due)
+    env_file = tmp_path / '.env.docker'
+    env_file.write_text('CLAUDE_CODE_OAUTH_TOKEN=oa-1\n')
+    no_claude = tmp_path / 'bin'  # `claude --version` can't run: the version is `unknown` (R26)
+    no_claude.mkdir()
+    env = {
+        'DATABASE_URL': 'postgresql://nowhere',
+        'AMQP_URL': 'amqp://admin:x@nowhere/',
+        'FACTORY_ENV_FILE': str(env_file),
+        'FACTORY_PLAYBOOKS_DIR': str(PLAYBOOKS),
+        'PATH': str(no_claude),
+    }
+    with pytest.raises(RuntimeError, match='ends the run here'):
+        await run(env)
+    assert seen == {'consume': False, 'take_due': True}
 
 
 # --- A13: the first job of each of M3's playbooks (playbooks R7 to R9) ---

@@ -68,11 +68,16 @@ RUN curl -fsSL https://claude.ai/install.sh | bash -s "${CLAUDE_CODE_VERSION}" &
     claude plugin marketplace add anthropics/claude-plugins-official && \
     claude plugin marketplace add anthropics/knowledge-work-plugins
 
-# Install shibui-runtime package (system-wide so it works outside venvs). Only the files the package build reads:
-# never `COPY .`, which would bake .env.docker and the checkout into a layer (.dockerignore is the other guard)
-COPY --chown=richter:richter pyproject.toml README.md /tmp/runtime-pkg/
+# Install shibui-runtime package (system-wide so it works outside venvs), its dependencies at uv.lock's versions, the
+# ones CI tested (factory worker R23): the lock exported with its hashes and installed, then the package without its
+# dependencies. --no-cache, so the layer holds no uv cache (worker R23, D28). Only the files the build reads: never
+# `COPY .`, which would bake .env.docker and the checkout into a layer (.dockerignore is the other guard)
+COPY --chown=richter:richter pyproject.toml README.md uv.lock /tmp/runtime-pkg/
 COPY --chown=richter:richter src /tmp/runtime-pkg/src
-RUN sudo uv pip install --system --break-system-packages /tmp/runtime-pkg/ && rm -rf /tmp/runtime-pkg/
+RUN uv export --project /tmp/runtime-pkg --frozen --no-dev --no-emit-project --no-cache -o /tmp/runtime-pkg/requirements.txt && \
+    sudo uv pip install --system --break-system-packages --no-cache -r /tmp/runtime-pkg/requirements.txt && \
+    sudo uv pip install --system --break-system-packages --no-cache --no-deps /tmp/runtime-pkg/ && \
+    rm -rf /tmp/runtime-pkg/
 
 # Claude config
 COPY --chown=richter:richter docker/settings.json /home/richter/.claude/settings.json
