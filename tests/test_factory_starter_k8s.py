@@ -347,8 +347,6 @@ async def test_every_call_names_the_namespace_and_no_context(stub: StubKubectl, 
     [worker] = await backend.workers()
     await backend.stop(worker)
     assert await launch.end() == LaunchEnd(143)
-    stub.put_job(job_object('factory-worker-done', NOW, conditions=[condition('Complete')]))
-    await backend.remove(Worker('factory-worker-done', NOW, NOW, True))
     calls = stub.calls()
     assert {tuple(call[2:4]) for call in calls} == {
         ('get', 'pod'),
@@ -509,7 +507,7 @@ async def test_a_stopped_workers_143_is_read_while_its_pod_is_deleted(stub: Stub
     deletes = [call for call in stub.calls() if call[2:3] == ['delete']]
     assert deletes == [['-n', NAMESPACE, 'delete', 'job', NAME, '--cascade=foreground', '--wait=false']]
     [listed] = await backend.workers()
-    assert (listed.finished, listed.exit_code) == (False, 143)
+    assert not listed.finished  # its code, 143, is read by the launch below
     job = stub.job(NAME)
     assert job is not None
     assert 'deletionTimestamp' in job['metadata']
@@ -558,8 +556,8 @@ async def test_a_job_ended_by_k8s_is_logged_with_deadline_exceeded(
         (stub.root / 'pods' / f'{pod["metadata"]["name"]}.json').unlink()
     await k8s.fleet.settle(task)
     assert f'{name} ended without an exit code: k8s ended the Job (DeadlineExceeded)' in caplog.text
-    assert await k8s.poll() == 1  # no pause; the finished Job removed
-    assert k8s.fleet.removed() == [name]
+    assert await k8s.poll() == 1  # no pause; the finished Job counts for nothing, its slot free
+    assert k8s.fleet.deleted() == []  # left to the template's TTL (D5)
 
 
 @pytest.mark.parametrize('statuses', ['none', 'waiting'])
@@ -568,7 +566,7 @@ async def test_a_job_that_failed_before_its_container_started_ends_its_launch(
 ) -> None:
     """R14, R15, R3: the kubelet rejected the pod before its container started (OutOfcpu), and with `backoffLimit: 0`
     the Job failed, its pod still listed, without an exit code: the launch ends without one, logged with the Job's
-    reason, so that the finished Job is removed (R8, D5) and its slot freed."""
+    reason, so that its slot is freed."""
     k8s.ready = 1
     k8s.fleet.unstarted_launches()
     assert await k8s.poll() == 1
@@ -586,8 +584,8 @@ async def test_a_job_that_failed_before_its_container_started_ends_its_launch(
     stub.put_job(job)
     await k8s.fleet.settle(task)
     assert f'{name} ended without an exit code: k8s ended the Job (BackoffLimitExceeded)' in caplog.text
-    assert await k8s.poll() == 1  # no pause; the finished Job removed, its slot free
-    assert k8s.fleet.removed() == [name]
+    assert await k8s.poll() == 1  # no pause; the finished Job counts for nothing, its slot free
+    assert k8s.fleet.deleted() == []  # left to the template's TTL (D5)
 
 
 @pytest.mark.parametrize('finished', [condition('Complete'), condition('Failed')])
@@ -653,13 +651,13 @@ async def test_the_listing(stub: StubKubectl, template: Path) -> None:
         ['-n', NAMESPACE, 'get', 'pods', *SELECTOR],
     ]
     assert workers == {
-        'nopod': Worker('factory-worker-nopod', created, None, False, None, 'no pod'),
-        'pending': Worker('factory-worker-pending', created, None, False, None, 'Unschedulable'),
-        'pull': Worker('factory-worker-pull', created, None, False, None, 'ErrImagePull'),
+        'nopod': Worker('factory-worker-nopod', created, None, False, 'no pod'),
+        'pending': Worker('factory-worker-pending', created, None, False, 'Unschedulable'),
+        'pull': Worker('factory-worker-pull', created, None, False, 'ErrImagePull'),
         'running': Worker('factory-worker-running', created, started, False),
-        'done': Worker('factory-worker-done', created, started, True, 0),
-        'failed': Worker('factory-worker-failed', created, started, True, 3),
-        'deleting': Worker('factory-worker-deleting', created, started, False, 143),
+        'done': Worker('factory-worker-done', created, started, True),
+        'failed': Worker('factory-worker-failed', created, started, True),
+        'deleting': Worker('factory-worker-deleting', created, started, False),
         'twice': Worker('factory-worker-twice', created, NOW, False),
     }
 
@@ -680,23 +678,22 @@ async def test_a_pending_pod_and_a_job_being_deleted_hold_their_slots(k8s: Harne
     assert await k8s.poll() == 1
 
 
-async def test_stop_deletes_in_the_foreground_and_remove_deletes_a_finished_job(
-    stub: StubKubectl, template: Path
-) -> None:
-    """R16: k8s sends SIGTERM, and the Job stays, being deleted, until its pod is gone; R8, D5: a finished Job goes."""
+async def test_stop_deletes_in_the_foreground(stub: StubKubectl, template: Path) -> None:
+    """R16: k8s sends SIGTERM, and the Job stays, being deleted, until its pod is gone."""
     backend = await k8s_backend(stub, template)
     stub.put_job(job_object('factory-worker-a', NOW))
     stub.put_pod(pod_object('factory-worker-a', NOW, running(NOW)))
-    stub.put_job(job_object('factory-worker-b', NOW, conditions=[condition('Complete')]))
-    stub.put_pod(pod_object('factory-worker-b', NOW, terminated(0, NOW)))
-    workers = {worker.name: worker for worker in await backend.workers()}
-    await backend.stop(workers['factory-worker-a'])
-    await backend.remove(workers['factory-worker-b'])
-    assert stub.calls()[-2:] == [
-        ['-n', NAMESPACE, 'delete', 'job', 'factory-worker-a', '--cascade=foreground', '--wait=false'],
-        ['-n', NAMESPACE, 'delete', 'job', 'factory-worker-b', '--wait=false'],
+    [worker] = await backend.workers()
+    await backend.stop(worker)
+    assert stub.calls()[-1] == [
+        '-n',
+        NAMESPACE,
+        'delete',
+        'job',
+        'factory-worker-a',
+        '--cascade=foreground',
+        '--wait=false',
     ]
-    assert stub.job('factory-worker-b') is None
     job = stub.job('factory-worker-a')
     assert job is not None
     assert 'deletionTimestamp' in job['metadata']

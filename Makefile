@@ -69,8 +69,9 @@ build:
 login:
 	$(AWS) ecr get-login-password --region eu-central-1 | docker login --username AWS --password-stdin $(ECR_REGISTRY)
 
+# only ECR needs the login: a push to registry.matheplus.ninja runs no `aws`
 .PHONY: upload
-upload: login
+upload: $(if $(findstring .dkr.ecr.,$(TARGET_DOCKER_REGISTRY)),login)
 	docker tag $(PROJECT_SCOPE)/$(TARGET_IMAGE_NAME):$(COMMIT_HASH) $(TARGET_DOCKER_REGISTRY)/$(PROJECT_SCOPE)/$(TARGET_IMAGE_NAME):$(COMMIT_HASH)
 	docker push $(TARGET_DOCKER_REGISTRY)/$(PROJECT_SCOPE)/$(TARGET_IMAGE_NAME):$(COMMIT_HASH)
 

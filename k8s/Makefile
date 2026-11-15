@@ -1,10 +1,10 @@
 # The factory on x500's microk8s (docs/specs/k8s.md R11), as gamble2sql's k8s/Makefile was: from tp2 by hand, or from
 # CI's deploy-k8s job (R5, D9). `make -C k8s <target> env=x500`:
-#   apply    checks that the registry has the image of `version`, sets its tag in the overlay, applies the build, puts
-#            the overlay's file back as committed, and waits for every workload's rollout (5 minutes in all)
+#   apply    checks that the registry has the image of `version`, applies the build with that tag in place of `unset`,
+#            and waits for every workload's rollout (5 minutes in all); the checkout is left untouched (D32)
 #   dry-run  the same without the rollout, applied with --dry-run=client
 #   test     kustomize build alone
-#   secrets  the Secrets from the checkout's env files (R9; factory/k8s_secrets.py)
+#   secrets  the Secrets from the checkout's env files (R9, D31; factory/k8s_secrets.py)
 # It prunes nothing: an object a commit removes is deleted by hand (docs/RUNTIME.md, "The factory on x500").
 
 SHELL = /bin/bash
@@ -39,15 +39,16 @@ check-env:
 check-tag:
 	@curl -fsSI -o /dev/null -H 'Accept: $(MANIFEST_TYPES)' $(MANIFESTS)/$(version) || { echo "refusing: the registry has no stock2market/runtime:$(version). Pass the tag the pipeline's upload pushed as version=<tag>" >&2; exit 1; }
 
-# the overlay's file is put back whatever failed, and the first failing step's status kept
+# the build's tag `unset`, the committed overlay's (R5), replaced by `version` on its way to kubectl (D32); with pipefail
+# a failing kustomize, sed or kubectl fails the target
 .PHONY: apply
 apply: check-env check-tag
-	status=0; (cd $(env) && kustomize edit set image $(IMAGE)=$(IMAGE):$(version)) && kustomize build $(env) | $(KUBECTL) apply -f - || status=$$?; git checkout -- $(env)/kustomization.yaml || { restored=$$?; [ $$status -ne 0 ] || status=$$restored; }; exit $$status
+	kustomize build $(env) | sed 's|$(IMAGE):unset|$(IMAGE):$(version)|' | $(KUBECTL) apply -f -
 	deadline=$$(( $$(date +%s) + $(ROLLOUT_S) )); for workload in $(WORKLOADS); do left=$$(( deadline - $$(date +%s) )); [ $$left -gt 0 ] || { echo "the rollout did not finish within $(ROLLOUT_S) s: $$workload" >&2; exit 1; }; $(KUBECTL) -n $(NAMESPACE) rollout status $$workload --timeout=$${left}s || exit 1; done
 
 .PHONY: dry-run
 dry-run: check-env check-tag
-	status=0; (cd $(env) && kustomize edit set image $(IMAGE)=$(IMAGE):$(version)) && kustomize build $(env) | $(KUBECTL) apply --dry-run=client -f - || status=$$?; git checkout -- $(env)/kustomization.yaml || { restored=$$?; [ $$status -ne 0 ] || status=$$restored; }; exit $$status
+	kustomize build $(env) | sed 's|$(IMAGE):unset|$(IMAGE):$(version)|' | $(KUBECTL) apply --dry-run=client -f -
 
 .PHONY: test
 test: check-env

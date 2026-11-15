@@ -1,8 +1,9 @@
 # The worker's Job template (k8s R4; worker R24, R25), never applied itself: the starter reads it from the ConfigMap
 # factory-worker-job at its start (starter R12) and creates a Job from it per worker, named, with its own image and a
-# deadline (starter R13, R14). k8s never retries a worker (worker R22). No ServiceAccount token, which the starter
-# checks (k8s D8); `.env.docker` with x500's three variables, as a Secret, and nothing else of the factory's Secrets;
-# no raw sockets on the bridge it shares with other pods (worker D25); spread over the nodes (D7, D17).
+# deadline (starter R13, R14). k8s never retries a worker (worker R22), and deletes a finished Job, with its pod and
+# its log, an hour after it ended (starter D5). No ServiceAccount token, which the starter checks (k8s D8);
+# `.env.docker` with x500's three variables, as a Secret, and nothing else of the factory's Secrets; no raw sockets on
+# the bridge it shares with other pods (worker D25); spread over the nodes (D7, D17).
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -11,6 +12,7 @@ metadata:
     app.kubernetes.io/part-of: factory
 spec:
   backoffLimit: 0
+  ttlSecondsAfterFinished: 3600
   template:
     metadata:
       labels:

@@ -1,12 +1,12 @@
 # Starter
 
 - **Milestone:** M2, Linear GAM-213; M5 (the k8s backend), GAM-206; GAM-281 (a failed launch pauses, R6; the ready
-  file, R19); GAM-294 (k8s only, [k8s](k8s.md) D30).
+  file, R19); GAM-294 (k8s only, [k8s](k8s.md) D30); GAM-289 (finished Jobs left to a TTL, D5).
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `src/shibui_runtime/factory/starter/` (`python -m shibui_runtime.factory.starter`), and the RabbitMQ
   management API client it shares with the [API](api.md), `src/shibui_runtime/factory/management.py`. The protocol its
   backend implements, `starter/backend.py`, and its one backend, k8s's, `starter/k8s.py`; the worker's Job template is
-  [k8s](k8s.md)'s (R4 there). The worker it starts: [worker.md](worker.md).
+  [k8s](k8s.md)'s (R4 there), whose TTL deletes finished Jobs (D5). The worker it starts: [worker.md](worker.md).
 
 ## The task
 
@@ -29,18 +29,24 @@ The starter starts one worker per job waiting in `factory.jobs.default`, up to a
   never stops them (proposed with this spec; Christian, Nov 2 2026).
 - **D4** Nothing but the starter starts a worker: the worker's Job template is never applied as an object
   ([k8s](k8s.md) R4), so a deploy starts no worker outside the starter's count (Christian, Nov 2 2026).
-- **D5** A finished worker that isn't one of its own running launches is removed at every poll, not only at start, so
-  a worker whose launch went with a stopped starter goes once it has finished (R8) (taken while implementing, Nov 2
-  2026).
+- **D5** The starter deletes no finished Job: a finished worker counts for nothing (R3, R8, R15), and k8s deletes its
+  Job, with its pod and its log, an hour after it ended, by the worker template's `ttlSecondsAfterFinished: 3600`
+  ([k8s](k8s.md) R4). So every worker's log can be read for an hour after it ends (`kubectl logs job/<name>`), one taken
+  over at a restart included (D6): a starter restarted by a deploy doesn't follow the workers it takes over, and their
+  logs went with the Jobs it deleted, on every merge (Christian, Nov 15 2026, GAM-289; it replaces the removal at every
+  poll, taken while implementing on Nov 2 2026). Not taken: following the workers it took over by their Job's name. A
+  worker stopped by R7 or R17 loses its log with its Job: R16's delete is the stop, and k8s deletes a failed Job's pods
+  too.
 - **D6** A worker taken over at a restart (R8) is counted and kept to its deadline, but its output from the starter's
   stop on and its exit code don't reach the starter's log, and its exit with 3 pauses nothing (R6; D3's pause covers
   the workers the starter started): the starter follows only its own launches' logs (R14), and a launch goes with the
-  starter that made it (taken while implementing, Nov 2 2026).
+  starter that made it (taken while implementing, Nov 2 2026). Its log stays readable for an hour after it ends, with
+  `kubectl logs job/<name>` (D5).
 - **D7** The starter makes the workers' broker account (R9a), through the management API it already uses (Christian,
   Nov 5 2026). It runs before every worker, and a new volume and an existing one take the same path, with no step by
   hand.
-- **D8** (M5) On k8s the starter starts the workers with a backend behind a protocol (`workers`, `launch`, `stop`,
-  `remove`), through `kubectl`, which the image has (Christian, Nov 9 2026, not KEDA: [k8s](k8s.md) D5); since GAM-294
+- **D8** (M5) On k8s the starter starts the workers with a backend behind a protocol (`workers`, `launch`, `stop`),
+  through `kubectl`, which the image has (Christian, Nov 9 2026, not KEDA: [k8s](k8s.md) D5); since GAM-294
   its only backend ([k8s](k8s.md) D30). It talks to the cluster with its pod's ServiceAccount, the only pod of the
   factory that mounts a token ([k8s](k8s.md) D8). The rules stay in the shared loop, and the protocol gives them what
   the backend can tell (proposed with this spec):
@@ -57,7 +63,7 @@ The starter starts one worker per job waiting in `factory.jobs.default`, up to a
 
   Where k8s does a part itself, the starter still does it: it stops a worker at its deadline (R7), and the Job's
   `activeDeadlineSeconds` is that deadline plus 5 minutes, a backstop for while the starter is down that doesn't race
-  its own stop; it removes finished Jobs (D5) rather than leaving them to a TTL.
+  its own stop; but it leaves finished Jobs to the template's TTL (D5).
 - **D9** (M5) A worker whose container hasn't started 5 minutes after its creation (its image can't be pulled, no node
   takes it, or the Job can't make a pod) would hold its slot until the deadline: so it is stopped, and launches pause
   as after an exit with 3 (R6), since the next one would wait the same way; its message stays queued. The rule is the
@@ -82,7 +88,7 @@ The starter starts one worker per job waiting in `factory.jobs.default`, up to a
 - **R5** The output of each worker it started goes to the starter's log, each line prefixed with the worker's name, and
   its exit code is logged with its meaning (worker R22); M5 (D8): a launch that ends without one is logged so, with the
   backend's reason. Of a worker it took over (R8), the starter's log holds neither the output from the starter's stop
-  on nor the exit code (D6).
+  on nor the exit code (D6); its log stays readable for an hour after it ends, with `kubectl logs job/<name>` (D5).
 - **R6** A worker it started that exits with 3 (its configuration check, worker R2) pauses all launches for 60
   seconds, logged as an error: the next one would fail the same way, and the job stays in the queue. A launch that
   fails (the backend's launch raises, such as a `kubectl create` the cluster refuses, R14) pauses all launches for 60
@@ -94,8 +100,8 @@ The starter starts one worker per job waiting in `factory.jobs.default`, up to a
   (`test_a_worker_past_the_deadline_is_stopped_once`), and a stop whose delete fails is logged and tried again at the
   next poll.
 - **R8** Stopping or restarting the starter doesn't stop a running worker. At start it takes over the running workers
-  by R15's listing: it counts them, and applies R7 and R17 from their creation (M5, D8). A finished worker it finds is
-  removed.
+  by R15's listing: it counts them, and applies R7 and R17 from their creation (M5, D8). A finished worker it finds
+  counts for nothing, and k8s deletes it an hour after it ended (D5).
 - **R9** It uses `kubectl` and the management API, and neither AMQP nor the database, so it declares nothing (contracts
   R3 is for the components that use the broker; the orchestrator declares the jobs queue).
 - **R9a** Before it starts a worker, it makes sure the workers' account exists ([contracts](contracts.md) R5a), by three
@@ -142,8 +148,8 @@ The starter starts one worker per job waiting in `factory.jobs.default`, up to a
   condition's (`DeadlineExceeded`, D8's backstop; `test_a_job_ended_by_k8s_is_logged_with_deadline_exceeded`); it
   pauses nothing. The launch also ends without a code, logged and pausing nothing, when the listing shows its Job
   finished while its pod is still listed with neither a running nor a terminated worker container, such as a pod the
-  kubelet rejected before the container started, so that the finished Job is removed (R8, D5) and its slot freed; its
-  reason is one of those, or else "the Job finished without its container's exit code"
+  kubelet rejected before the container started, so that its slot is freed; its reason is one of those, or else "the
+  Job finished without its container's exit code"
   (`test_a_job_that_failed_before_its_container_started_ends_its_launch`,
   `test_a_job_that_finished_without_a_code_or_a_reason_is_not_called_gone`). A failed `kubectl create` ends the launch
   with an error, logged, and pauses the launches for 60 seconds (R6); a create that timed out may still have made the
@@ -154,11 +160,12 @@ The starter starts one worker per job waiting in `factory.jobs.default`, up to a
   factory-worker` in the namespace, and their pods. Each worker has its name, its creation (the Job's), its container's
   start (the worker container's `startedAt`, empty while it has none), its container's state and exit code once it has
   terminated, and whether it has finished (a condition `Complete` or `Failed`). A Job that hasn't finished is running,
-  its pod pending included, and so is one being deleted, until it is gone, so it holds its slot. R3's starting
-  workers, R7's deadline, R8's takeover, R14's launches and R17 use this listing (D8).
+  its pod pending included, and so is one being deleted, until it is gone, so it holds its slot. A finished Job and its
+  pods are listed until the template's TTL deletes them, an hour after it ended, and count for nothing (D5). R3's
+  starting workers, R7's deadline, R8's takeover, R14's launches and R17 use this listing (D8).
 - **R16** Stopping a worker (R7) deletes its Job in the foreground (`kubectl delete job <name> --cascade=foreground
   --wait=false`): k8s sends the worker SIGTERM and kills it after the pod's grace period, and the Job stays, being
-  deleted, until its pod is gone (R15). Removing one (R8, D5) deletes a finished Job.
+  deleted, until its pod is gone (R15).
 - **R17** D9, in the shared loop: a worker whose container hasn't started 5 minutes after its creation is stopped
   (R16's delete) and logged as an error with the backend's reason (the worker container's waiting reason, such as
   `ErrImagePull` or `ImagePullBackOff`; for a pod not yet scheduled, the reason of its `PodScheduled` condition, such
@@ -192,8 +199,8 @@ Offline, in CI, with a stub `kubectl` and a stubbed management API:
 
 - **A1** R3: the launches for given numbers of ready, starting and running workers and a maximum, never above it;
   workers taken over count.
-- **A2** R6's pause after an exit with 3; R7's stop at the deadline; R8's takeover and the removal of finished
-  workers.
+- **A2** R6's pause after an exit with 3; R7's stop at the deadline; R8's takeover, finished workers counted for
+  nothing and never deleted.
 - **A3** R2: a missing queue counts 0; a management API that doesn't answer starts nothing.
 - **A4** R4's name, `factory-worker-` and 8 hex digits; a failing listing starts nothing and is logged. The worker's
   Job and the variables it shares with the starter: [k8s](k8s.md) A2, A3.

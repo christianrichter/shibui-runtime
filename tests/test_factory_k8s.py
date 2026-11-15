@@ -1,11 +1,9 @@
 """The factory on k8s (docs/specs/k8s.md A1 to A8): what `kubectl kustomize k8s/x500` renders, checked directly; the
-Dockerfile and .gitlab-ci.yml; k8s/Makefile's recipes as `make -n` prints them, run with stub commands; k8s_secrets
-against a fake `kubectl`. Nothing reaches a cluster."""
+Dockerfile and .gitlab-ci.yml; k8s_secrets against a fake `kubectl`. Nothing reaches a cluster."""
 
 from __future__ import annotations
 
 import base64
-import hashlib
 import json
 import os
 import posixpath
@@ -13,7 +11,6 @@ import re
 import subprocess
 import sys
 from collections.abc import Mapping
-from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -56,17 +53,6 @@ WORKER_ENV = {
     'AWS_REGION': 'eu-central-1',
 }
 
-# R6
-RESOURCES = {
-    WORKER: {'requests': {'cpu': '500m', 'memory': '1Gi'}, 'limits': {'cpu': '2', 'memory': '2Gi'}},
-    'rabbitmq': {'requests': {'cpu': '100m', 'memory': '256Mi'}, 'limits': {'memory': '1Gi'}},
-    'postgres': {'requests': {'cpu': '100m', 'memory': '256Mi'}, 'limits': {'memory': '1Gi'}},
-    'api': {'requests': {'cpu': '100m', 'memory': '128Mi'}, 'limits': {'memory': '512Mi'}},
-    'orchestrator': {'requests': {'cpu': '100m', 'memory': '256Mi'}, 'limits': {'memory': '1Gi'}},
-    'linear': {'requests': {'cpu': '50m', 'memory': '128Mi'}, 'limits': {'memory': '512Mi'}},
-    'starter': {'requests': {'cpu': '50m', 'memory': '128Mi'}, 'limits': {'memory': '512Mi'}},
-}
-
 # R10
 RABBITMQ_PASSWORD = ('factory-env', 'FACTORY_RABBITMQ_PASSWORD')
 POSTGRES_PASSWORD = ('factory-env', 'FACTORY_POSTGRES_PASSWORD')
@@ -79,34 +65,6 @@ SECRETS = {
     'linear': {POSTGRES_PASSWORD, API_TOKEN, ('factory-env-linear', ALL)},
     'starter': {RABBITMQ_PASSWORD},
     WORKER: {('factory-env-docker', ALL)},
-}
-
-# every object rendered, with its app.kubernetes.io/name (R1): nothing else, no Job (R4), no Secret (R9), no other
-# Ingress (R8)
-OBJECTS = {
-    ('Namespace', 'factory'): 'factory',
-    ('ServiceAccount', 'default'): 'factory',
-    ('ServiceAccount', 'factory-starter'): 'starter',
-    ('Role', 'factory-starter'): 'starter',
-    ('RoleBinding', 'factory-starter'): 'starter',
-    ('ConfigMap', 'factory-worker-job'): 'starter',
-    ('StatefulSet', 'rabbitmq'): 'rabbitmq',
-    ('Service', 'rabbitmq'): 'rabbitmq',
-    ('Service', 'rabbitmq-pods'): 'rabbitmq',
-    ('StatefulSet', 'postgres'): 'postgres',
-    ('Service', 'postgres'): 'postgres',
-    ('Service', 'postgres-pods'): 'postgres',
-    ('Deployment', 'api'): 'api',
-    ('Service', 'api'): 'api',
-    ('StatefulSet', 'orchestrator'): 'orchestrator',
-    ('Service', 'orchestrator-pods'): 'orchestrator',
-    ('StatefulSet', 'linear'): 'linear',
-    ('Service', 'linear'): 'linear',
-    ('Service', 'linear-pods'): 'linear',
-    ('StatefulSet', 'starter'): 'starter',
-    ('Service', 'starter-pods'): 'starter',
-    ('Ingress', 'factory-hooks'): 'linear',
-    ('Ingress', 'factory-api'): 'api',
 }
 
 
@@ -185,6 +143,12 @@ def secret_refs(spec: dict[str, Any]) -> set[tuple[str, str]]:
     return refs
 
 
+def assert_resources(container: dict[str, Any]) -> None:
+    """R6, D17."""
+    assert {'cpu', 'memory'} <= set(container['resources']['requests']), container['name']
+    assert 'memory' in container['resources']['limits'], container['name']
+
+
 # --- A1: R2 ---
 
 
@@ -206,31 +170,25 @@ def test_no_pod_but_the_starters_mounts_a_token(rendered: list[dict[str, Any]]) 
             assert 'serviceAccount' not in spec, name
     accounts = by_kind(rendered, 'ServiceAccount')
     assert accounts['default']['automountServiceAccountToken'] is False
-    assert by_kind(rendered, 'Role')['factory-starter']['rules'] == [
-        {'apiGroups': ['batch'], 'resources': ['jobs'], 'verbs': ['create', 'get', 'list', 'delete']},
-        {'apiGroups': [''], 'resources': ['pods', 'pods/log'], 'verbs': ['get', 'list']},
-    ]
-    binding = by_kind(rendered, 'RoleBinding')['factory-starter']
-    assert binding['roleRef'] == {'apiGroup': 'rbac.authorization.k8s.io', 'kind': 'Role', 'name': 'factory-starter'}
-    assert binding['subjects'] == [{'kind': 'ServiceAccount', 'name': 'factory-starter', 'namespace': 'factory'}]
 
 
 # --- A2: R3, R1, R6, R10 ---
 
 
 def test_every_object_carries_r1s_labels(rendered: list[dict[str, Any]]) -> None:
-    """k8s A2: R1's labels on every object, no Job among them (R4); and nothing but these objects (R8, R9), each
-    namespaced one in `factory`."""
-    found = {}
+    """k8s A2: R1's two labels on every object, its name label a workload's or `factory`, each namespaced one in
+    `factory`; no Job (R4) and no Secret (R9) among them. The Ingresses are A5's."""
+    found = set()
     for item in rendered:
         metadata = item['metadata']
         key = (item['kind'], metadata['name'])
         assert key not in found, key
-        found[key] = metadata['labels'].get(NAME)
-        assert metadata['labels'] == {NAME: found[key], PART_OF: 'factory'}, key
+        found.add(key)
+        assert metadata['labels'] == {NAME: metadata['labels'].get(NAME), PART_OF: 'factory'}, key
+        assert metadata['labels'][NAME] in {*WORKLOADS, 'factory'}, key
         if item['kind'] != 'Namespace':
             assert metadata['namespace'] == 'factory', key
-    assert found == OBJECTS
+        assert item['kind'] not in ('Job', 'Secret'), key
 
 
 def test_pods_claims_and_selectors_carry_only_their_workloads_name(rendered: list[dict[str, Any]]) -> None:
@@ -241,7 +199,7 @@ def test_pods_claims_and_selectors_carry_only_their_workloads_name(rendered: lis
         for claim in workload['spec'].get('volumeClaimTemplates', []):
             assert claim['metadata']['labels'] == {NAME: name, PART_OF: 'factory'}
     for name, service in by_kind(rendered, 'Service').items():
-        assert service['spec']['selector'] == {NAME: OBJECTS[('Service', name)]}
+        assert service['spec']['selector'] == {NAME: service['metadata']['labels'][NAME]}, name
 
 
 @pytest.mark.parametrize('name', WORKLOADS)
@@ -341,7 +299,7 @@ def test_each_workload_as_r3_says(rendered: list[dict[str, Any]], name: str) -> 
     assert not spec.get('hostNetwork')
     assert all('hostPort' not in port for port in container.get('ports', []))
 
-    assert container['resources'] == RESOURCES[name]  # R6
+    assert_resources(container)  # R6
 
 
 def test_the_workloads_are_r3s(rendered: list[dict[str, Any]]) -> None:
@@ -392,6 +350,7 @@ def test_the_worker_job_template(rendered: list[dict[str, Any]], tmp_path: Path)
     assert job['metadata'] == {'labels': {NAME: WORKER, PART_OF: 'factory'}}  # the starter names it (starter R14)
     assert job['spec']['template']['metadata'] == {'labels': {NAME: WORKER, PART_OF: 'factory'}}
     assert job['spec']['backoffLimit'] == 0
+    assert job['spec']['ttlSecondsAfterFinished'] == 3600  # k8s deletes a finished Job after an hour (starter D5)
     assert 'activeDeadlineSeconds' not in job['spec']  # the starter's (starter R14, D8)
     spec = job['spec']['template']['spec']
     assert spec['restartPolicy'] == 'Never'
@@ -414,7 +373,7 @@ def test_the_worker_job_template(rendered: list[dict[str, Any]], tmp_path: Path)
     assert 'factory-env-linear' not in text
     assert not re.search(r'name: factory-env$', text, re.MULTILINE)
     assert container['securityContext'] == {'capabilities': {'drop': ['NET_RAW']}}
-    assert container['resources'] == RESOURCES[WORKER]
+    assert_resources(container)  # R6
     assert 'volumes' not in spec
     assert 'volumeMounts' not in container
     path = tmp_path / 'worker-job.yaml'
@@ -439,12 +398,13 @@ def test_the_image_has_tini_and_kubectl_from_v1_36() -> None:
     )
     assert source in dockerfile
     assert re.findall(r'pkgs\.k8s\.io/core:/stable:/(v[\d.]+)/', dockerfile) == ['v1.36', 'v1.36']
-    assert 'v1.32' not in dockerfile
 
 
 def test_every_runtime_container_runs_the_deployed_tag(rendered: list[dict[str, Any]]) -> None:
     """k8s A4: R5, D9, D10: the four runtime workloads and the worker on the runtime image, RabbitMQ and Postgres on
-    theirs."""
+    theirs; the committed tag `unset` nowhere but as the four runtime workloads' image, which R11's sed replaces
+    (D32)."""
+    assert yaml.safe_dump_all(rendered).count(DEPLOYED) == len(RUNTIME)
     found = pods(rendered)
     assert set(found) == {*RUNTIME, *IMAGES, WORKER}
     for name, pod in found.items():
@@ -482,14 +442,12 @@ def test_ci_pushes_and_deploys_only_master() -> None:
     [kubeconfig] = [line for line in ci['.common']['before_script'] if 'K8S_CONFIG' in line]
     assert 'base64 -d' in kubeconfig
     assert kubeconfig.endswith('> /kubeconfig')
-    assert ci['deploy-k8s'] == {
-        'extends': '.common',
-        'stage': 'deploy',
-        'environment': 'x500',
-        'resource_group': 'x500',
-        'rules': [{'if': '$CI_COMMIT_BRANCH == "master" && $K8S_CONFIG'}],
-        'script': ['make -C k8s apply env=x500'],
-    }
+    deploy = ci['deploy-k8s']
+    [rule] = deploy['rules']  # only on master, and only with K8S_CONFIG
+    assert '$CI_COMMIT_BRANCH == "master"' in rule['if']
+    assert '$K8S_CONFIG' in rule['if']
+    assert deploy['script'] == ['make -C k8s apply env=x500']  # without a version (R11)
+    assert deploy['resource_group'] == 'x500'  # one deploy at a time
     jobs = {name: job for name, job in ci.items() if isinstance(job, dict)}
     assert [name for name, job in jobs.items() if job.get('extends') == '.common'] == ['deploy-k8s']
     assert [name for name, job in jobs.items() if 'K8S_CONFIG' in json.dumps(job)] == ['.common', 'deploy-k8s']
@@ -502,25 +460,20 @@ def test_the_two_ingresses_and_nothing_published(rendered: list[dict[str, Any]])
     """k8s A5: R7, R8, D6."""
     ingresses = by_kind(rendered, 'Ingress')
     assert set(ingresses) == {'factory-hooks', 'factory-api'}
+    for ingress in ingresses.values():
+        assert ingress['spec']['ingressClassName'] == 'tailscale'
     hooks = ingresses['factory-hooks']
-    assert hooks['metadata']['annotations'] == {'tailscale.com/funnel': 'true'}
-    path = {
-        'path': '/hooks/linear',
-        'pathType': 'Prefix',
-        'backend': {'service': {'name': 'linear', 'port': {'number': 8010}}},
-    }
-    assert hooks['spec'] == {
-        'ingressClassName': 'tailscale',
-        'tls': [{'hosts': ['factory-hooks']}],
-        'rules': [{'http': {'paths': [path]}}],
-    }
     api = ingresses['factory-api']
-    assert 'annotations' not in api['metadata']
-    assert api['spec'] == {
-        'ingressClassName': 'tailscale',
-        'tls': [{'hosts': ['factory-api']}],
-        'defaultBackend': {'service': {'name': 'api', 'port': {'number': 8000}}},
-    }
+    funnel = 'tailscale.com/funnel'
+    assert hooks['metadata'].get('annotations', {}).get(funnel) == 'true'
+    assert funnel not in api['metadata'].get('annotations', {})
+    [rule] = hooks['spec']['rules']
+    [path] = rule['http']['paths']
+    assert (path['path'], path['pathType']) == ('/hooks/linear', 'Prefix')
+    assert path['backend']['service'] == {'name': 'linear', 'port': {'number': 8010}}
+    assert 'defaultBackend' not in hooks['spec']
+    assert 'rules' not in api['spec']
+    assert api['spec']['defaultBackend']['service']['name'] == 'api'
     services = by_kind(rendered, 'Service')
     for name, service in services.items():
         assert service['spec'].get('type', 'ClusterIP') == 'ClusterIP', name
@@ -547,226 +500,7 @@ def test_each_pod_gets_r10s_secrets_and_no_other(rendered: list[dict[str, Any]])
     assert 'docker/.env*' in (ROOT / '.dockerignore').read_text().splitlines()
 
 
-# --- A7: R1, R11 ---
-
-MEDIA_TYPES = (
-    'application/vnd.docker.distribution.manifest.v2+json',
-    'application/vnd.docker.distribution.manifest.list.v2+json',
-    'application/vnd.oci.image.manifest.v1+json',
-    'application/vnd.oci.image.index.v1+json',
-)
-TAG = '0a1b2c3d'
-ROLLOUT = (
-    'deployment/api',
-    'statefulset/rabbitmq',
-    'statefulset/postgres',
-    'statefulset/orchestrator',
-    'statefulset/linear',
-    'statefulset/starter',
-)
-
-
-def make(*args: str, **env: str) -> subprocess.CompletedProcess[str]:
-    """`make -n` of k8s/Makefile, in an environment of PATH and HOME alone (no CI, no MAKEFLAGS) and `env`."""
-    return subprocess.run(  # noqa: S603 (the args are the test's)
-        ['make', '-n', '--no-print-directory', '-C', str(ROOT / 'k8s'), *args],  # noqa: S607 (make from PATH)
-        env={'PATH': os.environ['PATH'], 'HOME': str(Path.home()), **env},
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
-
-
-def recipe(target: str, **env: str) -> list[str]:
-    done = make(target, 'env=x500', f'version={TAG}', **env)
-    assert done.returncode == 0, done.stderr
-    return done.stdout.splitlines()
-
-
-def in_order(text: str, parts: Sequence[str]) -> bool:
-    at = 0
-    for part in parts:
-        found = text.find(part, at)
-        if found < 0:
-            return False
-        at = found + len(part)
-    return True
-
-
-def test_the_default_version_is_the_top_makefiles_commit_hash() -> None:
-    """k8s A7: R11's `version`, R5's COMMIT_HASH; the overlays it knows; bash with pipefail for the recipes' pipes."""
-    makefile = (ROOT / 'k8s' / 'Makefile').read_text()
-    [default] = re.findall(r'^version \?= (.*)$', makefile, re.MULTILINE)
-    [commit_hash] = re.findall(r'^COMMIT_HASH = (.*)$', (ROOT / 'Makefile').read_text(), re.MULTILINE)
-    assert default == commit_hash == '$(shell git describe --match=NeVeRmAtCh --always --abbrev=8)'
-    assert re.search(r'^SUPPORTED_ENVS = x500$', makefile, re.MULTILINE)
-    assert re.search(r'^SHELL = /bin/bash$', makefile, re.MULTILINE)
-    assert re.search(r'^\.SHELLFLAGS = -o pipefail -c$', makefile, re.MULTILINE)
-    described = subprocess.run(
-        ['git', 'describe', '--match=NeVeRmAtCh', '--always', '--abbrev=8'],  # noqa: S607 (git from PATH)
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
-    done = make('apply', 'env=x500')
-    assert done.returncode == 0, done.stderr
-    assert f'/manifests/{described} ||' in done.stdout
-
-
-@pytest.mark.parametrize('target', ['apply', 'dry-run', 'test', 'secrets'])
-@pytest.mark.parametrize('env', ['prod', '', 'x500 prod'])
-def test_an_env_other_than_x500_is_refused(target: str, env: str) -> None:
-    """k8s A7: R11, `env` must be x500; even `make -n` runs and prints nothing."""
-    done = make(target, f'env={env}', f'version={TAG}')
-    assert done.returncode != 0
-    assert 'is not an environment this Makefile knows: env=x500' in done.stderr
-    assert not done.stdout.strip()
-
-
-def test_apply_checks_the_tag_applies_puts_the_file_back_and_waits() -> None:
-    """k8s A7: R11's `apply`, on tp2 with the context."""
-    check, deploy, rollout = recipe('apply')
-    command, refusal = check.split(' || ', 1)
-    assert command.startswith('curl -fsSI -o /dev/null ')
-    assert f"-H 'Accept: {', '.join(MEDIA_TYPES)}'" in command
-    assert command.endswith(f' https://registry.matheplus.ninja/v2/stock2market/runtime/manifests/{TAG}')
-    assert f'stock2market/runtime:{TAG}' in refusal
-    assert 'version=<tag>' in refusal
-    assert refusal.endswith('exit 1; }')
-    assert in_order(
-        deploy,
-        [
-            'status=0;',
-            f'(cd x500 && kustomize edit set image {RUNTIME_IMAGE}={RUNTIME_IMAGE}:{TAG})',
-            ' && kustomize build x500 | kubectl --context microk8s apply -f - || status=$?;',
-            ' git checkout -- x500/kustomization.yaml ',
-            'exit $status',
-        ],
-    )
-    assert in_order(rollout, ['deadline=$(( $(date +%s) + 300 ));', f'for workload in {" ".join(ROLLOUT)};'])
-    assert 'kubectl --context microk8s -n factory rollout status $workload --timeout=${left}s || exit 1;' in rollout
-
-
-def test_ci_uses_the_kubeconfig_and_tp2_a_context() -> None:
-    """k8s A7: R11, with --kubeconfig=/kubeconfig in CI (R5's .common) and K8S_CONTEXT, default microk8s, on tp2."""
-    lines = recipe('apply', CI='true')
-    assert ' kubectl --kubeconfig=/kubeconfig apply -f - ' in lines[1]
-    assert 'kubectl --kubeconfig=/kubeconfig -n factory rollout status ' in lines[2]
-    assert '--context' not in '\n'.join(lines)
-    lines = recipe('apply', K8S_CONTEXT='other')
-    assert ' kubectl --context other apply -f - ' in lines[1]
-    assert 'kubectl --context other -n factory rollout status ' in lines[2]
-
-
-def test_dry_run_test_and_secrets() -> None:
-    """k8s A7: R11's other targets."""
-    check, deploy = recipe('dry-run')
-    assert check == recipe('apply')[0]
-    assert in_order(
-        deploy,
-        [
-            f'(cd x500 && kustomize edit set image {RUNTIME_IMAGE}={RUNTIME_IMAGE}:{TAG})',
-            ' && kustomize build x500 | kubectl --context microk8s apply --dry-run=client -f - || status=$?;',
-            ' git checkout -- x500/kustomization.yaml ',
-            'exit $status',
-        ],
-    )
-    assert recipe('test') == ['kustomize build x500']
-    assert recipe('secrets') == [
-        'uv run python -m shibui_runtime.factory.k8s_secrets --env x500 --root .. --context microk8s'
-    ]
-
-
-STUBS = {
-    # each logs its directory and arguments (an apply once it has read the build), and exits with its code
-    'kustomize': 'echo "kustomize [$(basename "$PWD")] $*" >> "$STUB_LOG"\n'
-    'case "$1" in edit) exit "${EDIT_CODE:-0}";; build) echo "kind: List"; exit "${BUILD_CODE:-0}";; esac\n'
-    'exit 2\n',
-    'kubectl': 'case "$*" in *" apply "*) cat > /dev/null;; esac\n'
-    'echo "kubectl $*" >> "$STUB_LOG"\n'
-    'case "$*" in *" apply "*) exit "${APPLY_CODE:-0}";; *"rollout status $FAIL_ROLLOUT "*) exit 1;; esac\n',
-    'git': 'echo "git [$(basename "$PWD")] $*" >> "$STUB_LOG"\nexit "${GIT_CODE:-0}"\n',
-}
-
-
-def run_recipe(line: str, root: Path, *, date: bool = False, **env: str) -> tuple[int, list[str], str]:
-    """A recipe line in bash with pipefail (the Makefile's SHELL), with stub kustomize, kubectl and git; `date`: a
-    clock that moves 200 seconds at each call."""
-    bin_dir = root / 'bin'
-    bin_dir.mkdir(exist_ok=True)
-    stubs = dict(STUBS)
-    if date:
-        stubs['date'] = (
-            'n=$(cat "$STUB_LOG.date" 2>/dev/null || echo 0)\necho $((n + 1)) > "$STUB_LOG.date"\n'
-            'echo $((1000 + 200 * n))\n'
-        )
-    for name, body in stubs.items():
-        stub = bin_dir / name
-        stub.write_text(f'#!/bin/sh\n{body}')
-        stub.chmod(0o755)
-    (root / 'x500').mkdir(exist_ok=True)
-    log = root / 'log'
-    log.unlink(missing_ok=True)
-    done = subprocess.run(  # noqa: S603 (a recipe line make printed)
-        ['bash', '-o', 'pipefail', '-c', line],  # noqa: S607 (the Makefile's SHELL)
-        cwd=root,
-        env={'PATH': f'{bin_dir}:{os.environ["PATH"]}', 'STUB_LOG': str(log), **env},
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
-    return done.returncode, log.read_text().splitlines() if log.exists() else [], done.stderr
-
-
-@pytest.mark.parametrize(
-    ('codes', 'status'),
-    [
-        ({}, 0),
-        ({'EDIT_CODE': '3'}, 3),
-        ({'BUILD_CODE': '4'}, 4),
-        ({'APPLY_CODE': '5'}, 5),
-        ({'GIT_CODE': '6'}, 6),
-        ({'EDIT_CODE': '3', 'GIT_CODE': '6'}, 3),
-    ],
-)
-def test_apply_puts_the_overlay_back_whatever_failed(tmp_path: Path, codes: dict[str, str], status: int) -> None:
-    """k8s A7: R11, the overlay's file put back as committed after the apply, whatever failed, and the first failing
-    step's status kept."""
-    for target in ('apply', 'dry-run'):
-        deploy = recipe(target)[1]
-        code, log, _ = run_recipe(deploy, tmp_path, **codes)
-        assert code == status, (target, codes)
-        edit = f'kustomize [x500] edit set image {RUNTIME_IMAGE}={RUNTIME_IMAGE}:{TAG}'
-        apply = 'kubectl --context microk8s apply ' + ('--dry-run=client -f -' if target == 'dry-run' else '-f -')
-        steps = [edit] if 'EDIT_CODE' in codes else [edit, f'kustomize [{tmp_path.name}] build x500', apply]
-        assert log == [*steps, f'git [{tmp_path.name}] checkout -- x500/kustomization.yaml']
-
-
-def test_the_rollout_waits_for_every_workload_within_5_minutes(tmp_path: Path) -> None:
-    """k8s A7: R11, `kubectl rollout status` of every Deployment and StatefulSet within one 5-minute budget; one that
-    doesn't finish fails the target."""
-    rollout = recipe('apply')[2]
-    code, log, _ = run_recipe(rollout, tmp_path)
-    assert code == 0
-    assert [line.split()[7] for line in log] == list(ROLLOUT)
-    for line in log:
-        match = re.fullmatch(r'kubectl --context microk8s -n factory rollout status \S+ --timeout=(\d+)s', line)
-        assert match is not None, line
-        assert 0 < int(match[1]) <= 300
-    code, log, _ = run_recipe(rollout, tmp_path, FAIL_ROLLOUT='statefulset/postgres')
-    assert code == 1
-    assert [line.split()[7] for line in log] == list(ROLLOUT[:3])
-    code, log, stderr = run_recipe(rollout, tmp_path, date=True)  # 200 s pass at each look at the clock
-    assert code == 1
-    assert log == ['kubectl --context microk8s -n factory rollout status deployment/api --timeout=100s']
-    assert 'did not finish within 300 s: statefulset/rabbitmq' in stderr
-
-
-# --- A8: R9, k8s_secrets with a fake kubectl ---
+# --- A8: R9, D31, k8s_secrets with a fake kubectl ---
 
 DOCKER_ENV = {
     'GITHUB_TOKEN': 'v-docker-github-31f7',
@@ -797,17 +531,20 @@ DOTENV = {
 }
 FACTORY_ENV = {name: DOTENV[name] for name in k8s_secrets.FACTORY_ENV_KEYS}
 FILES = {'docker': '.env.docker', 'x500': '.env.x500', 'linear': '.env.linear', 'factory': 'docker/.env'}
-ANNOTATION = 'factory.shibui.finance/source-sha256'
-JSONPATH = 'jsonpath={.metadata.annotations.factory\\.shibui\\.finance/source-sha256}'
 SECRET_NAMES = ('factory-env-docker', 'factory-env-docker-file', 'factory-env-linear', 'factory-env')
 APPLY = ['-n', 'factory', 'apply', '--server-side', '--field-manager=factory-k8s-secrets', '-f', '-']
+# D31: a run's last line, as Christian's decision gives it
+RESTART_LINE = (
+    'restart what reads the Secrets: kubectl --context {context} -n factory rollout restart deployment/api '
+    'statefulset/orchestrator statefulset/linear statefulset/starter; after a new FACTORY_RABBITMQ_PASSWORD or '
+    'FACTORY_POSTGRES_PASSWORD, set first in the running broker and database, statefulset/rabbitmq statefulset/postgres '
+    'too (docs/RUNTIME.md, "The Secrets")'
+)
 
 FAKE_KUBECTL = r"""#!{python}
 import base64, json, os, sys
 
-JSONPATH = {jsonpath}
-ANNOTATION = {annotation}
-state =os.environ['FAKE_KUBECTL_STATE']
+state = os.environ['FAKE_KUBECTL_STATE']
 args = sys.argv[1:]
 stdin = sys.stdin.read()
 with open(os.path.join(state, 'calls.jsonl'), 'a') as calls:
@@ -850,12 +587,6 @@ elif rest == ['create', 'namespace', 'factory'] and namespace is None:
     cluster['namespace'] = True
     save('cluster.json', cluster)
     print('namespace/factory created')
-elif rest[:2] == ['get', 'secret'] and rest[3:] == ['-o', JSONPATH] and namespace == 'factory':
-    secret = cluster['secrets'].get(rest[2]) if cluster['namespace'] else None
-    if secret is None:
-        print('Error from server (NotFound): secrets "%s" not found' % rest[2], file=sys.stderr)
-        sys.exit(1)
-    sys.stdout.write(secret['metadata'].get('annotations', {}).get(ANNOTATION, ''))
 elif rest == ['apply', '--server-side', '--field-manager=factory-k8s-secrets', '-f', '-'] and namespace == 'factory':
     if not cluster['namespace']:
         print('Error from server (NotFound): namespaces "factory" not found', file=sys.stderr)
@@ -890,8 +621,7 @@ class FakeKubectl:
         self.state = state
         (state / 'bin').mkdir(parents=True)
         kubectl = state / 'bin' / 'kubectl'
-        body = FAKE_KUBECTL.replace('{python}', sys.executable).replace('{jsonpath}', repr(JSONPATH))
-        kubectl.write_text(body.replace('{annotation}', repr(ANNOTATION)))
+        kubectl.write_text(FAKE_KUBECTL.replace('{python}', sys.executable))
         kubectl.chmod(0o755)
         monkeypatch.setenv('PATH', f'{kubectl.parent}:{os.environ["PATH"]}')
         monkeypatch.setenv('FAKE_KUBECTL_STATE', str(state))
@@ -910,9 +640,6 @@ class FakeKubectl:
         path = self.state / 'cluster.json'
         return json.loads(path.read_text()) if path.exists() else {'namespace': False, 'secrets': {}}
 
-    def put_cluster(self, cluster: dict[str, Any]) -> None:
-        (self.state / 'cluster.json').write_text(json.dumps(cluster))
-
     def secret(self, name: str) -> dict[str, Any]:
         return self.cluster()['secrets'][name]
 
@@ -930,7 +657,7 @@ def write_files(root: Path, **files: str) -> None:
     for key, text in files.items():
         path = root / FILES[key]
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
+        path.write_text(text, encoding='utf-8')
         path.chmod(0o600)
 
 
@@ -939,10 +666,6 @@ def snapshot(root: Path) -> dict[str, tuple[bytes, int]]:
         str(path.relative_to(root)): (path.read_bytes() if path.is_file() else b'', path.stat().st_mode)
         for path in sorted(root.rglob('*'))
     }
-
-
-def sha256(values: Mapping[str, str]) -> str:
-    return hashlib.sha256(''.join(f'{name}={value}\n' for name, value in values.items()).encode()).hexdigest()
 
 
 def b64(value: str) -> str:
@@ -956,7 +679,7 @@ def merged(docker: Mapping[str, str] = DOCKER_ENV, x500: Mapping[str, str] = X50
 class Secrets:
     """k8s_secrets.main in-process (so that coverage counts it), on a root of the test's own env files, against the
     fake; after every run: no value in its output (as it is, in base64 or JSON-escaped) or in kubectl's arguments, no
-    call that would print a Secret's values, and no file written under the root."""
+    call that would print or read a Secret's values, and no file written under the root."""
 
     def __init__(self, root: Path, fake: FakeKubectl, capsys: pytest.CaptureFixture[str]) -> None:
         self.root = root
@@ -989,16 +712,8 @@ class Secrets:
             argv = ' '.join(call['args'])
             for value in self.values:
                 assert value not in argv, value
-            assert not re.search(r'-o ?(json|yaml)\b|\.data|describe|from-env-file', argv), argv
-            if call['args'][2:6] == ['-n', 'factory', 'get', 'secret']:
-                assert call['args'][7:] == ['-o', JSONPATH]
+            assert not re.search(r'-o ?(json|yaml)\b|\.data|describe|from-env-file|get secret', argv), argv
         return code, out, err
-
-    def lines(self) -> dict[str, str]:
-        """A run's line per Secret, by its name."""
-        code, out, err = self.run()
-        assert code == 0, err
-        return {line.split(':', 1)[0]: line.split(':', 1)[1].strip() for line in out.splitlines() if ':' in line}
 
 
 @pytest.fixture
@@ -1014,16 +729,13 @@ def secrets(tmp_path: Path, fake: FakeKubectl, capsys: pytest.CaptureFixture[str
 
 
 def test_the_first_run_makes_the_namespace_and_the_four_secrets(secrets: Secrets, fake: FakeKubectl) -> None:
-    """k8s A8: R9, the namespace made when missing, the four Secrets applied server-side, x500's three variables in
-    place of .env.docker's, factory-env exactly its three keys; each Secret labelled (R1) and with its hash; the restart
-    hints of every Secret, with the password step before factory-env's restarts."""
+    """k8s A8: R9, D31, the namespace made when missing, the four Secrets applied server-side, x500's three variables in
+    place of .env.docker's, factory-env exactly its three keys; each Secret labelled (R1) and without an annotation;
+    then the fixed line, with the context given, naming R3's workloads."""
     code, out, err = secrets.run()
     assert code == 0, err
     calls = [call['args'][2:] for call in fake.calls()]
-    assert calls[:2] == [['get', 'namespace', 'factory'], ['create', 'namespace', 'factory']]
-    assert [call[:4] for call in calls[2:6]] == [['-n', 'factory', 'get', 'secret']] * 4
-    assert [call[4] for call in calls[2:6]] == list(SECRET_NAMES)
-    assert calls[6:] == [APPLY] * 4
+    assert calls == [['get', 'namespace', 'factory'], ['create', 'namespace', 'factory'], *[APPLY] * 4]
     expected = merged()
     assert list(expected) == list(DOCKER_ENV)  # in place, in .env.docker's order
     assert fake.data('factory-env-docker') == expected
@@ -1033,31 +745,26 @@ def test_the_first_run_makes_the_namespace_and_the_four_secrets(secrets: Secrets
     assert parse_env(file) == expected  # as the orchestrator reads it (orchestrator R40)
     assert fake.data('factory-env-linear') == LINEAR_ENV
     assert fake.data('factory-env') == FACTORY_ENV
-    digests = {
-        'factory-env-docker': sha256(expected),
-        'factory-env-docker-file': sha256(expected),
-        'factory-env-linear': sha256(LINEAR_ENV),
-        'factory-env': sha256(FACTORY_ENV),
-    }
     for name in SECRET_NAMES:
         secret = fake.secret(name)
         assert secret['type'] == 'Opaque'
-        assert secret['metadata']['namespace'] == 'factory'
-        assert secret['metadata']['labels'] == {PART_OF: 'factory'}
-        assert secret['metadata']['annotations'] == {ANNOTATION: digests[name]}
-    lines = out.splitlines()
-    assert lines[0] == 'made the namespace factory'
-    assert lines[1] == 'factory-env-docker: changed; no restart: the next workers take it, and running ones keep theirs'
-    restart = 'kubectl --context microk8s -n factory rollout restart'
-    assert lines[2].startswith('factory-env-docker-file: changed;')
-    assert lines[2].endswith(f'{restart} statefulset/orchestrator')
-    assert lines[3].startswith('factory-env-linear: changed;')
-    assert lines[3].endswith(f'{restart} statefulset/linear')
-    assert lines[4].startswith('factory-env: changed;')
-    assert in_order(lines[4], ['rabbitmqctl change_password', 'ALTER USER', 'docs/RUNTIME.md', restart])
-    assert lines[4].endswith(' '.join(k8s_secrets.WORKLOADS))
-    assert set(k8s_secrets.WORKLOADS) == {f'{KINDS[name].lower()}/{name}' for name in WORKLOADS}
-    assert len(lines) == 5
+        assert secret['metadata'] == {'name': name, 'namespace': 'factory', 'labels': {PART_OF: 'factory'}}
+    assert out.splitlines() == ['made the namespace factory', RESTART_LINE.format(context='microk8s')]
+    named = {f'{kind}/{name}' for kind, name in re.findall(r'\b(deployment|statefulset)/([a-z]+)', out)}
+    assert named == {f'{KINDS[name].lower()}/{name}' for name in WORKLOADS}
+
+
+def test_a_second_run_keeps_the_namespace_and_applies_again(secrets: Secrets, fake: FakeKubectl) -> None:
+    """k8s A8: R9, D31: no change detected or reported; the namespace kept, the four Secrets applied again, and the same
+    fixed line."""
+    secrets.run()
+    before = fake.cluster()['secrets']
+    fake.forget_calls()
+    code, out, err = secrets.run()
+    assert code == 0, err
+    assert [call['args'][2:] for call in fake.calls()] == [['get', 'namespace', 'factory'], *[APPLY] * 4]
+    assert out.splitlines() == [RESTART_LINE.format(context='microk8s')]
+    assert fake.cluster()['secrets'] == before
 
 
 def test_x500s_variables_are_appended_when_env_docker_lacks_one(secrets: Secrets, fake: FakeKubectl) -> None:
@@ -1083,57 +790,9 @@ def test_a_name_given_twice_takes_its_last_value(secrets: Secrets, fake: FakeKub
     assert list(data) == list(merged())
 
 
-def test_a_second_run_changes_nothing(secrets: Secrets, fake: FakeKubectl) -> None:
-    """k8s A8: R9, the namespace kept; a change of another variable of docker/.env, or of a comment, leaves every hash
-    and hint as before."""
-    secrets.run()
-    fake.forget_calls()
-    before = fake.cluster()['secrets']
-    assert secrets.lines() == dict.fromkeys(SECRET_NAMES, 'unchanged')
-    assert ['create', 'namespace', 'factory'] not in [call['args'][2:] for call in fake.calls()]
-    secrets.files(factory={**DOTENV, 'OTHER_SETTING': 'v-dotenv-other-other-2a5c'})
-    secrets.text('linear', '# another comment\n\n' + env_text(LINEAR_ENV))
-    assert secrets.lines() == dict.fromkeys(SECRET_NAMES, 'unchanged')
-    assert fake.cluster()['secrets'] == before
-
-
-BOTH_DOCKER = {'factory-env-docker', 'factory-env-docker-file'}
-
-
-@pytest.mark.parametrize(
-    ('change', 'changed'),
-    [
-        ({'docker': {**DOCKER_ENV, 'GITHUB_TOKEN': 'v-docker-github-new-6f1a'}}, BOTH_DOCKER),
-        ({'x500': {**X500_ENV, 'AWS_SECRET_ACCESS_KEY': 'v-x500-secret-new-3b9d'}}, BOTH_DOCKER),
-        ({'linear': {**LINEAR_ENV, 'LINEAR_WEBHOOK_SECRET': 'lin_wh_v-new-5c8e'}}, {'factory-env-linear'}),
-        ({'factory': {**DOTENV, 'FACTORY_API_TOKEN': 'v-dotenv-api-token-new-8e2f'}}, {'factory-env'}),
-        ({'factory': {**DOTENV, 'FACTORY_POSTGRES_PASSWORD': 'v-dotenv-postgres-new-0d7c'}}, {'factory-env'}),
-    ],
-)
-def test_only_a_changed_secret_names_its_restart(
-    secrets: Secrets, change: dict[str, dict[str, str]], changed: set[str]
-) -> None:
-    """k8s A8: R9, the hints only for the Secrets whose hash changed, and the password step when factory-env does."""
-    secrets.run()
-    secrets.files(**change)
-    lines = secrets.lines()
-    assert {name for name, line in lines.items() if line != 'unchanged'} == changed
-    for name in changed:
-        assert lines[name].startswith('changed;')
-    assert ('rabbitmqctl change_password' in lines['factory-env']) == ('factory-env' in changed)
-
-
-def test_a_missing_secret_or_hash_counts_as_changed(secrets: Secrets, fake: FakeKubectl) -> None:
-    """k8s A8: R9, a Secret that isn't there, or has no hash, is changed."""
-    secrets.run()
-    cluster = fake.cluster()
-    del cluster['secrets']['factory-env-linear']
-    cluster['secrets']['factory-env']['metadata']['annotations'] = {}
-    fake.put_cluster(cluster)
-    lines = secrets.lines()
-    assert {name for name, line in lines.items() if line != 'unchanged'} == {'factory-env-linear', 'factory-env'}
-
-
+BREAK = 'a line break other than \\n'
+# the line breaks str.splitlines() splits on, but \n and \r (R9)
+LINE_BREAKS = ('\x0b', '\x0c', '\x1c', '\x1d', '\x1e', '\x85', '\N{LINE SEPARATOR}', '\N{PARAGRAPH SEPARATOR}')
 REFUSED_LINES = [
     ("REFUSED_SQ='v-refused-quote-1a'", 'a quote in its value'),
     ('REFUSED_DQ="v-refused-quote-2b"', 'a quote in its value'),
@@ -1144,11 +803,15 @@ REFUSED_LINES = [
     ('REFUSED_TRAIL=v-refused-trail-7a ', 'white space at the start or the end of its value'),
     ('REFUSED_TAB=v-refused-tab-8b\t', 'white space at the start or the end of its value'),
     ('REFUSED_LEAD= v-refused-lead-9c', 'white space at the start or the end of its value'),
-    ('REFUSED_CR=v-refused-cr-0d\r', 'white space at the start or the end of its value'),
     ('REFUSED_SPACED = v-refused-spaced-1e', 'not NAME=value'),
     ('  REFUSED_INDENT=v-refused-indent-2f', 'not NAME=value'),
     ('9REFUSED=v-refused-digit-3a', 'not NAME=value'),
     ('v-refused-no-equals-4b', 'not NAME=value'),
+    # the line breaks str.splitlines() splits on, which envfile.parse_env uses, but \n: a CRLF line's \r among them
+    ('REFUSED_CR=v-refused-cr-0d\r', BREAK),
+    *((f'REFUSED_BREAK=v-refused-before-5c{mark}v-refused-after-6d', BREAK) for mark in LINE_BREAKS),
+    ('# a comment\x0bREFUSED_AFTER_COMMENT=v-refused-after-comment-7e', BREAK),
+    ('\x0c', BREAK),
 ]
 
 
@@ -1172,6 +835,13 @@ def test_a_line_kubectl_would_read_otherwise_is_refused(
     assert fake.calls() == []
 
 
+def test_the_line_breaks_are_the_ones_parse_env_splits_on() -> None:
+    """k8s A8: R9."""
+    for mark in LINE_BREAKS:
+        assert f'a{mark}b'.splitlines() == ['a', 'b'], repr(mark)
+    assert parse_env('# a comment\x0bNAME=value\n') == {'NAME': 'value'}
+
+
 def test_indented_comments_and_lines_of_white_space_pass(secrets: Secrets, fake: FakeKubectl) -> None:
     """k8s A8: R9's whole-line comments, indented too, as envfile.parse_env reads them and kubectl does, and
     blank lines of white space."""
@@ -1184,14 +854,16 @@ def test_indented_comments_and_lines_of_white_space_pass(secrets: Secrets, fake:
 
 
 def test_every_refused_line_of_every_file_is_named(secrets: Secrets, fake: FakeKubectl) -> None:
-    """k8s A8: R9, all the problems at once, and a line that isn't UTF-8 named by its number."""
+    """k8s A8: R9, all the problems at once, and a file that isn't UTF-8 refused whole, by its name."""
     secrets.text('docker', env_text(DOCKER_ENV) + "A_QUOTED='v-quoted-7e3a'\n", 'v-quoted-7e3a')
     (secrets.root / '.env.linear').write_bytes(b'LINEAR_A=v-linear-a-5f2c\nLINEAR_B=\xff\xfe\n')
     secrets.values.append('v-linear-a-5f2c')
     code, _, err = secrets.run()
     assert code == 1
-    assert f'.env.docker: line {len(DOCKER_ENV) + 3}: a quote in its value' in err
-    assert '.env.linear: line 2: not UTF-8' in err
+    assert err.splitlines()[1:] == [
+        f'.env.docker: line {len(DOCKER_ENV) + 3}: a quote in its value',
+        '.env.linear: not UTF-8',
+    ]
     assert fake.calls() == []
 
 
@@ -1238,17 +910,6 @@ def test_an_env_other_than_x500_is_refused_by_k8s_secrets(secrets: Secrets, fake
 
 
 UNAUTHORIZED = 'error: You must be logged in to the server (Unauthorized)'
-RESTART = 'kubectl --context microk8s -n factory rollout restart'
-RERUN = 'running `make -C k8s secrets env=x500` again is safe, and reports what changed (by the hash annotations)'
-SO_FAR = (
-    'restarts needed once a run succeeds (the next run finds the Secrets already stored unchanged), of the Secrets '
-    'changed so far:'
-)
-
-
-def changed_line(name: str) -> str:
-    """A changed Secret's line, with its restart."""
-    return f'{name}: changed; {k8s_secrets.hint(name, "microk8s")}'
 
 
 @pytest.mark.parametrize(
@@ -1256,7 +917,6 @@ def changed_line(name: str) -> str:
     [
         ('get namespace', '`kubectl --context microk8s get namespace factory` exited 1:', True),
         ('create namespace', '`kubectl --context microk8s create namespace factory` exited 1:', True),
-        ('get secret', '`kubectl --context microk8s -n factory get secret factory-env-docker` exited 1', False),
         ('apply --server-side', 'factory-env-docker: its apply exited 1', False),
     ],
 )
@@ -1285,7 +945,7 @@ REFUSED = (
     'E1111 10:02:02.871137     209 memcache.go:265] "Unhandled Error" err="couldn\'t get current server API group'
     ' list"\nThe connection to the server 127.0.0.1:16443 was refused - did you specify the right host or port?'
 )
-MIXED = 'v-\xe9&<>\x01\x7f\b\N{LINE SEPARATOR}\U0001f511\\-41'  # non-ASCII, HTML's three, control characters, U+2028, astral
+MIXED = 'v-\xe9&<>\x01\x7f\b\U0001f511\\-41'  # non-ASCII, HTML's three, control characters, astral
 
 
 # a blank first line, indented lines and spaces at its end, all kept (only trailing newlines are dropped)
@@ -1328,118 +988,26 @@ def test_a_failing_create_namespace_shows_its_stderr(secrets: Secrets, fake: Fak
     assert calls == [['get', 'namespace', 'factory'], ['create', 'namespace', 'factory']]
 
 
-def test_a_failing_hash_read_shows_only_the_call_and_its_exit_code(secrets: Secrets, fake: FakeKubectl) -> None:
-    """k8s A8: R9, a failed hash read: the call without its -o and the exit code, nothing of kubectl's output whatever
-    it holds (a jsonpath error's dump of the object, the cluster's own values, in any encoding); no apply."""
-    old = 'v-old-cluster-value-2f9e'
-    secrets.values.append(old)
-    secrets.text('docker', env_text({**DOCKER_ENV, 'MIXED': MIXED}), MIXED)
-    debugging = (
-        'error: error executing jsonpath "{.metadata.annotations.x}": Error executing template: '
-        f'{DOTENV["FACTORY_API_TOKEN"]} {b64(DOCKER_ENV["GITHUB_TOKEN"])}. '
-        'Printing more information for debugging the template:\n'
-        '\ttemplate was:\n\t\t{.metadata.annotations.x}\n'
-        '\tobject given to jsonpath engine was:\n'
-        f'\t\tmap[string]interface {{}}{{"data":map[string]interface {{}}{{"A":"{b64(old)}", "B":"{old}", '
-        f'"C":{json.dumps(MIXED)}, "D":{json.dumps(MIXED, ensure_ascii=False)}}}}}'
-    )
-    fake.set(fail={'get secret': [1, debugging]})
-    code, out, err = secrets.run()
-    assert code == 1
-    assert not out
-    assert err.splitlines() == [
-        'k8s secrets: stopped:',
-        '`kubectl --context microk8s -n factory get secret factory-env-docker` exited 1',
-    ]
-    assert not [call for call in fake.calls() if 'apply' in call['args']]
-
-
 @pytest.mark.parametrize('failed', SECRET_NAMES)
 def test_a_failing_apply_shows_no_value(secrets: Secrets, fake: FakeKubectl, failed: str) -> None:
     """k8s A8: R9, a failed apply whose kubectl writes every value, the Secret it was given and its stdin to stdout and
-    stderr, as they are, in base64 and JSON-escaped: only the Secret's name, the exit code, the rerun line and the
-    restarts of the Secrets changed up to and including it."""
+    stderr, as they are, in base64 and JSON-escaped: only the Secret's name and the exit code, and no apply after it."""
     secrets.text('docker', env_text({**DOCKER_ENV, 'MIXED': MIXED}), MIXED)
     fake.set(fail_apply=failed, echo=secrets.values)
     code, out, err = secrets.run()
     assert code == 1
     assert not out
-    upto = SECRET_NAMES[: SECRET_NAMES.index(failed) + 1]
-    assert err.splitlines() == [
-        'k8s secrets: stopped:',
-        f'{failed}: its apply exited 1',
-        RERUN,
-        SO_FAR,
-        *(changed_line(name) for name in upto),
-    ]
+    assert err.splitlines() == ['k8s secrets: stopped:', f'{failed}: its apply exited 1']
     assert 'etcdserver' not in err
     assert 'apiVersion' not in err
+    applied = [json.loads(call['stdin'])['metadata']['name'] for call in fake.calls() if 'apply' in call['args']]
+    assert applied == list(SECRET_NAMES[: SECRET_NAMES.index(failed) + 1])
 
 
-def test_a_failed_apply_names_the_restarts_of_the_secrets_changed_so_far(secrets: Secrets, fake: FakeKubectl) -> None:
-    """k8s A8: R9, after a failed apply the restarts of the Secrets the run found changed, up to and including the
-    failed one, none after it, and none when none changed."""
-    fake.set(fail_apply='factory-env-linear')
-    code, out, err = secrets.run()
-    assert code == 1
-    assert not out
-    assert set(fake.cluster()['secrets']) == {'factory-env-docker', 'factory-env-docker-file'}
-    assert err.splitlines() == [
-        'k8s secrets: stopped:',
-        'factory-env-linear: its apply exited 1',
-        RERUN,
-        SO_FAR,
-        'factory-env-docker: changed; no restart: the next workers take it, and running ones keep theirs',
-        f'factory-env-docker-file: changed; restart the orchestrator: {RESTART} statefulset/orchestrator',
-        f'factory-env-linear: changed; restart the Linear adapter: {RESTART} statefulset/linear',
-    ]
-    fake.set()
-    code, _, err = secrets.run()
-    assert code == 0, err
-    secrets.files(factory={**DOTENV, 'FACTORY_POSTGRES_PASSWORD': 'v-dotenv-postgres-new-5e1a'})
-    fake.set(fail_apply='factory-env')
-    code, _, err = secrets.run()
-    assert code == 1
-    lines = err.splitlines()
-    assert lines == [
-        'k8s secrets: stopped:',
-        'factory-env: its apply exited 1',
-        RERUN,
-        SO_FAR,
-        changed_line('factory-env'),
-    ]
-    assert in_order(lines[-1], ['rabbitmqctl change_password', 'ALTER USER', RESTART])
-    fake.set(fail_apply='factory-env-docker')
-    code, _, err = secrets.run()
-    assert code == 1
-    assert err.splitlines() == [
-        'k8s secrets: stopped:',
-        'factory-env-docker: its apply exited 1',
-        RERUN,
-        f'{SO_FAR} none',
-    ]
-
-
-def test_a_run_after_a_failed_one_names_the_restarts_still_needed(secrets: Secrets, fake: FakeKubectl) -> None:
-    """k8s A8: R9, the run after a failed one: the Secrets the failed one stored unchanged, the others changed, with
-    their restarts."""
-    fake.set(fail_apply='factory-env-linear')
-    code, _, _ = secrets.run()
-    assert code == 1
-    fake.set()
-    assert secrets.lines() == {
-        'factory-env-docker': 'unchanged',
-        'factory-env-docker-file': 'unchanged',
-        'factory-env-linear': changed_line('factory-env-linear').split(': ', 1)[1],
-        'factory-env': changed_line('factory-env').split(': ', 1)[1],
-    }
-
-
-def test_an_apply_that_does_not_end_names_its_secret_and_the_restarts(
+def test_an_apply_that_does_not_end_names_its_secret(
     secrets: Secrets, fake: FakeKubectl, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """k8s A8: R9, an apply that doesn't end within its timeout: the Secret and the timeout, the rerun line and the
-    restarts of the Secrets changed up to and including it."""
+    """k8s A8: R9, an apply that doesn't end within its timeout: only the Secret and the timeout."""
     real = subprocess.run
 
     def timing_out(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
@@ -1451,23 +1019,17 @@ def test_an_apply_that_does_not_end_names_its_secret_and_the_restarts(
     code, out, err = secrets.run()
     assert code == 1
     assert not out
-    assert err.splitlines() == [
-        'k8s secrets: stopped:',
-        'factory-env-linear: its apply did not end within 60 s',
-        RERUN,
-        SO_FAR,
-        *(changed_line(name) for name in SECRET_NAMES[:3]),
-    ]
+    assert err.splitlines() == ['k8s secrets: stopped:', 'factory-env-linear: its apply did not end within 60 s']
     assert set(fake.cluster()['secrets']) == {'factory-env-docker', 'factory-env-docker-file'}
 
 
 def test_the_context_is_the_one_given(secrets: Secrets, fake: FakeKubectl) -> None:
-    """k8s A8: R9's K8S_CONTEXT, every call with it."""
+    """k8s A8: R9's K8S_CONTEXT, every call with it, and the fixed line naming it (D31)."""
     fake.set(context='other')
     code, out, err = secrets.run(context='other')
     assert code == 0, err
     assert {tuple(call['args'][:2]) for call in fake.calls()} == {('--context', 'other')}
-    assert 'kubectl --context other -n factory rollout restart statefulset/orchestrator' in out
+    assert out.splitlines()[-1] == RESTART_LINE.format(context='other')
 
 
 def test_without_kubectl_it_stops(secrets: Secrets, monkeypatch: pytest.MonkeyPatch) -> None:

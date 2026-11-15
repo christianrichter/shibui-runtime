@@ -17,7 +17,6 @@ class Worker:
     created: datetime  # the Job's creation (D8)
     started: datetime | None  # its container's start; None until it has started (R3, R17)
     finished: bool  # a condition Complete or Failed (R15)
-    exit_code: int | None = None  # once its container has terminated
     reason: str = ''  # why it hasn't started, for R17's log; may be empty
 
 
@@ -31,7 +30,8 @@ class LaunchEnd:
 
 class Backend(Protocol):
     async def workers(self) -> list[Worker]:
-        """Every worker, running or finished, whoever started it (R3, R8). Raises when the listing fails."""
+        """Every worker, running or finished, whoever started it (R3, R8); a finished one is listed until k8s deletes
+        it (D5). Raises when the listing fails."""
         ...
 
     async def launch(self, name: str, on_line: Callable[[str], None]) -> LaunchEnd:
@@ -40,8 +40,4 @@ class Backend(Protocol):
 
     async def stop(self, worker: Worker) -> None:
         """R7's and R17's stop (R16)."""
-        ...
-
-    async def remove(self, worker: Worker) -> None:
-        """A finished worker's removal (R8, D5)."""
         ...

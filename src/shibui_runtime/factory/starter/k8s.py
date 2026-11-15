@@ -1,7 +1,8 @@
 """The starter's backend (starter D8, R12 to R16; k8s D8, D10, D11): a Job per worker, made from the worker's Job
 template, through `kubectl` with the starter pod's ServiceAccount (its in-cluster configuration). A worker's state comes
 only from the poll's listing (R15), which the launches wait on; a launch makes no reads of its own but its worker's log
-(R14). A worker's Job carries no task or job ID (k8s D11)."""
+(R14). It deletes a Job only to stop its worker (R16); k8s deletes a finished one, by the template's TTL (D5). A
+worker's Job carries no task or job ID (k8s D11)."""
 
 from __future__ import annotations
 
@@ -321,7 +322,6 @@ class K8sCli:
             created=created,
             started=started,
             finished=finished,
-            exit_code=exit_code,
             reason='' if started is not None else self._reason(pod, state),
         )
         pod_name = _dig(pod, 'metadata', 'name')
@@ -367,9 +367,8 @@ class K8sCli:
         log. It ends with the exit code the listing gives once the container terminated, its log read to its end; or
         without one when the Job, or the pod it had seen, is gone first, or when the Job finished without its
         container's exit code (a pod the kubelet rejected or evicted before the container started): a finished Job is
-        no longer running (R15), and the shared loop removes it once its launch has ended (R8, D5). A failed create
-        raises; one that timed out may still have made the Job, which the listing then shows as a worker taken over
-        (R8)."""
+        no longer running (R15), and k8s deletes it an hour after it finished (D5). A failed create raises; one that
+        timed out may still have made the Job, which the listing then shows as a worker taken over (R8)."""
         body = json.dumps(self.job(name)).encode()
         self._launching.add(name)
         follow = _Log(self, name, on_line)
@@ -414,10 +413,6 @@ class K8sCli:
         until its pod is gone (R15)."""
         await self._kubectl('delete', 'job', worker.name, '--cascade=foreground', '--wait=false')
         self._stopped.add(worker.name)
-
-    async def remove(self, worker: Worker) -> None:
-        """R16, R8, D5: a finished Job."""
-        await self._kubectl('delete', 'job', worker.name, '--wait=false')
 
 
 class _Log:
