@@ -792,9 +792,8 @@ async def test_the_resume_retry_of_a_new_session_costs_its_total_without_a_warni
 
 
 async def test_the_base_reads_a_source_in_each_form_0003_takes(world: World) -> None:
-    """R18, store D8 (review round 4): a source in the forms 0003 takes (the store's session_cases and
-    test_0003_bases_of_a_source_in_another_form) names the same session to session_base, so the bases are the same: a
-    hyphenless resume 0.4, a braced fork in capitals 0.2."""
+    """R18, store D8: a source in the forms 0003 takes (32 hex digits, or in braces and capitals) names the same
+    session to session_base, so the bases are the same: a hyphenless resume 0.4, a braced fork in capitals 0.2."""
     task_id = await world.new_task()
     s, copy = uuid4(), uuid4()
 

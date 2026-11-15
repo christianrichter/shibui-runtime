@@ -1,22 +1,16 @@
 """The in-memory Linear record (linear A9, R38): the record's suite runs against it and against Postgres, and the
-adapter's tests use it. A transaction works on a copy of the tables and replaces them when it commits.
-
-It holds no tasks, so it checks no foreign key, neither to `tasks` nor the link's to `linear_sessions`: the suite's
-Postgres side enforces them."""
+adapter's tests use it. On the store's memory base (store D11), it behaves like Postgres wherever a caller can tell: a
+missing row raises `LookupError` (store R25); `sending` goes through `json`, and a link's session must be recorded
+(store R26). It holds no tasks, so the foreign keys to `tasks` are Postgres's alone, which the suite's Postgres side
+enforces."""
 
 from __future__ import annotations
 
-import asyncio
-import contextlib
-import copy
-from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from dataclasses import field
 from datetime import datetime
 from typing import Any
 from uuid import UUID
-
-from pydantic import BaseModel
 
 from shibui_runtime.factory.linear.record.base import LinearLinkRow
 from shibui_runtime.factory.linear.record.base import LinearPostRow
@@ -25,8 +19,9 @@ from shibui_runtime.factory.linear.record.base import LinearSessionRow
 from shibui_runtime.factory.linear.record.base import LinearStateRow
 from shibui_runtime.factory.linear.record.base import Outcome
 from shibui_runtime.factory.linear.record.base import check_update
-from shibui_runtime.factory.store.base import StoreUnavailableError
-from shibui_runtime.factory.store.base import scrub
+from shibui_runtime.factory.store.database import MemoryDatabase
+from shibui_runtime.factory.store.database import stored_row
+from shibui_runtime.factory.store.database import updated
 
 
 @dataclass
@@ -36,11 +31,6 @@ class _Tables:
     links: dict[UUID, LinearLinkRow] = field(default_factory=dict)
     prompts: dict[str, LinearPromptRow] = field(default_factory=dict)
     posts: dict[str, LinearPostRow] = field(default_factory=dict)
-
-
-def _clean[R: BaseModel](row: R) -> R:
-    """The row as Postgres would hold it: NULs replaced (store R12a), and a copy the caller can't change."""
-    return type(row).model_validate(scrub(row.model_dump()))
 
 
 def _link_order(row: LinearLinkRow) -> tuple[datetime, UUID]:
@@ -64,12 +54,7 @@ class MemoryLinearTx:
         if not fields:
             return
         rows = self._rows(table)
-        row = rows.get(key)
-        if row is None:
-            raise LookupError(f'{table}: no row {key}')
-        data = row.model_dump()
-        data.update(scrub(fields))
-        rows[key] = type(row).model_validate(data)
+        rows[key] = updated(table, rows, key, fields)
 
     # --- the state ---
 
@@ -89,7 +74,7 @@ class MemoryLinearTx:
     # --- prompts ---
 
     async def insert_prompt(self, row: LinearPromptRow) -> bool:
-        clean = _clean(row)
+        clean = stored_row(row)
         if clean.id in self.t.prompts:
             return False
         self.t.prompts[clean.id] = clean
@@ -124,7 +109,7 @@ class MemoryLinearTx:
     # --- sessions ---
 
     async def insert_session(self, row: LinearSessionRow) -> bool:
-        clean = _clean(row)
+        clean = stored_row(row)
         if clean.id in self.t.sessions:
             return False
         self.t.sessions[clean.id] = clean
@@ -142,7 +127,10 @@ class MemoryLinearTx:
     async def link_task(self, row: LinearLinkRow) -> None:
         if row.task_id in self.t.links:
             raise ValueError(f'task {row.task_id} is linked already')  # the primary key
-        self.t.links[row.task_id] = _clean(row)
+        clean = stored_row(row)
+        if clean.session_id not in self.t.sessions:
+            raise ValueError(f'session {clean.session_id} does not exist')  # the foreign key (store R26)
+        self.t.links[row.task_id] = clean
 
     async def get_link(self, task_id: UUID) -> LinearLinkRow | None:
         row = self.t.links.get(task_id)
@@ -170,36 +158,19 @@ class MemoryLinearTx:
         return row.model_copy() if row else None
 
     async def record_post(self, row: LinearPostRow) -> bool:
-        clean = _clean(row)
+        clean = stored_row(row)
         if clean.key in self.t.posts:
             return False
         self.t.posts[clean.key] = clean
         return True
 
 
-class MemoryLinearRecord:
-    """One transaction at a time. `unavailable` makes every transaction fail as a database outage would (orchestrator
-    D9), and `ping` raise the store's `StoreUnavailableError`."""
+class MemoryLinearRecord(MemoryDatabase[_Tables, MemoryLinearTx]):
+    """The store's memory base over the record's tables, `tables`, which tests read and write directly; `ping` raises
+    the store's `StoreUnavailableError` when `unavailable` is set."""
 
     def __init__(self) -> None:
-        self.tables = _Tables()
-        self.unavailable: Exception | None = None
-        self._lock = asyncio.Lock()
+        super().__init__(_Tables())
 
-    @contextlib.asynccontextmanager
-    async def transaction(self) -> AsyncIterator[MemoryLinearTx]:
-        async with self._lock:
-            if self.unavailable is not None:
-                raise self.unavailable
-            work = copy.deepcopy(self.tables)
-            yield MemoryLinearTx(work)
-            if self.unavailable is not None:  # it went away during the transaction: nothing is committed
-                raise self.unavailable
-            self.tables = work
-
-    async def ping(self) -> None:
-        if self.unavailable is not None:
-            raise StoreUnavailableError(f'the database does not answer: {self.unavailable}')
-
-    async def close(self) -> None:
-        pass
+    def _tx(self, tables: _Tables) -> MemoryLinearTx:
+        return MemoryLinearTx(tables)

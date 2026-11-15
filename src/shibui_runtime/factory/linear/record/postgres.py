@@ -1,10 +1,9 @@
-"""The Postgres Linear record (linear R38, D14): asyncpg and plain SQL over a pool of its own, as the store has
-(store D1). Its SQL names no table but its own `linear_*` ones: everything about a task goes through the API."""
+"""The Postgres Linear record (linear R38, D14): asyncpg and plain SQL over a pool of its own, on the store's Postgres
+base (store D1, D11): an update of a row that isn't there raises `LookupError` (store R25). Its SQL names no table but
+its own `linear_*` ones: everything about a task goes through the API."""
 
 from __future__ import annotations
 
-import contextlib
-from collections.abc import AsyncIterator
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -20,10 +19,9 @@ from shibui_runtime.factory.linear.record.base import LinearSessionRow
 from shibui_runtime.factory.linear.record.base import LinearStateRow
 from shibui_runtime.factory.linear.record.base import Outcome
 from shibui_runtime.factory.linear.record.base import check_update
-from shibui_runtime.factory.store.base import scrub
-from shibui_runtime.factory.store.migrate import migrate
-from shibui_runtime.factory.store.migrate import wait_for
-from shibui_runtime.factory.store.postgres import init_connection
+from shibui_runtime.factory.store.database import PgDatabase
+from shibui_runtime.factory.store.database import insert_sql
+from shibui_runtime.factory.store.database import update_by_key
 
 _LINKS = 'SELECT * FROM linear_tasks'
 _LINK_ORDER = 'ORDER BY linked_at, task_id'
@@ -32,10 +30,7 @@ _LINK_ORDER = 'ORDER BY linked_at, task_id'
 def _insert(table: str, row: dict[str, Any]) -> tuple[str, list[Any]]:
     if table not in TABLES:
         raise ValueError(f'{table}: not a table of the Linear record')  # D14
-    names = list(row)
-    placeholders = ', '.join(f'${i + 1}' for i in range(len(names)))
-    sql = f'INSERT INTO {table} ({", ".join(names)}) VALUES ({placeholders})'  # noqa: S608 (the names are the rows')
-    return sql, [scrub(row[name]) for name in names]
+    return insert_sql(table, row)
 
 
 class PgLinearTx:
@@ -50,17 +45,7 @@ class PgLinearTx:
 
     async def _update(self, table: str, key: Any, fields: dict[str, Any]) -> None:
         check_update(table, fields)
-        if not fields:
-            return
-        names = sorted(fields)
-        setters = ', '.join(f'{name} = ${i + 2}' for i, name in enumerate(names))
-        status = await self.conn.execute(
-            f'UPDATE {table} SET {setters} WHERE {KEYS[table]} = $1',  # noqa: S608 (checked names)
-            key,
-            *[scrub(fields[name]) for name in names],
-        )
-        if status == 'UPDATE 0':
-            raise LookupError(f'{table}: no row {key}')
+        await update_by_key(self.conn, table, KEYS[table], key, fields)
 
     # --- the state ---
 
@@ -162,50 +147,10 @@ class PgLinearTx:
         return await self._insert_new('linear_posts', row.model_dump(), 'key')
 
 
-class PgLinearRecord:
-    """Over a pool of its own; or over one connection (the record's suite's: each test in a transaction it rolls
-    back, shared with the store that inserts the tasks the links name)."""
+class PgLinearRecord(PgDatabase[PgLinearTx]):
+    """Over a pool of its own (`connect`: linear R2, store R4, then the store's migrations); or over one connection
+    (the record's suite's: each test in a transaction it rolls back, shared with the store that inserts the tasks the
+    links name)."""
 
-    def __init__(self, pool: asyncpg.Pool | None = None, *, connection: asyncpg.Connection | None = None) -> None:
-        if (pool is None) == (connection is None):
-            raise ValueError('a pool or a connection')
-        self.pool = pool
-        self.connection = connection
-
-    @classmethod
-    async def connect(cls, url: str, *, timeout_s: float = 60.0) -> PgLinearRecord:
-        """linear R2, store R4: a pool once the database answers (within `timeout_s`), then the store's migrations."""
-
-        async def create() -> asyncpg.Pool:
-            return await asyncpg.create_pool(url, min_size=1, max_size=5, init=init_connection, timeout=10)
-
-        pool = await wait_for(create, timeout_s)
-        try:
-            async with pool.acquire() as conn:
-                await migrate(conn)
-        except BaseException:
-            await pool.close()
-            raise
-        return cls(pool)
-
-    @contextlib.asynccontextmanager
-    async def transaction(self) -> AsyncIterator[PgLinearTx]:
-        if self.connection is not None:
-            async with self.connection.transaction():  # a savepoint inside the test's transaction
-                yield PgLinearTx(self.connection)
-            return
-        assert self.pool is not None
-        async with self.pool.acquire() as conn, conn.transaction():
-            yield PgLinearTx(conn)
-
-    async def ping(self) -> None:
-        if self.connection is not None:
-            await self.connection.fetchval('SELECT 1')
-            return
-        assert self.pool is not None
-        async with self.pool.acquire(timeout=5) as conn:
-            await conn.fetchval('SELECT 1')
-
-    async def close(self) -> None:
-        if self.pool is not None:
-            await self.pool.close()
+    def _tx(self, conn: asyncpg.Connection) -> PgLinearTx:
+        return PgLinearTx(conn)

@@ -121,7 +121,8 @@ token.
   job it started and whether it was refused ([orchestrator](orchestrator.md) R6a). M3: also the task's playbook, spec
   and `workspace`; each job's template and `params`; each message's `taken_at` and `approves_job_id`; and the
   decisions in order, each with its trigger, call, action, template, reason, verdict, the job or question it led to,
-  model, cost, duration and time, without its input and output (R23). An unknown task: 404.
+  model, cost, duration and time, without its input and output (R23). An unknown task: 404. The task and its timeline
+  are read in one read-only transaction, one snapshot ([store](store.md) R27), here and for R15's `state`.
 
 ### Commands
 
@@ -220,7 +221,9 @@ token.
 Offline, in CI, with the in-memory store `MemoryStore` (`shibui_runtime.factory.store`) and the fake broker
 `FakeApiBroker` (`tests/test_factory_api.py`); the requests through httpx's ASGI
 transport, the event streams through uvicorn on `127.0.0.1:0` in the test's process, since httpx's ASGI transport
-returns a response only after the app has finished (httpx 0.28.1), and a stream doesn't finish (R20):
+returns a response only after the app has finished (httpx 0.28.1), and a stream doesn't finish (R20); and a few
+scenarios of A1, A2 and A7 (a task created, a reply and a cancel taken, R8's timeline and R23's decisions read, one
+request after another, without the outbox's task) also over a `PgStore` on Postgres in CI, as [store](store.md) I2:
 
 - **A1** R4 to R6: a valid template gives 201 and one transaction with the task, its message and its command; each
   check of R5 gives 422.

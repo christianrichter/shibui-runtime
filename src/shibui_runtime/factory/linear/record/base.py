@@ -130,8 +130,9 @@ def check_update(table: str, fields: dict[str, Any]) -> None:
 
 
 class LinearTx(Protocol):
-    """One transaction: what it reads, it reads as committed before it; what it writes, it commits together (R21's
-    link and outcome). An update of a row that isn't there raises `LookupError`."""
+    """One transaction; what it writes, it commits together (R21's link and outcome); what it reads: store R27's
+    read-write transaction, since the `LinearRecord` protocol declares no `read_only` (the bases its implementations
+    build on take one). An update of a row that isn't there raises `LookupError` (store R25)."""
 
     # the state (R36, R37)
     async def get_state(self) -> LinearStateRow | None: ...
