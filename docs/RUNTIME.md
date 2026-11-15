@@ -2,19 +2,18 @@
 
 The Docker image `shibui-runtime` runs every part of the software factory. Its entrypoint is the worker's, `python3 -m
 shibui_runtime.factory.worker` ([specs/worker.md](specs/worker.md)): one job spec per container, from
-`factory.jobs.<pool>`, then it exits. The Compose services `api`, `linear`, `orchestrator` and `starter` run the same
-image with their own entrypoints ([specs/api.md](specs/api.md) R21, [specs/linear.md](specs/linear.md) R45,
-[specs/orchestrator.md](specs/orchestrator.md) R23, [specs/starter.md](specs/starter.md) R10), and so do the workloads
-of the same names on x500's cluster ([specs/k8s.md](specs/k8s.md) R3; "The factory on x500", below). How to run the
-factory: CLAUDE.md, "Running the factory".
+`factory.jobs.<pool>`, then it exits. The workloads `api`, `linear`, `orchestrator` and `starter` on x500's cluster run
+the same image with their own entrypoints ([specs/k8s.md](specs/k8s.md) R3; [specs/api.md](specs/api.md) R21,
+[specs/linear.md](specs/linear.md) R45, [specs/orchestrator.md](specs/orchestrator.md) R23,
+[specs/starter.md](specs/starter.md) R10; "The factory on x500", below). How to run the factory: CLAUDE.md, "Running
+the factory".
 
 ## Environment variables
 
-Stored in `.env.docker` (not committed). The Compose service `factory-worker` reads it as its env file and adds
-`AMQP_URL`, `FACTORY_POOL` and `AWS_REGION` (worker R1, R24); the orchestrator and the starter get it mounted (the
-orchestrator reads `CLAUDE_CODE_OAUTH_TOKEN` and `GITHUB_TOKEN` from it for the router and the workspace pin,
-[specs/orchestrator.md](specs/orchestrator.md) R40; the starter for Compose's `env_file`), and `srt replay` reads
-the checkout's copy on the host (or `FACTORY_ENV_FILE`'s) for the router's token:
+Stored in `.env.docker` (not committed). Every worker gets it as its environment, plus `AMQP_URL`, `FACTORY_POOL` and
+`AWS_REGION` (worker R1, R24); the orchestrator gets it mounted (it reads `CLAUDE_CODE_OAUTH_TOKEN` and `GITHUB_TOKEN`
+from it for the router and the workspace pin, [specs/orchestrator.md](specs/orchestrator.md) R40), and `srt replay`
+reads the checkout's copy on the host (or `FACTORY_ENV_FILE`'s) for the router's token:
 
 | Variable | Source | Purpose |
 |---|---|---|
@@ -32,57 +31,25 @@ The file also carries X API and email-server credentials; nothing in this repo r
 credentials (the AWS keys, `AMQP_URL`, the `FACTORY_*` variables) out of the environment of a job's commands; that is
 no boundary, since a job's tool can read them from the worker's process (worker D18, an accepted risk).
 
-`docker/.env` (not committed, mode 600) holds three variables. Compose reads the file by itself and hands each to the
-services the table names; the worker gets none of them. They must stay out of `.env.docker`, which every job gets, and
-`.dockerignore` keeps the file out of the build. Each is made with `openssl rand -hex 32`: a value that goes into a URL
-has to be URL-safe, as hex is, and its 64 characters are above the token's 32 ([specs/api.md](specs/api.md) R24).
+`docker/.env` (not committed, mode 600) holds three variables. `make -C k8s secrets` makes the Secret `factory-env`
+from them ("The Secrets", below), and each workload the table names takes its own by key ([specs/k8s.md](specs/k8s.md)
+R9, R10); the worker gets none of them. They must stay out of `.env.docker`, which every job gets, and `.dockerignore`
+keeps the file out of the build. Each is made with `openssl rand -hex 32`: a value that goes into a URL has to be
+URL-safe, as hex is, and its 64 characters are above the token's 32 ([specs/api.md](specs/api.md) R24).
 
 | Variable | What it is | Who gets it |
 |---|---|---|
-| `FACTORY_RABBITMQ_PASSWORD` | The broker's admin password and Erlang cookie ([specs/contracts.md](specs/contracts.md) R5a) | `rabbitmq`, `api`, `orchestrator`, `starter`, `rabbitscout` |
+| `FACTORY_RABBITMQ_PASSWORD` | The broker's admin password and Erlang cookie ([specs/contracts.md](specs/contracts.md) R5a) | `rabbitmq`, `api`, `orchestrator`, `starter` |
 | `FACTORY_POSTGRES_PASSWORD` | Postgres's password for the user `factory` ([specs/store.md](specs/store.md) R23) | `postgres`, and the `DATABASE_URL` of `api`, `linear` and `orchestrator` |
 | `FACTORY_API_TOKEN` | The API's bearer token, which every client sends ([specs/api.md](specs/api.md) R24) | `api` and `linear`; `srt` and the TUI on the host read it from this file ([specs/clients.md](specs/clients.md) D14), so nothing exports it |
 
-On x500 the same three reach the same workloads, rabbitscout aside, through the Secret `factory-env`
-([specs/k8s.md](specs/k8s.md) R9, R10); the file's other settings (`DOCKER_GID`) are Compose's alone.
-
 To make the file, when there is none: the command makes the three values first and writes nothing when one fails
 (`set -e`, so a missing `openssl` leaves no file of empty values behind), and `noclobber` makes it refuse an existing
-file, whose broker's password the volume `factory-rabbitmq` already holds (for tp2's existing file, see below):
+file, whose broker's password the broker's volume already holds:
 
 ```bash
 (set -e; umask 077; r=$(openssl rand -hex 32); p=$(openssl rand -hex 32); t=$(openssl rand -hex 32); set -o noclobber; printf 'FACTORY_RABBITMQ_PASSWORD=%s\nFACTORY_POSTGRES_PASSWORD=%s\nFACTORY_API_TOKEN=%s\n' "$r" "$p" "$t" > docker/.env)
 ```
-
-The compose file requires all three, so `docker compose up` fails without one, and so does the starter's `docker
-compose run`, which reads the whole file with `docker/.env`: no worker starts until all three are there. On a volume
-that already has `admin`, also run `(. docker/.env; docker exec factory-rabbitmq rabbitmqctl change_password admin
-"$FACTORY_RABBITMQ_PASSWORD")`. In a worktree, copy the file rather than link it: the starter mounts `docker/` at the
-main checkout's path, where a link to that path would point at itself.
-
-On tp2's running factory, which had neither Postgres's password nor the token (M5), in this order:
-
-1. Both new variables into the existing `docker/.env`, with `>>`, never `>`, which would overwrite the broker's
-   password:
-
-   ```bash
-   (umask 077; for name in FACTORY_POSTGRES_PASSWORD FACTORY_API_TOKEN; do echo "$name=$(openssl rand -hex 32)" >> docker/.env; done)
-   ```
-
-2. `make build`.
-3. The password on the existing volume `factory-pgdata`, where `POSTGRES_PASSWORD` changes nothing (it applies only to a
-   new volume), right before `up`, which recreates the services with the new URL and the token: between the two, a new
-   connection with the old password fails.
-
-   ```bash
-   (. docker/.env; printf "ALTER USER factory PASSWORD '%s';\n" "$FACTORY_POSTGRES_PASSWORD" | docker exec -i factory-postgres psql -U factory -d factory -q -v ON_ERROR_STOP=1)
-   docker compose -f docker/docker-compose.yml up -d
-   ```
-
-   `printf` is a shell builtin, so the value is on no command line and in no `ps`; psql over the container's local
-   socket needs no password, and a hex value needs no quoting beyond the quotes.
-4. `uv tool install --editable .`, so that `srt` finds the checkout's `docker/.env` ([specs/clients.md](specs/clients.md)
-   R1).
 
 No command here prints a value or reads one back to check it. By hand, against x500's Postgres, the suites' database
 (`factory_test`, [specs/store.md](specs/store.md) I2) takes the same login, so its URL is built from `docker/.env` by
@@ -92,11 +59,10 @@ the shell:
 (. docker/.env; FACTORY_TEST_DATABASE_URL=postgresql://factory:$FACTORY_POSTGRES_PASSWORD@127.0.0.1:5433/factory_test uv run pytest …)
 ```
 
-RabbitMQ keeps its queues on the volume `factory-rabbitmq` ([specs/api.md](specs/api.md) R22). So `admin` is the user
-of its first start (`RABBITMQ_DEFAULT_USER` and `_PASS` apply only then), and the workers' account `factory-worker` is
-the starter's ([specs/starter.md](specs/starter.md) R9a). Before a newer `rabbitmq:4-management` image takes the volume
-over, enable the stored node's feature flags (`docker exec factory-rabbitmq rabbitmqctl enable_feature_flag all`).
-Removing the volume loses the queued jobs ([specs/orchestrator.md](specs/orchestrator.md) "Not in scope").
+RabbitMQ keeps its queues on its claim ([specs/k8s.md](specs/k8s.md) R3, D13). So `admin` is the user of its first
+start (`RABBITMQ_DEFAULT_USER` and `_PASS` apply only then), and the workers' account `factory-worker` is the
+starter's ([specs/starter.md](specs/starter.md) R9a). Removing the volume loses the queued jobs
+([specs/orchestrator.md](specs/orchestrator.md) "Not in scope").
 
 ## The Linear adapter's setup
 
@@ -110,14 +76,12 @@ are in `.env.linear` (R46), not committed, mode 600, and outside the image (`.do
 | `LINEAR_WEBHOOK_SECRET` | The webhook's signing secret, as Linear shows it, `lin_wh_` included (R4) |
 | `LINEAR_OWNER_ID` | The user whose sessions count, Christian (D3, R13) |
 
-Compose reads the file as the service's `env_file`, when it creates the container: after a change to the file, `docker
-compose -f docker/docker-compose.yml up -d linear` recreates it (on x500: `make -C k8s secrets env=x500`, then the
-restart it names, "The factory on x500"). Saving the app's webhook form can give the webhook a
-new signing secret (Nov 9 2026): copy it into `LINEAR_WEBHOOK_SECRET` and recreate the service, or every delivery gets
-401. Linear doesn't retry a delivery refused with 401 (none came 6 hours later), so until then only the sweep brings the
-prompts in, within `FACTORY_LINEAR_SWEEP_S` (linear R35). A missing file fails `docker compose up`, and not the
-starter's `docker compose run factory-worker`, which leaves other services' env files unread (checked with a dry run,
-Compose 5.7.0). In a worktree, link it as `.env.docker` is linked:
+The workload `linear` gets the file as the Secret `factory-env-linear` when its pod starts: after a change to the file,
+`make -C k8s secrets env=x500`, then the restart it names ("The factory on x500"). Saving the app's webhook form can
+give the webhook a new signing secret (Nov 9 2026): copy it into `LINEAR_WEBHOOK_SECRET`, make the Secrets and restart
+`linear`, or every delivery gets 401. Linear doesn't retry a delivery refused with 401 (none came 6 hours later), so
+until then only the sweep brings the prompts in, within `FACTORY_LINEAR_SWEEP_S` (linear R35). `make -C k8s secrets`
+refuses a missing file. In a worktree, link it as `.env.docker` is linked:
 `ln -s /home/richter/work/shibui/runtime/.env.linear`.
 
 The setup from scratch (R47):
@@ -128,9 +92,8 @@ The setup from scratch (R47):
    Permission changes (D12). Its signing secret is shown only after saving: copy it then.
 3. One install by a workspace admin: open the app's authorize URL with `actor=app`, `response_type=code` and
    `scope=read,write,app:assignable,app:mentionable`. Its code needn't be exchanged.
-4. The Funnel on tp2, by hand, with `tailscaled` enabled (it is since Nov 6 2026): `sudo tailscale funnel --bg
-   --set-path /hooks/linear http://127.0.0.1:8010/hooks/linear`. Only this path is public; `/health` isn't. On x500
-   the Funnel Ingress `factory-hooks` serves it instead ([specs/k8s.md](specs/k8s.md) R7).
+4. The Funnel Ingress `factory-hooks` serves it ([specs/k8s.md](specs/k8s.md) R7),
+   `https://factory-hooks.tail464dff.ts.net/hooks/linear`. Only this path is public; `/health` isn't.
 5. `.env.linear` with the four variables above:
 
    ```bash
@@ -153,11 +116,10 @@ and the service runs. Linear retries a failed delivery three times over about 7 
 webhook whose deliveries keep failing; while it is off, Linear opens no agent session for the app, and only a person
 turns it on again (linear R37).
 
-After an unplanned outage (a tp2 reboot, `tailscaled` stopped, the `linear` service down for longer than a restart),
-check that the app's webhook is still enabled in Linear and that `tailscale funnel status` lists `/hooks/linear`. Then
-look in `docker logs factory-linear` for the sweep's warning "which no delivery brought (R37)": each one is a prompt
-whose delivery didn't arrive. On x500 the log is `kubectl --context microk8s -n factory logs statefulset/linear`, and
-the route the Ingress `factory-hooks`.
+After an unplanned outage (an x500 reboot, the `linear` workload down for longer than a restart), check that the app's
+webhook is still enabled in Linear and that the Ingress `factory-hooks` serves `/hooks/linear`. Then look in its log
+(`kubectl --context microk8s -n factory logs statefulset/linear`) for the sweep's warning "which no delivery brought
+(R37)": each one is a prompt whose delivery didn't arrive.
 
 ## Adding a target repo
 
@@ -171,7 +133,7 @@ D29 to D31); the worker, the API, the orchestrator and the Linear adapter read t
    [specs/playbooks.md](specs/playbooks.md) D32), and its `context` list, the other repos its jobs read beside it; a
    public repo gets none, so a job there has no private repo to copy from (worker D30, R33). Another repo's list may
    name it too. Its `mcp_servers` list, the servers of the MCP catalog every job there gets (below; worker D31, R34),
-   or no key for none. CI deploys the merge to x500; Compose takes it with `make build` or `make pull`.
+   or no key for none. CI deploys the merge to x500.
 3. The factory's tokens reach it: the GitHub token's repository list, or GitLab's group.
 4. In Linear: a `repo:<name>` label in team Gamble, outside any label group ("The Linear adapter's setup", step 6).
 5. In shibuihq: `WORKSPACE_SHARED.md`'s lists of the repos a job clones, from a session in shibuihq.
@@ -195,11 +157,10 @@ IP; a job that hits the limit gets the tool's error and reports it (worker D31).
 
 ## The factory on x500
 
-The factory runs on x500's microk8s cluster, in the namespace `factory`, as it runs on Compose: one image, the same
-entrypoints, the same variables and credentials, from the same env files, but for x500's own S3 bucket and IAM user
-([specs/k8s.md](specs/k8s.md); every difference is in R3's table). One factory at a time: tp2's Compose, `linear`
-included, stays stopped while x500's stack is deployed (D16, R15). The manifests are `k8s/base/` and the overlay
-`k8s/x500/` (Kustomize), applied by `k8s/Makefile` from tp2 or from CI's `deploy-k8s`:
+The factory runs on x500's microk8s cluster, in the namespace `factory`: one image, its entrypoints, its variables and
+credentials from the env files on tp2, with x500's own S3 bucket and IAM user ([specs/k8s.md](specs/k8s.md)). The
+manifests are `k8s/base/` and the overlay `k8s/x500/` (Kustomize), applied by `k8s/Makefile` from tp2 or from CI's
+`deploy-k8s`:
 
 - `rabbitmq` and `postgres`: StatefulSets on worker2 (D13), their data on 5 Gi claims; `api`: a Deployment;
   `orchestrator`, `linear` and `starter`: StatefulSets of one (D23). A worker is a Job the starter creates from the
@@ -242,27 +203,28 @@ and creates or replaces four Secrets in it, with the context `K8S_CONTEXT` (defa
 | `factory-env-docker` | `.env.docker` with `.env.x500`'s three variables in place of its own, a key per variable | every worker, all of it |
 | `factory-env-docker-file` | the same content, as one file under the key `.env.docker` | the orchestrator, mounted at `FACTORY_ENV_FILE`'s path |
 | `factory-env-linear` | `.env.linear`, a key per variable | `linear`, all of it |
-| `factory-env` | `docker/.env`'s `FACTORY_RABBITMQ_PASSWORD`, `FACTORY_POSTGRES_PASSWORD` and `FACTORY_API_TOKEN`, no other | each workload the variables Compose gives it, by key |
+| `factory-env` | `docker/.env`'s `FACTORY_RABBITMQ_PASSWORD`, `FACTORY_POSTGRES_PASSWORD` and `FACTORY_API_TOKEN`, no other | each workload the variables R10 gives it, by key |
 
-Before any `kubectl` call it checks every line of the four files, since `kubectl` reads an env file otherwise than
-Compose: a line has to be `NAME=value` (no `export`), blank, or a whole-line comment, and a value has no quote, no `#`,
-no `$` and no white space at its start or end. Write values unquoted. It refuses otherwise, naming the file and the
-line's number, never the line; it also refuses a missing file, a `.env.x500` with another variable or without one of
-its three, and a `docker/.env` without one of its three. It builds the Secrets in memory, applies them server-side
-(`kubectl apply --server-side`, which copies no value into an annotation) and writes nothing to disk. Each Secret
-carries the SHA-256 of its content in the annotation `factory.shibui.finance/source-sha256`, which it reads back, and
-not the values, so that it prints which Secrets changed and the restart each needs: none for `factory-env-docker` (the
-next workers take it, running ones keep theirs); `kubectl --context microk8s -n factory rollout restart
+Before any `kubectl` call it checks every line of the four files, so that a line means the same as written, which is
+what the pods get, to the env-file reader of the orchestrator and `srt` (`envfile.parse_env`), and to a shell that
+sources `docker/.env`: a line has to be `NAME=value` (no `export`), blank, or a whole-line comment, and a value has no
+quote, no `#`, no `$` and no white space at its start or end. Write values unquoted. It refuses otherwise, naming the
+file and the line's number, never the line; it also refuses a missing file, a `.env.x500` with another variable or
+without one of its three, and a `docker/.env` without one of its three. It builds the Secrets in memory, applies them
+server-side (`kubectl apply --server-side`, which copies no value into an annotation) and writes nothing to disk. Each
+Secret carries the SHA-256 of its content in the annotation `factory.shibui.finance/source-sha256`, which it reads back,
+and not the values, so that it prints which Secrets changed and the restart each needs: none for `factory-env-docker`
+(the next workers take it, running ones keep theirs); `kubectl --context microk8s -n factory rollout restart
 statefulset/orchestrator` for `factory-env-docker-file`; `statefulset/linear` for `factory-env-linear`; all six
-workloads for `factory-env`, after the password step below. A comment or `DOCKER_GID` changes no hash. A `kubectl`
-call that fails stops it. Its first call is a probe, `kubectl --context microk8s get namespace factory`, which sends and
-reads no Secret: when it fails, or `create namespace` does, it prints the call, its exit code and `kubectl`'s whole
-message, so a wrong context, a refused connection or a missing login shows there. A failed hash read prints only
-`kubectl --context microk8s -n factory get secret <name>` and its exit code, and a failed apply only the Secret's name
-and its exit code, or that it did not end within 60 s: `kubectl` can echo a Secret it was given or read, in any
-encoding, so nothing of its output is printed. After a failed apply it says that running `make -C k8s secrets
-env=x500` again is safe, and lists the restarts of the Secrets it found changed up to and including the failed one: do
-them once a run succeeds, since that run finds those already stored unchanged.
+workloads for `factory-env`, after the password step below. A comment or another variable of `docker/.env` changes no
+hash. A `kubectl` call that fails stops it. Its first call is a probe, `kubectl --context microk8s get namespace
+factory`, which sends and reads no Secret: when it fails, or `create namespace` does, it prints the call, its exit code
+and `kubectl`'s whole message, so a wrong context, a refused connection or a missing login shows there. A failed hash
+read prints only `kubectl --context microk8s -n factory get secret <name>` and its exit code, and a failed apply only
+the Secret's name and its exit code, or that it did not end within 60 s: `kubectl` can echo a Secret it was given or
+read, in any encoding, so nothing of its output is printed. After a failed apply it says that running `make -C k8s
+secrets env=x500` again is safe, and lists the restarts of the Secrets it found changed up to and including the failed
+one: do them once a run succeeds, since that run finds those already stored unchanged.
 
 To check a Secret, `kubectl --context microk8s -n factory describe secret <name>` shows its keys and their sizes.
 Never read one with `kubectl get secret` and `-o yaml`, `-o json` or a `jsonpath`: the values would reach the terminal,
@@ -281,7 +243,7 @@ make -C k8s secrets env=x500
 kubectl --context microk8s -n factory rollout restart statefulset/rabbitmq statefulset/postgres deployment/api statefulset/orchestrator statefulset/linear statefulset/starter
 ```
 
-A new `FACTORY_API_TOKEN` needs only the last two; `srt` and the TUI read it from `docker/.env` as on Compose.
+A new `FACTORY_API_TOKEN` needs only the last two; `srt` and the TUI read it from `docker/.env`.
 
 ### The first deploy
 
@@ -291,9 +253,8 @@ wait for the Secrets, and each master pipeline's `deploy-k8s` fails at its rollo
 
 1. Before: the steps above, and the image of master's head in the registry (master's pipeline pushed it). No Secrets
    yet: they start the applied workloads, `linear` among them.
-2. On tp2: the factory stopped (`docker compose -f docker/docker-compose.yml stop`) and its Funnel off for
-   `/hooks/linear` (`sudo tailscale funnel --set-path /hooks/linear off`; `tailscale funnel status` no longer lists
-   it). From here to step 6's mention, nobody writes in Linear's agent sessions.
+2. On Nov 11 2026, tp2's factory was stopped and its Funnel turned off for `/hooks/linear`. From here to step 6's
+   mention, nobody writes in Linear's agent sessions.
 3. `make -C k8s secrets env=x500` ("The Secrets", above), only now, with tp2's factory stopped: the pods start. On this
    first run all four Secrets are new, so it reports each as changed, with its restart and, for `factory-env`, the
    password step. None of that applies yet: no pod has started and the volumes are empty, so the pods that waited for
@@ -367,9 +328,9 @@ back", above).
 ### Operating
 
 - `srt` and the TUI on tp2: `FACTORY_API_URL=https://factory-api.tail464dff.ts.net` (or `--api-url`), with the token
-  from the checkout's `docker/.env` as on Compose (clients D14). A transcript: `srt session pull --bucket
+  from the checkout's `docker/.env` (clients D14). A transcript: `srt session pull --bucket
   shibui-factory-x500 <session id> <repo>`, with the host's profile (D14).
-- RabbitMQ's UI (no rabbitscout on k8s, D19): `kubectl --context microk8s -n factory port-forward svc/rabbitmq
+- RabbitMQ's UI (D19): `kubectl --context microk8s -n factory port-forward svc/rabbitmq
   15672:15672`, then `http://127.0.0.1:15672` (admin, the password in `docker/.env`).
 - Logs: `kubectl --context microk8s -n factory logs statefulset/<name>` (`deployment/api` for the API); every worker's
   lines are in the starter's (starter R5), and `kubectl get jobs` shows only the running workers (the starter removes
@@ -433,10 +394,9 @@ plugin (worker D26), but its images stay on that registry (Nov 6 2026). A releas
 
 ## Run
 
-The factory runs on x500's cluster ("The factory on x500"), or with Compose on tp2 while x500's stack isn't deployed:
-CLAUDE.md, "Running the factory". On Compose the starter runs one `factory-worker` container per waiting job, with
-`--no-deps --name factory-worker-<8 hex>` (starter R4); on k8s a Job of that name (starter R14). A worker takes one
-message and exits with worker R22's code (0 on an empty queue).
+The factory runs on x500's cluster ("The factory on x500"; CLAUDE.md, "Running the factory"). The starter runs one
+worker per waiting job, a Job named `factory-worker-<8 hex>` (starter R4, R14). A worker takes one message and exits
+with worker R22's code (0 on an empty queue).
 
 ```bash
 docker run -it --rm --env-file .env.docker --entrypoint zsh shibui-runtime   # a shell in the image
@@ -452,10 +412,7 @@ docker run -it --rm --env-file .env.docker --entrypoint zsh shibui-runtime   # a
 - Node.js 22
 - kubectl, from the Kubernetes apt repository of v1.36, the cluster's minor version (k8s R5); the starter's k8s backend
   runs it with its pod's ServiceAccount (starter R12)
-- tini, the first process on k8s (`tini --`), where Compose has `init: true` (k8s D18)
-- The Docker CLI and its compose plugin (`docker-ce-cli`, `docker-compose-plugin`, from Docker's apt repository): the
-  starter runs `docker compose run` per worker through the host's socket, which only its service mounts (starter R10,
-  R11)
+- tini, the first process of the long-running containers and the workers (`tini --`, k8s D18)
 - ripgrep, jq, bc, git, curl, zsh, sudo, build-essential; gh from GitHub's apt repo (pinned over Ubuntu's), glab from
   GitLab's release `.deb`, its version and SHA-256 pinned in the Dockerfile (Ubuntu's 1.36.0 can't create an MR)
 - ubuntu-standard meta package

@@ -89,7 +89,8 @@ spec's status now is its row in [specs/README.md](specs/README.md).
   that showed plan's resume after a reply (task 85a45370, under playbooks); the task's own issue in D16 and R36 (linear
   R42) Nov 6; M5's `DATABASE_URL` with Postgres's password Nov 10 (!104).
 - **[starter](specs/starter.md):** Nov 2 2026 (!66; R11's Docker CLI, I1 to I4 and O1 with !67); D7 and R9a Nov 5; M5's
-  k8s backend and the rules both backends share (D8, D9, R12 to R18, A6) Nov 11 (!107), and I5 on x500 (k8s I7) Nov 11.
+  k8s backend and the rules both backends share (D8, D9, R12 to R18, A6) Nov 11 (!107), and I5 on x500 (k8s I7) Nov 11;
+  the Compose backend removed (R18, O1, I1 to I4 stubs; k8s D30) Nov 15 (GAM-294).
 - **[clients](specs/clients.md):** M2 Nov 2 2026; M3's part (D9, D10, R12 and the entries marked "M3") Nov 3; the
   TUI's shutdown (D12) and the replay cut (R12, orchestrator D31) Nov 4; M4's line in `srt show` Nov 6; the TUI's
   detail pane as Markdown with rules (R5, D13) Nov 8; M5's token (D14, R13, A7) Nov 10 (!104), and I5 on x500 (k8s I2,
@@ -110,7 +111,8 @@ spec's status now is its row in [specs/README.md](specs/README.md).
 - **[k8s](specs/k8s.md):** agreed Nov 10 2026 (!103); the manifests, `k8s/Makefile`, the Secrets target and CI's deploy
   (R1 to R11, A1 to A8) Nov 11 (!108, !109); the Tailscale operator (R13) Nov 11, in gamble-infra (its !32); the first
   deploy (R14) and the integration runs I1 to I13 Nov 11, O1 to O8 answered (!115), and I9's two merges in quick
-  succession, which were !114 and !115 themselves (!116).
+  succession, which were !114 and !115 themselves (!116); Compose removed, the factory on x500 only (D30, A2's direct
+  checks) Nov 15 (GAM-294).
 
 ## The integration runs' records
 
@@ -124,6 +126,19 @@ and !115). On Christian's host, the run books, their scripts and the job templat
 the first task outside runtime, which showed plan's resume after a reply, playbooks D18); M5's, RUNS.md with its
 templates and logs, are in `local_state/factory-design/m5/`. The earlier milestones' raw run logs and the review rounds'
 transcripts were deleted on Nov 4 2026; a job's own record stays in S3 until the bucket expires it.
+
+The starter's integration runs on Compose, which left [specs/starter.md](specs/starter.md) with Compose (GAM-294; k8s
+I7 ran them again on x500), as they stood; they ran with !67, with Haiku:
+
+- **I1** Five tasks at once: never more than three workers (`docker ps` every 2 seconds), and all five `done`.
+- **I2** (O1) The starter stopped while a worker runs: the worker goes on and its job finishes; started again, the
+  starter counts it; after it exits, no container is left behind. O1, answered: a worker keeps running when the
+  starter's container stops, and Compose's `run --rm` removes its container when it exits (Docker's `AutoRemove`).
+- **I3** The deadline: with `FACTORY_STARTER_DEADLINE_S=60` and a job that runs about 120 seconds, the container is
+  stopped at about 60 seconds, the job is lost after its lease, and its task fails.
+- **I4** A worker that fails its configuration check (`FACTORY_COMPOSE_FILE` names an uncommitted copy of the compose
+  file whose `factory-worker` sets a `FACTORY_S3_BUCKET` that doesn't exist): one container, exit 3, then 60 seconds
+  without a launch, and the job still in the queue.
 
 ## What the first factory runs taught (Nov 3 to 5 2026)
 

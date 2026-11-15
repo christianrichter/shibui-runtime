@@ -1,4 +1,4 @@
-"""The starter's k8s backend (starter D8, R12 to R16; k8s D8, D10, D11): a Job per worker, made from the worker's Job
+"""The starter's backend (starter D8, R12 to R16; k8s D8, D10, D11): a Job per worker, made from the worker's Job
 template, through `kubectl` with the starter pod's ServiceAccount (its in-cluster configuration). A worker's state comes
 only from the poll's listing (R15), which the launches wait on; a launch makes no reads of its own but its worker's log
 (R14). A worker's Job carries no task or job ID (k8s D11)."""
@@ -6,6 +6,7 @@ only from the poll's listing (R15), which the launches wait on; a launch makes n
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
 import json
 import logging
@@ -14,6 +15,7 @@ import re
 import socket
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -22,16 +24,12 @@ import yaml
 
 from shibui_runtime.factory.starter.backend import LaunchEnd
 from shibui_runtime.factory.starter.backend import Worker
-from shibui_runtime.factory.starter.docker import DOCKER_TIMEOUT_S
-from shibui_runtime.factory.starter.docker import LINE_LIMIT
-from shibui_runtime.factory.starter.docker import SERVICE
-from shibui_runtime.factory.starter.docker import exec_cli
-from shibui_runtime.factory.starter.docker import kill
-from shibui_runtime.factory.starter.docker import parse_time
-from shibui_runtime.factory.starter.docker import read_lines
 
 log = logging.getLogger(__name__)
 
+SERVICE = 'factory-worker'
+KUBECTL_TIMEOUT_S = 60.0  # R12: every kubectl call but the log's; a call to an API server that doesn't answer is cut
+LINE_LIMIT = 1024 * 1024  # a worker's output line, as the reader takes it (R14)
 NAME_LABEL = 'app.kubernetes.io/name'
 LABELS = {NAME_LABEL: SERVICE, 'app.kubernetes.io/part-of': 'factory'}  # R14, k8s R1: on the Job and on its pod
 JOB_NAME_LABEL = 'batch.kubernetes.io/job-name'  # the label k8s gives a Job's pods
@@ -43,6 +41,54 @@ GONE = 'the Job or its pod is gone'
 NO_CODE = "the Job finished without its container's exit code"
 # `kubectl logs --timestamps`: an RFC 3339 time, a space, the line; `read_lines` strips a line's trailing space
 _STAMPED = re.compile(r'(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))(?: (.*))?', re.DOTALL)
+
+
+def parse_time(value: str) -> datetime:
+    """k8s's RFC 3339 times; `kubectl logs --timestamps` gives nanoseconds, and Python takes microseconds."""
+    value = re.sub(r'(\.\d{6})\d+', r'\1', value).replace('Z', '+00:00')
+    return datetime.fromisoformat(value).astimezone(UTC)
+
+
+async def read_lines(stream: asyncio.StreamReader, on_line: Callable[[str], None]) -> None:
+    """A worker's output, line by line, from a stream whose limit is `LINE_LIMIT`, until it ends. A line above the
+    limit is dropped whole when its end has come; otherwise its first MiB is, and its rest comes as a line of its own
+    (R14)."""
+    while True:
+        try:
+            line = await stream.readline()
+        except ValueError:
+            continue
+        if not line:
+            break
+        on_line(line.decode(errors='replace').rstrip())
+
+
+async def kill(proc: asyncio.subprocess.Process) -> None:
+    """Kills the process and waits for it, so that its pipes close with it."""
+    with contextlib.suppress(ProcessLookupError):
+        proc.kill()
+    await proc.wait()
+
+
+async def exec_cli(*args: str, timeout_s: float, stdin: bytes | None = None) -> tuple[int, str, str]:
+    """A CLI call within `timeout_s` (R12): one that hangs (an API server that doesn't answer) is killed and raises, so
+    the poll goes on (R7, R8 work only while it does). A cancelled call is killed too."""
+    proc = await asyncio.create_subprocess_exec(
+        *args,
+        stdin=asyncio.subprocess.DEVNULL if stdin is None else asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        out, err = await asyncio.wait_for(proc.communicate(stdin), timeout_s)
+    except TimeoutError:
+        await kill(proc)
+        raise RuntimeError(f'`{" ".join(args)}` did not return within {timeout_s:.0f} s') from None
+    except asyncio.CancelledError:
+        await kill(proc)
+        raise
+    assert proc.returncode is not None
+    return proc.returncode, out.decode(errors='replace'), err.decode(errors='replace')
 
 
 def _dig(data: Any, *keys: str) -> Any:
@@ -61,7 +107,7 @@ def _time(value: Any) -> datetime | None:
         parsed = parse_time(value)
     except ValueError:
         return None
-    return parsed if parsed is not None and parsed.year > 1970 else None
+    return parsed if parsed.year > 1970 else None
 
 
 def _items(out: str, what: str) -> list[dict[str, Any]]:
@@ -130,7 +176,7 @@ class K8sCli:
         namespace: str | None = None,
         namespace_file: str = NAMESPACE_FILE,
         pod_name: str | None = None,
-        timeout_s: float = DOCKER_TIMEOUT_S,
+        timeout_s: float = KUBECTL_TIMEOUT_S,
         log_rest_s: float = LOG_REST_S,
     ) -> None:
         self.template_path = template_path
@@ -182,8 +228,8 @@ class K8sCli:
         return image
 
     async def _kubectl(self, *args: str, stdin: bytes | None = None) -> str:
-        """R12: in the namespace, with the pod's in-cluster configuration (no context, no kubeconfig), within the
-        Docker backend's time limit; a call that fails or times out raises."""
+        """R12: in the namespace, with the pod's in-cluster configuration (no context, no kubeconfig), within
+        `KUBECTL_TIMEOUT_S`; a call that fails or times out raises."""
         assert self.namespace is not None
         code, out, err = await exec_cli('kubectl', '-n', self.namespace, *args, timeout_s=self.timeout_s, stdin=stdin)
         if code != 0:
@@ -364,8 +410,8 @@ class K8sCli:
         return otherwise
 
     async def stop(self, worker: Worker) -> None:
-        """R16: k8s sends the worker SIGTERM and kills it after its pod's grace period, as `docker stop` does; the Job
-        stays, being deleted, until its pod is gone (R15)."""
+        """R16: k8s sends the worker SIGTERM and kills it after its pod's grace period; the Job stays, being deleted,
+        until its pod is gone (R15)."""
         await self._kubectl('delete', 'job', worker.name, '--cascade=foreground', '--wait=false')
         self._stopped.add(worker.name)
 
@@ -375,10 +421,10 @@ class K8sCli:
 
 
 class _Log:
-    """R14: a launch's worker log, followed into the starter's log through the Docker backend's line reader. A stream
-    that ends while the container runs is followed again from the time of the last line that carried one, and the
-    lines already passed on, by their time and text, are dropped; a line without a time (the rest of a line above 1
-    MiB) is passed on as it comes. A stream that fails is logged and tried again at the next listing."""
+    """R14: a launch's worker log, followed into the starter's log through `read_lines`. A stream that ends while the
+    container runs is followed again from the time of the last line that carried one, and the lines already passed on,
+    by their time and text, are dropped; a line without a time (the rest of a line above 1 MiB) is passed on as it
+    comes. A stream that fails is logged and tried again at the next listing."""
 
     def __init__(self, cli: K8sCli, name: str, on_line: Callable[[str], None]) -> None:
         self.cli = cli
@@ -447,7 +493,7 @@ class _Log:
 
     async def rest(self, timeout_s: float) -> None:
         """R14: once the container terminated, the rest of its log until its stream ends, at most `timeout_s`, so that
-        the last lines reach the starter's log, as `docker compose run` gives all of its output before it returns."""
+        the last lines (a configuration check's reason before an exit with 3) reach the starter's log."""
         self.ensure()
         assert self.task is not None
         done, _ = await asyncio.wait({self.task}, timeout=timeout_s)

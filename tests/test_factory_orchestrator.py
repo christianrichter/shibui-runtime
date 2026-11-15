@@ -487,6 +487,11 @@ async def test_a_job_started_twice_waits_for_both_runs(world: World) -> None:
     assert task.question is not None
     assert task.question.startswith(f'Job {str(job.id)[:8]} attempt 1 was started twice, by w1 and w2')
     assert '5 × 60 s' in task.question
+    # R13's last sentence: how to see on the cluster whether a run still goes
+    assert task.question.endswith(
+        "`kubectl --context microk8s -n factory get pod <worker>` shows whether it still runs (a worker's name is its "
+        "pod's name, k8s D11)."
+    )
     assert (await world.messages(task_id))[-1].kind == 'question'
     assert (await world.job(job.id)).second_worker == 'w2'
     # the first run ends: the task stays waiting, and a reply is refused while the second run goes (R8, R13)

@@ -1453,8 +1453,8 @@ async def test_every_request_carries_the_token(
 
 
 async def test_the_token_comes_from_the_environment_or_the_checkouts_docker_env(fake: FakeApi, tmp_path: Any) -> None:
-    """A7, D14: FACTORY_API_TOKEN when it is set and not empty, else its line in the checkout's docker/.env, read as
-    Compose reads it; the file's other variables are ignored."""
+    """A7, D14: FACTORY_API_TOKEN when it is set and not empty, else its line in the checkout's docker/.env, read by
+    envfile.parse_env; the file's other variables are ignored."""
     assert (await srt_looking_up(fake, 'tasks', env={'FACTORY_API_TOKEN': API_TOKEN}, checkout=tmp_path))[0] == 0
     docker_env(tmp_path, f'# the factory\nFACTORY_RABBITMQ_PASSWORD=abc\nFACTORY_API_TOKEN="{API_TOKEN}"\n')
     assert (await srt_looking_up(fake, 'tasks', env={}, checkout=tmp_path))[0] == 0

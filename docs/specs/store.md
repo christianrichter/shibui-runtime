@@ -32,9 +32,8 @@ express.
   change of a task or a job is the orchestrator's, which owns every state change (DESIGN.md "Orchestrator") (proposed
   with this spec; Christian, Nov 2 2026). The Linear adapter's tables, the `linear_*` ones (R22), are the one
   exception: only the adapter reads or writes them, and it touches no other ([linear](linear.md) D14).
-- **D5** Compose's Postgres starts on a new volume, `factory-pgdata`, with the database and user `factory`. The old
-  volume `docker_pgdata`, which held the deleted pipeline's task table, is dropped without a dump (Christian, Nov 2
-  2026; the names proposed with this spec).
+- **D5** The factory's Postgres has the database and user `factory` (Christian, Nov 2 2026; the names proposed with this
+  spec).
 - **D6** `jobs.second_final_at` records when the second final message of an attempt started twice arrived, so that
   [orchestrator](orchestrator.md) R17 tells that message, whose cost still counts after
   [orchestrator](orchestrator.md) R19b counted the run as ended, from a third one, which changes nothing (taken while
@@ -65,10 +64,10 @@ express.
   its sessions aren't checked: they can't stop the factory's start. Of the job a retried fork names (`resumes_job_id`),
   only the session it reported is read, which is the one the fork continued ([playbooks](playbooks.md) R9), whatever the
   session it writes to (the refusals and the fork's session from the review of !74, rounds 1 to 5).
-- **D9** (M5) Postgres gets a password of its own, `FACTORY_POSTGRES_PASSWORD` from `docker/.env`, on Compose and on
-  k8s alike: on k8s every pod reaches Postgres, a job's included, since the cluster enforces no NetworkPolicy
-  ([k8s](k8s.md) D1, D2). The user and the database stay `factory` (Christian, Nov 9 2026: tokens, users and
-  passwords instead of networks; the variable proposed with this spec).
+- **D9** (M5) Postgres gets a password of its own, `FACTORY_POSTGRES_PASSWORD` from `docker/.env`: on k8s every pod
+  reaches Postgres, a job's included, since the cluster enforces no NetworkPolicy ([k8s](k8s.md) D1). The user and the
+  database stay `factory` (Christian, Nov 9 2026: tokens, users and passwords instead of networks; the variable proposed
+  with this spec).
 - **D10** Migration `0006` records a task's stint ([orchestrator](orchestrator.md) R41, D32): one start and one cost
   base per task, read where the limits are counted, and a flag on a question the router asked at a limit (Christian,
   Nov 13 2026). No table of stints, and no stint on a job: a stint's jobs are those created since its start, and its
@@ -87,10 +86,10 @@ express.
   or a row whose file is missing, stops the component's start with an error that names the file. A change to the
   schema is a new file.
 - **R4** The API, the orchestrator and the Linear adapter ([linear](linear.md) R2) run the runner at start, before they
-  serve or consume anything. A database that doesn't answer within 60 seconds fails the start; Compose restarts the
-  component.
-- **R5** The connection comes from `DATABASE_URL` (`postgresql://factory:factory@postgres/factory` in Compose; M5:
-  with R23's password), as an asyncpg pool. The worker never gets it (worker R25).
+  serve or consume anything. A database that doesn't answer within 60 seconds fails the start; k8s restarts the
+  component ([k8s](k8s.md) R3).
+- **R5** The connection comes from `DATABASE_URL` (`postgresql://factory:<R23's password>@postgres/factory`), as an
+  asyncpg pool. The worker never gets it (worker R25).
 
 ### The tables
 
@@ -145,11 +144,10 @@ M2's first migration creates them. Each holds at least:
 - **R15** The orchestrator takes a status event's `seq` from the task's `status_seq` and increments it in the
   transaction of the change the event reports ([orchestrator](orchestrator.md) R22).
 
-### Compose
+### Deployment
 
-- **R16** The Compose service `postgres` (`postgres:16`) has the volume named `factory-pgdata` ([api](api.md) D13),
-  the database and user `factory`, the password R23's, the host port `127.0.0.1:5433`, and a health check
-  (`pg_isready`) that the API and the orchestrator wait on.
+- **R16** The StatefulSet `postgres` (`postgres:16`, [k8s](k8s.md) R3, R5) has its data on a claim on worker2
+  ([k8s](k8s.md) D13), the database and user `factory`, the password R23's, and a readiness probe (`pg_isready`).
 
 ### M3: migration 0002
 
@@ -185,12 +183,11 @@ M2's first migration creates them. Each holds at least:
 
 ### M5: the password
 
-- **R23** (D9) Compose's `postgres` takes `POSTGRES_PASSWORD` from `docker/.env`'s `FACTORY_POSTGRES_PASSWORD`, and
-  every `DATABASE_URL` of the compose file carries it
-  (`postgresql://factory:${FACTORY_POSTGRES_PASSWORD}@postgres/factory`); `factory` is no longer the password. On k8s
-  the StatefulSet `postgres` and every `DATABASE_URL` take it from the Secret `factory-env` ([k8s](k8s.md) R3, R10).
-  `POSTGRES_PASSWORD` applies only to a new volume: on `factory-pgdata`, which exists, the password is set once by hand
-  (`ALTER USER factory PASSWORD …`, `docs/RUNTIME.md`). By hand, the suites' database (I2) takes the same login, so
+- **R23** (D9) The StatefulSet `postgres` takes `POSTGRES_PASSWORD`, and every `DATABASE_URL` carries it
+  (`postgresql://factory:$(FACTORY_POSTGRES_PASSWORD)@postgres/factory`), from the Secret `factory-env`, made from
+  `docker/.env`'s `FACTORY_POSTGRES_PASSWORD` ([k8s](k8s.md) R3, R9, R10); `factory` is not the password.
+  `POSTGRES_PASSWORD` applies only to an empty volume: a new password is set in the running database first (`ALTER
+  USER factory PASSWORD …`, `docs/RUNTIME.md`). By hand, the suites' database (I2) takes the same login, so
   `FACTORY_TEST_DATABASE_URL` carries the password too, and it is on x500's Postgres ([k8s](k8s.md) R15); in CI it
   takes the service's own login (I2).
 
@@ -238,8 +235,8 @@ Offline, in CI (asyncpg mocked):
   statement that changes a row. In A3's suite, a task's `linear_issue` written and read back, empty without one, and
   an update naming it refused, so I2 covers it in `postgres.py` too.
 - **A7** (M4) Migration 0005's text (R22) and the Linear adapter's record's suite: [linear](linear.md) A9.
-- **A8** (M5) R23, in the Compose file (a test reads it): `postgres`'s `POSTGRES_PASSWORD` and every `DATABASE_URL`'s
-  password are `${FACTORY_POSTGRES_PASSWORD…}`, and no URL holds `factory:factory`; on k8s: [k8s](k8s.md) A2, A6.
+- **A8** (M5) R23, in the manifests: the pods that take `FACTORY_POSTGRES_PASSWORD` from `factory-env`, and no others
+  ([k8s](k8s.md) A6).
 - **A9** Migration 0006's text (R24): its three columns, with their types and defaults, and no statement that changes
   a row. In A3's suite, a task's stint start and base and a question's `at_limit` written and read back, empty, 0 and
   false without them, so I2 covers them in `postgres.py` too, and 0006 runs there.

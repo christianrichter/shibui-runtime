@@ -110,25 +110,21 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   shibui-workflow line 3, steve-screener line 9, caddy-jsonrpc-matcher line 3); the worker doesn't check it, the
   workspace rule holds it. D11's "no shared `local_state`" means the host's shared one, which stays absent: an empty
   directory per clone doesn't contradict it.
-- **D25** A job's container reaches the broker and the other running jobs, and nothing else of the factory (Christian,
-  Nov 5 2026). The network
-  `workers` holds `factory-worker` and `rabbitmq`, so the API, which had no authentication then ([api](api.md) D2; from
-  M5 it asks for a token, [api](api.md) D16), and the
-  factory's Postgres don't answer, by name or by address, and the broker's admin password is in nothing a job gets
-  ([contracts](contracts.md) R5a). Approvals come only through the API. Before this, on Compose's one network, a
-  throwaway container reached `api:8000`, `postgres:5432` and RabbitMQ as `admin/admin` (found Nov 4 2026 in task
-  80ce1032, measured again Nov 5 2026).
-  - Jobs running at once share `workers`, and a job is root through the image's `sudo`. With `NET_RAW` it could spoof
-    ARP on that bridge and read or forge another worker's plaintext AMQP, past [contracts](contracts.md) R4a, so the
-    service drops it. Accepted: one job can reach a port another has open. Docker's switch for that would cut the
-    broker too, and a network per worker isn't worth it while no job serves anything.
-  - Accepted, with no firewall: a job's traffic leaves through the host, so it reaches the LAN, the tailnet and the
-    host's ports open on all interfaces. Tested Nov 5 2026: port 22 of the tailnet's servers answers, and no peer runs
-    Tailscale SSH, so keys are still needed. M5 had been meant to close this with a NetworkPolicy; on x500 the cluster's
-    configuration stays as it is and enforces none, and on k8s a job's pod reaches more: every pod and Service of the
-    cluster, kept from the factory by credentials ([k8s](k8s.md) D1, R17) (Christian, Nov 9 2026).
-  - Accepted, since tp2 is a development machine: `gamble-postgres-1` publishes `0.0.0.0:15439` and its login is in
-    gamble's README, so a job can reach the local dev database. Prod's database isn't on tp2.
+- **D25** A job reaches the broker with its own account, and the rest of the factory only with credentials no job gets
+  (Christian, Nov 5 2026; on k8s, Nov 9 2026): the API asks for a token ([api](api.md) D16), Postgres for a password
+  ([store](store.md) R23), and the broker's admin password is in nothing a job gets ([contracts](contracts.md) R5a).
+  Approvals come only through the API. A job's pod reaches every pod and Service of the cluster ([k8s](k8s.md) D1,
+  R17).
+  - Jobs running at once share a node's bridge, and a job is root through the image's `sudo`. With `NET_RAW` it could
+    spoof ARP on that bridge and read or forge another worker's plaintext AMQP, past [contracts](contracts.md) R4a, so
+    the worker drops it ([k8s](k8s.md) R4). Accepted: one job can reach a port another has open, while no job serves
+    anything.
+  - Accepted, with no firewall: a job reaches the LAN, the tailnet and the host's ports open on all interfaces. Tested
+    Nov 5 2026: port 22 of the tailnet's servers answers, and no peer runs Tailscale SSH, so keys are still needed. M5
+    had been meant to close this with a NetworkPolicy; on x500 the cluster's configuration stays as it is and enforces
+    none ([k8s](k8s.md) D1, R17) (Christian, Nov 9 2026).
+  - Accepted: gamble's dev database publishes `0.0.0.0:15439` on x500's host and its login is in gamble's README, so a
+    job can reach it ([k8s](k8s.md) R17). Prod's database isn't on x500.
 - **D26** The image installs no plugin (Christian, Nov 6 2026). The private `shibui-workflow` plugin left it, with the
   Dockerfile's step that added its marketplace and installed it:
   - no playbook uses it: its only mention in `playbooks/` was review's guard against its `code-review`
@@ -151,7 +147,7 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   968b6cf0 (M5's manifests, $42.64): implement built more than [k8s](k8s.md) R9 asked, four fix rounds patched one
   module up to 373 lines until review's limit, and the follow-up task dd22a45e deleted the mechanism. The file is
   written only when the job spec carries `workspace` ([orchestrator](orchestrator.md) R39, `FACTORY_WORKSPACE_RULES`,
-  set by Compose and by x500's `k8s/base/orchestrator.yaml`); a job without it doesn't read the principle, and no prompt
+  set by x500's `k8s/base/orchestrator.yaml`); a job without it doesn't read the principle, and no prompt
   carries a copy: accepted.
 - **D28** The image holds no uv cache, and a job's `make init` downloads its dependencies from PyPI (Christian, Nov 13
   2026). This replaces D9's cache part. The cache was for a factory on a laptop with an unreliable connection; x500 is
@@ -461,7 +457,7 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
 
   Kubernetes never retries the Job; retrying is the orchestrator's.
 
-### Image and Compose
+### Image and deployment
 
 - **R23** The image pins the Claude Code version (a build argument), sets `DISABLE_AUTOUPDATER=1`, installs no plugin
   (D26), and holds the MCP catalog `docker/mcp-servers.json` (D15). It installs the package's dependencies at
@@ -471,17 +467,17 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   M3: it also holds the playbooks at `/home/richter/factory/playbooks/` ([playbooks](playbooks.md) R1) and the
   factory's workspace file (`docker/workspace.md`) at `/home/richter/factory/workspace.md` (R31); both are in
   `.dockerignore`'s allowlist.
-- **R24** The Compose service `factory-worker` runs the runtime image with the entrypoint `python3 -m
-  shibui_runtime.factory.worker` (D11), with `init: true` and no volumes. Its environment is
-  `.env.docker` plus the R1 variables. Its only network is `workers`, which it shares with `rabbitmq` and no other
-  service, and it drops `NET_RAW` (D25). On k8s (M5) a worker is a Job from [k8s](k8s.md) R4's template, which the
-  starter creates ([starter](starter.md) R14); it drops `NET_RAW` too.
+- **R24** A worker is a Job from [k8s](k8s.md) R4's template, which the starter creates ([starter](starter.md) R14):
+  the runtime image with the entrypoint `python3 -m shibui_runtime.factory.worker` (D11) after `tini --`, and no
+  volumes. Its environment is `.env.docker` (x500's Secret `factory-env-docker`, [k8s](k8s.md) R9) plus the R1
+  variables `AMQP_URL=amqp://factory-worker:factory-worker@rabbitmq/`, `FACTORY_POOL=default` and
+  `AWS_REGION=eu-central-1`. It drops `NET_RAW` (D25).
 - **R25** The worker never connects to Postgres: its environment has no `DATABASE_URL`.
 
 ### The S3 bucket and the workers' identity
 
-- **R27** One bucket per environment, its name including the environment (for Compose, for example
-  `shibui-factory-dev`), in eu-central-1, with:
+- **R27** One bucket per environment, its name including the environment (for the development environment
+  `shibui-factory-dev`, for x500 `shibui-factory-x500`), in eu-central-1, with:
   - all four Block Public Access settings on, and ACLs disabled (bucket owner enforced);
   - default encryption (SSE-S3);
   - a lifecycle rule that expires every object 90 days after it was written, and aborts incomplete multipart uploads
@@ -491,7 +487,7 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   deleting, which the lifecycle rule does. Its access keys go into `.env.docker` as `AWS_ACCESS_KEY_ID` and
   `AWS_SECRET_ACCESS_KEY`. On x500 a user of its own, `shibui-factory-worker-x500`, on its own bucket,
   `shibui-factory-x500`, its keys in `.env.x500` ([k8s](k8s.md) D14, R9).
-- **R29** For M1 the bucket and the user of the Compose environment, `shibui-factory-dev` and
+- **R29** For M1 the bucket and the user of the development environment, `shibui-factory-dev` and
   `shibui-factory-worker-dev`, with R27's and R28's settings, were created by hand by Christian with the `richter`
   profile (D17); the repo holds no policy file and no commands for them. A change to them, and the resources of later
   environments, are Christian's or need his go, until gamble-infra's Terraform project manages them.

@@ -106,9 +106,10 @@ async def run(env: Mapping[str, str] | None = None) -> None:
 
 
 def server(app: Any, port: int, host: str = '0.0.0.0') -> uvicorn.Server:  # noqa: S104
-    """All interfaces of the container; Compose publishes the port on 127.0.0.1 only (D2, R21). An event stream never
-    ends on its own (R20), so a stop cuts the open ones after SHUTDOWN_S, and the lifespan's shutdown runs, within
-    Docker's 10 seconds before it kills the container; without a limit uvicorn waits for every stream."""
+    """All interfaces of the container; from outside the cluster only the tailnet's Ingress reaches it (R1, k8s R7). An
+    event stream never ends on its own (R20), so a stop cuts the open ones after SHUTDOWN_S, and the lifespan's shutdown
+    runs, within the pod's 10-second grace period (k8s R2) before it is killed; without a limit uvicorn waits for every
+    stream."""
     return uvicorn.Server(
         uvicorn.Config(
             app,

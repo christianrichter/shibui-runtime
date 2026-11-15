@@ -2,24 +2,24 @@
 
 - **Milestone:** M4, Linear GAM-203; M5 (the API's token, k8s), GAM-206; GAM-265 (a reply to an ended task, `/new`).
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
-- **Code:** `src/shibui_runtime/factory/linear/` (`python -m shibui_runtime.factory.linear`), the Compose service
-  `linear`, migrations `0004` and `0005` of the [store](store.md). It is a client of the [API](api.md). The spike that
-  showed what Linear does is recorded on the host (`local_state/linear-spike/FINDINGS.md`); every fact a requirement
-  rests on stands here, since a job has no `local_state/`.
+- **Code:** `src/shibui_runtime/factory/linear/` (`python -m shibui_runtime.factory.linear`), the workload `linear`
+  ([k8s](k8s.md) R3), migrations `0004` and `0005` of the [store](store.md). It is a client of the [API](api.md). The
+  spike that showed what Linear does is recorded on the host (`local_state/linear-spike/FINDINGS.md`); every fact a
+  requirement rests on stands here, since a job has no `local_state/`.
 
 ## The task
 
 An issue delegated to the factory's Linear app becomes a `software-change` task. The conversation runs in Linear's agent
 session, the chat next to the issue: the factory's questions, Christian's answers, his approvals and his stop. Each
-job's result becomes a comment on the issue, and the MR names the issue, so that his merge closes it. The Compose
-service `linear` is the only part of the factory that talks to Linear: it answers Linear's webhook, calls the API over
+job's result becomes a comment on the issue, and the MR names the issue, so that his merge closes it. The workload
+`linear` is the only part of the factory that talks to Linear: it answers Linear's webhook, calls the API over
 HTTP as the TUI does, and keeps a small record of its own: which session holds which task, and what it has posted.
 
 ## Decisions
 
 Christian's seven for M4 (Nov 6 2026), final, numbered as he numbered them:
 
-- **D1** Its own Compose service, `linear`. Funnel points only at it. It holds the Linear secrets (`.env.linear`, never
+- **D1** Its own workload, `linear`. Funnel points only at it. It holds the Linear secrets (`.env.linear`, never
   `.env.docker`), answers the webhook, posts the first activity within 10 seconds, and calls the API over HTTP like the
   TUI. The API stays off the internet: no `/hooks/`, no Linear code, no Linear secret. This changes DESIGN.md, which put
   `/hooks/` on the API. D13 is the API's one addition.
@@ -557,28 +557,26 @@ These change the other specs, in the MR that builds them; [api](api.md), [store]
   click, and no guard exists to require what a template asks for.
 - **R44** `playbook.md`'s rule 1 says "a Linear issue other than the task's own".
 
-### Compose
+### Deployment
 
-- **R45** The Compose service `linear`: the runtime image with the entrypoint `python3 -m
-  shibui_runtime.factory.linear`, `container_name` `factory-linear`, `init: true`, the port `127.0.0.1:8010:8010`,
-  `env_file: ../.env.linear`, `DATABASE_URL`, `FACTORY_API_URL=http://api:8000`, M5: `FACTORY_API_TOKEN` from
-  `docker/.env`, `restart: unless-stopped`, a health
-  check on `/health`, started once `postgres` is healthy, and not waiting for the API, which needs the broker, while R3
-  says the webhook is answered without it. On the default network only, so no worker reaches it. No `.env.docker`, and
-  no broker URL: it never connects to RabbitMQ. [api](api.md) R22's and I3's lists of ports gain 8010 in the MR that
-  builds this.
+- **R45** The StatefulSet `linear` ([k8s](k8s.md) R3, D23): the runtime image with the entrypoint `python3 -m
+  shibui_runtime.factory.linear` after `tini --` ([k8s](k8s.md) D18), the port 8010, all of the Secret
+  `factory-env-linear` (R46), `DATABASE_URL` with Postgres's password ([store](store.md) R23),
+  `FACTORY_API_URL=http://api:8000` and, M5, `FACTORY_API_TOKEN` (R48), the password and the token from the Secret
+  `factory-env` ([k8s](k8s.md) R10), ready once its port listens ([k8s](k8s.md) D24). No `.env.docker`, and no broker
+  URL: it never connects to RabbitMQ.
 - **R46** `.env.linear` (gitignored, mode 600, outside the image: `.dockerignore` is an allowlist) holds
   `LINEAR_CLIENT_ID`, `LINEAR_CLIENT_SECRET`, `LINEAR_WEBHOOK_SECRET` and `LINEAR_OWNER_ID`. In a worktree, link it as
-  `.env.docker` is linked. A missing file fails `docker compose up` and not the starter's `docker compose run
-  factory-worker`, which leaves other services' env files unread (checked with a dry run, Compose 5.7.0).
-- **R47** The Funnel on tp2, by hand, with `tailscaled` enabled, as it has been since Nov 6 2026: `sudo tailscale funnel
-  --bg --set-path /hooks/linear http://127.0.0.1:8010/hooks/linear`. Only this path is public; `/health` isn't.
-  `docs/RUNTIME.md` holds the setup from scratch: the OAuth app in Linear's API settings (a callback URL such as
-  `http://localhost:8765/callback`, on which nothing needs to listen; not public; client credentials on; the "GitHub
-  username" field empty); its webhook, set before the install, with this URL, Agent session events and Permission
-  changes, and its signing secret copied only after saving; one install by a workspace admin, opening the authorize URL
-  with `actor=app`, `response_type=code` and `scope=read,write,app:assignable,app:mentionable`, whose code needn't be
-  exchanged; the variables of R46; any `repo:<name>` labels.
+  `.env.docker` is linked. `make -C k8s secrets env=x500` makes the Secret `factory-env-linear` from it, and refuses a
+  missing file ([k8s](k8s.md) R9).
+- **R47** The public route is the operator's Funnel Ingress `factory-hooks` ([k8s](k8s.md) R7): only `/hooks/linear` is
+  public; `/health` isn't. `docs/RUNTIME.md` holds the setup from scratch: the OAuth app in Linear's API settings (a
+  callback URL such as `http://localhost:8765/callback`, on which nothing needs to listen; not public; client
+  credentials on; the "GitHub username" field empty); its webhook, set before the install, with this URL, Agent session
+  events and Permission changes, and its signing secret copied only after saving; one install by a workspace admin,
+  opening the authorize URL with `actor=app`, `response_type=code` and
+  `scope=read,write,app:assignable,app:mentionable`, whose code needn't be exchanged; the variables of R46; any
+  `repo:<name>` labels.
 
 ### M5: the API's token
 
@@ -586,9 +584,7 @@ These change the other specs, in the MR that builds them; [api](api.md), [store]
   logged as an error that names `FACTORY_API_TOKEN` and not its value, and fails for now (R8): the prompt or post
   waits for the next pass. It took no effect, since the API answers 401 before anything else ([api](api.md) R24), so
   it clears R10's record as a 5xx does, and is never one of the 4xx that end a prompt `refused` or `noted` (R18, R19,
-  R21). A stop's cancel answered 401 isn't answered: R10's exception sends it again until it is. On k8s: the
-  StatefulSet `linear` ([k8s](k8s.md) R3, D23), its public route the operator's Funnel Ingress ([k8s](k8s.md) R7), not
-  R47's.
+  R21). A stop's cancel answered 401 isn't answered: R10's exception sends it again until it is.
 
 ## Not in scope
 
@@ -738,9 +734,8 @@ against the in-memory record in CI and against Postgres in I1.
   `Closes` line passes and another issue doesn't; the prompts with and without one,
   `test_no_playbook_names_a_linear_issue` still passing. No CI test checks that a task without an issue gets every
   prompt it got before: [playbooks](playbooks.md) D34 records how that was shown.
-- **A10** R45 and R46: the Compose file (a test reads it): the port on 127.0.0.1, `env_file`, no `.env.docker`, no
-  `AMQP_URL`, the default network only, `depends_on` `postgres` alone; `.env.linear` under `.gitignore` and not in
-  `.dockerignore`'s allowlist. M5: `FACTORY_API_TOKEN` from `docker/.env`.
+- **A10** R46: `.env.linear` under `.gitignore` and not in `.dockerignore`'s allowlist. R45's workload:
+  [k8s](k8s.md) A2, A6.
 - **A11** (M5) R48: every call to the API carries the token; the API's 401 leaves the prompt unhandled and the post
   unposted, clears R10's record, logged without the token, and the next pass tries again; a stop's cancel answered 401
   is sent again and not taken as answered; the start fails without the variable.

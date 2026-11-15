@@ -1,5 +1,5 @@
-# RabbitMQ, Compose's service `rabbitmq` (k8s R3): its image, its variables, its health check as a readiness probe, its
-# data on a claim on worker2 (D13). The admin password and the Erlang cookie come from the Secret factory-env by key
+# RabbitMQ (k8s R3): its image (R5), its variables, `rabbitmq-diagnostics ping` as its readiness probe, its data on a
+# claim on worker2 (D13). The admin password and the Erlang cookie come from the Secret factory-env by key
 # (R10), defined before the values that use them: k8s leaves a `$(X)` it can't expand as it is, which would make the
 # public text the cookie. Its node is rabbit@rabbitmq-0, the pod's name (R3).
 apiVersion: apps/v1

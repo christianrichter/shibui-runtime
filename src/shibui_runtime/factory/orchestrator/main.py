@@ -57,7 +57,7 @@ class Config:
     env_file: Path
     sweep_s: float = 30.0
     playbooks_dir: Path = PLAYBOOKS_DIR
-    workspace_rules: str | None = None  # R39: unset pins nothing (R1); Compose sets WORKSPACE_SHARED.md (R23, D20)
+    workspace_rules: str | None = None  # R39: unset pins nothing (R1); x500's manifest sets it (R23, D20)
     linear_keys: tuple[str, ...] = ('GAM',)  # R36
     router_timeout_s: float = TIMEOUT_S  # R32
 
@@ -261,4 +261,4 @@ def main() -> int:
         logging.getLogger(name).setLevel(logging.WARNING)
     with contextlib.suppress(KeyboardInterrupt):
         asyncio.run(run())
-    return 1  # it runs until stopped; Compose restarts it (R23)
+    return 1  # it runs until stopped; k8s restarts it (R23)

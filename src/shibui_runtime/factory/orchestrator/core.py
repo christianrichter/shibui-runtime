@@ -97,8 +97,8 @@ def started_twice_question(job: JobRow, second_worker: str) -> str:
         f'Job {short(job.id)} attempt {job.attempt} was started twice, by {job.worker} and {second_worker}, and both '
         'runs write its session. Once both have ended, reply, or cancel the task. A run that ends without a final '
         f'message is counted as ended at least {LEASE_HEARTBEATS} × {job.heartbeat_s} s after the last message of '
-        'that attempt (later after an orchestrator restart or outage); `docker ps` shows whether it still runs (a '
-        "worker's name is its container's ID)."
+        'that attempt (later after an orchestrator restart or outage); `kubectl --context microk8s -n factory get pod '
+        "<worker>` shows whether it still runs (a worker's name is its pod's name, k8s D11)."
     )
 
 

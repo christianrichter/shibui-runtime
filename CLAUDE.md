@@ -52,8 +52,8 @@ the factory into a task.
   can't leave the test describing the old rule. The contracts are code (`factory/contracts.py`); `make schemas`
   regenerates `docs/specs/schemas/`, and a test fails when they are stale.
 - **Jobs run the image, not this checkout.** The package and the `docker/*.json` configs reach the factory worker only
-  in a built image: on x500 CI's build of a merged commit, which `deploy-k8s` deploys ("CI"); on Compose after `make
-  build` (or `make pull` of a release). Each job clones its own repo afresh, at its ref (worker R9).
+  in a built image: CI's build of a merged commit, which `deploy-k8s` deploys to x500 ("CI"). Each job clones its own
+  repo afresh, at its ref (worker R9).
 - **The repos a job can target are in one file,** `src/shibui_runtime/factory/repos.toml`, read through `REPO_URLS` by
   the worker, the API, the orchestrator and the Linear adapter. Adding one: [docs/RUNTIME.md](docs/RUNTIME.md) ("Adding
   a target repo"). Each target repo keeps a `make init` target (a workspace rule), which the worker runs in every job's
@@ -85,12 +85,12 @@ tests/                       test_factory_*.py and their helpers: factory_fakes.
                              factory_world.py (the orchestrator's world), factory_http.py and factory_api_server.py
                              (the API served), factory_samples.py, factory_prompts.py (every rendered prompt's case),
                              factory_linear.py and factory_linear_server.py (a fake Linear, the service served),
-                             factory_pg.py (the record suites' Postgres), factory_starter.py (the starter's fake
-                             Docker, stub kubectl and harness), fixtures/factory/; test_factory_k8s.py renders k8s/x500
-                             with `kubectl kustomize`, so the suite needs kubectl on PATH
+                             factory_pg.py (the record suites' Postgres), factory_starter.py (the starter's stub
+                             kubectl and harness), fixtures/factory/; test_factory_k8s.py renders k8s/x500 with
+                             `kubectl kustomize`, so the suite needs kubectl on PATH
 playbooks/                   question, job, software-change, test-flow, test-guards (playbooks.md)
-docker/                      docker-compose.yml (the factory), mcp-servers.json (worker D15), claude.json (the
-                             onboarding state), settings.json (worker D16), workspace.md (above every job's repo, R31)
+docker/                      mcp-servers.json (worker D15), claude.json (the onboarding state), settings.json (worker
+                             D16), workspace.md (above every job's repo, R31)
 k8s/                         k8s.md: the factory on x500's cluster: base/ (the manifests, worker-job.yaml the workers'
                              Job template), x500/ (the overlay: namespace, image tag), Makefile (apply, dry-run, test,
                              secrets)
@@ -112,7 +112,6 @@ make lock-check             # uv.lock up to date with pyproject.toml
 make check                  # what the CI test job runs: lock-check init lint format-check typecheck test
 make schemas                # docs/specs/schemas/ from factory/contracts.py (a test fails when they are stale)
 make build                  # the factory's image: shibui-runtime + stock2market/runtime:{latest,<commit>} (Docker)
-make pull                   # newest release from ECR, tagged shibui-runtime (tag=<version> pins one)
 make -C k8s test env=x500   # the manifests built (kustomize build), offline
 make -C k8s dry-run env=x500    # the tag checked, applied with --dry-run=client (K8S_CONTEXT, default microk8s)
 make -C k8s apply env=x500  # deploy this checkout's commit to x500 (version=<tag> names another), wait for the rollout
@@ -139,8 +138,7 @@ kustomize):
   [docs/RUNTIME.md](docs/RUNTIME.md) ("CI and releases").
 - **`deploy-k8s`** (master only, with the GitLab group's `K8S_CONFIG`, which `.common` writes to `/kubeconfig`;
   RUNTIME.md's "K8S_CONFIG"): `make -C k8s apply env=x500` after `upload`, so every merge deploys to x500, one at a time
-  (`resource_group: x500`); a failed apply or rollout fails the pipeline (k8s D9, R5, R11). Compose on tp2 takes a
-  release with `make pull`, or a local `make build`.
+  (`resource_group: x500`); a failed apply or rollout fails the pipeline (k8s D9, R5, R11).
 
 uv's version is set in three places, moved together: the builder image (`disco-builder`'s Dockerfile, then the
 `default: image` here), the `Dockerfile`'s `COPY --from=ghcr.io/astral-sh/uv:<version>`, and
@@ -149,24 +147,17 @@ uv's version is set in three places, moved together: the builder image (`disco-b
 ## Running the factory
 
 The factory runs on x500's microk8s cluster, deployed by CI on every merge to master, or by hand with `make -C k8s
-apply env=x500` from tp2 ([docs/specs/k8s.md](docs/specs/k8s.md)); Compose on tp2 stays, as alike as possible, and runs
-only while x500's stack isn't deployed: one factory at a time (k8s D16). On x500 `srt` and the TUI reach the API on the
-tailnet, `FACTORY_API_URL=https://factory-api.tail464dff.ts.net`, with the same token; transcripts are in
-`shibui-factory-x500` (`srt session pull --bucket shibui-factory-x500 …`). Its setup, its Secrets, the first deploy,
-deploying and operating: [docs/RUNTIME.md](docs/RUNTIME.md) ("The factory on x500").
+apply env=x500` from tp2 ([docs/specs/k8s.md](docs/specs/k8s.md)); there is no other factory (k8s D16, D30). `srt`
+and the TUI reach the API on the tailnet, `FACTORY_API_URL=https://factory-api.tail464dff.ts.net`, with the API's
+token; transcripts are in `shibui-factory-x500` (`srt session pull --bucket shibui-factory-x500 …`). Its setup, its
+Secrets, the first deploy, deploying and operating: [docs/RUNTIME.md](docs/RUNTIME.md) ("The factory on x500").
 
-On Compose, `docker compose up` starts the factory but the worker, as the project `factory` (containers
-`factory-<service>`): RabbitMQ, Postgres, the API on 127.0.0.1:8000, the Linear adapter on 127.0.0.1:8010, the
-orchestrator, and the starter, which runs one `factory-worker` container per waiting job. They run the image (`make
-build` or `make pull`) and the playbooks built into it. In a worktree, first copy `docker/.env` from the main checkout
-and link `.env.docker` and `.env.linear` (`ln -s /home/richter/work/shibui/runtime/.env.docker`, the same for
-`.env.linear`, and for `.env.x500` before `make -C k8s secrets`): Compose reads them from the checkout it runs in, and
-`docker compose up` fails without `.env.linear` (linear R46). The env files and the RabbitMQ volume:
-[docs/RUNTIME.md](docs/RUNTIME.md).
+In a worktree, before `make -C k8s secrets`, first copy `docker/.env` from the main checkout and link `.env.docker`,
+`.env.linear` and `.env.x500` (`ln -s /home/richter/work/shibui/runtime/.env.docker`, the same for the others): the
+target reads them at the checkout's root (k8s R9). The env files: [docs/RUNTIME.md](docs/RUNTIME.md).
 
 ```bash
-docker compose -f docker/docker-compose.yml up -d     # every service but factory-worker; RabbitMQ's UI at :15672 (admin, password in docker/.env)
-uv tool install --editable .                          # srt on the host (clients R1); FACTORY_API_URL, default :8000; the API's token from docker/.env
+uv tool install --editable .                          # srt on the host (clients R1); the API's token from docker/.env
 srt submit runtime 'What does the starter do?' --follow    # the default playbook, question (Sonnet, read-only)
 srt submit runtime '<the task>' --playbook software-change # from spec to MR through the review loop
 srt submit --template job.json --follow               # the job playbook: any template fields (api R4), M1 job specs too
@@ -190,8 +181,8 @@ kubectl --context microk8s -n factory get pods        # x500's workloads and its
   gets ([docs/RUNTIME.md](docs/RUNTIME.md)). `srt` and the TUI send the token (api R24): `FACTORY_API_TOKEN` when it is
   set, or else, installed editable, its line in the checkout's `docker/.env` (clients D14). Nothing exports it: an
   exported token would be in the environment of every Claude Code session started from that shell.
-- The record is Postgres (127.0.0.1:5433, on x500 through `kubectl --context microk8s -n factory port-forward
-  svc/postgres 5433:5432`, k8s R15; database and user `factory`, the password `docker/.env`'s
+- The record is Postgres (on 127.0.0.1:5433 through `kubectl --context microk8s -n factory port-forward svc/postgres
+  5433:5432`, k8s R15; database and user `factory`, the password `docker/.env`'s
   `FACTORY_POSTGRES_PASSWORD`, store R23); the store suite runs against a database of its own, in CI on every pipeline;
   for a run by hand against x500's Postgres, its URL is built from `docker/.env` by the shell (store I2):
   `(. docker/.env; FACTORY_TEST_DATABASE_URL=postgresql://factory:$FACTORY_POSTGRES_PASSWORD@127.0.0.1:5433/factory_test uv run pytest …)`.
@@ -200,7 +191,6 @@ kubectl --context microk8s -n factory get pods        # x500's workloads and its
 
 ```bash
 make build                  # docker build, tagged shibui-runtime and stock2market/runtime
-make pull                   # or take a release from ECR (see CI)
 docker run -it --rm --env-file .env.docker --entrypoint zsh shibui-runtime   # a shell in the image
 ```
 
@@ -217,9 +207,9 @@ R33):
 
 - the repo's committed CLAUDE.md and, above it, the factory's workspace file `/home/richter/work/shibui/CLAUDE.md`,
   which the worker writes when the job spec carries `workspace` (R31, D21): `docker/workspace.md`, then shibuihq's
-  `WORKSPACE_SHARED.md` at the commit the orchestrator pinned when the task started (orchestrator R39; Compose's
-  `FACTORY_WORKSPACE_RULES`). Not the host's `WORKSPACE.md` (D12). Any other `CLAUDE.md`, `CLAUDE.local.md`,
-  `.claude/CLAUDE.md` or `.claude/rules/` above the repo fails the job (R10);
+  `WORKSPACE_SHARED.md` at the commit the orchestrator pinned when the task started (orchestrator R39; the
+  orchestrator's `FACTORY_WORKSPACE_RULES`). Not the host's `WORKSPACE.md` (D12). Any other `CLAUDE.md`,
+  `CLAUDE.local.md`, `.claude/CLAUDE.md` or `.claude/rules/` above the repo fails the job (R10);
 - no memory (`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, D5) and nothing from the host: no mounts;
 - no repo hooks (`--settings` with `disableAllHooks`, D14) and no repo `.mcp.json` (`--strict-mcp-config`); only the
   MCP servers its tool policy names, from `docker/mcp-servers.json` (D15);

@@ -16,7 +16,6 @@ from uuid import uuid4
 
 import httpx
 import pytest
-import yaml
 from aio_pika.tools import CallbackCollection
 
 from shibui_runtime.factory import contracts as c
@@ -528,7 +527,7 @@ async def test_no_replay_no_ids_and_last_event_id_ignored(api: Api) -> None:
 
 async def test_sigterm_cuts_the_open_streams() -> None:
     """An event stream never ends on its own (R20): with a stream open, the API's server exits within SHUTDOWN_S of a
-    SIGTERM (`docker compose stop`), not at Docker's kill 10 seconds later. In its own process (factory_api_server):
+    SIGTERM, not at the kill 10 seconds later (k8s R2's grace period). In its own process (factory_api_server):
     served in the test's, uvicorn doesn't wait for the test's connection, and the test would pass without the limit."""
     server = await asyncio.create_subprocess_exec(
         sys.executable, '-m', 'tests.factory_api_server', cwd=ROOT, stdout=asyncio.subprocess.PIPE
@@ -692,146 +691,6 @@ async def test_queues(api: Api) -> None:
     assert api.stub.requests[0].url.host == 'rabbitmq'
     api.stub.down = True
     assert (await api.client.get('/queues')).status_code == 503
-
-
-# --- A6: the Compose file (R21, R22) ---
-
-
-def compose() -> dict[str, Any]:
-    return yaml.safe_load((ROOT / 'docker' / 'docker-compose.yml').read_text())
-
-
-# M5: the compose file's credentials from docker/.env (store R23, api R21, R24)
-POSTGRES_PASSWORD = '${FACTORY_POSTGRES_PASSWORD:?set it in docker/.env}'  # noqa: S105 (an interpolation, not a value)
-DATABASE_URL = f'postgresql://factory:{POSTGRES_PASSWORD}@postgres/factory'
-API_TOKEN_VALUE = '${FACTORY_API_TOKEN:?set it in docker/.env}'  # noqa: S105 (an interpolation, not a value)
-
-
-def test_every_published_port_is_on_localhost() -> None:
-    ports = {name: s.get('ports', []) for name, s in compose()['services'].items()}
-    published = [p for service in ports.values() for p in service]
-    assert published, 'no ports'
-    for port in published:
-        assert str(port).startswith('127.0.0.1:'), port
-    assert ports['api'] == ['127.0.0.1:8000:8000']
-    assert ports['linear'] == ['127.0.0.1:8010:8010']  # linear R45
-    assert ports['rabbitscout'] == ['127.0.0.1:3001:3000']
-    assert ports['postgres'] == ['127.0.0.1:5433:5432']
-    assert sorted(ports['rabbitmq']) == ['127.0.0.1:15672:15672', '127.0.0.1:5672:5672']
-
-
-def test_the_api_and_the_orchestrator_services() -> None:
-    services = compose()['services']
-    for name in ('api', 'orchestrator'):
-        service = services[name]
-        assert 'env_file' not in service, name  # D9
-        assert service['entrypoint'] == ['python3', '-m', f'shibui_runtime.factory.{name}']
-        assert service['restart'] == 'unless-stopped'
-        assert service['depends_on'] == {
-            'postgres': {'condition': 'service_healthy'},
-            'rabbitmq': {'condition': 'service_healthy'},
-        }
-        env = dict(item.split('=', 1) for item in service['environment'])
-        assert env['DATABASE_URL'] == DATABASE_URL  # store R23 (M5)
-    assert 'healthcheck' in services['api']
-    assert 'ports' not in services['orchestrator']
-    assert 'rabbitmq-diagnostics' in services['rabbitmq']['healthcheck']['test']
-    assert services['rabbitmq']['restart'] == 'unless-stopped'
-    assert 'pg_isready' in services['postgres']['healthcheck']['test'][1]
-    assert services['postgres']['volumes'] == ['factory-pgdata:/var/lib/postgresql/data']
-
-
-def test_the_orchestrators_m3_part_of_compose() -> None:
-    """orchestrator R23, D19, D20: `init: true`; the checkout's `.env.docker` mounted read-only at its host path, which
-    FACTORY_ENV_FILE names (orchestrator R40), and no env_file; FACTORY_LINEAR_KEYS=GAM; FACTORY_WORKSPACE_RULES the
-    shared file of Christian's split of shibuihq's WORKSPACE.md, WORKSPACE_SHARED.md."""
-    service = compose()['services']['orchestrator']
-    assert service['init'] is True
-    assert 'env_file' not in service
-    env = dict(item.split('=', 1) for item in service['environment'])
-    assert env['FACTORY_LINEAR_KEYS'] == 'GAM'
-    assert env['FACTORY_WORKSPACE_RULES'] == 'WORKSPACE_SHARED.md'
-    [mount] = service['volumes']
-    source, target, mode = mount.split(':')
-    assert (source, mode) == ('../.env.docker', 'ro')
-    assert target == env['FACTORY_ENV_FILE'] == '/home/richter/work/shibui/runtime/.env.docker'  # its host path
-
-
-def test_the_project_its_containers_and_volumes_have_fixed_names() -> None:
-    """R22, D13: the names come from the file, not from its directory (`docker`); RabbitMQ's fixed hostname lets a
-    recreated container find its queues, and its named volume keeps them across a `down`."""
-    file = compose()
-    assert file['name'] == 'factory'
-    services = file['services']
-    for name, service in services.items():
-        if name == 'factory-worker':
-            assert 'container_name' not in service  # the starter names each worker's container (starter R4)
-        else:
-            assert service['container_name'] == f'factory-{name}', name
-    assert file['volumes'] == {
-        'factory-pgdata': {'name': 'factory-pgdata'},
-        'factory-rabbitmq': {'name': 'factory-rabbitmq'},
-    }
-    assert services['rabbitmq']['hostname'] == 'rabbitmq'
-
-
-def test_m5s_credentials_in_compose() -> None:
-    """A6's and store A8's M5 sentences, linear A10's (store R23, D9; api R21, R24): Postgres's password and the API's
-    token come from docker/.env, in the file's style for the broker's password; only the services that use one name
-    it, the worker none; no URL holds `factory:factory`; the header comment names docker/.env's three variables; the
-    health checks are as they were."""
-    file = compose()
-    services = file['services']
-    text = (ROOT / 'docker' / 'docker-compose.yml').read_text()
-    envs = {name: dict(item.split('=', 1) for item in s.get('environment', [])) for name, s in services.items()}
-    assert envs['postgres']['POSTGRES_PASSWORD'] == POSTGRES_PASSWORD
-    urls = {name: env['DATABASE_URL'] for name, env in envs.items() if 'DATABASE_URL' in env}
-    assert urls == dict.fromkeys(('api', 'linear', 'orchestrator'), DATABASE_URL)
-    assert 'factory:factory' not in text
-    assert {name: env['FACTORY_API_TOKEN'] for name, env in envs.items() if 'FACTORY_API_TOKEN' in env} == {
-        'api': API_TOKEN_VALUE,
-        'linear': API_TOKEN_VALUE,
-    }
-    mentions = {
-        variable: {name for name, service in services.items() if variable in yaml.safe_dump(service)}
-        for variable in ('FACTORY_API_TOKEN', 'FACTORY_POSTGRES_PASSWORD')
-    }
-    assert mentions == {
-        'FACTORY_API_TOKEN': {'api', 'linear'},
-        'FACTORY_POSTGRES_PASSWORD': {'postgres', 'api', 'linear', 'orchestrator'},
-    }
-    header = text[: text.index('\nname:')]  # the file's leading comment
-    for variable in ('FACTORY_RABBITMQ_PASSWORD', 'FACTORY_POSTGRES_PASSWORD', 'FACTORY_API_TOKEN'):
-        assert variable in header.replace('\n# ', ' ')
-    assert 'docker/.env' in header
-    health = {name: s['healthcheck'] for name, s in services.items() if 'healthcheck' in s}
-    probe = "import urllib.request; urllib.request.urlopen('http://127.0.0.1:{port}/health', timeout=5)"
-    assert health == {
-        'rabbitmq': {
-            'test': ['CMD', 'rabbitmq-diagnostics', '-q', 'ping'],
-            'interval': '10s',
-            'timeout': '10s',
-            'retries': 6,
-            'start_period': '30s',
-        },
-        'postgres': {
-            'test': ['CMD-SHELL', 'pg_isready -U factory -d factory'],
-            'interval': '5s',
-            'timeout': '5s',
-            'retries': 12,
-        },
-        **{
-            name: {
-                'test': ['CMD', 'python3', '-c', probe.format(port=port)],
-                'interval': '10s',
-                'timeout': '10s',
-                'retries': 6,
-                'start_period': '20s',
-            }
-            for name, port in (('api', 8000), ('linear', 8010))
-        },
-    }
-    assert services['rabbitmq']['volumes'] == ['factory-rabbitmq:/var/lib/rabbitmq']
 
 
 # --- A7 (M3): a task's playbook, the approvals, the decisions (R4 to R10, R23) ---

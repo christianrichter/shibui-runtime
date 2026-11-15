@@ -817,11 +817,11 @@ def test_the_mr_verdict_is_on_the_newest_result_with_mr_fields(books: dict[str, 
 # --- R40: the env file ---
 
 
-def test_the_env_file_in_composes_format(tmp_path: Path) -> None:
+def test_the_env_files_format(tmp_path: Path) -> None:
     text = (
         '# a comment\n\nGITHUB_TOKEN=gh-1\nexport CLAUDE_CODE_OAUTH_TOKEN="oa \\"2\\""\nX_KEY=\'lit $x\'\n'
         'PLAIN=value # a comment\nEMPTY=\nnot a line\n'
-        # R40: a quoted value ends at its closing quote; a comment after it is passed over, as Compose does
+        # R40: a quoted value ends at its closing quote; a comment after it is passed over
         'QUOTED="tok" # a note\nSINGLE=\'lit # in\'  # a note\n'
     )
     assert parse_env(text) == {

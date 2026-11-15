@@ -1,6 +1,6 @@
-"""The factory on k8s (docs/specs/k8s.md A1 to A8): what `kubectl kustomize k8s/x500` renders, read against
-docker/docker-compose.yml as R3 reads it; the Dockerfile and .gitlab-ci.yml; k8s/Makefile's recipes as `make -n`
-prints them, run with stub commands; k8s_secrets against a fake `kubectl`. Nothing reaches a cluster."""
+"""The factory on k8s (docs/specs/k8s.md A1 to A8): what `kubectl kustomize k8s/x500` renders, checked directly; the
+Dockerfile and .gitlab-ci.yml; k8s/Makefile's recipes as `make -n` prints them, run with stub commands; k8s_secrets
+against a fake `kubectl`. Nothing reaches a cluster."""
 
 from __future__ import annotations
 
@@ -36,41 +36,24 @@ WORKLOADS = ('rabbitmq', 'postgres', 'api', 'orchestrator', 'linear', 'starter')
 SINGLETONS = ('orchestrator', 'linear', 'starter')  # D23
 TINI = ['tini', '--']  # D18
 REF = re.compile(r'\$\(([A-Za-z_][A-Za-z0-9_]*)\)')  # k8s's $(X)
-INTERPOLATION = re.compile(r'\$\{([A-Za-z_][A-Za-z0-9_]*)[^}]*\}')  # Compose's ${X…}
 ALL = '(all of it)'  # a Secret taken by envFrom
 MOUNTED = '(mounted)'  # a Secret mounted as files
 
-# R3's table: the kinds, and the k8s side of the differences A2 checks
+# R3's table and A2
 KINDS = dict.fromkeys(WORKLOADS, 'StatefulSet') | {'api': 'Deployment'}
-STARTER_COMPOSE_ONLY = ('FACTORY_COMPOSE_FILE',)  # "The starter's settings"
-STARTER_K8S_ONLY = {
-    'FACTORY_STARTER_BACKEND': 'k8s',
-    'FACTORY_K8S_JOB_TEMPLATE': '/home/richter/factory/k8s/worker-job.yaml',
-    'FACTORY_STARTER_MAX_CONTAINERS': '4',  # D17
-}
-READY_ON_PORT = {'api': 8000, 'linear': 8010}  # "Readiness" (D24)
+RUNTIME = ('api', 'orchestrator', 'linear', 'starter')  # on the runtime image, each its module's entrypoint (R5)
+IMAGES = {'rabbitmq': 'rabbitmq:4-management', 'postgres': 'postgres:16'}  # R5
+CLAIMED = {'rabbitmq': '/var/lib/rabbitmq', 'postgres': '/var/lib/postgresql/data'}  # D13, R3's table: the data's path
+SERVED = ('rabbitmq', 'postgres', 'api', 'linear')  # a ClusterIP Service of the name
+READY_ON_PORT = ('api', 'linear')  # D24
 READY_ON_FILE = {'orchestrator': orchestrator_main.READY_FILE, 'starter': starter_main.READY_FILE}  # D29
-CLAIM = {'accessModes': ['ReadWriteOnce'], 'resources': {'requests': {'storage': '5Gi'}}}  # "The volumes" (D13)
+CLAIM = {'accessModes': ['ReadWriteOnce'], 'resources': {'requests': {'storage': '5Gi'}}}  # D13
 WORKER2 = {'kubernetes.io/hostname': 'worker2'}
-ENV_FILES = {'../.env.linear': 'factory-env-linear', '../.env.docker': 'factory-env-docker'}  # "Credentials" (R9)
-# every key of a Compose service, and what reads it: A2 itself, or the row of R3's table it is a difference of
-COMPOSE_KEYS = {
-    'image': 'A4; "The image"',
-    'container_name': 'D12: the workloads and Services take the services names',
-    'hostname': '"RabbitMQ\'s node"',
-    'ports': 'the Services; "Published ports"',
-    'environment': 'A2',
-    'env_file': '"Credentials"',
-    'volumes': '"The volumes", "The orchestrator\'s .env.docker", "The starter\'s settings"',
-    'networks': '"The workers\' reach"',
-    'healthcheck': '"Readiness"',
-    'restart': '"Start order": k8s restarts a pod that exits',
-    'entrypoint': 'A2',
-    'init': '"The first process"',
-    'depends_on': '"Start order"',
-    'group_add': '"The starter\'s settings"',
-    'profiles': '"Starting workers"',
-    'cap_drop': 'A3',
+# worker R24, k8s R4
+WORKER_ENV = {
+    'AMQP_URL': 'amqp://factory-worker:factory-worker@rabbitmq/',
+    'FACTORY_POOL': 'default',
+    'AWS_REGION': 'eu-central-1',
 }
 
 # R6
@@ -144,10 +127,6 @@ def rendered() -> list[dict[str, Any]]:
     return [document for document in yaml.safe_load_all(done.stdout) if document is not None]
 
 
-def compose() -> dict[str, Any]:
-    return yaml.safe_load((ROOT / 'docker' / 'docker-compose.yml').read_text())
-
-
 def by_kind(rendered: list[dict[str, Any]], kind: str) -> dict[str, dict[str, Any]]:
     return {item['metadata']['name']: item for item in rendered if item['kind'] == kind}
 
@@ -174,14 +153,8 @@ def only_container(pod: dict[str, Any]) -> dict[str, Any]:
     return container
 
 
-def compose_env(service: dict[str, Any]) -> dict[str, str]:
-    """A service's variables, Compose's `${X…}` read as the variable X, written `$(X)` (R3)."""
-    pairs = (item.split('=', 1) for item in service.get('environment', []))
-    return {name: INTERPOLATION.sub(r'$(\1)', value) for name, value in pairs}
-
-
 def k8s_env(container: dict[str, Any]) -> dict[str, str]:
-    """A container's variables, a `secretKeyRef` of key X read as `$(X)` (R3, R10)."""
+    """A container's variables, a `secretKeyRef` of key X read as `$(X)` (R10)."""
     env = {}
     for item in container.get('env', []):
         if 'valueFrom' in item:
@@ -189,11 +162,6 @@ def k8s_env(container: dict[str, Any]) -> dict[str, str]:
         else:
             env[item['name']] = str(item['value'])
     return env
-
-
-def seconds(duration: str) -> int:
-    assert re.fullmatch(r'\d+s', duration), duration
-    return int(duration[:-1])
 
 
 def secret_refs(spec: dict[str, Any]) -> set[tuple[str, str]]:
@@ -277,75 +245,48 @@ def test_pods_claims_and_selectors_carry_only_their_workloads_name(rendered: lis
 
 
 @pytest.mark.parametrize('name', WORKLOADS)
-def test_each_workload_is_its_compose_service(rendered: list[dict[str, Any]], name: str) -> None:
-    """k8s A2: R3 (D2), with the differences R3 lists and each one's k8s side; D13, D18, D23, D24, D28, D29; R6; R10's
-    variables."""
-    service = compose()['services'][name]
+def test_each_workload_as_r3_says(rendered: list[dict[str, Any]], name: str) -> None:
+    """k8s A2: R3, read from the rendered objects alone; D13, D18, D23, D24, D28, D29; R6."""
     workload = workloads(rendered)[name]
     pod = workload['spec']['template']
     spec = pod['spec']
     container = only_container(pod)
-    assert set(service) <= set(COMPOSE_KEYS), set(service) - set(COMPOSE_KEYS)
+    env = k8s_env(container)
+    services = by_kind(rendered, 'Service')
     assert container['name'] == name
     assert workload['kind'] == KINDS[name]
     assert workload['spec']['replicas'] == 1
 
-    # the entrypoint, through `tini --` exactly where Compose has init: true (D18)
-    if 'entrypoint' in service:
-        assert container['command'] == (TINI if service.get('init') else []) + service['entrypoint']
+    # the entrypoint: the module of the workload's name, `tini --` first on the long-running ones (D18); RabbitMQ and
+    # Postgres run their image's own command
+    if name in RUNTIME:
+        module = ['python3', '-m', f'shibui_runtime.factory.{name}']
+        assert container['command'] == (TINI if name in SINGLETONS else []) + module
     else:
-        assert not service.get('init')
         assert 'command' not in container
     assert 'args' not in container
 
-    # the variables and their values, and the Secret's variables they use (R10); the starter's own (R3)
-    expected = compose_env(service)
-    for value in list(expected.values()):
-        for variable in REF.findall(value):
-            expected.setdefault(variable, f'$({variable})')
-    if name == 'starter':
-        for variable in STARTER_COMPOSE_ONLY:
-            del expected[variable]
-        expected |= STARTER_K8S_ONLY
-    assert k8s_env(container) == expected
-    env_files = service.get('env_file', [])
-    env_files = [env_files] if isinstance(env_files, str) else env_files
-    assert container.get('envFrom', []) == [{'secretRef': {'name': ENV_FILES[file]}} for file in env_files]
-
-    # readiness: Compose's checks, but the port for api and linear (D24) and the ready file for the orchestrator and the
-    # starter, with k8s's default timing (D29); no liveness probe
+    # readiness: a port of the workload's own Service for api and linear (D24), the ready file for the orchestrator and
+    # the starter (D29), the image's check for RabbitMQ and Postgres; no liveness or startup probe
     assert 'livenessProbe' not in container
     assert 'startupProbe' not in container
-    check = service.get('healthcheck')
-    timing = {}
-    if check:
-        timing = {
-            'periodSeconds': seconds(check['interval']),
-            'timeoutSeconds': seconds(check['timeout']),
-            'failureThreshold': check['retries'],
-        }
+    probe = container['readinessProbe']
     if name in READY_ON_PORT:
-        assert container['readinessProbe'] == {'tcpSocket': {'port': READY_ON_PORT[name]}} | timing
+        assert 'exec' not in probe
+        assert probe['tcpSocket']['port'] in [port['port'] for port in services[name]['spec']['ports']]
     elif name in READY_ON_FILE:
-        assert not check  # no Compose check yet
         assert str(READY_ON_FILE[name]) == '/tmp/ready'  # the file the process writes (orchestrator R42, starter R19)
-        assert container['readinessProbe'] == {'exec': {'command': ['test', '-f', '/tmp/ready']}}
-    elif check:
-        test = check['test']
-        command = test[1:] if test[0] == 'CMD' else test[1].split()
-        delay = {'initialDelaySeconds': seconds(check['start_period'])} if 'start_period' in check else {}
-        assert container['readinessProbe'] == {'exec': {'command': command}} | timing | delay
+        assert probe == {'exec': {'command': ['test', '-f', '/tmp/ready']}}
     else:
-        assert 'readinessProbe' not in container
+        assert probe['exec']['command']
 
-    # the volumes (D13), the orchestrator's .env.docker, the starter's template (R4)
+    # the claims on worker2 (D13), the orchestrator's .env.docker, the starter's template (R4)
     mounts = {mount['mountPath']: mount for mount in container.get('volumeMounts', [])}
     volumes = {volume['name']: volume for volume in spec.get('volumes', [])}
     claims = {claim['metadata']['name']: claim for claim in workload['spec'].get('volumeClaimTemplates', [])}
-    if name in ('rabbitmq', 'postgres'):
-        [volume] = service['volumes']
+    if name in CLAIMED:
         [mount] = mounts.values()
-        assert mount['mountPath'] == volume.split(':')[1]
+        assert mount['mountPath'] == CLAIMED[name]
         assert set(claims) == {mount['name']}
         assert claims[mount['name']]['spec'] == CLAIM
         assert spec['nodeSelector'] == WORKER2
@@ -354,30 +295,30 @@ def test_each_workload_is_its_compose_service(rendered: list[dict[str, Any]], na
         assert not claims
         assert 'nodeSelector' not in spec
     if name == 'orchestrator':
-        [volume] = service['volumes']
-        source, target, mode = volume.split(':')
-        assert (source, mode) == ('../.env.docker', 'ro')
-        assert target == expected['FACTORY_ENV_FILE']
         [mount] = mounts.values()
-        assert mount == {'name': mount['name'], 'mountPath': target, 'subPath': '.env.docker', 'readOnly': True}
+        assert mount == {
+            'name': mount['name'],
+            'mountPath': env['FACTORY_ENV_FILE'],
+            'subPath': '.env.docker',
+            'readOnly': True,
+        }
         assert volumes == {mount['name']: {'name': mount['name'], 'secret': {'secretName': 'factory-env-docker-file'}}}
     if name == 'starter':
         [mount] = mounts.values()
         assert mount['readOnly'] is True
         assert volumes == {mount['name']: {'name': mount['name'], 'configMap': {'name': 'factory-worker-job'}}}
         [key] = by_kind(rendered, 'ConfigMap')['factory-worker-job']['data']
-        assert posixpath.join(mount['mountPath'], key) == k8s_env(container)['FACTORY_K8S_JOB_TEMPLATE']
+        assert posixpath.join(mount['mountPath'], key) == env['FACTORY_K8S_JOB_TEMPLATE']
     if name in ('api', 'linear'):
         assert not mounts
         assert not volumes
 
-    # the Services of the name, Compose's ports, and the headless one of each StatefulSet; the kinds (D23, D28)
-    services = by_kind(rendered, 'Service')
-    ports = sorted(int(str(port).rsplit(':', 1)[1]) for port in service.get('ports', []))
-    if ports:
+    # a ClusterIP Service of the name, each port named when there are more; the headless one of each StatefulSet; the
+    # kinds (D23, D28)
+    if name in SERVED:
         own = services[name]['spec']
         assert set(own) == {'selector', 'ports'}  # a ClusterIP Service
-        assert sorted(port['port'] for port in own['ports']) == ports
+        assert own['ports']
         for port in own['ports']:
             assert port['targetPort'] == port['port']
             assert len(own['ports']) == 1 or port['name']
@@ -394,8 +335,7 @@ def test_each_workload_is_its_compose_service(rendered: list[dict[str, Any]], na
         }
         assert f'{name}-pods' not in services
 
-    # RabbitMQ's node is rabbit@rabbitmq-0, the pod's name (R3); nothing published on a node (R3, R8)
-    assert ('hostname' in service) == (name == 'rabbitmq')
+    # RabbitMQ's node is rabbit@rabbitmq-0, the pod's name (R3); nothing published on a node (R8)
     assert 'hostname' not in spec
     assert 'subdomain' not in spec
     assert not spec.get('hostNetwork')
@@ -404,10 +344,23 @@ def test_each_workload_is_its_compose_service(rendered: list[dict[str, Any]], na
     assert container['resources'] == RESOURCES[name]  # R6
 
 
-def test_only_the_compose_services_r3_names_run(rendered: list[dict[str, Any]]) -> None:
-    """k8s A2: R3's workloads, and the worker's template (R4); no rabbitscout (D19)."""
-    assert set(compose()['services']) == {*WORKLOADS, WORKER, 'rabbitscout'}
+def test_the_workloads_are_r3s(rendered: list[dict[str, Any]]) -> None:
+    """k8s A2: R3's workloads and no other, no third-party queue UI among them (D19); the worker is R4's template."""
     assert set(workloads(rendered)) == set(WORKLOADS)
+
+
+def test_the_variables_a_requirement_names(rendered: list[dict[str, Any]]) -> None:
+    """k8s A2: the variables a requirement makes load-bearing, by name (contracts R5a, starter R9a, D17, orchestrator
+    R23 and R39, linear R45); the other variables' values go unchecked."""
+    env = {name: k8s_env(only_container(pod)) for name, pod in pods(rendered).items()}
+    for variable in ('RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS', 'RABBITMQ_CTL_ERL_ARGS'):
+        assert env['rabbitmq'][variable].startswith('-setcookie $(FACTORY_RABBITMQ_PASSWORD)'), variable
+    assert env['starter']['FACTORY_WORKER_AMQP_URL'] == env[WORKER]['AMQP_URL']
+    assert env['starter']['FACTORY_STARTER_MAX_CONTAINERS'] == '4'
+    assert 'FACTORY_STARTER_BACKEND' not in env['starter']  # k8s D30: the starter has one backend
+    assert env['orchestrator']['FACTORY_WORKSPACE_RULES'] == 'WORKSPACE_SHARED.md'
+    assert 'AMQP_URL' not in env['linear']
+    assert not any('amqp' in value for value in env['linear'].values())  # it never connects to the broker
 
 
 def test_every_reference_names_a_variable_above_it(rendered: list[dict[str, Any]]) -> None:
@@ -451,24 +404,15 @@ def test_the_worker_job_template(rendered: list[dict[str, Any]], tmp_path: Path)
         }
     ]
     container = only_container(job['spec']['template'])
-    worker = compose()['services'][WORKER]
     assert container['name'] == WORKER
     assert 'image' not in container  # the starter's own (starter R13, D10)
-    assert worker['init'] is True
-    assert container['command'] == [*TINI, *worker['entrypoint']]
-    assert worker['env_file'] == '../.env.docker'
+    assert container['command'] == [*TINI, 'python3', '-m', 'shibui_runtime.factory.worker']
     assert container['envFrom'] == [{'secretRef': {'name': 'factory-env-docker'}}]
-    assert k8s_env(container) == compose_env(worker)
-    assert compose_env(worker) == {
-        'AMQP_URL': 'amqp://factory-worker:factory-worker@rabbitmq/',
-        'FACTORY_POOL': 'default',
-        'AWS_REGION': 'eu-central-1',
-    }
+    assert k8s_env(container) == WORKER_ENV
     assert 'DATABASE_URL' not in text
     assert 'secretKeyRef' not in text
     assert 'factory-env-linear' not in text
     assert not re.search(r'name: factory-env$', text, re.MULTILINE)
-    assert worker['cap_drop'] == ['NET_RAW']
     assert container['securityContext'] == {'capabilities': {'drop': ['NET_RAW']}}
     assert container['resources'] == RESOURCES[WORKER]
     assert 'volumes' not in spec
@@ -499,17 +443,18 @@ def test_the_image_has_tini_and_kubectl_from_v1_36() -> None:
 
 
 def test_every_runtime_container_runs_the_deployed_tag(rendered: list[dict[str, Any]]) -> None:
-    """k8s A4: R5, D9, D10."""
-    services = compose()['services']
-    for name, pod in pods(rendered).items():
+    """k8s A4: R5, D9, D10: the four runtime workloads and the worker on the runtime image, RabbitMQ and Postgres on
+    theirs."""
+    found = pods(rendered)
+    assert set(found) == {*RUNTIME, *IMAGES, WORKER}
+    for name, pod in found.items():
         container = only_container(pod)
-        image = services[name]['image']
-        if image == 'shibui-runtime':
+        if name in IMAGES:
+            assert container['image'] == IMAGES[name], name
+            assert 'imagePullPolicy' not in container, name
+        else:
             assert container.get('image') == (None if name == WORKER else DEPLOYED), name
             assert container['imagePullPolicy'] == 'IfNotPresent', name
-        else:
-            assert container['image'] == image, name
-            assert 'imagePullPolicy' not in container, name
     base = [
         document
         for path in sorted((ROOT / 'k8s' / 'base').glob('*.yaml'))
@@ -517,7 +462,7 @@ def test_every_runtime_container_runs_the_deployed_tag(rendered: list[dict[str, 
         if document is not None and document.get('kind') in ('Deployment', 'StatefulSet')
     ]
     images = sorted(document['spec']['template']['spec']['containers'][0]['image'] for document in base)
-    assert images == sorted([RUNTIME_IMAGE] * 4 + ['rabbitmq:4-management', 'postgres:16'])  # untagged in the base
+    assert images == sorted([RUNTIME_IMAGE] * len(RUNTIME) + list(IMAGES.values()))  # untagged in the base
     overlay = yaml.safe_load((ROOT / 'k8s' / 'x500' / 'kustomization.yaml').read_text())
     assert overlay['namespace'] == 'factory'
     assert overlay['resources'] == ['../base']
@@ -576,16 +521,22 @@ def test_the_two_ingresses_and_nothing_published(rendered: list[dict[str, Any]])
         'tls': [{'hosts': ['factory-api']}],
         'defaultBackend': {'service': {'name': 'api', 'port': {'number': 8000}}},
     }
-    for name, service in by_kind(rendered, 'Service').items():
+    services = by_kind(rendered, 'Service')
+    for name, service in services.items():
         assert service['spec'].get('type', 'ClusterIP') == 'ClusterIP', name
         assert all('nodePort' not in port for port in service['spec'].get('ports', [])), name
+    backends = [api['spec']['defaultBackend'], path['backend']]
+    for backend in backends:  # each a port of its Service
+        target = backend['service']
+        assert target['port']['number'] in [port['port'] for port in services[target['name']]['spec']['ports']]
 
 
 # --- A6: R9, R10 ---
 
 
 def test_each_pod_gets_r10s_secrets_and_no_other(rendered: list[dict[str, Any]]) -> None:
-    """k8s A6: R10, and no Secret in k8s/ (R9)."""
+    """k8s A6: R10, and no Secret in k8s/ (R9); docker/.env, the admin password's file, stays out of the image
+    (contracts R5a)."""
     for name, pod in pods(rendered).items():
         assert secret_refs(pod['spec']) == SECRETS[name], name
     for path in (ROOT / 'k8s').rglob('*'):
@@ -593,6 +544,7 @@ def test_each_pod_gets_r10s_secrets_and_no_other(rendered: list[dict[str, Any]])
             text = path.read_text()
             assert not re.search(r'^\s*kind:\s*Secret\s*$', text, re.MULTILINE), path
             assert 'secretGenerator' not in text, path
+    assert 'docker/.env*' in (ROOT / '.dockerignore').read_text().splitlines()
 
 
 # --- A7: R1, R11 ---
@@ -837,14 +789,14 @@ LINEAR_ENV = {
     'LINEAR_WEBHOOK_SECRET': 'lin_wh_v-linear-webhook-3f6e',
     'LINEAR_OWNER_ID': 'v-linear-owner-9a0c',
 }
-COMPOSE_ENV = {
-    'FACTORY_RABBITMQ_PASSWORD': 'v-compose-rabbitmq-5d2b',
-    'FACTORY_POSTGRES_PASSWORD': 'v-compose-postgres-1e9f',
-    'FACTORY_API_TOKEN': 'v-compose-api-token-7c4a-0123456789abcdef',
-    'DOCKER_GID': 'v-compose-gid-6b3d',
+DOTENV = {
+    'FACTORY_RABBITMQ_PASSWORD': 'v-dotenv-rabbitmq-5d2b',
+    'FACTORY_POSTGRES_PASSWORD': 'v-dotenv-postgres-1e9f',
+    'FACTORY_API_TOKEN': 'v-dotenv-api-token-7c4a-0123456789abcdef',
+    'OTHER_SETTING': 'v-dotenv-other-6b3d',
 }
-FACTORY_ENV = {name: COMPOSE_ENV[name] for name in k8s_secrets.FACTORY_ENV_KEYS}
-FILES = {'docker': '.env.docker', 'x500': '.env.x500', 'linear': '.env.linear', 'compose': 'docker/.env'}
+FACTORY_ENV = {name: DOTENV[name] for name in k8s_secrets.FACTORY_ENV_KEYS}
+FILES = {'docker': '.env.docker', 'x500': '.env.x500', 'linear': '.env.linear', 'factory': 'docker/.env'}
 ANNOTATION = 'factory.shibui.finance/source-sha256'
 JSONPATH = 'jsonpath={.metadata.annotations.factory\\.shibui\\.finance/source-sha256}'
 SECRET_NAMES = ('factory-env-docker', 'factory-env-docker-file', 'factory-env-linear', 'factory-env')
@@ -1011,7 +963,7 @@ class Secrets:
         self.fake = fake
         self.capsys = capsys
         self.values: list[str] = []
-        self.files(docker=DOCKER_ENV, x500=X500_ENV, linear=LINEAR_ENV, compose=COMPOSE_ENV)
+        self.files(docker=DOCKER_ENV, x500=X500_ENV, linear=LINEAR_ENV, factory=DOTENV)
 
     def files(self, **files: Mapping[str, str]) -> None:
         for values in files.values():
@@ -1121,7 +1073,7 @@ def test_x500s_variables_are_appended_when_env_docker_lacks_one(secrets: Secrets
 
 
 def test_a_name_given_twice_takes_its_last_value(secrets: Secrets, fake: FakeKubectl) -> None:
-    """k8s A8: R9, as Compose reads it: the last value, in the first one's place."""
+    """k8s A8: R9, as envfile.parse_env reads it: the last value, in the first one's place."""
     again = 'v-docker-github-again-4d2e'
     secrets.text('docker', env_text(DOCKER_ENV) + f'GITHUB_TOKEN={again}\n', again)
     code, _, err = secrets.run()
@@ -1132,13 +1084,14 @@ def test_a_name_given_twice_takes_its_last_value(secrets: Secrets, fake: FakeKub
 
 
 def test_a_second_run_changes_nothing(secrets: Secrets, fake: FakeKubectl) -> None:
-    """k8s A8: R9, the namespace kept; a change of DOCKER_GID, or of a comment, leaves every hash and hint as before."""
+    """k8s A8: R9, the namespace kept; a change of another variable of docker/.env, or of a comment, leaves every hash
+    and hint as before."""
     secrets.run()
     fake.forget_calls()
     before = fake.cluster()['secrets']
     assert secrets.lines() == dict.fromkeys(SECRET_NAMES, 'unchanged')
     assert ['create', 'namespace', 'factory'] not in [call['args'][2:] for call in fake.calls()]
-    secrets.files(compose={**COMPOSE_ENV, 'DOCKER_GID': 'v-compose-gid-other-2a5c'})
+    secrets.files(factory={**DOTENV, 'OTHER_SETTING': 'v-dotenv-other-other-2a5c'})
     secrets.text('linear', '# another comment\n\n' + env_text(LINEAR_ENV))
     assert secrets.lines() == dict.fromkeys(SECRET_NAMES, 'unchanged')
     assert fake.cluster()['secrets'] == before
@@ -1153,8 +1106,8 @@ BOTH_DOCKER = {'factory-env-docker', 'factory-env-docker-file'}
         ({'docker': {**DOCKER_ENV, 'GITHUB_TOKEN': 'v-docker-github-new-6f1a'}}, BOTH_DOCKER),
         ({'x500': {**X500_ENV, 'AWS_SECRET_ACCESS_KEY': 'v-x500-secret-new-3b9d'}}, BOTH_DOCKER),
         ({'linear': {**LINEAR_ENV, 'LINEAR_WEBHOOK_SECRET': 'lin_wh_v-new-5c8e'}}, {'factory-env-linear'}),
-        ({'compose': {**COMPOSE_ENV, 'FACTORY_API_TOKEN': 'v-compose-api-token-new-8e2f'}}, {'factory-env'}),
-        ({'compose': {**COMPOSE_ENV, 'FACTORY_POSTGRES_PASSWORD': 'v-compose-postgres-new-0d7c'}}, {'factory-env'}),
+        ({'factory': {**DOTENV, 'FACTORY_API_TOKEN': 'v-dotenv-api-token-new-8e2f'}}, {'factory-env'}),
+        ({'factory': {**DOTENV, 'FACTORY_POSTGRES_PASSWORD': 'v-dotenv-postgres-new-0d7c'}}, {'factory-env'}),
     ],
 )
 def test_only_a_changed_secret_names_its_restart(
@@ -1206,7 +1159,7 @@ def test_a_line_kubectl_would_read_otherwise_is_refused(
 ) -> None:
     """k8s A8: R9's check of every line, before any kubectl call: the file and the line's number, never the line's
     text, its name or its value."""
-    values = {'docker': DOCKER_ENV, 'x500': X500_ENV, 'linear': LINEAR_ENV, 'compose': COMPOSE_ENV}[key]
+    values = {'docker': DOCKER_ENV, 'x500': X500_ENV, 'linear': LINEAR_ENV, 'factory': DOTENV}[key]
     text = env_text(values) + line + '\n'
     number = text.count('\n')
     name, _, value = line.strip().removeprefix('export ').partition('=')
@@ -1220,7 +1173,7 @@ def test_a_line_kubectl_would_read_otherwise_is_refused(
 
 
 def test_indented_comments_and_lines_of_white_space_pass(secrets: Secrets, fake: FakeKubectl) -> None:
-    """k8s A8: R9's whole-line comments, indented too, as Compose reads them (envfile.parse_env) and kubectl does, and
+    """k8s A8: R9's whole-line comments, indented too, as envfile.parse_env reads them and kubectl does, and
     blank lines of white space."""
     commented = 'v-commented-out-4c1d'
     text = '  # indented\n\t# after a tab\n \t \n' + env_text(LINEAR_ENV) + f'   #  NOT_A_VARIABLE={commented}\n'
@@ -1248,15 +1201,15 @@ def test_every_refused_line_of_every_file_is_named(secrets: Secrets, fake: FakeK
         ({'x500': None}, '.env.x500 is missing'),
         ({'docker': None}, '.env.docker is missing'),
         ({'linear': None}, '.env.linear is missing'),
-        ({'compose': None}, 'docker/.env is missing'),
+        ({'factory': None}, 'docker/.env is missing'),
         ({'x500': {**X500_ENV, 'GITHUB_TOKEN': 'v-x500-extra-5d1c'}}, '.env.x500: holds a variable other than'),
         (
             {'x500': {'FACTORY_S3_BUCKET': 'v-a-1b2c', 'AWS_ACCESS_KEY_ID': 'v-a-3d4e'}},
             '.env.x500: AWS_SECRET_ACCESS_KEY',
         ),
         ({'x500': {**X500_ENV, 'AWS_ACCESS_KEY_ID': ''}}, '.env.x500: AWS_ACCESS_KEY_ID is missing or empty'),
-        ({'compose': {'FACTORY_RABBITMQ_PASSWORD': 'v-b-1c2d', 'FACTORY_API_TOKEN': 'v-b-3e4f'}}, 'FACTORY_POSTGRES'),
-        ({'compose': {**COMPOSE_ENV, 'FACTORY_API_TOKEN': ''}}, 'docker/.env: FACTORY_API_TOKEN is missing or empty'),
+        ({'factory': {'FACTORY_RABBITMQ_PASSWORD': 'v-b-1c2d', 'FACTORY_API_TOKEN': 'v-b-3e4f'}}, 'FACTORY_POSTGRES'),
+        ({'factory': {**DOTENV, 'FACTORY_API_TOKEN': ''}}, 'docker/.env: FACTORY_API_TOKEN is missing or empty'),
     ],
 )
 def test_a_missing_file_or_variable_is_refused(
@@ -1383,7 +1336,7 @@ def test_a_failing_hash_read_shows_only_the_call_and_its_exit_code(secrets: Secr
     secrets.text('docker', env_text({**DOCKER_ENV, 'MIXED': MIXED}), MIXED)
     debugging = (
         'error: error executing jsonpath "{.metadata.annotations.x}": Error executing template: '
-        f'{COMPOSE_ENV["FACTORY_API_TOKEN"]} {b64(DOCKER_ENV["GITHUB_TOKEN"])}. '
+        f'{DOTENV["FACTORY_API_TOKEN"]} {b64(DOCKER_ENV["GITHUB_TOKEN"])}. '
         'Printing more information for debugging the template:\n'
         '\ttemplate was:\n\t\t{.metadata.annotations.x}\n'
         '\tobject given to jsonpath engine was:\n'
@@ -1443,7 +1396,7 @@ def test_a_failed_apply_names_the_restarts_of_the_secrets_changed_so_far(secrets
     fake.set()
     code, _, err = secrets.run()
     assert code == 0, err
-    secrets.files(compose={**COMPOSE_ENV, 'FACTORY_POSTGRES_PASSWORD': 'v-compose-postgres-new-5e1a'})
+    secrets.files(factory={**DOTENV, 'FACTORY_POSTGRES_PASSWORD': 'v-dotenv-postgres-new-5e1a'})
     fake.set(fail_apply='factory-env')
     code, _, err = secrets.run()
     assert code == 1

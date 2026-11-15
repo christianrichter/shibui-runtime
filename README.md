@@ -25,13 +25,11 @@ make build              # the factory's image, shibui-runtime
 ## Usage
 
 The factory runs on x500's microk8s cluster, where CI deploys every merge to master (`k8s/`,
-[docs/RUNTIME.md](docs/RUNTIME.md), "The factory on x500"), or with Compose on the workstation while x500's isn't
-deployed. Compose's first start needs
-`docker/.env`, the broker's and Postgres's passwords and the API's token: [docs/RUNTIME.md](docs/RUNTIME.md) has the
-command.
+[docs/RUNTIME.md](docs/RUNTIME.md), "The factory on x500"). `srt` reaches its API on the tailnet (`FACTORY_API_URL`,
+CLAUDE.md, "Running the factory") with the token in `docker/.env`, the file of the broker's and Postgres's passwords and
+the API's token: [docs/RUNTIME.md](docs/RUNTIME.md) has the command that makes it.
 
 ```bash
-docker compose -f docker/docker-compose.yml up -d     # the factory: every service but the worker, which the starter runs
 uv tool install --editable .                          # srt on the host
 srt submit runtime 'What does the starter do?' --follow
 srt submit runtime '<the task>' --playbook software-change

@@ -29,8 +29,8 @@ class NoTokenError(Exception):
 
 def api_token(env: Mapping[str, str] | None = None, checkout: Path | None = None) -> str:
     """clients D14: FACTORY_API_TOKEN from the environment when it is set and not empty; otherwise its line in the
-    checkout's `docker/.env`, read in Compose's format. A missing or unreadable file, no line or an empty value raise
-    NoTokenError. Looked up once per run, by the caller."""
+    checkout's `docker/.env`, read as an env file (`envfile.parse_env`). A missing or unreadable file, no line or an
+    empty value raise NoTokenError. Looked up once per run, by the caller."""
     environ = os.environ if env is None else env
     if environ.get(TOKEN_VARIABLE):
         return environ[TOKEN_VARIABLE]
