@@ -3,12 +3,14 @@
 - **Milestone:** M2, Linear GAM-213; M3 (migration 0002: the router's table, a task's playbook), GAM-214; migration
   0003 (a job's own cost, D8); M4 (a task's Linear issue, migration 0004, [linear](linear.md) R39; the Linear adapter's
   record, migration 0005, [linear](linear.md) R38); M5 (Postgres's password, k8s), GAM-206; GAM-264 (a task's stint,
-  migration 0006, D10, R24); GAM-275 (the Postgres side in CI, I2).
+  migration 0006, D10, R24); GAM-275 (the Postgres side in CI, I2); GAM-287 (the backends' bases and what the memory
+  backends share with Postgres, D11 to D14, R3a, R25 to R27).
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `src/shibui_runtime/factory/store/`: the migrations `migrations/NNNN_<name>.sql` (the tables'
-  one home), the runner, and the queries the API and the orchestrator share. Who uses it: [api.md](api.md),
-  [orchestrator.md](orchestrator.md), and the Linear adapter for the runner and its own tables (R22). Contracts:
-  [contracts.md](contracts.md).
+  one home), the runner, the queries the API and the orchestrator share, and `database.py`, the Postgres base and the
+  memory base that the store's two backends and the Linear adapter's record's two build on (D11). Who uses it:
+  [api.md](api.md), [orchestrator.md](orchestrator.md), and the Linear adapter for the bases, the runner and its own
+  tables (R22). Contracts: [contracts.md](contracts.md).
 
 ## The task
 
@@ -55,6 +57,16 @@ express.
   base per task, read where the limits are counted, and a flag on a question the router asked at a limit (Christian,
   Nov 13 2026). No table of stints, and no stint on a job: a stint's jobs are those created since its start, and its
   cost the task's less its base, so the task's cost stays the one total that every client shows.
+- **D11** The store and the Linear adapter's record each keep an in-memory backend beside the Postgres one, both built
+  on one Postgres base and one memory base (`database.py`), and the memory backends behave like Postgres wherever a
+  caller can tell the difference (R25 to R27) (Christian, Nov 15 2026: about 360 tests run offline on them, and they
+  are test tools too, `log` ordering commits against publishes and `unavailable` standing for an outage).
+- **D12** An update of a row that isn't there raises `LookupError` in all four backends (R25) (Christian, Nov 15
+  2026: they disagreed, `PgStore` doing nothing, `MemoryStore` raising `KeyError`, the Linear records `LookupError`).
+- **D13** The API reads a task and its timeline in one read-only `REPEATABLE READ` transaction (R27) (Christian, Nov 15
+  2026: at `READ COMMITTED` each read sees another moment, so a timeline could mix two states of the task).
+- **D14** Migration 0003's data tests go, by R3a; the file stays (Christian, Nov 15 2026: 0003 has run on every
+  database, and none older than it exists).
 
 ## Requirements
 
@@ -68,6 +80,8 @@ express.
 - **R3** An applied migration never changes. The runner compares each applied file's SHA-256 with its row; a mismatch,
   or a row whose file is missing, stops the component's start with an error that names the file. A change to the
   schema is a new file.
+- **R3a** An applied migration's data tests go once it has run on every database that held older data; the file stays
+  (R3).
 - **R4** The API, the orchestrator and the Linear adapter ([linear](linear.md) R2) run the runner at start, before they
   serve or consume anything. A database that doesn't answer within 60 seconds fails the start; k8s restarts the
   component ([k8s](k8s.md) R3).
@@ -183,11 +197,34 @@ M2's first migration creates them. Each holds at least:
   question is unflagged. The orchestrator writes them ([orchestrator](orchestrator.md) R8, R34, R41); the API's views
   and the clients leave them out.
 
+### The backends (D11)
+
+- **R25** (D12) In the store and in the Linear adapter's record, on Postgres and in memory, every write that changes a
+  row by its key raises `LookupError`, naming the table and the key, when the row isn't there: the store's
+  `update_task`, `update_job`, `update_message`, `set_received_effect`, `mark_published` and `next_status_seq`, and
+  the record's updates ([linear](linear.md) R38). An update with no fields does nothing and checks no row.
+  `is_db_failure` doesn't count a `LookupError` ([orchestrator](orchestrator.md) D9).
+- **R26** The memory backends hold what Postgres would. On every insert and update, after R12a's replacement, each
+  JSON column (each dict and list of a row: the store's JSON columns and the record's `sending`) goes through
+  `json.dumps(..., allow_nan=False)` and `json.loads`: an integer key reads back as text and a tuple as a list, and a
+  value `json` can't encode (a UUID, a datetime), NaN or ±Infinity raises a `ValueError` naming the column, where
+  asyncpg or Postgres refuses it. The memory store checks the foreign keys: a row's task (R11, R17) and a decision's
+  job and message on insert, and `messages.job_id`, R19's `approves_job_id` and `jobs.resumes_job_id` on insert and on
+  update. The memory record checks a link's session (`linear_tasks.session_id`); it holds no tasks, so the foreign keys
+  to `tasks` are Postgres's alone.
+- **R27** (D13) A transaction is read-only with `read_only=True`, on both bases. On a pool it is `REPEATABLE READ` and
+  read-only: it reads one snapshot, and Postgres refuses a write in it. On the suites' one connection (I2) it is a
+  savepoint, as every transaction there is: a savepoint can't set its own isolation, and one connection sees nothing
+  concurrent. In memory, a read-only transaction that changed the tables raises `ValueError` at its end and commits
+  nothing. A read-write transaction on Postgres runs at `READ COMMITTED`, each statement seeing what was committed
+  before it began, and its writes commit together; in memory one transaction runs at a time, so every one is serial.
+  The API reads `GET /tasks/{id}` and the event stream's `state` in one read-only transaction ([api](api.md) R8).
+
 ## Not in scope
 
 - Pruning old tasks; scheduled backups: by hand for now ([k8s](k8s.md) D4, R16), gamble-infra's later.
-- Postgres in the rest of the test suite: the other suites use the in-memory store (DESIGN.md "S3"); CI runs I2
-  against its service.
+- Testing only against Postgres: the other suites use the in-memory store (D11, DESIGN.md "S3"); CI runs I2 and the
+  API's scenarios on Postgres ([api](api.md)'s acceptance) against its service.
 
 ## Open checks
 
@@ -204,18 +241,17 @@ against Postgres in CI; the others on the migrations' texts, the manifests and t
 - **A2** The first migration's text creates the five tables and `schema_migrations`, with the columns R6 to R10 name.
 - **A3** One suite of store tests, run in CI against the in-memory store that the API's and the orchestrator's tests
   use, and as I2 against Postgres: the sweep's selection, the unpublished jobs, `status_seq` incremented in the
-  change's transaction (R15), `id_prefix` on a UUID, the latest job that reported a session, NUL replaced (R12a). M3:
-  a decision written and read back with its input; the tasks with a decision due, oldest first; R19's `taken_at`.
-  0003: a job's `session_cost_usd` written and read back, so I2 covers it in `postgres.py` too.
+  change's transaction (R15), `id_prefix` on a UUID, NUL replaced (R12a). M3: a decision written and read back with
+  its input; the tasks with a decision due, oldest first; R19's `taken_at`. 0003: a job's `session_cost_usd` written
+  and read back, so I2 covers it in `postgres.py` too. R25: each write's `LookupError` on a missing row, which
+  `is_db_failure` doesn't count, and an update without fields that does nothing. R26: a UUID, a datetime, NaN and
+  ±Infinity in a JSON column refused, the memory store's `ValueError` naming the column; an integer key and a tuple
+  read back as Postgres gives them; `messages.job_id` and `jobs.resumes_job_id` refused for a job that doesn't exist.
+  R27: in memory, a write in a read-only transaction refused; on a pool over `factory_test`, a read-only transaction's
+  isolation, its read-only mode and a write refused in it.
 - **A4** (M3) Migration 0002's text: R17's table and index, R18's and R19's columns, `tasks.playbook` and
   `jobs.template` set for the rows M2 wrote, `tasks.template` nullable.
-- **A5** Migration 0003's text (D8): the column first; then the refusals, each naming the job; the totals, from
-  `received` for a job started twice, and the sessions' refusal for the jobs with one; the bases by
-  [orchestrator](orchestrator.md) R18, reading the totals alone; the own costs, clamped at 0; the tasks' costs, with
-  their router calls'; no deletion, and no transaction of its own. As part of I2, 0003 run on rows as 0002 left them:
-  I2's jobs of [orchestrator](orchestrator.md) D30 get its table's own costs (HISTORY.md), each case of orchestrator
-  R17 and R18 its
-  numbers, each refusal its error, and jobs without a total keep their empty costs whatever their sessions.
+- **A5** Removed Nov 15 2026 by R3a (D14); what its tests checked: HISTORY.md (store A5).
 - **A6** (M4) Migration 0004's text (R21): the one nullable text column on `tasks`, no default and no check, and no
   statement that changes a row. In A3's suite, a task's `linear_issue` written and read back, empty without one, and
   an update naming it refused, so I2 covers it in `postgres.py` too.
@@ -243,8 +279,7 @@ Integration runs; their records are in HISTORY.md ("The integration runs' record
   reads them, and a reply to one resumes its newest session; I2 again with M3's suite.
 - **I4** `0003` on the factory's own volume, after a `pg_dump` of its database: applied once at the first start of the
   image that carries it; the jobs of [playbooks](playbooks.md) I2 match [orchestrator](orchestrator.md) D30's table
-  (HISTORY.md), and the task's cost is their own costs and its router calls'; `srt show` reads the task; I2 again,
-  0003's tests included.
+  (HISTORY.md), and the task's cost is their own costs and its router calls'; `srt show` reads the task; I2 again.
 
 ## Stops
 

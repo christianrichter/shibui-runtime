@@ -1,12 +1,10 @@
-"""The in-memory store (store A3): the API's and the orchestrator's tests use it, and the store suite runs against it
-and against Postgres. A transaction works on a copy of the tables and replaces them when it commits."""
+"""The in-memory store (store A3, D11): the API's and the orchestrator's tests use it, and the store suite runs against
+it and against Postgres. On the memory base (`database.py`), it behaves like Postgres wherever a caller can tell: a
+missing row raises `LookupError` (R25); every JSON column goes through `json`, and the foreign keys to `tasks` and
+`jobs` are checked (R26); a write in a read-only transaction is refused (R27)."""
 
 from __future__ import annotations
 
-import asyncio
-import contextlib
-import copy
-from collections.abc import AsyncIterator
 from collections.abc import Sequence
 from dataclasses import dataclass
 from dataclasses import field
@@ -24,10 +22,12 @@ from shibui_runtime.factory.store.base import JobRow
 from shibui_runtime.factory.store.base import MessageRow
 from shibui_runtime.factory.store.base import OutboxRow
 from shibui_runtime.factory.store.base import ReceivedRow
-from shibui_runtime.factory.store.base import StoreUnavailableError
 from shibui_runtime.factory.store.base import TaskRow
+from shibui_runtime.factory.store.base import check_columns
 from shibui_runtime.factory.store.base import check_prefix
-from shibui_runtime.factory.store.base import scrub
+from shibui_runtime.factory.store.database import MemoryDatabase
+from shibui_runtime.factory.store.database import stored_row
+from shibui_runtime.factory.store.database import updated
 
 
 @dataclass
@@ -40,15 +40,6 @@ class _Tables:
     decisions: dict[UUID, DecisionRow] = field(default_factory=dict)
 
 
-def _set(row: Any, columns: frozenset[str], fields: dict[str, Any]) -> Any:
-    unknown = set(fields) - columns
-    if unknown:
-        raise ValueError(f'unknown columns, or columns no update sets: {sorted(unknown)}')
-    data = row.model_dump()
-    data.update(scrub(fields))
-    return type(row).model_validate(data)
-
-
 def _order(row: Any) -> tuple[datetime, str]:
     return (row.created_at, str(row.id))
 
@@ -57,19 +48,25 @@ class MemoryTx:
     def __init__(self, tables: _Tables) -> None:
         self.t = tables
 
+    def _job_exists(self, job_id: UUID | None) -> None:
+        if job_id is not None and job_id not in self.t.jobs:
+            raise ValueError(f'job {job_id} does not exist')  # a foreign key to `jobs` (R19, R26)
+
     # --- tasks ---
 
     async def insert_task(self, row: TaskRow) -> None:
         if row.id in self.t.tasks:
             raise ValueError(f'task {row.id} exists')
-        self.t.tasks[row.id] = TaskRow.model_validate(scrub(row.model_dump()))
+        self.t.tasks[row.id] = stored_row(row)
 
     async def get_task(self, task_id: UUID) -> TaskRow | None:
         row = self.t.tasks.get(task_id)
         return row.model_copy(deep=True) if row else None
 
     async def update_task(self, task_id: UUID, **fields: Any) -> None:
-        self.t.tasks[task_id] = _set(self.t.tasks[task_id], TASK_UPDATABLE, fields)
+        if fields:  # R25: without fields, nothing
+            check_columns(TASK_UPDATABLE, fields)
+            self.t.tasks[task_id] = updated('tasks', self.t.tasks, task_id, fields)
 
     async def list_tasks(
         self, *, states: Sequence[str] = (), id_prefix: str | None = None, limit: int = 50
@@ -84,10 +81,11 @@ class MemoryTx:
         return [r.model_copy(deep=True) for r in rows[:limit]]
 
     async def next_status_seq(self, task_id: UUID) -> int:
-        row = self.t.tasks[task_id]
-        seq = row.status_seq
-        self.t.tasks[task_id] = _set(row, TASK_UPDATABLE, {'status_seq': seq + 1})
-        return seq
+        row = self.t.tasks.get(task_id)
+        if row is None:
+            raise LookupError(f'tasks: no row {task_id}')  # R25
+        await self.update_task(task_id, status_seq=row.status_seq + 1)
+        return row.status_seq
 
     async def due_tasks(self) -> list[TaskRow]:
         rows = [r for r in self.t.tasks.values() if r.decision_due_at is not None]
@@ -101,14 +99,20 @@ class MemoryTx:
             raise ValueError(f'job {row.id} exists')
         if row.task_id not in self.t.tasks:
             raise ValueError(f'task {row.task_id} does not exist')  # the foreign key (R11)
-        self.t.jobs[row.id] = JobRow.model_validate(scrub(row.model_dump()))
+        clean = stored_row(row)
+        self._job_exists(clean.resumes_job_id)
+        self.t.jobs[row.id] = clean
 
     async def get_job(self, job_id: UUID) -> JobRow | None:
         row = self.t.jobs.get(job_id)
         return row.model_copy(deep=True) if row else None
 
     async def update_job(self, job_id: UUID, **fields: Any) -> None:
-        self.t.jobs[job_id] = _set(self.t.jobs[job_id], JOB_COLUMNS, fields)
+        if fields:  # R25: without fields, nothing
+            check_columns(JOB_COLUMNS, fields)
+            row = updated('jobs', self.t.jobs, job_id, fields)
+            self._job_exists(row.resumes_job_id)
+            self.t.jobs[job_id] = row
 
     async def jobs_of_task(self, task_id: UUID) -> list[JobRow]:
         rows = sorted((r for r in self.t.jobs.values() if r.task_id == task_id), key=_order)
@@ -144,20 +148,6 @@ class MemoryTx:
 
         return [r for r in await self.ended_second_runs() if silent(r)]
 
-    async def latest_session_job(self, task_id: UUID) -> JobRow | None:
-        jobs = sorted((r for r in self.t.jobs.values() if r.task_id == task_id), key=_order)
-        for i in range(len(jobs) - 1, -1, -1):
-            job = jobs[i]
-            if job.reported_session_id is None:
-                continue
-            missing = any(
-                later.failure_reason == 'session_restore' and later.session_id == job.reported_session_id
-                for later in jobs[i + 1 :]
-            )
-            if not missing:
-                return job.model_copy(deep=True)
-        return None
-
     # --- messages ---
 
     async def insert_message(self, row: MessageRow) -> None:
@@ -165,22 +155,25 @@ class MemoryTx:
             raise ValueError(f'message {row.id} exists')
         if row.task_id not in self.t.tasks:
             raise ValueError(f'task {row.task_id} does not exist')
-        self._approves_a_job(row.approves_job_id)
-        self.t.messages[row.id] = MessageRow.model_validate(scrub(row.model_dump()))
+        clean = stored_row(row)
+        self._jobs_of_message_exist(clean)
+        self.t.messages[row.id] = clean
 
     async def get_message(self, message_id: UUID) -> MessageRow | None:
         row = self.t.messages.get(message_id)
         return row.model_copy(deep=True) if row else None
 
     async def update_message(self, message_id: UUID, **fields: Any) -> None:
-        row = _set(self.t.messages[message_id], MESSAGE_COLUMNS, fields)  # validated: an ID given as text is a UUID
-        if 'approves_job_id' in fields:
-            self._approves_a_job(row.approves_job_id)
-        self.t.messages[message_id] = row
+        if fields:  # R25: without fields, nothing
+            check_columns(MESSAGE_COLUMNS, fields)
+            row = updated('messages', self.t.messages, message_id, fields)  # validated: an ID given as text is a UUID
+            self._jobs_of_message_exist(row)
+            self.t.messages[message_id] = row
 
-    def _approves_a_job(self, job_id: UUID | None) -> None:
-        if job_id is not None and job_id not in self.t.jobs:
-            raise ValueError(f'job {job_id} does not exist')  # 0002's foreign key (R19)
+    def _jobs_of_message_exist(self, row: MessageRow) -> None:
+        """The foreign keys to `jobs`: the job a message started (R26) and 0002's `approves_job_id` (R19)."""
+        self._job_exists(row.job_id)
+        self._job_exists(row.approves_job_id)
 
     async def messages_of_task(self, task_id: UUID) -> list[MessageRow]:
         rows = sorted((r for r in self.t.messages.values() if r.task_id == task_id), key=_order)
@@ -193,11 +186,10 @@ class MemoryTx:
             raise ValueError(f'decision {row.id} exists')
         if row.task_id not in self.t.tasks:
             raise ValueError(f'task {row.task_id} does not exist')
-        if row.job_id is not None and row.job_id not in self.t.jobs:
-            raise ValueError(f'job {row.job_id} does not exist')
+        self._job_exists(row.job_id)
         if row.message_id is not None and row.message_id not in self.t.messages:
             raise ValueError(f'message {row.message_id} does not exist')
-        self.t.decisions[row.id] = DecisionRow.model_validate(scrub(row.model_dump()))
+        self.t.decisions[row.id] = stored_row(row)
 
     async def decisions_of_task(self, task_id: UUID) -> list[DecisionRow]:
         rows = sorted((r for r in self.t.decisions.values() if r.task_id == task_id), key=_order)
@@ -206,13 +198,14 @@ class MemoryTx:
     # --- received ---
 
     async def insert_received(self, row: ReceivedRow) -> bool:
+        clean = stored_row(row)
         if row.id in self.t.received:
             return False
-        self.t.received[row.id] = ReceivedRow.model_validate(scrub(row.model_dump()))
+        self.t.received[row.id] = clean
         return True
 
     async def set_received_effect(self, message_id: UUID, effect: Effect) -> None:
-        self.t.received[message_id] = self.t.received[message_id].model_copy(update={'effect': effect})
+        self.t.received[message_id] = updated('received', self.t.received, message_id, {'effect': effect})  # R25
 
     async def get_received(self, message_id: UUID) -> ReceivedRow | None:
         row = self.t.received.get(message_id)
@@ -225,7 +218,7 @@ class MemoryTx:
             raise ValueError(f'command {row.command_id} exists')
         if row.task_id not in self.t.tasks:
             raise ValueError(f'task {row.task_id} does not exist')
-        self.t.outbox[row.command_id] = OutboxRow.model_validate(scrub(row.model_dump()))
+        self.t.outbox[row.command_id] = stored_row(row)
 
     async def unpublished_commands(self) -> list[OutboxRow]:
         rows = sorted(
@@ -235,35 +228,14 @@ class MemoryTx:
         return [r.model_copy(deep=True) for r in rows]
 
     async def mark_published(self, command_id: UUID, at: datetime) -> None:
-        self.t.outbox[command_id] = self.t.outbox[command_id].model_copy(update={'published_at': at})
+        self.t.outbox[command_id] = updated('outbox', self.t.outbox, command_id, {'published_at': at})  # R25
 
 
-class MemoryStore:
-    """One transaction at a time. `unavailable` makes every transaction fail as a database outage would (orchestrator
-    D9); `log` records each commit, so the tests can order it against the broker's actions."""
+class MemoryStore(MemoryDatabase[_Tables, MemoryTx]):
+    """The memory base over the store's tables, `tables`, which tests read and write directly."""
 
     def __init__(self) -> None:
-        self.tables = _Tables()
-        self.unavailable: Exception | None = None
-        self.log: list[str] | None = None
-        self._lock = asyncio.Lock()
+        super().__init__(_Tables())
 
-    @contextlib.asynccontextmanager
-    async def transaction(self) -> AsyncIterator[MemoryTx]:
-        async with self._lock:
-            if self.unavailable is not None:
-                raise self.unavailable
-            work = copy.deepcopy(self.tables)
-            yield MemoryTx(work)
-            if self.unavailable is not None:  # it went away during the transaction: nothing is committed
-                raise self.unavailable
-            self.tables = work
-            if self.log is not None:
-                self.log.append('commit')
-
-    async def ping(self) -> None:
-        if self.unavailable is not None:
-            raise StoreUnavailableError(f'the database does not answer: {self.unavailable}')
-
-    async def close(self) -> None:
-        pass
+    def _tx(self, tables: _Tables) -> MemoryTx:
+        return MemoryTx(tables)

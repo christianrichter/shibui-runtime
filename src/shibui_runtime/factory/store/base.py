@@ -210,8 +210,18 @@ def check_prefix(prefix: str) -> str:
     return prefix
 
 
+def check_columns(columns: frozenset[str], fields: dict[str, Any]) -> None:
+    """An update sets only the columns its table's update takes (R21: never a task's `linear_issue`)."""
+    unknown = set(fields) - columns
+    if unknown:
+        raise ValueError(f'unknown columns, or columns no update sets: {sorted(unknown)}')
+
+
 class Tx(Protocol):
-    """One transaction: what it reads, it reads as committed before it; what it writes, it commits together."""
+    """One transaction; what it writes, it commits together. On Postgres a read-write transaction runs at `READ
+    COMMITTED`: each statement sees what was committed before it began. A read-only one (`read_only=True`, R27) reads
+    one snapshot, and a write in it is refused. In memory one transaction runs at a time, so every transaction is
+    serial. An update of a row that isn't there raises `LookupError`; one without fields does nothing (R25)."""
 
     # tasks
     async def insert_task(self, row: TaskRow) -> None: ...
@@ -261,11 +271,6 @@ class Tx(Protocol):
         5 × `heartbeat_s`."""
         ...
 
-    async def latest_session_job(self, task_id: UUID) -> JobRow | None:
-        """orchestrator R8: the newest job, by creation, that reported a session, passing over a session that a later
-        job of the task found missing (`session_restore`)."""
-        ...
-
     # messages
     async def insert_message(self, row: MessageRow) -> None: ...
     async def get_message(self, message_id: UUID) -> MessageRow | None: ...
@@ -298,7 +303,9 @@ class Tx(Protocol):
 
 
 class Store(Protocol):
-    def transaction(self) -> AbstractAsyncContextManager[Tx]: ...
+    def transaction(self, *, read_only: bool = False) -> AbstractAsyncContextManager[Tx]:
+        """R27: `read_only` reads one snapshot and refuses a write."""
+        ...
 
     async def ping(self) -> None:
         """Raises when the database doesn't answer (api R3)."""

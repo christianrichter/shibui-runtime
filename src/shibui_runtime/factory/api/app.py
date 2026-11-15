@@ -319,8 +319,8 @@ def create_app(deps: Deps, *, token: str, start_outbox: bool = True) -> FastAPI:
 
     @app.get('/tasks/{task_id}')
     async def get_task(task_id: UUID) -> TaskDetail:
-        """R8."""
-        async with deps.store.transaction() as tx:
+        """R8: the task and its timeline in one read-only transaction, one snapshot (store R27)."""
+        async with deps.store.transaction(read_only=True) as tx:
             task = await tx.get_task(task_id)
             if task is None:
                 raise HTTPException(404, f'no task {task_id}')
@@ -465,7 +465,7 @@ def create_app(deps: Deps, *, token: str, start_outbox: bool = True) -> FastAPI:
                     yield ServerSentEvent(event='overflow', raw_data='{"reason": "10000 events behind"}')
                     return
                 if item is STATE:
-                    async with deps.store.transaction() as tx:
+                    async with deps.store.transaction(read_only=True) as tx:  # R8, store R27: one snapshot
                         current = await tx.get_task(task.id)
                         assert current is not None
                         state = await timeline(tx, current)

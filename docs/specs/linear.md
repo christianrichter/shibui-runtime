@@ -674,7 +674,9 @@ against the in-memory record in CI and against Postgres in I1.
   `sweep_from`, and another app's do nothing; a late delivery of a prompt from before the first start is `ignored`;
   `sweep_from` moves after a complete sweep, never before the first start, and not after a failed one; a session's reply
   and its delegation on two pages are handled in order.
-- **A9** R38: the migration's text; the record's suite (above). R39 to R44: 422 on a bad `linear_issue`, the field in R7
+- **A9** R38: the migration's text; the record's suite (above). [store](store.md) R25 and R26 apply to the record:
+  its updates' `LookupError`, and in memory `sending` through `json` and a link's session checked; the suite checks
+  the `LookupError` and the link's session on both records. R39 to R44: 422 on a bad `linear_issue`, the field in R7
   and R8 of [api](api.md), `srt show` printing it, `source` `linear`; `mr_verdict` passed the task's issue, so that a
   `Closes` line passes and another issue doesn't; the prompts with and without one,
   `test_no_playbook_names_a_linear_issue` still passing. No CI test checks that a task without an issue gets every

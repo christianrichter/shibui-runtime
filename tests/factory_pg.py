@@ -63,15 +63,21 @@ def database_url() -> str:
     return url
 
 
+async def prepared_database_url() -> str:
+    """`database_url()`, with `factory_test` dropped, created and migrated once per run (I2)."""
+    url = database_url()
+    await _prepare_test_database(url)
+    return url
+
+
 @contextlib.asynccontextmanager
 async def postgres_connection() -> AsyncIterator[Any]:
     """One connection to the test database, with the store's JSON codec, inside a transaction rolled back at the end."""
-    url = database_url()
     import asyncpg
 
-    from shibui_runtime.factory.store.postgres import init_connection
+    from shibui_runtime.factory.store.database import init_connection
 
-    await _prepare_test_database(url)
+    url = await prepared_database_url()
     conn = await asyncpg.connect(url)
     await init_connection(conn)
     outer = conn.transaction()

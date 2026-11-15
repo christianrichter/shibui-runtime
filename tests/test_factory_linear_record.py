@@ -446,21 +446,37 @@ async def test_a_nul_is_replaced(both: tuple[Store, LinearRecord]) -> None:
         assert post.linear_id == 'id�'
 
 
-async def test_a_link_to_a_task_that_does_not_exist_is_refused() -> None:
-    """linear A9 on Postgres alone (the memory record checks no foreign key): the foreign keys to `tasks`
-    and the link's to `linear_sessions`, the outcome's check, and `linear_state`'s one row."""
+async def test_a_link_to_a_session_that_is_not_recorded_is_refused(both: tuple[Store, LinearRecord]) -> None:
+    """linear A9, store R26: the link's foreign key to `linear_sessions`, in both records; nothing is linked."""
     import asyncpg
 
-    async with postgres_store_and_record() as (store, record):
+    store, record = both
+    task = await add_task(store)
+    with pytest.raises((ValueError, asyncpg.ForeignKeyViolationError)):
+        async with record.transaction() as tx:
+            await tx.link_task(link_row(task, 'no-such-session', 'issue'))
+    session = session_row()
+    async with record.transaction() as tx:
+        assert await tx.links() == []
+        await tx.insert_session(session)
+        await tx.link_task(link_row(task, session.id, 'issue'))
+    async with record.transaction() as tx:
+        assert [link.task_id for link in await tx.links()] == [task]
+
+
+async def test_a_link_to_a_task_that_does_not_exist_is_refused() -> None:
+    """linear A9 on Postgres alone (the memory record holds no tasks, store R26): the foreign keys to `tasks`, the
+    outcome's check, and `linear_state`'s one row."""
+    import asyncpg
+
+    async with postgres_store_and_record() as (_, record):
         session = session_row()
         prompt = prompt_row(session.id)
         async with record.transaction() as tx:
             await tx.insert_session(session)
             await tx.insert_prompt(prompt)
-        task = await add_task(store)
         refused: list[tuple[type[Exception], Any]] = [
             (asyncpg.ForeignKeyViolationError, lambda tx: tx.link_task(link_row(uuid4(), session.id, 'issue'))),
-            (asyncpg.ForeignKeyViolationError, lambda tx: tx.link_task(link_row(task, 'no-such-session', 'issue'))),
             (asyncpg.ForeignKeyViolationError, lambda tx: tx.finish_prompt(prompt.id, 'started', T0, uuid4())),
             (asyncpg.ForeignKeyViolationError, lambda tx: tx.record_post(post_row('k', 'session', task_id=uuid4()))),
             (asyncpg.CheckViolationError, lambda tx: tx.finish_prompt(prompt.id, 'unknown', T0)),
@@ -749,7 +765,8 @@ async def test_connect_runs_the_stores_migrations(monkeypatch: pytest.MonkeyPatc
     """linear R2, store R4: a pool with the store's codec once the database answers, then the store's runner; a failed
     migration closes the pool and fails the start."""
     from shibui_runtime.factory.linear.record import postgres
-    from shibui_runtime.factory.store.postgres import init_connection
+    from shibui_runtime.factory.store import database
+    from shibui_runtime.factory.store.database import init_connection
 
     pool = FakePool()
     created: list[tuple[str, Any]] = []
@@ -763,8 +780,8 @@ async def test_connect_runs_the_stores_migrations(monkeypatch: pytest.MonkeyPatc
         migrated.append(conn)
         return []
 
-    monkeypatch.setattr(postgres.asyncpg, 'create_pool', create_pool)
-    monkeypatch.setattr(postgres, 'migrate', migrate)
+    monkeypatch.setattr(database.asyncpg, 'create_pool', create_pool)
+    monkeypatch.setattr(database, 'migrate', migrate)
     record = await postgres.PgLinearRecord.connect('postgresql://factory@postgres/factory', timeout_s=0.1)
     assert created == [('postgresql://factory@postgres/factory', init_connection)]
     assert len(migrated) == 1
@@ -785,7 +802,7 @@ async def test_connect_runs_the_stores_migrations(monkeypatch: pytest.MonkeyPatc
         raise MigrationError('0005_linear.sql changed after it was applied: a change is a new file')
 
     pool.closed = False
-    monkeypatch.setattr(postgres, 'migrate', migrate_fails)
+    monkeypatch.setattr(database, 'migrate', migrate_fails)
     with pytest.raises(MigrationError, match=r'0005_linear\.sql'):
         await postgres.PgLinearRecord.connect('postgresql://factory@postgres/factory', timeout_s=0.1)
     assert pool.closed

@@ -1,5 +1,6 @@
-"""The API (docs/specs/api.md A1 to A8): requests through httpx's ASGI transport, the event streams through uvicorn on
-127.0.0.1:0, with the in-memory store, a fake broker, a stubbed management API and the checkout's playbooks."""
+"""The API (docs/specs/api.md A1 to A9): requests through httpx's ASGI transport, the event streams through uvicorn on
+127.0.0.1:0, with the in-memory store, a fake broker, a stubbed management API and the checkout's playbooks; a few
+scenarios also over a `PgStore` on the suites' Postgres connection (store I2)."""
 
 from __future__ import annotations
 
@@ -34,11 +35,13 @@ from shibui_runtime.factory.management import ManagementClient
 from shibui_runtime.factory.playbooks import load_playbooks
 from shibui_runtime.factory.store import MemoryStore
 from shibui_runtime.factory.store import OutboxRow
+from shibui_runtime.factory.store import Store
 from shibui_runtime.factory.store import StoreUnavailableError
 from tests.factory_http import API_TOKEN
 from tests.factory_http import AUTH
 from tests.factory_http import Events
 from tests.factory_http import serve
+from tests.factory_pg import postgres_store
 from tests.factory_rows import TEMPLATE
 from tests.factory_rows import Clock
 from tests.factory_rows import decision_row
@@ -121,10 +124,12 @@ class Management:
 
 
 class Api:
-    def __init__(self, default_playbook: str = 'question') -> None:
+    def __init__(self, default_playbook: str = 'question', store: Store | None = None) -> None:
+        """The app over `store`, by default a `MemoryStore`, whose commits `log` records with the broker's actions."""
         self.log: list[str] = []
-        self.store = MemoryStore()
-        self.store.log = self.log
+        self.store: Any = MemoryStore() if store is None else store
+        if isinstance(self.store, MemoryStore):
+            self.store.log = self.log
         self.clock = Clock()
         self.broker = FakeApiBroker(self.log)
         self.hub = EventHub(self.broker.bind, self.broker.unbind)
@@ -346,6 +351,26 @@ async def test_the_task_list_and_the_timeline(api: Api) -> None:
     assert job['reported_session_id'] is not None
     assert 'spec' not in job
     assert detail['messages'] == []
+
+
+async def test_the_timeline_is_read_in_a_read_only_transaction(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
+    """R8, R15, store R27, D13: GET /tasks/{id} and the stream's `state` each read the task and its timeline in one
+    read-only transaction."""
+    task_id = await api.task()
+    opened: list[bool] = []
+    transaction = api.store.transaction
+
+    def recording(*, read_only: bool = False) -> Any:
+        opened.append(read_only)
+        return transaction(read_only=read_only)
+
+    monkeypatch.setattr(api.store, 'transaction', recording)
+    assert (await api.client.get(f'/tasks/{task_id}')).status_code == 200
+    assert opened == [True]
+    async with serve(api.app) as base, httpx.AsyncClient(base_url=base, timeout=5, headers=AUTH) as client:
+        async with client.stream('GET', f'/tasks/{task_id}/events') as response:
+            assert (await Events(response.aiter_lines()).next())[0] == 'state'
+    assert opened[1:][-1:] == [True]  # the stream's last transaction, its `state`'s read
 
 
 # --- A3: the outbox (R13) ---
@@ -859,6 +884,44 @@ async def test_the_timeline_and_the_decisions(api: Api) -> None:
     assert (full[1]['failure'], full[1]['output']) == ('stopped', None)
     assert (full[0]['playbook_version'], full[0]['frame_version']) == ('a' * 64, 'b' * 64)
     assert (await api.client.get(f'/tasks/{uuid4()}/decisions')).status_code == 404
+
+
+async def test_the_api_on_postgres() -> None:
+    """A1, A2, A7 (R4, R8, R9, R11, R23) over a `PgStore` on the suites' connection (store I2), one request after
+    another: a task created, a cancel and a reply taken, the timeline read, an unknown task's 404, the decisions with
+    their inputs, and the commands in the outbox in order. That the API asks for a read-only transaction for the
+    timeline: test_the_timeline_is_read_in_a_read_only_transaction, on the memory store; what one gives on a pool: the
+    store suite's pool test. No test reads the API's timeline on a pool."""
+    async with postgres_store() as pg:
+        api = Api(store=pg)
+        created = await api.client.post('/tasks', json=JOB | {'source': 'tui'})
+        assert created.status_code == 201, created.text
+        task_id = UUID(created.json()['id'])
+        cancel = await api.client.post(f'/tasks/{task_id}/cancel', json={'reason': 'enough'})
+        assert cancel.status_code == 202, cancel.text
+        async with api.store.transaction() as tx:
+            await tx.update_task(task_id, state='done')
+            await tx.insert_decision(decision_row(task_id, api.clock(), cost_usd=0.001))
+        reply = await api.client.post(f'/tasks/{task_id}/messages', json={'text': 'And then?', 'source': 'tui'})
+        assert reply.status_code == 202, reply.text
+        detail = (await api.client.get(f'/tasks/{task_id}')).json()
+        assert (detail['state'], detail['source'], detail['template']['repo'], detail['jobs']) == (
+            'done',
+            'tui',
+            'runtime',
+            [],
+        )
+        assert [(m['kind'], m['text']) for m in detail['messages']] == [
+            ('prompt', TEMPLATE['prompt']),
+            ('cancel', 'enough'),
+            ('reply', 'And then?'),
+        ]
+        [decision] = detail['decisions']
+        assert (decision['cost_usd'], 'input' in decision) == (0.001, False)
+        assert (await api.client.get(f'/tasks/{uuid4()}')).status_code == 404
+        [full] = (await api.client.get(f'/tasks/{task_id}/decisions')).json()
+        assert full['input'] == {'task': {'id': str(task_id)}}
+        assert [row.type for row in await api.outbox_rows()] == ['task_created', 'cancel', 'message']
 
 
 def test_the_apis_start_refuses_a_bad_playbook_or_default(tmp_path: Path) -> None:

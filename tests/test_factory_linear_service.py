@@ -261,13 +261,18 @@ def test_env_linear_is_gitignored_and_outside_the_image() -> None:
 
 # --- the bounds (Stops, D1, D7, D14) ---
 
-# what of the store the adapter may import: the runner of R2's migrations, the store's classifier of a database
-# failure (orchestrator D9), and what the record shares with the store; none of its tables
+# what of the store the adapter may import: the store's classifier of a database failure (orchestrator D9), and the
+# bases the record builds on (store D11), whose Postgres one runs R2's migrations; none of its tables
 STORE_NAMES = {
     'shibui_runtime.factory.store': {'is_db_failure'},
-    'shibui_runtime.factory.store.migrate': {'migrate', 'wait_for'},
-    'shibui_runtime.factory.store.postgres': {'init_connection'},
-    'shibui_runtime.factory.store.base': {'StoreUnavailableError', 'scrub'},
+    'shibui_runtime.factory.store.database': {
+        'MemoryDatabase',
+        'PgDatabase',
+        'insert_sql',
+        'stored_row',
+        'update_by_key',
+        'updated',
+    },
 }
 # the broker's libraries; which modules of the factory the adapter may import is the table of
 # tests/test_factory_imports.py, the rule's one home
