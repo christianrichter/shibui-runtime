@@ -55,7 +55,8 @@ schemas:
 .PHONY: check
 check: lock-check init lint format-check typecheck test
 
-# shibui-runtime is the name Compose runs; the other two tags are what upload and release push
+# shibui-runtime is the local name a shell in the image runs (CLAUDE.md, "Docker"); the other two tags are what upload
+# and release push
 .PHONY: build
 build:
 	docker build \
@@ -80,15 +81,6 @@ release: login
 	docker tag $(TARGET_DOCKER_REGISTRY)/$(PROJECT_SCOPE)/$(TARGET_IMAGE_NAME):$(COMMIT_HASH) $(TARGET_DOCKER_REGISTRY)/$(PROJECT_SCOPE)/$(TARGET_IMAGE_NAME):$(version)
 	docker push $(TARGET_DOCKER_REGISTRY)/$(PROJECT_SCOPE)/$(TARGET_IMAGE_NAME):latest
 	docker push $(TARGET_DOCKER_REGISTRY)/$(PROJECT_SCOPE)/$(TARGET_IMAGE_NAME):$(version)
-
-# The workers on the workstation run the local image shibui-runtime (Compose): fetch a release from ECR
-# and tag it so. tag=latest is the newest release; tag=<version> (e.g. 0.1.0) pins one
-tag ?= latest
-
-.PHONY: pull
-pull: login
-	docker pull $(ECR_REGISTRY)/$(PROJECT_SCOPE)/$(TARGET_IMAGE_NAME):$(tag)
-	docker tag $(ECR_REGISTRY)/$(PROJECT_SCOPE)/$(TARGET_IMAGE_NAME):$(tag) shibui-runtime
 
 .PHONY: clean
 clean:

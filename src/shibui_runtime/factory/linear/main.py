@@ -114,8 +114,8 @@ def _positive_number(env: Mapping[str, str], name: str, default: float) -> float
 
 
 def server(app: Any, port: int, host: str = '0.0.0.0') -> uvicorn.Server:  # noqa: S104
-    """All interfaces of the container; Compose publishes the port on 127.0.0.1 only, and Funnel only the webhook's
-    path (R45, R47). No access log, and uvicorn's own logging left to the root logger (`main`)."""
+    """All interfaces of the container; the operator's Funnel Ingress publishes only the webhook's path (R45, R47). No
+    access log, and uvicorn's own logging left to the root logger (`main`)."""
     return uvicorn.Server(
         uvicorn.Config(
             app,

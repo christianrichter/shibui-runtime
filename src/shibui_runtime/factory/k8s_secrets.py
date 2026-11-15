@@ -1,14 +1,18 @@
 """The factory's Secrets on x500, made from the env files on tp2 (docs/specs/k8s.md R9, D14, D15): `make -C k8s secrets
 env=x500`, which runs `python -m shibui_runtime.factory.k8s_secrets`.
 
-Every line of the four files is checked first, before any `kubectl` call: `kubectl create secret --from-env-file`
-reads a line differently from Compose, so only lines both read alike pass. Each Secret is built in memory and applied
-server-side from stdin (a client-side apply would copy the values into an annotation), with the SHA-256 of its content
-as an annotation; the old one is read back, never the values, so the end names the restarts the changed Secrets need.
-Nothing here prints, logs or writes a value, and no file is written: a refusal names the file and the line's number, or
-a variable R9 asks for, never a line's text. Of kubectl's output only the stderr of the probe (`get namespace`, the first
-call) and of `create namespace`, which neither send nor read a Secret, is printed; a failed hash read or apply names its
-call or its Secret and the exit code, and a failed apply ends with the restarts of the Secrets changed so far (R9)."""
+Every line of the four files is checked first, before any `kubectl` call: this module reads a value as written, as
+`kubectl create secret --from-env-file` would, and `envfile.parse_env` (the orchestrator's mounted `.env.docker`,
+`srt`'s `docker/.env`) reads it otherwise when it has quotes, `export`, white space at an end or a comment after it (a
+`#` after white space), and a shell that sources `docker/.env` expands a `$`; so only lines all read alike pass. The
+check refuses every `#` in a value, the simpler rule, though one that follows no white space (`a#b`) is read alike. Each
+Secret is built in memory and applied server-side from stdin (a client-side apply would copy the values into an
+annotation), with the SHA-256 of its content as an annotation; the old one is read back, never the values, so the end
+names the restarts the changed Secrets need. Nothing here prints, logs or writes a value, and no file is written: a
+refusal names the file and the line's number, or a variable R9 asks for, never a line's text. Of kubectl's output only
+the stderr of the probe (`get namespace`, the first call) and of `create namespace`, which neither send nor read a
+Secret, is printed; a failed hash read or apply names its call or its Secret and the exit code, and a failed apply ends
+with the restarts of the Secrets changed so far (R9)."""
 
 from __future__ import annotations
 
@@ -81,9 +85,10 @@ class Secret:
 
 
 def _problem(line: str) -> str | None:
-    """What keeps a line from being read alike by Compose and by kubectl, or None for a line both read alike: a blank
-    line, a whole-line comment, or `NAME=value` whose value, possibly empty, has no quote, no `#`, no `$` and no white
-    space at either end."""
+    """What the check refuses in a line, or None for a line it passes: a blank line, a whole-line comment, or
+    `NAME=value` whose value, possibly empty, has no quote, no `#`, no `$` and no white space at either end. Each
+    refused form means one thing as written and another to `envfile.parse_env` (or to a shell, for a `$`), but a `#`
+    that follows no white space (`a#b`), which both read alike: every `#` is refused, the simpler rule."""
     if not line.strip() or _COMMENT.match(line):
         return None
     match = _ASSIGNMENT.fullmatch(line)
@@ -104,8 +109,8 @@ def _problem(line: str) -> str | None:
 
 
 def read_env(path: Path, shown: str) -> tuple[dict[str, str], list[str]]:
-    """A file's variables in file order, a name given twice keeping its first place and its last value (as Compose
-    does), and the problems of its lines, each naming the file and the line's number."""
+    """A file's variables in file order, a name given twice keeping its first place and its last value (as
+    `envfile.parse_env` does), and the problems of its lines, each naming the file and the line's number."""
     try:
         data = path.read_bytes()
     except FileNotFoundError:
@@ -141,12 +146,12 @@ def digest(values: Mapping[str, str]) -> str:
 
 def read_files(root: Path, env: str) -> dict[str, dict[str, str]]:
     """The four files under `root`, every line of every file checked before anything else, and the variables R9 asks of
-    `.env.<env>` and `docker/.env`, by the files' keys: `docker`, `env`, `linear`, `compose`."""
+    `.env.<env>` and `docker/.env`, by the files' keys: `docker`, `env`, `linear`, `factory`."""
     files = {
         'docker': ('.env.docker', root / '.env.docker'),
         'env': (f'.env.{env}', root / f'.env.{env}'),
         'linear': ('.env.linear', root / '.env.linear'),
-        'compose': ('docker/.env', root / 'docker' / '.env'),
+        'factory': ('docker/.env', root / 'docker' / '.env'),
     }
     read: dict[str, dict[str, str]] = {}
     problems: list[str] = []
@@ -160,7 +165,7 @@ def read_files(root: Path, env: str) -> dict[str, dict[str, str]]:
         problems.append(f'{shown_env}: holds a variable other than {", ".join(OVERRIDES)}')
     problems += [f'{shown_env}: {name} is missing or empty' for name in OVERRIDES if not read['env'].get(name)]
     problems += [
-        f'docker/.env: {name} is missing or empty' for name in FACTORY_ENV_KEYS if not read['compose'].get(name)
+        f'docker/.env: {name} is missing or empty' for name in FACTORY_ENV_KEYS if not read['factory'].get(name)
     ]
     if problems:
         raise RefusedError('\n'.join(problems))
@@ -170,7 +175,7 @@ def read_files(root: Path, env: str) -> dict[str, dict[str, str]]:
 def secrets(read: Mapping[str, Mapping[str, str]]) -> list[Secret]:
     """R9's four Secrets from the files read."""
     merged = {**read['docker'], **read['env']}  # .env.<env>'s in place of .env.docker's, or appended (D15)
-    factory_env = {name: read['compose'][name] for name in FACTORY_ENV_KEYS}
+    factory_env = {name: read['factory'][name] for name in FACTORY_ENV_KEYS}
     return [
         Secret('factory-env-docker', merged, digest(merged)),
         Secret('factory-env-docker-file', {'.env.docker': render(merged)}, digest(merged)),

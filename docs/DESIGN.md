@@ -28,8 +28,7 @@ Unattended planning, implementation and review sessions that end in an MR for Ch
   orchestrator code.
 - It works with GitLab and GitHub repos alike: an MR on GitLab, a pull request on GitHub, each forge's commands chosen
   by the host of the repo's URL ([specs/playbooks.md](specs/playbooks.md) D32).
-- It runs on Docker Compose on the workstation or on the k8s cluster on x500, one at a time, with the same image,
-  messages and credentials, but for x500's own S3 bucket and user ([specs/k8s.md](specs/k8s.md), M5).
+- It runs on the k8s cluster on x500, with its own S3 bucket and user ([specs/k8s.md](specs/k8s.md), M5).
 
 ## Principles
 
@@ -93,11 +92,10 @@ Starts one worker container per message on `jobs`.
 
 - A small process that polls the queue depth through the management API and starts a worker per message, with a limit
   on concurrent workers and a deadline per worker ([specs/starter.md](specs/starter.md)).
-- Docker Compose: it runs `docker compose run` per message; it is a Compose service with the Docker socket.
-- k8s (M5): the same process with a backend for k8s, which creates a Job per message with `kubectl`; its pod is the only
-  pod of the factory with a ServiceAccount token. KEDA was the plan until M5's spec; the starter replaced it so that one
-  set of rules holds on both (Christian, Nov 9 2026, [specs/k8s.md](specs/k8s.md) D5).
-- Either way the worker takes its message from `jobs` itself; the starter only counts.
+- It creates a Job per message with `kubectl`; its pod is the only pod of the factory with a ServiceAccount token.
+  KEDA was the plan until M5's spec; the starter replaced it, with rules of its own (Christian, Nov 9 2026,
+  [specs/k8s.md](specs/k8s.md) D5).
+- The worker takes its message from `jobs` itself; the starter only counts.
 
 ### Worker
 
@@ -118,7 +116,7 @@ The wrapper around `claude -p`: one job per container, then it exits.
 
 It also listens for its task's status events, from before `started`, and stops the run on a cancel as at its limit
 (decided Nov 3 2026, [specs/worker.md](specs/worker.md) R30): workers take no commands, and the event reaches the
-container wherever it runs, on Compose or k8s. A cancel published while the worker's connection is down doesn't reach
+worker wherever its pod runs. A cancel published while the worker's connection is down doesn't reach
 it, and that job runs to its end.
 
 The worker has no database access: everything it needs is in the job spec, and everything it reports goes through
@@ -142,7 +140,7 @@ task's earlier results ("Playbooks").
 
 ### S3
 
-AWS S3 (decided Nov 1 2026), in eu-central-1, in Compose and on x500 alike: one bucket per environment.
+AWS S3 (decided Nov 1 2026), in eu-central-1: one bucket per environment.
 
 - `sessions/<session id>.jsonl`, plus the `<session id>/` directory when a session has one.
 - `artifacts/<task id>/<job id>/`: the rendered prompt, the context, the result, stderr and the event stream
@@ -398,7 +396,7 @@ The `software-change` playbook's templates:
 - **`srt` and its TUI** (`srt tui`): a CLI and a Textual client over HTTP and SSE
   ([specs/clients.md](specs/clients.md)).
 - **Web UI:** later, on the same API.
-- **Linear** (M4, [specs/linear.md](specs/linear.md)): the Compose service `linear`, a client of the API over HTTP as
+- **Linear** (M4, [specs/linear.md](specs/linear.md)): the workload `linear`, a client of the API over HTTP as
   the TUI is, and the only part of the factory that talks to Linear. Delegating an issue to the factory's Linear app
   starts a `software-change` task, with the issue's title and description as its text, and the repo from a `repo:<name>`
   label or a choice in buttons. The conversation runs in Linear's agent session, the chat next to the issue: the
@@ -411,9 +409,7 @@ The `software-change` playbook's templates:
 **The public route** (M4; Tailscale Funnel decided Nov 1 2026, its target Nov 6 2026): Tailscale Funnel, no Caddy, for
 the path `/hooks/linear` only, to the service `linear`. The API stays off the internet.
 
-- On Compose, on tp2: `tailscale funnel` on the host, set up by hand, with `tailscaled` enabled so that it survives a
-  reboot; off while x500's stack is deployed ([specs/k8s.md](specs/k8s.md) R14, R15).
-- On x500 (M5), its final home: a Funnel Ingress of the Tailscale Kubernetes operator, which routes only that path.
+- On x500 (M5): a Funnel Ingress of the Tailscale Kubernetes operator, which routes only that path.
 - The public name is `<name>.tail464dff.ts.net`: Funnel serves only the tailnet's own names, on port 443, 8443 or 10000.
 - Linear retries a failed delivery three times (after 1 minute, 1 hour and 6 hours) and may disable a webhook that stays
   unreachable. So the service also sweeps: at start and on a timer it asks Linear for the prompts no delivery brought.
@@ -424,19 +420,16 @@ the path `/hooks/linear` only, to the service `linear`. The API stays off the in
 
 ## Deployment
 
-- **Compose** (built): `rabbitmq`, `postgres`, `api`, `orchestrator`, the starter and `rabbitscout` (a queue UI); the
-  starter runs one `factory-worker` container per waiting job. From M4 also `linear`, the Funnel's one target. The
-  factory's services and its workers run one image, `shibui-runtime`. S3 is AWS's.
 - **x500** (built, M5, [specs/k8s.md](specs/k8s.md)): microk8s in three VMs, its configuration as it is (flannel, which
   enforces no NetworkPolicy; RBAC off). One replica of each: the API as a Deployment; the orchestrator, the `linear`
   service and the starter as StatefulSets, so that two of one never run at once; Postgres and RabbitMQ as StatefulSets
   with their volumes; the starter creates a Job per worker; the Tailscale Kubernetes operator for the Funnel Ingress of
-  `/hooks/linear` and the API's name on the tailnet; Secrets made from the same env files Compose reads. Compose stays,
-  as alike as possible, and runs only while x500's stack isn't deployed: one factory and one Linear adapter at a time.
-  x500 starts on an empty record; nothing moves from tp2. CI pushes the image only from master and deploys every merge
-  to master, migrations included ([specs/k8s.md](specs/k8s.md) D9). A worker's Job carries no task or job ID, since its
-  worker takes its message after the Job exists: the record's `worker`, the pod's name, says which job ran where (`srt
-  show`) ([specs/k8s.md](specs/k8s.md) D11).
+  `/hooks/linear` and the API's name on the tailnet; Secrets made from the env files on tp2. The factory's services
+  and its workers run one image; S3 is AWS's. One factory, so one Linear adapter ([specs/k8s.md](specs/k8s.md) D16,
+  D30). x500 started on an empty record; nothing moved from tp2. CI pushes the image only from master and deploys
+  every merge to master, migrations included ([specs/k8s.md](specs/k8s.md) D9). A worker's Job carries no task or job
+  ID, since its worker takes its message after the Job exists: the record's `worker`, the pod's name, says which job
+  ran where (`srt show`) ([specs/k8s.md](specs/k8s.md) D11).
 - Data a job reads beyond its repo (gamble's dev database, the parsed Parquet, the archives on 5950x) is a network
   service or an S3 object, never a mounted directory. Jobs that write shared data (dbt builds, loads, re-parses) take a
   Postgres advisory lock.
@@ -447,20 +440,18 @@ the path `/hooks/linear` only, to the service `linear`. The API stays off the in
   may do: tools come from the job kind, the router picks from a closed set, and the guards are code.
 - A reviewer never edits, pushes or merges; it runs without the GitLab and GitHub tokens (decided Nov 3 2026,
   [specs/worker.md](specs/worker.md) D22), since a deny list doesn't stop a job with Bash and a token.
-- On Compose a job reaches the broker and other running jobs, and nothing else of the factory: workers have a network
-  of their own and a broker account that can't touch the commands queue or delete the factory's queues, and a task
-  status counts only with the orchestrator's stamp, so approvals come only through the API
-  ([specs/contracts.md](specs/contracts.md) R4a, R5a, [specs/worker.md](specs/worker.md) D25). On k8s a job's pod
-  reaches every pod of the cluster, and credentials keep it from the factory: the API's token, Postgres's password,
-  the broker's accounts, Linear's signature, and no ServiceAccount token in any
-  pod of the factory but the starter's. Every other pod of the cluster holds a token that can do anything, so a flaw in
-  an add-on a job can reach would give it the cluster (Christian, Nov 9 2026: "it's just me on a local LAN";
-  [specs/k8s.md](specs/k8s.md) D1, R17). On both it reaches the internet, the LAN and the tailnet (on k8s through
-  x500's NAT, [specs/k8s.md](specs/k8s.md) O4): accepted.
+- A job's pod reaches every pod of the cluster, and credentials keep it from the factory: the API's token, Postgres's
+  password, the broker's accounts (the workers' can't touch the commands queue or delete the factory's queues, and a
+  task status counts only with the orchestrator's stamp, so approvals come only through the API,
+  [specs/contracts.md](specs/contracts.md) R4a, R5a), Linear's signature, and no ServiceAccount token in any pod of the
+  factory but the starter's. Every other pod of the cluster holds a token that can do anything, so a flaw in an add-on
+  a job can reach would give it the cluster (Christian, Nov 9 2026: "it's just me on a local LAN";
+  [specs/k8s.md](specs/k8s.md) D1, R17). It reaches the internet, the LAN and the tailnet (through x500's NAT,
+  [specs/k8s.md](specs/k8s.md) O4): accepted.
 - Transcripts and artifacts are private, encrypted and expire.
 - The broker, the database and the API are never reachable from the internet; only `/hooks/linear` of the `linear`
   service is, through Funnel, and only signed, fresh deliveries get past it. That service alone holds the Linear
-  secrets, in `.env.linear`, which no job gets. The API asks every client for its token, on both platforms
+  secrets, in `.env.linear`, which no job gets. The API asks every client for its token
   ([specs/api.md](specs/api.md) D16).
 
 ## Milestones

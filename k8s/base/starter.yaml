@@ -1,10 +1,9 @@
-# The starter, Compose's service `starter` (k8s R3; starter R10, R12 to R18): a StatefulSet of one, `Parallel` (D23);
-# `tini --` first (D18). Its k8s backend in place of Compose's: no FACTORY_COMPOSE_FILE, no Docker socket; the worker's
-# Job template from the ConfigMap factory-worker-job, mounted as a directory (R4), read once at its start (starter
-# R12); at most 4 workers (D17). Its pod alone mounts a ServiceAccount token, factory-starter's (R2, D8), and its one
-# container's image is the one every worker runs (starter R13, D10). The broker's password comes from factory-env by
-# key, before the URL (R10). Ready once /tmp/ready exists, which it writes when its first poll has returned (D29;
-# starter R19); no liveness or startup probe.
+# The starter (k8s R3; starter R10, R12 to R17): a StatefulSet of one, `Parallel` (D23); `tini --` first (D18). The
+# worker's Job template from the ConfigMap factory-worker-job, mounted as a directory (R4), read once at its start
+# (starter R12); at most 4 workers (D17). Its pod alone mounts a ServiceAccount token, factory-starter's (R2, D8), and
+# its one container's image is the one every worker runs (starter R13, D10). The broker's password comes from
+# factory-env by key, before the URL (R10). Ready once /tmp/ready exists, which it writes when its first poll has
+# returned (D29; starter R19); no liveness or startup probe.
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -46,8 +45,6 @@ spec:
               value: http://admin:$(FACTORY_RABBITMQ_PASSWORD)@rabbitmq:15672
             - name: FACTORY_WORKER_AMQP_URL
               value: amqp://factory-worker:factory-worker@rabbitmq/
-            - name: FACTORY_STARTER_BACKEND
-              value: k8s
             - name: FACTORY_K8S_JOB_TEMPLATE
               value: /home/richter/factory/k8s/worker-job.yaml
             - name: FACTORY_STARTER_MAX_CONTAINERS

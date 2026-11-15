@@ -26,7 +26,7 @@ from starlette.types import Receive
 from starlette.types import Scope
 from starlette.types import Send
 
-OPEN = ('GET', '/health')  # R3, R24: open for people and for Compose's health check
+OPEN = ('GET', '/health')  # R3, R24: open, for people
 REFUSED = 'the API asks for its token'  # names neither the token nor what the request sent
 _SCHEME = b'bearer'
 _OWS = b' \t'  # RFC 9110 5.5's optional white space around a field's value: spaces and tabs only (D17)

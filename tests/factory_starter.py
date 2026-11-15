@@ -1,6 +1,6 @@
-"""The starter's test helpers (docs/specs/starter.md A1 to A6): its fake Docker, an in-memory backend; a stub `kubectl`
-on PATH, which answers from a state directory as k8s would (Jobs, pods, logs), and the real k8s backend over it; the
-harness that runs the shared loop on either, with a stubbed management API and a clock. No cluster, no Docker."""
+"""The starter's test helpers (docs/specs/starter.md A1 to A6): a stub `kubectl` on PATH, which answers from a state
+directory as k8s would (Jobs, pods, logs), and the real k8s backend over it; the harness that runs the shared loop on
+it, with a stubbed management API and a clock. No cluster."""
 
 from __future__ import annotations
 
@@ -17,7 +17,6 @@ from datetime import datetime
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
-from typing import Protocol
 
 import httpx
 import pytest
@@ -25,10 +24,6 @@ import yaml
 
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.management import ManagementClient
-from shibui_runtime.factory.starter.backend import Backend
-from shibui_runtime.factory.starter.backend import LaunchEnd
-from shibui_runtime.factory.starter.backend import Worker
-from shibui_runtime.factory.starter.k8s import GONE
 from shibui_runtime.factory.starter.k8s import JOB_NAME_LABEL
 from shibui_runtime.factory.starter.k8s import LABELS
 from shibui_runtime.factory.starter.k8s import K8sCli
@@ -38,11 +33,9 @@ from shibui_runtime.factory.starter.main import Starter
 
 NOW = datetime(2026, 11, 2, 12, 0, tzinfo=UTC)
 WORKER_CREDENTIALS = ('factory-worker', 'its-password')
-COMPOSE_FILE = '/home/richter/work/shibui/runtime/docker/docker-compose.yml'
 NAMESPACE = 'factory'
 STARTER_POD = 'starter-0'
 IMAGE = 'registry.matheplus.ninja/stock2market/runtime:0a1b2c3d'
-NOT_STARTED = 'its container never started (`created`)'  # the fake Docker's R17 reason, as the Compose backend's
 WAIT_S = 10.0  # the longest any helper waits for a launch
 
 # The worker's Job template as the tests have it (k8s R4's is k8s/base/worker-job.yaml, which test_factory_k8s.py
@@ -444,154 +437,7 @@ async def k8s_backend(stub: StubKubectl, template: Path, *, deadline_s: float = 
     return backend
 
 
-# --- the fleets: the backend each shared test runs on, and what the test does to its workers ---
-
-
-class Fleet(Protocol):
-    backend: Backend
-
-    def sync(self) -> None: ...
-    def add(
-        self,
-        name: str,
-        *,
-        created_age_s: float = 600,
-        started_age_s: float | None = 600,
-        finished: bool = False,
-        reason: str = '',
-    ) -> None: ...
-    def hold_launches(self, on: bool = True) -> None: ...
-    def unstarted_launches(self) -> None: ...
-    def fail_listing(self) -> None: ...
-    async def made(self, launches: Mapping[str, Launch]) -> None: ...
-    def launched(self) -> list[str]: ...
-    def stopped(self) -> list[str]: ...
-    def removed(self) -> list[str]: ...
-    def exit(self, name: str, code: int) -> None: ...
-    def finish(self, name: str, code: int = 0) -> None: ...
-    def release(self, name: str) -> None: ...
-    def gone(self, name: str) -> None: ...
-    async def settle(self, task: asyncio.Task[Any]) -> None: ...
-
-
-class FakeDocker:
-    """The in-memory backend and its fleet: workers by name; a launched worker runs until the test ends it."""
-
-    def __init__(self, clock: Clock) -> None:
-        self.clock = clock
-        self.backend: Backend = self
-        self.listed: dict[str, Worker] = {}
-        self.calls: list[str] = []
-        self.ends: dict[str, asyncio.Future[LaunchEnd]] = {}
-        self.lines: dict[str, list[str]] = {}
-        self.listing_fails = False
-        self.held: asyncio.Event | None = None
-        self.start_launches = True
-
-    async def workers(self) -> list[Worker]:
-        if self.listing_fails:
-            raise RuntimeError('`docker inspect` exited 1: failed to connect to the docker API')
-        return list(self.listed.values())
-
-    async def launch(self, name: str, on_line: Callable[[str], None]) -> LaunchEnd:
-        self.calls.append(f'launch {name}')
-        end = self.ends[name] = asyncio.get_running_loop().create_future()
-        if self.held is not None:
-            await self.held.wait()
-        now = self.clock.utcnow()
-        started = now if self.start_launches else None
-        self.listed[name] = Worker(name, now, started, False, reason='' if started else NOT_STARTED, id=f'id-{name}')
-        for line in self.lines.get(name, ['taking one job']):
-            on_line(line)
-        return await end
-
-    async def stop(self, worker: Worker) -> None:
-        self.calls.append(f'stop {worker.name}')
-
-    async def remove(self, worker: Worker) -> None:
-        self.calls.append(f'remove {worker.name}')
-        self.listed.pop(worker.name, None)
-
-    def sync(self) -> None:
-        pass
-
-    def add(
-        self,
-        name: str,
-        *,
-        created_age_s: float = 600,
-        started_age_s: float | None = 600,
-        finished: bool = False,
-        reason: str = '',
-    ) -> None:
-        now = self.clock.utcnow()
-        started = None if started_age_s is None else now - timedelta(seconds=started_age_s)
-        self.listed[name] = Worker(
-            name,
-            now - timedelta(seconds=created_age_s),
-            started,
-            finished,
-            exit_code=0 if finished else None,
-            reason='' if started else (reason or NOT_STARTED),
-            id=f'id-{name}',
-        )
-
-    def hold_launches(self, on: bool = True) -> None:
-        if on:
-            self.held = asyncio.Event()
-        elif self.held is not None:
-            self.held.set()
-            self.held = None
-
-    def unstarted_launches(self) -> None:
-        self.start_launches = False
-
-    def fail_listing(self) -> None:
-        self.listing_fails = True
-
-    async def made(self, launches: Mapping[str, Launch]) -> None:
-        if self.held is not None:
-            return
-        for name, launch in list(launches.items()):
-            assert launch.task is not None
-            for _ in range(100):
-                if name in self.listed or launch.task.done():
-                    break
-                await asyncio.sleep(0)
-
-    def _names(self, verb: str) -> list[str]:
-        return [call.split()[1] for call in self.calls if call.startswith(f'{verb} ')]
-
-    def launched(self) -> list[str]:
-        return self._names('launch')
-
-    def stopped(self) -> list[str]:
-        return self._names('stop')
-
-    def removed(self) -> list[str]:
-        return self._names('remove')
-
-    def exit(self, name: str, code: int) -> None:
-        """Its `docker compose run` returns with `code`, and `--rm` takes the container."""
-        self.listed.pop(name, None)
-        self.ends[name].set_result(LaunchEnd(code))
-
-    def finish(self, name: str, code: int = 0) -> None:
-        """Listed as exited, its `docker compose run` not returned yet."""
-        worker = self.listed[name]
-        self.listed[name] = Worker(worker.name, worker.created, worker.started, True, code, id=worker.id)
-
-    def release(self, name: str) -> None:
-        """Its `docker compose run` returns, the container left behind."""
-        self.ends[name].set_result(LaunchEnd(self.listed[name].exit_code))
-
-    def gone(self, name: str) -> None:
-        self.listed.pop(name, None)
-        self.ends[name].set_result(LaunchEnd(None, GONE))
-
-    async def settle(self, task: asyncio.Task[Any]) -> None:
-        await asyncio.wait({task}, timeout=WAIT_S)
-        assert task.done(), 'the launch did not end'
+# --- the fleet: the backend the shared tests run on, and what a test does to its workers ---
 
 
 class K8sFleet:
@@ -715,26 +561,24 @@ class K8sFleet:
         await settle(self.backend, task)
 
 
-# --- the harness: the shared loop over a backend, with a stubbed management API ---
+# --- the harness: the shared loop over the fleet's backend, with a stubbed management API ---
 
 
 class Harness:
     def __init__(
         self,
-        backend: Backend,
+        fleet: K8sFleet,
         ready: int | None = 0,
         *,
         max_containers: int = 3,
         deadline_s: float = 16_200,
-        clock: Clock | None = None,
-        fleet: Fleet | None = None,
     ) -> None:
         self.ready = ready  # None: the queue doesn't exist
         self.down = False
         self.puts_fail = False
         self.puts: list[tuple[str, dict[str, Any]]] = []
-        self.clock = clock or Clock()
-        self._fleet = fleet
+        self.fleet = fleet
+        self.clock = fleet.clock
 
         def handler(request: httpx.Request) -> httpx.Response:
             if self.down:
@@ -757,25 +601,18 @@ class Harness:
         )
         self.starter = Starter(
             config,
-            backend,
+            fleet.backend,
             ManagementClient(config.management_url, transport=httpx.MockTransport(handler)),
             clock=self.clock,
             utcnow=self.clock.utcnow,
         )
 
-    @property
-    def fleet(self) -> Fleet:
-        assert self._fleet is not None
-        return self._fleet
-
     async def poll(self) -> int:
         """One poll; then each new launch's worker is listed (unless launches are held)."""
-        if self._fleet is not None:
-            self._fleet.sync()
+        self.fleet.sync()
         started = await self.starter.poll()
         await asyncio.sleep(0)  # the launches begin
-        if self._fleet is not None:
-            await self._fleet.made(self.starter.launches)
+        await self.fleet.made(self.starter.launches)
         return started
 
     def launched(self) -> list[str]:
@@ -818,7 +655,6 @@ class Harness:
 
 
 async def harness(
-    kind: str,
     root: Path,
     monkeypatch: pytest.MonkeyPatch,
     ready: int | None = 0,
@@ -826,11 +662,6 @@ async def harness(
     max_containers: int = 3,
     deadline_s: float = 16_200,
 ) -> Harness:
-    """The shared loop on the fake Docker (`fake-docker`) or on the k8s backend over the stub (`stub-kubectl`)."""
-    clock = Clock()
-    fleet: Fleet
-    if kind == 'fake-docker':
-        fleet = FakeDocker(clock)
-    else:
-        fleet = await K8sFleet.make(root, monkeypatch, clock, deadline_s)
-    return Harness(fleet.backend, ready, max_containers=max_containers, deadline_s=deadline_s, clock=clock, fleet=fleet)
+    """The shared loop on the k8s backend over the stub `kubectl`."""
+    fleet = await K8sFleet.make(root, monkeypatch, Clock(), deadline_s)
+    return Harness(fleet, ready, max_containers=max_containers, deadline_s=deadline_s)

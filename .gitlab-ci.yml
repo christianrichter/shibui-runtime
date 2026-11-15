@@ -86,7 +86,7 @@ release:
 # D9, R5, R11): `make -C k8s apply` checks that the registry has the commit's tag, applies, and fails when a workload's
 # rollout doesn't finish within 5 minutes. The group's K8S_CONFIG is set, so every master pipeline has the job (D9);
 # one deploy at a time, and the project's "Prevent outdated deployment jobs" skips an older pipeline's after a newer
-# one's. Compose on the workstation takes a release with `make pull`, or a local `make build`.
+# one's.
 deploy-k8s:
   extends: .common
   stage: deploy

@@ -1,4 +1,4 @@
-# The API, Compose's service `api` (k8s R3; api R21, R24): a Deployment, not a StatefulSet as the singletons are, since
+# The API (k8s R3; api R21, R24): a Deployment, not a StatefulSet as the singletons are, since
 # two of it for a moment do no harm (D23); a rollout starts the new pod beside the old one and stops the old one once
 # the new one is ready (D28). Ready when its port listens, not on /health, which answers 503 while the broker or
 # Postgres is away (D24).

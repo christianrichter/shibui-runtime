@@ -1,6 +1,6 @@
-"""The Linear service as a whole (docs/specs/linear.md A1: R1, R2; A10: R45, R46): its start with Linear and
-the API away, the webhook's hand-off to the worker (R18b), its stop on SIGTERM, its logs, its Compose service, and the
-bounds the adapter keeps (D1, D7, D14)."""
+"""The Linear service as a whole (docs/specs/linear.md A1: R1, R2; A10: R46): its start with Linear and the API
+away, the webhook's hand-off to the worker (R18b), its stop on SIGTERM, its logs, `.env.linear` kept out of git and the
+image, and the bounds the adapter keeps (D1, D7, D14)."""
 
 from __future__ import annotations
 
@@ -19,7 +19,6 @@ from typing import Any
 
 import httpx
 import pytest
-import yaml
 
 from shibui_runtime.factory.linear import main as linear_main
 from shibui_runtime.factory.linear.main import run
@@ -185,7 +184,7 @@ async def test_the_service_starts_and_takes_a_delivery_with_linear_and_the_api_d
 
 
 async def test_sigterm_cancels_the_worker_and_the_cleanup_runs() -> None:
-    """R2: a SIGTERM (`docker compose stop`) stops the server; then the worker is cancelled and what follows `serve`
+    """R2: a SIGTERM (a pod's stop) stops the server; then the worker is cancelled and what follows `serve`
     runs, though uvicorn raises the signal again once it stopped. In a process of its own (factory_linear_server)."""
     process = await asyncio.create_subprocess_exec(
         sys.executable, '-m', 'tests.factory_linear_server', cwd=ROOT, stdout=asyncio.subprocess.PIPE
@@ -246,42 +245,7 @@ async def test_nothing_secret_is_logged(world: World, caplog: pytest.LogCaptureF
         assert body not in logged
 
 
-# --- A10: Compose (R45, R46) ---
-
-
-def compose() -> dict[str, Any]:
-    return yaml.safe_load((ROOT / 'docker' / 'docker-compose.yml').read_text())
-
-
-def test_the_linear_service_in_compose() -> None:
-    """A10, R45: the port on 127.0.0.1, `env_file` .env.linear and no .env.docker, no broker URL, the default
-    network only, started once `postgres` is healthy and not waiting for the API; M5: FACTORY_API_TOKEN from
-    docker/.env (R48)."""
-    services = compose()['services']
-    service = services['linear']
-    assert service['image'] == 'shibui-runtime'
-    assert service['entrypoint'] == ['python3', '-m', 'shibui_runtime.factory.linear']
-    assert service['container_name'] == 'factory-linear'
-    assert service['init'] is True
-    assert service['ports'] == ['127.0.0.1:8010:8010']
-    assert service['env_file'] == '../.env.linear'
-    env = dict(item.split('=', 1) for item in service['environment'])
-    assert env == {  # M5: Postgres's password (store R23) and the API's token (R48), both from docker/.env
-        'DATABASE_URL': 'postgresql://factory:${FACTORY_POSTGRES_PASSWORD:?set it in docker/.env}@postgres/factory',
-        'FACTORY_API_URL': 'http://api:8000',
-        'FACTORY_API_TOKEN': '${FACTORY_API_TOKEN:?set it in docker/.env}',
-    }
-    assert service['restart'] == 'unless-stopped'
-    assert 'http://127.0.0.1:8010/health' in service['healthcheck']['test'][-1]
-    assert service['depends_on'] == {'postgres': {'condition': 'service_healthy'}}
-    assert 'networks' not in service
-    assert 'volumes' not in service
-    text = yaml.safe_dump(service)
-    assert '.env.docker' not in text
-    assert 'AMQP' not in text
-    for name, other in services.items():
-        if name != 'linear':
-            assert '.env.linear' not in yaml.safe_dump(other), name  # Linear's secrets are linear's alone (D1)
+# --- A10: R46 ---
 
 
 def test_env_linear_is_gitignored_and_outside_the_image() -> None:

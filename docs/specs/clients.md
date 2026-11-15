@@ -100,9 +100,9 @@ both are HTTP and SSE clients of the API and run on the host.
   environment when it is set, and otherwise from that variable's line in the checkout's `docker/.env`, the file it is
   made in (RUNTIME.md), as `srt replay` reads the router's token from the checkout's `.env.docker` (R12). Nothing has to
   export it: an exported token would be in the environment of every Claude Code session started from that shell, and
-  an `env` there would put it into the session's transcript. Both deployments take it from the same file, so one
-  `srt` reaches either: Compose's on tp2 or x500's on the tailnet ([k8s](k8s.md) R7) (Christian, Nov 9 2026: a bearer
-  token; where the clients read it, proposed with this spec).
+  an `env` there would put it into the session's transcript. x500's API takes it from the same file, through its
+  Secret ([k8s](k8s.md) R9), and `srt` reaches that API on the tailnet ([k8s](k8s.md) R7) (Christian, Nov 9 2026: a
+  bearer token; where the clients read it, proposed with this spec).
 - **D15** (M5) A task's event stream that brings nothing for 45 seconds, not even one of [api](api.md) R18's
   keep-alive comments, counts as dropped: three of the 15-second comments missed (Christian, Nov 13 2026). A client
   host that loses its network without the connection closing (a laptop that sleeps, a tailnet that goes down) would

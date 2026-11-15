@@ -1,5 +1,5 @@
 """The starter's k8s backend (docs/specs/starter.md R12 to R17, A6; k8s D8, D10), through a stub `kubectl` on PATH
-(tests/factory_starter.py), which answers as k8s would; no cluster. The shared loop's rules on both backends are in
+(tests/factory_starter.py), which answers as k8s would; no cluster. The shared loop's rules are in
 test_factory_starter.py."""
 
 from __future__ import annotations
@@ -12,6 +12,8 @@ import socket
 import time
 from collections.abc import AsyncIterator
 from dataclasses import replace
+from datetime import UTC
+from datetime import datetime
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -21,15 +23,14 @@ import pytest
 from shibui_runtime.factory.starter import main as starter_main
 from shibui_runtime.factory.starter.backend import LaunchEnd
 from shibui_runtime.factory.starter.backend import Worker
-from shibui_runtime.factory.starter.docker import LINE_LIMIT
-from shibui_runtime.factory.starter.docker import DockerCli
+from shibui_runtime.factory.starter.k8s import LINE_LIMIT
 from shibui_runtime.factory.starter.k8s import STOPPED
 from shibui_runtime.factory.starter.k8s import K8sCli
+from shibui_runtime.factory.starter.k8s import parse_time
 from shibui_runtime.factory.starter.main import Config
 from shibui_runtime.factory.starter.main import Starter
 from shibui_runtime.factory.starter.main import make_backend
 from shibui_runtime.factory.starter.main import run
-from tests.factory_starter import COMPOSE_FILE
 from tests.factory_starter import IMAGE
 from tests.factory_starter import NAMESPACE
 from tests.factory_starter import NOW
@@ -66,7 +67,7 @@ def template(tmp_path: Path) -> Path:
 @pytest.fixture
 async def k8s(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Harness]:
     """The shared loop on the k8s backend."""
-    h = await harness('stub-kubectl', tmp_path / 'fleet', monkeypatch, 0)
+    h = await harness(tmp_path / 'fleet', monkeypatch, 0)
     yield h
     await h.close()
 
@@ -127,42 +128,32 @@ def follow_command(since: str | None = None) -> list[str]:
     return [*command, f'--since-time={since}'] if since else command
 
 
-# --- R12: the backend's choice and its start ---
+# --- R12: the configuration and the backend's start ---
 
 
-async def test_the_backend_is_chosen_by_the_environment(stub: StubKubectl, template: Path) -> None:
-    """R12: `FACTORY_COMPOSE_FILE` isn't read with k8s; R13: the image of its own pod, by its host name."""
-    config = Config.from_env(
-        env(
-            FACTORY_STARTER_BACKEND='k8s',
-            FACTORY_K8S_JOB_TEMPLATE=str(template),
-            FACTORY_K8S_NAMESPACE=NAMESPACE,
-            FACTORY_COMPOSE_FILE='/elsewhere/docker-compose.yml',
-        )
-    )
-    assert (config.backend, config.k8s_job_template, config.k8s_namespace) == ('k8s', str(template), NAMESPACE)
-    assert config.compose_file == COMPOSE_FILE
+async def test_the_configuration_starts_the_k8s_backend(stub: StubKubectl, template: Path) -> None:
+    """R12: the template and the namespace from the environment; R13: the image of its own pod, by its host name."""
+    config = Config.from_env(env(FACTORY_K8S_JOB_TEMPLATE=str(template), FACTORY_K8S_NAMESPACE=NAMESPACE))
+    assert (config.k8s_job_template, config.k8s_namespace) == (str(template), NAMESPACE)
     backend = await make_backend(config)
     assert isinstance(backend, K8sCli)
     assert backend.image == IMAGE
     assert stub.calls() == [['-n', NAMESPACE, 'get', 'pod', socket.gethostname(), '-o', 'json']]
-    compose = Config.from_env(
-        env(FACTORY_COMPOSE_FILE='/elsewhere/docker-compose.yml', FACTORY_K8S_JOB_TEMPLATE=str(template))
-    )
-    assert (compose.backend, compose.compose_file, compose.k8s_job_template) == (
-        'compose',
-        '/elsewhere/docker-compose.yml',
-        '',
-    )
-    assert isinstance(await make_backend(compose), DockerCli)
-    assert len(stub.calls()) == 1  # Compose's backend asks nothing at its start
 
 
-@pytest.mark.parametrize('backend', ['none', 'kubernetes', 'Compose', 'k8s'])
-def test_an_unknown_backend_or_k8s_without_a_template_fails_the_start(backend: str) -> None:
-    """R12; `none` is k8s I12's way to make the starter fail at its start."""
-    with pytest.raises(SystemExit, match='FACTORY_STARTER_BACKEND'):
-        Config.from_env(env(FACTORY_STARTER_BACKEND=backend))
+def test_a_missing_template_variable_fails_the_start() -> None:
+    """R12: FACTORY_K8S_JOB_TEMPLATE is required, and its absence is named."""
+    for value in (None, ''):
+        variables = env() if value is None else env(FACTORY_K8S_JOB_TEMPLATE=value)
+        with pytest.raises(SystemExit, match='FACTORY_K8S_JOB_TEMPLATE'):
+            Config.from_env(variables)
+
+
+def test_k8s_times() -> None:
+    """R14, R15: `kubectl logs --timestamps` gives nanoseconds, cut to Python's microseconds; a Job's
+    `creationTimestamp` is to the second."""
+    assert parse_time('2026-11-02T16:34:46.123456789Z') == datetime(2026, 11, 2, 16, 34, 46, 123456, tzinfo=UTC)
+    assert parse_time('2026-11-02T16:34:46Z') == datetime(2026, 11, 2, 16, 34, 46, tzinfo=UTC)
 
 
 def without_containers(job: dict[str, Any]) -> None:
@@ -247,7 +238,7 @@ async def test_the_namespace_from_the_environment_or_the_service_accounts_file(
     given = K8sCli(str(template), namespace='factory', namespace_file=missing, pod_name='starter-0', deadline_s=60)
     await given.start()
     assert given.namespace == 'factory'
-    config = Config.from_env(env(FACTORY_STARTER_BACKEND='k8s', FACTORY_K8S_JOB_TEMPLATE=str(template)))
+    config = Config.from_env(env(FACTORY_K8S_JOB_TEMPLATE=str(template)))
     assert config.k8s_namespace == ''
     without = K8sCli(str(template), namespace_file=missing, deadline_s=60)
     with pytest.raises(SystemExit, match='FACTORY_K8S_NAMESPACE'):
@@ -274,7 +265,7 @@ async def test_run_exits_non_zero_when_the_k8s_start_fails(
     job['spec']['template']['spec']['automountServiceAccountToken'] = True
     path = write_template(tmp_path / 'worker-job.yaml', job)
     with pytest.raises(SystemExit) as failed:
-        await run(env(FACTORY_STARTER_BACKEND='k8s', FACTORY_K8S_JOB_TEMPLATE=str(path), FACTORY_K8S_NAMESPACE='f'))
+        await run(env(FACTORY_K8S_JOB_TEMPLATE=str(path), FACTORY_K8S_NAMESPACE='f'))
     assert failed.value.code not in (0, None)
     assert not ready.exists()
 
@@ -297,7 +288,6 @@ async def test_the_ready_file_once_the_first_poll_has_returned(
 
     monkeypatch.setattr(Starter, 'poll', poll)
     variables = env(
-        FACTORY_STARTER_BACKEND='k8s',
         FACTORY_K8S_JOB_TEMPLATE=str(template),
         FACTORY_K8S_NAMESPACE=NAMESPACE,
         FACTORY_STARTER_POLL_S='0.01',
@@ -374,7 +364,7 @@ async def test_every_call_names_the_namespace_and_no_context(stub: StubKubectl, 
 
 
 async def test_a_kubectl_call_that_hangs_is_cut_off(stub: StubKubectl, template: Path) -> None:
-    """R12: within the Docker backend's time limit; one that times out fails, as R3 says of a listing."""
+    """R12: within KUBECTL_TIMEOUT_S, here shortened; one that times out fails, as R3 says of a listing."""
     backend = await k8s_backend(stub, template, timeout_s=0.5)
     stub.set(get_s=60)
     started = time.monotonic()
@@ -499,8 +489,8 @@ async def test_the_rest_of_the_log_is_read_at_most_30_seconds(
     assert f'{NAME}: its log did not end within' in caplog.text
 
 
-async def test_a_line_above_1_mib_fares_as_on_docker(stub: StubKubectl, template: Path) -> None:
-    """R14: through the Docker backend's line reader; the rest of the long line, without its time, as it comes."""
+async def test_a_line_above_1_mib_is_split_by_the_line_reader(stub: StubKubectl, template: Path) -> None:
+    """R14: through `read_lines`; the rest of the long line, without its time, as it comes."""
     backend = await k8s_backend(stub, template)
     stub.log(NAME, 'before', 'x' * (LINE_LIMIT + 10), 'after')
     launch = await launched(stub, backend, terminated(0, NOW))

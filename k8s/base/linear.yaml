@@ -1,6 +1,6 @@
-# The Linear adapter, Compose's service `linear` (k8s R3; linear R45, R48): a StatefulSet of one, `Parallel` (D23);
-# `tini --` first (D18). Linear's secrets are the Secret factory-env-linear, all of it, Compose's `env_file`; Postgres's
-# password and the API's token come from factory-env by key, before the URL that uses one (R10). Ready when its port
+# The Linear adapter (k8s R3; linear R45, R48): a StatefulSet of one, `Parallel` (D23); `tini --` first (D18). Linear's
+# secrets are the Secret factory-env-linear, all of it (linear R46); Postgres's password and the API's token come from
+# factory-env by key, before the URL that uses one (R10). Ready when its port
 # listens (D24); its public route is the Funnel Ingress factory-hooks (R7).
 apiVersion: apps/v1
 kind: StatefulSet

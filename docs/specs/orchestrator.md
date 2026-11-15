@@ -105,8 +105,9 @@ M3's decisions:
   `resume` ([playbooks](playbooks.md) D4); a lost job that isn't retried goes to the router (DESIGN.md "Acknowledgements
   and leases") (proposed with this spec; Christian, Nov 3 2026).
 - **D19** The orchestrator runs Claude Code for the router and `git ls-remote` for the workspace pin, so it needs
-  `CLAUDE_CODE_OAUTH_TOKEN` and `GITHUB_TOKEN`: it gets `.env.docker` mounted read-only at its host path, as the
-  starter does, and reads those two only, and `init: true`, since as PID 1 it ignored SIGTERM. This changes
+  `CLAUDE_CODE_OAUTH_TOKEN` and `GITHUB_TOKEN`: it gets `.env.docker` mounted read-only at its host path (on k8s the
+  Secret `factory-env-docker-file`, [k8s](k8s.md) R9), and reads those two only, and runs after `tini --`, since as
+  PID 1 it ignored SIGTERM ([k8s](k8s.md) D18). This changes
   [api](api.md) D9 for the orchestrator (proposed with this spec; Christian, Nov 3 2026).
 - **D20** The workspace rules reach jobs (DESIGN.md "Playbooks", Nov 2 2026): when a task is created the orchestrator
   pins shibuihq's `master`, and every job of the task carries that commit and the shared file's path
@@ -115,7 +116,7 @@ M3's decisions:
   Christian's split of `WORKSPACE.md` (GAM-202 point 5; shibuihq `76fdfba`, Nov 3 2026), which the host loads through
   the link `/home/richter/work/shibui/.claude/CLAUDE.md`, not through an `@` import in `WORKSPACE.md` (a session in a
   repo below the workspace drops an import from outside the repo when it runs headless; checked on Claude Code
-  2.1.317), so Compose sets `FACTORY_WORKSPACE_RULES=WORKSPACE_SHARED.md` (Christian, Nov 3 2026).
+  2.1.317), so x500's manifest sets `FACTORY_WORKSPACE_RULES=WORKSPACE_SHARED.md` (Christian, Nov 3 2026).
 - **D21** A task carries a playbook ([playbooks](playbooks.md) D7), and its first job is the playbook's `first`
   template, rendered with no decision (Christian, Nov 3 2026).
 - **D22** A decision that breaks a guard, or a call that fails, goes back to the router once with the verdict; if the
@@ -334,9 +335,10 @@ M3's decisions:
   cancelled, the task goes `waiting` with the question "Job <8 hex digits> attempt <n> was started twice, by <worker>
   and <worker>, and both runs write its session. Once both have ended, reply, or cancel the task. A run that ends
   without a final message is counted as ended at least 5 × <its heartbeat interval> after the last message of that
-  attempt (later after an orchestrator restart or outage); `docker ps` shows whether it still runs (a worker's name is
-  its container's ID).", stored as a `question` message, with a `TaskStatus`. While the task waits, its jobs' ends leave
-  it waiting (R15, R16). M3: the unit also clears a decision due of the task.
+  attempt (later after an orchestrator restart or outage); `kubectl --context microk8s -n factory get pod <worker>`
+  shows whether it still runs (a worker's name is its pod's name, k8s D11).", stored as a `question` message, with a
+  `TaskStatus`. While the task waits, its jobs' ends leave it waiting (R15, R16). M3: the unit also clears a decision
+  due of the task.
 - **R14** `heartbeat` of a running job: `lease_until` is now plus 5 × `heartbeat_s`, and the last heartbeat is recorded.
   Of a job that isn't running: `after_end`, no other change (contracts R12). Every message of a job's current attempt
   records when it arrived, as the attempt's last message, after the job's end too (R19b).
@@ -421,16 +423,15 @@ M3's decisions:
   task's `status_seq`, which the unit's transaction increments ([store](store.md) R15); an event lost in a crash leaves
   a gap.
 
-### Compose
+### Deployment
 
-- **R23** The Compose service `orchestrator`: the runtime image with the entrypoint `python3 -m
-  shibui_runtime.factory.orchestrator`, `DATABASE_URL` and `AMQP_URL`, `restart: unless-stopped`, started once
-  `postgres` and `rabbitmq` are healthy, with no ports. M3 (D19, which changes [api](api.md) D9 for the orchestrator):
-  `init: true`; the checkout's `.env.docker` mounted read-only at its host path, named by `FACTORY_ENV_FILE`, and no
-  `env_file`; `FACTORY_LINEAR_KEYS=GAM`; `FACTORY_WORKSPACE_RULES=WORKSPACE_SHARED.md`, the shared file of Christian's
-  split (D20). M5: `DATABASE_URL` with Postgres's password ([store](store.md) R23). On k8s: the StatefulSet
-  `orchestrator` ([k8s](k8s.md) R3), with the Secret `factory-env-docker-file` mounted read-only at the same path, so
-  R40 reads the same file.
+- **R23** The StatefulSet `orchestrator` ([k8s](k8s.md) R3, D23): the runtime image with the entrypoint `python3 -m
+  shibui_runtime.factory.orchestrator`, `DATABASE_URL` and `AMQP_URL`, with no ports. M3 (D19, which changes
+  [api](api.md) D9 for the orchestrator): `tini --` first ([k8s](k8s.md) D18); the Secret `factory-env-docker-file`
+  mounted read-only at `/home/richter/work/shibui/runtime/.env.docker`, which `FACTORY_ENV_FILE` names (R40), and no
+  other of `.env.docker`'s variables; `FACTORY_LINEAR_KEYS=GAM`; `FACTORY_WORKSPACE_RULES=WORKSPACE_SHARED.md`, the
+  shared file of Christian's split (D20). M5: `DATABASE_URL` with Postgres's password ([store](store.md) R23). k8s
+  restarts it when it exits.
 
 ### M3: the router
 
@@ -588,10 +589,10 @@ M3's decisions:
   pinned: <error>. Reply to try again, or cancel.", with no job; a reply pins again (R8). Unset: nothing is pinned, and
   job specs carry no `workspace`. The unit's transaction extends every running job's `lease_until`, and R19b's clock, by
   the time the pin held the lock, as R30 does.
-- **R40** The credentials (D19): the orchestrator reads `FACTORY_ENV_FILE` (Compose's env-file format, in which
-  `.env.docker` is written) for `CLAUDE_CODE_OAUTH_TOKEN`, required, and `GITHUB_TOKEN`, required when
-  `FACTORY_WORKSPACE_RULES` is set, and for nothing else; it logs neither. The router's call gets the first (R32),
-  `git ls-remote` the second, each with `HOME` and `PATH` and nothing else.
+- **R40** The credentials (D19): the orchestrator reads `FACTORY_ENV_FILE` (an env file, in which `.env.docker` is
+  written: `NAME=value` lines, comments and blank lines, `envfile.parse_env`) for `CLAUDE_CODE_OAUTH_TOKEN`, required,
+  and `GITHUB_TOKEN`, required when `FACTORY_WORKSPACE_RULES` is set, and for nothing else; it logs neither. The
+  router's call gets the first (R32), `git ls-remote` the second, each with `HOME` and `PATH` and nothing else.
 
 ### The stints
 
@@ -621,8 +622,7 @@ M3's decisions:
 - A check of the real MR through GitLab's API, and a workers' GitLab token that can't merge (D16).
 - Stopping a job whose cancel event was missed in a broker outage (D17).
 - A RabbitMQ volume that is removed: its queued jobs are gone, while their rows stay `queued` and published. A
-  recreated container keeps them: its fixed hostname finds its node's data, on the named volume `factory-rabbitmq`
-  ([api](api.md) R22, D13).
+  recreated pod keeps them: its fixed name, `rabbitmq-0`, finds its node's data on its claim ([k8s](k8s.md) R3, D13).
 
 ## Open checks
 
@@ -708,8 +708,8 @@ returns a decision a test sets, as the worker's tests stub Claude Code) and `git
   its timeout; the lease extension by a decision's and a pin's hold (R30, R39), and R19b's clock moved with it; R32's
   output as one object and as an array; R39 with a stub `git`: the pin, the job specs' `workspace`, a failure's question
   and a reply that pins again; R40: only the two variables read, neither logged; R7 to R9 of [playbooks](playbooks.md)
-  for the first job of each of M3's playbooks; R23's Compose service (`init`, the env file read-only at the path
-  `FACTORY_ENV_FILE` names, `FACTORY_LINEAR_KEYS`, `FACTORY_WORKSPACE_RULES=WORKSPACE_SHARED.md`).
+  for the first job of each of M3's playbooks; R23's workload: [k8s](k8s.md) A2 (`tini --`, the env file read-only at
+  the path `FACTORY_ENV_FILE` names, `FACTORY_WORKSPACE_RULES=WORKSPACE_SHARED.md`).
 - **A14** (D32) R41, R8, R24, R34, R35: a reply to a `done` task and to a `failed` one, at all 20 jobs and $10 of
   `question`, starts a stint in R8's unit (its start the message's `taken_at`, after every earlier job, its base the
   task's cost then), the router's `start_job` passes guard 3, its input's `left` is whole beside `stint_cost_usd` 0

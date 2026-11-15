@@ -97,18 +97,18 @@ can't express: how messages move, when they are acknowledged, how they may chang
 - **R4a** A status event counts only when its AMQP `user_id` is `ORCHESTRATOR_USER`, `admin`, the account the orchestrator
   connects with, which it checks at its start (D12). The orchestrator sets `user_id` on every status event; the API and
   the worker drop a `task_status` or `job_status` without it and log that ([api](api.md) R20, [worker](worker.md) R30).
-  So the stamp proves that the sender holds the admin password, which no job does (R5a): the API, the starter and
-  rabbitscout hold it too, and of those only the orchestrator publishes a status.
+  So the stamp proves that the sender holds the admin password, which no job does (R5a): the API and the starter hold
+  it too, and of those only the orchestrator publishes a status.
 - **R5** S3: the bucket named by `FACTORY_S3_BUCKET` (eu-central-1). The keys are `sessions/<session id>.jsonl`,
   `sessions/<session id>/…` and `artifacts/<task id>/<job id>/<name>`, built by `session_key`, `session_dir_prefix` and
   `artifact_key`. `project_dir_name` gives the directory under `~/.claude/projects/` that a session started in a
   working directory belongs to.
-- **R5a** The broker's accounts. `admin` is for the API, the orchestrator, the starter and rabbitscout; its password comes
-  from `docker/.env` ([RUNTIME.md](../RUNTIME.md)), on k8s through the Secret made from it ([k8s](k8s.md) R9), and
-  never from `.env.docker`, which every job gets. It is the Erlang cookie too: RabbitMQ's distribution port answers on
-  `workers`, and on k8s to every pod, and the cookie it generates is short. `factory-worker`
-  is for the workers: no tags, so it can't log in to the management API, made by the starter ([starter](starter.md) R9a).
-  Its password in the Compose file is no secret: a job can read it, and the permissions are what limit it. Those are
+- **R5a** The broker's accounts. `admin` is for the API, the orchestrator and the starter; its password comes from
+  `docker/.env` ([RUNTIME.md](../RUNTIME.md)), through the Secret made from it ([k8s](k8s.md) R9), and never from
+  `.env.docker`, which every job gets. It is the Erlang cookie too: RabbitMQ's distribution port answers every pod, and
+  the cookie it generates is short. `factory-worker` is for the workers: no tags, so it can't log in to the management
+  API, made by the starter ([starter](starter.md) R9a). Its password, in the worker's Job template, is no secret: a job
+  can read it, and the permissions are what limit it. Those are
   `WORKER_*` in `contracts.py`:
   - configure: queues and exchanges named `factory.worker.*`, for its status queue ([worker](worker.md) D23);
   - write: `factory.results-in`, `factory.events` and `factory.worker.*`, for results, events and binding that queue;

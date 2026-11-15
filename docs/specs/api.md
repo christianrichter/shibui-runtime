@@ -13,21 +13,15 @@
 
 The API is the clients' only way into the factory (DESIGN.md, principle 5). It stores what comes in, publishes the
 command for it, serves the tasks and their timelines from Postgres, and streams each task's events over server-sent
-events (SSE). It runs in Compose on the workstation, reachable from that host only, and from M5 on x500's k8s cluster,
-reachable on the tailnet ([k8s](k8s.md)); on both it asks every client for its token.
+events (SSE). It runs on x500's k8s cluster, reachable on the tailnet ([k8s](k8s.md)), and asks every client for its
+token.
 
 ## Decisions
 
 - **D1** FastAPI (DESIGN.md), a release with its built-in SSE (`fastapi.sse.EventSourceResponse`), served by uvicorn;
   asyncpg
   ([store](store.md) D1); httpx in the tests (proposed with this spec; Christian, Nov 2 2026).
-- **D2** The API is reached on `127.0.0.1:8000` on the host, without authentication: whatever can reach localhost there
-  can read `.env.docker` too, and a job's container is on another network and doesn't reach it ([worker](worker.md)
-  D25). Every host port of the Compose file is published on 127.0.0.1 only, so RabbitMQ and Postgres aren't reachable
-  from the LAN either. The `linear` service reaches it on Compose's default network, and M4's Funnel route ends at that
-  service, not here ([linear](linear.md) D1). A token comes when the API leaves the host (M5's x500); until then it
-  stays off tp2's tailnet, whose other devices are servers (Christian, Nov 2 2026). M5: D16 adds the token, on Compose
-  too.
+- **D2** Removed (GAM-294); the API's reach is [k8s](k8s.md) R7's, its token D16's.
 - **D3** A new task carries a job template: the fields of a `ClaudeJob` a client chooses (repo, ref, prompt, result
   schema, tools, model, effort, limits, pool), without the IDs, the attempt and the session. The orchestrator renders
   the job from it (Christian, Nov 2 2026). From M3 only a task whose playbook has `task_template` carries one (D14).
@@ -46,25 +40,20 @@ reachable on the tailnet ([k8s](k8s.md)); on both it asks every client for its t
   meanwhile (proposed with this spec; Christian, Nov 2 2026).
 - **D9** The API gets no `.env.docker`: it needs none of its secrets (proposed with this spec, for the orchestrator
   too; Christian, Nov 2 2026). The orchestrator reads two of them ([orchestrator](orchestrator.md) D19).
-- **D10** rabbitscout's host port moves from 3000 to 3001: another project's container holds 3000 on tp2, and a full
-  `docker compose up` failed on it (Christian, Nov 2 2026).
+- **D10** Removed (GAM-294).
 - **D11** A template ignores the fields it doesn't know, as the contracts' models do (contracts R9), so a job spec of
   M1, which carries a `session`, serves as a template (orchestrator I1 submits M1's I1 job) (taken while implementing,
   by the implementing session, Nov 2 2026).
 - **D12** The API's queue for events is named `factory.api.<8 random hex digits>`, so the management API shows whose it
   is (I4); FastAPI's keep-alive comment is `: ping` (taken while implementing, by the implementing session, Nov 2
   2026).
-- **D13** The Compose file names its project `factory`, each container but the workers' `factory-<service>`, and its
-  volumes by fixed names, as gamble2sql's compose file does, so the names come from the file, not from its directory,
-  `docker`, which any compose file in a `docker/` directory shares. RabbitMQ gets a fixed hostname, so a recreated
-  container finds its queues (its data lives under its node's name, `rabbit@<hostname>`), and a named volume, so they
-  outlast a `down` too (Christian, Nov 2 2026, after M2's runs).
+- **D13** Removed (GAM-294); the names on k8s are [k8s](k8s.md) D12's and R3's.
 - **D14** (M3) A new task names a playbook ([playbooks](playbooks.md) D7), or gets the default, `question`; a playbook
   with `task_template` (M3's `job`) carries M2's job template (Christian, Nov 3 2026).
 - **D15** (M3) An approval is refused while a job of the task is queued or running, as a reply is
   ([orchestrator](orchestrator.md) D15), and when the task's newest question names no job to approve: it would approve
   nothing (Christian, Nov 3 2026; the second from !70's review).
-- **D16** (M5) A bearer token, one for all clients, on Compose and on k8s alike: on x500 the API is on the tailnet, and
+- **D16** (M5) A bearer token, one for all clients: on x500 the API is on the tailnet, and
   every pod of the cluster reaches it, a job's included, since the cluster enforces no NetworkPolicy and its
   configuration stays as it is ([k8s](k8s.md) D1 to D3). One token and no users: Christian is the one user, and `srt`,
   the TUI and the Linear adapter send it (Christian, Nov 9 2026). The token is `docker/.env`'s, made as the broker's
@@ -91,9 +80,9 @@ reachable on the tailnet ([k8s](k8s.md)); on both it asks every client for its t
 ### Start
 
 - **R1** `python -m shibui_runtime.factory.api`, configured by `DATABASE_URL`, `AMQP_URL`, `RABBITMQ_MANAGEMENT_URL`
-  (with its credentials, in Compose `admin` and the password of [contracts](contracts.md) R5a), `FACTORY_API_PORT`
-  (default 8000) and, from M5, `FACTORY_API_TOKEN` (R24). It
-  listens on all interfaces of its container; Compose publishes the port on 127.0.0.1 only (D2, R21).
+  (with its credentials, `admin` and the password of [contracts](contracts.md) R5a), `FACTORY_API_PORT` (default 8000)
+  and, from M5, `FACTORY_API_TOKEN` (R24). It listens on all interfaces of its container; from outside the cluster
+  only the tailnet's Ingress reaches it ([k8s](k8s.md) R7, R8).
 - **R2** At start: the store's migrations ([store](store.md) R4); then the broker: it declares `factory.commands`,
   `factory.events` and the dead letters (contracts R3), and its own queue for events (exclusive, auto-delete, no
   bindings yet); then it serves. A failure exits non-zero. M3: before the broker, the playbooks from
@@ -191,22 +180,16 @@ reachable on the tailnet ([k8s](k8s.md)); on both it asks every client for its t
   logged (contracts R8; events are transient, and the API's queue has no dead-letter exchange), and so is a status from
   anyone but the orchestrator (contracts R4a). A stream doesn't end on
   its own: the client closes it, or a stop of the API (SIGTERM), which cuts the open streams after 3 seconds so that
-  it exits within Docker's 10 seconds; uvicorn's graceful shutdown would wait for every stream.
+  it exits within the pod's 10-second grace period ([k8s](k8s.md) R2); uvicorn's graceful shutdown would wait for every
+  stream.
 
-### Compose
+### Deployment
 
-- **R21** The Compose service `api`: the runtime image with the entrypoint `python3 -m shibui_runtime.factory.api`, the
-  port `127.0.0.1:8000:8000`, `DATABASE_URL`, `AMQP_URL` and `RABBITMQ_MANAGEMENT_URL`, `restart: unless-stopped`, a
-  health check on `/health`, started once `postgres` and `rabbitmq` are healthy. No `.env.docker` (D9). M5:
-  `FACTORY_API_TOKEN` from `docker/.env` (R24), and `DATABASE_URL` with Postgres's password ([store](store.md) R23).
-  On k8s: the Deployment `api` ([k8s](k8s.md) R3).
-- **R22** Every host port of the Compose file is published on 127.0.0.1 only (D2): RabbitMQ's 5672 and 15672,
-  Postgres's 5433, rabbitscout's 3001 (D10), the API's 8000 and the Linear adapter's 8010 ([linear](linear.md) R45).
-  `rabbitmq` gets a health check (`rabbitmq-diagnostics ping`) and `restart: unless-stopped`. The file's top-level
-  `name` is `factory`; every service but `factory-worker` has the `container_name` `factory-<service>` (the starter
-  names each worker, starter R4); the volumes are named `factory-pgdata` (store R16) and `factory-rabbitmq`,
-  RabbitMQ's `/var/lib/rabbitmq`, with the hostname `rabbitmq`, since RabbitMQ keeps its data under its node's name,
-  `rabbit@<hostname>` (D13).
+- **R21** The Deployment `api` ([k8s](k8s.md) R3, D28): the runtime image with the entrypoint `python3 -m
+  shibui_runtime.factory.api`, the port 8000, `DATABASE_URL` with Postgres's password ([store](store.md) R23),
+  `AMQP_URL`, `RABBITMQ_MANAGEMENT_URL` and `FACTORY_API_TOKEN` (R24), the passwords and the token from the Secret
+  `factory-env` ([k8s](k8s.md) R10), ready once its port listens ([k8s](k8s.md) D24). No `.env.docker` (D9).
+- **R22** Removed (GAM-294); the ports, the names and RabbitMQ's node are [k8s](k8s.md) R3's and R8's.
 
 ### Decisions (M3)
 
@@ -221,7 +204,7 @@ reachable on the tailnet ([k8s](k8s.md)); on both it asks every client for its t
   another, the answer is 401 with `WWW-Authenticate: Bearer`, before anything else is read or checked, the body
   included (a middleware, ahead of FastAPI's routing, which would parse and validate the body first), so neither a 422
   nor an unknown task's 404 comes before it. The token is never logged, and neither is the header. `/health` stays
-  open, for people and for Compose's health check.
+  open, for people.
 
 ## Not in scope
 
@@ -252,9 +235,7 @@ returns a response only after the app has finished (httpx 0.28.1), and a stream 
   disconnects is noticed and the binding goes after the last stream; a restored connection sends `state` again; an
   invalid event is dropped.
 - **A5** R3 and R14 with a stubbed management API.
-- **A6** The Compose file: every published port on 127.0.0.1; `api` without `env_file`; R22's names: the project
-  `factory`, every container but the workers' `factory-<service>`, the named volumes, RabbitMQ's volume and hostname (a
-  test reads `docker/docker-compose.yml`).
+- **A6** Removed (GAM-294).
 - **A7** (M3) R4 to R6 per playbook: `job` with M2's template and its checks; `question` with a repo and a prompt, and
   as the default; `FACTORY_DEFAULT_PLAYBOOK` honoured; a template's field with a playbook without `task_template`, an
   unknown playbook and a prompt above 64 KiB each 422; R10's 409 for a task that isn't waiting, has a job queued or
@@ -266,8 +247,8 @@ returns a response only after the app has finished (httpx 0.28.1), and a stream 
 - **A9** (M5) R24: every route but `/health`, the event stream and FastAPI's own included, answers 401 without the
   header, with another token, with a scheme other than `Bearer`, for an unknown task and for a body that doesn't
   validate, and answers as before with the token; nothing is written or published on a 401; the start fails without
-  the variable and with a short one; no log line holds the token. A6: the Compose file gives `api` `FACTORY_API_TOKEN`
-  from `docker/.env`. D17's header:
+  the variable and with a short one; no log line holds the token. [k8s](k8s.md) A6: the Deployment takes
+  `FACTORY_API_TOKEN` from the Secret `factory-env`. D17's header:
   - what D17 lets pass passes, including `Bearer` in any case (`Bearer`, `bearer`, `BEARER`), more than one space
     after the scheme, and spaces and tabs at the value's start and at its end;
   - each form D17 lists as refused gets 401: a tab between `Bearer` and the token, alone or with spaces; `Bearer`
@@ -282,8 +263,7 @@ Integration runs with Haiku, in Compose (M3's through `srt`, [orchestrator](orch
 - **I2** A client reconnects (GAM-213's second acceptance line): a follower stopped during a job and started again gets
   a `state` with the job's state and lease, then the live events; after the job, `GET /tasks/{id}` shows the timeline,
   the job with its result and cost, and the messages.
-- **I3** `docker compose up -d` starts every service but `factory-worker`, and `ss -ltn` on the host shows 8000, 8010,
-  5672, 15672, 5433 and 3001 listening on 127.0.0.1 only.
+- **I3** Removed (GAM-294); on x500, [k8s](k8s.md) I5.
 - **I4** (O1) A follower killed: the binding `task.<id>.#` is gone from the API's queue within 15 seconds (the
   management API's bindings).
 

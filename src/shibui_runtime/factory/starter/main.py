@@ -1,10 +1,10 @@
 """The starter (docs/specs/starter.md): it only counts. At each poll it reads the jobs queue's ready messages from the
 management API and starts `min(ready - starting, max - running)` workers (R2, R3); each worker takes its message
 itself. It never touches AMQP or the database (R9), and it makes sure the workers' broker account exists (R9a). The
-rules are one set, here, on both backends, Compose's and k8s's (R12; D8, D9): the starting workers by their listed start
-(R3), the deadline from their creation (R7), the stop of a worker not started after 5 minutes (R17), a launch's end with
-or without an exit code (R5, R6), the takeover and the removal of finished workers (R8, D5). Once its first poll has
-returned, it writes `READY_FILE`, which k8s's readiness probe looks for (R19, k8s D29)."""
+rules are here, over its backend, k8s's (D8, D9): the starting workers by their listed start (R3), the deadline from
+their creation (R7), the stop of a worker not started after 5 minutes (R17), a launch's end with or without an exit
+code (R5, R6), the takeover and the removal of finished workers (R8, D5). Once its first poll has returned, it writes
+`READY_FILE`, which k8s's readiness probe looks for (R19, k8s D29)."""
 
 from __future__ import annotations
 
@@ -27,7 +27,6 @@ from shibui_runtime.factory.management import ManagementUnavailableError
 from shibui_runtime.factory.management import split_credentials
 from shibui_runtime.factory.starter.backend import Backend
 from shibui_runtime.factory.starter.backend import Worker
-from shibui_runtime.factory.starter.docker import DockerCli
 from shibui_runtime.factory.starter.k8s import K8sCli
 
 log = logging.getLogger(__name__)
@@ -36,13 +35,12 @@ STARTING_S = 60.0  # D3, R3: a worker counts against the queue for its container
 NOT_STARTED_S = 300.0  # R17, D9: a worker whose container hasn't started 5 minutes after its creation is stopped
 CONFIG_PAUSE_S = 60.0  # R6, R17
 EXIT_CONFIG = 3
-BACKENDS = ('compose', 'k8s')  # R12
 READY_FILE = Path('/tmp/ready')  # noqa: S108 (R19, k8s D29: the readiness probe's file, written once)
 
 # worker R22
 EXIT_MEANINGS = {
     0: '`finished` sent, or the queue was empty',
-    1: '`failed` sent, or `docker compose` itself failed: its output above says which',
+    1: '`failed` sent',
     2: 'the job spec did not validate and was dead-lettered',
     3: 'the configuration check failed; no message was taken',
     4: (
@@ -62,15 +60,14 @@ class Config:
     max_containers: int = 3
     deadline_s: float = 16_200.0
     poll_s: float = 2.0
-    compose_file: str = '/home/richter/work/shibui/runtime/docker/docker-compose.yml'
-    backend: str = 'compose'  # R12
     k8s_job_template: str = ''
     k8s_namespace: str = ''  # empty: the pod's own, from its ServiceAccount (R12)
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> Config:
         """R1, R12."""
-        missing = [name for name in ('RABBITMQ_MANAGEMENT_URL', 'FACTORY_WORKER_AMQP_URL') if not env.get(name)]
+        required = ('RABBITMQ_MANAGEMENT_URL', 'FACTORY_WORKER_AMQP_URL', 'FACTORY_K8S_JOB_TEMPLATE')
+        missing = [name for name in required if not env.get(name)]
         if missing:
             raise SystemExit(f'missing configuration: {", ".join(missing)}')
         _, credentials = split_credentials(env['FACTORY_WORKER_AMQP_URL'])
@@ -80,12 +77,6 @@ class Config:
         privileged = {c.ORCHESTRATOR_USER, *(management[:1] if management else ())}
         if credentials[0] in privileged:  # R9a would strip that user's own rights
             raise SystemExit(f'FACTORY_WORKER_AMQP_URL names the privileged user {credentials[0]}')
-        backend = env.get('FACTORY_STARTER_BACKEND') or 'compose'
-        if backend not in BACKENDS:
-            raise SystemExit(f'FACTORY_STARTER_BACKEND names an unknown backend, {backend!r}: compose or k8s')
-        template = env.get('FACTORY_K8S_JOB_TEMPLATE') or ''
-        if backend == 'k8s' and not template:
-            raise SystemExit('FACTORY_STARTER_BACKEND=k8s needs FACTORY_K8S_JOB_TEMPLATE, the worker Job template')
         return cls(
             management_url=env['RABBITMQ_MANAGEMENT_URL'],
             worker_credentials=credentials,
@@ -93,11 +84,8 @@ class Config:
             max_containers=int(env.get('FACTORY_STARTER_MAX_CONTAINERS') or 3),
             deadline_s=float(env.get('FACTORY_STARTER_DEADLINE_S') or 16_200),
             poll_s=float(env.get('FACTORY_STARTER_POLL_S') or 2),
-            # R12: with k8s, FACTORY_COMPOSE_FILE isn't read
-            compose_file=(env.get('FACTORY_COMPOSE_FILE') if backend == 'compose' else None) or cls.compose_file,
-            backend=backend,
-            k8s_job_template=template if backend == 'k8s' else '',
-            k8s_namespace=(env.get('FACTORY_K8S_NAMESPACE') or '') if backend == 'k8s' else '',
+            k8s_job_template=env['FACTORY_K8S_JOB_TEMPLATE'],
+            k8s_namespace=env.get('FACTORY_K8S_NAMESPACE') or '',
         )
 
 
@@ -265,12 +253,10 @@ class Starter:
 
 
 async def make_backend(config: Config) -> Backend:
-    """R12: the backend FACTORY_STARTER_BACKEND names; the k8s backend's start (R12, R13) fails the starter's."""
-    if config.backend == 'k8s':
-        k8s = K8sCli(config.k8s_job_template, namespace=config.k8s_namespace or None, deadline_s=config.deadline_s)
-        await k8s.start()
-        return k8s
-    return DockerCli(config.compose_file)
+    """R12: the k8s backend, started; its start's failure (R12, R13) fails the starter's."""
+    k8s = K8sCli(config.k8s_job_template, namespace=config.k8s_namespace or None, deadline_s=config.deadline_s)
+    await k8s.start()
+    return k8s
 
 
 async def run(env: Mapping[str, str] | None = None) -> None:
@@ -279,10 +265,9 @@ async def run(env: Mapping[str, str] | None = None) -> None:
     management = ManagementClient(config.management_url)
     starter = Starter(config, backend, management)
     log.info(
-        'starting up to %d workers for %s on %s, a deadline of %.0f s, a poll every %.0f s',
+        'starting up to %d workers for %s, a deadline of %.0f s, a poll every %.0f s',
         config.max_containers,
         starter.queue,
-        config.backend,
         config.deadline_s,
         config.poll_s,
     )

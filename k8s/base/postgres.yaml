@@ -1,5 +1,5 @@
-# Postgres, Compose's service `postgres` (k8s R3; store R23): its image, its variables, its health check as a readiness
-# probe, its data on a claim on worker2 (D13). The password comes from the Secret factory-env by key (R10);
+# Postgres (k8s R3; store R16, R23): its image (R5), its variables, `pg_isready` as its readiness probe, its data on a
+# claim on worker2 (D13). The password comes from the Secret factory-env by key (R10);
 # POSTGRES_PASSWORD applies only to an empty volume (docs/RUNTIME.md says how to change it).
 apiVersion: apps/v1
 kind: StatefulSet

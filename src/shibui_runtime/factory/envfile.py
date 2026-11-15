@@ -1,5 +1,6 @@
-"""Reading an env file in Compose's format (`.env.docker`), for the two variables the orchestrator and `srt replay`
-take from it (docs/specs/orchestrator.md R40, clients.md R12). Nothing read here is logged."""
+"""Reading an env file (`.env.docker`, `docker/.env`): `NAME=value` lines, comments and blank lines, a value quoted or
+not. For the two variables the orchestrator and `srt replay` take from `.env.docker` (docs/specs/orchestrator.md R40,
+clients.md R12), and `srt`'s token from `docker/.env` (clients.md D14). Nothing read here is logged."""
 
 from __future__ import annotations
 
@@ -16,7 +17,7 @@ class EnvFileError(Exception):
 
 
 def _closing(raw: str, quote: str) -> int | None:
-    """Where a quoted value ends: its next quote that no backslash escapes (Compose's rule, for both kinds)."""
+    """Where a quoted value ends: its next quote that no backslash escapes (for both kinds)."""
     for i in range(1, len(raw)):
         if raw[i] == quote and raw[i - 1] != '\\':
             return i
@@ -24,8 +25,8 @@ def _closing(raw: str, quote: str) -> int | None:
 
 
 def _value(raw: str) -> str:
-    """Compose's values: a quoted value ends at its closing quote, and the rest of its line (a comment) is passed
-    over; single quotes literal, double quotes with escapes; an unquoted value up to ` #`."""
+    """A value: a quoted value ends at its closing quote, and the rest of its line (a comment) is passed over; single
+    quotes literal, double quotes with escapes; an unquoted value up to ` #`."""
     raw = raw.strip()
     end = _closing(raw, raw[0]) if raw[:1] in ('"', "'") else None
     if end is not None and raw[0] == "'":
