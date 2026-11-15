@@ -2,7 +2,8 @@
 
 - **Milestone:** M2 (the minimal orchestrator), Linear GAM-213; M3 (the router, the guards, the retry of a lost job,
   the cancel of a running job, the workspace pin), GAM-214; M4 (a task's Linear issue, the MR guard's own issue,
-  [linear](linear.md) R42); M5 (k8s, Postgres's password), GAM-206; GAM-264 (the limits per stint, D32, R41).
+  [linear](linear.md) R42); M5 (k8s, Postgres's password), GAM-206; GAM-264 (the limits per stint, D32, R41);
+  GAM-281 (the ready file, R42).
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `src/shibui_runtime/factory/orchestrator/` (`python -m shibui_runtime.factory.orchestrator`), and from M3
   `src/shibui_runtime/factory/router/` (the router's call, its prompt's frame, the guards; shared with `srt replay`),
@@ -252,7 +253,8 @@ M3's decisions:
   `FACTORY_PLAYBOOKS_DIR` (the playbooks, loaded and checked before anything else, [playbooks](playbooks.md) R5),
   `FACTORY_ENV_FILE` (R40), `FACTORY_WORKSPACE_RULES` (R39, unset by default), `FACTORY_LINEAR_KEYS` (R36, default
   `GAM`) and `FACTORY_ROUTER_TIMEOUT_S` (R32, default 60); a playbook that fails its checks or a missing token exits
-  non-zero; after the unpublished jobs, once the consumers run, the decisions due (R38, D29).
+  non-zero; after the unpublished jobs, once the consumers run, the decisions due (R38, D29). Between the consumers and
+  the decisions due it writes its ready file (R42).
 - **R2** One change at a time (D1). Handling a command, a result message or a sweep is one unit: its transaction, then
   the jobs it publishes, then its events, then the message's acknowledgement. The next unit starts after it.
 
@@ -593,6 +595,15 @@ M3's decisions:
     ([playbooks](playbooks.md) R7) and the task's cost (R18), which the API, the clients and Linear show, keep every
     job and the total.
 
+### Readiness
+
+- **R42** Once its start has succeeded (R1: the playbooks, the credentials, the migrations, the declarations, the
+  fresh lease and the unpublished jobs, and the consumers), and before the decisions due (R38), the orchestrator
+  writes `/tmp/ready`, an empty file, which k8s's readiness probe looks for ([k8s](k8s.md) D29). A start that fails
+  writes none. Not after the decisions due: they catch their own errors and can take minutes in router calls, which
+  would eat into the rollout's 5 minutes ([k8s](k8s.md) R11). The orchestrator never removes the file or writes it
+  again, so a crash later on isn't caught (Christian, Nov 15 2026, GAM-281).
+
 ## Not in scope
 
 - The router's own read-only tools (DESIGN.md "The router": later), and the Linear adapter (M4, [linear](linear.md)).
@@ -700,6 +711,10 @@ returns a decision a test sets, as the worker's tests stub Claude Code) and `git
   passes once a stint started after those jobs, `left` whole and the history whole; a base of $100 with the task at
   $100.5 gives $0.5 spent to guard 3, `left` and the budget at $99.5, and the input's `cost_usd` 100.5 beside
   `stint_cost_usd` 0.5; a job created at the stint's start is the stint's.
+- **A15** R42, with the file's path under the test's directory: a start that fails (a playbook that fails its checks, a
+  missing token) writes no file; a start that runs (the in-memory store, a broker connection that answers) has no file
+  when the consumers start and has it when the decisions due are taken
+  (`test_the_ready_file_once_the_consumers_run`).
 
 Integration runs with Haiku, in Compose, with `srt` ([clients](clients.md)):
 

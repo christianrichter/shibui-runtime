@@ -313,9 +313,13 @@ async def test_a_job_without_credentials(tmp_path: Path) -> None:
         elif args != GUARD:  # R9: every git command of the setup gets both tokens
             assert env is not None
             assert (env['GITHUB_TOKEN'], env['GITLAB_TOKEN']) == (ENV['GITHUB_TOKEN'], ENV['GITLAB_TOKEN'])
+        if args != GUARD:  # D18: no setup command gets the OAuth token, R31's clone and `git show` included
+            assert env is not None
+            assert 'CLAUDE_CODE_OAUTH_TOKEN' not in env
     claude_env = json.loads((tmp_path / 'record.json').read_text())['env']
     assert 'GITHUB_TOKEN' not in claude_env
     assert 'GITLAB_TOKEN' not in claude_env
+    assert claude_env['CLAUDE_CODE_OAUTH_TOKEN'] == ENV['CLAUDE_CODE_OAUTH_TOKEN']  # R15
     context = json.loads(s3.objects[c.artifact_key(UUID(spec['task_id']), UUID(spec['job_id']), 'context.json')])
     assert context['credentials'] is False
 
@@ -498,6 +502,26 @@ def test_the_image_installs_no_plugin() -> None:
     added = re.findall(r'claude plugin marketplace add (\S+)', dockerfile)
     assert added == ['anthropics/claude-plugins-official', 'anthropics/knowledge-work-plugins']
     assert 'shibui-workflow' not in dockerfile
+
+
+def test_the_image_installs_the_locked_dependencies() -> None:
+    """A13, R23, D28: the dependencies at uv.lock's versions, exported with their hashes, then the package without its
+    own; no install from pyproject.toml alone, and no uv cache in the layer."""
+    dockerfile = (ROOT / 'Dockerfile').read_text().replace('\\\n', ' ')
+    assert 'COPY --chown=richter:richter pyproject.toml README.md uv.lock /tmp/runtime-pkg/\n' in dockerfile
+    calls = [call.strip() for call in re.findall(r'\buv (?:export|pip install)\b[^&\n]*', dockerfile)]
+    [export] = [call.split() for call in calls if call.startswith('uv export')]
+    for flag in ('--frozen', '--no-dev', '--no-emit-project'):
+        assert flag in export, flag
+    assert export[export.index('-o') + 1] == '/tmp/runtime-pkg/requirements.txt'
+    assert '--no-hashes' not in export
+    installs = [call for call in calls if call.startswith('uv pip install')]
+    assert len(installs) == 2
+    assert installs[0].endswith('-r /tmp/runtime-pkg/requirements.txt')
+    assert installs[1].endswith('--no-deps /tmp/runtime-pkg/')
+    for call in calls:
+        assert '--no-cache' in call.split(), call
+    assert '!uv.lock' in (ROOT / '.dockerignore').read_text().splitlines()
 
 
 def test_the_workspace_repo_is_in_the_map() -> None:

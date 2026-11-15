@@ -3,7 +3,8 @@
 - **Milestone:** M1, Linear GAM-212; M3 (a cancel stops a running job, the workspace rules), GAM-214; M5 (the worker as
   a k8s Job), GAM-206; the context repos, GAM-268; the MCP servers per target repo, GAM-270; git's tokens through a
   credential helper and the redacted session, GAM-273; the tool results in the events and every event redacted,
-  GAM-278.
+  GAM-278; the OAuth token out of the setup (D18), the image's dependencies from `uv.lock` (R23) and the whole command
+  in the log (A1), GAM-281.
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `src/shibui_runtime/factory/worker/`, `src/shibui_runtime/factory/topology.py` (contracts R1 to R3's
   declarations, shared with the API and the orchestrator) and `src/shibui_runtime/factory/repos.toml` (the target
@@ -67,7 +68,9 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   ([contracts](contracts.md) R5a) or overwrite objects in the bucket (DESIGN.md "Security"). That risk is accepted for now; running the job's commands as a second user would close
   it. `GITHUB_TOKEN` and `GITLAB_TOKEN` stay, for `gh` and `glab` (taken while implementing, by the implementing
   session, Nov 2 2026; extended to the setup commands in the MR's review, and the risk accepted by Christian, the same
-  day).
+  day). The setup commands don't get `CLAUDE_CODE_OAUTH_TOKEN` either, with credentials and without (R32): the clone,
+  the context repos (R33), R31's commands and `make init`, which runs the branch's own Makefile. Claude Code gets it
+  back, from the worker's configuration (R15) (Christian, Nov 15 2026, GAM-281).
 - **D19** Each setup command (`git`, `make init`) has a limit of 15 minutes; a hanging one would keep its job alive on
   heartbeats forever. At the limit it is killed with what it started (it runs in its own process group), and the job
   fails with `setup`. A command's exit ends it even while a process it started holds its output; that process is
@@ -461,8 +464,10 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
 ### Image and Compose
 
 - **R23** The image pins the Claude Code version (a build argument), sets `DISABLE_AUTOUPDATER=1`, installs no plugin
-  (D26), and holds the MCP catalog `docker/mcp-servers.json` (D15). It holds no uv cache, and the build clones no repo
-  and reads no secret (D28). The image's entrypoint is the factory worker (D11); it holds no clone of a target repo.
+  (D26), and holds the MCP catalog `docker/mcp-servers.json` (D15). It installs the package's dependencies at
+  `uv.lock`'s versions, the ones CI tested (`uv export --frozen --no-dev`, with their hashes, then the package with
+  `--no-deps`; `uv.lock` is in `.dockerignore`'s allowlist; Christian, Nov 15 2026, GAM-281). It holds no uv cache, and
+  the build clones no repo and reads no secret (D28). The image's entrypoint is the factory worker (D11); it holds no clone of a target repo.
   M3: it also holds the playbooks at `/home/richter/factory/playbooks/` ([playbooks](playbooks.md) R1) and the
   factory's workspace file (`docker/workspace.md`) at `/home/richter/factory/workspace.md` (R31); both are in
   `.dockerignore`'s allowlist.
@@ -531,7 +536,8 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   output, or a command that fails, fails the job with `setup`, its detail redacted), and only then runs `make init` and
   the rest of the preparation, whose environment, like Claude Code's (R15, D18), lacks `GITLAB_TOKEN` and
   `GITHUB_TOKEN`: the branch under review runs its Makefile without them, and R4's helpers answer an empty password
-  (D32). `context.json` records `credentials: false`.
+  (D32). That environment also lacks `CLAUDE_CODE_OAUTH_TOKEN`, as every job's setup does (D18), while Claude Code
+  gets it (R15). `context.json` records `credentials: false`.
 
 ### The context repos
 
@@ -605,7 +611,8 @@ O1 to O8 answered by M1's integration runs (below), on Claude Code 2.1.316 with 
 Offline, in CI:
 
 - **A1** The command line for each session mode, tool policy, effort and MCP selection, exactly; the prompt is never in
-  it.
+  it. The worker's log line holds the whole command, `--output-format stream-json` included, and not the prompt
+  (`test_the_log_line_holds_the_whole_command_and_no_prompt`).
 - **A2** A recorded stream (I1's, trimmed) gives the expected events, each with `attempt` and `seq` from 0, and the
   expected result message: among them one `tool_result`, the `Read` tool's text right after its `tool_use`, and none
   for the `StructuredOutput` tool (R16).
@@ -641,9 +648,13 @@ Offline, in CI:
   whose answer holds a token, or whose command fails, fails the job with `setup` before `make init`, the token
   redacted, and against real git the guard passes on R4's config and fails once a token is in it; in a full clone of a
   test repo whose remote is then removed, `git diff` against an older commit works; with the default, the clone is
-  partial, no guard runs and both tokens stay.
+  partial, no guard runs and both tokens stay. D18: no setup command but the guard (which runs in the worker's own
+  environment) gets `CLAUDE_CODE_OAUTH_TOKEN`, with and without credentials, and the stub `claude` does
+  (`test_setup_commands_run_without_the_oauth_token`).
 - **A13** The Dockerfile's text holds no `claude plugin install`, adds no marketplace but D26's two public ones, and
-  names no shibui-workflow (R23).
+  names no shibui-workflow (R23). It copies `uv.lock`, exports it with `--frozen` and its hashes, installs that list
+  and then the package with `--no-deps`, every `uv` call with `--no-cache`, and `!uv.lock` is in `.dockerignore`
+  (`test_the_image_installs_the_locked_dependencies`, R23).
 - **A14** R33 with the fake runner and the stub `claude`, for gamble-infra: each context repo cloned in order at its
   path from the map's URL, `origin/master` resolved in it and that commit checked out, its push-URL command, partial
   with credentials and full without, all before R31, R32's guard and `make init`; no `make init` and

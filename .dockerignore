@@ -7,4 +7,5 @@ docker/.env*
 !pyproject.toml
 !README.md
 !src
+!uv.lock
 **/__pycache__

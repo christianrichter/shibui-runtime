@@ -1,6 +1,6 @@
 # The factory on k8s
 
-- **Milestone:** M5, Linear GAM-206.
+- **Milestone:** M5, Linear GAM-206; GAM-281 (the orchestrator's and the starter's readiness, D29).
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `k8s/` (the manifests, `base/` and the overlay `x500/`, and `k8s/Makefile`, as gamble2sql's `k8s/` was
   until Nov 5 2026), `src/shibui_runtime/factory/k8s_secrets.py` (`make -C k8s secrets`), the `deploy` stage of
@@ -211,6 +211,19 @@ Christian's, Nov 13 2026:
   run old code on a just-migrated schema for seconds at such a deploy too ([store](store.md) R4); a migration that
   drops or renames what the API reads is the case to reconsider.
 
+Christian's, Nov 15 2026 (GAM-281):
+
+- **D29** The orchestrator and the starter, which listen on no port, are ready once `/tmp/ready` exists: each writes
+  that empty file once its start has succeeded ([orchestrator](orchestrator.md) R42, [starter](starter.md) R19), and
+  each has an exec readiness probe, `test -f /tmp/ready`, with k8s's default timing, and no liveness or startup
+  probe. Until then neither had a probe, so `deploy-k8s` passed while a new orchestrator or starter crash-looped at its
+  start; now its rollout wait fails (R11). On k8s a restarted container starts from a fresh writable layer, and
+  neither pod mounts anything at `/tmp`, so the file of a previous run is never there. The probe catches a failure
+  during the start, not a crash minutes later: neither process removes the file, and that is accepted. Not chosen:
+  an HTTP `/health` endpoint in each, which adds a server to two processes that serve nothing; a check of the pods'
+  restarts after the rollout in `k8s/Makefile`, which needs a wait of its own after every deploy. Compose gets its
+  check on the file in a change of its own.
+
 ## Requirements
 
 ### The manifests
@@ -242,9 +255,9 @@ Christian's, Nov 13 2026:
   | `rabbitmq` | StatefulSet, a 5 Gi claim at `/var/lib/rabbitmq`, on worker2 (D13) | `rabbitmq`, the same image | 5672, 15672 | `rabbitmq-diagnostics -q ping` succeeds, every 10 s, 10 s timeout, 6 failures, after 30 s (Compose's) |
   | `postgres` | StatefulSet, a 5 Gi claim at `/var/lib/postgresql/data`, on worker2 | `postgres`, the same image | 5432 | `pg_isready -U factory -d factory` succeeds, every 5 s, 5 s timeout, 12 failures (Compose's) |
   | `api` | Deployment, `RollingUpdate` (D28) | `api` | 8000 | port 8000 listens |
-  | `orchestrator` | StatefulSet, `Parallel` (D23) | `orchestrator` | none | |
+  | `orchestrator` | StatefulSet, `Parallel` (D23) | `orchestrator` | none | `/tmp/ready` exists (D29) |
   | `linear` | StatefulSet, `Parallel` (D23) | `linear` | 8010 | port 8010 listens |
-  | `starter` | StatefulSet, `Parallel` (D23) | `starter` | none | |
+  | `starter` | StatefulSet, `Parallel` (D23) | `starter` | none | `/tmp/ready` exists (D29) |
 
   Each StatefulSet also has a headless Service, `<name>-pods`, as the one it is governed by. The checks are readiness
   probes; nothing has a liveness probe, as Compose's health checks restart nothing.
@@ -261,7 +274,7 @@ Christian's, Nov 13 2026:
   | The image | the local `shibui-runtime`, built and started by hand | CI's build of a master commit, by its commit hash, deployed by CI on every merge (D9, R5) |
   | Credentials | the env files, read by Compose | Secrets made from the same files, `.env.x500`'s three over `.env.docker`'s (R9, R10) |
   | S3 | `shibui-factory-dev`, `shibui-factory-worker-dev`'s keys in `.env.docker` | `shibui-factory-x500`, `shibui-factory-worker-x500`'s keys, from `.env.x500` (D14) |
-  | Readiness | `api` and `linear` on `/health`; a failing check removes nothing | the port for `api` and `linear` (D24); RabbitMQ and Postgres leave their Services while their checks fail, when they answer nothing anyway |
+  | Readiness | `api` and `linear` on `/health`; a failing check removes nothing; no check yet for `orchestrator` and `starter` | the port for `api` and `linear` (D24); RabbitMQ and Postgres leave their Services while their checks fail, when they answer nothing anyway; `orchestrator` and `starter` a file probe, `test -f /tmp/ready` (D29) |
   | Resources | none set | R6's requests and limits |
   | RabbitMQ's node | `rabbit@rabbitmq` (`hostname: rabbitmq`) | `rabbit@rabbitmq-0`, the StatefulSet's pod; no broker's data moves between them (D26) |
   | Start order | `depends_on` with health conditions | none: a service that can't reach Postgres or the broker at its start exits non-zero ([store](store.md) R4, [api](api.md) R2, [orchestrator](orchestrator.md) R1) and k8s restarts it, as `restart: unless-stopped` does, or waits and asks again (the starter, [starter](starter.md) R2) |
@@ -426,8 +439,9 @@ Christian's, Nov 13 2026:
   `upload` jobs. A deploy whose new API never becomes ready leaves the old one serving and fails at the rollout wait
   (D28); the fix is deployed as usual, and nothing is deleted by hand. k8s replaces a singleton crashing at its start
   by itself once an apply mends its template (O8, D23): nothing is deleted by hand. A singleton that runs but is still
-  unready when the rollout wait fails, which only `linear` can, having a readiness probe, wasn't tried: its pod is
-  deleted by hand (`kubectl delete pod linear-0`), so that it starts again on the current template.
+  unready when the rollout wait fails, which `linear`, `orchestrator` and `starter` can, having a readiness probe
+  (D24, D29), wasn't tried: its pod is deleted by hand (`kubectl delete pod linear-0`, `orchestrator-0` or
+  `starter-0`), so that it starts again on the current template.
   `secrets` runs `python -m shibui_runtime.factory.k8s_secrets`, so that its logic is tested offline (A8). `kustomize`
   is CI's builder's (5.4.1, as gamble2sql's job used it) and tp2's own for a by-hand apply.
 - **R12** A deploy while jobs run is safe: a worker's Job doesn't depend on the starter's pod, and a restarted starter
@@ -605,7 +619,8 @@ renders (kubectl's own kustomize: the factory's image has kubectl and no `kustom
   key inside the ConfigMap's mounted directory (R4), the orchestrator's Secret mounted at `FACTORY_ENV_FILE`'s path, the
   claims' sizes and paths and worker2's node selector (D13); `tini --` exactly where Compose has `init: true`; the
   Services' names and ports, and the headless `<name>-pods`; the kinds, the API's `RollingUpdate` (D28) and the
-  singletons' `Parallel` (D23); the readiness probes with their timeouts and thresholds, and no liveness probe; R6's
+  singletons' `Parallel` (D23); the readiness probes with their timeouts and thresholds, the orchestrator's and the
+  starter's exactly `test -f /tmp/ready`, the path their processes write (D29), and no liveness or startup probe; R6's
   requests and limits on every pod; R1's labels on every object; no Job among the rendered objects (R4); every `$(X)`
   in a value names a variable defined earlier in the same container, by its `env` or its `envFrom` (R10).
 - **A3** R4: the worker template has `backoffLimit: 0`, `restartPolicy: Never`, R2's pod settings, no image, `tini --`

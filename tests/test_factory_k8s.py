@@ -22,6 +22,8 @@ import yaml
 
 from shibui_runtime.factory import k8s_secrets
 from shibui_runtime.factory.envfile import parse_env
+from shibui_runtime.factory.orchestrator import main as orchestrator_main
+from shibui_runtime.factory.starter import main as starter_main
 from shibui_runtime.factory.starter.k8s import load_template
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -47,6 +49,7 @@ STARTER_K8S_ONLY = {
     'FACTORY_STARTER_MAX_CONTAINERS': '4',  # D17
 }
 READY_ON_PORT = {'api': 8000, 'linear': 8010}  # "Readiness" (D24)
+READY_ON_FILE = {'orchestrator': orchestrator_main.READY_FILE, 'starter': starter_main.READY_FILE}  # D29
 CLAIM = {'accessModes': ['ReadWriteOnce'], 'resources': {'requests': {'storage': '5Gi'}}}  # "The volumes" (D13)
 WORKER2 = {'kubernetes.io/hostname': 'worker2'}
 ENV_FILES = {'../.env.linear': 'factory-env-linear', '../.env.docker': 'factory-env-docker'}  # "Credentials" (R9)
@@ -275,7 +278,7 @@ def test_pods_claims_and_selectors_carry_only_their_workloads_name(rendered: lis
 
 @pytest.mark.parametrize('name', WORKLOADS)
 def test_each_workload_is_its_compose_service(rendered: list[dict[str, Any]], name: str) -> None:
-    """k8s A2: R3 (D2), with the differences R3 lists and each one's k8s side; D13, D18, D23, D24, D28; R6; R10's
+    """k8s A2: R3 (D2), with the differences R3 lists and each one's k8s side; D13, D18, D23, D24, D28, D29; R6; R10's
     variables."""
     service = compose()['services'][name]
     workload = workloads(rendered)[name]
@@ -309,7 +312,8 @@ def test_each_workload_is_its_compose_service(rendered: list[dict[str, Any]], na
     env_files = [env_files] if isinstance(env_files, str) else env_files
     assert container.get('envFrom', []) == [{'secretRef': {'name': ENV_FILES[file]}} for file in env_files]
 
-    # readiness: Compose's checks, but the port for api and linear (D24); no liveness probe
+    # readiness: Compose's checks, but the port for api and linear (D24) and the ready file for the orchestrator and the
+    # starter, with k8s's default timing (D29); no liveness probe
     assert 'livenessProbe' not in container
     assert 'startupProbe' not in container
     check = service.get('healthcheck')
@@ -322,6 +326,10 @@ def test_each_workload_is_its_compose_service(rendered: list[dict[str, Any]], na
         }
     if name in READY_ON_PORT:
         assert container['readinessProbe'] == {'tcpSocket': {'port': READY_ON_PORT[name]}} | timing
+    elif name in READY_ON_FILE:
+        assert not check  # no Compose check yet
+        assert str(READY_ON_FILE[name]) == '/tmp/ready'  # the file the process writes (orchestrator R42, starter R19)
+        assert container['readinessProbe'] == {'exec': {'command': ['test', '-f', '/tmp/ready']}}
     elif check:
         test = check['test']
         command = test[1:] if test[0] == 'CMD' else test[1].split()

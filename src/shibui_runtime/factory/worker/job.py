@@ -255,7 +255,7 @@ class JobRun:
         assert self.prompt is not None
         context_dirs = [repo_dir(name, self.paths.work_root) for name in self.context_repos]  # R33
         cmd = build_command(self.job, mcp_config=mcp_config, claude_bin=self.claude_bin, context_dirs=context_dirs)
-        log.info('running claude in %s: %s', self.repo_path, ' '.join(cmd[:2] + cmd[3:]))
+        log.info('running claude in %s: %s', self.repo_path, ' '.join(cmd))  # R14: no secret, no prompt
         result = await run_claude(
             cmd,
             prompt=self.prompt,

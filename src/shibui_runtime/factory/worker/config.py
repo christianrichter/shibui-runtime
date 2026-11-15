@@ -14,8 +14,9 @@ REQUIRED = ('AMQP_URL', 'FACTORY_S3_BUCKET', 'GITHUB_TOKEN', 'GITLAB_TOKEN', 'CL
 
 # Variables the worker needs and the job's commands don't (worker D18): kept out of their environment, so nothing in a
 # job picks them up by itself; a tool that reads the worker's /proc/<pid>/environ still gets them (D18's accepted
-# risk). ANTHROPIC_API_KEY would take precedence over the OAuth token (R3).
-WORKER_ONLY = ('ANTHROPIC_API_KEY', 'AMQP_URL')
+# risk). ANTHROPIC_API_KEY would take precedence over the OAuth token (R3). The OAuth token is kept out of the setup
+# commands, `make init` included, with and without credentials; claude_env gives it back to Claude Code alone (R15).
+WORKER_ONLY = ('ANTHROPIC_API_KEY', 'AMQP_URL', 'CLAUDE_CODE_OAUTH_TOKEN')
 WORKER_ONLY_PREFIXES = ('AWS_', 'FACTORY_')
 # What a job without credentials (R32, D22) doesn't get either: its setup after the clone, and Claude Code
 GIT_TOKENS = ('GITHUB_TOKEN', 'GITLAB_TOKEN')
@@ -78,17 +79,17 @@ def _positive_int(env: Mapping[str, str], name: str, default: int) -> int:
 
 
 def job_env(env: Mapping[str, str] | None = None, *, credentials: bool = True) -> dict[str, str]:
-    """The worker's environment without its own credentials (D18): what the job's commands run in, the setup commands
-    (`make init` runs the repo's code at the job's ref) and Claude Code alike. Without `credentials` (R32), without the
-    GitLab and GitHub tokens too."""
+    """The worker's environment without its own credentials (D18), the OAuth token among them: what the setup commands
+    run in (`make init` runs the repo's code at the job's ref), and the base of Claude Code's (`claude_env`). Without
+    `credentials` (R32), without the GitLab and GitHub tokens too."""
     env = os.environ if env is None else env
     drop = WORKER_ONLY if credentials else (*WORKER_ONLY, *GIT_TOKENS)
     return {k: v for k, v in env.items() if k not in drop and not k.startswith(WORKER_ONLY_PREFIXES)}
 
 
 def claude_env(config: Config, env: Mapping[str, str] | None = None, *, credentials: bool = True) -> dict[str, str]:
-    """The environment of `claude -p`: the worker's, without its own credentials (R3, D18), plus R15's variables;
-    without `credentials`, without the GitLab and GitHub tokens (R32)."""
+    """The environment of `claude -p`: the worker's, without its own credentials (R3, D18), plus R15's variables, the
+    OAuth token among them, which `job_env` drops; without `credentials`, without the GitLab and GitHub tokens (R32)."""
     result = job_env(env, credentials=credentials)
     result |= {
         'CLAUDE_CODE_OAUTH_TOKEN': config.oauth_token,

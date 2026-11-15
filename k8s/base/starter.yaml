@@ -3,7 +3,8 @@
 # Job template from the ConfigMap factory-worker-job, mounted as a directory (R4), read once at its start (starter
 # R12); at most 4 workers (D17). Its pod alone mounts a ServiceAccount token, factory-starter's (R2, D8), and its one
 # container's image is the one every worker runs (starter R13, D10). The broker's password comes from factory-env by
-# key, before the URL (R10).
+# key, before the URL (R10). Ready once /tmp/ready exists, which it writes when its first poll has returned (D29;
+# starter R19); no liveness or startup probe.
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -51,6 +52,9 @@ spec:
               value: /home/richter/factory/k8s/worker-job.yaml
             - name: FACTORY_STARTER_MAX_CONTAINERS
               value: '4'
+          readinessProbe:
+            exec:
+              command: [test, -f, /tmp/ready]
           resources:
             requests:
               cpu: 50m

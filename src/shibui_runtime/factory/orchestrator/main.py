@@ -1,7 +1,7 @@
 """The orchestrator's start (R1) and its broker: the jobs with confirms (R20), the events without (R22), the commands
 and the results consumed with a prefetch of 1 each, and the connection's loss and return (R19a). From M3: the
 playbooks first, the two credentials of `FACTORY_ENV_FILE` (R40), the router's call (R32) and the workspace pin
-(R39)."""
+(R39). Once the consumers run, it writes `READY_FILE`, which k8s's readiness probe looks for (R42, k8s D29)."""
 
 from __future__ import annotations
 
@@ -45,6 +45,7 @@ JOB_CONFIRM_TIMEOUT_S = 30.0
 
 
 OAUTH_VARIABLE = 'CLAUDE_CODE_OAUTH_TOKEN'
+READY_FILE = Path('/tmp/ready')  # noqa: S108 (R42, k8s D29: the readiness probe's file, written once)
 
 
 @dataclass(frozen=True)
@@ -244,6 +245,7 @@ async def run(env: Mapping[str, str] | None = None) -> None:
         watch_connection(connection, publisher, orchestrator)
         await orchestrator.start()
         await publisher.consume(orchestrator)
+        READY_FILE.touch()  # R42: the start has succeeded; the decisions due may take minutes
         log.info('consuming %s and %s, a sweep every %.0f s', c.COMMANDS_QUEUE, c.RESULTS_QUEUE, config.sweep_s)
         await orchestrator.take_due()  # R1, R38: after the unpublished jobs, the decisions due
         while True:
