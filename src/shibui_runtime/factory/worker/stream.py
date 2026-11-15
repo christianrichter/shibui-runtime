@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from shibui_runtime.factory.worker.config import redact
+from shibui_runtime.factory.redact import redact
 
 log = logging.getLogger(__name__)
 

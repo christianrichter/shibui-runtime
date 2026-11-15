@@ -2,7 +2,7 @@
 # `context`, the other repos of this file a job there gets beside its clone, read-only, at master (none without the
 # key), and an optional `mcp_servers`, the servers of the image's catalog (docker/mcp-servers.json) every job there gets
 # (none without the key). The factory reads them through REPO_URLS, REPO_CONTEXT and REPO_MCP_SERVERS in
-# factory/worker/repo.py (docs/specs/worker.md R9, R33, R34, D29 to D31), in this order. To add one: docs/RUNTIME.md,
+# factory/repos.py (docs/specs/worker.md R9, R33, R34, D29 to D31), in this order. To add one: docs/RUNTIME.md,
 # "Adding a target repo".
 
 [repos.shibuihq]

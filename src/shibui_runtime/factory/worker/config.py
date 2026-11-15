@@ -97,12 +97,3 @@ def claude_env(config: Config, env: Mapping[str, str] | None = None, *, credenti
         'DISABLE_AUTOUPDATER': '1',
     }
     return result
-
-
-def redact(text: str, secrets: tuple[str, ...]) -> str:
-    """Each secret replaced by `***` (R19). Redact before cutting a text: a cut through a secret leaves a part that no
-    longer matches."""
-    for secret in secrets:
-        if secret:
-            text = text.replace(secret, '***')
-    return text

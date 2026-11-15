@@ -43,7 +43,9 @@ from datetime import datetime
 from datetime import timedelta
 from uuid import UUID
 
-from shibui_runtime.factory.client.api import ApiClient
+from shibui_runtime.factory.api_client import ApiClient
+from shibui_runtime.factory.api_models import JobView
+from shibui_runtime.factory.api_models import TaskSummary
 from shibui_runtime.factory.linear.client import LinearGraphQLError
 from shibui_runtime.factory.linear.posts import Poster
 from shibui_runtime.factory.linear.posts import PostOutcome
@@ -54,14 +56,12 @@ from shibui_runtime.factory.linear.render import current_end_key
 from shibui_runtime.factory.linear.render import done_summary
 from shibui_runtime.factory.linear.render import plan
 from shibui_runtime.factory.linear.timeline import FOR_NOW
-from shibui_runtime.factory.linear.timeline import JobView
-from shibui_runtime.factory.linear.timeline import TaskListed
 from shibui_runtime.factory.linear.timeline import TaskView
 from shibui_runtime.factory.linear.timeline import log_for_now
 from shibui_runtime.factory.linear.timeline import read_decisions
 from shibui_runtime.factory.linear.timeline import read_task
 from shibui_runtime.factory.linear.timeline import read_tasks
-from shibui_runtime.factory.store.postgres import is_db_failure
+from shibui_runtime.factory.store import is_db_failure
 
 log = logging.getLogger(__name__)
 
@@ -142,7 +142,7 @@ class Follow:
         except FOR_NOW as e:  # R8: what ends the pass, to be tried again at the next one; R48: a 401 at ERROR
             log_for_now(log, e, 'the pass ends here, again at the next tick: %s', e)
 
-    def _due(self, link: LinearLinkRow, task: TaskListed) -> bool:
+    def _due(self, link: LinearLinkRow, task: TaskSummary) -> bool:
         """R30: a changed `status_seq`; R34: a running task whose session's last activity is unknown or old."""
         if task.status_seq != link.seen_seq:
             return True

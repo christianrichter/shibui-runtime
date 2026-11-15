@@ -58,8 +58,8 @@ async def declare_orchestrator_topology(
     return commands, results
 
 
-async def declare_api_topology(channel: aio_pika.abc.AbstractChannel) -> aio_pika.abc.AbstractExchange:
-    """api R2: `factory.commands`, `factory.events` and the dead letters. Returns the events exchange."""
+async def declare_api_topology(channel: aio_pika.abc.AbstractChannel) -> None:
+    """api R2: `factory.commands`, `factory.events` and the dead letters."""
     await declare_dead_letters(channel)
     await declare_durable_queue(channel, COMMANDS_QUEUE)
-    return await declare_events_exchange(channel)
+    await declare_events_exchange(channel)

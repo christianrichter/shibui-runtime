@@ -6,9 +6,12 @@
   GAM-278; the OAuth token out of the setup (D18), the image's dependencies from `uv.lock` (R23) and the whole command
   in the log (A1), GAM-281.
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
-- **Code:** `src/shibui_runtime/factory/worker/`, `src/shibui_runtime/factory/topology.py` (contracts R1 to R3's
-  declarations, shared with the API and the orchestrator) and `src/shibui_runtime/factory/repos.toml` (the target
-  repos, their context repos and their MCP servers, D29 to D31). Contracts: [contracts.md](contracts.md).
+- **Code:** `src/shibui_runtime/factory/worker/`, and modules it shares in `src/shibui_runtime/factory/`:
+  `topology.py` (contracts R1 to R3's declarations, shared with the API and the orchestrator), `repos.py` with
+  `repos.toml` (the target repos, their context repos and their MCP servers, D29 to D31; the clone paths, the forge,
+  git's credential helper), `proc.py` (a setup command in its own process group, D19; shared with the router's call),
+  `redact.py` (R19's redaction) and `storage.py` (S3, shared with `srt session pull`). Contracts:
+  [contracts.md](contracts.md).
 
 ## The task
 
@@ -71,7 +74,8 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
 - **D19** Each setup command (`git`, `make init`) has a limit of 15 minutes; a hanging one would keep its job alive on
   heartbeats forever. At the limit it is killed with what it started (it runs in its own process group), and the job
   fails with `setup`. A command's exit ends it even while a process it started holds its output; that process is
-  killed with the group after 10 seconds (taken while implementing, by the implementing session, Nov 2 2026).
+  killed with the group after 10 seconds, and the output is read for up to 10 seconds more; one that left the group is
+  left behind (taken while implementing, by the implementing session, Nov 2 2026).
 - **D20** (M3) A cancel stops a running job: the worker listens for its task's status events and, on `cancelled`,
   stops the run as at its limit and reports `failed` with the reason `cancelled` ([orchestrator](orchestrator.md) D17,
   [contracts](contracts.md) D7) (Christian, Nov 3 2026).
@@ -133,7 +137,7 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   clones no repo (R23). Accepted: a PyPI outage fails a job's setup (reason `setup`), and the router asks Christian
   about the failed job. Every target repo keeps its `make init`, which the worker runs in every job's clone (R9).
 - **D29** The repos a job can target are in one file in the package, `src/shibui_runtime/factory/repos.toml`, one table
-  per repo with its URL, which every component reads through the worker's `REPO_URLS`: the worker (R9, R31), the API,
+  per repo with its URL, which every component reads through the factory's `repos.py`: the worker (R9, R31), the API,
   the orchestrator and the Linear adapter (Christian, Nov 13 2026). The list stood in code, the Dockerfile, tests, specs
   and docs (HISTORY.md); the tests now compute their expectations from the file, and the specs and docs point to it.
   Adding a repo: `docs/RUNTIME.md`, "Adding a target repo". A table's optional `context` key lists its context repos

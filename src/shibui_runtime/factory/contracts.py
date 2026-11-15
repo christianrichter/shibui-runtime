@@ -14,6 +14,7 @@ from typing import Literal
 from typing import Self
 from uuid import UUID
 
+import aio_pika
 from pydantic import BaseModel
 from pydantic import ConfigDict
 from pydantic import Field
@@ -51,12 +52,19 @@ WORKER_READ = r'^(factory\.jobs\..*|factory\.events|factory\.worker\..*)$'
 WORKER_TOPIC_WRITE = r'^task\.[0-9a-f-]+\.job\.[0-9a-f-]+\.[a-z_]+$'
 WORKER_TOPIC_READ = r'^task\.[0-9a-f-]+\.status$'
 
-_NAME = re.compile(r'^[a-z0-9][a-z0-9-]*$')
+# --- Shapes and limits the parts share ---
+
+NAME_PATTERN = re.compile(r'^[a-z0-9][a-z0-9-]*$')  # a repo's or a pool's name
+REF_PATTERN = re.compile(r'^[^-\s]\S*$')  # a branch, tag or commit; never starts with "-" (git would read an option)
+Source = Literal['tui', 'web', 'linear', 'api']  # where a command came from (api R4, linear R40)
+Effort = Literal['low', 'medium', 'high', 'xhigh', 'max']  # Claude Code's --effort
+MAX_SPEC_BYTES = 1024 * 1024  # a job spec's JSON is at most 1 MiB (api D5, D7; playbooks R8)
+MAX_TIMEOUT_S = 10_800  # a job's time limit, at most 3 hours (api D7); the starter's deadline is 4.5 (starter D2)
 
 
 def jobs_queue(pool: str = DEFAULT_POOL) -> str:
     """The queue a pool's workers take their jobs from."""
-    if not _NAME.match(pool):
+    if not NAME_PATTERN.match(pool):
         raise ValueError(f'invalid pool name: {pool!r}')
     return f'factory.jobs.{pool}'
 
@@ -69,6 +77,11 @@ def job_event_key(task_id: UUID, job_id: UUID, kind: str) -> str:
 def task_status_key(task_id: UUID) -> str:
     """Routing key of the orchestrator's status events of a task (the task's and its jobs')."""
     return f'task.{task_id}.status'
+
+
+def events_key(task_id: UUID) -> str:
+    """contracts R4: what a follower of a task binds."""
+    return f'task.{task_id}.#'
 
 
 # --- S3 keys, in the bucket named by FACTORY_S3_BUCKET (contracts R5). ---
@@ -173,7 +186,7 @@ class Workspace(_Model):
 
 
 class Limits(_Model):
-    timeout_s: int = Field(gt=0, description='Wall-clock limit of the run, enforced by the worker.')
+    timeout_s: int = Field(gt=0, le=MAX_TIMEOUT_S, description='Wall-clock limit of the run, enforced by the worker.')
     max_turns: int | None = Field(default=None, gt=0, description='Passed as --max-turns.')
     max_budget_usd: float | None = Field(default=None, gt=0, description='Passed as --max-budget-usd (an estimate).')
 
@@ -185,10 +198,12 @@ class ClaudeJob(_Message):
     job_id: UUID
     task_id: UUID
     attempt: int = Field(ge=1, description='1 for the first run of this job, 2 for its retry.')
-    pool: str = Field(default=DEFAULT_POOL, pattern=_NAME.pattern)
-    repo: str = Field(pattern=_NAME.pattern, description='A repo the worker image knows, e.g. runtime or gamble2sql.')
+    pool: str = Field(default=DEFAULT_POOL, pattern=NAME_PATTERN.pattern)
+    repo: str = Field(
+        pattern=NAME_PATTERN.pattern, description='A repo the worker image knows, e.g. runtime or gamble2sql.'
+    )
     ref: str = Field(
-        pattern=r'^[^-\s]\S*$',
+        pattern=REF_PATTERN.pattern,
         description='The branch, tag or commit the repo is checked out at; never starts with "-" (git would read an '
         'option).',
     )
@@ -200,9 +215,7 @@ class ClaudeJob(_Message):
     result_schema: dict[str, Any] = Field(description='JSON Schema of the result, passed as --json-schema.')
     tools: ToolPolicy = ToolPolicy()
     model: str | None = Field(default=None, description='Passed as --model; the image default if empty.')
-    effort: Literal['low', 'medium', 'high', 'xhigh', 'max'] | None = Field(
-        default=None, description='Passed as --effort; the image default if empty.'
-    )
+    effort: Effort | None = Field(default=None, description='Passed as --effort; the image default if empty.')
     limits: Limits
     workspace: Workspace | None = Field(
         default=None, description='The workspace rules the worker writes above the repo (worker R31); none if empty.'
@@ -381,7 +394,7 @@ class _Command(_Message):
     command_id: UUID = Field(description='Unique per command; a command seen twice is ignored.')
     task_id: UUID
     sent_at: datetime
-    source: Literal['tui', 'web', 'linear', 'api']
+    source: Source
 
 
 class TaskCreated(_Command):
@@ -430,3 +443,16 @@ def amqp_properties(message: BaseModel) -> dict[str, str]:
     else:
         raise TypeError(f'not a factory message: {type(message).__name__}')
     return props
+
+
+def amqp_message(message: BaseModel, *, persistent: bool, user_id: str | None = None) -> aio_pika.Message:
+    """Contracts R6 and R7: JSON in UTF-8 with the properties of `amqp_properties()`; `user_id` for contracts R4a."""
+    props = amqp_properties(message)
+    return aio_pika.Message(
+        body=message.model_dump_json().encode(),
+        content_type=props['content_type'],
+        type=props.get('type'),
+        message_id=props.get('message_id'),
+        user_id=user_id,
+        delivery_mode=aio_pika.DeliveryMode.PERSISTENT if persistent else aio_pika.DeliveryMode.NOT_PERSISTENT,
+    )

@@ -30,14 +30,14 @@ from textual.widgets import DataTable
 from textual.widgets import RichLog
 from textual.widgets import Static
 
+from shibui_runtime.factory import api_client as client_api
 from shibui_runtime.factory import contracts as c
-from shibui_runtime.factory.api.models import JobView
-from shibui_runtime.factory.api.models import MessageView
-from shibui_runtime.factory.api.models import TaskDetail
-from shibui_runtime.factory.api.models import TaskSummary
-from shibui_runtime.factory.client import api as client_api
-from shibui_runtime.factory.client.api import TOKEN_REFUSED
-from shibui_runtime.factory.client.api import ApiClient
+from shibui_runtime.factory.api_client import TOKEN_REFUSED
+from shibui_runtime.factory.api_client import ApiClient
+from shibui_runtime.factory.api_models import JobView
+from shibui_runtime.factory.api_models import MessageView
+from shibui_runtime.factory.api_models import TaskDetail
+from shibui_runtime.factory.api_models import TaskSummary
 from shibui_runtime.factory.client.follow import Tracker
 from shibui_runtime.factory.client.follow import clock
 from shibui_runtime.factory.client.follow import show_entries

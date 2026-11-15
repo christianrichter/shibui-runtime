@@ -33,6 +33,7 @@
         "timeout_s": {
           "description": "Wall-clock limit of the run, enforced by the worker.",
           "exclusiveMinimum": 0,
+          "maximum": 10800,
           "title": "Timeout S",
           "type": "integer"
         }

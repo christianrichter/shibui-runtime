@@ -44,7 +44,7 @@ from shibui_runtime.factory.linear.record.memory import MemoryLinearTx
 from shibui_runtime.factory.linear.render import options
 from shibui_runtime.factory.linear.webhook import prompt_of
 from shibui_runtime.factory.linear.worker import Worker
-from shibui_runtime.factory.worker.repo import REPO_URLS
+from shibui_runtime.factory.repos import REPO_URLS
 from tests.factory_linear import HELD_REPLY
 from tests.factory_linear import ISSUE
 from tests.factory_linear import MENTION

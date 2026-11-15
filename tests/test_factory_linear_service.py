@@ -264,16 +264,14 @@ def test_env_linear_is_gitignored_and_outside_the_image() -> None:
 # what of the store the adapter may import: the runner of R2's migrations, the store's classifier of a database
 # failure (orchestrator D9), and what the record shares with the store; none of its tables
 STORE_NAMES = {
+    'shibui_runtime.factory.store': {'is_db_failure'},
     'shibui_runtime.factory.store.migrate': {'migrate', 'wait_for'},
-    'shibui_runtime.factory.store.postgres': {'is_db_failure', 'init_connection'},
+    'shibui_runtime.factory.store.postgres': {'init_connection'},
     'shibui_runtime.factory.store.base': {'StoreUnavailableError', 'scrub'},
 }
+# the broker's libraries; which modules of the factory the adapter may import is the table of
+# tests/test_factory_imports.py, the rule's one home
 FORBIDDEN_MODULES = (
-    'shibui_runtime.factory.api',
-    'shibui_runtime.factory.orchestrator',
-    'shibui_runtime.factory.starter',
-    'shibui_runtime.factory.topology',
-    'shibui_runtime.factory.management',
     'aio_pika',
     'aiormq',
 )
@@ -290,10 +288,10 @@ def imports(source: Path) -> list[tuple[str, list[str]]]:
 
 
 def test_the_adapter_keeps_to_its_bounds() -> None:
-    """D1, D14 and the MR's stops: no broker, the environment read in `main.py` alone, the API reached only through its
-    HTTP client, of the store only the runner, the classifier and the record's helpers; and nothing outside the
-    package imports it or names Linear's secrets. D7's bound, the one move to the first started state, is linear A6's
-    (test_factory_linear_render.py)."""
+    """D1, D14 and the MR's stops: no broker, the environment read in `main.py` alone, of the store only the runner,
+    the classifier and the record's helpers; and nothing outside the package imports it or names Linear's secrets. The
+    factory's modules it may import are test_factory_imports.py's table. D7's bound, the one move to the first started
+    state, is linear A6's (test_factory_linear_render.py)."""
     sources = sorted(PACKAGE.rglob('*.py'))
     assert len(sources) >= 16
     for source in sources:

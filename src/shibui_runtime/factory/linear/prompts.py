@@ -44,10 +44,10 @@ from typing import Any
 from typing import Literal
 from uuid import UUID
 
-from shibui_runtime.factory.client.api import ApiClient
-from shibui_runtime.factory.client.api import ApiError
-from shibui_runtime.factory.client.api import ApiMayHaveLandedError
-from shibui_runtime.factory.client.api import ApiUnavailableError
+from shibui_runtime.factory.api_client import ApiClient
+from shibui_runtime.factory.api_client import ApiError
+from shibui_runtime.factory.api_client import ApiMayHaveLandedError
+from shibui_runtime.factory.api_client import ApiUnavailableError
 from shibui_runtime.factory.linear.client import LinearClient
 from shibui_runtime.factory.linear.client import LinearGraphQLError
 from shibui_runtime.factory.linear.client import LinearUnavailableError
@@ -68,7 +68,7 @@ from shibui_runtime.factory.linear.timeline import ENDED
 from shibui_runtime.factory.linear.timeline import UNFINISHED
 from shibui_runtime.factory.linear.timeline import TaskView
 from shibui_runtime.factory.linear.timeline import read_task
-from shibui_runtime.factory.worker.repo import REPO_URLS
+from shibui_runtime.factory.repos import REPO_URLS
 
 log = logging.getLogger(__name__)
 

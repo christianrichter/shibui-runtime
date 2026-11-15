@@ -5,7 +5,8 @@
   (the token, k8s), GAM-206.
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `src/shibui_runtime/factory/api/` (`python -m shibui_runtime.factory.api`), with its request and response
-  models in code (FastAPI serves them at `/openapi.json`), and the RabbitMQ management API client it shares with the
+  models in `src/shibui_runtime/factory/api_models.py` (FastAPI serves them at `/openapi.json`; the Linear adapter
+  reads the API's answers with them), and the RabbitMQ management API client it shares with the
   [starter](starter.md), `src/shibui_runtime/factory/management.py`. The store: [store.md](store.md); the contracts:
   [contracts.md](contracts.md); its clients: [clients.md](clients.md).
 
@@ -101,7 +102,7 @@ token.
   `Limits`). For any other playbook, the rest is `repo`, `ref` (default `master`) and `prompt`; a template's field is
   refused (422), since the playbook's templates declare them.
 - **R5** The checks of D7, each a 422 with its reason: the playbook is one the API loaded (R2; the reason names them);
-  the repo is in the worker's map (`REPO_URLS`, worker R9). For a playbook with `task_template`: the pool is `default`,
+  the repo is in the factory's map (`REPO_URLS`, worker R9). For a playbook with `task_template`: the pool is `default`,
   the only one before M6; `limits.timeout_s` is at most 10,800; a `ClaudeJob` rendered from the template validates, and
   its JSON is at most 1 MiB. For the other playbooks: the prompt is at most 64 KiB of UTF-8. M4: a `linear_issue`
   matches `^[A-Z][A-Z0-9]*-[0-9]+$`; any other string, the empty string included, is refused (absent or `null` means

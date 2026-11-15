@@ -25,10 +25,10 @@ from botocore.exceptions import ClientError
 from pydantic import BaseModel
 
 from shibui_runtime.factory import contracts as c
+from shibui_runtime.factory.proc import CmdResult
 from shibui_runtime.factory.worker.broker import PublishFailedError
 from shibui_runtime.factory.worker.config import Config
 from shibui_runtime.factory.worker.job import Paths
-from shibui_runtime.factory.worker.repo import CmdResult
 
 NOW = datetime(2026, 11, 2, 9, 0, tzinfo=UTC)
 COMMIT = '3e1f2a9c0d4b5e6f708192a3b4c5d6e7f8091a2b'

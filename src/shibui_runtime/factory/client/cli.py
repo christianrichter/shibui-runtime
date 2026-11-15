@@ -44,11 +44,11 @@ from uuid import UUID
 import httpx
 
 from shibui_runtime.factory import contracts as c
-from shibui_runtime.factory.client.api import ApiClient
-from shibui_runtime.factory.client.api import ApiError
-from shibui_runtime.factory.client.api import ApiTokenError
-from shibui_runtime.factory.client.api import ApiUnavailableError
-from shibui_runtime.factory.client.api import ResolveError
+from shibui_runtime.factory.api_client import ApiClient
+from shibui_runtime.factory.api_client import ApiError
+from shibui_runtime.factory.api_client import ApiTokenError
+from shibui_runtime.factory.api_client import ApiUnavailableError
+from shibui_runtime.factory.api_client import ResolveError
 from shibui_runtime.factory.client.checkout import CHECKOUT
 from shibui_runtime.factory.client.checkout import NoTokenError
 from shibui_runtime.factory.client.checkout import api_token
@@ -259,11 +259,11 @@ class Cli:
         after it means the session isn't there; a partial pull leaves its files and says so."""
         from botocore.exceptions import BotoCoreError
 
-        from shibui_runtime.factory.worker.storage import MissingObjectError
-        from shibui_runtime.factory.worker.storage import RestoreError
-        from shibui_runtime.factory.worker.storage import Storage
-        from shibui_runtime.factory.worker.storage import StorageError
-        from shibui_runtime.factory.worker.storage import s3_client
+        from shibui_runtime.factory.storage import MissingObjectError
+        from shibui_runtime.factory.storage import RestoreError
+        from shibui_runtime.factory.storage import Storage
+        from shibui_runtime.factory.storage import StorageError
+        from shibui_runtime.factory.storage import s3_client
 
         if not args.bucket:
             raise UsageError('no bucket: pass --bucket or set FACTORY_S3_BUCKET')

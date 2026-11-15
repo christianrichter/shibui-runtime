@@ -17,7 +17,8 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from shibui_runtime.factory.client.api import ApiClient
+from shibui_runtime.factory.api_client import ApiClient
+from shibui_runtime.factory.api_models import JobView
 from shibui_runtime.factory.linear import follow as follow_module
 from shibui_runtime.factory.linear.client import GRAPHQL_URL
 from shibui_runtime.factory.linear.follow import DECIDING
@@ -35,7 +36,6 @@ from shibui_runtime.factory.linear.render import FAILED_LINE
 from shibui_runtime.factory.linear.render import STOPPED
 from shibui_runtime.factory.linear.render import job_line
 from shibui_runtime.factory.linear.timeline import FailsForNowError
-from shibui_runtime.factory.linear.timeline import JobView
 from shibui_runtime.factory.linear.timeline import read_decisions
 from shibui_runtime.factory.linear.timeline import read_task
 from shibui_runtime.factory.linear.timeline import read_tasks

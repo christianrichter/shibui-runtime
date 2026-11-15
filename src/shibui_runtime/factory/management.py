@@ -93,10 +93,5 @@ class ManagementClient:
             consumers=int(data.get('consumers') or 0),
         )
 
-    async def bindings(self, queue: str) -> list[dict[str, Any]]:
-        """The queue's bindings (api I4); empty when it doesn't exist."""
-        data = await self._get(f'/api/queues/%2F/{quote(queue, safe="")}/bindings')
-        return list(data or [])
-
     async def close(self) -> None:
         await self.client.aclose()

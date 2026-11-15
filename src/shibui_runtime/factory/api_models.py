@@ -1,24 +1,23 @@
-"""The API's request and response models (FastAPI serves them at /openapi.json)."""
+"""The API's request and response models (docs/specs/api.md; FastAPI serves them at /openapi.json). The Linear adapter
+reads the API's answers with them (linear R16 to R23, R28 to R34). They depend on the contracts alone; the API builds
+them from the store's rows (`api/app.py`)."""
 
 from __future__ import annotations
 
 from datetime import datetime
 from typing import Any
-from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel
 from pydantic import ConfigDict
 from pydantic import Field
 
+from shibui_runtime.factory.contracts import NAME_PATTERN
+from shibui_runtime.factory.contracts import REF_PATTERN
 from shibui_runtime.factory.contracts import JobState
+from shibui_runtime.factory.contracts import Source
 from shibui_runtime.factory.contracts import TaskState
-from shibui_runtime.factory.store import DecisionRow
-from shibui_runtime.factory.store import JobRow
-from shibui_runtime.factory.store import MessageRow
-from shibui_runtime.factory.store import TaskRow
 
-Source = Literal['tui', 'web', 'linear', 'api']  # R4, linear R40: the contracts' sources
 # R4: the fields of a job template (D3) beyond the repo, the ref and the prompt; only a `task_template` playbook takes
 # them
 TEMPLATE_FIELDS = ('result_schema', 'tools', 'model', 'effort', 'limits', 'pool')
@@ -36,8 +35,8 @@ class NewTask(BaseModel):
     playbook: str | None = None
     source: Source = 'api'
     linear_issue: str | None = Field(default=None, pattern=r'^[A-Z][A-Z0-9]*-[0-9]+$')
-    repo: str = Field(pattern=r'^[a-z0-9][a-z0-9-]*$')
-    ref: str = Field(default='master', pattern=r'^[^-\s]\S*$')
+    repo: str = Field(pattern=NAME_PATTERN.pattern)
+    ref: str = Field(default='master', pattern=REF_PATTERN.pattern)
     prompt: str
     result_schema: Any = None
     tools: Any = None
@@ -105,13 +104,6 @@ class TaskSummary(BaseModel):
     ended_at: datetime | None
     latest_job: LatestJob | None
 
-    @classmethod
-    def of(cls, task: TaskRow, latest: JobRow | None) -> TaskSummary:
-        return cls(
-            **task.model_dump(exclude={'template'}),
-            latest_job=LatestJob(id=latest.id, state=latest.state, attempt=latest.attempt) if latest else None,
-        )
-
 
 class JobView(BaseModel):
     """api R8: a job of the timeline; `session_id` is the session its spec writes to, `reported_session_id` the one
@@ -146,10 +138,6 @@ class JobView(BaseModel):
     second_worker: str | None
     second_run_ended: bool
 
-    @classmethod
-    def of(cls, job: JobRow) -> JobView:
-        return cls.model_validate(job.model_dump(exclude={'spec'}))
-
 
 class MessageView(BaseModel):
     """api R8; M3: when the orchestrator took it (store R19) and the job it approves, or a question asks to
@@ -165,10 +153,6 @@ class MessageView(BaseModel):
     created_at: datetime
     taken_at: datetime | None
     approves_job_id: UUID | None
-
-    @classmethod
-    def of(cls, message: MessageRow) -> MessageView:
-        return cls.model_validate(message.model_dump(exclude={'task_id'}))
 
 
 class DecisionView(BaseModel):
@@ -191,11 +175,6 @@ class DecisionView(BaseModel):
     duration_s: float | None
     created_at: datetime
 
-    @classmethod
-    def of(cls, row: DecisionRow) -> DecisionView:
-        template = (row.output or {}).get('template') if row.action == 'start_job' else None
-        return cls.model_validate(row.model_dump() | {'template': template if isinstance(template, str) else None})
-
 
 class DecisionDetail(DecisionView):
     """api R23: a decision with its input and its output or failure, for `srt replay` (clients R12)."""
@@ -205,11 +184,6 @@ class DecisionDetail(DecisionView):
     failure: str | None
     playbook_version: str
     frame_version: str
-
-    @classmethod
-    def of(cls, row: DecisionRow) -> DecisionDetail:
-        view = DecisionView.of(row)
-        return cls.model_validate(row.model_dump() | {'template': view.template})
 
 
 class TaskDetail(TaskSummary):

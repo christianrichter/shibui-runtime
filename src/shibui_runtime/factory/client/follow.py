@@ -21,9 +21,9 @@ from pydantic import TypeAdapter
 from pydantic import ValidationError
 
 from shibui_runtime.factory import contracts as c
-from shibui_runtime.factory.client.api import ApiClient
-from shibui_runtime.factory.client.api import ApiTokenError
-from shibui_runtime.factory.client.api import ApiUnavailableError
+from shibui_runtime.factory.api_client import ApiClient
+from shibui_runtime.factory.api_client import ApiTokenError
+from shibui_runtime.factory.api_client import ApiUnavailableError
 
 EVENTS: TypeAdapter[Any] = TypeAdapter(c.Event)
 EXIT_BY_STATE = {'done': 0, 'failed': 5, 'cancelled': 6, 'waiting': 7}  # clients D7, R4

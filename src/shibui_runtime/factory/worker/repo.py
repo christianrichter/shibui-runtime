@@ -1,74 +1,31 @@
-"""The job's repo: the target repos, their context repos and their MCP servers from repos.toml (worker R9, R33, R34,
-D29 to D31), git's credential helpers (R4, D32), the clone at the job's ref and its `local_state/` (R9, D24), the
-context repos' clones (R33), the workspace rules (R10, R31), a job without credentials (R32), and the repo's forge
-(playbooks D32)."""
+"""The job's repo: git's credential helpers (R4, D32), the clone at the job's ref and its `local_state/` (R9, D24),
+the context repos' clones (R33), the workspace rules (R10, R31) and a job without credentials (R32). The repo map, the
+clone paths and the forge are the factory's `repos.py`."""
 
 from __future__ import annotations
 
-import asyncio
-import contextlib
 import logging
 import shutil
-import signal
 import tempfile
-import tomllib
 from collections.abc import Mapping
 from collections.abc import Sequence
-from dataclasses import dataclass
-from importlib import resources
 from pathlib import Path
-from typing import Literal
-from urllib.parse import urlsplit
 from uuid import UUID
 
 from shibui_runtime.factory import contracts as c
-from shibui_runtime.factory.worker.config import redact
-from shibui_runtime.factory.worker.process import send_signal
-from shibui_runtime.factory.worker.process import wait_exit
+from shibui_runtime.factory.proc import CmdResult
+from shibui_runtime.factory.proc import Runner
+from shibui_runtime.factory.redact import redact
+from shibui_runtime.factory.repos import REPO_URLS
+from shibui_runtime.factory.repos import WORK_ROOT
+from shibui_runtime.factory.repos import WORKSPACE_REPO
+from shibui_runtime.factory.repos import credential_helper
+from shibui_runtime.factory.repos import repo_dir
 
 log = logging.getLogger(__name__)
 
-# The host's layout (D7): a session started here can be pulled to the host and opened with `claude -r`.
-WORK_ROOT = Path('/home/richter/work/shibui')
 # The image's factory workspace file (R23, R31): what holds for every job, written above the repo with the shared rules
 WORKSPACE_FILE = Path('/home/richter/factory/workspace.md')
-WORKSPACE_REPO = 'shibuihq'  # where the shared rules file lives (orchestrator R39)
-
-
-def load_repos(text: str) -> tuple[dict[str, str], dict[str, tuple[str, ...]], dict[str, tuple[str, ...]]]:
-    """R9, R33, R34, D29 to D31: each repo's URL, its context repos and its MCP servers from repos.toml's text, in the
-    file's order, `()` for a table without `context` or `mcp_servers`. A context entry that is no repo of the file, or
-    that names its own repo, raises ValueError; the rest isn't checked here (an MCP server's name neither: the catalog
-    is the image's file, D31): the tests check the file that ships, and a missing or broken one fails at import."""
-    tables = tomllib.loads(text)['repos']
-    for name, table in tables.items():
-        for entry in table.get('context', ()):
-            if entry == name:
-                raise ValueError(f'repos.toml: repo {name!r} names itself as a context repo')
-            if entry not in tables:
-                raise ValueError(
-                    f'repos.toml: repo {name!r} names the context repo {entry!r}, which is no repo of the file'
-                )
-    urls = {name: table['url'] for name, table in tables.items()}
-    context = {name: tuple(table.get('context', ())) for name, table in tables.items()}
-    mcp_servers = {name: tuple(table.get('mcp_servers', ())) for name, table in tables.items()}
-    return urls, context, mcp_servers
-
-
-# The repos a job can target, each one's context repos and its MCP servers, loaded from repos.toml (R9, R33, R34, D29 to
-# D31); the render reads REPO_MCP_SERVERS (playbooks D43), the worker only the spec's servers (R14)
-REPO_URLS, REPO_CONTEXT, REPO_MCP_SERVERS = load_repos(
-    resources.files('shibui_runtime.factory').joinpath('repos.toml').read_text()
-)
-
-Forge = Literal['github', 'gitlab']
-# The forge of a repo, by its URL's host (playbooks D32): a new repo needs only its table in repos.toml.
-FORGES: dict[str, Forge] = {'github.com': 'github', 'gitlab.com': 'gitlab'}
-
-# A setup command that hangs would keep its job alive on heartbeats forever (D19).
-SETUP_TIMEOUT_S = 900.0
-KILL_WAIT_S = 10.0  # for the exit, or the pipes' end, after a SIGKILL to the group
-PIPE_WAIT_S = 10.0  # for the pipes' end after the exit, before the group is killed
 OUTPUT_TAIL = 2000
 
 # What Claude Code loads from every directory above its working directory (Claude Code 2.1.316, checked Nov 2 2026);
@@ -85,112 +42,10 @@ class SetupError(Exception):
     """The repo, the prompt or the environment couldn't be prepared: `failed` with reason `setup`."""
 
 
-class ForgeError(ValueError):
-    """A repo outside REPO_URLS, or one whose URL's host is no forge the factory knows (playbooks D32)."""
-
-
-def forge(repo: str) -> Forge:
-    """playbooks D32, R7: `github` or `gitlab`, from the host of the repo's URL in REPO_URLS. An unknown repo or host
-    raises ForgeError: there is no default."""
-    url = REPO_URLS.get(repo)
-    if url is None:
-        raise ForgeError(f'unknown repo {repo!r}: the worker knows {", ".join(sorted(REPO_URLS))}')
-    host = urlsplit(url).hostname
-    found = FORGES.get(host or '')
-    if found is None:
-        raise ForgeError(f'repo {repo!r} is on {host!r}, which is no forge the factory knows ({", ".join(FORGES)})')
-    return found
-
-
-@dataclass(frozen=True)
-class CmdResult:
-    returncode: int
-    stdout: str
-    stderr: str
-
-
-class Runner:
-    """Runs a setup command (git, make) in its own process group, so D19's limit ends what it started too (git's
-    remote helper, `make init`'s uv), and so does the end of a command that left a process holding its output. Tests
-    replace it."""
-
-    async def __call__(
-        self,
-        args: Sequence[str],
-        *,
-        cwd: Path | None = None,
-        env: Mapping[str, str] | None = None,
-        timeout_s: float = SETUP_TIMEOUT_S,
-    ) -> CmdResult:
-        try:
-            proc = await asyncio.create_subprocess_exec(
-                *args,
-                cwd=cwd,
-                env=dict(env) if env is not None else None,
-                stdin=asyncio.subprocess.DEVNULL,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                start_new_session=True,
-            )
-        except OSError as e:
-            return CmdResult(127, '', f'{args[0]}: {e}')
-        assert proc.stdout is not None
-        assert proc.stderr is not None
-        out, err = bytearray(), bytearray()
-
-        async def read(stream: asyncio.StreamReader, into: bytearray) -> None:
-            while chunk := await stream.read(64 * 1024):
-                into.extend(chunk)
-
-        readers = {asyncio.create_task(read(proc.stdout, out)), asyncio.create_task(read(proc.stderr, err))}
-        try:
-            return await self._wait(proc, args, readers, out, err, timeout_s)
-        except asyncio.CancelledError:
-            # R30: a cancel during the setup ends the command with what it started (D19's process group)
-            send_signal(proc, signal.SIGKILL, group=True)
-            raise
-        finally:
-            for task in readers:
-                task.cancel()
-            for task in readers:
-                with contextlib.suppress(asyncio.CancelledError):
-                    await task
-
-    @staticmethod
-    async def _wait(
-        proc: asyncio.subprocess.Process,
-        args: Sequence[str],
-        readers: set[asyncio.Task[None]],
-        out: bytearray,
-        err: bytearray,
-        timeout_s: float,
-    ) -> CmdResult:
-        # the exit, not the pipes' end (`communicate()`): a process the command left behind can hold them
-        try:
-            returncode = await asyncio.wait_for(wait_exit(proc), timeout_s)
-        except TimeoutError:
-            send_signal(proc, signal.SIGKILL, group=True)
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(wait_exit(proc), KILL_WAIT_S)
-            return CmdResult(-9, '', f'{args[0]} killed after {timeout_s:.0f} s')
-        _, open_pipes = await asyncio.wait(readers, timeout=PIPE_WAIT_S)
-        if open_pipes:
-            log.warning('%s exited and its output is still open: killing its process group', args[0])
-            send_signal(proc, signal.SIGKILL, group=True)
-            await asyncio.wait(open_pipes, timeout=KILL_WAIT_S)
-        return CmdResult(returncode, out.decode(errors='replace'), err.decode(errors='replace'))
-
-
 def describe_failure(args: Sequence[str], result: CmdResult, secrets: tuple[str, ...] = ()) -> str:
     """The command and the end of its output, the secrets redacted before the cut (R19)."""
     output = redact((result.stderr or result.stdout).strip(), secrets)
     return f'`{" ".join(args)}` exited {result.returncode}: {output[-OUTPUT_TAIL:]}'
-
-
-def credential_helper(username: str, variable: str) -> str:
-    """D32, orchestrator D28: a git credential helper that answers git's `get` with `username` and the value of the
-    environment variable `variable`. `!` runs it in a shell, so the token is in no config and no command line."""
-    return f'!f() {{ echo username={username}; echo "password=${variable}"; }}; f'
 
 
 # R4, D32: the global config's entries, in this order. The empty helper first: it clears every helper read before it,
@@ -214,10 +69,6 @@ async def configure_git(run: Runner, github_token: str, gitlab_token: str) -> No
         result = await run(args)
         if result.returncode != 0:
             raise SetupError(describe_failure(args, result, (github_token, gitlab_token)))
-
-
-def repo_dir(repo: str, work_root: Path = WORK_ROOT) -> Path:
-    return work_root / repo
 
 
 def check_no_workspace_rules(path: Path, allowed: Path | None = None) -> None:

@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 ROUTER_STUB = r"""
-import json, os, signal, sys, time
+import json, os, signal, subprocess, sys, time
 here = os.path.dirname(os.path.abspath(__file__))
 ignore_sigint = False
 
@@ -67,6 +67,12 @@ def by_rule():
     return {'action': 'ask_user', 'reason': 'not by rule', 'question': 'What now?'}
 
 ignore_sigint = bool(answer.get('ignore_sigint'))
+if answer.get('child'):  # a process the call started, in its group, holding none of its pipes; its pid in child.pid
+    child = subprocess.Popen(
+        [sys.executable, '-c', 'import time; time.sleep(30)'],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    open(os.path.join(here, 'child.pid'), 'w').write(str(child.pid))
 time.sleep(answer.get('sleep_s', 0))
 if 'stderr' in answer:
     sys.stderr.write(answer['stderr'])
@@ -113,7 +119,7 @@ class RouterStub:
 
     def answer(self, *answers: dict[str, Any]) -> None:
         """Each a `{'decision': {...}}`, or how the call goes wrong (`exit_code`, `sleep_s`, `subtype`, `raw`,
-        `no_output`, `array`), with `cost`."""
+        `no_output`, `array`, `ignore_sigint`, `child`), with `cost`."""
         self.scenario['answers'].extend(answers)
         self._save()
 

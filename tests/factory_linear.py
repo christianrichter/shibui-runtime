@@ -44,10 +44,10 @@ from uuid import uuid4
 
 import httpx
 
-from shibui_runtime.factory.api.models import DecisionDetail
-from shibui_runtime.factory.api.models import TaskDetail
-from shibui_runtime.factory.api.models import TaskSummary
-from shibui_runtime.factory.client.api import ApiClient
+from shibui_runtime.factory.api_client import ApiClient
+from shibui_runtime.factory.api_models import DecisionDetail
+from shibui_runtime.factory.api_models import TaskDetail
+from shibui_runtime.factory.api_models import TaskSummary
 from shibui_runtime.factory.linear.client import GRAPHQL_URL
 from shibui_runtime.factory.linear.client import SCOPE
 from shibui_runtime.factory.linear.client import TOKEN_URL
@@ -58,7 +58,7 @@ from shibui_runtime.factory.linear.record import LinearPromptRow
 from shibui_runtime.factory.linear.record import LinearSessionRow
 from shibui_runtime.factory.linear.record import MemoryLinearRecord
 from shibui_runtime.factory.linear.worker import Worker
-from shibui_runtime.factory.worker.repo import REPO_URLS
+from shibui_runtime.factory.repos import REPO_URLS
 from tests.factory_http import API_TOKEN
 from tests.factory_rows import T0
 from tests.factory_rows import Clock

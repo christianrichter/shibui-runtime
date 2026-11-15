@@ -1,5 +1,5 @@
 """The workspace pin (docs/specs/orchestrator.md D20, R39): shibuihq's `master`, resolved with `git ls-remote` against
-the worker's repo map's URL, with `GITHUB_TOKEN` as the credential. The token reaches git through a credential helper
+the factory's repo map's URL, with `GITHUB_TOKEN` as the credential. The token reaches git through a credential helper
 that reads it from git's environment, so it is in no command line, and it is redacted from every error (R40: the
 command gets `HOME`, `PATH` and the token, nothing else)."""
 
@@ -12,11 +12,11 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Protocol
 
-from shibui_runtime.factory.worker.config import redact
-from shibui_runtime.factory.worker.repo import REPO_URLS
-from shibui_runtime.factory.worker.repo import WORKSPACE_REPO
-from shibui_runtime.factory.worker.repo import CmdResult
-from shibui_runtime.factory.worker.repo import credential_helper
+from shibui_runtime.factory.proc import CmdResult
+from shibui_runtime.factory.redact import redact
+from shibui_runtime.factory.repos import REPO_URLS
+from shibui_runtime.factory.repos import WORKSPACE_REPO
+from shibui_runtime.factory.repos import credential_helper
 
 PIN_TIMEOUT_S = 30.0  # R39
 BRANCH = 'refs/heads/master'

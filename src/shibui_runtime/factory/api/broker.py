@@ -16,17 +16,11 @@ from pydantic import TypeAdapter
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.store import OutboxRow
 from shibui_runtime.factory.topology import declare_api_topology
-from shibui_runtime.factory.worker.broker import amqp_message
 
 log = logging.getLogger(__name__)
 
 COMMANDS: TypeAdapter[Any] = TypeAdapter(c.Command)
 CONFIRM_TIMEOUT_S = 30.0
-
-
-def events_key(task_id: UUID) -> str:
-    """contracts R4: what a follower of a task binds."""
-    return f'task.{task_id}.#'
 
 
 class AmqpApiBroker:
@@ -84,7 +78,7 @@ class AmqpApiBroker:
         assert self._commands is not None
         command = COMMANDS.validate_python(row.body)
         confirmation = await self._commands.default_exchange.publish(
-            amqp_message(command, persistent=True), routing_key=c.COMMANDS_QUEUE, timeout=CONFIRM_TIMEOUT_S
+            c.amqp_message(command, persistent=True), routing_key=c.COMMANDS_QUEUE, timeout=CONFIRM_TIMEOUT_S
         )
         if not isinstance(confirmation, aiormq.spec.Basic.Ack):
             raise RuntimeError(f'the broker answered {confirmation!r}')
@@ -92,12 +86,12 @@ class AmqpApiBroker:
     async def bind(self, task_id: UUID) -> None:
         assert self._queue is not None
         assert self._exchange is not None
-        await self._queue.bind(self._exchange, routing_key=events_key(task_id))
+        await self._queue.bind(self._exchange, routing_key=c.events_key(task_id))
 
     async def unbind(self, task_id: UUID) -> None:
         assert self._queue is not None
         assert self._exchange is not None
-        await self._queue.unbind(self._exchange, routing_key=events_key(task_id))
+        await self._queue.unbind(self._exchange, routing_key=c.events_key(task_id))
 
     async def close(self) -> None:
         await self.connection.close()

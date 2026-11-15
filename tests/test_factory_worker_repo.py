@@ -15,19 +15,21 @@ from typing import Any
 import pytest
 
 from shibui_runtime.factory import contracts as c
+from shibui_runtime.factory import proc as proc_module
+from shibui_runtime.factory import repos
 from shibui_runtime.factory.orchestrator.workspace import CREDENTIAL_HELPER
+from shibui_runtime.factory.proc import CmdResult
+from shibui_runtime.factory.proc import Runner
+from shibui_runtime.factory.repos import REPO_CONTEXT
+from shibui_runtime.factory.repos import REPO_MCP_SERVERS
+from shibui_runtime.factory.repos import REPO_URLS
+from shibui_runtime.factory.repos import credential_helper
+from shibui_runtime.factory.repos import forge
 from shibui_runtime.factory.worker import repo as repo_module
-from shibui_runtime.factory.worker.repo import REPO_CONTEXT
-from shibui_runtime.factory.worker.repo import REPO_MCP_SERVERS
-from shibui_runtime.factory.worker.repo import REPO_URLS
-from shibui_runtime.factory.worker.repo import CmdResult
-from shibui_runtime.factory.worker.repo import Runner
 from shibui_runtime.factory.worker.repo import SetupError
 from shibui_runtime.factory.worker.repo import check_no_workspace_rules
 from shibui_runtime.factory.worker.repo import configure_git
-from shibui_runtime.factory.worker.repo import credential_helper
 from shibui_runtime.factory.worker.repo import describe_failure
-from shibui_runtime.factory.worker.repo import forge
 from shibui_runtime.factory.worker.repo import prepare_repo
 from shibui_runtime.factory.worker.repo import resolve_ref
 from tests.factory_fakes import COMMIT
@@ -199,7 +201,7 @@ url = "https://gitlab.com/x/b.git"
 
 def test_the_loader_reads_the_context_lists() -> None:
     """R33, D30: a table with `context` and one without; R34: `()` for a table without `mcp_servers`."""
-    assert repo_module.load_repos(TWO_REPOS.format(entry='b')) == (
+    assert repos.load_repos(TWO_REPOS.format(entry='b')) == (
         {'a': 'https://gitlab.com/x/a.git', 'b': 'https://gitlab.com/x/b.git'},
         {'a': ('b',), 'b': ()},
         {'a': (), 'b': ()},
@@ -209,7 +211,7 @@ def test_the_loader_reads_the_context_lists() -> None:
 def test_the_loader_reads_the_mcp_server_lists() -> None:
     """R34, D31: a table's `mcp_servers` in its order, unchecked against the catalog."""
     text = TWO_REPOS.format(entry='b') + 'mcp_servers = ["one", "two"]\n'
-    assert repo_module.load_repos(text)[2] == {'a': (), 'b': ('one', 'two')}
+    assert repos.load_repos(text)[2] == {'a': (), 'b': ('one', 'two')}
 
 
 def test_the_mcp_server_lists_are_those_decided() -> None:
@@ -247,13 +249,13 @@ def test_every_mcp_server_of_repos_toml_is_in_the_catalog() -> None:
 def test_a_context_entry_that_is_no_other_repo_fails(entry: str, error: str) -> None:
     """R33, D30: an unknown name and the repo itself."""
     with pytest.raises(ValueError, match=error):
-        repo_module.load_repos(TWO_REPOS.format(entry=entry))
+        repos.load_repos(TWO_REPOS.format(entry=entry))
 
 
 def test_every_repo_has_a_contracts_name_and_a_forge() -> None:
     """R9, D29; playbooks D32: each name is one the contracts take as a repo, and each URL's host is in FORGES."""
     for name in REPO_URLS:
-        assert c._NAME.fullmatch(name), name
+        assert c.NAME_PATTERN.fullmatch(name), name
         assert forge(name) in ('github', 'gitlab'), name
 
 
@@ -485,7 +487,7 @@ async def test_a_command_that_exits_while_its_child_holds_the_output(
 ) -> None:
     """D19: the command's exit counts, not the end of its pipes; what it left holding them is killed with the group
     after PIPE_WAIT_S."""
-    monkeypatch.setattr(repo_module, 'PIPE_WAIT_S', 0.5)
+    monkeypatch.setattr(proc_module, 'PIPE_WAIT_S', 0.5)
     pid_file = tmp_path / 'child.pid'
     started = time.monotonic()
     try:
@@ -493,6 +495,29 @@ async def test_a_command_that_exits_while_its_child_holds_the_output(
         assert time.monotonic() - started < 5
         assert (result.returncode, result.stdout) == (0, 'done\n')
         assert ended(int(pid_file.read_text()))
+    finally:
+        kill_if_alive(pid_file)
+
+
+async def test_after_the_groups_kill_the_runner_reads_the_pipes_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D19: a process outside the command's group writes to its output after the group's kill and keeps it open."""
+    monkeypatch.setattr(proc_module, 'PIPE_WAIT_S', 0.2)
+    monkeypatch.setattr(proc_module, 'KILL_WAIT_S', 1.0)
+    pid_file = tmp_path / 'child.pid'
+    child = 'import time; time.sleep(0.6); print("late", flush=True); time.sleep(30)'
+    script = (
+        'import subprocess, sys\n'
+        f'child = subprocess.Popen([sys.executable, "-c", {child!r}], start_new_session=True)\n'
+        f'open({str(pid_file)!r}, "w").write(str(child.pid))\n'
+        'print("done", flush=True)\n'
+    )
+    started = time.monotonic()
+    try:
+        result = await Runner()([sys.executable, '-c', script], timeout_s=20)
+        assert time.monotonic() - started < 5
+        assert (result.returncode, result.stdout) == (0, 'done\nlate\n')
     finally:
         kill_if_alive(pid_file)
 

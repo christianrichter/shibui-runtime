@@ -98,6 +98,13 @@ def test_invalid_job_specs(overrides: dict) -> None:
         c.ClaudeJob.model_validate(job(**overrides))
 
 
+def test_the_time_limit_is_at_most_three_hours() -> None:
+    """api D7."""
+    assert c.Limits(timeout_s=10_800).timeout_s == 10_800
+    with pytest.raises(ValidationError):
+        c.Limits(timeout_s=10_801)
+
+
 def test_prompt_key_instead_of_prompt() -> None:
     spec = c.ClaudeJob.model_validate(job(prompt=None, prompt_key='artifacts/t/j/prompt.md'))
     assert spec.prompt is None

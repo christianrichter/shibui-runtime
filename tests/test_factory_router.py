@@ -54,6 +54,8 @@ from shibui_runtime.factory.router.input import serialize
 from shibui_runtime.factory.router.input import shrink
 from shibui_runtime.factory.router.input import stint_jobs
 from shibui_runtime.factory.router.input import with_broken
+from tests.factory_fakes import ended
+from tests.factory_fakes import kill_if_alive
 from tests.factory_router import RouterStub
 from tests.factory_rows import Clock
 from tests.factory_rows import job_row
@@ -562,6 +564,19 @@ async def test_a_call_past_its_time_is_stopped(stub: RouterStub) -> None:
     assert result.failure == 'stopped after 1 s'
     assert stub.signals() == ['INT', 'INT']
     assert 3 <= took < 8  # the SIGKILL only after the grace
+
+
+async def test_the_sigkill_after_the_grace_ends_what_the_call_started(stub: RouterStub) -> None:
+    """R32: a call that ignores its SIGINT is killed with its process group, so a process it started ends too, even
+    one that holds none of its pipes."""
+    stub.answer({'sleep_s': 30, 'ignore_sigint': True, 'child': True, 'decision': {'action': 'fail', 'reason': 'r'}})
+    pid_file = stub.dir / 'child.pid'
+    try:
+        result = await call_of(stub, timeout_s=1, stop_grace_s=1)('p', 'm')
+        assert result.failure == 'stopped after 1 s'
+        assert ended(int(pid_file.read_text()))
+    finally:
+        kill_if_alive(pid_file)
 
 
 async def test_a_call_that_cannot_start_is_a_failed_call(stub: RouterStub, tmp_path: Path) -> None:

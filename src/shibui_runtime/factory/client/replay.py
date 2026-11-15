@@ -22,7 +22,7 @@ from typing import Any
 from typing import TextIO
 from uuid import UUID
 
-from shibui_runtime.factory.client.api import ApiClient
+from shibui_runtime.factory.api_client import ApiClient
 from shibui_runtime.factory.client.checkout import CHECKOUT
 from shibui_runtime.factory.envfile import EnvFileError
 from shibui_runtime.factory.envfile import read_env_file

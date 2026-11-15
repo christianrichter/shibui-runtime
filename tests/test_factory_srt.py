@@ -17,13 +17,13 @@ from uuid import uuid4
 import httpx
 import pytest
 
+from shibui_runtime.factory import api_client as client_api
 from shibui_runtime.factory import contracts as c
-from shibui_runtime.factory.client import api as client_api
+from shibui_runtime.factory.api_client import ApiClient
+from shibui_runtime.factory.api_client import ApiError
+from shibui_runtime.factory.api_client import ApiMayHaveLandedError
+from shibui_runtime.factory.api_client import ApiUnavailableError
 from shibui_runtime.factory.client import cli
-from shibui_runtime.factory.client.api import ApiClient
-from shibui_runtime.factory.client.api import ApiError
-from shibui_runtime.factory.client.api import ApiMayHaveLandedError
-from shibui_runtime.factory.client.api import ApiUnavailableError
 from tests.factory_http import API_TOKEN
 from tests.factory_http import SilentStream
 from tests.factory_http import serve
@@ -559,7 +559,7 @@ async def test_session_pull_needs_a_bucket(fake: FakeApi, monkeypatch: pytest.Mo
 
 
 async def test_session_pull(fake: FakeApi, monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
-    from shibui_runtime.factory.worker import storage
+    from shibui_runtime.factory import storage
     from tests.factory_fakes import FakeS3
 
     s3 = FakeS3({c.session_key(SESSION): b'{"type":"user"}\n'})
@@ -588,7 +588,7 @@ async def failed_pull(
 ) -> tuple[int, str]:
     """clients D11: `session pull` with the client factory answering `s3` or raising `error`; its failure is one `srt:`
     line on stderr, no traceback, nothing on stdout (D7)."""
-    from shibui_runtime.factory.worker import storage
+    from shibui_runtime.factory import storage
 
     def client(region: str, profile: str | None = None) -> Any:
         if error is not None:
@@ -1485,7 +1485,7 @@ async def test_without_a_token_each_api_command_exits_2_before_any_request(
 
 async def test_session_pull_needs_no_token(fake: FakeApi, monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
     """A7, R13: `srt session pull` doesn't call the API, so it runs without the token."""
-    from shibui_runtime.factory.worker import storage
+    from shibui_runtime.factory import storage
     from tests.factory_fakes import FakeS3
 
     s3 = FakeS3({c.session_key(SESSION): b'{"type":"user"}\n'})

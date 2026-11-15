@@ -22,8 +22,8 @@ import aiormq
 from pydantic import BaseModel
 
 from shibui_runtime.factory import contracts as c
+from shibui_runtime.factory.redact import redact
 from shibui_runtime.factory.topology import find_worker_topology
-from shibui_runtime.factory.worker.config import redact
 
 log = logging.getLogger(__name__)
 
@@ -72,19 +72,6 @@ class Broker(Protocol):
 
 def now() -> datetime:
     return datetime.now(UTC)
-
-
-def amqp_message(message: BaseModel, *, persistent: bool, user_id: str | None = None) -> aio_pika.Message:
-    """Contracts R6 and R7: JSON in UTF-8 with the properties of `amqp_properties()`; `user_id` for contracts R4a."""
-    props = c.amqp_properties(message)
-    return aio_pika.Message(
-        body=message.model_dump_json().encode(),
-        content_type=props['content_type'],
-        type=props.get('type'),
-        message_id=props.get('message_id'),
-        user_id=user_id,
-        delivery_mode=aio_pika.DeliveryMode.PERSISTENT if persistent else aio_pika.DeliveryMode.NOT_PERSISTENT,
-    )
 
 
 class _AmqpDelivery:
@@ -140,7 +127,7 @@ class AmqpBroker:
     async def _publish_once(self, message: BaseModel, timeout_s: float) -> None:
         assert self._results is not None
         confirmation = await self._results.publish(
-            amqp_message(message, persistent=True), routing_key='', timeout=timeout_s
+            c.amqp_message(message, persistent=True), routing_key='', timeout=timeout_s
         )
         if not isinstance(confirmation, aiormq.spec.Basic.Ack):
             raise PublishFailedError(f'the broker answered {confirmation!r}')
@@ -165,7 +152,7 @@ class AmqpBroker:
         assert self._events is not None
         try:
             await self._events.publish(
-                amqp_message(event, persistent=False),
+                c.amqp_message(event, persistent=False),
                 routing_key=routing_key,
                 mandatory=False,
                 timeout=EVENT_PUBLISH_TIMEOUT_S,

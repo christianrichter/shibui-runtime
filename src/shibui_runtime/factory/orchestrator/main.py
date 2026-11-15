@@ -30,13 +30,12 @@ from shibui_runtime.factory.orchestrator.workspace import pin_master
 from shibui_runtime.factory.playbooks import PLAYBOOKS_DIR
 from shibui_runtime.factory.playbooks import PlaybookError
 from shibui_runtime.factory.playbooks import load_playbooks
+from shibui_runtime.factory.proc import Runner
 from shibui_runtime.factory.router.call import TIMEOUT_S
 from shibui_runtime.factory.router.call import RouterCall
 from shibui_runtime.factory.router.call import claude_version
 from shibui_runtime.factory.topology import declare_durable_queue
 from shibui_runtime.factory.topology import declare_orchestrator_topology
-from shibui_runtime.factory.worker.broker import amqp_message
-from shibui_runtime.factory.worker.repo import Runner
 
 log = logging.getLogger(__name__)
 
@@ -133,7 +132,7 @@ class AmqpPublisher:
     async def publish_job(self, job: c.ClaudeJob) -> None:
         assert self._jobs is not None
         confirmation = await self._jobs.default_exchange.publish(
-            amqp_message(job, persistent=True), routing_key=c.jobs_queue(job.pool), timeout=JOB_CONFIRM_TIMEOUT_S
+            c.amqp_message(job, persistent=True), routing_key=c.jobs_queue(job.pool), timeout=JOB_CONFIRM_TIMEOUT_S
         )
         if not isinstance(confirmation, aiormq.spec.Basic.Ack):
             raise RuntimeError(f'the broker answered {confirmation!r}')
@@ -143,7 +142,7 @@ class AmqpPublisher:
         try:
             # not mandatory: an event nobody follows is dropped, not returned
             await self._events.publish(
-                amqp_message(event, persistent=False, user_id=c.ORCHESTRATOR_USER),
+                c.amqp_message(event, persistent=False, user_id=c.ORCHESTRATOR_USER),
                 routing_key=routing_key,
                 mandatory=False,
                 timeout=EVENT_PUBLISH_TIMEOUT_S,
