@@ -324,8 +324,18 @@ class TextDelta(_JobEvent):
 class ToolUse(_JobEvent):
     kind: Literal['tool_use'] = 'tool_use'
     name: str
-    # contracts R18: the cut the worker makes (worker/stream.py's TOOL_INPUT_PREVIEW)
+    # contracts R18: the cut the worker makes after its redaction (worker/broker.py's PREVIEW_CHARS)
     input_preview: str = Field(max_length=2000, description="The tool's input as JSON, cut at 2,000 characters.")
+
+
+class ToolResult(_JobEvent):
+    """What a tool returned (contracts D13): the text of a `tool_result` block, its tool's name and its error flag."""
+
+    kind: Literal['tool_result'] = 'tool_result'
+    name: str = Field(description="The tool's name, from its tool use; `?` for a tool use the worker never saw.")
+    is_error: bool
+    # contracts R18: the cut the worker makes after its redaction (worker/broker.py's PREVIEW_CHARS)
+    preview: str = Field(max_length=2000, description="The tool's result as text, cut at 2,000 characters.")
 
 
 class ResultDelta(_JobEvent):
@@ -359,7 +369,7 @@ class TaskStatus(_Event):
 
 
 Event = Annotated[
-    ThinkingDelta | TextDelta | ToolUse | ResultDelta | JobStatus | TaskStatus,
+    ThinkingDelta | TextDelta | ToolUse | ToolResult | ResultDelta | JobStatus | TaskStatus,
     Field(discriminator='kind'),
 ]
 

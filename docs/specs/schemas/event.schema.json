@@ -328,6 +328,77 @@
       "title": "ThinkingDelta",
       "type": "object"
     },
+    "ToolResult": {
+      "description": "What a tool returned (contracts D13): the text of a `tool_result` block, its tool's name and its error flag.",
+      "properties": {
+        "attempt": {
+          "minimum": 1,
+          "title": "Attempt",
+          "type": "integer"
+        },
+        "is_error": {
+          "title": "Is Error",
+          "type": "boolean"
+        },
+        "job_id": {
+          "format": "uuid",
+          "title": "Job Id",
+          "type": "string"
+        },
+        "kind": {
+          "const": "tool_result",
+          "default": "tool_result",
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "description": "The tool's name, from its tool use; `?` for a tool use the worker never saw.",
+          "title": "Name",
+          "type": "string"
+        },
+        "preview": {
+          "description": "The tool's result as text, cut at 2,000 characters.",
+          "maxLength": 2000,
+          "title": "Preview",
+          "type": "string"
+        },
+        "sent_at": {
+          "format": "date-time",
+          "title": "Sent At",
+          "type": "string"
+        },
+        "seq": {
+          "description": "Starts at 0 and grows by one within its stream: a job attempt's events from its worker, or a task's status events from the orchestrator.",
+          "minimum": 0,
+          "title": "Seq",
+          "type": "integer"
+        },
+        "task_id": {
+          "format": "uuid",
+          "title": "Task Id",
+          "type": "string"
+        },
+        "version": {
+          "const": 1,
+          "default": 1,
+          "description": "Contract version; a breaking change raises it.",
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "task_id",
+        "seq",
+        "sent_at",
+        "job_id",
+        "attempt",
+        "name",
+        "is_error",
+        "preview"
+      ],
+      "title": "ToolResult",
+      "type": "object"
+    },
     "ToolUse": {
       "properties": {
         "attempt": {
@@ -401,6 +472,7 @@
       "task_status": "#/$defs/TaskStatus",
       "text": "#/$defs/TextDelta",
       "thinking": "#/$defs/ThinkingDelta",
+      "tool_result": "#/$defs/ToolResult",
       "tool_use": "#/$defs/ToolUse"
     },
     "propertyName": "kind"
@@ -414,6 +486,9 @@
     },
     {
       "$ref": "#/$defs/ToolUse"
+    },
+    {
+      "$ref": "#/$defs/ToolResult"
     },
     {
       "$ref": "#/$defs/ResultDelta"

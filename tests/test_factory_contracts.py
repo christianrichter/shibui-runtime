@@ -184,7 +184,10 @@ def test_events_by_kind() -> None:
         c.ToolUse(
             task_id=task, job_id=job_id, attempt=1, seq=2, sent_at=NOW, name='Bash', input_preview='{"command": "ls"}'
         ),
-        c.ResultDelta(task_id=task, job_id=job_id, attempt=1, seq=3, sent_at=NOW, partial_json='{"verd'),
+        c.ToolResult(
+            task_id=task, job_id=job_id, attempt=1, seq=3, sent_at=NOW, name='Bash', is_error=True, preview='exit 1'
+        ),
+        c.ResultDelta(task_id=task, job_id=job_id, attempt=1, seq=4, sent_at=NOW, partial_json='{"verd'),
         c.JobStatus(task_id=task, job_id=job_id, attempt=1, seq=0, sent_at=NOW, state='running', template='plan'),
         c.TaskStatus(task_id=task, seq=1, sent_at=NOW, state='waiting', phase='plan', question='Approve the plan?'),
     ]
@@ -198,6 +201,14 @@ def test_tool_input_preview_is_capped() -> None:
         c.ToolUse(
             task_id=uuid4(), job_id=uuid4(), attempt=1, seq=0, sent_at=NOW, name='Write', input_preview='x' * 2001
         )
+
+
+def test_tool_result_preview_is_capped() -> None:
+    """R18, D13."""
+    fields = {'task_id': uuid4(), 'job_id': uuid4(), 'attempt': 1, 'seq': 0, 'sent_at': NOW, 'name': 'Read'}
+    assert len(c.ToolResult(**fields, is_error=False, preview='x' * 2000).preview) == 2000
+    with pytest.raises(ValidationError):
+        c.ToolResult(**fields, is_error=False, preview='x' * 2001)
 
 
 def test_commands_by_type() -> None:
@@ -281,7 +292,7 @@ def test_the_worker_account_on_the_events_exchange() -> None:
     """Contracts R4, R5a: job keys to publish and status keys to bind, and nothing broader. R4a stops a status that
     gets onto the exchange another way."""
     task, job_id = uuid4(), uuid4()
-    for kind in ('thinking', 'text', 'tool_use', 'result_delta'):
+    for kind in ('thinking', 'text', 'tool_use', 'tool_result', 'result_delta'):
         assert re.search(c.WORKER_TOPIC_WRITE, c.job_event_key(task, job_id, kind)), kind
     assert not re.search(c.WORKER_TOPIC_WRITE, c.task_status_key(task))
     assert re.search(c.WORKER_TOPIC_READ, c.task_status_key(task))

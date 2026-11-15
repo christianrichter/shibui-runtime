@@ -124,15 +124,20 @@ async def test_recorded_stream_gives_events_and_result(tmp_path: Path) -> None:
     kinds = [(e.kind, getattr(e, 'text', None) or getattr(e, 'partial_json', None) or e.name) for _, e in broker.events]
     assert kinds == [
         ('tool_use', 'Read'),
+        ('tool_result', 'Read'),
         ('result_delta', '{"heading": "Specs'),
         ('result_delta', '", "code_word": "osprey-27'),
         ('result_delta', '"}'),
     ]
-    assert [e.seq for _, e in broker.events] == list(range(4))
+    assert [e.seq for _, e in broker.events] == list(range(5))
     assert {(e.attempt, e.task_id, e.job_id) for _, e in broker.events} == {(1, task, job)}
     assert [key for key, _ in broker.events] == [c.job_event_key(task, job, e.kind) for _, e in broker.events]
     tool_use = broker.events[0][1]
     assert json.loads(tool_use.input_preview) == {'file_path': '/home/richter/work/shibui/runtime/docs/specs/README.md'}
+    tool_result = broker.events[1][1]
+    read = next(json.loads(line) for line in lines if '"type":"tool_result"' in line)
+    assert (tool_result.is_error, tool_result.preview) == (False, read['message']['content'][0]['content'])
+    assert tool_result.preview.startswith('1\t# Specs\n')
 
     finished = final(broker)
     assert isinstance(finished, c.JobFinished)
@@ -442,6 +447,28 @@ async def test_stream_jsonl_is_redacted_and_keeps_its_newest_lines(
     log = s3.objects[c.artifact_key(UUID(spec['task_id']), UUID(spec['job_id']), 'stream.jsonl')].decode()
     assert log.splitlines() == kept
     assert len(final(broker).warnings) == 3  # the two non-JSON lines and the overlong one (R16)
+
+
+async def test_every_job_event_is_redacted(tmp_path: Path) -> None:
+    """D34, R19: the job's three tokens in a tool's input, its result and a text delta reach no event."""
+    spec = job_spec()
+    sid = spec['session']['session_id']
+    use = {'type': 'tool_use', 'id': 'toolu_1', 'name': 'Bash', 'input': {'command': 'echo gh-secret; env'}}
+    result = {'type': 'tool_result', 'tool_use_id': 'toolu_1', 'content': 'gh-secret\nGITLAB_TOKEN=gl-secret'}
+    text = {'type': 'content_block_delta', 'index': 0, 'delta': {'type': 'text_delta', 'text': 'oauth-secret.'}}
+    lines = [
+        init_event(sid),
+        {'type': 'assistant', 'message': {'content': [use]}, 'parent_tool_use_id': None},
+        {'type': 'user', 'message': {'role': 'user', 'content': [result]}, 'parent_tool_use_id': None},
+        {'type': 'stream_event', 'event': text, 'parent_tool_use_id': None},
+        result_event(sid),
+    ]
+    code, broker, _, _ = await run(tmp_path, spec, lines=lines)
+    assert code == EXIT_FINISHED
+    published = [event.model_dump_json() for _, event in broker.events]
+    assert [event.kind for _, event in broker.events] == ['tool_use', 'tool_result', 'text']
+    assert not any(token in body for body in published for token in ('gh-secret', 'gl-secret', 'oauth-secret'))
+    assert broker.events[1][1].preview == '***\nGITLAB_TOKEN=***'  # type: ignore[attr-defined]
 
 
 async def test_stream_jsonl_keeps_the_lines_read_before_a_crash(

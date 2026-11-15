@@ -1093,6 +1093,9 @@ def test_stream_writer_events_as_srt_follow_prints_them() -> None:
         c.ThinkingDelta(task_id=A, job_id=JOB, attempt=1, seq=0, sent_at=NOW, text='Let me look.'),
         c.TextDelta(task_id=A, job_id=JOB, attempt=1, seq=1, sent_at=NOW, text='Found it'),
         c.ToolUse(task_id=A, job_id=JOB, attempt=1, seq=2, sent_at=NOW, name='Read', input_preview='{"file": "a"}'),
+        c.ToolResult(
+            task_id=A, job_id=JOB, attempt=1, seq=3, sent_at=NOW, name='Read', is_error=False, preview='1\tx\n'
+        ),
         c.ResultDelta(task_id=A, job_id=JOB, attempt=1, seq=3, sent_at=NOW, partial_json='{"answer": '),
         c.ResultDelta(task_id=A, job_id=JOB, attempt=1, seq=4, sent_at=NOW, partial_json='"x"}'),
         c.JobStatus(task_id=A, job_id=JOB, attempt=1, seq=3, sent_at=NOW, state='finished'),
@@ -1103,10 +1106,25 @@ def test_stream_writer_events_as_srt_follow_prints_them() -> None:
         '[thinking] Let me look.',
         '[text] Found it',
         '[tool_use #2] Read {"file": "a"}',
+        '[tool_result #3] Read 1\tx',
         '[result_delta] {"answer": "x"}',
         '[job_status #3] job dddddddd attempt 1: finished',
         '[task_status #4] waiting: Which branch?',
     ]
+
+
+@pytest.mark.parametrize(('is_error', 'style'), [(False, 'dim'), (True, 'red')])
+def test_stream_writer_writes_a_tool_result_dim_or_red(is_error: bool, style: str) -> None:
+    """Clients D16, R5."""
+    log = LogStub()
+    preview = 'a\nb\n' + 'x' * 400
+    StreamWriter(log).event(
+        c.ToolResult(
+            task_id=A, job_id=JOB, attempt=1, seq=7, sent_at=NOW, name='Bash', is_error=is_error, preview=preview
+        )
+    )
+    assert log.text().splitlines() == ['[tool_result #7] Bash a\\nb\\n' + 'x' * 296]
+    assert log.lines[0].style == style
 
 
 def test_stream_writer_state_is_the_summary() -> None:

@@ -25,6 +25,7 @@ from shibui_runtime.factory.worker.broker import PublishFailedError
 from shibui_runtime.factory.worker.broker import amqp_message
 from shibui_runtime.factory.worker.broker import heartbeat_factory
 from shibui_runtime.factory.worker.broker import job_ids
+from tests.factory_fakes import LONG_TOKEN
 from tests.factory_fakes import NOW
 from tests.factory_fakes import FakeBroker
 from tests.factory_fakes import make_job
@@ -74,7 +75,7 @@ async def test_heartbeats_stop() -> None:
 async def test_events_count_seq_from_zero_and_carry_the_attempt() -> None:
     job = make_job(attempt=2)
     broker = FakeBroker()
-    sink = EventSink(broker, job)
+    sink = EventSink(broker, job, ())
     await sink.emit('text', {'text': 'a'})
     await sink.emit('tool_use', {'name': 'Bash', 'input_preview': '{}'})
     await sink.emit('thinking', {'text': 'b'})
@@ -289,7 +290,7 @@ async def test_a_slow_broker_does_not_hold_up_the_stream() -> None:
             await super().publish_event(event, routing_key)
 
     broker = Slow()
-    sink = EventSink(broker, make_job())
+    sink = EventSink(broker, make_job(), ())
     start = time.monotonic()
     for i in range(10):
         await sink.emit('text', {'text': str(i)})
@@ -301,9 +302,75 @@ async def test_a_slow_broker_does_not_hold_up_the_stream() -> None:
 async def test_a_full_queue_drops_events_and_leaves_a_gap(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(EventSink, 'QUEUE_SIZE', 2)
     broker = FakeBroker()
-    sink = EventSink(broker, make_job())
+    sink = EventSink(broker, make_job(), ())
     for i in range(4):
         await sink.emit('text', {'text': str(i)})
     await sink.close()
     assert sink.dropped == 2
     assert [e.seq for _, e in broker.events] == [0, 1]
+
+
+# --- every event redacted, then the tool previews cut (worker D34, contracts R18) ---
+
+SECRETS = ('gh-secret', LONG_TOKEN)
+
+
+async def emitted(*events: tuple[str, dict[str, Any]]) -> list[BaseModel]:
+    broker = FakeBroker()
+    sink = EventSink(broker, make_job(), SECRETS)
+    for kind, fields in events:
+        await sink.emit(kind, fields)
+    await sink.close()
+    return [event for _, event in broker.events]
+
+
+async def test_every_kind_is_redacted() -> None:
+    """Worker D34, R19."""
+    events = await emitted(
+        ('text', {'text': 'a gh-secret b'}),
+        ('thinking', {'text': f'{LONG_TOKEN}!'}),
+        ('tool_use', {'name': 'mcp__gh-secret', 'input_preview': f'{{"command": "echo {LONG_TOKEN}"}}'}),
+        ('result_delta', {'partial_json': '{"token": "gh-secret'}),
+        ('tool_result', {'name': 'Bash', 'is_error': False, 'preview': f'GITHUB_TOKEN=gh-secret\nX={LONG_TOKEN}'}),
+    )
+    assert [
+        event.model_dump(include={'text', 'name', 'input_preview', 'partial_json', 'preview'}) for event in events
+    ] == [
+        {'text': 'a *** b'},
+        {'text': '***!'},
+        {'name': 'mcp__***', 'input_preview': '{"command": "echo ***"}'},
+        {'partial_json': '{"token": "***'},
+        {'name': 'Bash', 'preview': 'GITHUB_TOKEN=***\nX=***'},
+    ]
+    assert not any(secret in event.model_dump_json() for event in events for secret in SECRETS)
+
+
+async def test_a_secret_across_the_cut_is_redacted_whole() -> None:
+    """Worker D34, contracts R18: the token starts at character 1,990, within its length of the cut, so a cut before
+    the redaction would keep its first 10 characters."""
+    text = 'x' * 1990 + LONG_TOKEN + 'y' * 100
+    use, result = await emitted(
+        ('tool_use', {'name': 'Write', 'input_preview': text}),
+        ('tool_result', {'name': 'Read', 'is_error': False, 'preview': text}),
+    )
+    for preview in (use.input_preview, result.preview):  # type: ignore[attr-defined]
+        assert preview == 'x' * 1990 + '***' + 'y' * 7
+        assert LONG_TOKEN[:5] not in preview
+
+
+async def test_tool_previews_are_cut_at_2000_characters() -> None:
+    """Contracts R18."""
+    text = '{"content": "' + 'ü' * 5000 + '"}'
+    use, result = await emitted(
+        ('tool_use', {'name': 'Write', 'input_preview': text}),
+        ('tool_result', {'name': 'Read', 'is_error': True, 'preview': text}),
+    )
+    assert use.input_preview == result.preview == text[:2000]  # type: ignore[attr-defined]
+    assert use.input_preview.startswith('{"content": "üü')  # type: ignore[attr-defined]
+    assert result.is_error is True  # type: ignore[attr-defined]
+
+
+async def test_a_secret_split_across_two_deltas_is_not_redacted() -> None:
+    """Worker D34, its accepted case."""
+    first, second = await emitted(('text', {'text': f'x {LONG_TOKEN[:8]}'}), ('text', {'text': f'{LONG_TOKEN[8:]} y'}))
+    assert first.text + second.text == f'x {LONG_TOKEN} y'  # type: ignore[attr-defined]

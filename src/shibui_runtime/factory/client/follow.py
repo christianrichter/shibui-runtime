@@ -69,6 +69,11 @@ class Tracker:
         return True, None
 
 
+def tool_result_line(event: c.ToolResult) -> str:
+    """D16: one line, the result's first 300 characters with their line breaks shown as `\\n`."""
+    return f'[tool_result #{event.seq}] {event.name} ' + '\\n'.join(event.preview[:300].splitlines())
+
+
 def state_lines(state: dict[str, Any]) -> list[str]:
     """A `state` (the timeline, api R8) as a short summary."""
     lines = [
@@ -121,6 +126,8 @@ class Printer:
             self._delta(event.kind, event.partial_json)
         elif isinstance(event, c.ToolUse):
             self.line(f'[tool_use #{event.seq}] {event.name} {event.input_preview[:300]}')
+        elif isinstance(event, c.ToolResult):
+            self.line(tool_result_line(event))
         elif isinstance(event, c.JobStatus):
             self.line(f'[job_status #{event.seq}] job {short(event.job_id)} attempt {event.attempt}: {event.state}')
         elif isinstance(event, c.TaskStatus):
