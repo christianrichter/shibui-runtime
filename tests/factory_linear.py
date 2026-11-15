@@ -1,4 +1,4 @@
-"""A fake Linear on httpx's mock transport (linear A5, decision 14), a fake API (the Linear service's tests), the
+"""A fake Linear on httpx's mock transport (linear A5, R25), a fake API (the Linear service's tests), the
 webhook's deliveries, and rows of the Linear adapter's record (A9).
 
 `FakeLinear.handler` serves both of Linear's URLs: the token request, checked for its form fields and its Basic auth,

@@ -23,35 +23,9 @@ on an empty record; nothing moved from tp2. Linear's webhook points at x500.
 
 ## The cluster as found
 
-Read-only, Nov 9 2026 (`kubectl --context microk8s`, `ssh x500`); the requirements below rest on these facts, which a
-job can't look up. gamble-infra's `X500.md` is x500's runbook (its notes on gamble2sql's k8s deployment predate that
-deployment's removal on Nov 5 2026).
+x500's cluster as it was read on Nov 9 2026, which the requirements below rest on and a job can't look up, is in
+HISTORY.md (k8s); gamble-infra's `X500.md` is x500's runbook.
 
-- microk8s v1.36.2 with containerd 2.2.3 in three LXD VMs on x500 (AMD 5700G, 8 cores and 16 threads, 64 GB): `master`,
-  `worker1`, `worker2`, each 4 vCPUs, 6 GiB (about 5.95 GB allocatable) and a 78 GiB disk, none tainted. In use: master
-  1.2 GB (most system pods), the workers about 0.5 GB each; CPU near idle.
-- **The network plugin is flannel** (`args/cni-network/flannel.conflist`, the service `microk8s.daemon-flanneld`
-  active, the `ha-cluster` add-on disabled). Flannel enforces no NetworkPolicy: the API server stores one, and nothing
-  applies it.
-- **Authorization allows everything:** the `rbac` add-on is disabled and the API server runs with
-  `--authorization-mode=AlwaysAllow`, so any authenticated request may do anything, a pod's ServiceAccount token
-  included, and every pod of the add-ons holds such a token. A request without credentials gets 401 (checked from
-  x500's host on `/version` and on a list of Secrets). The kubelets run with `--anonymous-auth=false` and
-  `--read-only-port=0`; the datastore's port on master, 12379, gave no answer without a client certificate.
-- Storage: one StorageClass, `microk8s-hostpath` (default, `WaitForFirstConsumer`, no expansion). A volume is a
-  directory on the node where its pod first ran, and stays there.
-- Running: only infrastructure. The ingress (ingress-nginx v1.5.1, class `public`, without its admission webhook) on
-  MetalLB's one LAN address, 192.168.178.232; cert-manager; external-dns; the dashboard (login by token, no skip);
-  metrics-server; CoreDNS; Helm 3 (an add-on); and the registry `registry.matheplus.ninja` (namespace
-  `container-registry`, Service `registry:5000`, on worker1, no authentication: anyone on the LAN, or in the cluster,
-  can push and delete). No KEDA, no Tailscale operator.
-- CI pushes `stock2market/runtime:<commit>` of every branch and of master to that registry, 30 to 40 a day, and pulls
-  its own builder image from it by tag (`discoemail/disco-builder:0.0.13`). x500's weekly cleanup keeps each repo's 20
-  newest tags and every tag a cluster pod or workload names as `<repo>:<tag>`, and deletes every other manifest by
-  digest; an image named by digest alone counts as unused.
-- Also on x500: the GitLab runner (Docker executor, 5 jobs at once), gamble's dev stack in Docker (its Postgres
-  published on `0.0.0.0:15439`), Tailscale on the host. The VMs reach the LAN on `br0` and the internet through x500's
-  NAT.
 - Every change on x500 and in its cluster needs Christian's go, each time (`X500.md`).
 
 ## Decisions
@@ -61,8 +35,7 @@ Christian's, Nov 9 2026, final:
 - **D1** The cluster's configuration doesn't change: its network plugin and its authorization stay as they are. "This
   is not an enterprise environment, it's just me on a local LAN for now." Jobs are kept from the factory by tokens,
   users and passwords, not by networks. Installing Helm charts, such as the Tailscale operator, is no such change.
-- **D2** (reversed by D30) Compose and k8s both stay, permanently, and as alike as possible. R3's table lists every
-  difference.
+- **D2** Replaced by D30 (Nov 15 2026).
 - **D3** The API is on the tailnet, with a bearer token, which `srt`, the TUI and the Linear adapter send. The adapter
   answers Linear's webhook, whose deliveries carry Linear's signature, and it also calls the API, as `srt` does, to
   start tasks and pass replies, approvals and stops. A call from inside the cluster proves nothing, since a job's pod
@@ -76,9 +49,8 @@ Christian's, Nov 9 2026, final:
   Jobs unless its rollout is `gradual`.
 - **D6** The Tailscale Kubernetes operator: a Funnel Ingress for `/hooks/linear` only, and a tailnet Ingress for the
   API. Nothing on x500's host and no port on the LAN.
-- **D7** A worker's memory: 1 GiB requested, a 2 GiB limit, so that a repo's parallel test suite has room. Measured on
-  Nov 9 2026 on GAM-239's task, every 2 seconds: peaks of 654 MiB (implement, with `make check`), 541 (fix), 402
-  (review), 243 (report), and about 1.3 cores; every target repo's pytest runs in one process today.
+- **D7** A worker's memory: 1 GiB requested, a 2 GiB limit, so that a repo's parallel test suite has room
+  (HISTORY.md).
 
 Proposed with this spec:
 
@@ -94,20 +66,15 @@ Proposed with this spec:
   - a `deploy-k8s` job runs `make -C k8s apply env=x500` after each master pipeline's `upload`, always, a merge that
     brings a migration included: the services apply it at their start ([store](store.md) R4), with no dump taken first.
     The pipeline's structure is gamble's and gamble2sql's, with a `deploy` stage and the `.common` template that writes
-    the kubeconfig, as gamble2sql's `deploy-k8s` had it. `K8S_CONFIG` was set before M5, as the GitLab group's
-    variable (R5), so every master pipeline has deployed since the job was added (Nov 11 2026), before the first deploy
-    (Christian, Nov 11 2026: the variable stays, and so does the deploy of every merge). Those deploys applied the
-    manifests, and the pods wait for the Secrets, which R14 makes only once tp2's factory is stopped: so no pipeline
-    starts x500's factory beside tp2's, and each master pipeline's `deploy-k8s` fails at its rollout wait until the
-    first deploy is done. One deploy runs at a time, and an older pipeline's never follows a newer one's by itself
+    the kubeconfig, as gamble2sql's `deploy-k8s` had it (Christian, Nov 11 2026: the variable stays, and so does the
+    deploy of every merge). One deploy runs at a time, and an older pipeline's never follows a newer one's by itself
     (R5). A deploy that fails, or whose pods don't become ready, fails its job, and so its pipeline, which is how it
     shows (R11);
   - the same `make -C k8s apply` by hand, from tp2, serves the first deploy's step 4 (R14), a redeploy, and going back
     to an earlier commit; a retry of an earlier pipeline's `deploy-k8s`, which GitLab runs as a rollback (R5), goes back
-    too (found in I9, with the project's setting "Allow job retries for rollback deployments" already on, and kept:
-    Christian, Nov 11 2026); neither crosses a migration: a component refuses to start when the record holds a migration
-    its code doesn't know ([store](store.md) R3), and no dump was taken before it, so past a migration the way is
-    forward, a new merge.
+    too (kept: Christian, Nov 11 2026); neither crosses a migration: a component refuses to start when the record holds
+    a migration its code doesn't know ([store](store.md) R3), and no dump was taken before it, so past a migration the
+    way is forward, a new merge.
 
   The control plane restarts on every merge, and running jobs finish on their image (R12). A merge that changes the
   pinned Claude Code version deploys too: a running task whose next job resumes a session the earlier version wrote may
@@ -125,7 +92,7 @@ Proposed with this spec:
   so its node is named rather than left to the first scheduling; worker1 holds the registry, master most system pods.
 - **D14** x500 has its own S3 bucket and IAM user, as [worker](worker.md) R27 and R28 ask of every environment:
   `shibui-factory-x500` and `shibui-factory-worker-x500`, with R27's settings and R28's policy on that bucket only, as
-  one inline policy, `factory-s3`, as the development user has it (checked Nov 10 2026) (Christian, Nov 10 2026).
+  one inline policy, `factory-s3`, as the development user has it (Christian, Nov 10 2026; HISTORY.md).
   Christian makes both by hand ([worker](worker.md) D17, R29), from the commands that made the development ones, which
   the host keeps in `local_state/factory-design/AWS_SETUP.md` and the repo doesn't. A user and not a role: a role needs
   something to assume it with, and x500 has no instance profile or federation; reaching one would take a stored key
@@ -153,13 +120,11 @@ Proposed with this spec:
   client, the tailnet policy's tags, Funnel and access rule), and `docs/RUNTIME.md` holds the factory's setup on x500
   (the bucket's variables, the Secrets, `K8S_CONFIG`, the first deploy, Linear's webhook) and points to that component;
   gamble-infra's `X500.md` points to both. The cluster itself, its VMs and add-ons, stays as it was set up from
-  k8sdev, the private repository `christianrichter/k8sdev` that made x500's cluster (D1). The
-  MRs that build this spec bring CLAUDE.md, RUNTIME.md and OVERVIEW.md up to date; the drawing
+  k8sdev, the private repository `christianrichter/k8sdev` that made x500's cluster (D1). The drawing
   (`docs/factory-architecture.excalidraw` and its SVG, which still say KEDA) is changed by hand.
 - **D21** Linear's webhook is pointed at x500 only once x500 answers on R7's name, after tp2's factory has stopped
   (R14); nobody writes in Linear's agent sessions in between, so no delivery is due, none fails, and Linear has no
-  failing webhook to disable. That settles the setup order left from M4, and whether Linear can save a webhook disabled
-  no longer matters.
+  failing webhook to disable.
 - **D22** GAM-208 (M6): gamble's dev data (the EDGAR database, the parsed Parquet) stays outside the VMs, on x500's own
   NVMe (its Docker Postgres or a successor) or on 5950x, and jobs reach it over the network (DESIGN.md "Deployment":
   "a network service or an S3 object, never a mounted directory"), as a job's pod reaches x500's host already (R17).
@@ -352,7 +317,7 @@ Christian's, Nov 15 2026 (GAM-294):
   ([orchestrator](orchestrator.md) R40) and `srt`'s `docker/.env` ([clients](clients.md) D14, R12), takes quotes,
   `export`, white space at either end and a comment after the value (a `#` after white space) away, and a shell that
   sources `docker/.env` (`docs/RUNTIME.md`'s commands) expands a `$`. So that a line means the same to each, the target
-  first checks that each file holds only `NAME=value` lines, blank lines and whole-line comments, with no quote around a
+  first checks that each file holds only `NAME=value` lines, blank lines and whole-line comments, with no quote in a
   value, no `export`, no `#` (any `#`, the simpler rule, though one that follows no white space is read alike), no `$`
   and no white space at either end of a value, and refuses otherwise, naming the file and the line's number, never its
   text. It applies each Secret with `kubectl apply --server-side` (a client-side apply would copy the values into the
@@ -455,8 +420,7 @@ Christian's, Nov 15 2026 (GAM-294):
   1. Before: R13; x500's bucket and IAM user made (D14), their three variables in `.env.x500`;
      `FACTORY_POSTGRES_PASSWORD` and `FACTORY_API_TOKEN` in `docker/.env` (`docs/RUNTIME.md`); the image of master's
      head in the registry (R5). No Secrets yet.
-  2. On Nov 11 2026, tp2's factory was stopped and its Funnel turned off for `/hooks/linear`. From here to step 6's
-     mention, nobody writes in Linear's agent sessions (D21).
+  2. From here to step 6's mention, nobody writes in Linear's agent sessions (D21).
   3. `make -C k8s secrets env=x500`, only now: the Secrets start the applied workloads on their empty volumes, `linear`
      among them, which mustn't run beside tp2's. The migrations make the tables ([store](store.md) R4), and the
      adapter records its first start ([linear](linear.md) R37), so no prompt written before it counts
@@ -533,56 +497,14 @@ Christian's, Nov 15 2026 (GAM-294):
 
 ## Open checks
 
-All answered on Nov 11 2026, in the integration runs on x500, which the description of the MR that marks M5 built
-records.
-
-- **O1** Whether a request to R7's `/hooks/linear` reaches the adapter as `/hooks/linear`: an unsigned delivery gets
-  the adapter's 401, not its 404. And what `/`, `/health` and `/hooks` answer from outside, and whether `tls.hosts`
-  gives the names R7 says. **Answered (I1, I5):** the names are R7's, with no suffix. From outside through Funnel, an
-  unsigned and a forged delivery get the adapter's 401, `GET /hooks/linear` its 405 and `/hooks/linear/x` its 404;
-  the proxy itself answers "404 page not found" to `/`, `/hooks`, `/hooks/`, `/hooks/linearx`, `/health`, `/tasks`,
-  `/docs` and `/hooks/linear/../health`, which never reach the adapter (`Prefix` matches whole path segments). R7 says
-  so.
-- **O7** Whether CI's pushes are a single manifest, Docker v2 or OCI (Docker 29 on x500), or an index: x500's cleanup
-  keeps only the manifest a kept tag points to, so an index's untagged children would be deleted and pulls would fail.
-  **Answered (I1):** a single Docker v2 manifest (`application/vnd.docker.distribution.manifest.v2+json`). R5
-  stands.
-- **O8** Whether a deploy that mends a crashing singleton replaces its pod by itself (`Parallel`, k8s 1.36, D23), or
-  the pod has to be deleted (R11). **Answered (I12):** by itself. The starter, crashing at each start (exit 1,
-  `CrashLoopBackOff`), had its pod replaced 2 seconds after `make -C k8s apply` set its template back, none deleted
-  by hand. R11, D23 and `docs/RUNTIME.md` say so.
-- **O2** Server-sent events through R7's tailnet Ingress: whether `srt follow` gets each event as it comes (no
-  buffering), and whether an idle stream stays open past the API's 15-second comments. Also [api](api.md) O1, which
-  waits for a client off the API's host: when tp2's network goes while it follows a task, whether the API's binding
-  goes. **Answered (I8):** each event comes as it happens, and a stream stayed open through 71 seconds without an event.
-  With tp2's tailnet down for about 70 seconds, the API kept the proxy's connection, since it never sees tp2; the
-  client's connection survived too, and its held events came in one burst about 40 seconds after the tailnet was back,
-  none lost or doubled, with no reconnect. [api](api.md) R18 and [api](api.md) D18 say what a vanished client host
-  leaves. A much longer cut wasn't tried. I8 ran before [clients](clients.md) D15, by which `srt follow` and the TUI
-  count 45 seconds without a line as a drop, and no cut was run since. By D15 a cut like I8's would end the client's
-  connection instead of keeping it, and the clients would open the stream again after the tailnet is back; how long
-  after wasn't measured. They get a new `state`, not the events held during the cut, which a new stream doesn't replay
-  ([api](api.md) R16).
-- **O3** A worker's disk: the largest clone with its `make init` (gamble's) in the pod's writable layer, on a 78 GiB
-  node disk that also holds the 2.7 GB image. **Answered (I6, I3):** gamble's clone with its `.venv` takes 739 MiB,
-  runtime's 133 MiB, by `du` in the pod; `make init` adds little to the uv cache (`~/.cache/uv` 985 MiB in gamble's job,
-  all of `~/.cache`, mostly uv's, about 980 MiB in runtime's); worker1's disk had 55 GiB free. About 0.8 GiB per gamble
-  job, an estimate (the writable layer itself wasn't read), 3.2 GiB for four: R6 sets no `ephemeral-storage`. Since Nov
-  13 2026 ([worker](worker.md) D28) the image has no uv cache, and a job's `make init` fills its own `~/.cache/uv` in
-  the pod's writable layer, so a job's disk grows by its download (gamble's 710 MB, measured on tp2); not measured in a
-  pod.
-- **O4** Whether a pod reaches the tailnet's addresses (100.64.0.0/10) through x500's NAT. **Answered (I6):** it
-  does: a job connected to the API proxy's tailnet address on 443, and tp2's tailnet address refused its port 22, so
-  the packets got there. R17 says so.
-- **O5** The operator may provision a name's certificate on its first connection, which can be slow or time out
-  (Tailscale's limitations for the operator): how long R14 step 5's first probe takes to get its 401, before Linear's
-  first delivery. **Answered (I1):** the hook's name answered its first connection quickly, its certificate likely
-  fetched when its proxy started, and the probe got its 401 at its first try; only the API's name waited for its
-  certificate. The times are in `docs/RUNTIME.md`; no requirement changes.
-- **O6** How long a worker's pod takes from the Job's creation to its container's start on a node without the image
-  (from the LAN registry), against [starter](starter.md) R17's 5 minutes. **Answered (I7):** 70 seconds on master, all
-  of it the image's pull ("Image size: 993884734 bytes", as the kubelet reported it, against the 2.7 GB the image takes
-  unpacked). [starter](starter.md) R17's 5 minutes stand, and R11 pulls nothing ahead.
+- **O1** Answered: see R7.
+- **O7** Answered: see R5.
+- **O8** Answered: see R11 and D23.
+- **O2** Answered: see [api](api.md) R18, [api](api.md) D18 and [clients](clients.md) D15.
+- **O3** Answered: see R6.
+- **O4** Answered: see R17.
+- **O5** Answered: see R14.
+- **O6** Answered: see [starter](starter.md) D9 and R17.
 
 ## Acceptance
 
@@ -655,7 +577,8 @@ renders (kubectl's own kustomize: the factory's image has kubectl and no `kustom
   code and the same lines; the run after a failed one, with the Secrets not yet stored changed and their restarts; no
   value in any output, as it is, in base64 or JSON-escaped, and no file written.
 
-Integration runs on x500, by Christian and a session, recorded in the description of the MR that marks M5 built:
+Integration runs on x500, by Christian and a session; their records are in HISTORY.md ("The integration runs'
+records"):
 
 - **I1** The first deploy (R14): every step; x500's record empty and migrated at its first start; every
   pod ready, and none restarted in the 5 minutes after all were (restarts while they wait for each other at the start,
@@ -698,10 +621,9 @@ Integration runs on x500, by Christian and a session, recorded in the descriptio
   be approved from Linear after it, and the adapter's sweep brings any prompt whose delivery failed meanwhile.
 - **I11** R16: a dump from x500 restored into a scratch database on x500's own Postgres (`factory_restore_check`,
   made and filled through `kubectl exec`), with the same number of tasks; the scratch database dropped afterwards.
-- **I12** O8: the starter made to crash at its start (`kubectl set env statefulset/starter
-  FACTORY_STARTER_BACKEND=none`, an unknown backend, [starter](starter.md) R12), then `make -C k8s apply env=x500` of
-  the deployed commit, which sets it back: whether the starter's pod is replaced by itself within a minute, or only once
-  it is deleted; R11 and `docs/RUNTIME.md` say what it showed.
+- **I12** O8: the starter made to crash at its start, then `make -C k8s apply env=x500` of the deployed commit, which
+  sets it back: whether the starter's pod is replaced by itself within a minute, or only once it is deleted; R11 and
+  `docs/RUNTIME.md` say what it showed.
 - **I13** D14, before I1, as [worker](worker.md) I11 for the development ones: with `.env.x500`'s keys, `head-bucket`
   answers on `shibui-factory-x500`, and a `put-object` into `shibui-factory-dev` is refused;
   `get-public-access-block`, `get-bucket-encryption` and `get-bucket-lifecycle-configuration` show R27's settings.

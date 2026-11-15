@@ -1,6 +1,6 @@
 """The Linear adapter's record (docs/specs/linear.md R38, D14; A9): migration 0005's text, and one suite of the record's
 operations that runs against the in-memory record in CI and against Postgres with `FACTORY_TEST_DATABASE_URL` (I1, as
-store I2), where the store inserts the tasks the links name over the same connection (decision 4)."""
+store I2), where the store inserts the tasks the links name over the same connection."""
 
 from __future__ import annotations
 
@@ -90,7 +90,7 @@ def table_definitions(sql: str) -> dict[str, dict[str, str]]:
 
 
 def test_migration_0005_creates_the_linear_record() -> None:
-    """linear A9, R38, D14; store R22: the five tables with exactly decision 2's columns, their keys and checks."""
+    """linear A9, R38, D14; store R22: the five tables with exactly R38's columns, their keys and checks."""
     sql = migration_0005()
     header = ' '.join(line for line in sql.splitlines() if line.startswith('--'))
     assert 'linear R38, D14' in header
@@ -390,8 +390,8 @@ async def test_a_post_recorded_twice_keeps_its_first_row(both: tuple[Store, Line
 
 
 async def test_an_update_is_refused_outside_its_columns(both: tuple[Store, LinearRecord]) -> None:
-    """Decision 3: an update takes named fields only, and refuses one that isn't a column it sets, or a table that
-    isn't one of the record's (D14); an update of a missing row raises."""
+    """An update takes named fields only, and refuses one that isn't a column it sets, or a table that isn't one of
+    the record's (D14); an update of a missing row raises."""
     _, record = both
     session = session_row()
     prompt = prompt_row(session.id)
@@ -447,7 +447,7 @@ async def test_a_nul_is_replaced(both: tuple[Store, LinearRecord]) -> None:
 
 
 async def test_a_link_to_a_task_that_does_not_exist_is_refused() -> None:
-    """linear A9 on Postgres alone (the memory record checks no foreign key, decision 4): the foreign keys to `tasks`
+    """linear A9 on Postgres alone (the memory record checks no foreign key): the foreign keys to `tasks`
     and the link's to `linear_sessions`, the outcome's check, and `linear_state`'s one row."""
     import asyncpg
 
@@ -564,7 +564,7 @@ class RecordingConnection:
 
 
 async def test_the_postgres_records_statements() -> None:
-    """linear R38, decision 3, offline: each operation's statement and arguments, NULs replaced (store R12a), a conflict
+    """linear R38, offline: each operation's statement and arguments, NULs replaced (store R12a), a conflict
     doing nothing, a missing row raising; the statements themselves run on Postgres in I1."""
     from shibui_runtime.factory.linear.record.postgres import PgLinearRecord
     from shibui_runtime.factory.linear.record.postgres import PgLinearTx

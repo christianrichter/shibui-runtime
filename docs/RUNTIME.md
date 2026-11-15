@@ -80,8 +80,8 @@ resources of another environment, are Christian's or need his go, until gamble-i
 - **The workers' identity:** an IAM user whose only policy allows `s3:ListBucket` on the bucket and `s3:GetObject` and
   `s3:PutObject` on its objects; nothing else, not even deleting, which the lifecycle rule does
   ([specs/worker.md](specs/worker.md) R28). Its access keys go into `.env.docker` as `AWS_ACCESS_KEY_ID` and
-  `AWS_SECRET_ACCESS_KEY`; x500's go into `.env.x500` ([specs/k8s.md](specs/k8s.md) D14, R9; "Before the first deploy",
-  below).
+  `AWS_SECRET_ACCESS_KEY`; x500's go into `.env.x500` ([specs/k8s.md](specs/k8s.md) D14, R9; "Rebuilding x500's
+  factory from scratch", below).
 
 ## The Linear adapter's setup
 
@@ -97,9 +97,9 @@ are in `.env.linear` (R46), not committed, mode 600, and outside the image (`.do
 
 The workload `linear` gets the file as the Secret `factory-env-linear` when its pod starts: after a change to the file,
 `make -C k8s secrets env=x500`, then the restart it names ("The factory on x500"). Saving the app's webhook form can
-give the webhook a new signing secret (Nov 9 2026): copy it into `LINEAR_WEBHOOK_SECRET`, make the Secrets and restart
-`linear`, or every delivery gets 401. Linear doesn't retry a delivery refused with 401 (none came 6 hours later), so
-until then only the sweep brings the prompts in, within `FACTORY_LINEAR_SWEEP_S` (linear R35). `make -C k8s secrets`
+give the webhook a new signing secret (HISTORY.md, linear R47): copy it into `LINEAR_WEBHOOK_SECRET`, make the Secrets
+and restart `linear`, or every delivery gets 401. Linear doesn't retry a delivery refused with 401, so until then only
+the sweep brings the prompts in, within `FACTORY_LINEAR_SWEEP_S` (linear R35). `make -C k8s secrets`
 refuses a missing file. In a worktree, link it as `.env.docker` is linked:
 `ln -s /home/richter/work/shibui/runtime/.env.linear`.
 
@@ -190,71 +190,31 @@ manifests are `k8s/base/` and the overlay `k8s/x500/` (Kustomize), applied by `k
   (R8).
 - Only the starter's pod mounts a ServiceAccount token (R2, D8).
 
-### Before the first deploy
-
-1. The Tailscale operator: a component of gamble-infra, installed by Christian with Helm, with the tailnet's OAuth
-   client and policy steps in its README (R13, D20).
-2. x500's bucket and IAM user, `shibui-factory-x500` and `shibui-factory-worker-x500` (D14): the settings and the
-   policy of "The S3 bucket and the workers' identity" (above), the policy on that bucket only, as one inline policy
-   `factory-s3`. Christian makes both by hand from the commands
-   that made the development ones (the host keeps them in `local_state/factory-design/AWS_SETUP.md`), and checks them as
-   k8s I13 says.
-3. `.env.x500` at the checkout's root, ignored by git's `.env*`, mode 600, with exactly the three variables (the
-   command refuses an existing file); in a worktree, link it as `.env.docker` is linked:
-
-   ```bash
-   (umask 077; set -o noclobber; cat > .env.x500) <<'EOF'
-   FACTORY_S3_BUCKET=shibui-factory-x500
-   AWS_ACCESS_KEY_ID=...
-   AWS_SECRET_ACCESS_KEY=...
-   EOF
-   ```
-
-4. `FACTORY_POSTGRES_PASSWORD` and `FACTORY_API_TOKEN` in `docker/.env` ("Environment variables", above).
-
 ### The Secrets
 
-`make -C k8s secrets env=x500` (`python -m shibui_runtime.factory.k8s_secrets`, k8s R9) reads `.env.docker`,
-`.env.x500`, `.env.linear` and `docker/.env` at the checkout's root, makes the namespace `factory` when it is missing,
-and creates or replaces four Secrets in it, with the context `K8S_CONTEXT` (default `microk8s`):
+`make -C k8s secrets env=x500` reads `.env.docker`, `.env.x500`, `.env.linear` and `docker/.env` at the checkout's root
+and makes or replaces the four Secrets in the namespace `factory`, with the context `K8S_CONTEXT` (default `microk8s`):
+which Secret holds what, and which pod gets which, are k8s R9 and R10. Write every value unquoted, on a `NAME=value`
+line: the target refuses the forms k8s R9 names, naming the file and the line's number, before any `kubectl` call.
 
-| Secret | From | Who gets it (R10) |
-|---|---|---|
-| `factory-env-docker` | `.env.docker` with `.env.x500`'s three variables in place of its own, a key per variable | every worker, all of it |
-| `factory-env-docker-file` | the same content, as one file under the key `.env.docker` | the orchestrator, mounted at `FACTORY_ENV_FILE`'s path |
-| `factory-env-linear` | `.env.linear`, a key per variable | `linear`, all of it |
-| `factory-env` | `docker/.env`'s `FACTORY_RABBITMQ_PASSWORD`, `FACTORY_POSTGRES_PASSWORD` and `FACTORY_API_TOKEN`, no other | each workload the variables R10 gives it, by key |
+It names the Secrets that changed and the restart each needs; do them:
 
-Before any `kubectl` call it checks every line of the four files, so that a line means the same as written, which is
-what the pods get, to the env-file reader of the orchestrator and `srt` (`envfile.parse_env`), and to a shell that
-sources `docker/.env`: a line has to be `NAME=value` (no `export`), blank, or a whole-line comment, and a value has no
-quote, no `#`, no `$` and no white space at its start or end. Write values unquoted. It refuses otherwise, naming the
-file and the line's number, never the line; it also refuses a missing file, a `.env.x500` with another variable or
-without one of its three, and a `docker/.env` without one of its three. It builds the Secrets in memory, applies them
-server-side (`kubectl apply --server-side`, which copies no value into an annotation) and writes nothing to disk. Each
-Secret carries the SHA-256 of its content in the annotation `factory.shibui.finance/source-sha256`, which it reads back,
-and not the values, so that it prints which Secrets changed and the restart each needs: none for `factory-env-docker`
-(the next workers take it, running ones keep theirs); `kubectl --context microk8s -n factory rollout restart
-statefulset/orchestrator` for `factory-env-docker-file`; `statefulset/linear` for `factory-env-linear`; all six
-workloads for `factory-env`, after the password step below. A comment or another variable of `docker/.env` changes no
-hash. A `kubectl` call that fails stops it. Its first call is a probe, `kubectl --context microk8s get namespace
-factory`, which sends and reads no Secret: when it fails, or `create namespace` does, it prints the call, its exit code
-and `kubectl`'s whole message, so a wrong context, a refused connection or a missing login shows there. A failed hash
-read prints only `kubectl --context microk8s -n factory get secret <name>` and its exit code, and a failed apply only
-the Secret's name and its exit code, or that it did not end within 60 s: `kubectl` can echo a Secret it was given or
-read, in any encoding, so nothing of its output is printed. After a failed apply it says that running `make -C k8s
-secrets env=x500` again is safe, and lists the restarts of the Secrets it found changed up to and including the failed
-one: do them once a run succeeds, since that run finds those already stored unchanged.
+- `factory-env-docker`: none; the next workers take it, running ones keep theirs;
+- `factory-env-docker-file`: `kubectl --context microk8s -n factory rollout restart statefulset/orchestrator`;
+- `factory-env-linear`: `kubectl --context microk8s -n factory rollout restart statefulset/linear`;
+- `factory-env`: the password step below, then all six workloads.
 
-To check a Secret, `kubectl --context microk8s -n factory describe secret <name>` shows its keys and their sizes.
-Never read one with `kubectl get secret` and `-o yaml`, `-o json` or a `jsonpath`: the values would reach the terminal,
-and a Claude Code session's transcript.
+A run that fails stops at the failing `kubectl` call and prints what k8s R9 lets it print. Run it again, which is safe,
+and do the restarts the failed run listed once a run succeeds: that run finds those Secrets already stored unchanged.
+
+To check a Secret, `kubectl --context microk8s -n factory describe secret <name>` shows its keys and their sizes. Never
+`kubectl get secret` with `-o yaml`, `-o json` or a `jsonpath` (k8s R9): the values would reach the terminal, and a
+Claude Code session's transcript.
 
 A new `FACTORY_RABBITMQ_PASSWORD` or `FACTORY_POSTGRES_PASSWORD` takes effect in the broker or the database only on an
-empty volume (`RABBITMQ_DEFAULT_PASS`, `POSTGRES_PASSWORD`). So, with the new value in `docker/.env`, set it in the
-running broker and database first, then make the Secrets, then restart, one right after the other (between the first
-step and the restarts a new connection with the old password fails); `printf` is a shell builtin, so the Postgres
-password is on no command line:
+empty volume (k8s R9). So, with the new value in `docker/.env`, set it in the running broker and database first, then
+make the Secrets, then restart, one right after the other (between the first step and the restarts a new connection
+with the old password fails); `printf` is a shell builtin, so the Postgres password is on no command line:
 
 ```bash
 (. docker/.env; kubectl --context microk8s -n factory exec rabbitmq-0 -- rabbitmqctl change_password admin "$FACTORY_RABBITMQ_PASSWORD")
@@ -265,107 +225,106 @@ kubectl --context microk8s -n factory rollout restart statefulset/rabbitmq state
 
 A new `FACTORY_API_TOKEN` needs only the last two; `srt` and the TUI read it from `docker/.env`.
 
-### The first deploy
+### Rebuilding x500's factory from scratch
 
-By hand, in this order (k8s R14, D21, D26); x500 starts on an empty record, and nothing moves from tp2. CI has
-applied the manifests on every merge since before it ("K8S_CONFIG", below): the workloads exist, on empty volumes, and
-wait for the Secrets, and each master pipeline's `deploy-k8s` fails at its rollout wait until this is done.
+By hand, in k8s R14's order (k8s D21, D26); x500 starts on an empty record. CI's deploys may have applied the manifests
+before it (k8s R14, D9): the workloads then exist, on empty volumes, and wait for the Secrets, and each master
+pipeline's `deploy-k8s` fails at its rollout wait until this is done. Until the last step's mention, nobody writes in
+Linear's agent sessions (k8s R14, D21).
 
-1. Before: the steps above, and the image of master's head in the registry (master's pipeline pushed it). No Secrets
-   yet: they start the applied workloads, `linear` among them.
-2. On Nov 11 2026, tp2's factory was stopped and its Funnel turned off for `/hooks/linear`. From here to step 6's
-   mention, nobody writes in Linear's agent sessions.
-3. `make -C k8s secrets env=x500` ("The Secrets", above), only now, with tp2's factory stopped: the pods start. On this
-   first run all four Secrets are new, so it reports each as changed, with its restart and, for `factory-env`, the
-   password step. None of that applies yet: no pod has started and the volumes are empty, so the pods that waited for
-   the Secrets start by themselves. The migrations make the tables (store R4), and the adapter records its first start
-   (linear R37). `kubectl --context microk8s -n factory get pods` shows every pod ready; one that couldn't reach
-   Postgres or the broker at its start has restarted meanwhile (R3's start order).
-4. From a checkout of master's head on tp2: `make -C k8s apply env=x500`, which replaces no pod when CI's last deploy
+1. Before:
+   1. The Tailscale operator: a component of gamble-infra, installed by Christian with Helm, with the tailnet's OAuth
+      client and policy steps in its README (k8s R13, D20).
+   2. x500's bucket and IAM user, `shibui-factory-x500` and `shibui-factory-worker-x500` (k8s D14): the settings and
+      the policy of "The S3 bucket and the workers' identity" (above), the policy on that bucket only, as one inline
+      policy `factory-s3`. Christian makes both by hand from the commands that made the development ones (the host
+      keeps them in `local_state/factory-design/AWS_SETUP.md`), and checks them as k8s I13 says.
+   3. `.env.x500` at the checkout's root, ignored by git's `.env*`, mode 600, with exactly the three variables (the
+      command refuses an existing file); in a worktree, link it as `.env.docker` is linked:
+
+      ```bash
+      (umask 077; set -o noclobber; cat > .env.x500) <<'EOF'
+      FACTORY_S3_BUCKET=shibui-factory-x500
+      AWS_ACCESS_KEY_ID=...
+      AWS_SECRET_ACCESS_KEY=...
+      EOF
+      ```
+
+   4. `FACTORY_POSTGRES_PASSWORD` and `FACTORY_API_TOKEN` in `docker/.env` ("Environment variables", above).
+   5. The image of master's head in the registry (master's pipeline pushed it). No Secrets yet: they start the applied
+      workloads, `linear` among them.
+2. `make -C k8s secrets env=x500` ("The Secrets", above): the pods start. On this first run all four Secrets are new, so
+   it reports each as changed, with its restart and, for `factory-env`, the password step. None of that applies yet:
+   no pod has started and the volumes are empty, so the pods that waited for the Secrets start by themselves. The
+   migrations make the tables (store R4), and the adapter records its first start (linear R37). `kubectl --context
+   microk8s -n factory get pods` shows every pod ready; one that couldn't reach Postgres or the broker at its start has
+   restarted meanwhile (k8s R3).
+3. From a checkout of master's head on tp2: `make -C k8s apply env=x500`, which replaces no pod when CI's last deploy
    was that commit (`postgres` and `rabbitmq` may show `configured`, a change of metadata only); the rollout finishes.
-5. `FACTORY_API_URL=https://factory-api.tail464dff.ts.net srt tasks` on tp2 answers, with no task. Then the probe of the
+4. `FACTORY_API_URL=https://factory-api.tail464dff.ts.net srt tasks` on tp2 answers, with no task. Then the probe of the
    hook's name from outside the tailnet: an unsigned delivery (M4's `deliver.py`) to
    `https://factory-hooks.tail464dff.ts.net/hooks/linear`, repeated until it gets 401, so that the name answers with its
-   certificate before any delivery of Linear's. A name's first connection can provision its certificate and be slow (k8s
-   O5). On Nov 11 2026 the hook's name answered its first connection in 0.48 seconds, its certificate likely fetched
-   when its proxy started (not verified), and the probe got its 401 at its first try; the API's name's first connection
-   took 6.2 seconds, all of it the TLS handshake.
-6. In Linear: the Factory app's webhook URL changed to `https://factory-hooks.tail464dff.ts.net/hooks/linear`, and
-   saved. If saving gave it a new signing secret: into `.env.linear`, `make -C k8s secrets env=x500`, `kubectl
-   --context microk8s -n factory rollout restart statefulset/linear`. Then a mention on a test issue arrives as a prompt
-   `came_by` `webhook` and starts a task on x500.
+   certificate before any delivery of Linear's (k8s R14).
+5. In Linear: check that the Factory app's webhook URL is k8s R7's,
+   `https://factory-hooks.tail464dff.ts.net/hooks/linear`, and save it if it isn't. If saving gave it a new signing
+   secret: into `.env.linear`, `make -C k8s secrets env=x500`, `kubectl --context microk8s -n factory rollout restart
+   statefulset/linear`. Then a mention on a test issue arrives as a prompt `came_by` `webhook` and starts a task on
+   x500.
 
 ### Deploying
 
-- **CI** (k8s D9, R5): every master pipeline's `deploy-k8s` runs `make -C k8s apply env=x500` after its `upload`, a
-  merge that brings a migration included: the services apply it at their start (store R4), with no dump taken first.
-  One deploy runs at a time (`resource_group: x500`). A deploy that fails, or whose rollout doesn't finish within 5
-  minutes, fails its job and its pipeline.
-- **By hand**, from tp2 (R11): `make -C k8s apply env=x500` deploys the checkout it runs in, its manifests and the image
-  of its commit; `make -C k8s dry-run env=x500` applies with `--dry-run=client`; `make -C k8s test env=x500` only
-  builds. `apply` first checks that the registry has `stock2market/runtime:<version>`: in a full clone `git describe`
-  can give 9 digits where CI's shallow clone gave 8, and then `version=<the tag the pipeline's upload pushed>` names it.
-  The overlay's `kustomization.yaml` is put back as committed, whatever failed. `K8S_CONTEXT` (default `microk8s`)
-  names the context.
-- **Going back** to an earlier commit is `apply` in a worktree of that commit, or a retry of that commit's pipeline's
-  `deploy-k8s` in GitLab, which runs as a rollback (R5; shown on Nov 11 2026), but neither across a migration: a
-  component refuses to start on a record that holds a migration its code doesn't know (store R3), so past one the way
-  is forward, a new merge. Retrying the newest pipeline's `deploy-k8s` brings master's head back. A commit whose image
-  x500's weekly cleanup removed is pushed again by retrying its pipeline's `build` and `upload` jobs.
-- **What an apply leaves:** it prunes nothing, so an object a commit removes is deleted by hand, as the MR that removes
-  it says. A field the manifests set and that was changed by hand (`kubectl set env`, `kubectl edit`) goes back to the
-  manifest's; a field they don't set, such as a variable added by hand, stays until it is removed by hand (`kubectl set
-  env statefulset/<name> NAME-`).
-- **A singleton crashing at its start** (`orchestrator`, `linear`, `starter`): k8s replaces its pod by itself once the
-  apply mends its template, within seconds (k8s O8, D23), so nothing is deleted by hand. `linear`, `orchestrator` or
-  `starter` running but still unready when the apply's rollout wait fails (not tried; the orchestrator and the starter
-  are ready once they wrote `/tmp/ready`, k8s D29): `kubectl --context microk8s -n factory delete pod linear-0` (or
-  `orchestrator-0`, `starter-0`), so that it starts again on the current template.
-- **While jobs run** (R12): running workers keep their image to the end, and the next ones take the new starter's
-  (D10); a restarted starter takes over the running workers, a restarted orchestrator gives every running job a fresh
-  lease. The starter reads the worker's template at its start (starter R12), and every deploy restarts it.
-- **The API at a deploy** (k8s R3, D28): a deploy, CI's `deploy-k8s` or `make -C k8s apply` by hand, and a `rollout
-  restart deployment/api` ("The Secrets") start the new pod beside the old one, which stops once the new one is ready,
-  so there is no time without an API. A request that reaches the old pod in the instant it stops can still be refused,
-  and is run again as before: an `srt` command ends with exit code 3 (clients R4), and the Linear adapter tries again
-  at its next tick (linear R8). A stream open on the old pod (`srt follow`, `submit --follow`, `reply --follow`, the
-  TUI) is cut 3 s after its SIGTERM (api R20) and opens again on the new one after 2 s (clients R2, R6). A new API that
-  fails its start never becomes ready: the old one keeps serving until the fix is deployed, and the rollout wait fails
-  CI's `deploy-k8s` (k8s R11).
+- **CI** (k8s D9, R5): every merge to master deploys itself: its pipeline's `deploy-k8s` runs `make -C k8s apply
+  env=x500` after `upload`. A deploy that fails shows as a failed `deploy-k8s`, and so a failed pipeline (k8s R11).
+- **By hand**, from tp2 (k8s R11): `make -C k8s apply env=x500` deploys the checkout it runs in, its manifests and the
+  image of its commit; `make -C k8s dry-run env=x500` applies with `--dry-run=client`; `make -C k8s test env=x500` only
+  builds. When `apply` refuses a tag the registry doesn't have, name the one the pipeline's `upload` pushed:
+  `version=<tag>`. `K8S_CONTEXT` (default `microk8s`) names the context.
+- **Going back** to an earlier commit: `apply` in a worktree of that commit, or a retry of that commit's pipeline's
+  `deploy-k8s` in GitLab, but never across a migration: past one, go forward with a new merge (k8s R11, D9). Retrying
+  the newest pipeline's `deploy-k8s` brings master's head back. A commit whose image x500's weekly cleanup removed is
+  pushed again by retrying its pipeline's `build` and `upload` jobs (k8s R11).
+- **What an apply leaves** (k8s R11): delete by hand an object a commit removes, as the MR that removes it says. A
+  variable added by hand stays until it is removed by hand (`kubectl set env statefulset/<name> NAME-`).
+- **A singleton crashing at its start** (`orchestrator`, `linear`, `starter`): deploy the fix, and k8s replaces its pod
+  by itself (k8s R11, D23). One still unready when the apply's rollout wait fails: `kubectl --context microk8s -n
+  factory delete pod linear-0` (or `orchestrator-0`, `starter-0`), so that it starts again on the current template.
+- **While jobs run**, deploy as usual (k8s R12). The starter reads the worker's template at its start (starter R12), and
+  every deploy restarts it.
+- **The API at a deploy** (k8s D28): the new pod starts beside the old one, so a deploy, or a `rollout restart
+  deployment/api` ("The Secrets"), leaves no time without an API. An `srt` command that reaches the old pod as it
+  stops ends with exit code 3 (clients R4): run it again; the Linear adapter tries again by itself (linear R8). A
+  stream open on the old pod (`srt follow`, the TUI) opens again on the new one (api R20; clients R2, R6). A new API
+  that never becomes ready leaves the old one serving and fails `deploy-k8s`: deploy the fix (k8s D28, R11).
 
 ### K8S_CONFIG
 
-The kubeconfig CI's `.common` writes to `/kubeconfig` (R5), its value the kubeconfig in base64 on one line
-(`base64 -w0`). It is the GitLab group `stock2market`'s variable, set for gamble2sql's k8s deploy and neither
-protected nor masked, so every pipeline of the group's projects has it, a branch's included (k8s R17), and every
-master pipeline of runtime has `deploy-k8s` (Christian, Nov 11 2026: it stays). It can do anything in the cluster:
-Christian manages it in the group's settings (CI/CD, Variables) by hand, outside any Claude Code session and never
-through `glab` or a command whose output a session would hold. The project's setting "Prevent outdated deployment
-jobs" (CI/CD, General pipelines) is on, so that GitLab skips an older pipeline's deploy after a newer one's, and so is
-"Allow job retries for rollback deployments", so that a retry by hand of an older pipeline's `deploy-k8s` runs ("Going
-back", above).
+The GitLab group `stock2market`'s variable that CI's `.common` writes to `/kubeconfig` (k8s R5; what it risks, k8s R17).
+Christian sets it in the group's settings (CI/CD, Variables) by hand, outside any Claude Code session: the kubeconfig
+in base64 on one line (`base64 -w0`), neither protected nor masked. Never through `glab` or a command whose output a
+session would hold (k8s R5). In the project's settings (CI/CD, General pipelines), "Prevent outdated deployment jobs"
+and "Allow job retries for rollback deployments" stay on (k8s R5; "Going back", above).
 
 ### Operating
 
 - `srt` and the TUI on tp2: `FACTORY_API_URL=https://factory-api.tail464dff.ts.net` (or `--api-url`), with the token
   from the checkout's `docker/.env` (clients D14). A transcript: `srt session pull --bucket
-  shibui-factory-x500 <session id> <repo>`, with the host's profile (D14).
-- RabbitMQ's UI (D19): `kubectl --context microk8s -n factory port-forward svc/rabbitmq
+  shibui-factory-x500 <session id> <repo>`, with the host's profile (k8s D14).
+- RabbitMQ's UI (k8s D19): `kubectl --context microk8s -n factory port-forward svc/rabbitmq
   15672:15672`, then `http://127.0.0.1:15672` (admin, the password in `docker/.env`).
-- Logs: `kubectl --context microk8s -n factory logs statefulset/<name>` (`deployment/api` for the API); every worker's
-  lines are in the starter's (starter R5), and `kubectl get jobs` shows only the running workers (the starter removes
-  finished Jobs).
-- Events (`kubectl --context microk8s -n factory get events`): x500's cluster keeps them for only a few minutes, so for
-  a pod's events (its scheduling, the image pull and how long it took, a failed mount), read them while the pod starts.
-  Seen on Nov 11 2026 (UTC): a deploy's events from 19:33 were gone by 19:46, and a worker's from 19:41 by about 19:48;
-  why so soon was not checked. Afterwards the pod keeps only its creation and start times, `.metadata.creationTimestamp`
-  and `.status.containerStatuses[0].state.running.startedAt`, the two k8s O6 is measured with, and a worker's pod keeps
-  them only until the starter deletes its Job, and the pod with it (starter R16).
+- Logs: `kubectl --context microk8s -n factory logs statefulset/<name>` (`deployment/api` for the API). The starter's
+  log holds the lines of the workers that starter launched (starter R5); a worker it took over at a restart, and every
+  deploy restarts it, isn't followed (starter D6). A worker's pod, and its log, goes with its Job at the poll after the
+  worker ends (starter D5, D8, R16), so `kubectl get jobs` shows only the running workers.
+- Events (`kubectl --context microk8s -n factory get events`): x500's cluster keeps them for only a few minutes
+  (HISTORY.md, k8s), so for a pod's events (its scheduling, the image pull and how long it took, a failed mount), read
+  them while the pod starts. Afterwards the pod keeps only its creation and start times, `.metadata.creationTimestamp`
+  and `.status.containerStatuses[0].state.running.startedAt`, and a worker's pod keeps them only until the starter
+  deletes its Job, and the pod with it (starter R16).
 - The suites' Postgres side (store I2, linear I1, k8s R15), by hand; CI runs it on every pipeline: `kubectl --context
   microk8s -n factory port-forward svc/postgres 5433:5432`, then the `FACTORY_TEST_DATABASE_URL` command of
   "Environment variables", which builds the URL from `docker/.env`; the suites refuse every database but
   `factory_test`.
-- A backup, by hand, when Christian wants one (R16, D4); a deploy doesn't wait for one:
+- A backup, by hand, when Christian wants one (k8s R16, D4); a deploy doesn't wait for one:
 
   ```bash
   mkdir -p local_state/backups && kubectl --context microk8s -n factory exec postgres-0 -- pg_dump -U factory -d factory > local_state/backups/factory-$(date +%F).sql
@@ -373,15 +332,8 @@ back", above).
 
 ### What a job reaches
 
-A job's pod reaches every pod and Service of the cluster, the LAN, x500's host and its open ports (gamble's dev database
-on 15439), the tailnet through x500's NAT (every device and port the tailnet policy lets x500 reach, k8s O4), and the
-internet; the cluster enforces no NetworkPolicy and its authorization allows everything (k8s D1). It holds no
-ServiceAccount token, so the k8s API answers it 401. Credentials keep it from the factory: the API's token and
-Postgres's password, which no job gets; the broker's workers' account and its permissions (contracts R5a); Linear's
-signature on every delivery (linear R4); the operator's keys in the namespace `tailscale`. Accepted as well (k8s R17,
-D25): CI, where every branch a job pushes runs on x500's runner with its Docker socket and with `K8S_CONFIG`, which a
-branch's CI can print into a log the job reads; every other pod's token that can do anything; the registry, where a job
-can push and delete, the factory's tags included; RabbitMQ's metrics on 15692 and other running jobs' open ports.
+What a job's pod reaches, what keeps it from the factory, and the risks accepted with it: k8s R17 (CI's runner: k8s
+D25).
 
 ## Build
 

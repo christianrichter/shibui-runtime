@@ -5,7 +5,7 @@
 - **Code:** `src/shibui_runtime/factory/linear/` (`python -m shibui_runtime.factory.linear`), the workload `linear`
   ([k8s](k8s.md) R3), migrations `0004` and `0005` of the [store](store.md). It is a client of the [API](api.md). The
   spike that showed what Linear does is recorded on the host (`local_state/linear-spike/FINDINGS.md`); every fact a
-  requirement rests on stands here, since a job has no `local_state/`.
+  requirement rests on is in this spec or in HISTORY.md (linear), since a job has no `local_state/`.
 
 ## The task
 
@@ -23,17 +23,13 @@ Christian's seven for M4 (Nov 6 2026), final, numbered as he numbered them:
   `.env.docker`), answers the webhook, posts the first activity within 10 seconds, and calls the API over HTTP like the
   TUI. The API stays off the internet: no `/hooks/`, no Linear code, no Linear secret. This changes DESIGN.md, which put
   `/hooks/` on the API. D13 is the API's one addition.
-- **D2** On tp2 while it is developed, with a sweep at start. The final home is x500's k8s cluster (M5), where the
-  Tailscale operator creates the Funnel by itself; on tp2 Christian recreates the Funnel by hand once the real listener
-  exists. `tailscaled` must be enabled on tp2: it was `disabled`, so after the reboot of Nov 6 2026 12:26 the factory
-  came back and Funnel didn't. The sweep finds sessions with no task, since Linear gives up after 3 retries over about 7
-  hours and may disable the webhook.
+- **D2** A sweep at start, on x500's cluster ([k8s](k8s.md) D30), where the Tailscale operator creates the Funnel by
+  itself. The sweep finds sessions with no task, since Linear gives up after 3 retries over about 7 hours and may
+  disable the webhook.
 - **D3** A delegation starts `software-change`, with the issue's title and description as the task text, and only
   sessions Christian started count. The repo comes from a `repo:<name>` label, else a choice of the target repos with
   buttons. A `question` playbook can come later.
-- **D4** (reversed by D24) A reply after the task is done starts a new task, with its own branch and MR, in the same
-  Linear session (`srt reply` keeps going to the same task). The adapter passes along what the new task needs, since it
-  starts without the old one's context: at least the old task's spec.
+- **D4** Replaced by D24 (Nov 13 2026).
 - **D5** A reply while a job runs is answered and dropped: a short note such as "a job is running, I'll ask when it's
   done". The API refuses it with a 409 anyway ([api](api.md) R9); no queue. Linear holds such a reply until the
   session's next `response` (O5), which a running task never posts, so the sweep finds it (R35), at most
@@ -64,10 +60,9 @@ From the spike (Christian, Nov 5 2026):
 From this spec's writing:
 
 - **D13** A task can name its Linear issue: `POST /tasks` gains an optional `linear_issue`, `tasks` a column for it, and
-  the API's `Source` the value `linear`, which the contracts already have (Christian, Nov 6 2026, after the code showed
-  that `mr_verdict`'s `own_issue` has no caller and no task has an issue). Without it an MR that names its issue breaks
-  the guard, and the router starts a `fix` to remove the name. The field is optional: a task from `srt` or the TUI goes
-  on without one. No new endpoint, and no Linear code in the API.
+  the API's `Source` the value `linear`, which the contracts already have (Christian, Nov 6 2026). Without it an MR that
+  names its issue breaks the guard, and the router starts a `fix` to remove the name. The field is optional: a task
+  from `srt` or the TUI goes on without one. No new endpoint, and no Linear code in the API.
 
 Proposed with this spec and approved by Christian (Nov 6 2026), for what D1 to D7 left open:
 
@@ -96,8 +91,7 @@ Proposed with this spec and approved by Christian (Nov 6 2026), for what D1 to D
   that as posted. The record alone would double a post in that window; the ID alone would cost a call per item per pass.
   API calls have no such ID, and D13 adds none, so a call that may have gone out is not sent again: the adapter records
   that it is about to send, and a prompt found with that record and no outcome gets a note asking Christian to check
-  (R10). A rare resend by hand is cheaper than the machinery that would avoid it (Christian, Nov 6 2026, cutting this
-  spec down).
+  (R10). A rare resend by hand is cheaper than the machinery that would avoid it (Christian, Nov 6 2026).
 - **D17 Progress lines.** Three kinds. One ephemeral running line for what is going on now, replaced by the next
   activity, repeated every 10 minutes while a job runs so that the session doesn't go stale (30 minutes, recoverable); a
   job can run for three hours. One persistent job line per ended job, which leaves the history in the chat. Both are
@@ -129,18 +123,17 @@ Proposed with this spec and approved by Christian (Nov 6 2026), for what D1 to D
     the type `started`, `completed`, `canceled` or `duplicate` stays. A follow-up on a merged issue leaves it closed,
     and its own MR names the issue all the same.
   - The adapter never opens a session, and a task from `srt` or the TUI doesn't show in Linear.
-- **D20 The sweep.** D2's sweep also runs on a timer, not only at start: on Nov 6 2026 the factory stayed up while
-  Funnel was gone, and a sweep at start alone wouldn't have noticed. It reads prompts directly (`agentActivities`, R35),
-  so nothing depends on which sessions changed. A prompt older than the adapter's first start doesn't count: the spike
-  left six sessions on GAM-223. The record keeps that time, and the time the next sweep reads from.
+- **D20 The sweep.** D2's sweep also runs on a timer, not only at start: a sweep at start alone doesn't notice Funnel
+  gone while the factory stays up (HISTORY.md). It reads prompts directly (`agentActivities`, R35), so nothing depends
+  on which sessions changed. A prompt older than the adapter's first start doesn't count, such as the spike's sessions
+  (HISTORY.md). The record keeps that time, and the time the next sweep reads from.
 
 From M4's integration runs (Christian, Nov 9 2026, final):
 
 - **D21 A typed `/stop`, and a Stop option.** Linear shows "Stop session" only while a session is `active`. After an
   `elicitation` (the router's question, "Approve it?", "Which repo?") the session is `awaitingInput`, with no Stop,
   and the adapter cancelled only on `signal` `stop`, so a task waiting on a question couldn't be stopped from the
-  chat, against D8. Seen twice in the integration runs: on "Which repo?", and on a spec's approval, whose task was
-  cancelled with `srt cancel`. So a body that starts with `/stop`, followed by white space or the end, is a stop, by
+  chat, against D8. So a body that starts with `/stop`, followed by white space or the end, is a stop, by
   R18's one rule for a button and for typing, and takes R16's path with everything R16 does; the rest of the body is
   ignored. It is a stop wherever a stop is special: before R17, and in R8's "a stop is never held back"; one
   predicate says so in both places. It matches as `/approve` does: anchored at the body's first character,
@@ -148,19 +141,15 @@ From M4's integration runs (Christian, Nov 9 2026, final):
   names a job gain a third, Stop, with the value `/stop` (R28 item 4); "Which repo?" keeps its repos only. Another
   user's `/stop` gets R13's note, as the signal does. This adds Stop and `/stop` to D10's buttons and to D12's "only
   Stop session cancels", whose texts stay as they were decided.
-- **D22 A released reply closes its session again.** Nov 9 2026, I7: a reply written during a job at 12:07:37 UTC was
-  held by Linear (O5), stored by the sweep and answered with D5's note at 12:08:02; the cancel came at 12:12:52, and
-  "Stopped." went out at 12:12:55.96. That `response` released the reply: its `prompted` delivery came at 12:12:57.0,
-  "stored already" by R6's key, so nothing answered it, and the session was `pending` from 12:12:56 on, "thinking"
-  for a task that had ended. `agentSession(id) { status }`, read with the app's token, gave `pending` for the stuck
-  session, while Linear's retries of a delivery were seen leaving a session `awaitingInput` and `complete`. So a
-  repeated `prompted` delivery of a handled prompt goes to the worker, and when the session has no `running` or
-  `waiting` task and reads `pending`, one `response` closes it again (R18b): R18a's ended text, or, for a released
-  stop, R16's "Nothing is running here." (Christian, Nov 9 2026: a `/stop` typed during a job is held as a reply is,
-  the sweep brings it, and it cancels the task, so its release finds nothing left to stop, which is what R16 tells a
-  stop with no task). The IDs are kept in memory only, with no record change: after a restart between the delivery
-  and the post the session stays `pending`, which is accepted. This settles D5's and O5's account of that delivery:
-  R6's key drops it, so R18a, which O5 had answering it, never sees it.
+- **D22 A released reply closes its session again.** The `response` that ends a task releases a reply Linear held
+  during a job: its `prompted` delivery is "stored already" by R6's key, so nothing answers it, and the session stays
+  `pending`, "thinking" for a task that has ended (HISTORY.md). So a repeated `prompted` delivery of a handled prompt
+  goes to the worker, and when the session has no `running` or `waiting` task and reads `pending`, one `response`
+  closes it again (R18b): R18a's ended text, or, for a released stop, R16's "Nothing is running here." (Christian, Nov 9
+  2026: a `/stop` typed during a job is held as a reply is, the sweep brings it, and it cancels the task, so its
+  release finds nothing left to stop, which is what R16 tells a stop with no task). The IDs are kept in memory only,
+  with no record change: after a restart between the delivery and the post the session stays `pending`, which is
+  accepted.
 
 From M5's spec (GAM-206):
 
@@ -173,10 +162,9 @@ From GAM-265 (Christian, Nov 13 2026):
 
 - **D24 A reply to an ended task goes by the issue's state** (reverses D4). Under D4 a reply after the task's end
   started a new task from master, with its own branch and MR, while `srt reply` continued the task on its branch and
-  MR; the adapter has no GitLab access and can't tell whether the MR was merged. On Nov 10 2026 a follow-up written as
-  a reply became a new task (5347f776) with its own MR: 9 jobs and $8.62, where a fix and a review on the open MR would
-  have done. The issue's state tells a merge apart: the MR's `Closes` line (R43) moves the issue to Done when it
-  merges. So:
+  MR; the adapter has no GitLab access and can't tell whether the MR was merged. A follow-up written as a reply then
+  cost a new task and MR where a fix and a review on the open MR would have done (HISTORY.md). The issue's state tells
+  a merge apart: the MR's `Closes` line (R43) moves the issue to Done when it merges. So:
   - a reply to a `done` or `failed` task goes by the type of the issue's state, read from Linear now with D7's read.
     Neither `completed` nor `canceled` (so `triage`, `backlog`, `unstarted`, `started`, and `duplicate` by the rule's
     letter): the reply goes to that task, as to a `waiting` one, on its branch and MR, and starts a new stint with
@@ -199,11 +187,11 @@ Words: a **prompt** is an `agentActivity` of content type `prompt`, which is wha
 or stop arrives as. A **post** is anything the adapter sends Linear. **The owner** is the user `LINEAR_OWNER_ID` names,
 Christian. An issue's tasks and a session's are those linked to it in the record (R38). **The session's task** is its
 newest task that is `running` or `waiting`, or else its newest. `<8 hex>` is an ID's first 8 digits (store D2). Every
-call to the API carries `source` `linear`. R14 and R33 were cut while this spec was a draft, and the numbers aren't
-reused. A **note** is a short answer to a prompt that changes nothing, and its type follows from the session's task, so
-that the session's state does too: a persistent `thought` while the task is `running`; an `elicitation` while it is
-`waiting` or the session waits for a repo, which keeps the session waiting for Christian; a `response` otherwise, which
-closes the session, where a `thought` would leave it open with nothing to come (D17).
+call to the API carries `source` `linear`. A **note** is a short answer to a prompt that changes nothing, and its type
+follows from the session's task, so that the session's state does too: a persistent `thought` while the task is
+`running`; an `elicitation` while it is `waiting` or the session waits for a repo, which keeps the session waiting for
+Christian; a `response` otherwise, which closes the session, where a `thought` would leave it open with nothing to come
+(D17).
 
 ### Start
 
@@ -237,7 +225,12 @@ closes the session, where a `thought` would leave it open with nothing to come (
 
   What is stored comes from the payload: `agentActivity.id`, `.createdAt`, `.userId`, `.signal` and `.content.body`;
   `agentSession.id`, `.url`, `.creatorId`, `.issue.id` and `.issue.identifier`. The URL and the issue's two may be
-  empty, for a session without an issue.
+  empty, for a session without an issue. A `created` or `prompted` delivery whose prompt lacks a field R6 needs (one of
+  the four IDs, `agentActivity.id`, `.userId`, `agentSession.id` and `.creatorId`, each a non-empty string; or
+  `agentActivity.createdAt`, an ISO time with its offset), or has one of the wrong type (a signal, a body or a URL
+  that isn't a string; an issue whose `id` or `identifier` isn't one), is logged with the fields' paths, stores
+  nothing, and is answered 200 (`webhook.prompt_row`); an absent signal, body or URL, or a null issue, is stored as
+  such.
 
 ### The worker
 
@@ -263,8 +256,6 @@ closes the session, where a `thought` would leave it open with nothing to come (
   link: it shows in `srt tasks` and not in Linear, and repeating could start a second one, which costs more. A stop is
   the exception: it records the tasks it cancels, and sends those cancels again until they answer, after a timeout as
   after a crash, since a repeat gets a 202 or a 409, which is harmless, and a stop can't be sent again from Linear.
-  `ApiClient` reports all of these failures as one error and waits up to 60 seconds, so the MR that builds this adds
-  R7's timeout as an option, which leaves `srt` and the TUI as they are, and tells the two kinds apart.
 
 ### A prompt
 
@@ -275,6 +266,7 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
 - **R12** A session without an issue (D19): a `response`, "The factory works on issues only.", `noted`.
 - **R13** Only the owner counts (D3). A prompt in a session another user started, or from another user in the owner's
   session, its stop included, gets a note, "The factory takes work only from its owner.", and is `noted`.
+- **R14** Removed (cut while this spec was a draft, Nov 6 2026).
 - **R15** A session's first prompt gets a persistent `thought` within 10 seconds, "Received, looking at <issue>.",
   before anything else, whether or not the API answers (D1). Linear shows a session as unresponsive without it.
 - **R16** A stop: `signal` `stop` (D12), or a body that starts with `/stop`, followed by white space or the end, the
@@ -318,8 +310,7 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
     ID, or it got R26's error.
 
   A read, Linear's or the API's, or the post that fails for now (R8), and a bug's exception, keep the ID, tried again
-  at the next tick and not on a wake, as R8 retries a prompt. Linear's error on the read (R26) drops it, logged; the
-  post is a prompt's own (R26's second case). A database failure is the loop's (R8). A restart forgets the IDs: the
+  at the next tick and not on a wake. Linear's error on the read (R26) drops it, logged. A restart forgets the IDs: the
   session then stays `pending`.
 - **R18c** A body that starts with `/new`, followed by white space or the end, is a new task (D24), by R18's rule:
   anchored at the body's first character, case-sensitive, nothing stripped first, so `/news`, `/new-ish idea`,
@@ -475,17 +466,16 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
   pass (R8).
 
   The links are taken oldest first, and a linked task the list leaves out is ignored. The worker's checkpoint (R7) runs
-  before every call to the API or Linear. A post is left for later when the poster holds its key (R26's 5 minutes),
-  when Linear answers it with R26's error, or when the key it requires isn't recorded when the pass reaches it:
-  `options:<Q>` requires `question:<Q>`, so that the options never go out alone and are never passed over in the pass
-  that posts the question. The task's later posts go on meanwhile. A post that fails for now (R8) ends the pass, as a
-  read does. `seen_seq` is written in one transaction, at the turn's end, after R34's running line, and only when the
-  link's `seen_seq` is still the value read before the timeline and no round of prompts ran during the task's turn:
-  such a round may have reset it to −1 (R18a), and that reset stays for the next pass, even when the value read was −1
-  already. A round that runs at a checkpoint of the turn after its first (before the decisions' read, before a post,
-  before R34's running line) ends the turn there, since it may have changed the task (a reply taken, a question
-  answered): no further post and no running line go out, `seen_seq` stays, and the next pass reads the task again and
-  builds what is left, so no stale question is posted.
+  before every call to the API or Linear. A post is left for later as R26 says, or when the key it requires isn't
+  recorded when the pass reaches it: `options:<Q>` requires `question:<Q>`, so that the options never go out alone and
+  are never passed over in the pass that posts the question. The task's later posts go on meanwhile. A post that fails
+  for now (R8) ends the pass, as a read does. `seen_seq` is written in one transaction, at the turn's end, after R34's
+  running line, and only when the link's `seen_seq` is still the value read before the timeline and no round of
+  prompts ran during the task's turn: such a round may have reset it to −1 (R18a), and that reset stays for the next
+  pass, even when the value read was −1 already. A round that runs at a checkpoint of the turn after its first (before
+  the decisions' read, before a post, before R34's running line) ends the turn there, since it may have changed the
+  task (a reply taken, a question answered): no further post and no running line go out, `seen_seq` stays, and the
+  next pass reads the task again and builds what is left, so no stale question is posted.
 - **R31** So a post that failed is tried again, at the next pass (R8) or after 5 minutes (R26), and after a restart a
   pass catches up by itself, however long the adapter was away: no step of its own, and R28's list leaves out a question
   nobody waits on any more. A task that comes back, or a job that ends after its task's end, changes `status_seq` like
@@ -494,6 +484,7 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
   taken, each written with a status event ([orchestrator](orchestrator.md) R9, R22, R34). A gap in the events doesn't
   matter: only the number is read. A question that repeats the one the task waits on writes none (a workspace pin that
   fails again, orchestrator R8): R18a's reset posts it.
+- **R33** Removed (cut while this spec was a draft, Nov 6 2026).
 - **R34** While a task is `running`, one ephemeral `thought`, the running line, says what it is doing (D17): `<template>
   is queued`, `<template> is running, <n> min`, with the attempt when it is above 1, or `Deciding what comes next` when
   no job is queued or running. It goes out when its template or state changes, and every 10 minutes since the session's
@@ -509,10 +500,11 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
   `agentSession`'s `id`, `url`, `creator`, `appUser` and `issue` (`id`, `identifier`). Each whose session's `appUser` is
   `viewer` is stored as R6 stores it, nothing done on a conflict, and marked `sweep`, all of them in one transaction
   after the last page, so that R7's order holds across pages. `orderBy: createdAt` returns the newest first, so the
-  sweep sorts them oldest first by `(createdAt, id)` before it stores them. A prompt Linear holds (O5: `queued`, no
-  `sentAt`) is among them, since the filter is on `type` and `createdAt` alone, and nothing in the adapter leaves it
-  out: D5's note depends on it. The worker handles them like any other, so a session with such a prompt and no task
-  gets one this way.
+  sweep sorts them oldest first by `(createdAt, id)` before it stores them. A node that lacks a field R6 needs, or has
+  one of the wrong type, as R6 says, is logged by its ID and the fields' paths, and skipped (`sweep.node_row`). A
+  prompt Linear holds (O5: `queued`, no `sentAt`) is among them, since the filter is on `type` and `createdAt` alone,
+  and nothing in the adapter leaves it out: D5's note depends on it. The worker handles them like any other, so a
+  session with such a prompt and no task gets one this way.
 - **R36** After a complete sweep `sweep_from` becomes the sweep's start less 10 minutes, never before the first start; a
   failed one leaves it. The overlap costs nothing: R6's key drops what is stored already.
 - **R37** At the first start, with no record of one, the first start and `sweep_from` are set to now, so nothing from
@@ -534,28 +526,17 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
   - `linear_state`: the first start and `sweep_from`.
 
   Only the adapter reads or writes them, and it touches no other table: the one exception to [store](store.md) D4, R13
-  and R14, which say so in the MR that builds this, as store R4 then names the adapter among those that run the runner.
+  and R14, which say so, as [store](store.md) R4 names the adapter among those that run the runner.
   No row is deleted (store R12). Each of a prompt's changes commits on its own; R21's link and outcome commit together.
 
 ### A task's issue (D13)
 
-These change the other specs, in the MR that builds them; [api](api.md), [store](store.md),
-[orchestrator](orchestrator.md), [playbooks](playbooks.md) and [clients](clients.md) then hold them.
-
-- **R39** Migration `0004_linear_issue.sql` adds `tasks.linear_issue` (text, empty by default). `TaskRow` gains it.
-- **R40** `POST /tasks` takes an optional `linear_issue`, for every playbook, matching `^[A-Z][A-Z0-9]*-[0-9]+$` (422
-  otherwise), and the API's `Source` gains `linear`. It is stored on the task and given by `GET /tasks` and `GET
-  /tasks/{id}`. `srt show` prints it when set.
-- **R41** The rendering context gains `task.linear_issue`, none without one.
-- **R42** The orchestrator passes `task.linear_issue` as `own_issue` to `mr_verdict`, at `core.py`'s one call. R36 of
-  [orchestrator](orchestrator.md) then holds as written, for the input's verdict and for guard 6.
-- **R43** `implement.md` (its step 5) and `fix.md` (its step 4), in both of each step's branches, `gh` and `glab`
-  ([playbooks](playbooks.md) D32): with `task.linear_issue`, the MR's title and description name no Linear issue but
-  that one, the branch and the commits none, and the description ends with the line `Closes <the issue>`, so that
-  Christian's merge closes it, which was shown on GitHub on Nov 6 2026 (PR #140) and is how GitLab's MRs have always
-  closed theirs. Without one, the text is as it was. The guard doesn't require the line: a job that forgets it costs a
-  click, and no guard exists to require what a template asks for.
-- **R44** `playbook.md`'s rule 1 says "a Linear issue other than the task's own".
+- **R39** See [store](store.md) R21.
+- **R40** See [api](api.md) R4, R5, R7 and R8, and [clients](clients.md) R2.
+- **R41** See [playbooks](playbooks.md) R7 and D34.
+- **R42** See [orchestrator](orchestrator.md) D16 and R36.
+- **R43** See [playbooks](playbooks.md) D34 and R17; what showed it on GitHub: HISTORY.md (linear).
+- **R44** See [playbooks](playbooks.md) D34.
 
 ### Deployment
 
@@ -570,13 +551,7 @@ These change the other specs, in the MR that builds them; [api](api.md), [store]
   `.env.docker` is linked. `make -C k8s secrets env=x500` makes the Secret `factory-env-linear` from it, and refuses a
   missing file ([k8s](k8s.md) R9).
 - **R47** The public route is the operator's Funnel Ingress `factory-hooks` ([k8s](k8s.md) R7): only `/hooks/linear` is
-  public; `/health` isn't. `docs/RUNTIME.md` holds the setup from scratch: the OAuth app in Linear's API settings (a
-  callback URL such as `http://localhost:8765/callback`, on which nothing needs to listen; not public; client
-  credentials on; the "GitHub username" field empty); its webhook, set before the install, with this URL, Agent session
-  events and Permission changes, and its signing secret copied only after saving; one install by a workspace admin,
-  opening the authorize URL with `actor=app`, `response_type=code` and
-  `scope=read,write,app:assignable,app:mentionable`, whose code needn't be exchanged; the variables of R46; any
-  `repo:<name>` labels.
+  public; `/health` isn't. The setup from scratch: `docs/RUNTIME.md`, "The Linear adapter's setup".
 
 ### M5: the API's token
 
@@ -604,46 +579,20 @@ These change the other specs, in the MR that builds them; [api](api.md), [store]
 
 ## Open checks
 
-O1, O2 and part of O3 and O4 were answered on Nov 6 2026, by hand with `.env.linear`, on the test issue GAM-223; the
-rest of O4, and O5, on Nov 8 2026, with live deliveries: the spike's `listener.py` behind a temporary Funnel (`sudo
-tailscale funnel --bg --set-path /hooks http://127.0.0.1:8790`), session `510a1a69` on GAM-223 (recorded on the host,
-FINDINGS.md's last section). What is left of O3 is by hand from an interactive session on the host, or seen in the
-integration runs; each part has its answer either way.
-
-- **O1** Answered. A second `agentActivityCreate` or `commentCreate` with one `id` answers HTTP 200 with the GraphQL
-  error `conflict on insert of AgentActivity` or `conflict on insert of Comment`, type `invalid input`, code
-  `INPUT_ERROR`, and creates nothing; R25's derived ID is taken. A second `addedExternalUrls` with one URL leaves one
-  link. R25 stands, with that answer.
-- **O2** Answered. The client-credentials token reads root `agentActivities` with R35's filter. It found all 18 prompts
-  the spike's deliveries hold, with the same IDs, the same `user.id` as their `userId`, the same bodies, and the stop
-  with its `signal`. Only one app has sessions in the workspace, so R35 keeps its filter on `appUser`. R35 stands.
-- **O3** Answered: an activity on a `complete` session is taken, a `thought` moves it to `active`, and a `response`
-  closes it again, so R28's silence after a task's end is needed. On a test session, by hand, still: whether an
-  ephemeral `thought` keeps a session from `stale`, and how an activity brings it back (31 minutes of silence); whether
-  a prompt in a session in `error` arrives as `prompted` (post an `error` activity, then reply); whether a `thought`
-  moves a session out of `stopping`; whether `agentActivityCreate` fails while the app's webhook is disabled, as
-  `agentSessionCreateOnIssue` does. If an ephemeral line doesn't count, R34's 10-minute line becomes persistent. If an
-  `error` session takes no prompt, the `error` activities of R21 and R29 become `response`s. If a `thought` doesn't move
-  a session out of `stopping`, R13's note to another user's stop leaves it so until its next `response`: acceptable,
-  since the task runs on. Activities refused on a disabled webhook are what R26 waits out.
-- **O4** Answered. `issueUpdate` by the app moved GAM-223 to In Progress and back, although the app's user is in no
-  team (Nov 6 2026). A mention (Nov 8 2026): only a mention picked from the editor's list opens a session; typed text
-  "@Factory" stays plain text. Its `created` arrived 2.6 seconds after the comment and carries an `agentActivity` of
-  type `prompt`, its `sourceCommentId` the comment, its body the comment's text starting with the app's label,
-  `@factory O4 test: read this comment and say what it asks`; the activity's `userId` and the session's `creatorId` are
-  the mentioner's. D19, R6 and R23 stand; R23 leaves the leading `@factory` out of the request.
-- **O5** Answered (Nov 8 2026). Linear holds a prompt written while the session is `active`: `agentActivities` shows it
-  within seconds, `queued` `true` and `sentAt` empty, and no delivery comes. Neither two minutes nor an `elicitation`
-  (the session `awaitingInput`) released it; a `response` did, within 3 seconds: `sentAt` set, then `prompted` with the
-  same activity ID and its original `createdAt`, and the session back to `pending` until the next `response`. So the
-  spike's held "and add a test" (delivered 8.4 seconds after it was written, against 0.75 to 1.65 for every other
-  prompt) was released by the `response` 7 seconds later. The sweep sees a held prompt (R35 filters on `type` and
-  `createdAt` only) and brings D5's note forward; R6's key drops the later delivery, and R18b closes the session again
-  (D22).
-
-From the spike, without a requirement behind it: whether buttons need a reload only in a session already open in the
-browser, or every time (they showed only after a reload). A question's text still names `/approve` and `/reject`, which
-work typed.
+- **O1** Answered: see R25.
+- **O2** Answered: see R35.
+- **O3** Answered in part: see D17 (HISTORY.md). Still open, by hand on a test session, each with what its answer
+  changes:
+  - whether an ephemeral `thought` keeps a session from `stale`, and how an activity brings it back (31 minutes of
+    silence): if an ephemeral line doesn't count, R34's 10-minute line becomes persistent;
+  - whether a prompt in a session in `error` arrives as `prompted` (post an `error` activity, then reply): if an
+    `error` session takes no prompt, the `error` activities of R21 and R29 become `response`s;
+  - whether a `thought` moves a session out of `stopping`: if a `thought` doesn't move a session out of `stopping`,
+    R13's note to another user's stop leaves it so until its next `response`: acceptable, since the task runs on;
+  - whether `agentActivityCreate` fails while the app's webhook is disabled, as `agentSessionCreateOnIssue` does:
+    activities refused on a disabled webhook are what R26 waits out.
+- **O4** Answered: see R6, R23 and D19.
+- **O5** Answered: see R35, R18b, D5 and D22.
 
 ## Acceptance
 
@@ -675,13 +624,11 @@ against the in-memory record in CI and against Postgres in I1.
   task's end and before that end was posted, for a `done`, a `failed` and a `cancelled` task, the next pass then posting
   it; a repeated question that moved no `status_seq`, reaching the chat through R18a's reset; a note's type for each
   task state; a reply for each task state, a 422; D6's refusal in a new session and in an old one, D24 after it, the
-  issue closed and open, a new session on an ended task; a mention with no task. Of these, what
-  the pass posts (R18a's "the next pass then posting it", the repeated question reaching the chat through R18a's
-  reset, and the end a pass posts after a stop) is tested in the MR that builds the pass; the MR that builds the rules
-  for prompts tests what comes before it: the link's `seen_seq` back to −1, and a stop `forwarded` with no post. D21:
+  issue closed and open, a new session on an ended task; a mention with no task. R18a's link's `seen_seq` back to −1;
+  a stop `forwarded` with no post, and the end a pass posts after it. D21:
   a typed `/stop`, alone and with text, for a `running` and a `waiting` task, with none, while the session waits for a
   repo, and from another user; `/stopped`, `/stops`, `stop`, ` /stop` and `/Stop` as replies; the Stop option's value
-  a stop. R18b, through the webhook and the worker: a released reply and a released stop (decision 13) closing a
+  a stop. R18b, through the webhook and the worker: a released reply and a released stop (D22) closing a
   `pending` session with one `response` each, a third delivery posting nothing; a session `complete`, `awaitingInput`
   or `active`, a repeated `created` delivery, and a session with a `running` or `waiting` task, getting nothing; a
   read or the post failing for now, posted at the next tick and not on a wake; Linear's error on either dropping the
@@ -709,9 +656,7 @@ against the in-memory record in CI and against Postgres in I1.
   two keys; a post with a GraphQL error tried again after 5 minutes and at a restart, never dropped, the next post going
   out and `seen_seq` held, and posted once it passes; a read's error refusing its prompt; a prompt's own post with such
   an error dropped, the prompt going on; the ID's answer not counted as such an error; a 50,001-character text cut, the
-  chat link last. Of these, `seen_seq` held while the next post goes out (R30), a read's error refusing its prompt, and
-  a prompt's own post with such an error dropped, the prompt going on, are tested in the MRs that build the pass and
-  the rules for prompts, over the client, the poster and the fake Linear the others are tested with.
+  chat link last.
 - **A6** R28 and R29, from a timeline as data: each row of the mapping, from `tests/factory_samples.py`'s results;
   `shape` and `plan` held back until an approval names them, a rejected one never posted, a shape approved after a
   rejection once; a failed job with a line and no comment; two MRs in a session both kept; only the newest question,
@@ -741,7 +686,8 @@ against the in-memory record in CI and against Postgres in I1.
   is sent again and not taken as answered; the start fails without the variable.
 
 Integration runs, by an interactive session on the host: a job has no `.env.linear`, no Funnel and no Linear app. On a
-test issue, recorded in the last MR's description. GAM-203's three acceptance lines are I2, I3 and I4:
+test issue; their records are in HISTORY.md ("The integration runs' records"). GAM-203's three acceptance lines are I2,
+I3 and I4:
 
 - **I1** The record's suite against Postgres (`FACTORY_TEST_DATABASE_URL`) runs in CI, as [store](store.md) I2;
   migrations 0004 and 0005 on the factory's own volume, after a `pg_dump`, stay with this interactive session.
