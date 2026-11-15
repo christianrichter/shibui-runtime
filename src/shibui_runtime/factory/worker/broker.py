@@ -22,7 +22,7 @@ import aiormq
 from pydantic import BaseModel
 
 from shibui_runtime.factory import contracts as c
-from shibui_runtime.factory.redact import redact
+from shibui_runtime.factory.redact import Redactor
 from shibui_runtime.factory.topology import find_worker_topology
 
 log = logging.getLogger(__name__)
@@ -200,18 +200,18 @@ class EventSink:
     }
     QUEUE_SIZE = 10_000
 
-    def __init__(self, broker: Broker, job: c.ClaudeJob, secrets: tuple[str, ...]) -> None:
-        """`secrets`: worker R19's, replaced by `***` in every event (D34)."""
+    def __init__(self, broker: Broker, job: c.ClaudeJob, redactor: Redactor) -> None:
+        """`redactor`: worker R19's secrets, replaced by `***` in every event (D34)."""
         self.broker = broker
         self.job = job
-        self.secrets = secrets
+        self.redactor = redactor
         self.seq = 0
         self.dropped = 0
         self._queue: asyncio.Queue[tuple[BaseModel, str]] = asyncio.Queue(self.QUEUE_SIZE)
         self._task: asyncio.Task[None] | None = None
 
     async def emit(self, kind: str, fields: dict[str, Any]) -> None:
-        fields = {k: redact(v, self.secrets) if isinstance(v, str) else v for k, v in fields.items()}
+        fields = {k: self.redactor.text(v) if isinstance(v, str) else v for k, v in fields.items()}
         for name in PREVIEW_FIELDS:
             if name in fields:
                 fields[name] = fields[name][:PREVIEW_CHARS]

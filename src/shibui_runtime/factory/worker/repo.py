@@ -1,6 +1,6 @@
 """The job's repo: git's credential helpers (R4, D32), the clone at the job's ref and its `local_state/` (R9, D24),
-the context repos' clones (R33), the workspace rules (R10, R31) and a job without credentials (R32). The repo map, the
-clone paths and the forge are the factory's `repos.py`."""
+the context repos' clones (R33) and the workspace rules (R10, R31). The repo map, the clone paths and the forge are the
+factory's `repos.py`."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from uuid import UUID
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.proc import CmdResult
 from shibui_runtime.factory.proc import Runner
-from shibui_runtime.factory.redact import redact
+from shibui_runtime.factory.redact import Redactor
 from shibui_runtime.factory.repos import REPO_URLS
 from shibui_runtime.factory.repos import WORK_ROOT
 from shibui_runtime.factory.repos import WORKSPACE_REPO
@@ -42,9 +42,9 @@ class SetupError(Exception):
     """The repo, the prompt or the environment couldn't be prepared: `failed` with reason `setup`."""
 
 
-def describe_failure(args: Sequence[str], result: CmdResult, secrets: tuple[str, ...] = ()) -> str:
+def describe_failure(args: Sequence[str], result: CmdResult, redactor: Redactor) -> str:
     """The command and the end of its output, the secrets redacted before the cut (R19)."""
-    output = redact((result.stderr or result.stdout).strip(), secrets)
+    output = redactor.text((result.stderr or result.stdout).strip())
     return f'`{" ".join(args)}` exited {result.returncode}: {output[-OUTPUT_TAIL:]}'
 
 
@@ -60,7 +60,7 @@ GIT_SETTINGS = (
 )
 
 
-async def configure_git(run: Runner, github_token: str, gitlab_token: str) -> None:
+async def configure_git(run: Runner, redactor: Redactor) -> None:
     """R4, D32: the credential helpers, the `git@github.com:` rewrite and the identity in the container's global git
     config, never in a repo's .git/config; `--replace-all`, so a second run leaves one value of each. A failure's
     output is redacted (R19)."""
@@ -68,7 +68,7 @@ async def configure_git(run: Runner, github_token: str, gitlab_token: str) -> No
         args = ['git', 'config', '--global', '--replace-all', key, value]
         result = await run(args)
         if result.returncode != 0:
-            raise SetupError(describe_failure(args, result, (github_token, gitlab_token)))
+            raise SetupError(describe_failure(args, result, redactor))
 
 
 def check_no_workspace_rules(path: Path, allowed: Path | None = None) -> None:
@@ -106,12 +106,10 @@ async def clone_repo(
     *,
     work_root: Path = WORK_ROOT,
     env: Mapping[str, str] | None = None,
-    secrets: tuple[str, ...] = (),
-    full: bool = False,
+    redactor: Redactor,
 ) -> tuple[Path, str]:
-    """R9, R33: the clone of a repo of the map, the job's or a context repo, at the host's path, and the checkout of the
-    resolved commit. A partial clone (`--filter=blob:none`), or with `full` a full one: a job without credentials (R32)
-    can't fetch the blobs a diff needs later. Returns the path and the commit."""
+    """R9, R33: the full clone (D9) of a repo of the map, the job's or a context repo, at the host's path, and the
+    checkout of the resolved commit. Returns the path and the commit."""
     url = REPO_URLS.get(repo)
     if url is None:
         raise SetupError(f'unknown repo {repo!r}: the worker knows {", ".join(sorted(REPO_URLS))}')
@@ -122,15 +120,14 @@ async def clone_repo(
         shutil.rmtree(path)
     path.parent.mkdir(parents=True, exist_ok=True)
 
-    options = ['--no-checkout'] if full else ['--filter=blob:none', '--no-checkout']
-    result = await run(['git', 'clone', *options, url, str(path)], env=env)
+    result = await run(['git', 'clone', '--no-checkout', url, str(path)], env=env)
     if result.returncode != 0:
-        raise SetupError(describe_failure(['git', 'clone', *options, url], result, secrets))
+        raise SetupError(describe_failure(['git', 'clone', '--no-checkout', url], result, redactor))
     commit = await resolve_ref(run, path, ref, env=env)
     checkout = ['git', 'checkout', '--detach', commit]
     result = await run(checkout, cwd=path, env=env)
     if result.returncode != 0:
-        raise SetupError(describe_failure(checkout, result, secrets))
+        raise SetupError(describe_failure(checkout, result, redactor))
     return path, commit
 
 
@@ -140,22 +137,19 @@ async def clone_context_repos(
     *,
     work_root: Path = WORK_ROOT,
     env: Mapping[str, str] | None = None,
-    secrets: tuple[str, ...] = (),
-    full: bool = False,
+    redactor: Redactor,
 ) -> dict[str, str]:
     """R33, D30: each context repo, in order, cloned at the host's path and checked out at the commit `origin/master`
-    resolves to (R9's clone, partial or with `full` a full one), then given a push URL that can't exist. No `make init`
-    and no `local_state/`. A failure names the context repo. Returns each repo's commit."""
+    resolves to (R9's full clone), then given a push URL that can't exist. No `make init` and no `local_state/`. A
+    failure names the context repo. Returns each repo's commit."""
     commits = {}
     for name in names:
         try:
-            path, commits[name] = await clone_repo(
-                run, name, 'master', work_root=work_root, env=env, secrets=secrets, full=full
-            )
+            path, commits[name] = await clone_repo(run, name, 'master', work_root=work_root, env=env, redactor=redactor)
             args = ['git', 'remote', 'set-url', '--push', 'origin', NO_PUSH_URL]
             result = await run(args, cwd=path, env=env)
             if result.returncode != 0:
-                raise SetupError(describe_failure(args, result, secrets))
+                raise SetupError(describe_failure(args, result, redactor))
         except SetupError as e:
             raise SetupError(f'context repo {name}: {e}') from e
     return commits
@@ -163,9 +157,9 @@ async def clone_context_repos(
 
 def create_local_state(path: Path) -> None:
     """R9, D24: `local_state/` in the job's clone, an empty directory for a job's scratch files, made here rather than
-    as a setup command, right after the clone, before R33, R31, R10, R32 and `make init`; a context repo gets none
-    (R33). A directory the checkout brought is kept; a symlink (its target lies outside the clone, where `acceptEdits`
-    doesn't reach), even a broken one, or anything else fails."""
+    as a setup command, right after the clone, before R33, R31, R10 and `make init`; a context repo gets none (R33).
+    A directory the checkout brought is kept; a symlink (its target lies outside the clone, where `acceptEdits` doesn't
+    reach), even a broken one, or anything else fails."""
     local_state = path / LOCAL_STATE
     # a symlink first: `is_dir()` follows one to a directory, and `exists()` is false for a broken one
     found = 'a symlink' if local_state.is_symlink() else 'not a directory'
@@ -209,7 +203,7 @@ async def write_workspace_rules(
     work_root: Path = WORK_ROOT,
     workspace_file: Path = WORKSPACE_FILE,
     env: Mapping[str, str] | None = None,
-    secrets: tuple[str, ...] = (),
+    redactor: Redactor,
     context: Sequence[str] = (),
     mcp_servers: Sequence[str] = (),
 ) -> Path:
@@ -228,11 +222,11 @@ async def write_workspace_rules(
         result = await run(['git', 'clone', *options, REPO_URLS[WORKSPACE_REPO], str(clone)], env=env)
         if result.returncode != 0:
             args = ['git', 'clone', *options, REPO_URLS[WORKSPACE_REPO]]
-            raise SetupError(f'the workspace rules: {describe_failure(args, result, secrets)}')
+            raise SetupError(f'the workspace rules: {describe_failure(args, result, redactor)}')
         show = ['git', 'show', f'{workspace.commit}:{workspace.path}']
         result = await run(show, cwd=clone, env=env)
         if result.returncode != 0:
-            raise SetupError(f'the workspace rules: {describe_failure(show, result, secrets)}')
+            raise SetupError(f'the workspace rules: {describe_failure(show, result, redactor)}')
         target = work_root / 'CLAUDE.md'
         target.parent.mkdir(parents=True, exist_ok=True)
         lines = context_line(context, work_root) + mcp_line(mcp_servers, task_id)
@@ -242,45 +236,8 @@ async def write_workspace_rules(
         shutil.rmtree(scratch, ignore_errors=True)
 
 
-async def check_no_git_token(run: Runner, github_token: str, gitlab_token: str) -> None:
-    """R32's guard: the container's global git config holds neither token (R4, D32). A failing `git config --global
-    --list` fails too, its output redacted (R19); a token found is named by neither the message nor the output."""
-    args = ['git', 'config', '--global', '--list']
-    secrets = (github_token, gitlab_token)
-    result = await run(args)
-    if result.returncode != 0:
-        raise SetupError(f'checking the global git config: {describe_failure(args, result, secrets)}')
-    if any(token and token in result.stdout + result.stderr for token in secrets):
-        raise SetupError('checking the global git config: a token is in it')
-
-
-async def init_repo(
-    run: Runner, path: Path, *, env: Mapping[str, str] | None = None, secrets: tuple[str, ...] = ()
-) -> None:
+async def init_repo(run: Runner, path: Path, *, env: Mapping[str, str] | None = None, redactor: Redactor) -> None:
     """R9: `make init`, which downloads its dependencies (D28)."""
     result = await run(['make', 'init'], cwd=path, env=env)
     if result.returncode != 0:
-        raise SetupError(describe_failure(['make', 'init'], result, secrets))
-
-
-async def prepare_repo(
-    run: Runner,
-    repo: str,
-    ref: str,
-    *,
-    work_root: Path = WORK_ROOT,
-    env: Mapping[str, str] | None = None,
-    secrets: tuple[str, ...] = (),
-) -> str:
-    """R9 and R10 for a job with credentials and no workspace rules: the partial clone of the job's repo only, no
-    context repo (R33), the checkout of the resolved commit, its `local_state/` (D24), the check above the repo, `make
-    init`. Returns the commit.
-
-    Every command runs in `env`, the job's environment without the worker's credentials (D18): `make init` runs the
-    repo's code at the job's ref, which an earlier job may have written.
-    """
-    path, commit = await clone_repo(run, repo, ref, work_root=work_root, env=env, secrets=secrets)
-    create_local_state(path)
-    check_no_workspace_rules(path)
-    await init_repo(run, path, env=env, secrets=secrets)
-    return commit
+        raise SetupError(describe_failure(['make', 'init'], result, redactor))

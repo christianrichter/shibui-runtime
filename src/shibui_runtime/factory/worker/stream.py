@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from shibui_runtime.factory.redact import redact
+from shibui_runtime.factory.redact import Redactor
 
 log = logging.getLogger(__name__)
 
@@ -103,23 +103,21 @@ class StreamLog:
     token's piece in its first line becomes `***`, the other pieces are emptied, and those lines are written anew.
     Both happen before the cut, so a cut never leaves the rest of a token whose start it dropped."""
 
-    def __init__(self, secrets: tuple[str, ...] = (), keep: int | None = None) -> None:
-        self.texts = tuple(secret for secret in secrets if secret)
-        self.secrets = tuple(secret.encode() for secret in self.texts)
+    def __init__(self, redactor: Redactor, keep: int | None = None) -> None:
+        self.redactor = redactor
         # a block's last pieces that hold this many characters are enough to find a token the next delta completes
-        self.window = max((len(secret) for secret in self.texts), default=1) - 1
+        self.window = max((len(secret) for secret in redactor.secrets), default=1) - 1
         self.keep = STREAM_KEEP if keep is None else keep
         self.lines: deque[_LogLine] = deque()
         self.size = 0  # the kept lines' bytes, newlines included
         self.blocks: dict[tuple[Any, Any], list[_Piece]] = {}  # (parent_tool_use_id, index) -> its last pieces
 
     def add(self, line: bytes) -> None:
-        for secret in self.secrets:
-            line = line.replace(secret, b'***')
+        line = self.redactor.bytes(line)
         entry = _LogLine(line)
         self.lines.append(entry)
         self.size += len(line) + 1
-        if self.texts and b'"content_block_' in line:
+        if self.redactor.secrets and b'"content_block_' in line:
             self._redact_pieces(entry)
         while self.size > self.keep and self.lines:  # whole lines, after the redaction
             dropped = self.lines.popleft()
@@ -162,7 +160,7 @@ class StreamLog:
         start_at = 0
         while True:
             joined = ''.join(piece.text for piece in pieces)
-            hits = [(at, secret) for secret in self.texts if (at := joined.find(secret, start_at)) != -1]
+            hits = [(at, secret) for secret in self.redactor.secrets if (at := joined.find(secret, start_at)) != -1]
             if not hits:
                 return changed
             start, secret = min(hits)
@@ -198,7 +196,6 @@ class StreamState:
     session_mismatch: str | None = None  # R17: set when the init event carries an unexpected ID
     result: dict[str, Any] | None = None  # the last `result` event
     warnings: list[str] = field(default_factory=list)
-    skipped_lines: int = 0
 
 
 class StreamParser:
@@ -210,13 +207,13 @@ class StreamParser:
         expected_session_id: UUID | None,
         source_session_id: UUID | None = None,
         *,
-        secrets: tuple[str, ...] = (),
+        redactor: Redactor,
     ) -> None:
         """`expected_session_id` is None for a fork without a given ID; then the init event's ID must differ from
-        `source_session_id`, since a job never writes to the session it forks (R20). The `secrets` are redacted from a
-        skipped line before it is cut for a warning (R19)."""
+        `source_session_id`, since a job never writes to the session it forks (R20). The `redactor` redacts a skipped
+        line before it is cut for a warning (R19)."""
         self.emit = emit
-        self.secrets = secrets
+        self.redactor = redactor
         self.expected_session_id = expected_session_id
         self.source_session_id = source_session_id
         self.state = StreamState()
@@ -225,7 +222,6 @@ class StreamParser:
         self._tool_names: dict[str, str] = {}  # tool use ID -> tool name, each tool use seen
 
     def _warn(self, text: str) -> None:
-        self.state.skipped_lines += 1
         log.warning('%s', text)
         if len(self.state.warnings) < MAX_WARNINGS:
             self.state.warnings.append(text)
@@ -243,10 +239,10 @@ class StreamParser:
         try:
             event = json.loads(text)
         except json.JSONDecodeError:
-            self._warn(f'stdout line {self._line_no} skipped, not JSON: {redact(text, self.secrets)[:200]}')
+            self._warn(f'stdout line {self._line_no} skipped, not JSON: {self.redactor.text(text)[:200]}')
             return
         if not isinstance(event, dict):
-            self._warn(f'stdout line {self._line_no} skipped, not a JSON object: {redact(text, self.secrets)[:200]}')
+            self._warn(f'stdout line {self._line_no} skipped, not a JSON object: {self.redactor.text(text)[:200]}')
             return
         await self._handle(event)
 

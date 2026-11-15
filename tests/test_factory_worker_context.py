@@ -1,5 +1,5 @@
-"""Worker A14: the context repos (R33, D30), and A15: the MCP servers' line in the workspace file (R31, R34, D31),
-with the fake runner and the stub `claude`."""
+"""Worker A11: the workspace rules (R31, R10), A14: the context repos (R33, D30), and A15: the MCP servers' line in
+the workspace file (R31, R34, D31), with the fake runner and the stub `claude`."""
 
 from __future__ import annotations
 
@@ -12,21 +12,79 @@ import pytest
 
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.repos import REPO_URLS
-from shibui_runtime.factory.worker.command import NO_HOOKS_SETTINGS
 from shibui_runtime.factory.worker.job import EXIT_FAILED
 from shibui_runtime.factory.worker.job import EXIT_FINISHED
 from tests.factory_fakes import COMMIT
+from tests.factory_fakes import NO_HOOKS_SETTINGS
+from tests.factory_fakes import SHA
+from tests.factory_fakes import SHARED
 from tests.factory_fakes import WORKSPACE_TEXT
 from tests.factory_fakes import FakeRunner
 from tests.factory_fakes import config
+from tests.factory_fakes import final
 from tests.factory_fakes import job_spec
 from tests.factory_fakes import recorded
-from tests.test_factory_worker_job import final
-from tests.test_factory_worker_job import run
-from tests.test_factory_worker_job import success
-from tests.test_factory_worker_m3 import SHA
-from tests.test_factory_worker_m3 import SHARED
-from tests.test_factory_worker_m3 import workspace_spec
+from tests.factory_fakes import run
+from tests.factory_fakes import success
+from tests.factory_fakes import workspace_spec
+
+# --- A11: the workspace rules (R31, R10) ---
+
+
+async def test_the_workspace_file_is_written_above_the_repo(tmp_path: Path) -> None:
+    spec = workspace_spec()
+    runner = FakeRunner(files={f'{SHA}:rules/SHARED.md': SHARED})
+    code, _, s3, runner = await run(tmp_path, spec, runner=runner, lines=success(spec['session']['session_id']))
+    assert code == EXIT_FINISHED
+    work = tmp_path / 'work' / 'shibui'
+    assert (work / 'CLAUDE.md').read_text() == WORKSPACE_TEXT.rstrip() + '\n\n' + SHARED
+    clones = [(args, cwd) for args, cwd in runner.calls if args[:2] == ['git', 'clone']]
+    assert clones[0][0][-1] == str(work / 'runtime')
+    shibuihq = Path(clones[1][0][-1])
+    assert clones[1][0][:-1] == ['git', 'clone', '--filter=blob:none', '--no-checkout', REPO_URLS['shibuihq']]
+    assert work not in shibuihq.parents  # outside the work root
+    assert not shibuihq.parent.exists()  # removed
+    shows = [(args, cwd) for args, cwd in runner.calls if args[:2] == ['git', 'show']]
+    assert shows == [(['git', 'show', f'{SHA}:rules/SHARED.md'], shibuihq)]
+    commands = [' '.join(args[:2]) for args, _ in runner.calls]
+    assert commands.index('git show') < commands.index('make init')
+    context = json.loads(s3.objects[c.artifact_key(UUID(spec['task_id']), UUID(spec['job_id']), 'context.json')])
+    assert context['workspace'] == {'commit': SHA, 'path': 'rules/SHARED.md'}
+
+
+async def test_r10_accepts_only_the_factorys_file(tmp_path: Path) -> None:
+    spec = workspace_spec()
+    runner = FakeRunner(files={f'{SHA}:rules/SHARED.md': SHARED})
+    (tmp_path / 'work').mkdir(parents=True)
+    (tmp_path / 'work' / 'CLAUDE.local.md').write_text('a rule above the repo')
+    code, broker, _, _ = await run(tmp_path, spec, runner=runner, lines=success(spec['session']['session_id']))
+    failed = final(broker)
+    assert (code, failed.reason) == (EXIT_FAILED, 'setup')
+    assert 'CLAUDE.local.md exists' in failed.detail
+
+
+async def test_a_workspace_failure_fails_the_setup(tmp_path: Path) -> None:
+    spec = workspace_spec()
+    code, broker, _, runner = await run(tmp_path, spec, runner=FakeRunner(), lines=success('x'))
+    failed = final(broker)
+    assert (code, failed.reason) == (EXIT_FAILED, 'setup')
+    assert 'the workspace rules' in failed.detail
+    assert ['make', 'init'] not in runner.commands()
+    assert not (tmp_path / 'work' / 'shibui' / 'CLAUDE.md').exists()
+
+
+async def test_without_a_workspace_nothing_is_cloned_or_written(tmp_path: Path) -> None:
+    """A11, R31; A9, R9, D9: the job's repo only, a full clone from the map's URL at the host's path."""
+    spec = job_spec()
+    code, _, _, runner = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
+    assert code == EXIT_FINISHED
+    assert [args for args in runner.commands() if args[:2] == ['git', 'clone']] == [
+        ['git', 'clone', '--no-checkout', REPO_URLS['runtime'], str(tmp_path / 'work' / 'shibui' / 'runtime')]
+    ]
+    assert not (tmp_path / 'work' / 'shibui' / 'CLAUDE.md').exists()
+
+
+# --- A14: the context repos (R33, D30) ---
 
 # gamble-infra's context repos (repos.toml), each at a master commit of its own
 CONTEXT = ('gamble2sql', 'runtime', 'caddy-jsonrpc-matcher')
@@ -53,7 +111,7 @@ def settings_of(argv: list[str]) -> Any:
 async def test_the_context_repos_are_cloned_in_order_before_the_credentials_go(
     tmp_path: Path, credentials: bool
 ) -> None:
-    """A14, R33 and its setup environment (D18), R32; A12, R9, D32: a gamble-infra job with `workspace`, with and
+    """A14, R33 and its setup environment (D18), R32; A12, R9, D9, D32: a gamble-infra job with `workspace`, with and
     without credentials."""
     tools = {} if credentials else {'tools': {'credentials': False}}
     spec = workspace_spec(repo='gamble-infra', **tools)
@@ -61,17 +119,16 @@ async def test_the_context_repos_are_cloned_in_order_before_the_credentials_go(
         tmp_path, spec, runner=context_runner(), lines=success(spec['session']['session_id'])
     )
     assert code == EXIT_FINISHED
-    options = ['--filter=blob:none', '--no-checkout'] if credentials else ['--no-checkout']
     own = work(tmp_path) / 'gamble-infra'
     expected: list[tuple[list[str], Path | None]] = [
-        (['git', 'clone', *options, REPO_URLS['gamble-infra'], str(own)], None),
+        (['git', 'clone', '--no-checkout', REPO_URLS['gamble-infra'], str(own)], None),
         (REV_PARSE_MASTER, own),
         (['git', 'checkout', '--detach', COMMIT], own),
     ]
     for name in CONTEXT:
         path = work(tmp_path) / name
         expected += [
-            (['git', 'clone', *options, REPO_URLS[name], str(path)], None),
+            (['git', 'clone', '--no-checkout', REPO_URLS[name], str(path)], None),
             (REV_PARSE_MASTER, path),
             (['git', 'checkout', '--detach', COMMITS[name]], path),
             (SET_PUSH_URL, path),
@@ -80,14 +137,9 @@ async def test_the_context_repos_are_cloned_in_order_before_the_credentials_go(
     envs = runner.envs[: len(expected)]  # R33: all in the setup environment, the job's own clone's
     assert envs == [envs[0]] * len(expected)
     rest = [args[:2] for args, _ in runner.calls[len(expected) :]]
-    guard = [] if credentials else [['git', 'config']]
-    assert rest == [['git', 'clone'], ['git', 'show'], *guard, ['make', 'init']]
-    if not credentials:
-        assert runner.commands()[-2] == ['git', 'config', '--global', '--list']
+    assert rest == [['git', 'clone'], ['git', 'show'], ['make', 'init']]
     tokens = (config().github_token, config().gitlab_token)
     for args, env in zip(runner.commands(), runner.envs, strict=True):
-        if args[:2] == ['git', 'config']:
-            continue  # R32's guard reads the global config only
         assert env is not None
         with_tokens = args[0] == 'git' or credentials  # R9's git commands always; `make init` only with them (R32)
         assert (env.get('GITHUB_TOKEN'), env.get('GITLAB_TOKEN')) == (tokens if with_tokens else (None, None)), args
@@ -240,7 +292,7 @@ async def test_a_job_without_context_runs_as_before(tmp_path: Path) -> None:
     assert code == EXIT_FINISHED
     own = work(tmp_path) / 'runtime'
     assert runner.calls[:3] == [
-        (['git', 'clone', '--filter=blob:none', '--no-checkout', REPO_URLS['runtime'], str(own)], None),
+        (['git', 'clone', '--no-checkout', REPO_URLS['runtime'], str(own)], None),
         (REV_PARSE_MASTER, own),
         (['git', 'checkout', '--detach', COMMIT], own),
     ]

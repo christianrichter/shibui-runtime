@@ -6,9 +6,11 @@ import os
 import socket
 from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import cached_property
 
 from shibui_runtime.factory.contracts import DEFAULT_POOL
 from shibui_runtime.factory.contracts import jobs_queue
+from shibui_runtime.factory.redact import Redactor
 
 REQUIRED = ('AMQP_URL', 'FACTORY_S3_BUCKET', 'GITHUB_TOKEN', 'GITLAB_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN')
 
@@ -38,6 +40,11 @@ class Config:
     heartbeat_s: int
     stop_grace_s: int
     worker_name: str
+
+    @cached_property
+    def redactor(self) -> Redactor:
+        """R19: the worker's one redactor, of its three tokens, built once per configuration."""
+        return Redactor((self.github_token, self.gitlab_token, self.oauth_token))
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Config:

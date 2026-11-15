@@ -1,22 +1,28 @@
 """Worker A4 at the broker: heartbeats at the interval and after a reconnect (R8), the AMQP properties of results and
-events (contracts R6, R7), and the event stream's seq (contracts R16)."""
+events (contracts R6, R7), and the event stream's seq (contracts R16); A18's sink (D34); the status queue after a
+reconnect (R30, D23)."""
 
 from __future__ import annotations
 
 import asyncio
+import gc
 import logging
+import re
 import time
 from typing import Any
 from unittest.mock import AsyncMock
 from unittest.mock import MagicMock
+from uuid import uuid4
 
 import aio_pika
 import aiormq
 import pytest
+from aio_pika.robust_channel import RobustChannel
 from pydantic import BaseModel
 
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.contracts import amqp_message
+from shibui_runtime.factory.redact import Redactor
 from shibui_runtime.factory.topology import declare_orchestrator_topology
 from shibui_runtime.factory.topology import find_worker_topology
 from shibui_runtime.factory.worker.broker import AmqpBroker
@@ -26,6 +32,7 @@ from shibui_runtime.factory.worker.broker import PublishFailedError
 from shibui_runtime.factory.worker.broker import heartbeat_factory
 from shibui_runtime.factory.worker.broker import job_ids
 from tests.factory_fakes import LONG_TOKEN
+from tests.factory_fakes import NO_SECRETS
 from tests.factory_fakes import NOW
 from tests.factory_fakes import FakeBroker
 from tests.factory_fakes import make_job
@@ -75,7 +82,7 @@ async def test_heartbeats_stop() -> None:
 async def test_events_count_seq_from_zero_and_carry_the_attempt() -> None:
     job = make_job(attempt=2)
     broker = FakeBroker()
-    sink = EventSink(broker, job, ())
+    sink = EventSink(broker, job, NO_SECRETS)
     await sink.emit('text', {'text': 'a'})
     await sink.emit('tool_use', {'name': 'Bash', 'input_preview': '{}'})
     await sink.emit('thinking', {'text': 'b'})
@@ -290,7 +297,7 @@ async def test_a_slow_broker_does_not_hold_up_the_stream() -> None:
             await super().publish_event(event, routing_key)
 
     broker = Slow()
-    sink = EventSink(broker, make_job(), ())
+    sink = EventSink(broker, make_job(), NO_SECRETS)
     start = time.monotonic()
     for i in range(10):
         await sink.emit('text', {'text': str(i)})
@@ -302,7 +309,7 @@ async def test_a_slow_broker_does_not_hold_up_the_stream() -> None:
 async def test_a_full_queue_drops_events_and_leaves_a_gap(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(EventSink, 'QUEUE_SIZE', 2)
     broker = FakeBroker()
-    sink = EventSink(broker, make_job(), ())
+    sink = EventSink(broker, make_job(), NO_SECRETS)
     for i in range(4):
         await sink.emit('text', {'text': str(i)})
     await sink.close()
@@ -317,7 +324,7 @@ SECRETS = ('gh-secret', LONG_TOKEN)
 
 async def emitted(*events: tuple[str, dict[str, Any]]) -> list[BaseModel]:
     broker = FakeBroker()
-    sink = EventSink(broker, make_job(), SECRETS)
+    sink = EventSink(broker, make_job(), Redactor(SECRETS))
     for kind, fields in events:
         await sink.emit(kind, fields)
     await sink.close()
@@ -374,3 +381,32 @@ async def test_a_secret_split_across_two_deltas_is_not_redacted() -> None:
     """Worker D34, its accepted case."""
     first, second = await emitted(('text', {'text': f'x {LONG_TOKEN[:8]}'}), ('text', {'text': f'{LONG_TOKEN[8:]} y'}))
     assert first.text + second.text == f'x {LONG_TOKEN} y'  # type: ignore[attr-defined]
+
+
+async def test_the_status_queue_is_declared_bound_and_consumed_again_after_a_reconnect() -> None:
+    """R30, D23: an exclusive, auto-delete queue of the worker's own name, bound to the task's status key; aio-pika's
+    robust channel declares, binds and consumes it again once the connection is back (after a garbage collection, as
+    a long outage would)."""
+    underlay = MagicMock()
+    underlay.basic_qos = AsyncMock()
+    underlay.queue_declare = AsyncMock(side_effect=lambda queue, **_: aiormq.spec.Queue.DeclareOk(queue=queue))
+    underlay.queue_bind = AsyncMock(return_value=aiormq.spec.Queue.BindOk())
+    underlay.basic_consume = AsyncMock(return_value=aiormq.spec.Basic.ConsumeOk(consumer_tag='ctag'))
+    channel = RobustChannel(MagicMock(spec=[]))
+    channel.ready = AsyncMock()  # type: ignore[method-assign]
+    channel.get_underlay_channel = AsyncMock(return_value=underlay)  # type: ignore[method-assign]
+    broker = AmqpBroker(MagicMock(), 'default')
+    broker._event_channel = channel
+    task_id, job_id = uuid4(), uuid4()
+    bodies: list[bytes] = []
+    await broker.watch_task(task_id, job_id, bodies.append)
+    gc.collect()
+    await channel._on_open()  # what aio-pika runs on the channel once the connection is back
+    declared = [call.kwargs for call in underlay.queue_declare.await_args_list]
+    assert len(declared) == 2
+    assert declared[0] == declared[1]
+    assert re.fullmatch(rf'factory\.worker\.{str(job_id)[:8]}\.[0-9a-f]{{8}}', declared[0]['queue'])
+    assert (declared[0]['exclusive'], declared[0]['auto_delete'], declared[0]['durable']) == (True, True, False)
+    bound = [call.kwargs for call in underlay.queue_bind.await_args_list]
+    assert [(b['exchange'], b['routing_key']) for b in bound] == [(c.EVENTS_EXCHANGE, c.task_status_key(task_id))] * 2
+    assert [call.kwargs['queue'] for call in underlay.basic_consume.await_args_list] == [declared[0]['queue']] * 2

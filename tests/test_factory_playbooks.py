@@ -33,6 +33,9 @@ from shibui_runtime.factory.router.guards import issue_pattern
 from shibui_runtime.factory.store import JobRow
 from shibui_runtime.factory.store import MessageRow
 from shibui_runtime.factory.store import TaskRow
+from tests.factory_fakes import commit
+from tests.factory_fakes import git
+from tests.factory_fakes import repo_tables
 from tests.factory_prompts import MR_CASES
 from tests.factory_prompts import prompt_cases
 from tests.factory_prompts import router_prompt
@@ -47,9 +50,6 @@ from tests.factory_samples import finding
 from tests.factory_samples import fix_result
 from tests.factory_samples import review_result
 from tests.factory_samples import sample
-from tests.test_factory_worker_repo import commit
-from tests.test_factory_worker_repo import git
-from tests.test_factory_worker_repo import repo_tables
 
 PLAYBOOKS = Path(__file__).resolve().parents[1] / 'playbooks'
 SRC = Path(__file__).resolve().parents[1] / 'src'

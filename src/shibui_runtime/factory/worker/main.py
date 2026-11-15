@@ -68,7 +68,7 @@ async def run_worker(
         storage = storage_factory(config)
         await storage.check()
         version = await claude_version(runner, claude_bin)
-        await configure_git(runner, config.github_token, config.gitlab_token)  # R4
+        await configure_git(runner, config.redactor)  # R4
     except (ConfigError, StorageError, SetupError) as e:
         log.error('configuration check failed: %s', e)
         return EXIT_CONFIG

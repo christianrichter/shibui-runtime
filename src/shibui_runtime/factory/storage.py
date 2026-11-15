@@ -14,7 +14,7 @@ from uuid import UUID
 
 from shibui_runtime.factory.contracts import session_dir_prefix
 from shibui_runtime.factory.contracts import session_key
-from shibui_runtime.factory.redact import redact
+from shibui_runtime.factory.redact import Redactor
 
 log = logging.getLogger(__name__)
 
@@ -55,16 +55,6 @@ def s3_client(region: str, profile: str | None = None) -> Any:
 
     session = boto3.Session(profile_name=profile, region_name=region)
     return session.client('s3', config=Config(retries={'mode': 'standard'}))
-
-
-def redact_file(path: Path, secrets: tuple[str, ...]) -> None:
-    """D33: each secret in the file replaced by `***` (R19), in place. A UTF-8 round trip with `surrogateescape` is
-    byte-exact for any file, so every byte but the secrets' stays; the file is written only when it changed. An
-    OSError of the read or the write propagates."""
-    raw = path.read_bytes()
-    redacted = redact(raw.decode('utf-8', errors='surrogateescape'), secrets).encode('utf-8', errors='surrogateescape')
-    if redacted != raw:
-        path.write_bytes(redacted)
 
 
 def _is_missing(error: Exception) -> bool:
@@ -165,9 +155,9 @@ class Storage:
                     await asyncio.sleep(self.retry_pause_s * attempt)
         return f'upload of {key} failed {UPLOAD_ATTEMPTS} times: {error}'
 
-    async def upload_session(self, session_id: UUID, project_dir: Path, secrets: tuple[str, ...]) -> list[str]:
-        """R20: the job's own transcript and its directory, when they exist, each file redacted just before its upload
-        (D33); a file whose redaction fails isn't uploaded. Returns the problems."""
+    async def upload_session(self, session_id: UUID, project_dir: Path, redactor: Redactor) -> list[str]:
+        """R20: the job's own transcript and its directory, when they exist, each file redacted in place by `redactor`
+        just before its upload (D33); a file whose redaction fails isn't uploaded. Returns the problems."""
         files = []
         transcript = project_dir / f'{session_id}.jsonl'
         if transcript.is_file():
@@ -179,7 +169,7 @@ class Storage:
         problems = []
         for path, key in files:
             try:
-                await asyncio.to_thread(redact_file, path, secrets)
+                await asyncio.to_thread(redactor.file, path)
             except OSError as e:
                 problems.append(f'redacting {path}: {e}')
                 continue

@@ -9,7 +9,7 @@ from jsonschema import exceptions as schema_errors
 from jsonschema import validators
 
 from shibui_runtime.factory.contracts import FailureReason
-from shibui_runtime.factory.redact import redact
+from shibui_runtime.factory.redact import Redactor
 
 DETAIL_STDERR = 2000
 DETAIL_TEXT = 500
@@ -54,14 +54,14 @@ def decide(
     exit_code: int | None,
     stderr: str,
     session_mismatch: str | None = None,
-    secrets: tuple[str, ...] = (),
+    redactor: Redactor,
     stopped_on_cancel: bool = False,
 ) -> Outcome:
     """R19, in its order; R17's session mismatch fails the job whatever the result says. A run stopped on its task's
     cancel (R30) fails with `cancelled`, unless a `success` with a valid result came first.
 
     `detail` carries the subtype, the exit code, the result's text when the job fails, and the end of stderr, the
-    `secrets` redacted before the texts are cut.
+    `redactor`'s secrets redacted before the texts are cut.
     """
     subtype = result.get('subtype') if result else None
     structured = result.get('structured_output') if result else None
@@ -73,11 +73,11 @@ def decide(
     text = result.get('result') if result else None
     # every failure, a `success` without a valid structured_output too: a schema the model can't satisfy ends that
     # way, and the text says why (O1, I5)
-    failure_text = [f'result: {redact(text, secrets)[:DETAIL_TEXT]}'] if isinstance(text, str) and text else []
+    failure_text = [f'result: {redactor.text(text)[:DETAIL_TEXT]}'] if isinstance(text, str) and text else []
 
     def failed(reason: FailureReason, first: str | None = None) -> Outcome:
         detail = '; '.join(([first] if first else []) + context + failure_text)
-        tail = redact(stderr.strip(), secrets)[-DETAIL_STDERR:]
+        tail = redactor.text(stderr.strip())[-DETAIL_STDERR:]
         return Outcome(reason, None, f'{detail}\nstderr: {tail}' if tail else detail)
 
     if session_mismatch:
