@@ -4,7 +4,6 @@ prompts the newest first in pages, as Linear does (R35), and the in-memory recor
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncIterator
 from datetime import datetime
 from datetime import timedelta
 from typing import Any
@@ -30,13 +29,6 @@ from tests.factory_linear import load_payload
 from tests.factory_linear import prompt_pages
 from tests.factory_linear import server_error
 from tests.factory_rows import T0
-
-
-@pytest.fixture
-async def world() -> AsyncIterator[World]:
-    w = World()
-    yield w
-    await w.close()
 
 
 def node(created_at: datetime, session: str = SESSION, **fields: Any) -> dict[str, Any]:

@@ -19,33 +19,20 @@ from datetime import timedelta
 from typing import Any
 
 from shibui_runtime.factory.linear.client import LinearClient
+from shibui_runtime.factory.linear.prompt_rows import SWEEP_PATHS
+from shibui_runtime.factory.linear.prompt_rows import get_path
+from shibui_runtime.factory.linear.prompt_rows import prompt_row
 from shibui_runtime.factory.linear.record import LinearPromptRow
 from shibui_runtime.factory.linear.record import LinearRecord
-from shibui_runtime.factory.linear.webhook import PromptPaths
-from shibui_runtime.factory.linear.webhook import get_path
-from shibui_runtime.factory.linear.webhook import prompt_row
 
 log = logging.getLogger(__name__)
 
 OVERLAP = timedelta(minutes=10)  # R36
 
-# R35: a node of `agentActivities`, R6's fields where the sweep's query has them
-SWEEP_PATHS = PromptPaths(
-    id='id',
-    created_at='createdAt',
-    user_id='user.id',
-    signal='signal',
-    body='content.body',
-    session_id='agentSession.id',
-    session_url='agentSession.url',
-    session_creator_id='agentSession.creator.id',
-    issue='agentSession.issue',
-)
-
 
 def node_row(node: dict[str, Any], arrived_at: datetime) -> LinearPromptRow | None:
-    """R35: a node mapped to R6's row by R6's own rules (`webhook.prompt_row`), `came_by` sweep; None when it lacks a
-    field R6 needs (logged by its ID and the fields' paths)."""
+    """R35: a node mapped to R6's row by R6's own rules (`prompt_rows.prompt_row`), `came_by` sweep; None when it lacks
+    a field R6 needs (logged by its ID and the fields' paths)."""
     row, missing = prompt_row(node, SWEEP_PATHS, came_by='sweep', arrived_at=arrived_at)
     if row is None:
         log.warning('the sweep skips prompt %s: it lacks %s', node.get('id'), ', '.join(missing))

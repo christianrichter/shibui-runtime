@@ -1,4 +1,5 @@
-"""The Linear adapter's record (docs/specs/linear.md R38, D14; A9): migration 0005's text, and one suite of the record's
+"""The Linear adapter's record (docs/specs/linear.md R38, D14; A9): migration 0005's text and 0007's (store A10), and one
+suite of the record's
 operations that runs against the in-memory record in CI and against Postgres with `FACTORY_TEST_DATABASE_URL` (I1, as
 store I2), where the store inserts the tasks the links name over the same connection."""
 
@@ -140,9 +141,23 @@ def test_migration_0005_changes_nothing_else() -> None:
     assert {n for n in named if not n.startswith('linear_')} == {'tasks'}
 
 
-def test_the_rows_hold_0005s_columns() -> None:
-    """Both records read and write every column the migration creates, and no other."""
+def test_migration_0007_drops_sending_and_changes_no_row() -> None:
+    """store A10, R28; linear R38, D25: one statement, the drop of `linear_prompts.sending`, which rewrites no row; no
+    statement that changes a row, and no transaction of its own (the runner's, store R1)."""
+    migration = package_migrations()[6]
+    assert migration.filename == '0007_linear_no_sending.sql'
+    header = ' '.join(line for line in migration.sql.splitlines() if line.startswith('--'))
+    assert 'store.md R28' in header
+    assert 'linear R38' in header
+    body = statements(migration.sql)
+    assert [line for line in body.splitlines() if line.strip()] == ['ALTER TABLE linear_prompts DROP COLUMN sending;']
+    assert not re.search(r'\b(UPDATE|INSERT|DELETE)\b|BEGIN;|COMMIT', body)
+
+
+def test_the_rows_hold_the_columns_0005_creates_less_0007s() -> None:
+    """Both records read and write every column the migrations leave, in 0005's order, and no other."""
     tables = table_definitions(migration_0005())
+    tables['linear_prompts'].pop('sending')  # 0007 drops it
     for table, row in ROWS.items():
         assert list(row.model_fields) == list(tables[table]), table
 
@@ -222,28 +237,6 @@ async def test_unhandled_prompts_oldest_first_and_by_session(both: tuple[Store, 
         stored = await tx.get_prompt(handled.id)
         assert stored is not None
         assert (stored.outcome, stored.handled_at, stored.task_id) == ('noted', later(5), None)
-
-
-async def test_a_prompts_sending_is_set_and_cleared(both: tuple[Store, LinearRecord]) -> None:
-    """R10: what a prompt is about to send, recorded before it sends, and cleared when the call took no effect."""
-    _, record = both
-    prompt = prompt_row('session-1')
-    sending = {'call': 'POST /tasks/{id}/messages', 'task_id': str(uuid4()), 'body': {'text': 'yes'}}
-    async with record.transaction() as tx:
-        await tx.insert_prompt(prompt)
-        await tx.set_sending(prompt.id, sending)
-    async with record.transaction() as tx:
-        stored = await tx.get_prompt(prompt.id)
-        assert stored is not None
-        assert stored.sending == sending
-        assert stored.handled_at is None
-        await tx.clear_sending(prompt.id)
-    async with record.transaction() as tx:
-        stored = await tx.get_prompt(prompt.id)
-        assert stored is not None
-        assert stored.sending is None
-        with pytest.raises(LookupError):
-            await tx.set_sending('no-such-activity', sending)
 
 
 async def test_finish_prompt_and_its_link_commit_together(both: tuple[Store, LinearRecord]) -> None:
@@ -420,7 +413,7 @@ async def test_an_update_is_refused_outside_its_columns(both: tuple[Store, Linea
 
 
 async def test_a_nul_is_replaced(both: tuple[Store, LinearRecord]) -> None:
-    """store R12a: every text and JSON value or key, before it is written."""
+    """store R12a: every text, before it is written."""
     store, record = both
     task = await add_task(store)
     session = session_row(request='wait\x00', issue_identifier='ENG\x00-1')
@@ -428,7 +421,6 @@ async def test_a_nul_is_replaced(both: tuple[Store, LinearRecord]) -> None:
     async with record.transaction() as tx:
         await tx.insert_session(session)
         await tx.insert_prompt(prompt)
-        await tx.set_sending(prompt.id, {'k\x00': ['v\x00']})
         await tx.set_waiting(session.id, True, 'repo\x00')
         await tx.link_task(link_row(task, session.id, 'issue\x00'))
         await tx.record_post(post_row('key\x00', session.id, linear_id='id\x00'))
@@ -436,7 +428,6 @@ async def test_a_nul_is_replaced(both: tuple[Store, LinearRecord]) -> None:
         stored = await tx.get_prompt(prompt.id)
         assert stored is not None
         assert (stored.body, stored.signal, stored.session_url) == ('hi�', 'st�p', 'u�')
-        assert stored.sending == {'k�': ['v�']}
         session_back = await tx.get_session(session.id)
         assert session_back is not None
         assert (session_back.request, session_back.issue_identifier) == ('repo�', 'ENG�-1')
@@ -597,19 +588,15 @@ async def test_the_postgres_records_statements() -> None:
     placeholders = ', '.join(f'${i + 1}' for i in range(len(columns)))
     expected = f'INSERT INTO linear_prompts ({", ".join(columns)}) VALUES ({placeholders})'  # noqa: S608 (expected)
     assert sql == f'{expected} ON CONFLICT (id) DO NOTHING RETURNING true'
-    assert len(columns) == 16
+    assert len(columns) == 15
     assert args[columns.index('body')] == 'hi\ufffd'
     conn.calls.clear()
     await tx.finish_prompt('p1', 'started', T0, task)
-    await tx.set_sending('p1', {'k\x00': 'v'})
-    await tx.clear_sending('p1')
     await tx.set_waiting('s1', True, 'r\x00')
     await tx.set_seen_seq(task, 3)
     await tx.set_sweep_from(later(1))
     assert conn.calls == [
         ('UPDATE linear_prompts SET handled_at = $2, outcome = $3, task_id = $4 WHERE id = $1', ('p1', T0, 'started', task)),
-        ('UPDATE linear_prompts SET sending = $2 WHERE id = $1', ('p1', {'k\ufffd': 'v'})),
-        ('UPDATE linear_prompts SET sending = $2 WHERE id = $1', ('p1', None)),
         ('UPDATE linear_sessions SET request = $2, waits_for_repo = $3 WHERE id = $1', ('s1', 'r\ufffd', True)),
         ('UPDATE linear_tasks SET seen_seq = $2 WHERE task_id = $1', (task, 3)),
         ('UPDATE linear_state SET sweep_from = $1', (later(1),)),

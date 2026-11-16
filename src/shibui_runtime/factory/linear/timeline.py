@@ -1,20 +1,16 @@
 """A task as the Linear adapter reads it (docs/specs/linear.md R16 to R23, R28 to R34, D15): `GET /tasks/{id}`, over HTTP
 like the TUI, one task at a time; the adapter reads the session's linked tasks and the issue's, which are few. The pass
 (R30) also lists the newest tasks (`GET /tasks?limit=500`) and reads a `done` task's decisions (`GET
-/tasks/{id}/decisions`, api R23) for the summary of its end (R29). Any read that fails, however it fails, is R8's: the
-prompt that needed it stays unhandled and is tried again at the next tick, and the pass that needed it ends. `FOR_NOW`
-holds the errors that fail for now, R8's, for the worker and the pass alike.
-
-M5 (R48): the API's 401, `ApiTokenError`, fails for now like any other read, and is kept as the `FailsForNowError`'s
-cause, so that `log_for_now` logs it at ERROR, naming FACTORY_API_TOKEN and never its value, wherever it is met; the
-other failures stay warnings.
+/tasks/{id}/decisions`, api R23) for the summary of its end (R29). Any read that fails, however it fails, is R8's
+(`FailsForNowError`, `for_now.py`): the prompt that needed it stays unhandled and is tried again at the next tick, and
+the pass that needed it ends. M5 (R48): the API's 401 is kept as the `FailsForNowError`'s cause, so that `log_for_now`
+logs it at ERROR.
 
 The API's answers are read through the API's own models (`api_models`, api R7, R8, R23): an answer they refuse is R8's
 too."""
 
 from __future__ import annotations
 
-import logging
 from uuid import UUID
 
 from pydantic import TypeAdapter
@@ -28,31 +24,11 @@ from shibui_runtime.factory.api_models import DecisionDetail
 from shibui_runtime.factory.api_models import MessageView
 from shibui_runtime.factory.api_models import TaskDetail
 from shibui_runtime.factory.api_models import TaskSummary
-from shibui_runtime.factory.linear.client import LinearUnavailableError
+from shibui_runtime.factory.linear.for_now import FailsForNowError
 
 UNFINISHED = ('running', 'waiting')  # D19: an unfinished task
 ENDED = ('done', 'failed', 'cancelled')
 LIST_LIMIT = 500  # R30, D15: only the 500 newest tasks are looked at
-
-
-class FailsForNowError(Exception):
-    """R8: the prompt stays unhandled, holds back its session's later prompts, and is tried again at the next tick; the
-    pass ends, and the next one reads again."""
-
-
-# R8: what fails for now (M5, R48: the API's 401 among them, an ApiUnavailableError)
-FOR_NOW = (FailsForNowError, LinearUnavailableError, ApiUnavailableError)
-
-
-def token_refused(error: BaseException) -> bool:
-    """R48: whether the error is the API's 401, met directly or as the cause of a read's FailsForNowError."""
-    return isinstance(error, ApiTokenError) or isinstance(error.__cause__, ApiTokenError)
-
-
-def log_for_now(logger: logging.Logger, error: BaseException, message: str, *args: object) -> None:
-    """R8's line for an error that fails for now; R48: at ERROR for the API's 401, whose text names FACTORY_API_TOKEN
-    and never its value, a mistake in the configuration that the next pass doesn't mend; at WARNING otherwise."""
-    logger.log(logging.ERROR if token_refused(error) else logging.WARNING, message, *args)
 
 
 def _cause(error: ApiError | ApiUnavailableError) -> ApiTokenError | None:

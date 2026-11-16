@@ -86,12 +86,6 @@ class PgLinearTx:
         )
         return [LinearPromptRow.model_validate(dict(r)) for r in records]
 
-    async def set_sending(self, prompt_id: str, value: dict[str, Any]) -> None:
-        await self._update('linear_prompts', prompt_id, {'sending': value})
-
-    async def clear_sending(self, prompt_id: str) -> None:
-        await self._update('linear_prompts', prompt_id, {'sending': None})
-
     async def finish_prompt(
         self, prompt_id: str, outcome: Outcome, handled_at: datetime, task_id: UUID | None = None
     ) -> None:

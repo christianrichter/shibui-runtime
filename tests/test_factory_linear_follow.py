@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import AsyncIterator
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -23,6 +22,7 @@ from shibui_runtime.factory.linear import follow as follow_module
 from shibui_runtime.factory.linear.client import GRAPHQL_URL
 from shibui_runtime.factory.linear.follow import DECIDING
 from shibui_runtime.factory.linear.follow import running_line
+from shibui_runtime.factory.linear.for_now import FailsForNowError
 from shibui_runtime.factory.linear.posts import HOLD_S
 from shibui_runtime.factory.linear.posts import end_key
 from shibui_runtime.factory.linear.posts import line_key
@@ -35,7 +35,6 @@ from shibui_runtime.factory.linear.render import DONE_LINE
 from shibui_runtime.factory.linear.render import FAILED_LINE
 from shibui_runtime.factory.linear.render import STOPPED
 from shibui_runtime.factory.linear.render import job_line
-from shibui_runtime.factory.linear.timeline import FailsForNowError
 from shibui_runtime.factory.linear.timeline import read_decisions
 from shibui_runtime.factory.linear.timeline import read_task
 from shibui_runtime.factory.linear.timeline import read_tasks
@@ -60,13 +59,6 @@ from tests.factory_samples import sample
 MR_1 = sample('implement')['mr_url']
 MR_2 = 'https://gitlab.com/stock2market/runtime/-/merge_requests/100'
 DONE_END = f'response: {DONE}\n\n{DONE_LINE}'
-
-
-@pytest.fixture
-async def world() -> AsyncIterator[World]:
-    w = World()
-    yield w
-    await w.close()
 
 
 def seen(w: World, task_id: UUID) -> int:
@@ -188,7 +180,7 @@ async def test_the_fake_lists_newest_first_and_honours_the_limit(world: World) -
 async def test_no_links_no_call(world: World) -> None:
     """R30: with no linked task, the pass calls neither the API nor Linear."""
     worker = await world.started()
-    await worker.follow()
+    await worker.following.run()
     assert (world.api.requests, world.linear.requests) == ([], [])
 
 

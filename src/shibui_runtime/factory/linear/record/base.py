@@ -1,7 +1,8 @@
 """The Linear adapter's record (docs/specs/linear.md R38, D14): its rows and its interface, shared by the Postgres record
 and the in-memory one.
 
-The tables' one home is the store's migration `0005_linear.sql`; the rows here hold the same columns. Only the adapter
+The tables' one home is the store's migration `0005_linear.sql`, less the column `0007_linear_no_sending.sql` drops;
+the rows here hold the same columns. Only the adapter
 reads or writes them, over a connection of its own, and the record has no operation that reads or writes any other
 table: everything about a task itself goes through the API (D14). No row is deleted (store R12), and every text and
 JSON value has its NULs replaced before it is written (store R12a).
@@ -63,8 +64,8 @@ class LinearLinkRow(_Row):
 
 class LinearPromptRow(_Row):
     """`linear_prompts`: a prompt, keyed by its activity's ID, with R6's fields (`created_at` is the activity's
-    `createdAt`; `body` empty when the payload has none), how and when it came, what it was about to send (R10, its
-    shape the service's), when it was handled, its outcome (R9) and the task it started."""
+    `createdAt`; `body` empty when the payload has none), how and when it came, when it was handled, its outcome (R9)
+    and the task it started."""
 
     id: str
     created_at: datetime
@@ -78,7 +79,6 @@ class LinearPromptRow(_Row):
     issue_identifier: str | None = None
     came_by: CameBy
     arrived_at: datetime
-    sending: dict[str, Any] | None = None
     handled_at: datetime | None = None
     outcome: Outcome | None = None
     task_id: UUID | None = None
@@ -114,7 +114,7 @@ TABLES: dict[str, frozenset[str]] = {
 UPDATABLE: dict[str, frozenset[str]] = {
     'linear_sessions': frozenset({'waits_for_repo', 'request'}),
     'linear_tasks': frozenset({'seen_seq'}),
-    'linear_prompts': frozenset({'sending', 'handled_at', 'outcome', 'task_id'}),
+    'linear_prompts': frozenset({'handled_at', 'outcome', 'task_id'}),
 }
 KEYS: dict[str, str] = {'linear_sessions': 'id', 'linear_tasks': 'task_id', 'linear_prompts': 'id'}
 
@@ -142,7 +142,7 @@ class LinearTx(Protocol):
 
     async def set_sweep_from(self, at: datetime) -> None: ...
 
-    # prompts (R6, R9, R10, R35)
+    # prompts (R6, R9, R35)
     async def insert_prompt(self, row: LinearPromptRow) -> bool:
         """Does nothing on a conflict; False when the ID was there already (R6, R35, R37's log)."""
         ...
@@ -152,8 +152,6 @@ class LinearTx(Protocol):
         """The prompts without a handling time, of one session or of all, oldest first by `(created_at, id)` (R7)."""
         ...
 
-    async def set_sending(self, prompt_id: str, value: dict[str, Any]) -> None: ...
-    async def clear_sending(self, prompt_id: str) -> None: ...
     async def finish_prompt(
         self, prompt_id: str, outcome: Outcome, handled_at: datetime, task_id: UUID | None = None
     ) -> None: ...

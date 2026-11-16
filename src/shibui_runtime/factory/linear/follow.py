@@ -9,8 +9,8 @@ for its end's summary only while that end isn't recorded (R29). The worker's che
 API or Linear (R7), so that a prompt doesn't wait for a long catch-up.
 
 **Left for later** (R26, R31): a post the poster answers `held`, one Linear answers with R26's error (the poster holds
-it), or one whose required key isn't recorded when the pass reaches it (`Post.requires`). The task's later posts go on.
-A post or a read that fails for now (R8) ends the pass. Either way the next pass reads the task again.
+it), or one whose required key isn't recorded when the pass reaches it (`Activity.requires`). The task's later posts go
+on. A post or a read that fails for now (R8) ends the pass. Either way the next pass reads the task again.
 
 **`seen_seq`** (R30, R32): the timeline's `status_seq` becomes it at the turn's end, after the running line, only when
 no post of the task was left for later, in one transaction, and only when the link's `seen_seq` is still the value
@@ -47,17 +47,21 @@ from shibui_runtime.factory.api_client import ApiClient
 from shibui_runtime.factory.api_models import JobView
 from shibui_runtime.factory.api_models import TaskSummary
 from shibui_runtime.factory.linear.client import LinearGraphQLError
+from shibui_runtime.factory.linear.for_now import FOR_NOW
+from shibui_runtime.factory.linear.for_now import log_for_now
 from shibui_runtime.factory.linear.posts import Poster
 from shibui_runtime.factory.linear.posts import PostOutcome
 from shibui_runtime.factory.linear.record import LinearLinkRow
 from shibui_runtime.factory.linear.record import LinearRecord
+from shibui_runtime.factory.linear.render import Activity
+from shibui_runtime.factory.linear.render import Comment
+from shibui_runtime.factory.linear.render import ExternalUrl
+from shibui_runtime.factory.linear.render import Move
 from shibui_runtime.factory.linear.render import Post
 from shibui_runtime.factory.linear.render import current_end_key
 from shibui_runtime.factory.linear.render import done_summary
 from shibui_runtime.factory.linear.render import plan
-from shibui_runtime.factory.linear.timeline import FOR_NOW
 from shibui_runtime.factory.linear.timeline import TaskView
-from shibui_runtime.factory.linear.timeline import log_for_now
 from shibui_runtime.factory.linear.timeline import read_decisions
 from shibui_runtime.factory.linear.timeline import read_task
 from shibui_runtime.factory.linear.timeline import read_tasks
@@ -190,7 +194,7 @@ class Follow:
         )
         left = []
         for post in posts:
-            if post.requires is not None and not await self._recorded(post.requires):
+            if isinstance(post, Activity) and post.requires is not None and not await self._recorded(post.requires):
                 left.append(post.key)
                 continue
             await self.checkpoint()
@@ -216,11 +220,11 @@ class Follow:
 
     async def _send(self, post: Post, link: LinearLinkRow, task: TaskView) -> PostOutcome:
         session, poster = link.session_id, self.poster
-        if post.kind == 'move':
+        if isinstance(post, Move):
             return await poster.move(post.key, session, link.issue_id, task_id=task.id)
-        if post.kind == 'comment':
+        if isinstance(post, Comment):
             return await poster.comment(post.key, session, link.issue_id, post.body, task_id=task.id, tail=post.tail)
-        if post.kind == 'external_url':
+        if isinstance(post, ExternalUrl):
             return await poster.external_url(post.key, session, post.label, post.url, task_id=task.id)
         return await poster.activity(
             post.key,
@@ -228,7 +232,6 @@ class Follow:
             post.type,
             post.body,
             task_id=task.id,
-            tail=post.tail,
             signal=post.signal,
             signal_metadata=post.signal_metadata,
         )

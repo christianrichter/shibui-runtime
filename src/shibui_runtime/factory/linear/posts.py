@@ -21,6 +21,7 @@ from typing import Literal
 from uuid import UUID
 from uuid import uuid5
 
+from shibui_runtime.factory.linear.client import ActivityType
 from shibui_runtime.factory.linear.client import LinearClient
 from shibui_runtime.factory.linear.client import LinearGraphQLError
 from shibui_runtime.factory.linear.client import LinearIdConflictError
@@ -138,18 +139,17 @@ class Poster:
         self,
         key: str,
         session_id: str,
-        type: str,
+        type: ActivityType,
         body: str,
         *,
         task_id: UUID | None = None,
-        tail: str = '',
         signal: str | None = None,
         signal_metadata: dict[str, Any] | None = None,
     ) -> PostOutcome:
         linear_id = str(post_id(key))
 
         async def send() -> None:
-            text = fit(body, task_id=task_id, tail=tail)
+            text = fit(body, task_id=task_id)
             await self.client.create_activity(
                 linear_id, session_id, type, text, signal=signal, signal_metadata=signal_metadata
             )
@@ -213,7 +213,7 @@ class Poster:
             await tx.record_post(row)
         return 'posted'
 
-    async def ephemeral(self, session_id: str, type: str, body: str) -> bool:
+    async def ephemeral(self, session_id: str, type: ActivityType, body: str) -> bool:
         """R25: an ephemeral line, with no key, no chosen ID and no record; one that fails is logged and dropped.
         Whether it went out."""
         try:

@@ -46,6 +46,7 @@ import httpx
 
 from shibui_runtime.factory.api_client import ApiClient
 from shibui_runtime.factory.api_models import DecisionDetail
+from shibui_runtime.factory.api_models import MessageView
 from shibui_runtime.factory.api_models import TaskDetail
 from shibui_runtime.factory.api_models import TaskSummary
 from shibui_runtime.factory.linear.client import GRAPHQL_URL
@@ -647,11 +648,13 @@ def decision_detail(
 
 @dataclass
 class ApiFailure:
-    """One scripted failure of the API: one of httpx's real errors raised, or an answer with a `detail`."""
+    """One scripted failure of the API: one of httpx's real errors raised, or an answer with a `detail`. `lost`: the
+    API acts on the request first, and then its answer is lost (linear R10)."""
 
     error: type[httpx.TransportError] | None = None
     status: int = 503
     detail: str = 'the database does not answer'
+    lost: bool = False
 
     def respond(self, request: httpx.Request) -> httpx.Response:
         if self.error is not None:
@@ -671,6 +674,11 @@ def api_dropped() -> ApiFailure:
     return ApiFailure(error=httpx.RemoteProtocolError)
 
 
+def api_lost(error: type[httpx.TransportError] = httpx.ReadTimeout) -> ApiFailure:
+    """linear R10: the API took the request, and its answer was lost on the way back."""
+    return ApiFailure(error=error, lost=True)
+
+
 def api_answer(status: int, detail: str) -> ApiFailure:
     return ApiFailure(status=status, detail=detail)
 
@@ -685,7 +693,9 @@ class FakeApi:
     newest first, `limit` honoured), `read` (GET /tasks/{id}), `decisions` (GET /tasks/{id}/decisions, from
     `decisions`), `submit` (POST /tasks), `reply`, `approve` and `cancel`. Each request is recorded as (operation,
     task name or ID, body) before it is answered; `names` gives tasks readable names in `ops()`. `after(operation)`
-    runs once a request was answered, as a test's crash right after the API acted."""
+    runs once a request was answered, as a test's crash right after the API acted. As the API does (api R25), a write
+    with a `request_id` it took before gets the first answer, and a reply, an approval or a cancel adds its message to
+    the task's timeline, the request's ID its own."""
 
     def __init__(self) -> None:
         self.tasks: dict[UUID, dict[str, Any]] = {}
@@ -697,6 +707,7 @@ class FakeApi:
         self.token = API_TOKEN  # api R24: the token it takes; another value makes every request a 401
         self.after: Callable[[str], None] | None = None
         self.order: list[str] | None = None  # shared with the World's Linear, to show what came first
+        self.taken: set[str] = set()  # api R25: the request IDs of the writes it took
         self._failures: dict[str, list[ApiFailure]] = {}
 
     def transport(self) -> httpx.MockTransport:
@@ -753,31 +764,47 @@ class FakeApi:
                 401, json={'detail': 'the API asks for its token'}, headers={'WWW-Authenticate': 'Bearer'}
             )
         queue = self._failures.get(operation)
-        if queue:
-            return queue.pop(0).respond(request)
+        failure = queue.pop(0) if queue else None
+        if failure is not None and not failure.lost:
+            return failure.respond(request)
         if operation == 'list':
             self.limits.append(int(request.url.params.get('limit', '50')))
             return httpx.Response(200, json=self.listed(self.limits[-1]))
         response = self._answer(operation, task_id, body)
         if self.after is not None:
             self.after(operation)
+        if failure is not None:  # it acted, and the answer is lost (linear R10)
+            return failure.respond(request)
         return response
 
     def _answer(self, operation: str, task_id: UUID | None, body: Any) -> httpx.Response:
+        """api R25: a write whose `request_id` was taken before gets the first answer and changes nothing; a taken
+        reply, approval or cancel adds its message, with that ID, to the task's timeline."""
+        request_id = body.get('request_id') if isinstance(body, dict) else None
         if operation == 'decisions' and task_id in self.tasks:
             return httpx.Response(200, json=self.decisions.get(task_id, []))
         if operation == 'submit':
+            if request_id in self.taken:
+                return httpx.Response(201, json={'id': request_id})
             if body['repo'] not in REPO_URLS:
                 return httpx.Response(422, json={'detail': f'repo {body["repo"]!r} is not one the worker knows'})
             if len(body['prompt'].encode()) > 64 * 1024:
                 return httpx.Response(422, json={'detail': 'the prompt is above 64 KiB of UTF-8'})
-            created = self.add(timeline(repo=body['repo'], linear_issue=body.get('linear_issue')))
+            created = self.add(
+                timeline(
+                    UUID(request_id) if request_id else None, repo=body['repo'], linear_issue=body.get('linear_issue')
+                )
+            )
+            if request_id is not None:
+                self.taken.add(request_id)
             return httpx.Response(201, json={'id': str(created)})
         task = self.tasks.get(task_id) if task_id is not None else None
         if task is None:
             return httpx.Response(404, json={'detail': f'no task {task_id}'})
         if operation == 'read':
             return httpx.Response(200, json=task)
+        if request_id in self.taken:
+            return httpx.Response(202, json={'id': request_id})
         state = task['state']
         if operation == 'reply' and state not in ('done', 'failed', 'waiting'):
             return httpx.Response(409, json={'detail': f'task {task_id} is {state}: a reply waits for its end'})
@@ -791,7 +818,16 @@ class FakeApi:
                 return httpx.Response(409, json={'detail': detail})
         if operation == 'cancel' and state == 'cancelled':
             return httpx.Response(409, json={'detail': f'task {task_id} is cancelled already'})
-        return httpx.Response(202, json={'id': str(uuid4())})
+        message_id = request_id or str(uuid4())
+        kind = {'reply': 'reply', 'approve': 'approval', 'cancel': 'cancel'}[operation]
+        text = (body.get('reason') if operation == 'cancel' else body.get('text')) or ''
+        message = message_view(
+            kind, id=message_id, text=text, approved=body.get('approved'), source=body.get('source', 'api')
+        )
+        task['messages'] = [*task['messages'], MessageView.model_validate(message).model_dump(mode='json')]
+        if request_id is not None:
+            self.taken.add(request_id)
+        return httpx.Response(202, json={'id': message_id})
 
 
 # --- the webhook's deliveries (linear R4 to R6) ---
@@ -799,6 +835,10 @@ class FakeApi:
 FIXTURES = Path(__file__).parent / 'fixtures' / 'factory' / 'linear'
 WEBHOOK_SECRET = 'lin_wh_test-3c9e51f0a27b84d6'  # noqa: S105 (the tests' own, never Linear's)
 MENTION, HELD_REPLY, STOP = 'created_mention.json', 'prompted_held_reply.json', 'prompted_stop.json'
+
+
+def ignore(activity_id: str) -> None:
+    """The webhook's `released` (R18b) for a test that doesn't follow the released prompts."""
 
 
 def load_payload(name: str) -> dict[str, Any]:

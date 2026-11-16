@@ -79,12 +79,14 @@ spec's status now is its row in [specs/README.md](specs/README.md).
   Nov 11 (!108).
 - **[store](specs/store.md):** migration 0001 Nov 2 2026 (!66); 0002 Nov 3 (!70: D7, R17 to R20); 0003 Nov 4 (!74:
   D8); 0004 Nov 6 (R21); 0005 Nov 7 (R22); M5's password (D9, R23, A8) Nov 10 (!104); the backends' bases, R25 to
-  R27 (D11 to D13), and 0003's tests removed by R3a (D14, A5) Nov 15 (GAM-287).
+  R27 (D11 to D13), and 0003's tests removed by R3a (D14, A5) Nov 15 (GAM-287); 0007 (R28, A10: the Linear record's
+  `sending` dropped) Nov 16 (GAM-291).
 - **[api](specs/api.md):** Nov 2 2026 (!66; I1 to I4 run with !67); M3's part (D14, D15, R23 and what is marked "M3")
   Nov 3 (!71); R20's and D2's additions Nov 5; M4's `linear_issue` and `source` `linear` (what is marked "M4", linear
   R40) Nov 6; the Linear adapter's port 8010 in R22 and I3 (linear R45), with the service, Nov 8 (!93); M5's token
   (D16, D17, R24, A9) Nov 10 (!104, !105); O1 answered for a vanished client host, R18's sentence on it and D18
-  (proposed) Nov 11 (!115); R8's read-only snapshot (store R27) Nov 15 (GAM-287).
+  (proposed) Nov 11 (!115); R8's read-only snapshot (store R27) Nov 15 (GAM-287); the writes repeated with a
+  client-chosen `request_id` (D19, R25, A10) Nov 16 (GAM-291).
 - **[orchestrator](specs/orchestrator.md):** M2's part Nov 2 2026; M3's (D12 on, R24 on, R7 to R10 and R19, and M3's
   parts of R1 (the playbooks, the env file, the workspace rules, the Linear keys, the router's timeout, the decisions
   due), R12 (a cancelled task's status repeated), R13 (a decision due cleared), R15 and R16 (the task's spec, the
@@ -114,7 +116,10 @@ spec's status now is its row in [specs/README.md](specs/README.md).
   R28 to R32 and R34 (the pass), with R26 for its posts, Nov 9 (!94); R21's refused start (the wait for a repo ends)
   and the pass's and the prompts' cleanups Nov 9 (!95); the integration runs I1 to I8 passed Nov 9 (!98); D21 (a
   typed `/stop`, the Stop option) and D22 (a released reply closes its session again) Nov 9 (!99); M5's token (D23,
-  R48, A11) Nov 10 (!104); the record on the store's bases (store R25, R26) Nov 15 (GAM-287).
+  R48, A11) Nov 10 (!104); the record on the store's bases (store R25, R26) Nov 15 (GAM-287); D25 (the writes to the
+  API repeated with their ID: R10, R16's own cancel, R21, R48, the record's `sending` and the "may not have gone
+  through" note removed), D26 (a prompt set aside after three bugs, R8) and the review's cleanups (`for_now.py`, `prompt_rows.py`, the typed posts, no test hooks, exit 1 when
+  the worker ends by itself, a stop's cancel refused with another 4xx) Nov 16 (GAM-291).
 - **[k8s](specs/k8s.md):** agreed Nov 10 2026 (!103); the manifests, `k8s/Makefile`, the Secrets target and CI's deploy
   (R1 to R11, A1 to A8) Nov 11 (!108, !109); the Tailscale operator (R13) Nov 11, in gamble-infra (its !32); the first
   deploy (R14) and the integration runs I1 to I13 Nov 11, O1 to O8 answered (!115), and I9's two merges in quick

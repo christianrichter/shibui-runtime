@@ -1,10 +1,12 @@
 """What a task posts (docs/specs/linear.md R28, R29; D7, D9, D17, D19): its posts in R28's order, each with its key,
 and their texts. Pure: `plan` takes the task's timeline and what the pass read for it, and gives the posts; the pass
-(`follow.py`) sends them through the poster, which skips every key the record holds (R25).
+(`follow.py`) sends them through the poster, which skips every key the record holds (R25). A post is one of four
+kinds, each with its key and only its own fields: the issue's `Move`, a job's `Comment`, an `Activity` and an MR's
+`ExternalUrl`.
 
-A post can name a key it `requires`: a key the record must hold when the pass reaches the post, or else the post is
-left for later. The Approve, Reject and Stop options require their question's text (R28 item 4), so that they never go
-out alone, and are never passed over in the pass that posts the question.
+An activity can name a key it `requires`: a key the record must hold when the pass reaches the post, or else the post
+is left for later. The Approve, Reject and Stop options require their question's text (R28 item 4), so that they never
+go out alone, and are never passed over in the pass that posts the question.
 
 R29's mapping is the adapter's (D9): no template or playbook says how its result is shown. Each comment starts with a
 line naming the template, the job and the task, shows the fields of R29's row in its order, prose fields as they are
@@ -18,11 +20,11 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
-from typing import Literal
 from uuid import UUID
 
 from shibui_runtime.factory.api_models import DecisionDetail
 from shibui_runtime.factory.api_models import JobView
+from shibui_runtime.factory.linear.client import ActivityType
 from shibui_runtime.factory.linear.posts import comment_key
 from shibui_runtime.factory.linear.posts import end_key
 from shibui_runtime.factory.linear.posts import line_key
@@ -57,24 +59,45 @@ MR_LABEL = 'MR'  # R28 item 3: the link's label in the session's header
 GATED = ('shape', 'plan')  # D9: only their approved version is a comment
 JOB_ENDED = ('finished', 'failed', 'lost')  # R28 item 2: a job that has ended
 
-PostKind = Literal['move', 'comment', 'activity', 'external_url']
+
+@dataclass(frozen=True)
+class Move:
+    """R28 item 1: the issue's move to the first started state (D7)."""
+
+    key: str
 
 
 @dataclass(frozen=True)
-class Post:
-    """One of R28's posts: its key, its kind and what it sends. `type` is an activity's; `tail` is R29's chat link,
-    which R27's cut keeps last; `url` and `label` are an MR link's; `requires` a key that must be recorded first."""
+class Comment:
+    """R28 item 2: a job's result as an issue comment (D9); `tail` is R29's chat link, which R27's cut keeps last."""
 
     key: str
-    kind: PostKind
-    body: str = ''
-    type: str = ''
-    tail: str = ''
+    body: str
+    tail: str
+
+
+@dataclass(frozen=True)
+class Activity:
+    """R28 items 2, 4 and 5: an activity of the session; `requires` a key that must be recorded first."""
+
+    key: str
+    type: ActivityType
+    body: str
     signal: str | None = None
     signal_metadata: dict[str, Any] | None = None
-    url: str = ''
-    label: str = ''
     requires: str | None = None
+
+
+@dataclass(frozen=True)
+class ExternalUrl:
+    """R28 item 3: an MR's link in the session's header."""
+
+    key: str
+    url: str
+    label: str
+
+
+Post = Move | Comment | Activity | ExternalUrl  # one of R28's posts
 
 
 def options() -> dict[str, Any]:
@@ -107,29 +130,26 @@ def plan(task: TaskView, *, session_url: str, summary: str | None, recorded: Cal
     ended = end is not None and recorded(end)
     tail = '\n\n' + CHAT_LINK.format(url=session_url)
     approved = approved_jobs(task)
-    posts = [Post(started_key(task.id), 'move')]
+    posts: list[Post] = [Move(started_key(task.id))]
     for job in task.jobs:
         if job.state not in JOB_ENDED:
             continue
         if has_comment(job, approved):
-            posts.append(Post(comment_key(job.id), 'comment', body=comment(task, job), tail=tail))
+            posts.append(Comment(comment_key(job.id), comment(task, job), tail))
         if not ended:
-            posts.append(Post(line_key(job.id, job.attempt), 'activity', body=job_line(job), type='thought'))
+            posts.append(Activity(line_key(job.id, job.attempt), 'thought', job_line(job)))
     for url in task.mr_urls():
-        posts.append(Post(mr_key(url), 'external_url', url=url, label=MR_LABEL))
+        posts.append(ExternalUrl(mr_key(url), url, MR_LABEL))
     question = task.newest_question() if task.state == 'waiting' else None
     if question is not None:
         key = question_key(question.id)
-        posts.append(
-            Post(key, 'activity', body=question_text(task, question.text, question.approves_job_id), type='elicitation')
-        )
+        posts.append(Activity(key, 'elicitation', question_text(task, question.text, question.approves_job_id)))
         if question.approves_job_id is not None:
             posts.append(
-                Post(
+                Activity(
                     options_key(question.id),
-                    'activity',
-                    body=APPROVE_IT,
-                    type='elicitation',
+                    'elicitation',
+                    APPROVE_IT,
                     signal='select',
                     signal_metadata=options(),
                     requires=key,
@@ -183,7 +203,7 @@ def job_line(job: JobView) -> str:
     return ', '.join(parts)
 
 
-def end_post(task: TaskView, key: str, summary: str | None) -> Post:
+def end_post(task: TaskView, key: str, summary: str | None) -> Activity:
     """R29's ends (D24): `done` and `cancelled` a `response`, `failed` an `error` activity."""
     if task.state == 'done':
         lines = [summary or DONE]
@@ -191,15 +211,15 @@ def end_post(task: TaskView, key: str, summary: str | None) -> Post:
         if urls:
             lines.append(MR_LINE.format(url=urls[-1]))
         lines.append(DONE_LINE)
-        return Post(key, 'activity', body='\n\n'.join(lines), type='response')
+        return Activity(key, 'response', '\n\n'.join(lines))
     if task.state == 'cancelled':
         lines = [STOPPED]
         if reason := cancel_reason(task):
             lines.append(reason)
-        return Post(key, 'activity', body='\n\n'.join(lines), type='response')
+        return Activity(key, 'response', '\n\n'.join(lines))
     lines = [reason] if (reason := failure_reason(task)) else []
     lines.append(FAILED_LINE)
-    return Post(key, 'activity', body='\n\n'.join(lines), type='error')
+    return Activity(key, 'error', '\n\n'.join(lines))
 
 
 def cancel_reason(task: TaskView) -> str | None:

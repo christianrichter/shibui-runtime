@@ -5,9 +5,9 @@ released prompt's check (R18b, D22).
 and goes on; it ends with the prompt's outcome written (R9). A stop is the `stop` signal or a typed `/stop` (`is_stop`,
 R16, D21), the one test of a stop here and in the worker's round (R8). A reply to a `done` or `failed` task goes by the
 issue's state, read from Linear now (R19, D24), and `/new` always starts a new task (R18c). It raises when the prompt
-fails for now (R8): a call to Linear that fails for now (`LinearUnavailableError`), an API that took no effect
-(`ApiUnavailableError`) or a read of a task that failed (`FailsForNowError`); the prompt then stays unhandled, and the
-worker tries it again at the next tick.
+fails for now (R8): a call to Linear that fails for now (`LinearUnavailableError`), a call to the API that doesn't
+answer, whose answer was lost or that answered 5xx (`ApiUnavailableError`), or a read of a task that failed
+(`FailsForNowError`); the prompt then stays unhandled, and the worker tries it again at the next tick.
 
 `Prompts.release` is R18b's check of a handled prompt Linear delivered again as `prompted` (D22: its release of a held
 prompt, which puts the session back to `pending`): with no `running` or `waiting` task in the session, no answer of
@@ -15,22 +15,25 @@ its own still owed (a prompt not yet handled, a task's end not yet posted) and t
 closes it again, R16's text for a stop and R18a's ended text otherwise, keyed `released:<activity id>`. It says whether
 the worker keeps the ID for the next tick or drops it, and raises R8's errors as `handle` does.
 
-M5 (R48): the API's 401 (`ApiTokenError`) is an `ApiUnavailableError`, a call that took no effect, since the API answers
-it before anything else (api R24): a reply's, an approval's or a task's clears R10's record and the prompt waits for the
-next tick (a task's posts R21's notice once, by its key), never ending `refused` or `noted`; a stop's cancel answered
-401 isn't answered, so its `sending` stays and the cancels go again. The worker logs it at ERROR.
+M5 (R48): the API's 401 (`ApiTokenError`) is an `ApiUnavailableError`: the prompt waits for the next tick (a task's
+posts R21's notice once, by its key), never ending `refused` or `noted`, and a stop's cancel answered 401 goes again.
+The worker logs it at ERROR.
 
-A call to the API that sends something, a reply, an approval, a task or a stop's cancels, is recorded in the prompt's
-`sending` before it goes out (R10, D16): `{"call": "reply" | "approval" | "task" | "cancel", ...}`, with the task's ID,
-or the cancels' task IDs, and once the API refused, its answer (`{"status", "detail"}`). A prompt found with `sending`
-and no outcome, after a crash or a failed write, never sends again, but for a stop's cancels: its answer's note, or
-R10's note that it may not have gone through.
+A call to the API that sends something, a reply, an approval, a task or a stop's cancels, carries R10's ID (D25): the
+`post_id` of the key `api-reply:<activity id>`, `api-approval:`, `api-task:`, or `api-cancel:<activity id>:<task id>`
+for each of a stop's cancels, so that the API takes it once (api R25). The record keeps nothing of it before its
+answer: a call whose outcome isn't known fails for now (R8), and the next try runs the prompt's rules again and sends
+the same request with the same ID. A reply, an approval or a stop first looks for its own message, by that ID, on the
+timelines of the session's tasks, so that one that landed isn't judged by the state it changed (R10, R16).
 
 A prompt's own posts are keyed `<name>:<activity id>` (R25): `received`, R15's thought; `note`, the one note a prompt
 gets; `which-repo`, R22's question; `api-down`, R21's notice; `refused`, R21's error, which ends a session's wait for
-a repo and drops its request; `released`, R18b's `response`. A note's type follows the session's task, so that the
-session's state does too (the spec's words). Logs name a prompt by its activity ID and never hold its text or a user's
-ID (R1).
+a repo and drops its request; `released`, R18b's `response`; `failed`, D26's `error` activity of a prompt set aside.
+A note's type follows the session's task, so that the session's state does too (the spec's words). Logs name a prompt
+by its activity ID and never hold its text or a user's ID (R1).
+
+`Prompts.set_aside` is R8's end of a prompt whose handling raised a bug's exception three times (D26, the worker
+counts): its `error` activity, and the outcome `refused`, so that its session's later prompts are handled.
 """
 
 from __future__ import annotations
@@ -46,13 +49,15 @@ from uuid import UUID
 
 from shibui_runtime.factory.api_client import ApiClient
 from shibui_runtime.factory.api_client import ApiError
-from shibui_runtime.factory.api_client import ApiMayHaveLandedError
 from shibui_runtime.factory.api_client import ApiUnavailableError
+from shibui_runtime.factory.linear.client import ActivityType
 from shibui_runtime.factory.linear.client import LinearClient
 from shibui_runtime.factory.linear.client import LinearGraphQLError
 from shibui_runtime.factory.linear.client import LinearUnavailableError
+from shibui_runtime.factory.linear.for_now import FOR_NOW
 from shibui_runtime.factory.linear.posts import Poster
 from shibui_runtime.factory.linear.posts import end_key
+from shibui_runtime.factory.linear.posts import post_id
 from shibui_runtime.factory.linear.posts import prompt_key
 from shibui_runtime.factory.linear.posts import question_key
 from shibui_runtime.factory.linear.record import LinearLinkRow
@@ -69,6 +74,7 @@ from shibui_runtime.factory.linear.timeline import UNFINISHED
 from shibui_runtime.factory.linear.timeline import TaskView
 from shibui_runtime.factory.linear.timeline import read_task
 from shibui_runtime.factory.repos import REPO_URLS
+from shibui_runtime.factory.store import is_db_failure
 
 log = logging.getLogger(__name__)
 
@@ -87,12 +93,14 @@ JOB_RUNNING = "A job is running, I'll ask when it's done."  # R19, D5
 ALREADY_RUNNING = 'Already running in {url}, task {task}. Nothing was started.'  # R20, D6
 API_DOWN = "The factory's API doesn't answer. I'll keep trying."  # R21
 WHICH_REPO = 'Which repo?'  # R22
-MAY_NOT_HAVE_GONE_THROUGH = "This may not have gone through. Check, and send it again if it didn't."  # R10
-REFUSED = 'The factory refused it: {detail}'  # R18, R19: the API's 4xx
+REFUSED = 'The factory refused it: {detail}'  # R18, R19, R16: the API's 4xx
 TASK_REFUSED = 'The factory refused the task: {detail}'  # R21: the API's 4xx, an `error` activity
 REQUEST_DROPPED = ' The request is dropped; send a new one.'  # R21: after TASK_REFUSED, when a wait for a repo ends
 READ_FAILED = 'Linear answered with an error: {message}. Send it again to try once more.'  # R26: R19's, R22's, R23's
 NEW_WITHOUT_REQUEST = 'Add the request after `/new`, as in `/new <request>`.'  # R18c
+SET_ASIDE = (  # R8, D26
+    'The adapter failed three times on this message and set it aside, so nothing came of it. Its log has the error.'
+)
 
 # --- the keys' names (R25) ---
 
@@ -102,6 +110,14 @@ WHICH_REPO_POST = 'which-repo'
 API_DOWN_POST = 'api-down'
 REFUSED_POST = 'refused'
 RELEASED_POST = 'released'  # R18b
+FAILED_POST = 'failed'  # R8, D26
+
+# --- the keys of the writes to the API, whose ID they carry (R10, D25, api R25) ---
+
+API_TASK = 'api-task'  # R21
+API_REPLY = 'api-reply'  # R19
+API_APPROVAL = 'api-approval'  # R18
+API_CANCEL = 'api-cancel'  # R16: `api-cancel:<activity id>:<task id>`, one per cancel
 
 STOP = 'stop'  # R16, D12: the prompt's signal
 PENDING = 'pending'  # R18b, O5: the status a released prompt leaves its session in
@@ -123,7 +139,7 @@ def is_stop(prompt: LinearPromptRow) -> bool:
     return prompt.signal == STOP or _STOP_TYPED.match(prompt.body) is not None
 
 
-def note_type(session: LinearSessionRow | None, task: TaskView | None) -> str:
+def note_type(session: LinearSessionRow | None, task: TaskView | None) -> ActivityType:
     """The spec's note: a persistent `thought` while the session's task runs; an `elicitation` while it waits, or the
     session waits for a repo, which keeps the session waiting for Christian; a `response` otherwise, which closes it."""
     if task is not None and task.state == 'running':
@@ -131,6 +147,11 @@ def note_type(session: LinearSessionRow | None, task: TaskView | None) -> str:
     if (task is not None and task.state == 'waiting') or (session is not None and session.waits_for_repo):
         return 'elicitation'
     return 'response'
+
+
+def holds(task: TaskView, message_id: UUID) -> bool:
+    """R10: whether the task's timeline holds the message of that ID, a write of a prompt that landed (api R25)."""
+    return any(message.id == message_id for message in task.messages)
 
 
 def repo_options() -> dict[str, Any]:
@@ -164,6 +185,21 @@ class Prompts:
     async def handle(self, prompt: LinearPromptRow) -> Outcome:
         """The prompt to its outcome (R9), which it returns; it raises when the prompt fails for now (R8)."""
         return await _Handling(self, prompt).run()
+
+    async def set_aside(self, prompt: LinearPromptRow) -> Outcome:
+        """R8, D26: a prompt whose handling raised a bug's exception three times gets an `error` activity, keyed
+        `failed:<activity id>`, and ends `refused`. The post is a prompt's own: Linear's error is logged (R26). One
+        that fails for now is raised, as a database failure is, and the worker tries the post again at the next tick;
+        any other exception is logged, and the prompt ends `refused` all the same."""
+        handling = _Handling(self, prompt)
+        try:
+            await handling.post(FAILED_POST, 'error', SET_ASIDE)
+        except Exception as e:
+            if isinstance(e, FOR_NOW) or is_db_failure(e):
+                raise
+            log.exception('prompt %s: its post that sets it aside failed', prompt.id)
+        log.warning('prompt %s is set aside after three failures (D26)', prompt.id)
+        return await handling.finish('refused')
 
     async def release(self, activity_id: str) -> Release:
         """R18b (D22): the check of a prompt delivered again as `prompted`, which the worker runs once its round
@@ -222,6 +258,15 @@ class _Handling:
         unfinished = [t for t in tasks if t.state in UNFINISHED]
         return unfinished[-1] if unfinished else (tasks[-1] if tasks else None)
 
+    def request_id(self, name: str, *more: object) -> UUID:
+        """R10 (D25): the ID a write to the API carries, R25's `post_id` of `<name>:<activity id>`, a cancel's with its
+        task's ID after it, the same at every try."""
+        return post_id(':'.join([prompt_key(name, self.prompt.id), *(str(part) for part in more)]))
+
+    async def landed(self, request_id: UUID) -> bool:
+        """R10: whether a timeline of the session's tasks holds the message this prompt sent with that ID."""
+        return any(holds(task, request_id) for task in await self.session_tasks())
+
     # --- writes ---
 
     async def finish(self, outcome: Outcome, task_id: UUID | None = None) -> Outcome:
@@ -230,11 +275,6 @@ class _Handling:
             await tx.finish_prompt(self.prompt.id, outcome, self.p.now(), task_id)
         log.info('prompt %s: %s', self.prompt.id, outcome)
         return outcome
-
-    async def set_sending(self, sending: dict[str, Any]) -> None:
-        """R10: what the prompt is about to send, written before it goes out."""
-        async with self.p.record.transaction() as tx:
-            await tx.set_sending(self.prompt.id, sending)
 
     async def stop_waiting(self) -> None:
         """R16, R20, R21: the session stops waiting for a repo."""
@@ -264,7 +304,7 @@ class _Handling:
     async def post(
         self,
         name: str,
-        type: str,
+        type: ActivityType,
         body: str,
         *,
         signal: str | None = None,
@@ -290,8 +330,6 @@ class _Handling:
 
     async def run(self) -> Outcome:
         prompt = self.prompt
-        if prompt.sending is not None:
-            return await self.resume(prompt.sending)  # R10
         if prompt.created_at < self.p.first_start:  # R11, D20
             return await self.finish('ignored')
         if not prompt.issue_id:  # R12, D19
@@ -319,44 +357,71 @@ class _Handling:
 
     async def stop(self) -> Outcome:
         """R16 (D12, D21), for the signal and a typed `/stop` alike, the rest of the body ignored: the session's
-        running and waiting tasks cancelled at once; its older unhandled prompts end `ignored`; a session waiting for a
-        repo stops waiting. With such a task `forwarded`, and the pass posts the end; with none a `response`, since a
-        session in `stopping` waits for one."""
-        live = [t for t in await self.session_tasks() if t.state in UNFINISHED]
+        running and waiting tasks cancelled at once, each with its own ID (R10); its older unhandled prompts end
+        `ignored`; a session waiting for a repo stops waiting. A task whose timeline holds this stop's own cancel was
+        cancelled by it, on a try whose answer was lost. With a task to cancel or one cancelled so, `forwarded`, and the
+        pass posts the end; with neither a `response`, since a session in `stopping` waits for one. A cancel that fails
+        for now is raised, and the next try cancels again the tasks that still run or wait; a 409 means the task is
+        cancelled already; another 4xx gets the refusal as a `response`, `refused`, once the other cancels went.
+
+        An older prompt that may be a start (any but an approval) may have lost its answer (R10), its task
+        linked nowhere: before the older prompts end, the stop cancels the task whose ID is each one's `api-task:` ID,
+        and links a task the API answered 202 or 409 for to the session, in the transaction that ends them, so that the
+        pass posts its end; a 404 means there is no such task."""
+        tasks = await self.session_tasks()
+        live = [task for task in tasks if task.state in UNFINISHED]
+        cancelled = [task for task in tasks if holds(task, self.request_id(API_CANCEL, task.id))]
         prompt = self.prompt
         async with self.p.record.transaction() as tx:
-            for older in await tx.unhandled_prompts(prompt.session_id):
-                if (older.created_at, older.id) >= (prompt.created_at, prompt.id):
-                    continue
-                call = (older.sending or {}).get('call')
-                if older.sending is not None and call != 'cancel':
-                    # R16: it may have started a task without a link, which `srt tasks` shows
-                    log.warning('prompt %s ends ignored with a %s it may have sent (R16, R10)', older.id, call)
-                await tx.finish_prompt(older.id, 'ignored', self.p.now())
+            older = [
+                row
+                for row in await tx.unhandled_prompts(prompt.session_id)
+                if (row.created_at, row.id) < (prompt.created_at, prompt.id)
+            ]
+        refused: list[str] = []
+        found = []
+        for row in older:
+            if _APPROVAL.match(row.body):  # R18: an approval starts no task
+                continue
+            task_id = post_id(prompt_key(API_TASK, row.id))
+            if await self.cancel(task_id, refused, unknown=True):
+                found.append(task_id)
+        now = self.p.now()
+        async with self.p.record.transaction() as tx:
+            for task_id in found:
+                issue_id = prompt.issue_id or ''
+                await tx.link_task(
+                    LinearLinkRow(task_id=task_id, session_id=prompt.session_id, issue_id=issue_id, linked_at=now)
+                )
+            for row in older:
+                await tx.finish_prompt(row.id, 'ignored', now)
+        if found:
+            log.info('prompt %s: cancelled and linked the task(s) of lost starts: %s', prompt.id, found)
         await self.stop_waiting()
-        if not live:
+        if not live and not cancelled and not found and not refused:
             await self.post(NOTE_POST, 'response', NOTHING_RUNNING)
             return await self.finish('noted')
-        sending = {'call': 'cancel', 'tasks': [str(t.id) for t in live]}
-        await self.set_sending(sending)
-        return await self.cancel(sending)
-
-    async def cancel(self, sending: dict[str, Any]) -> Outcome:
-        """R10, R16: the stop's cancels, sent again until they answer, after a timeout as after a crash; a 409 means
-        the task is cancelled already. An API that doesn't answer leaves `sending`, and the next tick sends them
-        again."""
-        for task in sending.get('tasks', []):
-            try:
-                await self.p.api.cancel(UUID(task), STOP_REASON)
-            except ApiError as e:
-                if e.status != 409:
-                    log.warning(
-                        'prompt %s: the cancel of task %s was refused (%s), taken as answered',
-                        self.prompt.id,
-                        task,
-                        e.status,
-                    )
+        for task in live:
+            await self.cancel(task.id, refused)
+        if refused:
+            await self.post(NOTE_POST, 'response', REFUSED.format(detail=refused[0]))
+            return await self.finish('refused')
         return await self.finish('forwarded')
+
+    async def cancel(self, task_id: UUID, refused: list[str], *, unknown: bool = False) -> bool:
+        """R16: one of the stop's cancels, with its own ID (R10); whether the API answered 202 or 409, which say the task
+        is there (a 409: cancelled already). With `unknown`, a 404 means there is no such task; any other 4xx's detail
+        goes to `refused`. A cancel that fails for now is raised (R8)."""
+        try:
+            await self.p.api.cancel(task_id, STOP_REASON, request_id=self.request_id(API_CANCEL, task_id))
+        except ApiError as e:
+            if e.status == 409:
+                return True
+            if not (unknown and e.status == 404):
+                log.warning('prompt %s: the cancel of task %s was refused (%s)', self.prompt.id, task_id, e.status)
+                refused.append(e.detail)
+            return False
+        return True
 
     async def repo_reply(self, session: LinearSessionRow) -> Outcome:
         """R17: a repo's name goes to R20 with the request R22 stored; anything else gets R22's question again."""
@@ -371,7 +436,11 @@ class _Handling:
         await self.post(WHICH_REPO_POST, 'elicitation', WHICH_REPO, signal='select', signal_metadata=repo_options())
 
     async def approval(self, approval: re.Match[str]) -> Outcome:
-        """R18: `POST /tasks/{id}/approvals` on the session's task, the rest of the body its text."""
+        """R18: `POST /tasks/{id}/approvals` on the session's task, the rest of the body its text; one that landed on a
+        try whose answer was lost is `forwarded` with no call (R10)."""
+        request_id = self.request_id(API_APPROVAL)
+        if await self.landed(request_id):
+            return await self.forwarded()
         task = await self.session_task()
         if task is None:
             return await self.note(NOTHING_TO_APPROVE, 'noted')
@@ -379,7 +448,7 @@ class _Handling:
             return early
         approved = approval.group(1) != '/reject'
         text = self.prompt.body[approval.end() :].strip()
-        return await self.forward('approval', task, lambda: self.p.api.approve(task.id, approved, text))
+        return await self.forward(lambda: self.p.api.approve(task.id, approved, text, request_id=request_id))
 
     async def new(self, request: str) -> Outcome:
         """R18c: `/new <request>` goes to R20's gate, with no R18a check; without a request, a note. R20's refusal is
@@ -391,7 +460,11 @@ class _Handling:
     async def reply(self) -> Outcome:
         """R19, by the state of the session's task. A `done` or `failed` task (D24): R20's check of the issue's
         unfinished tasks first (D19), then the issue's state, read from Linear now; while the issue is open the reply
-        goes to that task, as for a `waiting` one, and once it is closed R21 starts a new task, as after `cancelled`."""
+        goes to that task, as for a `waiting` one, and once it is closed R21 starts a new task, as after `cancelled`.
+        A reply that landed on a try whose answer was lost is `forwarded` with no call, before all of that (R10)."""
+        request_id = self.request_id(API_REPLY)
+        if await self.landed(request_id):
+            return await self.forwarded()
         task = await self.session_task()
         if task is None:
             return await self.gate(self.prompt.body)
@@ -411,7 +484,7 @@ class _Handling:
                 return await self.start(self.prompt.body, None, [t for _, t in tasks])
         elif task.state == 'cancelled':  # D24: the API refuses a reply to a cancelled task
             return await self.gate(self.prompt.body)
-        return await self.forward('reply', task, lambda: self.p.api.reply(task.id, self.prompt.body))
+        return await self.forward(lambda: self.p.api.reply(task.id, self.prompt.body, request_id=request_id))
 
     async def too_early(self, task: TaskView) -> Outcome | None:
         """R18a (D19): a prompt older than what it would answer, the task's newest question or its end, gets a note;
@@ -474,50 +547,33 @@ class _Handling:
                     return True
         return False
 
-    async def forward(self, call: str, task: TaskView, send: Callable[[], Awaitable[Any]]) -> Outcome:
-        """R18, R19 with R10: `sending` first; a 202 `forwarded` and the ephemeral "Got it."; a 409 a note with the
-        API's detail, `noted`, another 4xx the same, `refused`; a call that may have landed R10's note."""
-        sending: dict[str, Any] = {'call': call, 'task': str(task.id)}
-        await self.set_sending(sending)
+    async def forward(self, send: Callable[[], Awaitable[Any]]) -> Outcome:
+        """R18, R19: a 202 `forwarded` and the ephemeral "Got it."; a 409 a note with the API's detail, `noted`,
+        another 4xx the same, `refused`. A call that fails for now is raised (R8), and the next try sends it again
+        with the same ID (R10)."""
         try:
             await send()
-        except ApiMayHaveLandedError:
-            log.warning('prompt %s: the %s to task %s may have gone through (R10)', self.prompt.id, call, task.id)
-            return await self.note(MAY_NOT_HAVE_GONE_THROUGH, 'refused')
-        except ApiUnavailableError:
-            await self.clear_sending()
-            raise
         except ApiError as e:
-            sending['answer'] = {'status': e.status, 'detail': e.detail}
-            await self.set_sending(sending)
-            return await self.answered(sending)
+            return await self.note(REFUSED.format(detail=e.detail), 'noted' if e.status == 409 else 'refused')
+        return await self.forwarded()
+
+    async def forwarded(self) -> Outcome:
+        """R18, R19: `forwarded`, followed by the ephemeral "Got it."."""
         outcome = await self.finish('forwarded')
         await self.p.poster.ephemeral(self.prompt.session_id, 'thought', GOT_IT)
         return outcome
 
-    async def clear_sending(self) -> None:
-        """R10: a call that took no effect clears its record, and R8 tries again."""
-        async with self.p.record.transaction() as tx:
-            await tx.clear_sending(self.prompt.id)
-
-    async def answered(self, sending: dict[str, Any]) -> Outcome:
-        """R10: the note of the API's 4xx, from `sending`, so that a retry posts it without calling the API again.
-
-        A task's (linear R21) is an `error` activity, and the prompt is `refused`. When the session waits for a repo
-        (R22), the text adds that the request is dropped, and the wait ends and the request goes in the transaction
-        that writes the outcome. The session is read here, so that a retry after a crash or a failed write between the
-        post and the outcome (R10's `resume`) finds it still waiting and gives the same text; the post's key keeps it
-        from doubling (R25)."""
-        answer = sending['answer']
-        detail = str(answer.get('detail', ''))
-        if sending.get('call') == 'task':  # R21: an `error` activity
-            session = await self.session()
-            if session is None or not session.waits_for_repo:
-                await self.post(REFUSED_POST, 'error', TASK_REFUSED.format(detail=detail))
-                return await self.finish('refused')
-            await self.post(REFUSED_POST, 'error', TASK_REFUSED.format(detail=detail) + REQUEST_DROPPED)
-            return await self.drop_request(session)
-        return await self.note(REFUSED.format(detail=detail), 'noted' if answer.get('status') == 409 else 'refused')
+    async def refused_start(self, detail: str) -> Outcome:
+        """R21: the API's 4xx to a task is an `error` activity, and the prompt is `refused`. When the session waits
+        for a repo (R22), the text adds that the request is dropped, and the wait ends and the request goes in the
+        transaction that writes the outcome. A failed write between the post and the outcome leaves the prompt to the
+        next try, which asks the API again and gets the same text; the post's key keeps it from doubling (R25)."""
+        session = await self.session()
+        if session is None or not session.waits_for_repo:
+            await self.post(REFUSED_POST, 'error', TASK_REFUSED.format(detail=detail))
+            return await self.finish('refused')
+        await self.post(REFUSED_POST, 'error', TASK_REFUSED.format(detail=detail) + REQUEST_DROPPED)
+        return await self.drop_request(session)
 
     async def drop_request(self, session: LinearSessionRow) -> Outcome:
         """R21: a refused start ends the session's wait for a repo and drops its request, in the transaction that
@@ -528,15 +584,6 @@ class _Handling:
         self._session = session.model_copy(update={'waits_for_repo': False, 'request': None})
         log.info('prompt %s: refused, and its session no longer waits for a repo (R21)', self.prompt.id)
         return 'refused'
-
-    async def resume(self, sending: dict[str, Any]) -> Outcome:
-        """R10: a prompt found with `sending` and no outcome, after a crash or a failed write."""
-        if sending.get('call') == 'cancel':
-            return await self.cancel(sending)
-        if 'answer' in sending:
-            return await self.answered(sending)
-        log.warning('prompt %s: its %s may have gone through (R10)', self.prompt.id, sending.get('call'))
-        return await self.note(MAY_NOT_HAVE_GONE_THROUGH, 'refused')
 
     async def gate(self, request: str, repo: str | None = None, *, note: bool = False) -> Outcome:
         """R20 (D3, D6, D19, D24): an unfinished task of the issue, in whatever session, starts nothing; otherwise R21
@@ -567,9 +614,9 @@ class _Handling:
 
     async def start(self, request: str, repo: str | None, tasks: list[TaskView]) -> Outcome:
         """R21 to R23: the repo, R17's, else the issue's newest task's (D24), else R22's; the issue read from Linear;
-        `POST /tasks`; the link and the outcome in one transaction. A 4xx is `answered`'s, which ends a wait for a
-        repo (R21); a call that may have landed (R10) leaves the wait and the request, so that a click on the repo
-        sends the same request again (R17)."""
+        `POST /tasks` with R10's ID; the link and the outcome in one transaction, the link from the answer. A 4xx is
+        `refused_start`'s, which ends a wait for a repo (R21); a call that fails for now leaves the wait and the
+        request as they are, and the next try sends the same request with the same ID (R10)."""
         prompt = self.prompt
         if repo is None and tasks:
             repo = tasks[-1].repo
@@ -585,24 +632,18 @@ class _Handling:
                 await tx.set_waiting(prompt.session_id, True, request)
             return await self.finish('noted')
         text = follow_up_prompt(issue, request, tasks) if tasks else first_prompt(issue, request)
-        sending: dict[str, Any] = {'call': 'task'}
-        await self.set_sending(sending)
         try:
-            task_id = await self.p.api.submit(new_task(repo, text, issue.identifier))
-        except ApiMayHaveLandedError:
-            log.warning('prompt %s: its task may have started, without a link (R10)', prompt.id)
-            return await self.note(MAY_NOT_HAVE_GONE_THROUGH, 'refused')
+            task_id = await self.p.api.submit(
+                new_task(repo, text, issue.identifier), request_id=self.request_id(API_TASK)
+            )
         except ApiUnavailableError:
-            await self.clear_sending()
             try:
                 await self.post(API_DOWN_POST, 'thought', API_DOWN)
             except LinearUnavailableError as e:
                 log.warning('prompt %s: the API-down notice failed for now: %s', prompt.id, e)
             raise
         except ApiError as e:
-            sending['answer'] = {'status': e.status, 'detail': e.detail}
-            await self.set_sending(sending)
-            return await self.answered(sending)
+            return await self.refused_start(e.detail)
         now = self.p.now()
         async with self.p.record.transaction() as tx:  # R21, R38: the link and the outcome commit together
             await tx.link_task(

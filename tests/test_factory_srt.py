@@ -21,7 +21,6 @@ from shibui_runtime.factory import api_client as client_api
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.api_client import ApiClient
 from shibui_runtime.factory.api_client import ApiError
-from shibui_runtime.factory.api_client import ApiMayHaveLandedError
 from shibui_runtime.factory.api_client import ApiUnavailableError
 from shibui_runtime.factory.client import cli
 from tests.factory_http import API_TOKEN
@@ -481,31 +480,52 @@ async def test_the_api_clients_timeout_is_an_option() -> None:
 
 
 @pytest.mark.parametrize(
-    ('error', 'landed'),
+    'error',
     [
-        (httpx.ConnectError, False),
-        (httpx.ConnectTimeout, False),
-        (httpx.PoolTimeout, False),
-        (httpx.ReadTimeout, True),
-        (httpx.WriteTimeout, True),
-        (httpx.RemoteProtocolError, True),
-        (httpx.ReadError, True),
-        (httpx.WriteError, True),
+        httpx.ConnectError,
+        httpx.ConnectTimeout,
+        httpx.PoolTimeout,
+        httpx.ReadTimeout,
+        httpx.WriteTimeout,
+        httpx.RemoteProtocolError,
+        httpx.ReadError,
+        httpx.WriteError,
     ],
 )
-async def test_errors_that_took_no_effect_and_errors_that_may_have_landed(
-    error: type[httpx.TransportError], landed: bool
-) -> None:
-    """linear R10: a request that couldn't connect took no effect (ApiUnavailableError itself); one that failed after
-    connecting may have landed (ApiMayHaveLandedError, a subclass, so srt and the TUI catch it as before)."""
+async def test_every_transport_error_is_api_unavailable(error: type[httpx.TransportError]) -> None:
+    """linear R10: every transport error, before or after the connection was made, is ApiUnavailableError itself; a
+    write that may have landed is sent again with its `request_id` (api R25)."""
     api = ApiClient('http://api', token=API_TOKEN, transport=httpx.MockTransport(raising(error)))
     try:
         with pytest.raises(ApiUnavailableError) as raised:
             await api.submit({'repo': 'runtime', 'prompt': 'x'})
     finally:
         await api.close()
-    assert isinstance(raised.value, ApiMayHaveLandedError) is landed
+    assert type(raised.value) is ApiUnavailableError
     assert 'the API at http://api does not answer' in str(raised.value)
+
+
+async def test_the_writes_send_a_request_id_only_when_given() -> None:
+    """api R25 (linear R10): each of the four writes sends `request_id` when given, as text, and nothing when not, as
+    `srt` and the TUI call them."""
+    sent: list[dict[str, Any]] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return httpx.Response(201 if request.url.path == '/tasks' else 202, json={'id': str(TASK)})
+
+    api = ApiClient('http://api', token=API_TOKEN, transport=httpx.MockTransport(answer))
+    request_id = uuid4()
+    try:
+        for given in (None, request_id):
+            await api.submit({'repo': 'runtime', 'prompt': 'x'}, request_id=given)
+            await api.reply(TASK, 'x', request_id=given)
+            await api.approve(TASK, True, request_id=given)
+            await api.cancel(TASK, 'x', request_id=given)
+    finally:
+        await api.close()
+    assert [body.get('request_id') for body in sent] == [None] * 4 + [str(request_id)] * 4
+    assert all('request_id' not in body for body in sent[:4])
 
 
 async def test_a_5xx_took_no_effect_and_a_4xx_is_a_refusal() -> None:
