@@ -1,12 +1,8 @@
 # Worker
 
 - **Milestone:** M1, Linear GAM-212; M3 (a cancel stops a running job, the workspace rules), GAM-214; M5 (the worker as
-  a k8s Job), GAM-206; the context repos, GAM-268; the MCP servers per target repo, GAM-270; git's tokens through a
-  credential helper and the redacted session, GAM-273; the tool results in the events and every event redacted,
-  GAM-278; the OAuth token out of the setup (D18), the image's dependencies from `uv.lock` (R23) and the whole command
-  in the log (A1), GAM-281; one redactor, full clones and every artifact redacted, GAM-288; the own cost from the
-  stream (R19), GAM-292; the image's user's login shell bash (R23), GAM-296.
-- **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
+  a k8s Job), GAM-206.
+- **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/worker/`, and modules it shares in `src/shibui_runtime/factory/`:
   `topology.py` (contracts R1 to R3's declarations, shared with the API and the orchestrator), `repos.py` with
   `repos.toml` (the target repos, their context repos and their MCP servers, D29 to D31; the clone paths, the forge,
@@ -36,10 +32,11 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   Christian, Nov 2 2026).
 - **D9** No pre-cloned repos for the factory worker: each job clones its own repo only, so the factory needs no private
   code in the image, the clones can't go stale, and nothing is rebuilt when a target repo changes (Christian, Nov 2
-  2026; HISTORY.md). Each job makes a full clone of its own repo, and of its context repos (D30), where a job with
+  2026). Each job makes a full clone of its own repo, and of its context repos (D30), where a job with
   credentials made partial ones: one clone mode for these clones instead of two (R31's temporary clone of shibuihq
-  stays partial), and as fast as a partial clone or faster for the measured targets (Christian, Nov 15 2026, GAM-288;
-  HISTORY.md). Its cache part, `make init` from a uv package cache built into the image, is replaced by D28 (Nov 13
+  stays partial), and as fast as a partial clone or faster for all eight targets, 0.6 to 2.9 seconds against 1.0 to
+  4.0, each repo's median (Christian, Nov 15 2026, GAM-288).
+  Its cache part, `make init` from a uv package cache built into the image, is replaced by D28 (Nov 13
   2026). D30 adds the repo's context repos, cloned at master beside it, read-only (Nov 13 2026).
 - **D10** The orchestrator publishes the jobs, and the starter runs a worker container per waiting job
   ([orchestrator](orchestrator.md), [starter](starter.md)) (proposed with this spec; Christian, Nov 2 2026).
@@ -104,8 +101,8 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   runs without its cancel, as a job whose cancel was missed does (orchestrator D17) (taken while implementing, by the
   implementing session, Nov 3 2026).
 - **D24** The worker creates `local_state/` in every clone, as an empty directory, so a job's scratch files have their
-  place ([playbooks](playbooks.md) D47) (Christian, Nov 5 2026). Every target repo's `.gitignore` lists `local_state`
-  (HISTORY.md); the worker doesn't check it, the workspace rule holds it. D11's "no shared `local_state`" means the
+  place ([playbooks](playbooks.md) D47) (Christian, Nov 5 2026). Every target repo's `.gitignore` lists `local_state`;
+  the worker doesn't check it, the workspace rule holds it. D11's "no shared `local_state`" means the
   host's shared one, which stays absent: an empty directory per clone doesn't contradict it.
 - **D25** A job reaches the broker with its own account, and the rest of the factory only with credentials no job gets
   (Christian, Nov 5 2026; on k8s, Nov 9 2026): the API asks for a token ([api](api.md) D16), Postgres for a password
@@ -116,14 +113,16 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
     spoof ARP on that bridge and read or forge another worker's plaintext AMQP, past [contracts](contracts.md) R4a, so
     the worker drops it ([k8s](k8s.md) R4). Accepted: one job can reach a port another has open, while no job serves
     anything.
-  - Accepted, with no firewall: a job reaches the LAN, the tailnet and the host's ports open on all interfaces
-    (HISTORY.md). On x500 the cluster's configuration stays as it is and enforces no NetworkPolicy ([k8s](k8s.md) D1,
+  - Accepted, with no firewall: a job reaches the LAN, the tailnet and the host's ports open on all interfaces (port
+    22 of the tailnet's servers answered from a job's container on tp2, but no peer runs Tailscale SSH, so a login still
+    needs a key; Nov 5 2026).
+    On x500 the cluster's configuration stays as it is and enforces no NetworkPolicy ([k8s](k8s.md) D1,
     R17) (Christian, Nov 9 2026).
   - Accepted: gamble's dev database publishes `0.0.0.0:15439` on x500's host and its login is in gamble's README, so a
     job can reach it ([k8s](k8s.md) R17). Prod's database isn't on x500.
 - **D26** The image installs no plugin (Christian, Nov 6 2026). The private `shibui-workflow` plugin left it, with the
   Dockerfile's step that added its marketplace and installed it: no playbook uses it, its skill list misled a review,
-  and its skills assume the host's checkout, so they can't run in a job (HISTORY.md). The Claude Code step's `claude
+  and its skills assume the host's checkout, so they can't run in a job. The Claude Code step's `claude
   plugin marketplace add` of the two public marketplaces, `anthropics/claude-plugins-official` and
   `anthropics/knowledge-work-plugins`, stays: it installs nothing. Replaces D13. D11's "no plugin install at the
   start" still holds. Since Nov 13 2026 shibui-workflow is a target repo (R9): a job clones it like any other, and the
@@ -137,13 +136,14 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   always sets it).
 - **D28** The image holds no uv cache, and a job's `make init` downloads its dependencies from PyPI (Christian, Nov 13
   2026). This replaces D9's cache part. The cache was for a factory on a laptop with an unreliable connection; x500 is
-  on the home line, where a `uv sync` without a cache takes seconds (HISTORY.md). So the build needs no secret and
+  on the home line, where a `uv sync` without a cache takes seconds (on tp2: gamble 8.0 s and 710 MB, steve-screener
+  4.5 s, gamble2sql 2.6 s, runtime 2.3 s, shibuihq 1.6 s; Nov 13 2026). So the build needs no secret and
   clones no repo (R23). Accepted: a PyPI outage fails a job's setup (reason `setup`), and the router asks Christian
   about the failed job. Every target repo keeps its `make init`, which the worker runs in every job's clone (R9).
 - **D29** The repos a job can target are in one file in the package, `src/shibui_runtime/factory/repos.toml`, one table
   per repo with its URL, which every component reads through the factory's `repos.py`: the worker (R9, R31), the API,
   the orchestrator and the Linear adapter (Christian, Nov 13 2026). The list stood in code, the Dockerfile, tests, specs
-  and docs (HISTORY.md); the tests now compute their expectations from the file, and the specs and docs point to it.
+  and docs; the tests now compute their expectations from the file, and the specs and docs point to it.
   Adding a repo: `docs/RUNTIME.md`, "Adding a target repo". A table's optional `context` key lists its context repos
   (D30), read through `REPO_CONTEXT`, and its optional `mcp_servers` key its MCP servers (D31), read through
   `REPO_MCP_SERVERS`.
@@ -160,17 +160,18 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   - Read-only in three ways: the context repos reach Claude Code as `permissions.additionalDirectories` in the job's
     `--settings` JSON, which lets it read them; the same JSON denies `Edit` under each (`Edit(//<path>/**)`, which
     covers Write, MultiEdit and NotebookEdit too); and each clone's push URL is a path under `/dev/null`, which can
-    never exist, so `git push` fails at once and locally (HISTORY.md).
+    never exist, so `git push` fails at once and locally.
   - Not `--add-dir`: it loads an added directory's `.claude/skills/`, `.claude/commands/`, `.claude/agents/` and its
-    settings' `enabledPlugins` (Claude Code's docs and I12), while `additionalDirectories` grants file access only and
-    loads none of the directory's configuration (Christian, Nov 13 2026). So their CLAUDE.md, rules, skills, commands,
+    settings' `enabledPlugins` (Claude Code's docs, and I12 on 2.1.316), while `additionalDirectories` grants file
+    access only and loads none of the directory's configuration (Christian, Nov 13 2026). So their CLAUDE.md, rules,
+    skills, commands,
     agents, settings and hooks don't load, even with `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1`, which matters
     only for `--add-dir` (I12); a job that reads a context repo's CLAUDE.md with Read sees a plain file.
   - It is no sandbox: implement and fix hold tokens and Bash, and a deny rule holds against Claude Code's file tools
     and the file commands and redirections it recognizes in Bash, not against a script that writes files itself, nor
     against a commit in a context repo, which only the push URL keeps in the container. It keeps a job from changing
     another repo by accident.
-  - The cost: a few seconds per context repo (HISTORY.md). Their clones are D9's full clones; they run one after
+  - The cost: a few seconds per context repo. Their clones are D9's full clones; they run one after
     another, and the image holds none (D28).
   - Accepted: a job without `workspace` gets its context repos too, and no workspace file tells it about them, as with
     D27's gap; shape, plan and research can't run `git -C` on a context repo's history, since their tool policies
@@ -197,13 +198,16 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
     client IP, and every job on x500 shares its home IP. A job that hits the limit gets the tool's error and reports
     it.
   - A server's tools work in a headless job only with the allow rule `mcp__<name>`, which allows every tool of the
-    server; without it, every call is refused (HISTORY.md). So the render adds `mcp__<name>` for each of the repo's
-    servers ([playbooks](playbooks.md) D43).
+    server; without it, every call is refused (Claude Code 2.1.316). So the render adds `mcp__<name>` for each of
+    the repo's servers ([playbooks](playbooks.md) D43).
 - **D32** Git gets the GitHub and GitLab tokens through credential helpers that read them from git's environment, not
   from URLs in the global config that hold them (Christian, Nov 13 2026, GAM-273). The URLs
   `url.https://x-access-token:<token>@github.com/.insteadOf` and `url.https://oauth2:<token>@gitlab.com/.insteadOf`
   put a token into `git remote -v`, `git config -l` and git's own error messages, and from there into an uploaded
-  transcript (HISTORY.md, D33).
+  transcript (D33). Checked by Christian on Nov 14 2026 in the image (git 2.43.0, `/bin/sh` dash): clone, fetch,
+  `ls-remote` and `push --dry-run` against both forges, the `git@github.com:` form included, with no token in the
+  config, in `git remote -v` or in any output; without the tokens a private GitLab repo fails at once (exit 128, no
+  prompt).
   - R4's entries, in this order: an empty `credential.helper` first, since git reads helpers in the files' order and an
     empty value clears every helper read before it, so after the per-forge helpers it would clear them too;
     `credential.https://github.com.helper` and `credential.https://gitlab.com.helper`, each a shell function `!f() {
@@ -213,7 +217,7 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
     through the helper too; the identity.
   - What runs with the tokens in its environment authenticates: the worker's setup git commands (R9), and with
     credentials `make init` and Claude Code's tools (R15, D18). A job without credentials has neither (R32), and the
-    helpers answer an empty password (HISTORY.md).
+    helpers answer an empty password.
 - **D33** Before it uploads a job's session (R20), the worker replaces each of R19's secrets with `***` in the
   transcript and in every file of the session's directory (Christian, Nov 13 2026, GAM-273). R19 redacted only
   `stream.jsonl` and `stderr.log`, while the transcript holds a tool's output in full (D32's leak).
@@ -224,7 +228,7 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   - A file whose read or write fails isn't uploaded (proposed in shaping): a failed redaction must not send a token to
     S3.
   - Only the job's own session: a fork's source is neither redacted nor uploaded. A later job that resumes the session
-    restores the redacted copy, which resumes (`claude -p --resume`, HISTORY.md), and gets its tokens through its
+    restores the redacted copy, which resumes (`claude -p --resume`), and gets its tokens through its
     environment.
   - Every artifact is redacted too (R20; Christian, Nov 15 2026, GAM-288). Only the result in `finished` isn't, so a
     token the model writes into its structured output still reaches the broker and Postgres.
@@ -285,7 +289,7 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
 - **R9** The repo (D9): a full clone, `git clone --no-checkout <url> /home/richter/work/shibui/<repo>`, with the URL
   from `repos.toml` (`REPO_URLS` in the factory's `repos.py`, D29). Full as D9 decides, and since a job without
   credentials (R32) diffs once its remote can't be reached: a blob-less clone fetches older file versions from the
-  remote when a diff needs them, and that fetch fails once the credentials are gone (HISTORY.md). The ref
+  remote when a diff needs them, and that fetch fails once the credentials are gone. The ref
   resolves as `origin/<ref>` (a branch) if that exists, otherwise as `<ref>` (a tag or a commit), each tried with `git
   rev-parse --verify --end-of-options <candidate>^{commit}`; then `git checkout --detach <commit>` and `make init`,
   which downloads its dependencies (D28). Besides the job's repo, only its context repos are cloned, without `make
@@ -313,7 +317,7 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   so a job loads only its repo's CLAUDE.md, unless its spec carries `workspace` and the worker wrote that file (R31).
   The worker checks it: a `CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md` or a file under `.claude/rules/` in any
   directory above the repo, but the file R31 wrote, fails the job with `setup`. Claude Code loads each of them from
-  there (HISTORY.md).
+  there (checked on 2.1.316).
 - **R11** The prompt is the spec's `prompt`, or the S3 object at `prompt_key`.
 - **R12** For `resume` and `fork`, the source session is restored: `sessions/<source>.jsonl`, and every object under
   `sessions/<source>/`, downloaded to `~/.claude/projects/<project_dir_name(repo path)>/`. A missing transcript:
@@ -340,7 +344,8 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   - `--settings '{"disableAllHooks": true}'`, which keeps the repo's hooks from running, SessionEnd included, while
     its CLAUDE.md still loads (D14, O7). When the job sets `effort`, the same JSON also carries `"env":
     {"CLAUDE_CODE_EFFORT_LEVEL": "<effort>"}` (D16): the image's settings set that variable to `max`, and it outranks
-    `--effort` and the process's environment, while the flag settings' `env` outranks the image's (HISTORY.md). When
+    `--effort` and the process's environment, while the flag settings' `env` outranks the image's (checked on
+    2.1.316). When
     the job's repo has context repos (R33, D30), the same JSON also carries `"permissions": {"additionalDirectories":
     ["<path>", …], "deny": ["Edit(/<path>/**)", …]}`, one entry of each per context repo in its list's order, `<path>`
     its `/home/richter/work/shibui/<name>` (so the rule starts with `Edit(//`, an absolute path). Without context repos
@@ -365,7 +370,7 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
 
   A subagent's tool uses and results (`parent_tool_use_id` set) are published as the main thread's, without
   attribution. An empty delta (Claude Code sends one at the start of a block) isn't published; in `-p` every `thinking_delta` is
-  empty on 2.1.316 with Haiku 5.5 and Sonnet 5.5, so no `thinking` events come yet (I1; HISTORY.md). Events are
+  empty on 2.1.316 with Haiku 5.5 and Sonnet 5.5, so no `thinking` events come yet (I1). Events are
   queued and published by a background task, so a slow broker doesn't hold up the reading of stdout; past 10,000
   queued events the worker drops them, which leaves a gap in `seq`.
 - **R17** The session ID in the stream's `system`/`init` event must be the expected one (`new`, `resume`, and `fork`
@@ -544,7 +549,7 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
 
 ## Open checks
 
-All answered; what the probes found is in HISTORY.md.
+All answered.
 
 - **O1** Answered: see R19.
 - **O2** Answered: see R12 and R20.
@@ -641,7 +646,7 @@ Offline, in CI:
   `text` deltas published as it came (the accepted case). With the stub `claude`, the three tokens in a tool's input,
   its result and a text delta reach no event.
 
-Integration runs with Haiku, by hand; their records are in HISTORY.md ("The integration runs' records"):
+Integration runs with Haiku, by hand:
 
 - **I1** A `new` job in the `factory-worker` container, without volumes, that reads a file with a tool and is told a code
   word: `finished`, a valid result, the transcript in S3, the events in `srt submit --template <job.json> --follow`.

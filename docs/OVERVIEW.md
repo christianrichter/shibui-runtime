@@ -2,7 +2,7 @@
 
 How the built factory works, what you can change and what you can't. A map, not a spec: the reasons are in
 [DESIGN.md](DESIGN.md), the exact rules in [specs/](specs/README.md) (playbooks.md for the templates and the review
-loop, orchestrator.md for the decisions, the guards and the costs), how it came about in [HISTORY.md](HISTORY.md).
+loop, orchestrator.md for the decisions, the guards and the costs).
 
 ## In one paragraph
 
@@ -42,8 +42,8 @@ yours.
   Deployment, the orchestrator, the Linear adapter and the starter StatefulSets of one; the starter creates a Job per
   worker, at most 4 at once. The Tailscale operator publishes `/hooks/linear` through Funnel and puts the API on the
   tailnet, at `https://factory-api.tail464dff.ts.net`, where `srt` and the TUI reach it with the API's token
-  (`FACTORY_API_URL`). Everything runs one image, CI's build of a master commit, and S3 is AWS's (CLAUDE.md, "Running
-  the factory"; docs/RUNTIME.md, "The factory on x500").
+  (`FACTORY_API_URL`). Everything runs one image, CI's build of a master commit, and S3 is AWS's (docs/RUNTIME.md,
+  "The factory on x500").
 
 ## The words
 

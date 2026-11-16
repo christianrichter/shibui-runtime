@@ -1,0 +1,37 @@
+---
+paths:
+  - "src/shibui_runtime/factory/**"
+---
+
+# The factory's package
+
+Each package's spec names its modules in its **Code** line, and each module's docstring cites the requirements it
+builds.
+
+```
+contracts.py               The messages, broker names, S3 keys (contracts.md), the shapes and limits the parts share;
+                           schemas.py: `make schemas`
+topology.py                The queues and exchanges (contracts R1 to R3), declared by the worker, API, orchestrator
+repos.py, repos.toml       The repos a job can target, their context repos and their MCP servers (worker D29 to D31),
+                           read through repos.py's REPO_URLS, REPO_CONTEXT and REPO_MCP_SERVERS; a repo's forge and
+                           clone path, git's credential helper
+proc.py, redact.py         A command in its own process group (the worker's setup, the router's call); the secrets'
+                           redaction (worker R19)
+storage.py                 S3 (worker R2, R11, R12, R20), shared with `srt session pull`
+api_models.py              The API's request and response models; the Linear adapter reads its answers with them
+api_client.py              The API's HTTP and SSE client: srt, the TUI, the Linear adapter
+worker/                    worker.md: one job per container, the image's entrypoint
+store/                     store.md: migrations/NNNN_<name>.sql (the tables' one home; applied files never change)
+api/                       api.md
+orchestrator/, router/     orchestrator.md; router/: the router's call, its frame, the guards, the attempt
+playbooks/                 playbooks.md: loading, checking, rendering; template.py: a task's job template
+starter/                   starter.md
+client/                    clients.md: srt and the TUI
+linear/                    linear.md: the Linear adapter, with its own record (record/)
+management.py, envfile.py  RabbitMQ's management API (api, starter); .env.docker's credentials (orchestrator R40)
+k8s_secrets.py             k8s.md R9: x500's Secrets from the env files (`make -C k8s secrets`)
+```
+
+The packages `api/`, `orchestrator/`, `starter/`, `worker/`, `linear/` and `client/` are leaves that nothing imports;
+what two parts share lives in a flat module of `factory/`, and `contracts.py` may be imported everywhere. The table of
+which module may import which has its one home in `tests/test_factory_imports.py`, which checks it.

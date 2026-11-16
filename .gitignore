@@ -13,3 +13,4 @@ dist/
 *.log
 local_state
 reports
+.claude/worktrees/

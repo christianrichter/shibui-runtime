@@ -55,8 +55,8 @@ schemas:
 .PHONY: check
 check: lock-check init lint format-check typecheck test
 
-# shibui-runtime is the local name a shell in the image runs (CLAUDE.md, "Docker"); the other two tags are what upload
-# and release push
+# shibui-runtime is the local name a shell in the image runs (docs/RUNTIME.md, "Run"); the other two tags are what
+# upload and release push
 .PHONY: build
 build:
 	docker build \

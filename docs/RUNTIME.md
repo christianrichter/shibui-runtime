@@ -5,8 +5,8 @@ shibui_runtime.factory.worker` ([specs/worker.md](specs/worker.md)): one job spe
 `factory.jobs.<pool>`, then it exits. The workloads `api`, `linear`, `orchestrator` and `starter` on x500's cluster run
 the same image with their own entrypoints ([specs/k8s.md](specs/k8s.md) R3; [specs/api.md](specs/api.md) R21,
 [specs/linear.md](specs/linear.md) R45, [specs/orchestrator.md](specs/orchestrator.md) R23,
-[specs/starter.md](specs/starter.md) R10; "The factory on x500", below). How to run the factory: CLAUDE.md, "Running
-the factory".
+[specs/starter.md](specs/starter.md) R10; "The factory on x500", below). How to run it day to day:
+"Operating", below, and [OVERVIEW.md](OVERVIEW.md)'s "What you type".
 
 ## Environment variables
 
@@ -97,11 +97,10 @@ are in `.env.linear` (R46), not committed, mode 600, and outside the image (`.do
 
 The workload `linear` gets the file as the Secret `factory-env-linear` when its pod starts: after a change to the file,
 `make -C k8s secrets env=x500`, then the restarts its last line names ("The Secrets"). Saving the app's webhook form can
-give the webhook a new signing secret (HISTORY.md, linear R47): copy it into `LINEAR_WEBHOOK_SECRET`, make the Secrets
+give the webhook a new signing secret (linear R4): copy it into `LINEAR_WEBHOOK_SECRET`, make the Secrets
 and restart `linear`, or every delivery gets 401. Linear doesn't retry a delivery refused with 401, so until then only
 the sweep brings the prompts in, within `FACTORY_LINEAR_SWEEP_S` (linear R35). `make -C k8s secrets`
-refuses a missing file. In a worktree, link it as `.env.docker` is linked:
-`ln -s /home/richter/work/shibui/runtime/.env.linear`.
+refuses a missing file; a worktree Claude creates gets a copy through `.worktreeinclude`.
 
 The setup from scratch (R47):
 
@@ -236,9 +235,9 @@ Linear's agent sessions (k8s R14, D21).
    2. x500's bucket and IAM user, `shibui-factory-x500` and `shibui-factory-worker-x500` (k8s D14): the settings and
       the policy of "The S3 bucket and the workers' identity" (above), the policy on that bucket only, as one inline
       policy `factory-s3`. Christian makes both by hand from the commands that made the development ones (the host
-      keeps them in `local_state/factory-design/AWS_SETUP.md`), and checks them as k8s I13 says.
+      keeps them in `local_state/AWS_SETUP.md`), and checks them as k8s I13 says.
    3. `.env.x500` at the checkout's root, ignored by git's `.env*`, mode 600, with exactly the three variables (the
-      command refuses an existing file); in a worktree, link it as `.env.docker` is linked:
+      command refuses an existing file; a worktree Claude creates gets a copy through `.worktreeinclude`):
 
       ```bash
       (umask 077; set -o noclobber; cat > .env.x500) <<'EOF'
@@ -315,8 +314,8 @@ and "Allow job retries for rollback deployments" stay on (k8s R5; "Going back", 
   ends: `kubectl --context microk8s -n factory logs job/<name>`. Then k8s deletes its Job, and the pod and its log with
   it (starter D5), so `kubectl get jobs` lists finished workers for an hour. A worker the starter stopped (at its
   deadline, or not started, starter R7, R17) loses its log: the stop deletes its Job.
-- Events (`kubectl --context microk8s -n factory get events`): x500's cluster keeps them for only a few minutes
-  (HISTORY.md, k8s), so for a pod's events (its scheduling, the image pull and how long it took, a failed mount), read
+- Events (`kubectl --context microk8s -n factory get events`): x500's cluster keeps them for only a few minutes,
+  so for a pod's events (its scheduling, the image pull and how long it took, a failed mount), read
   them while the pod starts. Afterwards the pod keeps only its creation and start times, `.metadata.creationTimestamp`
   and `.status.containerStatuses[0].state.running.startedAt`, and a worker's pod keeps them only until k8s deletes its
   Job, an hour after it ends, and the pod with it (starter D5).
@@ -366,7 +365,7 @@ plugin (worker D26), but its images stay on that registry (Nov 6 2026). A releas
 
 ## Run
 
-The factory runs on x500's cluster ("The factory on x500"; CLAUDE.md, "Running the factory"). The starter runs one
+The factory runs on x500's cluster ("The factory on x500"). The starter runs one
 worker per waiting job, a Job named `factory-worker-<8 hex>` (starter R4, R14). A worker takes one message and exits
 with worker R22's code (0 on an empty queue).
 

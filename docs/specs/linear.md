@@ -1,13 +1,11 @@
 # Linear adapter
 
-- **Milestone:** M4, Linear GAM-203; M5 (the API's token, k8s), GAM-206; GAM-265 (a reply to an ended task, `/new`);
-  GAM-291 (writes to the API repeated with their ID, D25; a prompt that keeps failing set aside, D26).
-- **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
+- **Milestone:** M4, Linear GAM-203; M5 (the API's token, k8s), GAM-206.
+- **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/linear/` (`python -m shibui_runtime.factory.linear`), the workload `linear`
   ([k8s](k8s.md) R3), migrations `0004`, `0005` and `0007` of the [store](store.md). It is a client of the
-  [API](api.md). The
-  spike that showed what Linear does is recorded on the host (`local_state/linear-spike/FINDINGS.md`); every fact a
-  requirement rests on is in this spec or in HISTORY.md (linear), since a job has no `local_state/`.
+  [API](api.md). Every fact about Linear that a requirement rests on, from the spike of Nov 5 2026 and the open
+  checks, is in this spec, since a job can't reach the host's records.
 
 ## The task
 
@@ -125,9 +123,9 @@ Proposed with this spec and approved by Christian (Nov 6 2026), for what D1 to D
     and its own MR names the issue all the same.
   - The adapter never opens a session, and a task from `srt` or the TUI doesn't show in Linear.
 - **D20 The sweep.** D2's sweep also runs on a timer, not only at start: a sweep at start alone doesn't notice Funnel
-  gone while the factory stays up (HISTORY.md). It reads prompts directly (`agentActivities`, R35), so nothing depends
-  on which sessions changed. A prompt older than the adapter's first start doesn't count, such as the spike's sessions
-  (HISTORY.md). The record keeps that time, and the time the next sweep reads from.
+  gone while the factory stays up. It reads prompts directly (`agentActivities`, R35), so nothing depends
+  on which sessions changed. A prompt older than the adapter's first start doesn't count, such as the spike's sessions.
+  The record keeps that time, and the time the next sweep reads from.
 
 From M4's integration runs (Christian, Nov 9 2026, final):
 
@@ -144,7 +142,9 @@ From M4's integration runs (Christian, Nov 9 2026, final):
   Stop session cancels", whose texts stay as they were decided.
 - **D22 A released reply closes its session again.** The `response` that ends a task releases a reply Linear held
   during a job: its `prompted` delivery is "stored already" by R6's key, so nothing answers it, and the session stays
-  `pending`, "thinking" for a task that has ended (HISTORY.md). So a repeated `prompted` delivery of a handled prompt
+  `pending`, "thinking" for a task that has ended: `agentSession(id) { status }`, read with the app's token, gave
+  `pending` for it, while Linear's retries of a delivery left a session `awaitingInput` or `complete` (Nov 9 2026). So a
+  repeated `prompted` delivery of a handled prompt
   goes to the worker, and when the session has no `running` or `waiting` task and reads `pending`, one `response`
   closes it again (R18b): R18a's ended text, or, for a released stop, R16's "Nothing is running here." (Christian, Nov 9
   2026: a `/stop` typed during a job is held as a reply is, the sweep brings it, and it cancels the task, so its
@@ -164,7 +164,7 @@ From GAM-265 (Christian, Nov 13 2026):
 - **D24 A reply to an ended task goes by the issue's state** (reverses D4). Under D4 a reply after the task's end
   started a new task from master, with its own branch and MR, while `srt reply` continued the task on its branch and
   MR; the adapter has no GitLab access and can't tell whether the MR was merged. A follow-up written as a reply then
-  cost a new task and MR where a fix and a review on the open MR would have done (HISTORY.md). The issue's state tells
+  cost a new task and MR where a fix and a review on the open MR would have done. The issue's state tells
   a merge apart: the MR's `Closes` line (R43) moves the issue to Done when it merges. So:
   - a reply to a `done` or `failed` task goes by the type of the issue's state, read from Linear now with D7's read.
     Neither `completed` nor `canceled` (so `triage`, `backlog`, `unstarted`, `started`, and `duplicate` by the rule's
@@ -229,7 +229,9 @@ Christian; a `response` otherwise, which closes the session, where a `thought` w
 
 - **R4** `POST /hooks/linear` takes the raw body, at most 1 MiB (413 above), and checks in this order:
   1. `Linear-Signature` equals the hex HMAC-SHA256 of the raw body, keyed with `LINEAR_WEBHOOK_SECRET` as Linear shows
-     it, its `lin_wh_` prefix included, compared in constant time; otherwise 401, with nothing parsed;
+     it, its `lin_wh_` prefix included, compared in constant time; otherwise 401, with nothing parsed. Saving the
+     app's webhook form can give the webhook a new signing secret, and Linear doesn't retry a delivery refused with
+     401 (none came 6 hours later, Nov 9 2026), so until the secret is replaced only R35's sweep brings prompts in;
   2. the body is a JSON object whose `webhookTimestamp` (milliseconds) is within 60 seconds of now; otherwise 400. It is
      the send time, so a genuine retry passes.
 - **R5** A `type` other than `AgentSessionEvent` (Permission changes), or an `action` other than `created` or
@@ -294,7 +296,8 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
 - **R11** A prompt older than the adapter's first start (D20): `ignored`, with no post.
 - **R12** A session without an issue (D19): a `response`, "The factory works on issues only.", `noted`.
 - **R13** Only the owner counts (D3). A prompt in a session another user started, or from another user in the owner's
-  session, its stop included, gets a note, "The factory takes work only from its owner.", and is `noted`.
+  session, its stop included, gets a note, "The factory takes work only from its owner.", and is `noted`. A mention's
+  prompt carries the mentioner as its activity's `userId` and its session's `creatorId` (O4).
 - **R14** Removed (cut while this spec was a draft, Nov 6 2026).
 - **R15** A session's first prompt gets a persistent `thought` within 10 seconds, "Received, looking at <issue>.",
   before anything else, whether or not the API answers (D1). Linear shows a session as unresponsive without it.
@@ -400,7 +403,8 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
   the prompt that starts the task, or the one R22 stored:
   - a first task's: the issue's title, its description, its identifier and URL, and the request, which for a mention
     is the comment's text without its leading `@factory` (the app's label, as the mention's body starts, in any case)
-    and the white space after it (O4);
+    and the white space after it (O4: only a mention picked from the editor's list opens a session; a typed
+    "@Factory" stays plain text);
   - a follow-up's, which holds what the new task can't see: the request; that it follows task <8 hex>, the issue's
     newest, with a branch and an MR of its own; that task's state; the issue's title and description; the URLs of the
     MRs of the issue's tasks; and the spec of the issue's newest task that has one, since a task stopped during its
@@ -446,7 +450,8 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
   ([api](api.md) R23), in this order, each with its key; R25 skips what was posted:
   1. the issue's move (D7), `started:<task>`: when the issue's state, read from Linear now, is of the type `triage`,
      `backlog` or `unstarted`, `issueUpdate` to the workflow state of the type `started` with the lowest `position` in
-     the issue's team. The key is recorded either way. The adapter has no code that sets any other state;
+     the issue's team, which the app may do although its user is in no team (O4). The key is recorded either way. The
+     adapter has no code that sets any other state;
   2. for each job, oldest first, once it has ended:
      - its comment (D9), `comment:<job>`: a `commentCreate` with the issue's ID, no session and no parent, from R29's
        mapping. A `finished` job's when it is neither `shape` nor `plan`; a `finished` `shape` or `plan` job's once a
@@ -576,7 +581,8 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
 - **R40** See [api](api.md) R4, R5, R7 and R8, and [clients](clients.md) R2.
 - **R41** See [playbooks](playbooks.md) R7 and D34.
 - **R42** See [orchestrator](orchestrator.md) D16 and R36.
-- **R43** See [playbooks](playbooks.md) D34 and R17; what showed it on GitHub: HISTORY.md (linear).
+- **R43** See [playbooks](playbooks.md) D34 and R17. A `Closes <the issue>` line at the end of a pull request's
+  description closes the issue at its merge on GitHub too (Nov 6 2026), as an MR's does on GitLab.
 - **R44** See [playbooks](playbooks.md) D34.
 
 ### Deployment
@@ -621,7 +627,7 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
 
 - **O1** Answered: see R25.
 - **O2** Answered: see R35.
-- **O3** Answered in part: see D17 (HISTORY.md). Still open, by hand on a test session, each with what its answer
+- **O3** Answered in part: see D17. Still open, by hand on a test session, each with what its answer
   changes:
   - whether an ephemeral `thought` keeps a session from `stale`, and how an activity brings it back (31 minutes of
     silence): if an ephemeral line doesn't count, R34's 10-minute line becomes persistent;
@@ -631,7 +637,7 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
     R13's note to another user's stop leaves it so until its next `response`: acceptable, since the task runs on;
   - whether `agentActivityCreate` fails while the app's webhook is disabled, as `agentSessionCreateOnIssue` does:
     activities refused on a disabled webhook are what R26 waits out.
-- **O4** Answered: see R6, R23 and D19.
+- **O4** Answered: see R6, R23, R28 and D19.
 - **O5** Answered: see R35, R18b, D5 and D22.
 
 ## Acceptance
@@ -744,9 +750,8 @@ against the in-memory record in CI and against Postgres in I1.
   unposted, logged without the token, and the next pass tries again, a write with the same ID; a stop's cancel
   answered 401 is sent again and not taken as answered; the start fails without the variable.
 
-Integration runs, by an interactive session on the host: a job has no `.env.linear`, no Funnel and no Linear app. On a
-test issue; their records are in HISTORY.md ("The integration runs' records"). GAM-203's three acceptance lines are I2,
-I3 and I4:
+Integration runs, on a test issue, by an interactive session on the host: a job has no `.env.linear`, no Funnel and no
+Linear app. GAM-203's three acceptance lines are I2, I3 and I4:
 
 - **I1** The record's suite against Postgres (`FACTORY_TEST_DATABASE_URL`) runs in CI, as [store](store.md) I2;
   migrations 0004 and 0005 on the factory's own volume, after a `pg_dump`, stay with this interactive session.

@@ -1,0 +1,20 @@
+---
+paths:
+  - "tests/**"
+---
+
+# The tests
+
+- The helpers: `factory_fakes.py` (stub claude, broker, S3, git), `factory_rows.py` (rows, a clock),
+  `factory_router.py` (the router's stub claude), `factory_world.py` (the orchestrator's world), `factory_http.py` and
+  `factory_api_server.py` (the API served), `factory_samples.py`, `factory_prompts.py` (every rendered prompt's case),
+  `factory_linear.py` and `factory_linear_server.py` (a fake Linear, the service served), `factory_pg.py` (the record
+  suites' Postgres), `factory_starter.py` (the starter's stub kubectl and harness), `fixtures/factory/`.
+- `test_factory_k8s.py` renders `k8s/x500` with `kubectl kustomize`, so the suite needs `kubectl` on PATH.
+- The Postgres side by hand, against x500's Postgres: `kubectl --context microk8s -n factory port-forward svc/postgres
+  5433:5432`, then, with the URL built from `docker/.env` by the shell (store I2):
+  `(. docker/.env; FACTORY_TEST_DATABASE_URL=postgresql://factory:$FACTORY_POSTGRES_PASSWORD@127.0.0.1:5433/factory_test uv run pytest …)`.
+  The suites refuse every database but `factory_test`.
+- A factory job has no Postgres, so without a URL the Postgres side skips there and runs in CI. A job can still run it:
+  install `pgserver` (PyPI, a Postgres bundled in the wheel) into a venv under `local_state/`, start it, and point
+  `FACTORY_TEST_DATABASE_URL` at a `factory_test` database on it (jobs did so on Nov 15 2026, 0 tests skipped).

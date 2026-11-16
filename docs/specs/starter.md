@@ -1,8 +1,7 @@
 # Starter
 
-- **Milestone:** M2, Linear GAM-213; M5 (the k8s backend), GAM-206; GAM-281 (a failed launch pauses, R6; the ready
-  file, R19); GAM-294 (k8s only, [k8s](k8s.md) D30); GAM-289 (finished Jobs left to a TTL, D5).
-- **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
+- **Milestone:** M2, Linear GAM-213; M5 (the k8s backend), GAM-206.
+- **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/starter/` (`python -m shibui_runtime.factory.starter`), and the RabbitMQ
   management API client it shares with the [API](api.md), `src/shibui_runtime/factory/management.py`. The protocol its
   backend implements, `starter/backend.py`, and its one backend, k8s's, `starter/k8s.py`; the worker's Job template is
@@ -67,8 +66,8 @@ The starter starts one worker per job waiting in `factory.jobs.default`, up to a
 - **D9** (M5) A worker whose container hasn't started 5 minutes after its creation (its image can't be pulled, no node
   takes it, or the Job can't make a pod) would hold its slot until the deadline: so it is stopped, and launches pause
   as after an exit with 3 (R6), since the next one would wait the same way; its message stays queued. The rule is the
-  shared loop's (proposed with this spec). On x500 a node's first pull of the image is well within the 5 minutes
-  (HISTORY.md, k8s O6).
+  shared loop's (proposed with this spec). On x500 a node's first pull of the image is well within the 5 minutes: a
+  worker's pod on a node without the image started 70 seconds after its Job, all of it the pull (k8s O6, Nov 11 2026).
 
 ## Requirements
 
@@ -238,7 +237,7 @@ Offline, in CI, with a stub `kubectl` and a stubbed management API:
 
 Integration runs with Haiku:
 
-- **I1** to **I4** Moved to HISTORY.md, "The integration runs' records" (GAM-294).
+- **I1** to **I4** Removed (Nov 15 2026, GAM-294): they ran on Compose; I5 is their run on k8s.
 - **I5** (M5) I1 to I4 on k8s: [k8s](k8s.md) I7.
 
 ## Stops

@@ -1,6 +1,6 @@
-"""Which module of the factory may import which: the table below is the rule's one home, and CLAUDE.md's "Repository
-Structure" states the rule. The process packages and the clients are leaves that nothing imports; what two of them
-share lives in a flat module of `factory/`; `contracts` may be imported everywhere.
+"""Which module of the factory may import which: the table below is the rule's one home, and
+`.claude/rules/factory-package.md` states the rule. The process packages and the clients are leaves that nothing
+imports; what two of them share lives in a flat module of `factory/`; `contracts` may be imported everywhere.
 
 A unit is a package directory under `src/shibui_runtime/factory/`, its submodules included, or a module there by its
 stem. Every import counts, those inside functions too."""
