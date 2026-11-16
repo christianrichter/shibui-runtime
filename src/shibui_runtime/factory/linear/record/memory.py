@@ -1,8 +1,7 @@
 """The in-memory Linear record (linear A9, R38): the record's suite runs against it and against Postgres, and the
 adapter's tests use it. On the store's memory base (store D11), it behaves like Postgres wherever a caller can tell: a
-missing row raises `LookupError` (store R25); `sending` goes through `json`, and a link's session must be recorded
-(store R26). It holds no tasks, so the foreign keys to `tasks` are Postgres's alone, which the suite's Postgres side
-enforces."""
+missing row raises `LookupError` (store R25), and a link's session must be recorded (store R26). It holds no tasks, so
+the foreign keys to `tasks` are Postgres's alone, which the suite's Postgres side enforces."""
 
 from __future__ import annotations
 
@@ -92,12 +91,6 @@ class MemoryLinearTx:
         ]
         rows.sort(key=lambda r: (r.created_at, r.id))  # code points, as Postgres's COLLATE "C"
         return [r.model_copy(deep=True) for r in rows]
-
-    async def set_sending(self, prompt_id: str, value: dict[str, Any]) -> None:
-        await self._update('linear_prompts', prompt_id, {'sending': value})
-
-    async def clear_sending(self, prompt_id: str) -> None:
-        await self._update('linear_prompts', prompt_id, {'sending': None})
 
     async def finish_prompt(
         self, prompt_id: str, outcome: Outcome, handled_at: datetime, task_id: UUID | None = None

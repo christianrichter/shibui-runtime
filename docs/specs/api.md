@@ -2,7 +2,7 @@
 
 - **Milestone:** M2, Linear GAM-213; M3 (a task's playbook, the decisions), GAM-214. M4 adds a task's optional Linear
   issue ([linear](linear.md) D13, R40); the webhook is the Linear adapter's, not the API's ([linear](linear.md) D1). M5
-  (the token, k8s), GAM-206.
+  (the token, k8s), GAM-206. GAM-291 (writes repeated with a client-chosen ID, D19, R25).
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `src/shibui_runtime/factory/api/` (`python -m shibui_runtime.factory.api`), with its request and response
   models in `src/shibui_runtime/factory/api_models.py` (FastAPI serves them at `/openapi.json`; the Linear adapter
@@ -74,6 +74,13 @@ token.
   host was off the tailnet, and the same stream resumed with every event ([k8s](k8s.md) O2): a keepalive would reach
   only the proxy, and a send timeout would fire only once the proxy's and the kernels' buffers are full (not tested). A
   stale stream costs its buffer and its task's binding until its connection fails (R18).
+- **D19** The four writes, `POST /tasks`, `/tasks/{id}/messages`, `/tasks/{id}/approvals` and `/tasks/{id}/cancel`,
+  take an optional `request_id`, a UUID the client chooses, which becomes the new task's or message's own ID and the
+  answer's `id`; a client that lost an answer sends the write again with the same ID and gets the first answer (R25).
+  Without one the API makes the ID, as before; `srt` and the TUI send none. It isn't called `id`: a template ignores
+  the fields it doesn't know (D11), so a stray `id` in an old template would pin a task's ID. The primary keys of
+  `tasks` and `messages` are its uniqueness constraint, so the store doesn't change (Christian, Nov 15 and 16 2026,
+  GAM-291: the Linear adapter then sends a write whose answer it lost again, [linear](linear.md) D25).
 
 ## Requirements
 
@@ -100,7 +107,8 @@ token.
   `ref` (default `master`), `prompt`, `result_schema`, `tools`, `model`, `effort`, `limits`, `pool` (default
   `default`); each field means what it means in `ClaudeJob`, and the contracts' models validate it (`ToolPolicy`,
   `Limits`). For any other playbook, the rest is `repo`, `ref` (default `master`) and `prompt`; a template's field is
-  refused (422), since the playbook's templates declare them.
+  refused (422), since the playbook's templates declare them. An optional `request_id`, for every playbook, the task's
+  own ID (R25), and not a field of a job template.
 - **R5** The checks of D7, each a 422 with its reason: the playbook is one the API loaded (R2; the reason names them);
   the repo is in the factory's map (`REPO_URLS`, worker R9). For a playbook with `task_template`: the pool is `default`,
   the only one before M6; `limits.timeout_s` is at most 10,800; a `ClaudeJob` rendered from the template validates, and
@@ -109,7 +117,7 @@ token.
   none). It isn't checked against `FACTORY_LINEAR_KEYS`, which are the orchestrator's.
 - **R6** In one transaction ([store](store.md) R13): the task, in state `running`, with its playbook and, for a playbook
   with `task_template`, its template; its first message (`prompt`, the prompt's text); a `TaskCreated` in the outbox.
-  The answer: 201 with the task's ID.
+  The answer: 201 with the task's ID, `request_id` when given (R25).
 - **R7** `GET /tasks`: the newest first, filtered by `state` (repeatable) and `id_prefix`, at most `limit` (default 50,
   at most 500). Each task with its ID, repo, ref, state, phase, question, cost, `status_seq` (the `seq` its next status
   event takes), creation and last change, and its latest job's ID, state and attempt. M3: and its playbook. M4: and its
@@ -132,14 +140,14 @@ token.
   due, orchestrator R30); 422 when the job the reply would start fails R5's checks (M3: for a playbook with
   `task_template` only, where the reply is the next job's prompt; for the other playbooks, a reply above 64 KiB of
   UTF-8); otherwise, in one transaction, the message (`reply`) and a `UserMessage` with its ID; 202 with the message's
-  ID.
+  ID, `request_id` when given (R25).
 - **R10** (M3) `POST /tasks/{id}/approvals` (`approved`, `text`, `source`): 409 unless the task is `waiting` with no job
   queued or running and no second run still going, and its newest question names a job (its `approves_job_id`,
   [store](store.md) R19) (D15); when it names none, the 409's detail says to reply instead; 422 for a text above 64 KiB
-  of UTF-8; otherwise the message (`approval`) and an `Approval`; 202. The orchestrator hands it to the router
+  of UTF-8; otherwise the message (`approval`) and an `Approval`; 202 (R25). The orchestrator hands it to the router
   ([orchestrator](orchestrator.md) R9).
 - **R11** `POST /tasks/{id}/cancel` (`reason`, `source`): 409 for a cancelled task, 422 for a reason above 64 KiB of
-  UTF-8; otherwise the message (`cancel`, the reason as its text) and a `Cancel`; 202.
+  UTF-8; otherwise the message (`cancel`, the reason as its text) and a `Cancel`; 202 (R25).
 - **R12** R9 to R11 answer 404 for an unknown task. Their checks read the task's committed state; the orchestrator
   checks again when the command arrives, since the state can change meanwhile ([orchestrator](orchestrator.md) R8 to
   R10).
@@ -207,6 +215,19 @@ token.
   nor an unknown task's 404 comes before it. The token is never logged, and neither is the header. `/health` stays
   open, for people.
 
+### Repeatable writes
+
+- **R25** (D19) A request whose `request_id` names a row that exists is a repeat: for `POST /tasks` a task with that
+  ID, for R9 to R11 a message of that ID, of the task and of the route's kind (`reply`, `approval`, `cancel`). It is
+  answered with the first request's status (201 for a task, 202 for a message) and that ID, and nothing is written,
+  published or woken; its body isn't compared. The lookup comes after R24's token, the body's validation (FastAPI's
+  422) and R12's 404, and before every other check: R5's, the state and job checks of R9 to R11, and the 64 KiB
+  checks. So a cancel repeated after its task ended, or an approval repeated after a newer question, still gets its
+  first 202. A `request_id` on R9 to R11 that names a message of another task, or of another kind, gets 422 saying
+  so. Only a request that was taken is remembered: one answered 4xx wrote nothing, and its repeat is a new request. A
+  repeat sent while the first's transaction is still open waits on the key and, once the first commits, fails with
+  the key's conflict, which answers 500, left unhandled; its next try gets the first answer.
+
 ## Not in scope
 
 - Users, scopes or a token per client (D16); the webhook, which is the [Linear adapter](linear.md)'s; a web UI.
@@ -222,8 +243,9 @@ Offline, in CI, with the in-memory store `MemoryStore` (`shibui_runtime.factory.
 `FakeApiBroker` (`tests/test_factory_api.py`); the requests through httpx's ASGI
 transport, the event streams through uvicorn on `127.0.0.1:0` in the test's process, since httpx's ASGI transport
 returns a response only after the app has finished (httpx 0.28.1), and a stream doesn't finish (R20); and a few
-scenarios of A1, A2 and A7 (a task created, a reply and a cancel taken, R8's timeline and R23's decisions read, one
-request after another, without the outbox's task) also over a `PgStore` on Postgres in CI, as [store](store.md) I2:
+scenarios of A1, A2, A7 and A10 (a task created, a reply and a cancel taken, each repeated with its `request_id`,
+R8's timeline and R23's decisions read, one request after another, without the outbox's task) also over a `PgStore`
+on Postgres in CI, as [store](store.md) I2:
 
 - **A1** R4 to R6: a valid template gives 201 and one transaction with the task, its message and its command; each
   check of R5 gives 422.
@@ -251,6 +273,12 @@ request after another, without the outbox's task) also over a `PgStore` on Postg
   the variable and with a short one; no log line holds the token. [k8s](k8s.md) A6: the Deployment takes
   `FACTORY_API_TOKEN` from the Secret `factory-env`. D17's header: each form D17 lets pass passes, and each form it
   refuses gets 401; with two `Authorization` headers, the token first gives 200, the token second 401.
+- **A10** R25 (D19): for each of the four writes, a repeat with its `request_id` gets the same status and `id`, and
+  the store holds no second task or message and the outbox no second command, nor is it woken; a repeat after the
+  state changed (a reply once its task runs, an approval after a newer question, a cancel once its task is
+  cancelled) gets the first answer; a `request_id` that names another task's message, or another kind's, 422; without
+  one, a fresh ID, as before; a first request answered 4xx leaves nothing, and its repeat is judged anew; R12's 404
+  before the lookup, R5's and the 64 KiB checks after it, and the body not compared.
 
 Integration runs with Haiku (M3's through `srt`, [orchestrator](orchestrator.md) I11 to I20); their records are in
 HISTORY.md ("The integration runs' records"):

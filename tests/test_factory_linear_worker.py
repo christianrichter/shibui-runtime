@@ -6,9 +6,9 @@ running line too; the pass itself is tested in test_factory_linear_follow.py."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import time
-from collections.abc import AsyncIterator
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -17,23 +17,30 @@ import httpx
 import pytest
 
 from shibui_runtime.factory.linear.client import LinearClient
+from shibui_runtime.factory.linear.client import LinearUnavailableError
 from shibui_runtime.factory.linear.follow import DECIDING
+from shibui_runtime.factory.linear.posts import post_id
+from shibui_runtime.factory.linear.prompts import API_DOWN
 from shibui_runtime.factory.linear.prompts import JOB_RUNNING
-from shibui_runtime.factory.linear.prompts import MAY_NOT_HAVE_GONE_THROUGH
+from shibui_runtime.factory.linear.prompts import NOTHING_RUNNING
+from shibui_runtime.factory.linear.prompts import NOTHING_TO_APPROVE
+from shibui_runtime.factory.linear.prompts import SET_ASIDE
 from shibui_runtime.factory.linear.prompts import Prompts
 from shibui_runtime.factory.linear.record import LinearPromptRow
-from shibui_runtime.factory.linear.worker import Worker
+from shibui_runtime.factory.linear.render import STOPPED
+from shibui_runtime.factory.linear.worker import BUG_TRIES
 from shibui_runtime.factory.store import StoreUnavailableError
 from tests.factory_linear import CLIENT_ID
 from tests.factory_linear import CLIENT_SECRET
 from tests.factory_linear import ISSUE
 from tests.factory_linear import OTHER_SESSION
 from tests.factory_linear import SESSION
+from tests.factory_linear import ApiFailure
 from tests.factory_linear import Redirect
 from tests.factory_linear import World
 from tests.factory_linear import activity_node
 from tests.factory_linear import api_answer
-from tests.factory_linear import api_dropped
+from tests.factory_linear import api_lost
 from tests.factory_linear import api_read_timeout
 from tests.factory_linear import api_refused
 from tests.factory_linear import graphql_error
@@ -46,13 +53,7 @@ from tests.factory_linear import too_many
 from tests.factory_rows import T0
 
 HUNG_S = 0.3  # a client's timeout, lowered for the hang (R7)
-
-
-@pytest.fixture
-async def world() -> AsyncIterator[World]:
-    w = World()
-    yield w
-    await w.close()
+GOT_IT = 'ephemeral thought: Got it.'
 
 
 def waiting(w: World, session: str = SESSION) -> UUID:
@@ -131,16 +132,24 @@ async def test_the_worker_counts_every_round_it_runs(world: World) -> None:
     assert worker.rounds == 4
 
 
-async def test_a_stop_goes_past_a_failing_prompt_and_ends_it(world: World) -> None:
-    """R8, R16: a stop is never held back; it ends the session's older unhandled prompts, `ignored`."""
+def lost_start(prompt: LinearPromptRow) -> UUID:
+    """R10: the prompt's `api-task:` ID (R16)."""
+    return post_id(f'api-task:{prompt.id}')
+
+
+@pytest.mark.parametrize(('body', 'operation'), [('a reply', 'reply'), ('/approve', 'approve')])
+async def test_a_stop_goes_past_a_failing_prompt_and_ends_it(world: World, body: str, operation: str) -> None:
+    """R8, R16: past a failing reply, whose `api-task:` ID names no task (404), and a failing approval (R18)."""
     worker = await world.started()
-    waiting(world)
-    world.api.fail('reply', api_refused())
-    failing = world.prompt('a reply')
+    task_id = waiting(world)
+    world.api.fail(operation, api_refused())
+    failing = world.prompt(body)
     stop = world.prompt('stop', signal='stop')
     await worker.round()
     assert (world.outcome(failing.id), world.outcome(stop.id)) == ('ignored', 'forwarded')
-    assert world.api.ops() == ['read t1', 'reply t1', 'read t1', 'cancel t1']
+    lost = [f'cancel {lost_start(failing)}'] if operation == 'reply' else []
+    assert world.api.ops() == ['read t1', f'{operation} t1', 'read t1', *lost, 'cancel t1']
+    assert list(world.record.tables.links) == [task_id]
 
 
 async def test_a_typed_stop_goes_past_a_failing_prompt_and_ends_it(world: World) -> None:
@@ -154,21 +163,22 @@ async def test_a_typed_stop_goes_past_a_failing_prompt_and_ends_it(world: World)
     await worker.round()
     assert stop.signal is None
     assert (world.outcome(failing.id), world.outcome(stop.id)) == ('ignored', 'forwarded')
-    assert world.api.ops() == ['read t1', 'reply t1', 'read t1', 'cancel t1']
+    assert world.api.ops() == ['read t1', 'reply t1', 'read t1', f'cancel {lost_start(failing)}', 'cancel t1']
 
 
-async def test_a_pass_stops_for_a_waiting_prompt(world: World) -> None:
+async def test_a_pass_stops_for_a_waiting_prompt(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     """R7, A3: the pass and the sweep run the checkpoint between any two calls, so a prompt that arrives meanwhile is
     handled before the next call. The pass is a stub that calls the checkpoint; the sweep's pages are real."""
     seen: list[str | None] = []
 
-    async def follow(worker: Worker) -> None:
+    async def follow() -> None:
         prompt = world.prompt('Fix it')
         worker.wake()
         await worker.checkpoint()
         seen.append(world.outcome(prompt.id))
 
-    worker = await world.started(follow=follow)
+    worker = await world.started()
+    monkeypatch.setattr(worker.following, 'run', follow)
     await worker.tick()
     assert seen == ['started']
 
@@ -211,8 +221,8 @@ async def test_a_call_to_linear_that_hangs_times_out(world: World) -> None:
 
 
 async def test_a_call_to_the_api_that_hangs_times_out(world: World) -> None:
-    """R7, R10: a read that hangs fails for now (R8); a `POST /tasks` that hangs may have landed: R10's note, and
-    the prompt `refused`."""
+    """R7, R10: a read that hangs and a `POST /tasks` that hangs both fail for now (R8), the start with R21's
+    notice; neither prompt is handled."""
     world.issues['issue-2'] = issue_node('issue-2', 'ENG-2')
     async with hanging_server() as port:
         api = world.api_client(f'http://127.0.0.1:{port}', transport=None, timeout=HUNG_S)
@@ -223,10 +233,8 @@ async def test_a_call_to_the_api_that_hangs_times_out(world: World) -> None:
         started = time.monotonic()
         await worker.round()
         assert time.monotonic() - started < 5
-    assert world.outcome(read.id) is None
-    assert world.outcome(submit.id) == 'refused'
-    assert world.posts() == ['thought: Received, looking at ENG-2.', f'response: {MAY_NOT_HAVE_GONE_THROUGH}']
-    assert world.stored(submit.id).sending == {'call': 'task'}
+    assert (world.outcome(read.id), world.outcome(submit.id)) == (None, None)
+    assert world.posts() == ['thought: Received, looking at ENG-2.', f'thought: {API_DOWN}']
 
 
 # --- R8 ---
@@ -254,6 +262,24 @@ async def test_a_database_failure_and_the_loop_going_on(world: World, caplog: py
     world.record.unavailable = None
     await worker.guarded(worker.round, 'a round')
     assert world.outcome(prompt.id) == 'started'
+
+
+async def test_database_failures_while_a_prompt_is_handled_reach_the_loop_and_are_not_counted(world: World) -> None:
+    """R8, orchestrator D9, D26: the record going away during a prompt's handling at three ticks running, then a good
+    tick."""
+    worker = await world.started()
+    world.session()
+    world.api.after = lambda op: setattr(world.record, 'unavailable', OSError('gone')) if op == 'submit' else None
+    prompt = world.prompt('Fix it')
+    for _ in range(BUG_TRIES):
+        world.record.unavailable = None
+        with pytest.raises(OSError, match='gone'):
+            await worker.tick()
+    world.record.unavailable = None
+    world.api.after = None
+    await worker.tick()
+    assert world.outcome(prompt.id) == 'started'
+    assert SET_ASIDE_POST not in world.posts()
 
 
 async def test_a_database_failure_waits_db_retry_s(world: World) -> None:
@@ -287,62 +313,229 @@ async def test_a_bug_in_one_prompt_does_not_kill_the_loop(
     assert record.levelno == logging.ERROR
 
 
+# --- R8, D26: a prompt that keeps failing ---
+
+SET_ASIDE_POST = f'error: {SET_ASIDE}'
+
+
+def failing(monkeypatch: pytest.MonkeyPatch, prompt_id: str, errors: list[BaseException]) -> list[str]:
+    """Prompts.handle raises the next of `errors` for the prompt, while there is one, and handles every other prompt
+    as it does; each of its calls for the prompt is counted in the list it returns."""
+    real = Prompts.handle
+    calls: list[str] = []
+
+    async def handle(self: Prompts, prompt: LinearPromptRow) -> Any:
+        if prompt.id == prompt_id:
+            calls.append(prompt.id)
+            if errors:
+                raise errors.pop(0)
+        return await real(self, prompt)
+
+    monkeypatch.setattr(Prompts, 'handle', handle)
+    return calls
+
+
+@pytest.mark.parametrize('body', ['Fix it', 'stop'])
+async def test_d26_a_prompt_failing_three_ticks_running_is_set_aside(
+    world: World, monkeypatch: pytest.MonkeyPatch, body: str
+) -> None:
+    """R8, D26: a prompt, a stop too, whose handling raises a bug's exception at three ticks running gets the
+    `error` activity and ends `refused`, with no fourth try; its session's next prompt, held back until then (R8), is
+    handled at that tick."""
+    worker = await world.started()
+    world.session()
+    buggy = world.prompt(body, signal='stop' if body == 'stop' else None)
+    later = world.prompt('/approve')
+    calls = failing(monkeypatch, buggy.id, [KeyError('a bug')] * 5)
+    await worker.round()
+    await worker.tick()
+    assert (world.outcome(buggy.id), world.outcome(later.id), world.posts()) == (None, None, [])
+    await worker.tick()
+    assert (world.outcome(buggy.id), world.outcome(later.id)) == ('refused', 'noted')
+    assert world.posts() == [SET_ASIDE_POST, f'response: {NOTHING_TO_APPROVE}']
+    assert f'failed:{buggy.id}' in world.record.tables.posts
+    assert len(calls) == 3
+    await worker.tick()
+    assert len(calls) == 3
+
+
+@pytest.mark.parametrize('between', [LinearUnavailableError('no answer'), OSError('gone')], ids=['for-now', 'database'])
+async def test_d26_a_failure_between_bugs_neither_counts_nor_resets(
+    world: World, monkeypatch: pytest.MonkeyPatch, between: Exception
+) -> None:
+    """R8, D26 (orchestrator D9 for the database failure): a bug, then a failure for now or a database failure, then
+    two bugs, at four tries."""
+    worker = await world.started()
+    world.session()
+    buggy = world.prompt('Fix it')
+    calls = failing(monkeypatch, buggy.id, [KeyError('a bug'), between, KeyError('a bug'), KeyError('a bug')])
+    await worker.round()
+    with pytest.raises(OSError, match='gone') if isinstance(between, OSError) else contextlib.nullcontext():
+        await worker.tick()
+    await worker.tick()
+    assert (world.outcome(buggy.id), world.posts()) == (None, [])
+    await worker.tick()
+    assert world.outcome(buggy.id) == 'refused'
+    assert world.posts() == [SET_ASIDE_POST]
+    assert len(calls) == 4
+
+
+async def test_d26_the_post_failing_for_now_goes_out_at_the_next_tick_without_a_fourth_try(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R8, D26: the `error` activity failing for now leaves the prompt for the next tick, which goes straight to the
+    post."""
+    worker = await world.started()
+    world.session()
+    buggy = world.prompt('Fix it')
+    calls = failing(monkeypatch, buggy.id, [KeyError('a bug')] * 5)
+    await worker.round()
+    await worker.tick()
+    world.linear.fail('AgentActivityCreate', too_many())
+    await worker.tick()
+    assert world.outcome(buggy.id) is None
+    await worker.tick()
+    assert world.outcome(buggy.id) == 'refused'
+    assert world.posts() == [SET_ASIDE_POST]
+    assert len(calls) == 3
+
+
+@pytest.mark.parametrize('how', ['linears-error', 'a-bug'])
+async def test_d26_linears_error_or_a_bug_on_the_post_still_ends_it_refused(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, how: str
+) -> None:
+    """R8, D26, R26: the post is a prompt's own: Linear's error on it is logged, and any other exception while posting
+    it too; the prompt ends `refused` either way."""
+    worker = await world.started()
+    world.session()
+    buggy = world.prompt('Fix it')
+    failing(monkeypatch, buggy.id, [KeyError('a bug')] * 5)
+    await worker.round()
+    await worker.tick()
+    if how == 'linears-error':
+        world.linear.fail('AgentActivityCreate', graphql_error('Argument Validation Error', 'INPUT_ERROR'))
+    else:
+
+        async def broken(*args: Any, **kwargs: Any) -> Any:
+            raise ValueError('a bug in the post')
+
+        monkeypatch.setattr(worker.poster, 'activity', broken)
+    await worker.tick()
+    assert world.outcome(buggy.id) == 'refused'
+    assert world.posts() == []
+    if how == 'linears-error':
+        assert f'prompt {buggy.id}: its post failed was dropped (R26)' in caplog.text
+    else:
+        [record] = [r for r in caplog.records if r.exc_info and 'sets it aside' in r.getMessage()]
+        assert buggy.id in record.getMessage()
+
+
+async def test_d26_a_bug_while_setting_aside_holds_back_its_session_only(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R8, D26: the outcome's write of a prompt set aside raising a bug's exception once, and another session's prompt
+    stored before that tick."""
+    worker = await world.started()
+    world.issues['issue-2'] = issue_node('issue-2', 'ENG-2')
+    world.session()
+    buggy = world.prompt('Fix it')
+    calls = failing(monkeypatch, buggy.id, [KeyError('a bug')] * 5)
+    real = Prompts.set_aside
+    broken: list[bool] = []
+
+    async def set_aside(self: Prompts, prompt: LinearPromptRow) -> Any:
+        if not broken:
+            broken.append(True)
+            raise LookupError('linear_prompts: no row')
+        return await real(self, prompt)
+
+    monkeypatch.setattr(Prompts, 'set_aside', set_aside)
+    await worker.round()
+    await worker.tick()
+    other = world.prompt('Fix ENG-2', session_id=OTHER_SESSION, issue_id='issue-2', issue_identifier='ENG-2')
+    await worker.tick()
+    assert (world.outcome(buggy.id), world.outcome(other.id)) == (None, 'started')
+    [record] = [r for r in caplog.records if r.exc_info and 'setting it aside failed' in r.getMessage()]
+    assert buggy.id in record.getMessage()
+    await worker.tick()
+    assert world.outcome(buggy.id) == 'refused'
+    assert len(calls) == 3
+
+
 # --- R10 ---
 
 
+def request_ids(w: World, operation: str) -> list[str]:
+    return [body['request_id'] for body in w.api.bodies(operation)]
+
+
+def set_up(w: World, operation: str) -> str:
+    """For a write of `operation`: a session to start a task in, or a task waiting on a question that names a job;
+    the prompt's body."""
+    if operation == 'submit':
+        w.session()
+        return 'Fix it'
+    waiting(w)
+    return '/approve' if operation == 'approve' else 'a reply'
+
+
+def write_went_through(w: World, operation: str, prompt: LinearPromptRow, calls: int) -> None:
+    """R10: the prompt's outcome is as if the first answer had arrived: one task, linked to the session, `started`;
+    or the reply or approval `forwarded` with "Got it." once. `calls` of the write, each with the same ID."""
+    ids = request_ids(w, operation)
+    assert len(ids) == calls
+    assert len(set(ids)) == 1
+    if operation == 'submit':
+        [task_id] = w.api.tasks
+        assert (w.outcome(prompt.id), w.stored(prompt.id).task_id, str(task_id)) == ('started', task_id, ids[0])
+        assert w.record.tables.links[task_id].session_id == SESSION
+    else:
+        assert w.outcome(prompt.id) == 'forwarded'
+        assert [post for post in w.posts() if post == GOT_IT] == [GOT_IT]
+
+
 @pytest.mark.parametrize('failure', [api_refused(), api_answer(503, 'the database does not answer')])
-async def test_r10_no_effect_clears_and_is_tried_again_across_a_restart(world: World, failure: Any) -> None:
-    """R10: a call that couldn't connect, or got a 5xx, took no effect: its record is cleared, and it is tried again,
-    by a new worker over the same record too."""
+async def test_r10_no_effect_is_tried_again_across_a_restart_with_the_same_id(world: World, failure: Any) -> None:
+    """R10: a call that couldn't connect, or got a 5xx, fails for now (R8), and is tried again by a new worker over
+    the same record, with the same ID."""
     worker = await world.started()
     waiting(world)
     world.api.fail('reply', failure)
     prompt = world.prompt('a reply')
     await worker.round()
-    assert (world.outcome(prompt.id), world.stored(prompt.id).sending) == (None, None)
+    assert world.outcome(prompt.id) is None
     restarted = await world.started()
     await restarted.round()
-    assert world.outcome(prompt.id) == 'forwarded'
     assert world.api.ops() == ['read t1', 'reply t1', 'read t1', 'reply t1']
+    write_went_through(world, 'reply', prompt, calls=2)
 
 
-@pytest.mark.parametrize('failure', [api_read_timeout(), api_dropped()])
-async def test_r10_a_call_that_timed_out_after_connecting_is_not_repeated(world: World, failure: Any) -> None:
-    """R10: a call that timed out or lost its connection after connecting may have landed: R10's note, `refused`, and
-    no second call, after a restart neither."""
+@pytest.mark.parametrize('operation', ['submit', 'reply', 'approve'])
+@pytest.mark.parametrize('lost', [False, True], ids=['before-acting', 'after-acting'])
+@pytest.mark.parametrize('error', [httpx.ReadTimeout, httpx.RemoteProtocolError])
+async def test_r10_a_write_whose_answer_was_lost_is_sent_again_with_its_id(
+    world: World, operation: str, lost: bool, error: type[httpx.TransportError]
+) -> None:
+    """R10, A2: httpx's real errors after the connection was made, before or after the API acted, fail for now; the
+    next tick sends the write again with the same ID, and the outcome is as if the first answer had arrived. A reply
+    or an approval that landed is found on the timeline and not sent again (R10)."""
     worker = await world.started()
-    task_id = waiting(world)
-    world.api.fail('reply', failure)
-    prompt = world.prompt('a reply')
+    body = set_up(world, operation)
+    world.api.fail(operation, ApiFailure(error=error, lost=lost))
+    prompt = world.prompt(body)
     await worker.round()
-    assert world.outcome(prompt.id) == 'refused'
-    assert world.posts() == [f'elicitation: {MAY_NOT_HAVE_GONE_THROUGH}']
-    assert world.stored(prompt.id).sending == {'call': 'reply', 'task': str(task_id)}
-    restarted = await world.started()
-    await restarted.tick()
-    assert world.api.ops() == ['read t1', 'reply t1', 'list']  # the pass lists the tasks, and t1's is unchanged
+    assert world.outcome(prompt.id) is None
+    await worker.tick()
+    write_went_through(world, operation, prompt, calls=1 if lost and operation != 'submit' else 2)
 
 
-async def test_r10_a_crash_after_sending_was_written_never_sends(world: World) -> None:
-    """R10: a prompt found with `sending` and no outcome, after a crash before its call: R10's note, never the call."""
-    task_id = waiting(world)
-    prompt = world.prompt('a reply', sending={'call': 'reply', 'task': str(task_id)})
+@pytest.mark.parametrize('operation', ['submit', 'reply', 'approve'])
+async def test_r10_a_crash_after_the_api_acted_ends_as_if_answered(world: World, operation: str) -> None:
+    """R10, A2: the API acted, and the record failed before the outcome (a crash, or a failed write): a new worker
+    tries again with the same ID: the task's repeat gets the first answer and links that task; a reply or an approval
+    is found on the timeline. No note."""
     worker = await world.started()
-    await worker.round()
-    assert world.outcome(prompt.id) == 'refused'
-    assert world.posts() == [f'elicitation: {MAY_NOT_HAVE_GONE_THROUGH}']
-    assert world.api.ops() == ['read t1']  # the note's type, never the reply
-
-
-@pytest.mark.parametrize(('body', 'operation'), [('a reply', 'reply'), ('/approve', 'approve'), ('Fix it', 'submit')])
-async def test_r10_a_crash_after_the_call_is_never_repeated(world: World, body: str, operation: str) -> None:
-    """R10: the API acted, and the record failed before the outcome (a crash, or a failed write): a new worker gives
-    R10's note once and never repeats the call; a task started so has no link."""
-    worker = await world.started()
-    if operation != 'submit':
-        waiting(world)
-    else:
-        world.session()
+    body = set_up(world, operation)
 
     def crash(op: str) -> None:
         if op == operation:
@@ -355,23 +548,16 @@ async def test_r10_a_crash_after_the_call_is_never_repeated(world: World, body: 
     world.record.unavailable = None
     world.api.after = None
     restarted = await world.started()
-    await restarted.tick()
-    await restarted.tick()
-    assert world.outcome(prompt.id) == 'refused'
-    assert world.posts()[-1].endswith(MAY_NOT_HAVE_GONE_THROUGH)
-    assert len(world.posts()) == 1
-    assert [op for op in world.api.ops() if not op.startswith(('read', 'list'))] == [  # the reads, the pass's too
-        operation if operation == 'submit' else f'{operation} t1'
-    ]
-    if operation == 'submit':
-        assert len(world.api.tasks) == 1
-        assert world.record.tables.links == {}
+    await restarted.round()
+    write_went_through(world, operation, prompt, calls=2 if operation == 'submit' else 1)
+    assert [post for post in world.posts() if not post.startswith('ephemeral')] == []
 
 
-async def test_a_stops_cancel_that_timed_out_is_sent_again_and_takes_a_409(world: World) -> None:
-    """R10: a stop records the tasks it cancels and sends those cancels again until they answer, after a timeout as
-    after a crash; a 409 means the task is cancelled already. One answer: `forwarded`, no post of its own (the pass
-    posts the end, A3). The fake task still runs, so the tick's pass reads it and posts its running line (R34)."""
+async def test_a_stops_cancel_that_timed_out_is_sent_again_with_its_id_and_takes_a_409(world: World) -> None:
+    """R10, R16: a stop's cancel that timed out fails for now; the next tick reads the session's tasks again and
+    cancels the one still running with the same ID; a 409 means the task is cancelled already. One answer:
+    `forwarded`, no post of its own (the pass posts the end, A3). The fake task still runs, so the tick's pass reads
+    it and posts its running line (R34)."""
     worker = await world.started()
     world.task('running')
     world.api.fail('cancel', api_read_timeout())
@@ -379,52 +565,148 @@ async def test_a_stops_cancel_that_timed_out_is_sent_again_and_takes_a_409(world
     stop = world.prompt('stop', signal='stop')
     await worker.round()
     assert world.outcome(stop.id) is None
-    assert world.stored(stop.id).sending == {'call': 'cancel', 'tasks': [str(next(iter(world.api.tasks)))]}
     await worker.tick()
     assert world.outcome(stop.id) == 'forwarded'
-    assert world.api.ops() == ['read t1', 'cancel t1', 'cancel t1', 'list', 'read t1']
+    assert world.api.ops() == ['read t1', 'cancel t1', 'read t1', 'cancel t1', 'list', 'read t1']
+    first, second = request_ids(world, 'cancel')
+    assert first == second
     assert world.posts() == [f'ephemeral thought: {DECIDING}']
 
 
-async def test_a_stop_found_after_a_crash_sends_its_cancels_again(world: World) -> None:
-    """R10: a stop found with its cancels recorded and no outcome sends them again, without reading the session's
-    tasks; a 409 counts."""
-    first = world.task('cancelled')
-    second = world.task('running')
-    stop = world.prompt('stop', signal='stop', sending={'call': 'cancel', 'tasks': [str(first), str(second)]})
+@pytest.mark.parametrize('how', ['answer-lost', 'crash'])
+async def test_r16_a_stop_whose_cancel_landed_ends_forwarded_with_no_note(world: World, how: str) -> None:
+    """R16, R10 (Christian, Nov 16 2026): a stop whose cancel landed, its answer lost or the record failing after it,
+    finds its own cancel on the timeline of the task, which the orchestrator has cancelled meanwhile: no second
+    cancel, `forwarded` with no note, and the pass posts only the task's end, "Stopped."."""
     worker = await world.started()
-    await worker.round()
+    task_id = world.task('running')
+    if how == 'answer-lost':
+        world.api.fail('cancel', api_lost())
+    else:
+        world.api.after = lambda op: setattr(world.record, 'unavailable', OSError('gone')) if op == 'cancel' else None
+    stop = world.prompt('stop', signal='stop')
+    await worker.guarded(worker.round, 'a round')
+    assert world.outcome(stop.id) is None
+    world.record.unavailable = None
+    world.api.after = None
+    world.update(task_id, state='cancelled')
+    await worker.tick()
     assert world.outcome(stop.id) == 'forwarded'
-    assert world.api.ops() == ['cancel t1', 'cancel t2']
+    assert world.api.ops().count('cancel t1') == 1
+    assert [post for post in world.posts() if not post.startswith('ephemeral')] == [f'response: {STOPPED}']
+
+
+async def test_r16_a_stop_sends_the_cancels_left_after_one_landed(world: World) -> None:
+    """R16, R10: of two tasks, the first's cancel landed and its answer was lost; the next try finds it on the
+    first's timeline and cancels the second, still running, with its own ID."""
+    worker = await world.started()
+    first = world.task('running')
+    second = world.task('running')
+    world.api.fail('cancel', api_lost())
+    stop = world.prompt('stop', signal='stop')
+    await worker.round()
+    assert world.outcome(stop.id) is None
+    world.update(first, state='cancelled')
+    restarted = await world.started()
+    await restarted.round()
+    assert world.outcome(stop.id) == 'forwarded'
+    assert [op for op in world.api.ops() if op.startswith('cancel')] == ['cancel t1', 'cancel t2']
+    assert request_ids(world, 'cancel') == [
+        str(post_id(f'api-cancel:{stop.id}:{first}')),
+        str(post_id(f'api-cancel:{stop.id}:{second}')),
+    ]
     assert world.posts() == []
 
 
-async def test_r16_ends_older_prompts_whatever_their_sending(world: World, caplog: pytest.LogCaptureFixture) -> None:
-    """R16: the session's older unhandled prompts end `ignored` at a stop, whatever their `sending`; one whose
-    `sending` isn't a cancel is logged with its ID and call."""
+@pytest.mark.parametrize('first_cancel', ['answered', 'timed-out'])
+async def test_r16_a_stop_cancels_and_links_the_task_of_a_lost_start(world: World, first_cancel: str) -> None:
+    """R16, R10, D25, A2: a stop before the retry of a start whose answer was lost, its cancel answered at once or
+    timing out first (the start's own retry then comes first at the next tick)."""
+    worker = await world.started()
+    world.session()
+    world.api.fail('submit', api_lost())
+    start = world.prompt('Fix it')
+    await worker.round()
+    [task_id] = world.api.tasks
+    assert (world.outcome(start.id), task_id) == (None, lost_start(start))
+    if first_cancel == 'timed-out':
+        world.api.fail('cancel', api_read_timeout())
+    stop = world.prompt('stop', signal='stop')
+    await worker.round()
+    if first_cancel == 'timed-out':
+        assert (world.outcome(start.id), world.outcome(stop.id)) == (None, None)
+        assert task_id not in world.record.tables.links
+        await worker.tick()
+    started = 'ignored' if first_cancel == 'answered' else 'started'
+    assert (world.outcome(start.id), world.outcome(stop.id)) == (started, 'forwarded')
+    link = world.record.tables.links[task_id]
+    assert (link.session_id, link.issue_id) == (SESSION, ISSUE)
+    assert set(request_ids(world, 'cancel')) == {str(post_id(f'api-cancel:{stop.id}:{task_id}'))}
+    assert list(world.api.tasks) == [task_id]
+    world.update(task_id, state='cancelled')
+    await worker.tick()
+    assert [post for post in world.posts() if not post.startswith(('ephemeral', 'thought'))] == [f'response: {STOPPED}']
+
+
+@pytest.mark.parametrize('answer', [404, 422])
+async def test_r16_a_lost_starts_cancel_that_finds_no_task_links_nothing(world: World, answer: int) -> None:
+    """R16, A2: the start's `api-task:` ID names no task (404), or its cancel is refused (422, as an API pod of the
+    image before answers it in the rollout store R28 accepts)."""
+    worker = await world.started()
+    world.session()
+    world.api.fail('submit', api_refused())  # no task was created
+    start = world.prompt('Fix it')
+    await worker.round()
+    if answer == 422:
+        world.api.fail('cancel', api_answer(422, 'request_id: Extra inputs are not permitted'))
+    stop = world.prompt('stop', signal='stop')
+    await worker.round()
+    assert world.record.tables.links == {}
+    assert world.api.ops()[-1] == f'cancel {lost_start(start)}'
+    if answer == 404:
+        assert (world.outcome(stop.id), world.posts()[-1]) == ('noted', f'response: {NOTHING_RUNNING}')
+    else:
+        refusal = 'response: The factory refused it: request_id: Extra inputs are not permitted'
+        assert (world.outcome(stop.id), world.posts()[-1]) == ('refused', refusal)
+
+
+async def test_r16_another_stops_cancel_is_not_its_own(world: World) -> None:
+    """R16, R10: a cancelled task whose cancel came from another stop or from `srt` leaves this stop with nothing to
+    stop: "Nothing is running here.", `noted`."""
+    worker = await world.started()
+    world.task('cancelled', messages=[message_view('cancel', text='Stopped in Linear', source='linear')])
+    stop = world.prompt('stop', signal='stop')
+    await worker.round()
+    assert world.outcome(stop.id) == 'noted'
+    assert world.posts() == [f'response: {NOTHING_RUNNING}']
+    assert world.api.ops() == ['read t1']
+
+
+async def test_r16_ends_older_unhandled_prompts_ignored(world: World) -> None:
+    """R16: the session's older unhandled prompts end `ignored` at a stop, one that failed for now among them."""
     world.task('running')
-    older = world.prompt('Fix it', sending={'call': 'task'})
+    older = world.prompt('Fix it')
     stop = world.prompt('stop', signal='stop')
     worker = await world.started()
     world.linear.fail('AgentActivityCreate', graphql_error('Rate limit exceeded', 'RATELIMITED'))  # the older's note
     await worker.round()
     assert (world.outcome(older.id), world.outcome(stop.id)) == ('ignored', 'forwarded')
-    assert any(older.id in r.getMessage() and 'task' in r.getMessage() for r in caplog.records)
 
 
 # --- R7: the loop ---
 
 
-async def test_run_sweeps_at_start_ticks_and_wakes(world: World) -> None:
+async def test_run_sweeps_at_start_ticks_and_wakes(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     """R7: the sweep first, at start, and on its timer; a tick every poll, each with the pass after its round; a
     round on each wake."""
     ticks: list[float] = []
 
-    async def follow(worker: Worker) -> None:
+    async def follow() -> None:
         ticks.append(time.monotonic())
 
     world.linear.answers['PromptActivities'] = prompt_pages([])
-    worker = await world.started(follow=follow, poll_s=0.05, sweep_s=0.3)
+    worker = await world.started(poll_s=0.05, sweep_s=0.3)
+    monkeypatch.setattr(worker.following, 'run', follow)
     running = asyncio.create_task(worker.run())
     try:
         await asyncio.sleep(0.05)

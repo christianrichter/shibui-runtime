@@ -1,7 +1,9 @@
 """The API's endpoints (docs/specs/api.md R3 to R20; M3: R4 to R10 with playbooks, R23). The API names no playbook
 (DESIGN.md principle 7): the default is a setting, and a playbook's front matter says whether its tasks carry a job
 template (`task_template`, playbooks D7). M5: every route but `GET /health` asks for the token, in a middleware ahead
-of the routing (api R24, `auth.py`)."""
+of the routing (api R24, `auth.py`). R25 (D19): the four writes take a client-chosen `request_id`, the new row's own
+ID; a request whose `request_id` names a row that exists is a repeat, answered as the first was, with nothing
+written."""
 
 from __future__ import annotations
 
@@ -135,8 +137,9 @@ def task_template_of(new: NewTask, playbook: Playbook) -> JobTemplate | None:
             )
         check_text(new.prompt, 'the prompt')
         return None
-    # the playbook, the source and the Linear issue are the task's (linear R40), not its job template's
-    data = new.model_dump(exclude={'playbook', 'source', 'linear_issue'}, exclude_none=True)
+    # the playbook, the source, the Linear issue (linear R40) and the request's ID (R25) are the task's, not its job
+    # template's
+    data = new.model_dump(exclude={'playbook', 'source', 'linear_issue', 'request_id'}, exclude_none=True)
     try:
         template = JobTemplate.model_validate(data)
     except ValidationError as e:
@@ -220,17 +223,28 @@ def create_app(deps: Deps, *, token: str, start_outbox: bool = True) -> FastAPI:
 
     async def store_command(
         task_id: UUID,
+        request_id: UUID | None,
+        kind: str,
         check: Callable[[TaskRow, Tx], Any],
         message: Callable[[UUID], MessageRow],
         command: Callable[[UUID, UUID], BaseModel],
     ) -> UUID:
-        """R9 to R12: the check on the committed state, then the message and its command in one transaction."""
+        """R9 to R12: the check on the committed state, then the message and its command in one transaction. R25: after
+        R12's 404 and before the check, a `request_id` that names a message of this task and of the route's `kind` is
+        a repeat, answered with that message's ID and nothing written or woken; one that names a message of another
+        task or kind is a 422."""
         async with deps.store.transaction() as tx:
             task = await tx.get_task(task_id)
             if task is None:
                 raise HTTPException(404, f'no task {task_id}')
+            if request_id is not None and (found := await tx.get_message(request_id)) is not None:
+                if found.task_id != task_id or found.kind != kind:
+                    raise HTTPException(
+                        422, f'request_id {request_id} names a {found.kind} of task {found.task_id}, not a {kind}'
+                    )
+                return found.id
             await check(task, tx)
-            message_id, command_id = uuid4(), uuid4()
+            message_id, command_id = request_id or uuid4(), uuid4()
             await tx.insert_message(message(message_id))
             body = command(message_id, command_id)
             await tx.insert_outbox(
@@ -262,18 +276,23 @@ def create_app(deps: Deps, *, token: str, start_outbox: bool = True) -> FastAPI:
 
     @app.post('/tasks', status_code=201)
     async def create_task(new: NewTask) -> Created:
-        """R4 to R6 (M3): a task of the named playbook, or of the default one."""
-        name = new.playbook or deps.default_playbook
-        playbook = deps.playbooks.get(name)
-        if playbook is None:
-            raise HTTPException(422, f'no playbook {name!r}: the API loaded {", ".join(sorted(deps.playbooks))}')
-        if new.repo not in REPO_URLS:
-            raise HTTPException(422, f'repo {new.repo!r} is not one the worker knows: {", ".join(sorted(REPO_URLS))}')
-        template = task_template_of(new, playbook)
+        """R4 to R6 (M3): a task of the named playbook, or of the default one. R25: a `request_id` that names a task
+        is a repeat, answered with its ID before R5's checks, and nothing written or woken."""
         now = deps.now()
-        task_id, command_id = uuid4(), uuid4()
-        command = c.TaskCreated(command_id=command_id, task_id=task_id, sent_at=now, source=new.source)
+        task_id, command_id = new.request_id or uuid4(), uuid4()
         async with deps.store.transaction() as tx:
+            if new.request_id is not None and await tx.get_task(new.request_id) is not None:
+                return Created(id=new.request_id)
+            name = new.playbook or deps.default_playbook
+            playbook = deps.playbooks.get(name)
+            if playbook is None:
+                raise HTTPException(422, f'no playbook {name!r}: the API loaded {", ".join(sorted(deps.playbooks))}')
+            if new.repo not in REPO_URLS:
+                raise HTTPException(
+                    422, f'repo {new.repo!r} is not one the worker knows: {", ".join(sorted(REPO_URLS))}'
+                )
+            template = task_template_of(new, playbook)
+            command = c.TaskCreated(command_id=command_id, task_id=task_id, sent_at=now, source=new.source)
             await tx.insert_task(
                 TaskRow(
                     id=task_id,
@@ -351,6 +370,8 @@ def create_app(deps: Deps, *, token: str, start_outbox: bool = True) -> FastAPI:
 
         message_id = await store_command(
             task_id,
+            new.request_id,
+            'reply',
             check,
             lambda mid: MessageRow(
                 id=mid, task_id=task_id, kind='reply', text=new.text, source=new.source, created_at=deps.now()
@@ -365,9 +386,9 @@ def create_app(deps: Deps, *, token: str, start_outbox: bool = True) -> FastAPI:
     async def approve(task_id: UUID, new: NewApproval) -> Created:
         """R10 (D15): 409 unless the task waits, with no job queued or running and no second run going, and its
         newest question names a job to approve; the orchestrator hands it to the router (orchestrator R9)."""
-        check_text(new.text, 'the text')
 
         async def check(task: TaskRow, tx: Tx) -> None:
+            check_text(new.text, 'the text')
             if task.state != 'waiting':
                 raise HTTPException(409, f'task {task_id} is {task.state}: an approval answers a question it waits on')
             await check_idle(task, tx)
@@ -379,6 +400,8 @@ def create_app(deps: Deps, *, token: str, start_outbox: bool = True) -> FastAPI:
 
         message_id = await store_command(
             task_id,
+            new.request_id,
+            'approval',
             check,
             lambda mid: MessageRow(
                 id=mid,
@@ -403,14 +426,16 @@ def create_app(deps: Deps, *, token: str, start_outbox: bool = True) -> FastAPI:
     @app.post('/tasks/{task_id}/cancel', status_code=202)
     async def cancel(task_id: UUID, new: NewCancel) -> Created:
         """R11."""
-        check_text(new.reason, 'the reason')
 
         async def check(task: TaskRow, tx: Tx) -> None:
+            check_text(new.reason, 'the reason')
             if task.state == 'cancelled':
                 raise HTTPException(409, f'task {task_id} is cancelled already')
 
         message_id = await store_command(
             task_id,
+            new.request_id,
+            'cancel',
             check,
             lambda mid: MessageRow(
                 id=mid, task_id=task_id, kind='cancel', text=new.reason or '', source=new.source, created_at=deps.now()

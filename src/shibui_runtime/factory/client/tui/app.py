@@ -552,8 +552,8 @@ def _reason(error: Exception) -> str:
 
 
 def run_tui(url: str | None = None, history_file: Path | None = None, *, token: str) -> int:
-    """`srt tui` (clients R5): the TUI on the API at `url` (default FACTORY_API_URL), sending `source` `tui` (R7) and
-    the API's token, which `srt` found before Textual started (R13, D14); the history in ~/.srt_history unless
+    """`srt tui` (clients R5): the TUI on the API at `url` (default FACTORY_API_URL), with `source` `tui` (R7) and the
+    API's token, which `srt` found before Textual started (R13, D14); the history in ~/.srt_history unless
     `history_file` is given. 0 when Christian quits."""
     api = ApiClient(url, token=token, source='tui')
     app = FactoryTui(api, history_file=history_file or Path.home() / HISTORY_FILE_NAME)

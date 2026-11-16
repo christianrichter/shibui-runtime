@@ -31,6 +31,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
+from typing import Literal
 
 import httpx
 
@@ -99,6 +100,8 @@ mutation IssueUpdate($id: String!, $input: IssueUpdateInput!) {{
 """
 MOVABLE = ('triage', 'backlog', 'unstarted')  # R28 item 1, D19: the state types the move starts from
 STARTED = 'started'  # R28 item 1, D7: the type of the state it moves to
+
+ActivityType = Literal['thought', 'elicitation', 'response', 'error']  # R25: the activities the adapter posts
 
 
 class LinearUnavailableError(Exception):
@@ -290,7 +293,7 @@ class LinearClient:
         self,
         id: str | None,
         session_id: str,
-        type: str,
+        type: ActivityType,
         body: str,
         ephemeral: bool = False,
         signal: str | None = None,

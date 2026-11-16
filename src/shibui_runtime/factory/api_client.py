@@ -14,7 +14,7 @@ from uuid import UUID
 import httpx
 
 DEFAULT_URL = 'http://127.0.0.1:8000'
-DEFAULT_TIMEOUT = httpx.Timeout(30, read=60)  # srt's and the TUI's (linear R10 leaves them as they are)
+DEFAULT_TIMEOUT = httpx.Timeout(30, read=60)  # srt's and the TUI's (the Linear adapter's is 5 seconds, linear R7)
 EVENTS_READ_TIMEOUT_S = 45.0  # clients D15: a stream silent this long is dropped (three of api R18's comments missed)
 RESOLVE_LIMIT = 20  # clients R3: the matches a prefix's lookup asks for; as many back may mean more
 _HEX = re.compile(r'^[0-9a-fA-F-]{1,36}$')
@@ -31,14 +31,9 @@ class ApiError(Exception):
 
 class ApiUnavailableError(Exception):
     """The API doesn't answer, or answers 500 or above: it is there but fails, without its database for example
-    (clients R4: exit 3). Raised as such, the request took no effect: the connection was refused, or the API answered
-    500 or above (linear R10)."""
-
-
-class ApiMayHaveLandedError(ApiUnavailableError):
-    """linear R10: the request may have reached the API, which may have acted on it: the connection was made, then the
-    request timed out or the connection was lost. A subclass, so `srt` and the TUI, which catch ApiUnavailableError,
-    show it and exit as before (clients R4: exit 3); the Linear adapter doesn't repeat such a call."""
+    (clients R4: exit 3). Every transport error is one, whether or not the request reached the API: a write whose
+    answer was lost may have landed, and the Linear adapter sends it again with the same `request_id`, which the API
+    takes once (linear R10, api R25)."""
 
 
 TOKEN_REFUSED = 'the API refused the token (FACTORY_API_TOKEN)'  # noqa: S105 (a message; clients R13, linear R48)
@@ -46,18 +41,13 @@ TOKEN_REFUSED = 'the API refused the token (FACTORY_API_TOKEN)'  # noqa: S105 (a
 
 class ApiTokenError(ApiUnavailableError):
     """The API answered 401: it refused the token (api R24), before it read or did anything else, so the request took
-    no effect. A subclass of ApiUnavailableError, and neither an ApiMayHaveLandedError nor an ApiError, so the Linear
-    adapter takes it as a call that fails for now and tries again (linear R48: never a refusal that ends a prompt, and
-    a stop's cancel sent again); `srt` and the TUI catch it first and say so (clients R13). Its message is R13's, and
-    names the variable, never the token."""
+    no effect. A subclass of ApiUnavailableError, and not an ApiError, so the Linear adapter takes it as a call that
+    fails for now and tries again (linear R48: never a refusal that ends a prompt, and a stop's cancel sent again);
+    `srt` and the TUI catch it first and say so (clients R13). Its message is R13's, and names the variable, never the
+    token."""
 
     def __init__(self) -> None:
         super().__init__(TOKEN_REFUSED)
-
-
-# linear R10: the transport errors raised before the request could reach the API, so it took no effect; every other
-# transport error comes after the connection was made, and the request may have landed
-_NOT_CONNECTED = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
 
 
 class ResolveError(Exception):
@@ -105,7 +95,7 @@ class ApiClient:
     ) -> None:
         """`token` is the API's (clients R13, D14; linear R48), sent on every request as httpx's default header, which
         httpx's reprs mask, and kept nowhere else. `timeout` is httpx's, every request's but the event stream's (linear
-        R7, R10: the Linear adapter's 5 seconds); srt and the TUI keep the default."""
+        R7: the Linear adapter's 5 seconds); srt and the TUI keep the default."""
         self.url = url or os.environ.get('FACTORY_API_URL') or DEFAULT_URL
         self.source = source
         self.http = httpx.AsyncClient(
@@ -118,10 +108,8 @@ class ApiClient:
     async def _request(self, method: str, path: str, **kwargs: Any) -> Any:
         try:
             response = await self.http.request(method, path, **kwargs)
-        except _NOT_CONNECTED as e:
+        except httpx.TransportError as e:
             raise ApiUnavailableError(f'the API at {self.url} does not answer: {e!r}') from e
-        except httpx.TransportError as e:  # linear R10: after the connection was made
-            raise ApiMayHaveLandedError(f'the API at {self.url} does not answer: {e!r}') from e
         if response.status_code >= 500:
             raise ApiUnavailableError(f'the API answered {response.status_code}: {_detail(response)}')
         if response.status_code == 401:  # clients R13, linear R48: the token, before anything else
@@ -140,24 +128,27 @@ class ApiClient:
     async def task(self, task_id: UUID) -> Any:
         return await self._request('GET', f'/tasks/{task_id}')
 
-    async def submit(self, request: dict[str, Any]) -> UUID:
+    async def _write(self, path: str, body: dict[str, Any], request_id: UUID | None) -> UUID:
+        """One of the four writes (api R4, R9 to R11); `request_id` (api R25) sent only when given, so that a write
+        sent again with it is a repeat."""
+        if request_id is not None:
+            body = body | {'request_id': str(request_id)}
+        answer = await self._request('POST', path, json=body)
+        return UUID(answer['id'])
+
+    async def submit(self, request: dict[str, Any], *, request_id: UUID | None = None) -> UUID:
         """api R4: a playbook (none: the API's default), the repo, the ref and the prompt, or a job template."""
-        body = await self._request('POST', '/tasks', json={**request, 'source': self.source})
-        return UUID(body['id'])
+        return await self._write('/tasks', {**request, 'source': self.source}, request_id)
 
-    async def reply(self, task_id: UUID, text: str) -> UUID:
-        body = await self._request('POST', f'/tasks/{task_id}/messages', json={'text': text, 'source': self.source})
-        return UUID(body['id'])
+    async def reply(self, task_id: UUID, text: str, *, request_id: UUID | None = None) -> UUID:
+        return await self._write(f'/tasks/{task_id}/messages', {'text': text, 'source': self.source}, request_id)
 
-    async def approve(self, task_id: UUID, approved: bool, text: str = '') -> UUID:
-        body = await self._request(
-            'POST', f'/tasks/{task_id}/approvals', json={'approved': approved, 'text': text, 'source': self.source}
-        )
-        return UUID(body['id'])
+    async def approve(self, task_id: UUID, approved: bool, text: str = '', *, request_id: UUID | None = None) -> UUID:
+        body = {'approved': approved, 'text': text, 'source': self.source}
+        return await self._write(f'/tasks/{task_id}/approvals', body, request_id)
 
-    async def cancel(self, task_id: UUID, reason: str | None = None) -> UUID:
-        body = await self._request('POST', f'/tasks/{task_id}/cancel', json={'reason': reason, 'source': self.source})
-        return UUID(body['id'])
+    async def cancel(self, task_id: UUID, reason: str | None = None, *, request_id: UUID | None = None) -> UUID:
+        return await self._write(f'/tasks/{task_id}/cancel', {'reason': reason, 'source': self.source}, request_id)
 
     async def decisions(self, task_id: UUID) -> Any:
         """api R23 (M3): the task's decisions with their inputs and outputs."""

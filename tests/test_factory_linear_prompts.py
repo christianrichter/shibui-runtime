@@ -9,7 +9,6 @@ in test_factory_linear_follow.py; here a stop is `forwarded` with no post, and R
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncIterator
 from collections.abc import Callable
 from dataclasses import dataclass
 from dataclasses import field
@@ -25,6 +24,7 @@ import pytest
 from shibui_runtime.factory.linear.client import GRAPHQL_URL
 from shibui_runtime.factory.linear.follow import DECIDING
 from shibui_runtime.factory.linear.posts import end_key
+from shibui_runtime.factory.linear.posts import post_id
 from shibui_runtime.factory.linear.posts import question_key
 from shibui_runtime.factory.linear.prompts import ALREADY_RUNNING
 from shibui_runtime.factory.linear.prompts import API_DOWN
@@ -32,7 +32,6 @@ from shibui_runtime.factory.linear.prompts import BEFORE_END
 from shibui_runtime.factory.linear.prompts import BEFORE_QUESTION
 from shibui_runtime.factory.linear.prompts import ISSUES_ONLY
 from shibui_runtime.factory.linear.prompts import JOB_RUNNING
-from shibui_runtime.factory.linear.prompts import MAY_NOT_HAVE_GONE_THROUGH
 from shibui_runtime.factory.linear.prompts import NEW_WITHOUT_REQUEST
 from shibui_runtime.factory.linear.prompts import NOTHING_RUNNING
 from shibui_runtime.factory.linear.prompts import NOTHING_TO_APPROVE
@@ -57,6 +56,7 @@ from tests.factory_linear import STOP
 from tests.factory_linear import World
 from tests.factory_linear import api_answer
 from tests.factory_linear import api_dropped
+from tests.factory_linear import api_lost
 from tests.factory_linear import api_read_timeout
 from tests.factory_linear import api_refused
 from tests.factory_linear import graphql_error
@@ -77,13 +77,6 @@ THIS_URL = session_url(SESSION)
 OTHER_URL = session_url(OTHER_SESSION)
 FIXTURE_ISSUE = '7a8cb2db-9fa3-4037-a5f6-114d2714fa58'
 FIXTURE_SESSION = '510a1a69-6c9b-4c75-b633-b1b11529133c'
-
-
-@pytest.fixture
-async def world() -> AsyncIterator[World]:
-    w = World()
-    yield w
-    await w.close()
 
 
 def asked(
@@ -186,24 +179,29 @@ def state_reads(w: World, count: int) -> None:
     assert len(w.linear.reads('IssueState')) == count
 
 
+def sent(w: World, operation: str) -> list[dict[str, Any]]:
+    """The bodies of the API's calls of an operation, without R10's `request_id` (test_each_write_carries_its_id)."""
+    return [{k: v for k, v in body.items() if k != 'request_id'} for body in w.api.bodies(operation)]
+
+
 def replied(w: World) -> None:
     replied_with(w, '/approved')
 
 
 def replied_with(w: World, text: str) -> None:
-    assert w.api.bodies('reply') == [{'text': text, 'source': 'linear'}]
+    assert sent(w, 'reply') == [{'text': text, 'source': 'linear'}]
 
 
 def cancelled(*names: str) -> Callable[[World], None]:
     def check(w: World) -> None:
-        assert w.api.bodies('cancel') == [{'reason': 'Stopped in Linear', 'source': 'linear'}] * len(names)
+        assert sent(w, 'cancel') == [{'reason': 'Stopped in Linear', 'source': 'linear'}] * len(names)
 
     return check
 
 
 def approval(approved: bool, text: str) -> Callable[[World], None]:
     def check(w: World) -> None:
-        assert w.api.bodies('approve') == [{'approved': approved, 'text': text, 'source': 'linear'}]
+        assert sent(w, 'approve') == [{'approved': approved, 'text': text, 'source': 'linear'}]
 
     return check
 
@@ -267,8 +265,8 @@ CASES = [
     Case(
         'r15-the-api-hung',
         lambda w: w.api.fail('submit', api_read_timeout()),
-        'refused',
-        [RECEIVED, f'response: {MAY_NOT_HAVE_GONE_THROUGH}'],
+        None,
+        [RECEIVED, f'thought: {API_DOWN}'],
         ['submit'],
         check=first_api_call_after_the_thought,
     ),
@@ -330,6 +328,24 @@ CASES = [
         'forwarded',
         [],
         ['read t1', 'cancel t1'],
+        body='stop',
+        prompt=stop(),
+    ),
+    Case(
+        'r16-stop-a-422',
+        lambda w: (w.task('running'), w.api.fail('cancel', api_answer(422, 'the reason is above 64 KiB of UTF-8'))),
+        'refused',
+        ['response: The factory refused it: the reason is above 64 KiB of UTF-8'],
+        ['read t1', 'cancel t1'],
+        body='stop',
+        prompt=stop(),
+    ),
+    Case(
+        'r16-stop-one-of-two-refused',
+        lambda w: (w.task('waiting'), w.task('running'), w.api.fail('cancel', api_answer(422, 'not this one'))),
+        'refused',
+        ['response: The factory refused it: not this one'],
+        ['read t1', 'read t2', 'cancel t1', 'cancel t2'],
         body='stop',
         prompt=stop(),
     ),
@@ -876,15 +892,15 @@ async def test_r18a_a_reply_before_the_end_was_posted(world: World, state: str) 
 
 @pytest.mark.parametrize('failure', [server_error(), too_many()], ids=['5xx', '429'])
 async def test_d24_a_state_read_failing_for_now_holds_the_session_back(world: World, failure: Any) -> None:
-    """R19, D24, R8: the read of the issue's state failing for now leaves the reply unhandled, with no `sending`, and
-    holds back the session's next prompt; the next tick, Linear back, forwards both, in their order."""
+    """R19, D24, R8: the read of the issue's state failing for now leaves the reply unhandled and holds back the
+    session's next prompt; the next tick, Linear back, forwards both, in their order."""
     worker = await world.started()
     ended(world)
     world.linear.fail('IssueState', failure)
     reply = world.prompt('one more thing')
     later = world.prompt('and another')
     await worker.round()
-    assert (world.outcome(reply.id), world.stored(reply.id).sending) == (None, None)
+    assert world.outcome(reply.id) is None
     assert world.outcome(later.id) is None
     assert world.api.ops() == ['read t1']
     assert world.posts() == []
@@ -976,6 +992,65 @@ async def test_a_mention_from_the_fixture_starts_a_task(world: World) -> None:
     assert 'test the linear integration' in body['prompt']
 
 
+# --- R10 (D25): each write carries the ID of its key; one that landed isn't sent again ---
+
+
+async def test_each_write_carries_the_id_of_its_key(world: World) -> None:
+    """R10, D25: a task's, a reply's, an approval's and each of a stop's cancels' `request_id` is R25's ID of
+    `api-task:`, `api-reply:`, `api-approval:` and `api-cancel:<activity id>:<task id>`."""
+    worker = await world.started()
+    world.session()
+    start = world.prompt('Fix it')
+    await worker.round()
+    [submitted_body] = world.api.bodies('submit')
+    assert submitted_body['request_id'] == str(post_id(f'api-task:{start.id}'))
+    task_id = UUID(submitted_body['request_id'])
+    shape = job_view('shape')
+    question = message_view('question', START, approves_job_id=shape['id'])
+    world.update(task_id, state='waiting', jobs=[shape], messages=[question])
+    world.post(question_key(UUID(question['id'])), START)
+    approve = world.prompt('/approve')
+    reply = world.prompt('one more thing')
+    await worker.round()
+    other = world.task('running')
+    stop = world.prompt('stop', signal='stop')
+    await worker.round()
+    assert [body['request_id'] for body in world.api.bodies('approve')] == [str(post_id(f'api-approval:{approve.id}'))]
+    assert [body['request_id'] for body in world.api.bodies('reply')] == [str(post_id(f'api-reply:{reply.id}'))]
+    assert [body['request_id'] for body in world.api.bodies('cancel')] == [
+        str(post_id(f'api-cancel:{stop.id}:{task_id}')),
+        str(post_id(f'api-cancel:{stop.id}:{other}')),
+    ]
+
+
+@pytest.mark.parametrize('after', ['running', 'waiting-on-a-newer-question', 'unchanged'])
+@pytest.mark.parametrize('body', ['a reply', '/approve'])
+async def test_d25_a_reply_and_an_approval_on_the_timeline_are_forwarded_with_no_call(
+    world: World, body: str, after: str
+) -> None:
+    """R10, D25: a reply or an approval that landed on a try whose answer was lost (the API acted, then the answer was
+    lost) is found by its ID on the task's timeline at the next try, after a restart here: `forwarded`, with "Got
+    it.", and no second call, before R18a's check and R19's state rules, so also once the task runs, or waits on a
+    newer question not yet posted."""
+    worker = await world.started()
+    task_id = asked(world)
+    operation = 'approve' if body == '/approve' else 'reply'
+    world.api.fail(operation, api_lost())
+    prompt = world.prompt(body)
+    await worker.round()
+    assert world.outcome(prompt.id) is None
+    landed = world.api.tasks[task_id]['messages']
+    if after == 'running':
+        world.update(task_id, state='running')
+    elif after == 'waiting-on-a-newer-question':
+        world.update(task_id, messages=[*landed, message_view('question', T0, text='What now?')])
+    restarted = await world.started()
+    await restarted.round()
+    assert world.outcome(prompt.id) == 'forwarded'
+    assert world.posts() == [GOT_IT]
+    assert world.api.ops().count(f'{operation} t1') == 1
+
+
 # --- A4: R21 to R23 ---
 
 
@@ -1012,23 +1087,21 @@ async def test_a_repo_from_r17_and_from_the_newest_task(world: World) -> None:
 
 
 async def test_a_4xx_on_post_tasks_is_an_error_activity_and_refused(world: World) -> None:
-    """R21, R10: the answer stored in `sending` before the `error` activity, with the API's detail; a retry posts it
-    from there without calling the API again."""
+    """R21, R10: the API's 4xx is an `error` activity with its detail; when the activity fails for now, the record
+    keeps nothing of the answer, and the next try asks the API again with the same ID and posts it once."""
     worker = await world.started()
     world.session()
-    world.api.fail('submit', api_answer(422, 'the prompt is above 64 KiB of UTF-8'))
+    world.api.fail('submit', api_answer(422, 'the prompt is above 64 KiB of UTF-8'), times=2)
     world.linear.fail('AgentActivityCreate', graphql_error('Service unavailable', 'RATELIMITED'))
     prompt = world.prompt('Fix it')
     await worker.round()
     assert world.outcome(prompt.id) is None
-    assert world.stored(prompt.id).sending == {
-        'call': 'task',
-        'answer': {'status': 422, 'detail': 'the prompt is above 64 KiB of UTF-8'},
-    }
     await worker.tick()
     assert world.outcome(prompt.id) == 'refused'
     assert world.posts() == ['error: The factory refused the task: the prompt is above 64 KiB of UTF-8']
-    assert world.api.ops() == ['submit']
+    assert world.api.ops() == ['submit', 'submit']
+    first, second = world.api.bodies('submit')
+    assert first['request_id'] == second['request_id']
     session_waits(world, False)  # R21: a session that never waited for a repo, so nothing was dropped
 
 
@@ -1081,25 +1154,31 @@ async def test_a_refused_start_ends_the_wait_for_a_repo(world: World) -> None:
     assert world.posts()[2:] == [DROPPED, f'elicitation[select]: {WHICH_REPO}']
 
 
-@pytest.mark.parametrize('failure', [api_read_timeout(), api_dropped()], ids=['read-timeout', 'dropped'])
-async def test_a_start_that_may_have_landed_keeps_the_wait_and_the_click_sends_it_again(
-    world: World, failure: Any
-) -> None:
-    """R21, R10, R17, A4: a `POST /tasks` that may have landed gets R10's note and is `refused`, and the wait and the
-    request stay; the next click on the repo sends the same request again."""
+@pytest.mark.parametrize(
+    'failure',
+    [api_read_timeout(), api_dropped(), api_lost(httpx.ReadTimeout), api_lost(httpx.RemoteProtocolError)],
+    ids=['read-timeout', 'dropped', 'lost-after-acting', 'dropped-after-acting'],
+)
+async def test_a_start_whose_answer_was_lost_keeps_the_wait_and_is_sent_again(world: World, failure: Any) -> None:
+    """R21, R10, A4: a `POST /tasks` whose answer was lost, before or after the API acted, fails for now with R21's
+    notice: the wait and the request stay, and the next tick sends the same request with the same ID; one task,
+    linked, and the prompt `started`."""
     worker = await waits_for_a_repo(world, 'Fix it')
     world.api.fail('submit', failure)
     click = world.prompt('runtime')
     await worker.round()
-    assert world.outcome(click.id) == 'refused'
-    assert world.posts()[-1] == f'elicitation: {MAY_NOT_HAVE_GONE_THROUGH}'
+    assert world.outcome(click.id) is None
+    assert world.posts()[-1] == f'thought: {API_DOWN}'
     session_waits(world, True, 'Fix it')
-    again = world.prompt('runtime')
-    await worker.round()
-    assert world.outcome(again.id) == 'started'
+    await worker.tick()
+    assert world.outcome(click.id) == 'started'
     first, second = world.api.bodies('submit')
-    assert first['prompt'] == second['prompt']
+    assert first == second
     assert '\nFix it\n' in first['prompt']
+    [task_id] = world.api.tasks
+    assert str(task_id) == first['request_id']
+    assert world.record.tables.links[task_id].session_id == SESSION
+    assert world.stored(click.id).task_id == task_id
     session_waits(world, False)
 
 
@@ -1154,9 +1233,9 @@ async def test_a_failed_write_before_the_refusals_outcome_changes_neither(
     world: World, monkeypatch: pytest.MonkeyPatch, arm: Callable[..., None]
 ) -> None:
     """R21, R10, A4: the record fails after the `error` activity went out, before the outcome is written or inside the
-    transaction that writes it: neither the outcome nor the wait changes. Once the record is back, a tick ends the
-    prompt `refused`, the wait gone and the request with it, without calling the API again, and the chat shows one
-    error."""
+    transaction that writes it: neither the outcome nor the wait changes. Once the record is back, a tick asks the API
+    again, which refuses again, and ends the prompt `refused`, the wait gone and the request with it; the chat shows
+    one error, by its key (R25)."""
     worker = await waits_for_a_repo(world, BIG)
     arm(world, monkeypatch)
     click = world.prompt('runtime')
@@ -1167,7 +1246,7 @@ async def test_a_failed_write_before_the_refusals_outcome_changes_neither(
     await worker.tick()
     assert world.outcome(click.id) == 'refused'
     session_waits(world, False)
-    assert world.api.ops() == ['submit']
+    assert world.api.ops() == ['submit', 'submit']
     assert [post for post in world.posts() if post.startswith('error:')] == [DROPPED]
 
 
@@ -1181,7 +1260,6 @@ async def test_the_api_down_then_back_with_its_one_notice(world: World) -> None:
     await worker.round()
     for _ in range(2):
         assert world.outcome(prompt.id) is None
-        assert world.stored(prompt.id).sending is None  # it took no effect (R10)
         await worker.tick()
     await worker.tick()
     assert world.outcome(prompt.id) == 'started'

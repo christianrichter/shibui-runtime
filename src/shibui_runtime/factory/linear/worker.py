@@ -20,6 +20,12 @@ prompt and a pass never race for a session.
   and goes on; any other exception while handling a prompt is logged with its traceback, and the prompt counts as
   failed for now, so that a bug can't stop the loop. M5 (R48): the API's 401 fails for now like a 5xx, and its line
   is an ERROR that names FACTORY_API_TOKEN (`log_for_now`); R8's other failures are warnings.
+- **A prompt that keeps failing** (R8, D26): the worker counts, per prompt and in memory since the start, how often its
+  handling raised a bug's exception, anything but R8's and a database failure, which neither count nor reset the
+  count. On the third (`BUG_TRIES`) it doesn't try a fourth time: the prompt is set aside (`Prompts.set_aside`), its
+  `error` activity posted and its outcome `refused`, so that its session's later prompts are handled. A post that
+  fails for now is tried again at the next tick, still with no fourth handling, and so is setting it aside when that
+  raises a bug's exception, logged with its traceback, so that a bug there can't stop the round either.
 """
 
 from __future__ import annotations
@@ -35,14 +41,14 @@ from shibui_runtime.factory.api_client import ApiClient
 from shibui_runtime.factory.linear.client import LinearClient
 from shibui_runtime.factory.linear.client import LinearGraphQLError
 from shibui_runtime.factory.linear.follow import Follow
+from shibui_runtime.factory.linear.for_now import FOR_NOW
+from shibui_runtime.factory.linear.for_now import log_for_now
 from shibui_runtime.factory.linear.posts import Poster
 from shibui_runtime.factory.linear.prompts import Prompts
 from shibui_runtime.factory.linear.prompts import is_stop
 from shibui_runtime.factory.linear.record import LinearPromptRow
 from shibui_runtime.factory.linear.record import LinearRecord
 from shibui_runtime.factory.linear.sweep import Sweep
-from shibui_runtime.factory.linear.timeline import FOR_NOW
-from shibui_runtime.factory.linear.timeline import log_for_now
 from shibui_runtime.factory.store import is_db_failure
 
 log = logging.getLogger(__name__)
@@ -50,6 +56,7 @@ log = logging.getLogger(__name__)
 POLL_S = 5.0  # R1: FACTORY_LINEAR_POLL_S
 SWEEP_S = 60.0  # R1, D5: FACTORY_LINEAR_SWEEP_S
 DB_RETRY_S = 5.0  # R8, orchestrator D9
+BUG_TRIES = 3  # R8, D26: a prompt whose handling raised a bug's exception this often is set aside
 
 
 def utcnow() -> datetime:
@@ -58,7 +65,7 @@ def utcnow() -> datetime:
 
 class Worker:
     """Built from Linear's client, the API's client, the record, the owner (LINEAR_OWNER_ID), a clock and the
-    intervals. `follow`, when given, stands in for the pass (R30), so that a test of the loop sees when it runs."""
+    intervals."""
 
     def __init__(
         self,
@@ -71,7 +78,6 @@ class Worker:
         poll_s: float = POLL_S,
         sweep_s: float = SWEEP_S,
         db_retry_s: float = DB_RETRY_S,
-        follow: Callable[[Worker], Awaitable[None]] | None = None,
     ) -> None:
         self.linear = linear
         self.api = api
@@ -81,7 +87,6 @@ class Worker:
         self.poll_s = poll_s
         self.sweep_s = sweep_s
         self.db_retry_s = db_retry_s
-        self._follow = follow
         self.rounds = 0  # the rounds run since the start, a failed one too (R30: a task's turn knows one ran meanwhile)
         self.poster = Poster(linear, record, now)
         self.sweep = Sweep(linear, record, now, self.wake)
@@ -90,6 +95,7 @@ class Worker:
         )
         self._woken = asyncio.Event()
         self._failed: set[str] = set()  # prompts that failed since the last tick (R8, in memory)
+        self._bugs: dict[str, int] = {}  # D26: per prompt, how often its handling raised a bug's exception
         # R18b, D22: the activities a repeated `prompted` delivery handed over, in arrival order, in memory only; and
         # those kept for the next tick (a failure for now, an answer the session still owes, a bug)
         self._released: dict[str, None] = {}
@@ -177,19 +183,29 @@ class Worker:
                 self._released.pop(activity_id, None)
 
     async def _handle(self, prompt: LinearPromptRow) -> bool:
-        """Whether the prompt was handled; False when it failed for now. R8's errors (`FOR_NOW`) are logged without a
-        traceback, the API's 401 at ERROR (R48); any other error is a bug's, logged with one."""
+        """Whether the prompt was handled, or set aside (D26); False when it failed for now. R8's errors (`FOR_NOW`) are
+        logged without a traceback, the API's 401 at ERROR (R48); a database failure is raised; any other error is a
+        bug's, logged with one. A bug while handling counts, and the third sets the prompt aside at once instead of a
+        fourth try; a bug while setting it aside leaves it for the next tick."""
+        aside = self._bugs.get(prompt.id, 0) >= BUG_TRIES
         try:
-            await self.prompts.handle(prompt)
+            await (self.prompts.set_aside(prompt) if aside else self.prompts.handle(prompt))
+            return True
         except FOR_NOW as e:
-            log_for_now(log, e, 'prompt %s fails for now, again at the next tick: %s', prompt.id, e)
+            what = 'its post that sets it aside' if aside else 'its handling'
+            log_for_now(log, e, 'prompt %s: %s fails for now, again at the next tick: %s', prompt.id, what, e)
             return False
         except Exception as e:
             if is_db_failure(e):
                 raise
-            log.exception('prompt %s failed, again at the next tick', prompt.id)
-            return False
-        return True
+            if aside:
+                log.exception('prompt %s: setting it aside failed, again at the next tick', prompt.id)
+                return False
+            self._bugs[prompt.id] = bugs = self._bugs.get(prompt.id, 0) + 1
+            log.exception('prompt %s failed (%d of %d tries)', prompt.id, bugs, BUG_TRIES)
+            if bugs < BUG_TRIES:
+                return False
+        return await self._handle(prompt)  # D26: the third bug sets the prompt aside at once
 
     async def checkpoint(self) -> None:
         """R7: between any two calls of the pass and the sweep, a round when the worker was woken."""
@@ -202,14 +218,7 @@ class Worker:
         self._failed.clear()
         self._released_later.clear()
         await self.round()
-        await self.follow()
-
-    async def follow(self) -> None:
-        """R30 to R34: the pass, or the stand-in a test gave."""
-        if self._follow is not None:
-            await self._follow(self)
-        else:
-            await self.following.run()
+        await self.following.run()
 
     async def sweep_once(self) -> None:
         """R35: a sweep; the prompts it stored wake the worker."""

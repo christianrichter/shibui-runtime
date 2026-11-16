@@ -37,6 +37,7 @@ from tests.factory_linear import WEBHOOK_SECRET
 from tests.factory_linear import FakeApi
 from tests.factory_linear import deliver
 from tests.factory_linear import delivery
+from tests.factory_linear import ignore
 from tests.factory_linear import job_view
 from tests.factory_linear import load_payload
 from tests.factory_linear import message_view
@@ -225,7 +226,7 @@ async def hook() -> AsyncIterator[Hook]:
     record = MemoryLinearRecord()
     clock = Fixed(NOW)
     woken: list[bool] = []
-    app = create_app(record, lambda: woken.append(True), clock, WEBHOOK_SECRET)
+    app = create_app(record, lambda: woken.append(True), clock, WEBHOOK_SECRET, released=ignore)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://linear') as client:
         yield Hook(record, clock, woken, client)
 

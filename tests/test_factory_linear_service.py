@@ -41,6 +41,7 @@ from tests.factory_linear import activity_node
 from tests.factory_linear import connect
 from tests.factory_linear import deliver
 from tests.factory_linear import delivery
+from tests.factory_linear import ignore
 from tests.factory_linear import issue_node
 from tests.factory_linear import load_payload
 from tests.factory_linear import prompt_pages
@@ -163,7 +164,9 @@ async def test_the_service_starts_and_takes_a_delivery_with_linear_and_the_api_d
     world.linear.fail(TOKEN, connect(), times=1000)
     world.api.down = True
     worker = await world.started(poll_s=0.05)
-    uvicorn_server = server(create_app(world.record, worker.wake, world.clock, WEBHOOK_SECRET), 0, host='127.0.0.1')
+    uvicorn_server = server(
+        create_app(world.record, worker.wake, world.clock, WEBHOOK_SECRET, released=ignore), 0, host='127.0.0.1'
+    )
     serving = asyncio.create_task(serve(worker, uvicorn_server))
     try:
         while not uvicorn_server.started:
@@ -204,6 +207,72 @@ async def test_sigterm_cancels_the_worker_and_the_cleanup_runs() -> None:
     assert process.returncode == 0
 
 
+async def serving_with(world: World, run: Any) -> tuple[bool, Any]:
+    """`serve` over the world's worker, its loop replaced by `run`, a server on 127.0.0.1:0; serve's answer and the
+    server."""
+    worker = await world.started()
+    worker.run = run  # type: ignore[method-assign]
+    uvicorn_server = server(
+        create_app(world.record, worker.wake, world.clock, WEBHOOK_SECRET, released=ignore), 0, host='127.0.0.1'
+    )
+    return await asyncio.wait_for(serve(worker, uvicorn_server), 10), uvicorn_server
+
+
+@pytest.mark.parametrize('how', ['an-exception', 'a-return'])
+async def test_serve_reports_a_worker_that_ended_by_itself(
+    world: World, caplog: pytest.LogCaptureFixture, how: str
+) -> None:
+    """Change 7 (linear R2): a worker that ends by itself, by an exception or a return, stops the server, is logged
+    at ERROR with its error, and `serve` reports it."""
+
+    async def run() -> None:
+        await asyncio.sleep(0.05)
+        if how == 'an-exception':
+            raise RuntimeError('the loop broke')
+
+    crashed, uvicorn_server = await serving_with(world, run)
+    assert crashed is True
+    assert uvicorn_server.should_exit
+    [record] = [r for r in caplog.records if 'the worker ended by itself' in r.getMessage()]
+    assert record.levelno == logging.ERROR
+    assert (record.exc_info is not None and record.exc_info[1] is not None) is (how == 'an-exception')
+
+
+async def test_serve_reports_no_crash_after_a_stop(world: World) -> None:
+    """R2: the server stopped from outside, as a SIGTERM stops it: the worker is cancelled and `serve` reports no
+    crash."""
+    cancelled: list[bool] = []
+
+    async def run() -> None:
+        uvicorn_server.should_exit = True  # the stop, once the worker runs
+        try:
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            cancelled.append(True)
+            raise
+
+    worker = await world.started()
+    worker.run = run  # type: ignore[method-assign]
+    app = create_app(world.record, worker.wake, world.clock, WEBHOOK_SECRET, released=ignore)
+    uvicorn_server = server(app, 0, host='127.0.0.1')
+    crashed = await asyncio.wait_for(serve(worker, uvicorn_server), 10)
+    assert (crashed, cancelled) == (False, [True])
+
+
+@pytest.mark.parametrize(('crashed', 'code'), [(True, 1), (False, 0)])
+def test_main_exits_1_after_a_crash_and_0_after_a_stop(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, crashed: bool, code: int
+) -> None:
+    """Change 7 (linear R2): `main` returns 1 when the worker ended by itself, after logging it, and 0 after a stop."""
+
+    async def run(env: Any = None) -> bool:
+        return crashed
+
+    monkeypatch.setattr(linear_main, 'run', run)
+    assert linear_main.main() == code
+    assert any('exit 1' in r.getMessage() and r.levelno == logging.ERROR for r in caplog.records) is crashed
+
+
 # --- R1: no secret, token, body or header in the logs ---
 
 
@@ -213,7 +282,7 @@ async def test_nothing_secret_is_logged(world: World, caplog: pytest.LogCaptureF
     task's prompt) in the records."""
     caplog.set_level(logging.DEBUG)
     worker = await world.started()
-    app = create_app(world.record, worker.wake, world.clock, WEBHOOK_SECRET)
+    app = create_app(world.record, worker.wake, world.clock, WEBHOOK_SECRET, released=ignore)
     swept = activity_node(
         'session-swept', world.clock.at, body='a swept body never logged', issue=(FIXTURE_ISSUE, 'GAM-223')
     )

@@ -34,6 +34,9 @@ from shibui_runtime.factory.linear.render import DONE
 from shibui_runtime.factory.linear.render import DONE_LINE
 from shibui_runtime.factory.linear.render import FAILED_LINE
 from shibui_runtime.factory.linear.render import STOPPED
+from shibui_runtime.factory.linear.render import Activity
+from shibui_runtime.factory.linear.render import Comment
+from shibui_runtime.factory.linear.render import ExternalUrl
 from shibui_runtime.factory.linear.render import Post
 from shibui_runtime.factory.linear.render import comment
 from shibui_runtime.factory.linear.render import done_summary
@@ -114,7 +117,7 @@ def test_each_row_of_the_mapping(template: str) -> None:
     post's tail, so R27's cut keeps it last."""
     job = job_view(template, result=sample(template), id=str(JOB))
     view = task('done', jobs=[job], messages=[approval(job)])  # an approval, for shape's and plan's
-    [found] = [p for p in posts(view) if p.kind == 'comment']
+    [found] = [p for p in posts(view) if isinstance(p, Comment)]
     assert found.key == comment_key(JOB)
     assert found.body == f'{HEAD.format(template=template)}\n\n{ROWS[template]}'
     assert found.tail == TAIL
@@ -199,15 +202,15 @@ def test_shape_and_plan_wait_for_their_approval() -> None:
     plan_job = job_view('plan', result=sample('plan'))
     jobs = [rejected, approved, plan_job]
     none = task('running', jobs=jobs)
-    assert [p for p in posts(none) if p.kind == 'comment'] == []
+    assert [p for p in posts(none) if isinstance(p, Comment)] == []
     messages = [
         approval(rejected, approved=False),
         approval(approved, refused=True),  # refused: it counts for nothing
         approval(plan_job, approved=False),
     ]
-    assert [p for p in posts(task('running', jobs=jobs, messages=messages)) if p.kind == 'comment'] == []
+    assert [p for p in posts(task('running', jobs=jobs, messages=messages)) if isinstance(p, Comment)] == []
     messages += [approval(approved), approval(plan_job)]
-    found = [p.key for p in posts(task('running', jobs=jobs, messages=messages)) if p.kind == 'comment']
+    found = [p.key for p in posts(task('running', jobs=jobs, messages=messages)) if isinstance(p, Comment)]
     assert found == [comment_key(UUID(approved['id'])), comment_key(UUID(plan_job['id']))]
 
 
@@ -217,7 +220,7 @@ def test_a_failed_or_lost_job_has_a_line_and_no_comment() -> None:
     failed = job_view('implement', 'failed', id=str(JOB), failure_reason='timeout', cost_usd=1.5)
     lost = job_view('review', 'lost', attempt=2)
     found = posts(task('waiting', jobs=[failed, lost]))
-    assert [p.kind for p in found if p.kind == 'comment'] == []
+    assert [p for p in found if isinstance(p, Comment)] == []
     lines = [p for p in found if p.key.startswith('line:')]
     assert [(p.key, p.type, p.body) for p in lines] == [
         (line_key(JOB, 1), 'thought', 'implement job 0b1c2d3e: failed, $1.50, reason timeout'),
@@ -261,7 +264,7 @@ def test_two_mrs_in_a_session_both_kept() -> None:
     O1)."""
     first = job_view('implement', result=sample('implement'))
     second = job_view('implement', result=sample('implement') | {'mr_url': MR_2})
-    links = [p for p in posts(task('running', jobs=[first, second])) if p.kind == 'external_url']
+    links = [p for p in posts(task('running', jobs=[first, second])) if isinstance(p, ExternalUrl)]
     assert [(p.key, p.label, p.url) for p in links] == [(mr_key(MR_1), 'MR', MR_1), (mr_key(MR_2), 'MR', MR_2)]
 
 
@@ -270,7 +273,7 @@ def test_only_the_newest_question_only_while_waiting() -> None:
     old = message_view('question', T0, text='Which layout?')
     new = message_view('question', T0 + timedelta(hours=1), text='Which name?')
     found = posts(task('waiting', messages=[old, new]))
-    assert [(p.key, p.type, p.body) for p in found if p.kind == 'activity'] == [
+    assert [(p.key, p.type, p.body) for p in found if isinstance(p, Activity)] == [
         (question_key(UUID(new['id'])), 'elicitation', 'Which name?')
     ]
     for state in ('running', 'done', 'failed', 'cancelled'):
@@ -283,10 +286,18 @@ def test_the_spec_follows_a_shape_approval_question() -> None:
     shape = job_view('shape', result=sample('shape'))
     plan_job = job_view('plan', result=sample('plan'))
     asked = message_view('question', text='Approve the spec?', approves_job_id=shape['id'])
-    [question, _] = [p for p in posts(task('waiting', jobs=[shape], messages=[asked])) if p.type == 'elicitation']
+    [question, _] = [
+        p
+        for p in posts(task('waiting', jobs=[shape], messages=[asked]))
+        if isinstance(p, Activity) and p.type == 'elicitation'
+    ]
     assert question.body == 'Approve the spec?\n\n## The task\n…'
     asked = message_view('question', text='Approve the plan?', approves_job_id=plan_job['id'])
-    [question, _] = [p for p in posts(task('waiting', jobs=[plan_job], messages=[asked])) if p.type == 'elicitation']
+    [question, _] = [
+        p
+        for p in posts(task('waiting', jobs=[plan_job], messages=[asked]))
+        if isinstance(p, Activity) and p.type == 'elicitation'
+    ]
     assert question.body == 'Approve the plan?'
 
 

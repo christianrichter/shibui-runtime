@@ -4,7 +4,9 @@ R2's order: the record, which waits for Postgres and runs the store's migrations
 then the endpoint, and the worker once the endpoint serves. Neither Linear nor the API is called before a delivery can
 be taken, and neither has to answer: a delivery is stored without them. One process, one asyncio loop (D18): uvicorn's
 server and the worker are tasks of it, and the webhook wakes the worker and hands it the released prompts (R18b). A
-SIGTERM stops the server; then the worker is cancelled, and the clients and the record are closed.
+SIGTERM stops the server; then the worker is cancelled, the clients and the record are closed, and the exit is 0. A
+worker that ends by itself, by an exception or a return, is logged with its error and stops the server, and the exit
+is 1.
 
 This is the one module of the adapter that reads the environment (R1); no secret, token, request body or header is
 logged.
@@ -147,9 +149,11 @@ def _stop_on_signals(server: uvicorn.Server) -> Iterator[None]:
             signal.signal(signum, handler)
 
 
-async def serve(worker: Worker, server: uvicorn.Server) -> None:
+async def serve(worker: Worker, server: uvicorn.Server) -> bool:
     """R2, D18: the server, and the worker once the server serves, as tasks of one loop, until the server stops (a
-    SIGTERM); then the worker is cancelled. A worker that ends by itself, which it never should, stops the server."""
+    SIGTERM); then the worker is cancelled, and the answer is False. A worker that ends by itself, by an exception or a
+    return, which it never should, is logged with its error and stops the server, and the answer is True: the service
+    then exits non-zero (`main`)."""
     with _stop_on_signals(server):
         serving = asyncio.create_task(server.serve())
         working: asyncio.Task[None] | None = None
@@ -157,28 +161,30 @@ async def serve(worker: Worker, server: uvicorn.Server) -> None:
             while not server.started:
                 if serving.done():
                     await serving
-                    return
+                    return False
                 await asyncio.sleep(0.05)
             working = asyncio.create_task(worker.run())
 
             def ended(task: asyncio.Task[None]) -> None:
                 if not task.cancelled():
-                    log.error('the worker ended (%r): the service stops', task.exception())
+                    log.error('the worker ended by itself: the service stops', exc_info=task.exception())
                     server.should_exit = True
 
             working.add_done_callback(ended)
             await serving
         finally:
-            if working is not None:
+            if working is not None and not working.done():
                 working.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await working
             if not serving.done():
                 server.should_exit = True
                 await serving
+    return working is not None and not working.cancelled()
 
 
-async def run(env: Mapping[str, str] | None = None) -> None:
+async def run(env: Mapping[str, str] | None = None) -> bool:
+    """R1, R2: the service, until it stops; whether its worker ended by itself (`serve`)."""
     from shibui_runtime.factory.linear.record.postgres import PgLinearRecord
 
     config = Config.from_env(os.environ if env is None else env)
@@ -197,7 +203,7 @@ async def run(env: Mapping[str, str] | None = None) -> None:
             config.poll_s,
             config.sweep_s,
         )
-        await serve(worker, server(app, config.port))
+        return await serve(worker, server(app, config.port))
     finally:
         await linear.close()
         await api.close()
@@ -210,5 +216,7 @@ def main() -> int:
     for name in ('httpx', 'uvicorn.access'):  # R1: no line per request
         logging.getLogger(name).setLevel(logging.WARNING)
     with contextlib.suppress(KeyboardInterrupt):  # an interrupt before the server serves, at the start
-        asyncio.run(run())
+        if asyncio.run(run()):
+            log.error('the service stopped because its worker ended: exit 1')
+            return 1
     return 0

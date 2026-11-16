@@ -831,6 +831,155 @@ async def test_an_approval_is_refused(
     assert await api.outbox_rows() == []
 
 
+# --- A10: a write repeated with its request_id (R25, D19) ---
+
+ROUTES_25 = ('tasks', 'messages', 'approvals', 'cancel')
+
+
+async def write_of(api: Api, route: str) -> tuple[str, dict[str, Any], int, UUID | None]:
+    """A route's path, a body it takes, its status, and the task it writes to (none for a new task), with that task
+    in a state that takes it."""
+    if route == 'tasks':
+        return '/tasks', JOB | {'source': 'tui'}, 201, None
+    if route == 'messages':
+        task_id = await api.task(state='done')
+        return f'/tasks/{task_id}/messages', {'text': 'go on'}, 202, task_id
+    if route == 'approvals':
+        task_id, _ = await waiting_on(api)
+        return f'/tasks/{task_id}/approvals', {'approved': True, 'text': 'yes'}, 202, task_id
+    task_id = await api.task(state='running')
+    return f'/tasks/{task_id}/cancel', {'reason': 'enough'}, 202, task_id
+
+
+async def written(api: Api) -> tuple[int, int, int]:
+    """The tasks, the messages and the outbox's commands the store holds."""
+    async with api.store.transaction() as tx:
+        tasks = await tx.list_tasks(limit=500)
+        messages = [m for t in tasks for m in await tx.messages_of_task(t.id)]
+    return len(tasks), len(messages), len(await api.outbox_rows())
+
+
+@pytest.mark.parametrize('route', ROUTES_25)
+async def test_a_repeat_gets_the_first_answer_and_writes_nothing(api: Api, route: str) -> None:
+    """A10, R25: the request's ID is the new row's own and the answer's; a repeat gets the first status and `id`,
+    and no second task, message or command is written, nor the outbox woken."""
+    path, body, status, _ = await write_of(api, route)
+    request_id = uuid4()
+    first = await api.client.post(path, json=body | {'request_id': str(request_id)})
+    assert (first.status_code, first.json()) == (status, {'id': str(request_id)}), first.text
+    before = await written(api)
+    api.outbox._wake.clear()
+    again = await api.client.post(path, json=body | {'request_id': str(request_id)})
+    assert (again.status_code, again.json()) == (status, {'id': str(request_id)})
+    assert await written(api) == before
+    assert not api.outbox._wake.is_set()
+    async with api.store.transaction() as tx:
+        if route == 'tasks':
+            assert await tx.get_task(request_id) is not None
+        else:
+            assert await tx.get_message(request_id) is not None
+
+
+@pytest.mark.parametrize('route', ['messages', 'approvals', 'cancel'])
+async def test_a_repeat_after_the_state_changed_gets_the_first_answer(api: Api, route: str) -> None:
+    """A10, R25: the lookup comes before R9 to R11's checks: a reply repeated once its task runs, an approval once a
+    newer question names no job, a cancel once its task is cancelled, each get the first 202."""
+    path, body, _, task_id = await write_of(api, route)
+    assert task_id is not None
+    request_id = uuid4()
+    assert (await api.client.post(path, json=body | {'request_id': str(request_id)})).status_code == 202
+    if route == 'approvals':
+        await api.message(task_id, kind='question', text='What now?', source='factory')
+    else:
+        async with api.store.transaction() as tx:
+            await tx.update_task(task_id, state='running' if route == 'messages' else 'cancelled')
+    before = await written(api)
+    again = await api.client.post(path, json=body | {'request_id': str(request_id)})
+    assert (again.status_code, again.json()) == (202, {'id': str(request_id)})
+    assert await written(api) == before
+    assert (await api.client.post(path, json=body)).status_code == 409  # a new request is judged by the state
+
+
+async def test_a_request_id_naming_another_tasks_or_another_kinds_message_gets_422(api: Api) -> None:
+    """A10, R25: a message route's `request_id` that names a message of another task, or of another kind than the
+    route's, gets 422, and nothing is written."""
+    task_id = await api.task(state='done')
+    other = await api.task(state='done')
+    reply_id = uuid4()
+    reply = await api.client.post(f'/tasks/{task_id}/messages', json={'text': 'go on', 'request_id': str(reply_id)})
+    assert reply.status_code == 202
+    before = await written(api)
+    for path, body in (
+        (f'/tasks/{other}/messages', {'text': 'go on'}),
+        (f'/tasks/{task_id}/cancel', {'reason': 'enough'}),
+        (f'/tasks/{task_id}/approvals', {'approved': True}),
+    ):
+        response = await api.client.post(path, json=body | {'request_id': str(reply_id)})
+        assert response.status_code == 422, path
+        assert f'request_id {reply_id} names a reply of task {task_id}' in response.json()['detail']
+    assert await written(api) == before
+
+
+@pytest.mark.parametrize('route', ROUTES_25)
+async def test_a_request_without_request_id_gets_a_fresh_id(api: Api, route: str) -> None:
+    """A10, R25: without a `request_id` the API makes the ID, as before; the same body sent twice writes twice."""
+    path, body, status, _ = await write_of(api, route)
+    first = await api.client.post(path, json=body)
+    second = await api.client.post(path, json=body)
+    assert (first.status_code, second.status_code) == (status, status)
+    assert first.json()['id'] != second.json()['id']
+    assert (await written(api))[2] == 2
+
+
+async def test_a_refused_first_request_leaves_nothing_and_its_repeat_is_judged_anew(api: Api) -> None:
+    """A10, R25: only a request that was taken is remembered: a reply refused with 409 while its task runs wrote
+    nothing, and the same request, once the task waits, is a new one and taken; a task refused with 422 the same."""
+    task_id = await api.task(state='running')
+    request_id = uuid4()
+    body = {'text': 'go on', 'request_id': str(request_id)}
+    assert (await api.client.post(f'/tasks/{task_id}/messages', json=body)).status_code == 409
+    assert await api.outbox_rows() == []
+    async with api.store.transaction() as tx:
+        await tx.update_task(task_id, state='waiting')
+    taken = await api.client.post(f'/tasks/{task_id}/messages', json=body)
+    assert (taken.status_code, taken.json()) == (202, {'id': str(request_id)})
+    assert [row.type for row in await api.outbox_rows()] == ['message']
+    task_request = uuid4()
+    refused = await api.client.post('/tasks', json=JOB | {'repo': 'elsewhere', 'request_id': str(task_request)})
+    assert refused.status_code == 422
+    created = await api.client.post('/tasks', json=JOB | {'request_id': str(task_request)})
+    assert (created.status_code, created.json()) == (201, {'id': str(task_request)})
+
+
+async def test_the_repeats_order(api: Api) -> None:
+    """A10, R25: R12's 404 for an unknown task comes first; then the lookup, before R5's checks and the 64 KiB
+    checks; the repeat's body isn't compared."""
+    request_id = uuid4()
+    unknown = await api.client.post(f'/tasks/{uuid4()}/cancel', json={'reason': 'x', 'request_id': str(request_id)})
+    assert unknown.status_code == 404
+    task_id = await api.task(state='running')
+    first = await api.client.post(f'/tasks/{task_id}/cancel', json={'reason': 'x', 'request_id': str(request_id)})
+    assert first.status_code == 202
+    big = 'a' * (64 * 1024 + 1)
+    for body in ({'reason': big}, {'reason': 'something else'}):
+        again = await api.client.post(f'/tasks/{task_id}/cancel', json=body | {'request_id': str(request_id)})
+        assert (again.status_code, again.json()) == (202, {'id': str(request_id)})
+    task_request = uuid4()
+    created = await api.client.post('/tasks', json=JOB | {'request_id': str(task_request)})
+    assert created.status_code == 201
+    for change in ({'playbook': 'no-such-playbook'}, {'repo': 'elsewhere'}, {'prompt': 'another'}):
+        again = await api.client.post('/tasks', json=JOB | change | {'request_id': str(task_request)})
+        assert (again.status_code, again.json()) == (201, {'id': str(task_request)})
+    assert (await api.client.post('/tasks', json=JOB | {'request_id': 'not-a-uuid'})).status_code == 422
+    async with api.store.transaction() as tx:
+        task = await tx.get_task(task_request)
+        [cancel] = await tx.messages_of_task(task_id)
+    assert task is not None
+    assert task.template is not None
+    assert 'request_id' not in task.template
+    assert cancel.text == 'x'
+
+
 async def test_the_timeline_and_the_decisions(api: Api) -> None:
     """R7, R8, R23 (M3): the playbook, the spec, the workspace, the jobs' templates and params, the messages'
     `taken_at` and `approves_job_id`, the decisions without and with their inputs."""
@@ -889,21 +1038,28 @@ async def test_the_timeline_and_the_decisions(api: Api) -> None:
 async def test_the_api_on_postgres() -> None:
     """A1, A2, A7 (R4, R8, R9, R11, R23) over a `PgStore` on the suites' connection (store I2), one request after
     another: a task created, a cancel and a reply taken, the timeline read, an unknown task's 404, the decisions with
-    their inputs, and the commands in the outbox in order. That the API asks for a read-only transaction for the
-    timeline: test_the_timeline_is_read_in_a_read_only_transaction, on the memory store; what one gives on a pool: the
-    store suite's pool test. No test reads the API's timeline on a pool."""
+    their inputs, and the commands in the outbox in order. A10 (R25): each write repeated with its `request_id` gets
+    its first answer and writes nothing, the cancel's repeat after its task ended. That the API asks for a read-only
+    transaction for the timeline: test_the_timeline_is_read_in_a_read_only_transaction, on the memory store; what one
+    gives on a pool: the store suite's pool test. No test reads the API's timeline on a pool."""
     async with postgres_store() as pg:
         api = Api(store=pg)
-        created = await api.client.post('/tasks', json=JOB | {'source': 'tui'})
-        assert created.status_code == 201, created.text
-        task_id = UUID(created.json()['id'])
-        cancel = await api.client.post(f'/tasks/{task_id}/cancel', json={'reason': 'enough'})
-        assert cancel.status_code == 202, cancel.text
+
+        async def twice(path: str, body: dict[str, Any], status: int) -> UUID:
+            request_id = uuid4()
+            for _ in range(2):
+                response = await api.client.post(path, json=body | {'request_id': str(request_id)})
+                assert (response.status_code, response.json()) == (status, {'id': str(request_id)}), response.text
+            return request_id
+
+        task_id = await twice('/tasks', JOB | {'source': 'tui'}, 201)
+        cancel = await twice(f'/tasks/{task_id}/cancel', {'reason': 'enough'}, 202)
         async with api.store.transaction() as tx:
             await tx.update_task(task_id, state='done')
             await tx.insert_decision(decision_row(task_id, api.clock(), cost_usd=0.001))
-        reply = await api.client.post(f'/tasks/{task_id}/messages', json={'text': 'And then?', 'source': 'tui'})
-        assert reply.status_code == 202, reply.text
+        await twice(f'/tasks/{task_id}/messages', {'text': 'And then?', 'source': 'tui'}, 202)
+        again = await api.client.post(f'/tasks/{task_id}/cancel', json={'reason': 'x', 'request_id': str(cancel)})
+        assert (again.status_code, again.json()) == (202, {'id': str(cancel)})
         detail = (await api.client.get(f'/tasks/{task_id}')).json()
         assert (detail['state'], detail['source'], detail['template']['repo'], detail['jobs']) == (
             'done',

@@ -28,10 +28,12 @@ class NewTask(BaseModel):
     and the prompt; for a playbook with `task_template`, the rest of a job template (D3), which the template's model
     validates. Other fields are ignored, as in the contracts' models, so that a job spec of M1 serves as a template
     (D11). M4 (linear R40, D13): an optional Linear issue, for every playbook, stored on the task (R5's 422 for one
-    that doesn't match)."""
+    that doesn't match). R25 (D19): an optional `request_id`, the new task's own ID, which makes the request
+    repeatable."""
 
     model_config = ConfigDict(extra='ignore')
 
+    request_id: UUID | None = None
     playbook: str | None = None
     source: Source = 'api'
     linear_issue: str | None = Field(default=None, pattern=r'^[A-Z][A-Z0-9]*-[0-9]+$')
@@ -51,11 +53,12 @@ class NewTask(BaseModel):
 
 
 class NewMessage(BaseModel):
-    """api R9: a reply."""
+    """api R9: a reply; R25 (D19): `request_id`, the new message's own ID, as for the two below."""
 
     model_config = ConfigDict(extra='forbid')
     text: str
     source: Source = 'api'
+    request_id: UUID | None = None
 
 
 class NewApproval(BaseModel):
@@ -65,6 +68,7 @@ class NewApproval(BaseModel):
     approved: bool
     text: str = ''
     source: Source = 'api'
+    request_id: UUID | None = None
 
 
 class NewCancel(BaseModel):
@@ -73,6 +77,7 @@ class NewCancel(BaseModel):
     model_config = ConfigDict(extra='forbid')
     reason: str | None = None
     source: Source = 'api'
+    request_id: UUID | None = None
 
 
 class Created(BaseModel):

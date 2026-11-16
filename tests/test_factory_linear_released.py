@@ -51,13 +51,6 @@ RELEASED_REPLY = f'response: {BEFORE_END}'
 RELEASED_STOP = f'response: {NOTHING_RUNNING}'
 
 
-@pytest.fixture
-async def world() -> AsyncIterator[World]:
-    w = World()
-    yield w
-    await w.close()
-
-
 @dataclass
 class Hooked:
     """A started worker over the World, behind the webhook's app with R18b's hand-off (`main.py`'s wiring)."""

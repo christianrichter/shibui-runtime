@@ -4,7 +4,7 @@
   0003 (a job's own cost, D8); M4 (a task's Linear issue, migration 0004, [linear](linear.md) R39; the Linear adapter's
   record, migration 0005, [linear](linear.md) R38); M5 (Postgres's password, k8s), GAM-206; GAM-264 (a task's stint,
   migration 0006, D10, R24); GAM-275 (the Postgres side in CI, I2); GAM-287 (the backends' bases and what the memory
-  backends share with Postgres, D11 to D14, R3a, R25 to R27).
+  backends share with Postgres, D11 to D14, R3a, R25 to R27); GAM-291 (migration 0007, R28).
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `src/shibui_runtime/factory/store/`: the migrations `migrations/NNNN_<name>.sql` (the tables'
   one home), the runner, the queries the API and the orchestrator share, and `database.py`, the Postgres base and the
@@ -205,7 +205,7 @@ M2's first migration creates them. Each holds at least:
   the record's updates ([linear](linear.md) R38). An update with no fields does nothing and checks no row.
   `is_db_failure` doesn't count a `LookupError` ([orchestrator](orchestrator.md) D9).
 - **R26** The memory backends hold what Postgres would. On every insert and update, after R12a's replacement, each
-  JSON column (each dict and list of a row: the store's JSON columns and the record's `sending`) goes through
+  JSON column (each dict and list of a row: the store's JSON columns) goes through
   `json.dumps(..., allow_nan=False)` and `json.loads`: an integer key reads back as text and a tuple as a list, and a
   value `json` can't encode (a UUID, a datetime), NaN or ±Infinity raises a `ValueError` naming the column, where
   asyncpg or Postgres refuses it. The memory store checks the foreign keys: a row's task (R11, R17) and a decision's
@@ -219,6 +219,19 @@ M2's first migration creates them. Each holds at least:
   nothing. A read-write transaction on Postgres runs at `READ COMMITTED`, each statement seeing what was committed
   before it began, and its writes commit together; in memory one transaction runs at a time, so every one is serial.
   The API reads `GET /tasks/{id}` and the event stream's `state` in one read-only transaction ([api](api.md) R8).
+
+### Migration 0007: a column of the Linear record dropped
+
+- **R28** `0007_linear_no_sending.sql` drops `linear_prompts.sending`, in one statement: the Linear adapter keeps
+  nothing of a write to the API before its answer ([linear](linear.md) R10, D25, R38). Postgres drops a column in its
+  catalog only: no row is rewritten, and its `ACCESS EXCLUSIVE` lock lasts a moment. Accepted (Christian, Nov 16
+  2026): during the rollout, an adapter pod of the image before it, still running after another applied 0007, names
+  the dropped column in its inserts, so its deliveries answer 500 until it is gone, and Linear retries them, or the
+  sweep finds them ([linear](linear.md) R6, R35). Accepted too, and the deploy's order stays (Christian, Nov 16 2026):
+  `make -C k8s apply` rolls the `api` Deployment and the `linear` StatefulSet together, so a new adapter pod may call an
+  API pod of the image before it, which refuses `request_id` ([api](api.md) R25) on a reply, an approval and a cancel
+  with a 422, so that the prompt ends `refused` with that error, and ignores it on a new task, so that a start whose
+  answer is lost in that window may start a second task on its retry ([linear](linear.md) R10).
 
 ## Not in scope
 
@@ -261,6 +274,8 @@ against Postgres in CI; the others on the migrations' texts, the manifests and t
 - **A9** Migration 0006's text (R24): its three columns, with their types and defaults, and no statement that changes
   a row. In A3's suite, a task's stint start and base and a question's `at_limit` written and read back, empty, 0 and
   false without them, so I2 covers them in `postgres.py` too, and 0006 runs there.
+- **A10** Migration 0007's text (R28): its one statement, the drop of R28's column, and no statement that changes a
+  row; the record's rows hold the columns 0005 creates less that one; 0007 runs in I2's suites.
 
 Integration runs; their records are in HISTORY.md ("The integration runs' records"):
 
