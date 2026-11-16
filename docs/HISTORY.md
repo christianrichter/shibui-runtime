@@ -105,7 +105,8 @@ spec's status now is its row in [specs/README.md](specs/README.md).
   TUI's shutdown (D12) and the replay cut (R12, orchestrator D31) Nov 4; M4's line in `srt show` Nov 6; the TUI's
   detail pane as Markdown with rules (R5, D13) Nov 8; M5's token (D14, R13, A7) Nov 10 (!104), and I5 on x500 (k8s I2,
   I8) Nov 11; `srt replay` through the orchestrator's attempt (R12) and `srt show`'s second worker (R2) Nov 16
-  (GAM-292).
+  (GAM-292); one stream loop for both clients (R2, R6), the detail pane's Markdown through a subclass of Rich's (D13),
+  Textual's own quit (D12), `srt tui` inside `run` and `srt replay`'s partial line (R12) Nov 16 (GAM-293).
 - **[playbooks](specs/playbooks.md):** M3 Nov 3 2026; D18 to D27 Nov 4; D28 to D30 Nov 5; D31 to D34 Nov 6; D35 to
   D37 (the review loop's prose stop, test gaps) Nov 10; D45 to D51 (GAM-290: the code nothing used, one home per
   rule and the tests by property, the workspace file's rules, drafts by title on both forges, the final checks in the

@@ -1,16 +1,20 @@
-"""`srt` (docs/specs/clients.md A1, A2, A5): each command's requests, output and exit code, against a fake API on
-httpx's mock transport; `srt replay` with a stub `claude` (tests/factory_router.py)."""
+"""`srt` (docs/specs/clients.md A1, A2, A5): each command's requests, output and exit code, against the shared fake
+API (tests/factory_client_api.py); `srt replay` with a stub `claude` (tests/factory_router.py); `srt show`'s lines
+(R2, R5, D13)."""
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import io
 import json
 from collections.abc import AsyncIterator
 from collections.abc import Callable
 from datetime import UTC
 from datetime import datetime
+from datetime import timedelta
 from typing import Any
+from typing import get_args
 from uuid import UUID
 from uuid import uuid4
 
@@ -21,9 +25,23 @@ from shibui_runtime.factory import api_client as client_api
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.api_client import ApiClient
 from shibui_runtime.factory.api_client import ApiError
+from shibui_runtime.factory.api_client import ApiTokenError
 from shibui_runtime.factory.api_client import ApiUnavailableError
+from shibui_runtime.factory.api_models import JobView
+from shibui_runtime.factory.api_models import TaskDetail
 from shibui_runtime.factory.client import cli
+from shibui_runtime.factory.client.follow import EXIT_BY_STATE
+from shibui_runtime.factory.client.follow import Notice
+from shibui_runtime.factory.client.follow import stream
+from shibui_runtime.factory.client.show import clock
+from shibui_runtime.factory.client.show import show_entries
+from shibui_runtime.factory.client.show import show_lines
+from tests.factory_client_api import FakeApi
+from tests.factory_client_api import Script
+from tests.factory_client_api import StreamsOnASocket
+from tests.factory_client_api import sse
 from tests.factory_http import API_TOKEN
+from tests.factory_http import AUTH
 from tests.factory_http import SilentStream
 from tests.factory_http import serve
 
@@ -32,13 +50,27 @@ TASK = UUID('abcd1234-0000-4000-8000-000000000001')
 JOB = UUID('1234abcd-0000-4000-8000-000000000002')
 SESSION = UUID('5e551011-0000-4000-8000-000000000003')
 COMMAND_TIMEOUT_S = 10.0
+QUEUES = {
+    'queues': [
+        {'name': c.jobs_queue(), 'exists': True, 'messages_ready': 2, 'messages_unacknowledged': 0, 'consumers': 0},
+        {
+            'name': c.DEAD_LETTER_QUEUE,
+            'exists': False,
+            'messages_ready': 0,
+            'messages_unacknowledged': 0,
+            'consumers': 0,
+        },
+    ]
+}
 
 
 def task(state: str = 'running', **fields: Any) -> dict[str, Any]:
+    """A timeline as the API gives it (api R8), through `TaskDetail`."""
     values = {
         'id': str(TASK),
         'repo': 'runtime',
         'ref': 'master',
+        'playbook': 'question',
         'state': state,
         'phase': None,
         'question': None,
@@ -50,18 +82,23 @@ def task(state: str = 'running', **fields: Any) -> dict[str, Any]:
         'ended_at': None,
         'latest_job': None,
         'template': {},
+        'spec': None,
+        'workspace': None,
         'jobs': [],
         'messages': [],
+        'decisions': [],
     }
     values.update(fields)
-    return values
+    return TaskDetail.model_validate(values).model_dump(mode='json')
 
 
 def job(state: str = 'running', **fields: Any) -> dict[str, Any]:
+    """A job of the timeline, through `JobView`."""
     values = {
         'id': str(JOB),
         'kind': 'claude',
         'template': None,
+        'params': {},
         'state': state,
         'attempt': 1,
         'session_id': str(SESSION),
@@ -87,13 +124,25 @@ def job(state: str = 'running', **fields: Any) -> dict[str, Any]:
         'second_worker': None,
     }
     values.update(fields)
+    return JobView.model_validate(values).model_dump(mode='json')
+
+
+def message(kind: str = 'prompt', text: str = 'Read it.', **fields: Any) -> dict[str, Any]:
+    """A message of the timeline, in `MessageView`'s shape."""
+    values = {
+        'id': str(uuid4()),
+        'kind': kind,
+        'text': text,
+        'approved': None,
+        'source': 'api',
+        'job_id': None,
+        'refused': False,
+        'created_at': NOW.isoformat(),
+        'taken_at': None,
+        'approves_job_id': None,
+    }
+    values.update(fields)
     return values
-
-
-def sse(*events: tuple[str, Any]) -> str:
-    return ''.join(
-        f'event: {name}\ndata: {data if isinstance(data, str) else json.dumps(data)}\n\n' for name, data in events
-    )
 
 
 def status(state: str, seq: int, **fields: Any) -> tuple[str, str]:
@@ -106,102 +155,6 @@ def delta(text: str, seq: int, kind: str = 'text') -> tuple[str, str]:
     return kind, model(task_id=TASK, job_id=JOB, attempt=1, seq=seq, sent_at=NOW, text=text).model_dump_json()
 
 
-class FakeApi:
-    """The API's endpoints srt uses; `streams` are the bodies of successive event connections (an exception fails one
-    at its start, a status answers it, a (body, exception) drops it mid-stream), `details` the successive answers of
-    GET /tasks/{id}. As the API does (api R24), it answers 401 to a request without `Authorization: Bearer <token>`,
-    so every test shows that srt sends it (clients R13); `authorizations` holds each request's header."""
-
-    def __init__(self) -> None:
-        self.token = API_TOKEN
-        self.authorizations: list[str | None] = []
-        self.requests: list[tuple[str, str, Any]] = []
-        self.tasks = [task()]
-        self.details: list[dict[str, Any]] = [task()]
-        self.streams: list[str | Exception | int | tuple[str, Exception]] = []
-        self.refuse: dict[str, tuple[int, str]] = {}
-        self.down = False
-        self.decisions: list[dict[str, Any]] = []  # GET /tasks/{id}/decisions (api R23)
-        self.answered: list[str] = []  # the message IDs the POSTs of a command (reply, approve, cancel) got
-
-    def handler(self, request: httpx.Request) -> httpx.Response:
-        if self.down:
-            raise httpx.ConnectError('connection refused', request=request)
-        body = json.loads(request.content) if request.content else None
-        path = request.url.path
-        self.requests.append(
-            (request.method, path + (f'?{request.url.query.decode()}' if request.url.query else ''), body)
-        )
-        self.authorizations.append(request.headers.get('authorization'))
-        if request.headers.get('authorization') != f'Bearer {self.token}':  # api R24
-            return httpx.Response(
-                401, json={'detail': 'the API asks for its token'}, headers={'WWW-Authenticate': 'Bearer'}
-            )
-        for prefix, (code, detail) in self.refuse.items():
-            if path.startswith(prefix):
-                return httpx.Response(code, json={'detail': detail})
-        if request.method == 'GET' and path == '/tasks':
-            prefix = request.url.params.get('id_prefix')
-            states = request.url.params.get_list('state')
-            found = [
-                t
-                for t in self.tasks
-                if (not prefix or t['id'].startswith(prefix)) and (not states or t['state'] in states)
-            ]
-            return httpx.Response(200, json=found)
-        if path.endswith('/events'):
-            stream = self.streams.pop(0) if self.streams else ''
-            if isinstance(stream, Exception):
-                raise httpx.ReadError('the connection dropped', request=request)
-            if isinstance(stream, int):  # the API answers with this status
-                return httpx.Response(stream, json={'detail': 'the database does not answer'})
-            if isinstance(stream, tuple):  # a body, then the connection drops mid-stream
-                text, error = stream
-
-                async def dropping() -> AsyncIterator[bytes]:
-                    yield text.encode()
-                    raise error
-
-                return httpx.Response(200, content=dropping(), headers={'content-type': 'text/event-stream'})
-            return httpx.Response(200, text=stream, headers={'content-type': 'text/event-stream'})
-        if request.method == 'GET' and path.endswith('/decisions'):
-            return httpx.Response(200, json=self.decisions)
-        if request.method == 'GET' and path.startswith('/tasks/'):
-            detail = self.details.pop(0) if len(self.details) > 1 else self.details[0]
-            return httpx.Response(200, json=detail)
-        if request.method == 'POST' and path == '/tasks':
-            return httpx.Response(201, json={'id': str(TASK)})
-        if request.method == 'POST':
-            self.answered.append(str(uuid4()))
-            return httpx.Response(202, json={'id': self.answered[-1]})
-        if path == '/queues':
-            return httpx.Response(
-                200,
-                json={
-                    'queues': [
-                        {
-                            'name': c.jobs_queue(),
-                            'exists': True,
-                            'messages_ready': 2,
-                            'messages_unacknowledged': 0,
-                            'consumers': 0,
-                        },
-                        {
-                            'name': c.DEAD_LETTER_QUEUE,
-                            'exists': False,
-                            'messages_ready': 0,
-                            'messages_unacknowledged': 0,
-                            'consumers': 0,
-                        },
-                    ]
-                },
-            )
-        return httpx.Response(404, json={'detail': 'not found'})
-
-    def posted(self) -> list[tuple[str, Any]]:
-        return [(path, body) for method, path, body in self.requests if method == 'POST']
-
-
 async def srt(
     fake: FakeApi,
     *argv: str,
@@ -209,13 +162,15 @@ async def srt(
     sleep: Callable[..., Any] | None = None,
     call: Any = None,
     reconnect_s: float = 0,
+    handler: Callable[[httpx.Request], httpx.Response] | None = None,
 ) -> tuple[int, str, str]:
+    """`srt` on the shared fake API, or on `handler`, which wraps it."""
     out, err = io.StringIO(), io.StringIO()
 
     async def no_sleep(seconds: float) -> None:
         await asyncio.sleep(0)  # yields, so a loop that never ends meets COMMAND_TIMEOUT_S
 
-    api = ApiClient('http://api', token=API_TOKEN, transport=httpx.MockTransport(fake.handler))
+    api = ApiClient('http://api', token=API_TOKEN, transport=httpx.MockTransport(handler or fake))
     command = cli.run(
         list(argv),
         api=api,
@@ -231,8 +186,49 @@ async def srt(
 
 
 @pytest.fixture
-def fake() -> FakeApi:
-    return FakeApi()
+def fake(fake_api: FakeApi) -> FakeApi:
+    """The shared fake API (its teardown checks every write's body), with srt's task, its timeline and the queues."""
+    fake_api.tasks = [task()]
+    fake_api.details[TASK] = task()
+    fake_api.queues = QUEUES
+    fake_api.created = TASK
+    return fake_api
+
+
+# --- The shared fake API (clients' Acceptance): every write's body parsed with the API's request model ---
+
+
+@pytest.mark.parametrize(
+    ('path', 'body'),
+    [
+        ('/tasks', {'prompt': 'p', 'source': 'api'}),  # NewTask without its repo
+        (f'/tasks/{TASK}/messages', {'source': 'api'}),  # NewMessage without its text
+        (f'/tasks/{TASK}/approvals', {'text': 'x'}),  # NewApproval without `approved`
+        (f'/tasks/{TASK}/messages', {'text': 'x', 'note': 'extra'}),  # extra='forbid'
+        (f'/tasks/{TASK}/approvals', {'approved': True, 'note': 'extra'}),
+        (f'/tasks/{TASK}/cancel', {'reason': 'x', 'note': 'extra'}),
+        (f'/tasks/{TASK}/cancel', {'reason': 'x', 'source': 'elsewhere'}),  # NewCancel requires nothing: a bad value
+    ],
+)
+async def test_the_shared_fake_refuses_a_body_its_model_refuses(fake: FakeApi, path: str, body: dict[str, Any]) -> None:
+    """A body that fails its request model is answered 422 with the model's errors, as the API answers it, and fails
+    the test at teardown (`check`) unless the test clears the record, as this one does."""
+    async with httpx.AsyncClient(base_url='http://api', transport=httpx.MockTransport(fake), headers=AUTH) as http:
+        response = await http.post(path, json=body)
+    assert response.status_code == 422
+    assert all(error['loc'][0] == 'body' for error in response.json()['detail'])
+    assert fake.refused_bodies == [('POST', path, body, response.json()['detail'])]
+    with pytest.raises(AssertionError, match='bodies the API would refuse with 422'):
+        fake.check()
+    fake.refused_bodies.clear()
+
+
+async def test_the_shared_fake_ignores_an_extra_field_of_a_new_task(fake: FakeApi) -> None:
+    """NewTask is extra='ignore', as the API is (a job spec of M1 serves as a template, api D11)."""
+    async with httpx.AsyncClient(base_url='http://api', transport=httpx.MockTransport(fake), headers=AUTH) as http:
+        response = await http.post('/tasks', json={'repo': 'runtime', 'prompt': 'p', 'note': 'extra'})
+    assert (response.status_code, response.json()) == (201, {'id': str(TASK)})
+    assert fake.refused_bodies == []
 
 
 # --- A1: each command ---
@@ -259,8 +255,27 @@ async def test_tasks(fake: FakeApi) -> None:
     assert fake.requests[0][1] == '/tasks?limit=50&state=waiting&state=done'
 
 
+async def test_tasks_shows_the_age_floored(fake: FakeApi) -> None:
+    """R2, R5: `srt tasks` shows the TUI's age (show.age_str): `just now` under a minute, then whole minutes,
+    floored, in the same 8 columns."""
+    now = datetime.now(UTC)
+    fake.tasks = [
+        task(created_at=(now - timedelta(seconds=30)).isoformat()),
+        task(id=str(uuid4()), created_at=(now - timedelta(seconds=90)).isoformat()),
+    ]
+    code, out, _ = await srt(fake, 'tasks')
+    assert code == 0
+    assert [line[31:43] for line in out.splitlines()] == ['  just now  ', '    1m ago  ']
+
+
+def test_exit_by_state_names_every_final_state() -> None:
+    """D7, R4: a code for every task state but `running`."""
+    assert EXIT_BY_STATE == {'done': 0, 'failed': 5, 'cancelled': 6, 'waiting': 7}
+    assert set(EXIT_BY_STATE) == set(get_args(c.TaskState)) - {'running'}
+
+
 async def test_show_labels_both_sessions(fake: FakeApi) -> None:
-    fake.details = [
+    fake.details[TASK] = [
         task(
             'done',
             jobs=[
@@ -273,18 +288,7 @@ async def test_show_labels_both_sessions(fake: FakeApi) -> None:
                     duration_s=4,
                 )
             ],
-            messages=[
-                {
-                    'id': str(uuid4()),
-                    'kind': 'prompt',
-                    'text': 'Read it.',
-                    'approved': None,
-                    'source': 'api',
-                    'job_id': str(JOB),
-                    'refused': False,
-                    'created_at': NOW.isoformat(),
-                }
-            ],
+            messages=[message('prompt', 'Read it.', job_id=str(JOB))],
         )
     ]
     code, out, _ = await srt(fake, 'show', 'abcd')
@@ -301,7 +305,7 @@ async def test_show_labels_both_sessions(fake: FakeApi) -> None:
 async def test_show_a_failed_job_without_turns_and_duration(fake: FakeApi) -> None:
     """R2: a `failed` carries a cost but no turns and no duration (contracts' JobFailed); they aren't shown as 0
     (found by orchestrator I8's run, where `srt show` said "0 turns, 0 s")."""
-    fake.details = [
+    fake.details[TASK] = [
         task('failed', jobs=[job('failed', failure_reason='no_structured_output', failure_detail='x', cost_usd=0.0081)])
     ]
     code, out, _ = await srt(fake, 'show', 'abcd')
@@ -382,11 +386,11 @@ async def test_submit_usage_errors(fake: FakeApi, tmp_path: Any) -> None:
 
 
 async def test_a_refusal_exits_1_with_the_reason(fake: FakeApi) -> None:
-    fake.refuse['/tasks/'] = (409, 'a job of task abcd1234 is queued or running')
+    fake.refuse['POST', f'/tasks/{TASK}/messages'] = (409, 'a job of task abcd1234 is queued or running')
     code, _, err = await srt(fake, 'reply', str(TASK), 'go on')
     assert code == 1
     assert 'a job of task abcd1234 is queued or running' in err
-    fake.refuse = {'/tasks': (422, 'repo elsewhere is not one the worker knows')}
+    fake.refuse = {('POST', '/tasks'): (422, 'repo elsewhere is not one the worker knows')}
     assert (await srt(fake, 'submit', 'elsewhere', 'hi'))[0] == 1
 
 
@@ -434,11 +438,11 @@ async def test_an_api_that_does_not_answer_exits_3(fake: FakeApi) -> None:
 
 async def test_an_api_that_fails_exits_3(fake: FakeApi) -> None:
     """R4: an answer of 500 or above is an API that fails (its database, say), not a refusal."""
-    fake.refuse['/tasks/'] = (500, 'Internal Server Error')
+    fake.refuse['GET', f'/tasks/{TASK}'] = (500, 'Internal Server Error')
     code, _, err = await srt(fake, 'show', str(TASK))
     assert code == 3
     assert 'the API answered 500: Internal Server Error' in err
-    fake.refuse = {'/queues': (503, 'the management API does not answer')}
+    fake.refuse = {('GET', '/queues'): (503, 'the management API does not answer')}
     assert (await srt(fake, 'queues'))[0] == 3
 
 
@@ -504,16 +508,10 @@ async def test_every_transport_error_is_api_unavailable(error: type[httpx.Transp
     assert 'the API at http://api does not answer' in str(raised.value)
 
 
-async def test_the_writes_send_a_request_id_only_when_given() -> None:
+async def test_the_writes_send_a_request_id_only_when_given(fake: FakeApi) -> None:
     """api R25 (linear R10): each of the four writes sends `request_id` when given, as text, and nothing when not, as
     `srt` and the TUI call them."""
-    sent: list[dict[str, Any]] = []
-
-    def answer(request: httpx.Request) -> httpx.Response:
-        sent.append(json.loads(request.content))
-        return httpx.Response(201 if request.url.path == '/tasks' else 202, json={'id': str(TASK)})
-
-    api = ApiClient('http://api', token=API_TOKEN, transport=httpx.MockTransport(answer))
+    api = ApiClient('http://api', token=API_TOKEN, transport=httpx.MockTransport(fake))
     request_id = uuid4()
     try:
         for given in (None, request_id):
@@ -523,6 +521,7 @@ async def test_the_writes_send_a_request_id_only_when_given() -> None:
             await api.cancel(TASK, 'x', request_id=given)
     finally:
         await api.close()
+    sent = [body for _, body in fake.posted()]
     assert [body.get('request_id') for body in sent] == [None] * 4 + [str(request_id)] * 4
     assert all('request_id' not in body for body in sent[:4])
 
@@ -554,21 +553,15 @@ async def test_srt_exits_3_for_both_errors(error: type[httpx.TransportError]) ->
     assert err.getvalue().startswith('srt: the API at http://api does not answer: ')
 
 
-async def test_submit_carries_linear_issue_and_source() -> None:
+async def test_submit_carries_linear_issue_and_source(fake: FakeApi) -> None:
     """linear R21, D13: the adapter puts `linear_issue` into `submit`'s dict; the client adds its `source`."""
-    bodies: list[Any] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        bodies.append(json.loads(request.content))
-        return httpx.Response(201, json={'id': str(TASK)})
-
-    api = ApiClient('http://api', token=API_TOKEN, source='linear', transport=httpx.MockTransport(handler))
+    api = ApiClient('http://api', token=API_TOKEN, source='linear', transport=httpx.MockTransport(fake))
     request = {'playbook': 'software-change', 'repo': 'runtime', 'ref': 'master', 'prompt': 'p', 'linear_issue': 'X-1'}
     try:
         assert await api.submit(request) == TASK
     finally:
         await api.close()
-    assert bodies == [request | {'source': 'linear'}]
+    assert fake.sent('POST', '/tasks') == [request | {'source': 'linear'}]
 
 
 async def test_session_pull_needs_a_bucket(fake: FakeApi, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -759,7 +752,7 @@ async def test_session_pull_with_a_local_write_error_exits_10(
 
 @pytest.mark.parametrize(('state', 'code'), [('done', 0), ('failed', 5), ('cancelled', 6), ('waiting', 7)])
 async def test_follow_ends_with_the_code_of_the_final_state(fake: FakeApi, state: str, code: int) -> None:
-    fake.streams = [
+    fake.events[TASK] = [
         sse(
             ('state', task()),
             delta('Hel', 0),
@@ -786,19 +779,95 @@ async def test_follow_prints_a_tool_result_on_one_line(fake: FakeApi) -> None:
         is_error=True,
         preview='a\nb\n' + 'x' * 400,
     )
-    fake.streams = [sse(('state', task()), ('tool_result', result.model_dump_json()), status('done', 2))]
+    fake.events[TASK] = [sse(('state', task()), ('tool_result', result.model_dump_json()), status('done', 2))]
     code, out, _ = await srt(fake, 'follow', 'abcd')
     assert code == 0
     assert '[tool_result #0] Bash a\\nb\\n' + 'x' * 296 in out.splitlines()
 
 
+def every_item(task_id: UUID = TASK) -> list[Script]:
+    """Successive connections of a task's stream that bring every kind of item (clients R2, R6): a `state` with a
+    running job; thinking and text deltas, a `tool_use`, a `tool_result`, a result delta; a status event the `state`
+    holds; a status gap and a job gap; an invalid event; `overflow`, after which the stream ends. Then a connection
+    that drops mid-stream, the two broken `state`s (not JSON, no `state`), and last a `state` and the task's
+    `waiting`, held open after it."""
+    common = {'task_id': task_id, 'job_id': JOB, 'attempt': 1, 'sent_at': NOW}
+
+    def text(seq: int, value: str, kind: str = 'text') -> tuple[str, Any]:
+        model = c.TextDelta if kind == 'text' else c.ThinkingDelta
+        return kind, model(seq=seq, text=value, **common)
+
+    def status(seq: int, state: str, question: str | None = None) -> tuple[str, Any]:
+        return 'task_status', c.TaskStatus(task_id=task_id, seq=seq, sent_at=NOW, state=state, question=question)  # type: ignore[arg-type]
+
+    first = sse(
+        ('state', task(id=str(task_id), jobs=[job()])),
+        text(0, 'Let me ', 'thinking'),
+        text(1, 'look.', 'thinking'),
+        text(2, 'Found it'),
+        ('tool_use', c.ToolUse(seq=3, name='Read', input_preview='{"file": "a"}', **common)),
+        ('tool_result', c.ToolResult(seq=4, name='Read', is_error=False, preview='1\tx\n2\ty', **common)),
+        ('result_delta', c.ResultDelta(seq=5, partial_json='{"answer": ', **common)),
+        ('result_delta', c.ResultDelta(seq=6, partial_json='"x"}', **common)),
+        status(1, 'running'),  # the state holds it (status_seq 2)
+        ('job_status', c.JobStatus(task_id=task_id, seq=3, sent_at=NOW, job_id=JOB, attempt=1, state='finished')),
+        text(9, 'after a gap'),
+        ('text', 'not an event'),
+        ('overflow', '{"reason": "10000 events behind"}'),
+        text(10, 'not shown'),
+    )
+
+    async def held_open() -> AsyncIterator[bytes]:
+        yield sse(('state', task(id=str(task_id), status_seq=4)), status(4, 'waiting', 'Which branch?'))
+        await asyncio.Event().wait()
+
+    return [
+        first,
+        (sse(('state', task(id=str(task_id), status_seq=4)), text(0, 'again')), httpx.ReadError('reset')),
+        sse(('state', 'not json')),
+        sse(('state', json.dumps({k: v for k, v in task(id=str(task_id)).items() if k != 'state'}))),
+        held_open,
+    ]
+
+
+async def test_follow_prints_every_kind_of_item(fake: FakeApi) -> None:
+    """R2, A2: `srt follow`'s whole output, exactly, for every kind of item a stream brings."""
+    fake.events[TASK] = every_item()
+    code, out, err = await srt(fake, 'follow', 'abcd')
+    assert (code, err) == (7, '')
+    lease = clock(job()['lease_until'])
+    assert out.splitlines() == [
+        '[state] task abcd1234 running (runtime@master), $0.0123, next status #2',
+        f'  job 1234abcd attempt 1 running, worker w1, lease until {lease}',
+        '[thinking] Let me look.',
+        '[text] Found it',
+        '[tool_use #3] Read {"file": "a"}',
+        '[tool_result #4] Read 1\tx\\n2\ty',
+        '[result_delta] {"answer": "x"}',
+        '[gap] 1 status event(s) of task abcd1234 missed',
+        '[job_status #3] job 1234abcd attempt 1: finished',
+        '[gap] 2 event(s) of job 1234abcd attempt 1 missed',
+        '[text] after a gap',
+        '[invalid event] text: not an event',
+        '[overflow] the stream fell too far behind and was closed',
+        '[the stream ended] again in 0 s',
+        '[state] task abcd1234 running (runtime@master), $0.0123, next status #4',
+        '[text] again',
+        f"[disconnected] the stream of task {TASK} dropped: ReadError('reset'); again in 0 s",
+        "[error] JSONDecodeError('Expecting value: line 1 column 1 (char 0)'); again in 0 s",
+        "[error] KeyError('state'); again in 0 s",
+        '[state] task abcd1234 running (runtime@master), $0.0123, next status #4',
+        '[task_status #4] waiting: Which branch?',
+    ]
+
+
 async def test_follow_ends_at_once_on_a_state_that_is_not_running(fake: FakeApi) -> None:
-    fake.streams = [sse(('state', task('failed')))]
+    fake.events[TASK] = [sse(('state', task('failed')))]
     assert (await srt(fake, 'follow', str(TASK)))[0] == 5
 
 
 async def test_follow_names_a_gap_and_passes_over_what_the_state_holds(fake: FakeApi) -> None:
-    fake.streams = [
+    fake.events[TASK] = [
         sse(
             ('state', task()),
             status('running', 1),  # in the state already (status_seq 2)
@@ -822,7 +891,7 @@ async def test_follow_names_a_gap_and_passes_over_what_the_state_holds(fake: Fak
 
 
 async def test_follow_reconnects_and_prints_the_new_state(fake: FakeApi) -> None:
-    fake.streams = [
+    fake.events[TASK] = [
         sse(('state', task()), delta('one', 0)),  # the API closes the stream
         httpx.ReadError('reset'),  # type: ignore[list-item]
         sse(('state', task('done', status_seq=5))),
@@ -836,9 +905,9 @@ async def test_follow_reconnects_and_prints_the_new_state(fake: FakeApi) -> None
 
 async def test_follow_opens_a_stream_again_after_a_malformed_state(fake: FakeApi) -> None:
     """R2."""
-    fake.streams = [
+    fake.events[TASK] = [
         sse(('state', 'not json')),
-        sse(('state', {k: v for k, v in task().items() if k != 'state'})),
+        sse(('state', json.dumps({k: v for k, v in task().items() if k != 'state'}))),  # raw: no TaskDetail
         sse(('state', task()), status('done', 2)),
     ]
     code, out, _ = await srt(fake, 'follow', str(TASK))
@@ -854,6 +923,189 @@ async def test_follow_opens_a_stream_again_after_a_malformed_state(fake: FakeApi
     assert len([path for _, path, _ in fake.requests if path.endswith('/events')]) == 3
 
 
+# --- The one stream loop both clients read (follow.stream, R2, R6) ---
+
+
+async def stream_items(fake: FakeApi, count: int, *, retry_unopened: bool = False) -> list[Any]:
+    """The first `count` items of the task's stream on the fake API, without a pause between its connections: a
+    notice as (kind, text), a `state` as ('state', its status_seq), an event as (its kind, its seq)."""
+
+    async def no_sleep(seconds: float) -> None:
+        await asyncio.sleep(0)
+
+    api = ApiClient('http://api', token=API_TOKEN, transport=httpx.MockTransport(fake))
+    seen: list[Any] = []
+    try:
+        items = stream(api, TASK, retry_unopened=retry_unopened, reconnect_s=0, sleep=no_sleep)
+        async with contextlib.aclosing(items):
+            async for item in items:
+                if isinstance(item, Notice):
+                    seen.append((item.kind, item.text))
+                elif isinstance(item, dict):
+                    seen.append(('state', item['status_seq']))
+                else:
+                    seen.append((item.kind, item.seq))
+                if len(seen) == count:
+                    break
+    finally:
+        await api.close()
+    return seen
+
+
+def job_status_event(seq: int) -> tuple[str, Any]:
+    return 'job_status', c.JobStatus(task_id=TASK, seq=seq, sent_at=NOW, job_id=JOB, attempt=1, state='finished')
+
+
+@pytest.mark.parametrize(
+    ('scripts', 'expected'),
+    [
+        pytest.param(
+            [sse(('state', task()), status('running', 1), delta('a', 0), delta('b', 3), job_status_event(3))],
+            [
+                ('state', 2),  # status #1 is in the state already: passed over
+                ('text', 0),
+                ('gap', '[gap] 2 event(s) of job 1234abcd attempt 1 missed'),
+                ('text', 3),
+                ('gap', '[gap] 1 status event(s) of task abcd1234 missed'),
+                ('job_status', 3),
+            ],
+            id='gap',
+        ),
+        pytest.param(
+            [sse(('state', task()), ('overflow', '{}'), delta('not read', 0)), sse(('state', task(status_seq=5)))],
+            [
+                ('state', 2),
+                ('overflow', '[overflow] the stream fell too far behind and was closed'),
+                ('ended', '[the stream ended] again in 0 s'),
+                ('state', 5),
+            ],
+            id='overflow',
+        ),
+        pytest.param(
+            [sse(('state', task()), ('text', '{"kind": "text"}'), delta('a', 0))],
+            [('state', 2), ('invalid', '[invalid event] text: {"kind": "text"}'), ('text', 0)],
+            id='invalid',
+        ),
+        pytest.param(
+            [sse(('state', task())), sse(('state', task(status_seq=5)))],
+            [('state', 2), ('ended', '[the stream ended] again in 0 s'), ('state', 5)],
+            id='ended',
+        ),
+        pytest.param(
+            [(sse(('state', task())), httpx.ReadError('reset')), 503, sse(('state', task(status_seq=5)))],
+            [
+                ('state', 2),
+                ('disconnected', f"[disconnected] the stream of task {TASK} dropped: ReadError('reset'); again in 0 s"),
+                ('disconnected', '[disconnected] the API answered 503: the database does not answer; again in 0 s'),
+                ('state', 5),
+            ],
+            id='disconnected',
+        ),
+    ],
+)
+async def test_the_stream_names(fake: FakeApi, scripts: list[Script], expected: list[Any]) -> None:
+    """R2, R6: a gap, a status event the state holds passed over, an invalid event, `overflow` (the stream opened
+    again), a stream that ended, and a drop mid-stream or an answer of 500 or above once it had opened."""
+    fake.events[TASK] = scripts
+    assert await stream_items(fake, len(expected)) == expected
+
+
+def without(field: str) -> str:
+    return json.dumps({k: v for k, v in task().items() if k != field})
+
+
+def with_a_job_without_its_attempt() -> str:
+    state = task(jobs=[job()])
+    del state['jobs'][0]['attempt']
+    return json.dumps(state)
+
+
+@pytest.mark.parametrize(
+    ('data', 'error'),
+    [
+        ('not json', "JSONDecodeError('Expecting value: line 1 column 1 (char 0)')"),
+        ('[1]', "TypeError('list indices must be integers or slices, not str')"),
+        (without('state'), "KeyError('state')"),
+        (without('status_seq'), "KeyError('status_seq')"),
+        (json.dumps(task() | {'state': 'paused'}), 'ValueError("\'paused\' is not a task state")'),
+        (with_a_job_without_its_attempt(), "KeyError('attempt')"),
+    ],
+    ids=['not-json', 'not-an-object', 'no-state', 'no-status-seq', 'not-a-task-state', 'no-summary'],
+)
+async def test_a_broken_state_ends_the_read_and_the_stream_opens_again(fake: FakeApi, data: str, error: str) -> None:
+    """R2, R6: the same rule in both clients; nothing of the broken `state` is yielded."""
+    fake.events[TASK] = [sse(('state', data), delta('not read', 0)), sse(('state', task(status_seq=5)))]
+    assert await stream_items(fake, 2) == [('error', f'[error] {error}; again in 0 s'), ('state', 5)]
+
+
+async def test_a_stream_that_never_opened_is_raised_or_opened_again(fake: FakeApi) -> None:
+    """R2, R4, R6: `srt follow` (retry_unopened False) raises it, an API that doesn't answer or answers 500 or above;
+    the TUI (True) names it and opens the stream again."""
+    fake.down = True
+    with pytest.raises(ApiUnavailableError, match='does not answer'):
+        await stream_items(fake, 1)
+    fake.down = False
+    fake.events[TASK] = [503, sse(('state', task()))]
+    with pytest.raises(ApiUnavailableError, match='the API answered 503'):
+        await stream_items(fake, 1)
+    fake.events[TASK] = [503, sse(('state', task()))]
+    assert await stream_items(fake, 2, retry_unopened=True) == [
+        ('disconnected', '[disconnected] the API answered 503: the database does not answer; again in 0 s'),
+        ('state', 2),
+    ]
+
+
+@pytest.mark.parametrize(('status_code', 'error'), [(401, ApiTokenError), (404, ApiError)])
+async def test_the_apis_refusal_is_raised_after_the_stream_opened(
+    fake: FakeApi, status_code: int, error: type[Exception]
+) -> None:
+    """R2, R6, R13: a 401 or a 404 is never opened again, in either client."""
+    fake.events[TASK] = [sse(('state', task())), status_code]
+    with pytest.raises(error):
+        await stream_items(fake, 3, retry_unopened=True)
+    assert len(fake.sent('GET', f'/tasks/{TASK}/events')) == 2
+
+
+async def test_another_exception_goes_up_unchanged(fake: FakeApi) -> None:
+    """R6: the loop names only what it knows; the TUI ends that stream on anything else."""
+    fake.events[TASK] = [(sse(('state', task())), RuntimeError('boom'))]
+    with pytest.raises(RuntimeError, match='boom'):
+        await stream_items(fake, 3, retry_unopened=True)
+
+
+class ClosedConnections:
+    """An ApiClient's `events` whose connections bring `items` and record when each one is closed."""
+
+    def __init__(self, *items: tuple[str, str]) -> None:
+        self.items = items
+        self.closed = 0
+
+    async def events(self, task_id: UUID) -> AsyncIterator[tuple[str, str]]:
+        try:
+            for item in self.items:
+                yield item
+            await asyncio.Event().wait()  # held open
+        finally:
+            self.closed += 1
+
+
+@pytest.mark.parametrize(
+    'first',
+    [('state', 'not json'), ('overflow', '{}'), ('state', json.dumps(task()))],
+    ids=['broken-state', 'overflow', 'consumer-leaves'],
+)
+async def test_each_connection_is_closed_when_its_read_ends(first: tuple[str, str]) -> None:
+    """R2, A2."""
+    api = ClosedConnections(first, ('text', 'not read'))
+    items = stream(api, TASK, retry_unopened=True, reconnect_s=0)  # type: ignore[arg-type]
+    async with contextlib.aclosing(items):
+        item = await anext(items)
+        if first[0] == 'overflow':
+            item = await anext(items)  # after the overflow's own line
+        assert api.closed == (0 if isinstance(item, dict) else 1)
+    assert api.closed == 1
+
+
 class StopFollowingError(Exception):
     pass
 
@@ -866,7 +1118,7 @@ async def test_follow_without_any_stream_exits_3(fake: FakeApi) -> None:
         assert code == 3
         assert 'does not answer' in err
     fake.down = False
-    fake.streams = [503]
+    fake.events[TASK] = [503]
     code, _, err = await srt(fake, 'follow', str(TASK))
     assert code == 3
     assert 'the API answered 503' in err
@@ -875,7 +1127,7 @@ async def test_follow_without_any_stream_exits_3(fake: FakeApi) -> None:
 async def test_follow_opens_a_stream_again_after_a_drop_or_a_5xx(fake: FakeApi) -> None:
     """R2: once a stream was open, a drop mid-stream, a failed reconnect and an answer of 500 or above are opened
     again; the new `state` is printed."""
-    fake.streams = [
+    fake.events[TASK] = [
         (sse(('state', task()), delta('one', 0)), httpx.ReadError('reset')),  # dropped mid-stream
         503,
         httpx.ReadError('refused'),  # type: ignore[list-item]
@@ -891,7 +1143,7 @@ async def test_follow_opens_a_stream_again_after_a_drop_or_a_5xx(fake: FakeApi) 
 
 async def test_follow_forever_does_not_end(fake: FakeApi) -> None:
     """Neither a `state` nor a `TaskStatus` that isn't `running` ends it: the stream is opened again each time."""
-    fake.streams = [sse(('state', task('done')), status('done', 2))] * 3
+    fake.events[TASK] = [sse(('state', task('done')), status('done', 2))] * 3
     calls = 0
 
     async def stop_after_two(seconds: float) -> None:
@@ -901,7 +1153,7 @@ async def test_follow_forever_does_not_end(fake: FakeApi) -> None:
             raise StopFollowingError
 
     out = io.StringIO()
-    api = ApiClient('http://api', token=API_TOKEN, transport=httpx.MockTransport(fake.handler))
+    api = ApiClient('http://api', token=API_TOKEN, transport=httpx.MockTransport(fake))
     command = cli.run(['follow', 'abcd', '--forever'], api=api, out=out, sleep=stop_after_two, reconnect_s=0)
     with pytest.raises(StopFollowingError):
         await asyncio.wait_for(command, COMMAND_TIMEOUT_S)
@@ -911,49 +1163,34 @@ async def test_follow_forever_does_not_end(fake: FakeApi) -> None:
 
 
 async def test_submit_follow(fake: FakeApi) -> None:
-    fake.streams = [sse(('state', task()), status('done', 2))]
+    fake.events[TASK] = [sse(('state', task()), status('done', 2))]
     code, out, _ = await srt(fake, 'submit', 'runtime', 'hi', '--follow')
     assert code == 0
     assert out.startswith(f'{TASK}\n[state]')
 
 
 def reply_detail(message_id: str, **fields: Any) -> dict[str, Any]:
-    message = {
-        'id': message_id,
-        'kind': 'reply',
-        'text': 'go on',
-        'approved': None,
-        'source': 'api',
-        'job_id': None,
-        'refused': False,
-        'created_at': NOW.isoformat(),
-        'taken_at': None,
-        'approves_job_id': None,
-    }
-    return task('done', messages=[message | fields])
+    return task('done', messages=[message('reply', 'go on', id=message_id, **fields)])
+
+
+def taken_at(detail: dict[str, Any]) -> str:
+    """The `taken_at` of the timeline's message, as the API gives it."""
+    return str(detail['messages'][0]['taken_at'])
 
 
 async def test_reply_follow_waits_until_its_reply_is_taken_and_ignores_the_first_done(
     fake: FakeApi, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     message_id = str(uuid4())
-    original = fake.handler
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.method == 'POST':
-            fake.requests.append(('POST', request.url.path, json.loads(request.content)))
-            return httpx.Response(202, json={'id': message_id})
-        return original(request)
-
-    fake.handler = handler  # type: ignore[method-assign]
+    fake.message_ids.append(UUID(message_id))
     # R2 (M3): a job alone doesn't do: the orchestrator records `taken_at` when it takes the reply (store R19)
-    taken = NOW.isoformat()
-    fake.details = [
+    taken = taken_at(reply_detail(message_id, taken_at=NOW.isoformat()))
+    fake.details[TASK] = [
         reply_detail(message_id),
         reply_detail(message_id, job_id=str(JOB)),
         reply_detail(message_id, taken_at=taken),
     ]
-    fake.streams = [sse(('state', task('running')), delta('again', 0), status('done', 2))]
+    fake.events[TASK] = [sse(('state', task('running')), delta('again', 0), status('done', 2))]
     code, out, _ = await srt(fake, 'reply', 'abcd', 'go on', '--follow')
     assert code == 0
     assert f'the reply was taken at {taken}' in out
@@ -963,15 +1200,8 @@ async def test_reply_follow_waits_until_its_reply_is_taken_and_ignores_the_first
 
 async def test_reply_follow_refused_exits_1(fake: FakeApi) -> None:
     message_id = str(uuid4())
-    original = fake.handler
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.method == 'POST':
-            return httpx.Response(202, json={'id': message_id})
-        return original(request)
-
-    fake.handler = handler  # type: ignore[method-assign]
-    fake.details = [reply_detail(message_id, refused=True)]
+    fake.message_ids.append(UUID(message_id))
+    fake.details[TASK] = [reply_detail(message_id, refused=True)]
     code, out, _ = await srt(fake, 'reply', 'abcd', 'go on', '--follow')
     assert code == 1
     assert 'refused' in out
@@ -980,15 +1210,8 @@ async def test_reply_follow_refused_exits_1(fake: FakeApi) -> None:
 async def test_reply_follow_not_taken_after_180_seconds_exits_4(fake: FakeApi, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cli, 'REPLY_WAIT_S', 0.05)
     message_id = str(uuid4())
-    original = fake.handler
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.method == 'POST':
-            return httpx.Response(202, json={'id': message_id})
-        return original(request)
-
-    fake.handler = handler  # type: ignore[method-assign]
-    fake.details = [reply_detail(message_id)]
+    fake.message_ids.append(UUID(message_id))
+    fake.details[TASK] = [reply_detail(message_id)]
 
     async def short_sleep(seconds: float) -> None:
         import asyncio
@@ -1003,28 +1226,25 @@ async def test_reply_follow_not_taken_after_180_seconds_exits_4(fake: FakeApi, m
 async def test_reply_follow_asks_again_when_the_api_does_not_answer_while_it_waits(fake: FakeApi) -> None:
     """R2."""
     message_id = str(uuid4())
-    original = fake.handler
+    fake.message_ids.append(UUID(message_id))
     dropped: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if request.method == 'POST':
-            return httpx.Response(202, json={'id': message_id})
         if request.url.path == f'/tasks/{TASK}' and not dropped:
             dropped.append(request.url.path)
             raise httpx.ConnectError('connection refused', request=request)
-        return original(request)
+        return fake(request)
 
-    fake.handler = handler  # type: ignore[method-assign]
-    taken = NOW.isoformat()
-    fake.details = [reply_detail(message_id, taken_at=taken)]
-    fake.streams = [sse(('state', task('running')), delta('again', 0), status('done', 2))]
+    taken = taken_at(reply_detail(message_id, taken_at=NOW.isoformat()))
+    fake.details[TASK] = [reply_detail(message_id, taken_at=taken)]
+    fake.events[TASK] = [sse(('state', task('running')), delta('again', 0), status('done', 2))]
     slept: list[float] = []
 
     async def sleep(seconds: float) -> None:
         slept.append(seconds)
         await asyncio.sleep(0)
 
-    code, out, _ = await srt(fake, 'reply', 'abcd', 'go on', '--follow', sleep=sleep, reconnect_s=3)
+    code, out, _ = await srt(fake, 'reply', 'abcd', 'go on', '--follow', sleep=sleep, reconnect_s=3, handler=handler)
     assert code == 0
     assert '[disconnected] the API at http://api does not answer: ' in out
     assert 'again in 3 s' in out
@@ -1087,7 +1307,7 @@ async def test_show_lists_the_playbook_the_spec_and_the_decisions_in_order(fake:
         'taken_at': None,
         'approves_job_id': str(JOB),
     }
-    fake.details = [
+    fake.details[TASK] = [
         task(
             'waiting',
             playbook='test-flow',
@@ -1121,13 +1341,13 @@ async def test_show_lists_the_playbook_the_spec_and_the_decisions_in_order(fake:
 async def test_show_prints_the_tasks_linear_issue(fake: FakeApi) -> None:
     """R2, linear R40: `linear issue <ID>` right after the playbook line when the task has one; a task without one,
     its issue null or absent, shows as before."""
-    fake.details = [task('running', playbook='software-change', phase='shape', linear_issue='GAM-7')]
+    fake.details[TASK] = [task('running', playbook='software-change', phase='shape', linear_issue='GAM-7')]
     code, out, _ = await srt(fake, 'show', 'abcd')
     assert code == 0
     assert '  playbook software-change, phase shape\n  linear issue GAM-7\n' in out
     outputs = []
     for fields in ({'linear_issue': None}, {}):
-        fake.details = [task('running', playbook='software-change', phase='shape', **fields)]
+        fake.details[TASK] = [task('running', playbook='software-change', phase='shape', **fields)]
         code, out, _ = await srt(fake, 'show', 'abcd')
         assert code == 0
         outputs.append(out)
@@ -1181,7 +1401,7 @@ async def test_replay_the_same_decision_exits_0(fake: FakeApi, router: Any, monk
 
     monkeypatch.setattr(replay, 'claude_version', version)
     output = {'action': 'ask_user', 'reason': 'r', 'question': 'Approve?', 'approve_job': str(JOB)}
-    fake.decisions = [stored('test-flow', replay_input(), output)]
+    fake.decisions[TASK] = [stored('test-flow', replay_input(), output)]
     router.decide(output, cost=0.0007)
     code, out, _ = await srt(fake, 'replay', 'abcd', call=stub_call(router))
     assert code == 0
@@ -1216,7 +1436,7 @@ async def test_replay_a_changed_decision_exits_8_with_the_playbooks_and_model_gi
         prose.read_text().replace('- After a `count` job finished:', '- After a `count` job: complete.\n-')
     )
     output = {'action': 'ask_user', 'reason': 'r', 'question': 'Approve?'}
-    fake.decisions = [stored('test-flow', replay_input(), output)]
+    fake.decisions[TASK] = [stored('test-flow', replay_input(), output)]
     router.decide({'action': 'complete', 'reason': 'the new prose', 'summary': 's'})
     code, out, _ = await srt(
         fake, 'replay', 'abcd', '--playbooks', str(books), '--model', 'claude-sonnet-5-5', call=stub_call(router)
@@ -1246,7 +1466,7 @@ async def test_replay_a_fork_of_a_job_without_a_session_fails_guard_2(
         'params': {'question': 'q'},
     }
     data = replay_input(history) | {'playbook': {'name': 'software-change'}}
-    fake.decisions = [stored('software-change', data, output)]
+    fake.decisions[TASK] = [stored('software-change', data, output)]
     router.decide(output)
     code, out, _ = await srt(fake, 'replay', 'abcd', call=stub_call(router))
     assert code == 0
@@ -1269,7 +1489,7 @@ async def test_replay_computes_left_from_the_playbook_and_applies_the_cap(
     data['task'] |= {'cost_usd': 0.25, 'left': {'jobs': 99, 'cost_usd': 99.0, 'per_template': {}}}
     too_long = replay_input() | {'messages': [{'kind': 'reply', 'text': 'x' * 600} for _ in range(300)]}  # cut: above
     shrinks = replay_input() | {'trigger': {'kind': 'reply', 'text': 'x' * 150_000}, 'shrunk': ['an earlier note']}
-    fake.decisions = [stored('test-flow', d, output) for d in (data, too_long, shrinks)]
+    fake.decisions[TASK] = [stored('test-flow', d, output) for d in (data, too_long, shrinks)]
     router.decide(output, output)
     code, out, _ = await srt(fake, 'replay', 'abcd', call=stub_call(router))
     first, third = router.inputs()  # the second never reached the call
@@ -1301,7 +1521,7 @@ async def test_replay_cuts_a_stored_prompt_before_it_shrinks_it(
     prompt_message = {'kind': 'prompt', 'text': 'p' * 13_738}
     whole = replay_input() | {'messages': [prompt_message]}
     above = replay_input() | {'messages': [prompt_message, *({'kind': 'reply', 'text': 'x' * 600} for _ in range(160))]}
-    fake.decisions = [stored('test-flow', d, output) for d in (whole, above)]
+    fake.decisions[TASK] = [stored('test-flow', d, output) for d in (whole, above)]
     before = copy.deepcopy(fake.decisions)
     router.decide(output, output)
     code, _out, _ = await srt(fake, 'replay', 'abcd', call=stub_call(router))
@@ -1336,7 +1556,7 @@ async def test_replay_counts_left_from_the_stints_start(
     stint['task'] |= {'cost_usd': 0.9, 'stint_started_at': '2026-11-13T09:01:00+00:00', 'stint_cost_usd': 0.25}
     whole = replay_input(history)
     whole['task'] |= {'cost_usd': 0.5}
-    fake.decisions = [stored('test-flow', d, output) for d in (stint, whole)]
+    fake.decisions[TASK] = [stored('test-flow', d, output) for d in (stint, whole)]
     router.decide(output, output)
     code, _out, _ = await srt(fake, 'replay', 'abcd', call=stub_call(router))
     first, second = router.inputs()
@@ -1344,6 +1564,63 @@ async def test_replay_counts_left_from_the_stints_start(
     assert len(first['history']) == 3  # the router still sees the whole history
     assert second['task']['left'] == {'jobs': 3, 'cost_usd': 0.5, 'per_template': {}}
     assert code == 0
+
+
+OTHER = UUID('abcd5678-0000-4000-8000-000000000009')  # a second task
+
+
+@pytest.mark.parametrize(
+    ('stop', 'code'),
+    [('a missing playbook', 2), ('a prefix that matches no task', 2), ('a refusal', 1), ('a 503', 3)],
+)
+async def test_replay_that_stops_partway_says_how_far_it_came(
+    fake: FakeApi, router: Any, monkeypatch: pytest.MonkeyPatch, stop: str, code: int
+) -> None:
+    """R12, R4: after a decision was replayed, the error's own exit code, after the line that says how far it came;
+    no Claude Code line."""
+    from shibui_runtime.factory.client import replay
+
+    monkeypatch.setattr(replay, 'claude_version', no_host_version)
+    output = {'action': 'ask_user', 'reason': 'r', 'question': 'Approve?'}
+    fake.tasks.append(task(id=str(OTHER)))
+    fake.decisions[TASK] = [stored('test-flow', replay_input(), output)]
+    fake.decisions[OTHER] = [stored('test-flow', replay_input(), output)]
+    ids = [str(TASK), str(OTHER)]
+    if stop == 'a missing playbook':
+        fake.decisions[TASK].append(stored('no-such-playbook', replay_input(), output))
+    elif stop == 'a prefix that matches no task':
+        ids = [str(TASK), 'ffff']
+    else:
+        fake.refuse['GET', f'/tasks/{OTHER}/decisions'] = (404, 'no such task') if code == 1 else (503, 'down')
+    router.decide(output, cost=0.0007)
+    result, out, err = await srt(fake, 'replay', *ids, call=stub_call(router))
+    assert result == code
+    lines = out.splitlines()
+    assert len(lines) == 2
+    assert lines[0].startswith('task abcd1234 decision 1 (call 1, result 1234abcd): stored ask_user, now ask_user')
+    assert lines[1] == 'stopped after 1 decision(s): 0 changed, the calls cost $0.0007'
+    assert err.startswith('srt: ')
+
+
+async def test_replay_that_stops_after_a_change_keeps_the_errors_code(
+    fake: FakeApi, router: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R12, R4: a change found before the error doesn't make it 8; a replay that stops before any decision says
+    nothing of how far it came."""
+    from shibui_runtime.factory.client import replay
+
+    monkeypatch.setattr(replay, 'claude_version', no_host_version)
+    fake.decisions[TASK] = [stored('test-flow', replay_input(), {'action': 'ask_user', 'reason': 'r', 'question': '?'})]
+    fake.refuse['GET', f'/tasks/{OTHER}/decisions'] = (503, 'down')
+    router.decide({'action': 'complete', 'reason': 'r', 'summary': 's'}, cost=0.0007)
+    code, out, _ = await srt(fake, 'replay', str(TASK), str(OTHER), call=stub_call(router))
+    assert code == 3
+    assert 'now complete: CHANGED' in out
+    assert out.splitlines()[-1] == 'stopped after 1 decision(s): 1 changed, the calls cost $0.0007'
+    fake.decisions[TASK] = [stored('no-such-playbook', replay_input(), {'action': 'fail', 'reason': 'r'})]
+    code, out, err = await srt(fake, 'replay', str(TASK), call=stub_call(router))
+    assert (code, out) == (2, '')
+    assert err.startswith('srt: playbook no-such-playbook: ')
 
 
 def test_replays_call_runs_as_the_orchestrators(tmp_path: Any) -> None:
@@ -1436,7 +1713,7 @@ async def srt_looking_up(
         call=call,
         env=env,
         checkout=checkout,
-        transport=httpx.MockTransport(fake.handler),
+        transport=httpx.MockTransport(fake),
     )
     code = await asyncio.wait_for(command, COMMAND_TIMEOUT_S)
     return code, out.getvalue(), err.getvalue()
@@ -1460,8 +1737,8 @@ async def test_every_request_carries_the_token(
 
     monkeypatch.setattr(replay, 'claude_version', no_host_version)
     docker_env(tmp_path, f'FACTORY_RABBITMQ_PASSWORD=abc\nFACTORY_API_TOKEN={API_TOKEN}\n')
-    fake.streams = [sse(('state', task('done')))] * 3
-    fake.details = [task('done')]
+    fake.events[TASK] = [sse(('state', task('done')))] * 3
+    fake.details[TASK] = [task('done')]
     for argv in [*API_COMMANDS, ('submit', 'runtime', 'hi', '--follow')]:
         code, _, err = await srt_looking_up(fake, *argv, env={}, checkout=tmp_path, call=stub_call(router))
         assert code == 0, (argv, err)
@@ -1517,29 +1794,60 @@ async def test_session_pull_needs_no_token(fake: FakeApi, monkeypatch: pytest.Mo
     assert fake.requests == []
 
 
-def test_srt_tui_looks_for_the_token_before_textual_starts(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Any, capsys: pytest.CaptureFixture[str]
+async def test_srt_tui_looks_for_the_token_before_textual_starts(
+    fake: FakeApi, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
 ) -> None:
-    """A7, R13: `srt tui` without a token exits 2 with R13's message and starts nothing; with one, the TUI gets it."""
-    from shibui_runtime.factory.client import checkout
-    from shibui_runtime.factory.client.tui import app as tui_app
+    """A7, R13, R5: `srt tui` is one of `run`'s commands. Without a token it exits 2 with R13's message and starts
+    nothing; with one, the TUI runs on a client with the token, `--api-url` and `source` `tui` (R7), its history in
+    ~/.srt_history, and exits 0."""
+    from shibui_runtime.factory.client.tui.app import FactoryTui
 
-    started: list[dict[str, Any]] = []
+    started: list[Any] = []
 
-    def run_tui(url: str | None = None, history_file: Any = None, *, token: str) -> int:
-        started.append({'url': url, 'token': token})
-        return 0
+    async def run_async(self: FactoryTui, **kwargs: Any) -> None:
+        started.append(self)
 
-    monkeypatch.setattr(tui_app, 'run_tui', run_tui)
-    monkeypatch.setattr(checkout, 'CHECKOUT', tmp_path)
-    monkeypatch.delenv('FACTORY_API_TOKEN', raising=False)
-    assert cli.main(['tui']) == 2
-    assert capsys.readouterr().err == 'srt: FACTORY_API_TOKEN is neither set nor in docker/.env\n'
-    assert started == []
+    monkeypatch.setattr(FactoryTui, 'run_async', run_async)
+    monkeypatch.setenv('HOME', str(tmp_path))
+    out, err = io.StringIO(), io.StringIO()
+    code = await cli.run(['tui'], out=out, err=err, env={}, checkout=tmp_path)
+    assert (code, err.getvalue(), started) == (2, 'srt: FACTORY_API_TOKEN is neither set nor in docker/.env\n', [])
     docker_env(tmp_path, f'FACTORY_API_TOKEN={API_TOKEN}\n')
-    assert cli.main(['--api-url', 'http://api.test', 'tui']) == 0
-    assert started == [{'url': 'http://api.test', 'token': API_TOKEN}]
-    assert API_TOKEN not in capsys.readouterr().out
+    argv = ['--api-url', 'http://api.test', 'tui']
+    code = await cli.run(argv, out=out, err=err, env={}, checkout=tmp_path, transport=httpx.MockTransport(fake))
+    assert code == 0
+    [app] = started
+    assert (app.api.url, app.api.source) == ('http://api.test', 'tui')
+    assert app.api.http.headers['authorization'] == f'Bearer {API_TOKEN}'
+    assert app.history_file == tmp_path / '.srt_history'
+    assert API_TOKEN not in out.getvalue() + err.getvalue()
+
+
+async def test_srt_tui_quits_with_ctrl_q_and_exits_0(
+    fake: FakeApi, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    """R4, R5: `srt tui` through Textual's own `run_async` (headless here) and its Ctrl+Q binding exits 0."""
+    from textual.pilot import Pilot
+
+    from shibui_runtime.factory.client.tui.app import FactoryTui
+
+    run_async = FactoryTui.run_async
+
+    async def headless(self: FactoryTui, **kwargs: Any) -> None:
+        async def quit_with_ctrl_q(pilot: Pilot[None]) -> None:
+            while not fake.sent('GET', '/queues'):  # the first poll done
+                await pilot.pause(0.01)
+            await pilot.press('ctrl+q')
+
+        await run_async(self, headless=True, size=(200, 60), auto_pilot=quit_with_ctrl_q)
+
+    monkeypatch.setattr(FactoryTui, 'run_async', headless)
+    monkeypatch.setenv('HOME', str(tmp_path))
+    command = cli.run(
+        ['tui'], env={'FACTORY_API_TOKEN': API_TOKEN}, checkout=tmp_path, transport=httpx.MockTransport(fake)
+    )
+    assert await asyncio.wait_for(command, COMMAND_TIMEOUT_S) == 0
+    assert set(fake.authorizations) == {f'Bearer {API_TOKEN}'}
 
 
 @pytest.mark.parametrize('argv', API_COMMANDS, ids=[argv[0] for argv in API_COMMANDS])
@@ -1558,7 +1866,7 @@ async def test_a_401_exits_1_with_r13s_message(
 
 async def test_follow_ends_at_a_401_on_its_first_open(fake: FakeApi) -> None:
     """A7, R13: a 401 at the stream's first open exits 1, with no second connection."""
-    fake.streams = [401, sse(('state', task('done')))]
+    fake.events[TASK] = [401, sse(('state', task('done')))]
     code, _, err = await srt(fake, 'follow', str(TASK))
     assert (code, err) == (1, 'srt: the API refused the token (FACTORY_API_TOKEN)\n')
     assert [path for _, path, _ in fake.requests] == [f'/tasks/{TASK}/events']
@@ -1567,7 +1875,7 @@ async def test_follow_ends_at_a_401_on_its_first_open(fake: FakeApi) -> None:
 async def test_follow_ends_at_a_401_after_its_stream_had_opened(fake: FakeApi) -> None:
     """A7, R13: once the stream had opened, a 401 at its reconnect ends the command with exit 1 and doesn't open it
     again, unlike a drop or a 5xx (R2)."""
-    fake.streams = [
+    fake.events[TASK] = [
         (sse(('state', task()), delta('one', 0)), httpx.ReadError('reset')),  # dropped mid-stream
         503,
         401,
@@ -1585,7 +1893,7 @@ async def test_reply_follow_ends_at_a_401_while_it_waits(fake: FakeApi) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         if request.method == 'GET':
             fake.token = OTHER_TOKEN
-        return fake.handler(request)
+        return fake(request)
 
     out, err = io.StringIO(), io.StringIO()
     api = ApiClient('http://api', token=API_TOKEN, transport=httpx.MockTransport(handler))
@@ -1604,11 +1912,12 @@ async def test_reply_follow_ends_at_a_401_while_it_waits(fake: FakeApi) -> None:
 # --- A8 (M5): D15, a stream that goes silent ---
 
 
-async def follow_on_a_socket(stream: SilentStream) -> tuple[int, str, str]:
-    """`srt follow` on `stream`, served on a socket: httpx's mock transport enforces no timeout."""
+async def follow_on_a_socket(fake: FakeApi, stream: SilentStream) -> tuple[int, str, str]:
+    """`srt follow` on `stream`, served on a socket (httpx's mock transport enforces no timeout), its other requests on
+    the fake API."""
     out, err = io.StringIO(), io.StringIO()
     async with serve(stream) as base:
-        api = ApiClient(base, token=API_TOKEN)
+        api = ApiClient(base, token=API_TOKEN, transport=StreamsOnASocket(fake))
         try:
             command = cli.run(['follow', str(TASK)], api=api, out=out, err=err, reconnect_s=0)
             code = await asyncio.wait_for(command, COMMAND_TIMEOUT_S)
@@ -1617,12 +1926,12 @@ async def follow_on_a_socket(stream: SilentStream) -> tuple[int, str, str]:
     return code, out.getvalue(), err.getvalue()
 
 
-async def test_follow_opens_a_silent_stream_again(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_follow_opens_a_silent_stream_again(fake: FakeApi, monkeypatch: pytest.MonkeyPatch) -> None:
     """A8, D15, R2."""
     # small, with room for the first answer, whose headers the read timeout bounds too (D15)
     monkeypatch.setattr(client_api, 'EVENTS_READ_TIMEOUT_S', 1.0)
-    stream = SilentStream(sse(('state', task())).encode(), sse(('state', task('done', status_seq=5))).encode())
-    code, out, err = await follow_on_a_socket(stream)
+    stream = SilentStream(sse(('state', task())), sse(('state', task('done', status_seq=5))))
+    code, out, err = await follow_on_a_socket(fake, stream)
     assert (code, err) == (0, '')
     assert out.count('[state]') == 2
     disconnected = [line for line in out.splitlines() if line.startswith('[disconnected]')]
@@ -1631,11 +1940,13 @@ async def test_follow_opens_a_silent_stream_again(monkeypatch: pytest.MonkeyPatc
     assert stream.requests == 2
 
 
-async def test_follow_exits_3_when_the_streams_headers_do_not_come(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_follow_exits_3_when_the_streams_headers_do_not_come(
+    fake: FakeApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A8, D15's wait for headers, R2, R4."""
     monkeypatch.setattr(client_api, 'EVENTS_READ_TIMEOUT_S', 0.2)
-    stream = SilentStream(None, sse(('state', task('done'))).encode())
-    code, out, err = await follow_on_a_socket(stream)
+    stream = SilentStream(None, sse(('state', task('done'))))
+    code, out, err = await follow_on_a_socket(fake, stream)
     assert code == 3
     assert err.startswith(f'srt: the stream of task {TASK} dropped: ReadTimeout')
     assert (out, stream.requests) == ('', 1)
@@ -1648,7 +1959,8 @@ async def test_only_the_event_stream_has_d15s_read_timeout() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         seen[request.url.path] = request.extensions['timeout']
         if request.url.path.endswith('/events'):
-            return httpx.Response(200, text=sse(('state', task('done'))), headers={'content-type': 'text/event-stream'})
+            content = sse(('state', task('done')))
+            return httpx.Response(200, content=content, headers={'content-type': 'text/event-stream'})
         return httpx.Response(200, json=[])
 
     api = ApiClient('http://api', token=API_TOKEN, transport=httpx.MockTransport(handler))
@@ -1661,3 +1973,292 @@ async def test_only_the_event_stream_has_d15s_read_timeout() -> None:
         '/tasks': {'connect': 30, 'read': 60, 'write': 30, 'pool': 30},
         f'/tasks/{TASK}/events': {'connect': 30, 'read': 45.0, 'write': 30, 'pool': 30},
     }
+
+
+# --- `srt show` for a task with every part, in parts (clients R2, R5, D13): the TUI's detail pane writes the parts ---
+
+T0 = datetime(2026, 11, 8, 9, 0, tzinfo=UTC)
+SHOWN = UUID('aaaaaaaa-0000-4000-8000-000000000001')  # full_detail's task
+SPEC = '## The task\nCount <n> files.\nUse `srt show <8 hex>`.'
+FIRST = UUID('11111111-0000-4000-8000-000000000011')
+SECOND = UUID('22222222-0000-4000-8000-000000000022')
+SESSION_1 = UUID('33333333-0000-4000-8000-000000000033')
+SESSION_2 = UUID('44444444-0000-4000-8000-000000000044')
+PROMPT = UUID('55555555-0000-4000-8000-000000000055')
+QUESTION = UUID('66666666-0000-4000-8000-000000000066')
+APPROVAL = UUID('77777777-0000-4000-8000-000000000077')
+REPLY = UUID('88888888-0000-4000-8000-000000000088')
+CANCEL = UUID('99999999-0000-4000-8000-000000000099')
+
+
+def at(seconds: int) -> datetime:
+    return T0 + timedelta(seconds=seconds)
+
+
+def iso(seconds: int) -> str:
+    return at(seconds).isoformat().replace('+00:00', 'Z')
+
+
+def full_job(job_id: UUID, **fields: Any) -> dict[str, Any]:
+    values: dict[str, Any] = {
+        'id': job_id,
+        'kind': 'claude',
+        'template': None,
+        'params': {},
+        'state': 'finished',
+        'attempt': 1,
+        'session_id': None,
+        'reported_session_id': None,
+        'resumes_job_id': None,
+        'worker': None,
+        'claude_version': None,
+        'heartbeat_s': 30,
+        'created_at': T0,
+        'published_at': None,
+        'started_at': None,
+        'ended_at': None,
+        'lease_until': None,
+        'last_heartbeat_at': None,
+        'result': None,
+        'failure_reason': None,
+        'failure_detail': None,
+        'cost_usd': None,
+        'num_turns': None,
+        'duration_s': None,
+        'artifact_keys': [],
+        'warnings': [],
+        'second_worker': None,
+    }
+    values.update(fields)
+    return values
+
+
+def full_message(message_id: UUID, kind: str, text: str, seconds: int, **fields: Any) -> dict[str, Any]:
+    values: dict[str, Any] = {
+        'id': message_id,
+        'kind': kind,
+        'text': text,
+        'approved': None,
+        'source': 'tui',
+        'job_id': None,
+        'refused': False,
+        'created_at': at(seconds),
+        'taken_at': None,
+        'approves_job_id': None,
+    }
+    values.update(fields)
+    return values
+
+
+def full_decision(call: int, seconds: int, **fields: Any) -> dict[str, Any]:
+    values: dict[str, Any] = {
+        'id': uuid4(),
+        'trigger': {'kind': 'result'},
+        'call': call,
+        'action': 'start_job',
+        'template': None,
+        'reason': None,
+        'verdict': 'ok',
+        'job_id': None,
+        'message_id': None,
+        'playbook': 'software-change',
+        'model': 'claude-haiku-5-5',
+        'claude_version': '2.1.316',
+        'cost_usd': 0.0008,
+        'duration_s': 2.0,
+        'created_at': at(seconds),
+    }
+    values.update(fields)
+    return values
+
+
+def full_detail() -> dict[str, Any]:
+    """A task with every part `srt show` prints: each header line, a spec, a finished job with a result and a failed
+    one without, a message of each kind (one without text, one refused), and decisions that led to a job, to a
+    question and to nothing."""
+    jobs = [
+        full_job(
+            FIRST,
+            template='shape',
+            params={'round': 1},
+            session_id=SESSION_1,
+            reported_session_id=SESSION_1,
+            worker='worker-1',
+            claude_version='2.1.316',
+            created_at=at(10),
+            started_at=at(11),
+            ended_at=at(70),
+            result={'spec': SPEC, 'summary': 'short'},
+            cost_usd=0.5,
+            num_turns=12,
+            duration_s=59.0,
+            second_worker='worker-2',
+        ),
+        full_job(
+            SECOND,
+            template='implement',
+            state='failed',
+            attempt=2,
+            session_id=SESSION_2,
+            resumes_job_id=FIRST,
+            worker='worker-3',
+            claude_version='2.1.316',
+            created_at=at(130),
+            started_at=at(131),
+            ended_at=at(200),
+            lease_until=at(300),
+            failure_reason='no_structured_output',
+            failure_detail='line one\nline two',
+            cost_usd=0.0081,
+            warnings=['the session was not uploaded'],
+        ),
+    ]
+    messages = [
+        full_message(PROMPT, 'prompt', 'Count the files.\nThen report <n>.', 0, job_id=FIRST),
+        full_message(
+            QUESTION, 'question', 'Approve the spec?\n\n- one\n- two', 80, source='factory', approves_job_id=FIRST
+        ),
+        full_message(APPROVAL, 'approval', '', 120, approved=True, approves_job_id=FIRST, job_id=SECOND),
+        full_message(REPLY, 'reply', 'Use **main**.', 210, source='api', refused=True),
+        full_message(CANCEL, 'cancel', 'too slow', 220),
+    ]
+    decisions = [
+        full_decision(1, 10, template='shape', job_id=FIRST, reason='rule 1: a new task\nstarts with shape'),
+        full_decision(2, 80, action='ask_user', message_id=QUESTION, reason='rule 2: the spec is ready'),
+        full_decision(3, 130, template='implement', job_id=SECOND, cost_usd=None),
+        full_decision(4, 205, action=None, verdict='call: stopped', cost_usd=None),
+    ]
+    return TaskDetail.model_validate(
+        {
+            'id': SHOWN,
+            'repo': 'runtime',
+            'ref': 'master',
+            'playbook': 'software-change',
+            'linear_issue': 'ABC-12',
+            'state': 'waiting',
+            'phase': 'implement',
+            'question': 'Approve the spec?',
+            'cost_usd': 0.5089,
+            'status_seq': 9,
+            'source': 'tui',
+            'created_at': T0,
+            'updated_at': at(220),
+            'ended_at': None,
+            'latest_job': None,
+            'template': None,
+            'spec': SPEC,
+            'workspace': {'commit': 'a' * 40, 'path': 'WORKSPACE_SHARED.md'},
+            'jobs': jobs,
+            'messages': messages,
+            'decisions': decisions,
+        }
+    ).model_dump(mode='json')
+
+
+# `srt show`'s output for full_detail(), as master printed it before the TUI's entries (clients R2): generated once
+# from master's show_lines and read through by hand; the times through clock(), so the zone doesn't matter.
+EXPECTED_SHOW_LINES = [
+    'task aaaaaaaa-0000-4000-8000-000000000001',
+    '  waiting, runtime@master, $0.5089, from tui, created 2026-11-08T09:00:00Z',
+    '  playbook software-change, phase implement',
+    '  linear issue ABC-12',
+    '  workspace rules: shibuihq aaaaaaaaaaaa WORKSPACE_SHARED.md',
+    '  question: Approve the spec?',
+    '  spec:',
+    '    ## The task',
+    '    Count <n> files.',
+    '    Use `srt show <8 hex>`.',
+    f'prompt from tui at {clock(iso(0))} -> job 11111111:',
+    '  Count the files.',
+    '  Then report <n>.',
+    f'decision (call 1) at {clock(iso(10))}: start_job shape -> job 11111111',
+    '  verdict ok, $0.0008',
+    '  reason: rule 1: a new task',
+    '    starts with shape',
+    'job 11111111-0000-4000-8000-000000000011 (shape) attempt 1: finished',
+    '  params {"round": 1}',
+    '  writes session 33333333-0000-4000-8000-000000000033',
+    '  reported session 33333333-0000-4000-8000-000000000033',
+    '  worker worker-1, Claude Code 2.1.316',
+    '  started twice: second worker worker-2',
+    f'  started {clock(iso(11))}, ended {clock(iso(70))}',
+    '  $0.5000, 12 turns, 59 s',
+    '  result:',
+    '    {',
+    '      "spec": "## The task\\nCount <n> files.\\nUse `srt show <8 hex>`.",',
+    '      "summary": "short"',
+    '    }',
+    f'decision (call 2) at {clock(iso(80))}: ask_user -> question',
+    '  verdict ok, $0.0008',
+    '  reason: rule 2: the spec is ready',
+    f'question from factory at {clock(iso(80))} (approves shape job 11111111):',
+    '  Approve the spec?',
+    '  ',
+    '  - one',
+    '  - two',
+    f'approval from tui at {clock(iso(120))} (approves shape job 11111111) -> job 22222222:',
+    f'decision (call 3) at {clock(iso(130))}: start_job implement -> job 22222222',
+    '  verdict ok',
+    'job 22222222-0000-4000-8000-000000000022 (implement) attempt 2: failed',
+    '  writes session 44444444-0000-4000-8000-000000000044',
+    '  reported session - (none)',
+    '  resumes job 11111111-0000-4000-8000-000000000011',
+    '  worker worker-3, Claude Code 2.1.316',
+    f'  started {clock(iso(131))}, ended {clock(iso(200))}, lease {clock(iso(300))}',
+    '  $0.0081',
+    '  failure: no_structured_output',
+    '    line one',
+    '    line two',
+    '  warning: the session was not uploaded',
+    f'decision (call 4) at {clock(iso(205))}: no decision',
+    '  verdict call: stopped',
+    f'reply from api at {clock(iso(210))} (refused):',
+    '  Use **main**.',
+    f'cancel from tui at {clock(iso(220))}:',
+    '  too slow',
+]
+
+
+def show_line(start: str) -> str:
+    """The one line of EXPECTED_SHOW_LINES that starts with `start`."""
+    [line] = [line for line in EXPECTED_SHOW_LINES if line.startswith(start)]
+    return line
+
+
+def test_show_entries_are_srt_shows_lines_in_parts() -> None:
+    """clients R2, R5: `srt show` prints exactly what it printed before the TUI split its timeline into entries; the
+    entries are the header, the spec, then the timeline in its order, and a message entry carries its header line and
+    its raw text."""
+    task = full_detail()
+    assert show_lines(task) == EXPECTED_SHOW_LINES
+    entries = show_entries(task)
+    assert [line for entry in entries for line in entry.lines] == EXPECTED_SHOW_LINES
+    assert [entry.kind for entry in entries] == [
+        'header',
+        'spec',
+        'message',  # the prompt
+        'decision',
+        'job',
+        'decision',
+        'message',  # the question
+        'message',  # the approval
+        'decision',
+        'job',
+        'decision',
+        'message',  # the reply
+        'message',  # the cancel
+    ]
+    spec = EXPECTED_SHOW_LINES.index('  spec:')
+    prompt = EXPECTED_SHOW_LINES.index(show_line('prompt from '))
+    assert entries[0].lines == tuple(EXPECTED_SHOW_LINES[:spec])
+    assert entries[1].lines == tuple(EXPECTED_SHOW_LINES[spec:prompt])
+    messages = [entry for entry in entries if entry.kind == 'message']
+    assert [(entry.header, entry.text) for entry in messages] == [
+        (show_line('prompt from '), 'Count the files.\nThen report <n>.'),
+        (show_line('question from '), 'Approve the spec?\n\n- one\n- two'),
+        (show_line('approval from '), ''),
+        (show_line('reply from '), 'Use **main**.'),
+        (show_line('cancel from '), 'too slow'),
+    ]
+    assert all(entry.lines[0] == entry.header for entry in messages)
+    assert [entry.kind for entry in show_entries({**task, 'spec': None})][:2] == ['header', 'message']

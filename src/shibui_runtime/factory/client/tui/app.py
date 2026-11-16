@@ -5,44 +5,37 @@ replies, approves, rejects and cancels."""
 
 from __future__ import annotations
 
-import asyncio
-import functools
+import contextlib
 import json
 import re
-from collections.abc import Callable
-from collections.abc import Coroutine
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from typing import ClassVar
-from typing import Concatenate
 from typing import Literal
 from uuid import UUID
 
-from pydantic import ValidationError
 from rich.text import Text
 from textual import work
 from textual.app import App
 from textual.app import ComposeResult
 from textual.binding import BindingType
-from textual.timer import Timer
 from textual.widget import Widget
 from textual.widgets import DataTable
 from textual.widgets import RichLog
 from textual.widgets import Static
-from textual.worker import Worker
 
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.api_client import ApiClient
 from shibui_runtime.factory.api_client import ApiError
 from shibui_runtime.factory.api_client import ApiTokenError
-from shibui_runtime.factory.api_client import ApiUnavailableError
-from shibui_runtime.factory.client.follow import EVENTS
 from shibui_runtime.factory.client.follow import RECONNECT_S
-from shibui_runtime.factory.client.follow import Tracker
-from shibui_runtime.factory.client.follow import short
+from shibui_runtime.factory.client.follow import Item
+from shibui_runtime.factory.client.follow import Notice
+from shibui_runtime.factory.client.follow import stream
+from shibui_runtime.factory.client.show import age_str
+from shibui_runtime.factory.client.show import short
 from shibui_runtime.factory.client.tui.format import StreamWriter
-from shibui_runtime.factory.client.tui.format import age_str
 from shibui_runtime.factory.client.tui.format import cost_str
 from shibui_runtime.factory.client.tui.format import icon
 from shibui_runtime.factory.client.tui.format import one_line
@@ -139,28 +132,6 @@ def save_history(path: Path, entries: list[str]) -> None:
         pass
 
 
-type _TuiMethod[**P] = Callable[Concatenate[FactoryTui, P], Coroutine[Any, Any, None]]
-type _Starter[**P] = Callable[Concatenate[FactoryTui, P], Worker[None] | None]
-
-
-def _work[**P](*, group: str, exclusive: bool = False) -> Callable[[_TuiMethod[P]], _Starter[P]]:
-    """clients R6 (D12): Textual's `work`, behind the one check every worker of the TUI passes: once the TUI has begun
-    to quit (`FactoryTui.stop_work`), the method starts no worker and returns None."""
-
-    def decorator(method: _TuiMethod[P]) -> _Starter[P]:
-        starter = work(method, group=group, exclusive=exclusive)
-
-        @functools.wraps(method)
-        def start(self: FactoryTui, *args: P.args, **kwargs: P.kwargs) -> Worker[None] | None:
-            if self._stopping:
-                return None
-            return starter(self, *args, **kwargs)
-
-        return start
-
-    return decorator
-
-
 class FactoryTui(App[None]):
     """clients R5: the task table, the selected task's stream and detail, the queue depths, the input.
 
@@ -230,8 +201,6 @@ class FactoryTui(App[None]):
         self._shown_rows: list[tuple[str, ...]] = []
         self._queues_text = ''
         self._poll_error = ''
-        self._stopping = False  # set by stop_work when the TUI begins to quit (R6, D12)
-        self._poll_timer: Timer | None = None
 
     def compose(self) -> ComposeResult:
         yield DataTable(id='tasks', cursor_type='row')
@@ -250,39 +219,21 @@ class FactoryTui(App[None]):
         self.writer = StreamWriter(_PaneLog(self, '#stream'))
         for line in HELP_LINES:
             self.notice(line)
-        if not self._stopping:
-            self._poll_timer = self.set_interval(self.poll_s, self.poll)
+        self.set_interval(self.poll_s, self.poll)
         self.poll_now()
 
     async def on_unmount(self) -> None:
+        """clients D12: the workers cancelled (Textual's quit did it already), the history saved, the client closed."""
         self.workers.cancel_all()
         save_history(self.history_file, self.input_history)
         await self.api.close()
 
-    def stop_work(self) -> None:
-        """clients R6 (D12): when the TUI begins to quit, its own work stops: the poll timer stopped, every worker of
-        the App cancelled, and from then on no new worker started (`_work`) and no pane written (`_pane`).
-        Idempotent."""
-        self._stopping = True
-        if self._poll_timer is not None:
-            self._poll_timer.stop()
-        self.workers.cancel_all()
-
-    async def _shutdown(self) -> None:
-        """clients D12: the TUI's work stops first, then Textual's shutdown runs. In Textual 8.2.8 (uv.lock pins it)
-        `run` ends the message loop, cancels the App's workers and stops its timers before it calls `_shutdown`, but
-        `run_test` calls `_shutdown` directly, which removes the screens before the workers and the timers stop. The
-        start of `_shutdown` is the one point both pass before the screens go: `exit()` isn't on `run_test`'s path,
-        and the App's `on_unmount` comes after the screens are removed. A test pins the order."""
-        self.stop_work()
-        await super()._shutdown()
-
     def _pane[W: Widget](self, selector: str, kind: type[W]) -> W | None:
-        """A pane to write to, or none once the TUI has begun to quit or stopped running (clients R6): every write of a
-        worker, of the poll's timer and of the stream goes through here. `stop_work` comes first (D12); the check of
-        `is_running` stays as a second line: Textual's `_shutdown` (8.2.8) sets it False before it removes the
-        screens, so a write that comes then finds no pane."""
-        if self._stopping or not self.is_running:
+        """A pane to write to, or none once the TUI has stopped running (clients R6, D12): every write of a worker, of
+        the poll's timer and of the stream goes through here. Textual (8.2.8) sets `is_running` False as its quit
+        begins, and stops the workers and the timers before it removes the screens, so a write that comes late finds no
+        pane."""
+        if not self.is_running:
             return None
         return self.query_one(selector, kind)
 
@@ -293,7 +244,7 @@ class FactoryTui(App[None]):
         await self.refresh_tasks()
         await self.refresh_queues()
 
-    @_work(group='poll', exclusive=True)
+    @work(group='poll', exclusive=True)
     async def poll_now(self) -> None:
         """A poll out of turn: at the start, after a status event and after a command. Exclusive (R6): a newer one
         cancels one still in flight, so an older answer can't overwrite a newer one."""
@@ -376,7 +327,7 @@ class FactoryTui(App[None]):
             self.show_tasks(list(self.task_rows.values()))
         self.load_detail(task_id)
 
-    @_work(group='detail', exclusive=True)
+    @work(group='detail', exclusive=True)
     async def load_detail(self, task_id: UUID) -> None:
         try:
             task = await self.api.task(task_id)
@@ -406,67 +357,51 @@ class FactoryTui(App[None]):
         if detail is not None:
             detail.write(line)
 
-    @_work(group='stream', exclusive=True)
+    @work(group='stream', exclusive=True)
     async def follow(self, task_id: UUID) -> None:
-        """clients R6: the stream as R2's `follow` reads it (follow.follow), not ending at a task's final state: a
-        `state` shows its summary and the detail, the deltas go inline, a gap is named; `overflow`, a dropped stream
-        (D15: a silent one too), one that never opened or an answer of 500 or above opens it again after `reconnect_s`.
-        The API's 404, its 401 (the token, R13), or the selection of another task, ends it, and so does the TUI's
-        shutdown (R6); selecting another task and then this one opens it again. A status event refreshes the detail and
-        the table."""
-        tracker = Tracker()
-        while task_id == self.selected_id and self.is_running:
-            try:
-                async for name, data in self.api.events(task_id):
+        """clients R6: the stream through `follow.stream`, the loop `srt follow` reads (R2), not ending at a task's
+        final state; it opens the stream again after `reconnect_s`, one that never opened too. The API's 404, its 401
+        (the token, R13), the selection of another task, and the TUI's shutdown end it, and so does an exception the
+        loop doesn't name, written as `[error]` (a bug in one stream doesn't end the TUI); selecting another task and
+        then this one opens it again."""
+        items = stream(self.api, task_id, retry_unopened=True, reconnect_s=self.reconnect_s)
+        try:
+            async with contextlib.aclosing(items):
+                async for item in items:
                     if task_id != self.selected_id or not self.is_running:
                         return
-                    if not self._stream_item(task_id, tracker, name, data):
-                        break
-                self._stream_line(task_id, f'[the stream ended] again in {self.reconnect_s:.0f} s')
-            except ApiError as e:  # 404: no such task; asking again won't change that
-                self._stream_line(task_id, f'[refused] {e.status}: {e.detail}')
-                return
-            except ApiTokenError as e:  # R13: the token, found once per run; asking again won't change that either
-                self._stream_line(task_id, f'[refused] {e}')
-                return
-            except ApiUnavailableError as e:  # the connection failed or dropped, or the API answered 500 or above
-                self._stream_line(task_id, f'[disconnected] {e}; again in {self.reconnect_s:.0f} s')
-            except Exception as e:  # e.g. a `state` that isn't JSON: named, and the stream opened again
-                self._stream_line(task_id, f'[error] {e!r}; again in {self.reconnect_s:.0f} s')
-            await asyncio.sleep(self.reconnect_s)
+                    self._stream_item(task_id, item)
+        except ApiError as e:  # 404: no such task; asking again won't change that
+            self._stream_line(task_id, f'[refused] {e.status}: {e.detail}')
+        except ApiTokenError as e:  # R13: the token, found once per run; asking again won't change that either
+            self._stream_line(task_id, f'[refused] {e}')
+        except Exception as e:  # R6: named, and this stream ends
+            self._stream_line(task_id, f'[error] {e!r}')
 
     def _stream_line(self, task_id: UUID, text: str) -> None:
         if task_id == self.selected_id and self.writer is not None:
             self.writer.line(Text(text, style='yellow'))
 
-    def _stream_item(self, task_id: UUID, tracker: Tracker, name: str, data: str) -> bool:
-        """One item of the stream; False at `overflow`, after which the API closes the stream (api R17)."""
+    def _stream_item(self, task_id: UUID, item: Item) -> None:
+        """One item of the stream (R6): a line about the stream; a `state`, its summary and the detail, a `state` that
+        fails in the detail pane named and the stream going on; an event, and for a status event the detail and the
+        table refreshed."""
         writer = self.writer
         assert writer is not None
-        if name == 'state':
-            state = json.loads(data)
-            tracker.state(state)
-            writer.state(state)
-            self.show_detail(state)  # the `state` is the timeline, as GET /tasks/{id} gives it (api R15)
-            return True
-        if name == 'overflow':
-            writer.line(Text('[overflow] the stream fell too far behind and was closed', style='yellow'))
-            return False
-        try:
-            event = EVENTS.validate_json(data)
-        except ValidationError:
-            writer.line(Text(f'[invalid event] {name}: {data[:200]}', style='red'))
-            return True
-        new, gap = tracker.check(event)
-        if gap:
-            writer.line(Text(f'[gap] {gap}', style='yellow'))
-        if new:
-            writer.event(event)
-            if isinstance(event, c.JobStatus | c.TaskStatus):
+        if isinstance(item, Notice):
+            writer.notice(item)
+        elif isinstance(item, dict):
+            writer.state(item)
+            try:
+                self.show_detail(item)  # the `state` is the timeline, as GET /tasks/{id} gives it (api R15)
+            except Exception as e:
+                writer.line(Text(f'[error] {e!r}', style='yellow'))
+        else:
+            writer.event(item)
+            if isinstance(item, c.JobStatus | c.TaskStatus):
                 writer.flush()
                 self.load_detail(task_id)
                 self.poll_now()
-        return True
 
     # -- The input (clients R7) --
 
@@ -478,11 +413,9 @@ class FactoryTui(App[None]):
         event.text_area.cmd_history_index = len(self.input_history)
         self.run_command(parse_input(line))
 
-    @_work(group='command')
+    @work(group='command')
     async def run_command(self, command: Command) -> None:
         """A line of input, sent with `source` `tui` (the ApiClient's); the API's refusals show in the detail pane."""
-        if command.kind == 'empty':
-            return
         if command.kind == 'help':
             for line in HELP_LINES:
                 self.notice(line)
@@ -551,11 +484,9 @@ def _reason(error: Exception) -> str:
     return str(error) or repr(error)
 
 
-def run_tui(url: str | None = None, history_file: Path | None = None, *, token: str) -> int:
-    """`srt tui` (clients R5): the TUI on the API at `url` (default FACTORY_API_URL), with `source` `tui` (R7) and the
-    API's token, which `srt` found before Textual started (R13, D14); the history in ~/.srt_history unless
-    `history_file` is given. 0 when Christian quits."""
-    api = ApiClient(url, token=token, source='tui')
-    app = FactoryTui(api, history_file=history_file or Path.home() / HISTORY_FILE_NAME)
-    app.run()
+async def run_tui(api: ApiClient) -> int:
+    """`srt tui` (clients R5), from `srt`'s `run`: the TUI on `api`, which `srt` built with `source` `tui` (R7) and the
+    API's token, found before Textual started (R13, D14); the history in ~/.srt_history. 0 when Christian quits."""
+    app = FactoryTui(api, history_file=Path.home() / HISTORY_FILE_NAME)
+    await app.run_async()
     return app.return_code or 0

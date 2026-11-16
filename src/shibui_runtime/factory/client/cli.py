@@ -1,13 +1,13 @@
 """`srt`, the factory's command line (docs/specs/clients.md R1 to R4): an HTTP and SSE client of the API.
 
-    srt tasks [--state <state>]...
+    srt tasks [--state <state>]... [--limit <n>]
     srt show <id>
     srt submit [<repo> <prompt>] [--playbook <name>] [--template <file>] [--ref <ref>] [--follow]
     srt follow <id> [--forever]
     srt reply <id> <text> [--follow]          (`-` reads the text from stdin)
     srt approve <id> [<text>] | srt reject <id> [<text>] | srt cancel <id> [<reason>]
     srt queues
-    srt session pull <session id> <repo>
+    srt session pull <session id> <repo> [--bucket <bucket>] [--profile <profile>] [--region <region>]
     srt tui
     srt replay <id>... [--playbooks <dir>] [--model <model>]
 
@@ -34,8 +34,6 @@ import time
 from collections.abc import Awaitable
 from collections.abc import Callable
 from collections.abc import Mapping
-from datetime import UTC
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 from typing import TextIO
@@ -53,14 +51,16 @@ from shibui_runtime.factory.client.checkout import CHECKOUT
 from shibui_runtime.factory.client.checkout import NoTokenError
 from shibui_runtime.factory.client.checkout import api_token
 from shibui_runtime.factory.client.follow import RECONNECT_S
+from shibui_runtime.factory.client.follow import STATES
 from shibui_runtime.factory.client.follow import Printer
 from shibui_runtime.factory.client.follow import follow
-from shibui_runtime.factory.client.follow import short
-from shibui_runtime.factory.client.follow import show_lines
 from shibui_runtime.factory.client.replay import Call
 from shibui_runtime.factory.client.replay import ReplayError
 from shibui_runtime.factory.client.replay import replay
 from shibui_runtime.factory.client.replay import router_call
+from shibui_runtime.factory.client.show import age_str
+from shibui_runtime.factory.client.show import short
+from shibui_runtime.factory.client.show import show_lines
 from shibui_runtime.factory.router.call import MODEL
 
 EXIT_OK = 0
@@ -74,7 +74,6 @@ REPLY_WAIT_S = 180.0  # R2 (M3): `reply --follow` waits up to 180 s for its mess
 TEMPLATE_PLAYBOOK = 'job'  # clients D10: `--template` means the playbook that runs a task's job template
 AWS_PROFILE = 'richter'  # clients D2: the host's profile, not the workers' identity
 WORK_ROOT = '/home/richter/work/shibui'
-STATES = ('running', 'waiting', 'done', 'failed', 'cancelled')
 
 
 class UsageError(Exception):
@@ -87,17 +86,6 @@ class PullError(Exception):
     def __init__(self, code: int, message: str) -> None:
         super().__init__(message)
         self.code = code
-
-
-def age(created_at: str) -> str:
-    seconds = (datetime.now(UTC) - datetime.fromisoformat(created_at)).total_seconds()
-    if seconds < 60:
-        return f'{seconds:.0f}s ago'
-    if seconds < 3600:
-        return f'{seconds / 60:.0f}m ago'
-    if seconds < 86400:
-        return f'{seconds / 3600:.0f}h ago'
-    return f'{seconds / 86400:.0f}d ago'
 
 
 class Cli:
@@ -130,7 +118,7 @@ class Cli:
 
     async def tasks(self, args: argparse.Namespace) -> int:
         for task in await self.api.tasks(states=args.state, limit=args.limit):
-            line = f'{short(task["id"])}  {task["state"]:<9}  {task["repo"]:<10}  {age(task["created_at"]):>8}  '
+            line = f'{short(task["id"])}  {task["state"]:<9}  {task["repo"]:<10}  {age_str(task["created_at"]):>8}  '
             line += f'${task["cost_usd"]:.4f}'
             if task['state'] == 'waiting' and task.get('question'):
                 line += f'  {task["question"]}'
@@ -243,6 +231,12 @@ class Cli:
                 f'{queue["consumers"]} consumer(s)'
             )
         return EXIT_OK
+
+    async def tui(self, args: argparse.Namespace) -> int:
+        """R5: the TUI on this client, until Christian quits (0). Textual is imported only here."""
+        from shibui_runtime.factory.client.tui.app import run_tui
+
+        return await run_tui(self.api)
 
     async def replay(self, args: argparse.Namespace) -> int:
         """R12: the stored decisions made again on the host with a checkout's playbooks; writes nothing."""
@@ -385,8 +379,9 @@ async def run(
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> int:
     """`srt`'s commands. Without `api`, a command that calls the API builds its client with the token found once,
-    before any request, from `env` (default the process's) or else `checkout`'s `docker/.env` (default the package's
-    checkout), D14, R13: without either, exit 2; `transport` is httpx's, for the tests."""
+    before any request (for `srt tui`, before Textual starts), from `env` (default the process's) or else
+    `checkout`'s `docker/.env` (default the package's checkout), D14, R13: without either, exit 2; the TUI's client
+    sends `source` `tui` (R7); `transport` is httpx's, for the tests."""
     try:
         args = parser().parse_args(argv)
     except SystemExit as e:
@@ -398,7 +393,8 @@ async def run(
         except NoTokenError as e:
             err.write(f'srt: {e}\n')
             return EXIT_USAGE
-        client = ApiClient(args.api_url, token=token, transport=transport)
+        source = 'tui' if args.command == 'tui' else 'api'
+        client = ApiClient(args.api_url, token=token, source=source, transport=transport)
     cli = Cli(client, out, stdin, sleep, reconnect_s, call)
     commands: dict[str, Callable[[argparse.Namespace], Awaitable[int]]] = {
         'tasks': cli.tasks,
@@ -411,6 +407,7 @@ async def run(
         'cancel': cli.cancel,
         'queues': cli.queues,
         'session': cli.session_pull,
+        'tui': cli.tui,
         'replay': cli.replay,
     }
     try:
@@ -439,20 +436,8 @@ async def run(
 
 
 def main(argv: list[str] | None = None) -> int:
-    argv = sys.argv[1:] if argv is None else argv
-    try:
-        args = parser().parse_args(argv)
-    except SystemExit as e:
-        return EXIT_OK if e.code == 0 else EXIT_USAGE
-    if args.command == 'tui':  # R5; R13: the token found before Textual starts; Textual is imported only here
-        try:
-            token = api_token()
-        except NoTokenError as e:
-            sys.stderr.write(f'srt: {e}\n')
-            return EXIT_USAGE
-        from shibui_runtime.factory.client.tui.app import run_tui
-
-        return run_tui(args.api_url, token=token)
+    """The console script: `run` on the arguments; 130 when Ctrl-C stops it (R4), which inside `srt tui` Textual takes
+    as a key."""
     with contextlib.suppress(KeyboardInterrupt):
-        return asyncio.run(run(argv))
+        return asyncio.run(run(sys.argv[1:] if argv is None else argv))
     return 130

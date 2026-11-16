@@ -4,6 +4,7 @@ transport) with Textual's test pilot, offline."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import io
 import json
 import re
@@ -38,10 +39,9 @@ from shibui_runtime.factory.api_models import JobView
 from shibui_runtime.factory.api_models import MessageView
 from shibui_runtime.factory.api_models import TaskDetail
 from shibui_runtime.factory.api_models import TaskSummary
-from shibui_runtime.factory.client.follow import Tracker
-from shibui_runtime.factory.client.follow import clock
-from shibui_runtime.factory.client.follow import show_entries
-from shibui_runtime.factory.client.follow import show_lines
+from shibui_runtime.factory.client.show import age_str
+from shibui_runtime.factory.client.show import clock
+from shibui_runtime.factory.client.show import show_entries
 from shibui_runtime.factory.client.tui import app as tui_app
 from shibui_runtime.factory.client.tui.app import HELP_LINES
 from shibui_runtime.factory.client.tui.app import Command
@@ -51,18 +51,29 @@ from shibui_runtime.factory.client.tui.app import parse_input
 from shibui_runtime.factory.client.tui.app import run_tui
 from shibui_runtime.factory.client.tui.app import save_history
 from shibui_runtime.factory.client.tui.format import STATUS_ICONS
+from shibui_runtime.factory.client.tui.format import PaneMarkdown
 from shibui_runtime.factory.client.tui.format import StreamWriter
-from shibui_runtime.factory.client.tui.format import age_str
 from shibui_runtime.factory.client.tui.format import icon
-from shibui_runtime.factory.client.tui.format import markdown
 from shibui_runtime.factory.client.tui.format import one_line
 from shibui_runtime.factory.client.tui.format import queues_str
 from shibui_runtime.factory.client.tui.format import write_detail
 from shibui_runtime.factory.client.tui.format import write_result
 from shibui_runtime.factory.client.tui.widgets import HistoryTextArea
+from tests.factory_client_api import CREATED
+from tests.factory_client_api import FakeApi
+from tests.factory_client_api import Script
+from tests.factory_client_api import StreamsOnASocket
+from tests.factory_client_api import sse
 from tests.factory_http import API_TOKEN
 from tests.factory_http import SilentStream
 from tests.factory_http import serve
+from tests.test_factory_srt import EXPECTED_SHOW_LINES
+from tests.test_factory_srt import REPLY
+from tests.test_factory_srt import SPEC
+from tests.test_factory_srt import every_item
+from tests.test_factory_srt import full_detail
+from tests.test_factory_srt import full_message
+from tests.test_factory_srt import job as every_item_job
 
 NOW = datetime.now(UTC)
 A = UUID('aaaaaaaa-0000-4000-8000-000000000001')
@@ -197,69 +208,24 @@ def task_status(seq: int, state: str, question: str | None = None) -> tuple[str,
     return event(c.TaskStatus(task_id=A, seq=seq, sent_at=NOW, state=state, question=question))  # type: ignore[arg-type]
 
 
-def sse(*items: tuple[str, str]) -> bytes:
-    """A `text/event-stream` body, with a keep-alive comment first (api R18)."""
-    return (': keep-alive\n\n' + ''.join(f'event: {name}\ndata: {data}\n\n' for name, data in items)).encode()
+@pytest.fixture
+def fake(fake_api: FakeApi) -> FakeApi:
+    """The shared fake API (its teardown checks every write's body), with the TUI's queues."""
+    fake_api.queues = QUEUES
+    return fake_api
 
 
-class FakeApi:
-    """The API on httpx's mock transport: GET /tasks, /tasks/{id}, /tasks/{id}/events and /queues, and the commands,
-    each recorded; `refuse` answers a (method, path) with an error, `down` fails every connection. As the API does
-    (api R24), it answers 401 to a request without `Authorization: Bearer <token>`, so every test shows that the TUI
-    sends it (clients R13)."""
-
-    def __init__(
-        self,
-        tasks: list[dict[str, Any]] | None = None,
-        details: dict[UUID, dict[str, Any]] | None = None,
-        events: dict[UUID, bytes] | None = None,
-    ) -> None:
-        self.tasks = tasks or []
-        self.details = details or {}
-        self.events = events or {}
-        self.requests: list[httpx.Request] = []
-        self.refuse: dict[tuple[str, str], tuple[int, str]] = {}
-        self.down = False
-        self.created = UUID('eeeeeeee-0000-4000-8000-000000000005')
-        self.token = API_TOKEN
-
-    def __call__(self, request: httpx.Request) -> httpx.Response:
-        self.requests.append(request)
-        if self.down:
-            raise httpx.ConnectError('connection refused', request=request)
-        if request.headers.get('authorization') != f'Bearer {self.token}':  # api R24
-            return httpx.Response(
-                401, json={'detail': 'the API asks for its token'}, headers={'WWW-Authenticate': 'Bearer'}
-            )
-        method, path = request.method, request.url.path
-        if (method, path) in self.refuse:
-            status, reason = self.refuse[method, path]
-            return httpx.Response(status, json={'detail': reason})
-        if path == '/tasks':
-            if method == 'POST':
-                return httpx.Response(201, json={'id': str(self.created)})
-            return httpx.Response(200, json=self.tasks)
-        if path == '/queues':
-            return httpx.Response(200, json=QUEUES)
-        match = re.fullmatch(r'/tasks/([0-9a-f-]{36})(?:/(\w+))?', path)
-        assert match, path
-        task_id, sub = UUID(match.group(1)), match.group(2)
-        if sub is None:
-            if task_id not in self.details:
-                return httpx.Response(404, json={'detail': 'no such task'})
-            return httpx.Response(200, json=self.details[task_id])
-        if sub == 'events':
-            if task_id not in self.events:
-                return httpx.Response(404, json={'detail': 'no such task'})
-            return httpx.Response(200, headers={'content-type': 'text/event-stream'}, content=self.events[task_id])
-        return httpx.Response(202, json={'id': str(uuid4())})
-
-    def sent(self, method: str, path: str) -> list[Any]:
-        return [
-            json.loads(r.content) if r.content else None
-            for r in self.requests
-            if r.method == method and r.url.path == path
-        ]
+def given(
+    fake: FakeApi,
+    tasks: list[dict[str, Any]] | None = None,
+    details: dict[UUID, Any] | None = None,
+    events: dict[UUID, Script | list[Script]] | None = None,
+) -> FakeApi:
+    """The fake API with these answers: GET /tasks, GET /tasks/{id} and the event streams, by task ID."""
+    fake.tasks = tasks or []
+    fake.details.update(details or {})
+    fake.events.update(events or {})
+    return fake
 
 
 @pytest.fixture(autouse=True)
@@ -278,6 +244,18 @@ def make_app(
     # poll_s: by default the timer doesn't fire in a test; the first poll runs at the start
     api = api_client(fake)
     return FactoryTui(api, history_file=tmp_path / 'history', poll_s=poll_s, reconnect_s=reconnect_s, streams=streams)
+
+
+@contextlib.asynccontextmanager
+async def running(app: FactoryTui, size: tuple[int, int] = (200, 60)) -> AsyncIterator[Pilot[None]]:
+    """`app.run_test`, its workers cancelled before it leaves (clients D12): `run_test` calls Textual's `_shutdown`
+    directly, which removes the screens before the workers stop, where `run_async` stops them first."""
+    async with app.run_test(size=size) as pilot:
+        try:
+            yield pilot
+        finally:
+            app.workers.cancel_all()
+            await pilot.pause()
 
 
 def log_text(app: App[Any], selector: str) -> str:
@@ -393,8 +371,8 @@ def test_write_result_writes_each_top_level_field() -> None:
             'empty': [],
         },
     )
-    assert isinstance(log.lines[1], Markdown)
-    assert log.lines[1].markup == 'It is in `worker/job.py`.\n\n- one  \n- two'  # D13: a hard break
+    assert isinstance(log.lines[1], PaneMarkdown)  # D13
+    assert log.lines[1].markup == 'It is in `worker/job.py`.\n\n- one\n- two'
     assert [str(item) for item in log.lines if not isinstance(item, Markdown)] == [
         'answer:',
         'branch: agent/task-xyz',
@@ -414,7 +392,7 @@ def test_write_result_a_long_one_line_string_is_markdown() -> None:
     log = LogStub()
     write_result(log, {'answer': 'word ' * 30})
     assert str(log.lines[0]) == 'answer:'
-    assert isinstance(log.lines[1], Markdown)
+    assert isinstance(log.lines[1], PaneMarkdown)
 
 
 def test_write_result_empty_or_not_an_object() -> None:
@@ -432,7 +410,7 @@ def test_write_detail_is_the_timeline_then_the_results_fields() -> None:
     assert f'job {JOB} (answer) attempt 1: finished' in text
     assert 'prompt from tui at' in text
     [header] = [i for i, item in enumerate(log.lines) if str(item).startswith('prompt from tui at')]
-    assert isinstance(log.lines[header + 1], Markdown)  # D13: the prompt as Markdown, not an indented line
+    assert isinstance(log.lines[header + 1], PaneMarkdown)  # D13: the prompt as Markdown, not an indented line
     assert log.lines[header + 1].markup == 'What does the worker do?'
     assert '  What does the worker do?' not in [str(item) for item in log.lines if isinstance(item, Text)]
     assert '"answer"' not in text  # not as show_lines' JSON
@@ -440,331 +418,6 @@ def test_write_detail_is_the_timeline_then_the_results_fields() -> None:
 
 
 # --- format: the timeline's entries, the detail pane's Markdown and rules (clients R2, R5, D13) ---
-
-T0 = datetime(2026, 11, 8, 9, 0, tzinfo=UTC)
-SPEC = '## The task\nCount <n> files.\nUse `srt show <8 hex>`.'
-FIRST = UUID('11111111-0000-4000-8000-000000000011')
-SECOND = UUID('22222222-0000-4000-8000-000000000022')
-SESSION_1 = UUID('33333333-0000-4000-8000-000000000033')
-SESSION_2 = UUID('44444444-0000-4000-8000-000000000044')
-PROMPT = UUID('55555555-0000-4000-8000-000000000055')
-QUESTION = UUID('66666666-0000-4000-8000-000000000066')
-APPROVAL = UUID('77777777-0000-4000-8000-000000000077')
-REPLY = UUID('88888888-0000-4000-8000-000000000088')
-CANCEL = UUID('99999999-0000-4000-8000-000000000099')
-
-
-def at(seconds: int) -> datetime:
-    return T0 + timedelta(seconds=seconds)
-
-
-def iso(seconds: int) -> str:
-    return at(seconds).isoformat().replace('+00:00', 'Z')
-
-
-def full_job(job_id: UUID, **fields: Any) -> dict[str, Any]:
-    values: dict[str, Any] = {
-        'id': job_id,
-        'kind': 'claude',
-        'template': None,
-        'params': {},
-        'state': 'finished',
-        'attempt': 1,
-        'session_id': None,
-        'reported_session_id': None,
-        'resumes_job_id': None,
-        'worker': None,
-        'claude_version': None,
-        'heartbeat_s': 30,
-        'created_at': T0,
-        'published_at': None,
-        'started_at': None,
-        'ended_at': None,
-        'lease_until': None,
-        'last_heartbeat_at': None,
-        'result': None,
-        'failure_reason': None,
-        'failure_detail': None,
-        'cost_usd': None,
-        'num_turns': None,
-        'duration_s': None,
-        'artifact_keys': [],
-        'warnings': [],
-        'second_worker': None,
-    }
-    values.update(fields)
-    return values
-
-
-def full_message(message_id: UUID, kind: str, text: str, seconds: int, **fields: Any) -> dict[str, Any]:
-    values: dict[str, Any] = {
-        'id': message_id,
-        'kind': kind,
-        'text': text,
-        'approved': None,
-        'source': 'tui',
-        'job_id': None,
-        'refused': False,
-        'created_at': at(seconds),
-        'taken_at': None,
-        'approves_job_id': None,
-    }
-    values.update(fields)
-    return values
-
-
-def full_decision(call: int, seconds: int, **fields: Any) -> dict[str, Any]:
-    values: dict[str, Any] = {
-        'id': uuid4(),
-        'trigger': {'kind': 'result'},
-        'call': call,
-        'action': 'start_job',
-        'template': None,
-        'reason': None,
-        'verdict': 'ok',
-        'job_id': None,
-        'message_id': None,
-        'playbook': 'software-change',
-        'model': 'claude-haiku-5-5',
-        'claude_version': '2.1.316',
-        'cost_usd': 0.0008,
-        'duration_s': 2.0,
-        'created_at': at(seconds),
-    }
-    values.update(fields)
-    return values
-
-
-def full_detail() -> dict[str, Any]:
-    """A task with every part `srt show` prints: each header line, a spec, a finished job with a result and a failed
-    one without, a message of each kind (one without text, one refused), and decisions that led to a job, to a
-    question and to nothing."""
-    jobs = [
-        full_job(
-            FIRST,
-            template='shape',
-            params={'round': 1},
-            session_id=SESSION_1,
-            reported_session_id=SESSION_1,
-            worker='worker-1',
-            claude_version='2.1.316',
-            created_at=at(10),
-            started_at=at(11),
-            ended_at=at(70),
-            result={'spec': SPEC, 'summary': 'short'},
-            cost_usd=0.5,
-            num_turns=12,
-            duration_s=59.0,
-            second_worker='worker-2',
-        ),
-        full_job(
-            SECOND,
-            template='implement',
-            state='failed',
-            attempt=2,
-            session_id=SESSION_2,
-            resumes_job_id=FIRST,
-            worker='worker-3',
-            claude_version='2.1.316',
-            created_at=at(130),
-            started_at=at(131),
-            ended_at=at(200),
-            lease_until=at(300),
-            failure_reason='no_structured_output',
-            failure_detail='line one\nline two',
-            cost_usd=0.0081,
-            warnings=['the session was not uploaded'],
-        ),
-    ]
-    messages = [
-        full_message(PROMPT, 'prompt', 'Count the files.\nThen report <n>.', 0, job_id=FIRST),
-        full_message(
-            QUESTION, 'question', 'Approve the spec?\n\n- one\n- two', 80, source='factory', approves_job_id=FIRST
-        ),
-        full_message(APPROVAL, 'approval', '', 120, approved=True, approves_job_id=FIRST, job_id=SECOND),
-        full_message(REPLY, 'reply', 'Use **main**.', 210, source='api', refused=True),
-        full_message(CANCEL, 'cancel', 'too slow', 220),
-    ]
-    decisions = [
-        full_decision(1, 10, template='shape', job_id=FIRST, reason='rule 1: a new task\nstarts with shape'),
-        full_decision(2, 80, action='ask_user', message_id=QUESTION, reason='rule 2: the spec is ready'),
-        full_decision(3, 130, template='implement', job_id=SECOND, cost_usd=None),
-        full_decision(4, 205, action=None, verdict='call: stopped', cost_usd=None),
-    ]
-    return TaskDetail.model_validate(
-        {
-            'id': A,
-            'repo': 'runtime',
-            'ref': 'master',
-            'playbook': 'software-change',
-            'linear_issue': 'ABC-12',
-            'state': 'waiting',
-            'phase': 'implement',
-            'question': 'Approve the spec?',
-            'cost_usd': 0.5089,
-            'status_seq': 9,
-            'source': 'tui',
-            'created_at': T0,
-            'updated_at': at(220),
-            'ended_at': None,
-            'latest_job': None,
-            'template': None,
-            'spec': SPEC,
-            'workspace': {'commit': 'a' * 40, 'path': 'WORKSPACE_SHARED.md'},
-            'jobs': jobs,
-            'messages': messages,
-            'decisions': decisions,
-        }
-    ).model_dump(mode='json')
-
-
-# `srt show`'s output for full_detail(), as master printed it before the TUI's entries (clients R2): generated once
-# from master's show_lines and read through by hand; the times through clock(), so the zone doesn't matter.
-EXPECTED_SHOW_LINES = [
-    'task aaaaaaaa-0000-4000-8000-000000000001',
-    '  waiting, runtime@master, $0.5089, from tui, created 2026-11-08T09:00:00Z',
-    '  playbook software-change, phase implement',
-    '  linear issue ABC-12',
-    '  workspace rules: shibuihq aaaaaaaaaaaa WORKSPACE_SHARED.md',
-    '  question: Approve the spec?',
-    '  spec:',
-    '    ## The task',
-    '    Count <n> files.',
-    '    Use `srt show <8 hex>`.',
-    f'prompt from tui at {clock(iso(0))} -> job 11111111:',
-    '  Count the files.',
-    '  Then report <n>.',
-    f'decision (call 1) at {clock(iso(10))}: start_job shape -> job 11111111',
-    '  verdict ok, $0.0008',
-    '  reason: rule 1: a new task',
-    '    starts with shape',
-    'job 11111111-0000-4000-8000-000000000011 (shape) attempt 1: finished',
-    '  params {"round": 1}',
-    '  writes session 33333333-0000-4000-8000-000000000033',
-    '  reported session 33333333-0000-4000-8000-000000000033',
-    '  worker worker-1, Claude Code 2.1.316',
-    '  started twice: second worker worker-2',
-    f'  started {clock(iso(11))}, ended {clock(iso(70))}',
-    '  $0.5000, 12 turns, 59 s',
-    '  result:',
-    '    {',
-    '      "spec": "## The task\\nCount <n> files.\\nUse `srt show <8 hex>`.",',
-    '      "summary": "short"',
-    '    }',
-    f'decision (call 2) at {clock(iso(80))}: ask_user -> question',
-    '  verdict ok, $0.0008',
-    '  reason: rule 2: the spec is ready',
-    f'question from factory at {clock(iso(80))} (approves shape job 11111111):',
-    '  Approve the spec?',
-    '  ',
-    '  - one',
-    '  - two',
-    f'approval from tui at {clock(iso(120))} (approves shape job 11111111) -> job 22222222:',
-    f'decision (call 3) at {clock(iso(130))}: start_job implement -> job 22222222',
-    '  verdict ok',
-    'job 22222222-0000-4000-8000-000000000022 (implement) attempt 2: failed',
-    '  writes session 44444444-0000-4000-8000-000000000044',
-    '  reported session - (none)',
-    '  resumes job 11111111-0000-4000-8000-000000000011',
-    '  worker worker-3, Claude Code 2.1.316',
-    f'  started {clock(iso(131))}, ended {clock(iso(200))}, lease {clock(iso(300))}',
-    '  $0.0081',
-    '  failure: no_structured_output',
-    '    line one',
-    '    line two',
-    '  warning: the session was not uploaded',
-    f'decision (call 4) at {clock(iso(205))}: no decision',
-    '  verdict call: stopped',
-    f'reply from api at {clock(iso(210))} (refused):',
-    '  Use **main**.',
-    f'cancel from tui at {clock(iso(220))}:',
-    '  too slow',
-]
-
-
-def test_show_entries_are_srt_shows_lines_in_parts() -> None:
-    """clients R2, R5: `srt show` prints exactly what it printed before the TUI split its timeline into entries; the
-    entries are the header, the spec, then the timeline in its order, and a message entry carries its header line and
-    its raw text."""
-    task = full_detail()
-    assert show_lines(task) == EXPECTED_SHOW_LINES
-    entries = show_entries(task)
-    assert [line for entry in entries for line in entry.lines] == EXPECTED_SHOW_LINES
-    assert [entry.kind for entry in entries] == [
-        'header',
-        'spec',
-        'message',  # the prompt
-        'decision',
-        'job',
-        'decision',
-        'message',  # the question
-        'message',  # the approval
-        'decision',
-        'job',
-        'decision',
-        'message',  # the reply
-        'message',  # the cancel
-    ]
-    assert entries[0].lines == tuple(EXPECTED_SHOW_LINES[:6])
-    assert entries[1].lines == tuple(EXPECTED_SHOW_LINES[6:10])
-    messages = [entry for entry in entries if entry.kind == 'message']
-    assert [(entry.header, entry.text) for entry in messages] == [
-        (EXPECTED_SHOW_LINES[10], 'Count the files.\nThen report <n>.'),
-        (EXPECTED_SHOW_LINES[33], 'Approve the spec?\n\n- one\n- two'),
-        (EXPECTED_SHOW_LINES[38], ''),
-        (EXPECTED_SHOW_LINES[54], 'Use **main**.'),
-        (EXPECTED_SHOW_LINES[56], 'too slow'),
-    ]
-    assert all(entry.lines[0] == entry.header for entry in messages)
-    assert [entry.kind for entry in show_entries({**task, 'spec': None})][:2] == ['header', 'message']
-
-
-def test_markdown_makes_line_breaks_hard_and_escapes_angle_brackets_outside_code() -> None:
-    """D13 (plain text, angle brackets, one helper): outside fenced code a line before a non-blank line ends with two
-    spaces and `<` is escaped, but in code spans; a fence opens at three or more backticks or tildes after the leading
-    spaces (not a backtick line with a backtick in its info string) and closes at a line of only its character, at
-    least as many; one never closed runs to the end."""
-    text = '\n'.join(
-        [
-            'First <name>',
-            'second `a <b>` and ``x ` <y>`` and <c>',
-            '',
-            '```python',
-            'x = a <b',
-            '',
-            '```',
-            '~~~~',
-            '<y>',
-            '~~~',
-            '~~~~~',
-            '``` not `a` fence <z>',
-            'after',
-            '',
-            '  ```',
-            '  <w>',
-            'end <v>',
-        ]
-    )
-    assert markdown(text).markup.split('\n') == [
-        'First \\<name>  ',
-        'second `a <b>` and ``x ` <y>`` and \\<c>',
-        '',
-        '```python',
-        'x = a <b',
-        '',
-        '```',
-        '~~~~',
-        '<y>',
-        '~~~',  # shorter than the fence: inside it still
-        '~~~~~',
-        '``` not `a` fence \\<z>  ',
-        'after',
-        '',
-        '  ```',
-        '  <w>',
-        'end <v>',
-    ]
-    assert markdown('').markup == ''
 
 
 def rendered(renderable: Any) -> list[str]:
@@ -830,7 +483,7 @@ def test_text_renders_as_markdown_blocks(route: str) -> None:
 
 @pytest.mark.parametrize('route', ['message', 'result'])
 def test_text_renders_as_markdown_angle_brackets_in_prose(route: str) -> None:
-    """D13 (angle brackets): Rich drops inline HTML, so `<` in prose is escaped and shows as written."""
+    """D13, A6: parsed with HTML off, `<name>` and `task <8 hex>` in prose show as written."""
     assert [line for line in rendered(written_markdown(route, ANGLE_BRACKETS)) if line] == [
         'Look at task <8 hex>.',
         'Then rename <name>.',
@@ -839,82 +492,18 @@ def test_text_renders_as_markdown_angle_brackets_in_prose(route: str) -> None:
 
 @pytest.mark.parametrize('route', ['message', 'result'])
 def test_text_renders_as_markdown_code_keeps_angle_brackets(route: str) -> None:
-    """D13 (angle brackets): in a code span and in fenced code `<` is left as it is, and shows without a backslash."""
+    """D13, A6: in a code span and in fenced code `<` shows as written, without a backslash."""
     lines = rendered(written_markdown(route, CODE_KEEPS_BRACKETS))
     assert 'Run srt show <8 hex> first.' in lines
     assert '<x>' in [line.strip() for line in lines]
     assert '\\' not in '\n'.join(lines)
 
 
-def test_markdown_keeps_escapes_and_a_backslash_that_ends_a_line() -> None:
-    """D13 (plain text, angle brackets, one helper): a backslash escapes the next character as CommonMark reads it. A
-    `<` the author escaped stays `\\<`, since `\\\\<` would show a backslash and drop the tag as HTML, and an escaped
-    backslash before `<` doesn't escape it. An escaped backtick opens no code span, so the `<` after it is escaped and
-    shows; a backslash in a code span escapes nothing, so the backtick after it closes the span. A backslash that ends
-    a line, a shell command's continuation, shows and the line still breaks: it gets three trailing spaces, as on its
-    own it would be CommonMark's hard break and vanish, and an escape would show as a second backslash in a code span
-    that goes on to the next line; an escaped backslash gets the two spaces alone. Outside a code span a run of three
-    shows two, one per escaped pair; in a code span that goes on to the next line every backslash shows, then the
-    spaces (four after an odd run)."""
-    text = '\n'.join(
-        [
-            'a \\<b> c and \\\\<d> e',
-            'x `a\\` <g>',
-            'docker run \\',
-            '  --rm x',
-            'line two\\\\',
-            'three \\\\\\',
-            'end',
-            '',
-            'x \\`<f>` y',  # a paragraph of its own: its lone backtick would pair with one on a next line
-            '',
-            'run `docker run \\',
-            '--rm x` now',
-            '',
-            'run `x \\\\\\',
-            'b` y',
-        ]
-    )
-    assert markdown(text).markup.split('\n') == [
-        'a \\<b> c and \\\\\\<d> e  ',
-        'x `a\\` \\<g>  ',
-        'docker run \\   ',
-        '  --rm x  ',
-        'line two\\\\  ',
-        'three \\\\\\   ',
-        'end',
-        '',
-        'x \\`\\<f>` y',
-        '',
-        'run `docker run \\   ',
-        '--rm x` now',
-        '',
-        'run `x \\\\\\   ',
-        'b` y',
-    ]
-    # D13: the blank lines kept, so a lost paragraph break fails
-    assert rendered(markdown(text)) == [
-        'a <b> c and \\<d> e',
-        'x a\\ <g>',
-        'docker run \\',
-        '--rm x',
-        'line two\\',
-        'three \\\\',
-        'end',
-        '',
-        'x `<f>` y',
-        '',
-        'run docker run \\    --rm x now',  # code spans across the lines: every backslash, then four spaces
-        '',
-        'run x \\\\\\    b y',
-    ]
-
-
-def test_markdown_keeps_the_code_blocks_rich_parses_as_they_are() -> None:
-    """D13 (plain text, angle brackets, one helper): the lines of fenced and indented code blocks as Rich's parser
-    finds them are kept as they are: a fence in a blockquote, one in a nested list item, an indented code block (whose
-    ``` line opens no fence, so the prose after it keeps its escapes and hard breaks), and a fence after a line that
-    starts with `<div>` (an HTML block before the escape, which would hide the fence)."""
+def test_markdown_renders_code_blocks_and_keeps_brackets() -> None:
+    """D13, A6: code blocks render as they are: a fence in a blockquote, one in a nested list item, an indented code
+    block (whose ``` line opens no fence, so the prose after it stays prose, its lines kept), and a fence after a
+    `<div>` line, which with HTML off is prose, not an HTML block that would hide the fence; `<a>` and `<div>` keep
+    their brackets."""
     text = '\n'.join(
         [
             '> ```',
@@ -941,31 +530,7 @@ def test_markdown_keeps_the_code_blocks_rich_parses_as_they_are() -> None:
             '```',
         ]
     )
-    assert markdown(text).markup.split('\n') == [
-        '> ```',
-        '> <x>',
-        '> ```',
-        '',
-        '- a  ',
-        '  - b',
-        '',
-        '    ```',
-        '    <y>  ',
-        '    ```',
-        '',
-        'para',
-        '',
-        '        ```',
-        '    <z>',
-        '',
-        'prose \\<a>  ',
-        'more  ',
-        '\\<div>  ',
-        '```',
-        '<w>',
-        '```',
-    ]
-    lines = rendered(markdown(text))
+    lines = rendered(PaneMarkdown(text))
     assert '\\' not in '\n'.join(lines)
     assert [line for line in lines if '<' in line or '`' in line] == [
         '▌  <x>',
@@ -990,14 +555,14 @@ def message_headers() -> list[str]:
 
 
 def test_write_detail_writes_each_messages_text_as_markdown() -> None:
-    """R5, D13: each message's text right after its header line, as the Markdown of `markdown`."""
+    """R5, D13: each message's text right after its header line, as PaneMarkdown."""
     log = detail_log()
     texts = [str(item) for item in log.lines]
     for entry in show_entries(full_detail()):
         if entry.kind == 'message' and entry.text:
             after = log.lines[texts.index(entry.header) + 1]
-            assert isinstance(after, Markdown)
-            assert after.markup == markdown(entry.text).markup
+            assert isinstance(after, PaneMarkdown)
+            assert after.markup == entry.text
     assert 'Count the files.' not in '\n'.join(str(item) for item in log.lines if isinstance(item, Text))
 
 
@@ -1011,8 +576,8 @@ def test_write_detail_leaves_out_the_spec_under_the_header() -> None:
     assert not any(line in text for line in SPEC.splitlines() for text in texts)
     result = [str(item) for item in log.lines].index('result of job 11111111 attempt 1:')
     assert str(log.lines[result + 1]) == 'spec:'
-    assert isinstance(log.lines[result + 2], Markdown)
-    assert log.lines[result + 2].markup == markdown(SPEC).markup
+    assert isinstance(log.lines[result + 2], PaneMarkdown)
+    assert log.lines[result + 2].markup == SPEC
 
 
 def test_write_detail_rules_come_before_each_message_and_result_only() -> None:
@@ -1241,16 +806,17 @@ async def test_history_text_area_with_no_history() -> None:
 # --- The app: the table and the footer (clients R5, R6, D4) ---
 
 
-async def test_the_table_from_a_get_tasks_answer(tmp_path: Path) -> None:
-    fake = FakeApi(
+async def test_the_table_from_a_get_tasks_answer(tmp_path: Path, fake: FakeApi) -> None:
+    given(
+        fake,
         [
             summary(A, 'waiting', question='Which branch:\nmain or dev?'),
             summary(B, 'running', age=timedelta(seconds=10)),
             summary(C, 'done', age=timedelta(hours=2)),
-        ]
+        ],
     )
     app = make_app(fake, tmp_path)
-    async with app.run_test(size=(200, 50)) as pilot:
+    async with running(app, (200, 50)) as pilot:
         await until(pilot, lambda: app.query_one('#tasks', DataTable).row_count == 3)
         waiting = ['  <--', 'aaaaaaaa', 'runtime', 'question', 'answer', 'waiting', '5m ago', '$0.0123']
         assert rows(app) == [  # R5 (M3): the playbook and the phase
@@ -1260,13 +826,13 @@ async def test_the_table_from_a_get_tasks_answer(tmp_path: Path) -> None:
         ]
         await until(pilot, lambda: 'jobs.default' in str(app.query_one('#queue-depths', Static).content))
         assert str(app.query_one('#queue-depths', Static).content) == queues_str(QUEUES)
-        assert dict(fake.requests[0].url.params) == {'limit': '50'}
+        assert fake.requests[0][1] == '/tasks?limit=50'
         assert log_text(app, '#detail').splitlines()[0] == HELP_LINES[0]  # the welcome is /help's text
 
 
-async def test_the_table_keeps_the_cursor_on_its_task(tmp_path: Path) -> None:
-    app = make_app(FakeApi([summary(A), summary(B)]), tmp_path)
-    async with app.run_test(size=(200, 50)) as pilot:
+async def test_the_table_keeps_the_cursor_on_its_task(tmp_path: Path, fake: FakeApi) -> None:
+    app = make_app(given(fake, [summary(A), summary(B)]), tmp_path)
+    async with running(app, (200, 50)) as pilot:
         await until(pilot, lambda: app.query_one('#tasks', DataTable).row_count == 2)
         table = app.query_one('#tasks', DataTable)
         table.move_cursor(row=1)
@@ -1275,9 +841,9 @@ async def test_the_table_keeps_the_cursor_on_its_task(tmp_path: Path) -> None:
         assert [row[1] for row in rows(app)] == ['cccccccc', 'aaaaaaaa', 'bbbbbbbb']
 
 
-async def test_a_poll_out_of_turn_cancels_an_older_one_still_in_flight(tmp_path: Path) -> None:
+async def test_a_poll_out_of_turn_cancels_an_older_one_still_in_flight(tmp_path: Path, fake: FakeApi) -> None:
     """R6."""
-    fake = FakeApi([summary(A)])
+    given(fake, [summary(A)])
     late = asyncio.Event()
     held: list[httpx.Request] = []
 
@@ -1290,7 +856,7 @@ async def test_a_poll_out_of_turn_cancels_an_older_one_still_in_flight(tmp_path:
 
     api = ApiClient('http://api.test', token=API_TOKEN, source='tui', transport=httpx.MockTransport(handler))
     app = FactoryTui(api, history_file=tmp_path / 'history', poll_s=3600, streams=False)
-    async with app.run_test(size=(200, 50)) as pilot:
+    async with running(app, (200, 50)) as pilot:
         await until(pilot, lambda: bool(held))
         fake.tasks = [summary(B)]
         app.poll_now()
@@ -1300,11 +866,10 @@ async def test_a_poll_out_of_turn_cancels_an_older_one_still_in_flight(tmp_path:
         assert [row[1] for row in rows(app)] == ['bbbbbbbb']
 
 
-async def test_an_api_that_does_not_answer_shows_in_the_footer(tmp_path: Path) -> None:
-    fake = FakeApi()
+async def test_an_api_that_does_not_answer_shows_in_the_footer(tmp_path: Path, fake: FakeApi) -> None:
     fake.down = True
     app = make_app(fake, tmp_path)
-    async with app.run_test(size=(200, 50)) as pilot:
+    async with running(app, (200, 50)) as pilot:
         await until(pilot, lambda: 'GET /queues' in str(app.query_one('#queue-depths', Static).content))
         footer = str(app.query_one('#queue-depths', Static).content)
         assert footer.startswith('GET /tasks: the API at http://api.test does not answer')
@@ -1318,13 +883,14 @@ async def test_an_api_that_does_not_answer_shows_in_the_footer(tmp_path: Path) -
 # --- The app: the selected task's detail and stream (clients R5, R6) ---
 
 
-async def test_selecting_a_row_shows_the_detail(tmp_path: Path) -> None:
-    fake = FakeApi(
+async def test_selecting_a_row_shows_the_detail(tmp_path: Path, fake: FakeApi) -> None:
+    given(
+        fake,
         [summary(A), summary(B)],
         details={A: detail(A, 'done', jobs=[job_view('finished', {'answer': 'It runs **one** job.\n\nThen exits.'})])},
     )
     app = make_app(fake, tmp_path)
-    async with app.run_test(size=(200, 60)) as pilot:
+    async with running(app) as pilot:
         await until(pilot, lambda: app.query_one('#tasks', DataTable).row_count == 2)
         app.query_one('#tasks', DataTable).focus()
         await pilot.press('enter')
@@ -1339,12 +905,12 @@ async def test_selecting_a_row_shows_the_detail(tmp_path: Path) -> None:
         assert fake.sent('GET', f'/tasks/{A}') == [None]
 
 
-async def test_the_detail_panes_rule_spans_the_pane(tmp_path: Path) -> None:
+async def test_the_detail_panes_rule_spans_the_pane(tmp_path: Path, fake: FakeApi) -> None:
     """R5, D13: the rule before a message spans the pane's width, not RichLog's 78-column `min_width`, at which it
     would draw a Rule that it measures 1 column wide."""
-    fake = FakeApi([summary(A)], details={A: detail(A, 'done', jobs=[])})
+    given(fake, [summary(A)], details={A: detail(A, 'done', jobs=[])})
     app = make_app(fake, tmp_path)
-    async with app.run_test(size=(200, 60)) as pilot:
+    async with running(app) as pilot:
         app.select_task(A)
         await until(pilot, lambda: 'What does the worker do?' in log_text(app, '#detail'))
         pane = app.query_one('#detail', RichLog)
@@ -1353,7 +919,7 @@ async def test_the_detail_panes_rule_spans_the_pane(tmp_path: Path) -> None:
         assert [strip.text for strip in pane.lines if strip.text and set(strip.text) == {'─'}] == ['─' * width]
 
 
-async def test_the_stream_of_the_selected_task(tmp_path: Path) -> None:
+async def test_the_stream_of_the_selected_task(tmp_path: Path, fake: FakeApi) -> None:
     before = sse(
         ('state', json.dumps(detail(A))),
         event(c.ThinkingDelta(task_id=A, job_id=JOB, attempt=1, seq=0, sent_at=NOW, text='Let me ')),
@@ -1375,9 +941,9 @@ async def test_the_stream_of_the_selected_task(tmp_path: Path) -> None:
         yield after
 
     final = detail(A, 'done', jobs=[job_view('finished', {'answer': 'Forty-two.'})])
-    fake = FakeApi([summary(A)], details={A: detail(A)}, events={A: body()})  # type: ignore[dict-item]
+    given(fake, [summary(A)], details={A: detail(A)}, events={A: body})
     app = make_app(fake, tmp_path, streams=True)
-    async with app.run_test(size=(200, 60)) as pilot:
+    async with running(app) as pilot:
         app.select_task(A)
         await until(pilot, lambda: fake.sent('GET', f'/tasks/{A}') and '[state]' in log_text(app, '#stream'))
         await pilot.pause(0.05)
@@ -1399,33 +965,97 @@ async def test_the_stream_of_the_selected_task(tmp_path: Path) -> None:
         await until(pilot, lambda: 'answer: Forty-two.' in log_text(app, '#detail'))
 
 
-async def test_a_gap_is_named_and_overflow_reopens_the_stream(tmp_path: Path) -> None:
-    first = sse(
-        ('state', json.dumps(detail(A))),
-        text_delta(0, 'a'),
-        text_delta(3, 'b'),
-        job_status(5, 'running'),
-        ('overflow', '{"reason": "10000 events behind"}'),
-        text_delta(4, 'not shown'),
+async def test_the_stream_pane_writes_every_kind_of_item(
+    tmp_path: Path, fake: FakeApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R6, A3: the stream pane's lines and their styles, exactly, for every kind of item a stream brings (srt's
+    `every_item`, which `srt follow` prints)."""
+    written: list[tuple[str, str]] = []
+    write = RichLog.write
+
+    def spy(self: RichLog, content: Any, *args: Any, **kwargs: Any) -> RichLog:
+        if self.id == 'stream':
+            written.append((str(content), str(content.style)))
+        return write(self, content, *args, **kwargs)
+
+    monkeypatch.setattr(RichLog, 'write', spy)
+    app = make_app(
+        given(fake, [summary(A)], {A: detail(A)}, {A: every_item(A)}), tmp_path, streams=True, reconnect_s=0.01
     )
-    fake = FakeApi([summary(A)], details={A: detail(A)}, events={A: first})
-    app = make_app(fake, tmp_path, streams=True, reconnect_s=0.01)
-    async with app.run_test(size=(200, 60)) as pilot:
+    async with running(app) as pilot:
         app.select_task(A)
-        await until(pilot, lambda: len(fake.sent('GET', f'/tasks/{A}/events')) >= 2)
-        await until(pilot, lambda: log_text(app, '#stream').count('[state]') >= 2)
-        text = log_text(app, '#stream')
-        assert '[gap] 2 event(s) of job dddddddd attempt 1 missed' in text
-        assert '[gap] 2 status event(s) of task aaaaaaaa missed' in text
-        assert '[overflow] the stream fell too far behind and was closed' in text
-        assert 'not shown' not in text
-        assert '[the stream ended] again in 0 s' in text
+        await until(pilot, lambda: any(text.startswith('[task_status #4]') for text, _ in written))
+    lease = clock(every_item_job()['lease_until'])
+    assert written == [
+        ('[state] task aaaaaaaa running (runtime@master), $0.0123, next status #2', 'bold'),
+        (f'  job 1234abcd attempt 1 running, worker w1, lease until {lease}', 'bold'),
+        ('[thinking] Let me look.', 'dim'),
+        ('[text] Found it', ''),
+        ('[tool_use #3] Read {"file": "a"}', 'magenta'),
+        ('[tool_result #4] Read 1\tx\\n2\ty', 'dim'),
+        ('[result_delta] {"answer": "x"}', 'cyan'),
+        ('[gap] 1 status event(s) of task aaaaaaaa missed', 'yellow'),
+        ('[job_status #3] job 1234abcd attempt 1: finished', 'bold blue'),
+        ('[gap] 2 event(s) of job 1234abcd attempt 1 missed', 'yellow'),
+        ('[text] after a gap', ''),
+        ('[invalid event] text: not an event', 'red'),
+        ('[overflow] the stream fell too far behind and was closed', 'yellow'),
+        ('[the stream ended] again in 0 s', 'yellow'),
+        ('[state] task aaaaaaaa running (runtime@master), $0.0123, next status #4', 'bold'),
+        ('[text] again', ''),
+        (f"[disconnected] the stream of task {A} dropped: ReadError('reset'); again in 0 s", 'yellow'),
+        ("[error] JSONDecodeError('Expecting value: line 1 column 1 (char 0)'); again in 0 s", 'yellow'),
+        ("[error] KeyError('state'); again in 0 s", 'yellow'),
+        ('[state] task aaaaaaaa running (runtime@master), $0.0123, next status #4', 'bold'),
+        ('[task_status #4] waiting: Which branch?', 'bold green'),
+    ]
 
 
-async def test_a_dropped_stream_is_opened_again(tmp_path: Path) -> None:
-    fake = FakeApi([summary(A)], details={A: detail(A)}, events={A: sse(('state', json.dumps(detail(A))))})
+async def test_a_state_the_detail_pane_fails_on_is_named_and_the_stream_goes_on(tmp_path: Path, fake: FakeApi) -> None:
+    """R6: a `state` that passes the loop's check (follow.checked_state) but fails in the detail pane is named in
+    the stream pane, and the stream goes on: the connection's next event is written, and nothing opens it again."""
+    without_source = json.dumps({k: v for k, v in detail(A).items() if k != 'source'})
+    given(fake, [summary(A)], {A: detail(A)}, {A: sse(('state', without_source), text_delta(0, 'after it'))})
+    app = make_app(fake, tmp_path, streams=True)
+    async with running(app) as pilot:
+        app.select_task(A)
+        await until(pilot, lambda: '[the stream ended]' in log_text(app, '#stream'))
+        lines = log_text(app, '#stream').splitlines()
+    assert lines[lines.index("[error] KeyError('source')") + 1] == '[text] after it'
+    assert lines[0].startswith('[state] task aaaaaaaa running')
+    assert len(fake.sent('GET', f'/tasks/{A}/events')) == 1
+
+
+async def test_another_exception_ends_the_stream_and_the_tui_goes_on(tmp_path: Path, fake: FakeApi) -> None:
+    """R6: an exception the loop doesn't name is written as `[error] <repr>` and ends that stream, not the TUI;
+    selecting another task and then this one opens it again."""
+    given(
+        fake,
+        [summary(A), summary(B)],
+        {A: detail(A), B: detail(B)},
+        {A: (sse(('state', json.dumps(detail(A)))), RuntimeError('boom')), B: sse(('state', json.dumps(detail(B))))},
+    )
     app = make_app(fake, tmp_path, streams=True, reconnect_s=0.01)
-    async with app.run_test(size=(200, 60)) as pilot:
+    async with running(app) as pilot:
+        app.select_task(A)
+        await until(pilot, lambda: "[error] RuntimeError('boom')" in log_text(app, '#stream'))
+        await until(pilot, lambda: not [w for w in app.workers if w.group == 'stream' and w.is_running])
+        await pilot.pause(0.05)
+        assert app.is_running
+        assert log_text(app, '#stream').splitlines()[-1] == "[error] RuntimeError('boom')"
+        assert len(fake.sent('GET', f'/tasks/{A}/events')) == 1
+        app.select_task(B)
+        await until(pilot, lambda: '[state] task bbbbbbbb' in log_text(app, '#stream'))
+        app.select_task(A)
+        await until(pilot, lambda: len(fake.sent('GET', f'/tasks/{A}/events')) == 2)
+        await until(pilot, lambda: "[error] RuntimeError('boom')" in log_text(app, '#stream'))
+
+
+async def test_a_dropped_stream_is_opened_again(tmp_path: Path, fake: FakeApi) -> None:
+    """R6: one that never opened too."""
+    given(fake, [summary(A)], details={A: detail(A)}, events={A: sse(('state', json.dumps(detail(A))))})
+    app = make_app(fake, tmp_path, streams=True, reconnect_s=0.01)
+    async with running(app) as pilot:
         fake.down = True
         app.select_task(A)
         await until(pilot, lambda: '[disconnected]' in log_text(app, '#stream'))
@@ -1434,32 +1064,16 @@ async def test_a_dropped_stream_is_opened_again(tmp_path: Path) -> None:
         await until(pilot, lambda: '[state] task aaaaaaaa' in log_text(app, '#stream'))
 
 
-class StreamsOnASocket(httpx.AsyncBaseTransport):
-    """The event streams to a served app's socket, every other request to the fake API on httpx's mock transport."""
-
-    def __init__(self, fake: FakeApi) -> None:
-        self.socket = httpx.AsyncHTTPTransport()
-        self.mock = httpx.MockTransport(fake)
-
-    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith('/events'):
-            return await self.socket.handle_async_request(request)
-        return await self.mock.handle_async_request(request)
-
-    async def aclose(self) -> None:
-        await self.socket.aclose()
-
-
-async def test_a_silent_stream_is_opened_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_silent_stream_is_opened_again(tmp_path: Path, fake: FakeApi, monkeypatch: pytest.MonkeyPatch) -> None:
     """A8, D15, R6, on a socket: httpx's mock transport enforces no timeout."""
     # small, with room for the first answer, whose headers the read timeout bounds too (D15)
     monkeypatch.setattr(client_api, 'EVENTS_READ_TIMEOUT_S', 1.0)
-    fake = FakeApi([summary(A)], details={A: detail(A)})
+    given(fake, [summary(A)], details={A: detail(A)})
     stream = SilentStream(sse(('state', json.dumps(detail(A)))), sse(('state', json.dumps(detail(A, 'done')))))
     async with serve(stream) as base:
         api = ApiClient(base, token=API_TOKEN, source='tui', transport=StreamsOnASocket(fake))
         app = FactoryTui(api, history_file=tmp_path / 'history', poll_s=3600, reconnect_s=0.01, streams=True)
-        async with app.run_test(size=(200, 60)) as pilot:
+        async with running(app) as pilot:
             app.select_task(A)
             await until(pilot, lambda: '[state] task aaaaaaaa done' in log_text(app, '#stream'))
             text = log_text(app, '#stream')
@@ -1468,19 +1082,10 @@ async def test_a_silent_stream_is_opened_again(tmp_path: Path, monkeypatch: pyte
     assert first < dropped < text.index('[state] task aaaaaaaa done')
 
 
-async def test_a_broken_state_is_named_and_the_stream_opened_again(tmp_path: Path) -> None:
-    fake = FakeApi([summary(A)], details={A: detail(A)}, events={A: sse(('state', 'not json'))})
+async def test_a_stream_the_api_refuses_ends(tmp_path: Path, fake: FakeApi) -> None:
+    given(fake, [summary(A)])
     app = make_app(fake, tmp_path, streams=True, reconnect_s=0.01)
-    async with app.run_test(size=(200, 60)) as pilot:
-        app.select_task(A)
-        await until(pilot, lambda: len(fake.sent('GET', f'/tasks/{A}/events')) >= 2)
-        assert '[error] JSONDecodeError' in log_text(app, '#stream')
-
-
-async def test_a_stream_the_api_refuses_ends(tmp_path: Path) -> None:
-    fake = FakeApi([summary(A)])
-    app = make_app(fake, tmp_path, streams=True, reconnect_s=0.01)
-    async with app.run_test(size=(200, 60)) as pilot:
+    async with running(app) as pilot:
         app.select_task(A)
         await until(pilot, lambda: '[refused] 404: no such task' in log_text(app, '#stream'))
         await until(pilot, lambda: not [w for w in app.workers if w.group == 'stream' and w.is_running])
@@ -1488,14 +1093,15 @@ async def test_a_stream_the_api_refuses_ends(tmp_path: Path) -> None:
         assert f'GET /tasks/{A}: 404: no such task' in log_text(app, '#detail')
 
 
-async def test_selecting_another_task_closes_the_first_stream(tmp_path: Path) -> None:
-    fake = FakeApi(
+async def test_selecting_another_task_closes_the_first_stream(tmp_path: Path, fake: FakeApi) -> None:
+    given(
+        fake,
         [summary(A), summary(B)],
         details={A: detail(A), B: detail(B)},
         events={A: sse(('state', json.dumps(detail(A)))), B: sse(('state', json.dumps(detail(B))))},
     )
     app = make_app(fake, tmp_path, streams=True)
-    async with app.run_test(size=(200, 60)) as pilot:
+    async with running(app) as pilot:
         app.select_task(A)
         await until(pilot, lambda: '[the stream ended]' in log_text(app, '#stream'))
         first = [w for w in app.workers if w.group == 'stream']
@@ -1505,17 +1111,17 @@ async def test_selecting_another_task_closes_the_first_stream(tmp_path: Path) ->
         assert all(w.is_cancelled for w in first)
 
 
-async def test_nothing_writes_to_a_pane_once_the_tui_has_stopped(tmp_path: Path) -> None:
+async def test_nothing_writes_to_a_pane_once_the_tui_has_stopped(tmp_path: Path, fake: FakeApi) -> None:
     """R6: once the TUI shuts down, a worker or the poll that is still going writes to no pane. Textual removes the
     screens before it cancels the App's workers and stops its timer, so a `state` from a reopened stream, a detail
     that loads, a notice, the table's and the footer's polls all come after the panes are gone; none raises."""
-    fake = FakeApi([summary(A)], details={A: detail(A)})
+    given(fake, [summary(A)], details={A: detail(A)})
     app = make_app(fake, tmp_path)
-    async with app.run_test(size=(200, 60)) as pilot:
+    async with running(app) as pilot:
         app.select_task(A)
         await until(pilot, lambda: f'task {A}' in log_text(app, '#detail'))
     assert not app.is_running
-    app._stream_item(A, Tracker(), 'state', json.dumps(detail(A)))
+    app._stream_item(A, detail(A))
     app.show_detail(detail(A))
     app.notice('after the end')
     app.show_tasks([summary(B)])
@@ -1523,103 +1129,69 @@ async def test_nothing_writes_to_a_pane_once_the_tui_has_stopped(tmp_path: Path)
     await app.refresh_queues()
 
 
-def footer(app: FactoryTui) -> str:
-    return str(app.query_one('#queue-depths', Static).content)
+PANES = {'stream', 'detail', 'tasks', 'queue-depths'}
 
 
-async def test_the_stop_stops_the_poll_timer_and_cancels_the_workers(tmp_path: Path) -> None:
-    """R6 (D12): `stop_work` stops the poll's timer and cancels every worker of the App, a stream held open among them;
-    called twice, it does no more."""
-    gate = asyncio.Event()
+async def test_the_tui_quits_through_textuals_own_path(
+    tmp_path: Path, fake: FakeApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D12, R6: Textual's production path (`run_async`, which `App.run` and `srt tui` take) stops the TUI's work as it
+    quits, with a stream held open and the poll's timer running: `run_async` returns without an exception, no worker
+    of the app runs afterwards, no poll reaches the API after the quit but one already in flight, and nothing is
+    written to a pane once `is_running` went False."""
+    written: list[bool] = []  # `is_running` at each write to a pane
 
-    async def body() -> AsyncIterator[bytes]:
+    def spying(original: Any) -> Any:
+        def spy(self: Any, *args: Any, **kwargs: Any) -> Any:
+            if self.id in PANES:
+                written.append(app.is_running)
+            return original(self, *args, **kwargs)
+
+        return spy
+
+    for widget, name in ((RichLog, 'write'), (Static, 'update'), (DataTable, 'add_row')):
+        monkeypatch.setattr(widget, name, spying(getattr(widget, name)))
+
+    async def held_open() -> AsyncIterator[bytes]:
         yield sse(('state', json.dumps(detail(A))))
-        await gate.wait()  # the stream stays open
+        await asyncio.Event().wait()
 
-    fake = FakeApi([summary(A)], details={A: detail(A)}, events={A: body()})  # type: ignore[dict-item]
-    app = make_app(fake, tmp_path, streams=True, poll_s=0.05)
-    async with app.run_test(size=(200, 60)) as pilot:
+    app = make_app(given(fake, [summary(A)], {A: detail(A)}, {A: held_open}), tmp_path, streams=True, poll_s=0.05)
+    polls_at_the_quit: list[int] = []
+
+    async def quit_after_the_stream_and_three_polls(pilot: Pilot[None]) -> None:
         app.select_task(A)
         await until(pilot, lambda: '[state]' in log_text(app, '#stream'))
         await until(pilot, lambda: len(fake.sent('GET', '/tasks')) >= 3)  # the start's poll, then the timer's
-        running = [w for w in app.workers if w.is_running]
-        assert 'stream' in {w.group for w in running}
-        app.stop_work()
-        app.stop_work()
-        polls = len(fake.sent('GET', '/tasks'))
-        await pilot.pause(0.3)  # six of the timer's intervals
-        assert len(fake.sent('GET', '/tasks')) == polls
-        assert all(w.is_cancelled for w in running)
-        gate.set()
+        assert [w.group for w in app.workers if w.is_running and w.group == 'stream'] == ['stream']
+        polls_at_the_quit.append(len(fake.sent('GET', '/tasks')))
+        app.exit()
+
+    result = await asyncio.wait_for(
+        app.run_async(headless=True, size=(200, 60), auto_pilot=quit_after_the_stream_and_three_polls), 10
+    )
+    assert result is None
+    assert not [w for w in app.workers if w.is_running]
+    assert len(fake.sent('GET', '/tasks')) <= polls_at_the_quit[0] + 1  # one poll may have been in flight
+    requests = len(fake.requests)
+    await asyncio.sleep(0.3)  # six of the timer's intervals
+    assert len(fake.requests) == requests
+    assert written
+    assert all(written)
 
 
-async def test_nothing_starts_a_worker_or_writes_once_the_tui_stops(tmp_path: Path) -> None:
-    """R6 (D12): once the TUI has begun to quit, a status event from the stream, the return of a command whose API
-    call finishes after the quit (a submit, which selects its task; a reply, which loads the detail and polls) and a
-    selection start no worker and write to no pane: inside `run_test` after the stop, and after `run_test` has shut
-    the app down. A command's return runs as a worker the cancel missed would run it (`__wrapped__`, the method
-    behind `_work`); a command started anew starts nothing."""
-    fake = FakeApi([summary(A)], details={A: detail(A)})
-    app = make_app(fake, tmp_path, streams=True)
-    command_body = FactoryTui.run_command.__wrapped__
-
-    async def after_the_stop() -> None:
-        before = set(app.workers)
-        tracker = Tracker()
-        for name, data in (job_status(1, 'running'), task_status(2, 'waiting', 'Approve?')):
-            assert app._stream_item(A, tracker, name, data)
-        await command_body(app, Command('submit', 'Fail cleanly.', 'runtime'))
-        assert app.selected_id == fake.created
-        await command_body(app, Command('reply', 'Is it truncated?'))
-        app.select_task(B)
-        assert app.run_command(Command('help')) is None
-        assert app.poll_now() is None
-        assert [w for w in app.workers if w not in before] == []
-
-    async with app.run_test(size=(200, 60)) as pilot:
-        await until(pilot, lambda: bool(rows(app)) and bool(footer(app)))
-        app.stop_work()
-        panes = (log_text(app, '#stream'), log_text(app, '#detail'), rows(app), footer(app))
-        await after_the_stop()
-        await pilot.pause(0.05)
-        assert (log_text(app, '#stream'), log_text(app, '#detail'), rows(app), footer(app)) == panes
-    assert not app.is_running
-    app.api = api_client(fake)  # on_unmount closed the first, so the commands' calls reach the API again
-    await after_the_stop()
-    await app.api.close()
-    submit = {'repo': 'runtime', 'prompt': 'Fail cleanly.', 'source': 'tui'}
-    assert fake.sent('POST', '/tasks') == [submit, submit]  # the commands' calls went out, in both rounds
-    assert len(fake.sent('POST', f'/tasks/{fake.created}/messages')) == 2
-
-
-async def test_the_shutdown_stops_the_work_before_the_screens_go(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """D12: `run_test` calls `_shutdown` directly, which removes the screens before Textual cancels the workers and
-    stops the timers (8.2.8); the TUI's override stops its work first, once, while the app runs and its panes are
-    there. This pins the order against a Textual that changes it."""
-    app = make_app(FakeApi(), tmp_path)
-    seen: list[tuple[bool, int]] = []
-    stop_work = app.stop_work
-
-    def spy() -> None:
-        seen.append((app.is_running, len(app.query('#stream'))))
-        stop_work()
-
-    monkeypatch.setattr(app, 'stop_work', spy)
-    async with app.run_test(size=(200, 60)):
-        pass
-    assert seen == [(True, 1)]
+def footer(app: FactoryTui) -> str:
+    return str(app.query_one('#queue-depths', Static).content)
 
 
 # --- The app: the input (clients R7) ---
 
 
-async def test_a_repo_line_starts_a_task_of_the_default_or_the_named_playbook(tmp_path: Path) -> None:
+async def test_a_repo_line_starts_a_task_of_the_default_or_the_named_playbook(tmp_path: Path, fake: FakeApi) -> None:
     """R7 (M3, D10): `#<repo>` names no playbook, so the API's default applies; `#<repo>/<playbook>` names one."""
-    fake = FakeApi(details={UUID('eeeeeeee-0000-4000-8000-000000000005'): detail(A)})
+    given(fake, details={CREATED: detail(A)})
     app = make_app(fake, tmp_path)
-    async with app.run_test(size=(200, 60)) as pilot:
+    async with running(app) as pilot:
         await send(app, pilot, '#runtime What does the worker do?')
         await send(app, pilot, '#runtime/software-change Fail cleanly.')
         assert fake.sent('POST', '/tasks') == [
@@ -1633,19 +1205,18 @@ async def test_a_repo_line_starts_a_task_of_the_default_or_the_named_playbook(tm
         assert app.input_history == ['#runtime What does the worker do?', '#runtime/software-change Fail cleanly.']
 
 
-async def test_a_reply_needs_a_selected_task(tmp_path: Path) -> None:
-    fake = FakeApi()
+async def test_a_reply_needs_a_selected_task(tmp_path: Path, fake: FakeApi) -> None:
     app = make_app(fake, tmp_path)
-    async with app.run_test(size=(200, 60)) as pilot:
+    async with running(app) as pilot:
         await send(app, pilot, 'Use the main branch.')
         assert 'No task is selected' in log_text(app, '#detail')
-        assert not [r for r in fake.requests if r.method == 'POST']
+        assert not fake.posted()
 
 
-async def test_replies_and_the_slash_commands_go_to_the_selected_task(tmp_path: Path) -> None:
-    fake = FakeApi([summary(A)], details={A: detail(A, 'waiting')})
+async def test_replies_and_the_slash_commands_go_to_the_selected_task(tmp_path: Path, fake: FakeApi) -> None:
+    given(fake, [summary(A)], details={A: detail(A, 'waiting')})
     app = make_app(fake, tmp_path)
-    async with app.run_test(size=(200, 60)) as pilot:
+    async with running(app) as pilot:
         app.select_task(A)
         for line in ('Use the main branch.', '/approve ship it', '/reject', '/go', '/cancel', '/cancel too slow'):
             await send(app, pilot, line)
@@ -1666,12 +1237,12 @@ async def test_replies_and_the_slash_commands_go_to_the_selected_task(tmp_path: 
         assert 'Task aaaaaaaa: cancel sent.' in text
 
 
-async def test_the_apis_refusal_shows_in_the_detail(tmp_path: Path) -> None:
-    fake = FakeApi([summary(A)], details={A: detail(A)})
+async def test_the_apis_refusal_shows_in_the_detail(tmp_path: Path, fake: FakeApi) -> None:
+    given(fake, [summary(A)], details={A: detail(A)})
     fake.refuse['POST', f'/tasks/{A}/messages'] = (409, 'the task is running')
     fake.refuse['POST', '/tasks'] = (422, "repo 'nope' is not in the worker's map")
     app = make_app(fake, tmp_path)
-    async with app.run_test(size=(200, 60)) as pilot:
+    async with running(app) as pilot:
         app.select_task(A)
         await until(pilot, lambda: f'task {A}' in log_text(app, '#detail'))
         await send(app, pilot, 'Use the main branch.')
@@ -1684,18 +1255,17 @@ async def test_the_apis_refusal_shows_in_the_detail(tmp_path: Path) -> None:
         assert 'The API refused (409): the task is running' in log_text(app, '#detail')
 
 
-async def test_an_api_that_does_not_answer_a_command(tmp_path: Path) -> None:
-    fake = FakeApi()
+async def test_an_api_that_does_not_answer_a_command(tmp_path: Path, fake: FakeApi) -> None:
     app = make_app(fake, tmp_path)
-    async with app.run_test(size=(200, 60)) as pilot:
+    async with running(app) as pilot:
         fake.down = True
         await send(app, pilot, '#runtime hello')
         assert 'the API at http://api.test does not answer' in log_text(app, '#detail')
 
 
-async def test_help_and_invalid_lines(tmp_path: Path) -> None:
-    app = make_app(FakeApi(), tmp_path)
-    async with app.run_test(size=(200, 60)) as pilot:
+async def test_help_and_invalid_lines(tmp_path: Path, fake: FakeApi) -> None:
+    app = make_app(fake, tmp_path)
+    async with running(app) as pilot:
         app.query_one('#detail', RichLog).clear()
         await send(app, pilot, '/help')
         assert log_text(app, '#detail').splitlines() == list(HELP_LINES)
@@ -1706,10 +1276,10 @@ async def test_help_and_invalid_lines(tmp_path: Path) -> None:
         assert '#runtime needs a prompt' in text
 
 
-async def test_the_history_is_loaded_and_saved(tmp_path: Path) -> None:
+async def test_the_history_is_loaded_and_saved(tmp_path: Path, fake: FakeApi) -> None:
     save_history(tmp_path / 'history', ['earlier'])
-    app = make_app(FakeApi(), tmp_path)
-    async with app.run_test(size=(200, 60)) as pilot:
+    app = make_app(fake, tmp_path)
+    async with running(app) as pilot:
         prompt = app.query_one('#prompt', HistoryTextArea)
         assert prompt.cmd_history == ['earlier']
         await send(app, pilot, '/help\n')
@@ -1720,17 +1290,26 @@ async def test_the_history_is_loaded_and_saved(tmp_path: Path) -> None:
     assert load_history(tmp_path / 'history') == ['earlier', '/help']
 
 
-def test_run_tui_starts_the_app_with_source_tui(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+async def test_run_tui_runs_the_app_on_srts_client(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fake: FakeApi
+) -> None:
+    """R5: `run_tui` runs the TUI through Textual's `run_async` on the client `srt` built (source `tui`, the token),
+    its history in ~/.srt_history; 0 when it ends."""
     started: list[FactoryTui] = []
-    monkeypatch.setattr(tui_app.FactoryTui, 'run', lambda self: started.append(self))
+
+    async def run_async(self: FactoryTui, **kwargs: Any) -> None:
+        started.append(self)
+
+    monkeypatch.setattr(tui_app.FactoryTui, 'run_async', run_async)
     monkeypatch.setenv('HOME', str(tmp_path))
-    assert run_tui('http://api.test:8000', token=API_TOKEN) == 0
-    assert started[0].api.url == 'http://api.test:8000'
-    assert started[0].api.source == 'tui'
-    assert started[0].api.http.headers['authorization'] == f'Bearer {API_TOKEN}'  # clients R13
-    assert started[0].history_file == tmp_path / '.srt_history'
-    assert run_tui(history_file=tmp_path / 'h', token=API_TOKEN) == 0
-    assert started[1].history_file == tmp_path / 'h'
+    api = api_client(fake)
+    try:
+        assert await run_tui(api) == 0
+    finally:
+        await api.close()
+    [app] = started
+    assert app.api is api
+    assert app.history_file == tmp_path / '.srt_history'
 
 
 # --- A7 (M5): the API's 401 (clients R13, R6) ---
@@ -1746,13 +1325,13 @@ def no_token_shown(app: FactoryTui) -> None:
         assert OTHER_TOKEN not in text
 
 
-async def test_a_401_shows_in_the_footer_and_the_poll_goes_on(tmp_path: Path) -> None:
+async def test_a_401_shows_in_the_footer_and_the_poll_goes_on(tmp_path: Path, fake: FakeApi) -> None:
     """A7, R13: the poll's 401 shows in the footer, the TUI's status line, and the poll goes on every `poll_s`; once
     the API takes the token again, the table fills."""
-    fake = FakeApi([summary(A)])
+    given(fake, [summary(A)])
     fake.token = OTHER_TOKEN  # the API takes another token than the TUI's
     app = make_app(fake, tmp_path, poll_s=0.05)
-    async with app.run_test(size=(200, 50)) as pilot:
+    async with running(app, (200, 50)) as pilot:
         await until(pilot, lambda: footer(app).startswith(f'GET /tasks: {REFUSED_TOKEN}'))
         await until(pilot, lambda: len(fake.sent('GET', '/tasks')) >= 2)
         assert app.query_one('#tasks', DataTable).row_count == 0
@@ -1763,11 +1342,11 @@ async def test_a_401_shows_in_the_footer_and_the_poll_goes_on(tmp_path: Path) ->
         await until(pilot, lambda: footer(app) == queues_str(QUEUES))
 
 
-async def test_a_commands_401_is_a_notice(tmp_path: Path) -> None:
+async def test_a_commands_401_is_a_notice(tmp_path: Path, fake: FakeApi) -> None:
     """A7, R13: a command's 401 is a notice in the detail pane with R13's message; the TUI goes on."""
-    fake = FakeApi([summary(A)], details={A: detail(A)})
+    given(fake, [summary(A)], details={A: detail(A)})
     app = make_app(fake, tmp_path)
-    async with app.run_test(size=(200, 60)) as pilot:
+    async with running(app) as pilot:
         app.select_task(A)
         await until(pilot, lambda: f'task {A}' in log_text(app, '#detail'))
         fake.token = OTHER_TOKEN
@@ -1781,17 +1360,18 @@ async def test_a_commands_401_is_a_notice(tmp_path: Path) -> None:
         assert 'sent to task aaaaaaaa' in log_text(app, '#detail')
 
 
-async def test_a_401_ends_the_stream(tmp_path: Path) -> None:
+async def test_a_401_ends_the_stream(tmp_path: Path, fake: FakeApi) -> None:
     """A7, R6, R13: the stream's 401 ends it, as a 404 does, with R13's message in the stream pane, and nothing opens
     it again; selecting another task and then this one opens it again."""
-    fake = FakeApi(
+    given(
+        fake,
         [summary(A), summary(B)],
         details={A: detail(A), B: detail(B)},
         events={A: sse(('state', json.dumps(detail(A)))), B: sse(('state', json.dumps(detail(B))))},
     )
     fake.refuse['GET', f'/tasks/{A}/events'] = (401, 'the API asks for its token')
     app = make_app(fake, tmp_path, streams=True, reconnect_s=0.01)
-    async with app.run_test(size=(200, 60)) as pilot:
+    async with running(app) as pilot:
         app.select_task(A)
         await until(pilot, lambda: f'[refused] {REFUSED_TOKEN}' in log_text(app, '#stream'))
         await until(pilot, lambda: not [w for w in app.workers if w.group == 'stream' and w.is_running])
