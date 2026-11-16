@@ -5,7 +5,7 @@
   credential helper and the redacted session, GAM-273; the tool results in the events and every event redacted,
   GAM-278; the OAuth token out of the setup (D18), the image's dependencies from `uv.lock` (R23) and the whole command
   in the log (A1), GAM-281; one redactor, full clones and every artifact redacted, GAM-288; the own cost from the
-  stream (R19), GAM-292.
+  stream (R19), GAM-292; the image's user's login shell bash (R23), GAM-296.
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `src/shibui_runtime/factory/worker/`, and modules it shares in `src/shibui_runtime/factory/`:
   `topology.py` (contracts R1 to R3's declarations, shared with the API and the orchestrator), `repos.py` with
@@ -446,7 +446,9 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   the build clones no repo and reads no secret (D28). The image's entrypoint is the factory worker (D11); it holds no clone of a target repo.
   M3: it also holds the playbooks at `/home/richter/factory/playbooks/` ([playbooks](playbooks.md) R1) and the
   factory's workspace file (`docker/workspace.md`) at `/home/richter/factory/workspace.md` (R31); both are in
-  `.dockerignore`'s allowlist.
+  `.dockerignore`'s allowlist. The image's user `richter` has `/bin/bash` as login shell, so a job's Bash tool runs
+  bash, and the image installs no zsh (Christian, Nov 16 2026, GAM-296): zsh's defaults broke commands the model writes
+  as bash, with zsh errors in 31 of 328 jobs (Nov 16 2026).
 - **R24** A worker is a Job from [k8s](k8s.md) R4's template, which the starter creates ([starter](starter.md) R14):
   the runtime image with the entrypoint `python3 -m shibui_runtime.factory.worker` (D11) after `tini --`, and no
   volumes. Its environment is `.env.docker` (x500's Secret `factory-env-docker`, [k8s](k8s.md) R9) plus the R1

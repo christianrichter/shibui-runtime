@@ -21,7 +21,7 @@ RUN apt-get update && \
         ubuntu-standard \
         build-essential \
         software-properties-common \
-        git jq ripgrep bc sudo openssh-client zsh unzip zip less \
+        git jq ripgrep bc sudo openssh-client unzip zip less \
         gh \
         nodejs \
         kubectl \
@@ -46,7 +46,7 @@ RUN curl -fsSL -o /tmp/glab.deb \
 COPY --from=ghcr.io/astral-sh/uv:0.12.21 /uv /uvx /usr/local/bin/
 
 # User setup
-RUN userdel -r ubuntu && useradd -m -u 1000 -s /bin/zsh richter && \
+RUN userdel -r ubuntu && useradd -m -u 1000 -s /bin/bash richter && \
     usermod -aG sudo richter && echo "richter ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/richter && \
     mkdir -p /home/richter/.claude /home/richter/.local/bin /home/richter/.local/share && \
     chown -R richter:richter /home/richter/.claude /home/richter/.local

@@ -371,7 +371,7 @@ worker per waiting job, a Job named `factory-worker-<8 hex>` (starter R4, R14). 
 with worker R22's code (0 on an empty queue).
 
 ```bash
-docker run -it --rm --env-file .env.docker --entrypoint zsh shibui-runtime   # a shell in the image
+docker run -it --rm --env-file .env.docker --entrypoint bash shibui-runtime   # a shell in the image
 ```
 
 ## Installed tooling
@@ -385,6 +385,6 @@ docker run -it --rm --env-file .env.docker --entrypoint zsh shibui-runtime   # a
 - kubectl, from the Kubernetes apt repository of v1.36, the cluster's minor version (k8s R5); the starter's k8s backend
   runs it with its pod's ServiceAccount (starter R12)
 - tini, the first process of the long-running containers and the workers (`tini --`, k8s D18)
-- ripgrep, jq, bc, git, curl, zsh, sudo, build-essential; gh from GitHub's apt repo (pinned over Ubuntu's), glab from
+- ripgrep, jq, bc, git, curl, sudo, build-essential; gh from GitHub's apt repo (pinned over Ubuntu's), glab from
   GitLab's release `.deb`, its version and SHA-256 pinned in the Dockerfile (Ubuntu's 1.36.0 can't create an MR)
 - ubuntu-standard meta package
