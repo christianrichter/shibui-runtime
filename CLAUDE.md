@@ -203,7 +203,7 @@ kubectl --context microk8s -n factory get pods        # x500's workloads and its
 
 ```bash
 make build                  # docker build, tagged shibui-runtime and stock2market/runtime
-docker run -it --rm --env-file .env.docker --entrypoint zsh shibui-runtime   # a shell in the image
+docker run -it --rm --env-file .env.docker --entrypoint bash shibui-runtime   # a shell in the image
 ```
 
 The image's entrypoint is the factory worker; it holds no clone of a target repo and no plugin (worker D26). Push it

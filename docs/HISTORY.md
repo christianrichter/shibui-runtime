@@ -76,7 +76,7 @@ spec's status now is its row in [specs/README.md](specs/README.md).
   D11, D12, R4a and R5a Nov 5 (!83); D14 (a final message's own cost) Nov 16 (GAM-292).
 - **[worker](specs/worker.md):** M1 Nov 2 2026; M3's part (D20 to D23, R30 to R32 and the entries marked "M3") Nov 3;
   D24 (`local_state/` in every clone, R9) and D25 Nov 5; D26 Nov 6; M5's worker as a Job (R24's k8s sentence, k8s R4)
-  Nov 11 (!108); R19's own cost from the stream Nov 16 (GAM-292).
+  Nov 11 (!108); R19's own cost from the stream Nov 16 (GAM-292); R23's bash login shell Nov 16 (GAM-296).
 - **[store](specs/store.md):** migration 0001 Nov 2 2026 (!66); 0002 Nov 3 (!70: D7, R17 to R20); 0003 Nov 4 (!74:
   D8); 0004 Nov 6 (R21); 0005 Nov 7 (R22); M5's password (D9, R23, A8) Nov 10 (!104); the backends' bases, R25 to
   R27 (D11 to D13), and 0003's tests removed by R3a (D14, A5) Nov 15 (GAM-287); 0007 (R28, A10: the Linear record's
