@@ -4,7 +4,6 @@ and a 401 is `ApiTokenError`."""
 
 from __future__ import annotations
 
-import json
 import os
 import re
 from collections.abc import AsyncIterator
@@ -198,7 +197,3 @@ class ApiClient:
             raise ApiUnavailableError(f'the API at {self.url} does not answer: {e!r}') from e
         except httpx.TransportError as e:
             raise ApiUnavailableError(f'the stream of task {task_id} dropped: {e!r}') from e
-
-
-def loads(data: str) -> Any:
-    return json.loads(data)

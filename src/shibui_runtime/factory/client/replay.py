@@ -22,6 +22,7 @@ from uuid import UUID
 
 from shibui_runtime.factory.api_client import ApiClient
 from shibui_runtime.factory.client.checkout import CHECKOUT
+from shibui_runtime.factory.client.show import short
 from shibui_runtime.factory.envfile import EnvFileError
 from shibui_runtime.factory.envfile import read_env_file
 from shibui_runtime.factory.playbooks import Playbook
@@ -85,7 +86,7 @@ def _of(action: Any, output: Any) -> tuple[str | None, str | None]:
 def _trigger(trigger: dict[str, Any]) -> str:
     kind = str(trigger.get('kind', '?'))
     named = trigger.get('job_id') or trigger.get('message_id')
-    return f'{kind} {str(named)[:8]}' if named else kind
+    return f'{kind} {short(named)}' if named else kind
 
 
 async def replay_decision(
@@ -150,7 +151,7 @@ async def replay(
 ) -> int:
     """R12: per decision its task, number and trigger, the stored action and template, the new ones, whether they
     differ, whether the new decision passes guards 1 and 2; then the Claude Code versions and the calls' cost. 8 when
-    any differs, else 0."""
+    any differs, else 0. One that stops after a decision was replayed says how far it came, and the error goes up."""
 
     def say(text: str) -> None:
         out.write(text + '\n')
@@ -161,25 +162,30 @@ async def replay(
     changed = 0
     cost = 0.0
     count = 0
-    for ident in ids:
-        task_id = await api.resolve(ident)
-        for stored in await api.decisions(task_id):
-            name = stored['playbook']
-            if name not in books:
-                try:
-                    books.update(load_playbooks(playbooks_dir, [name]))
-                except PlaybookError as e:
-                    raise ReplayError(f'playbook {name}: {e}') from None
-            done = await replay_decision(stored, books[name], call, model, task_id)
-            count += 1
-            cost += done.cost_usd or 0.0
-            changed += done.changed
-            stored_versions.add(str(stored.get('claude_version')))
-            say(
-                f'task {str(task_id)[:8]} decision {count} (call {done.call}, {done.trigger}): stored '
-                f'{_show(done.stored)}, now {_show(done.new)}: {"CHANGED" if done.changed else "same"}; '
-                f'guards 1 and 2: {done.verdict.text}'
-            )
+    try:
+        for ident in ids:
+            task_id = await api.resolve(ident)
+            for stored in await api.decisions(task_id):
+                name = stored['playbook']
+                if name not in books:
+                    try:
+                        books.update(load_playbooks(playbooks_dir, [name]))
+                    except PlaybookError as e:
+                        raise ReplayError(f'playbook {name}: {e}') from None
+                done = await replay_decision(stored, books[name], call, model, task_id)
+                count += 1
+                cost += done.cost_usd or 0.0
+                changed += done.changed
+                stored_versions.add(str(stored.get('claude_version')))
+                say(
+                    f'task {short(task_id)} decision {count} (call {done.call}, {done.trigger}): stored '
+                    f'{_show(done.stored)}, now {_show(done.new)}: {"CHANGED" if done.changed else "same"}; '
+                    f'guards 1 and 2: {done.verdict.text}'
+                )
+    except Exception:
+        if count:  # R12: the error's own exit code, not 8
+            say(f'stopped after {count} decision(s): {changed} changed, the calls cost ${cost:.4f}')
+        raise
     host = host_version or await claude_version()
     say(f'Claude Code: the stored decisions by {", ".join(sorted(stored_versions)) or "-"}; the host {host}')
     say(f'{count} decision(s) replayed, {changed} changed, the calls cost ${cost:.4f}')
