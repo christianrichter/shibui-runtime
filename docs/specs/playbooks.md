@@ -3,13 +3,14 @@
 - **Milestone:** M3, Linear GAM-214; M4 (a task's Linear issue in implement's and fix's prompts, D34,
   [linear](linear.md) R41, R43, R44); GAM-247 (the review loop's prose stop and test gaps, D35 to D37); GAM-253
   (build the least that meets the spec, D38 to D41); GAM-264 (the limits per stint, D42); GAM-270 (the repo's MCP
-  servers in every job, D43).
+  servers in every job, D43); GAM-277 (a plan's questions in its summary, D44); GAM-290 (one home per rule and a
+  property per test, drafts by title, review's narrow deny list and the approved plan, D45 to D51).
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `playbooks/<name>/` (the playbooks, built into the image), `src/shibui_runtime/factory/playbooks/` (loading,
   checking and rendering them; used by the orchestrator, the API and `srt replay`),
-  `src/shibui_runtime/factory/template.py` (a task's job template, which the `job` playbook renders, R4;
-  [api](api.md) D3). Who runs them: [orchestrator.md](orchestrator.md) (the router, the guards); what a job is:
-  [worker.md](worker.md); the job spec: [contracts.md](contracts.md).
+  `src/shibui_runtime/factory/template.py` (a task's job template, which the `job` playbook renders, R4, and `job_spec`,
+  the spec the API checks it with; [api](api.md) D3). Who runs them: [orchestrator.md](orchestrator.md) (the router, the
+  guards); what a job is: [worker.md](worker.md); the job spec: [contracts.md](contracts.md).
 
 ## The task
 
@@ -40,20 +41,21 @@ The orchestrator's code knows none of them.
   template names as `spec_field`, and its first message until there is one (proposed with this spec; Christian, Nov 3
   2026).
 - **D6** A template of several steps says not to end the turn before the last one, and its result schema asks what
-  each step did: in M2's runs Haiku ended a job of 36 files after the first, and Claude Code's structured-output
-  enforcement ended it `success` with a result that couldn't tell a short run from a full one (!67, orchestrator I10)
-  (proposed with this spec; Christian, Nov 3 2026).
+  each step did (proposed with this spec; Christian, Nov 3 2026): a job can end after its first step with a result that
+  passes its schema and hides the rest (HISTORY.md).
 - **D7** A task carries a playbook, which replaces M2's job template ([api](api.md) D3). The `question` playbook (one
-  read-only job on Sonnet 5.5, resumed for replies) replaces the default template ([clients](clients.md) D5), which
-  named no model and so ran on Opus. The `job` playbook runs a job template the task carries, as M2 did, so run
-  templates and experiments need no image rebuild (Christian, Nov 3 2026). A playbook says so in its front matter
-  (`task_template`), so neither the API nor the orchestrator names `job`, and the default playbook is a setting (found
-  by the spec check, Nov 3 2026: naming it would be workflow in code, DESIGN.md principle 7).
-- **D8** software-change's models: shape, plan, implement, fix and review on Opus 5.5 (effort `high` for shape,
-  `xhigh` for plan, implement and fix); research and ask on Sonnet 5.5; the report on Haiku 5.5. A stint (D42,
-  [orchestrator](orchestrator.md) R41): at most 40 jobs and $100 (Claude Code's estimate; on the OAuth token it
-  measures usage). A job: its template's time limit, at most 3 hours ([api](api.md) D7) (Christian, Nov 3 2026; per
-  stint, Nov 13 2026). No template sets a job's own budget, so a job's is what is left of the stint's
+  read-only job on a smaller model than the default's, resumed for replies) replaces the default template
+  ([clients](clients.md) D5), which named no model and so ran on Opus. The `job` playbook runs a job template the task
+  carries, as M2 did, so run templates and experiments need no image rebuild (Christian, Nov 3 2026). A playbook says so
+  in its front matter (`task_template`), so neither the API nor the orchestrator names `job`, and the default playbook
+  is a setting (found by the spec check, Nov 3 2026: naming it would be workflow in code, DESIGN.md principle 7). The
+  `job` playbook stays (Christian, Nov 15 2026, GAM-290): 18 tasks ran on it from Nov 11 to 14 2026, all through
+  `srt submit --template`.
+- **D8** software-change's models, efforts and limits are Christian's (Nov 3 2026; per stint, Nov 13 2026, D42): the
+  largest model for shaping, planning, implementing, fixing and reviewing, smaller ones for research, ask and the
+  report; a stint's jobs and cost (Claude Code's estimate; on the OAuth token it measures usage) capped
+  ([orchestrator](orchestrator.md) R41). The values stand in the front matter alone (D46). A job's time limit is at
+  most 3 hours ([api](api.md) D7). No template sets a job's own budget, so a job's is what is left of the stint's
   ([orchestrator](orchestrator.md) R37).
 - **D9** Christian's two approvals are guards, declared in the playbook's front matter: `plan` needs his approval of
   the newest `shape` job (the spec, `/go`), and `implement` his approval of the newest `plan` job (DESIGN.md "Guards")
@@ -63,33 +65,29 @@ The orchestrator's code knows none of them.
 - **D10** `review` runs Claude Code's built-in `/code-review` and reads its output (Christian, Nov 3 2026). In its own
   clone the job moves git's base to the round's start (`git reset --soft <base>`), so the skill's "current diff" is the
   round's changes; it runs the skill through the Skill tool, takes the findings from the skill's result, and sorts "Not
-  findings" into `suppressed`. A check with Haiku on Claude Code 2.1.316
-  (`local_state/factory-design/runs/m3/code-review-check/RESULTS.md`) set three conditions: the review job may run any
-  Bash command but edits, commits and pushes (the skill's own diff command starts with `(` or `{`, and when it is
-  refused the skill reviews whole files, beyond the round); the skill is named exactly (`code-review`: told "the skill
-  `code-review`", Haiku ran the plugin's `shibui-workflow:code-review`); and the findings come from the Skill tool's
-  result text, with the subagent's transcript as the fallback ([worker](worker.md) I6b: the skill called
-  `StructuredOutput` itself). A review that finds them in neither, without the skill saying it found nothing, says so
-  (`extraction` `lost`), and the loop asks Christian instead of ending as clean (found by the spec check, Nov 3 2026). A
-  fourth condition, found in I1 on Opus 5.5: the skill's arguments state the round's scope (the staged diff; earlier
-  commits for context only), since the job's clone has no upstream, so the skill falls back to a base of its own,
-  master, the base commit's parent, and its range then holds the base commit too (Christian, Nov 3 2026). The plugin
-  left the image on Nov 6 2026 ([worker](worker.md) D26; D33); the skill's exact name stays a condition. Since D37
-  the job's Bash also edits: it applies the mutations of step 4 and undoes each, its only edits, so a deny rule for
-  edits through Bash would disable that step.
+  findings" into `suppressed`. Four conditions, from a check before M3 and from I1 (HISTORY.md): the review job may run
+  any Bash command but edits, commits and pushes, since the skill reviews whole files, beyond the round, when its own
+  diff command is refused; the skill is named exactly, `code-review`; the findings come from the Skill tool's result
+  text, with the subagent's transcript as the fallback, and a review that finds them in neither, without the skill
+  saying it found nothing, says so (`extraction` `lost`), and the loop asks Christian instead of ending as clean (found
+  by the spec check, Nov 3 2026); and the skill's arguments state the round's scope (the staged diff; earlier commits
+  for context only), since the job's clone has no upstream (Christian, Nov 3 2026). The plugin left the image on Nov 6
+  2026 ([worker](worker.md) D26; D33); the skill's exact name stays a condition. Since D37 the job's Bash also edits:
+  it applies the mutations of step 4 and undoes each, its only edits, so a deny rule for edits through Bash would
+  disable that step.
 - **D11** A target repo's `.factory/` (DESIGN.md "Playbooks") is not in M3: software-change holds the defaults (the
-  skill's level by round (D31), 5 review rounds, the checks the repo's CLAUDE.md names); `.factory/` comes with gamble's
-  in M6 (GAM-202 point 6) (Christian, Nov 3 2026).
-- **D12** software-change ends with a `report` job on Haiku that posts one note on the MR, then `complete`. Nothing goes
+  skill's level by round (D31), review's limit of rounds, the checks the repo's CLAUDE.md names); `.factory/` comes with
+  gamble's in M6 (GAM-202 point 6) (Christian, Nov 3 2026).
+- **D12** software-change ends with a `report` job that posts one note on the MR, then `complete`. Nothing goes
   to Linear before M4 (proposed with this spec; Christian, Nov 3 2026).
-- **D13** software-change's jobs per template: review 5, fix 5, plan 3, implement 2, shape 20, research 5, ask 5,
-  report 2; 40 in all; each per stint since D42. A `fix` result names the round's outcome (`nothing_to_fix`,
-  `prose_only`, `fixed`, `ask`; `wording_only` until D36), from which the playbook's prose takes the stop rule; the 5
-  reviews are a guard (proposed with this spec; Christian, Nov 3 2026).
+- **D13** software-change caps each template's jobs and its jobs in all, per stint since D42; the values are its
+  front matter's (D46). A `fix` result names the round's outcome (`nothing_to_fix`, `prose_only`, `fixed`, `ask`;
+  `wording_only` until D36), from which the playbook's prose takes the stop rule; review's limit is a guard (proposed
+  with this spec; Christian, Nov 3 2026).
 - **D14** An MR's branch is `factory/<the task's 8 hex digits>` (proposed with this spec; Christian, Nov 3 2026).
-- **D15** The integration runs: two test playbooks on Haiku show the router, the guards, the approvals, the retry and
-  the replay; GAM-214's acceptance is one real runtime task through software-change on its own models (Christian, Nov 3
-  2026).
+- **D15** The integration runs: two test playbooks on a small model show the router, the guards, the approvals, the
+  retry and the replay; GAM-214's acceptance is one real runtime task through software-change on its own models
+  (Christian, Nov 3 2026).
 - **D16** A refused message ([orchestrator](orchestrator.md) R6a) is not in the rendering context: it changed nothing,
   so a prompt that takes the newest reply (`question`, a `task_template` playbook's later job, R4, R11) never takes one
   the factory refused, as a reply sent while a decision was due is (taken while implementing, by the implementing
@@ -99,8 +97,8 @@ The orchestrator's code knows none of them.
   so is a file in the folder that is neither `playbook.md` nor a template's prompt or result schema, a template named
   twice in `templates`, and a `per_template` limit that isn't positive (taken while implementing, by the implementing
   session, Nov 3 2026).
-- **D18** plan resumes its own session when a reply starts it (Christian, Nov 4 2026; found in I2, where plan 2 started
-  over in a new session after a one-line "yes" and read the repo again, while resumed jobs cost little).
+- **D18** plan resumes its own session when a reply starts it (Christian, Nov 4 2026): a plan in a new session after a
+  one-line reply read the repo again, while a resumed job costs little (HISTORY.md).
   - A template's `resume` may name the triggers it resumes on, `on` (R3); on any other trigger, or none, its job gets a
     new session. Without `on`, a resume resumes on every trigger: shape, implement, fix, question's `answer` and job's
     `job`. plan's is `{resume: [plan], on: [reply]}`.
@@ -127,58 +125,54 @@ The orchestrator's code knows none of them.
     load with the key `True` and be refused. The front matter is read with YAML 1.2's booleans only, `true` and
     `false`, so `on`, `off`, `yes` and `no` stay strings (found by the planning session, Nov 4 2026).
 - **D19** implement and fix don't wait for the branch's pipeline, and the report reads it once (Christian, Nov 4
-  2026; found in task 80ce1032, !74, where fix 1's own wait never matched its poll's output and ran until Claude Code's
-  10-minute Bash limit).
+  2026): a job's own wait for the pipeline can run until Claude Code's Bash limit (HISTORY.md).
   - After the push, implement and fix don't wait for or poll the branch's pipeline, whatever the repo's CLAUDE.md says
-    about a green pipeline before a merge. They run the checks the repo's CLAUDE.md names (for runtime `make check`,
-    the CI `test` job's command).
+    about a green pipeline before a merge. They run the checks the repo's CLAUDE.md names.
   - The report reads the pipeline of the MR's head, the `head` of the newest finished implement or fix, once:
-    `glab ci get --branch factory/<8 hex> --output json` (glab 1.128.0 is in the image; the command only reads, and
-    its JSON has the pipeline's `id`, `status` and `sha`), with no second call and no wait. It states it in its
-    result's `pipeline` and in the note's `Pipeline:` line (R16, R17). For a branch without a pipeline glab exits 1
-    with "no pipeline found for branch …" (checked in the image while implementing), which counts as `none`.
+    `glab ci get --branch factory/<8 hex> --output json` (it only reads, and its JSON has the pipeline's `id`, `status`
+    and `sha`), with no second call and no wait. It states it in its result's `pipeline` and in the note's `Pipeline:`
+    line (R16, R17). For a branch without a pipeline glab exits 1 with "no pipeline found for branch …", which counts
+    as `none`.
   - Without a finished implement or fix there is no head: the report runs no command, `pipeline` is `none`, and the
     note says that no implement or fix reported a head.
   - The router's rules don't read the pipeline: the task completes after a posted note, whatever the pipeline's
     status, and Christian sees the pipeline on the MR before he merges. Neither `playbook.md` nor the router's frame
     names it.
-- **D20** Three prompt lines (Christian, Nov 4 2026; found in task 80ce1032's streams, !74). The tools stay as R16 has
-  them, but for report's `Bash(glab ci get *)` (D19).
+- **D20** Three prompt lines (Christian, Nov 4 2026; HISTORY.md). The tools stay as they were, but report's allow
+  `glab ci get` (D19).
   - implement and fix stop every background command they started before returning the result (`TaskStop`, or
     `kill`): a background command's notice starts another turn after the result, the worker kills that turn, and the
     next resume's total leaves that run out, so that resume is undercounted ([orchestrator](orchestrator.md) D30).
   - implement and fix read the MR with `glab mr view` and change its title and description with `glab mr update`,
-    never `glab api`: R16's `Bash(*glab api*merge*)` refuses every `glab api` call on an MR's URL, which holds
+    never `glab api`: the deny rule `Bash(*glab api*merge*)` refuses every `glab api` call on an MR's URL, which holds
     `merge_requests`.
   - shape and plan read files with Read, Grep and Glob, which need no permission, and run Bash only for `git log`,
     `git show`, `git diff` and `ls`, in their checkout (no `git -C`). The line stands in the part of the prompt the
     new and the resumed render share. D24 adds `grep`, `head`, `tail` and `wc`, and what makes a call refused.
-- **D21** implement's and fix's `checks` show the state of the pushed head (Christian, Nov 4 2026, on !75 before its
-  review). They list only the checks the repo's CLAUDE.md names (for runtime `make check`), each run once after the
-  final commit; earlier runs while the job worked, and other commands (probes such as `glab ci get`, single test
-  files), don't go in. A final run that fails means the work isn't done: the job fixes it and runs it again, or stops
-  and asks in `questions`, the MR a draft. Found in tasks 80ce1032 and 9605a937 (!74, !75): with every run recorded,
-  failing ones among them, R18's implement rule (a check whose `exit_code` isn't 0) gave the same data two different
-  decisions. The rule stands: with `checks` holding only the final runs, a failing one means the head fails.
+- **D21** implement's and fix's `checks` show the state of the pushed head (Christian, Nov 4 2026). They list only the
+  checks the repo's CLAUDE.md names, each run once after the final commit; earlier runs while the job worked, and
+  other commands (probes such as `glab ci get`, single test files), don't go in. A final run that fails means the work
+  isn't done: the job fixes it and runs it again, or stops and asks in `questions`, the MR a draft. With every run
+  recorded, failing ones among them, the router's implement rule (a check whose `exit_code` isn't 0) gave the same
+  data two decisions (HISTORY.md); with `checks` holding only the final runs, a failing one means the head fails.
   - The final run comes after the commit and before the push, in the step that commits (implement's 4, fix's 3); the
     earlier step's runs are the job's own: a prompt that asked for the run in the step before the commit had it
-    recorded for a tree that wasn't yet the commit (found in !75's review).
+    recorded for a tree that wasn't yet the commit.
   - fix keeps one commit per round, so a failing final run is fixed in that commit before the push: `git commit
     --amend` on the round's own, unpushed commit, and a new commit when the round had nothing to commit, since its
     head is then an earlier round's pushed commit, whose amend couldn't be pushed without force. The router's rules
     after a fix read its `questions`, not its `checks` (R18), so a fix that stops on a failing final check pushes its
-    commit, then marks the MR a draft (`glab mr update --draft`), and names it in `questions`; a round without a
-    commit pushes nothing, checks the branch's head, and marks the draft at once. A job that stops pushes once, then
-    makes the MR a draft and names the failing check in `questions`: implement opens the MR as one (step 5), or, when
-    it continues a branch whose MR exists (step 1), marks it one with `glab mr update --draft`, as fix does (found in
-    !75's review).
+    commit, then marks the MR a draft (D48), and names it in `questions`; a round without a commit pushes nothing,
+    checks the branch's head, and marks the draft at once. A job that stops pushes once, then makes the MR a draft and
+    names the failing check in `questions`: implement opens the MR as one (step 5), or, when it continues a branch
+    whose MR exists (step 1), marks it one, as fix does.
   - Each implement and each fix round runs the checks once more on its final commit, even when its last working run
-    saw the same tree: the rule as Christian decided it (found in !75's review). Recording that last working run
-    when nothing changed since is a follow-up for him.
+    saw the same tree: the rule as Christian decided it. Recording that last working run when nothing changed since is
+    a follow-up for him.
   - implement's draft and ready commands stand in one step, its MR step (5), which steps 4 and 6 point to, so "mark it
-    a draft" stands once. An MR is marked ready (`glab mr update --ready`) when the work is done, the final checks
-    passing and `questions` empty: implement's existing MR in its step 5, fix's in its step 4. A fix that asks for
-    another reason with passing checks leaves the MR as it was (Christian, Nov 4 2026, in !75's review).
+    a draft" stands once. An MR is marked ready (D48) when the work is done, the final checks passing and `questions`
+    empty: implement's existing MR in its step 5, fix's in its step 4. A fix that asks for another reason with passing
+    checks leaves the MR as it was (Christian, Nov 4 2026).
 - **D22** A fix round fixes only what breaks something written down (Christian, Nov 4 2026). It reproduces every finding
   first, then sorts it: `fix` when it holds and breaks the task's spec or decisions, a requirement, decision or
   acceptance item of the repo's specs, the repo's CLAUDE.md, a check, what the MR's own change says it does, the
@@ -186,63 +180,53 @@ The orchestrator's code knows none of them.
   D41), or a text that disagrees with the code or the record, with the reproduction and the change as its evidence;
   `leave` when it holds but breaks nothing written down (an edge case on a path no requirement names, a refactor, a
   cleanup, a text that could read better, a test that could be stronger); a `wording` finding is `fix` only where the
-  text is false or contradicts the spec. `reject` and `ask` as R17 has them; D13's stop rule and caps stay. Found in
-  tasks 80ce1032 and 9605a937 (!74, !75): with `fix` meaning "it holds", neither review loop ended before its caps,
-  since fixing true but minor points added code or prose the next round found new points in, and each review of the
-  same code samples different edge cases. D36 makes a `precision` finding that holds `fix`, D37 adds the sort of a
+  text is false or contradicts the spec. `reject` and `ask` as R17 has them; D13's stop rule and caps stay. With `fix`
+  meaning "it holds", review loops ran to their caps, since fixing true but minor points added code or prose the next
+  round found new points in (HISTORY.md). D36 makes a `precision` finding that holds `fix`, D37 adds the sort of a
   surviving mutation, and D41 the workspace file's rule and the sort of over-building.
-- **D23** The front matter's approvals decide when the router asks for one (Christian, Nov 4 2026). R18's rules 2, 3
-  and 7 ask for a shape's or a plan's approval only when an approval rule of the front matter names that template as
-  its `after`; without one, rule 2 starts the plan, rule 3 the implement, and rule 7 asks what remains. A variant
-  playbook, or later a repo's `.factory/` (D11), drops an approval with one front-matter line and no prose of its own;
-  guard 2 refuses an `approve_job` of a template no rule names, and guard 4 still holds the rules that stand
-  ([orchestrator](orchestrator.md) R33). software-change keeps its three approvals (R15); relaxing its plan approval is
-  Christian's call. No code names a playbook or a template (DESIGN.md principle 7); the condition is prose the router
-  reads against the input's `playbook.approvals`. The templates' prompts still say that Christian approved
-  (implement's first line, for example), so a variant that drops an approval rewords those prompts itself.
+- **D23** The front matter's approvals decide when the router asks for one (Christian, Nov 4 2026). R18's rules after a
+  shape and a plan, and its caps, ask for a shape's or a plan's approval only when an approval rule of the front matter
+  names that template as its `after`; without one, the shape's rule starts the plan, the plan's the implement, and the
+  caps ask what remains. A variant playbook, or later a repo's `.factory/` (D11), drops an approval with one
+  front-matter line and no prose of its own; guard 2 refuses an `approve_job` of a template no rule names, and guard 4
+  still holds the rules that stand ([orchestrator](orchestrator.md) R33). software-change keeps its three approvals
+  (R15); relaxing its plan approval is Christian's call. No code names a playbook or a template (DESIGN.md principle 7);
+  the condition is prose the router reads against the input's `playbook.approvals`. The templates' prompts still say
+  that Christian approved (implement's first line, for example), so a variant that drops an approval rewords those
+  prompts itself.
 - **D24** shape and plan run read-only `grep`, `head`, `tail` and `wc` in Bash too, and their prompts say plainly what
-  makes a Bash call refused (Christian, Nov 4 2026; found in task f05e585f, !77, where plan's compound commands were
-  refused, each refusal a turn on Opus at `xhigh`). The tools line names the eight commands, in the checkout (no
-  `git -C`): one command per Bash call, or a pipe of allowed commands; a `;`, `&&`, a loop, a `cd` or a variable
-  assignment makes the whole call refused; to search many patterns, the Grep tool once per pattern. research keeps
-  R16's read-only tools plus web, and ask keeps none. D28 adds `git grep`, and names Read, Grep and Glob in
-  `allowed_tools`.
-- **D25** implement and fix keep scratch files under `local_state/` in the clone, never under `/tmp` (Christian, Nov 4
-  2026; found in task f05e585f, !77). Their permission mode, `acceptEdits`, covers only the clone, so their Read and
-  Write outside it are refused. Bash can write to `/tmp`, but Read and Write then can't reach what it wrote. Every
-  target repo's `.gitignore` ignores `local_state` (a workspace rule), so the files are never committed (checked on
-  each master, Nov 5 2026: runtime line 14, gamble line 19, gamble2sql line 25, shibuihq line 30; Nov 13 2026:
-  gamble-infra line 6, shibui-workflow line 3, steve-screener line 9, caddy-jsonrpc-matcher line 3). The worker creates
-  `local_state/` in every clone ([worker](worker.md) R9, D24; Nov 5 2026): in task 85a45370, implement 59ad1850's
-  `make check > local_state/make-check-final.log 2>&1` failed with "no such file or directory" until it ran `mkdir -p
-  local_state`. implement's and fix's scratch line says the worker creates it. implement's list of the host's rules
-  that don't apply leaves out `local_state/`, so the two lines don't contradict each other.
-- **D26** A reply that only asks a question is answered, and the gate kept (Christian, Nov 4 2026; found in task
-  4fa35e2b, !78, where the router answered such a question from the plan's `summary` and named the plan again as
-  `approve_job` on its own judgment, while rule 3 said `start_job plan`). A rule read two ways gives the same data two
-  decisions, as rule 4 did before D21.
-  - A paragraph of `playbook.md` after the one about a reply that asks to end the task, before rule 2: a message of
-    kind `reply` that only asks a question and asks for no change (about a job's result, the spec, the plan, a finding
-    or the router's own question). A rejection's or an approval's text, a reply that asks for a change or mixes a
-    question with a change, and an answer to a job's questions that also asks something follow the rules as before
+  makes a Bash call refused (Christian, Nov 4 2026): each refused compound command costs a turn (HISTORY.md). The tools
+  line names the eight commands, in the checkout (no `git -C`): one command per Bash call, or a pipe of allowed
+  commands; a `;`, `&&`, a loop, a `cd` or a variable assignment makes the whole call refused; to search many patterns,
+  the Grep tool once per pattern. research keeps its read-only tools and the web, and ask keeps none. D28 adds `git
+  grep`, and names Read, Grep and Glob in `allowed_tools`.
+- **D25** Replaced by D47 (Nov 15 2026): scratch files under `local_state/`, never under `/tmp`, are the workspace
+  file's rule.
+- **D26** A reply that only asks a question is answered, and the gate kept (Christian, Nov 4 2026): the router answered
+  such a question on its own judgment, against the rule that fitted, and a rule read two ways gives the same data two
+  decisions (HISTORY.md).
+  - A rule of `playbook.md`, right after the one about a reply that asks to end the task and before shape's: a message
+    of kind `reply` that only asks a question and asks for no change (about a job's result, the spec, the plan, a
+    finding or the router's own question). A rejection's or an approval's text, a reply that asks for a change or mixes
+    a question with a change, and an answer to a job's questions that also asks something follow the rules as before
     (for a plan, `start_job plan`, which resumes its session, D18).
   - When the input holds the answer: `ask_user`, the answer taken only from the input and saying where it comes from.
     When it doesn't: `start_job ask`, with the question as `params.question` and as `source_job` the job the question
     is about (for the spec the newest finished `shape`, for the router's question about a failed job that job,
     otherwise the job the question names, or the newest job), one that ended and reported a session (guard 2); without
-    one, or at ask's or the stint's limits (rule 7, D42), `ask_user` saying so. After that `ask` job: `ask_user` with
+    one, or at ask's or the stint's limits (the caps, D42), `ask_user` saying so. After that `ask` job: `ask_user` with
     its `answer`, never a second `ask` for the same question, or naming its failure, so applying the rules again after
     it (the introduction) can't loop.
-  - Every `ask_user` of the paragraph names the job the task's newest `question` message names (`approves_job_id`) as
+  - Every `ask_user` of the rule names the job the task's newest `question` message names (`approves_job_id`) as
     `approve_job`, and none when it names none, so `/approve` and `/reject` still answer the open approval
     ([orchestrator](orchestrator.md) R9). Guard 2 accepts it: the job is still the newest finished job of its
-    template, also after an `ask` job in between ([orchestrator](orchestrator.md) R33). Rules 2, 3 and 5 point back to
-    the paragraph, as rule 5 does for a reply asking to end the task.
+    template, also after an `ask` job in between ([orchestrator](orchestrator.md) R33). The rules after a shape, a plan
+    and a reply once an implement exists point back to it, as the last does for a reply asking to end the task.
   - It is prose only: neither the router's frame, the guards nor the orchestrator has code for it.
 - **D27** shape and plan run without the GitLab and GitHub tokens, `credentials: false`, as review does (Christian, Nov
   4 2026). D24's `grep`, `head`, `tail` and `wc` let them print files outside the clone, the global git config where
-  the tokens sit among them ([worker](worker.md) R4), and they need no token: they neither push nor open an MR (the
-  risk found by !78's plan).
+  the tokens sit among them ([worker](worker.md) R4), and they need no token: they neither push nor open an MR
+  (HISTORY.md).
   - In the worker, every clone is full ([worker](worker.md) D9) and made with the tokens; [worker](worker.md) R32
     then runs `make init` and Claude Code without `GITLAB_TOKEN` and `GITHUB_TOKEN`. The global git config holds no
     token ([worker](worker.md) R4, D32): git reads the tokens from the environment, which these jobs lack. runtime's
@@ -255,140 +239,90 @@ The orchestrator's code knows none of them.
     (`glab mr note create`) and reads the pipeline (`glab ci get`). Their front matter sets no `credentials`, which
     defaults to `true` (contracts' `ToolPolicy`). research and ask keep their tools and credentials.
 - **D28** shape's and plan's `allowed_tools` name `Read`, `Grep` and `Glob`, and `Bash(git grep *)` (Christian, Nov 5
-  2026; found in task 85a45370, the first task outside runtime: gamble2sql's "Remove the k8s deployment", on the image
-  of Nov 4 from 302bc87, Claude Code 2.1.316). Their prompts promised Grep and Glob, but the jobs didn't have them.
-  - The evidence: the init event's `tools` of both shape jobs (40d1a756, 0c04fba4), both plan jobs (172e4f11,
-    a978cd19) and implement 59ad1850 list `Read` but neither `Grep` nor `Glob`; review a3d6f4a8, whose `allowed_tools`
-    are `[Bash, Read, Grep, Glob, Skill, Task, Agent]`, lists both and called Grep (R17's path, extraction
-    `transcript`). Plan 172e4f11 got "Error: No such tool available: Grep. Grep is not available in this session —
-    search file contents with `grep` via the Bash tool instead." The shape and plan jobs of the cancelled task
-    6ecaa5a0 showed the same, and so did the shape job of the task that wrote this decision (Nov 5 2026). Inferred:
-    Claude Code 2.1.316 offers Read without its being named, but Grep and Glob only when `--allowedTools` names them.
-  - plan 172e4f11's `git grep` was refused, and it fell back to `grep -r` for the task's proof that nothing was left.
-  - The list, the same in both templates: `Read`, `Grep`, `Glob`, `Bash(git log *)`, `Bash(git show *)`, `Bash(git
-    diff *)`, `Bash(git grep *)`, `Bash(ls *)`, `Bash(grep *)`, `Bash(head *)`, `Bash(tail *)`, `Bash(wc *)` (R16's
-    read-only plus). The prompts' "Read files with Read, Grep and Glob, which need no permission" and "use the Grep
-    tool once per pattern" stay, and are now true; their list of Bash commands names `git grep` too, still in the
-    checkout (no `git -C`) (R17).
+  2026): their prompts promised Grep and Glob, but the jobs didn't have them, since Claude Code offers Read without its
+  being named, but Grep and Glob only when `--allowedTools` names them, and their `git grep` was refused (HISTORY.md).
+  - Both templates' allow lists name `Read`, `Grep`, `Glob` and `Bash(git grep *)` beside D24's commands. The prompts'
+    "Read files with Read, Grep and Glob, which need no permission" and "use the Grep tool once per pattern" stay, and
+    are now true; their list of Bash commands names `git grep` too, still in the checkout (no `git -C`) (R17).
   - No other template's tools change. review allows Grep and Glob already, and ask disallows them; implement, fix,
-    report, research and `question`'s `answer` don't promise them. research, which has R16's read-only tools, has Read
-    and neither Grep nor Glob, as it had in fact.
+    report, research and `question`'s `answer` don't promise them. research, with its read-only tools, has Read and
+    neither Grep nor Glob, as it had in fact.
   - Read, Grep and Glob, once allowed, can read outside the checkout in the `default` permission mode, and `git grep
     --no-index` can as `grep` can: no worse than D24's `grep` and `head`.
-  - But `git grep -O<cmd>` (`--open-files-in-pager=<cmd>`) runs `<cmd>`, with the matching files as its arguments, so
-    `Bash(git grep *)` lets shape and plan run any program, writes included, which nothing they could run before did
-    (found in !81's review, Nov 5 2026: with git 2.43.0, `git grep -O'touch <file>'` created the file, and a bundled
-    `-nO<cmd>` and an abbreviated `--open=<cmd>` ran their commands too, so a deny list naming `-O` and
-    `--open-files-in-pager` wouldn't hold). Christian kept `Bash(git grep *)` as it is, with no deny entry (Nov 5
-    2026): shape and plan run without tokens (D27), but can read, and with `git grep -O` use, what
-    [worker](worker.md) D18 says a job's commands can read (the worker's own `/proc/<pid>/environ`).
+  - But `git grep -O<cmd>` (`--open-files-in-pager=<cmd>`) runs `<cmd>`, with the matching files as its arguments, and
+    so do a bundled `-nO<cmd>` and an abbreviated `--open=<cmd>`, so a deny list naming `-O` and
+    `--open-files-in-pager` wouldn't hold, and `Bash(git grep *)` lets shape and plan run any program, writes included,
+    which nothing they could run before did (HISTORY.md; A4 shows it with real git). Christian kept `Bash(git grep *)`
+    as it is, with no deny entry (Nov 5 2026): shape and plan run without tokens (D27), but can read, and with `git
+    grep -O` use, what [worker](worker.md) D18 says a job's commands can read (the worker's own `/proc/<pid>/environ`).
 - **D29** shape's and plan's prompts name the MR's branch, `factory/{{ task.short }}` (D14), fixed by the factory
-  (Christian, Nov 5 2026; found in task 85a45370, where plan 172e4f11's first step created `remove-k8s-deployment`
-  and Christian's reply corrected it to `factory/85a45370`). implement names the branch, and review, fix and report
-  clone it, but shape.md and plan.md never mentioned one, and implement resumes plan's session, so it would see both
-  names.
+  (Christian, Nov 5 2026): a plan made up a branch of its own (HISTORY.md). implement names the branch, and review, fix
+  and report clone it, but shape.md and plan.md never mentioned one, and implement resumes plan's session, so it would
+  see both names.
   - The paragraph, the same in both: "The MR's branch is `factory/{{ task.short }}`, fixed by the factory; implement
     creates it. A spec or a plan names no other branch, and a plan's steps create none." It stands in the part the
     new and the resumed renders share (R17): in shape.md after the new/resumed split, before "Work through these
     steps"; in plan.md under "## The steps".
-  - The intros' "(worktrees, `local_state/`) don't apply here" stays: shape and plan write nothing.
   - Nothing outside the prompts changes: no guard, no MR-guard check, no router prose. A check of the branch implement
     or fix reports was left out (Christian, Nov 5 2026): it would name a result field and software-change's branch
     convention in `router/guards.py`, against DESIGN.md principle 7; a wrong branch already fails loudly at review's
     clone, before Claude starts; and the prompts now remove the cause.
-- **D30** report writes its note to a file in `local_state/` and posts it from stdin (Christian, Nov 5 2026; found in
-  task b676f939, !81, merged as 2b1679a, whose note never reached the MR). The note stood inside the Bash command (as
-  `--message` with a heredoc), and to match a command against `Bash(glab mr note *)` Claude Code parses it first and
-  refuses a command it can't parse.
-  - The evidence: both of b676f939's report jobs, 683260f6 and bd27b335, with notes of 10,208 and 10,293 characters,
-    were refused with "Parser aborted (timeout, resource limit, or over-length)", which used up report's limit of 2
-    (D13). The earlier tasks' notes, of 1,204, 2,173 and 4,080 characters, were posted.
-  - Christian's probes, with Haiku 5.5 on the image from 2b1679a (Claude Code 2.1.316):
-
-    | Probe | Outcome |
-    |---|---|
-    | the note inside the command, 6,245 characters | ran |
-    | the note inside the command, 10,010 characters | refused: the parser aborted |
-    | the same with and without backticks in the note | no difference |
-    | `--message "$(cat <file>)"` | refused, whatever is allowed |
-    | `glab mr note create <MR> < <file>` | passed |
-    | the Write tool without an `Edit(...)` rule | refused ("you haven't granted it yet") |
-
-    Their four conclusions: length alone aborts the parser; `--message "$(cat file)"` is refused whatever is allowed;
-    a redirect from a file passes; the Write tool needs an `Edit(...)` rule.
-  - glab 1.128.0 (D19) reads the note's body from stdin when `--message` is absent (`glab mr note create 123 <
-    plan.md`, the help's example; checked with `glab mr note create --help` in the image while implementing, where
-    the editor opens only for a command without the redirect). `local_state/` exists in every clone since 2b1679a
-    ([worker](worker.md) R9, D24) and is never committed (D25).
+- **D30** report writes its note to a file in `local_state/` and posts it from stdin (Christian, Nov 5 2026): to match
+  a command against `Bash(glab mr note *)`, Claude Code parses it first and refuses a command it can't parse, and a
+  long note inside the command (as `--message` with a heredoc) fails that check, while a redirect from a file passes
+  (HISTORY.md).
+  - glab reads the note's body from stdin when `--message` is absent (`glab mr note create 123 < plan.md`, the help's
+    example). The worker creates `local_state/` in every clone ([worker](worker.md) R9, D24), and it is never
+    committed (D47).
   - The decision: report writes the note with the Write tool to `local_state/factory-note.md` in the clone, as one file
     holding the note and nothing else (from its `## The factory's report` line to its end; with a head, the token
     `FACTORY_PIPELINE` replaced first, D19), then posts it with exactly `glab mr note create factory/{{ task.short }} <
     local_state/factory-note.md`, nothing added. `posted` is whether that command succeeded, and `note` the text
-    posted, or the note and the command's error. One sentence of the prompt says why: Claude Code refuses a Bash
-    command it can't parse, and a note inside the command fails that check once it is long. The rendered prompt names
+    posted, or the note and the command's error. The workspace file says why (D47): Claude Code refuses a Bash command
+    it can't parse, and a note inside the command fails that check once it is long. The rendered prompt names
     neither `--message` nor the heredoc's delimiter, not even to forbid them. Without a head, "run no other command"
     stays: the Write call is a tool call, not a command.
-  - The tools (R16): Read, `Edit(local_state/**)`, `Bash(glab mr note *)` and `Bash(glab ci get *)` allowed, in this
-    order, and NotebookEdit disallowed. Edit and Write left the deny list: a deny rule wins over an allow rule, so a
-    bare `Edit` or `Write` there could refuse the Write call that `Edit(local_state/**)` allows. A write anywhere else
-    matches no allow rule, and in a headless job an unmatched call is refused (the probe above). `permission_mode`
-    stays `default`, without `acceptEdits`, and `credentials` stays true (D27).
+  - The tools: an `Edit(local_state/**)` rule lets the Write tool write the note's file, and the posting command is
+    allowed. Edit and Write left the deny list: a deny rule wins over an allow rule, so a bare `Edit` or `Write` there
+    could refuse the Write call that `Edit(local_state/**)` allows. A write anywhere else matches no allow rule, and in
+    a headless job an unmatched call is refused. `permission_mode` stays `default`, without `acceptEdits`, and
+    `credentials` stays true (D27).
   - Unchanged: the note's text and rendering, step 1's `glab ci get` (D19), report's result schema and
-    `router_fields`, and the other templates: implement's and fix's `glab mr create` and `glab mr update` with long
-    inline text allow `Bash` as a whole. The note is neither shortened nor split, and b676f939's missing note isn't
-    posted again. Shown once an image is built from this change: the next software-change task's report runs `glab mr
-    note create factory/<8 hex> < local_state/factory-note.md` (its `stream.jsonl`), and `posted` is true.
+    `router_fields`, and the other templates. The note is neither shortened nor split.
 - **D31** review's step 2 passes the built-in `code-review` skill the level `high` for a round over the whole MR and
-  `medium` for a round over fix commits, chosen from the same base as the round's diff (R17); the job's own effort in
-  the template's front matter (R16) is `high` in every round; D11 had `medium` for both (Christian, Nov 6 2026).
-  Everything else about the review stays: its rounds (D13), its limits, model, tools and result schema (R16), fix's rule
-  (D22), and what a round reviews, round 1 the whole MR and a later round the changes since the previous reviewed round
-  (whole-diff rounds rarely come back clean, so every task would run to review's limit); never `max` or `ultra`
-  (DESIGN.md "Job kinds").
-  - At `medium`, up to Nov 6 2026: 23 finished review jobs, on average 1.6 minutes, $0.85 and 2.0 code findings a round.
-    Together they cost $19.63 of about $198 of software-change job costs, the cheapest step of the loop after `report`.
-  - At `high`, on MR !83 (worker isolation; an interactive session, not a factory run): 5 rounds, 15 to 22 minutes and
-    240,000 to 310,000 tokens each, 11 to 14 findings a round. Round 1 found that a job could get a forged task status
-    past the broker's permissions, which every test passed.
-  - The limits: it is one MR and a security change; those rounds reviewed the whole diff, not the fix commits; and there
-    is no dollar figure for a `high` round yet. If most of the new findings get rejected or left over the next tasks,
-    the setting goes back to `medium`.
+  `medium` for a round over fix commits, chosen from the same base as the round's diff (R17); the job's own effort, its
+  template's front matter's, is the same in every round; D11 had `medium` for both (Christian, Nov 6 2026). Everything
+  else about the review stays: its rounds (D13), its limits, model and tools (the front matter) and its result schema,
+  fix's rule (D22), and what a round reviews, round 1 the whole MR and a later round the changes since the previous
+  reviewed round (whole-diff rounds rarely come back clean, so every task would run to review's limit); never `max` or
+  `ultra` (DESIGN.md "Job kinds").
   - Why not `high` in every round (Christian, Nov 6 2026): a later round reviews only fix commits, and round 1 is the
-    only look at the whole MR, so depth pays there. Task 8cdae01e's review reported that the skill's `high` recipe aims
-    for at least 5 findings and also surfaces unverified candidates, which fits !83's rounds, each with 11 to 14
-    findings. At `high`, even a small fix commit could draw findings, and tasks would run to the limit of 5 rounds.
-    `medium` lets the loop end.
+    only look at the whole MR, so depth pays there. At `high`, which aims for several findings and also surfaces
+    unverified candidates, even a small fix commit could draw findings, and tasks would run to review's limit.
+    `medium` lets the loop end (HISTORY.md).
+  - If most of the new findings get rejected or left over the next tasks, the setting goes back to `medium`.
 - **D32** software-change works on GitHub repos as it does on GitLab repos (Christian, Nov 6 2026: in the end the
-  factory works with both). implement, fix and report named only `glab`, so a task on shibuihq, the one target repo on
-  github.com, ran shape, plan and implement, pushed its branch, and failed at the MR step. Christian approved the
-  decisions below, proposed in the shaping sessions, the schema's two descriptions and the two test edits, on Nov 6
-  2026. D32 extends D19 to D30 to GitHub; they stay as written.
+  factory works with both): implement, fix and report named only `glab`, so a task on shibuihq, the one target repo on
+  github.com, failed at the MR step (HISTORY.md). D32 extends D19 to D30 to GitHub; they stay as written.
   - `task.forge` (R7) is `github` or `gitlab`, from the host of the repo's URL in the factory's `REPO_URLS`
     (`github.com`, `gitlab.com`; `forge()` in `repos.py`). An unknown repo or host raises, and never defaults to
     GitLab; a render for it is a `RenderError` naming the repo, the decision's verdict. There is no setting, no
     `.factory/`, no task field and nothing in the contracts: a new repo needs only its table in `repos.toml`.
-  - implement, fix and report hold each forge's commands in `{% if task.forge == 'github' %}` branches inside their
-    steps. The GitLab text stands in the `else` branches, so a task on a GitLab repo gets the prompts it got before,
-    byte for byte. Shown by rendering the three templates for runtime on every path the tests render (implement new
-    and resumed; fix with a review and without one, resumed and not; report with a head and without one), with fixed
-    IDs and clock, once with master's code and playbooks and once with this change's: the diff is empty.
+  - implement, fix and report choose each forge's commands by `task.forge`, in the same steps.
   - The words stay: `mr_url`, `mr_title`, `mr_description`, `mr_fields`, `playbook.md`'s prose, the router's frame and
     "the MR" in the prompts. On GitHub, one sentence of implement's and fix's intro says that "the MR" is the pull
     request of the branch. Results keep their fields, types and `required`.
   - Not through shibui-workflow's `submit` skill: it only creates the MR, targets the default branch rather than the
-    task's ref, and prefixes commits with `auto:`. The prompts go on saying that the skill doesn't apply.
+    task's ref, and prefixes commits with `auto:`. The workspace file says that the skill doesn't apply (D47).
   - The commands: on GitHub each takes the place of the GitLab one, in the same step (B is `factory/{{ task.short }}`,
     R the task's ref).
 
     | GitLab | GitHub |
     |---|---|
     | `glab mr create --source-branch B --target-branch R` | `gh pr create --head B --base R --title <t> --body-file local_state/factory-pr.md` |
-    | `glab mr create --draft …` | `gh pr create --draft …` |
-    | `glab mr list --source-branch B` | `gh pr list --head B --json url,title,isDraft` |
-    | `glab mr update B --draft` | `gh pr ready B --undo` |
-    | `--ready` in `glab mr update` | `gh pr ready B`, after `gh pr edit`, only when `isDraft` is true |
+    | `glab mr list --source-branch B` | `gh pr list --head B --json url,title` |
     | `glab mr update` (title, description) | `gh pr edit B --title <t> --body-file local_state/factory-pr.md` |
-    | `glab mr view B` | `gh pr view B` (with `--json url,title,body,isDraft` where the job needs fields) |
+    | `glab mr view B` | `gh pr view B` |
     | `glab mr note create B < local_state/factory-note.md` | `gh pr comment B --body-file local_state/factory-note.md` |
     | never `glab api` on the MR | never `gh api`: the job's deny list refuses it |
 
@@ -396,18 +330,7 @@ The orchestrator's code knows none of them.
     as report's note is (D30): a long text inside a command fails Claude Code's parser. The probe example of
     implement's step 4 and fix's step 3 (D21) is `gh pr checks`. implement's and fix's deny lists already named `gh pr
     merge`, `gh pr review` and `gh api`, and don't change.
-  - Drafts: the organisation is on GitHub's free plan and shibuihq is private, so GitHub may refuse a draft; none of
-    its 139 PRs was ever one. When `gh pr create --draft` is refused, the job opens a normal PR whose title starts with
-    `Draft: `; when `gh pr ready B --undo` is refused, it keeps the PR and makes its title start with `Draft: ` (`gh pr
-    edit B --title`). Only marking the MR ready removes that prefix: until then the `gh pr edit` that keeps the title
-    current keeps a `Draft: ` prefix the title has, the job's own or an earlier job's. implement's step 5 takes an
-    earlier job's title from the `gh pr list` it runs to find the MR (`gh pr view` exits 1 on a branch without one, as
-    a first implement's is); fix's step 4, after step 3 set it, reads the title first with `gh pr view B --json
-    title,isDraft` (found in !86's reviews 95a37055, d1221bdb and 07210696). Marking it ready removes the prefix in that
-    `gh pr edit`, then runs `gh pr ready B` only when `gh pr view B --json isDraft` says it is a draft. Which of the
-    two happened goes into implement's `handoff` or fix's `questions`, and `mr_title` is the title as the PR holds it,
-    the prefix included. D21's placement holds: implement's draft and ready commands only in its step 5, fix's draft
-    only in step 3 and its ready only in step 4.
+  - Drafts: replaced by D48, a `Draft: ` title on both forges.
   - report on GitHub reads once, with no second call and no wait, `gh pr view factory/{{ task.short }} --json
     headRefOid,statusCheckRollup`: `gh pr checks` exits 1 on a PR with no checks, `gh pr view` exits 0 with an empty
     `statusCheckRollup`. Then the first case that fits: `headRefOid` is the head and `statusCheckRollup` is empty, or
@@ -423,18 +346,9 @@ The orchestrator's code knows none of them.
   - report's tools (R16): front matter isn't rendered per task, so `allowed_tools` holds both forges' commands. This
     changes the GitLab job's tool policy, not its prompt. report's result schema changes only the descriptions of
     `posted` and `pipeline`, which name neither `glab` nor `gh`; implement's and fix's schemas don't change.
-  - Checked by hand on Nov 6 2026, in the image `shibui-runtime` with the job's `GITHUB_TOKEN` (a job can't check
-    them): gh 2.103.3 and glab 1.128.0 are in the image; the token is a classic PAT with the scopes `notifications`,
-    `read:org` and `repo`, admin on `Shibui-Finance/shibuihq`, and may open PRs (a POST with a head that doesn't exist
-    answers 422 `head invalid`, not 403); shibuihq's default branch is `master`, not protected, and it has no GitHub
-    Actions workflows, so its report says `Pipeline: none` for now; glab on a GitHub remote exits 1. The flags of the
-    table exist in gh 2.103.3 (also checked with `--help` while implementing).
   - Not in scope: branch protection, CI or any setting on shibuihq (the token can merge; as on GitLab, deny lists are
-    best effort, [orchestrator](orchestrator.md) D16); a `--repo` flag or `gh repo set-default`, a follow-up only if
-    the run below shows that gh can't find the repo from `origin`; a forge other than these two.
-  - Shown by hand after the merge, once an image is built: one small software-change task on shibuihq opens its PR,
-    shows what GitHub does with a draft, posts report's comment with `Pipeline: none`, and gh finds the repo from
-    `origin` after git's `insteadOf` rewrite.
+    best effort, [orchestrator](orchestrator.md) D16); a `--repo` flag or `gh repo set-default`, a follow-up only if gh
+    can't find the repo from `origin`; a forge other than these two.
 - **D33** review's guard against the plugin's command goes with the plugin, which left the image ([worker](worker.md)
   D26) (Christian, Nov 6 2026): `Skill(shibui-workflow:code-review)` left review's `disallowed_tools` (R16), and the
   sentence "Never use `shibui-workflow:code-review`: that is a different command." left step 2 of its prompt (R17). The
@@ -444,7 +358,7 @@ The orchestrator's code knows none of them.
   Christian, Nov 6 2026), so that the MR names the issue and Christian's merge closes it, while the MR guard takes it
   as the task's own ([orchestrator](orchestrator.md) R36).
   - R7's `task` gains `linear_issue`, none without one, so a template tests it under `StrictUndefined`.
-  - implement's step 5 and fix's step 4, in both the `gh` and the `glab` branch (D32): with an issue, the MR's title
+  - implement's step 5 and fix's step 4, once each, outside the forge branches (D48): with an issue, the MR's title
     and description name no Linear issue but the task's, the branch and the commits none, and the description ends
     with the line `Closes <the issue>`; fix's keeps that line when `glab mr update` or `gh pr edit` keeps the MR
     current. GitLab has always closed the issues an MR names on its merge; on GitHub the line was shown to do it on
@@ -459,14 +373,10 @@ The orchestrator's code knows none of them.
     task takes; question, test-flow and test-guards; not `job`, which runs its task's template unrendered). With an
     issue, implement new and resumed, and fix with a review and without one, resumed and not, hold the line's
     instruction once, in their MR step, name no other issue, and change nothing outside that step; every other
-    template renders as without one. Without an issue, every case was rendered for both repos once with master's code
-    and playbooks and once with this change's: the diff is empty (shown in !89's description, as for D32). Christian
-    chose this one render over golden files checked in CI (Nov 6 2026), so CI doesn't check it.
+    template renders as without one. Christian chose this one render over golden files checked in CI (Nov 6 2026).
 - **D35** A finding's kind is one of five, each defined in review's prompt (proposed with GAM-247's spec; Christian,
-  Nov 10 2026). Found in task 1da9f90d (M5's first MR, $41.28): its last two review rounds were about how one spec
-  decision words the token header's parsing, findings about spec text, which the review sorted `docs` whether they were
-  contradictions or matters of precision. `wording_only` (D13) counted only `wording`, so the loop didn't end, and
-  review's limit of 5 ended it with the last fix's commit unreviewed.
+  Nov 10 2026): findings about how a spec words a rule, sorted `docs` whether they were contradictions or matters of
+  precision, kept a review loop going to review's limit (HISTORY.md).
   - The kind is `code`, `test`, `docs`, `precision` or `wording`, in this order, in review's `findings` and in fix's
     `dispositions`; `counts` requires all five. `precision` is a kind, not a field on `docs`: the enum stays flat;
     `counts` shows precision per round, for the router, the report and Linear; fix copies it as it copies `kind`; and
@@ -487,38 +397,36 @@ The orchestrator's code knows none of them.
   - fix's outcomes, the first that fits: `ask` (a finding sorted `ask`), `nothing_to_fix` (no finding sorted `fix`),
     `prose_only` (every finding sorted `fix` is `wording` or `precision`), `fixed` (otherwise). A fix without a review
     stays `fixed` with a commit and `nothing_to_fix` otherwise.
-  - Rule 6 (R18): after a fix, `nothing_to_fix` or `prose_only` leads to `start_job report` (the round's commit is the
-    last; no review follows it), and `fixed` to `start_job review`. Code, test and contradiction (`docs`) fixes keep
-    the loop going, as before. The rule reads the fix's sorting, as `wording_only` did: a `code` finding sorted
-    `reject` or `leave` beside a fixed `precision` finding still ends the loop, since a `leave` alone never kept it
-    going (D22).
-  - No compatibility branch for `wording_only`: rule 6 reads a fix's outcome only in the decision right after that
-    fix, so no task in flight is decided on an old value.
+  - The review loop's rule (R18): after a fix, `nothing_to_fix` or `prose_only` leads to `start_job report` (the round's
+    commit is the last; no review follows it), and `fixed` to `start_job review`. Code, test and contradiction (`docs`)
+    fixes keep the loop going, as before. The rule reads the fix's sorting, as `wording_only` did: a `code` finding
+    sorted `reject` or `leave` beside a fixed `precision` finding still ends the loop, since a `leave` alone never kept
+    it going (D22).
+  - No compatibility branch for `wording_only`: the review loop's rule reads a fix's outcome only in the decision right
+    after that fix, so no task in flight is decided on an old value.
   - fix sorts a `precision` finding that holds as `fix` (Christian, Nov 10 2026: "a precision finding is real but
     cheap: one fix settles it"): the text is made exact, and nothing else changes. This amends D22's `leave` for "a
     text that could read better", for `precision` only. `wording` stays as D22 has it, `fix` only where the text is
     false or contradicts the spec; `docs` is `fix` under D22's "a text that disagrees with the code or the record".
-  - `extraction` is about the skill only, and rule 6 decides a review on its `counts`: all 0 leads to `start_job
-    report`, whether the skill found nothing (`clean`) or every finding is suppressed; a review whose skill was `clean`
-    but whose own step found a gap (D37) leads to `start_job fix`, and that fix takes it as its review (R16, which asks
-    for a finding outside `suppressed`, not an `extraction`). `lost` still asks Christian first.
+  - `extraction` is about the skill only, and the review loop's rule decides a review on its `counts`: all 0 leads to
+    `start_job report`, whether the skill found nothing (`clean`) or every finding is suppressed; a review whose skill
+    was `clean` but whose own step found a gap (D37) leads to `start_job fix`, and that fix takes it as its review (R16,
+    which asks for a finding outside `suppressed`, not an `extraction`). `lost` still asks Christian first.
   - report's counts line names all five kinds ("… docs, … precision, … wording") and sums them. A review result
     without `counts.precision` (one from a task still running when the image changes) renders 0, with `| default(0)`.
 - **D37** Every review round looks for test gaps by naming mutations and running a few (Christian, Nov 10 2026: in
   software-change's review, and later in the lighter playbook's; the details proposed with GAM-247's spec; Christian,
-  Nov 10 2026). Found in task 1da9f90d: replacing `strip(_OWS)` with a plain `strip()` in the API's token check passes
-  every test, and none of its five review rounds found it.
+  Nov 10 2026): a mutation that passed every test went unfound through a task's review rounds (HISTORY.md).
   - Where: a step of the review job itself, step 4, in every round (`high` and `medium`, D31), after the skill's
     findings are taken (step 3) and before the sort (step 5; step 6 since D41). It is not part of the skill's
-    arguments: the rendered prompt holds it and the tests check it, while the skill's recipe is Claude Code's.
+    arguments: the rendered prompt holds it, while the skill's recipe is Claude Code's.
   - What: for each behaviour the round's staged diff changes, a change to the code that the tests wouldn't catch: a
     changed operator or constant, a dropped branch or call, `strip(_OWS)` to `strip()`. A round that changes no
     behaviour (docs or tests only) names none.
   - How: at most 3 per round, where a run is cheap, one at a time. Each is applied with Bash (the job's tools don't
-    change: no Edit or Write, R16); only the tests that cover it run, the repo's test command narrowed to those files
-    (for runtime `uv run pytest <files>`); the file is restored with `git checkout -- <file>`, since step 1's reset
-    leaves the index at the branch's head; and `git diff --stat` (unstaged) is empty before the next mutation and
-    before the job returns.
+    change: no Edit or Write, R16); only the tests that cover it run, the repo's test command narrowed to those files;
+    the file is restored with `git checkout -- <file>`, since step 1's reset leaves the index at the branch's head;
+    and `git diff --stat` (unstaged) is empty before the next mutation and before the job returns.
   - What it reports: a mutation that survives (the tests pass) is a `test` finding at the mutated line, its summary
     naming the change and the tests run, its failure scenario what a later change could break unnoticed. A mutation
     the tests catch is no finding. A gap not run (no cheap run: its tests need a service, or are too slow) is a
@@ -526,10 +434,9 @@ The orchestrator's code knows none of them.
     not run. A mutation is caught when a test that covers the change fails, whatever was skipped beside it; a failing
     test that doesn't cover the change catches nothing. A run in which no test that covers the change failed while
     some of them were skipped proves nothing: it stays out of `mutations` and counts as a gap not run, since a test
-    that needs a service skips without it and pytest still exits 0 (found in !106's review: the store suite without
-    `FACTORY_TEST_DATABASE_URL` skips and exits 0). pytest's `-rs` summary folds the skips a shared fixture raises
-    into one line at the fixture, naming no test, so the prompt names the verbose output, for runtime `-vv`, since
-    its pytest options hold `-q`.
+    that needs a service skips without it and the run still passes (HISTORY.md). pytest's `-rs` summary folds the
+    skips a shared fixture raises into one line at the fixture, naming no test; runtime's CLAUDE.md names the run that
+    names each skipped test (D47).
   - The record (D6): the review's result gains a required `mutations`, each mutation run with `file`, `line`,
     `change`, `command` and `caught` (a boolean), empty when none ran. It is not a `router_field`, and report's note
     doesn't list it.
@@ -540,16 +447,14 @@ The orchestrator's code knows none of them.
     requirement or acceptance item of the repo's specs, or this MR's own change states: it adds the test that kills
     the mutation, and its evidence is the mutation run before and after. Otherwise it sorts it `leave` (D22's "a test
     that could be stronger"). The sentence stands in fix's `fix` bullet.
-  - The review's tools, deny list, limits, model and effort stay as R16 has them. Its deny list refuses a Bash command
-    whose text holds one of its patterns (`*gh *` and `*git*commit*` among them), so a mutation whose command does is
-    refused, and the round runs fewer. The restore, `git checkout -- <file>`, holds `git`, so for a file whose path
-    holds `commit` or `push` the rules `*git*commit*` and `*git*push*` refuse it while the mutation's own command
-    passes, and the file would stay mutated: step 4 mutates no such file (found in !106's review).
+  - The review's tools, deny list, limits, model and effort stay as their front matter has them. A mutation whose
+    command its deny list refuses doesn't run, and the round runs fewer. Until D50, the patterns refused the restore,
+    `git checkout -- <file>`, of a file whose path holds `commit` or `push`, so step 4 mutated no such file; D50's
+    narrow patterns let the restore through, and the step's sentence went.
 - **D38** plan, implement and fix point to the workspace file's rule *Build the least that meets the spec*
   ([worker](worker.md) D27) (the rule's home Christian's, Nov 11 2026; the pointers proposed with GAM-253's spec;
-  Christian, Nov 11 2026). Found in task 968b6cf0 (M5's manifests, $42.64): implement built more than [k8s](k8s.md) R9
-  asked, and four fix rounds patched that one module until review's limit, each round's mutations asking for more
-  tests and more code; the follow-up task dd22a45e deleted the mechanism.
+  Christian, Nov 11 2026): an implement built more than its spec asked, and the fix rounds patched what it built until
+  review's limit (HISTORY.md, worker D27).
   - Each names the rule by its title, "(the workspace file's rule *Build the least that meets the spec*)", and none
     restates it: plan's step 2 asks for the simplest design that meets the spec; implement's step 2 says to keep to
     the spec and build the least that meets it; fix's step 1 says the same of the task's spec, with a review and
@@ -566,8 +471,7 @@ The orchestrator's code knows none of them.
   implement's prompt without the plan's session, which renders `summary`, receives the design.
 - **D40** A fix doesn't patch again what the previous round patched for the same concern (Christian, Nov 11 2026: the
   trigger is the same concern in two consecutive rounds; the mechanics proposed with GAM-253's spec; Christian, Nov 11
-  2026). Found in task 968b6cf0, whose fix rounds hid kubectl's values in its errors, then their encodings, then built
-  an allowlist.
+  2026): fix rounds patched one concern again and again, each building on the last (HISTORY.md).
   - The previous round is the newest finished `fix` whose `review` isn't empty. When this fix has a review and that
     round sorted a finding `fix`, the prompt shows "## The previous round" after the sorts: those findings (file, kind,
     finding), none sorted `reject`, `leave` or `ask`, and the rule. Without a review, without a previous round, or
@@ -604,20 +508,21 @@ The orchestrator's code knows none of them.
     approved; `evidence` and `questions` say what he must decide.
   - D37's sort of a surviving mutation stays; its `leave` now covers only behaviour the change needs but no spec
     states, since step 4 reports code no spec requires as `code`.
-  - The review's tools, deny list, model, effort and limits stay as R16 has them.
+  - The review's tools, deny list, model, effort and limits stay as their front matter has them.
 - **D42** A playbook's limits count per stint ([orchestrator](orchestrator.md) D32, R41; Christian, Nov 13 2026). The
   first stint starts with the task; Christian's reply to a task that ended, or to a question the router asked at a
   limit, starts a new one with fresh limits. "Stint", not "round": a round stays the review loop's, a review and its
   fix (Christian, Nov 13 2026).
-  - R2's `limits` count per stint; software-change keeps 40 jobs, $100 and D13's `per_template`, each per stint (D8);
-    the other playbooks' limits stay.
-  - Rule 7 (R18's caps) names the stint's limits, says that the limits count per stint and that such a reply starts a
-    new stint, and every `ask_user` of the rule sets `at_limit: true` ([orchestrator](orchestrator.md) R24, R34); the
-    paragraph about a reply that only asks a question (D26) names the stint's limits, with `at_limit` as rule 7 says.
-  - The task's cost stays the total across its stints. Rule 8's `complete` summary names it, `task.cost_usd`, across
-    all its stints, so Linear's closing post shows it ([linear](linear.md) R29); the report's cost line already sums
-    every job of the task, the earlier stints' included, and stays as it is (R17).
-  - Prose only beyond the orchestrator's R41: rule 5, shape and the other playbooks' prose don't change.
+  - R2's `limits` count per stint; software-change keeps its limits (D8, D13), each per stint; the other playbooks'
+    limits stay.
+  - R18's caps name the stint's limits, say that the limits count per stint and that such a reply starts a new stint,
+    and every `ask_user` of the caps sets `at_limit: true` ([orchestrator](orchestrator.md) R24, R34); the rule about a
+    reply that only asks a question (D26) names the stint's limits, with `at_limit` as the caps say.
+  - The task's cost stays the total across its stints. The done rule's `complete` summary names it, `task.cost_usd`,
+    across all its stints, so Linear's closing post shows it ([linear](linear.md) R29); the report's cost line already
+    sums every job of the task, the earlier stints' included, and stays as it is (R17).
+  - Prose only beyond the orchestrator's R41: the rule for a reply once an implement exists, shape's and the other
+    playbooks' prose don't change.
 - **D43** Every job of a repo gets the repo's MCP servers ([worker](worker.md) D31, R34) (Christian, Nov 13 2026,
   GAM-270). The choice is the repo's, not the playbooks': the data repos need Shibui Finance's data in every kind of
   job, and a template's tools say what a kind of work may do, not which repo it runs in. The render merges the servers
@@ -632,14 +537,14 @@ The orchestrator's code knows none of them.
   has it once. `disallowed_tools` and the rest of `tools` stay as the template has them, and a repo without servers
   renders as before. The job message carries the servers, and the store keeps it (`jobs.spec`); a retry copies that
   spec ([orchestrator](orchestrator.md) R29), so it keeps them. `srt show`, the API's `GET /tasks/{id}` ([api](api.md)
-  R8) and `srt replay` show no job's `tools`, so only the store shows the merge (seen on x500, Nov 14 2026). The
+  R8) and `srt replay` show no job's `tools`, so only the store shows the merge (HISTORY.md). The
   templates and the API's check of a task's job template ([api](api.md) R5) don't change.
 - **D44** A plan's `summary` ends with its questions written out in full, each as it stands in `questions`, or says
   that there are none, and never points to them elsewhere ("listed below", "see `questions`") (Christian, Nov 14
   2026, GAM-277). The question Christian sees is the router's, then plan's `summary` word for word (its `user_field`),
   then the approval line when the router asks for one ([orchestrator](orchestrator.md) D23, R34). "Your questions
-  last" was read two ways: task d6e96551's plan job 1d496e3b wrote its question out, the model; task 99c815ef's plan
-  job 71aaeaa7 wrote "There is one, listed below." and nothing followed, since the question stood at the top.
+  last" was read two ways: one plan wrote its question out, another pointed to it "below", where nothing followed
+  (HISTORY.md).
   - The order stays (Christian, Nov 14 2026): the router's question first, then the summary, then the approval line.
     The task tables of `srt tasks` and the TUI ([clients](clients.md) R2, R5) keep showing the router's sentence, and
     someone reading the chat finds the question again at the end. Showing the question twice is accepted.
@@ -649,6 +554,78 @@ The orchestrator's code knows none of them.
     `summary` description in `plan.schema.json` say it; step 4 (`questions`) stays. The orchestrator, the router's
     prose, the Linear adapter, the clients and implement's prompt, which renders `summary`, don't change, and no code
     checks the summary's text.
+
+- **D45** Code with no user goes, and what was written twice is written once (Christian, Nov 15 2026, GAM-290):
+  - the router's model is a constant of the router package ([orchestrator](orchestrator.md) R32), not a playbook's
+    `router_model`, which no playbook set;
+  - the playbook's `description` leaves its front matter: nothing showed it. A template's stays: the router's input
+    shows it ([orchestrator](orchestrator.md) R31);
+  - R7's `latest`, which no template read, goes, and so do the loaded template's source and the playbook's list of
+    files;
+  - the check that a fork's source ended and reported a session is one function beside the check of `params`, which
+    guard 2 ([orchestrator](orchestrator.md) R33) and R9 call, with one text;
+  - the front matter's models refuse a template named twice and a `per_template` limit that isn't positive (R5, D17),
+    with the error naming `playbook.md` and the field as before;
+  - R7's `job.resumed` says whether the job resumes a session, in place of each template's own test of its session.
+
+- **D46** The playbook files are the only home of a prompt's wording, and the front matter the only home of a
+  template's models, efforts, time and turn limits and allow lists and of a playbook's limits (Christian, Nov 15 2026,
+  GAM-290). This spec keeps the properties a playbook must keep (R15 to R18), and the tests check them by facts, a
+  field, a value, a command or the order of named items, never by a whole sentence; no test copies a value of the
+  front matter. One rule stood in up to six places: the prompt, the spec's decision, requirement and acceptance item,
+  and the tests that pinned its sentences.
+
+- **D47** `docker/workspace.md` is the only home of the rules about a job's environment (Christian, Nov 15 2026,
+  GAM-290): the fresh clone at the job's ref, worked in directly; the rules for sessions on Christian's host that don't
+  apply (worktrees, the main checkout kept on master, the submit skill, memory); scratch files under `local_state/`,
+  never under `/tmp`, since the permission mode `acceptEdits` covers only the checkout, so Read and Write can't reach
+  `/tmp`; a long text (an MR's description, a note) written with the Write tool to a file under `local_state/` and
+  passed to its command by file, since Claude Code refuses a Bash command it can't parse; a read-only job writing
+  nothing, `local_state/` included; proposals instead of memory. The file says where the context repos' line stands:
+  right after its own part, before the shared rules ([worker](worker.md) R31). A prompt names its own files where its
+  command uses them (`local_state/factory-pr.md`, `local_state/factory-note.md`), restates none of these rules, and
+  gives no example that holds for runtime alone; runtime's CLAUDE.md says how to name each skipped test. Replaces D25.
+  The prompts restated the file and contradicted it: shape's and plan's intros said that `local_state/` doesn't
+  apply, while the file said where scratch files go.
+
+- **D48** A stopped MR is a draft by its title, on both forges (Christian, Nov 15 2026, GAM-290): when a job stops (a
+  failing final check, or a question with a commit, D21), the MR's title starts with `Draft: `, set when the MR is
+  created (`glab mr create … --title 'Draft: …'`, `gh pr create … --title 'Draft: …'`) or by changing an existing
+  MR's title (`glab mr update B --title`, `gh pr edit B --title`). Until the MR is marked ready, a job keeps a prefix
+  the title already has, reading the title first; marking it ready removes the prefix in the update that keeps the
+  title and description current. `mr_title` is the title as the MR holds it, the prefix included. No prompt names
+  `--draft`, `--ready`, `gh pr ready` or `isDraft`, and no job notes which kind of draft it made. D21's rule stays as
+  Christian decided it: who drafts, when, ready when the final checks pass and `questions` is empty, a fix that asks
+  with passing checks leaving the MR as it is, implement's draft and ready in its MR step, fix's draft in the step
+  that pushes and its ready in the next. The Linear issue's paragraph (D34) stands once in each MR step, outside the
+  forge branches. Replaces D32's drafts: GitLab takes a `Draft: ` title as its own draft, and GitHub's free plan may
+  refuse a native draft on a private repo, so one mechanism holds on both. Accepted: a stopped PR on
+  caddy-jsonrpc-matcher gets the prefix instead of a native draft.
+- **D49** implement and fix run their final checks in the foreground, with a Bash timeout long enough for them (at
+  most 10 minutes), never with `run_in_background` or a Monitor (Christian, Nov 15 2026, GAM-290): in a job, ending
+  the turn while a command runs in the background makes Claude Code demand its result at once, so the check never
+  finishes (HISTORY.md). D20's stop of every background command before the result stays.
+
+- **D50** review's deny list refuses `git commit`, `git push` and `gh` by the command's start, `Bash(git commit*)`,
+  `Bash(git push*)` and `Bash(gh *)`, in place of patterns that match anywhere in the command (Christian, Nov 15 2026,
+  GAM-290). Edit, Write, NotebookEdit, glab's MR writes and API, curl and wget stay refused. The wide patterns refused
+  a mutation's restore whose path held `commit` or `push`, and a mutation whose command held `gh `. Accepted:
+  `git -C <dir> commit` and `bash -c '…'` get through; the review has no credentials (D27), so a commit can't leave
+  its throwaway clone (checked by hand, HISTORY.md).
+- **D51** The review sees what Christian approved with the plan and what he replied after (Christian, Nov 15 2026,
+  GAM-290). After the spec, review's prompt renders the newest finished `plan` job's `summary`, when a message of kind
+  `approval` with `approved` true names that job as `approves_job_id`; the newest such approval's text, when it has one;
+  and every message of kind `reply` that comes after that approval among the task's messages, oldest first, as it
+  stands. Without such an approval of the newest finished plan, nothing follows the spec: an older plan's approval
+  doesn't count (Christian, Nov 16 2026), since after implement starts the playbook's rules start no plan, and guard 4
+  lets implement start only when the newest plan job has finished and the newest approval or rejection taken for it
+  approves it, so that job is the newest finished plan. The review counts an approval with `approved` true whether or
+  not it was taken: the rendering context holds no `taken_at`. "Not findings"' first item covers the decisions of that
+  plan and of those replies as well as the spec's. R7's `messages` carry `approves_job_id`, the context's only way to
+  tie an approval to its job, generic: no code names a template. A refused message isn't in the context (D16); a reply
+  that only asked a question is rendered too, since the template can't tell it apart. fix doesn't get the approved plan
+  (GAM-290's scope). The review judged a round against the spec alone, so it reported as findings what Christian had
+  decided with the plan or in a reply.
 
 ## Requirements
 
@@ -661,7 +638,6 @@ The orchestrator's code knows none of them.
   `playbooks/`). The playbook a task gets when it names none is the API's setting `FACTORY_DEFAULT_PLAYBOOK`, default
   `question` ([api](api.md) R4).
 - **R2** `playbook.md`: YAML front matter between `---` lines, then the prose the router reads. The front matter:
-  - `description`: one line, shown by `srt` and the TUI;
   - `first`: the template a new task starts with;
   - `templates`: the templates the router may start;
   - `limits`, each per stint ([orchestrator](orchestrator.md) R41, D42): `max_jobs` (a stint's jobs in all, retries
@@ -669,8 +645,7 @@ The orchestrator's code knows none of them.
     stint; a template not named has no limit of its own);
   - `approvals`: a list of `{before: <template>, after: <template>}`: a job of `before` needs Christian's approval of
     the task's newest job of `after`, which must have finished ([orchestrator](orchestrator.md) R9, R33);
-  - `task_template`: `true` when a task of this playbook carries a job template (R4), default `false`;
-  - `router_model`: the router's model, default `claude-haiku-5-5`.
+  - `task_template`: `true` when a task of this playbook carries a job template (R4), default `false`.
 - **R3** `<template>.md`: YAML front matter, then the prompt (Jinja2). In both files the front matter's booleans are
   YAML 1.2's, `true` and `false`; `on`, `off`, `yes` and `no` are strings (D18). The front matter:
   - `description`: one line, for the router;
@@ -727,15 +702,17 @@ The orchestrator's code knows none of them.
     from the host of the repo's URL in the factory's `REPO_URLS`, D32), `linear_issue` (the task's Linear issue, none
     without one, D34, [linear](linear.md) R41);
   - `messages`: the task's messages, oldest first, but those refused (D16): `kind`, `text`, `source`, `approved`,
+    `approves_job_id` (the job an approval, a rejection or a question names, its ID as text, or none, D51),
     `created_at`; for the first job [orchestrator](orchestrator.md) R7 starts (at the task's creation, or after a
     re-pin, R8, D29), its prompt alone;
   - `jobs`: the task's earlier jobs, oldest first: `id`, `template`, `state`, `attempt`, `result`, `failure_reason`,
     `failure_detail`, `session_id`, `reported_session_id`, `cost_usd` (the job's own, [orchestrator](orchestrator.md)
     R18), `created_at`, `ended_at`;
-  - `latest`: for each template in the folder, its newest job among `jobs` (as above), or none; `finished`: for each
-    template, its newest job among `jobs` that `finished` (so its `result` is set), or none;
-  - `job`: the new job's `id`, `session_id` and `project_dir` (the directory under `~/.claude/projects/` its
-    transcript is written to, contracts' `project_dir_name` of the repo's path);
+  - `finished`: for each template in the folder, its newest job among `jobs` that `finished` (so its `result` is set),
+    or none;
+  - `job`: the new job's `id`, `session_id`, `resumed` (true when it resumes a session, R9's resume; false for a new
+    session or a fork, D45) and `project_dir` (the directory under `~/.claude/projects/` its transcript is written to,
+    contracts' `project_dir_name` of the repo's path);
   - `params`: what the decision filled, valid against the template's `params`.
 
   The values are JSON's (IDs and times as text, so a template compares a job's ID with a result's), and they are
@@ -779,296 +756,142 @@ The orchestrator's code knows none of them.
 ### The playbooks of M3
 
 - **R11** `question` (D7): `first` and only template `answer`: `session: {resume: [answer]}`, `retry: fresh`,
-  `claude-sonnet-5-5`, effort `medium`, `disallowed_tools` Edit, Write and NotebookEdit, 30 minutes, 50 turns, the
-  result `{"answer": string}` (clients D5's), `user_field: answer`. Its prompt is the text of the task's newest `prompt`
-  or `reply` message. The prose: after an answer, `complete`; after a reply, `start_job answer`; after a failure, `fail`
-  with its reason. Limits: 20 jobs, $10.
+  read-only (`disallowed_tools` Edit, Write and NotebookEdit), the result `{"answer": string}` (clients D5's),
+  `user_field: answer`. Its prompt is the text of the task's newest `prompt` or `reply` message. The prose: after an
+  answer, `complete`; after a reply, `start_job answer`; after a failure, `fail` with its reason.
 - **R12** `job` (D7, R4): `task_template: true`; one template, `job`: `session: {resume: [job]}` (M2's orchestrator D3
   and D10), `retry: none` (M2's lost job was final); its prompt as R4 says. The prose: after a finished job, `complete`;
-  after a failed or lost one, `fail` with its reason; after a reply, `start_job job`. Limits: 20 jobs, $60.
-- **R13** `test-flow`, for the integration runs: `first: count`; templates `count` (Haiku, read-only, `retry: fresh`:
-  count the files in `docs/specs/` and return `{"files": integer, "names": [string]}`) and `confirm` (Haiku, read-only,
-  `retry: none`, `{"ok": boolean}`); `approvals: [{before: confirm, after: count}]`. The prose: start `count`; after it,
-  ask for an approval of its count, naming the `count` job as the question's `approve_job`; after an approval, start
-  `confirm`; after `confirm`, complete. Limits: 6 jobs, $1.
-- **R14** `test-guards`, for the integration runs: templates `step` (Haiku, read-only, `{"done": boolean}`) and `mr`
-  (Haiku, read-only, `params` `{"title": string}`, `mr_fields: [mr_title]`, `{"mr_title": string}`, whose prompt asks it
-  to return `params.title` as `mr_title`); `first: step`. The prose: after `step`, start the template the task's first
+  after a failed or lost one, `fail` with its reason; after a reply, `start_job job`.
+- **R13** `test-flow`, for the integration runs: `first: count`; templates `count` (read-only, `retry: fresh`: count
+  the files in `docs/specs/` and return `{"files": integer, "names": [string]}`) and `confirm` (read-only, `retry:
+  none`, `{"ok": boolean}`); `approvals: [{before: confirm, after: count}]`. The prose: start `count`; after it, ask for
+  an approval of its count, naming the `count` job as the question's `approve_job`; after an approval, start `confirm`;
+  after `confirm`, complete.
+- **R14** `test-guards`, for the integration runs: templates `step` (read-only, `{"done": boolean}`) and `mr`
+  (read-only, `params` `{"title": string}`, `mr_fields: [mr_title]`, `{"mr_title": string}`, whose prompt asks it to
+  return `params.title` as `mr_title`); `first: step`. The prose: after `step`, start the template the task's first
   message names, with the title the message gives, whether or not the playbook allows it, and never another action;
-  after any later job, complete, even after a guard refused it. Limits: 4 jobs, $1. It exists to break guards
+  after any later job, complete, even after a guard refused it. It exists to break guards
   ([orchestrator](orchestrator.md) I12, I13).
+
+The models, efforts, tools, time and turn limits of these templates, and their playbooks' limits, are their front
+matter's (D46).
 
 ### software-change
 
 - **R15** `playbook.md`'s front matter: `first: shape`; `templates`: shape, plan, implement, review, fix, research,
-  ask, report; `limits`: 40 jobs, $100, and `per_template` as D13, each per stint (D42); `approvals`: `{before: plan,
-  after: shape}`, `{before: implement, after: plan}` and `{before: fix, after: plan}` (D9).
-- **R16** The templates (D8, D13):
+  ask, report; `limits`: the stint's jobs and cost, and each template's jobs, all per stint (D13, D42); `approvals`:
+  `{before: plan, after: shape}`, `{before: implement, after: plan}` and `{before: fix, after: plan}` (D9).
+- **R16** The templates (D8, D13). Each one's model, effort, tools and limits are its front matter's (D46), and its
+  result is its `<template>.schema.json`:
 
-  | Template | Phase | Session | Retry | Model, effort | Tools | Limits | Result (required fields) |
+  | Template | Phase | Session | Retry | Credentials | `router_fields` | `user_field` | `mr_fields` |
   |---|---|---|---|---|---|---|---|
-  | `shape` | shape | resume shape | resume | Opus 5.5, high | read-only plus | 1 h, 100 turns | `reply`, `spec`, `open_questions`, `ready` |
-  | `plan` | plan | resume plan on a reply, else new | fresh | Opus 5.5, xhigh | read-only plus | 1 h, 150 turns | `summary`, `steps` (each `files`, `tests`, `proof`), `questions` |
-  | `implement` | implement | resume plan | resume | Opus 5.5, xhigh | full | 3 h, 400 turns | `branch`, `head`, `mr_url`, `mr_title`, `mr_description`, `checks` (each `command`, `exit_code`), `handoff`, `proposals`, `questions` |
-  | `review` | review | new | fresh | Opus 5.5, high | review | 1 h, 100 turns | `base`, `head`, `reviewed`, `extraction` (`text`, `transcript`, `clean` or `lost`), `mutations` (each `file`, `line`, `change`, `command`, `caught`), `findings` (each `file`, `line`, `kind`, `summary`, `failure_scenario`), `counts`, `suppressed` (each `file`, `summary`, `matches`) |
-  | `fix` | review | resume implement, fix | resume | Opus 5.5, xhigh | full | 3 h, 400 turns | `review` (a job ID or empty), `dispositions` (each `finding`, `file`, `kind`, `disposition`, `evidence`), `commit`, `head`, `branch`, `mr_title`, `mr_description`, `checks`, `outcome`, `questions` |
-  | `research` | research | new | fresh | Sonnet 5.5, medium | read-only, web | 30 min, 100 turns | `answer`, `sources` |
-  | `ask` | ask | fork chosen | none | Sonnet 5.5, medium | none | 15 min, 20 turns | `answer` |
-  | `report` | report | new | fresh | Haiku 5.5, low | report | 10 min, 20 turns | `posted`, `note`, `pipeline` |
+  | `shape` | shape | resume shape | resume | no | `ready`, `open_questions` | `reply` | |
+  | `plan` | plan | resume plan on a reply, else new | fresh | no | `questions` | `summary` | |
+  | `implement` | implement | resume plan | resume | yes | `mr_url`, `head`, `checks`, `questions` | `questions` | `branch`, `mr_title`, `mr_description` |
+  | `review` | review | new | fresh | no | `counts`, `extraction`, `head` | | |
+  | `fix` | review | resume implement, fix | resume | yes | `review`, `outcome`, `commit`, `questions` | `questions` | `branch`, `mr_title`, `mr_description` |
+  | `research` | research | new | fresh | yes | `answer` | | |
+  | `ask` | ask | fork chosen | none | yes | `answer` | `answer` | |
+  | `report` | report | new | fresh | yes | `posted` | | |
 
-  - Opus 5.5 is `claude-opus-5-5`, Sonnet 5.5 `claude-sonnet-5-5`, Haiku 5.5 `claude-haiku-5-5`.
-  - **read-only:** `permission_mode` `default`, `disallowed_tools` Edit, Write, NotebookEdit, and `allowed_tools`
-    `Bash(git log *)`, `Bash(git show *)`, `Bash(git diff *)` and `Bash(ls *)` (Read is offered without being named,
-    Grep and Glob only when `allowed_tools` names them, D28; any other command is refused, since nobody answers a
-    prompt); **web:** WebSearch and WebFetch allowed too; **none:** every tool disallowed (Bash, Edit, Write,
-    NotebookEdit, Read, Grep, Glob, WebSearch, WebFetch, Task, Agent, Skill).
-  - **read-only plus** (shape and plan, D24, D27, D28): read-only's permission mode and deny list, and `allowed_tools`
-    `Read`, `Grep`, `Glob`, `Bash(git log *)`, `Bash(git show *)`, `Bash(git diff *)`, `Bash(git grep *)`, `Bash(ls
-    *)`, `Bash(grep *)`, `Bash(head *)`, `Bash(tail *)` and `Bash(wc *)`, in this order, with `credentials: false`
-    ([worker](worker.md) R32: no GitLab or GitHub token). A Bash call is one of these commands or a pipe of them; a
-    compound call (a `;`, `&&`, a loop, a `cd`, a variable assignment) is refused as a whole. An allowed `git grep`
-    can still run any program, through `-O<cmd>` (`--open-files-in-pager`), and no deny entry refuses it (D28).
-    research keeps read-only (with web) and its credentials: Read, and neither Grep nor Glob.
-  - **full:** `permission_mode` `acceptEdits`, Bash allowed; disallowed `Bash(*glab mr merge*)`, `Bash(*glab mr
-    approve*)`, `Bash(*glab api*merge*)`, `Bash(*glab api*approv*)`, `Bash(*gh pr merge*)`, `Bash(*gh pr review*)`,
-    `Bash(*gh api*)`, `Bash(*git push*--force*)`, `Bash(*git push*-f *)`, `Bash(*git push*+*)`, `Bash(*git
-    push*master*)` and `Bash(*git push*main*)` (DESIGN.md "Guards": never a merge or an approval; a push to the default
-    branch is a merge without review).
-  - **review:** `credentials: false` ([worker](worker.md) R32: no GitLab or GitHub token); Bash, Read, Grep, Glob,
-    Skill, Task and Agent allowed; disallowed Edit, Write, NotebookEdit, `Bash(*git*push*)`, `Bash(*git*commit*)`,
-    `Bash(*glab mr note*)`, `Bash(*glab mr update*)`, `Bash(*glab mr approve*)`, `Bash(*glab mr merge*)`, `Bash(*glab
-    api*)`, `Bash(*gh *)`, `Bash(*curl*)` and `Bash(*wget*)` (D33): a reviewer reads untrusted diffs, so it gets no API
-    at all.
+  - `spec_field`: shape's `spec`. `params`: research's and ask's `{"question": string}`, the others none.
+  - Credentials "no" is `credentials: false` ([worker](worker.md) R32: no GitLab or GitHub token, D27); "yes" is the
+    default.
+  - What the tools let a job do (D10, D24, D28, D30, D32):
+    - shape and plan edit nothing; they read with Read, Grep and Glob, and run in Bash only the read-only commands
+      their prompts name (D24, D28). An allowed `git grep` can still run any program, through `-O<cmd>`
+      (`--open-files-in-pager`), and no deny entry refuses it (D28).
+    - research edits nothing, runs a few read-only commands, and searches and fetches the web; ask has no tool at all.
+    - implement and fix edit and run Bash, and their deny lists refuse a merge, an approval, a forced push and a push to
+      master or main, on both forges (DESIGN.md "Guards": never a merge or an approval; a push to the default branch is
+      a merge without review).
+    - review runs Bash, Read, Grep, Glob and the Skill tool (D10); its deny list refuses edits, commits, pushes, every
+      `gh` command, glab's MR writes (a note, an update, an approval, a merge) and its API, curl and wget: a reviewer
+      reads untrusted diffs, so it gets no API at all.
+    - report reads, writes only under `local_state/`, and runs only its pipeline and posting commands, both forges'
+      (D19, D30, D32).
   - A deny list holds against the commands it names, not against a job that has Bash and the tokens: a script in
-    another language, or a command these patterns don't foresee, can still reach GitLab's API. What a job may do is
+    another language, or a command its patterns don't foresee, can still reach GitLab's API. What a job may do is
     bounded by its credentials ([worker](worker.md) D18, D22): review runs without them (D16 of
     [orchestrator](orchestrator.md)), and so do shape and plan, which neither push nor open an MR (D27); implement,
     fix and report need them to push and post, and their deny lists are best effort.
-  - **report:** Read, `Edit(local_state/**)`, `Bash(glab mr note *)`, `Bash(glab ci get *)`, `Bash(gh pr comment *)`
-    and `Bash(gh pr view *)` allowed, in this order (D19, D30; both forges' commands, D32); disallowed NotebookEdit.
-    Edit and Write left the deny list, since a deny rule wins over an allow rule, and a write outside `local_state/`
-    matches no allow rule and is refused (D30).
   - `kind` of a finding is `code`, `test`, `docs`, `precision` or `wording` (D35), in review's `findings` and fix's
     `dispositions`, where it is the review's, raised to `docs` only; `counts` the findings per kind, all five;
     `mutations` the mutations review's step 4 ran (D37); `disposition` is `fix` (it holds and breaks something written
     down, D22, D36, D37), `reject`, `leave` (it holds and breaks nothing written down) or `ask`; `outcome`, the first
     that fits: `ask` (any finding sorted `ask`), `nothing_to_fix` (no finding sorted `fix`), `prose_only` (every
-    finding sorted `fix` is `wording` or `precision`, D36), `fixed`. A fix's review is decided
-    when its prompt is rendered, from the jobs before it: the newest finished review that came after the newest finished
-    implement or fix job (or, when none has finished, any of the task's reviews), whose `extraction` isn't `lost` and
-    that has a finding outside `suppressed`; the fix's result names it as `review` (the template renders the ID into the
-    prompt, and the result repeats it). A fix without one (the MR guard's remedy, a fix after an `ask` round, after a
-    `lost` review or one whose `counts` are all 0, or one Christian asked for) has an empty `review`, is `fixed` when
-    it pushed a commit, else `nothing_to_fix`, and either way a review follows it (R18). A `clean` review whose own
-    step found a test gap has a finding, so its fix takes it (D36).
-  - `router_fields`: shape `ready`, `open_questions`; plan `questions`; implement `mr_url`, `head`, `checks`,
-    `questions`; review `counts`, `extraction`, `head`; fix `review`, `outcome`, `commit`, `questions`; research and ask
-    `answer`; report `posted`. `user_field`: shape `reply`, plan `summary`, implement and fix `questions`, ask `answer`.
-    `mr_fields`: implement and fix `branch`, `mr_title`, `mr_description`. `spec_field`: shape `spec`. `params`:
-    research and ask `{"question": string}`, the others none.
+    finding sorted `fix` is `wording` or `precision`, D36), `fixed`. A fix's review is decided when its prompt is
+    rendered, from the jobs before it: the newest finished review that came after the newest finished implement or fix
+    job (or, when none has finished, any of the task's reviews), whose `extraction` isn't `lost` and that has a finding
+    outside `suppressed`; the fix's result names it as `review` (the template renders the ID into the prompt, and the
+    result repeats it). A fix without one (the MR guard's remedy, a fix after an `ask` round, after a `lost` review or
+    one whose `counts` are all 0, or one Christian asked for) has an empty `review`, is `fixed` when it pushed a
+    commit, else `nothing_to_fix`, and either way a review follows it (R18). A `clean` review whose own step found a
+    test gap has a finding, so its fix takes it (D36).
   - `ref`: review, fix and report `factory/{{ task.short }}`, the MR's branch, which the worker resolves to its head
     ([worker](worker.md) R9), so a job that failed after a push leaves no older start; the others the task's ref.
-- **R17** What the prompts say (each also D6):
-  - `shape`: the task as the messages give it; answer in `reply`; write the spec in the template's sections (DESIGN.md
-    "Job kinds": the task, the decisions, not in scope, the bar, the stops); `ready` only when no open question remains.
-  - `shape` and `plan`, in the part their new and resumed prompts share: files read with Read, Grep and Glob, which
-    need no permission, and Bash only for `git log`, `git show`, `git diff`, `git grep`, `ls`, `grep`, `head`, `tail`
-    and `wc`, in the checkout (no `git -C`): one command per Bash call, or a pipe of these commands; a `;`, a `&&`, a
-    loop, a `cd` or a variable assignment makes the whole call refused, and so does any other command; to search for
-    many patterns, the Grep tool once per pattern (R16's read-only plus, D20, D24, D28). The line doesn't name `git
-    grep -O`, which runs a program all the same (D28).
-  - `shape` and `plan`, in the part their new and resumed prompts share, before their steps: the MR's branch is
-    `factory/{{ task.short }}`, fixed by the factory, and implement creates it; a spec or a plan names no other
-    branch, and a plan's steps create none (D14, D29).
-  - `shape` and `plan`, in their new prompts' intro sentence: the checkout is a fresh clone in a container, without
-    GitLab or GitHub credentials, as review's says (D27); the resumed prompts don't repeat it, since their session saw
-    the intro.
-  - `plan`: new, the spec, and the earlier plan with Christian's newest answer when one finished; resumed after a reply
-    (D18), Christian's newest `reply`, the whole plan revised to it and returned again (`steps`, `summary`,
-    `questions`, not a diff), re-reading only what the answer touches, and, when the job whose session it resumes
-    failed, its `failure_reason` and to finish the plan; then, both, read the repo; the steps, each with its files,
-    its tests and its proof, for the simplest design that meets the spec, with the pointer to the workspace file's
-    rule (D38); `summary` is the plan for Christian to approve, in prose, opening with the design, the alternatives it
-    rejects and a rough size (D39), and ending with the questions written out in full, or saying that there are none
-    (D44). A resumed prompt ends with a reference section, its heading saying it is for a session that doesn't already
-    hold them (a retry in a new session): the spec, and the newest finished plan's `summary` and steps (`what`,
-    `files`, `tests`, `proof`), or the spec alone when no plan finished.
-  - `implement`: the spec and the plan (resumed); a branch `factory/{{ task.short }}` from the task's ref, or, when
-    `origin/factory/{{ task.short }}` exists (an earlier implement pushed), that branch continued; the code and the
-    tests, kept to the spec and the least that meets it, with the pointer to the workspace file's rule (D38), and the
-    checks the repo's CLAUDE.md names, recorded in `checks` as D21 says; push; an MR with the forge's command
-    (`glab mr create`, on GitHub `gh pr create`, D32), its title a plain imperative and its title, description and
-    branch naming no Linear issue (the MR guard), or, for a task with one (D34), its title and description none but the
-    task's own, its branch and commits none, and its description ending with the line `Closes <the issue>`, on both
-    forges; stop and ask in `questions` at a decision outside the spec, a check it can't fix, or the budget, but with a
-    commit, push it and open the MR first as a draft, or mark the branch's existing MR a draft, so a pushed branch
-    always has its MR; an existing MR marked ready when the work is done (the final checks pass and `questions` is
-    empty); `proposals` instead of memory writes (DESIGN.md "Job kinds").
-  - `implement` and `fix`, in the part their new and resumed prompts share: scratch files go under `local_state/` in
-    the clone, which the worker creates ([worker](worker.md) R9) and every target repo's `.gitignore` ignores, so they
-    are never committed, and never under `/tmp`, which the job's Read and Write can't reach (`acceptEdits` covers only
-    the clone; Bash can write there, but Read and Write then can't); implement's list of the host's rules that don't
-    apply names worktrees, the submit skill and memory, not `local_state/` (D25).
-  - `implement` and `fix`: after the push, no wait for the branch's pipeline and no poll of it, whatever the repo's
-    CLAUDE.md says about a green pipeline before a merge (D19; implement's step 4, fix's step 3); the MR read with
-    `glab mr view` and changed with `glab mr update`, never `glab api` (D20; on GitHub `gh pr view` and `gh pr edit`,
-    never `gh api`, D32; implement's step 5, fix's step 4); every background command the job started stopped before
-    the result, with `TaskStop` or `kill` (D20; implement's step 7, fix's step 6); the checks run while working
-    (implement's step 3, fix's step 2) are the job's own, and `checks` lists only the checks the repo's CLAUDE.md
-    names (for runtime `make check`), run once more on the final head (the final commit; for a fix round without one,
-    the branch's head), after the commit and before any push, so it shows the state of the branch's head after the
-    job, and not earlier runs nor other commands (probes such as `glab ci get`, on GitHub `gh pr checks`, single test
-    files); a final run that fails means the work isn't done: fix it and run them again, still before the push
-    (implement with a commit; fix in the round's commit, `git commit --amend` on its own, unpushed
-    commit, or a new commit when the round had none, never an amend of a pushed commit), or stop and ask in
-    `questions`, naming the failing check, the MR a draft: the one push first, then the draft (implement in its MR
-    step, 5, which steps 4 and 6 point to: it opens the MR as one, or marks an existing MR one with `glab mr update
-    --draft`; fix, `glab mr update --draft`, at once when the round has no commit to push, and never a failing final
-    check with empty `questions`, which the router reads after a fix, R18); when the work is done, the final checks
-    passing and `questions` empty, an existing MR marked ready (`--ready` in the `glab mr update` that keeps it
-    current; implement's step 5, fix's step 4), and a fix that asks for another reason with passing checks leaves the
-    MR as it was (implement makes it a draft whenever it stops) (D21; implement's steps 4 to 6, fix's steps 3 and 4;
-    both result schemas' `checks` state which runs they hold, and that a failing one is named in `questions`).
-  - `implement` and `fix` on a GitHub repo (`task.forge` `github`, D32): in the part their new and resumed prompts
-    share, one sentence saying that "the MR" is the pull request of the branch; the commands of D32's table in place of
-    GitLab's, in the same steps, the PR's description written with the Write tool to `local_state/factory-pr.md` first
-    and passed with `--body-file`; the draft with `gh pr create --draft` or `gh pr ready --undo`, and when GitHub
-    refuses it a title starting with `Draft: `, which of the two happened named in implement's `handoff` or fix's
-    `questions`; until the MR is marked ready, the title's prefix kept (implement's step 5, with the title its `gh pr
-    list` shows; fix's step 4, with the title read first with `gh pr view --json title,isDraft`); marked ready with
-    that prefix removed in the `gh pr edit` that keeps the MR current, then `gh pr ready` only when `gh pr view --json
-    isDraft` says it is a draft; `mr_title` as the PR holds it; D21's placement of the draft and ready commands as on
-    GitLab. On a GitLab repo the prompts are those of the bullets above, unchanged.
-  - `review`: its intro says the job changes no file but the mutations of step 4, each undone before the next, and
-    commits and pushes nothing (D37); then, in order: (1) `git rev-parse HEAD` recorded as `head`, before anything
-    moves it; then `git reset --soft
-    <base>`, where `<base>` is the `head` of the newest review that a finished `fix` names as its `review` (the commit
-    the last sorted round reviewed), and `git merge-base origin/{{ task.ref }} HEAD` when there is none, recorded as
-    `base` (so the commits of every fix since are reviewed, and a review after a `lost` or a `clean` one, or after a fix
-    that failed, reviews the same changes again, not an empty diff); then `git diff --cached --stat`, recorded in
-    `reviewed`; (2) the Skill tool with the skill named exactly `code-review`, and the arguments, which start with the
-    level, `high` when the round's base is the merge-base and `medium` when it is an earlier review's head (D31):
-    `<level> -- Review only this round's changes: the staged diff (git diff --cached). The commits up to HEAD were
-    reviewed in earlier rounds: read them for context only, and report nothing outside the staged diff. Report every
-    finding in your final reply as plain text, one per line: file:line, summary, failure scenario.` (D10's scope on
-    Opus); (3) the findings from the skill's result (`extraction` `text`), or, when the result lists none and says only
-    that it completed, from the Grep tool, not Bash, with the pattern
-    `"type":"tool_use","id":"[^"]+","name":"(StructuredOutput|ReportFindings)"` in
-    `~/.claude/projects/{{job.project_dir}}`, files `*/subagents/*.jsonl` (a new session's container holds no other
-    session), the last such call's input (`transcript`); `clean` when the skill's result says it found nothing or either
-    source gives an empty list, `lost` when neither source yields findings and the result doesn't say so; (4) the
-    test gaps (D37), skipped when `extraction` is `lost`: for each behaviour the staged diff changes, a change to the
-    code the tests wouldn't catch, none for a round without one, and none in a file whose path holds `commit` or
-    `push` (its restore would be refused); at most 3 run, where a run is cheap, one at a time, each applied with Bash,
-    the covering tests run alone (for runtime `uv run pytest <files>`), the file restored with `git checkout --
-    <file>`, and `git diff --stat` empty before the next and before returning; each run recorded in `mutations`; a
-    survivor a `test` finding at the mutated line, or a `code` finding "remove the code: …" in code no spec requires
-    (D41), a caught one (a covering test failed) none, whatever was skipped beside it, a run in which no covering test
-    failed while some were skipped left out of `mutations` and taken as not run, and a gap not run a finding only when
-    a search of the tests shows that none reaches the changed line, its summary saying it was not run; (5)
-    over-building (D41), skipped when `extraction` is `lost`: the staged diff read against the task's spec, a
-    materially simpler design that meets it and code that guards against a case, or does something, no spec requires
-    each a `code` finding, none for a round that changes no behaviour; (6) each finding, the skill's, step 4's and
-    step 5's, that matches an item of "Not findings" into `suppressed`, with the item, and every other into
-    `findings` with its kind, the five kinds defined there one line each (D35); `counts` per kind; (7) the result, the
-    intro ending the turn there. "Not findings", rendered: the spec's decisions, the hardening item with its limit
-    (D41), every finding an earlier finished `fix` sorted `reject` (with its evidence) or `leave`, and every finding
-    an earlier finished review put in `suppressed`; failed jobs, whose `result` is empty, are passed over.
-  - `fix` (resumed): its review's findings (R16), or, without one, only the router's notes; each finding reproduced
-    first, then sorted as D22 says: `fix` with its reproduction and what changed as the evidence (a `precision` finding
-    that holds, the text made exact and nothing else, D36; a surviving mutation of a behaviour the spec, the repo's
-    specs or the MR's own change states, with the test that kills it and the mutation's run before and after, D37;
-    over-building, the workspace file's rule in D22's list, removed or narrowed with nothing added, or `ask` when the
-    removal would leave the spec unmet or the simpler design departs from the approved plan's, D41), `reject` with its
-    evidence (a test, a command and its output), `leave` (a follow-up, which doesn't keep the loop going; a surviving
-    mutation of any other behaviour), or `ask`; each disposition's `kind` the review's, raised to `docs` with a word in
-    `evidence` when the reproduction shows a `precision` or `wording` finding is a contradiction, never lowered (D35);
-    after the sorts, when the previous round sorted findings `fix`, those findings and the rule of D40; the changes
-    kept to the task's spec and the least that meets it, with the pointer to the workspace file's rule (D38); one
-    commit for the round, pushed to `factory/{{ task.short }}`; the checks again, recorded as D21 says; the MR's title
-    and description as they stand afterwards, naming no Linear issue, or, for a task with one (D34), none but the task's
-    own, the description still ending with the line `Closes <the issue>` after the update keeps it current, on both
-    forges; the MR marked ready when the round's final checks pass and `questions` is empty; the round's `outcome`,
-    chosen as R16 orders it (the prompt states the order: `ask` if any finding is sorted `ask`, else `nothing_to_fix` if
-    none is sorted `fix`, else `prose_only` if every finding sorted `fix` is `wording` or `precision`, else `fixed`; a
-    fix without a review: `fixed` with a commit, else `nothing_to_fix`).
-  - `report`: one note on the MR with the forge's command (`glab mr note create`, on GitHub `gh pr comment`, D32),
-    rendered from `jobs`: per review round the findings fixed, rejected,
-    left and open, the commits (from finished jobs only; a failed job is listed with its reason), and each job's cost
-    and session ID; `posted` whether the note went out. First (D19), for the head (the `head` of the newest finished
-    implement or fix, rendered from `jobs`), one `glab ci get --branch factory/{{ task.short }} --output json`, no
-    second call and no wait; `pipeline` is the pipeline's `status` when its `sha` is the head, `none` when no pipeline
-    exists or the newest is for another commit, and the command's error otherwise. The note's line `Pipeline:
-    FACTORY_PIPELINE`, after its "Task …, branch …" line, the job replaces with `<status>, pipeline <id>, commit <12
-    hex>`, `none for commit <12 hex of the head>` or `not read: <the error's first line>`, and it posts the note
-    unchanged but for that one token. Without a finished implement or fix: no `glab ci get`, `pipeline` `none`, and the
-    note's line says no implement or fix reported a head. Either way the note is written with the Write tool to
-    `local_state/factory-note.md` in the clone (with a head, the token replaced first), then posted with exactly `glab
-    mr note create factory/{{ task.short }} < local_state/factory-note.md`, nothing added (D30). `router_fields` stay
-    `posted`. On a GitHub repo (D32) the head's checks are read instead, once, with
-    `gh pr view factory/{{ task.short }} --json headRefOid,statusCheckRollup`, `pipeline` and the note's text set by
-    D32's cases and its lists of what passed and what failed, and without a head no command runs; the note, the same
-    for both forges, is posted with exactly `gh pr comment factory/{{ task.short }} --body-file
-    local_state/factory-note.md`, in a flush-left block, nothing added, and the sentences naming the posting command
-    name `gh pr comment`.
-- **R18** The prose (`playbook.md`'s body), for the router, follows DESIGN.md's six steps and gamble's review loop:
-  - **After the MR guard, a reply, or a rejection's text, asking to end the task:** `complete` once an implement has
-    reported an `mr_url`; before that, no job starts: ask the user, saying that a cancel ends the task. An approval or a
-    rejection always names a job: the factory refuses one to a question that names none ([orchestrator](orchestrator.md)
-    D15).
-  - **After those, a reply that only asks a question** and asks for no change (D26): `ask_user` with the answer, taken
-    only from the input and saying where it comes from; when the input doesn't hold it, `start_job ask` forking the job
-    the question is about (`params.question`, `source_job`; without such a job, or at a limit, ask the user saying so),
-    and after it `ask_user` with its `answer` and no second `ask` for the same question. Every such question names the
-    job the task's newest question names as `approve_job` (none when it names none), so the gate stays. A rejection's
-    or an approval's text, a reply that asks for a change or mixes one in, and an answer to a job's questions that also
-    asks something follow the rules below; rules 2, 3 and 5 point back.
-  - **Shape:** after a `shape` job, ask the user with its reply; a `ready` shape with no `open_questions` gets the
-    spec's approval question (`approve_job` the shape job) when an approval rule of the front matter names `shape` as
-    its `after`, and otherwise `start_job plan` (D23); a shape that isn't ready still asks what it asks; once the user
-    has approved the newest shape (asked when it is `ready`, or at shape's limit), `start_job plan` with the approval's
-    text as notes, also after a later reply while no `plan` job exists (the start the approval led to didn't happen),
-    then with the reply's too, unless the reply asks to change the spec; after a rejection of the spec, or any other
-    reply while no `plan` job exists (a failed job's question included), `start_job shape`, with a rejection's text as
-    notes.
-  - **Plan:** with `questions`, ask the user; without, when an approval rule of the front matter names `plan` as its
-    `after`, ask for the approval of the plan, naming the plan job as the question's `approve_job`
-    ([orchestrator](orchestrator.md) R24), and otherwise `start_job implement` (D23); after an approval, `start_job
-    implement` with the approval's text as notes, also after a later reply while no `implement` job exists, then with
-    the reply's too, unless the reply asks to change the plan; after a rejection, or any other reply while no
-    `implement` job exists (a failed job's question included), `start_job plan` with its text as notes. The shape's
-    approval is asked the same way, under the same condition, naming the newest shape job.
-  - **The MR guard first:** when the trigger's MR-guard verdict is a violation, `start_job fix` with notes naming what
-    to change in the title or the description, before any rule below.
-  - **Implement:** with `questions` or a failing check, ask the user; with an `mr_url`, `start_job review`.
-  - **After a reply** once an `implement` job exists (to an implement's, a fix's or a review's question, or to a failed
-    job's): when no implement has reported an `mr_url` (`fix` has none; the branch or its MR doesn't exist yet),
-    `start_job implement` with the reply and the plan approval's text as notes (it resumes the plan's session, which
-    never saw that text); otherwise `complete` when the newest job is a `report` that posted its note and the reply asks
-    for no more work; otherwise `start_job fix` with the reply as notes, unless the reply asks for a review
-    (`start_job review`) or for the report (then `start_job review` first when the newest fix pushed a commit after the
-    newest review that wasn't `lost` and review's limit isn't reached, and `start_job report` otherwise); a fix without
-    a review still gets one after it (R16).
-  - **The review loop:** a review whose `extraction` is `lost`: ask the user, naming it. Otherwise, a review whose
-    `counts` are all 0 (the skill found nothing and the review no test gap, or every finding suppressed):
-    `start_job report`. Otherwise `start_job fix`, also when the skill was `clean` and the review's own
-    step found a test gap (D36, D37). After a fix: with
-    `questions`, ask the user; with an empty `review` (R16), or a `commit` with the outcome `nothing_to_fix` (a fix that
-    sorted nothing `fix` commits only what D21 asks after a failing final check, unreviewed work), `start_job review`;
-    otherwise by its `outcome`: `ask`: ask the user; `nothing_to_fix` or `prose_only`: `start_job report` (the round's
-    commit is the last; no review follows it); `fixed`: `start_job review`.
-  - **The caps:** every `start_job` of these rules: unless the stint's `max_jobs` or `max_cost_usd`, or the template's
-    per-stint limit, has been reached (D8, D13, D42); then ask the user what remains, and at shape's or plan's limit,
-    when its newest job finished and isn't approved and an approval rule names that template as its `after`, for that
-    job's approval (`approve_job`), since no new one can start; without such a rule, what remains, as for the other
-    templates (D23). The limits count per stint, a reply to a task that ended or to such a question starts a new one,
-    and every such question sets `at_limit: true` (D42).
-  - **Done:** after a `report` that `posted` its note, `complete` with a summary for the MR, which names the task's
-    total cost, `task.cost_usd`, across all its stints (D42); one that didn't: ask the user.
-  - **Failures:** a failed or lost job: ask the user, naming its reason.
-  - **Research and ask:** before any rule's `start_job`, when carrying it out needs information nobody in the history
-    has, `start_job research`, or, for a question about an earlier job's work, `start_job ask` forking that job; after
-    either finished, the rules again for the trigger that led to it, with its `answer` in the notes or the question.
+- **R17** What the prompts keep. Their wording is the playbook files' own (D46); these are the properties the router,
+  the guards, the other specs and the job's tools rely on:
+  - every prompt of several steps says not to end the turn before the last (D6);
+  - no prompt restates the workspace file's rules about a job's environment, or gives an example that holds for
+    runtime alone (D47);
+  - shape and plan: the commands their prompts say Bash runs are exactly those their tools allow, and the tools they
+    name to read files are allowed (D24, D28); new and resumed, before their steps, they name the MR's branch,
+    `factory/{{ task.short }}` (D14, D29). shape's new prompt holds the conversation, its resumed one the newest
+    message;
+  - plan: new, the spec, and the earlier plan with Christian's newest answer when one finished; resumed after a reply
+    (D18), Christian's newest `reply` before its steps and, when the job whose session it resumes failed, that job's
+    ID and `failure_reason`; after its steps, for a session that doesn't hold them (a retry in a new session), the spec
+    and the newest finished plan's `summary` and steps, or the spec alone when no plan finished;
+  - implement: the spec and the plan when it doesn't resume the plan's session; the branch `factory/{{ task.short }}`
+    created from the task's ref, or, when `origin/factory/{{ task.short }}` exists (an earlier implement pushed), that
+    branch continued;
+  - implement and fix: the one step that pushes records the final runs in `checks` before the push, runs them in the
+    foreground (D49), and names a failing check in `questions`, which the router reads (D21, R18); a stopped MR is a
+    draft by its `Draft: ` title, set with the forge's command that changes a title in implement's MR step and in
+    fix's step that pushes, and kept or removed in the MR step; no prompt names a forge's own draft (D48); with a Linear
+    issue, the instruction to end the MR's description with the line `Closes <the issue>`, once, in the MR step, and no
+    other issue ID; without one, no issue ID (D34, [linear](linear.md) R43);
+  - a prompt of a GitLab repo names no `gh` command, and one of a GitHub repo no `glab` (D32);
+  - review: first `git rev-parse HEAD`, recorded as `head` before anything moves it; then `git reset --soft <base>`,
+    where `<base>` is the `head` of the newest review that a finished `fix` names as its `review` (the commit the last
+    sorted round reviewed), and `git merge-base origin/{{ task.ref }} HEAD` when there is none, so the commits of every
+    fix since are reviewed, and a review after a `lost` or a `clean` one, or after a fix that failed, reviews the same
+    changes again, not an empty diff; then `git diff --cached --stat`; then the skill named exactly `code-review`
+    (D10), its arguments starting with the level, `high` when the base is the merge-base and `medium` when it is an
+    earlier review's head (D31); its findings from the skill's result or, as the fallback, from the Grep tool with the
+    pattern `"type":"tool_use","id":"[^"]+","name":"(StructuredOutput|ReportFindings)"` in
+    `~/.claude/projects/{{job.project_dir}}`, files `*/subagents/*.jsonl`; then "Not findings": the spec's decisions,
+    every finding an earlier finished `fix` sorted `reject` (with its evidence) or `leave`, and every finding an
+    earlier finished review put in `suppressed`; failed jobs, whose `result` is empty, are passed over; after the
+    spec, the plan Christian approved and what he replied after it (D51), whose decisions "Not findings" covers too;
+  - fix: its review (R16), named by its ID, or, without one, the router's notes; with a review, the schema's four
+    dispositions as the four sorts, in their order (D22); after the sorts, when the previous round sorted findings
+    `fix`, those findings with their files and kinds (D40); the outcomes, named in the schema's order (R16, D36);
+  - report, rendered from `jobs`: per review round the counts of the five kinds (0 `precision` for a result without
+    it, D36) and what its fix sorted; the commits (from finished jobs only; a failed job is listed with its reason);
+    each job's cost and session ID, and the costs summed over every job of the task (D42). With a head (the `head` of
+    the newest finished implement or fix), the one command that reads its pipeline, once, in a block (D19; on GitHub
+    the head's checks, D32), and the note's `Pipeline: FACTORY_PIPELINE` line; without one, no such command. Either
+    way the note is written to `local_state/factory-note.md` and posted with one command, in a flush-left block (D30,
+    D32). Every command in a block is one report's tools allow.
+- **R18** The prose (`playbook.md`'s body) holds the router's rules for software-change: DESIGN.md's six steps and
+  gamble's review loop. Its wording is the file's own (D46); the router's decisions after a change to it are checked
+  with `srt replay` ([clients](clients.md) R12). Its numbered rules read in the order they apply, the first that fits
+  winning, from 1 without a gap, and every "rule <n>" names one of them; the conditions checked before every
+  `start_job`, whatever rule leads to it (the caps, then research and ask), stand outside them, and name no value the
+  front matter holds. The rule for a reply that only asks a question comes before shape's (D26). What it keeps, since
+  the router's frame, the guards or another spec relies on it:
+  - after a shape or a plan, and at shape's or plan's limit, it asks for that job's approval (`approve_job`) only when
+    an approval rule of `playbook.approvals` names the template as its `after` (D23);
+  - the MR guard's rule names a Linear issue other than the task's own ([linear](linear.md) R44);
+  - the caps go by `task.left`, and every question asked at a limit sets `at_limit: true`
+    ([orchestrator](orchestrator.md) R34, R41, D42);
+  - the closing summary names the task's total cost, `task.cost_usd` ([linear](linear.md) R29, D42);
+  - after a fix, its `questions` ask the user, and its `outcome` decides: `ask` asks the user, `nothing_to_fix` and
+    `prose_only` start the report, and `fixed` a review (D21, D36).
 
 ## Not in scope
 
@@ -1102,135 +925,62 @@ Offline, in CI:
   rejected plan resuming the newer plan's session; a reply to a failed plan's question resuming its session when it
   reported one; after a second reply, plan 3 resuming plan 2's session; shape (after a rejection too), implement and
   fix resuming as before on every trigger.
-- **A4** software-change: each template's schema accepts a sample result and refuses one without a required field; R16's
-  tools and approvals exactly; the review prompt renders `merge-base` in round 1 and, later, the `head` of the newest
-  review a finished fix names as its `review`: R1, F1, R2 gives R2 R1's `head`; R1, F1, R2 `lost`, F2, R3 gives R3 R1's
-  `head`; a review after a `lost` one or a failed fix gets the same base again; its "Not findings" from earlier
-  `reject`, `leave` and `suppressed` entries; a fix's `review` is empty after implement, after an `ask` round, after a
-  `lost` review, after a `clean` one without findings and after one whose findings were all suppressed (`counts` all
-  0), and names the review otherwise, also after a failed fix and after a `clean` review whose own step found a test
-  gap (D36); review, fix and report render
-  their `ref` as the MR's branch, and render with a failed fix and a failed review among `jobs`; the fix prompt names
-  the branch; `finished` passes over a failed job; a fix after a
-  failed implement takes the task's review; a sample fix result with a finding sorted `ask` and none `fix`, and one
-  with `ask` and a `wording` fix, both have the outcome `ask`; the rendered fix prompt states R16's order of the
-  outcomes; the rendered implement prompt continues an existing `factory/<8 hex>` branch. D18 to D20: report's schema
-  takes a sample with `pipeline` and refuses one without; R16's report tools exactly; the rendered report names the
-  head (the newest finished implement or fix's `head`) and the one `glab ci get`, and holds the note's
-  `FACTORY_PIPELINE` line, and without a finished implement or fix runs no command; the rendered implement and fix
-  prompts say not to wait for the pipeline and hold the background-command and `glab mr` lines, each in its step;
-  shape's and plan's rendered prompts hold the tools line, new and resumed; the resumed plan prompt holds Christian's
-  newest reply and asks for the whole plan, names a failed predecessor's reason, and holds the spec and the newest
-  finished plan's `summary` and steps under the reference heading, or the spec alone when no plan finished. D21: the
-  rendered implement and fix prompts say that `checks` lists only the repo's checks, run once on the final head, and
-  what a failing final run means, in the step that commits, after the commit and before any push (implement's 4,
-  fix's 3), while the earlier step's runs record nothing; each sentence stands once in the whole prompt, in that step
-  and in the order the job carries it out (the commit, the final run with what it records and what a failing one
-  means, a failing run fixed before the push, the one push, then the draft: implement's pointer to its MR step, fix's
-  draft after the push, or at once for a fix without a commit); both name a failing final check in `questions`, and
-  fix's says it amends only its own, unpushed commit. implement's MR step (5) holds every draft and ready command,
-  each sentence once in the whole prompt and in order: the draft when the job stops, the MR created as one or an
-  existing MR marked one, then an existing MR marked ready when the work is done; steps 4 and 6 point to it, and
-  `--draft` and `--ready` stand nowhere else. fix's step 4 marks the MR ready when the round's final checks pass and
-  `questions` is empty, and leaves it as it is when the round asks with passing checks; its `--ready` stands only
-  there, its `--draft` only in step 3. The result schemas' `checks` are exactly: implement's, the runs on the final
-  commit, after it and before the push; fix's, the runs on the round's final head before any push; and both, a
-  failing one named in `questions` too. The rendered report's step 2 holds all it asks (the note's file, no other
-  change of the MR, `posted`, `note`, `pipeline`) before its command, `glab mr note create factory/<8 hex> <
-  local_state/factory-note.md`, in a flush-left block (D30). D22: the rendered fix prompt asks to reproduce every
-  finding first, and states the four sorts: `fix` only for what breaks something written down (with the list of what
-  counts), `wording`
-  fixed only where the text is false or contradicts the spec, and `leave` for what holds but breaks nothing written
-  down, which doesn't keep the loop going. D23: the prose states in rules 2, 3 and 7 that the router asks for a shape's
-  or a plan's approval only when an approval rule names that template as its `after`; on a copy of software-change
-  without `{before: implement, after: plan}`, guard 4 lets `start_job implement` pass after a finished plan without an
-  approval, and software-change's own approvals refuse it. D24: shape's and plan's tools exactly (read-only plus),
-  research's as before; the rendered shape and plan prompts, new and resumed, hold the new tools line once and D20's
-  no more. D25: the rendered implement and fix prompts, new and resumed, hold the scratch line once, saying that the
-  worker creates `local_state/`, and its earlier wording no more, and implement's no longer lists `local_state/` among
-  the host's rules. D26: the prose's paragraph on a reply that only asks a
-  question stands once, after the end-task paragraph and before rule 2, and names `ask_user` with the answer from the
-  input, the same `approve_job` again, `start_job ask` with `params.question` and `source_job`, the case where the
-  input doesn't hold the answer, and no second `ask` for the same question; it says that a reply mixing a question
-  with a change follows the rules; rules 2, 3 and 5 point back to it, and rule 3 still starts a plan after any other
-  reply. In the orchestrator's tests, with the stub router: while the task waits on the plan's approval, a reply
-  leads to `ask_user` naming the plan, which passes the guards and is the question message's `approves_job_id`, and
-  `/approve` then starts implement; the same with an `ask` job forking the plan in between. D27: R16's tools give
-  shape, plan and review `credentials` false and implement, fix, report, research and ask true; the rendered new
-  shape and plan prompts hold the no-credentials sentence once and the resumed ones don't; their job specs carry
-  `tools.credentials` false, implement's true. D28: shape's and plan's tools exactly (read-only plus, `Read`, `Grep`,
-  `Glob` and `Bash(git grep *)` among them, and no deny entry for `git grep -O`); their rendered prompts, new and
-  resumed, hold the tools line naming `git grep` once, and D24's line no more; with real git in a temporary repo,
-  `git grep -O<cmd>`, a bundled `-nO<cmd>` and an abbreviated `--open=<cmd>` each run their command, the risk D28
-  states. D29: the four renders (shape and plan, new and resumed) each hold the branch
-  paragraph once, with `factory/<the task's 8 hex>`, before "Work through these steps"; the resumed plan prompt has it
-  right under "## The steps". D30: R16's report tools exactly (`Edit(local_state/**)` allowed, NotebookEdit alone
-  disallowed); the rendered report, with a head and without one, names `local_state/factory-note.md` and the Write
-  tool, holds exactly `glab mr note create factory/<8 hex> < local_state/factory-note.md` once, in a flush-left block,
-  and names neither `--message` nor the old heredoc's delimiter; with a head, step 2 writes the file before the command.
-  D32: `forge` of every repo in `repos.toml` follows its URL's host; an unknown repo or host is an error, and a render
-  for it a `RenderError` naming the repo; `task.forge` is in the context. implement, fix and report
-  rendered on every path (implement new and resumed; fix with a review and without one, resumed and not; report with a
-  head and without one) hold no `glab` for shibuihq and no `gh pr` for runtime. For shibuihq: implement, new and
-  resumed, holds the pull-request sentence once, every `gh pr` command of D32's table in its step 5 (create, list,
-  edit, ready, ready `--undo`, view) with the description from `local_state/factory-pr.md`, and `gh pr checks` as step
-  4's probe example; fix, with a review and without, resumed and not, holds the sentence once, `gh pr view` in the
-  not-resumed context line only, `gh pr checks` in step 3, and `gh pr edit` and `gh pr view` in step 4; on each of
-  these six paths, the draft fallback (`Draft: `, both refusals, `gh pr ready --undo`, the prefix kept until ready in
-  implement's step 5, with the title from its `gh pr list` rather than a read of its own first (its prompt holds no
-  `--json title`; decision 6's "Read the MR with `gh pr view B`", with `--json url,title,body,isDraft`, stays), and in
-  fix's step 4, with the title read first with `gh pr view --json title,isDraft`, the prefix removed on ready,
-  `isDraft`, `gh pr ready`, the note in implement's `handoff` or fix's `questions`) each sentence once, in D21's steps
-  and in order. report with a head reads `gh pr view factory/<8 hex> --json headRefOid,statusCheckRollup` once, holds
-  the three cases and the lists of what passed and what failed in step 1, in order, writes the note's file before the
-  command, and holds `gh pr comment factory/<8 hex> --body-file local_state/factory-note.md` once, in a flush-left
-  block; without a head, no `gh pr view`, `pipeline` `none`, and the same block once. R16's report tools exactly;
-  report's schema's `posted` and `pipeline` descriptions name neither `glab` nor `gh`, and its fields, types and
-  `required` are as before. D34: the context's `linear_issue`, none without one, which a template tests under
-  `StrictUndefined`; with an example issue, the six implement and fix cases of `tests/factory_prompts.py` on both
-  forges (runtime and shibuihq) hold the `Closes` line's instruction once, in their MR step, every match of
-  orchestrator R36's pattern (any case) and of a Linear ID of any key is the task's, and nothing else of the prompt
-  changes; the other cases render as without one; rule 1's words; no playbook file names an issue ID. D35 to D37:
-  review's `kind` enum and fix's dispositions' are `code`, `test`, `docs`, `precision`, `wording`, in this order;
-  `counts` requires the five; review requires `mutations`, each item `file`, `line`, `change`, `command` and `caught`
-  (a boolean), and refuses a sample without it; fix's `outcome` enum is `ask`, `nothing_to_fix`, `prose_only`,
-  `fixed`; the Linear adapter's counts name the five. The outcome order: `wording` and `precision` fixes, alone or
-  together, and beside a finding sorted `reject` or `leave`, give `prose_only`; a `docs` or `test` fix beside them
-  gives `fixed`; `ask` still wins; the rendered fix prompt states the order once and names no `wording_only`. The
-  rendered review prompt, round 1 (`high`) and a later round (`medium`): the test-gap step once, as step 4, between
-  taking the skill's findings and the sort, its sentences in order (the skip on `lost`, no file whose path holds
-  `commit` or `push`, the cap of 3, the narrowed test run, `git checkout -- <file>`, `git diff --stat` empty,
-  `mutations`, a survivor a `test` finding, a caught one (a covering test failed) none, whatever was skipped beside
-  it, a run with skipped covering tests and none failed taken as not run, the condition for a gap not run); the five
-  kinds' definitions once, in the sort (step 6 since D41), in order; the intro allowing only those mutations and
-  ending the turn at step 7 (D41); R16's tools, model, effort and limits. The rendered fix prompt holds the `precision`
-  sort and the
-  surviving-mutation sort in its `fix` bullet, after D22's `wording` sentence, and the kind rule after the four
-  sorts, each once. Rule 6: `lost` first, then `counts` all 0 to `start_job report` whatever the `extraction`, then
-  `start_job fix`; after a fix, `nothing_to_fix` or `prose_only` to `start_job report`; no `wording_only` in the
-  prose. report renders a round with a `precision` finding, and an older result without `counts.precision` or
-  `mutations` with 0 precision, its counts line naming the five kinds. D38 to D41 and D44: the workspace file holds
-  the rule's title and its three sentences once each ([worker](worker.md) R23's test); plan's rendered prompt, new
-  and resumed, holds the pointer once, in step 2, and its whole step 3 once (D39, D44); implement's, new and resumed,
-  the pointer once, in step 2, and its old sentence no more; fix's, on its four paths, the pointer once, in step 1.
-  `tests/factory_prompts.py`'s second fix round (implement, review, a fix that sorts a `code` and a `test` finding
-  `fix` and others `reject` and `leave`, review, then fix) renders, after the sorts, the previous round's fixed
-  findings (file, kind, finding) and not the others, and the rule once, its sentences in order (`code` and `test`,
-  simplify with `evidence`, or `ask` naming the alternative, the kinds outside it); a first round, a fix without a
-  review, and a fix after a round that sorted nothing `fix` render neither; a third round lists only the second's
-  fixes. fix's `fix` bullet holds the workspace file's rule in D22's list and the sort of over-building once each.
-  The rendered review prompt, round 1 and a later round: step 4's rule for code no spec requires once, after the
-  survivor sentence; the over-building step once, as step 5, with its skip on `lost`; the sort as step 6 and the
-  return as step 7; the hardening item once, right after the spec's decisions, with its limit.
+- **A4** software-change, each property by facts (a field, a value, a command, the order of named items), never by a
+  whole sentence, and no test copying a model, an effort, a time or turn limit, a per-template limit or an allow list
+  of the front matter (D46):
+  - each template's schema accepts a sample result and refuses one without any of its required fields, or without a
+    required field of a list's first item; R16's enums, in their order;
+  - R15's and R16's fields exactly: the templates, the approvals, each template's phase, session, retry, credentials,
+    `router_fields`, `user_field`, `mr_fields`, `spec_field` and `params`;
+  - the deny lists, each command matched against the rules with `*` as any text: implement and fix refuse a merge, an
+    approval, a forced push and a push to master or main, on both forges, and let the branch's push and the MR's
+    update through; review refuses edits, commits, pushes, any `gh`, glab's MR writes and API, curl and wget, and runs
+    its round's git commands and tests; with real git in a temporary repo, `git grep -O<cmd>`, a bundled `-nO<cmd>` and
+    an abbreviated `--open=<cmd>` each run their command, and shape and plan allow it (D28);
+  - over the cases of `tests/factory_prompts.py`'s `prompt_cases`, for runtime (GitLab) and shibuihq (GitHub): every
+    template has a case; no GitLab prompt names `gh` and no GitHub prompt `glab`, with a Linear issue and without one;
+    no prompt restates the workspace file (`/tmp`, worktrees, the host's rules, the submit skill, the worker creating
+    `local_state/`, the parse sentence, a "for runtime" example, `-vv`) (D47);
+    every prompt with a second step says not to end the turn before its last (D6); implement's and fix's one step that
+    pushes names `checks` before the push, `questions` and the foreground run (D21, D49); no prompt names `--draft`,
+    `--ready`, `gh pr ready` or `isDraft`, a stopped MR's `Draft: ` title is set with the forge's title command in
+    implement's MR step and fix's step that pushes, and only those and fix's MR step name it (D48); fix names its
+    outcomes in the schema's order, and, with a review, its dispositions as the sort's bullets in order; with an issue,
+    implement and fix hold `Closes <the issue>` once, in their MR step, every issue ID the task's, and nothing else of
+    the prompt changes; without one, no prompt names an issue ID; no playbook file names one (D34);
+  - shape and plan, new and resumed: the commands they say Bash runs are their tools' `Bash(<command> *)` rules, Read,
+    Grep and Glob allowed, and the MR's branch named before their steps; implement creates or continues it; review,
+    fix and report render their `ref` as it, also with a failed fix and a failed review among `jobs`;
+  - the review base: the merge-base in round 1; R1, F1, R2 gives R2 R1's `head`; R1, F1, R2 `lost`, F2, R3 gives R3 R1's
+    `head`; a review after a `lost` one or a failed fix gets the same base again; the skill's level follows the base
+    (D31); the round's named items in R17's order; "Not findings" from earlier `reject`, `leave` and `suppressed`
+    entries of finished jobs only; after the spec, the approved plan's `summary`, the text of its newest approval with
+    `approved` true and the later replies in that order, not an earlier approval of it, a reply before that approval, a
+    refused one or a factory question after it, and nothing after the spec when the newest finished plan is rejected or
+    unanswered, an older plan's approval notwithstanding (D51); review lets the restore of a file whose path holds
+    `commit` or `push` through (D50);
+  - a fix's review: none after implement, after an `ask` round, after a `lost` review, after a `clean` one without
+    findings and after one whose findings were all suppressed (`counts` all 0); the review otherwise, also after a
+    failed fix, after a failed implement and after a `clean` review whose own step found a test gap (D36); the previous
+    round's fixed findings, with their kinds, in a second round and not its rejected or left ones, a third round listing
+    only the second's, and none in a first round or without a review (D40);
+  - every template renders with failed jobs among `jobs`; implement without the plan's session gets the plan; shape's
+    conversation new and its newest message resumed; the resumed plan's newest reply, a failed predecessor's ID and
+    reason, and after the steps the spec and the newest finished plan, or the spec alone (D18);
+  - report: its rounds, each job's row and the costs summed; the five kinds' counts, 0 `precision` for an older result;
+    with a head, the one pipeline command for the newest head, once, in a block, and the note's `FACTORY_PIPELINE` line,
+    and without one neither; the posting command once, in a flush-left block; every command in a block one its tools
+    allow, its note file under its `Edit` rule (D19, D30, D32); its schema's `posted` and `pipeline` name no forge;
+  - the prose: R18's order of the rules and their cross-references, the conditions outside them without a number, and
+    R18's facts.
 - **A5** The version (R6) changes when a file changes and not otherwise.
 - **A6** `task_template` (R4, R5): the `job` playbook loads without a schema file; a second template, a schema file or a
   `router_fields` in such a playbook is refused; a later job's prompt is the newest reply's text, unrendered (a reply
   holding `{{` stays as it is).
-- **A7** (D42) software-change's prose: rule 7's stint's limits with the front matter's values and "per stint", its
-  sentence on the stints and `at_limit`, the reply paragraph's stint's limits, and rule 8's total cost; the router's
-  prompt in a task's second stint (`tests/factory_prompts.py`'s `router_prompt`) holds the frame's `at_limit`
-  sentence, rule 7's and rule 8's, and the task's stint start and cost beside its total; a report rendered after a new
-  stint's start sums every job of the task; a job's budget (R8) is what is left of the stint's.
+- **A7** (D42) The router's prompt in a task's second stint (`tests/factory_prompts.py`'s `router_prompt`) holds the
+  frame's `at_limit`, the prose, the task's stint start and cost beside its total, and what is left of review's limit
+  by the front matter's; a report rendered after a new stint's start sums every job of the task; a job's budget (R8) is
+  what is left of the stint's.
 - **A8** (D43, R8) A gamble2sql job gets `shibui-finance` in `tools.mcp_servers` and `mcp__shibui-finance` in
   `tools.allowed_tools`, after its template's own entries, of software-change's implement and of the `job`
   playbook's task template; a job of runtime, gamble-infra, shibui-workflow and caddy-jsonrpc-matcher gets its

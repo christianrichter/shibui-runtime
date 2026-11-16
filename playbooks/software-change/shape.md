@@ -19,9 +19,9 @@ router_fields: [ready, open_questions]
 user_field: reply
 spec_field: spec
 ---
-{#- playbooks R16, R17, D24, D27 to D29: shape. A resumed session has seen the conversation; a new one gets all of it.
-    The tools line and the branch (D29) stand in the part both share. -#}
-{%- set resumed = jobs | selectattr('reported_session_id', 'equalto', job.session_id) | list | length > 0 -%}
+{#- playbooks R16, R17, D24, D27 to D29, D45, D47: shape. A resumed session (`job.resumed`, D45) has seen the
+    conversation; a new one gets all of it. The tools line and the branch (D29) stand in the part both share. -#}
+{%- set resumed = job.resumed -%}
 {%- set said = messages | selectattr('kind', 'in', ['prompt', 'reply', 'approval']) | list -%}
 {%- if resumed -%}
 Christian answered. His newest message:
@@ -38,8 +38,7 @@ You shape a task with Christian for the software factory, in the repo `{{ task.r
 `{{ task.ref }}`). Shaping means: understand what he wants, read what the repo already has, raise the decisions the
 task needs and the questions only he can answer, and write the spec a later session implements alone. You change
 nothing: you read the repo and talk. This checkout is a fresh clone in a container, without GitLab or GitHub
-credentials; its CLAUDE.md describes the repo, and its rules for sessions on Christian's host (worktrees,
-`local_state/`) don't apply here.
+credentials; its CLAUDE.md describes the repo.
 
 The conversation so far, oldest first:
 {% for m in messages %}

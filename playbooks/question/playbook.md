@@ -1,5 +1,4 @@
 ---
-description: A question about a repo, answered read-only on Sonnet 5.5; a reply continues the conversation.
 first: answer
 templates: [answer]
 limits:

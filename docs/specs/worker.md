@@ -103,7 +103,7 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   runs without its cancel, as a job whose cancel was missed does (orchestrator D17) (taken while implementing, by the
   implementing session, Nov 3 2026).
 - **D24** The worker creates `local_state/` in every clone, as an empty directory, so a job's scratch files have their
-  place ([playbooks](playbooks.md) D25) (Christian, Nov 5 2026). Every target repo's `.gitignore` lists `local_state`
+  place ([playbooks](playbooks.md) D47) (Christian, Nov 5 2026). Every target repo's `.gitignore` lists `local_state`
   (HISTORY.md); the worker doesn't check it, the workspace rule holds it. D11's "no shared `local_state`" means the
   host's shared one, which stays absent: an empty directory per clone doesn't contradict it.
 - **D25** A job reaches the broker with its own account, and the rest of the factory only with credentials no job gets
@@ -131,8 +131,9 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   2026), its text in `docker/workspace.md` (R31), so every job of every playbook reads it from one place;
   software-change's plan, implement and fix point to it by its title ([playbooks](playbooks.md) D38). The file is
   written only when the job spec carries `workspace` ([orchestrator](orchestrator.md) R39, `FACTORY_WORKSPACE_RULES`,
-  set by x500's `k8s/base/orchestrator.yaml`); a job without it doesn't read the principle, and no prompt
-  carries a copy: accepted.
+  set by x500's `k8s/base/orchestrator.yaml`); a job without it doesn't read the principle, nor the rules
+  about its environment ([playbooks](playbooks.md) D47), and no prompt carries a copy: accepted (x500's orchestrator
+  always sets it).
 - **D28** The image holds no uv cache, and a job's `make init` downloads its dependencies from PyPI (Christian, Nov 13
   2026). This replaces D9's cache part. The cache was for a factory on a laptop with an unreliable connection; x500 is
   on the home line, where a `uv sync` without a cache takes seconds (HISTORY.md). So the build needs no secret and
@@ -478,12 +479,14 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   [contracts](contracts.md) D8), as step 4 of R9's order, the worker makes a partial clone of
   shibuihq (the repo map's URL) into a new temporary directory outside `/home/richter/work/shibui/`, reads `git show
   <commit>:<path>`, and writes `/home/richter/work/shibui/CLAUDE.md`: the image's `/home/richter/factory/workspace.md`
-  (what holds for every job: a fresh clone at the host's path, the host's `local_state/` and `.local/` absent, the
-  worker creating `local_state/` in the clone (R9, D24) and a job's scratch files going there, never under `/tmp`
-  ([playbooks](playbooks.md) D25), no memory, the result through the schema, proposals instead of memory writes,
-  nobody answering questions during the job, and the principle *Build the least that meets the spec*, D27), a blank
-  line, then the shared file's text. When the job has context repos (R33), one line follows the image's text, before
-  the blank line: ``- **Context repos, read-only.** Beside the repo, at master's commit when the job started: `<name>`
+  (what holds for every job, the one home of the rules about its environment, [playbooks](playbooks.md) D47: a
+  fresh clone at the host's path, worked in directly, the host's rules that don't apply, the host's `local_state/` and
+  `.local/` absent, the worker creating `local_state/` in the clone (R9, D24) and a job's scratch files going there,
+  never under `/tmp`, a long text passed to its command by a file there, a read-only job writing nothing, no memory, the
+  result through the schema, proposals instead of memory writes, nobody answering questions during the job, and the
+  principle *Build the least that meets the spec*, D27), a blank line, then the shared file's text. When the job has
+  context repos (R33), one line follows the image's text, before the blank line: ``- **Context repos, read-only.**
+  Beside the repo, at master's commit when the job started: `<name>`
   (`/home/richter/work/shibui/<name>`), …. Read their code, docs and history; don't change them: edits there are
   denied and they have no push URL.``, the repos in their list's order; without them the file is as above. When the
   spec's `tools.mcp_servers` isn't empty (R34, D31), one more line follows the image's text, right after the context

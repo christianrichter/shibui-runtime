@@ -427,7 +427,7 @@ async def test_a_reply_is_taken_and_marks_the_decision_due(world: World) -> None
     new = (await world.jobs(task_id))[-1]
     spec = c.ClaudeJob.model_validate(new.spec)
     assert (new.template, spec.prompt, spec.session.mode) == ('answer', 'And the orchestrator?\n', 'resume')
-    assert spec.model == 'claude-sonnet-5-5'
+    assert spec.model == world.orch.playbooks['question'].templates['answer'].front.model
     assert (await message(world, reply_id)).job_id == new.id
     assert (await world.task(task_id)).decision_due_at is None
     assert world.router.inputs()[-1]['trigger'] == {'kind': 'reply', 'text': 'And the orchestrator?', 'source': 'api'}
@@ -737,7 +737,8 @@ async def test_an_approval_of_the_plan_starts_implement(world: World) -> None:
     implement = (await world.jobs(task_id))[-1]
     assert (implement.template, implement.resumes_job_id) == ('implement', plan.id)  # resumes the plan's session
     spec = c.ClaudeJob.model_validate(implement.spec)
-    assert (spec.session.mode, spec.model, spec.effort) == ('resume', 'claude-opus-5-5', 'xhigh')
+    front = world.orch.playbooks['software-change'].templates['implement'].front
+    assert (spec.session.mode, spec.model, spec.effort) == ('resume', front.model, front.effort)
 
 
 async def test_a_failed_newest_plan_counts_for_nothing(world: World) -> None:
@@ -1522,19 +1523,18 @@ async def test_the_ready_file_once_the_consumers_run(tmp_path: Path, monkeypatch
 
 
 @pytest.mark.parametrize(
-    ('playbook', 'template', 'model', 'phase'),
+    ('playbook', 'template', 'phase'),
     [
-        ('question', 'answer', 'claude-sonnet-5-5', 'answer'),
-        ('test-flow', 'count', 'claude-haiku-5-5', 'count'),
-        ('test-guards', 'step', 'claude-haiku-5-5', 'step'),
-        ('software-change', 'shape', 'claude-opus-5-5', 'shape'),
+        ('question', 'answer', 'answer'),
+        ('test-flow', 'count', 'count'),
+        ('test-guards', 'step', 'step'),
+        ('software-change', 'shape', 'shape'),
     ],
 )
-async def test_the_first_job_of_each_playbook(
-    world: World, playbook: str, template: str, model: str, phase: str
-) -> None:
+async def test_the_first_job_of_each_playbook(world: World, playbook: str, template: str, phase: str) -> None:
     task_id, job = await start(world, playbook, 'Make srt session pull fail cleanly.')
     spec = c.ClaudeJob.model_validate(job.spec)
+    model = world.orch.playbooks[playbook].templates[template].front.model
     assert (job.template, spec.model, spec.session.mode, spec.attempt) == (template, model, 'new', 1)
     assert (await world.task(task_id)).phase == phase
     assert spec.result_schema == world.orch.playbooks[playbook].templates[template].schema

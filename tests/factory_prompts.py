@@ -28,8 +28,8 @@ from tests.factory_samples import sample
 TASK_ID = UUID('7a51c0de-0000-4000-8000-000000000000')
 PROMPT = 'Make `srt session pull` fail cleanly.'
 SPEC = '## The task\nMake srt session pull fail cleanly.'
-# decision 7's six cases of implement and fix, and playbooks D40's second fix round, each with the step that holds the
-# MR's title and description
+# playbooks D34's six cases of implement and fix, and D40's second fix round, each with the step that holds the MR's
+# title and description
 MR_CASES = {
     'software-change/implement-new': 5,
     'software-change/implement-resumed': 5,
@@ -160,7 +160,7 @@ def _software_change(book: Playbook, repo: str, task_fields: dict[str, Any]) -> 
     s = planned()
     implement = s.add('implement')
     cases['review-round-1'] = s.render('review', trigger='result')
-    cases['research'] = s.render('research', params={'question': 'Does glab mr create take --draft?'})
+    cases['research'] = s.render('research', params={'question': 'Does boto3 raise NoCredentialsError?'})
     cases['ask'] = s.render('ask', params={'question': 'Why that exit code?'}, source_job=implement.id)
     r1 = s.add('review', result=review_result('1' * 40))
     dispositions = [

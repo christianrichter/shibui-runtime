@@ -29,12 +29,12 @@ router_fields: [review, outcome, commit, questions]
 user_field: questions
 mr_fields: [branch, mr_title, mr_description]
 ---
-{#- playbooks R16, R17, D22, D25: fix. Its review, decided here from the jobs before it: the newest finished review
-    after the newest finished implement or fix (any review when none has finished), whose extraction isn't lost and
-    that has a finding outside `suppressed`; none otherwise. D35: the review's kind kept, raised to `docs` only; D36: a
-    `precision` finding that holds is `fix`, and the outcome `prose_only`; D37: a surviving mutation's sort. D38: step
-    1's pointer to the workspace file's rule; D41: over-building sorted in the `fix` bullet. D40: the previous round,
-    the newest finished fix with a review, and the findings it sorted `fix`, shown with the churn rule. -#}
+{#- playbooks R16, R17, D22, D45, D47 to D49: fix. Its review, decided here from the jobs before it: the newest finished
+    review after the newest finished implement or fix (any review when none has finished), whose extraction isn't lost
+    and that has a finding outside `suppressed`; none otherwise. D35: the review's kind kept, raised to `docs` only;
+    D36: a `precision` finding that holds is `fix`, and the outcome `prose_only`; D37: a surviving mutation's sort. D38:
+    step 1's pointer to the workspace file's rule; D41: over-building sorted in the `fix` bullet. D40: the previous
+    round, the newest finished fix with a review, and the findings it sorted `fix`, shown with the churn rule. -#}
 {%- set ns = namespace(after=-1, review=none) -%}
 {%- for j in jobs -%}
 {%- if j.template in ['implement', 'fix'] and j.state == 'finished' -%}{%- set ns.after = loop.index0 -%}{%- endif -%}
@@ -50,12 +50,17 @@ mr_fields: [branch, mr_title, mr_description]
 {%- set fixed = (rounds | last).result.dispositions | selectattr('disposition', 'equalto', 'fix') | list
     if rounds else [] -%}
 {%- set branch = 'factory/' ~ task.short -%}
-{%- set resumed = jobs | selectattr('reported_session_id', 'equalto', job.session_id) | list | length > 0 -%}
-{#- D32: on GitHub the MR is the branch's pull request, with `gh pr` in place of `glab mr`; the GitLab text stands
-    unchanged. -#}
+{%- set resumed = job.resumed -%}
+{#- D32: on GitHub the MR is the branch's pull request, with `gh pr` in place of `glab mr`; a draft is a title that
+    starts with `Draft: `, on both forges (D48); the final checks run in the foreground (D49). -#}
 {%- set github = task.forge == 'github' -%}
-{%- set view = 'gh pr view' if github else 'glab mr view' -%}
-{%- set probe = 'gh pr checks' if github else 'glab ci get' -%}
+{%- if github -%}
+{%- set view, edit, api, probe = 'gh pr view', 'gh pr edit', 'gh api', 'gh pr checks' -%}
+{%- set update = 'gh pr edit ' ~ branch ~ ' --title <the title> --body-file local_state/factory-pr.md' -%}
+{%- else -%}
+{%- set view, edit, api, probe = 'glab mr view', 'glab mr update', 'glab api', 'glab ci get' -%}
+{%- set update = 'glab mr update ' ~ branch -%}
+{%- endif -%}
 You continue the work on the MR of branch `{{ branch }}` in the repo `{{ task.repo }}`. This checkout is a fresh clone
 in a container, detached at the branch's head: first run `git checkout -B {{ branch }} origin/{{ branch }}`.
 {%- if github %}
@@ -63,11 +68,6 @@ The repo is on GitHub: "the MR" in this prompt is the pull request of the branch
 change with `gh pr`.{% endif %}
 {%- if not resumed %} You don't have the earlier sessions' context: read the branch's changes against
 `origin/{{ task.ref }}` and the MR's description (`{{ view }} {{ branch }}`) first.{% endif %}
-
-Scratch files (a script, a draft of the MR's description) go under `local_state/` in this checkout, which the worker
-creates and every target repo's `.gitignore` ignores (a workspace rule), so they are never committed. Never under
-`/tmp`, which your Read and Write can't reach (the permission mode `acceptEdits` covers only this checkout): Bash can
-write there, but Read and Write then can't.
 
 {% if review -%}
 ## The review's findings
@@ -140,62 +140,40 @@ Work through every step; don't end your turn before the last one.
    These runs are for you: step 3 records the final ones.
 3. One commit for the round, with a message that says what it fixes, or none when there is nothing to commit. Then,
    before any push, run those checks once more, on the round's final head: its commit, or the branch's head when the
-   round has none. `checks` lists only these runs (for runtime `make check`), each command with its exit code, so it
-   shows the state of the branch's head after the round. Earlier runs while you work, and other commands (probes such
+   round has none. `checks` lists only these runs, each command with its exit code, so it shows the state of the
+   branch's head after the round. Earlier runs while you work, and other commands (probes such
    as `{{ probe }}`, single test files), don't go in. A final run that fails means the round isn't done: fix it and
-   run them again, still before any push. The fix goes into the round's commit: `git commit --amend` when the round
+   run them again, still before any push. Run these final checks in the foreground, with a Bash timeout long enough
+   for them (at most 10 minutes), never with `run_in_background` or a Monitor: in a job, ending the turn while a
+   command runs in the background makes Claude Code demand its result at once, so the check never finishes. The fix
+   goes into the round's commit: `git commit --amend` when the round
    has its own, unpushed commit, and a new commit when it has none (never amend a commit already pushed: its push
    would need force). Then push to `{{ branch }}`: `git push origin {{ branch }}`, when there is a commit to push. Never
    force a push, never push to `{{ task.ref }}`. If you stop instead while a final run still fails: once the commit is
-   pushed, or at once when the round has no commit to push, mark the MR a draft
-   {% if github -%}
-   (`gh pr ready {{ branch }} --undo`; when GitHub refuses the draft, keep the pull request and make its title start
-   with `Draft: ` (`gh pr edit {{ branch }} --title`), and say in `questions` which of the two happened: a real draft,
-   or the title's `Draft: `)
-   {%- else -%}
-   (`glab mr update {{ branch }} --draft`)
-   {%- endif %} and name the failing check in `questions`. Never return a failing final
+   pushed, or at once when the round has no commit to push, mark the MR a draft: its title starts with `Draft: `
+   (`{{ edit }} {{ branch }} --title 'Draft: <the title>'`, the title as `{{ view }} {{ branch }}` shows it). Name the
+   failing check in `questions`. Never return a failing final
    check with empty `questions`: the router reads a fix's `questions`, not its `checks`. Record the commit as `commit`
    (empty when there was nothing to commit), and `git rev-parse HEAD` after the push as `head`.
    Don't wait for the branch's pipeline after the push, and don't poll it, whatever the repo's CLAUDE.md says about a
-   green pipeline before a merge: the checks of this step, the ones the repo's CLAUDE.md names (for runtime `make
-   check`, the command of its CI `test` job), are this job's, and the report reads the pipeline later.
-4. {% if github -%}
-Keep the MR's title and description current
-   (`gh pr edit {{ branch }} --title <the title> --body-file local_state/factory-pr.md`, the description written
-   first with the Write tool to `local_state/factory-pr.md`: Claude Code refuses a Bash command it can't parse, and a
-   long text inside the command fails that check), and record them as they stand afterwards in `mr_title` and
-   `mr_description`, the title as the pull request holds it, a `Draft: ` prefix included; `branch` is `{{ branch }}`.
-   {% if task.linear_issue -%}
+   green pipeline before a merge: the checks of this step, the ones the repo's CLAUDE.md names, are this job's, and
+   the report reads the pipeline later.
+4. Keep the MR's title and description current (`{{ update }}`
+   {%- if github %}, the description written first with the Write tool to `local_state/factory-pr.md`{% endif %}), and
+   record them as they stand afterwards in `mr_title` and `mr_description`, the title as the MR holds it, a `Draft: `
+   prefix included; `branch` is `{{ branch }}`. {% if task.linear_issue -%}
    The title and the description name no Linear issue but `{{ task.linear_issue }}`, and the branch and the round's
    commit name none (an ID like `GAM-<number>`): a merge closes every issue its MR names. The description ends
-   with the line `Closes {{ task.linear_issue }}`, and still does after `gh pr edit` keeps it current, so that
+   with the line `Closes {{ task.linear_issue }}`, and still does after `{{ edit }}` keeps it current, so that
    Christian's merge closes it.
    {%- else -%}
    None of them names a Linear issue (an ID like `GAM-<number>`).
-   {%- endif %} Until this step marks the MR ready, `<the title>`
-   keeps a `Draft: ` prefix the pull request's title has (step 3's, or an earlier job's): read the title first, with
-   `gh pr view {{ branch }} --json title,isDraft`, and only marking the MR ready removes the prefix. Read the MR with
-   `gh pr view {{ branch }}` (with `--json url,title,body,isDraft` where you need its fields), and change its title
-   and description with `gh pr edit`; never `gh api` on the MR: the job's deny list refuses it. When the round's final
-   checks pass and `questions` is empty, mark the MR ready: remove a `Draft: ` prefix in the `gh pr edit` that keeps
-   it current, then run `gh pr ready {{ branch }}`, only when `gh pr view {{ branch }} --json isDraft` says it is a
-   draft. When you ask with passing checks, leave the MR as it is.
-{%- else -%}
-Keep the MR's title and description current (`glab mr update`), and record them as they stand afterwards in
-   `mr_title` and `mr_description`; `branch` is `{{ branch }}`. {% if task.linear_issue -%}
-   The title and the description name no Linear issue but `{{ task.linear_issue }}`, and the branch and the round's
-   commit name none (an ID like `GAM-<number>`): a merge closes every issue its MR names. The description ends
-   with the line `Closes {{ task.linear_issue }}`, and still does after `glab mr update` keeps it current, so that
-   Christian's merge closes it.
-   {%- else -%}
-   None of them names a Linear issue (an ID like
-   `GAM-<number>`).
-   {%- endif %} Read the MR with `glab mr view`, and change its title and description with `glab mr update`;
-   never `glab api` on the MR: the job's deny list refuses it. When the round's final checks pass and `questions` is
-   empty, mark the MR ready: `--ready` in the `glab mr update` that keeps it current. When you ask with passing
-   checks, leave the MR as it is.
-{%- endif %}
+   {%- endif %} Until this step marks the MR ready, `<the title>` keeps a `Draft: ` prefix the MR's title has (step
+   3's, or an earlier job's): read the title first, with `{{ view }} {{ branch }}`. Read the MR with
+   `{{ view }} {{ branch }}`, and change its title and description with `{{ edit }}`; never `{{ api }}` on the MR: the
+   job's deny list refuses it. When the round's final checks pass and `questions` is empty, mark the MR ready: remove
+   the `Draft: ` prefix in the `{{ edit }}` that keeps it current. When you ask with passing checks, leave the MR as it
+   is.
 5. Choose the round's `outcome`, the first that fits, in this order:
    1. `ask`: a finding is sorted `ask`;
    2. `nothing_to_fix`: no finding is sorted `fix`;

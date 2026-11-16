@@ -39,6 +39,7 @@ from shibui_runtime.factory.playbooks import Template
 from shibui_runtime.factory.playbooks import Trigger
 from shibui_runtime.factory.playbooks import render_job
 from shibui_runtime.factory.playbooks import validation_errors
+from shibui_runtime.factory.router.call import MODEL
 from shibui_runtime.factory.router.call import CallResult
 from shibui_runtime.factory.router.decision import Decision
 from shibui_runtime.factory.router.decision import parse_decision
@@ -1093,7 +1094,7 @@ class Orchestrator:
         if too_long is not None:
             result = CallResult(None, too_long, None, 0.0)
         else:
-            result = await self.call(prompt(sent), playbook.front.router_model)
+            result = await self.call(prompt(sent), MODEL)
         if result.failure is not None:
             return Attempt(sent, result, None, Verdict('call', result.failure))
         decision, problem = parse_decision(result.output)
@@ -1154,7 +1155,7 @@ class Orchestrator:
             playbook=playbook.name,
             playbook_version=playbook.version,
             frame_version=self.frame_version,
-            model=playbook.front.router_model,
+            model=MODEL,
             claude_version=self.claude_version,
             output=output,
             failure=attempt.result.failure,

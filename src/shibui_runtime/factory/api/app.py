@@ -65,7 +65,7 @@ from shibui_runtime.factory.store import Store
 from shibui_runtime.factory.store import TaskRow
 from shibui_runtime.factory.store import Tx
 from shibui_runtime.factory.template import JobTemplate
-from shibui_runtime.factory.template import render_job
+from shibui_runtime.factory.template import job_spec
 
 log = logging.getLogger(__name__)
 
@@ -104,7 +104,7 @@ def check_template(template: JobTemplate, prompt: str | None = None) -> None:
     if template.pool != c.DEFAULT_POOL:
         raise HTTPException(422, f'pool {template.pool!r}: only {c.DEFAULT_POOL!r} exists before M6')
     try:
-        job = render_job(
+        job = job_spec(
             template,
             job_id=uuid4(),
             task_id=uuid4(),

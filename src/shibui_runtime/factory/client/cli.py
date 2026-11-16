@@ -61,6 +61,7 @@ from shibui_runtime.factory.client.replay import Call
 from shibui_runtime.factory.client.replay import ReplayError
 from shibui_runtime.factory.client.replay import replay
 from shibui_runtime.factory.client.replay import router_call
+from shibui_runtime.factory.router.call import MODEL
 
 EXIT_OK = 0
 EXIT_REFUSED = 1
@@ -365,7 +366,7 @@ def parser() -> argparse.ArgumentParser:
     replay_ = sub.add_parser('replay', help="stored decisions made again with a checkout's playbooks")
     replay_.add_argument('ids', nargs='+', metavar='id')
     replay_.add_argument('--playbooks', default=str(CHECKOUT / 'playbooks'), help="default: the checkout's playbooks/")
-    replay_.add_argument('--model', help="the router's model; default the playbook's router_model")
+    replay_.add_argument('--model', help=f"the router's model; default {MODEL}")
     return p
 
 

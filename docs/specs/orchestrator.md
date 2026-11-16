@@ -3,7 +3,7 @@
 - **Milestone:** M2 (the minimal orchestrator), Linear GAM-213; M3 (the router, the guards, the retry of a lost job,
   the cancel of a running job, the workspace pin), GAM-214; M4 (a task's Linear issue, the MR guard's own issue,
   [linear](linear.md) R42); M5 (k8s, Postgres's password), GAM-206; GAM-264 (the limits per stint, D32, R41);
-  GAM-281 (the ready file, R42).
+  GAM-281 (the ready file, R42); GAM-290 (the router's model a constant of the router package, R26, R32).
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `src/shibui_runtime/factory/orchestrator/` (`python -m shibui_runtime.factory.orchestrator`), and from M3
   `src/shibui_runtime/factory/router/` (the router's call, its prompt's frame, the guards; shared with `srt replay`),
@@ -405,9 +405,9 @@ M3's decisions:
 - **R26** Each call is recorded in `decisions` ([store](store.md) R17) once it ends: a broken call in a transaction of
   its own, an applied one in R34's. The row holds the task; the trigger (the received message, the reply or approval, or
   the lost job and its attempt); the call's number (1 or 2); the input as R31 builds it, structured, so that it can be
-  rendered again; the playbook, its version and the frame's; the model and Claude Code's version (`claude --version`,
-  read at start); the output (the decision) or the call's failure; the action, the reason and the verdict; the job or
-  the question message it led to; its cost, duration and time.
+  rendered again; the playbook, its version and the frame's; the model (R32's) and Claude Code's version (`claude
+  --version`, read at start); the output (the decision) or the call's failure; the action, the reason and the verdict;
+  the job or the question message it led to; its cost, duration and time.
 - **R27** `srt replay` ([clients](clients.md) R12) runs a stored decision again: it renders the stored input with R25's
   frame and the playbooks it is given and makes R32's call on the host, with the router package's code, reading the
   stored decisions through the API ([api](api.md) R23), nothing from the store itself, and writing nothing.
@@ -465,7 +465,7 @@ M3's decisions:
   result's JSON as a whole to its first 20,000 characters. Each step is noted in the input; a job's own prompt comes
   from the stored messages, not from this input ([playbooks](playbooks.md) R4). An input still longer is a failed call
   (`call: the input is above 100,000 characters`, R35). The stored input is what was sent.
-- **R32** The call (D24): `claude -p --model <the playbook's router_model> --tools "" --json-schema <R24's schema>
+- **R32** The call (D24): `claude -p --model <the router's model> --tools "" --json-schema <R24's schema>
   --no-session-persistence --strict-mcp-config --output-format json --settings '{"disableAllHooks": true, "env":
   {"CLAUDE_CODE_EFFORT_LEVEL": "low"}}' --effort low`, the prompt on stdin, in a new empty temporary directory that is
   removed afterwards, in an environment of `HOME`, `PATH`, `CLAUDE_CODE_OAUTH_TOKEN`,
@@ -478,7 +478,8 @@ M3's decisions:
   one JSON object with the temporary `HOME`, or, if Claude Code writes an array, its last element) gives the call's
   cost, `total_cost_usd`, added to the task's (R18), and the decision, `structured_output`. An exit other than 0, a
   timeout, no result, a subtype other than `success`, or no `structured_output`: the call failed, and its verdict is
-  `call: <the detail>` (D22).
+  `call: <the detail>` (D22). The router's model is Haiku 5.5, a constant of the router package
+  ([playbooks](playbooks.md) D45).
 - **R33** The guards (D15, D16, D22), in this order; the first that fails is the verdict, `<guard>: <detail>`:
   1. `call`: the call didn't fail (R32), and its decision validates (R24);
   2. `template` (`start_job`): the template is among the playbook's `templates`; `params` validate against its

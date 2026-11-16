@@ -25,6 +25,7 @@ from shibui_runtime.factory.router.decision import DECISION_SCHEMA_JSON
 
 log = logging.getLogger(__name__)
 
+MODEL = 'claude-haiku-5-5'  # R32: the router's model (playbooks D45); `srt replay`'s `--model` default (clients R12)
 TIMEOUT_S = 60.0  # R32: FACTORY_ROUTER_TIMEOUT_S's default
 STOP_GRACE_S = 5.0  # R32: SIGINT, then SIGKILL 5 seconds later
 PIPE_WAIT_S = 5.0

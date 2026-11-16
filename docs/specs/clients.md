@@ -2,7 +2,7 @@
 
 - **Milestone:** M2, Linear GAM-213; M3 (playbooks, decisions, `srt replay`), GAM-214; M4 (a task's Linear issue in
   `srt show`, [linear](linear.md) R40); M5 (the API's token), GAM-206; GAM-264 (`srt replay`'s `left` per stint,
-  R12); GAM-278 (a tool's result in the stream, D16).
+  R12); GAM-278 (a tool's result in the stream, D16); GAM-290 (`srt replay`'s default model, R12).
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `src/shibui_runtime/factory/client/`: `cli.py` (`srt`, the console script in `pyproject.toml`),
   `follow.py` (a task's stream, `srt show`), `replay.py` (`srt replay`), `checkout.py` (the checkout
@@ -224,17 +224,17 @@ both are HTTP and SSE clients of the API and run on the host.
   task's `cost_usd`), and its first prompt cut as [orchestrator](orchestrator.md) D31 cuts it, is shrunk by
   [orchestrator](orchestrator.md) R31's cap as the orchestrator shrinks it (one still above the cap is a failed call,
   not sent), rendered with the router's frame and sent in the router's call ([orchestrator](orchestrator.md) R27, R32)
-  on the host, with `--model` or the playbook's `router_model`. The call runs as the orchestrator's does
-  ([orchestrator](orchestrator.md) R32), its `HOME`'s onboarding state the checkout's `docker/claude.json`, so neither
-  the host's `~/.claude/` (Christian's CLAUDE.md, settings, plugins, login) nor its memory takes part, and
-  `CLAUDE_CODE_OAUTH_TOKEN` from the checkout's `.env.docker` (`FACTORY_ENV_FILE`, as the orchestrator reads it). A
-  change to a template's `router_fields` can't be replayed: the stored history was already cut with the stored
-  playbook's fields. It prints per decision its task, number and trigger, the stored action and template, the new
-  ones, whether they differ, and whether the new decision passes guards 1 and 2 against the new playbook (the others
-  need the store); then the Claude Code version that made each stored decision ([store](store.md) R17) and the host's,
-  and the calls' cost. It writes nothing. Exit codes (R4): 0 all the same, 8 any differs, 2 when the checkout's
-  `docker/claude.json` or the token is missing, or a playbook it replays is missing or fails its checks (a usage
-  error), 1 and 3 as for the other commands.
+  on the host, with `--model` or the router's model ([orchestrator](orchestrator.md) R32). The call runs as the
+  orchestrator's does ([orchestrator](orchestrator.md) R32), its `HOME`'s onboarding state the checkout's
+  `docker/claude.json`, so neither the host's `~/.claude/` (Christian's CLAUDE.md, settings, plugins, login) nor its
+  memory takes part, and `CLAUDE_CODE_OAUTH_TOKEN` from the checkout's `.env.docker` (`FACTORY_ENV_FILE`, as the
+  orchestrator reads it). A change to a template's `router_fields` can't be replayed: the stored history was already cut
+  with the stored playbook's fields. It prints per decision its task, number and trigger, the stored action and
+  template, the new ones, whether they differ, and whether the new decision passes guards 1 and 2 against the new
+  playbook (the others need the store); then the Claude Code version that made each stored decision ([store](store.md)
+  R17) and the host's, and the calls' cost. It writes nothing. Exit codes (R4): 0 all the same, 8 any differs, 2 when
+  the checkout's `docker/claude.json` or the token is missing, or a playbook it replays is missing or fails its checks
+  (a usage error), 1 and 3 as for the other commands.
 
 ### M5: the token
 

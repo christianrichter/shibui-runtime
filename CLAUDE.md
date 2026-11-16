@@ -118,6 +118,7 @@ make lint                   # ruff check src tests
 make format                 # ruff format src tests
 make typecheck              # mypy src
 make test                   # pytest (coverage on by default), JUnit + coverage XML into reports/
+uv run pytest -vv <files>   # some tests: pytest's options hold -q, so -vv names each skipped test
 make format-check           # ruff format --check src tests
 make lock-check             # uv.lock up to date with pyproject.toml
 make check                  # what the CI test job runs: lock-check init lint format-check typecheck test

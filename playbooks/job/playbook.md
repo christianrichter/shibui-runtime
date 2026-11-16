@@ -1,5 +1,4 @@
 ---
-description: Runs the job template the task carries, as M2 did; a reply resumes the job's session.
 first: job
 templates: [job]
 limits:

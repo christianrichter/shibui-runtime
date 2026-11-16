@@ -14,14 +14,14 @@ tools:
     - Edit
     - Write
     - NotebookEdit
-    - 'Bash(*git*push*)'
-    - 'Bash(*git*commit*)'
+    - 'Bash(git push*)'
+    - 'Bash(git commit*)'
     - 'Bash(*glab mr note*)'
     - 'Bash(*glab mr update*)'
     - 'Bash(*glab mr approve*)'
     - 'Bash(*glab mr merge*)'
     - 'Bash(*glab api*)'
-    - 'Bash(*gh *)'
+    - 'Bash(gh *)'
     - 'Bash(*curl*)'
     - 'Bash(*wget*)'
 limits:
@@ -29,12 +29,14 @@ limits:
   max_turns: 100
 router_fields: [counts, extraction, head]
 ---
-{#- playbooks R16, R17: review. The base is the head of the newest review a finished fix names as its review (the
-    commit the last sorted round reviewed), else the merge-base with the task's ref. The skill's level in step 2
-    follows the same base (D31): `high` without one (the round reviews the whole MR), `medium` with one (fix
-    commits). D35: the five kinds, each defined in the sort (step 6). D37: the test-gap step (4), after the skill's
-    findings are taken and before the sort, skipped when they are lost. D41: code no spec requires (step 4's rule),
-    the over-building step (5), skipped when the findings are lost, and the hardening item of "Not findings". -#}
+{#- playbooks R16, R17, D10, D47: review. The base is the head of the newest review a finished fix names as its review
+    (the commit the last sorted round reviewed), else the merge-base with the task's ref. The skill's level in step 2
+    follows the same base (D31): `high` without one (the round reviews the whole MR), `medium` with one (fix commits).
+    D35: the five kinds, each defined in the sort (step 6). D37: the test-gap step (4), after the skill's findings are
+    taken and before the sort, skipped when they are lost. D41: code no spec requires (step 4's rule), the over-building
+    step (5), skipped when the findings are lost, and the hardening item of "Not findings". D50: the narrow deny
+    patterns. D51: after the spec, the newest finished plan when an approval names it, its newest approval's text and
+    every reply after that, oldest first. -#}
 {%- set named = jobs | selectattr('template', 'equalto', 'fix') | selectattr('state', 'equalto', 'finished')
     | map(attribute='result') | map(attribute='review') | select | list -%}
 {%- set ns = namespace(base=none) -%}
@@ -42,6 +44,11 @@ router_fields: [counts, extraction, head]
 {%- set ns.base = r.result.head -%}
 {%- endfor -%}
 {%- set base_command = ns.base if ns.base else '$(git merge-base origin/' ~ task.ref ~ ' HEAD)' -%}
+{%- set approval = namespace(plan=none, message=none) -%}
+{%- for m in messages if finished.plan and m.kind == 'approval' and m.approved
+    and m.approves_job_id == finished.plan.id -%}
+{%- set approval.plan, approval.message = finished.plan, m -%}
+{%- endfor -%}
 You review one round's changes of a merge request in the repo `{{ task.repo }}`, branch `factory/{{ task.short }}`.
 This checkout is the job's own clone at the branch's head, in a container, without GitLab or GitHub credentials; you
 change no file but the mutations of step 4, each undone before the next, and you commit nothing and push nothing. Work
@@ -66,12 +73,10 @@ through every step below; don't end your turn before step 7.
 4. Look for test gaps, which the skill doesn't. When `extraction` is `lost`, skip this step: `mutations` is empty, and
    the review returns no findings. Otherwise, for each behaviour this round's staged diff changes, name a change to
    the code that the tests wouldn't catch: a changed operator or constant, a dropped branch or call, `strip(_OWS)` made
-   a plain `strip()`. A round that changes no behaviour (docs or tests only) names none. Mutate no file whose path
-   holds `commit` or `push`: its restore below would match the deny rule `Bash(*git*commit*)` or `Bash(*git*push*)`
-   and be refused, and the file would stay mutated. Run at most 3 of them, where a run is cheap, one at a time:
+   a plain `strip()`. A round that changes no behaviour (docs or tests only) names none. Run at most 3 of them, where a
+   run is cheap, one at a time:
    - apply it with Bash;
-   - run only the tests that cover it: the repo's test command narrowed to those files (for runtime
-     `uv run pytest <files>`);
+   - run only the tests that cover it: the repo's test command narrowed to those files;
    - restore the file with `git checkout -- <file>` (step 1's reset left git's index at the branch's head);
    - check that `git diff --stat` prints nothing, before the next mutation and before you return.
 
@@ -81,9 +86,8 @@ through every step below; don't end your turn before step 7.
    unnoticed. A mutation that survives in code that the task's spec, the repo's specs and its CLAUDE.md don't require
    is a finding of the kind `code`, not `test`, its summary "remove the code: …". A mutation the tests catch (a test
    that covers the change fails) is no finding, whatever was skipped beside it. A run in which no test that covers the
-   change failed while some of them were skipped (a test that needs a service skips without it, and pytest still
-   exits 0; pytest's verbose output names each skipped test, for runtime `uv run pytest -vv <files>`, since its pytest
-   options hold `-q`) proves nothing: leave it out of `mutations`, and take it as a gap you don't run. A gap you don't
+   change failed while some of them were skipped (a test that needs a service skips without it, and the run still
+   passes) proves nothing: leave it out of `mutations`, and take it as a gap you don't run. A gap you don't
    run (no cheap run: its tests need a service, which the tests then skip, or are too slow) is a finding only when no
    test reaches the changed line, as a search of the tests with the Grep tool shows, and its summary says it was not
    run.
@@ -109,7 +113,7 @@ through every step below; don't end your turn before step 7.
 
 ## Not findings
 
-- The decisions in the task's spec, below.
+- The decisions in the task's spec{{ ', the plan Christian approved and his replies after it' if approval.plan }}, below.
 - Hardening beyond what the spec requires: a guard, a check or a fallback against a case that the task's spec, the
   repo's specs and its CLAUDE.md don't ask to handle. This item never covers a defect that makes the change itself leak
   a secret, lose data or break existing behaviour.
@@ -127,3 +131,25 @@ through every step below; don't end your turn before step 7.
 ## The task's spec
 
 {{ task.spec }}
+{%- if approval.plan %}
+
+## The plan Christian approved (plan job {{ approval.plan.id[:8] }})
+
+{{ approval.plan.result.summary }}
+{%- if approval.message.text %}
+
+His approval:
+
+{{ approval.message.text }}
+{%- endif %}
+{%- set after = namespace(approval=false) %}
+{%- for m in messages %}
+{%- if after.approval and m.kind == 'reply' %}
+
+His reply after it:
+
+{{ m.text }}
+{%- endif %}
+{%- if m is sameas approval.message %}{% set after.approval = true %}{% endif %}
+{%- endfor %}
+{%- endif %}
