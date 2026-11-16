@@ -17,6 +17,7 @@ import pytest
 
 from shibui_runtime.factory.store import MemoryStore
 from shibui_runtime.factory.store import Store
+from shibui_runtime.factory.store import Trigger
 from shibui_runtime.factory.store import Tx
 from shibui_runtime.factory.store.migrate import LOCK_KEY
 from shibui_runtime.factory.store.migrate import Migration
@@ -25,6 +26,7 @@ from shibui_runtime.factory.store.migrate import migrate
 from shibui_runtime.factory.store.migrate import package_migrations
 from shibui_runtime.factory.store.migrate import wait_for
 from tests.factory_pg import database_url
+from tests.factory_pg import postgres_connection
 from tests.factory_pg import postgres_store
 from tests.factory_pg import prepared_database_url
 from tests.factory_rows import T0
@@ -261,8 +263,10 @@ def test_the_rows_hold_the_migrations_columns() -> None:
     for sql in texts:
         tables |= table_columns(sql)
     added = [found for sql in texts for found in re.findall(r'ALTER TABLE (\w+) ADD COLUMN (\w+) ', sql)]
+    dropped = [found for sql in texts for found in re.findall(r'ALTER TABLE (\w+) DROP COLUMN (\w+);', sql)]
     for table, rows in (('tasks', TASK_COLUMNS), ('jobs', JOB_COLUMNS), ('messages', MESSAGE_COLUMNS)):
-        assert set(tables[table]) | {column for t, column in added if t == table} == set(rows), table
+        columns = set(tables[table]) | {column for t, column in added if t == table}
+        assert columns - {column for t, column in dropped if t == table} == set(rows), table
     assert set(tables['decisions']) == set(DECISION_COLUMNS)
 
 
@@ -299,6 +303,102 @@ def test_migration_0006_adds_the_stints() -> None:
         'ALTER TABLE messages ADD COLUMN at_limit boolean NOT NULL DEFAULT false;',
     ]
     assert not re.search(r'UPDATE |INSERT |DELETE |DROP |BEGIN;|COMMIT', '\n'.join(statements))
+
+
+# --- A11: migration 0008 (R29, D15) ---
+
+
+def test_migration_0008_rewrites_the_triggers_and_drops_the_second_runs_columns() -> None:
+    """store A11, R29: its header, the four rewrites of a trigger's kind, the three drops, and nothing else."""
+    migration = package_migrations()[7]
+    assert migration.filename == '0008_triggers_and_second_runs.sql'
+    sql = migration.sql
+    header = ' '.join(line for line in sql.splitlines() if line.startswith('--'))
+    assert 'store.md D15, R29' in header
+    assert re.findall(r'UPDATE (\w+)', sql) == ['decisions', 'decisions', 'tasks', 'tasks']
+    assert re.findall(r"jsonb_set\(\S+, '\{kind\}', '\"(\w+)\"'\)", sql) == ['reply', 'rejection', 'reply', 'rejection']
+    assert re.findall(r'ALTER TABLE (\w+) DROP COLUMN (\w+);', sql) == [
+        ('jobs', 'second_run_ended'),
+        ('jobs', 'second_final_at'),
+        ('jobs', 'last_message_at'),
+    ]
+    assert not re.search(r'INSERT |DELETE |DROP TABLE|ADD COLUMN|BEGIN;|COMMIT', sql)
+
+
+async def test_migration_0008_on_the_rows_0007_left() -> None:
+    """store A11, R29, I2: 0001 to 0007 in a schema of their own, inside the test's transaction, with a decision and a
+    task due for each stored kind; then 0008: `message` reads as `reply`, an `approval` whose message has `approved`
+    false as `rejection`, an approved one's and a result's stay, the second runs' columns are gone, and the rows load as
+    `Trigger`s."""
+    from shibui_runtime.factory.store.postgres import PgStore
+
+    migrations = package_migrations()
+    async with postgres_connection() as conn:
+        await conn.execute('CREATE SCHEMA migration_0008')
+        await conn.execute('SET LOCAL search_path TO migration_0008')
+        for migration in migrations[:7]:
+            await conn.execute(migration.sql)
+        store = PgStore(connection=conn)
+        tasks = [task_row(later(i), playbook='test-flow', template=None) for i in range(4)]
+        reply = message_row(tasks[0].id, later(10), kind='reply', text='go on')
+        no = message_row(tasks[1].id, later(11), kind='approval', text='no', approved=False)
+        yes = message_row(tasks[2].id, later(12), kind='approval', text='yes', approved=True)
+        job = job_row(tasks[3].id, later(13), state='finished')
+        received = str(uuid4())
+        old = [
+            {'kind': 'message', 'received_id': received, 'message_id': str(reply.id)},
+            {'kind': 'approval', 'received_id': received, 'message_id': str(no.id)},
+            {'kind': 'approval', 'received_id': received, 'message_id': str(yes.id)},
+            {'kind': 'result', 'received_id': received, 'job_id': str(job.id), 'attempt': 1},
+        ]
+        async with store.transaction() as tx:
+            for task in tasks:
+                await tx.insert_task(task)
+            for message in (reply, no, yes):
+                await tx.insert_message(message)
+        await conn.execute(
+            'INSERT INTO jobs (id, task_id, kind, template, state, attempt, spec, session_id, created_at,'
+            ' second_worker, second_run_ended, second_final_at, last_message_at)'
+            " VALUES ($1, $2, 'claude', 'count', 'finished', 1, $3, $4, $5, 'w2', true, $5, $5)",
+            job.id,
+            job.task_id,
+            job.spec,
+            job.session_id,
+            job.created_at,
+        )
+        for task, trigger in zip(tasks, old, strict=True):
+            await conn.execute(
+                'UPDATE tasks SET decision_due_at = $2, decision_trigger = $3 WHERE id = $1',
+                task.id,
+                later(20),
+                trigger,
+            )
+            await conn.execute(
+                'INSERT INTO decisions (id, task_id, trigger, call, input, playbook, playbook_version, frame_version,'
+                " model, claude_version, verdict, created_at) VALUES ($1, $2, $3, 1, '{}', 'test-flow', 'a', 'b',"
+                " 'claude-haiku-5-5', '2.1.316', 'ok', $4)",
+                uuid4(),
+                task.id,
+                trigger,
+                later(30),
+            )
+        await conn.execute(migrations[7].sql)
+        columns = await conn.fetch(
+            "SELECT column_name FROM information_schema.columns WHERE table_schema = 'migration_0008'"
+            " AND table_name = 'jobs'"
+        )
+        assert not {r['column_name'] for r in columns} & {'second_run_ended', 'second_final_at', 'last_message_at'}
+        kinds = ['reply', 'rejection', 'approval', 'result']
+        async with store.transaction() as tx:
+            for task, trigger, kind in zip(tasks, old, kinds, strict=True):
+                expected = Trigger.model_validate({**trigger, 'kind': kind})
+                row = await tx.get_task(task.id)
+                assert row is not None
+                assert row.decision_trigger == expected
+                assert [d.trigger for d in await tx.decisions_of_task(task.id)] == [expected]
+            stored = await tx.get_job(job.id)
+            assert stored is not None
+            assert (stored.second_worker, stored.state) == ('w2', 'finished')
 
 
 # --- A3: the suite, against the in-memory store and (I2) against Postgres (tests/factory_pg.py) ---
@@ -351,22 +451,6 @@ async def test_the_sweep_selects_running_jobs_whose_lease_passed(store: Store) -
         assert [j.id for j in await tx.expired_jobs(later(30))] == [expired.id]
         assert [j.id for j in await tx.running_jobs()] == [expired.id, alive.id]
         assert await tx.expired_jobs(later(5)) == []
-
-
-async def test_the_second_runs_that_count_as_ended(store: Store) -> None:
-    task = await add_task(store)
-    common = {'heartbeat_s': 60, 'second_worker': 'w2'}
-    silent = job_row(task, state='finished', last_message_at=later(0), **common)
-    recent = job_row(task, later(1), state='lost', last_message_at=later(200), **common)
-    running = job_row(task, later(2), state='running', last_message_at=later(0), **common)
-    over = job_row(task, later(3), state='failed', last_message_at=later(0), second_run_ended=True, **common)
-    async with store.transaction() as tx:
-        for job in (silent, recent, running, over):
-            await tx.insert_job(job)
-    async with store.transaction() as tx:
-        assert [j.id for j in await tx.ended_second_runs()] == [silent.id, recent.id]
-        assert [j.id for j in await tx.silent_second_runs(later(301))] == [silent.id]
-        assert await tx.silent_second_runs(later(300)) == []
 
 
 async def test_the_unpublished_jobs_oldest_first(store: Store) -> None:
@@ -582,11 +666,12 @@ async def test_an_approval_of_a_job_that_does_not_exist_and_a_third_call_are_ref
 
 
 async def test_the_tasks_with_a_decision_due_oldest_first(store: Store) -> None:
-    trigger = {'received_id': str(uuid4())}
+    """store A3, R18: the trigger read back as written (orchestrator R30)."""
+    trigger = Trigger(kind='reply', received_id=uuid4(), message_id=uuid4())
     later_due = await add_task(store, decision_due_at=later(20), decision_trigger=trigger)
     none_due = await add_task(store, later(1))
     first_due = await add_task(
-        store, later(2), decision_due_at=later(10), decision_trigger={'job_id': 'x', 'attempt': 1}
+        store, later(2), decision_due_at=later(10), decision_trigger=Trigger(kind='lost', job_id=uuid4(), attempt=1)
     )
     async with store.transaction() as tx:
         due = await tx.due_tasks()
@@ -733,7 +818,7 @@ async def test_a_json_column_refuses_what_postgres_refuses(store: Store, value: 
 
 async def test_a_json_column_reads_back_as_postgres_gives_it(store: Store) -> None:
     """store R26: an integer key comes back as text and a tuple as a list, on insert and on update."""
-    task = await add_task(store, decision_trigger={'attempts': {1: (2, 3)}})
+    task = await add_task(store, workspace={'attempts': {1: (2, 3)}})
     job = job_row(task, result={'counts': {7: 'seven'}})
     async with store.transaction() as tx:
         await tx.insert_job(job)
@@ -741,7 +826,7 @@ async def test_a_json_column_reads_back_as_postgres_gives_it(store: Store) -> No
     async with store.transaction() as tx:
         row = await tx.get_task(task)
         assert row is not None
-        assert row.decision_trigger == {'attempts': {'1': [2, 3]}}
+        assert row.workspace == {'attempts': {'1': [2, 3]}}
         stored = await tx.get_job(job.id)
         assert stored is not None
         assert (stored.result, stored.params) == ({'counts': {'7': 'seven'}}, {'pair': [1, 2]})

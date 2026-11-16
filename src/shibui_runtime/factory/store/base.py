@@ -17,6 +17,8 @@ from uuid import UUID
 
 from pydantic import BaseModel
 from pydantic import ConfigDict
+from pydantic import SerializerFunctionWrapHandler
+from pydantic import model_serializer
 
 from shibui_runtime.factory.contracts import JobState
 from shibui_runtime.factory.contracts import TaskState
@@ -37,6 +39,29 @@ class _Row(BaseModel):
     model_config = ConfigDict(extra='ignore', validate_assignment=False)
 
 
+TriggerKind = Literal['reply', 'approval', 'rejection', 'result', 'lost']
+
+
+class Trigger(BaseModel):
+    """R18 (orchestrator R8, R9, R15, R16, R19, R30): a decision's trigger: a reply, an approval or a rejection names
+    the received command and its message; a result the received message, its job and the attempt; a loss the job and
+    its attempt."""
+
+    model_config = ConfigDict(extra='ignore', frozen=True)
+
+    kind: TriggerKind
+    received_id: UUID | None = None
+    message_id: UUID | None = None
+    job_id: UUID | None = None
+    attempt: int | None = None
+
+    @model_serializer(mode='wrap')
+    def _stored(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        """R26: as JSON holds it, in both dump modes: the IDs as text, and no key for a field it doesn't name."""
+        data: dict[str, Any] = handler(self)
+        return {k: str(v) if isinstance(v, UUID) else v for k, v in data.items() if v is not None}
+
+
 class TaskRow(_Row):
     """store R6; from M3 (R18) its playbook, its spec, the pinned workspace and the decision due; from 0004 (R21) its
     Linear issue, which the API writes with the task and nothing changes afterwards; from 0006 (R24) its stint's start
@@ -50,7 +75,7 @@ class TaskRow(_Row):
     spec: str | None = None
     workspace: dict[str, Any] | None = None
     decision_due_at: datetime | None = None
-    decision_trigger: dict[str, Any] | None = None
+    decision_trigger: Trigger | None = None
     state: TaskState
     phase: str | None = None
     question: str | None = None
@@ -91,7 +116,6 @@ class JobRow(_Row):
     ended_at: datetime | None = None
     lease_until: datetime | None = None
     last_heartbeat_at: datetime | None = None
-    last_message_at: datetime | None = None
     worker: str | None = None
     claude_version: str | None = None
     heartbeat_s: int | None = None
@@ -104,15 +128,8 @@ class JobRow(_Row):
     duration_s: float | None = None
     artifact_keys: list[str] = []
     warnings: list[str] = []
-    second_worker: str | None = None
-    second_run_ended: bool = False
-    second_final_at: datetime | None = None
+    second_worker: str | None = None  # orchestrator R13: the worker of a second `started` of the attempt
     params: dict[str, Any] = {}  # R19: the decision's parameters
-
-    @property
-    def second_run_going(self) -> bool:
-        """orchestrator R13: started twice, and the second run hasn't ended yet."""
-        return self.second_worker is not None and not self.second_run_ended
 
 
 class MessageRow(_Row):
@@ -139,7 +156,7 @@ class DecisionRow(_Row):
 
     id: UUID
     task_id: UUID
-    trigger: dict[str, Any]
+    trigger: Trigger
     call: Literal[1, 2]  # R17: the call's number, 1 or 2 (0002's CHECK)
     input: dict[str, Any]
     playbook: str
@@ -182,6 +199,16 @@ class OutboxRow(_Row):
     body: dict[str, Any]
     created_at: datetime
     published_at: datetime | None = None
+
+
+def busy(jobs: Sequence[JobRow]) -> bool:
+    """A job of the task is `queued` or `running` (orchestrator R8, R9, R38; api R9, R10)."""
+    return any(j.state in ACTIVE_JOB_STATES for j in jobs)
+
+
+def newest_question(messages: Sequence[MessageRow]) -> MessageRow | None:
+    """The `question` message a task waits on, its newest (orchestrator R9); `messages` oldest first."""
+    return next((m for m in reversed(messages) if m.kind == 'question'), None)
 
 
 TASK_COLUMNS = frozenset(TaskRow.model_fields)
@@ -260,15 +287,6 @@ class Tx(Protocol):
 
     async def unpublished_jobs(self) -> list[JobRow]:
         """Queued jobs not yet published, oldest first (orchestrator R21)."""
-        ...
-
-    async def ended_second_runs(self) -> list[JobRow]:
-        """Jobs that have ended while their second run still counts as going (orchestrator R13, R19b)."""
-        ...
-
-    async def silent_second_runs(self, now: datetime) -> list[JobRow]:
-        """Orchestrator R19b's selection: of those, the ones whose attempt's last message is older than
-        5 × `heartbeat_s`."""
         ...
 
     # messages

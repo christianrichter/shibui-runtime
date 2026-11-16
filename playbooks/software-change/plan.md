@@ -1,7 +1,7 @@
 ---
-description: Plans the implementation of the approved spec, read-only, in a new session, or its own resumed after a reply.
+description: Plans the implementation of the approved spec, read-only; a later plan resumes the newest plan's session.
 phase: plan
-session: {resume: [plan], on: [reply]}
+session: {resume: [plan]}
 retry: fresh
 model: claude-opus-5-5
 effort: xhigh
@@ -18,19 +18,18 @@ limits:
 router_fields: [questions]
 user_field: summary
 ---
-{#- playbooks R16, R17, D18, D24, D27 to D29, D45, D47: plan. A new session gets the spec and the earlier plan. A
-    session resumed after a reply (D18) gets Christian's reply first, and last the spec and the plan it revises, for a
-    session that doesn't hold them: a lost resumed plan's retry runs this prompt in a new session (orchestrator R29).
-    The branch (D29) and the tools line stand under "The steps", which both share, and so do D38's pointer (step 2),
-    D39's design and D44's questions (step 3). -#}
+{#- playbooks R16, R17, D18, D24, D27 to D29, D45, D47: plan. A new session (the first plan) gets the spec. A resumed
+    session (every later plan, D18) gets Christian's newest answer first, a reply, an approval or a rejection, and last
+    the spec and the plan it revises, for a session that doesn't hold them: a lost resumed plan's retry runs this prompt
+    in a new session (orchestrator R29). The branch (D29) and the tools line stand under "The steps", which both share,
+    and so do D38's pointer (step 2), D39's design and D44's questions (step 3). -#}
 {%- set resumed = job.resumed -%}
-{%- set plans = jobs | selectattr('template', 'equalto', 'plan') | selectattr('state', 'equalto', 'finished') | list -%}
 {%- if resumed -%}
 {%- set before = jobs | selectattr('template', 'equalto', 'plan') | selectattr('reported_session_id', 'equalto', job.session_id) | list -%}
-{%- set replies = messages | selectattr('kind', 'equalto', 'reply') | list -%}
+{%- set answers = messages | selectattr('kind', 'in', ['reply', 'approval']) | list -%}
 Christian answered:
 
-{{ (replies | last).text if replies else '' }}
+{{ (answers | last).text if answers else '' }}
 
 Revise the plan to it, re-reading only what the answer touches, and return the whole plan again (`steps`, `summary`,
 `questions`), not a diff: the approval's question shows `summary`.
@@ -48,22 +47,7 @@ credentials; its CLAUDE.md describes the repo.
 ## The spec
 
 {{ task.spec }}
-{% if plans %}
-
-## The earlier plan
-
-An earlier plan of this task (job {{ (plans | last).id[:8] }}) was not taken as it stood:
-
-{{ (plans | last).result.summary }}
-{%- set answers = messages | selectattr('kind', 'in', ['reply', 'approval']) | list %}
-{%- if answers %}
-
-Christian's newest answer:
-
-{{ (answers | last).text }}
-{%- endif %}
-{%- endif %}
-{%- endif %}
+{% endif %}
 
 ## The steps
 

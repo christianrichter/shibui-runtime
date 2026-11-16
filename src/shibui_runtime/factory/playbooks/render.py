@@ -25,7 +25,6 @@ from shibui_runtime.factory.playbooks.load import Fork
 from shibui_runtime.factory.playbooks.load import Playbook
 from shibui_runtime.factory.playbooks.load import Resume
 from shibui_runtime.factory.playbooks.load import Template
-from shibui_runtime.factory.playbooks.load import Trigger
 from shibui_runtime.factory.repos import REPO_MCP_SERVERS
 from shibui_runtime.factory.repos import WORK_ROOT
 from shibui_runtime.factory.repos import ForgeError
@@ -168,14 +167,11 @@ def fork_problem(job_id: UUID, state: str, reported: bool) -> str | None:
 
 
 def session_for(
-    template: Template, jobs: Sequence[JobRow], source_job: UUID | None, trigger: Trigger | None = None
+    template: Template, jobs: Sequence[JobRow], source_job: UUID | None
 ) -> tuple[c.SessionSpec, UUID | None]:
-    """R9: the session and the job whose session it resumes or forks. A resume with `on` resumes only for a decision
-    whose trigger it names, and starts a new session otherwise, also for none (orchestrator R7's first job) (D18)."""
+    """R9: the session and the job whose session it resumes or forks (D18: a resume on every decision)."""
     mode = template.front.session
     if isinstance(mode, Resume):
-        if mode.on is not None and trigger not in mode.on:
-            return c.SessionSpec(mode='new', session_id=uuid4()), None
         for i in range(len(jobs) - 1, -1, -1):
             job = jobs[i]
             if job.template not in mode.resume or job.reported_session_id is None:
@@ -226,17 +222,11 @@ def with_notes(prompt: str, notes: str | None) -> str:
 
 def budget(template_budget: float | None, playbook: Playbook, task: TaskRow) -> float | None:
     """R8, orchestrator R37, R41: the smaller of the template's budget and what is left of the stint's
-    `max_cost_usd`."""
+    `max_cost_usd`. A stint with nothing left is refused by guard 3 first."""
     cap = playbook.front.limits.max_cost_usd
-    spent = task.stint_cost_usd
-    left = None if cap is None else cap - spent
+    left = None if cap is None else cap - task.stint_cost_usd
     candidates = [b for b in (template_budget, left) if b is not None]
-    if not candidates:
-        return None
-    value = min(candidates)
-    if value <= 0:
-        raise RenderError(f"nothing is left of the stint's budget (${cap:.2f}, spent ${spent:.2f})")
-    return value
+    return min(candidates) if candidates else None
 
 
 def with_repo_servers(tools: dict[str, Any], servers: Sequence[str]) -> dict[str, Any]:
@@ -264,11 +254,9 @@ def render_job(
     params: Mapping[str, Any] | None = None,
     source_job: UUID | None = None,
     notes: str | None = None,
-    trigger: Trigger | None = None,
 ) -> RenderedJob:
     """R7 to R9: the job spec of a new job of `template_name`, `attempt` 1. `jobs` are the task's jobs so far, oldest
-    first; `messages` its messages, oldest first; `trigger` the kind of the decision's trigger, as the orchestrator maps
-    it (R9), none for a task's first job. Raises RenderError."""
+    first; `messages` its messages, oldest first. Raises RenderError."""
     template = playbook.templates.get(template_name)
     if template is None:
         raise RenderError(f'playbook {playbook.name} has no template {template_name!r}')
@@ -277,7 +265,7 @@ def render_job(
     if problems:
         raise RenderError(f'params of {template_name}: {"; ".join(problems)}')
     job_id = job_id or uuid4()
-    session, resumes = session_for(template, jobs, source_job, trigger)
+    session, resumes = session_for(template, jobs, source_job)
     session_id = session.session_id or session.source_session_id
     assert session_id is not None
 

@@ -91,25 +91,11 @@ class PlaybookFront(_Front):
         return value
 
 
-Trigger = Literal['reply', 'approval', 'rejection', 'result', 'lost']  # R3, R9: a decision's trigger, by its kind (D18)
-
-
 class Resume(_Front):
-    """`{resume: [<template>, …]}`: the session the newest job of these templates reported (R9); with `on`, only for a
-    decision whose trigger it names, and a new session otherwise (R3, R5, D18)."""
+    """`{resume: [<template>, …]}`: the session the newest job of these templates reported, on every decision (R9,
+    D18)."""
 
     resume: list[str] = Field(min_length=1)
-    on: Annotated[list[Trigger], Field(min_length=1)] | None = None
-
-    @field_validator('on')
-    @classmethod
-    def _each_once(cls, value: list[Trigger] | None) -> list[Trigger] | None:
-        """R5: a trigger at most once."""
-        if value is not None:
-            twice = sorted({t for t in value if value.count(t) > 1})
-            if twice:
-                raise ValueError(f'`on` names {", ".join(twice)} twice')
-        return value
 
 
 class Fork(_Front):
@@ -185,30 +171,16 @@ class Playbook:
 
 # --- reading the files ---
 
-_BOOL = 'tag:yaml.org,2002:bool'
-
-
-class _FrontLoader(yaml.SafeLoader):
-    """R3, D18: PyYAML's safe loader with YAML 1.2's booleans only (`true`, `false`), so `on`, `off`, `yes` and `no`
-    stay strings: YAML 1.1's `on` would turn `session: {resume: [plan], on: [reply]}`'s key into `True`."""
-
-
-_FrontLoader.yaml_implicit_resolvers = {
-    first: [(tag, pattern) for tag, pattern in resolvers if tag != _BOOL]
-    for first, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
-}
-_FrontLoader.add_implicit_resolver(_BOOL, re.compile(r'^(?:true|True|TRUE|false|False|FALSE)$'), list('tTfF'))
-
 
 def split_front_matter(path: Path, text: str) -> tuple[dict[str, Any], str]:
-    """YAML between `---` lines at the top, then the body; its booleans are YAML 1.2's (`_FrontLoader`)."""
+    """YAML between `---` lines at the top, then the body."""
     lines = text.splitlines(keepends=True)
     if not lines or lines[0].rstrip('\r\n') != '---':
         raise PlaybookError(path, 'no front matter: the file must start with a line `---`')
     for i in range(1, len(lines)):
         if lines[i].rstrip('\r\n') == '---':
             try:
-                front = yaml.load(''.join(lines[1:i]), Loader=_FrontLoader)  # noqa: S506 (a SafeLoader)
+                front = yaml.safe_load(''.join(lines[1:i]))
             except yaml.YAMLError as e:
                 raise PlaybookError(path, f'the front matter is not valid YAML: {e}') from e
             if front is None:

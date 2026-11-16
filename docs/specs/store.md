@@ -4,7 +4,8 @@
   0003 (a job's own cost, D8); M4 (a task's Linear issue, migration 0004, [linear](linear.md) R39; the Linear adapter's
   record, migration 0005, [linear](linear.md) R38); M5 (Postgres's password, k8s), GAM-206; GAM-264 (a task's stint,
   migration 0006, D10, R24); GAM-275 (the Postgres side in CI, I2); GAM-287 (the backends' bases and what the memory
-  backends share with Postgres, D11 to D14, R3a, R25 to R27); GAM-291 (migration 0007, R28).
+  backends share with Postgres, D11 to D14, R3a, R25 to R27); GAM-291 (migration 0007, R28); GAM-292 (migration 0008:
+  one typed trigger, the second runs' columns dropped, D15, R29).
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `src/shibui_runtime/factory/store/`: the migrations `migrations/NNNN_<name>.sql` (the tables'
   one home), the runner, the queries the API and the orchestrator share, and `database.py`, the Postgres base and the
@@ -35,10 +36,7 @@ express.
   with this spec; Christian, Nov 2 2026). The one exception, the Linear adapter's tables, is R14's.
 - **D5** The factory's Postgres has the database and user `factory` (Christian, Nov 2 2026; the names proposed with this
   spec).
-- **D6** `jobs.second_final_at` records when the second final message of an attempt started twice arrived, so that
-  [orchestrator](orchestrator.md) R17 tells that message, whose cost still counts after
-  [orchestrator](orchestrator.md) R19b counted the run as ended, from a third one, which changes nothing (taken while
-  implementing, by the implementing session, Nov 2 2026).
+- **D6** Removed (Nov 16 2026): `jobs.second_final_at` went with the second run's tracking (R29; orchestrator R13).
 - **D7** M3's migration, `0002`, adds the router's `decisions` and what a task's playbook needs: on `tasks` the
   playbook, the spec, the pinned workspace (its commit and path) and the decision due; on `jobs` the decision's
   parameters; on `messages` when the orchestrator took a reply. `tasks.template` stays, for the `job` playbook. None of
@@ -47,8 +45,12 @@ express.
 - **D8** Migration `0003` records a job's own cost ([orchestrator](orchestrator.md) R18, D30): `jobs.cost_usd` becomes
   the job's own cost, a new column `jobs.session_cost_usd` (double precision, empty until the job reports one) keeps
   the running total its final message reported, and the jobs and tasks recorded before are computed again, in one
-  transaction (R1) that data the rule doesn't cover stops; the migration's comments hold the detail (Christian, Nov 4
-  2026; HISTORY.md).
+  transaction (R1) that data the rule doesn't cover stops (Christian, Nov 4 2026; HISTORY.md). 0003's rule: a job's
+  own cost is its total less its base, at least 0; a new session's base is 0, and a resume's or a fork's the total of
+  the newest job of the task before it that reported its source session with a total, or failing that, for a retried
+  fork, the same for the session its `resumes_job_id` job reported, or else 0; a job started twice adds each run's own
+  cost against the same base; a task's cost is its jobs' own costs and its router calls'. The migration's comments hold
+  the detail. Since orchestrator D30 of Nov 15 2026 the worker reports the own cost, and nothing computes a base.
 - **D9** (M5) Postgres gets a password of its own, `FACTORY_POSTGRES_PASSWORD` from `docker/.env`: on k8s every pod
   reaches Postgres, a job's included, since the cluster enforces no NetworkPolicy ([k8s](k8s.md) D1). The user and the
   database stay `factory` (Christian, Nov 9 2026: tokens, users and passwords instead of networks; the variable proposed
@@ -67,6 +69,10 @@ express.
   2026: at `READ COMMITTED` each read sees another moment, so a timeline could mix two states of the task).
 - **D14** Migration 0003's data tests go, by R3a; the file stays (Christian, Nov 15 2026: 0003 has run on every
   database, and none older than it exists).
+- **D15** A decision's trigger is one typed model, `Trigger` (`base.py`), in `decisions.trigger` and
+  `tasks.decision_trigger` alike: its kind and the IDs it names (R18) (Christian, Nov 16 2026: the review of Nov 15
+  found three trigger vocabularies, two mappers between them and an untyped dict built in four places). Migration
+  0008 rewrites the kinds stored before it (R29).
 
 ## Requirements
 
@@ -106,9 +112,7 @@ M2's first migration creates them. Each holds at least:
   heartbeat, the worker, its Claude Code version and `heartbeat_s`, its result (JSON), its failure's reason and detail,
   its cost (its own, [orchestrator](orchestrator.md) R18) and from 0003 `session_cost_usd`, the running total its
   final message reported (D8), its turns and duration, its artifact keys and warnings, and the second worker when it
-  was started twice (contracts R15) and whether that second run has ended, and when the current attempt's last message
-  arrived, or the last fresh lease, whichever is later ([orchestrator](orchestrator.md) R14, R19b), moved by each
-  decision's and pin's hold of the lock (orchestrator R30, R39).
+  was started twice (contracts R15, [orchestrator](orchestrator.md) R13).
 - **R8** `messages`: its ID (the `user_message_id` of a command), its task, its kind (`prompt`, the task's first;
   `reply`; `approval`; `cancel`; `question`, which the factory asked), its text, whether an approval approves, where it
   came from (the command's `source`, or `factory` for a question), the job it started, whether the orchestrator
@@ -148,8 +152,8 @@ M2's first migration creates them. Each holds at least:
 
 ### M3: migration 0002
 
-- **R17** `decisions` ([orchestrator](orchestrator.md) R26): its ID, its task (a foreign key), the trigger (the
-  `received` ID, the message, or the job and its attempt), the call's number (1 or 2), the input (JSON), the playbook's
+- **R17** `decisions` ([orchestrator](orchestrator.md) R26): its ID, its task (a foreign key), the trigger (R18's), the
+  call's number (1 or 2), the input (JSON), the playbook's
   name and version and the frame's version, the model and the Claude Code version that ran the call, the output (JSON)
   or the call's failure (text), the action, the reason, the verdict, the job or the question message it led to, its
   cost, its duration and when it was written. Indexes: by task and time.
@@ -157,7 +161,11 @@ M2's first migration creates them. Each holds at least:
   jobs get the template name `job`, so a reply to an M2 task resumes its session, [playbooks](playbooks.md) R9), `spec`
   (text), `workspace` (JSON: the pinned commit and the path, R39 of the orchestrator), `decision_due_at` (a time, empty
   when none is due) and `decision_trigger` (JSON); `template` may be empty (a task whose playbook has no
-  `task_template`, [playbooks](playbooks.md) R2). An index on the tasks with a decision due.
+  `task_template`, [playbooks](playbooks.md) R2). An index on the tasks with a decision due. A trigger (D15) is a JSON
+  object with its `kind` and, as text, the IDs it names, and no key for one it doesn't name: `reply` (R8 of the
+  orchestrator), `approval` or `rejection` (orchestrator R9, by the message's `approved`), each with `received_id` (the
+  command) and `message_id`; `result` (orchestrator R15, R16) with `received_id`, `job_id` and `attempt`; `lost`
+  (orchestrator R19) with `job_id` and `attempt`.
 - **R19** `messages` gains `taken_at`, when the orchestrator took a reply or an approval as a decision's trigger
   ([orchestrator](orchestrator.md) R8, R9), so a client can tell a taken reply from one still in the outbox
   ([clients](clients.md) R2), and `approves_job_id`, the job a question asks Christian to approve, and that an approval
@@ -233,6 +241,22 @@ M2's first migration creates them. Each holds at least:
   with a 422, so that the prompt ends `refused` with that error, and ignores it on a new task, so that a start whose
   answer is lost in that window may start a second task on its retry ([linear](linear.md) R10).
 
+### Migration 0008: one typed trigger, no second runs
+
+- **R29** `0008_triggers_and_second_runs.sql`, in one transaction (R1):
+  - rewrites the kind of every stored trigger (D15, R18), in `decisions.trigger` and `tasks.decision_trigger`: a
+    `message` becomes `reply`, and an `approval` whose message (its `message_id`, compared as text with
+    `messages.id`, so that no cast can fail) has `approved` false becomes `rejection`; every other key stays;
+  - drops `jobs.second_run_ended`, `jobs.second_final_at` and `jobs.last_message_at`, each in one statement
+    ([orchestrator](orchestrator.md) R13 to R17: a second run's end is no longer tracked). Postgres drops a column in
+    its catalog only: no row is rewritten, and its lock lasts a moment.
+
+  Accepted (Christian, Nov 16 2026, as R28's window for 0007): until the orchestrator pod of the image before it has
+  stopped, a new `api` or `linear` pod may apply 0008 under it. That pod's writes of `jobs.last_message_at` then fail as
+  a data error, so each result message it takes in that window is dead-lettered ([orchestrator](orchestrator.md) D9)
+  and the job may end `lost`; and it reads the new kinds as unknown, so a plan renders in a new session and a reply
+  records no job. Christian merges when no job is running, so no result message falls into that window.
+
 ## Not in scope
 
 - Pruning old tasks; scheduled backups: by hand for now ([k8s](k8s.md) D4, R16), gamble-infra's later.
@@ -276,6 +300,10 @@ against Postgres in CI; the others on the migrations' texts, the manifests and t
   false without them, so I2 covers them in `postgres.py` too, and 0006 runs there.
 - **A10** Migration 0007's text (R28): its one statement, the drop of R28's column, and no statement that changes a
   row; the record's rows hold the columns 0005 creates less that one; 0007 runs in I2's suites.
+- **A11** Migration 0008's text (R29): the four rewrites of a trigger's kind and the three drops, and nothing else; the
+  rows hold the columns the migrations create and add, less those they drop. In I2's suite, 0001 to 0007 in a schema
+  of their own with a decision and a task due for each stored kind, then 0008: each kind rewritten as R29 says, the
+  columns gone, and the rows read back with their `Trigger`s.
 
 Integration runs; their records are in HISTORY.md ("The integration runs' records"):
 

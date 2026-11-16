@@ -9,7 +9,6 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from dataclasses import field
 from datetime import datetime
-from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -136,17 +135,6 @@ class MemoryTx:
 
     async def unpublished_jobs(self) -> list[JobRow]:
         return self._jobs(lambda r: r.state == 'queued' and r.published_at is None)
-
-    async def ended_second_runs(self) -> list[JobRow]:
-        return self._jobs(lambda r: r.state in ('finished', 'failed', 'lost') and r.second_run_going)
-
-    async def silent_second_runs(self, now: datetime) -> list[JobRow]:
-        def silent(r: JobRow) -> bool:
-            if r.last_message_at is None or r.heartbeat_s is None:
-                return False
-            return r.last_message_at < now - timedelta(seconds=5 * r.heartbeat_s)
-
-        return [r for r in await self.ended_second_runs() if silent(r)]
 
     # --- messages ---
 

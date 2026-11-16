@@ -80,7 +80,7 @@ src/shibui_runtime/factory/  The factory (Python, src-layout, hatchling)
   worker/                    worker.md: one job per container, the image's entrypoint
   store/                     store.md: migrations/NNNN_<name>.sql (the tables' one home; applied files never change)
   api/                       api.md
-  orchestrator/, router/     orchestrator.md; router/: the router's call, its frame, the guards
+  orchestrator/, router/     orchestrator.md; router/: the router's call, its frame, the guards, the attempt
   playbooks/                 playbooks.md: loading, checking, rendering; template.py: a task's job template
   starter/                   starter.md
   client/                    clients.md: srt and the TUI

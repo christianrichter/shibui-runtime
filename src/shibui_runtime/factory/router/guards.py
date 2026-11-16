@@ -10,6 +10,7 @@ from collections.abc import Mapping
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
+from typing import Protocol
 from uuid import UUID
 
 from shibui_runtime.factory.playbooks.load import Fork
@@ -61,8 +62,15 @@ class JobFact:
         return cls(UUID(str(item['id'])), item.get('template'), str(item['state']), bool(item.get('reported_session')))
 
 
-def newest_of(jobs: Sequence[JobFact], template: str) -> JobFact | None:
-    """The task's newest job of a template (`jobs` oldest first)."""
+class Templated(Protocol):
+    """A job as a fact or a row: what `newest_of` reads."""
+
+    @property
+    def template(self) -> str | None: ...
+
+
+def newest_of[J: Templated](jobs: Sequence[J], template: str) -> J | None:
+    """The task's newest job of a template (`jobs` oldest first): guard 2's, guard 4's and R35's."""
     return next((j for j in reversed(jobs) if j.template == template), None)
 
 
@@ -157,7 +165,7 @@ def check_approval(
     for rule in playbook.front.approvals:
         if rule.before != decision.template:
             continue
-        newest = next((j for j in reversed(jobs) if j.template == rule.after), None)
+        newest = newest_of(jobs, rule.after)
         if newest is None:
             return Verdict('approval', f'{rule.before} needs an approved {rule.after} job: there is none', rule.after)
         if newest.state != 'finished':

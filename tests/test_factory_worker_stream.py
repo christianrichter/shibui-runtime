@@ -17,6 +17,7 @@ from shibui_runtime.factory.worker.stream import OversizedLine
 from shibui_runtime.factory.worker.stream import StreamLog
 from shibui_runtime.factory.worker.stream import StreamParser
 from shibui_runtime.factory.worker.stream import read_lines
+from tests.factory_fakes import FIXTURES
 from tests.factory_fakes import LONG_TOKEN
 from tests.factory_fakes import NO_SECRETS
 
@@ -261,6 +262,33 @@ async def test_the_last_result_counts() -> None:
     await parser.feed(line({'type': 'result', 'subtype': 'error_during_execution'}))
     await parser.feed(line({'type': 'result', 'subtype': 'success'}))
     assert parser.state.result == {'type': 'result', 'subtype': 'success'}
+    assert parser.state.own_cost_usd is None  # R19: no result event carried `model_usage_since_last_result`
+
+
+async def test_the_own_cost_of_one_result_event() -> None:
+    """R19: a real result event (x500, Haiku, Claude Code 2.1.316): its one model's `costUSD` since the last one."""
+    parser = StreamParser(Collect(), None, redactor=NO_SECRETS)
+    await parser.feed((FIXTURES / 'result_own_cost.json').read_bytes().strip())
+    assert parser.state.own_cost_usd == pytest.approx(0.00369487)
+
+
+async def test_the_own_cost_sums_every_result_event() -> None:
+    """R19 (orchestrator D30): a real run with two result events, the second after a background command: the costs
+    since the last event, added, not the second event's cumulative `modelUsage` added to the first's."""
+    parser = StreamParser(Collect(), None, redactor=NO_SECRETS)
+    for event in (FIXTURES / 'result_own_cost_two_events.jsonl').read_bytes().splitlines():
+        await parser.feed(event)
+    assert parser.state.own_cost_usd == pytest.approx(0.0005466199999999999 + 0.0005853200000000001)
+    assert parser.state.own_cost_usd == pytest.approx(parser.state.result['total_cost_usd'])  # type: ignore[index]
+
+
+async def test_the_own_cost_counts_each_model() -> None:
+    """R19: every model of an event, and a value that isn't a cost left out."""
+    parser = StreamParser(Collect(), None, redactor=NO_SECRETS)
+    usage = {'a': {'costUSD': 0.5}, 'b': {'costUSD': 0.25}, 'c': {'costUSD': 'x'}, 'd': {}}
+    await parser.feed(line({'type': 'result', 'model_usage_since_last_result': usage}))
+    await parser.feed(line({'type': 'result', 'subtype': 'success'}))
+    assert parser.state.own_cost_usd == pytest.approx(0.75)
 
 
 async def test_a_skipped_line_is_redacted_before_it_is_cut() -> None:

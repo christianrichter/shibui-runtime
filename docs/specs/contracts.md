@@ -1,6 +1,6 @@
 # Contracts
 
-- **Milestone:** every milestone; first used by M1.
+- **Milestone:** every milestone; first used by M1; GAM-292 (a final message's own cost, D14).
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `src/shibui_runtime/factory/contracts.py` (the fields, the names, the queue arguments, the AMQP properties),
   [schemas/](schemas/) (the JSON Schemas generated from it by `src/shibui_runtime/factory/schemas.py` with
@@ -65,6 +65,11 @@ can't express: how messages move, when they are acknowledged, how they may chang
   it: the API relays any `Event` unchanged ([api](api.md) R20) and runs on the workers' image, and `srt` and the TUI
   print it as one line ([clients](clients.md) D16). An `srt` or a TUI older than this change prints an
   `[invalid event]` line and a gap in `seq` for it, and goes on.
+- **D14** `JobFinished` and `JobFailed` gain an optional field, `own_cost_usd` (default none, at least 0): the run's own
+  cost from Claude Code's stream ([worker](worker.md) R19), while `cost_usd` stays Claude Code's `total_cost_usd`
+  (Christian, Nov 15 2026; [orchestrator](orchestrator.md) D30). An added optional field keeps `version` 1 (R9), and
+  its consumer, the orchestrator, takes a message without it, an older worker's during a deploy, and records no cost
+  for it ([orchestrator](orchestrator.md) R18).
 
 ## Requirements
 
@@ -157,15 +162,15 @@ can't express: how messages move, when they are acknowledged, how they may chang
 - **R12** From the confirm of `started` until its final message is out, the worker publishes `heartbeat` at the interval
   it reported in `started` (`heartbeat_s`, 60 seconds by default), and at the end exactly one of `finished` and
   `failed`. A heartbeat can arrive after the attempt's final message: the worker sends them until the final message is
-  confirmed, and a confirm can be lost after the message arrived. It changes no state; the orchestrator records when it
-  arrived, which tells that the second run of a job started twice is still going ([orchestrator](orchestrator.md) R14,
-  R19b) (Christian, Nov 2 2026).
+  confirmed, and a confirm can be lost after the message arrived. It changes no state ([orchestrator](orchestrator.md)
+  R14) (Christian, Nov 2 2026).
 - **R13** A job whose lease runs out before its `finished` or `failed` arrives is lost. The orchestrator's spec (M2) sets
   the lease; it is at least three of the job's `heartbeat_s`.
 - **R14** A message for an attempt that is no longer the job's current one (it arrived after the job was declared lost
   and retried) is recorded and changes nothing.
 - **R15** Two `started` for the same attempt mean a worker died between the confirm and its acknowledgement and another
-  worker ran the job too. The orchestrator records it and puts the task into waiting, with the question for Christian.
+  worker ran the job too. The orchestrator records the second worker and, unless the task has ended, puts it into
+  waiting with the question for Christian ([orchestrator](orchestrator.md) R13).
 
 ### Events
 

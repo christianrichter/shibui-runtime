@@ -4,7 +4,8 @@
   a k8s Job), GAM-206; the context repos, GAM-268; the MCP servers per target repo, GAM-270; git's tokens through a
   credential helper and the redacted session, GAM-273; the tool results in the events and every event redacted,
   GAM-278; the OAuth token out of the setup (D18), the image's dependencies from `uv.lock` (R23) and the whole command
-  in the log (A1), GAM-281; one redactor, full clones and every artifact redacted, GAM-288.
+  in the log (A1), GAM-281; one redactor, full clones and every artifact redacted, GAM-288; the own cost from the
+  stream (R19), GAM-292.
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `src/shibui_runtime/factory/worker/`, and modules it shares in `src/shibui_runtime/factory/`:
   `topology.py` (contracts R1 to R3's declarations, shared with the API and the orchestrator), `repos.py` with
@@ -398,8 +399,11 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   last 2,000 characters of stderr. `finished` carries the result event's `structured_output`, `num_turns` and
   `duration_ms` (as seconds), and its `total_cost_usd` when there is one, as `failed` does ([contracts](contracts.md)
   D10); `failed` carries its `total_cost_usd` when there is one, and the job's session ID when its transcript exists.
-  For a resume or a fork, `total_cost_usd` is the session's running total, its earlier runs included; the orchestrator
-  computes the job's own cost ([orchestrator](orchestrator.md) R18). The GitHub, GitLab and OAuth tokens are replaced
+  For a resume or a fork, `total_cost_usd` is the session's running total, its earlier runs included. Both carry the
+  run's own cost as `own_cost_usd` ([contracts](contracts.md) D14; [orchestrator](orchestrator.md) R18, D30): the
+  `costUSD` of each model in each `result` event's `model_usage_since_last_result`, summed over every `result` event
+  of the run (a run can have more than one, as when a background command ends after the turn); none when no `result`
+  event carried that field. The GitHub, GitLab and OAuth tokens are replaced
   by `***` in `detail`, the warnings, every artifact (`prompt.md`, `context.json`, `result.json`, `stderr.log`,
   `stream.jsonl`, R20) and every job event (D34), before a text is cut, and in the uploaded session (R20, D33).
 - **R20** Uploads, after a failure too: the job's own session (`session_id`, or for a `fork` the init event's ID),
@@ -561,7 +565,8 @@ Offline, in CI:
   expected result message: among them one `tool_result`, the `Read` tool's text right after its `tool_use`, and none
   for the `StructuredOutput` tool (R16).
 - **A3** Each case of R19 gives its message and reason, a `success` after the stop and a non-zero exit after a `success`
-  included.
+  included; `own_cost_usd` from real `result` events (x500, Haiku, Claude Code 2.1.316): one event's, and a run's two
+  events' added, and none without the field.
 - **A4** With a stubbed broker: `started` is confirmed before the acknowledgement; without the confirm there's no
   acknowledgement and the exit code is 4; heartbeats start before the preparation and come at the interval; they resume
   after a reconnect; exactly one final message goes out.

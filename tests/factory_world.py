@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable
 from collections.abc import Callable
+from collections.abc import Mapping
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -30,6 +31,7 @@ from tests.factory_rows import TEMPLATE
 from tests.factory_rows import Clock
 from tests.factory_rows import message_row
 from tests.factory_rows import task_row
+from tests.factory_samples import sample
 
 HB = 60
 LEASE = timedelta(seconds=5 * HB)
@@ -121,21 +123,26 @@ class World:
         self.log.clear()
         self.publisher.events.clear()
 
-    async def new_task(self, **fields: Any) -> UUID:
-        """What the API writes for POST /tasks (store R13), and the TaskCreated it sends."""
-        task = task_row(self.clock(), **fields)
+    async def new_task(self, playbook: str = 'job', text: str = TEMPLATE['prompt'], **fields: Any) -> UUID:
+        """What the API writes for POST /tasks (store R13, api R6): the task of `playbook` (a task of another playbook
+        than `job` carries no job template) and its prompt."""
+        if playbook != 'job':
+            fields.setdefault('template', None)
+        task = task_row(self.clock(), playbook=playbook, **fields)
         async with self.store.transaction() as tx:
             await tx.insert_task(task)
-            await tx.insert_message(message_row(task.id, self.clock(), text=TEMPLATE['prompt']))
+            await tx.insert_message(message_row(task.id, self.clock(), text=text))
         return task.id
 
     async def created(self, task_id: UUID) -> list[str]:
         return await self.command(c.TaskCreated(**self.cmd(task_id)))
 
-    async def submit(self, **fields: Any) -> tuple[UUID, JobRow]:
-        task_id = await self.new_task(**fields)
+    async def submit(self, playbook: str = 'job', text: str = TEMPLATE['prompt'], **fields: Any) -> tuple[UUID, JobRow]:
+        """A new task, its TaskCreated, and its first job (orchestrator R7); none when it has none (a failed pin)."""
+        task_id = await self.new_task(playbook, text, **fields)
         await self.created(task_id)
-        return task_id, (await self.jobs(task_id))[-1]
+        jobs = await self.jobs(task_id)
+        return task_id, jobs[-1] if jobs else None  # type: ignore[return-value]
 
     def cmd(self, task_id: UUID) -> dict[str, Any]:
         return {'command_id': uuid4(), 'task_id': task_id, 'sent_at': self.clock(), 'source': 'tui'}
@@ -173,13 +180,20 @@ class World:
         return c.JobHeartbeat(**self.ids(job))
 
     def finished(
-        self, job: JobRow, cost: float | None = 0.01, result: dict[str, Any] | None = None, **kw: Any
+        self,
+        job: JobRow,
+        cost: float | None = 0.01,
+        result: dict[str, Any] | None = None,
+        own_cost_usd: float | None = None,
+        **kw: Any,
     ) -> c.JobFinished:
+        """`cost` is the run's own cost and its total too (worker R19), unless `own_cost_usd` says otherwise."""
         return c.JobFinished(
             **self.ids(job, **kw),
             result={'answer': 'heron'} if result is None else result,
             session_id=job.session_id,
             cost_usd=cost,
+            own_cost_usd=cost if own_cost_usd is None else own_cost_usd,
             num_turns=3,
             duration_s=4.2,
             artifact_keys=('artifacts/x/y/result.json',),
@@ -187,6 +201,8 @@ class World:
         )
 
     def failed(self, job: JobRow, reason: str = 'claude_error', session: bool = True, **kw: Any) -> c.JobFailed:
+        """A `cost_usd` given is the run's own cost too (worker R19), unless `own_cost_usd` says otherwise."""
+        kw.setdefault('own_cost_usd', kw.get('cost_usd'))
         return c.JobFailed(
             **self.ids(job),
             reason=reason,  # type: ignore[arg-type]
@@ -226,6 +242,14 @@ class World:
             await self.received(message.command_id if hasattr(message, 'command_id') else message.message_id)
         ).effect
 
+    def task_statuses(self, task_id: UUID) -> list[tuple[str, str | None]]:
+        """(state, question) of each of the task's `TaskStatus` events, in the order they were published (R22)."""
+        return [
+            (e.state, e.question)
+            for e, key in self.publisher.events
+            if isinstance(e, c.TaskStatus) and key == c.task_status_key(task_id)
+        ]
+
     def status_events(self, task_id: UUID) -> list[tuple[str, int, str | None]]:
         """(kind, seq, state) of the task's status events, in the order they were published."""
         return [
@@ -234,7 +258,13 @@ class World:
             if key == c.task_status_key(task_id)
         ]
 
-    async def run_job(self, task_id: UUID, job: JobRow, *, end: str = 'finished') -> None:
+    async def run_job(
+        self, job: JobRow, result: Mapping[str, Any] | None = None, cost: float = 0.01, *, end: str = 'finished'
+    ) -> None:
+        """The job's `started`, then its `finished` with `result` (a sample of its template's by default) and `cost`,
+        or its `failed`."""
         await self.result(self.started(job))
-        message = self.finished(job) if end == 'finished' else self.failed(job)
-        await self.result(message)
+        if end == 'finished':
+            await self.result(self.finished(job, cost=cost, result=dict(result or sample(job.template or ''))))
+        else:
+            await self.result(self.failed(job, cost_usd=cost))

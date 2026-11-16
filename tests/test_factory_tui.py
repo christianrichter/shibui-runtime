@@ -151,7 +151,6 @@ def job_view(state: str = 'finished', result: dict[str, Any] | None = None) -> d
             'artifact_keys': [],
             'warnings': [],
             'second_worker': None,
-            'second_run_ended': False,
         }
     ).model_dump(mode='json')
 
@@ -492,7 +491,6 @@ def full_job(job_id: UUID, **fields: Any) -> dict[str, Any]:
         'artifact_keys': [],
         'warnings': [],
         'second_worker': None,
-        'second_run_ended': False,
     }
     values.update(fields)
     return values
@@ -558,7 +556,6 @@ def full_detail() -> dict[str, Any]:
             num_turns=12,
             duration_s=59.0,
             second_worker='worker-2',
-            second_run_ended=True,
         ),
         full_job(
             SECOND,
@@ -646,7 +643,7 @@ EXPECTED_SHOW_LINES = [
     '  writes session 33333333-0000-4000-8000-000000000033',
     '  reported session 33333333-0000-4000-8000-000000000033',
     '  worker worker-1, Claude Code 2.1.316',
-    '  started twice: second worker worker-2, ended',
+    '  started twice: second worker worker-2',
     f'  started {clock(iso(11))}, ended {clock(iso(70))}',
     '  $0.5000, 12 turns, 59 s',
     '  result:',

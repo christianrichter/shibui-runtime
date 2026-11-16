@@ -1,6 +1,6 @@
 """The router package (docs/specs/orchestrator.md R24, R25, R31, R32, R33, R36, R40): the decision's model and schema,
 the frame, the input and its cap, the call with a stub `claude`, the guards and the env file. The orchestrator's use of
-them is in test_factory_orchestrator_m3.py."""
+them is in test_factory_orchestrator.py."""
 
 from __future__ import annotations
 
@@ -23,8 +23,11 @@ from shibui_runtime.factory.envfile import parse_env
 from shibui_runtime.factory.envfile import read_env_file
 from shibui_runtime.factory.playbooks import Playbook
 from shibui_runtime.factory.playbooks import load_playbooks
+from shibui_runtime.factory.playbooks.render import RenderedJob
 from shibui_runtime.factory.playbooks.render import budget
+from shibui_runtime.factory.router.attempt import make_attempt
 from shibui_runtime.factory.router.call import SETTINGS
+from shibui_runtime.factory.router.call import CallResult
 from shibui_runtime.factory.router.call import RouterCall
 from shibui_runtime.factory.router.call import claude_version
 from shibui_runtime.factory.router.call import command
@@ -34,6 +37,7 @@ from shibui_runtime.factory.router.decision import Decision
 from shibui_runtime.factory.router.decision import decision_schema
 from shibui_runtime.factory.router.decision import parse_decision
 from shibui_runtime.factory.router.guards import JobFact
+from shibui_runtime.factory.router.guards import Verdict
 from shibui_runtime.factory.router.guards import check_approval
 from shibui_runtime.factory.router.guards import check_limit
 from shibui_runtime.factory.router.guards import check_mr
@@ -54,6 +58,7 @@ from shibui_runtime.factory.router.input import serialize
 from shibui_runtime.factory.router.input import shrink
 from shibui_runtime.factory.router.input import stint_jobs
 from shibui_runtime.factory.router.input import with_broken
+from shibui_runtime.factory.store import Trigger
 from tests.factory_fakes import ended
 from tests.factory_fakes import kill_if_alive
 from tests.factory_router import RouterStub
@@ -174,7 +179,9 @@ def software_change(books: dict[str, Playbook]) -> tuple[Any, list[Any], list[An
 def test_the_input_holds_what_r31_names(books: dict[str, Playbook]) -> None:
     book = books['software-change']
     task, jobs, messages = software_change(books)
-    trigger = {'kind': 'result', 'received_id': str(uuid4()), 'job_id': str(jobs[1].id), 'attempt': 1}
+    trigger = Trigger.model_validate(
+        {'kind': 'result', 'received_id': str(uuid4()), 'job_id': str(jobs[1].id), 'attempt': 1}
+    )
     data = build_input(book, task=task, jobs=jobs, messages=messages, decisions=[], trigger=trigger, mr_guard=None)
     assert data['playbook']['name'] == 'software-change'
     assert data['playbook']['version'] == book.version
@@ -223,16 +230,16 @@ def test_the_input_holds_what_r31_names(books: dict[str, Playbook]) -> None:
         jobs=jobs,
         messages=messages,
         decisions=[],
-        trigger={'kind': 'approval', 'message_id': str(approval.id)},
+        trigger=Trigger.model_validate({'kind': 'approval', 'message_id': str(approval.id)}),
         mr_guard=None,
     )
     assert by_approval['trigger'] == {'kind': 'approval', 'text': 'go', 'approves_job_id': str(jobs[0].id)}
 
 
-def test_a_templates_session_mode_names_its_triggers(books: dict[str, Playbook]) -> None:
-    """R31, D27: a resume with `on` names its triggers (playbooks R3, D18); without `on`, as before."""
+def test_a_templates_session_mode(books: dict[str, Playbook]) -> None:
+    """R31, D27: each template's session mode, a resume naming its templates (playbooks R3, D18)."""
     sessions = {t['name']: t['session'] for t in playbook_part(books['software-change'])['templates']}
-    assert sessions['plan'] == 'resume (plan) on reply'
+    assert sessions['plan'] == 'resume (plan)'
     assert sessions['shape'] == 'resume (shape)'
     assert (sessions['implement'], sessions['fix']) == ('resume (plan)', 'resume (implement, fix)')
     assert (sessions['ask'], sessions['report']) == ('fork', 'new')
@@ -248,7 +255,7 @@ def test_an_earlier_decision_carries_its_trigger_and_its_job(books: dict[str, Pl
     research = job_row(task.id, Clock()(), template='research', state='finished', result={'answer': 'A', 'sources': []})
     row = decision_row(
         task.id,
-        trigger={'kind': 'message', 'received_id': str(uuid4()), 'message_id': str(reply.id)},
+        trigger=Trigger.model_validate({'kind': 'reply', 'received_id': str(uuid4()), 'message_id': str(reply.id)}),
         action='start_job',
         reason='rule 9: research first',
         output={'action': 'start_job', 'reason': 'rule 9: research first', 'template': 'research'},
@@ -260,7 +267,7 @@ def test_an_earlier_decision_carries_its_trigger_and_its_job(books: dict[str, Pl
         jobs=[*jobs, research],
         messages=[*messages, reply],
         decisions=[row],
-        trigger={'kind': 'result', 'job_id': str(research.id), 'attempt': 1},
+        trigger=Trigger.model_validate({'kind': 'result', 'job_id': str(research.id), 'attempt': 1}),
         mr_guard=None,
     )
     assert data['decisions'] == [
@@ -286,7 +293,7 @@ def prompted(books: dict[str, Playbook], prompt_text: str, spec: str | None, rep
         message_row(task.id, clock(), kind='prompt', text=prompt_text),
         message_row(task.id, clock(), kind='reply', text=reply),
     ]
-    trigger = {'kind': 'message', 'message_id': str(messages[-1].id)}
+    trigger = Trigger.model_validate({'kind': 'reply', 'message_id': str(messages[-1].id)})
     return build_input(
         books['software-change'], task=task, jobs=[], messages=messages, decisions=[], trigger=trigger, mr_guard=None
     )
@@ -692,7 +699,7 @@ def test_guard_3_and_left_count_the_stint(books: dict[str, Playbook], limit: str
     started = jobs[-1].created_at + timedelta(seconds=1)
     later_task = task.model_copy(update={'stint_started_at': started, 'stint_base_cost_usd': task.cost_usd})
     assert guard(later_task) == 'ok'
-    trigger = {'kind': 'message', 'message_id': str(uuid4())}
+    trigger = Trigger.model_validate({'kind': 'reply', 'message_id': str(uuid4())})
     data = build_input(book, task=later_task, jobs=jobs, messages=[], decisions=[], trigger=trigger, mr_guard=None)
     limits = book.front.limits
     assert data['task']['left'] == {
@@ -716,7 +723,7 @@ def test_the_stints_cost_counts_from_its_start(books: dict[str, Playbook]) -> No
     new = job_row(task.id, started, template='fix', state='finished', cost_usd=0.5)  # R41: at its start, the stint's
     start = Decision(action='start_job', reason='r', template='review')
     assert check_limit(start, book, stint_jobs([old, new], task.stint_started_at), task.stint_cost_usd).ok
-    trigger = {'kind': 'result', 'job_id': str(new.id), 'attempt': 1}
+    trigger = Trigger.model_validate({'kind': 'result', 'job_id': str(new.id), 'attempt': 1})
     data = build_input(book, task=task, jobs=[old, new], messages=[], decisions=[], trigger=trigger, mr_guard=None)
     assert (data['task']['cost_usd'], data['task']['stint_cost_usd']) == (100.5, 0.5)
     limits = book.front.limits
@@ -873,3 +880,74 @@ def test_the_router_names_no_contract_change() -> None:
     """The router's call needs nothing of the contracts but what M3's D7 to D9 added (orchestrator Stops)."""
     assert c.CONTRACT_VERSION == 1
     assert os.path.exists(FRAME_PATH)
+
+
+# --- the attempt (R31 to R33, R35): one function for the orchestrator and `srt replay` ---
+
+
+class FakeCall:
+    """The router's call: records each prompt and model, and answers `output` at `cost`."""
+
+    def __init__(self, output: Any = None, failure: str | None = None, cost: float = 0.25) -> None:
+        self.result = CallResult(output, failure, cost, 1.0)
+        self.calls: list[tuple[str, str]] = []
+
+    async def __call__(self, prompt_text: str, model: str) -> CallResult:
+        self.calls.append((prompt_text, model))
+        return self.result
+
+
+COMPLETE = {'action': 'complete', 'reason': 'the rule', 'summary': 'Done.'}
+
+
+async def test_an_input_too_long_is_a_failed_call_never_made() -> None:
+    """R31: an input still too long after the cap's steps is a failed call; the call isn't made, and no check runs."""
+    call = FakeCall(COMPLETE)
+    attempt = await make_attempt({'trigger': {'text': 'x'}, 'big': 'y' * 200_000}, call, 'm', [never])
+    assert (call.calls, attempt.verdict.text, attempt.result.cost_usd) == ([], f'call: {TOO_LONG}', None)
+
+
+def never(decision: Decision, cost: float) -> Verdict:
+    raise AssertionError('a check ran')
+
+
+async def test_a_failed_call_and_an_output_that_doesnt_validate_are_guard_1s() -> None:
+    """R32, R33.1: the call's failure, or a decision that doesn't validate, is the verdict; no check runs."""
+    failed = await make_attempt({}, FakeCall(failure='claude exited 2'), 'm', [never])
+    assert (failed.verdict.text, failed.decision) == ('call: claude exited 2', None)
+    broken = await make_attempt({}, FakeCall({'action': 'start_job', 'reason': 'r'}), 'm', [never])
+    assert (broken.verdict.guard, broken.decision, broken.result.output) == (
+        'call',
+        None,
+        {'action': 'start_job', 'reason': 'r'},
+    )
+
+
+async def test_the_checks_run_in_order_and_the_first_that_fails_is_the_verdict() -> None:
+    """R33: the call's prompt is the frame and the input sent, with the given model; each check gets the decision and
+    the call's cost (guard 3 counts it); the first failing verdict wins, and those after it don't run."""
+    call = FakeCall(COMPLETE, cost=0.25)
+    seen: list[tuple[str, float]] = []
+
+    def passing(decision: Decision, cost: float) -> Verdict:
+        seen.append((decision.action, cost))
+        return Verdict()
+
+    attempt = await make_attempt(
+        {'task': {}}, call, 'claude-haiku-5-5', [passing, lambda d, c: Verdict('limit', 'x'), never]
+    )
+    assert call.calls == [(prompt(attempt.sent), 'claude-haiku-5-5')]
+    assert (seen, attempt.verdict.text, attempt.decision is not None) == ([('complete', 0.25)], 'limit: x', True)
+    ok = await make_attempt({}, call, 'm', [passing])
+    assert (ok.verdict.ok, ok.rendered) == (True, None)
+
+
+async def test_a_rendered_job_passes_and_is_kept() -> None:
+    """R33.5, R34: the render check passes with the job it rendered, which the attempt keeps; a later check still
+    runs, and when it fails the attempt keeps no job."""
+    job = RenderedJob(None, 'plan', 'plan', {}, uuid4(), None)  # type: ignore[arg-type]
+    call = FakeCall(COMPLETE)
+    ok = await make_attempt({}, call, 'm', [lambda d, c: job, lambda d, c: Verdict()])
+    assert (ok.verdict.ok, ok.rendered) == (True, job)
+    refused = await make_attempt({}, call, 'm', [lambda d, c: job, lambda d, c: Verdict('mr', 'x')])
+    assert (refused.verdict.text, refused.rendered) == ('mr: x', None)

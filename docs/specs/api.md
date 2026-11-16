@@ -2,7 +2,8 @@
 
 - **Milestone:** M2, Linear GAM-213; M3 (a task's playbook, the decisions), GAM-214. M4 adds a task's optional Linear
   issue ([linear](linear.md) D13, R40); the webhook is the Linear adapter's, not the API's ([linear](linear.md) D1). M5
-  (the token, k8s), GAM-206. GAM-291 (writes repeated with a client-chosen ID, D19, R25).
+  (the token, k8s), GAM-206. GAM-291 (writes repeated with a client-chosen ID, D19, R25). GAM-292 (no second run in
+  R9's and R10's checks or the job's view, R8 to R10).
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `src/shibui_runtime/factory/api/` (`python -m shibui_runtime.factory.api`), with its request and response
   models in `src/shibui_runtime/factory/api_models.py` (FastAPI serves them at `/openapi.json`; the Linear adapter
@@ -122,27 +123,26 @@ token.
   at most 500). Each task with its ID, repo, ref, state, phase, question, cost, `status_seq` (the `seq` its next status
   event takes), creation and last change, and its latest job's ID, state and attempt. M3: and its playbook. M4: and its
   `linear_issue`, `null` without one ([linear](linear.md) R40).
-- **R8** `GET /tasks/{id}`, the task's timeline: R7's fields (M4: `linear_issue` among them) and its template; its
-  jobs in order, each with its state, attempt, the session its spec writes to and the session it reported (a job that
-  failed in its setup reports none), the job it resumes, worker, times, lease, result, failure, cost, turns, duration,
-  artifact keys and warnings, its second worker and whether that run has ended; its messages in order, each with the
-  job it started and whether it was refused ([orchestrator](orchestrator.md) R6a). M3: also the task's playbook, spec
-  and `workspace`; each job's template and `params`; each message's `taken_at` and `approves_job_id`; and the
-  decisions in order, each with its trigger, call, action, template, reason, verdict, the job or question it led to,
-  model, cost, duration and time, without its input and output (R23). An unknown task: 404. The task and its timeline
-  are read in one read-only transaction, one snapshot ([store](store.md) R27), here and for R15's `state`.
+- **R8** `GET /tasks/{id}`, the task's timeline: R7's fields (M4: `linear_issue` among them) and its template; its jobs
+  in order, each with its state, attempt, the session its spec writes to and the session it reported (a job that failed
+  in its setup reports none), the job it resumes, worker, times, lease, result, failure, cost, turns, duration, artifact
+  keys and warnings, its second worker ([orchestrator](orchestrator.md) R13); its messages in order, each with the job
+  it started and whether it was refused ([orchestrator](orchestrator.md) R6a). M3: also the task's playbook, spec and
+  `workspace`; each job's template and `params`; each message's `taken_at` and `approves_job_id`; and the decisions in
+  order, each with its trigger, call, action, template, reason, verdict, the job or question it led to, model, cost,
+  duration and time, without its input and output (R23). An unknown task: 404. The task and its timeline are read in one
+  read-only transaction, one snapshot ([store](store.md) R27), here and for R15's `state`.
 
 ### Commands
 
 - **R9** `POST /tasks/{id}/messages` (`text`, `source`): 409 unless the task is `done`, `failed` or `waiting` with no
-  job queued or running and no second run still going (a task is `running` while its job is,
-  [orchestrator](orchestrator.md) D6; a job started twice, orchestrator R13; M3: a task is `running` while a decision is
-  due, orchestrator R30); 422 when the job the reply would start fails R5's checks (M3: for a playbook with
-  `task_template` only, where the reply is the next job's prompt; for the other playbooks, a reply above 64 KiB of
-  UTF-8); otherwise, in one transaction, the message (`reply`) and a `UserMessage` with its ID; 202 with the message's
-  ID, `request_id` when given (R25).
+  job queued or running (a task is `running` while its job is, [orchestrator](orchestrator.md) D6; M3: a task is
+  `running` while a decision is due, orchestrator R30); 422 when the job the reply would start fails R5's checks (M3:
+  for a playbook with `task_template` only, where the reply is the next job's prompt; for the other playbooks, a reply
+  above 64 KiB of UTF-8); otherwise, in one transaction, the message (`reply`) and a `UserMessage` with its ID; 202 with
+  the message's ID, `request_id` when given (R25).
 - **R10** (M3) `POST /tasks/{id}/approvals` (`approved`, `text`, `source`): 409 unless the task is `waiting` with no job
-  queued or running and no second run still going, and its newest question names a job (its `approves_job_id`,
+  queued or running, and its newest question names a job (its `approves_job_id`,
   [store](store.md) R19) (D15); when it names none, the 409's detail says to reply instead; 422 for a text above 64 KiB
   of UTF-8; otherwise the message (`approval`) and an `Approval`; 202 (R25). The orchestrator hands it to the router
   ([orchestrator](orchestrator.md) R9).

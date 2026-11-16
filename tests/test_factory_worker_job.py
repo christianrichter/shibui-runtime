@@ -301,6 +301,34 @@ async def test_a_success_without_a_total_finishes_without_a_cost(tmp_path: Path)
     finished = final(broker)
     assert isinstance(finished, c.JobFinished)
     assert finished.cost_usd is None
+    assert finished.own_cost_usd is None  # R19: no result event carried `model_usage_since_last_result`
+
+
+async def test_finished_carries_the_runs_own_cost(tmp_path: Path) -> None:
+    """R19, A3 (contracts D14): a real result event (x500, Haiku, Claude Code 2.1.316): `finished` carries its
+    `total_cost_usd` as `cost_usd` and the cost since the last result event as `own_cost_usd`."""
+    event = json.loads((FIXTURES / 'result_own_cost.json').read_text())
+    sid = event['session_id']
+    schema = {'type': 'object', 'properties': {'slept': {'type': 'boolean'}}, 'required': ['slept']}
+    spec = job_spec(session={'mode': 'new', 'session_id': sid}, result_schema=schema)
+    code, broker, _, _ = await run(tmp_path, spec, lines=[init_event(sid), event])
+    assert code == EXIT_FINISHED
+    finished = final(broker)
+    assert isinstance(finished, c.JobFinished)
+    assert (finished.cost_usd, finished.own_cost_usd) == (pytest.approx(0.00369487), pytest.approx(0.00369487))
+
+
+async def test_failed_carries_the_own_cost_of_every_result_event(tmp_path: Path) -> None:
+    """R19, A3: a real run with two result events and no `structured_output`: `failed` carries the costs since the
+    last event, both added, and the last event's total."""
+    events = [json.loads(line) for line in (FIXTURES / 'result_own_cost_two_events.jsonl').read_text().splitlines()]
+    sid = events[0]['session_id']
+    spec = job_spec(session={'mode': 'new', 'session_id': sid})
+    code, broker, _, _ = await run(tmp_path, spec, lines=[init_event(sid), *events])
+    assert code == EXIT_FAILED
+    failed = final(broker)
+    assert (failed.reason, failed.cost_usd) == ('no_structured_output', pytest.approx(0.00113194))
+    assert failed.own_cost_usd == pytest.approx(0.00054662 + 0.00058532)
 
 
 async def test_a_failure_sends_failed_and_exits_1(tmp_path: Path) -> None:

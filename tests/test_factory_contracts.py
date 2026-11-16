@@ -1,5 +1,6 @@
 """The factory's contracts (docs/specs/contracts.md): validation rules, names, and the generated schemas."""
 
+import json
 import re
 from datetime import UTC
 from datetime import datetime
@@ -135,6 +136,21 @@ def test_a_finished_without_a_cost_keeps_version_1() -> None:
     finished = c.JobFinished(**ids(), result={'verdict': 'ok'}, session_id=uuid4(), num_turns=2, duration_s=9)
     assert (finished.cost_usd, finished.version) == (None, 1)
     assert TypeAdapter(c.ResultMessage).validate_json(finished.model_dump_json()) == finished
+
+
+def test_a_final_messages_own_cost_is_optional() -> None:
+    """contracts D14: `own_cost_usd`, optional, default none, never negative, on `finished` and `failed`; `version`
+    1, and a message without it, as an older worker sends it, still validates."""
+    finished = c.JobFinished(**ids(), result={}, session_id=uuid4(), num_turns=2, duration_s=9, own_cost_usd=0.5)
+    failed = c.JobFailed(**ids(), reason='timeout', detail='')
+    assert (finished.own_cost_usd, failed.own_cost_usd, finished.version, failed.version) == (0.5, None, 1, 1)
+    older = json.loads(finished.model_dump_json())
+    del older['own_cost_usd']
+    assert TypeAdapter(c.ResultMessage).validate_python(older).own_cost_usd is None
+    with pytest.raises(ValidationError, match='own_cost_usd'):
+        c.JobFinished.model_validate({**older, 'own_cost_usd': -0.1})
+    with pytest.raises(ValidationError, match='own_cost_usd'):
+        c.JobFailed.model_validate({**failed.model_dump(), 'own_cost_usd': -0.1})
 
 
 def test_failure_reason_is_closed() -> None:

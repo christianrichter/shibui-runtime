@@ -24,7 +24,6 @@ from shibui_runtime.factory.playbooks import Playbook
 from shibui_runtime.factory.playbooks import PlaybookError
 from shibui_runtime.factory.playbooks import RenderedJob
 from shibui_runtime.factory.playbooks import RenderError
-from shibui_runtime.factory.playbooks import Resume
 from shibui_runtime.factory.playbooks import load_playbook
 from shibui_runtime.factory.playbooks import load_playbooks
 from shibui_runtime.factory.playbooks import render_job
@@ -191,32 +190,6 @@ REFUSALS: list[tuple[str, str, Any]] = [
     ('one.md', 'colour: not a field it takes', lambda f: {'one.md': front(f['one.md'], colour='blue')}),
     ('one.md', 'retry', lambda f: {'one.md': front(f['one.md'], retry='twice')}),
     ('one.md', 'session', lambda f: {'one.md': front(f['one.md'], session='{fork: any}')}),
-    # R5 (D18): `on` a list of R3's triggers, not empty, none twice, only inside `resume`
-    (
-        'two.md',
-        "session.Resume.on.0: Input should be 'reply', 'approval', 'rejection', 'result' or 'lost'",
-        lambda f: {'two.md': front(f['two.md'], session='{resume: [one], on: [maybe]}')},
-    ),
-    (
-        'two.md',
-        'session.Resume.on: List should have at least 1 item',
-        lambda f: {'two.md': front(f['two.md'], session='{resume: [one], on: []}')},
-    ),
-    (  # playbooks A1, R5: `on` a list, not one trigger
-        'two.md',
-        'session.Resume.on: Input should be a valid list',
-        lambda f: {'two.md': front(f['two.md'], session='{resume: [one], on: reply}')},
-    ),
-    (
-        'two.md',
-        '`on` names reply twice',
-        lambda f: {'two.md': front(f['two.md'], session='{resume: [one], on: [reply, lost, reply]}')},
-    ),
-    (
-        'two.md',
-        'session.Fork.on: not a field it takes',
-        lambda f: {'two.md': front(f['two.md'], session='{fork: chosen, on: [reply]}')},
-    ),
     (
         'playbook.md',
         'which is not a template in the folder',
@@ -316,31 +289,6 @@ def test_each_check_refuses_naming_its_file(tmp_path: Path, file: str, check: st
     assert raised.value.path.name == file
     assert check in str(raised.value)
     assert str(raised.value).startswith(str(folder / file))
-
-
-def test_a_resume_names_its_triggers(tmp_path: Path) -> None:
-    """R3 (D18): `on` lists the triggers a resume resumes on; without it, every trigger."""
-    files = _tiny(tmp_path)
-    folder = write_playbook(
-        tmp_path, **{'two.md': front(files['two.md'], session='{resume: [one], on: [reply, rejection]}')}
-    )
-    session_ = load_playbook(folder).templates['two'].front.session
-    assert isinstance(session_, Resume)
-    assert (session_.resume, session_.on) == (['one'], ['reply', 'rejection'])
-    plain = load_playbook(write_playbook(tmp_path / 'plain')).templates['two'].front.session
-    assert isinstance(plain, Resume)
-    assert plain.on is None
-
-
-def test_the_front_matters_booleans_are_true_and_false_only(tmp_path: Path, books: dict[str, Playbook]) -> None:
-    """R3 (D18): YAML 1.2's booleans, so `on` stays a key and `no` a string; `true` is still a boolean."""
-    files = _tiny(tmp_path)
-    folder = write_playbook(tmp_path, **{'one.md': front(files['one.md'], description='no')})
-    assert load_playbook(folder).templates['one'].front.description == 'no'
-    assert books['job'].front.task_template is True
-    session_ = books['software-change'].templates['plan'].front.session
-    assert isinstance(session_, Resume)
-    assert session_.on == ['reply']
 
 
 def test_a_playbook_name_is_checked(tmp_path: Path) -> None:
@@ -591,14 +539,10 @@ def test_max_budget_usd_is_the_smaller_one(tmp_path: Path) -> None:
     assert History(book, cost_usd=0.75).render('one').spec.limits.max_budget_usd == pytest.approx(0.25)
     unbudgeted = context_playbook(tmp_path / 'b', 'x')
     assert History(unbudgeted, cost_usd=0.1).render('one').spec.limits.max_budget_usd == pytest.approx(0.9)
-    with pytest.raises(RenderError, match='nothing is left'):
-        History(book, cost_usd=1.0).render('one')
     # orchestrator R41: what is left of the stint's, the task's cost less its stint's base
     assert History(book, cost_usd=1.25, stint_base_cost_usd=1.0).render('one').spec.limits.max_budget_usd == 0.5
     stint = History(unbudgeted, cost_usd=1.75, stint_base_cost_usd=1.0).render('one')
     assert stint.spec.limits.max_budget_usd == pytest.approx(0.25)
-    with pytest.raises(RenderError, match="nothing is left of the stint's budget"):
-        History(book, cost_usd=2.0, stint_base_cost_usd=1.0).render('one')
 
 
 def test_the_job_spec_carries_the_pin_and_the_templates_fields(tmp_path: Path) -> None:
@@ -783,27 +727,34 @@ def planned(books: dict[str, Playbook]) -> tuple[History, JobRow]:
 
 
 def test_plan_after_a_reply_resumes_the_newest_plans_session(books: dict[str, Playbook]) -> None:
-    """R9 (D18): plan's `on: [reply]`."""
+    """R9 (D18): a later plan resumes the newest plan's session."""
     history, older = planned(books)
     newest = history.add('plan')
     history.say('reply', 'Use exit code 9.')
-    job = history.render('plan', trigger='reply')
+    job = history.render('plan')
     assert job.spec.session == c.SessionSpec(mode='resume', source_session_id=newest.reported_session_id)
     assert (job.resumes_job_id, job.session_id) == (newest.id, newest.reported_session_id)
     assert job.resumes_job_id != older.id
 
 
-@pytest.mark.parametrize('trigger', ['approval', 'rejection', 'result', 'lost', None])
-def test_plan_gets_a_new_session_on_every_other_trigger(books: dict[str, Playbook], trigger: Any) -> None:
-    """R9 (D18): after the shape's approval, a rejection, a result (a research a reply led to) and a loss, and as a
-    task's first job (no trigger), plan starts a new session, though a plan reported one."""
+@pytest.mark.parametrize('approved', [True, False])
+def test_plan_after_an_approval_or_a_rejection_resumes_the_newest_plans_session(
+    books: dict[str, Playbook], approved: bool
+) -> None:
+    """R9, R17 (D18): on every decision, a rejection's and an approval's included, plan resumes the newest plan's
+    session, and its prompt opens with Christian's newest answer, the approval's or the rejection's text."""
     history, plan = planned(books)
-    job = history.render('plan', trigger=trigger)
-    assert (job.spec.session.mode, job.resumes_job_id) == ('new', None)
-    assert job.session_id == job.spec.session.session_id != plan.reported_session_id
+    history.say('approval', 'Smaller steps.', approved=approved, approves_job_id=plan.id)
+    job = history.render('plan')
+    assert (job.spec.session.mode, job.resumes_job_id, job.session_id) == ('resume', plan.id, plan.reported_session_id)
+    assert (job.spec.prompt or '').startswith('Christian answered:\n\nSmaller steps.\n')
+
+
+def test_the_first_plan_gets_a_new_session(books: dict[str, Playbook]) -> None:
+    """R9 (D18): no plan reported a session yet."""
     first = sc(books)
     first.say('approval', 'Go.', approved=True)
-    assert first.render('plan', trigger=trigger).spec.session.mode == 'new'
+    assert first.render('plan').spec.session.mode == 'new'
 
 
 def test_a_reply_while_no_plan_reported_a_session_gives_a_new_one(books: dict[str, Playbook]) -> None:
@@ -811,20 +762,8 @@ def test_a_reply_while_no_plan_reported_a_session_gives_a_new_one(books: dict[st
     history.add('shape')
     history.add('plan', 'failed', failure_reason='setup', reported=False)
     history.say('reply', 'Try again.')
-    job = history.render('plan', trigger='reply')
+    job = history.render('plan')
     assert (job.spec.session.mode, job.resumes_job_id) == ('new', None)
-
-
-def test_a_reply_after_a_rejected_plan_resumes_the_newer_plans_session(books: dict[str, Playbook]) -> None:
-    """D18: the rejection's plan started a session of its own, and a later reply resumes that one."""
-    history, rejected = planned(books)
-    history.say('approval', 'Smaller steps.', approved=False, approves_job_id=rejected.id)
-    newer = history.add('plan')
-    history.say('question', 'Which step first?', source='factory')
-    history.say('reply', 'The error first.')
-    job = history.render('plan', trigger='reply')
-    assert (job.resumes_job_id, job.session_id) == (newer.id, newer.reported_session_id)
-    assert job.session_id != rejected.reported_session_id
 
 
 def test_a_reply_to_a_failed_plans_question_resumes_its_session(books: dict[str, Playbook]) -> None:
@@ -832,7 +771,7 @@ def test_a_reply_to_a_failed_plans_question_resumes_its_session(books: dict[str,
     failed = history.add('plan', 'failed', failure_reason='max_turns')
     history.say('question', 'The plan failed (max_turns). Again?', source='factory')
     history.say('reply', 'Yes, finish it.')
-    job = history.render('plan', trigger='reply')
+    job = history.render('plan')
     assert (job.resumes_job_id, job.session_id) == (failed.id, failed.reported_session_id)
 
 
@@ -840,25 +779,12 @@ def test_after_a_second_reply_plan_3_resumes_plan_2s_session(books: dict[str, Pl
     """D18: a resumed job writes to the session it resumes, so plan 3 resumes plan 2's, which holds plan 1."""
     history, plan_1 = planned(books)
     history.say('reply', 'Use exit code 9.')
-    plan_2 = history.add('plan', session_id=history.render('plan', trigger='reply').session_id)
+    plan_2 = history.add('plan', session_id=history.render('plan').session_id)
     assert plan_2.reported_session_id == plan_1.reported_session_id
     history.say('question', 'And the other one?', source='factory')
     history.say('reply', 'Exit code 10.')
-    plan_3 = history.render('plan', trigger='reply')
+    plan_3 = history.render('plan')
     assert (plan_3.resumes_job_id, plan_3.session_id) == (plan_2.id, plan_1.reported_session_id)
-
-
-@pytest.mark.parametrize('trigger', ['reply', 'approval', 'rejection', 'result', 'lost', None])
-def test_shape_implement_and_fix_resume_on_every_trigger(books: dict[str, Playbook], trigger: Any) -> None:
-    """D18: only plan names `on`; shape (a rejection of the spec included), implement and fix resume as before."""
-    history = sc(books)
-    shape = history.add('shape')
-    plan = history.add('plan')
-    assert history.render('shape', trigger=trigger).resumes_job_id == shape.id
-    assert history.render('implement', trigger=trigger).resumes_job_id == plan.id
-    implement = history.add('implement')
-    history.add('review')
-    assert history.render('fix', trigger=trigger).resumes_job_id == implement.id
 
 
 # --- the facts the tests read: a prompt's steps, a template's tools, the prose's sections ---
@@ -1119,7 +1045,7 @@ def test_the_result_enums(books: dict[str, Playbook]) -> None:
 
 R16 = {  # template: (phase, session, retry, credentials)
     'shape': ('shape', {'resume': ['shape']}, 'resume', False),
-    'plan': ('plan', {'resume': ['plan'], 'on': ['reply']}, 'fresh', False),
+    'plan': ('plan', {'resume': ['plan']}, 'fresh', False),
     'implement': ('implement', {'resume': ['plan']}, 'resume', True),
     'review': ('review', 'new', 'fresh', False),
     'fix': ('review', {'resume': ['implement', 'fix']}, 'resume', True),
@@ -1273,12 +1199,12 @@ def shape_and_plan_renders(books: dict[str, Playbook]) -> tuple[History, list[Re
     new_shape = history.render('shape')
     shape = history.add('shape')
     history.say('approval', 'Not yet.', approved=False, approves_job_id=shape.id)
-    resumed_shape = history.render('shape', trigger='rejection')
+    resumed_shape = history.render('shape')
     history.say('approval', 'Go.', approved=True, approves_job_id=shape.id)
-    new_plan = history.render('plan', trigger='approval')
+    new_plan = history.render('plan')
     history.add('plan')
     history.say('reply', 'Split step 2.')
-    resumed_plan = history.render('plan', trigger='reply')
+    resumed_plan = history.render('plan')
     renders = [new_shape, resumed_shape, new_plan, resumed_plan]
     assert [job.resumes_job_id is not None for job in renders] == [False, True, False, True]
     return history, renders
@@ -1309,7 +1235,7 @@ def test_the_mrs_branch(books: dict[str, Playbook]) -> None:
         prompt = job.spec.prompt or ''
         assert f'`{branch}`' in prompt.split('\n1. ', 1)[0], job.template
     history.say('approval', 'Yes.', approved=True, approves_job_id=history.jobs[-1].id)
-    implement = history.render('implement', trigger='approval').spec.prompt or ''
+    implement = history.render('implement').spec.prompt or ''
     for command in (f'git checkout -b {branch}', f'git checkout -B {branch} origin/{branch}', f'origin {branch}'):
         assert command in implement, command
 
@@ -1702,11 +1628,8 @@ def test_every_template_renders_with_failed_jobs_among_the_jobs(books: dict[str,
     history.say('reply', 'Go on.')
     for template in books['software-change'].allowed:
         params = {'question': 'Why?'} if template in ('research', 'ask') else {}
-        for trigger in (None, 'reply'):  # plan new, and resumed after a reply (D18)
-            job = history.render(
-                template, params=params, source_job=r1.id if template == 'ask' else None, trigger=trigger
-            )
-            assert job.spec.prompt, template
+        job = history.render(template, params=params, source_job=r1.id if template == 'ask' else None)
+        assert job.spec.prompt, template
 
 
 def test_the_report_lists_the_rounds_and_the_jobs(books: dict[str, Playbook]) -> None:
@@ -1923,10 +1846,10 @@ def test_the_resumed_plan_prompt_holds_the_newest_reply_and_the_plan_it_revises(
         'steps': [{'what': 'Exit 9.', 'files': ['src/b.py'], 'tests': ['tests/test_b.py'], 'proof': 'make test'}],
         'questions': ['Which code?'],
     }
-    plan_2 = history.add('plan', result=second, session_id=history.render('plan', trigger='reply').session_id)
+    plan_2 = history.add('plan', result=second, session_id=history.render('plan').session_id)
     history.say('question', 'Which code?', source='factory')
     history.say('reply', 'Exit code 10.')
-    prompt = history.render('plan', trigger='reply').spec.prompt or ''
+    prompt = history.render('plan').spec.prompt or ''
     steps = prompt.index('## The steps')
     assert prompt.index('Exit code 10.') < steps
     assert 'Use exit code 9.' not in prompt
@@ -1947,7 +1870,7 @@ def test_a_resumed_plan_after_a_failed_one_names_its_reason_and_holds_the_spec_a
     failed = history.add('plan', 'failed', failure_reason='max_turns')
     history.say('question', 'The plan failed (max_turns). Again?', source='factory')
     history.say('reply', 'Yes, with fewer reads.')
-    prompt = history.render('plan', trigger='reply').spec.prompt or ''
+    prompt = history.render('plan').spec.prompt or ''
     head, reference = prompt.split('## The steps', 1)
     for held in ('Yes, with fewer reads.', str(failed.id)[:8], 'max_turns'):
         assert held in head, held
