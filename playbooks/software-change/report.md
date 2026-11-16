@@ -21,11 +21,11 @@ limits:
   max_turns: 20
 router_fields: [posted]
 ---
-{#- playbooks R16, R17: report, rendered from the jobs; finished jobs give their results, failed ones their reason. The
-    pipeline is read once, for the head of the newest finished implement or fix, without waiting; without one, not at
-    all (D19). The note is written to a file in `local_state/` and posted from that file, not inside the command (D30).
-    On GitHub (D32) the pipeline is the head's checks, read with `gh pr view`, and the note a `gh pr comment`; the
-    GitLab text stands unchanged. D36: the counts line names the five kinds; a review result from before them, without
+{#- playbooks R16, R17, D19, D30, D32, D36, D47: report, rendered from the jobs; finished jobs give their results,
+    failed ones their reason. The pipeline is read once, for the head of the newest finished implement or fix, without
+    waiting; without one, not at all (D19). The note is written to a file in `local_state/` and posted from that file,
+    not inside the command (D30). On GitHub (D32) the pipeline is the head's checks, read with `gh pr view`, and the
+    note a `gh pr comment`. D36: the counts line names the five kinds; a review result from before them, without
     `counts.precision`, renders 0. -#}
 {%- set branch = 'factory/' ~ task.short -%}
 {%- set github = task.forge == 'github' -%}
@@ -76,19 +76,16 @@ Work through these steps; don't end your turn before the last one.
 2. Post the note below, unchanged but for that one token, as one note on the MR of the branch `{{ branch }}`. First,
    with that token replaced as step 1 says, write it with the Write tool to `local_state/factory-note.md` in this
    checkout, as one file holding the note and nothing else: from its line `## The factory's report` to its end,
-   without "The note:" and the `---` line above it, which are this prompt's. The worker creates `local_state/` in
-   every clone. Then post that file with exactly the one command below, with nothing added to it. Claude Code refuses
-   a Bash command it can't parse, and a note inside the command fails that check once it is long.
+   without "The note:" and the `---` line above it, which are this prompt's. Then post that file with exactly the one
+   command below, with nothing added to it.
    Don't change the MR otherwise, and post nothing else. Set `posted` to whether `{{ poster }}` succeeded,
    `note` to the text you posted (or, when it failed, the note and the command's error), and `pipeline` as step 1
    says. This is the last step: the command and the note below are its own.
 {%- else -%}
 Post the note below, unchanged, as one note on the MR of the branch `{{ branch }}`. First write it with the Write tool
 to `local_state/factory-note.md` in this checkout, as one file holding the note and nothing else: from its line
-`## The factory's report` to its end, without "The note:" and the `---` line above it, which are this prompt's. The
-worker creates `local_state/` in every clone. Then post that file with exactly the one command below, with nothing
-added to it. Claude Code refuses a Bash command it can't parse, and a note inside the command fails that check once
-it is long.
+`## The factory's report` to its end, without "The note:" and the `---` line above it, which are this prompt's. Then
+post that file with exactly the one command below, with nothing added to it.
 {%- endif %}
 
 ```

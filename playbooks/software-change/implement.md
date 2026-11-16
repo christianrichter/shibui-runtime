@@ -28,25 +28,32 @@ router_fields: [mr_url, head, checks, questions]
 user_field: questions
 mr_fields: [branch, mr_title, mr_description]
 ---
-{#- playbooks R16, R17, D25, D38: implement. The plan's session is resumed; without one, the plan is given here. On
-    GitHub (D32) the MR is the branch's pull request, with `gh pr` in place of `glab mr`; the GitLab text stands
-    unchanged. -#}
-{%- set resumed = jobs | selectattr('reported_session_id', 'equalto', job.session_id) | list | length > 0 -%}
+{#- playbooks R16, R17, D38, D45, D47 to D49: implement. The plan's session is resumed; without one, the plan is given
+    here. On GitHub (D32) the MR is the branch's pull request, with `gh pr` in place of `glab mr`; a draft is a title
+    that starts with `Draft: `, on both forges (D48); the final checks run in the foreground (D49). -#}
+{%- set resumed = job.resumed -%}
 {%- set branch = 'factory/' ~ task.short -%}
 {%- set plan = finished.plan.result if finished.plan else none -%}
-{%- set probe = 'gh pr checks' if task.forge == 'github' else 'glab ci get' -%}
+{%- set github = task.forge == 'github' -%}
+{%- if github -%}
+{%- set probe = 'gh pr checks' -%}
+{%- set create = 'gh pr create --head ' ~ branch ~ ' --base ' ~ task.ref ~ ' --body-file local_state/factory-pr.md' -%}
+{%- set find = 'gh pr list --head ' ~ branch ~ ' --json url,title' -%}
+{%- set update = 'gh pr edit ' ~ branch ~ ' --body-file local_state/factory-pr.md' -%}
+{%- set view, edit, api = 'gh pr view ' ~ branch, 'gh pr edit', 'gh api' -%}
+{%- else -%}
+{%- set probe = 'glab ci get' -%}
+{%- set create = 'glab mr create --source-branch ' ~ branch ~ ' --target-branch ' ~ task.ref -%}
+{%- set find = 'glab mr list --source-branch ' ~ branch -%}
+{%- set update = 'glab mr update ' ~ branch -%}
+{%- set view, edit, api = 'glab mr view ' ~ branch, 'glab mr update', 'glab api' -%}
+{%- endif -%}
 Christian approved the plan{{ '' if resumed else ' below' }}. Implement it now, alone, in the repo `{{ task.repo }}`.
-This checkout is the job's own fresh clone, in a container, detached at `{{ task.ref }}`: work in it directly. The
-repo's CLAUDE.md holds its commands, its conventions and its checks; its rules for sessions on Christian's host
-(worktrees, the submit skill, memory) don't apply here, and nothing you write outside this checkout is kept.
-{%- if task.forge == 'github' %}
+This checkout is the job's own fresh clone, in a container, detached at `{{ task.ref }}`. The repo's CLAUDE.md holds
+its commands, its conventions and its checks.
+{%- if github %}
 The repo is on GitHub: "the MR" in this prompt is the pull request of the branch `{{ branch }}`, which you open, read
 and change with `gh pr`.{% endif %}
-
-Scratch files (a script, a draft of the MR's description) go under `local_state/` in this checkout, which the worker
-creates and every target repo's `.gitignore` ignores (a workspace rule), so they are never committed. Never under
-`/tmp`, which your Read and Write can't reach (the permission mode `acceptEdits` covers only this checkout): Bash can
-write there, but Read and Write then can't.
 {%- if not resumed %}
 
 ## The spec
@@ -76,64 +83,37 @@ Work through every step; don't end your turn before the last one.
 3. Run the checks the repo's CLAUDE.md names (for example `make check`) while you work, and fix what fails. These runs
    are for you: step 4 records the final ones.
 4. Commit, with messages that say what and why. Then, before the push, run those checks once more, on the final
-   commit: `checks` lists only these runs (for runtime `make check`), each command with its exit code, so it shows the
-   state of the head you push. Earlier runs while you work, and other commands (probes such as `{{ probe }}`, single
+   commit: `checks` lists only these runs, each command with its exit code, so it shows the state of the head you
+   push. Earlier runs while you work, and other commands (probes such as `{{ probe }}`, single
    test files), don't go in. A final run that fails means the work isn't done: fix it, commit, and run them again,
-   still before the push. Then push: `git push -u origin {{ branch }}`. If you stop instead while a final run still
-   fails, push all the same and name the failing check in `questions`; step 5 makes the MR a draft. Never force a
-   push, never push to `{{ task.ref }}`. Don't wait for the branch's pipeline after the push, and don't poll it,
-   whatever the repo's CLAUDE.md says about a green pipeline before a merge: the checks of this step, the ones the
-   repo's CLAUDE.md names (for runtime `make check`, the command of its CI `test` job), are this job's, and the report
-   reads the pipeline later.
-5. {% if task.forge == 'github' -%}
-Open the MR with
-   `gh pr create --head {{ branch }} --base {{ task.ref }} --title <the title> --body-file local_state/factory-pr.md`,
-   unless the branch has one already (`gh pr list --head {{ branch }} --json url,title,isDraft`), then keep its title
-   and description current with `gh pr edit {{ branch }} --title <the title> --body-file local_state/factory-pr.md`.
-   Before each of these commands, write the description with the Write tool to `local_state/factory-pr.md`: Claude
-   Code refuses a Bash command it can't parse, and a long text inside the command fails that check. When the job stops
-   (a final check that fails, step 4, or a reason step 6 names), the MR is a draft: create it as one
-   (`gh pr create --draft …`), or, when the branch has its MR already, mark it one
-   (`gh pr ready {{ branch }} --undo`). GitHub may refuse a draft on this repo: when `gh pr create --draft` is
-   refused, open a normal pull request whose title starts with `Draft: `; when `gh pr ready {{ branch }} --undo` is
-   refused, keep the pull request and make its title start with `Draft: ` (`gh pr edit {{ branch }} --title`). Say in
-   `handoff` which of the two happened: a real draft, or the title's `Draft: `. Until this step marks the MR ready,
-   `<the title>` in `gh pr edit` keeps a `Draft: ` prefix the pull request's title has (an earlier job's, which the
-   `gh pr list` above shows when the branch has its MR already, or this job's own), and only marking the MR ready
-   removes the prefix. When the work is done (the final checks pass and `questions` is empty) and the branch had its
-   MR already, mark it ready: remove a `Draft: ` prefix in the `gh pr edit` that keeps its title and description
-   current, then run `gh pr ready {{ branch }}`, only when `gh pr view {{ branch }} --json isDraft` says it is a
-   draft. The title is a plain imperative ("Add …", "Fix …"), without a `fix:` or `feat:` prefix; `mr_title` is the
-   title as the pull request holds it, a `Draft: ` prefix included. The description says what changed and why, and the
-   checks you ran. {% if task.linear_issue -%}
+   still before the push. Run these final checks in the foreground, with a Bash timeout long enough for them (at most
+   10 minutes), never with `run_in_background` or a Monitor: in a job, ending the turn while a command runs in the
+   background makes Claude Code demand its result at once, so the check never finishes. Then push:
+   `git push -u origin {{ branch }}`. If you stop instead while a final run still fails, push all the same and name
+   the failing check in `questions`; step 5 makes the MR a draft. Never force a push, never push to `{{ task.ref }}`.
+   Don't wait for the branch's pipeline after the push, and don't poll it, whatever the repo's CLAUDE.md says about a
+   green pipeline before a merge: the checks of this step, the ones the
+   repo's CLAUDE.md names, are this job's, and the report reads the pipeline later.
+5. Open the MR with `{{ create }} --title <the title>`, unless the branch has one already (`{{ find }}`, which shows
+   its title), then keep its title and description current with `{{ update }} --title <the title>`.
+{%- if github %} Before each of these commands, write the description with the Write tool to
+   `local_state/factory-pr.md`.{% endif %} The title is a plain imperative ("Add …", "Fix …"), without a `fix:` or
+   `feat:` prefix. The description says what changed and why, and the checks you ran. When the job stops (a final
+   check that fails, step 4, or a reason step 6 names), the MR is a draft: its title starts with `Draft: `. Create it
+   with that title (`--title 'Draft: <the title>'`), or, when the branch has its MR already, change its title to one
+   (`{{ edit }} {{ branch }} --title 'Draft: <the title>'`). Until this step marks the MR ready, `<the title>` keeps a
+   `Draft: ` prefix the MR's title has (an earlier job's, which `{{ find }}` shows, or this job's own). When the work
+   is done (the final checks pass and `questions` is empty) and the branch had its MR already, mark it ready: remove
+   the `Draft: ` prefix in the `{{ edit }}` that keeps its title and description current. `mr_title` is the title as
+   the MR holds it, a `Draft: ` prefix included. {% if task.linear_issue -%}
    The title and the description name no Linear issue but `{{ task.linear_issue }}`, and the branch and the commits
    name none (an ID like `GAM-<number>`): a merge closes every issue its MR names. The description ends with the
    line `Closes {{ task.linear_issue }}`, so that Christian's merge closes it.
    {%- else -%}
-   Neither the title, the description, the branch nor a commit names a Linear issue (an ID like
-   `GAM-<number>`): a merge would close every issue its MR names.
-   {%- endif %} Read the MR with `gh pr view {{ branch }}` (with
-   `--json url,title,body,isDraft` where you need its fields), and change its title and description with
-   `gh pr edit`; never `gh api` on the MR: the job's deny list refuses it.
-{%- else -%}
-Open the MR with `glab mr create --source-branch {{ branch }} --target-branch {{ task.ref }}`, unless the branch has
-   one already (`glab mr list --source-branch {{ branch }}`), then keep its title and description current with `glab mr
-   update`. When the job stops (a final check that fails, step 4, or a reason step 6 names), the MR is a draft:
-   create it as one (`glab mr create --draft …`), or, when the branch has its MR already, mark it one
-   (`glab mr update {{ branch }} --draft`). When the work is done (the final checks pass and `questions` is empty) and
-   the branch had its MR already, mark it ready: `--ready` in the `glab mr update` that keeps its title and
-   description current. The title is a plain imperative ("Add …", "Fix …"), without a `fix:` or `feat:` prefix. The
-   description says what changed and why, and the checks you ran. {% if task.linear_issue -%}
-   The title and the description name no Linear issue but `{{ task.linear_issue }}`, and the branch and the commits
-   name none (an ID like `GAM-<number>`): a merge closes every issue its MR names. The description ends with the
-   line `Closes {{ task.linear_issue }}`, so that Christian's merge closes it.
-   {%- else -%}
-   Neither the title, the description, the branch nor
-   a commit names a Linear issue (an ID like `GAM-<number>`): a merge would close every issue its MR names.
-   {%- endif %} Read the
-   MR with `glab mr view`, and change its title and description with `glab mr update`; never `glab api` on the MR:
-   the job's deny list refuses it.
-{%- endif %}
+   Neither the title, the description, the branch nor a commit names a Linear issue (an ID like `GAM-<number>`): a
+   merge would close every issue its MR names.
+   {%- endif %} Read the MR with `{{ view }}`, and change its title and description with `{{ edit }}`; never `{{ api }}`
+   on the MR: the job's deny list refuses it.
 6. Stop and ask in `questions` at a decision outside the spec, a check you can't fix, or a budget that runs out. With a
    commit, push it and open the MR first, so a pushed branch always has its MR; step 5 makes it a draft.
 7. Before returning the result, stop every background command you started (`TaskStop`, or `kill`): one still running

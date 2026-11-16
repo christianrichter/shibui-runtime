@@ -182,12 +182,16 @@ def test_the_input_holds_what_r31_names(books: dict[str, Playbook]) -> None:
     assert [t['name'] for t in data['playbook']['templates']] == book.allowed
     ask = next(t for t in data['playbook']['templates'] if t['name'] == 'ask')
     assert (ask['session'], ask['params']['required']) == ('fork', ['question'])
-    assert data['playbook']['limits']['per_template']['review'] == 5
+    limits = book.front.limits
+    assert data['playbook']['limits']['per_template'] == limits.per_template
     assert {'before': 'implement', 'after': 'plan'} in data['playbook']['approvals']
+    assert limits.max_jobs is not None
+    assert limits.max_cost_usd is not None
+    left = {**limits.per_template, 'shape': limits.per_template['shape'] - 1, 'plan': limits.per_template['plan'] - 1}
     assert data['task']['left'] == {
-        'jobs': 38,
-        'cost_usd': 98.5,  # software-change's $100 (playbooks D8) less the task's $1.5
-        'per_template': {**book.front.limits.per_template, 'shape': 19, 'plan': 2},
+        'jobs': limits.max_jobs - 2,
+        'cost_usd': limits.max_cost_usd - 1.5,  # the stint's limit less the task's $1.5
+        'per_template': left,
     }
     # R41: the first stint, from the task's start, its cost the task's
     assert (data['task']['stint_started_at'], data['task']['stint_cost_usd'], data['task']['cost_usd']) == (
@@ -715,10 +719,13 @@ def test_the_stints_cost_counts_from_its_start(books: dict[str, Playbook]) -> No
     trigger = {'kind': 'result', 'job_id': str(new.id), 'attempt': 1}
     data = build_input(book, task=task, jobs=[old, new], messages=[], decisions=[], trigger=trigger, mr_guard=None)
     assert (data['task']['cost_usd'], data['task']['stint_cost_usd']) == (100.5, 0.5)
-    assert data['task']['left']['cost_usd'] == 99.5
-    assert data['task']['left']['jobs'] == 39  # the stint's one job
-    assert data['task']['left']['per_template']['review'] == 5  # the review was the earlier stint's
-    assert budget(None, book, task) == pytest.approx(99.5)
+    limits = book.front.limits
+    assert limits.max_jobs is not None
+    assert limits.max_cost_usd is not None
+    assert data['task']['left']['cost_usd'] == limits.max_cost_usd - 0.5
+    assert data['task']['left']['jobs'] == limits.max_jobs - 1  # the stint's one job
+    assert data['task']['left']['per_template']['review'] == limits.per_template['review']  # the earlier stint's
+    assert budget(None, book, task) == pytest.approx(limits.max_cost_usd - 0.5)
 
 
 def test_guard_4_the_approvals(books: dict[str, Playbook]) -> None:

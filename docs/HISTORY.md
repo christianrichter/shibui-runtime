@@ -100,7 +100,10 @@ spec's status now is its row in [specs/README.md](specs/README.md).
   detail pane as Markdown with rules (R5, D13) Nov 8; M5's token (D14, R13, A7) Nov 10 (!104), and I5 on x500 (k8s I2,
   I8) Nov 11.
 - **[playbooks](specs/playbooks.md):** M3 Nov 3 2026; D18 to D27 Nov 4; D28 to D30 Nov 5; D31 to D34 Nov 6; D35 to
-  D37 (the review loop's prose stop, test gaps) Nov 10. Plan's
+  D37 (the review loop's prose stop, test gaps) Nov 10; D45 to D51 (GAM-290: the code nothing used, one home per
+  rule and the tests by property, the workspace file's rules, drafts by title on both forges, the final checks in the
+  foreground, review's narrow deny list and the approved plan in its prompt; the prose's rules in order, the evidence
+  of D1 to D44 moved here) Nov 16. Plan's
   resume after a reply (D18) was shown in a hand run, task 85a45370 (Nov 5): plan a978cd19, started by Christian's
   reply 35d50143 (a change to plan 1), resumed plan 172e4f11's session 591cc86a and returned the whole plan revised in
   3 turns and $0.38 (its own cost), against plan 1's 41 turns and $1.36; the session's `total_cost_usd` went from
@@ -120,8 +123,8 @@ spec's status now is its row in [specs/README.md](specs/README.md).
 
 ## What the specs measured and checked
 
-The facts that the items of nine specs, and RUNTIME.md's steps, rest on, which left them with GAM-283 and GAM-284:
-measurements, costs, probe results and what was found. Each entry names the item it backs, which still holds its
+The facts that the items of the specs, and RUNTIME.md's steps, rest on, which left them with GAM-283 and GAM-284,
+and playbooks.md's with GAM-290: measurements, costs, probe results and what was found. Each entry names the item it backs, which still holds its
 rule; the integration runs' own results are in the next section.
 
 ### contracts
@@ -436,6 +439,117 @@ rule; the integration runs' own results are in the next section.
     image (from the LAN registry), against starter R17's 5 minutes: 70 seconds on master, all of it the image's pull
     ("Image size: 993884734 bytes", as the kubelet reported it, against the 2.7 GB the image takes unpacked), measured
     with the pod's `.metadata.creationTimestamp` and `.status.containerStatuses[0].state.running.startedAt`.
+
+### playbooks
+
+- **playbooks D6** (M2, Nov 2 2026; !67, orchestrator I10): in M2's runs Haiku ended a job of 36 files after the first,
+  and Claude Code's structured-output enforcement ended it `success` with a result that couldn't tell a short run from
+  a full one.
+- **playbooks D10** (Nov 3 2026): a check with Haiku on Claude Code 2.1.316
+  (`local_state/factory-design/runs/m3/code-review-check/RESULTS.md`) set three of the conditions. The skill's own diff
+  command starts with `(` or `{`, and when it is refused the skill reviews whole files, beyond the round. Told "the
+  skill `code-review`", Haiku ran the plugin's `shibui-workflow:code-review`. The skill called `StructuredOutput`
+  itself (worker I6b), so its findings can stand only in the subagent's transcript. The fourth condition was found in
+  I1, on Opus 5.5: since the job's clone has no upstream, the skill fell back to a base of its own, master, the base
+  commit's parent, and its range then held the base commit too.
+- **playbooks D18** (Nov 4 2026): in I2, plan 2 started over in a new session after a one-line "yes" and read the repo
+  again, while resumed jobs cost little.
+- **playbooks D19** (Nov 4 2026): found in task 80ce1032 (!74), where fix 1's own wait never matched its poll's output
+  and ran until Claude Code's 10-minute Bash limit. glab 1.128.0 is in the image; for a branch without a pipeline it
+  exits 1 with "no pipeline found for branch …" (checked in the image while implementing).
+- **playbooks D20** (Nov 4 2026): found in task 80ce1032's streams (!74).
+- **playbooks D21** (Nov 4 2026, on !75 before its review): in tasks 80ce1032 and 9605a937 (!74, !75), `checks` held
+  every run, failing ones among them, and R18's implement rule (a check whose `exit_code` isn't 0) gave the same data
+  two different decisions. !75's review found that a prompt asking for the final run in the step before the commit
+  had it recorded for a tree that wasn't yet the commit, that implement continuing a branch whose MR exists must mark
+  that MR a draft as fix does, and that each round runs the checks once more even when its last working run saw the
+  same tree, which Christian kept; he decided the ready rule in that review.
+- **playbooks D22** (Nov 4 2026): in tasks 80ce1032 and 9605a937 (!74, !75), with `fix` meaning "it holds", neither
+  review loop ended before its caps: fixing true but minor points added code or prose the next round found new points
+  in, and each review of the same code samples different edge cases.
+- **playbooks D24** (Nov 4 2026): found in task f05e585f (!77), where plan's compound commands were refused, each
+  refusal a turn on Opus at `xhigh`.
+- **playbooks D25** (Nov 4 and 5 2026; replaced by D47): found in task f05e585f (!77). In task 85a45370, implement
+  59ad1850's `make check > local_state/make-check-final.log 2>&1` failed with "no such file or directory" until it ran
+  `mkdir -p local_state`, so the worker creates it (worker D24). The target repos' `.gitignore` lines: worker D24,
+  above.
+- **playbooks D26** (Nov 4 2026): found in task 4fa35e2b (!78), where the router answered such a question from the
+  plan's `summary` and named the plan again as `approve_job` on its own judgment, while the rule then numbered 3 said
+  `start_job plan`; the rule then numbered 4 had been read two ways before D21.
+- **playbooks D27** (Nov 4 2026): the risk was found by !78's plan.
+- **playbooks D28** (Nov 5 2026): found in task 85a45370, the first task outside runtime, gamble2sql's "Remove the k8s
+  deployment", on the image of Nov 4 from 302bc87, Claude Code 2.1.316. The init event's `tools` of both shape jobs
+  (40d1a756, 0c04fba4), both plan jobs (172e4f11, a978cd19) and implement 59ad1850 list `Read` but neither `Grep` nor
+  `Glob`; review a3d6f4a8, whose `allowed_tools` were `[Bash, Read, Grep, Glob, Skill, Task, Agent]`, listed both and
+  called Grep (extraction `transcript`). Plan 172e4f11 got "Error: No such tool available: Grep. Grep is not available
+  in this session — search file contents with `grep` via the Bash tool instead." The shape and plan jobs of the
+  cancelled task 6ecaa5a0 showed the same, and so did the shape job of the task that wrote the decision (Nov 5 2026).
+  Plan 172e4f11's `git grep` was refused, and it fell back to `grep -r` for the task's proof that nothing was left.
+  `git grep -O<cmd>` was found in !81's review (Nov 5 2026): with git 2.43.0, `git grep -O'touch <file>'` created the
+  file, and a bundled `-nO<cmd>` and an abbreviated `--open=<cmd>` ran their commands too.
+- **playbooks D29** (Nov 5 2026): found in task 85a45370, where plan 172e4f11's first step created
+  `remove-k8s-deployment` and Christian's reply corrected it to `factory/85a45370`.
+- **playbooks D30** (Nov 5 2026): found in task b676f939 (!81, merged as 2b1679a), whose note never reached the MR.
+  Both of its report jobs, 683260f6 and bd27b335, with notes of 10,208 and 10,293 characters, were refused with
+  "Parser aborted (timeout, resource limit, or over-length)", which used up report's limit. The earlier tasks' notes,
+  of 1,204, 2,173 and 4,080 characters, were posted. Christian's probes, with Haiku 5.5 on the image from 2b1679a
+  (Claude Code 2.1.316):
+
+  | Probe | Outcome |
+  |---|---|
+  | the note inside the command, 6,245 characters | ran |
+  | the note inside the command, 10,010 characters | refused: the parser aborted |
+  | the same with and without backticks in the note | no difference |
+  | `--message "$(cat <file>)"` | refused, whatever is allowed |
+  | `glab mr note create <MR> < <file>` | passed |
+  | the Write tool without an `Edit(...)` rule | refused ("you haven't granted it yet") |
+
+  Their four conclusions: length alone aborts the parser; `--message "$(cat file)"` is refused whatever is allowed; a
+  redirect from a file passes; the Write tool needs an `Edit(...)` rule. glab 1.128.0 reads the note's body from stdin
+  when `--message` is absent (checked with `glab mr note create --help` in the image while implementing, where the
+  editor opens only for a command without the redirect). b676f939's missing note wasn't posted again; the next
+  software-change task's report was to show the command in its `stream.jsonl` and `posted` true.
+- **playbooks D31** (Nov 6 2026): at `medium`, up to Nov 6 2026, 23 finished review jobs took on average 1.6 minutes,
+  $0.85 and 2.0 code findings a round; together they cost $19.63 of about $198 of software-change job costs, the
+  cheapest step of the loop after `report`. At `high`, on MR !83 (worker isolation; an interactive session, not a
+  factory run): 5 rounds, 15 to 22 minutes and 240,000 to 310,000 tokens each, 11 to 14 findings a round; round 1
+  found that a job could get a forged task status past the broker's permissions, which every test passed. The limits
+  of that evidence: one MR and a security change; those rounds reviewed the whole diff, not the fix commits; and no
+  dollar figure for a `high` round yet. Task 8cdae01e's review reported that the skill's `high` recipe aims for at least
+  5 findings and also surfaces unverified candidates, which fits !83's rounds.
+- **playbooks D32** (Nov 6 2026): a task on shibuihq ran shape, plan and implement, pushed its branch, and failed at the
+  MR step. Christian approved the decisions, proposed in the shaping sessions, the schema's two descriptions and the two
+  test edits, on Nov 6 2026. The three templates rendered for runtime on every path the tests rendered, once with
+  master's code and playbooks and once with that change's, gave an empty diff (until D48 changed the GitLab text).
+  Checked by hand on Nov 6 2026, in the image `shibui-runtime` with the job's `GITHUB_TOKEN` (a job can't check them):
+  gh 2.103.3 and glab 1.128.0 are in the image; the token is a classic PAT with the scopes `notifications`, `read:org`
+  and `repo`, admin on `Shibui-Finance/shibuihq`, and may open PRs (a POST with a head that doesn't exist answers 422
+  `head invalid`, not 403); shibuihq's default branch is `master`, not protected, and it has no GitHub Actions
+  workflows, so its report says `Pipeline: none` for now; glab on a GitHub remote exits 1; the flags of the commands'
+  table exist in gh 2.103.3. The organisation is on GitHub's free plan and shibuihq is private, so GitHub may refuse a
+  draft; none of its 139 PRs was ever one (D48). After the merge, one small task on shibuihq was to show its PR, what
+  GitHub does with a draft, report's comment with `Pipeline: none`, and gh finding the repo from `origin` after git's
+  `insteadOf` rewrite.
+- **playbooks D34** (Nov 6 2026): without an issue, every case was rendered for both repos once with master's code and
+  playbooks and once with that change's: the diff was empty (shown in !89's description, as for D32).
+- **playbooks D35** (Nov 10 2026): found in task 1da9f90d (M5's first MR, $41.28): its last two review rounds were
+  about how one spec decision words the token header's parsing, findings about spec text, which the review sorted
+  `docs` whether they were contradictions or matters of precision. `wording_only` counted only `wording`, so the loop
+  didn't end, and review's limit of 5 ended it with the last fix's commit unreviewed.
+- **playbooks D37** (Nov 10 2026): found in task 1da9f90d: replacing `strip(_OWS)` with a plain `strip()` in the API's
+  token check passes every test, and none of its five review rounds found it. !106's review found that the store suite
+  without `FACTORY_TEST_DATABASE_URL` skips and exits 0, so a run with skipped covering tests proves nothing, and that
+  the wide deny patterns refused the restore of a file whose path holds `commit` or `push` (D50).
+- **playbooks D38, D40** (Nov 11 2026): task 968b6cf0 (worker D27, above); its fix rounds hid kubectl's values in its
+  errors, then their encodings, then built an allowlist.
+- **playbooks D43** (Nov 14 2026): seen on x500: only the store's `jobs.spec` shows the merged servers.
+- **playbooks D44** (Nov 14 2026): task d6e96551's plan job 1d496e3b wrote its question out, the model; task 99c815ef's
+  plan job 71aaeaa7 wrote "There is one, listed below." and nothing followed, since the question stood at the top.
+- **playbooks D49** (Nov 15 2026): found in task ce3d69c0's implement job adafb264: in a job, ending the turn while a
+  command runs in the background makes Claude Code demand its result at once, so the final check never finished.
+- **playbooks D50** (Nov 15 2026): checked by hand by Christian, on the image 5370aa7b with Claude Code 2.1.316: the
+  narrow patterns refuse `git commit`, `git push` and `gh` at a command's start, and let `git -C <dir> commit` and
+  `bash -c '…'` through, which D50 accepts.
 
 ## The integration runs' records
 

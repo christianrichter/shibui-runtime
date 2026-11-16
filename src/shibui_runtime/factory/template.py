@@ -1,4 +1,4 @@
-"""A task's job template (api D3, R4) and the job spec rendered from it (orchestrator D2, R7, R8).
+"""A task's job template (api D3, R4) and the job spec built from it (orchestrator D2, R7, R8).
 
 The template is the fields of a `ClaudeJob` a client chooses, without the IDs, the attempt and the session. The API
 stores it with the task; the `job` playbook renders each of the task's jobs from it (playbooks R4).
@@ -34,7 +34,7 @@ class JobTemplate(BaseModel):
     pool: str = c.DEFAULT_POOL
 
 
-def render_job(
+def job_spec(
     template: JobTemplate,
     *,
     job_id: UUID,
@@ -44,7 +44,8 @@ def render_job(
     prompt: str | None = None,
     attempt: int = 1,
 ) -> c.ClaudeJob:
-    """The job spec: the template's fields, the IDs, the session, and the prompt (the template's unless given)."""
+    """The job spec the API checks a template with (api R5): the template's fields, the IDs, the session, and the
+    prompt (the template's unless given), as they stand; nothing is rendered."""
     fields = template.model_dump(mode='json', exclude={'prompt'})
     return c.ClaudeJob.model_validate(
         {

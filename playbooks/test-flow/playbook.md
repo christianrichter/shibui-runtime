@@ -1,5 +1,4 @@
 ---
-description: "For the integration runs: count the spec files, ask Christian to approve the count, then confirm it."
 first: count
 templates: [count, confirm]
 limits:

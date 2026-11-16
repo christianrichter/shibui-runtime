@@ -189,7 +189,7 @@ async def test_claude_version() -> None:
 
 
 def test_the_image_holds_the_playbooks_and_the_workspace_file() -> None:
-    """R23, R31, D27."""
+    """R23, R31, D27; playbooks D47: the file is the one home of the rules about a job's environment."""
     dockerfile = (ROOT / 'Dockerfile').read_text()
     assert f'COPY --chown=richter:richter playbooks {PLAYBOOKS_DIR}\n' in dockerfile
     assert f'COPY --chown=richter:richter docker/workspace.md {WORKSPACE_FILE}\n' in dockerfile
@@ -198,13 +198,29 @@ def test_the_image_holds_the_playbooks_and_the_workspace_file() -> None:
     assert '!docker' in allowed
     assert (ROOT / 'docker' / 'workspace.md').is_file()
     text = (ROOT / 'docker' / 'workspace.md').read_text()
-    for point in ('fresh clone', 'local_state/', '.local/', 'No memory', 'schema', 'proposal'):
-        assert point in text
-    assert 'The worker creates an empty `local_state/` in the clone' in ' '.join(text.split())  # R9, D24
     flat = ' '.join(text.split())
+    for point in (
+        'fresh clone',
+        'Work in it directly',
+        'worktrees',
+        'the main checkout kept on master',
+        'the submit skill',
+        'local_state/',
+        '.local/',
+        '/tmp',
+        '`acceptEdits` covers only the checkout',
+        'with the Write tool to a file under `local_state/`',
+        "Claude Code refuses a Bash command it can't parse",
+        'A read-only job writes nothing',
+        'No memory',
+        'schema',
+        'proposal',
+    ):
+        assert point in flat, point
+    assert 'The worker creates an empty `local_state/` in the clone' in flat  # R9, D24
     # R31, R33: "this file" is the image's part, which the context repos' line follows, before the shared rules
-    clause = 'no other repo of the workspace is there but the context repos named at the end of this file, when the job'
-    assert f'{clause} has any.' in flat
+    clause = "no other repo of the workspace is there but the context repos named right after this file's own part"
+    assert f'{clause}, when the job has any.' in flat
     for sentence in (
         '- **Build the least that meets the spec.**',
         "No behaviour the spec doesn't ask for.",

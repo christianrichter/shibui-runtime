@@ -1,5 +1,4 @@
 ---
-description: "For the integration runs: breaks the guards on purpose (a template it doesn't allow, an MR title with a Linear issue)."
 first: step
 templates: [step, mr]
 limits:

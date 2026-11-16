@@ -13,7 +13,6 @@ import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from dataclasses import field
 from pathlib import Path
 from typing import Annotated
 from typing import Any
@@ -35,7 +34,6 @@ from shibui_runtime.factory import contracts as c
 # R1: the image's copy; the orchestrator and the API read FACTORY_PLAYBOOKS_DIR, default this path (`srt replay`
 # takes --playbooks)
 PLAYBOOKS_DIR = Path('/home/richter/factory/playbooks')
-DEFAULT_ROUTER_MODEL = 'claude-haiku-5-5'  # R2
 DEFAULT_PLAYBOOK = 'question'  # R1: FACTORY_DEFAULT_PLAYBOOK's default, the API's setting (api R4)
 
 _NAME = re.compile(r'^[a-z0-9][a-z0-9-]*$')  # R1: as the contracts' pool names
@@ -72,17 +70,25 @@ class PlaybookLimits(_Front):
 
     max_jobs: int | None = Field(default=None, gt=0, description="A stint's jobs in all, retries not counted.")
     max_cost_usd: float | None = Field(default=None, gt=0, description="A stint's cost, the router's calls included.")
-    per_template: dict[str, int] = Field(default_factory=dict, description="A template's jobs per stint.")
+    per_template: dict[str, Annotated[int, Field(gt=0)]] = Field(
+        default_factory=dict, description="A template's jobs per stint, each positive (R5)."
+    )
 
 
 class PlaybookFront(_Front):
-    description: str
     first: str
     templates: list[str] = Field(min_length=1)
     limits: PlaybookLimits = PlaybookLimits()
     approvals: list[Approval] = []
     task_template: bool = False
-    router_model: str = DEFAULT_ROUTER_MODEL
+
+    @field_validator('templates')
+    @classmethod
+    def _each_once(cls, value: list[str]) -> list[str]:
+        """R5: a template at most once."""
+        if len(set(value)) != len(value):
+            raise ValueError('`templates` names a template twice')
+        return value
 
 
 Trigger = Literal['reply', 'approval', 'rejection', 'result', 'lost']  # R3, R9: a decision's trigger, by its kind (D18)
@@ -147,7 +153,6 @@ class Template:
     name: str
     path: Path
     front: TemplateFront
-    source: str  # the prompt, before rendering
     prompt: jinja2.Template
     ref: jinja2.Template | None
     schema: dict[str, Any] | None  # None for a `task_template` playbook's template (R4)
@@ -172,7 +177,6 @@ class Playbook:
     prose: str
     templates: dict[str, Template]  # every template in the folder; the router may start those of `front.templates`
     version: str  # R6
-    files: tuple[str, ...] = field(default=())
 
     @property
     def allowed(self) -> list[str]:
@@ -265,17 +269,14 @@ def _compile(env: SandboxedEnvironment, path: Path, source: str, what: str) -> j
         raise PlaybookError(path, f'{what} does not compile as Jinja2 (line {e.lineno}): {e.message}') from None
 
 
-def version_of(folder: Path) -> tuple[str, tuple[str, ...]]:
+def version_of(folder: Path) -> str:
     """R6: the SHA-256 of the folder's files, in the order of their paths, each path and its bytes."""
     digest = hashlib.sha256()
-    names = []
     for path in sorted(p for p in folder.rglob('*') if p.is_file()):
-        rel = path.relative_to(folder).as_posix()
         data = path.read_bytes()
-        digest.update(f'{rel}\0{len(data)}\0'.encode())
+        digest.update(f'{path.relative_to(folder).as_posix()}\0{len(data)}\0'.encode())
         digest.update(data)
-        names.append(rel)
-    return digest.hexdigest(), tuple(names)
+    return digest.hexdigest()
 
 
 def _load_template(env: SandboxedEnvironment, folder: Path, name: str, task_template: bool) -> Template:
@@ -295,7 +296,7 @@ def _load_template(env: SandboxedEnvironment, folder: Path, name: str, task_temp
                 schema_path, "a task_template playbook takes its result schema from the task's template"
             )
         return Template(
-            name, path, front, body, _compile(env, path, body, 'the prompt'), None, None, EMPTY_PARAMS, None, None
+            name, path, front, _compile(env, path, body, 'the prompt'), None, None, EMPTY_PARAMS, None, None
         )
 
     if not schema_path.is_file():
@@ -318,7 +319,7 @@ def _load_template(env: SandboxedEnvironment, folder: Path, name: str, task_temp
     limits = _contract(c.Limits, path, front.limits, '`limits`')  # R3, R5: at most 3 hours (api D7)
     ref = _compile(env, path, front.ref, '`ref`') if front.ref is not None else None
     prompt = _compile(env, path, body, 'the prompt')
-    return Template(name, path, front, body, prompt, ref, schema, params, tools, limits)
+    return Template(name, path, front, prompt, ref, schema, params, tools, limits)
 
 
 def load_playbook(folder: Path) -> Playbook:
@@ -353,11 +354,6 @@ def load_playbook(folder: Path) -> Playbook:
                 raise PlaybookError(path, f'`{what}` names {template!r}, which is not a template in the folder')
             if template not in front.templates and what != 'templates':
                 raise PlaybookError(path, f'`{what}` names {template!r}, which is not among `templates`')
-    if len(set(front.templates)) != len(front.templates):
-        raise PlaybookError(path, '`templates` names a template twice')
-    bad_limits = {t: n for t, n in front.limits.per_template.items() if n <= 0}
-    if bad_limits:
-        raise PlaybookError(path, f'`limits.per_template` must be positive: {bad_limits}')
     if front.task_template and (len(names) != 1 or front.templates != names):
         raise PlaybookError(path, 'a task_template playbook has exactly one template (R4)')
 
@@ -372,8 +368,7 @@ def load_playbook(folder: Path) -> Playbook:
                     )
                 if resumed not in front.templates:
                     raise PlaybookError(loaded.path, f'`session.resume` names {resumed!r}, not among `templates`')
-    version, files = version_of(folder)
-    return Playbook(name, folder, front, prose, templates, version, files)
+    return Playbook(name, folder, front, prose, templates, version_of(folder))
 
 
 def load_playbooks(directory: Path, names: list[str] | None = None) -> dict[str, Playbook]:

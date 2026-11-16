@@ -55,7 +55,7 @@ class RenderedJob:
     resumes_job_id: UUID | None  # the job whose session it resumes or forks (R9)
 
 
-def short(value: UUID) -> str:
+def short(value: object) -> str:
     """store D2: the first 8 hex digits."""
     return str(value)[:8]
 
@@ -102,19 +102,17 @@ def context(
     jobs: Sequence[JobRow],
     job_id: UUID,
     session_id: UUID,
+    resumed: bool,
     params: Mapping[str, Any],
 ) -> dict[str, Any]:
     """R7: what a template's prompt and `ref` are rendered with. Values are inserted as they are: a message's text is
     never rendered as a template."""
     shown = visible_messages(messages)
     views = [_job_view(j) for j in jobs]
-    latest: dict[str, Any] = dict.fromkeys(playbook.templates)
     finished: dict[str, Any] = dict.fromkeys(playbook.templates)
     for view in views:  # oldest first, so the newest stays
-        if view['template'] in latest:
-            latest[view['template']] = view
-            if view['state'] == 'finished':
-                finished[view['template']] = view
+        if view['template'] in finished and view['state'] == 'finished':
+            finished[view['template']] = view
     return {
         'task': {
             'id': str(task.id),
@@ -133,14 +131,19 @@ def context(
                 'text': m.text,
                 'source': m.source,
                 'approved': m.approved,
+                'approves_job_id': str(m.approves_job_id) if m.approves_job_id else None,  # D51
                 'created_at': m.created_at.isoformat(),
             }
             for m in shown
         ],
         'jobs': views,
-        'latest': latest,
         'finished': finished,
-        'job': {'id': str(job_id), 'session_id': str(session_id), 'project_dir': project_dir(task.repo)},
+        'job': {
+            'id': str(job_id),
+            'session_id': str(session_id),
+            'resumed': resumed,
+            'project_dir': project_dir(task.repo),
+        },
         'params': dict(params),
     }
 
@@ -151,6 +154,17 @@ def params_errors(template: Template, params: Mapping[str, Any]) -> list[str]:
     return [
         f'{"/".join(map(str, e.absolute_path)) or "(params)"}: {e.message}' for e in validator.iter_errors(dict(params))
     ]
+
+
+def fork_problem(job_id: UUID, state: str, reported: bool) -> str | None:
+    """D3, R9 (orchestrator R33.2): why a fork can't take this job's session, or None: the job must have ended
+    (`finished` or `failed`) and reported a session. Guard 2 and `session_for` say it with this one text."""
+    if state in ENDED and reported:
+        return None
+    return (
+        f'source_job {short(job_id)} is {state} and reported {"a session" if reported else "no session"}: a fork '
+        'needs an ended job (finished or failed) that reported a session'
+    )
 
 
 def session_for(
@@ -180,12 +194,9 @@ def session_for(
         source = next((j for j in jobs if j.id == source_job), None)
         if source is None:
             raise RenderError(f'source_job {source_job} is not a job of the task')
-        if source.state not in ENDED or source.reported_session_id is None:
-            raise RenderError(
-                f'source_job {short(source.id)} is {source.state} and reported '
-                f'{"no session" if source.reported_session_id is None else "a session"}: a fork needs an ended job '
-                '(finished or failed) that reported a session'
-            )
+        problem = fork_problem(source.id, source.state, source.reported_session_id is not None)
+        if problem is not None:
+            raise RenderError(problem)
         return c.SessionSpec(mode='fork', session_id=uuid4(), source_session_id=source.reported_session_id), source.id
     return c.SessionSpec(mode='new', session_id=uuid4()), None
 
@@ -289,7 +300,14 @@ def render_job(
     else:
         try:
             values = context(
-                playbook, task=task, messages=messages, jobs=jobs, job_id=job_id, session_id=session_id, params=params
+                playbook,
+                task=task,
+                messages=messages,
+                jobs=jobs,
+                job_id=job_id,
+                session_id=session_id,
+                resumed=session.mode == 'resume',
+                params=params,
             )
         except ForgeError as e:  # D32: the decision's verdict (R7), never a default forge
             raise RenderError(f'the forge of repo {task.repo!r}: {e}') from None

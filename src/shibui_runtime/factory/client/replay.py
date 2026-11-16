@@ -29,6 +29,7 @@ from shibui_runtime.factory.envfile import read_env_file
 from shibui_runtime.factory.playbooks import Playbook
 from shibui_runtime.factory.playbooks import PlaybookError
 from shibui_runtime.factory.playbooks import load_playbooks
+from shibui_runtime.factory.router.call import MODEL
 from shibui_runtime.factory.router.call import CallResult
 from shibui_runtime.factory.router.call import RouterCall
 from shibui_runtime.factory.router.call import claude_version
@@ -120,7 +121,7 @@ async def replay_decision(
     if too_long is not None:
         result = CallResult(None, too_long, None, 0.0)
     else:
-        result = await call(prompt(sent), model or playbook.front.router_model)
+        result = await call(prompt(sent), model or MODEL)
     new: tuple[str | None, str | None] = (None, None)
     if result.failure is not None:
         verdict = Verdict('call', result.failure)

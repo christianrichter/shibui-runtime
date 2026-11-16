@@ -14,16 +14,12 @@ from uuid import UUID
 
 from shibui_runtime.factory.playbooks.load import Fork
 from shibui_runtime.factory.playbooks.load import Playbook
+from shibui_runtime.factory.playbooks.render import fork_problem
 from shibui_runtime.factory.playbooks.render import params_errors
+from shibui_runtime.factory.playbooks.render import short
 from shibui_runtime.factory.router.decision import Decision
 from shibui_runtime.factory.store.base import JobRow
 from shibui_runtime.factory.store.base import MessageRow
-
-ENDED = ('finished', 'failed')  # a fork's source (playbooks D3, R9)
-
-
-def short(value: object) -> str:
-    return str(value)[:8]
 
 
 @dataclass(frozen=True)
@@ -93,13 +89,9 @@ def check_template(decision: Decision, playbook: Playbook, jobs: Sequence[JobFac
             source = next((j for j in jobs if j.id == decision.source_job), None)
             if source is None:
                 return Verdict('template', f'source_job {decision.source_job} is not a job of the task')
-            if source.state not in ENDED or not source.reported:
-                return Verdict(
-                    'template',
-                    f'source_job {short(source.id)} is {source.state} and reported '
-                    f'{"a session" if source.reported else "no session"}: a fork needs an ended job (finished or '
-                    'failed) that reported a session',
-                )
+            problem = fork_problem(source.id, source.state, source.reported)
+            if problem is not None:
+                return Verdict('template', problem)
         return OK
     if decision.action == 'ask_user' and decision.approve_job is not None:
         afters = sorted({rule.after for rule in playbook.front.approvals})
