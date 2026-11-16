@@ -1,0 +1,4 @@
+.env.docker
+.env.linear
+.env.x500
+docker/.env

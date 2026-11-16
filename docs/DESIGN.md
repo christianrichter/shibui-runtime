@@ -3,8 +3,7 @@
 The rebuild of runtime, written Nov 1 2026. What exists: the worker; the API, Postgres, the starter and the clients; the
 orchestrator with the router, the guards and the playbooks; the Linear adapter; the factory on x500's k8s cluster.
 "Milestones" has each milestone's state and what is planned, [specs/README.md](specs/README.md) each spec's status.
-[OVERVIEW.md](OVERVIEW.md) is a shorter map of what is built; [HISTORY.md](HISTORY.md) has the old pipeline this
-replaces and how each milestone was built.
+[OVERVIEW.md](OVERVIEW.md) is a shorter map of what is built.
 
 ![The factory's components](factory-architecture.svg)
 

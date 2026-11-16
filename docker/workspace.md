@@ -8,7 +8,7 @@ holds for every job of the factory:
 - **A fresh clone, in a container.** The repo is a clone made for this job at the host's path,
   `/home/richter/work/shibui/<repo>`, at the job's ref; no other repo of the workspace is there but the context repos
   named right after this file's own part, when the job has any. Work in it directly: the rules for sessions on
-  Christian's host don't apply to it (worktrees next to the repo, the main checkout kept on master, the submit skill,
+  Christian's host don't apply to it (worktrees, the main checkout kept on master, the submit skill,
   memory). The container and everything in it are gone when the job ends; only what is pushed, and the job's result,
   stay.
 - **Scratch files under `local_state/`.** The host's `local_state/` and `.local/` aren't here, and nothing written

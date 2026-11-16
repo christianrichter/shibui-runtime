@@ -2,9 +2,8 @@
 
 - **Milestone:** M2, Linear GAM-213; M3 (a task's playbook, the decisions), GAM-214. M4 adds a task's optional Linear
   issue ([linear](linear.md) D13, R40); the webhook is the Linear adapter's, not the API's ([linear](linear.md) D1). M5
-  (the token, k8s), GAM-206. GAM-291 (writes repeated with a client-chosen ID, D19, R25). GAM-292 (no second run in
-  R9's and R10's checks or the job's view, R8 to R10).
-- **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
+  (the token, k8s), GAM-206.
+- **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/api/` (`python -m shibui_runtime.factory.api`), with its request and response
   models in `src/shibui_runtime/factory/api_models.py` (FastAPI serves them at `/openapi.json`; the Linear adapter
   reads the API's answers with them), and the RabbitMQ management API client it shares with the
@@ -72,7 +71,9 @@ token.
   once (RFC 9110 5.3: it isn't a list); a later one is not looked at (Christian, Nov 10 2026).
 - **D18** (M5; proposed Nov 11 2026; Christian, Nov 13 2026) No send timeout and no TCP
   keepalive on the streams. On k8s the API's peer is the operator's proxy, which kept its connection while the client's
-  host was off the tailnet, and the same stream resumed with every event ([k8s](k8s.md) O2): a keepalive would reach
+  host was off the tailnet for about 70 seconds, and the same stream resumed with every event, the held ones in one
+  burst about 40 seconds after the tailnet was back, none lost or doubled ([k8s](k8s.md) O2, Nov 11 2026, before
+  [clients](clients.md) D15's read timeout): a keepalive would reach
   only the proxy, and a send timeout would fire only once the proxy's and the kernels' buffers are full (not tested). A
   stale stream costs its buffer and its task's binding until its connection fails (R18).
 - **D19** The four writes, `POST /tasks`, `/tasks/{id}/messages`, `/tasks/{id}/approvals` and `/tasks/{id}/cancel`,
@@ -280,8 +281,7 @@ on Postgres in CI, as [store](store.md) I2:
   one, a fresh ID, as before; a first request answered 4xx leaves nothing, and its repeat is judged anew; R12's 404
   before the lookup, R5's and the 64 KiB checks after it, and the body not compared.
 
-Integration runs with Haiku (M3's through `srt`, [orchestrator](orchestrator.md) I11 to I20); their records are in
-HISTORY.md ("The integration runs' records"):
+Integration runs with Haiku (M3's through `srt`, [orchestrator](orchestrator.md) I11 to I20):
 
 - **I1** The outbox: with RabbitMQ stopped, `POST /tasks` answers 201; once the broker is back, the command goes out and
   the task runs.

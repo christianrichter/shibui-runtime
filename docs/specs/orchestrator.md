@@ -2,11 +2,8 @@
 
 - **Milestone:** M2 (the minimal orchestrator), Linear GAM-213; M3 (the router, the guards, the retry of a lost job,
   the cancel of a running job, the workspace pin), GAM-214; M4 (a task's Linear issue, the MR guard's own issue,
-  [linear](linear.md) R42); M5 (k8s, Postgres's password), GAM-206; GAM-264 (the limits per stint, D32, R41);
-  GAM-281 (the ready file, R42); GAM-290 (the router's model a constant of the router package, R26, R32); GAM-292 (one
-  typed trigger, one attempt function, a job's own cost from its stream, no second-run tracking, a message's decision
-  taken as R38 takes every decision due: D13, D30, R13 to R19b, R30, R33, R38).
-- **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
+  [linear](linear.md) R42); M5 (k8s, Postgres's password), GAM-206.
+- **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/orchestrator/` (`python -m shibui_runtime.factory.orchestrator`), and from M3
   `src/shibui_runtime/factory/router/` (the router's call, its prompt's frame, the guards and `attempt.py`, which runs
   them, R31 to R33; shared with `srt replay`), `orchestrator/questions.py` (the factory's own questions),
@@ -105,10 +102,10 @@ M3's decisions:
   pins shibuihq's `master`, and every job of the task carries that commit and the shared file's path
   ([worker](worker.md) R31); with the setting unset nothing is pinned (Christian, Nov 3 2026; the pin's mechanics
   proposed with this spec, Christian, the same day). The shared file is `WORKSPACE_SHARED.md` at shibuihq's root, from
-  Christian's split of `WORKSPACE.md` (HISTORY.md), which the host loads through the link
+  Christian's split of `WORKSPACE.md`, which the host loads through the link
   `/home/richter/work/shibui/.claude/CLAUDE.md`, not through an `@` import in `WORKSPACE.md` (a session in a repo below
-  the workspace drops an import from outside the repo when it runs headless; HISTORY.md), so x500's manifest sets
-  `FACTORY_WORKSPACE_RULES=WORKSPACE_SHARED.md` (Christian, Nov 3 2026).
+  the workspace drops an import from outside the repo when it runs headless, checked on 2.1.317), so x500's manifest
+  sets `FACTORY_WORKSPACE_RULES=WORKSPACE_SHARED.md` (Christian, Nov 3 2026).
 - **D21** A task carries a playbook ([playbooks](playbooks.md) D7), and its first job is the playbook's `first`
   template, rendered with no decision (Christian, Nov 3 2026).
 - **D22** A decision that breaks a guard, or a call that fails, goes back to the router once with the verdict; if the
@@ -156,24 +153,26 @@ M3's decisions:
   total, stays on the job as `session_cost_usd` ([store](store.md) R7, D8) (Christian, Nov 15 2026; it reopens the rule
   of Nov 4 2026, a total less a session's base, which migration 0003 applied to the jobs before it, [store](store.md)
   D8). Why: I21 and the check of Nov 15 2026, 252 of x500's streams and the cases checked by hand, showed the stream's
-  figure to be the run's own cost (HISTORY.md), while the base needed a rule for every way a session is resumed,
+  figure to be the run's own cost, while the base needed a rule for every way a session is resumed,
   forked or retried, and accepted five errors. One error is accepted: a run killed before its `result` event and then
   resumed has its spend uncounted.
-- **D31** The router's input holds the task's text once (Christian, Nov 4 2026). The task's first message of kind
+- **D31** The router's input holds the task's text once (Christian, Nov 4 2026): one task's largest input, 91,322
+  characters against the cap of 100,000, held a 13,738-character prompt whole beside the 18,072-character spec built
+  from it. The task's first message of kind
   `prompt`, when its text is longer than 2,000 characters, shows its first 2,000 characters as `text`, and a field of
   its own, `cut`, says so, with the text's full length, and that the task's spec holds the task: `the first 2,000 of
   13,738 characters; the task's spec (task.spec) holds the task`. The note is not appended to `text`, so R31's
   500-character step cuts only the text and the note survives. A prompt of 2,000 characters or fewer is unchanged and
   has no `cut`; every other message, Christian's replies included, stays whole. Until a `spec_field` sets a spec, the
   spec is that prompt ([playbooks](playbooks.md) D5), so an uncut input holds the prompt twice verbatim; once shape has
-  written the spec from it, the spec holds the task (HISTORY.md). The cap and R31's cutting steps and their order
+  written the spec from it, the spec holds the task. The cap and R31's cutting steps and their order
   stay, and so does the frame (`router/prompt.md`). The cut is the router's input's only: a job's rendering context
   still gets every message whole ([playbooks](playbooks.md) R7). The cut is idempotent (a message that has `cut` is
   left as it is), and `srt replay` applies it to a stored input before R31's cap, so a decision stored before this cut
   shows it too ([clients](clients.md) R12).
 - **D32** A playbook's limits count per stint (Christian, Nov 13 2026, GAM-264). Until then they counted over a task's
-  whole life, so a task that reached one could run no more, neither after it ended nor at the limit's question
-  (HISTORY.md). The limits stand in for Christian's checkpoint, so a stint starts only from his own message (R8, R41):
+  whole life, so a task that reached one could run no more, neither after it ended nor at the limit's question.
+  The limits stand in for Christian's checkpoint, so a stint starts only from his own message (R8, R41):
   - a reply to a task that is `done` or `failed`, or to a `waiting` task whose newest `question` message the router
     asked at a limit and flagged `at_limit` (R24, R34); the first stint starts with the task. An approval or a
     rejection (R9), a message R8 refuses, and R8's re-pin start none;
@@ -439,7 +438,8 @@ M3's decisions:
   `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` and `DISABLE_AUTOUPDATER=1` only. `HOME` is a second new temporary directory
   holding only the image's onboarding state (`docker/claude.json` as `.claude.json`), so the image's
   `~/.claude/settings.json` (thinking, verbose) and plugins don't take part, and `srt replay` makes the same call
-  ([clients](clients.md) R12). After `FACTORY_ROUTER_TIMEOUT_S` (60) it is stopped (SIGINT, then SIGKILL to its
+  ([clients](clients.md) R12). After `FACTORY_ROUTER_TIMEOUT_S` (60 seconds; a call with its input near the cap
+  took 3.6 to 11.0 seconds with Haiku 5.5, O3) it is stopped (SIGINT, then SIGKILL to its
   process group 5 seconds later). Once it has exited, its output is read until it closes, for up to 5 seconds; if it
   is still open then, SIGKILL goes to its process group and nothing more is read. Its `result` message (the output:
   one JSON object with the temporary `HOME`, or, if Claude Code writes an array, its last element) gives the call's
@@ -553,7 +553,7 @@ M3's decisions:
 
 ## Open checks
 
-All answered; what the probes found is in HISTORY.md.
+All answered.
 
 - **O1** Answered: see R32.
 - **O2** Answered: see R32.
@@ -645,8 +645,7 @@ returns a decision a test sets, as the worker's tests stub Claude Code) and `git
   when the consumers start and has it when the decisions due are taken
   (`test_the_ready_file_once_the_consumers_run`).
 
-Integration runs with Haiku, with `srt` ([clients](clients.md)); their records are in HISTORY.md ("The integration
-runs' records"):
+Integration runs with Haiku, with `srt` ([clients](clients.md)):
 
 - **I1** A task to `done`: `srt submit` with M1's I1 job (read a file, a code word) as its template; the job goes from
   `queued` to `finished`, its lease moves with the heartbeats, `received` holds each message once, and the status
@@ -710,7 +709,7 @@ D30's, by hand on the host:
 
 - **I21** After the deploy of D30's own cost: a new job's own cost in `srt show` equals its transcript's, the `costUSD`
   its `result` events' `model_usage_since_last_result` give. (Before it, on Nov 4 2026, a resume and a fork on Haiku
-  with a host-only `cost-check` playbook showed each job's own cost equal to that figure, HISTORY.md.)
+  with a host-only `cost-check` playbook showed each job's own cost equal to that figure.)
 
 ## Stops
 

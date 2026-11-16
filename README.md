@@ -12,7 +12,6 @@ and what is planned: [docs/DESIGN.md](docs/DESIGN.md) ("Milestones").
 - [docs/DESIGN.md](docs/DESIGN.md): why, and how the parts fit; the milestones and their state.
 - [docs/specs/](docs/specs/README.md): what each part does exactly, one spec per component, with each one's status.
 - [docs/RUNTIME.md](docs/RUNTIME.md): the image, its env files, and the factory on x500's cluster.
-- [docs/HISTORY.md](docs/HISTORY.md): the old pipeline this replaced, and the MRs that built the factory.
 
 ## Install
 
@@ -26,8 +25,8 @@ make build              # the factory's image, shibui-runtime
 
 The factory runs on x500's microk8s cluster, where CI deploys every merge to master (`k8s/`,
 [docs/RUNTIME.md](docs/RUNTIME.md), "The factory on x500"). `srt` reaches its API on the tailnet (`FACTORY_API_URL`,
-CLAUDE.md, "Running the factory") with the token in `docker/.env`, the file of the broker's and Postgres's passwords and
-the API's token: [docs/RUNTIME.md](docs/RUNTIME.md) has the command that makes it.
+[docs/RUNTIME.md](docs/RUNTIME.md), "Operating") with the token in `docker/.env`, the file of the broker's and
+Postgres's passwords and the API's token: [docs/RUNTIME.md](docs/RUNTIME.md) has the command that makes it.
 
 ```bash
 uv tool install --editable .                          # srt on the host
@@ -36,4 +35,4 @@ srt submit runtime '<the task>' --playbook software-change
 srt tui
 ```
 
-See [CLAUDE.md](CLAUDE.md) ("Running the factory") for every `srt` command.
+Every `srt` command, and what the TUI takes: [docs/OVERVIEW.md](docs/OVERVIEW.md) ("What you type").

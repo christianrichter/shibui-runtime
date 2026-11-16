@@ -1,7 +1,7 @@
 # Contracts
 
-- **Milestone:** every milestone; first used by M1; GAM-292 (a final message's own cost, D14).
-- **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
+- **Milestone:** every milestone; first used by M1.
+- **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/contracts.py` (the fields, the names, the queue arguments, the AMQP properties),
   [schemas/](schemas/) (the JSON Schemas generated from it by `src/shibui_runtime/factory/schemas.py` with
   `make schemas`; `tests/test_factory_contracts.py` fails when they are stale).
@@ -54,7 +54,7 @@ can't express: how messages move, when they are acknowledged, how they may chang
 - **D12** Only the orchestrator's task and job statuses count, and the broker vouches for who sent one (R4a; Christian,
   Nov 5 2026). Permissions can't say it: the worker needs `configure` for its status queue, RabbitMQ's patterns don't
   tell queues from exchanges, so a job can declare an exchange under the same name and bind it into `factory.events`,
-  and a topic permission is checked only at the exchange a message is published to (HISTORY.md). And a body can claim
+  and a topic permission is checked only at the exchange a message is published to. And a body can claim
   any kind under any routing key. Validated `user_id` closes both, since RabbitMQ refuses a `user_id` that isn't the
   sender's login. An exchange for statuses that workers may only read would also stop R5a's replay, at the price of a
   second binding per followed task in the API and of the consumers still telling the two apart; not now.
@@ -178,7 +178,9 @@ can't express: how messages move, when they are acknowledged, how they may chang
   orchestrator. Within its stream `seq` starts at 0 and grows by one, so a client can tell when it missed events.
 - **R17** Events are never stored. A client that reconnects gets the state from the API and the live stream from then
   on.
-- **R18** Workers forward deltas as they arrive. The worker redacts every job event ([worker](worker.md) D34), then
+- **R18** Workers forward deltas as they arrive, one event per delta, which isn't too chatty (O1: with two clients on a
+  long run none lagged more than a second behind the worker's `sent_at`, and the API stayed below 20 % of a core,
+  Nov 2 2026). The worker redacts every job event ([worker](worker.md) D34), then
   cuts `tool_use`'s input, as JSON, and `tool_result`'s text at 2,000 characters (D13).
 
 ## Not in scope
@@ -199,7 +201,7 @@ can't express: how messages move, when they are acknowledged, how they may chang
   event keys), and the committed schemas equal the generated ones. The API's, the worker's and the orchestrator's tests show R4a.
 - **A2** (CI, M1) The worker's tests show R11 and R12 with a stubbed broker.
 - **I1** (M1) A job spec with `version` 2 lands in `factory.dead-letters`.
-- **I2** R5a on a real RabbitMQ 4.4, by hand (its record is in HISTORY.md): the account refused for the default
+- **I2** R5a on a real RabbitMQ 4.4, by hand: the account refused for the default
   exchange, `amq.direct`, `amq.topic`, a task status, the binding keys `#`, `task.#` and `task.<id>.job.#`, reading the
   commands, results and dead-letter queues, deleting queues, declaring outside its prefix, a dead-letter or alternate
   route to the default exchange or `amq.direct`, binding `factory.commands`, reading `task.#` through an exchange of its

@@ -13,9 +13,8 @@ the factory into a task.
 - [docs/DESIGN.md](docs/DESIGN.md): why, and how the parts fit; its "Milestones" table holds each milestone's state.
 - [docs/specs/](docs/specs/README.md): what each part does, one spec per component; the README holds the rules and each
   spec's status.
-- [docs/RUNTIME.md](docs/RUNTIME.md): the image, the env files, the Linear adapter's setup, CI's registries.
-- [docs/HISTORY.md](docs/HISTORY.md): the old pipeline this replaced, what was built when, the integration runs'
-  records.
+- [docs/RUNTIME.md](docs/RUNTIME.md): the image, the env files, the Linear adapter's setup, the factory on x500, CI's
+  registries.
 
 ## Where to start a session
 
@@ -25,8 +24,8 @@ the factory into a task.
 - A job's change lands in its target repo, so review or fix that change from a session in that repo. Why a job behaved
   as it did (its spec, the image, the command line, what it loaded) is debugged here, from its record in S3 ("Running
   the factory"). The full repo and skill table is in the workspace CLAUDE.md (`../shibuihq/WORKSPACE.md`).
-- Launch in this main checkout, not in a `../runtime-<name>` worktree: the memory dir is keyed on the launch path.
-  Create worktrees from the session.
+- Launch in this main checkout; once a change is approved, the session moves into a worktree of its own
+  ("Worktrees", below).
 - Other repos' memory, read by path when a task touches them:
   `~/.claude/projects/-home-richter-work-shibui-shibuihq/memory/MEMORY.md` (product context, the repo standard),
   `~/.claude/projects/-home-richter-work-shibui-shibui-workflow/memory/MEMORY.md` (the skills). Save a new memory into
@@ -36,14 +35,18 @@ the factory into a task.
 
 ## Working conventions
 
-- **Worktrees.** Never switch branches or edit files in `/home/richter/work/shibui/runtime`: it stays on master. Work
-  in `git -C /home/richter/work/shibui/runtime worktree add -b <branch> ../runtime-<name> origin/master` (then
-  `make init` there), and remove the worktree and the branch after the merge.
-- **Run `make check` before pushing:** a push runs it as the CI `test` job ("CI"). Check the branch's pipeline is green
-  before asking for a merge (`glab api 'projects/stock2market%2Fruntime/pipelines?ref=<branch>' | cat`); GitLab merges
-  only on a green pipeline. Keep the suite free of RabbitMQ, S3 and the network: the tests use the fakes in
-  `tests/factory_fakes.py` (a stub `claude`, a broker, S3, git). The Postgres side runs only against CI's service, or
-  by hand, through `tests/factory_pg.py`.
+- **Worktrees.** Never switch branches or edit files in the main checkout, `/home/richter/work/shibui/runtime`: it
+  stays on master, and a hook (`.claude/settings.json`) refuses an edit there outside `.claude/worktrees/`. When
+  Christian approves a change, and before the first edit, call `EnterWorktree` with a short kebab-case name for it:
+  Claude Code creates `.claude/worktrees/<name>` on branch `worktree-<name>` from `origin/master`, copies the env files
+  `.worktreeinclude` lists, and moves the session there, so the worktree's `.claude/rules/` load and Bash runs there.
+  Run `make init` there first. After the merge, `ExitWorktree` with `remove` deletes the worktree and its branch.
+- **Run `make check` before pushing:** a push runs it as CI's `test` job. Check the branch's pipeline is green before
+  asking for a merge (`glab api 'projects/stock2market%2Fruntime/pipelines?ref=<branch>' | cat`); GitLab merges only on
+  a green pipeline.
+- **The suite stays offline:** no RabbitMQ, S3 or network; the tests use the fakes in `tests/factory_fakes.py` (a stub
+  `claude`, a broker, S3, git). The Postgres side runs against CI's service, or a database given by hand
+  (`.claude/rules/tests.md`), through `tests/factory_pg.py`.
 - **Submit** with `/shibui-workflow:submit`. GitLab squashes with the template `fix: %{title}`, so MR titles are plain
   imperatives without a `fix:`/`feat:` prefix (a prefixed title gives `fix: feat: ...`, as in 8d71718).
 - **Specs.** `docs/specs/README.md` holds the rules: one home per fact, requirements cited by number in code, tests and
@@ -52,63 +55,33 @@ the factory into a task.
   can't leave the test describing the old rule. The contracts are code (`factory/contracts.py`); `make schemas`
   regenerates `docs/specs/schemas/`, and a test fails when they are stale.
 - **Jobs run the image, not this checkout.** The package and the `docker/*.json` configs reach the factory worker only
-  in a built image: CI's build of a merged commit, which `deploy-k8s` deploys to x500 ("CI"). Each job clones its own
-  repo afresh, at its ref (worker R9).
+  in a built image: CI's build of a merged commit, which `deploy-k8s` deploys to x500. Each job clones its own repo
+  afresh, at its ref (worker R9).
 - **The repos a job can target are in one file,** `src/shibui_runtime/factory/repos.toml`, read through `REPO_URLS` by
   the worker, the API, the orchestrator and the Linear adapter. Adding one: [docs/RUNTIME.md](docs/RUNTIME.md) ("Adding
   a target repo"). Each target repo keeps a `make init` target (a workspace rule), which the worker runs in every job's
   clone.
 
-## Repository Structure
-
-Each package's spec names its modules in its **Code** line, and each module's docstring cites the requirements it
-builds.
+## Repository layout
 
 ```
 src/shibui_runtime/factory/  The factory (Python, src-layout, hatchling)
-  contracts.py               The messages, broker names, S3 keys (contracts.md), the shapes and limits the parts share;
-                             schemas.py: `make schemas`
-  topology.py                The queues and exchanges (contracts R1 to R3), declared by the worker, API, orchestrator
-  repos.py, repos.toml       The repos a job can target, their context repos and their MCP servers (worker D29 to D31),
-                             read through repos.py's REPO_URLS, REPO_CONTEXT and REPO_MCP_SERVERS; a repo's forge and
-                             clone path, git's credential helper
-  proc.py, redact.py         A command in its own process group (the worker's setup, the router's call); the secrets'
-                             redaction (worker R19)
-  storage.py                 S3 (worker R2, R11, R12, R20), shared with `srt session pull`
-  api_models.py              The API's request and response models; the Linear adapter reads its answers with them
-  api_client.py              The API's HTTP and SSE client: srt, the TUI, the Linear adapter
-  worker/                    worker.md: one job per container, the image's entrypoint
-  store/                     store.md: migrations/NNNN_<name>.sql (the tables' one home; applied files never change)
-  api/                       api.md
-  orchestrator/, router/     orchestrator.md; router/: the router's call, its frame, the guards, the attempt
-  playbooks/                 playbooks.md: loading, checking, rendering; template.py: a task's job template
-  starter/                   starter.md
-  client/                    clients.md: srt and the TUI
-  linear/                    linear.md: the Linear adapter, with its own record (record/)
-  management.py, envfile.py  RabbitMQ's management API (api, starter); .env.docker's credentials (orchestrator R40)
-  k8s_secrets.py             k8s.md R9: x500's Secrets from the env files (`make -C k8s secrets`)
-tests/                       test_factory_*.py and their helpers: factory_fakes.py (stub claude, broker, S3, git),
-                             factory_rows.py (rows, a clock), factory_router.py (the router's stub claude),
-                             factory_world.py (the orchestrator's world), factory_http.py and factory_api_server.py
-                             (the API served), factory_samples.py, factory_prompts.py (every rendered prompt's case),
-                             factory_linear.py and factory_linear_server.py (a fake Linear, the service served),
-                             factory_pg.py (the record suites' Postgres), factory_starter.py (the starter's stub
-                             kubectl and harness), fixtures/factory/; test_factory_k8s.py renders k8s/x500 with
-                             `kubectl kustomize`, so the suite needs kubectl on PATH
+tests/                       test_factory_*.py, the fakes and helpers
 playbooks/                   question, job, software-change, test-flow, test-guards (playbooks.md)
 docker/                      mcp-servers.json (worker D15), claude.json (the onboarding state), settings.json (worker
                              D16), workspace.md (above every job's repo, R31)
-k8s/                         k8s.md: the factory on x500's cluster: base/ (the manifests, worker-job.yaml the workers'
-                             Job template), x500/ (the overlay: namespace, image tag), Makefile (apply, dry-run, test,
-                             secrets)
-docs/                        DESIGN.md, OVERVIEW.md, specs/, RUNTIME.md, HISTORY.md ("Project Overview")
-Dockerfile, .dockerignore    The image ("Docker")
-Makefile, .gitlab-ci.yml     The commands and CI (below)
+k8s/                         k8s.md: the factory on x500's cluster, its Makefile
+docs/                        DESIGN.md, OVERVIEW.md, specs/, RUNTIME.md ("Project Overview")
+Dockerfile, .dockerignore    The image
+Makefile, .gitlab-ci.yml     The commands (below) and CI
+.claude/rules/               factory-package.md (the module map, the import rule), tests.md (the helpers, the Postgres
+                             side), k8s.md (the k8s targets), build-and-ci.md (CI, the image, uv's version)
+.claude/settings.json        The main checkout's edit guard, .claude/hooks/main-checkout-guard.sh ("Worktrees")
+.worktreeinclude             The env files a worktree gets ("Worktrees")
 ```
 
-The packages `api/`, `orchestrator/`, `starter/`, `worker/`, `linear/` and `client/` are leaves that nothing imports;
-what two parts share lives in a flat module of `factory/`, and `contracts.py` may be imported everywhere. The table of
-which module may import which has its one home in `tests/test_factory_imports.py`, which checks it.
+Each package's spec names its modules in its **Code** line. A rule in `.claude/rules/` loads only when a session reads
+or edits a file its `paths:` names; read it by path when a task needs it before that.
 
 ## Development Commands
 
@@ -124,92 +97,22 @@ make lock-check             # uv.lock up to date with pyproject.toml
 make check                  # what the CI test job runs: lock-check init lint format-check typecheck test
 make schemas                # docs/specs/schemas/ from factory/contracts.py (a test fails when they are stale)
 make build                  # the factory's image: shibui-runtime + stock2market/runtime:{latest,<commit>} (Docker)
-make -C k8s test env=x500   # the manifests built (kustomize build), offline
-make -C k8s dry-run env=x500    # the tag checked, applied with --dry-run=client (K8S_CONTEXT, default microk8s)
-make -C k8s apply env=x500  # deploy this checkout's commit to x500 (version=<tag> names another), wait for the rollout
-make -C k8s secrets env=x500    # x500's Secrets from .env.docker, .env.x500, .env.linear, docker/.env (k8s R9)
 ```
 
-The test suite needs `kubectl` on PATH (`test_factory_k8s.py` renders the manifests with `kubectl kustomize`); the k8s
-targets need `kustomize`, and `apply` and `dry-run` `curl` too. `make upload` and `make release` are the CI's ("CI").
-All AWS calls use the profile `richter` locally (`AWS` in the Makefile); CI has the group's AWS keys.
-
-## CI
-
-GitLab CI (`.gitlab-ci.yml`), test → build → upload → release → deploy, every job but `version` one make target in the
-builder image `disco-builder` (the `default: image`, with uv, a Python 3.12, Docker, the AWS CLI, kubectl and
-kustomize):
-
-- **`test`**, on every pipeline: `make check`, which runs `uv lock --check` first (`uv sync` and `uv run` would rewrite
-  a stale lock), with a `postgres:16` service, so the Postgres side runs, and fails instead of skipping without its URL
-  (store I2). Its JUnit and coverage reports show in the pipeline and the MR. A failing `test` stops the pipeline, and
-  the project merges an MR only on a green pipeline.
-- **`build`** (`make build`, on x500, every pipeline: a branch builds and pushes nothing) and **`upload`** (master
-  only: `:<commit>` to registry.matheplus.ninja); **`version`** (manual, master) tags the next semver with go-semrel
-  (the squash template's `fix:` gives a patch), and the tag's pipeline pushes to ECR. The registries:
-  [docs/RUNTIME.md](docs/RUNTIME.md) ("CI and releases").
-- **`deploy-k8s`** (master only, with the GitLab group's `K8S_CONFIG`, which `.common` writes to `/kubeconfig`;
-  RUNTIME.md's "K8S_CONFIG"): `make -C k8s apply env=x500` after `upload`, so every merge deploys to x500, one at a time
-  (`resource_group: x500`); a failed apply or rollout fails the pipeline (k8s D9, R5, R11).
-
-uv's version is set in three places, moved together: the builder image (`disco-builder`'s Dockerfile, then the
-`default: image` here), the `Dockerfile`'s `COPY --from=ghcr.io/astral-sh/uv:<version>`, and
-`[tool.uv] required-version` in `pyproject.toml` (a floor).
+The test suite needs `kubectl` on PATH (`test_factory_k8s.py` renders the manifests with `kubectl kustomize`). The k8s
+targets: `.claude/rules/k8s.md`.
 
 ## Running the factory
 
-The factory runs on x500's microk8s cluster, deployed by CI on every merge to master, or by hand with `make -C k8s
-apply env=x500` from tp2 ([docs/specs/k8s.md](docs/specs/k8s.md)); there is no other factory (k8s D16, D30). `srt`
-and the TUI reach the API on the tailnet, `FACTORY_API_URL=https://factory-api.tail464dff.ts.net`, with the API's
-token; transcripts are in `shibui-factory-x500` (`srt session pull --bucket shibui-factory-x500 …`). Its setup, its
-Secrets, the first deploy, deploying and operating: [docs/RUNTIME.md](docs/RUNTIME.md) ("The factory on x500").
-
-In a worktree, before `make -C k8s secrets`, first copy `docker/.env` from the main checkout and link `.env.docker`,
-`.env.linear` and `.env.x500` (`ln -s /home/richter/work/shibui/runtime/.env.docker`, the same for the others): the
-target reads them at the checkout's root (k8s R9). The env files: [docs/RUNTIME.md](docs/RUNTIME.md).
-
-```bash
-uv tool install --editable .                          # srt on the host (clients R1); the API's token from docker/.env
-srt submit runtime 'What does the starter do?' --follow    # the default playbook, question (Sonnet, read-only)
-srt submit runtime '<the task>' --playbook software-change # from spec to MR through the review loop
-srt submit --template job.json --follow               # the job playbook: any template fields (api R4), M1 job specs too
-srt tasks; srt show <id>; srt follow <id>             # an ID or a unique prefix; show lists the router's decisions
-srt reply <id> 'And the orchestrator?' --follow       # the router decides what follows (orchestrator R8)
-srt approve|reject <id> [text]; srt cancel <id> [reason]; srt queues; srt tui    # in the TUI: #runtime/<playbook>, /go
-srt replay <id> [--playbooks <dir>]                   # a task's decisions made again with a checkout's playbooks
-FACTORY_S3_BUCKET=shibui-factory-dev srt session pull <session id> <repo>   # then: claude -r <session id>
-FACTORY_API_URL=https://factory-api.tail464dff.ts.net srt tasks   # x500's API on the tailnet (k8s R7), the same token
-kubectl --context microk8s -n factory get pods        # x500's workloads and its running workers
-```
-
-- How a task runs, what you type in the TUI, and what the factory does from Linear:
-  [docs/OVERVIEW.md](docs/OVERVIEW.md). `srt`'s exit codes: clients R4. The Linear adapter's secrets and setup:
-  [docs/RUNTIME.md](docs/RUNTIME.md).
-- A job's record in S3: its artifacts (`prompt.md`, `context.json`, `result.json`, `stderr.log`, `stream.jsonl`) under
-  `artifacts/<task id>/<job id>/`, its transcript under `sessions/` (`artifact_key`, `session_key` in
-  `factory/contracts.py`). `srt session pull` downloads a transcript with the host's AWS profile `richter`, so
-  `claude -r <session id>` opens it in `/home/richter/work/shibui/<repo>`.
-- `docker/.env` holds the broker's and Postgres's passwords and the API's token, never `.env.docker`, which every job
-  gets ([docs/RUNTIME.md](docs/RUNTIME.md)). `srt` and the TUI send the token (api R24): `FACTORY_API_TOKEN` when it is
-  set, or else, installed editable, its line in the checkout's `docker/.env` (clients D14). Nothing exports it: an
-  exported token would be in the environment of every Claude Code session started from that shell.
-- The record is Postgres (on 127.0.0.1:5433 through `kubectl --context microk8s -n factory port-forward svc/postgres
-  5433:5432`, k8s R15; database and user `factory`, the password `docker/.env`'s
-  `FACTORY_POSTGRES_PASSWORD`, store R23); the store suite runs against a database of its own, in CI on every pipeline;
-  for a run by hand against x500's Postgres, its URL is built from `docker/.env` by the shell (store I2):
-  `(. docker/.env; FACTORY_TEST_DATABASE_URL=postgresql://factory:$FACTORY_POSTGRES_PASSWORD@127.0.0.1:5433/factory_test uv run pytest …)`.
-
-## Docker
-
-```bash
-make build                  # docker build, tagged shibui-runtime and stock2market/runtime
-docker run -it --rm --env-file .env.docker --entrypoint bash shibui-runtime   # a shell in the image
-```
-
-The image's entrypoint is the factory worker; it holds no clone of a target repo and no plugin (worker D26). Push it
-nowhere but CI's registries ([docs/RUNTIME.md](docs/RUNTIME.md), which also has `.env.docker`'s variables and
-`docker/.env`). `.dockerignore` is an allowlist and the Dockerfile copies named files, not `.`, so `.env.docker`, `.git`
-and `.venv` stay out of the layers. A new file the build reads goes into both.
+The factory runs on x500's microk8s cluster, deployed by CI on every merge to master; there is no other factory (k8s
+D16, D30). `srt` and the TUI: [docs/OVERVIEW.md](docs/OVERVIEW.md) ("What you type"). The API's URL and token, a
+job's transcript, the logs, the port-forward to the record and a backup: [docs/RUNTIME.md](docs/RUNTIME.md)
+("Operating"); the record is Postgres's database `factory`, user `factory`, the password `docker/.env`'s
+`FACTORY_POSTGRES_PASSWORD` (store R23). A job's record in S3: its artifacts (`prompt.md`, `context.json`,
+`result.json`, `stderr.log`, `stream.jsonl`) under
+`artifacts/<task id>/<job id>/`, its transcript under `sessions/` (`artifact_key`, `session_key` in
+`factory/contracts.py`). Never export the API's token: an exported token would be in the environment of every Claude
+Code session started from that shell (clients D14).
 
 ## What a job loads
 

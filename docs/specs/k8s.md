@@ -1,8 +1,7 @@
 # The factory on k8s
 
-- **Milestone:** M5, Linear GAM-206; GAM-281 (the orchestrator's and the starter's readiness, D29); GAM-294 (the factory
-  on x500 only, D30); GAM-289 (the Secrets and the deploy made simpler, D31, D32).
-- **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
+- **Milestone:** M5, Linear GAM-206.
+- **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `k8s/` (the manifests, `base/` and the overlay `x500/`, and `k8s/Makefile`, as gamble2sql's `k8s/` was
   until Nov 5 2026), `src/shibui_runtime/factory/k8s_secrets.py` (`make -C k8s secrets`), the `deploy` stage of
   `.gitlab-ci.yml`, `tests/test_factory_k8s.py`. The parts other
@@ -23,9 +22,30 @@ on an empty record; nothing moved from tp2. Linear's webhook points at x500.
 
 ## The cluster as found
 
-x500's cluster as it was read on Nov 9 2026, which the requirements below rest on and a job can't look up, is in
-HISTORY.md (k8s); gamble-infra's `X500.md` is x500's runbook.
+x500's cluster as it was read on Nov 9 and 11 2026 (read-only, `kubectl --context microk8s`, `ssh x500`): the facts
+the requirements below rest on, which a job can't look up. gamble-infra's `X500.md` is x500's runbook.
 
+- microk8s v1.36 with containerd in three LXD VMs on x500 (AMD 5700G, 8 cores and 16 threads, 64 GB): `master`,
+  `worker1` and `worker2`, each with 4 vCPUs, 6 GiB (about 5.95 GB allocatable) and a 78 GiB disk, none tainted. In
+  use before the factory: master 1.2 GB (most system pods), the workers about 0.5 GB each.
+- **The network plugin is flannel,** which enforces no NetworkPolicy: the API server stores one, and nothing applies it.
+- **Authorization allows everything:** the `rbac` add-on is disabled and the API server runs with
+  `--authorization-mode=AlwaysAllow`, so any authenticated request may do anything, a pod's ServiceAccount token
+  included, and every pod of the add-ons holds such a token. A request without credentials gets 401; the kubelets
+  refuse anonymous requests and have no read-only port.
+- Storage: one StorageClass, `microk8s-hostpath` (default, `WaitForFirstConsumer`, no expansion). A volume is a
+  directory on the node where its pod first ran, and stays there.
+- The registry `registry.matheplus.ninja` (the registry add-on, on worker1) has no authentication: anyone on the LAN,
+  or in the cluster, can push and delete. x500's weekly cleanup keeps each repo's 20 newest tags and every tag a
+  cluster pod or workload names as `<repo>:<tag>`, and deletes every other manifest by digest: an image named by
+  digest alone counts as unused. CI pulls its builder image from it by tag. CI's pushes are a single Docker v2 manifest
+  (`application/vnd.docker.distribution.manifest.v2+json`), not an index whose untagged children the cleanup would
+  delete (O7).
+- The ingress (ingress-nginx, class `public`) is on MetalLB's one LAN address; cert-manager and external-dns run
+  beside it.
+- Also on x500: the GitLab runner (Docker executor, 5 jobs at once), gamble's dev stack in Docker (its Postgres
+  published on `0.0.0.0:15439`), Tailscale on the host. The VMs reach the LAN on `br0` and the internet through x500's
+  NAT.
 - Every change on x500 and in its cluster needs Christian's go, each time (`X500.md`).
 
 ## Decisions
@@ -49,8 +69,9 @@ Christian's, Nov 9 2026, final:
   Jobs unless its rollout is `gradual`.
 - **D6** The Tailscale Kubernetes operator: a Funnel Ingress for `/hooks/linear` only, and a tailnet Ingress for the
   API. Nothing on x500's host and no port on the LAN.
-- **D7** A worker's memory: 1 GiB requested, a 2 GiB limit, so that a repo's parallel test suite has room
-  (HISTORY.md).
+- **D7** A worker's memory: 1 GiB requested, a 2 GiB limit, so that a repo's parallel test suite has room: a worker
+  peaked at 654 MiB (implement with `make check`; fix 541, review 402) and about 1.3 cores, with every target repo's
+  pytest in one process (Nov 9 2026).
 
 Proposed with this spec:
 
@@ -92,9 +113,9 @@ Proposed with this spec:
   so its node is named rather than left to the first scheduling; worker1 holds the registry, master most system pods.
 - **D14** x500 has its own S3 bucket and IAM user, as [worker](worker.md) R27 and R28 ask of every environment:
   `shibui-factory-x500` and `shibui-factory-worker-x500`, with R27's settings and R28's policy on that bucket only, as
-  one inline policy, `factory-s3`, as the development user has it (Christian, Nov 10 2026; HISTORY.md).
+  one inline policy, `factory-s3`, as the development user has it (Christian, Nov 10 2026).
   Christian makes both by hand ([worker](worker.md) D17, R29), from the commands that made the development ones, which
-  the host keeps in `local_state/factory-design/AWS_SETUP.md` and the repo doesn't. A user and not a role: a role needs
+  the host keeps in `local_state/AWS_SETUP.md` and the repo doesn't. A user and not a role: a role needs
   something to assume it with, and x500 has no instance profile or federation; reaching one would take a stored key
   anyway (a user's, or IAM Roles Anywhere's certificate), which a job can read as it reads the worker's environment
   ([worker](worker.md) D18). `srt session pull` reaches x500's sessions with `--bucket shibui-factory-x500` and the
@@ -293,7 +314,9 @@ Christian's, Nov 15 2026 (GAM-289):
   | `starter` | 50m | | 128 Mi | 512 Mi (a `kubectl logs -f` per worker it follows, and its poll's two listings every 2 seconds, [starter](starter.md) R14, R15) |
 
   No pod requests or limits `ephemeral-storage`: a worker on gamble, the largest clone, writes far less than a node's
-  free disk (O3).
+  free disk (O3: gamble's clone with its `.venv` took 739 MiB and a gamble job about 0.8 GiB, an estimate, against
+  55 GiB free on worker1, Nov 11 2026; since worker D28 a job's `make init` also downloads its packages, gamble's
+  710 MB on tp2).
 
 - **R7** Two Ingresses of the class `tailscale` (D6), both TLS on the tailnet's names:
   - `factory-hooks`: the annotation `tailscale.com/funnel: "true"`, `tls.hosts: [factory-hooks]`, one rule with one
@@ -452,7 +475,8 @@ Christian's, Nov 15 2026 (GAM-289):
   5. `srt` on tp2 with `FACTORY_API_URL` at R7's API name (it reads the token from `docker/.env`,
      [clients](clients.md) D14): `srt tasks` answers, with no task. Then the probe of R7's hook name: an unsigned
      delivery from outside, repeated until it gets 401 (M4's `deliver.py`), so that the name answers with its
-     certificate before any delivery of Linear's (O5).
+     certificate before any delivery of Linear's (O5: on Nov 11 2026 the probe got its 401 at its first try;
+     only the API's name waited for its certificate, a first connection of 6.2 seconds, all of it the TLS handshake).
   6. In Linear: the Factory app's webhook URL changed to R7's, and saved. If saving gave it a new signing secret: into
      `.env.linear`, `make -C k8s secrets env=x500`, `kubectl rollout restart statefulset/linear`. Then a mention on a
      test issue arrives as a prompt `came_by` `webhook` and starts a task on x500.
@@ -520,7 +544,7 @@ Christian's, Nov 15 2026 (GAM-289):
 ## Open checks
 
 - **O1** Answered: see R7.
-- **O7** Answered: see R5.
+- **O7** Answered: see "The cluster as found".
 - **O8** Answered: see R11 and D23.
 - **O2** Answered: see [api](api.md) R18, [api](api.md) D18 and [clients](clients.md) D15.
 - **O3** Answered: see R6.
@@ -598,8 +622,7 @@ renders (kubectl's own kustomize: the factory's image has kubectl and no `kustom
   timeout; every call with the context; `kubectl` missing; no value in any output, as it is, in base64 or
   JSON-escaped, and no file written.
 
-Integration runs on x500, by Christian and a session; their records are in HISTORY.md ("The integration runs'
-records"):
+Integration runs on x500, by Christian and a session:
 
 - **I1** The first deploy (R14): every step; x500's record empty and migrated at its first start; every
   pod ready, and none restarted in the 5 minutes after all were (restarts while they wait for each other at the start,

@@ -1,11 +1,8 @@
 # Clients
 
 - **Milestone:** M2, Linear GAM-213; M3 (playbooks, decisions, `srt replay`), GAM-214; M4 (a task's Linear issue in
-  `srt show`, [linear](linear.md) R40); M5 (the API's token), GAM-206; GAM-264 (`srt replay`'s `left` per stint,
-  R12); GAM-278 (a tool's result in the stream, D16); GAM-290 (`srt replay`'s default model, R12); GAM-292 (`srt
-  replay` through the orchestrator's attempt, R12; `srt show`'s second worker, R2); GAM-293 (one stream loop, A and
-  B).
-- **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
+  `srt show`, [linear](linear.md) R40); M5 (the API's token), GAM-206.
+- **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/client/`: `cli.py` (`srt`, the console script in `pyproject.toml`),
   `follow.py` (a task's stream), `show.py` (`srt show`'s timeline and the helpers both clients share: `short`,
   `clock`, the age), `replay.py` (`srt replay`), `checkout.py` (the checkout
@@ -110,9 +107,9 @@ both are HTTP and SSE clients of the API and run on the host.
 ### srt
 
 - **R1** The console script `srt` (`[project.scripts]` in `pyproject.toml`), installed on the host with `uv tool
-  install` from the checkout; from M5 an editable install (`uv tool install --editable .`, as CLAUDE.md has it), since
-  `srt` finds the checkout's `docker/.env` (D14), as `srt replay` finds its `.env.docker` (R12), by the package's own
-  path, which is the checkout's only in an editable install. It talks to the global `--api-url`, or else
+  install` from the checkout; from M5 an editable install (`uv tool install --editable .`, as the repo's root README
+  has it), since `srt` finds the checkout's `docker/.env` (D14), as `srt replay` finds its `.env.docker` (R12), by the
+  package's own path, which is the checkout's only in an editable install. It talks to the global `--api-url`, or else
   `FACTORY_API_URL` (default `http://127.0.0.1:8000`), and sends `source` `api`.
 - **R2** The commands:
   - `srt tasks [--state <state>]... [--limit <n>]`: a line per task, newest first, at most `--limit` (1 to 500, default
@@ -251,7 +248,7 @@ both are HTTP and SSE clients of the API and run on the host.
 
 ## Open checks
 
-- **O1** Answered: see I1.
+- **O1** Answered: see [contracts](contracts.md) R18.
 
 ## Acceptance
 
@@ -318,7 +315,7 @@ share) that parses every write's body with the API's own request model (`api_mod
   makes `srt follow` exit 3. The stream's request asks for D15's read timeout, and `GET /tasks` for D15's
   `DEFAULT_TIMEOUT`.
 
-Integration runs with Haiku; their records are in HISTORY.md ("The integration runs' records"):
+Integration runs with Haiku:
 
 - **I1** Two clients stream the same job independently (GAM-213's first acceptance line): `srt follow` and the TUI,
   or two `srt follow`, on one job that streams for at least 10 minutes (for example, a summary of each file of a repo

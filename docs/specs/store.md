@@ -1,12 +1,9 @@
 # Store
 
-- **Milestone:** M2, Linear GAM-213; M3 (migration 0002: the router's table, a task's playbook), GAM-214; migration
-  0003 (a job's own cost, D8); M4 (a task's Linear issue, migration 0004, [linear](linear.md) R39; the Linear adapter's
-  record, migration 0005, [linear](linear.md) R38); M5 (Postgres's password, k8s), GAM-206; GAM-264 (a task's stint,
-  migration 0006, D10, R24); GAM-275 (the Postgres side in CI, I2); GAM-287 (the backends' bases and what the memory
-  backends share with Postgres, D11 to D14, R3a, R25 to R27); GAM-291 (migration 0007, R28); GAM-292 (migration 0008:
-  one typed trigger, the second runs' columns dropped, D15, R29).
-- **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
+- **Milestone:** M2, Linear GAM-213; M3 (migration 0002: the router's table, a task's playbook), GAM-214; M4 (a task's
+  Linear issue, migration 0004, [linear](linear.md) R39; the Linear adapter's record, migration 0005,
+  [linear](linear.md) R38); M5 (Postgres's password, k8s), GAM-206.
+- **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/store/`: the migrations `migrations/NNNN_<name>.sql` (the tables'
   one home), the runner, the queries the API and the orchestrator share, and `database.py`, the Postgres base and the
   memory base that the store's two backends and the Linear adapter's record's two build on (D11). Who uses it:
@@ -45,7 +42,7 @@ express.
 - **D8** Migration `0003` records a job's own cost ([orchestrator](orchestrator.md) R18, D30): `jobs.cost_usd` becomes
   the job's own cost, a new column `jobs.session_cost_usd` (double precision, empty until the job reports one) keeps
   the running total its final message reported, and the jobs and tasks recorded before are computed again, in one
-  transaction (R1) that data the rule doesn't cover stops (Christian, Nov 4 2026; HISTORY.md). 0003's rule: a job's
+  transaction (R1) that data the rule doesn't cover stops (Christian, Nov 4 2026). 0003's rule: a job's
   own cost is its total less its base, at least 0; a new session's base is 0, and a resume's or a fork's the total of
   the newest job of the task before it that reported its source session with a total, or failing that, for a retried
   fork, the same for the session its `resumes_job_id` job reported, or else 0; a job started twice adds each run's own
@@ -288,7 +285,7 @@ against Postgres in CI; the others on the migrations' texts, the manifests and t
   isolation, its read-only mode and a write refused in it.
 - **A4** (M3) Migration 0002's text: R17's table and index, R18's and R19's columns, `tasks.playbook` and
   `jobs.template` set for the rows M2 wrote, `tasks.template` nullable.
-- **A5** Removed Nov 15 2026 by R3a (D14); what its tests checked: HISTORY.md (store A5).
+- **A5** Removed Nov 15 2026 by R3a (D14).
 - **A6** (M4) Migration 0004's text (R21): the one nullable text column on `tasks`, no default and no check, and no
   statement that changes a row. In A3's suite, a task's `linear_issue` written and read back, empty without one, and
   an update naming it refused, so I2 covers it in `postgres.py` too.
@@ -305,7 +302,7 @@ against Postgres in CI; the others on the migrations' texts, the manifests and t
   of their own with a decision and a task due for each stored kind, then 0008: each kind rewritten as R29 says, the
   columns gone, and the rows read back with their `Trigger`s.
 
-Integration runs; their records are in HISTORY.md ("The integration runs' records"):
+Integration runs:
 
 - **I1** From an empty volume, with the API and the orchestrator started together: `0001` is applied once (one row in
   `schema_migrations`, no error in the other component's log); `\d` shows the tables, foreign keys and indexes of R6
@@ -321,8 +318,8 @@ Integration runs; their records are in HISTORY.md ("The integration runs' record
   image; M2's tasks show as playbook `job` with their templates and their jobs as template `job`, `srt show` still
   reads them, and a reply to one resumes its newest session; I2 again with M3's suite.
 - **I4** `0003` on the factory's own volume, after a `pg_dump` of its database: applied once at the first start of the
-  image that carries it; the jobs of [playbooks](playbooks.md) I2 match [orchestrator](orchestrator.md) D30's table
-  (HISTORY.md), and the task's cost is their own costs and its router calls'; `srt show` reads the task; I2 again.
+  image that carries it; the jobs of [playbooks](playbooks.md) I2 get the own costs D8's rule gives from their recorded
+  totals, and the task's cost is their own costs and its router calls'; `srt show` reads the task; I2 again.
 
 ## Stops
 
