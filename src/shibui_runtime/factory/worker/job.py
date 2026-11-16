@@ -365,6 +365,7 @@ class JobRun:
         result_event = self.parser.state.result or {}
         cost = result_event.get('total_cost_usd')
         cost = float(cost) if isinstance(cost, int | float) and cost >= 0 else None
+        own_cost = self.parser.state.own_cost_usd  # R19: none when no result event carried it
         session_id = self.own_session_id()
         if outcome.finished:
             assert session_id is not None  # R17: session_problem() fails a run without its own session
@@ -375,6 +376,7 @@ class JobRun:
                 result=outcome.result,
                 session_id=session_id,
                 cost_usd=cost,  # R19, contracts D10: none when the result event has no total
+                own_cost_usd=own_cost,
                 num_turns=max(0, int(result_event.get('num_turns') or 0)),
                 duration_s=max(0.0, float(duration_ms) / 1000) if isinstance(duration_ms, int | float) else 0.0,
                 artifact_keys=tuple(keys),
@@ -389,6 +391,7 @@ class JobRun:
             detail=detail,
             session_id=session_id if transcript_exists else None,
             cost_usd=cost,
+            own_cost_usd=own_cost,
             artifact_keys=tuple(keys),
         )
 

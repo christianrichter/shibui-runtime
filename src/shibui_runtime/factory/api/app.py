@@ -58,7 +58,6 @@ from shibui_runtime.factory.management import ManagementUnavailableError
 from shibui_runtime.factory.playbooks import DEFAULT_PLAYBOOK
 from shibui_runtime.factory.playbooks import Playbook
 from shibui_runtime.factory.repos import REPO_URLS
-from shibui_runtime.factory.store import ACTIVE_JOB_STATES
 from shibui_runtime.factory.store import DecisionRow
 from shibui_runtime.factory.store import JobRow
 from shibui_runtime.factory.store import MessageRow
@@ -66,6 +65,8 @@ from shibui_runtime.factory.store import OutboxRow
 from shibui_runtime.factory.store import Store
 from shibui_runtime.factory.store import TaskRow
 from shibui_runtime.factory.store import Tx
+from shibui_runtime.factory.store import busy
+from shibui_runtime.factory.store import newest_question
 from shibui_runtime.factory.template import JobTemplate
 from shibui_runtime.factory.template import job_spec
 
@@ -346,12 +347,9 @@ def create_app(deps: Deps, *, token: str, start_outbox: bool = True) -> FastAPI:
             return await timeline(tx, task)
 
     async def check_idle(task: TaskRow, tx: Tx) -> None:
-        """R9, R10: no job queued or running and no second run still going."""
-        jobs = await tx.jobs_of_task(task.id)
-        if any(j.state in ACTIVE_JOB_STATES for j in jobs):
+        """R9, R10: no job queued or running."""
+        if busy(await tx.jobs_of_task(task.id)):
             raise HTTPException(409, f'a job of task {task.id} is queued or running')
-        if any(j.second_run_going for j in jobs):
-            raise HTTPException(409, f'the second run of a job of task {task.id} is still going')
 
     @app.post('/tasks/{task_id}/messages', status_code=202)
     async def reply(task_id: UUID, new: NewMessage) -> Created:
@@ -384,16 +382,16 @@ def create_app(deps: Deps, *, token: str, start_outbox: bool = True) -> FastAPI:
 
     @app.post('/tasks/{task_id}/approvals', status_code=202)
     async def approve(task_id: UUID, new: NewApproval) -> Created:
-        """R10 (D15): 409 unless the task waits, with no job queued or running and no second run going, and its
-        newest question names a job to approve; the orchestrator hands it to the router (orchestrator R9)."""
+        """R10 (D15): 409 unless the task waits, with no job queued or running, and its newest question names a job
+        to approve; the orchestrator hands it to the router (orchestrator R9)."""
 
         async def check(task: TaskRow, tx: Tx) -> None:
             check_text(new.text, 'the text')
             if task.state != 'waiting':
                 raise HTTPException(409, f'task {task_id} is {task.state}: an approval answers a question it waits on')
             await check_idle(task, tx)
-            questions = [m for m in await tx.messages_of_task(task.id) if m.kind == 'question']
-            if not questions or questions[-1].approves_job_id is None:
+            question = newest_question(await tx.messages_of_task(task.id))
+            if question is None or question.approves_job_id is None:
                 raise HTTPException(
                     409, f'the question task {task_id} waits on names no job to approve: reply to it instead'
                 )

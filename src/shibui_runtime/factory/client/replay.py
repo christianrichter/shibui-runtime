@@ -12,8 +12,6 @@ temporary `HOME` that holds only the checkout's `docker/claude.json`, and the OA
 from __future__ import annotations
 
 import os
-from collections.abc import Awaitable
-from collections.abc import Callable
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -29,24 +27,20 @@ from shibui_runtime.factory.envfile import read_env_file
 from shibui_runtime.factory.playbooks import Playbook
 from shibui_runtime.factory.playbooks import PlaybookError
 from shibui_runtime.factory.playbooks import load_playbooks
+from shibui_runtime.factory.router.attempt import Call
+from shibui_runtime.factory.router.attempt import make_attempt
 from shibui_runtime.factory.router.call import MODEL
-from shibui_runtime.factory.router.call import CallResult
 from shibui_runtime.factory.router.call import RouterCall
 from shibui_runtime.factory.router.call import claude_version
-from shibui_runtime.factory.router.decision import parse_decision
 from shibui_runtime.factory.router.guards import JobFact
 from shibui_runtime.factory.router.guards import Verdict
 from shibui_runtime.factory.router.guards import check_template
 from shibui_runtime.factory.router.input import cut_prompt
 from shibui_runtime.factory.router.input import left
 from shibui_runtime.factory.router.input import playbook_part
-from shibui_runtime.factory.router.input import prompt
-from shibui_runtime.factory.router.input import shrink
 
 OAUTH_VARIABLE = 'CLAUDE_CODE_OAUTH_TOKEN'
 EXIT_CHANGED = 8  # R4
-
-Call = Callable[[str, str], Awaitable[CallResult]]
 
 
 class ReplayError(Exception):
@@ -99,8 +93,8 @@ async def replay_decision(
 ) -> Replayed:
     """One stored decision: its input with the playbook part from `playbook`, the task's `left` from its limits and
     the stint's history and cost (R12, orchestrator R41: the whole history and the task's cost for an input without a
-    stint's start), its first prompt cut (orchestrator R31, D31), shrunk by orchestrator R31's cap as the orchestrator
-    shrinks it (one still too long is a failed call), the call, and guards 1 and 2 against that playbook (the others
+    stint's start), its first prompt cut (orchestrator R31, D31), then the orchestrator's attempt (`make_attempt`:
+    R31's cap, one still too long a failed call, the call and guard 1) with guard 2 against that playbook (the others
     need the store)."""
     data = dict(stored['input'])
     data['playbook'] = playbook_part(playbook)
@@ -117,31 +111,24 @@ async def replay_decision(
     data['task'] = task
     if data.get('messages'):
         data['messages'] = cut_prompt(data['messages'])
-    sent, too_long = shrink(data)
-    if too_long is not None:
-        result = CallResult(None, too_long, None, 0.0)
-    else:
-        result = await call(prompt(sent), model or MODEL)
+    facts = [JobFact.of_history(item) for item in data.get('history', [])]
+    attempt = await make_attempt(
+        data, call, model or MODEL, [lambda decision, cost: check_template(decision, playbook, facts)]
+    )
+    result, decision = attempt.result, attempt.decision
     new: tuple[str | None, str | None] = (None, None)
-    if result.failure is not None:
-        verdict = Verdict('call', result.failure)
-    else:
-        decision, problem = parse_decision(result.output)
-        if decision is None:
-            verdict = Verdict('call', problem or 'the decision does not validate')
-            output = result.output if isinstance(result.output, dict) else {}
-            new = _of(output.get('action'), output)
-        else:
-            facts = [JobFact.of_history(item) for item in data.get('history', [])]
-            verdict = check_template(decision, playbook, facts)
-            new = (decision.action, decision.template if decision.action == 'start_job' else None)
+    if decision is not None:
+        new = (decision.action, decision.template if decision.action == 'start_job' else None)
+    elif result.failure is None:  # guard 1 refused the output: the action and template it names, as it is
+        output = result.output if isinstance(result.output, dict) else {}
+        new = _of(output.get('action'), output)
     return Replayed(
         task=task_id,
         call=int(stored['call']),
         trigger=_trigger(stored.get('trigger') or {}),
         stored=_of(stored.get('action'), stored.get('output')),
         new=new,
-        verdict=verdict,
+        verdict=attempt.verdict,
         cost_usd=result.cost_usd,
     )
 

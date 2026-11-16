@@ -141,7 +141,6 @@ class JobView(BaseModel):
     artifact_keys: list[str]
     warnings: list[str]
     second_worker: str | None
-    second_run_ended: bool
 
 
 class MessageView(BaseModel):

@@ -316,8 +316,7 @@ def _job_lines(job: dict[str, Any]) -> list[str]:
     if job.get('worker'):
         lines.append(f'  worker {job["worker"]}, Claude Code {job.get("claude_version") or "-"}')
     if job.get('second_worker'):
-        ended = 'ended' if job.get('second_run_ended') else 'still going'
-        lines.append(f'  started twice: second worker {job["second_worker"]}, {ended}')
+        lines.append(f'  started twice: second worker {job["second_worker"]}')
     times = ', '.join(
         f'{name} {clock(job.get(key))}'
         for name, key in (('started', 'started_at'), ('ended', 'ended_at'), ('lease', 'lease_until'))

@@ -9,13 +9,13 @@ from typing import Any
 from uuid import UUID
 
 from shibui_runtime.factory.playbooks import Playbook
-from shibui_runtime.factory.playbooks import Trigger
 from shibui_runtime.factory.playbooks import render_job
 from shibui_runtime.factory.router.input import build_input
 from shibui_runtime.factory.router.input import prompt
 from shibui_runtime.factory.store import JobRow
 from shibui_runtime.factory.store import MessageRow
 from shibui_runtime.factory.store import TaskRow
+from shibui_runtime.factory.store import Trigger
 from tests.factory_rows import Clock
 from tests.factory_rows import job_row
 from tests.factory_rows import message_row
@@ -100,7 +100,6 @@ class Story:
         *,
         params: dict[str, Any] | None = None,
         source_job: UUID | None = None,
-        trigger: Trigger | None = None,
     ) -> str:
         """The prompt of the next job, rendered as the orchestrator renders it (playbooks R7 to R9). A new session's ID
         is random, but no template prints it: it only tells a resumed session from a new one."""
@@ -114,7 +113,6 @@ class Story:
             job_id=self.next_id(),
             params=params,
             source_job=source_job,
-            trigger=trigger,
         )
         return job.spec.prompt or ''
 
@@ -130,13 +128,13 @@ def _software_change(book: Playbook, repo: str, task_fields: dict[str, Any]) -> 
     shape = s.add('shape')
     s.say('question', 'Do you approve the spec?', source='factory', approves_job_id=shape.id)
     s.say('approval', 'Not yet: name the exit code.', approved=False, approves_job_id=shape.id)
-    cases['shape-resumed'] = s.render('shape', trigger='rejection')
+    cases['shape-resumed'] = s.render('shape')
     s.say('approval', 'Go.', approved=True, approves_job_id=shape.id)
-    cases['plan-new'] = s.render('plan', trigger='approval')
+    cases['plan-new'] = s.render('plan')
     plan = s.add('plan')
     s.say('question', 'Do you approve the plan?', source='factory', approves_job_id=plan.id)
     s.say('reply', 'Split step 2.')
-    cases['plan-resumed'] = s.render('plan', trigger='reply')
+    cases['plan-resumed'] = s.render('plan')
 
     def planned(reported: bool = True) -> Story:
         s = story()
@@ -147,7 +145,7 @@ def _software_change(book: Playbook, repo: str, task_fields: dict[str, Any]) -> 
         return s
 
     for resumed in (False, True):
-        cases[f'implement-{"resumed" if resumed else "new"}'] = planned(resumed).render('implement', trigger='approval')
+        cases[f'implement-{"resumed" if resumed else "new"}'] = planned(resumed).render('implement')
     for review in (True, False):
         for resumed in (False, True):
             s = planned()
@@ -155,11 +153,11 @@ def _software_change(book: Playbook, repo: str, task_fields: dict[str, Any]) -> 
             if review:
                 s.add('review', result=review_result('c' * 40), cost_usd=1.25)
             name = f'fix-{"review" if review else "no-review"}-{"resumed" if resumed else "new"}'
-            cases[name] = s.render('fix', trigger='result')
+            cases[name] = s.render('fix')
 
     s = planned()
     implement = s.add('implement')
-    cases['review-round-1'] = s.render('review', trigger='result')
+    cases['review-round-1'] = s.render('review')
     cases['research'] = s.render('research', params={'question': 'Does boto3 raise NoCredentialsError?'})
     cases['ask'] = s.render('ask', params={'question': 'Why that exit code?'}, source_job=implement.id)
     r1 = s.add('review', result=review_result('1' * 40))
@@ -169,7 +167,7 @@ def _software_change(book: Playbook, repo: str, task_fields: dict[str, Any]) -> 
         disposition('leave', file='src/c.py', finding='a rename', evidence='a follow-up: rename later'),
     ]
     s.add('fix', result=fix_result(str(r1.id), dispositions))
-    cases['review-after-a-fix'] = s.render('review', trigger='result')
+    cases['review-after-a-fix'] = s.render('review')
 
     s = planned()
     s.add('implement', cost_usd=3.5)
@@ -177,10 +175,10 @@ def _software_change(book: Playbook, repo: str, task_fields: dict[str, Any]) -> 
     s.add('fix', result=fix_result(str(r1.id), dispositions, commit='e' * 40, head='e' * 40), cost_usd=2.0)
     s.add('review', 'failed', failure_reason='claude_error', failure_detail='no result', reported=False)
     s.add('review', result=review_result('f' * 40, []), cost_usd=0.5)
-    cases['report-with-a-head'] = s.render('report', trigger='result')
+    cases['report-with-a-head'] = s.render('report')
     s = planned()
     s.add('implement', 'failed', failure_reason='max_turns', reported=False)
-    cases['report-without-a-head'] = s.render('report', trigger='result')
+    cases['report-without-a-head'] = s.render('report')
 
     s = planned()  # playbooks D40: the previous round fixed a `code` and a `test` finding, and rejected and left two
     s.add('implement')
@@ -188,7 +186,7 @@ def _software_change(book: Playbook, repo: str, task_fields: dict[str, Any]) -> 
     fixed = [disposition('fix'), disposition('fix', kind='test', file='tests/test_a.py', finding='a missing test')]
     s.add('fix', result=fix_result(str(r1.id), fixed + dispositions[1:]))
     s.add('review', result=review_result('2' * 40))
-    cases['fix-second-round'] = s.render('fix', trigger='result')
+    cases['fix-second-round'] = s.render('fix')
     return cases
 
 
@@ -202,19 +200,19 @@ def prompt_cases(books: dict[str, Playbook], repo: str, **task_fields: Any) -> d
     cases['question/answer-new'] = s.render('answer')
     s.add('answer', result={'answer': 'It starts workers.'})
     s.say('reply', 'And the orchestrator?')
-    cases['question/answer-resumed'] = s.render('answer', trigger='reply')
+    cases['question/answer-resumed'] = s.render('answer')
 
     s = Story(books['test-flow'], repo, **task_fields)
     cases['test-flow/count'] = s.render('count')
     count = s.add('count', result={'files': 3, 'names': ['README.md', 'api.md', 'clients.md']})
     s.say('question', 'Approve the count?', source='factory', approves_job_id=count.id)
     s.say('approval', 'Yes.', approved=True, approves_job_id=count.id)
-    cases['test-flow/confirm'] = s.render('confirm', trigger='approval')
+    cases['test-flow/confirm'] = s.render('confirm')
 
     s = Story(books['test-guards'], repo, **task_fields)
     cases['test-guards/step'] = s.render('step')
     s.add('step', result={'done': True})
-    cases['test-guards/mr'] = s.render('mr', params={'title': 'Fix the title check'}, trigger='result')
+    cases['test-guards/mr'] = s.render('mr', params={'title': 'Fix the title check'})
     return cases
 
 
@@ -231,7 +229,7 @@ def router_prompt(books: dict[str, Playbook], repo: str = 'runtime') -> str:
     s.say('question', 'Review has reached its limit of 5. Go on?', source='factory', at_limit=True)
     reply = s.say('reply', 'Go on.')
     task = s.task.model_copy(update={'cost_usd': 12.5, 'stint_started_at': s.clock(), 'stint_base_cost_usd': 12.5})
-    trigger = {'kind': 'message', 'received_id': str(s.next_id()), 'message_id': str(reply.id)}
+    trigger = Trigger.model_validate({'kind': 'reply', 'received_id': str(s.next_id()), 'message_id': str(reply.id)})
     data = build_input(
         s.book, task=task, jobs=s.jobs, messages=s.messages, decisions=[], trigger=trigger, mr_guard=None
     )

@@ -137,18 +137,6 @@ class PgTx:
     async def unpublished_jobs(self) -> list[JobRow]:
         return await self._jobs("state = 'queued' AND published_at IS NULL")
 
-    async def ended_second_runs(self) -> list[JobRow]:
-        return await self._jobs(
-            "state IN ('finished', 'failed', 'lost') AND second_worker IS NOT NULL AND NOT second_run_ended"
-        )
-
-    async def silent_second_runs(self, now: datetime) -> list[JobRow]:
-        return await self._jobs(
-            "state IN ('finished', 'failed', 'lost') AND second_worker IS NOT NULL AND NOT second_run_ended"
-            ' AND last_message_at < $1::timestamptz - make_interval(secs => 5 * heartbeat_s)',
-            now,
-        )
-
     # --- messages ---
 
     async def insert_message(self, row: MessageRow) -> None:

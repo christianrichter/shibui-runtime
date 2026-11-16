@@ -1,6 +1,6 @@
 """The orchestrator's state machine (docs/specs/orchestrator.md): one unit at a time (D1, R2), each a transaction, then
-the jobs it publishes, then its events, then the message's acknowledgement; and from M3, after a unit that calls for
-one, still holding the lock, the router's decision (D12, D13, R30 to R35).
+the jobs it publishes, then its events, then the message's acknowledgement; and from M3, after each message's unit, the
+decisions due, each under the lock on its own (D12, D13, R30 to R35, R38).
 
 The broker is behind `Publisher` and `Delivery`, the router's call behind `Call`, the workspace pin behind `Pin`, so the
 tests run every unit with fakes and a stub `claude` (orchestrator A1 to A13). The code names no playbook, template or
@@ -31,18 +31,29 @@ from pydantic import TypeAdapter
 from pydantic import ValidationError
 
 from shibui_runtime.factory import contracts as c
+from shibui_runtime.factory.orchestrator.questions import approve_line
+from shibui_runtime.factory.orchestrator.questions import broke_twice_question
+from shibui_runtime.factory.orchestrator.questions import decision_failed_question
+from shibui_runtime.factory.orchestrator.questions import first_job_question
+from shibui_runtime.factory.orchestrator.questions import invalid_spec_question
+from shibui_runtime.factory.orchestrator.questions import pin_question
+from shibui_runtime.factory.orchestrator.questions import started_twice_question
+from shibui_runtime.factory.orchestrator.questions import user_words
 from shibui_runtime.factory.orchestrator.workspace import PinError
 from shibui_runtime.factory.playbooks import Playbook
 from shibui_runtime.factory.playbooks import RenderedJob
 from shibui_runtime.factory.playbooks import RenderError
 from shibui_runtime.factory.playbooks import Template
-from shibui_runtime.factory.playbooks import Trigger
 from shibui_runtime.factory.playbooks import render_job
 from shibui_runtime.factory.playbooks import validation_errors
+from shibui_runtime.factory.playbooks.render import short
+from shibui_runtime.factory.router.attempt import Attempt
+from shibui_runtime.factory.router.attempt import Call
+from shibui_runtime.factory.router.attempt import Check
+from shibui_runtime.factory.router.attempt import make_attempt
 from shibui_runtime.factory.router.call import MODEL
-from shibui_runtime.factory.router.call import CallResult
 from shibui_runtime.factory.router.decision import Decision
-from shibui_runtime.factory.router.decision import parse_decision
+from shibui_runtime.factory.router.guards import OK
 from shibui_runtime.factory.router.guards import JobFact
 from shibui_runtime.factory.router.guards import Verdict
 from shibui_runtime.factory.router.guards import check_approval
@@ -50,13 +61,11 @@ from shibui_runtime.factory.router.guards import check_limit
 from shibui_runtime.factory.router.guards import check_mr
 from shibui_runtime.factory.router.guards import check_template
 from shibui_runtime.factory.router.guards import mr_verdict
+from shibui_runtime.factory.router.guards import newest_of
 from shibui_runtime.factory.router.input import build_input
 from shibui_runtime.factory.router.input import frame_version
-from shibui_runtime.factory.router.input import prompt
-from shibui_runtime.factory.router.input import shrink
 from shibui_runtime.factory.router.input import stint_jobs
 from shibui_runtime.factory.router.input import with_broken
-from shibui_runtime.factory.store import ACTIVE_JOB_STATES
 from shibui_runtime.factory.store import DecisionRow
 from shibui_runtime.factory.store import Effect
 from shibui_runtime.factory.store import JobRow
@@ -64,7 +73,10 @@ from shibui_runtime.factory.store import MessageRow
 from shibui_runtime.factory.store import ReceivedRow
 from shibui_runtime.factory.store import Store
 from shibui_runtime.factory.store import TaskRow
+from shibui_runtime.factory.store import Trigger
 from shibui_runtime.factory.store import Tx
+from shibui_runtime.factory.store import busy
+from shibui_runtime.factory.store import newest_question
 from shibui_runtime.factory.store.base import scrub
 
 log = logging.getLogger(__name__)
@@ -76,157 +88,11 @@ RETRIED = ('fresh', 'resume')  # R29: the retries a template may declare (playbo
 COMMANDS: TypeAdapter[Any] = TypeAdapter(c.Command)
 RESULTS: TypeAdapter[Any] = TypeAdapter(c.ResultMessage)
 
-Call = Callable[[str, str], Awaitable[CallResult]]  # R32: (prompt, model) -> the call's result
 Pin = Callable[[], Awaitable[str]]  # R39: shibuihq's master, or PinError
 
 
 def utcnow() -> datetime:
     return datetime.now(UTC)
-
-
-def short(value: UUID | str) -> str:
-    """store D2: clients show the first 8 hex digits."""
-    return str(value)[:8]
-
-
-# --- the factory's questions (R7, R13, R17, R21a, R30, R34, R35, R39) ---
-
-
-def started_twice_question(job: JobRow, second_worker: str) -> str:
-    """R13's question."""
-    return (
-        f'Job {short(job.id)} attempt {job.attempt} was started twice, by {job.worker} and {second_worker}, and both '
-        'runs write its session. Once both have ended, reply, or cancel the task. A run that ends without a final '
-        f'message is counted as ended at least {LEASE_HEARTBEATS} × {job.heartbeat_s} s after the last message of '
-        'that attempt (later after an orchestrator restart or outage); `kubectl --context microk8s -n factory get pod '
-        "<worker>` shows whether it still runs (a worker's name is its pod's name, k8s D11)."
-    )
-
-
-def both_ended_question(job: JobRow) -> str:
-    """R17's question."""
-    return f'Both runs of job {short(job.id)} have ended. Reply, or cancel the task.'
-
-
-def first_job_question(playbook: str, error: str) -> str:
-    """R7's question."""
-    return f"The first job of playbook {playbook} couldn't be rendered: {error}."
-
-
-def invalid_spec_question(job: JobRow, error: str) -> str:
-    """R21a's question."""
-    what = f'The {job.template} job' if job.template else 'The job'
-    return f"{what} {short(job.id)} couldn't be published: its stored spec no longer validates: {error}."
-
-
-def pin_question(error: str) -> str:
-    """R39's question."""
-    return f"The workspace rules couldn't be pinned: {error}. Reply to try again, or cancel."
-
-
-def decision_failed_question(error: str) -> str:
-    """R30's question."""
-    return f"The router's decision failed: {error}. Reply, or cancel the task."
-
-
-def broke_twice_question(first: str, second: str) -> str:
-    """R35's question."""
-    return (
-        f"The router's decisions broke the guards twice: 1. {first}. 2. {second}. Reply with what to do, or cancel "
-        'the task.'
-    )
-
-
-def approve_line(job: JobRow) -> str:
-    """R34's last line, written by code: what an approval counts for, whatever the router wrote."""
-    return f'/approve approves {job.template} job {short(job.id)}; /reject rejects it.'
-
-
-def user_words(value: Any) -> str | None:
-    """D23, R34: the newest job's `user_field` value as it stands: a string as it is, a list of strings one per line,
-    anything else as JSON; nothing for an empty value (decided while implementing, orchestrator D26)."""
-    if value is None or value == '' or value == [] or value == {}:
-        return None
-    if isinstance(value, str):
-        return value
-    if isinstance(value, list) and all(isinstance(v, str) for v in value):
-        return '\n'.join(f'- {v}' for v in value)
-    return json.dumps(value, ensure_ascii=False, indent=2)
-
-
-# --- the trigger a job renders with (R33's `render`, playbooks R9, D18) ---
-
-
-def trigger_kind(trigger: Mapping[str, Any], messages: Sequence[MessageRow]) -> Trigger | None:
-    """playbooks R9: the kind of a decision's stored trigger (R8, R9, R15, R16, R19), as a template's `session.on`
-    names it: a message is a `reply`; an approval an `approval` or a `rejection`, by the `approved` of the message it
-    names; a result a `result`; a loss `lost`. None for any other kind, and for an approval whose message isn't among
-    the task's or has no `approved`: a template with `on` then gets a new session."""
-    kind = trigger.get('kind')
-    if kind == 'message':
-        return 'reply'
-    if kind == 'approval':
-        message = next((m for m in messages if str(m.id) == str(trigger.get('message_id'))), None)
-        if message is None or message.approved is None:
-            return None
-        return 'approval' if message.approved else 'rejection'
-    if kind == 'result':
-        return 'result'
-    if kind == 'lost':
-        return 'lost'
-    return None
-
-
-# --- a job's own cost (R17, R18, D30) ---
-
-
-def _newest_total(earlier: Sequence[JobRow], session: UUID | None) -> float | None:
-    """The reported total of the newest of these jobs that reported this session and a total."""
-    if session is None:
-        return None
-    for job in reversed(earlier):
-        if job.reported_session_id == session and job.session_cost_usd is not None:
-            return job.session_cost_usd
-    return None
-
-
-def session_base(jobs: Sequence[JobRow], job: JobRow, *, warn: bool = True) -> float:
-    """R18, D30: what a job's reported total holds of earlier runs, which its own cost leaves out. `jobs` are the
-    task's, in the order they were created (`jobs_of_task`), the job among them.
-
-    A new session's base is 0. A resume or a fork restores the newest upload of its source session S, whoever wrote it,
-    so its base is the reported total of the newest job of the task before it that reported S and a total, whatever its
-    template; a job that reported S without a total (a final message without a cost) is passed over, and its spend
-    counts as the next job's. Failing that, for a row with `resumes_job_id` (R29's resume retry of a fork, which
-    resumes the copy nobody reported), the same for the session that job reported, the fork's own base. Failing that,
-    0, which can only overcount; with a warning, except for R29's resume retry of a new session, whose base is 0 by
-    this rule, and unless `warn` is off. With `warn` off nothing is logged: a caller turns it off when this job's base
-    was computed, and its warning logged, before (the condition is the caller's, at its call)."""
-    session = c.SessionSpec.model_validate(job.spec['session'])
-    if session.mode == 'new':
-        return 0.0
-    position = next((i for i, j in enumerate(jobs) if j.id == job.id), len(jobs))
-    earlier = jobs[:position]
-    base = _newest_total(earlier, session.source_session_id)
-    if base is None and job.resumes_job_id is not None:
-        resumed = next((j for j in jobs if j.id == job.resumes_job_id), None)
-        if resumed is not None:
-            base = _newest_total(earlier, resumed.reported_session_id)
-    if base is not None:
-        return base
-    retry_of_new = job.attempt == 2 and session.mode == 'resume' and job.resumes_job_id is None
-    if warn and not retry_of_new:
-        log.warning(
-            'job %s: no job of its task reported a total for session %s before it; its whole total counts as its own',
-            job.id,
-            session.source_session_id,
-        )
-    return 0.0
-
-
-def own_cost(total: float, base: float) -> float:
-    """R18: a run's own cost, its reported total less its base, at least 0 (a failed upload, D30)."""
-    return max(total - base, 0.0)
 
 
 class Publisher(Protocol):
@@ -254,12 +120,10 @@ class Delivery(Protocol):
 
 @dataclass
 class Effects:
-    """What a unit does after its commit: the jobs it publishes, then its events (R2); and the task whose decision it
-    marked due, taken after the acknowledgement, under the lock (R30)."""
+    """What a unit does after its commit: the jobs it publishes, then its events (R2)."""
 
     jobs: list[c.ClaudeJob] = field(default_factory=list)
     events: list[tuple[BaseModel, str]] = field(default_factory=list)
-    decide: UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -269,17 +133,6 @@ class Pinned:
     commit: str | None
     error: str | None
     held: timedelta
-
-
-@dataclass
-class Attempt:
-    """One router call and the guards' verdict on it (R32, R33)."""
-
-    sent: dict[str, Any]
-    result: CallResult
-    decision: Decision | None
-    verdict: Verdict
-    rendered: RenderedJob | None = None
 
 
 Work = Callable[[Tx, Effects], Awaitable[None]]
@@ -445,8 +298,7 @@ class Orchestrator:
                 await self._decide_safely(task.id)
 
     async def handle(self, queue: str, delivery: Delivery) -> None:
-        """One command or result message, as one unit (R2 to R5); then, still holding the lock, the decision the unit
-        marked due (R30)."""
+        """One command or result message, as one unit (R2 to R5); then the decisions due, as R38 takes them (R30)."""
         async with self.lock:
             adapter = COMMANDS if queue == c.COMMANDS_QUEUE else RESULTS
             try:
@@ -473,8 +325,7 @@ class Orchestrator:
                 await delivery.ack()
             except Exception as e:  # redelivered, then recognised by its ID (R4)
                 log.warning('the acknowledgement failed: %r', e)
-            if effects.decide is not None:
-                await self._decide_safely(effects.decide)
+        await self.take_due()
 
     # --- every message (R4, R6) ---
 
@@ -569,9 +420,7 @@ class Orchestrator:
         )
         return new, message
 
-    async def _mark_due(
-        self, tx: Tx, fx: Effects, task: TaskRow, trigger: dict[str, Any], **task_fields: Any
-    ) -> TaskRow:
+    async def _mark_due(self, tx: Tx, fx: Effects, task: TaskRow, trigger: Trigger, **task_fields: Any) -> TaskRow:
         """R30: the decision due, marked in the change's own transaction; the task `running`, its question cleared;
         with `task_fields`, a new stint's start too (R8, R41)."""
         new = await self._set_task(
@@ -582,10 +431,9 @@ class Orchestrator:
             question=None,
             ended_at=None,
             decision_due_at=self.now(),
-            decision_trigger=trigger,
+            decision_trigger=trigger.model_dump(),  # store R26: as JSON
             **task_fields,
         )
-        fx.decide = task.id
         return new
 
     # --- the playbooks (principle 7: what a workflow needs comes from their front matter) ---
@@ -691,9 +539,7 @@ class Orchestrator:
                 await tx.update_message(prompt_message.id, refused=True)  # R6a
             return 'refused'
         if self._needs_pin(task):
-            if pinned is None:  # the pin's own read saw another task: can't happen under the lock
-                await self._ask(tx, fx, task, pin_question('the pin did not run'))
-                return 'applied'
+            assert pinned is not None  # R39: `_pin_first` pinned for this task, under the same lock
             pinned_task = await self._pin_into(tx, fx, task, pinned)
             if pinned_task is None:
                 return 'applied'
@@ -715,7 +561,7 @@ class Orchestrator:
         try:
             if playbook is None:
                 raise RenderError(f'playbook {task.playbook} is not loaded')
-            rendered = render_job(  # no trigger: the task's first job (playbooks R9)
+            rendered = render_job(
                 playbook, playbook.front.first, task=task, messages=prompt_only, jobs=[], created_at=self.now()
             )
         except RenderError as e:
@@ -739,13 +585,12 @@ class Orchestrator:
                 if job is not None:
                     await tx.update_message(message.id, job_id=job.id)
             return 'applied'
-        busy = any(j.state in ACTIVE_JOB_STATES or j.second_run_going for j in jobs)
-        if task.state not in ('done', 'failed', 'waiting') or busy or task.decision_due_at is not None:
+        if task.state not in ('done', 'failed', 'waiting') or busy(jobs) or task.decision_due_at is not None:
             await tx.update_message(message.id, refused=True)  # R6a
             return 'refused'
         now = self.now()
         await tx.update_message(message.id, taken_at=now)  # store R19
-        trigger = {'kind': 'message', 'received_id': str(command.command_id), 'message_id': str(message.id)}
+        trigger = Trigger(kind='reply', received_id=command.command_id, message_id=message.id)
         stint: dict[str, Any] = {}
         if await self._starts_stint(tx, task):
             stint = {'stint_started_at': now, 'stint_base_cost_usd': task.cost_usd}  # R41, store R24
@@ -757,8 +602,8 @@ class Orchestrator:
         """R8, R41: a reply to a task that is `done` or `failed`, or whose newest question has `at_limit`."""
         if task.state in ('done', 'failed'):
             return True
-        questions = [m for m in await tx.messages_of_task(task.id) if m.kind == 'question']
-        return bool(questions) and questions[-1].at_limit
+        question = newest_question(await tx.messages_of_task(task.id))
+        return question is not None and question.at_limit
 
     async def _approval(self, tx: Tx, fx: Effects, task: TaskRow, command: c.Approval) -> Effect:
         """R9 (D15): an approval or a rejection of a waiting task whose newest question names a job is the trigger of
@@ -766,15 +611,18 @@ class Orchestrator:
         message = await tx.get_message(command.user_message_id)
         if message is None or message.task_id != task.id:
             return 'unknown'
-        jobs = await tx.jobs_of_task(task.id)
-        busy = any(j.state in ACTIVE_JOB_STATES or j.second_run_going for j in jobs)
-        questions = [m for m in await tx.messages_of_task(task.id) if m.kind == 'question']
-        names = questions[-1].approves_job_id if questions else None
-        if task.state != 'waiting' or busy or task.decision_due_at is not None or names is None:
+        busy_now = busy(await tx.jobs_of_task(task.id))
+        question = newest_question(await tx.messages_of_task(task.id))
+        names = question.approves_job_id if question is not None else None
+        if task.state != 'waiting' or busy_now or task.decision_due_at is not None or names is None:
             await tx.update_message(message.id, refused=True)  # R6a
             return 'refused'
         await tx.update_message(message.id, approves_job_id=names, taken_at=self.now())  # store R19
-        trigger = {'kind': 'approval', 'received_id': str(command.command_id), 'message_id': str(message.id)}
+        trigger = Trigger(
+            kind='rejection' if message.approved is False else 'approval',
+            received_id=command.command_id,
+            message_id=message.id,
+        )
         await self._mark_due(tx, fx, task, trigger)
         return 'applied'
 
@@ -786,14 +634,13 @@ class Orchestrator:
             return 'unknown'  # R6
         if message.attempt != job.attempt:
             return 'stale_attempt'  # R11, contracts R14
-        now = self.now()
-        await tx.update_job(job.id, last_message_at=now)  # R14: every message of the current attempt, after the end too
         if isinstance(message, c.JobStarted):
             return await self._started(tx, fx, job, message)
         if isinstance(message, c.JobHeartbeat):
             if job.state != 'running':
                 return 'after_end'  # contracts R12
             assert job.heartbeat_s is not None
+            now = self.now()
             await tx.update_job(job.id, lease_until=self._lease(now, job.heartbeat_s), last_heartbeat_at=now)
             return 'applied'
         return await self._final(tx, fx, job, message)
@@ -823,53 +670,28 @@ class Orchestrator:
                 # R12, D17: the cancel again, which the job's worker, bound since before `started`, takes
                 await self._task_status(tx, fx, task)
             return 'applied'
-        # R13, contracts R15: a second `started` of this attempt
+        # R13, contracts R15: a second `started` of this attempt; an ended task is left as it is (D32)
         log.error('job %s attempt %d was started twice: %s and %s', job.id, job.attempt, job.worker, message.worker)
-        await tx.update_job(job.id, second_worker=message.worker, second_run_ended=False, second_final_at=None)
-        if task.state != 'cancelled':
+        await tx.update_job(job.id, second_worker=message.worker)
+        if task.state in ('running', 'waiting'):
             await self._ask(tx, fx, task, started_twice_question(job, message.worker))  # clears a decision due too
         return 'applied'
 
     async def _final(self, tx: Tx, fx: Effects, job: JobRow, message: c.JobFinished | c.JobFailed) -> Effect:
         task = await tx.get_task(job.task_id)
         assert task is not None
-        cost = message.cost_usd
         if job.state in ('queued', 'running', 'lost'):  # R15, R16 (D5: a lost job's late result is taken)
             return await self._ended(tx, fx, task, job, message)
-        # R17: the job has ended; the second run's final message is the only one that counts
-        if job.second_worker is None or job.second_final_at is not None:
-            return 'after_end'
-        if job.second_run_ended and cost is None:
-            return 'after_end'  # R19b counted the run as ended already, and this message brings nothing
-        now = self.now()
-        fields: dict[str, Any] = {'second_run_ended': True, 'second_final_at': now}
-        own = 0.0
-        if cost is not None:
-            # R17, R18: both runs restored the same transcript, so the second's own cost is against the same base,
-            # computed again; the job keeps the first total it reported. The first run's base warned already when
-            # that run reported a total.
-            base = session_base(await tx.jobs_of_task(task.id), job, warn=job.session_cost_usd is None)
-            own = own_cost(cost, base)
-            fields['cost_usd'] = (job.cost_usd or 0.0) + own
-            if job.session_cost_usd is None:
-                fields['session_cost_usd'] = cost
-        await tx.update_job(job.id, **fields)
-        if own:
-            await tx.update_task(task.id, cost_usd=task.cost_usd + own, updated_at=now)  # R18, store R6
-            task = task.model_copy(update={'cost_usd': task.cost_usd + own, 'updated_at': now})
-        if not job.second_run_ended and task.state == 'waiting':
-            await self._ask(tx, fx, task, both_ended_question(job))
-        return 'applied'
+        return 'after_end'  # R17: the job has ended; its cost goes unrecorded
 
     async def _ended(
         self, tx: Tx, fx: Effects, task: TaskRow, job: JobRow, message: c.JobFinished | c.JobFailed
     ) -> Effect:
-        """R15, R16: the job's end, with its own cost against its session's base (R18, D30); the task's spec from a
+        """R15, R16: the job's end, with its own cost from its stream (R18, D30); the task's spec from a
         `spec_field` unless a newer job of the task gave one already (playbooks D5, R10: the newest value, so a lost
         job's late result never puts back an older spec); a decision due when the job is the task's newest and the task
-        is running, or waiting with no second run going."""
+        is running, or waiting for another reason than this job's second `started` (R13)."""
         now = self.now()
-        cost = message.cost_usd
         if isinstance(message, c.JobFinished):
             state: c.JobState = 'finished'
             fields: dict[str, Any] = {
@@ -886,33 +708,24 @@ class Orchestrator:
                 'failure_detail': message.detail,
                 'reported_session_id': message.session_id,
             }
-        # The task's jobs as this unit found them, read once: the base reads them before the update (R18, D30), and the
-        # rest of the unit reads only their IDs and order, the newer jobs and the second runs, none of which the update
-        # writes. The ended job's own row in it is the one from before its end.
-        before = await tx.jobs_of_task(task.id)
-        own = 0.0
-        if cost is not None:  # R18: the job's own cost against its base; a message without a cost changes neither
-            own = own_cost(cost, session_base(before, job))
-            fields |= {'session_cost_usd': cost, 'cost_usd': own}
+        if message.cost_usd is not None:
+            fields['session_cost_usd'] = message.cost_usd  # R18: the session's running total
+        if message.own_cost_usd is not None:  # R18: an older worker's message without it records no cost
+            fields['cost_usd'] = message.own_cost_usd
+        jobs = await tx.jobs_of_task(task.id)  # read for their order and the newer jobs, which the update doesn't write
         await tx.update_job(job.id, state=state, ended_at=now, artifact_keys=list(message.artifact_keys), **fields)
         await self._job_status(tx, fx, job, state)
-        newest = before[-1].id == job.id
-        changes: dict[str, Any] = {}
-        if own:
-            changes['cost_usd'] = task.cost_usd + own  # R18; a cost alone is a change too (store R6's "last changed")
+        newest = jobs[-1].id == job.id
+        task = await self._add_cost(tx, task, message.own_cost_usd)  # R18; a cost alone is a change too (store R6)
         template = self._template(task, job)
-        newer = before[[j.id for j in before].index(job.id) + 1 :]
+        newer = jobs[[j.id for j in jobs].index(job.id) + 1 :]
         if isinstance(message, c.JobFinished) and template is not None and not self._gave_spec(task, newer):
             spec = template.spec_of(message.result)
             if spec is not None:
-                changes['spec'] = spec  # R15, playbooks R10
-        if changes:
-            await tx.update_task(task.id, updated_at=now, **changes)
-            task = task.model_copy(update=scrub({**changes, 'updated_at': now}))  # store R12a: the text as written
-        second_going = any(j.second_run_going for j in before)
-        if newest and (task.state == 'running' or (task.state == 'waiting' and not second_going)):
-            trigger = {'kind': 'result', 'received_id': str(message.message_id), 'job_id': str(job.id)}
-            await self._mark_due(tx, fx, task, trigger | {'attempt': job.attempt})
+                task = await self._set_task(tx, fx, task, spec=spec)  # R15, playbooks R10
+        if newest and (task.state == 'running' or (task.state == 'waiting' and job.second_worker is None)):
+            trigger = Trigger(kind='result', received_id=message.message_id, job_id=job.id, attempt=job.attempt)
+            await self._mark_due(tx, fx, task, trigger)
         return 'applied'
 
     def _gave_spec(self, task: TaskRow, jobs: Sequence[JobRow]) -> bool:
@@ -923,7 +736,7 @@ class Orchestrator:
                 return True
         return False
 
-    # --- the sweep and the fresh lease (R19 to R19b, R29, D8) ---
+    # --- the sweep and the fresh lease (R19, R19a, R29, D8) ---
 
     async def _sweep(self, tx: Tx, fx: Effects) -> None:
         now = self.now()
@@ -940,16 +753,8 @@ class Orchestrator:
             if job.attempt == 1 and retry in RETRIED:
                 await self._retry(tx, fx, job, retry)
             else:
-                trigger = {'kind': 'lost', 'job_id': str(job.id), 'attempt': job.attempt}
+                trigger = Trigger(kind='lost', job_id=job.id, attempt=job.attempt)
                 await self._mark_due(tx, fx, task, trigger)  # taken after the sweep (R38)
-        for job in await tx.silent_second_runs(now):  # R19b
-            log.warning('job %s: its second run sent nothing for 5 heartbeats, counted as ended', job.id)
-            await tx.update_job(job.id, second_run_ended=True)
-            task = await tx.get_task(job.task_id)
-            assert task is not None
-            if task.state == 'waiting':
-                await self._ask(tx, fx, task, both_ended_question(job))
-        fx.decide = None  # the sweep's decisions due follow it, each on its own (R38)
 
     async def _retry(self, tx: Tx, fx: Effects, job: JobRow, mode: str) -> None:
         """R29: attempt 2 of the same job, a new session (`fresh`) or a resume of the session attempt 1 wrote to."""
@@ -973,10 +778,7 @@ class Orchestrator:
             'lease_until': None,
             'last_heartbeat_at': None,
             'worker': None,
-            'last_message_at': None,
             'second_worker': None,
-            'second_run_ended': False,
-            'second_final_at': None,
         }
         await tx.update_job(job.id, **retried)
         log.warning('job %s retried as attempt 2 (%s)', job.id, mode)
@@ -984,26 +786,20 @@ class Orchestrator:
         fx.jobs.append(spec)
 
     async def _fresh_lease(self, tx: Tx) -> None:
-        """D8, R1, R19a: every running job's lease from now; R19b: the clock of every ended job whose second run
-        counts as going starts now too, since no message could arrive meanwhile."""
+        """D8, R1, R19a: every running job's lease from now."""
         now = self.now()
         for job in await tx.running_jobs():
             assert job.heartbeat_s is not None
-            await tx.update_job(job.id, lease_until=self._lease(now, job.heartbeat_s), last_message_at=now)
-        for job in await tx.ended_second_runs():
-            await tx.update_job(job.id, last_message_at=now)
+            await tx.update_job(job.id, lease_until=self._lease(now, job.heartbeat_s))
 
     async def _extend(self, tx: Tx, held: timedelta) -> None:
         """D13, R30, R39: a decision or a pin held the lock, and no heartbeat could be taken meanwhile: every running
-        job's lease, and R19b's clock of every ended job whose second run counts as going, move by that time."""
+        job's lease moves by that time."""
         if held <= timedelta(0):
             return
         for job in await tx.running_jobs():
             if job.lease_until is not None:
                 await tx.update_job(job.id, lease_until=job.lease_until + held)
-        for job in await tx.ended_second_runs():
-            if job.last_message_at is not None:
-                await tx.update_job(job.id, last_message_at=job.last_message_at + held)
 
     # --- a decision, step by step (R30 to R35, R38) ---
 
@@ -1038,10 +834,10 @@ class Orchestrator:
 
     @staticmethod
     def _still_due(task: TaskRow | None, jobs: Sequence[JobRow]) -> bool:
-        """R38: still `running` with its decision due, no job queued or running and no second run going."""
+        """R38: still `running` with its decision due, and no job queued or running."""
         if task is None or task.state != 'running' or task.decision_due_at is None:
             return False
-        return not any(j.state in ACTIVE_JOB_STATES or j.second_run_going for j in jobs)
+        return not busy(jobs)
 
     async def _decide(self, task_id: UUID, started: datetime) -> None:
         async with self.store.transaction() as tx:
@@ -1056,83 +852,73 @@ class Orchestrator:
         playbook = self.playbooks.get(task.playbook)
         if playbook is None:
             raise LookupError(f'playbook {task.playbook} is not loaded')
-        trigger = dict(task.decision_trigger or {})
-        kind = trigger_kind(trigger, messages)  # R33's `render`: the job renders with it (playbooks R9)
+        trigger = task.decision_trigger
+        assert trigger is not None  # R30: marked with the decision due
         mr = mr_verdict(playbook, jobs, self.linear_keys, task.linear_issue)  # R36: the task's own issue, linear R42
         full = build_input(
             playbook, task=task, jobs=jobs, messages=messages, decisions=decisions, trigger=trigger, mr_guard=mr
         )
-        first = await self._attempt(playbook, task, jobs, messages, full, mr, spent=task.cost_usd, trigger=kind)
+        guards = self._guards(playbook, task, jobs, messages, mr, task.cost_usd)
+        first = await make_attempt(full, self.call, MODEL, guards)
         if first.verdict.ok:
             await self._carry_out(task_id, playbook, trigger, first, 1, started)
             return
         await self._record_broken(task_id, playbook, trigger, first)  # R26: in a transaction of its own
         spent = task.cost_usd + (first.result.cost_usd or 0.0)
         second_full = with_broken(full, first.result.output, first.result.failure, first.verdict.text)
-        second = await self._attempt(playbook, task, jobs, messages, second_full, mr, spent=spent, trigger=kind)
+        guards = self._guards(playbook, task, jobs, messages, mr, spent)
+        second = await make_attempt(second_full, self.call, MODEL, guards)
         if second.verdict.ok:
             await self._carry_out(task_id, playbook, trigger, second, 2, started)
             return
         await self._broke_twice(task_id, playbook, trigger, first, second, started)
 
-    async def _attempt(
+    def _guards(
         self,
         playbook: Playbook,
         task: TaskRow,
         jobs: list[JobRow],
         messages: list[MessageRow],
-        full: dict[str, Any],
         mr: Mapping[str, Any] | None,
-        *,
         spent: float,
-        trigger: Trigger | None,
-    ) -> Attempt:
-        """R31's cap, R32's call, R33's guards in order; the first that fails is the verdict. Guard 3 counts the stint's
-        jobs and cost (R41); a job renders with every job of the task, and with the kind of the decision's trigger
-        (R33's `render`, playbooks R9)."""
-        sent, too_long = shrink(full)
-        if too_long is not None:
-            result = CallResult(None, too_long, None, 0.0)
-        else:
-            result = await self.call(prompt(sent), MODEL)
-        if result.failure is not None:
-            return Attempt(sent, result, None, Verdict('call', result.failure))
-        decision, problem = parse_decision(result.output)
-        if decision is None:
-            return Attempt(sent, result, None, Verdict('call', problem or 'the decision does not validate'))
-        spent += result.cost_usd or 0.0
-        verdict = check_template(decision, playbook, [JobFact.of(j) for j in jobs])
-        if verdict.ok:
-            stint = stint_jobs(jobs, task.stint_started_at)
-            verdict = check_limit(decision, playbook, stint, spent - task.stint_base_cost_usd)
-        if verdict.ok:
-            verdict = check_approval(decision, playbook, jobs, messages)
-        rendered = None
-        if verdict.ok and decision.action == 'start_job':
+    ) -> list[Check]:
+        """R33's guards 2 to 6, in order, for `make_attempt`. `spent` is the task's cost before the call, which the
+        call's own adds to: guard 3 counts the stint's jobs and cost (R41), and a job renders with every job of the
+        task and its budget from that cost (R33's `render`, R37)."""
+        facts = [JobFact.of(j) for j in jobs]
+        stint = stint_jobs(jobs, task.stint_started_at)
+
+        def render(decision: Decision, cost: float) -> Verdict | RenderedJob:
+            if decision.action != 'start_job':
+                return OK
             try:
-                rendered = render_job(
+                return render_job(
                     playbook,
                     decision.template or '',
-                    task=task.model_copy(update={'cost_usd': spent}),
+                    task=task.model_copy(update={'cost_usd': spent + cost}),
                     messages=messages,
                     jobs=jobs,
                     created_at=self.now(),
                     params=decision.params,
                     source_job=decision.source_job,
                     notes=decision.notes,
-                    trigger=trigger,
                 )
             except RenderError as e:
-                verdict = Verdict('render', str(e))
-        if verdict.ok:
-            verdict = check_mr(decision, mr)
-        return Attempt(sent, result, decision, verdict, rendered if verdict.ok else None)
+                return Verdict('render', str(e))
+
+        return [
+            lambda decision, cost: check_template(decision, playbook, facts),
+            lambda decision, cost: check_limit(decision, playbook, stint, spent + cost - task.stint_base_cost_usd),
+            lambda decision, cost: check_approval(decision, playbook, jobs, messages),
+            render,
+            lambda decision, cost: check_mr(decision, mr),
+        ]
 
     def _decision_row(
         self,
         task_id: UUID,
         playbook: Playbook,
-        trigger: dict[str, Any],
+        trigger: Trigger,
         attempt: Attempt,
         call: int,
         *,
@@ -1170,16 +956,15 @@ class Orchestrator:
         )
 
     async def _add_cost(self, tx: Tx, task: TaskRow, cost: float | None) -> TaskRow:
-        """R18: the router call's cost is the task's too, added when the call ends."""
+        """R18: a cost added to the task's: a job's own cost with its final message, a router call's when the call
+        ends."""
         if not cost:
             return task
         now = self.now()
         await tx.update_task(task.id, cost_usd=task.cost_usd + cost, updated_at=now)
         return task.model_copy(update={'cost_usd': task.cost_usd + cost, 'updated_at': now})
 
-    async def _record_broken(
-        self, task_id: UUID, playbook: Playbook, trigger: dict[str, Any], attempt: Attempt
-    ) -> None:
+    async def _record_broken(self, task_id: UUID, playbook: Playbook, trigger: Trigger, attempt: Attempt) -> None:
         async with self.store.transaction() as tx:
             task = await tx.get_task(task_id)
             assert task is not None
@@ -1188,7 +973,7 @@ class Orchestrator:
         log.warning('task %s: the decision broke a guard: %s', short(task_id), attempt.verdict.text)
 
     async def _carry_out(
-        self, task_id: UUID, playbook: Playbook, trigger: dict[str, Any], attempt: Attempt, call: int, started: datetime
+        self, task_id: UUID, playbook: Playbook, trigger: Trigger, attempt: Attempt, call: int, started: datetime
     ) -> None:
         """R34: an `ok` decision, applied in one transaction with its record; the decision due cleared; the leases
         extended by the time the decision held the lock (D13, R30)."""
@@ -1206,8 +991,8 @@ class Orchestrator:
                 assert attempt.rendered is not None
                 task, job = await self._start_rendered(tx, fx, task, attempt.rendered, **cleared)
                 job_id = job.id
-                if trigger.get('kind') in ('message', 'approval') and trigger.get('message_id'):
-                    await tx.update_message(UUID(trigger['message_id']), job_id=job.id)  # store R8
+                if trigger.message_id is not None:  # R34: a reply, an approval or a rejection records the job
+                    await tx.update_message(trigger.message_id, job_id=job.id)  # store R8
             elif decision.action == 'ask_user':
                 jobs = await tx.jobs_of_task(task_id)
                 text, approves = self._question(decision, jobs, task)
@@ -1243,7 +1028,7 @@ class Orchestrator:
         self,
         task_id: UUID,
         playbook: Playbook,
-        trigger: dict[str, Any],
+        trigger: Trigger,
         first: Attempt,
         second: Attempt,
         started: datetime,
@@ -1260,7 +1045,7 @@ class Orchestrator:
             approves = None
             if second.verdict.guard == 'approval' and second.verdict.approval_after:
                 jobs = await tx.jobs_of_task(task_id)
-                newest = next((j for j in reversed(jobs) if j.template == second.verdict.approval_after), None)
+                newest = newest_of(jobs, second.verdict.approval_after)
                 if newest is not None and newest.state == 'finished':
                     text = f'{text}\n\n{approve_line(newest)}'
                     approves = newest.id

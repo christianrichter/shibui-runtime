@@ -27,6 +27,7 @@ from shibui_runtime.factory.store.base import DecisionRow
 from shibui_runtime.factory.store.base import JobRow
 from shibui_runtime.factory.store.base import MessageRow
 from shibui_runtime.factory.store.base import TaskRow
+from shibui_runtime.factory.store.base import Trigger
 
 FRAME_PATH = Path(__file__).with_name('prompt.md')
 INPUT_CAP = 100_000  # R31, D23
@@ -63,11 +64,10 @@ def _time(value: datetime | None) -> str | None:
 
 
 def _session(template: Template) -> str:
-    """R31, D27: a template's session mode; a resume names its `on` (`resume (plan) on reply`, playbooks R3)."""
+    """R31, D27: a template's session mode (`resume (plan)`, playbooks R3)."""
     mode = template.front.session
     if isinstance(mode, Resume):
-        resumed = f'resume ({", ".join(mode.resume)})'
-        return f'{resumed} on {", ".join(mode.on)}' if mode.on is not None else resumed
+        return f'resume ({", ".join(mode.resume)})'
     if isinstance(mode, Fork):
         return 'fork'
     return 'new'
@@ -191,24 +191,23 @@ def _decision(row: DecisionRow, jobs: Sequence[JobRow], messages: Sequence[Messa
     }
 
 
-def trigger_part(trigger: Mapping[str, Any], jobs: Sequence[JobRow], messages: Sequence[MessageRow]) -> dict[str, Any]:
+def trigger_part(trigger: Trigger, jobs: Sequence[JobRow], messages: Sequence[MessageRow]) -> dict[str, Any]:
     """R31's trigger, from the stored one (store R18): a result names its job (its result is the history's newest)
     and its failure; a reply, an approval or a rejection carries its text; a loss names its job and attempt."""
-    kind = trigger.get('kind')
-    if kind in ('result', 'lost'):
-        job = next((j for j in jobs if str(j.id) == str(trigger.get('job_id'))), None)
+    if trigger.kind in ('result', 'lost'):
+        job = next((j for j in jobs if j.id == trigger.job_id), None)
         part: dict[str, Any] = {
-            'kind': 'lost' if kind == 'lost' else (job.state if job else 'result'),
-            'job_id': str(trigger.get('job_id')),
+            'kind': 'lost' if trigger.kind == 'lost' else (job.state if job else 'result'),
+            'job_id': str(trigger.job_id),
             'template': job.template if job else None,
-            'attempt': trigger.get('attempt'),
+            'attempt': trigger.attempt,
         }
         if job is not None and job.state == 'failed':
             part |= {'failure_reason': job.failure_reason, 'failure_detail': job.failure_detail}
         return part
-    message = next((m for m in messages if str(m.id) == str(trigger.get('message_id'))), None)
+    message = next((m for m in messages if m.id == trigger.message_id), None)
     if message is None:
-        return {'kind': str(kind), 'message_id': str(trigger.get('message_id'))}
+        return {'kind': trigger.kind, 'message_id': str(trigger.message_id)}
     if message.kind == 'approval':
         return {
             'kind': 'approval' if message.approved else 'rejection',
@@ -225,7 +224,7 @@ def build_input(
     jobs: Sequence[JobRow],
     messages: Sequence[MessageRow],
     decisions: Sequence[DecisionRow],
-    trigger: Mapping[str, Any],
+    trigger: Trigger,
     mr_guard: Mapping[str, Any] | None,
 ) -> dict[str, Any]:
     """R31, before the cap. The messages a job sees: a refused one changed nothing (playbooks D16); the task's first

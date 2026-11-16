@@ -73,39 +73,45 @@ What was built when, by the day each spec recorded; a part's MR can have merged 
 spec's status now is its row in [specs/README.md](specs/README.md).
 
 - **[contracts](specs/contracts.md):** Nov 1 2026 (!60) and Nov 2 (!62, !65); D7 to D9 Nov 3 (!70); D10 Nov 4 (!77);
-  D11, D12, R4a and R5a Nov 5 (!83).
+  D11, D12, R4a and R5a Nov 5 (!83); D14 (a final message's own cost) Nov 16 (GAM-292).
 - **[worker](specs/worker.md):** M1 Nov 2 2026; M3's part (D20 to D23, R30 to R32 and the entries marked "M3") Nov 3;
   D24 (`local_state/` in every clone, R9) and D25 Nov 5; D26 Nov 6; M5's worker as a Job (R24's k8s sentence, k8s R4)
-  Nov 11 (!108).
+  Nov 11 (!108); R19's own cost from the stream Nov 16 (GAM-292).
 - **[store](specs/store.md):** migration 0001 Nov 2 2026 (!66); 0002 Nov 3 (!70: D7, R17 to R20); 0003 Nov 4 (!74:
   D8); 0004 Nov 6 (R21); 0005 Nov 7 (R22); M5's password (D9, R23, A8) Nov 10 (!104); the backends' bases, R25 to
   R27 (D11 to D13), and 0003's tests removed by R3a (D14, A5) Nov 15 (GAM-287); 0007 (R28, A10: the Linear record's
-  `sending` dropped) Nov 16 (GAM-291).
+  `sending` dropped) Nov 16 (GAM-291); 0008 (D15, R29, A11: one typed trigger, the second runs' columns dropped; D6
+  removed) Nov 16 (GAM-292).
 - **[api](specs/api.md):** Nov 2 2026 (!66; I1 to I4 run with !67); M3's part (D14, D15, R23 and what is marked "M3")
   Nov 3 (!71); R20's and D2's additions Nov 5; M4's `linear_issue` and `source` `linear` (what is marked "M4", linear
   R40) Nov 6; the Linear adapter's port 8010 in R22 and I3 (linear R45), with the service, Nov 8 (!93); M5's token
   (D16, D17, R24, A9) Nov 10 (!104, !105); O1 answered for a vanished client host, R18's sentence on it and D18
   (proposed) Nov 11 (!115); R8's read-only snapshot (store R27) Nov 15 (GAM-287); the writes repeated with a
-  client-chosen `request_id` (D19, R25, A10) Nov 16 (GAM-291).
+  client-chosen `request_id` (D19, R25, A10) Nov 16 (GAM-291); no second run in R9's and R10's checks and R8's job
+  view Nov 16 (GAM-292).
 - **[orchestrator](specs/orchestrator.md):** M2's part Nov 2 2026; M3's (D12 on, R24 on, R7 to R10 and R19, and M3's
   parts of R1 (the playbooks, the env file, the workspace rules, the Linear keys, the router's timeout, the decisions
   due), R12 (a cancelled task's status repeated), R13 (a decision due cleared), R15 and R16 (the task's spec, the
   decision due) and R23 (`tini`, the env file, its variables)) Nov 3; D30, D31 and a job rendered with its decision's
   trigger (R33) Nov 4; R1's additions Nov 5, and the hand run that showed plan's resume after a reply (task 85a45370,
   under playbooks); the task's own issue in D16 and R36 (linear R42) Nov 6; M5's `DATABASE_URL` with Postgres's
-  password Nov 10 (!104).
+  password Nov 10 (!104); GAM-292 Nov 16: one typed trigger (R30), one attempt function (R31 to R33), a job's own cost
+  from its stream (D30, R18; D30's base and R17's second run removed), no second-run tracking (R13 to R17, R19b
+  removed), a message's decision taken as R38 takes every decision due (D13, R30, R38), R33.5 without the trigger.
 - **[starter](specs/starter.md):** Nov 2 2026 (!66; R11's Docker CLI, I1 to I4 and O1 with !67); D7 and R9a Nov 5; M5's
   k8s backend and the rules both backends share (D8, D9, R12 to R18, A6) Nov 11 (!107), and I5 on x500 (k8s I7) Nov 11;
   the Compose backend removed (R18, O1, I1 to I4 stubs; k8s D30) Nov 15 (GAM-294).
 - **[clients](specs/clients.md):** M2 Nov 2 2026; M3's part (D9, D10, R12 and the entries marked "M3") Nov 3; the
   TUI's shutdown (D12) and the replay cut (R12, orchestrator D31) Nov 4; M4's line in `srt show` Nov 6; the TUI's
   detail pane as Markdown with rules (R5, D13) Nov 8; M5's token (D14, R13, A7) Nov 10 (!104), and I5 on x500 (k8s I2,
-  I8) Nov 11.
+  I8) Nov 11; `srt replay` through the orchestrator's attempt (R12) and `srt show`'s second worker (R2) Nov 16
+  (GAM-292).
 - **[playbooks](specs/playbooks.md):** M3 Nov 3 2026; D18 to D27 Nov 4; D28 to D30 Nov 5; D31 to D34 Nov 6; D35 to
   D37 (the review loop's prose stop, test gaps) Nov 10; D45 to D51 (GAM-290: the code nothing used, one home per
   rule and the tests by property, the workspace file's rules, drafts by title on both forges, the final checks in the
   foreground, review's narrow deny list and the approved plan in its prompt; the prose's rules in order, the evidence
-  of D1 to D44 moved here) Nov 16. Plan's
+  of D1 to D44 moved here) Nov 16; D18 rewritten (plan resumes its own newest session on every decision; R3's and
+  R5's `on`, R9's mapping removed) Nov 16 (GAM-292). Plan's
   resume after a reply (D18) was shown in a hand run, task 85a45370 (Nov 5): plan a978cd19, started by Christian's
   reply 35d50143 (a change to plan 1), resumed plan 172e4f11's session 591cc86a and returned the whole plan revised in
   3 turns and $0.38 (its own cost), against plan 1's 41 turns and $1.36; the session's `total_cost_usd` went from
@@ -292,6 +298,12 @@ rule; the integration runs' own results are in the next section.
   implement 1's total. The undercount after a killed run was found in task 80ce1032 (!74), where a background
   command's notice started another turn after the result; why Claude Code leaves a killed run's total out was not
   checked. No job of the record had been started twice.
+- **orchestrator D30** (Nov 15 2026, GAM-292): the own cost from the stream. I21 (Nov 4) and the check of Nov 15, over
+  252 of x500's `stream.jsonl` artifacts and the cases checked by hand, showed each run's `result` events'
+  `model_usage_since_last_result` `costUSD` to be the run's own cost; a run with two `result` events (a background
+  command that ended after the turn, session bcb84eaa) reported $0.00054662 and $0.00058532 since the last one, which
+  add up to its second event's `total_cost_usd`, $0.00113194, while that event's `modelUsage` is cumulative. The
+  worker's tests take both events as fixtures (worker A3).
 - **orchestrator D31** (Nov 4 2026, !75): task 9605a937's largest input, 91,322 characters against the cap of 100,000,
   held its 13,738-character prompt whole and the 18,072-character spec shape wrote from it.
 - **orchestrator D32** (GAM-264, Nov 10 and 13 2026): task 1da9f90d reached its review limit on Nov 10 with one

@@ -84,7 +84,7 @@ publishes jobs and status events.
   retried once, if its template allows it ("Acknowledgements and leases"); a cancel ends the task; a reply to a task
   whose workspace pin failed pins again and, pinned, starts the first job
   ([specs/orchestrator.md](specs/orchestrator.md) R8, D29). When something underneath fails, the factory asks Christian itself, without the router
-  ([specs/orchestrator.md](specs/orchestrator.md) R7, R13, R17, R19b, R21a, R30, R35, R39).
+  ([specs/orchestrator.md](specs/orchestrator.md) R7, R13, R21a, R30, R35, R39).
 - **Everything else goes through the router** (below).
 - It acknowledges a message only after its state change is committed. A message delivered twice is recognised by its ID
   and ignored.

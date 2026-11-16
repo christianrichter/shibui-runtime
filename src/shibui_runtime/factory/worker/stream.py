@@ -195,6 +195,7 @@ class StreamState:
     init_session_id: UUID | None = None
     session_mismatch: str | None = None  # R17: set when the init event carries an unexpected ID
     result: dict[str, Any] | None = None  # the last `result` event
+    own_cost_usd: float | None = None  # R19: the run's own cost, none until a `result` event carries it
     warnings: list[str] = field(default_factory=list)
 
 
@@ -259,6 +260,19 @@ class StreamParser:
         elif kind == 'result':
             log.info('result: subtype=%s is_error=%s', event.get('subtype'), event.get('is_error'))
             self.state.result = event
+            self._add_own_cost(event.get('model_usage_since_last_result'))
+
+    def _add_own_cost(self, usage: Any) -> None:
+        """R19: each model's `costUSD` since the last `result` event, added to the run's own cost; a `result` event
+        without the field adds nothing."""
+        if not isinstance(usage, dict):
+            return
+        costs = [
+            float(model['costUSD'])
+            for model in usage.values()
+            if isinstance(model, dict) and isinstance(model.get('costUSD'), int | float) and model['costUSD'] >= 0
+        ]
+        self.state.own_cost_usd = (self.state.own_cost_usd or 0.0) + sum(costs)
 
     def _init(self, event: dict[str, Any]) -> None:
         if self.state.init_session_id is not None or self.state.session_mismatch is not None:

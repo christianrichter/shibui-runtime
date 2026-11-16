@@ -542,7 +542,6 @@ def job_view(template: str, state: str = 'finished', result: dict[str, Any] | No
         'artifact_keys': [],
         'warnings': [],
         'second_worker': None,
-        'second_run_ended': False,
     }
     values.update(fields)
     return values

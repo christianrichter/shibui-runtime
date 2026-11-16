@@ -85,7 +85,6 @@ def job(state: str = 'running', **fields: Any) -> dict[str, Any]:
         'artifact_keys': [],
         'warnings': [],
         'second_worker': None,
-        'second_run_ended': False,
     }
     values.update(fields)
     return values

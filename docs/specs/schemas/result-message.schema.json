@@ -45,6 +45,20 @@
           "title": "Message Id",
           "type": "string"
         },
+        "own_cost_usd": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "This run's own cost: the `costUSD` of every model in each `result` event's `model_usage_since_last_result`, summed over the run; none when no `result` event carried that field.",
+          "title": "Own Cost Usd"
+        },
         "reason": {
           "enum": [
             "setup",
@@ -158,6 +172,20 @@
           "minimum": 0,
           "title": "Num Turns",
           "type": "integer"
+        },
+        "own_cost_usd": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "This run's own cost: the `costUSD` of every model in each `result` event's `model_usage_since_last_result`, summed over the run; none when no `result` event carried that field.",
+          "title": "Own Cost Usd"
         },
         "result": {
           "additionalProperties": true,

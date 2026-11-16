@@ -124,8 +124,8 @@ Who runs what:
 
 | Template | Model, effort | Session | Tools |
 |---|---|---|---|
-| shape | Opus, high | resumes itself on every trigger | read-only; no tokens |
-| plan | Opus, xhigh | new; resumes on a reply | read-only; no tokens |
+| shape | Opus, high | resumes the last shape's | read-only; no tokens |
+| plan | Opus, xhigh | resumes the last plan's | read-only; no tokens |
 | implement | Opus, xhigh | resumes plan's | full: edit, commit, push, MR |
 | review | Opus, high | always new (independent eyes) | Bash, read and the review skill; no tokens |
 | fix | Opus, xhigh | resumes implement's, then the last fix's | full |

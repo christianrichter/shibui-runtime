@@ -4,7 +4,8 @@
   [linear](linear.md) R41, R43, R44); GAM-247 (the review loop's prose stop and test gaps, D35 to D37); GAM-253
   (build the least that meets the spec, D38 to D41); GAM-264 (the limits per stint, D42); GAM-270 (the repo's MCP
   servers in every job, D43); GAM-277 (a plan's questions in its summary, D44); GAM-290 (one home per rule and a
-  property per test, drafts by title, review's narrow deny list and the approved plan, D45 to D51).
+  property per test, drafts by title, review's narrow deny list and the approved plan, D45 to D51); GAM-292 (plan
+  resumes its own newest session on every decision, D18).
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `playbooks/<name>/` (the playbooks, built into the image), `src/shibui_runtime/factory/playbooks/` (loading,
   checking and rendering them; used by the orchestrator, the API and `srt replay`),
@@ -32,8 +33,7 @@ The orchestrator's code knows none of them.
 - **D3** A template declares its session mode: `new`; `resume` of the newest job of named templates that reported a
   session, or `new` when there is none yet; `fork` of an ended job (`finished` or `failed`) the router names. The router
   can't change a template's mode or tools (DESIGN.md "Guards") (proposed with this spec; Christian, Nov 3 2026). A
-  `resume` may name the triggers it resumes on (`on`); on any other trigger its job gets a new session, which code
-  decides from the kind of the decision's trigger, not the router (D18; Christian, Nov 4 2026).
+  `resume` resumes on every decision (D18).
 - **D4** A template declares its retry of a lost job: `none`, `fresh` (a new session) or `resume` (the session the
   lost attempt wrote to). A killed container has usually uploaded nothing, so a `resume` retry then fails with
   `session_restore` and goes to the router (proposed with this spec; Christian, Nov 3 2026).
@@ -97,33 +97,23 @@ The orchestrator's code knows none of them.
   so is a file in the folder that is neither `playbook.md` nor a template's prompt or result schema, a template named
   twice in `templates`, and a `per_template` limit that isn't positive (taken while implementing, by the implementing
   session, Nov 3 2026).
-- **D18** plan resumes its own session when a reply starts it (Christian, Nov 4 2026): a plan in a new session after a
-  one-line reply read the repo again, while a resumed job costs little (HISTORY.md).
-  - A template's `resume` may name the triggers it resumes on, `on` (R3); on any other trigger, or none, its job gets a
-    new session. Without `on`, a resume resumes on every trigger: shape, implement, fix, question's `answer` and job's
-    `job`. plan's is `{resume: [plan], on: [reply]}`.
-  - A plan job the router starts because of a reply resumes the session of the newest plan job that reported one. A
-    reply is a message of kind `reply` (`srt reply`, or plain text in the TUI), never `/approve` or `/reject`: an
-    answer to plan's questions, a reply to the approval's question that asks for changes, or a reply to the router's
-    question about a failed plan job.
-  - Every other start of plan gets a new session: the first plan (after the shape's approval, or after a reply while
-    no plan job has reported a session), a rejection of a plan, a decision after a job's result (a `research` a reply
-    led to included) or after a loss, and [orchestrator](orchestrator.md) R29's `fresh` retry of a lost plan.
-  - The router still can't choose a session mode (D3, DESIGN.md "Guards"): code decides from the kind of the
-    decision's trigger, a generic fact (R9's mapping), and no code names a playbook or a template (DESIGN.md
-    principle 7).
-  - The chain: a resumed job writes to the session it resumes, so after a second reply plan 3 resumes plan 2's
-    session, which holds plan 1. After a rejection the next plan starts a new session, and later replies resume that
-    one. implement resumes the newest plan's session. Accepted, with no rule of its own: when every plan job
-    after a rejected plan failed without reporting a session (a setup failure, or lost twice), a reply resumes the
-    rejected plan's session, the newest plan that reported one.
-  - The resumed prompt (R17) opens with Christian's newest reply and asks for the whole plan again, not a diff, since
-    the approval's question shows `summary`; when the job whose session it resumes failed, it says so and asks it to
-    finish the plan. It ends with the spec and the plan being revised, for a session that doesn't hold them: a lost
-    resumed plan's retry (`fresh`, unchanged) runs that rendered prompt in a new session.
-  - PyYAML reads YAML 1.1, in which an unquoted `on` is the boolean `true`, so `{resume: [plan], on: [reply]}` would
-    load with the key `True` and be refused. The front matter is read with YAML 1.2's booleans only, `true` and
-    `false`, so `on`, `off`, `yes` and `no` stay strings (found by the planning session, Nov 4 2026).
+- **D18** plan resumes the newest plan session a job reported, on every decision, as shape, implement and fix resume
+  theirs: `session: {resume: [plan]}` (Christian, Nov 15 2026; it replaces Nov 4's rule, under which plan resumed
+  only when a reply started it, through a resume's `on` and the kind of the decision's trigger). Why: of the 47
+  approvals since Nov 11 2026 none was a rejection, and every second plan came after a reply, so the rule's other
+  case didn't occur; a resumed plan costs little, while a new one reads the repo again.
+  - The cost: a rejected plan is revised in its own session, and a plan after a `research` or an `ask` job resumes
+    too. The first plan, and a plan while no plan job has reported a session (a setup failure, or lost twice), gets a
+    new session (R9); [orchestrator](orchestrator.md) R29's `fresh` retry of a lost plan does too.
+  - The router still can't choose a session mode (D3, DESIGN.md "Guards"), and no code names a playbook or a template
+    (DESIGN.md principle 7).
+  - The chain: a resumed job writes to the session it resumes, so plan 3 resumes plan 2's session, which holds plan 1.
+    implement resumes the newest plan's session.
+  - The resumed prompt (R17) opens with Christian's newest answer, a `reply`'s or an `approval`'s text (a rejection's
+    included), and asks for the whole plan again, not a diff, since the approval's question shows `summary`; when the
+    job whose session it resumes failed, it says so and asks it to finish the plan. It ends with the spec and the plan
+    being revised, for a session that doesn't hold them: a lost resumed plan's retry (`fresh`, unchanged) runs that
+    rendered prompt in a new session.
 - **D19** implement and fix don't wait for the branch's pipeline, and the report reads it once (Christian, Nov 4
   2026): a job's own wait for the pipeline can run until Claude Code's Bash limit (HISTORY.md).
   - After the push, implement and fix don't wait for or poll the branch's pipeline, whatever the repo's CLAUDE.md says
@@ -646,13 +636,10 @@ The orchestrator's code knows none of them.
   - `approvals`: a list of `{before: <template>, after: <template>}`: a job of `before` needs Christian's approval of
     the task's newest job of `after`, which must have finished ([orchestrator](orchestrator.md) R9, R33);
   - `task_template`: `true` when a task of this playbook carries a job template (R4), default `false`.
-- **R3** `<template>.md`: YAML front matter, then the prompt (Jinja2). In both files the front matter's booleans are
-  YAML 1.2's, `true` and `false`; `on`, `off`, `yes` and `no` are strings (D18). The front matter:
+- **R3** `<template>.md`: YAML front matter, then the prompt (Jinja2). The front matter:
   - `description`: one line, for the router;
   - `phase`: the task's phase while this template's job is its newest (D5);
-  - `session`: `new`, `{resume: [<template>, …]}` with an optional `on: [<trigger>, …]`, or `{fork: chosen}` (D3, R9).
-    The triggers are `reply`, `approval`, `rejection`, `result` and `lost` (R9's mapping); a resume with `on` resumes
-    only on the triggers it names, and one without `on` on every trigger (D18);
+  - `session`: `new`, `{resume: [<template>, …]}` or `{fork: chosen}` (D3, R9, D18);
   - `retry`: `none`, `fresh` or `resume` (D4);
   - `ref`: a Jinja2 template for the job's ref, rendered as the prompt is, default the task's ref (`review` and `fix`
     run at the MR branch's head);
@@ -679,8 +666,6 @@ The orchestrator's code knows none of them.
   - a front matter field that isn't one of R2 or R3, or a value of the wrong type;
   - `first`, `templates`, `per_template`, `approvals` or a `resume` list naming a template that isn't in the folder or
     not among `templates`;
-  - a `session` `on` that isn't a list, is empty, names a value that isn't one of R3's five triggers or a trigger
-    twice, or stands outside `resume` (D18);
   - a schema that isn't valid JSON, isn't a valid JSON Schema (Draft 2020-12, the `jsonschema` package), or doesn't
     describe an object; `params` the same;
   - `router_fields`, `user_field`, `mr_fields` or `spec_field` naming a field the schema's `properties` don't have;
@@ -728,26 +713,11 @@ The orchestrator's code knows none of them.
   ([orchestrator](orchestrator.md) R39); `pool` `default`. It must validate as a `ClaudeJob`, and its JSON is at most 1
   MiB ([api](api.md) D5).
 - **R9** The session: for `new`, a new session ID. For `{resume: [...]}`, the session the newest job of those templates
-  reported (orchestrator R8's "reported", passing over a session a later job found missing), resumed; with none, a
-  new session. A `resume` with `on` resumes only for a decision whose trigger it names, and otherwise starts a new
-  session (D18). A resume restores the session's newest upload in S3, whichever template's job wrote it last
-  (implement resumes "the plan's session", which holds every implement and fix since). For `{fork: chosen}`, the
-  decision's `source_job`, an ended job of the task (`finished` or `failed`) that reported a session, forked into a
-  new session ID. The new job records the job it resumes or forks.
-
-  The trigger is the kind of the decision's trigger as the orchestrator stored it in `tasks.decision_trigger`
-  ([orchestrator](orchestrator.md) R30, R33's `render`):
-
-  | `decision_trigger` | Trigger |
-  |---|---|
-  | `{'kind': 'message', …}` ([orchestrator](orchestrator.md) R8) | `reply` |
-  | `{'kind': 'approval', …}` ([orchestrator](orchestrator.md) R9) | `approval` or `rejection`, by the `approved` of the message its `message_id` names |
-  | `{'kind': 'result', …}` ([orchestrator](orchestrator.md) R15, R16) | `result` |
-  | `{'kind': 'lost', …}` ([orchestrator](orchestrator.md) R19) | `lost` |
-  | the task's first job ([orchestrator](orchestrator.md) R7) | none |
-
-  A `kind` that isn't one of these four, and an `approval` whose message isn't among the task's messages or has
-  `approved` None, map to none too, and a template with `on` then gets a new session.
+  reported (orchestrator R8's "reported", passing over a session a later job found missing), resumed, on every
+  decision (D18); with none, a new session. A resume restores the session's newest upload in S3, whichever template's
+  job wrote it last (implement resumes "the plan's session", which holds every implement and fix since). For
+  `{fork: chosen}`, the decision's `source_job`, an ended job of the task (`finished` or `failed`) that reported a
+  session, forked into a new session ID. The new job records the job it resumes or forks.
 - **R10** The phase and the spec (D5): when a job is created, the task's phase becomes its template's `phase`; when a
   job of a template with `spec_field` finishes, the task's spec becomes that field's value (a string; JSON otherwise),
   unless a newer job of the task finished with a value of a `spec_field` (D5's newest value; a lost job's late result,
@@ -788,7 +758,7 @@ matter's (D46).
   | Template | Phase | Session | Retry | Credentials | `router_fields` | `user_field` | `mr_fields` |
   |---|---|---|---|---|---|---|---|
   | `shape` | shape | resume shape | resume | no | `ready`, `open_questions` | `reply` | |
-  | `plan` | plan | resume plan on a reply, else new | fresh | no | `questions` | `summary` | |
+  | `plan` | plan | resume plan | fresh | no | `questions` | `summary` | |
   | `implement` | implement | resume plan | resume | yes | `mr_url`, `head`, `checks`, `questions` | `questions` | `branch`, `mr_title`, `mr_description` |
   | `review` | review | new | fresh | no | `counts`, `extraction`, `head` | | |
   | `fix` | review | resume implement, fix | resume | yes | `review`, `outcome`, `commit`, `questions` | `questions` | `branch`, `mr_title`, `mr_description` |
@@ -841,8 +811,8 @@ matter's (D46).
     name to read files are allowed (D24, D28); new and resumed, before their steps, they name the MR's branch,
     `factory/{{ task.short }}` (D14, D29). shape's new prompt holds the conversation, its resumed one the newest
     message;
-  - plan: new, the spec, and the earlier plan with Christian's newest answer when one finished; resumed after a reply
-    (D18), Christian's newest `reply` before its steps and, when the job whose session it resumes failed, that job's
+  - plan: new, the spec; resumed (D18), Christian's newest `reply` or `approval` text (a rejection's included) before
+    its steps and, when the job whose session it resumes failed, that job's
     ID and `failure_reason`; after its steps, for a session that doesn't hold them (a retry in a new session), the spec
     and the newest finished plan's `summary` and steps, or the spec alone when no plan finished;
   - implement: the spec and the plan when it doesn't resume the plan's session; the branch `factory/{{ task.short }}`
@@ -913,18 +883,15 @@ matter's (D46).
 Offline, in CI:
 
 - **A1** Every playbook in `playbooks/` loads; each check of R5 refuses a playbook built in a temporary directory,
-  naming its file, `on`'s among them: an unknown trigger, an empty `on`, a trigger twice, and `on` outside `resume`
-  (`{fork: chosen, on: [reply]}`); a front matter's `no` is a string, its `true` a boolean (D18).
+  naming its file.
 - **A2** Rendering (R7, R8): the context's fields; an undefined variable and a sandbox refusal are errors; the notes
   section; `max_budget_usd`; a spec above 1 MiB refused; the `job` playbook's fields from the task's template (R4).
 - **A3** Sessions (R9): a first shape `new`, a later one resuming the newest shape's session; implement resuming
   plan's; fix resuming implement's, then the newest fix's; a passed-over missing session; ask forking `source_job`, a
-  finished or a failed one. plan (D18): after a reply, resuming the newest plan's session (`resumes_job_id` that plan,
-  `session_id` the session it reported); a new session after the shape's approval, a rejection, a result and a loss,
-  and as a task's first job (no trigger); a reply while no plan job reported a session, a new one; a reply after a
-  rejected plan resuming the newer plan's session; a reply to a failed plan's question resuming its session when it
-  reported one; after a second reply, plan 3 resuming plan 2's session; shape (after a rejection too), implement and
-  fix resuming as before on every trigger.
+  finished or a failed one. plan (D18): after a reply, an approval and a rejection, resuming the newest plan's session
+  (`resumes_job_id` that plan, `session_id` the session it reported), its prompt opening with that message's text; the
+  first plan in a new session; a reply while no plan job reported a session, a new one; a reply to a failed plan's
+  question resuming its session when it reported one; after a second reply, plan 3 resuming plan 2's session.
 - **A4** software-change, each property by facts (a field, a value, a command, the order of named items), never by a
   whole sentence, and no test copying a model, an effort, a time or turn limit, a per-template limit or an allow list
   of the front matter (D46):
@@ -965,8 +932,8 @@ Offline, in CI:
     round's fixed findings, with their kinds, in a second round and not its rejected or left ones, a third round listing
     only the second's, and none in a first round or without a review (D40);
   - every template renders with failed jobs among `jobs`; implement without the plan's session gets the plan; shape's
-    conversation new and its newest message resumed; the resumed plan's newest reply, a failed predecessor's ID and
-    reason, and after the steps the spec and the newest finished plan, or the spec alone (D18);
+    conversation new and its newest message resumed; the resumed plan's newest reply or approval, a failed
+    predecessor's ID and reason, and after the steps the spec and the newest finished plan, or the spec alone (D18);
   - report: its rounds, each job's row and the costs summed; the five kinds' counts, 0 `precision` for an older result;
     with a head, the one pipeline command for the newest head, once, in a block, and the note's `FACTORY_PIPELINE` line,
     and without one neither; the posting command once, in a flush-left block; every command in a block one its tools

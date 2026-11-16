@@ -2,7 +2,8 @@
 
 - **Milestone:** M2, Linear GAM-213; M3 (playbooks, decisions, `srt replay`), GAM-214; M4 (a task's Linear issue in
   `srt show`, [linear](linear.md) R40); M5 (the API's token), GAM-206; GAM-264 (`srt replay`'s `left` per stint,
-  R12); GAM-278 (a tool's result in the stream, D16); GAM-290 (`srt replay`'s default model, R12).
+  R12); GAM-278 (a tool's result in the stream, D16); GAM-290 (`srt replay`'s default model, R12); GAM-292 (`srt
+  replay` through the orchestrator's attempt, R12; `srt show`'s second worker, R2).
 - **Status:** its row in [README.md](README.md) ("The specs"); what was built when is in [HISTORY.md](../HISTORY.md).
 - **Code:** `src/shibui_runtime/factory/client/`: `cli.py` (`srt`, the console script in `pyproject.toml`),
   `follow.py` (a task's stream, `srt show`), `replay.py` (`srt replay`), `checkout.py` (the checkout
@@ -141,7 +142,7 @@ both are HTTP and SSE clients of the API and run on the host.
     the cost. M4: the task's Linear issue, `linear issue <ID>` right after the playbook line, only when it has one
     ([linear](linear.md) R40); a task without one shows as before. Each only when there is one: the header line
     `workspace rules: shibuihq <commit, its first 12 hex digits> <path>`; a job's `params <JSON>`, `resumes job <id>`,
-    `worker <name>, Claude Code <version>`, `started twice: second worker <name>, ended` (or `still going`), its
+    `worker <name>, Claude Code <version>`, `started twice: second worker <name>`, its
     started, ended and lease times on one line, and a `warning: <text>` line per warning.
   - (M3) `srt submit [<repo> <prompt>] [--playbook <name>] [--template <file>] [--ref <ref>] [--follow]`: with
     `--template`, a task of the `job` playbook from the template file (any template field, [api](api.md) R4), the

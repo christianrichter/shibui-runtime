@@ -258,8 +258,7 @@ async def test_a_timeout_of_three_hours_is_taken(api: Api) -> None:
         ('cancelled', [{'state': 'finished'}], 409),
         ('done', [{'state': 'finished'}, {'state': 'queued'}], 409),
         ('done', [{'state': 'finished'}, {'state': 'running'}], 409),  # A2, R9: a running job, as a queued one
-        ('waiting', [{'state': 'finished', 'second_worker': 'w2'}], 409),
-        ('waiting', [{'state': 'finished', 'second_worker': 'w2', 'second_run_ended': True}], 202),
+        ('waiting', [{'state': 'finished', 'second_worker': 'w2'}], 202),  # orchestrator R13: a reply goes on
     ],
 )
 async def test_a_reply_for_each_task_and_job_state(
@@ -811,7 +810,6 @@ async def test_an_approval_of_a_question_that_names_a_job(api: Api) -> None:
         ('cancelled', [], True, 'is cancelled'),
         ('waiting', [{'state': 'queued'}], True, 'is queued or running'),
         ('waiting', [{'state': 'running'}], True, 'is queued or running'),  # A7, R10: `running` too
-        ('waiting', [{'state': 'finished', 'second_worker': 'w2'}], True, 'second run'),
         ('waiting', [], False, 'names no job to approve: reply to it instead'),
     ],
 )
