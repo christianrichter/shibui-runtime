@@ -36,11 +36,12 @@ the factory into a task.
 ## Working conventions
 
 - **Worktrees.** Never switch branches or edit files in the main checkout, `/home/richter/work/shibui/runtime`: it
-  stays on master, and a hook (`.claude/settings.json`) refuses an edit there outside `.claude/worktrees/`. When
-  Christian approves a change, and before the first edit, call `EnterWorktree` with a short kebab-case name for it:
-  Claude Code creates `.claude/worktrees/<name>` on branch `worktree-<name>` from `origin/master`, copies the env files
-  `.worktreeinclude` lists, and moves the session there, so the worktree's `.claude/rules/` load and Bash runs there.
-  Run `make init` there first. After the merge, `ExitWorktree` with `remove` deletes the worktree and its branch.
+  stays on master, and a hook (`.claude/settings.json`) refuses an edit there outside `.claude/worktrees/`. The hook
+  sees only Edit, Write and NotebookEdit, so don't write there through Bash either (`sed -i`, a heredoc, a redirect).
+  When Christian approves a change, and before the first edit, call `EnterWorktree` with a short kebab-case name for
+  it: Claude Code creates `.claude/worktrees/<name>` on branch `worktree-<name>` from `origin/master`, copies the env
+  files `.worktreeinclude` lists, and moves the session there, so the worktree's `.claude/rules/` load and Bash runs
+  there. Run `make init` there first. After the merge, `ExitWorktree` with `remove` deletes the worktree and its branch.
 - **Run `make check` before pushing:** a push runs it as CI's `test` job. Check the branch's pipeline is green before
   asking for a merge (`glab api 'projects/stock2market%2Fruntime/pipelines?ref=<branch>' | cat`); GitLab merges only on
   a green pipeline.
