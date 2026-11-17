@@ -36,12 +36,15 @@ the factory into a task.
 ## Working conventions
 
 - **Worktrees.** Never switch branches or edit files in the main checkout, `/home/richter/work/shibui/runtime`: it
-  stays on master, and a hook (`.claude/settings.json`) refuses an edit there outside `.claude/worktrees/`. The hook
-  sees only Edit, Write and NotebookEdit, so don't write there through Bash either (`sed -i`, a heredoc, a redirect).
-  When Christian approves a change, and before the first edit, call `EnterWorktree` with a short kebab-case name for
-  it: Claude Code creates `.claude/worktrees/<name>` on branch `worktree-<name>` from `origin/master`, copies the env
-  files `.worktreeinclude` lists, and moves the session there, so the worktree's `.claude/rules/` load and Bash runs
-  there. Run `make init` there first. After the merge, `ExitWorktree` with `remove` deletes the worktree and its branch.
+  stays on master, and the shibui-workflow plugin's hook (`hooks/main-checkout-guard.sh` there, which lists the
+  guarded repos) refuses an edit there. The hook sees only Edit, Write and NotebookEdit, so don't write there through
+  Bash either (`sed -i`, a heredoc, a redirect). When Christian approves a change, and before the first edit, call
+  `EnterWorktree` with a short kebab-case name for it: Claude Code creates `.claude/worktrees/<name>` on branch
+  `worktree-<name>` from `origin/master`, copies the env files `.worktreeinclude` lists, and moves the session there,
+  so the worktree's `.claude/rules/` load and Bash runs there. Run `make init` there first. After the merge,
+  `ExitWorktree` with `remove` deletes the worktree and its branch. After GitLab's squash it refuses at first, since
+  the branch's own commits aren't on master: fetch, check that `git diff HEAD origin/master` is empty, then pass
+  `discard_changes`.
 - **Run `make check` before pushing:** a push runs it as CI's `test` job. Check the branch's pipeline is green before
   asking for a merge (`glab api 'projects/stock2market%2Fruntime/pipelines?ref=<branch>' | cat`); GitLab merges only on
   a green pipeline.
@@ -77,7 +80,6 @@ Dockerfile, .dockerignore    The image
 Makefile, .gitlab-ci.yml     The commands (below) and CI
 .claude/rules/               factory-package.md (the module map, the import rule), tests.md (the helpers, the Postgres
                              side), k8s.md (the k8s targets), build-and-ci.md (CI, the image, uv's version)
-.claude/settings.json        The main checkout's edit guard, .claude/hooks/main-checkout-guard.sh ("Worktrees")
 .worktreeinclude             The env files a worktree gets ("Worktrees")
 ```
 
