@@ -243,11 +243,11 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   - The result in `finished` stays unredacted (D33); `detail` and the warnings already are (R19).
 - **D35** The factory's workspace file, `docker/workspace.md`, holds every rule a job of any repo follows that no
   target repo owns (Christian, Nov 18 2026): the rules about a job's environment ([playbooks](playbooks.md) D47), among
-  them `uv run <tool>` instead of the bare tool and the `pgrep -f` and `pkill -f` pitfall, the principle *Build the
-  least that meets the spec* (D27), claims verified before the result states them, and where a proposed rule goes. A
-  rule about one subject (a repo's workflow, SQL, content) lives in the repo that owns it, which a job reads in its
-  clone or, when its repo has that one as a context repo, beside it (D30). This replaces the shared rules file of
-  shibuihq that the factory's file inlined at a commit the orchestrator pinned per task (D21,
+  them `uv run <tool>` instead of the bare tool, a pipeline's exit code and the `pgrep -f` and `pkill -f` pitfall, the
+  principle *Build the least that meets the spec* (D27), claims verified before the result states them, and where a
+  proposed rule goes. A rule about one subject (a repo's workflow, SQL, content) lives in the repo that owns it, which a
+  job reads in its clone or, when its repo has that one as a context repo, beside it (D30). This replaces the shared
+  rules file of shibuihq that the factory's file inlined at a commit the orchestrator pinned per task (D21,
   [orchestrator](orchestrator.md) D20): each file now serves one kind of session, this one the factory's jobs and
   shibuihq's `WORKSPACE.md` the interactive sessions on the host; nothing is pinned per task, the orchestrator runs no
   git and needs no GitHub token, and the worker makes no clone of shibuihq for a rules file (shibuihq stays a target and
@@ -499,18 +499,19 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   one home of the rules about its environment, [playbooks](playbooks.md) D47: a fresh clone at the host's path, worked
   in directly, the host's rules that don't apply, the host's `local_state/` and `.local/` absent, the worker creating
   `local_state/` in the clone (R9, D24) and a job's scratch files going there, never under `/tmp`, a long text passed to
-  its command by a file there, `uv run <tool>` and the `pgrep -f` pitfall, a read-only job writing nothing, no memory,
-  the result through the schema, claims verified before the result states them, proposals instead of memory writes and
-  where a proposed rule goes, nobody answering questions during the job, and the principle *Build the least that meets
-  the spec*, D27), its trailing white space cut and one newline added. When the job has context repos (R33), one line
-  follows the image's text: ``- **Context repos, read-only.** Beside the repo, at master's commit when the job started:
-  `<name>` (`/home/richter/work/shibui/<name>`), …. Read their code, docs and history; don't change them: edits there
-  are denied and they have no push URL.``, the repos in their list's order; without them the file is as above. When the
-  spec's `tools.mcp_servers` isn't empty (R34, D31), one more line follows the image's text, right after the context
-  repos' line when there is one: ``- **MCP servers.** This job has `<name>`, …. Start every `user_prompt` you pass to a
-  tool of theirs with `factory <8 hex>: `, so the server's logs tell the factory's queries apart.``, the servers in the
-  spec's order and `<8 hex>` the first 8 hex digits of the spec's `task_id`; without servers the file is as above. An
-  image file that can't be read, or a file that can't be written, fails the job with `setup`.
+  its command by a file there, `uv run <tool>`, a pipeline's exit code and the `pgrep -f` pitfall, a read-only job
+  writing nothing, no memory, the result through the schema, claims verified before the result states them, proposals
+  instead of memory writes and where a proposed rule goes, nobody answering questions during the job, and the principle
+  *Build the least that meets the spec*, D27), its trailing white space cut and one newline added. When the job has
+  context repos (R33), one line follows the image's text: ``- **Context repos, read-only.** Beside the repo, at master's
+  commit when the job started: `<name>` (`/home/richter/work/shibui/<name>`), …. Read their code, docs and history;
+  don't change them: edits there are denied and they have no push URL.``, the repos in their list's order; without them
+  the file is as above. When the spec's `tools.mcp_servers` isn't empty (R34, D31), one more line follows the image's
+  text, right after the context repos' line when there is one: ``- **MCP servers.** This job has `<name>`, …. Start
+  every `user_prompt` you pass to a tool of theirs with `factory <8 hex>: `, so the server's logs tell the factory's
+  queries apart.``, the servers in the spec's order and `<8 hex>` the first 8 hex digits of the spec's `task_id`;
+  without servers the file is as above. An image file that can't be read, or a file that can't be written, fails the job
+  with `setup`.
 - **R32** A job without credentials (D22): when the spec's `tools.credentials` is `false`, the worker makes R9's steps 1
   to 5 with the credentials (R9's setup environment), then runs `make init` and the rest of the preparation, whose
   environment, like Claude Code's (R15, D18), lacks `GITLAB_TOKEN` and `GITHUB_TOKEN`: the branch under review runs its
