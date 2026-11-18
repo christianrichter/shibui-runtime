@@ -16,14 +16,12 @@ import pytest
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory import proc as proc_module
 from shibui_runtime.factory import repos
-from shibui_runtime.factory.orchestrator.workspace import CREDENTIAL_HELPER
 from shibui_runtime.factory.proc import CmdResult
 from shibui_runtime.factory.proc import Runner
 from shibui_runtime.factory.redact import Redactor
 from shibui_runtime.factory.repos import REPO_CONTEXT
 from shibui_runtime.factory.repos import REPO_MCP_SERVERS
 from shibui_runtime.factory.repos import REPO_URLS
-from shibui_runtime.factory.repos import credential_helper
 from shibui_runtime.factory.repos import forge
 from shibui_runtime.factory.worker import repo as repo_module
 from shibui_runtime.factory.worker.job import EXIT_FAILED
@@ -37,8 +35,6 @@ from shibui_runtime.factory.worker.repo import resolve_ref
 from tests.factory_fakes import GIT_ENV
 from tests.factory_fakes import LONG_TOKEN
 from tests.factory_fakes import NO_SECRETS
-from tests.factory_fakes import SHA
-from tests.factory_fakes import SHARED
 from tests.factory_fakes import TOKENS
 from tests.factory_fakes import FakeRunner
 from tests.factory_fakes import GlobalGit
@@ -53,7 +49,6 @@ from tests.factory_fakes import repo_tables
 from tests.factory_fakes import run
 from tests.factory_fakes import success
 from tests.factory_fakes import until
-from tests.factory_fakes import workspace_spec
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -367,12 +362,6 @@ async def test_git_remote_v_shows_no_token(tmp_path: Path) -> None:
         assert token not in shown.stdout + shown.stderr
 
 
-def test_the_pins_helper_is_built_by_the_workers_function() -> None:
-    """worker D32, orchestrator D28."""
-    assert credential_helper('x-access-token', 'GITHUB_TOKEN') == CREDENTIAL_HELPER
-    assert CREDENTIAL_HELPER == '!f() { echo username=x-access-token; echo "password=$GITHUB_TOKEN"; }; f'
-
-
 async def test_the_runner_reports_a_missing_binary_and_a_timeout(tmp_path: Path) -> None:
     result = await Runner()(['/nonexistent/bin'])
     assert result.returncode == 127
@@ -521,16 +510,11 @@ async def test_a_full_clone_diffs_without_its_remote(tmp_path: Path, monkeypatch
 
 
 @pytest.mark.parametrize('credentials', [True, False], ids=['credentials', 'no credentials'])
-@pytest.mark.parametrize('workspace', [True, False], ids=['workspace', 'no workspace'])
-async def test_every_setup_path_creates_local_state_before_make_init(
-    tmp_path: Path, credentials: bool, workspace: bool
-) -> None:
-    """R9, D24: with and without credentials (R32), with and without `workspace` (R31), the clone has an empty
-    `local_state/` when `make init` runs, and no setup command was added for it."""
-    tools = {} if credentials else {'tools': {'credentials': False}}
-    spec = workspace_spec(**tools) if workspace else job_spec(**tools)
-    runner = FakeRunner(files={f'{SHA}:rules/SHARED.md': SHARED})
-    code, _, _, runner = await run(tmp_path, spec, runner=runner, lines=success(spec['session']['session_id']))
+async def test_every_setup_path_creates_local_state_before_make_init(tmp_path: Path, credentials: bool) -> None:
+    """R9, D24: with and without credentials (R32), the clone has an empty `local_state/` when `make init` runs, and
+    no setup command was added for it."""
+    spec = job_spec(**({} if credentials else {'tools': {'credentials': False}}))
+    code, _, _, runner = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
     local_state = tmp_path / 'work' / 'shibui' / 'runtime' / 'local_state'
     assert local_state.is_dir()
@@ -564,7 +548,3 @@ async def test_a_local_state_that_is_no_directory_fails_the_job(tmp_path: Path, 
     assert local_state.is_symlink() == (found != 'file')
     assert list(outside.iterdir()) == []
     assert not (tmp_path / 'gone').exists()
-
-
-def test_the_workspace_repo_is_in_the_map() -> None:
-    assert repos.WORKSPACE_REPO in REPO_URLS

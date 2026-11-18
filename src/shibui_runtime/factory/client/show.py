@@ -73,9 +73,6 @@ def show_entries(task: dict[str, Any]) -> list[ShowEntry]:
         header.append(f'  playbook {task["playbook"]}, phase {task.get("phase") or "-"}')
     if task.get('linear_issue'):  # M4, linear R40: only when the task has one
         header.append(f'  linear issue {task["linear_issue"]}')
-    if task.get('workspace'):
-        workspace = task['workspace']
-        header.append(f'  workspace rules: shibuihq {str(workspace.get("commit"))[:12]} {workspace.get("path")}')
     if task.get('question'):
         header.append(f'  question: {task["question"]}')
     parts = [ShowEntry('header', tuple(header))]

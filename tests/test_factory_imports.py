@@ -30,9 +30,7 @@ ALLOWED: dict[str, frozenset[str]] = {
     'template': frozenset(),
     'playbooks': frozenset({'template', 'store', 'repos'}),
     'router': frozenset({'playbooks', 'store', 'proc', 'redact'}),
-    'orchestrator': frozenset(
-        {'router', 'playbooks', 'store', 'topology', 'management', 'envfile', 'repos', 'proc', 'redact'}
-    ),
+    'orchestrator': frozenset({'router', 'playbooks', 'store', 'topology', 'management', 'envfile'}),
     'api': frozenset({'api_models', 'store', 'playbooks', 'template', 'topology', 'management', 'repos'}),
     'worker': frozenset({'topology', 'repos', 'proc', 'redact', 'storage'}),
     'starter': frozenset({'management'}),

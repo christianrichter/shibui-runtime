@@ -1,7 +1,7 @@
 """The orchestrator (docs/specs/orchestrator.md A1 to A15): every unit with the in-memory store, a fake publisher and
 fake deliveries, and the router's call through a stub `claude` (tests/factory_router.py) that records its command line,
-environment and stdin and answers what a test sets, or else by the `job` and `question` playbooks' prose; git is a
-fake; the broker's wiring with aio-pika's robust channel over a mocked one."""
+environment and stdin and answers what a test sets, or else by the `job` and `question` playbooks' prose; the
+broker's wiring with aio-pika's robust channel over a mocked one."""
 
 from __future__ import annotations
 
@@ -9,8 +9,6 @@ import gc
 import json
 import logging
 import weakref
-from collections.abc import Mapping
-from collections.abc import Sequence
 from datetime import UTC
 from datetime import datetime
 from datetime import timedelta
@@ -41,11 +39,6 @@ from shibui_runtime.factory.orchestrator.main import run
 from shibui_runtime.factory.orchestrator.main import watch_connection
 from shibui_runtime.factory.orchestrator.questions import invalid_spec_question
 from shibui_runtime.factory.orchestrator.questions import user_words
-from shibui_runtime.factory.orchestrator.workspace import CREDENTIAL_HELPER
-from shibui_runtime.factory.orchestrator.workspace import PinError
-from shibui_runtime.factory.orchestrator.workspace import pin_master
-from shibui_runtime.factory.proc import CmdResult
-from shibui_runtime.factory.repos import REPO_URLS
 from shibui_runtime.factory.router.decision import DECISION_SCHEMA_JSON
 from shibui_runtime.factory.store import DecisionRow
 from shibui_runtime.factory.store import JobRow
@@ -75,7 +68,6 @@ async def world(tmp_path: Path) -> World:
     return w
 
 
-SHA = 'a' * 40
 NAMES = ['README.md', 'api.md', 'clients.md']
 COMPLETE = {'action': 'complete', 'reason': 'the rule', 'summary': 'Done.'}
 COUNT = {'files': 3, 'names': NAMES}
@@ -2333,139 +2325,31 @@ async def test_a_failure_to_record_a_failed_decision_is_logged(
     assert (task.state, task.decision_due_at is not None) == ('running', True)
 
 
-# --- the pin and the credentials (R39, R40; A13) ---
+# --- the first job's render and the credential (R7, D29, R40; A13) ---
 
 
-class FakeGit:
-    """`git ls-remote` for the pin (R39): records its command line and environment."""
-
-    def __init__(self, world: World, takes_s: float = 0.0, fails: bool = False) -> None:
-        self.world = world
-        self.takes_s = takes_s
-        self.fails = fails
-        self.calls: list[tuple[list[str], Mapping[str, str] | None, float]] = []
-
-    async def __call__(
-        self,
-        args: Sequence[str],
-        *,
-        cwd: Path | None = None,
-        env: Mapping[str, str] | None = None,
-        timeout_s: float = 0,
-    ) -> CmdResult:
-        self.calls.append((list(args), env, timeout_s))
-        self.world.clock.advance(self.takes_s)
-        if self.fails:
-            return CmdResult(128, '', 'fatal: could not read from https://x-access-token:gh-secret@github.com/')
-        return CmdResult(0, f'{SHA}\trefs/heads/master\n', '')
-
-
-async def pinning(world: World, git: FakeGit) -> None:
-    world.orch = world.orchestrator(
-        workspace_rules='rules/shared.md',
-        pin=lambda: pin_master(git, 'gh-secret', '/home/richter', '/usr/bin'),
-    )
-    await world.orch.start()  # its fresh lease (R1)
-
-
-async def test_the_workspace_pin(world: World) -> None:
-    """R39, R40: `git ls-remote` against the repo map's URL, the token through the environment only, the commit and
-    the path on the task and in every job spec; the pin's hold extends the leases (A13)."""
-    _other, running = await world.submit('question')
-    await world.result(world.started(running))
-    lease = (await world.job(running.id)).lease_until
-    git = FakeGit(world, takes_s=30)
-    await pinning(world, git)
-    task_id, job = await world.submit('question')
-    [(args, env, timeout)] = git.calls
-    assert args == [
-        'git',
-        '-c',
-        'credential.helper=',
-        '-c',
-        f'credential.helper={CREDENTIAL_HELPER}',
-        'ls-remote',
-        REPO_URLS['shibuihq'],
-        'refs/heads/master',
-    ]
-    assert not any('gh-secret' in a for a in args)
-    assert env == {'HOME': '/home/richter', 'PATH': '/usr/bin', 'GITHUB_TOKEN': 'gh-secret'}
-    assert timeout == 30
-    task = await world.task(task_id)
-    assert task.workspace == {'commit': SHA, 'path': 'rules/shared.md'}
-    assert c.ClaudeJob.model_validate(job.spec).workspace == c.Workspace(commit=SHA, path='rules/shared.md')
-    moved = (await world.job(running.id)).lease_until
-    assert lease is not None
-    assert moved is not None
-    assert timedelta(seconds=30) <= moved - lease < timedelta(seconds=31)
-    # every later job carries it too, and nothing pins again
-    await world.run_job(job, {'answer': 'a'})
-    await world.reply(task_id, 'More?')
-    assert c.ClaudeJob.model_validate((await world.jobs(task_id))[-1].spec).workspace is not None
-    assert len(git.calls) == 1
-
-
-async def test_a_failed_pin_waits_and_a_reply_pins_again(world: World) -> None:
-    git = FakeGit(world, fails=True)
-    await pinning(world, git)
-    task_id, job = await world.submit('question', 'Count the specs.')
-    assert job is None
-    task = await world.task(task_id)
-    assert task.state == 'waiting'
-    assert task.question is not None
-    assert task.question.startswith("The workspace rules couldn't be pinned: git ls-remote ")
-    assert task.question.endswith('. Reply to try again, or cancel.')
-    assert 'gh-secret' not in task.question
-    assert '***' in task.question
-    assert world.task_statuses(task_id)[-1] == ('waiting', task.question)  # R22
-    # an approval is refused: the pin's question names no job (R9)
-    _, approval = await answer(world, task_id)
-    assert await world.effect(approval) == 'refused'
-    # a reply pins again, failing: the task waits again
-    reply_id, _ = await world.reply(task_id, 'Try again.')
-    assert (await message(world, reply_id)).taken_at is not None
-    assert (await world.task(task_id)).state == 'waiting'
-    # and once the pin works, the first job as R7 starts it, without the router
-    git.fails = False
-    calls = len(world.router.calls())
-    reply_id, _ = await world.reply(task_id, 'Again.')
+async def test_a_cancel_stored_before_task_created_stays_out_of_the_first_prompt(world: World) -> None:
+    """orchestrator R7, D29: the API stores a cancel's message for a running task (api R11); one stored before
+    `task_created` is taken isn't the task's text, so shape's prompt, which lists every message, doesn't show it."""
+    task_id = await world.new_task('software-change', 'Count the specs.')
+    cancel = message_row(task_id, world.clock(), kind='cancel', text='Stop it.')
+    async with world.store.transaction() as tx:
+        await tx.insert_message(cancel)
+    await world.created(task_id)
     [first] = await world.jobs(task_id)
-    assert (first.template, (await message(world, reply_id)).job_id) == ('answer', first.id)
-    spec = c.ClaudeJob.model_validate(first.spec)
-    assert spec.workspace == c.Workspace(commit=SHA, path='rules/shared.md')
-    # rendered from the task's prompt alone (R8, D29): `answer` takes the newest prompt or reply, not "Again."
-    assert spec.prompt.strip() == 'Count the specs.'
-    assert len(world.router.calls()) == calls
-    assert len(git.calls) == 3
-    assert (await world.task(task_id)).stint_started_at is None  # R8's re-pin starts no stint (R41)
+    prompt = c.ClaudeJob.model_validate(first.spec).prompt
+    assert 'Count the specs.' in prompt
+    assert 'Stop it.' not in prompt
 
 
-async def test_pin_master_fails_cleanly() -> None:
-    async def raising(args: Sequence[str], **kw: Any) -> CmdResult:
-        raise OSError('no git with gh-secret')
-
-    with pytest.raises(PinError, match=r'git ls-remote failed: OSError\(.no git with \*\*\*') as raised:
-        await pin_master(raising, 'gh-secret', '/h', '/p')
-    assert 'gh-secret' not in str(raised.value)
-
-    async def empty(args: Sequence[str], **kw: Any) -> CmdResult:
-        return CmdResult(0, '', '')
-
-    with pytest.raises(PinError, match='gave no commit for refs/heads/master'):
-        await pin_master(empty, 'gh-secret', '/h', '/p')
-
-
-def test_only_the_two_credentials_are_read_and_neither_logged(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+def test_only_the_oauth_token_is_read_and_never_logged(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """orchestrator R40: `CLAUDE_CODE_OAUTH_TOKEN` alone, required; the file's other variables are neither read nor
+    logged."""
     env = tmp_path / '.env.docker'
     env.write_text('GITHUB_TOKEN=gh-1\nGITLAB_TOKEN=gl-2\nCLAUDE_CODE_OAUTH_TOKEN=oa-3\nX_BEARER_TOKEN=x-4\n')
     base = {'DATABASE_URL': 'postgresql://x', 'AMQP_URL': 'amqp://admin:x@x/', 'FACTORY_ENV_FILE': str(env)}
     caplog.set_level(logging.DEBUG)
     assert credentials(Config.from_env(base)) == {'CLAUDE_CODE_OAUTH_TOKEN': 'oa-3'}
-    pinned = Config.from_env(base | {'FACTORY_WORKSPACE_RULES': 'rules/a.md'})
-    assert credentials(pinned) == {'CLAUDE_CODE_OAUTH_TOKEN': 'oa-3', 'GITHUB_TOKEN': 'gh-1'}
-    env.write_text('GITLAB_TOKEN=gl-2\nCLAUDE_CODE_OAUTH_TOKEN=oa-3\n')
-    with pytest.raises(SystemExit, match='has no GITHUB_TOKEN'):
-        credentials(pinned)
     env.write_text('GITHUB_TOKEN=gh-1\n')
     with pytest.raises(SystemExit, match='has no CLAUDE_CODE_OAUTH_TOKEN'):
         credentials(Config.from_env(base))
@@ -2477,27 +2361,19 @@ def test_only_the_two_credentials_are_read_and_neither_logged(tmp_path: Path, ca
 
 
 def test_the_configuration(tmp_path: Path) -> None:
-    """R1, R40: FACTORY_ENV_FILE is required, FACTORY_WORKSPACE_RULES a relative path, the defaults as R1 names."""
+    """R1, R40: FACTORY_ENV_FILE is required, the defaults as R1 names."""
     base = {
         'DATABASE_URL': 'postgresql://x',
         'AMQP_URL': 'amqp://admin:x@x/',
         'FACTORY_ENV_FILE': str(tmp_path / 'env'),
     }
     config = Config.from_env(base)
-    assert (config.workspace_rules, config.linear_keys, config.router_timeout_s, config.sweep_s) == (
-        None,
-        ('GAM',),
-        60.0,
-        30.0,
-    )
+    assert (config.linear_keys, config.router_timeout_s, config.sweep_s) == (('GAM',), 60.0, 30.0)
     assert str(config.playbooks_dir) == '/home/richter/factory/playbooks'
-    other = Config.from_env(base | {'FACTORY_LINEAR_KEYS': 'GAM, OPS', 'FACTORY_WORKSPACE_RULES': 'rules/a.md'})
-    assert (other.linear_keys, other.workspace_rules) == (('GAM', 'OPS'), 'rules/a.md')
+    other = Config.from_env(base | {'FACTORY_LINEAR_KEYS': 'GAM, OPS'})
+    assert other.linear_keys == ('GAM', 'OPS')
     with pytest.raises(SystemExit, match='FACTORY_ENV_FILE'):
         Config.from_env({k: v for k, v in base.items() if k != 'FACTORY_ENV_FILE'})
-    for bad in ('/etc/passwd', '../x.md', '-x'):
-        with pytest.raises(SystemExit, match='FACTORY_WORKSPACE_RULES'):
-            Config.from_env(base | {'FACTORY_WORKSPACE_RULES': bad})
 
 
 async def test_a_playbook_that_fails_its_checks_stops_the_start(

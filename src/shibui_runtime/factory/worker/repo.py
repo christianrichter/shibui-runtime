@@ -1,30 +1,27 @@
 """The job's repo: git's credential helpers (R4, D32), the clone at the job's ref and its `local_state/` (R9, D24),
-the context repos' clones (R33) and the workspace rules (R10, R31). The repo map, the clone paths and the forge are the
+the context repos' clones (R33) and the workspace file (R10, R31). The repo map, the clone paths and the forge are the
 factory's `repos.py`."""
 
 from __future__ import annotations
 
 import logging
 import shutil
-import tempfile
 from collections.abc import Mapping
 from collections.abc import Sequence
 from pathlib import Path
 from uuid import UUID
 
-from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.proc import CmdResult
 from shibui_runtime.factory.proc import Runner
 from shibui_runtime.factory.redact import Redactor
 from shibui_runtime.factory.repos import REPO_URLS
 from shibui_runtime.factory.repos import WORK_ROOT
-from shibui_runtime.factory.repos import WORKSPACE_REPO
 from shibui_runtime.factory.repos import credential_helper
 from shibui_runtime.factory.repos import repo_dir
 
 log = logging.getLogger(__name__)
 
-# The image's factory workspace file (R23, R31): what holds for every job, written above the repo with the shared rules
+# The image's factory workspace file (R23, R31): what holds for every job, written above the repo
 WORKSPACE_FILE = Path('/home/richter/factory/workspace.md')
 OUTPUT_TAIL = 2000
 
@@ -73,7 +70,7 @@ async def configure_git(run: Runner, redactor: Redactor) -> None:
 
 def check_no_workspace_rules(path: Path, allowed: Path | None = None) -> None:
     """R10, D12: no ancestor of the repo directory holds a file Claude Code would load from there, but the factory's
-    workspace file (`allowed`, R31), so a job loads its repo's CLAUDE.md and nothing else."""
+    workspace file (`allowed`, R31), so a job loads its repo's CLAUDE.md and that file, nothing else."""
     for parent in path.parents:
         found = [parent / name for name in MEMORY_FILES if (parent / name).exists()]
         rules = parent / RULES_DIR
@@ -195,45 +192,27 @@ def mcp_line(servers: Sequence[str], task_id: UUID) -> str:
     )
 
 
-async def write_workspace_rules(
-    run: Runner,
-    workspace: c.Workspace,
+def write_workspace_rules(
     *,
     task_id: UUID,
     work_root: Path = WORK_ROOT,
     workspace_file: Path = WORKSPACE_FILE,
-    env: Mapping[str, str] | None = None,
-    redactor: Redactor,
     context: Sequence[str] = (),
     mcp_servers: Sequence[str] = (),
 ) -> Path:
     """R31: `<work root>/CLAUDE.md` from the image's workspace file, with one line naming the job's `context` repos
-    when it has any (R33), then one naming its `mcp_servers` when it has any (R34, D31), a blank line, and the shared
-    rules file of shibuihq at the task's pinned commit, read from a partial clone in a new temporary directory outside
-    the work root, which is removed. Returns the file written."""
+    when it has any (R33), then one naming its `mcp_servers` when it has any (R34, D31). Returns the file written."""
     try:
         own = workspace_file.read_text()
     except OSError as e:
         raise SetupError(f"the factory's workspace file: {e}") from e
-    scratch = Path(tempfile.mkdtemp(prefix='factory-workspace-'))
+    target = work_root / 'CLAUDE.md'
     try:
-        clone = scratch / WORKSPACE_REPO
-        options = ['--filter=blob:none', '--no-checkout']
-        result = await run(['git', 'clone', *options, REPO_URLS[WORKSPACE_REPO], str(clone)], env=env)
-        if result.returncode != 0:
-            args = ['git', 'clone', *options, REPO_URLS[WORKSPACE_REPO]]
-            raise SetupError(f'the workspace rules: {describe_failure(args, result, redactor)}')
-        show = ['git', 'show', f'{workspace.commit}:{workspace.path}']
-        result = await run(show, cwd=clone, env=env)
-        if result.returncode != 0:
-            raise SetupError(f'the workspace rules: {describe_failure(show, result, redactor)}')
-        target = work_root / 'CLAUDE.md'
         target.parent.mkdir(parents=True, exist_ok=True)
-        lines = context_line(context, work_root) + mcp_line(mcp_servers, task_id)
-        target.write_text(f'{own.rstrip()}\n{lines}\n{result.stdout}')
-        return target
-    finally:
-        shutil.rmtree(scratch, ignore_errors=True)
+        target.write_text(f'{own.rstrip()}\n{context_line(context, work_root)}{mcp_line(mcp_servers, task_id)}')
+    except OSError as e:
+        raise SetupError(f"the factory's workspace file: {e}") from e
+    return target
 
 
 async def init_repo(run: Runner, path: Path, *, env: Mapping[str, str] | None = None, redactor: Redactor) -> None:

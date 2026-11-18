@@ -35,10 +35,10 @@ express.
   spec).
 - **D6** Removed (Nov 16 2026): `jobs.second_final_at` went with the second run's tracking (R29; orchestrator R13).
 - **D7** M3's migration, `0002`, adds the router's `decisions` and what a task's playbook needs: on `tasks` the
-  playbook, the spec, the pinned workspace (its commit and path) and the decision due; on `jobs` the decision's
-  parameters; on `messages` when the orchestrator took a reply. `tasks.template` stays, for the `job` playbook. None of
-  it is specific to a workflow (DESIGN.md principle 7): a workflow's data stays in its jobs' results (proposed with this
-  spec; Christian, Nov 3 2026).
+  playbook, the spec, the pinned workspace (its commit and path, dropped by 0009, R30) and the decision due; on `jobs`
+  the decision's parameters; on `messages` when the orchestrator took a reply. `tasks.template` stays, for the `job`
+  playbook. None of it is specific to a workflow (DESIGN.md principle 7): a workflow's data stays in its jobs' results
+  (proposed with this spec; Christian, Nov 3 2026).
 - **D8** Migration `0003` records a job's own cost ([orchestrator](orchestrator.md) R18, D30): `jobs.cost_usd` becomes
   the job's own cost, a new column `jobs.session_cost_usd` (double precision, empty until the job reports one) keeps
   the running total its final message reported, and the jobs and tasks recorded before are computed again, in one
@@ -156,8 +156,8 @@ M2's first migration creates them. Each holds at least:
   cost, its duration and when it was written. Indexes: by task and time.
 - **R18** `tasks` gains `playbook` (text, not null; the rows M2 wrote get `job`, whose template they carry, and their
   jobs get the template name `job`, so a reply to an M2 task resumes its session, [playbooks](playbooks.md) R9), `spec`
-  (text), `workspace` (JSON: the pinned commit and the path, R39 of the orchestrator), `decision_due_at` (a time, empty
-  when none is due) and `decision_trigger` (JSON); `template` may be empty (a task whose playbook has no
+  (text), `workspace` (JSON: the orchestrator's pin of shibuihq, which 0009 drops, R30), `decision_due_at` (a time,
+  empty when none is due) and `decision_trigger` (JSON); `template` may be empty (a task whose playbook has no
   `task_template`, [playbooks](playbooks.md) R2). An index on the tasks with a decision due. A trigger (D15) is a JSON
   object with its `kind` and, as text, the IDs it names, and no key for one it doesn't name: `reply` (R8 of the
   orchestrator), `approval` or `rejection` (orchestrator R9, by the message's `approved`), each with `received_id` (the
@@ -254,6 +254,22 @@ M2's first migration creates them. Each holds at least:
   and the job may end `lost`; and it reads the new kinds as unknown, so a plan renders in a new session and a reply
   records no job. Christian merges when no job is running, so no result message falls into that window.
 
+### Migration 0009: the workspace pin's column dropped
+
+- **R30** `0009_no_workspace_pin.sql` drops `tasks.workspace`, in one statement: the orchestrator pins no workspace
+  rules any more ([orchestrator](orchestrator.md) R39, removed; [worker](worker.md) D35), and nothing reads or writes
+  the column. Postgres drops a column in its catalog only: no row is rewritten, and its lock lasts a moment. The pins of
+  earlier tasks go with it; each of their jobs' `context.json` in S3 still records its own. Accepted (Christian, Nov 18
+  2026), as R28's window for 0007: until the pods of the image before it have stopped, a new pod may apply 0009 under
+  them. An `api` pod of the old image names the dropped column in its insert of a new task, so that task's creation
+  answers 500 (the Linear adapter retries it, [linear](linear.md) R8, R10); an `orchestrator` pod of the old image fails
+  when it stores a pin, with SQLSTATE 42703, which isn't a database failure, so a `task_created` it takes in that window
+  is dead-lettered ([orchestrator](orchestrator.md) D9) and its task stays without a first job. A `linear` pod of the
+  old image can't read the new API's task, whose `workspace` the old image's task model requires, so its reads of a
+  timeline fail for now and its prompts wait for the next try ([linear](linear.md) R8, R10) until it is replaced.
+  Christian merges when no task is being created, no job is running and no task waits on the pin's question, whose
+  reply would now go to the router ([orchestrator](orchestrator.md) R8) instead of pinning again.
+
 ## Not in scope
 
 - Pruning old tasks; scheduled backups: by hand for now ([k8s](k8s.md) D4, R16), gamble-infra's later.
@@ -301,6 +317,8 @@ against Postgres in CI; the others on the migrations' texts, the manifests and t
   rows hold the columns the migrations create and add, less those they drop. In I2's suite, 0001 to 0007 in a schema
   of their own with a decision and a task due for each stored kind, then 0008: each kind rewritten as R29 says, the
   columns gone, and the rows read back with their `Trigger`s.
+- **A12** Migration 0009's text (R30): its one statement, the drop of `tasks.workspace`; the rows hold the columns the
+  migrations create and add, less those they drop (A11's check); 0009 runs in I2's suites.
 
 Integration runs:
 

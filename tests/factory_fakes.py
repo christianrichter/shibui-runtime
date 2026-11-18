@@ -1,6 +1,6 @@
 """Stand-ins for RabbitMQ, S3, git and `claude` in the factory worker's tests (worker A1 to A18): no network. Also the
 helpers the worker's test modules share: one worker run (`run`), real git in a temporary repo, repos.toml read apart
-from the loader, a job spec with `workspace`."""
+from the loader."""
 
 from __future__ import annotations
 
@@ -47,7 +47,8 @@ RESULT_SCHEMA = {
     'additionalProperties': False,
 }
 FIXTURES = Path(__file__).parent / 'fixtures' / 'factory'
-WORKSPACE_TEXT = "# The factory's workspace\n\nA fresh clone, in a container.\n"  # the image's file, in the tests
+# the image's file, in the tests; its trailing blank line is the worker's to strip (R31)
+WORKSPACE_TEXT = "# The factory's workspace\n\nA fresh clone, in a container.\n\n"
 # long enough that a cut through it leaves a recognisable part (R19's redaction before the cut)
 LONG_TOKEN = 'glpat-ABCDEFGHIJKLMNOP'  # noqa: S105 (a fake)
 NO_SECRETS = Redactor(())  # for the calls whose test isn't about the redaction
@@ -240,11 +241,9 @@ class FakeRunner:
         self,
         refs: Mapping[str, str] | None = None,
         delay_s: float = 0.0,
-        files: Mapping[str, str] | None = None,
     ) -> None:
         self.refs = dict(refs if refs is not None else {'origin/master': COMMIT})
         self.delay_s = delay_s
-        self.files = dict(files or {})  # `git show <commit>:<path>` answers, R31
         self.make_delay_s = 0.0  # a `make init` that takes this long (R30's cancel during the setup)
         self.calls: list[tuple[list[str], Path | None]] = []
         self.envs: list[Mapping[str, str] | None] = []  # each call's env, in the order of `calls`
@@ -301,10 +300,6 @@ class FakeRunner:
             if candidate in refs:
                 return CmdResult(0, refs[candidate] + '\n', '')
             return CmdResult(128, '', 'fatal: Needed a single revision')
-        elif args[:2] == ['git', 'show']:
-            if args[2] in self.files:
-                return CmdResult(0, self.files[args[2]], '')
-            return CmdResult(128, '', f"fatal: path '{args[2]}' does not exist")
         elif args[0] == 'claude':
             return CmdResult(0, '2.1.316 (Claude Code)\n', '')
         return CmdResult(0, '', '')
@@ -426,13 +421,14 @@ def result_event(session_id: object, subtype: str = 'success', **fields: Any) ->
     return event
 
 
-def paths(tmp_path: Path, catalog: Mapping[str, Any] | None = None) -> Paths:
+def paths(tmp_path: Path, catalog: Mapping[str, Any] | None = None, workspace: bool = True) -> Paths:
     catalog_path = tmp_path / 'mcp-servers.json'
     catalog_path.write_text(json.dumps({'mcpServers': dict(catalog or {})}))
     scratch = tmp_path / 'scratch'
     scratch.mkdir(exist_ok=True)
     workspace_file = tmp_path / 'workspace.md'
-    workspace_file.write_text(WORKSPACE_TEXT)
+    if workspace:  # False: the image's file is missing (worker R31)
+        workspace_file.write_text(WORKSPACE_TEXT)
     return Paths(
         work_root=tmp_path / 'work' / 'shibui',
         claude_home=tmp_path / 'home' / '.claude',
@@ -465,6 +461,7 @@ async def run(
     s3: FakeS3 | None = None,
     runner: FakeRunner | None = None,
     catalog: dict[str, Any] | None = None,
+    workspace: bool = True,
     write_transcript: bool = True,
     cfg: Any = None,
     **scenario: Any,
@@ -477,7 +474,7 @@ async def run(
         broker.bodies.append(body)
     s3 = s3 or FakeS3()
     runner = runner or FakeRunner()
-    p = paths(tmp_path, catalog)
+    p = paths(tmp_path, catalog, workspace)
     if write_transcript and isinstance(spec, dict):
         session = spec['session']
         own = session.get('session_id') or session.get('source_session_id')
@@ -505,16 +502,6 @@ def final(broker: FakeBroker) -> Any:
     finals = [m for m in broker.results if m.type in ('finished', 'failed')]
     assert len(finals) == 1, 'exactly one final message (contracts R12)'
     return finals[0]
-
-
-# --- the workspace rules (worker R31) ---
-
-SHA = 'a' * 40
-SHARED = '# Shared rules\n\nShowcase queries: $5-10B.\n'
-
-
-def workspace_spec(**overrides: Any) -> dict[str, Any]:
-    return job_spec(workspace={'commit': SHA, 'path': 'rules/SHARED.md'}, **overrides)
 
 
 # --- real git, and repos.toml ---

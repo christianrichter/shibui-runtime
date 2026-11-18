@@ -308,15 +308,22 @@ def test_the_workloads_are_r3s(rendered: list[dict[str, Any]]) -> None:
 
 
 def test_the_variables_a_requirement_names(rendered: list[dict[str, Any]]) -> None:
-    """k8s A2: the variables a requirement makes load-bearing, by name (contracts R5a, starter R9a, D17, orchestrator
-    R23 and R39, linear R45); the other variables' values go unchecked."""
+    """k8s A2: the variables a requirement makes load-bearing, by name (contracts R5a, starter R9a, D17, R10,
+    orchestrator R23, linear R45); the other variables' values go unchecked."""
     env = {name: k8s_env(only_container(pod)) for name, pod in pods(rendered).items()}
     for variable in ('RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS', 'RABBITMQ_CTL_ERL_ARGS'):
         assert env['rabbitmq'][variable].startswith('-setcookie $(FACTORY_RABBITMQ_PASSWORD)'), variable
     assert env['starter']['FACTORY_WORKER_AMQP_URL'] == env[WORKER]['AMQP_URL']
     assert env['starter']['FACTORY_STARTER_MAX_CONTAINERS'] == '4'
     assert 'FACTORY_STARTER_BACKEND' not in env['starter']  # k8s D30: the starter has one backend
-    assert env['orchestrator']['FACTORY_WORKSPACE_RULES'] == 'WORKSPACE_SHARED.md'
+    assert set(env['orchestrator']) == {  # orchestrator R23, R10's table: these and no other
+        'FACTORY_RABBITMQ_PASSWORD',
+        'FACTORY_POSTGRES_PASSWORD',
+        'DATABASE_URL',
+        'AMQP_URL',
+        'FACTORY_ENV_FILE',
+        'FACTORY_LINEAR_KEYS',
+    }
     assert 'AMQP_URL' not in env['linear']
     assert not any('amqp' in value for value in env['linear'].values())  # it never connects to the broker
 

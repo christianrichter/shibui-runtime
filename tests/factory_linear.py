@@ -599,7 +599,6 @@ def timeline(
         'latest_job': None,
         'template': None,
         'spec': spec,
-        'workspace': None,
         'jobs': jobs or [],
         'messages': messages or [],
         'decisions': decisions or [],

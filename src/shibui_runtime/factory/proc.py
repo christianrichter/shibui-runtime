@@ -1,6 +1,6 @@
-"""A command in its own process group (worker D19, R30): `Runner`, for the worker's setup commands and the
-orchestrator's workspace pin, and `spawn` and `supervise`, which `Runner` shares with the router's call (orchestrator
-R32). `send_signal` and `wait_exit` are `run_claude`'s too (worker R18, R19)."""
+"""A command in its own process group (worker D19, R30): `Runner`, for the worker's setup commands, and `spawn` and
+`supervise`, which `Runner` shares with the router's call (orchestrator R32). `send_signal` and `wait_exit` are
+`run_claude`'s too (worker R18, R19)."""
 
 from __future__ import annotations
 

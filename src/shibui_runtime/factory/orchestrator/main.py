@@ -1,13 +1,12 @@
 """The orchestrator's start (R1) and its broker: the jobs with confirms (R20), the events without (R22), the commands
 and the results consumed with a prefetch of 1 each, and the connection's loss and return (R19a). From M3: the
-playbooks first, the two credentials of `FACTORY_ENV_FILE` (R40), the router's call (R32) and the workspace pin
-(R39). Once the consumers run, it writes `READY_FILE`, which k8s's readiness probe looks for (R42, k8s D29)."""
+playbooks first, the router's credential from `FACTORY_ENV_FILE` (R40) and the router's call (R32). Once the consumers
+run, it writes `READY_FILE`, which k8s's readiness probe looks for (R42, k8s D29)."""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
-import functools
 import logging
 import os
 from collections.abc import Mapping
@@ -18,19 +17,15 @@ from typing import Any
 import aio_pika
 import aiormq
 from pydantic import BaseModel
-from pydantic import ValidationError
 
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.envfile import EnvFileError
 from shibui_runtime.factory.envfile import read_env_file
 from shibui_runtime.factory.management import split_credentials
 from shibui_runtime.factory.orchestrator.core import Orchestrator
-from shibui_runtime.factory.orchestrator.workspace import TOKEN_VARIABLE
-from shibui_runtime.factory.orchestrator.workspace import pin_master
 from shibui_runtime.factory.playbooks import PLAYBOOKS_DIR
 from shibui_runtime.factory.playbooks import PlaybookError
 from shibui_runtime.factory.playbooks import load_playbooks
-from shibui_runtime.factory.proc import Runner
 from shibui_runtime.factory.router.call import TIMEOUT_S
 from shibui_runtime.factory.router.call import RouterCall
 from shibui_runtime.factory.router.call import claude_version
@@ -56,7 +51,6 @@ class Config:
     env_file: Path
     sweep_s: float = 30.0
     playbooks_dir: Path = PLAYBOOKS_DIR
-    workspace_rules: str | None = None  # R39: unset pins nothing (R1); x500's manifest sets it (R23, D20)
     linear_keys: tuple[str, ...] = ('GAM',)  # R36
     router_timeout_s: float = TIMEOUT_S  # R32
 
@@ -69,12 +63,6 @@ class Config:
         if broker_login is None or broker_login[0] != c.ORCHESTRATOR_USER:
             # the broker would refuse every status event's `user_id` (contracts R4a)
             raise SystemExit(f'AMQP_URL must name the user {c.ORCHESTRATOR_USER}')
-        rules = env.get('FACTORY_WORKSPACE_RULES') or None
-        if rules is not None:
-            try:  # the path a job spec carries (contracts D8): checked at start, not in every task
-                c.Workspace(commit='0' * 40, path=rules)
-            except ValidationError:
-                raise SystemExit(f'FACTORY_WORKSPACE_RULES is not a relative path in shibuihq: {rules!r}') from None
         keys = tuple(k.strip() for k in (env.get('FACTORY_LINEAR_KEYS') or 'GAM').split(',') if k.strip())
         return cls(
             database_url=env['DATABASE_URL'],
@@ -82,18 +70,15 @@ class Config:
             env_file=Path(env['FACTORY_ENV_FILE']),
             sweep_s=float(env.get('FACTORY_SWEEP_S') or 30),
             playbooks_dir=Path(env.get('FACTORY_PLAYBOOKS_DIR') or PLAYBOOKS_DIR),
-            workspace_rules=rules,
             linear_keys=keys or ('GAM',),
             router_timeout_s=float(env.get('FACTORY_ROUTER_TIMEOUT_S') or TIMEOUT_S),
         )
 
 
 def credentials(config: Config) -> dict[str, str]:
-    """R40: `CLAUDE_CODE_OAUTH_TOKEN`, required, and `GITHUB_TOKEN`, required when FACTORY_WORKSPACE_RULES is set;
-    nothing else of the file. Neither is logged."""
-    required = [OAUTH_VARIABLE, *([TOKEN_VARIABLE] if config.workspace_rules else [])]
+    """R40: `CLAUDE_CODE_OAUTH_TOKEN`, required; nothing else of the file. It is never logged."""
     try:
-        return read_env_file(config.env_file, required)
+        return read_env_file(config.env_file, [OAUTH_VARIABLE])
     except EnvFileError as e:
         raise SystemExit(str(e)) from None
 
@@ -216,16 +201,7 @@ async def run(env: Mapping[str, str] | None = None) -> None:
         timeout_s=config.router_timeout_s,
     )
     version = await claude_version(path=path)  # R26
-    pin = None
-    if config.workspace_rules is not None:
-        pin = functools.partial(pin_master, Runner(), secrets[TOKEN_VARIABLE], str(Path.home()), path)
-    log.info(
-        'playbooks %s from %s; Claude Code %s; workspace rules %s',
-        ', '.join(sorted(playbooks)),
-        config.playbooks_dir,
-        version,
-        config.workspace_rules or 'unset',
-    )
+    log.info('playbooks %s from %s; Claude Code %s', ', '.join(sorted(playbooks)), config.playbooks_dir, version)
     store = await PgStore.connect(config.database_url)  # store R4: the migrations first
     try:
         connection = await aio_pika.connect_robust(config.amqp_url, timeout=30)
@@ -238,8 +214,6 @@ async def run(env: Mapping[str, str] | None = None) -> None:
             call=call,
             claude_version=version,
             linear_keys=config.linear_keys,
-            workspace_rules=config.workspace_rules,
-            pin=pin,
         )
         watch_connection(connection, publisher, orchestrator)
         await orchestrator.start()

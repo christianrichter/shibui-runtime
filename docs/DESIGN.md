@@ -80,10 +80,9 @@ One process: code plus the router. It consumes `commands` and `results`, owns ev
 publishes jobs and status events.
 
 - **Deterministic paths in code,** kept few: a new task starts its playbook's first job; a job whose lease ran out is
-  retried once, if its template allows it ("Acknowledgements and leases"); a cancel ends the task; a reply to a task
-  whose workspace pin failed pins again and, pinned, starts the first job
-  ([specs/orchestrator.md](specs/orchestrator.md) R8, D29). When something underneath fails, the factory asks Christian itself, without the router
-  ([specs/orchestrator.md](specs/orchestrator.md) R7, R13, R21a, R30, R35, R39).
+  retried once, if its template allows it ("Acknowledgements and leases"); a cancel ends the task. When something
+  underneath fails, the factory asks Christian itself, without the router
+  ([specs/orchestrator.md](specs/orchestrator.md) R7, R13, R21a, R30, R35).
 - **Everything else goes through the router** (below).
 - It acknowledges a message only after its state change is committed. A message delivered twice is recognised by its ID
   and ignored.
@@ -323,12 +322,11 @@ reviewer's prompt fragment, the commands a reviewer may not run, the check comma
 gamble's would carry the data-quality bar and the comment rule from `TASK_PROMPT.md` and `REVIEW_LOOP.md`. `.factory/`
 comes with gamble's in M6; until then `software-change` holds the defaults (decided Nov 3 2026).
 
-The workspace rules reach jobs too, the shared ones only: shibuihq's `WORKSPACE_SHARED.md` holds the rules that hold
-for every session (the subproject map, the make targets, working across repos, the MR rule on Linear IDs, the SQL and
-content rules, the external surfaces). The host loads it through the link `/home/richter/work/shibui/.claude/CLAUDE.md`;
-for jobs the factory's own workspace file carries its text, never `WORKSPACE.md`'s host rules. All jobs of a task read
-it at one shibuihq commit, which the orchestrator pins when the task starts; the worker writes the factory's file, with
-the shared file's text inlined, above the job's repo ([specs/worker.md](specs/worker.md) R31).
+The workspace rules reach jobs as the factory's own workspace file, `docker/workspace.md`, which the worker writes above
+every job's repo, followed by lines naming the job's context repos and MCP servers ([specs/worker.md](specs/worker.md)
+R31, D35). It holds the rules every job follows that no target repo owns; a rule about one subject (a repo's workflow,
+SQL, content) lives in the repo that owns it, which a job reads in its clone or, when its repo has that one as a
+context repo, beside it. Jobs never load shibuihq's `WORKSPACE.md`, the rules of the interactive sessions on the host.
 
 ## Job kinds
 

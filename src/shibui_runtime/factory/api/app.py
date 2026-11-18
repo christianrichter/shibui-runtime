@@ -181,7 +181,7 @@ def decision_detail(row: DecisionRow) -> DecisionDetail:
 
 
 async def timeline(tx: Tx, task: TaskRow) -> TaskDetail:
-    """R8; M3: the playbook, the spec, the workspace, each job's template and params, each message's `taken_at` and
+    """R8; M3: the playbook, the spec, each job's template and params, each message's `taken_at` and
     `approves_job_id`, and the decisions without their input and output."""
     jobs = await tx.jobs_of_task(task.id)
     messages = await tx.messages_of_task(task.id)
@@ -191,7 +191,6 @@ async def timeline(tx: Tx, task: TaskRow) -> TaskDetail:
         **summary.model_dump(),
         template=task.template,
         spec=task.spec,
-        workspace=task.workspace,
         jobs=[job_view(j) for j in jobs],
         messages=[message_view(m) for m in messages],
         decisions=[decision_view(d) for d in decisions],

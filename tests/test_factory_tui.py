@@ -184,7 +184,6 @@ def detail(task_id: UUID, state: str = 'running', *, jobs: list[dict[str, Any]] 
             **summary(task_id, state),
             'template': None,
             'spec': None,
-            'workspace': None,
             'jobs': jobs if jobs is not None else [job_view('running')],
             'messages': [message.model_dump(mode='json')],
             'decisions': [],
@@ -571,7 +570,7 @@ def test_write_detail_leaves_out_the_spec_under_the_header() -> None:
     result, as Markdown."""
     log = detail_log()
     texts = [str(item) for item in log.lines if isinstance(item, Text)]
-    assert texts[:7] == [*EXPECTED_SHOW_LINES[:6], message_headers()[0]]  # the header, then the timeline
+    assert texts[:6] == [*EXPECTED_SHOW_LINES[:5], message_headers()[0]]  # the header, then the timeline
     assert '  spec:' not in texts
     assert not any(line in text for line in SPEC.splitlines() for text in texts)
     result = [str(item) for item in log.lines].index('result of job 11111111 attempt 1:')
@@ -599,7 +598,7 @@ def test_write_detail_writes_the_header_job_and_decision_lines_as_before() -> No
     log = detail_log()
     result = [str(item) for item in log.lines].index('result of job 11111111 attempt 1:')
     timeline = [item for item in log.lines[:result] if isinstance(item, Text)]
-    dropped = {*range(6, 10), 11, 12, *range(25, 30), *range(34, 38), 55, 57}  # the spec, the texts, the result
+    dropped = {*range(5, 9), 10, 11, *range(24, 29), *range(33, 37), 54, 56}  # the spec, the texts, the result
     assert [str(item) for item in timeline] == [line for i, line in enumerate(EXPECTED_SHOW_LINES) if i not in dropped]
     assert [item.style for item in timeline] == ['bold'] + [''] * (len(timeline) - 1)
     assert [str(item) for item in log.lines[result:] if not isinstance(item, Markdown)] == [

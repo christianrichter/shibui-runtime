@@ -28,7 +28,7 @@ playbooks/                 playbooks.md: loading, checking, rendering; template.
 starter/                   starter.md
 client/                    clients.md: srt and the TUI
 linear/                    linear.md: the Linear adapter, with its own record (record/)
-management.py, envfile.py  RabbitMQ's management API (api, starter); .env.docker's credentials (orchestrator R40)
+management.py, envfile.py  RabbitMQ's management API (api, starter); .env.docker's OAuth token (orchestrator R40)
 k8s_secrets.py             k8s.md R9: x500's Secrets from the env files (`make -C k8s secrets`)
 ```
 

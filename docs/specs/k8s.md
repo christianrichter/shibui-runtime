@@ -585,9 +585,8 @@ renders (kubectl's own kustomize: the factory's image has kubectl and no `kustom
     `RABBITMQ_CTL_ERL_ARGS` start with `-setcookie $(FACTORY_RABBITMQ_PASSWORD)` ([contracts](contracts.md) R5a); the
     starter's `FACTORY_WORKER_AMQP_URL` equals the worker template's `AMQP_URL` ([contracts](contracts.md) R5a,
     [starter](starter.md) R9a), its `FACTORY_STARTER_MAX_CONTAINERS` is 4 (D17), and it has no
-    `FACTORY_STARTER_BACKEND`; the orchestrator's `FACTORY_WORKSPACE_RULES` is `WORKSPACE_SHARED.md`
-    ([orchestrator](orchestrator.md) R23, R39); `linear` has no broker URL ([linear](linear.md) R45). The other
-    variables' values aren't checked;
+    `FACTORY_STARTER_BACKEND`; the orchestrator's are those R10's table and [orchestrator](orchestrator.md) R23 name,
+    and no other; `linear` has no broker URL ([linear](linear.md) R45). The other variables' values aren't checked;
   - every `$(X)` in a value names a variable defined earlier in the same container, by its `env` (R10).
 - **A3** R4: the worker template has `backoffLimit: 0`, `restartPolicy: Never`, R2's pod settings, no image, `tini --`
   before the worker, `envFrom` only `factory-env-docker`, the three variables of [worker](worker.md) R24, no

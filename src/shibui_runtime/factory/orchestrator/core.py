@@ -2,9 +2,9 @@
 the jobs it publishes, then its events, then the message's acknowledgement; and from M3, after each message's unit, the
 decisions due, each under the lock on its own (D12, D13, R30 to R35, R38).
 
-The broker is behind `Publisher` and `Delivery`, the router's call behind `Call`, the workspace pin behind `Pin`, so the
-tests run every unit with fakes and a stub `claude` (orchestrator A1 to A13). The code names no playbook, template or
-result field (DESIGN.md principle 7): what a workflow needs comes from the playbooks' front matter.
+The broker is behind `Publisher` and `Delivery` and the router's call behind `Call`, so the tests run every unit with
+fakes and a stub `claude` (orchestrator A1 to A13). The code names no playbook, template or result field (DESIGN.md
+principle 7): what a workflow needs comes from the playbooks' front matter.
 """
 
 from __future__ import annotations
@@ -36,10 +36,8 @@ from shibui_runtime.factory.orchestrator.questions import broke_twice_question
 from shibui_runtime.factory.orchestrator.questions import decision_failed_question
 from shibui_runtime.factory.orchestrator.questions import first_job_question
 from shibui_runtime.factory.orchestrator.questions import invalid_spec_question
-from shibui_runtime.factory.orchestrator.questions import pin_question
 from shibui_runtime.factory.orchestrator.questions import started_twice_question
 from shibui_runtime.factory.orchestrator.questions import user_words
-from shibui_runtime.factory.orchestrator.workspace import PinError
 from shibui_runtime.factory.playbooks import Playbook
 from shibui_runtime.factory.playbooks import RenderedJob
 from shibui_runtime.factory.playbooks import RenderError
@@ -88,8 +86,6 @@ RETRIED = ('fresh', 'resume')  # R29: the retries a template may declare (playbo
 COMMANDS: TypeAdapter[Any] = TypeAdapter(c.Command)
 RESULTS: TypeAdapter[Any] = TypeAdapter(c.ResultMessage)
 
-Pin = Callable[[], Awaitable[str]]  # R39: shibuihq's master, or PinError
-
 
 def utcnow() -> datetime:
     return datetime.now(UTC)
@@ -126,15 +122,6 @@ class Effects:
     events: list[tuple[BaseModel, str]] = field(default_factory=list)
 
 
-@dataclass(frozen=True)
-class Pinned:
-    """R39: the pin made before a unit's transaction: the commit, or the error; and how long it held the lock."""
-
-    commit: str | None
-    error: str | None
-    held: timedelta
-
-
 Work = Callable[[Tx, Effects], Awaitable[None]]
 
 
@@ -148,14 +135,10 @@ class Orchestrator:
         call: Call,
         claude_version: str = 'unknown',
         linear_keys: Sequence[str] = ('GAM',),
-        workspace_rules: str | None = None,
-        pin: Pin | None = None,
         now: Callable[[], datetime] = utcnow,
         db_retry_s: float = DB_RETRY_S,
         is_db_failure: Callable[[BaseException], bool] | None = None,
     ) -> None:
-        if workspace_rules is not None and pin is None:
-            raise ValueError('FACTORY_WORKSPACE_RULES needs a pin (R39)')
         self.store = store
         self.publisher = publisher
         self.playbooks = dict(playbooks)
@@ -163,8 +146,6 @@ class Orchestrator:
         self.claude_version = claude_version
         self.frame_version = frame_version()
         self.linear_keys = tuple(linear_keys)
-        self.workspace_rules = workspace_rules
-        self.pin = pin
         self.now = now
         self.db_retry_s = db_retry_s
         self.is_db_failure = is_db_failure or default_db_failure
@@ -308,8 +289,7 @@ class Orchestrator:
                 await _reject(delivery, requeue=False)
                 return
             try:
-                pinned = await self._pin_first(queue, message)
-                effects = await self._unit(lambda tx, fx: self._apply(queue, message, delivery.body, tx, fx, pinned))
+                effects = await self._unit(lambda tx, fx: self._apply(queue, message, delivery.body, tx, fx))
             except Exception as e:
                 if self.is_db_failure(e):
                     log.error('%s: a database failure, requeued in %.0f s: %r', queue, self.db_retry_s, e)  # D9
@@ -329,7 +309,7 @@ class Orchestrator:
 
     # --- every message (R4, R6) ---
 
-    async def _apply(self, queue: str, message: Any, body: bytes, tx: Tx, fx: Effects, pinned: Pinned | None) -> None:
+    async def _apply(self, queue: str, message: Any, body: bytes, tx: Tx, fx: Effects) -> None:
         is_command = queue == c.COMMANDS_QUEUE
         message_id: UUID = message.command_id if is_command else message.message_id
         row = ReceivedRow(
@@ -346,7 +326,7 @@ class Orchestrator:
             log.info('%s %s is a repeat: no change', message.type, message_id)
             return
         if is_command:
-            effect = await self._command(tx, fx, message, pinned)
+            effect = await self._command(tx, fx, message)
         else:
             effect = await self._result(tx, fx, message)
         if effect != 'applied':
@@ -475,14 +455,14 @@ class Orchestrator:
 
     # --- commands (R7 to R10a) ---
 
-    async def _command(self, tx: Tx, fx: Effects, command: Any, pinned: Pinned | None) -> Effect:
+    async def _command(self, tx: Tx, fx: Effects, command: Any) -> Effect:
         task = await tx.get_task(command.task_id)  # R10a: the task as it is now
         if task is None:
             return 'unknown'  # R6
         if isinstance(command, c.TaskCreated):
-            return await self._task_created(tx, fx, task, pinned)
+            return await self._task_created(tx, fx, task)
         if isinstance(command, c.UserMessage):
-            return await self._reply(tx, fx, task, command, pinned)
+            return await self._reply(tx, fx, task, command)
         if isinstance(command, c.Approval):
             return await self._approval(tx, fx, task, command)
         assert isinstance(command, c.Cancel)
@@ -491,59 +471,14 @@ class Orchestrator:
         await self._end_task(tx, fx, task, 'cancelled')  # R10: its jobs stay as they are until their final messages
         return 'applied'
 
-    async def _pin_first(self, queue: str, message: Any) -> Pinned | None:
-        """R39, R8: the workspace pin, under the lock and before the unit's transaction, for a `task_created` of a new
-        task and for a reply to a task whose pin failed; none when FACTORY_WORKSPACE_RULES is unset."""
-        if self.workspace_rules is None or self.pin is None or queue != c.COMMANDS_QUEUE:
-            return None
-        if not isinstance(message, c.TaskCreated | c.UserMessage):
-            return None
-        async with self.store.transaction() as tx:
-            if await tx.get_received(message.command_id) is not None:
-                return None  # a repeat (R4)
-            task = await tx.get_task(message.task_id)
-            if task is None or task.workspace is not None or await tx.jobs_of_task(task.id):
-                return None
-            wanted = 'running' if isinstance(message, c.TaskCreated) else 'waiting'
-            if task.state != wanted:
-                return None
-        started = self.now()
-        try:
-            commit, error = await self.pin(), None
-        except PinError as e:
-            commit, error = None, str(e)
-        log.info('task %s: the workspace pin %s', short(message.task_id), commit or f'failed: {error}')
-        return Pinned(commit, error, self.now() - started)
-
-    async def _pin_into(self, tx: Tx, fx: Effects, task: TaskRow, pinned: Pinned) -> TaskRow | None:
-        """R39: the pin's hold extends the leases; the task stores the commit and the path, or waits with the
-        question. Returns the pinned task, or None when it waits."""
-        await self._extend(tx, pinned.held)
-        if pinned.commit is None:
-            await self._ask(tx, fx, task, pin_question(pinned.error or 'unknown'))
-            return None
-        workspace = c.Workspace(commit=pinned.commit, path=self.workspace_rules or '').model_dump(mode='json')
-        await tx.update_task(task.id, workspace=workspace, updated_at=self.now())
-        return task.model_copy(update={'workspace': workspace})
-
-    def _needs_pin(self, task: TaskRow) -> bool:
-        return self.workspace_rules is not None and task.workspace is None
-
-    async def _task_created(self, tx: Tx, fx: Effects, task: TaskRow, pinned: Pinned | None) -> Effect:
-        """R7: the pin first when FACTORY_WORKSPACE_RULES is set, then the playbook's first template, rendered with
-        no decision."""
+    async def _task_created(self, tx: Tx, fx: Effects, task: TaskRow) -> Effect:
+        """R7: the playbook's first template, rendered with no decision."""
         messages = await tx.messages_of_task(task.id)
         prompt_message = next((m for m in messages if m.kind == 'prompt'), None)
         if await tx.jobs_of_task(task.id) or task.state != 'running':
             if prompt_message is not None:
                 await tx.update_message(prompt_message.id, refused=True)  # R6a
             return 'refused'
-        if self._needs_pin(task):
-            assert pinned is not None  # R39: `_pin_first` pinned for this task, under the same lock
-            pinned_task = await self._pin_into(tx, fx, task, pinned)
-            if pinned_task is None:
-                return 'applied'
-            task = pinned_task
         job = await self._first_job(tx, fx, task, messages)
         if job is not None and prompt_message is not None:
             await tx.update_message(prompt_message.id, job_id=job.id)
@@ -553,9 +488,8 @@ class Orchestrator:
         """R7: the first template of the task's playbook (playbooks R7 to R9; R4 for a `task_template` playbook); a
         job that doesn't render or validate puts the task into waiting with R7's question.
 
-        It renders from the task's prompt alone, as at the task's creation: before its first job, a task's other
-        messages are the workspace pin's questions and the replies that pin again (R8, D29), not the task's own, and a
-        template that takes the newest message would answer "try again"."""
+        It renders from the task's prompt alone (D29): the cancels the API stored before `task_created` was taken are
+        the task's only other messages then, and they aren't the task's text."""
         playbook = self.playbooks.get(task.playbook)
         prompt_only = [m for m in messages if m.kind == 'prompt']
         try:
@@ -570,21 +504,13 @@ class Orchestrator:
         _, job = await self._start_rendered(tx, fx, task, rendered)
         return job
 
-    async def _reply(self, tx: Tx, fx: Effects, task: TaskRow, command: c.UserMessage, pinned: Pinned | None) -> Effect:
+    async def _reply(self, tx: Tx, fx: Effects, task: TaskRow, command: c.UserMessage) -> Effect:
         """R8: a reply is the trigger of a decision, and a new stint's start to a task that ended or waits on a
-        question asked at a limit (R41); to a task whose pin failed, the pin again and the first job, and no stint."""
+        question asked at a limit (R41)."""
         message = await tx.get_message(command.user_message_id)
         if message is None or message.task_id != task.id:
             return 'unknown'
         jobs = await tx.jobs_of_task(task.id)
-        if pinned is not None and self._needs_pin(task) and not jobs and task.state == 'waiting':
-            await tx.update_message(message.id, taken_at=self.now())
-            pinned_task = await self._pin_into(tx, fx, task, pinned)
-            if pinned_task is not None:
-                job = await self._first_job(tx, fx, pinned_task, await tx.messages_of_task(task.id))
-                if job is not None:
-                    await tx.update_message(message.id, job_id=job.id)
-            return 'applied'
         if task.state not in ('done', 'failed', 'waiting') or busy(jobs) or task.decision_due_at is not None:
             await tx.update_message(message.id, refused=True)  # R6a
             return 'refused'
@@ -793,8 +719,8 @@ class Orchestrator:
             await tx.update_job(job.id, lease_until=self._lease(now, job.heartbeat_s))
 
     async def _extend(self, tx: Tx, held: timedelta) -> None:
-        """D13, R30, R39: a decision or a pin held the lock, and no heartbeat could be taken meanwhile: every running
-        job's lease moves by that time."""
+        """D13, R30: a decision held the lock, and no heartbeat could be taken meanwhile: every running job's lease
+        moves by that time."""
         if held <= timedelta(0):
             return
         for job in await tx.running_jobs():

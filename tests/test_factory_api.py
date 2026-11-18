@@ -979,10 +979,9 @@ async def test_the_repeats_order(api: Api) -> None:
 
 
 async def test_the_timeline_and_the_decisions(api: Api) -> None:
-    """R7, R8, R23 (M3): the playbook, the spec, the workspace, the jobs' templates and params, the messages'
-    `taken_at` and `approves_job_id`, the decisions without and with their inputs."""
-    workspace = {'commit': 'a' * 40, 'path': 'rules/shared.md'}
-    task_id = await api.task(state='waiting', playbook='test-guards', template=None, spec='S', workspace=workspace)
+    """R7, R8, R23 (M3): the playbook, the spec, the jobs' templates and params, the messages' `taken_at` and
+    `approves_job_id`, the decisions without and with their inputs."""
+    task_id = await api.task(state='waiting', playbook='test-guards', template=None, spec='S')
     job_id = await api.job(task_id, template='mr', state='finished', params={'title': 'T'}, result={'mr_title': 'T'})
     question_id = await api.message(task_id, kind='question', text='Approve?', source='factory', approves_job_id=job_id)
     await api.message(task_id, kind='approval', approved=True, approves_job_id=job_id, taken_at=api.clock())
@@ -1006,7 +1005,8 @@ async def test_the_timeline_and_the_decisions(api: Api) -> None:
     [summary] = (await api.client.get('/tasks')).json()
     assert summary['playbook'] == 'test-guards'
     detail = (await api.client.get(f'/tasks/{task_id}')).json()
-    assert (detail['playbook'], detail['spec'], detail['workspace']) == ('test-guards', 'S', workspace)
+    assert (detail['playbook'], detail['spec']) == ('test-guards', 'S')
+    assert 'workspace' not in detail
     [job] = detail['jobs']
     assert (job['template'], job['params']) == ('mr', {'title': 'T'})
     question, approval = detail['messages']

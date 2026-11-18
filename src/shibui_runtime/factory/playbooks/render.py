@@ -326,7 +326,6 @@ def render_job(
                 'pool': c.DEFAULT_POOL,
                 'session': session,
                 'prompt': with_notes(prompt, notes),
-                'workspace': task.workspace,
                 'created_at': created_at,
             }
         )

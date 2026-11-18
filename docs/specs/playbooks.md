@@ -453,8 +453,8 @@ The orchestrator's code knows none of them.
     restates it: plan's step 2 asks for the simplest design that meets the spec; implement's step 2 says to keep to
     the spec and build the least that meets it; fix's step 1 says the same of the task's spec, with a review and
     without one. shape's, review's and report's prompts don't name it.
-  - A job whose spec carries no `workspace` doesn't read the rule ([worker](worker.md) D27): accepted, and no prompt
-    carries a copy.
+  - The worker writes the workspace file for every job ([worker](worker.md) D27, R31), so every job reads the rule,
+    and no prompt carries a copy.
   - The lighter playbook's templates, when they come, take D38 to D41 too (Christian, Nov 11 2026).
 - **D39** The plan names its design, so that Christian sees it where changing it costs least (Christian, Nov 11 2026;
   the form proposed with GAM-253's spec; Christian, Nov 11 2026). plan's step 3 says that `summary` opens with the
@@ -569,17 +569,18 @@ The orchestrator's code knows none of them.
   and the tests that pinned its sentences.
 
 - **D47** `docker/workspace.md` is the only home of the rules about a job's environment (Christian, Nov 15 2026,
-  GAM-290): the fresh clone at the job's ref, worked in directly; the rules for sessions on Christian's host that don't
-  apply (worktrees, the main checkout kept on master, the submit skill, memory); scratch files under `local_state/`,
-  never under `/tmp`, since the permission mode `acceptEdits` covers only the checkout, so Read and Write can't reach
-  `/tmp`; a long text (an MR's description, a note) written with the Write tool to a file under `local_state/` and
-  passed to its command by file, since Claude Code refuses a Bash command it can't parse; a read-only job writing
-  nothing, `local_state/` included; proposals instead of memory. The file says where the context repos' line stands:
-  right after its own part, before the shared rules ([worker](worker.md) R31). A prompt names its own files where its
-  command uses them (`local_state/factory-pr.md`, `local_state/factory-note.md`), restates none of these rules, and
-  gives no example that holds for runtime alone; runtime's CLAUDE.md says how to name each skipped test. Replaces D25.
-  The prompts restated the file and contradicted it: shape's and plan's intros said that `local_state/` doesn't
-  apply, while the file said where scratch files go.
+  GAM-290; `uv run <tool>` and the `pgrep -f` pitfall added by [worker](worker.md) D35, Nov 18 2026): the fresh clone at
+  the job's ref, worked in directly; the rules for sessions on Christian's host that don't apply (worktrees, the main
+  checkout kept on master, the submit skill, memory); scratch files under `local_state/`, never under `/tmp`, since the
+  permission mode `acceptEdits` covers only the checkout, so Read and Write can't reach `/tmp`; a long text (an MR's
+  description, a note) written with the Write tool to a file under `local_state/` and passed to its command by file,
+  since Claude Code refuses a Bash command it can't parse; a read-only job writing nothing, `local_state/` included;
+  proposals instead of memory; `uv run <tool>` and the `pgrep -f` pitfall. The file says where the context repos' line
+  stands: right after its own part ([worker](worker.md) R31). A prompt names its own files where its command uses them
+  (`local_state/factory-pr.md`, `local_state/factory-note.md`), restates none of these rules, and gives no example that
+  holds for runtime alone; runtime's CLAUDE.md says how to name each skipped test. Replaces D25. The prompts restated
+  the file and contradicted it: shape's and plan's intros said that `local_state/` doesn't apply, while the file said
+  where scratch files go.
 
 - **D48** A stopped MR is a draft by its title, on both forges (Christian, Nov 15 2026, GAM-290): when a job stops (a
   failing final check, or a question with a commit, D21), the MR's title starts with `Draft: `, set when the MR is
@@ -691,8 +692,7 @@ The orchestrator's code knows none of them.
     without one, D34, [linear](linear.md) R41);
   - `messages`: the task's messages, oldest first, but those refused (D16): `kind`, `text`, `source`, `approved`,
     `approves_job_id` (the job an approval, a rejection or a question names, its ID as text, or none, D51),
-    `created_at`; for the first job [orchestrator](orchestrator.md) R7 starts (at the task's creation, or after a
-    re-pin, R8, D29), its prompt alone;
+    `created_at`; for the first job [orchestrator](orchestrator.md) R7 starts, its prompt alone (orchestrator D29);
   - `jobs`: the task's earlier jobs, oldest first: `id`, `template`, `state`, `attempt`, `result`, `failure_reason`,
     `failure_detail`, `session_id`, `reported_session_id`, `cost_usd` (the job's own, [orchestrator](orchestrator.md)
     R18), `created_at`, `ended_at`;
@@ -712,9 +712,8 @@ The orchestrator's code knows none of them.
   when the decision has `notes`, a last section `## Notes from the router` with them; `result_schema` the template's
   schema; `tools`, `model`, `effort` and `limits` from the front matter, with the repo's MCP servers merged into `tools`
   (D43; the same for a task's job template, R4) and `limits.max_budget_usd` the smaller of the template's and what is
-  left of the stint's `max_cost_usd` ([orchestrator](orchestrator.md) R37, R41); `workspace` the task's pin
-  ([orchestrator](orchestrator.md) R39); `pool` `default`. It must validate as a `ClaudeJob`, and its JSON is at most 1
-  MiB ([api](api.md) D5).
+  left of the stint's `max_cost_usd` ([orchestrator](orchestrator.md) R37, R41); `pool` `default`. It must validate as a
+  `ClaudeJob`, and its JSON is at most 1 MiB ([api](api.md) D5).
 - **R9** The session: for `new`, a new session ID. For `{resume: [...]}`, the session the newest job of those templates
   reported (orchestrator R8's "reported", passing over a session a later job found missing), resumed, on every
   decision (D18); with none, a new session. A resume restores the session's newest upload in S3, whichever template's
@@ -910,7 +909,7 @@ Offline, in CI:
   - over the cases of `tests/factory_prompts.py`'s `prompt_cases`, for runtime (GitLab) and shibuihq (GitHub): every
     template has a case; no GitLab prompt names `gh` and no GitHub prompt `glab`, with a Linear issue and without one;
     no prompt restates the workspace file (`/tmp`, worktrees, the host's rules, the submit skill, the worker creating
-    `local_state/`, the parse sentence, a "for runtime" example, `-vv`) (D47);
+    `local_state/`, the parse sentence, a "for runtime" example, `-vv`, `uv run`, `pgrep` and `pkill`) (D47);
     every prompt with a second step says not to end the turn before its last (D6); implement's and fix's one step that
     pushes names `checks` before the push, `questions` and the foreground run (D21, D49); no prompt names `--draft`,
     `--ready`, `gh pr ready` or `isDraft`, a stopped MR's `Draft: ` title is set with the forge's title command in

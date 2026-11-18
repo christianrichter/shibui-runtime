@@ -191,11 +191,10 @@ class DecisionDetail(DecisionView):
 
 
 class TaskDetail(TaskSummary):
-    """api R8: the task's timeline; M3: its spec, its pinned workspace, and the decisions."""
+    """api R8: the task's timeline; M3: its spec and the decisions."""
 
     template: dict[str, Any] | None
     spec: str | None
-    workspace: dict[str, Any] | None
     jobs: list[JobView]
     messages: list[MessageView]
     decisions: list[DecisionView]

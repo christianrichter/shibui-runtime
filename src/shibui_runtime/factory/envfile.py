@@ -1,6 +1,7 @@
 """Reading an env file (`.env.docker`, `docker/.env`): `NAME=value` lines, comments and blank lines, a value quoted or
-not. For the two variables the orchestrator and `srt replay` take from `.env.docker` (docs/specs/orchestrator.md R40,
-clients.md R12), and `srt`'s token from `docker/.env` (clients.md D14). Nothing read here is logged."""
+not. For `CLAUDE_CODE_OAUTH_TOKEN`, which the orchestrator and `srt replay` take from `.env.docker`
+(docs/specs/orchestrator.md R40, clients.md R12), and `srt`'s token from `docker/.env` (clients.md D14). Nothing read
+here is logged."""
 
 from __future__ import annotations
 

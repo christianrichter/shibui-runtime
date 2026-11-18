@@ -17,7 +17,7 @@ mcp_servers = ["shibui-finance"]
 
 [repos.gamble2sql]
 url = "https://gitlab.com/stock2market/gamble2sql.git"
-context = ["gamble"]
+context = ["gamble", "shibuihq"]
 mcp_servers = ["shibui-finance"]
 
 [repos.runtime]
@@ -33,7 +33,7 @@ context = ["shibuihq"]
 
 [repos.steve-screener]
 url = "https://github.com/Shibui-Finance/steve-screener.git"
-context = ["gamble"]
+context = ["gamble", "gamble2sql"]
 mcp_servers = ["shibui-finance"]
 
 # No context: the only public target, so a job here has no private repo beside it to copy from into a public PR, commit

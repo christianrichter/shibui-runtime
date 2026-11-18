@@ -165,31 +165,12 @@ def test_a_cancelled_job_fails_with_its_own_reason() -> None:
     assert failed.version == 1
 
 
-def test_the_workspace_pin_is_optional() -> None:
-    """contracts D8: `workspace`, an added optional field with the commit and the shared file's path."""
-    assert c.ClaudeJob.model_validate(job()).workspace is None
-    pin = {'commit': 'a' * 40, 'path': 'rules/SHARED.md'}
-    spec = c.ClaudeJob.model_validate(job(workspace=pin))
-    assert spec.workspace == c.Workspace(commit='a' * 40, path='rules/SHARED.md')
+def test_a_spec_queued_with_the_removed_workspace_still_validates() -> None:
+    """contracts D15, R9: a spec queued or stored before `workspace` was removed validates as version 1, the field
+    ignored: the worker validates a queued spec this way, and the orchestrator a stored one (orchestrator R21a, R29)."""
+    spec = c.ClaudeJob.model_validate(job(workspace={'commit': 'a' * 40, 'path': 'rules/SHARED.md'}))
     assert spec.version == 1
-
-
-@pytest.mark.parametrize(
-    'pin',
-    [
-        {'commit': 'abc', 'path': 'SHARED.md'},
-        {'commit': 'A' * 40, 'path': 'SHARED.md'},
-        {'commit': 'a' * 40, 'path': '/etc/passwd'},
-        {'commit': 'a' * 40, 'path': '../x.md'},
-        {'commit': 'a' * 40, 'path': 'rules/../../x.md'},
-        {'commit': 'a' * 40, 'path': '-p'},
-        {'commit': 'a' * 40, 'path': 'rules/'},
-        {'commit': 'a' * 40},
-    ],
-)
-def test_invalid_workspace_pins(pin: dict) -> None:
-    with pytest.raises(ValidationError):
-        c.ClaudeJob.model_validate(job(workspace=pin))
+    assert 'workspace' not in spec.model_dump()
 
 
 def test_credentials_default_to_true() -> None:

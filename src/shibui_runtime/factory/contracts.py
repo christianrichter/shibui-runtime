@@ -168,23 +168,6 @@ class ToolPolicy(_Model):
     )
 
 
-class Workspace(_Model):
-    """The workspace rules a task's jobs read: shibuihq's commit, pinned when the task started, and the shared rules
-    file's path in it (contracts D8, orchestrator R39, worker R31)."""
-
-    commit: str = Field(pattern=r'^[0-9a-f]{40}$', description="shibuihq's commit, as `git ls-remote` gives it.")
-    path: str = Field(
-        pattern=r'^[A-Za-z0-9_.][A-Za-z0-9_./-]*$',
-        description='The shared rules file, relative to the repo root; never absolute, never starts with "-".',
-    )
-
-    @model_validator(mode='after')
-    def _check_path(self) -> Self:
-        if '..' in self.path.split('/') or self.path.endswith('/'):
-            raise ValueError(f'invalid workspace path: {self.path!r}')
-        return self
-
-
 class Limits(_Model):
     timeout_s: int = Field(gt=0, le=MAX_TIMEOUT_S, description='Wall-clock limit of the run, enforced by the worker.')
     max_turns: int | None = Field(default=None, gt=0, description='Passed as --max-turns.')
@@ -217,9 +200,6 @@ class ClaudeJob(_Message):
     model: str | None = Field(default=None, description='Passed as --model; the image default if empty.')
     effort: Effort | None = Field(default=None, description='Passed as --effort; the image default if empty.')
     limits: Limits
-    workspace: Workspace | None = Field(
-        default=None, description='The workspace rules the worker writes above the repo (worker R31); none if empty.'
-    )
     created_at: datetime
 
     @model_validator(mode='after')

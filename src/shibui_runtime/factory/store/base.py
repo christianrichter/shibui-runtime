@@ -63,7 +63,7 @@ class Trigger(BaseModel):
 
 
 class TaskRow(_Row):
-    """store R6; from M3 (R18) its playbook, its spec, the pinned workspace and the decision due; from 0004 (R21) its
+    """store R6; from M3 (R18) its playbook, its spec and the decision due; from 0004 (R21) its
     Linear issue, which the API writes with the task and nothing changes afterwards; from 0006 (R24) its stint's start
     and cost base (orchestrator R41)."""
 
@@ -73,7 +73,6 @@ class TaskRow(_Row):
     playbook: str
     template: dict[str, Any] | None = None
     spec: str | None = None
-    workspace: dict[str, Any] | None = None
     decision_due_at: datetime | None = None
     decision_trigger: Trigger | None = None
     state: TaskState

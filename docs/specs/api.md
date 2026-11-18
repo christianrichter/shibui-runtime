@@ -40,7 +40,7 @@ token.
 - **D8** When the API's broker connection comes back, every open stream gets a fresh `state`, since events were missed
   meanwhile (proposed with this spec; Christian, Nov 2 2026).
 - **D9** The API gets no `.env.docker`: it needs none of its secrets (proposed with this spec, for the orchestrator
-  too; Christian, Nov 2 2026). The orchestrator reads two of them ([orchestrator](orchestrator.md) D19).
+  too; Christian, Nov 2 2026). The orchestrator reads one of them ([orchestrator](orchestrator.md) D19).
 - **D10** Removed (GAM-294).
 - **D11** A template ignores the fields it doesn't know, as the contracts' models do (contracts R9), so a job spec of
   M1, which carries a `session`, serves as a template (orchestrator I1 submits M1's I1 job) (taken while implementing,
@@ -128,8 +128,8 @@ token.
   in order, each with its state, attempt, the session its spec writes to and the session it reported (a job that failed
   in its setup reports none), the job it resumes, worker, times, lease, result, failure, cost, turns, duration, artifact
   keys and warnings, its second worker ([orchestrator](orchestrator.md) R13); its messages in order, each with the job
-  it started and whether it was refused ([orchestrator](orchestrator.md) R6a). M3: also the task's playbook, spec and
-  `workspace`; each job's template and `params`; each message's `taken_at` and `approves_job_id`; and the decisions in
+  it started and whether it was refused ([orchestrator](orchestrator.md) R6a). M3: also the task's playbook and spec;
+  each job's template and `params`; each message's `taken_at` and `approves_job_id`; and the decisions in
   order, each with its trigger, call, action, template, reason, verdict, the job or question it led to, model, cost,
   duration and time, without its input and output (R23). An unknown task: 404. The task and its timeline are read in one
   read-only transaction, one snapshot ([store](store.md) R27), here and for R15's `state`.

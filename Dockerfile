@@ -82,7 +82,7 @@ COPY --chown=richter:richter docker/claude.json /home/richter/.claude.json
 COPY --chown=richter:richter docker/mcp-servers.json /home/richter/factory/mcp-servers.json
 
 # The playbooks (playbooks R1, worker R23), which the orchestrator and the API load, and the factory's workspace file,
-# which a worker writes above the repo with the shared rules of the task's pinned shibuihq commit (worker R31)
+# which a worker writes above every job's repo (worker R31)
 COPY --chown=richter:richter playbooks /home/richter/factory/playbooks
 COPY --chown=richter:richter docker/workspace.md /home/richter/factory/workspace.md
 

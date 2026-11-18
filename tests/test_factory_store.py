@@ -325,6 +325,20 @@ def test_migration_0008_rewrites_the_triggers_and_drops_the_second_runs_columns(
     assert not re.search(r'INSERT |DELETE |DROP TABLE|ADD COLUMN|BEGIN;|COMMIT', sql)
 
 
+# --- A12: migration 0009's text (R30) ---
+
+
+def test_migration_0009_drops_the_tasks_workspace() -> None:
+    """store A12, R30 (orchestrator R39, worker R31): its one statement, the drop of `tasks.workspace`."""
+    migration = package_migrations()[8]
+    assert migration.filename == '0009_no_workspace_pin.sql'
+    sql = migration.sql
+    header = ' '.join(line for line in sql.splitlines() if line.startswith('--'))
+    assert 'store.md R30' in header
+    statements = [line for line in sql.splitlines() if line.strip() and not line.startswith('--')]
+    assert statements == ['ALTER TABLE tasks DROP COLUMN workspace;']
+
+
 async def test_migration_0008_on_the_rows_0007_left() -> None:
     """store A11, R29, I2: 0001 to 0007 in a schema of their own, inside the test's transaction, with a decision and a
     task due for each stored kind; then 0008: `message` reads as `reply`, an `approval` whose message has `approved`
@@ -684,8 +698,7 @@ async def test_the_tasks_with_a_decision_due_oldest_first(store: Store) -> None:
 
 
 async def test_a_reply_taken_and_a_tasks_playbook_fields(store: Store) -> None:
-    pin = {'commit': 'a' * 40, 'path': 'SHARED.md'}
-    task = await add_task(store, playbook='question', template=None, spec='the task', workspace=pin)
+    task = await add_task(store, playbook='question', template=None, spec='the task')
     reply = message_row(task, later(1), kind='reply', text='go on')
     async with store.transaction() as tx:
         await tx.insert_message(reply)
@@ -696,13 +709,7 @@ async def test_a_reply_taken_and_a_tasks_playbook_fields(store: Store) -> None:
         assert (await tx.get_message(reply.id)).taken_at == later(2)  # type: ignore[union-attr]
         row = await tx.get_task(task)
         assert row is not None
-        assert (row.playbook, row.template, row.spec, row.workspace, row.phase) == (
-            'question',
-            None,
-            'the settled spec',
-            pin,
-            'shape',
-        )
+        assert (row.playbook, row.template, row.spec, row.phase) == ('question', None, 'the settled spec', 'shape')
 
 
 async def test_a_jobs_reported_total_is_written_and_read_back(store: Store) -> None:
@@ -818,7 +825,7 @@ async def test_a_json_column_refuses_what_postgres_refuses(store: Store, value: 
 
 async def test_a_json_column_reads_back_as_postgres_gives_it(store: Store) -> None:
     """store R26: an integer key comes back as text and a tuple as a list, on insert and on update."""
-    task = await add_task(store, workspace={'attempts': {1: (2, 3)}})
+    task = await add_task(store, template={'attempts': {1: (2, 3)}})
     job = job_row(task, result={'counts': {7: 'seven'}})
     async with store.transaction() as tx:
         await tx.insert_job(job)
@@ -826,7 +833,7 @@ async def test_a_json_column_reads_back_as_postgres_gives_it(store: Store) -> No
     async with store.transaction() as tx:
         row = await tx.get_task(task)
         assert row is not None
-        assert row.workspace == {'attempts': {'1': [2, 3]}}
+        assert row.template == {'attempts': {'1': [2, 3]}}
         stored = await tx.get_job(job.id)
         assert stored is not None
         assert (stored.result, stored.params) == ({'counts': {'7': 'seven'}}, {'pair': [1, 2]})
