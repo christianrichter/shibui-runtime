@@ -40,7 +40,7 @@ the factory into a task.
   MR. Here: `EnterWorktree` copies the env files `.worktreeinclude` lists and moves the session into the worktree, so
   its `.claude/rules/` load and Bash runs there; run `make init` there first.
 - **Run `make check` before pushing:** a push runs it as CI's `test` job. Check the branch's pipeline is green before
-  asking for a merge (`glab api 'projects/stock2market%2Fruntime/pipelines?ref=<branch>' | cat`); GitLab merges only on
+  asking for a merge (`glab api 'projects/stock2market%2Fruntime/pipelines?ref=<branch>'`); GitLab merges only on
   a green pipeline.
 - **The suite stays offline:** no RabbitMQ, S3 or network; the tests use the fakes in `tests/factory_fakes.py` (a stub
   `claude`, a broker, S3, git). The Postgres side runs against CI's service, or a database given by hand

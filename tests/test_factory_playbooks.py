@@ -1273,6 +1273,8 @@ RESTATED = (
     'for runtime',
     '-vv',
     'uv run',
+    'pipefail',
+    'PIPESTATUS',
     'pgrep',
     'pkill',
 )

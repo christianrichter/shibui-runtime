@@ -569,18 +569,18 @@ The orchestrator's code knows none of them.
   and the tests that pinned its sentences.
 
 - **D47** `docker/workspace.md` is the only home of the rules about a job's environment (Christian, Nov 15 2026,
-  GAM-290; `uv run <tool>` and the `pgrep -f` pitfall added by [worker](worker.md) D35, Nov 18 2026): the fresh clone at
-  the job's ref, worked in directly; the rules for sessions on Christian's host that don't apply (worktrees, the main
-  checkout kept on master, the submit skill, memory); scratch files under `local_state/`, never under `/tmp`, since the
-  permission mode `acceptEdits` covers only the checkout, so Read and Write can't reach `/tmp`; a long text (an MR's
-  description, a note) written with the Write tool to a file under `local_state/` and passed to its command by file,
-  since Claude Code refuses a Bash command it can't parse; a read-only job writing nothing, `local_state/` included;
-  proposals instead of memory; `uv run <tool>` and the `pgrep -f` pitfall. The file says where the context repos' line
-  stands: right after its own part ([worker](worker.md) R31). A prompt names its own files where its command uses them
-  (`local_state/factory-pr.md`, `local_state/factory-note.md`), restates none of these rules, and gives no example that
-  holds for runtime alone; runtime's CLAUDE.md says how to name each skipped test. Replaces D25. The prompts restated
-  the file and contradicted it: shape's and plan's intros said that `local_state/` doesn't apply, while the file said
-  where scratch files go.
+  GAM-290; `uv run <tool>`, a pipeline's exit code and the `pgrep -f` pitfall added by [worker](worker.md) D35, Nov 18
+  2026): the fresh clone at the job's ref, worked in directly; the rules for sessions on Christian's host that don't
+  apply (worktrees, the main checkout kept on master, the submit skill, memory); scratch files under `local_state/`,
+  never under `/tmp`, since the permission mode `acceptEdits` covers only the checkout, so Read and Write can't reach
+  `/tmp`; a long text (an MR's description, a note) written with the Write tool to a file under `local_state/` and
+  passed to its command by file, since Claude Code refuses a Bash command it can't parse; a read-only job writing
+  nothing, `local_state/` included; proposals instead of memory; `uv run <tool>`, a pipeline's exit code and the `pgrep
+  -f` pitfall. The file says where the context repos' line stands: right after its own part ([worker](worker.md) R31). A
+  prompt names its own files where its command uses them (`local_state/factory-pr.md`, `local_state/factory-note.md`),
+  restates none of these rules, and gives no example that holds for runtime alone; runtime's CLAUDE.md says how to name
+  each skipped test. Replaces D25. The prompts restated the file and contradicted it: shape's and plan's intros said
+  that `local_state/` doesn't apply, while the file said where scratch files go.
 
 - **D48** A stopped MR is a draft by its title, on both forges (Christian, Nov 15 2026, GAM-290): when a job stops (a
   failing final check, or a question with a commit, D21), the MR's title starts with `Draft: `, set when the MR is
@@ -909,14 +909,14 @@ Offline, in CI:
   - over the cases of `tests/factory_prompts.py`'s `prompt_cases`, for runtime (GitLab) and shibuihq (GitHub): every
     template has a case; no GitLab prompt names `gh` and no GitHub prompt `glab`, with a Linear issue and without one;
     no prompt restates the workspace file (`/tmp`, worktrees, the host's rules, the submit skill, the worker creating
-    `local_state/`, the parse sentence, a "for runtime" example, `-vv`, `uv run`, `pgrep` and `pkill`) (D47);
-    every prompt with a second step says not to end the turn before its last (D6); implement's and fix's one step that
-    pushes names `checks` before the push, `questions` and the foreground run (D21, D49); no prompt names `--draft`,
-    `--ready`, `gh pr ready` or `isDraft`, a stopped MR's `Draft: ` title is set with the forge's title command in
-    implement's MR step and fix's step that pushes, and only those and fix's MR step name it (D48); fix names its
-    outcomes in the schema's order, and, with a review, its dispositions as the sort's bullets in order; with an issue,
-    implement and fix hold `Closes <the issue>` once, in their MR step, every issue ID the task's, and nothing else of
-    the prompt changes; without one, no prompt names an issue ID; no playbook file names one (D34);
+    `local_state/`, the parse sentence, a "for runtime" example, `-vv`, `uv run`, `pipefail`, `PIPESTATUS`, `pgrep` and
+    `pkill`) (D47); every prompt with a second step says not to end the turn before its last (D6); implement's and fix's
+    one step that pushes names `checks` before the push, `questions` and the foreground run (D21, D49); no prompt names
+    `--draft`, `--ready`, `gh pr ready` or `isDraft`, a stopped MR's `Draft: ` title is set with the forge's title
+    command in implement's MR step and fix's step that pushes, and only those and fix's MR step name it (D48); fix names
+    its outcomes in the schema's order, and, with a review, its dispositions as the sort's bullets in order; with an
+    issue, implement and fix hold `Closes <the issue>` once, in their MR step, every issue ID the task's, and nothing
+    else of the prompt changes; without one, no prompt names an issue ID; no playbook file names one (D34);
   - shape and plan, new and resumed: the commands they say Bash runs are their tools' `Bash(<command> *)` rules, Read,
     Grep and Glob allowed, and the MR's branch named before their steps; implement creates or continues it; review,
     fix and report render their `ref` as it, also with a failed fix and a failed review among `jobs`;

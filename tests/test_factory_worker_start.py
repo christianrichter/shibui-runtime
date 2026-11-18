@@ -226,6 +226,9 @@ def test_the_image_holds_the_playbooks_and_the_workspace_file() -> None:
         "repo's tools run through its make targets (its CLAUDE.md lists them), and anything without a target (one test "
         'file, `ruff check --fix`, a CLI) as `uv run <tool>`, which uses the `.venv` that `make init` made in the '
         'clone.',
+        "- **A pipeline returns its last command's exit code,** so `<check> | tail` succeeds when the check fails: "
+        "check `${PIPESTATUS[0]}` or use `set -o pipefail`. Don't trim the output of a linter, a type check or the "
+        "tests with `head` or `tail` before you've seen their errors.",
         "- **`pgrep -f` and `pkill -f` match their own shell.** A Bash call runs as one string, so the shell's command "
         'line holds the pattern: `pkill -f` kills that shell, and `until ! pgrep -f ...` never ends. A quoted bracket '
         "(`'[g]ame'`) helps only if the same command doesn't also name the script. To wait for a process, start it "
