@@ -527,8 +527,8 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
   anything else (D15).
 - **R32** A `status_seq` change shows all R28 needs: a job's end and result, a question, a task's end, and an approval
   taken, each written with a status event ([orchestrator](orchestrator.md) R9, R22, R34). A gap in the events doesn't
-  matter: only the number is read. A question that repeats the one the task waits on writes none (a workspace pin that
-  fails again, orchestrator R8): R18a's reset posts it.
+  matter: only the number is read. A question that repeats the one the task waits on writes none (a status event comes
+  only with a change, orchestrator R22): R18a's reset posts it.
 - **R33** Removed (cut while this spec was a draft, Nov 6 2026).
 - **R34** While a task is `running`, one ephemeral `thought`, the running line, says what it is doing (D17): `<template>
   is queued`, `<template> is running, <n> min`, with the attempt when it is above 1, or `Deciding what comes next` when

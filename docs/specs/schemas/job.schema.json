@@ -142,29 +142,6 @@
       },
       "title": "ToolPolicy",
       "type": "object"
-    },
-    "Workspace": {
-      "description": "The workspace rules a task's jobs read: shibuihq's commit, pinned when the task started, and the shared rules\nfile's path in it (contracts D8, orchestrator R39, worker R31).",
-      "properties": {
-        "commit": {
-          "description": "shibuihq's commit, as `git ls-remote` gives it.",
-          "pattern": "^[0-9a-f]{40}$",
-          "title": "Commit",
-          "type": "string"
-        },
-        "path": {
-          "description": "The shared rules file, relative to the repo root; never absolute, never starts with \"-\".",
-          "pattern": "^[A-Za-z0-9_.][A-Za-z0-9_./-]*$",
-          "title": "Path",
-          "type": "string"
-        }
-      },
-      "required": [
-        "commit",
-        "path"
-      ],
-      "title": "Workspace",
-      "type": "object"
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -302,18 +279,6 @@
       "description": "Contract version; a breaking change raises it.",
       "title": "Version",
       "type": "integer"
-    },
-    "workspace": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/Workspace"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "description": "The workspace rules the worker writes above the repo (worker R31); none if empty."
     }
   },
   "required": [

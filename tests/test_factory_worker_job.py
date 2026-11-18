@@ -32,8 +32,6 @@ from tests.factory_fakes import ENV
 from tests.factory_fakes import FIXTURES
 from tests.factory_fakes import LONG_TOKEN
 from tests.factory_fakes import NOW
-from tests.factory_fakes import SHA
-from tests.factory_fakes import SHARED
 from tests.factory_fakes import WORKSPACE_TEXT
 from tests.factory_fakes import FakeBroker
 from tests.factory_fakes import FakeDelivery
@@ -53,7 +51,6 @@ from tests.factory_fakes import run
 from tests.factory_fakes import scenario_env
 from tests.factory_fakes import success
 from tests.factory_fakes import until
-from tests.factory_fakes import workspace_spec
 
 # I1's session and result schema (worker I1, Nov 2 2026): the stream fixture is that run's stream.jsonl
 FIXTURE_SESSION = UUID('b79457d3-be3d-4000-aa98-0d919afe3669')
@@ -1040,7 +1037,6 @@ async def test_context_json_records_the_run(tmp_path: Path) -> None:
         'commit': 'c0ffee' * 6 + 'abcd',
         'claude_version': '2.1.316',
         'worker': 'factory-worker-test',
-        'workspace': None,
         'credentials': True,
         'context': {},
     }
@@ -1193,15 +1189,11 @@ async def test_other_states_and_invalid_events_change_nothing(tmp_path: Path) ->
 
 async def test_a_job_without_credentials(tmp_path: Path) -> None:
     """A12, R32, R9, D32."""
-    spec = workspace_spec(tools={'credentials': False})
-    runner = FakeRunner(files={f'{SHA}:rules/SHARED.md': SHARED})
-    code, _, s3, runner = await run(tmp_path, spec, runner=runner, lines=success(spec['session']['session_id']))
+    spec = job_spec(tools={'credentials': False})
+    code, _, s3, runner = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
-    # A12, R31: the workspace file as with the credentials, the factory's file and then the shared text
-    assert (tmp_path / 'work' / 'shibui' / 'CLAUDE.md').read_text() == WORKSPACE_TEXT.rstrip() + '\n\n' + SHARED
-    commands = runner.commands()
-    show = commands.index(['git', 'show', f'{SHA}:rules/SHARED.md'])
-    assert commands.index(['make', 'init']) == show + 1
+    # A12, R31: the workspace file as with the credentials
+    assert (tmp_path / 'work' / 'shibui' / 'CLAUDE.md').read_text() == WORKSPACE_TEXT.rstrip() + '\n'
     for args, env in zip(runner.commands(), runner.envs, strict=True):
         assert env is not None
         if args == ['make', 'init']:
@@ -1209,7 +1201,7 @@ async def test_a_job_without_credentials(tmp_path: Path) -> None:
             assert 'GITLAB_TOKEN' not in env
         else:  # R9: every git command of the setup gets both tokens
             assert (env['GITHUB_TOKEN'], env['GITLAB_TOKEN']) == (ENV['GITHUB_TOKEN'], ENV['GITLAB_TOKEN'])
-        assert 'CLAUDE_CODE_OAUTH_TOKEN' not in env  # D18: no setup command, R31's clone and `git show` included
+        assert 'CLAUDE_CODE_OAUTH_TOKEN' not in env  # D18: no setup command
     claude_env = json.loads((tmp_path / 'record.json').read_text())['env']
     assert 'GITHUB_TOKEN' not in claude_env
     assert 'GITLAB_TOKEN' not in claude_env

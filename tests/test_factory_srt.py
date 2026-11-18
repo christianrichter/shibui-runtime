@@ -83,7 +83,6 @@ def task(state: str = 'running', **fields: Any) -> dict[str, Any]:
         'latest_job': None,
         'template': {},
         'spec': None,
-        'workspace': None,
         'jobs': [],
         'messages': [],
         'decisions': [],
@@ -1313,7 +1312,6 @@ async def test_show_lists_the_playbook_the_spec_and_the_decisions_in_order(fake:
             playbook='test-flow',
             phase='count',
             spec='## The task\nCount.',
-            workspace={'commit': 'a' * 40, 'path': 'rules/shared.md'},
             jobs=[job('finished', template='count', params={'n': 1})],
             messages=[question],
             decisions=[
@@ -1326,7 +1324,7 @@ async def test_show_lists_the_playbook_the_spec_and_the_decisions_in_order(fake:
     assert code == 0
     assert '  playbook test-flow, phase count\n' in out
     assert '  spec:\n    ## The task\n    Count.\n' in out
-    assert '  workspace rules: shibuihq aaaaaaaaaaaa rules/shared.md\n' in out
+    assert 'workspace' not in out
     assert f'job {JOB} (count) attempt 1: finished\n  params {{"n": 1}}\n' in out
     assert '(approves count job 1234abcd):' in out
     lines = out.splitlines()
@@ -2147,7 +2145,6 @@ def full_detail() -> dict[str, Any]:
             'latest_job': None,
             'template': None,
             'spec': SPEC,
-            'workspace': {'commit': 'a' * 40, 'path': 'WORKSPACE_SHARED.md'},
             'jobs': jobs,
             'messages': messages,
             'decisions': decisions,
@@ -2162,7 +2159,6 @@ EXPECTED_SHOW_LINES = [
     '  waiting, runtime@master, $0.5089, from tui, created 2026-11-08T09:00:00Z',
     '  playbook software-change, phase implement',
     '  linear issue ABC-12',
-    '  workspace rules: shibuihq aaaaaaaaaaaa WORKSPACE_SHARED.md',
     '  question: Approve the spec?',
     '  spec:',
     '    ## The task',

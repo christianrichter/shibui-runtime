@@ -121,10 +121,9 @@ both are HTTP and SSE clients of the API and run on the host.
     an approval or a rejection approves (its 8 hex digits and template), and the decisions in order among the jobs and
     messages, each right before the job or question it led to: the action, the template, the reason, the verdict and
     the cost. M4: the task's Linear issue, `linear issue <ID>` right after the playbook line, only when it has one
-    ([linear](linear.md) R40); a task without one shows as before. Each only when there is one: the header line
-    `workspace rules: shibuihq <commit, its first 12 hex digits> <path>`; a job's `params <JSON>`, `resumes job <id>`,
-    `worker <name>, Claude Code <version>`, `started twice: second worker <name>`, its
-    started, ended and lease times on one line, and a `warning: <text>` line per warning.
+    ([linear](linear.md) R40); a task without one shows as before. Each only when there is one: a job's `params <JSON>`,
+    `resumes job <id>`, `worker <name>, Claude Code <version>`, `started twice: second worker <name>`, its started,
+    ended and lease times on one line, and a `warning: <text>` line per warning.
   - (M3) `srt submit [<repo> <prompt>] [--playbook <name>] [--template <file>] [--ref <ref>] [--follow]`: with
     `--template`, a task of the `job` playbook from the template file (any template field, [api](api.md) R4), the
     arguments overriding the file; otherwise a task of `--playbook` with the repo, the prompt and the ref, and without

@@ -52,8 +52,6 @@ spec:
               value: /home/richter/work/shibui/runtime/.env.docker
             - name: FACTORY_LINEAR_KEYS
               value: GAM
-            - name: FACTORY_WORKSPACE_RULES
-              value: WORKSPACE_SHARED.md
           readinessProbe:
             exec:
               command: [test, -f, /tmp/ready]

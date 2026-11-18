@@ -1,5 +1,5 @@
-"""The secrets' redaction (worker R19): `redact`, shared by the router's call and the orchestrator's workspace pin, and
-the worker's `Redactor`, built once from its configuration and passed wherever the worker redacts."""
+"""The secrets' redaction (worker R19): `redact`, used by the router's call, and the worker's `Redactor`, built once
+from its configuration and passed wherever the worker redacts."""
 
 from __future__ import annotations
 

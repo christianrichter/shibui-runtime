@@ -114,8 +114,8 @@ stops and asks you when:
 - the router's decisions broke the guards twice (orchestrator R35).
 
 Rarer stops come from the orchestrator itself when something underneath goes wrong (a job started twice, a decision that
-errors because its playbook is no longer loaded or its input can't be built, a workspace pin that failed, a first job
-that doesn't render); its question says what happened. A router call that fails counts as a broken decision.
+errors because its playbook is no longer loaded or its input can't be built, a first job that doesn't render); its
+question says what happened. A router call that fails counts as a broken decision.
 
 A reply that only asks a question (about a result, the spec, the plan, a finding) gets an answer, from the record or
 from an `ask` job, and reruns nothing; a gate stays open while you ask.

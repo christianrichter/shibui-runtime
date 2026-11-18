@@ -11,9 +11,9 @@ the same image with their own entrypoints ([specs/k8s.md](specs/k8s.md) R3; [spe
 ## Environment variables
 
 Stored in `.env.docker` (not committed). Every worker gets it as its environment, plus `AMQP_URL`, `FACTORY_POOL` and
-`AWS_REGION` (worker R1, R24); the orchestrator gets it mounted (it reads `CLAUDE_CODE_OAUTH_TOKEN` and `GITHUB_TOKEN`
-from it for the router and the workspace pin, [specs/orchestrator.md](specs/orchestrator.md) R40), and `srt replay`
-reads the checkout's copy on the host (or `FACTORY_ENV_FILE`'s) for the router's token:
+`AWS_REGION` (worker R1, R24); the orchestrator gets it mounted (it reads `CLAUDE_CODE_OAUTH_TOKEN` from it for the
+router, [specs/orchestrator.md](specs/orchestrator.md) R40), and `srt replay` reads the checkout's copy on the host (or
+`FACTORY_ENV_FILE`'s) for the router's token:
 
 | Variable | Source | Purpose |
 |---|---|---|
@@ -154,7 +154,7 @@ D29 to D31); the worker, the API, the orchestrator and the Linear adapter read t
    or no key for none. CI deploys the merge to x500.
 3. The factory's tokens reach it: the GitHub token's repository list, or GitLab's group.
 4. In Linear: a `repo:<name>` label in team Gamble, outside any label group ("The Linear adapter's setup", step 6).
-5. In shibuihq: `WORKSPACE_SHARED.md`'s lists of the repos a job clones, from a session in shibuihq.
+5. In shibuihq: its row in `WORKSPACE.md`'s repo table ("Where to start a session"), from a session in shibuihq.
 
 ## The MCP catalog
 

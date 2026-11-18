@@ -12,7 +12,6 @@ from urllib.parse import urlsplit
 
 # The host's layout (D7): a session started here can be pulled to the host and opened with `claude -r`.
 WORK_ROOT = Path('/home/richter/work/shibui')
-WORKSPACE_REPO = 'shibuihq'  # where the shared rules file lives (orchestrator R39)
 
 
 def load_repos(text: str) -> tuple[dict[str, str], dict[str, tuple[str, ...]], dict[str, tuple[str, ...]]]:
@@ -64,8 +63,8 @@ def forge(repo: str) -> Forge:
 
 
 def credential_helper(username: str, variable: str) -> str:
-    """D32, orchestrator D28: a git credential helper that answers git's `get` with `username` and the value of the
-    environment variable `variable`. `!` runs it in a shell, so the token is in no config and no command line."""
+    """D32: a git credential helper that answers git's `get` with `username` and the value of the environment
+    variable `variable`. `!` runs it in a shell, so the token is in no config and no command line."""
     return f'!f() {{ echo username={username}; echo "password=${variable}"; }}; f'
 
 

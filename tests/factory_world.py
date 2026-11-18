@@ -138,7 +138,7 @@ class World:
         return await self.command(c.TaskCreated(**self.cmd(task_id)))
 
     async def submit(self, playbook: str = 'job', text: str = TEMPLATE['prompt'], **fields: Any) -> tuple[UUID, JobRow]:
-        """A new task, its TaskCreated, and its first job (orchestrator R7); none when it has none (a failed pin)."""
+        """A new task, its TaskCreated, and its first job (orchestrator R7); none when it has none (R7's question)."""
         task_id = await self.new_task(playbook, text, **fields)
         await self.created(task_id)
         jobs = await self.jobs(task_id)

@@ -545,7 +545,7 @@ def test_max_budget_usd_is_the_smaller_one(tmp_path: Path) -> None:
     assert stint.spec.limits.max_budget_usd == pytest.approx(0.25)
 
 
-def test_the_job_spec_carries_the_pin_and_the_templates_fields(tmp_path: Path) -> None:
+def test_the_job_spec_carries_the_templates_fields(tmp_path: Path) -> None:
     book = context_playbook(
         tmp_path,
         'x',
@@ -554,14 +554,11 @@ def test_the_job_spec_carries_the_pin_and_the_templates_fields(tmp_path: Path) -
         tools="{disallowed_tools: [Edit], allowed_tools: ['Bash(ls *)'], credentials: false}",
         ref="'release-{{ task.short }}'",
     )
-    pin = {'commit': SHA, 'path': 'rules/SHARED.md'}
-    history = History(book, workspace=pin)
+    history = History(book)
     spec = history.render('one').spec
-    assert spec.workspace == c.Workspace(commit=SHA, path='rules/SHARED.md')
     assert (spec.model, spec.effort, spec.ref) == ('claude-haiku-5-5', 'low', f'release-{str(history.task.id)[:8]}')
     assert spec.tools == c.ToolPolicy(disallowed_tools=('Edit',), allowed_tools=('Bash(ls *)',), credentials=False)
     assert spec.result_schema == book.templates['one'].schema
-    assert History(book).render('one').spec.workspace is None
 
 
 # --- A8: the repo's MCP servers (D43, R8; worker R34, D31) ---
@@ -1275,6 +1272,9 @@ RESTATED = (
     "can't parse",
     'for runtime',
     '-vv',
+    'uv run',
+    'pgrep',
+    'pkill',
 )
 
 

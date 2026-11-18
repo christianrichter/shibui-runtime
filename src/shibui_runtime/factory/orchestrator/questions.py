@@ -1,4 +1,4 @@
-"""The factory's own questions (docs/specs/orchestrator.md R7, R13, R21a, R30, R35, R39), and what code writes into the
+"""The factory's own questions (docs/specs/orchestrator.md R7, R13, R21a, R30, R35), and what code writes into the
 router's (R34, D23, D26). The state machine (`core.py`) asks them."""
 
 from __future__ import annotations
@@ -28,11 +28,6 @@ def invalid_spec_question(job: JobRow, error: str) -> str:
     """R21a's question."""
     what = f'The {job.template} job' if job.template else 'The job'
     return f"{what} {short(job.id)} couldn't be published: its stored spec no longer validates: {error}."
-
-
-def pin_question(error: str) -> str:
-    """R39's question."""
-    return f"The workspace rules couldn't be pinned: {error}. Reply to try again, or cancel."
 
 
 def decision_failed_question(error: str) -> str:

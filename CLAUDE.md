@@ -31,20 +31,14 @@ the factory into a task.
   `~/.claude/projects/-home-richter-work-shibui-shibui-workflow/memory/MEMORY.md` (the skills). Save a new memory into
   the dir of the repo it is about, even when the session started here.
 - Factory jobs load no memory and not the host's workspace rules ("What a job loads"). A rule a job in a target repo
-  must follow belongs in that repo's CLAUDE.md, or in `WORKSPACE_SHARED.md` when every repo's jobs must follow it.
+  must follow belongs in that repo's CLAUDE.md, or in `docker/workspace.md` when every repo's jobs must follow it.
 
 ## Working conventions
 
-- **Worktrees.** Never switch branches or edit files in the main checkout, `/home/richter/work/shibui/runtime`: it
-  stays on master, and the shibui-workflow plugin's hook (`hooks/main-checkout-guard.sh` there, which lists the
-  guarded repos) refuses an edit there. The hook sees only Edit, Write and NotebookEdit, so don't write there through
-  Bash either (`sed -i`, a heredoc, a redirect). When Christian approves a change, and before the first edit, call
-  `EnterWorktree` with a short kebab-case name for it: Claude Code creates `.claude/worktrees/<name>` on branch
-  `worktree-<name>` from `origin/master`, copies the env files `.worktreeinclude` lists, and moves the session there,
-  so the worktree's `.claude/rules/` load and Bash runs there. Run `make init` there first. After the merge,
-  `ExitWorktree` with `remove` deletes the worktree and its branch. After GitLab's squash it refuses at first, since
-  the branch's own commits aren't on master: fetch, check that `git diff HEAD origin/master` is empty, then pass
-  `discard_changes`.
+- **Worktrees.** The flow is in the workspace CLAUDE.md (`../shibuihq/WORKSPACE.md`), "Worktrees": the main
+  checkout, `/home/richter/work/shibui/runtime`, stays on master, and every change goes through `EnterWorktree` and an
+  MR. Here: `EnterWorktree` copies the env files `.worktreeinclude` lists and moves the session into the worktree, so
+  its `.claude/rules/` load and Bash runs there; run `make init` there first.
 - **Run `make check` before pushing:** a push runs it as CI's `test` job. Check the branch's pipeline is green before
   asking for a merge (`glab api 'projects/stock2market%2Fruntime/pipelines?ref=<branch>' | cat`); GitLab merges only on
   a green pipeline.
@@ -63,8 +57,7 @@ the factory into a task.
   afresh, at its ref (worker R9).
 - **The repos a job can target are in one file,** `src/shibui_runtime/factory/repos.toml`, read through `REPO_URLS` by
   the worker, the API, the orchestrator and the Linear adapter. Adding one: [docs/RUNTIME.md](docs/RUNTIME.md) ("Adding
-  a target repo"). Each target repo keeps a `make init` target (a workspace rule), which the worker runs in every job's
-  clone.
+  a target repo"). Each target repo keeps a `make init` target, which the worker runs in every job's clone.
 
 ## Repository layout
 
@@ -124,9 +117,8 @@ A job is a headless `claude -p` session in a fresh clone of its repo, at the hos
 R33):
 
 - the repo's committed CLAUDE.md and, above it, the factory's workspace file `/home/richter/work/shibui/CLAUDE.md`,
-  which the worker writes when the job spec carries `workspace` (R31, D21): `docker/workspace.md`, then shibuihq's
-  `WORKSPACE_SHARED.md` at the commit the orchestrator pinned when the task started (orchestrator R39; the
-  orchestrator's `FACTORY_WORKSPACE_RULES`). Not the host's `WORKSPACE.md` (D12). Any other `CLAUDE.md`,
+  which the worker writes for every job (R31, D21): `docker/workspace.md`, then a line naming the job's context repos
+  and one naming its MCP servers, when it has them. Not the host's `WORKSPACE.md` (D12). Any other `CLAUDE.md`,
   `CLAUDE.local.md`, `.claude/CLAUDE.md` or `.claude/rules/` above the repo fails the job (R10);
 - no memory (`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, D5) and nothing from the host: no mounts;
 - no repo hooks (`--settings` with `disableAllHooks`, D14) and no repo `.mcp.json` (`--strict-mcp-config`); only the

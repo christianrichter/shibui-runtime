@@ -459,7 +459,7 @@ async def test_r18a_a_repeated_question_reaches_the_chat(world: World) -> None:
     task_id = world.task('waiting', messages=[first])
     world.post(question_key(UUID(first['id'])), START - timedelta(hours=1))
     await worker.tick()
-    repeat = message_view('question', START, text='The workspace pin failed again. Reply to retry.')
+    repeat = message_view('question', START, text='Which layout, A or B?')
     world.update(task_id, messages=[first, repeat], status_seq=3)
     await worker.tick()
     assert world.posts() == []
@@ -469,7 +469,7 @@ async def test_r18a_a_repeated_question_reaches_the_chat(world: World) -> None:
     assert world.outcome(reply.id) == 'noted'
     assert world.posts() == [
         f'elicitation: {BEFORE_QUESTION}',
-        'elicitation: The workspace pin failed again. Reply to retry.',
+        'elicitation: Which layout, A or B?',
     ]
     assert seen(world, task_id) == 3
 

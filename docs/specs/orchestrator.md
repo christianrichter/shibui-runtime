@@ -1,13 +1,13 @@
 # Orchestrator
 
 - **Milestone:** M2 (the minimal orchestrator), Linear GAM-213; M3 (the router, the guards, the retry of a lost job,
-  the cancel of a running job, the workspace pin), GAM-214; M4 (a task's Linear issue, the MR guard's own issue,
-  [linear](linear.md) R42); M5 (k8s, Postgres's password), GAM-206.
+  the cancel of a running job), GAM-214; M4 (a task's Linear issue, the MR guard's own issue, [linear](linear.md) R42);
+  M5 (k8s, Postgres's password), GAM-206.
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/orchestrator/` (`python -m shibui_runtime.factory.orchestrator`), and from M3
   `src/shibui_runtime/factory/router/` (the router's call, its prompt's frame, the guards and `attempt.py`, which runs
   them, R31 to R33; shared with `srt replay`), `orchestrator/questions.py` (the factory's own questions),
-  and `src/shibui_runtime/factory/envfile.py` (R40's credentials, read by `srt replay` too, [clients](clients.md) R12).
+  and `src/shibui_runtime/factory/envfile.py` (R40's credential, read by `srt replay` too, [clients](clients.md) R12).
   The store: [store.md](store.md); the contracts: [contracts.md](contracts.md); the worker: [worker.md](worker.md); the
   playbooks: [playbooks.md](playbooks.md).
 
@@ -18,8 +18,8 @@ the jobs and the status events (DESIGN.md "Orchestrator"). It keeps the results 
 lease ran out lost. After every result of a task's newest job, every lost job that isn't retried, and every reply and
 approval, the router, a Haiku call, picks the next step from a closed set of actions, and code checks the pick against
 the guards before it carries it out (DESIGN.md principle 3). A new task starts its playbook's first template,
-a lost job is retried as its template allows, a cancel stops a running job, and each task reads the workspace rules
-at one pinned shibuihq commit. The playbooks themselves are [playbooks.md](playbooks.md)'s.
+a lost job is retried as its template allows, and a cancel stops a running job. The playbooks themselves are
+[playbooks.md](playbooks.md)'s.
 
 ## Decisions
 
@@ -69,8 +69,8 @@ M3's decisions:
   applied is R30's, and every decision due, a message's, a sweep's or one left by a crash, is taken as R38 says
   (Christian, Nov 3 2026; R38 for a message's too, Nov 16 2026). With two calls of 60 seconds
   (R32, D22) a heartbeat waits about two minutes at most, inside the 5-minute lease. Several decisions in a row could
-  still keep heartbeats out past a lease, so every decision and every workspace pin, which hold the lock, extends every
-  running job's lease by the time it held it (R30, R39) (from the spec check, Nov 3 2026).
+  still keep heartbeats out past a lease, so every decision, which holds the lock, extends every running job's lease
+  by the time it held it (R30) (from the spec check, Nov 3 2026).
 - **D14** The router sees each earlier job's template, state and failure reason, and of its result only the fields its
   template's front matter marks for the router (`router_fields`); the newest job's result whole; the messages; the
   earlier decisions' actions and reasons; within a size cap. What a result contains stays in the playbook (Christian,
@@ -93,19 +93,13 @@ M3's decisions:
 - **D18** A lost job is retried once, by code, as attempt 2 of the same job, when its template's `retry` is `fresh` or
   `resume` ([playbooks](playbooks.md) D4); a lost job that isn't retried goes to the router (DESIGN.md "Acknowledgements
   and leases") (proposed with this spec; Christian, Nov 3 2026).
-- **D19** The orchestrator runs Claude Code for the router and `git ls-remote` for the workspace pin, so it needs
-  `CLAUDE_CODE_OAUTH_TOKEN` and `GITHUB_TOKEN`: it gets `.env.docker` mounted read-only at its host path (on k8s the
-  Secret `factory-env-docker-file`, [k8s](k8s.md) R9), and reads those two only, and runs after `tini --`, since as
-  PID 1 it ignored SIGTERM ([k8s](k8s.md) D18). This changes
-  [api](api.md) D9 for the orchestrator (proposed with this spec; Christian, Nov 3 2026).
-- **D20** The workspace rules reach jobs (DESIGN.md "Playbooks", Nov 2 2026): when a task is created the orchestrator
-  pins shibuihq's `master`, and every job of the task carries that commit and the shared file's path
-  ([worker](worker.md) R31); with the setting unset nothing is pinned (Christian, Nov 3 2026; the pin's mechanics
-  proposed with this spec, Christian, the same day). The shared file is `WORKSPACE_SHARED.md` at shibuihq's root, from
-  Christian's split of `WORKSPACE.md`, which the host loads through the link
-  `/home/richter/work/shibui/.claude/CLAUDE.md`, not through an `@` import in `WORKSPACE.md` (a session in a repo below
-  the workspace drops an import from outside the repo when it runs headless, checked on 2.1.317), so x500's manifest
-  sets `FACTORY_WORKSPACE_RULES=WORKSPACE_SHARED.md` (Christian, Nov 3 2026).
+- **D19** The orchestrator runs Claude Code for the router, so it needs `CLAUDE_CODE_OAUTH_TOKEN`: it gets
+  `.env.docker` mounted read-only at its host path (on k8s the Secret `factory-env-docker-file`, [k8s](k8s.md) R9),
+  reads that one only, and runs after `tini --`, since as PID 1 it ignored SIGTERM ([k8s](k8s.md) D18). This changes
+  [api](api.md) D9 for the orchestrator (proposed with this spec; Christian, Nov 3 2026; `GITHUB_TOKEN` dropped with
+  D20, Nov 18 2026).
+- **D20** Removed (Nov 18 2026): the orchestrator pins no workspace rules; the worker writes the factory's workspace
+  file for every job ([worker](worker.md) D21, D35).
 - **D21** A task carries a playbook ([playbooks](playbooks.md) D7), and its first job is the playbook's `first`
   template, rendered with no decision (Christian, Nov 3 2026).
 - **D22** A decision that breaks a guard, or a call that fails, goes back to the router once with the verdict; if the
@@ -135,17 +129,13 @@ M3's decisions:
   messages leave out those the factory refused, as the rendering does ([playbooks](playbooks.md) D16): they
   changed nothing (taken while implementing, by the implementing session, Nov 3 2026). The task's first prompt, when
   it is cut, carries `cut` too (D31).
-- **D28** The pin's credential (R39, R40): `git -c credential.helper= -c credential.helper=<a shell function that
-  prints the token from git's environment> ls-remote <url> refs/heads/master`, with `HOME`, `PATH` and `GITHUB_TOKEN` as
-  its environment: the token is in no command line, a URL with it never reaches an error, and every error is redacted
-  as well (taken while implementing, by the implementing session, Nov 3 2026). The helper's string is built by the
-  function that builds the worker's helpers, [worker](worker.md) D32 (Nov 14 2026).
+- **D28** Removed (Nov 18 2026) with the workspace pin (D20); git's credential helpers are [worker](worker.md) D32's.
 - **D29** The decisions due at start are taken once the consumers run (R1, R38), so a message waiting meanwhile goes in
-  between, as in a sweep, and none while the sweep is off (R38), since its leases aren't fresh yet. A reply to a task
-  whose pin failed is taken whether or not the pin works this time, and the first job it starts renders from the
-  task's prompt alone (R8): the pin's questions and the replies to them are the factory's exchange, not the task's, and
-  `question`'s `answer`, which takes the newest prompt or reply, would answer "try again" (taken while implementing,
-  Nov 3 2026).
+  between, as in a sweep, and none while the sweep is off (R38), since its leases aren't fresh yet (taken while
+  implementing, Nov 3 2026). A task's first job renders from its prompt alone (R7): the cancels the API stored before
+  `task_created` was taken ([api](api.md) R11) are the task's only other messages then, and they aren't the task's
+  text (taken while implementing, Nov 3 2026, for the replies to a failed workspace pin, which went with the pin; kept
+  for the cancels while implementing, Nov 18 2026).
 - **D30** A job's cost is its own cost, which the worker reads from Claude Code's stream ([worker](worker.md) R19,
   [contracts](contracts.md) D14): the `costUSD` of each model in each `result` event's `model_usage_since_last_result`,
   summed over every `result` event of the run, since a run can have more than one (a background command that ends
@@ -175,7 +165,7 @@ M3's decisions:
   The limits stand in for Christian's checkpoint, so a stint starts only from his own message (R8, R41):
   - a reply to a task that is `done` or `failed`, or to a `waiting` task whose newest `question` message the router
     asked at a limit and flagged `at_limit` (R24, R34); the first stint starts with the task. An approval or a
-    rejection (R9), a message R8 refuses, and R8's re-pin start none;
+    rejection (R9) and a message R8 refuses start none;
   - every limit counts per stint: the jobs per template, the jobs in all, and the cost, the router's calls included.
     There is no ceiling on the whole task, and the code names no playbook (DESIGN.md principle 7), so a reply to an
     ended `question` or `job` task gets fresh limits too;
@@ -188,7 +178,7 @@ M3's decisions:
     stint in which it arrives, since the stint's cost is the total less the cost at its start;
   - the flag is the router's (R24, R34), with no other check: a missing flag only brings the limit's question back,
     and a wrong one only gives fresh limits on Christian's own reply. The factory's own questions (R7, R13, R21a, R30,
-    R35, R39) are never flagged.
+    R35) are never flagged.
 
   The word is "stint", not "round": a round is software-change's review round, a review and its fix (Christian, Nov
   13 2026).
@@ -204,10 +194,9 @@ M3's decisions:
   it gives every `running` job a fresh lease, now plus 5 × its `heartbeat_s` (D8); it publishes the jobs not yet
   published (R21); then it consumes `factory.commands` and `factory.results`, each with a prefetch of 1. Also
   `FACTORY_PLAYBOOKS_DIR` (the playbooks, loaded and checked before anything else, [playbooks](playbooks.md) R5),
-  `FACTORY_ENV_FILE` (R40), `FACTORY_WORKSPACE_RULES` (R39, unset by default), `FACTORY_LINEAR_KEYS` (R36, default
-  `GAM`) and `FACTORY_ROUTER_TIMEOUT_S` (R32, default 60); a playbook that fails its checks or a missing token exits
-  non-zero; after the unpublished jobs, once the consumers run, the decisions due (R38, D29). Between the consumers and
-  the decisions due it writes its ready file (R42).
+  `FACTORY_ENV_FILE` (R40), `FACTORY_LINEAR_KEYS` (R36, default `GAM`) and `FACTORY_ROUTER_TIMEOUT_S` (R32, default 60);
+  a playbook that fails its checks or a missing token exits non-zero; after the unpublished jobs, once the consumers
+  run, the decisions due (R38, D29). Between the consumers and the decisions due it writes its ready file (R42).
 - **R2** One change at a time (D1). Handling a command, a result message or a sweep is one unit: its transaction, then
   the jobs it publishes, then its events, then the message's acknowledgement. The next unit starts after it.
 
@@ -231,36 +220,31 @@ M3's decisions:
 
 ### Commands
 
-- **R7** (M3) `task_created` (D21): when `FACTORY_WORKSPACE_RULES` is set, the workspace pin first (R39); then the
-  task's first job, its playbook's `first` template rendered as [playbooks](playbooks.md) R7 to R9 give it (a playbook
-  with `task_template` renders it from the task's job template, playbooks R4), with no decision: a new `job_id`,
-  `attempt` 1, `created_at` now. It is stored `queued`, with its template's name, its spec and session, and published
-  (R20); the task's phase becomes the template's (playbooks R10); events: `TaskStatus` (`running`, the phase) and
-  `JobStatus` (`queued`). A first job that doesn't render or validate: the task waits with the question "The first job
-  of playbook <name> couldn't be rendered: <error>.", which a reply hands to the router (R8). A `task_created` for a
-  task that has a job already, or that isn't `running` (a cancel overtook it): `refused`.
+- **R7** (M3) `task_created` (D21): the task's first job, its playbook's `first` template rendered from the task's
+  prompt alone (D29), as [playbooks](playbooks.md) R7 to R9 give it, or from the task's job template for a playbook
+  with `task_template` (playbooks R4), with no decision: a new `job_id`, `attempt` 1, `created_at`
+  now. It is stored `queued`, with its template's name, its spec and session, and published (R20); the task's phase
+  becomes the template's (playbooks R10); events: `TaskStatus` (`running`, the phase) and `JobStatus` (`queued`). A
+  first job that doesn't render or validate: the task waits with the question "The first job of playbook <name> couldn't
+  be rendered: <error>.", which a reply hands to the router (R8). A `task_created` for a task that has a job already, or
+  that isn't `running` (a cancel overtook it): `refused`.
 - **R8** (M3) `message` (D12): a task in `done`, `failed` or `waiting`, with no job queued or running and no decision
   due: the message is the trigger of a decision (R30). The unit marks the decision
   due, marks the message taken ([store](store.md) R19), makes the task `running` and clears its question, with a
   `TaskStatus`; the decision follows (R30). When the task is `done` or `failed`, or its newest `question` message has
   `at_limit` (R34), the same unit starts a new stint (R41, D32): the task's stint start becomes the time the message is
-  marked taken, and its stint's base its cost then ([store](store.md) R24), with no `TaskStatus` of its own. A task
-  whose workspace pin failed (it has no job and no pin while `FACTORY_WORKSPACE_RULES` is set): the pin again, before
-  the unit's transaction (R39), and, pinned, the first job as R7 starts it, rendered from the task's prompt alone
-  (D29), the message taken; not pinned, the task waits again with R39's question, the message taken too (D29); either
-  way no stint starts. Any other task: `refused`. (A job resuming the newest session a job of the task reported,
-  passing over one a later job found missing (R8a), is how [playbooks](playbooks.md) R9 finds the session of a
-  `resume` template.)
+  marked taken, and its stint's base its cost then ([store](store.md) R24), with no `TaskStatus` of its own. Any
+  other task: `refused`. (A job resuming the newest session a job of the task reported, passing over one a later job
+  found missing (R8a), is how [playbooks](playbooks.md) R9 finds the session of a `resume` template.)
 - **R8a** `session_restore` means that the transcript to resume isn't in S3 (worker R12, contracts' `FailureReason`),
   not that S3 failed: the worker sends it for a missing transcript only (`MissingObjectError`), and `setup` for any
   other storage error of the restore, so a passing S3 failure never makes R8 pass over a session that is there.
 - **R9** (M3) `approval` (D15): a task in `waiting`, with no job queued or running, whose newest question names a job
   (R34's `approve_job`): the approval, or the rejection, is the trigger of a decision, as R8 handles a message, and the
-  unit records that job as the one it approves ([store](store.md) R19). A task whose workspace pin failed (R8) refuses
-  it: only a reply pins again. Any other task, one whose newest question names no job included: `refused` (R6a marks its
-  message). Every question a task waits on, the factory's (R7, R13, R21a, R30, R35, R39) and the router's (R34), is a
-  `question` message ([store](store.md) R8), with an `approves_job_id` only when it names a job (R34's `approve_job`,
-  R35's), so the task's newest `question` message is the one it waits on.
+  unit records that job as the one it approves ([store](store.md) R19). Any other task, one whose newest question
+  names no job included: `refused` (R6a marks its message). Every question a task waits on, the factory's (R7, R13,
+  R21a, R30, R35) and the router's (R34), is a `question` message ([store](store.md) R8), with an `approves_job_id` only
+  when it names a job (R34's `approve_job`, R35's), so the task's newest `question` message is the one it waits on.
 - **R10** (M3) `cancel` (D17): a task not yet cancelled becomes `cancelled` and ends, its decision due cleared, with a
   `TaskStatus` (`cancelled`), the event the worker of a queued or running job of the task listens for
   ([worker](worker.md) R30). The jobs' rows stay as they are until their final messages arrive (R15, R16). A cancelled
@@ -352,9 +336,8 @@ M3's decisions:
   shibui_runtime.factory.orchestrator`, `DATABASE_URL` and `AMQP_URL`, with no ports. With D19, which changes
   [api](api.md) D9 for the orchestrator: `tini --` first ([k8s](k8s.md) D18); the Secret `factory-env-docker-file`
   mounted read-only at `/home/richter/work/shibui/runtime/.env.docker`, which `FACTORY_ENV_FILE` names (R40), and no
-  other of `.env.docker`'s variables; `FACTORY_LINEAR_KEYS=GAM`; `FACTORY_WORKSPACE_RULES=WORKSPACE_SHARED.md`, the
-  shared file of Christian's split (D20). `DATABASE_URL` carries Postgres's password ([store](store.md) R23). k8s
-  restarts it when it exits.
+  other of `.env.docker`'s variables; `FACTORY_LINEAR_KEYS=GAM`. `DATABASE_URL` carries Postgres's password
+  ([store](store.md) R23). k8s restarts it when it exits.
 
 ### M3: the router
 
@@ -505,21 +488,13 @@ M3's decisions:
   one way to take a decision instead of two). A decision cut short by a crash or a stop (its decision due still set) is
   taken again from its first call; a first call it had recorded stays recorded.
 
-### M3: the workspace and the credentials
+### M3: the credential
 
-- **R39** The workspace pin (D20): when `FACTORY_WORKSPACE_RULES` (the shared file's path in shibuihq) is set, R7's
-  handling, under the lock and before its transaction, resolves shibuihq's `master` with `git ls-remote` against the
-  shibuihq URL of `REPO_URLS` in `repos.py` ([worker](worker.md) D29), `GITHUB_TOKEN` as the credential (never in a
-  logged command line or error: a credential helper reads it from git's environment, D28), within 30 seconds. The task
-  stores the commit and the path (`workspace`, [store](store.md) R18), and every job spec of the task carries
-  `workspace` with the commit and the path ([contracts](contracts.md) D8). A failure: the task waits with the question
-  "The workspace rules couldn't be pinned: <error>. Reply to try again, or cancel.", with no job; a reply pins again
-  (R8). Unset: nothing is pinned, and job specs carry no `workspace`. The unit's transaction extends every running job's
-  `lease_until` by the time the pin held the lock, as R30 does.
-- **R40** The credentials (D19): the orchestrator reads `FACTORY_ENV_FILE` (an env file, in which `.env.docker` is
+- **R39** Removed (Nov 18 2026): the workspace pin (D20); [worker](worker.md) R31 writes the factory's workspace file
+  for every job, and [store](store.md) R30 drops the task's `workspace`.
+- **R40** The credential (D19): the orchestrator reads `FACTORY_ENV_FILE` (an env file, in which `.env.docker` is
   written: `NAME=value` lines, comments and blank lines, `envfile.parse_env`) for `CLAUDE_CODE_OAUTH_TOKEN`, required,
-  and `GITHUB_TOKEN`, required when `FACTORY_WORKSPACE_RULES` is set, and for nothing else; it logs neither. The
-  router's call gets the first (R32), `git ls-remote` the second, each with `HOME` and `PATH` and nothing else.
+  and for nothing else; it never logs it. The router's call gets it (R32), with `HOME` and `PATH` and nothing else.
 
 ### The stints
 
@@ -588,13 +563,13 @@ those of the requirements it changes (R7 to R10, R12, R15, R16, R19), which then
   the job with `setup`; a missing transcript with `session_restore`.
 
 M3's, with the router's call stubbed (a stub `claude` that records its command line, environment and stdin and
-returns a decision a test sets, as the worker's tests stub Claude Code) and `git` stubbed:
+returns a decision a test sets, as the worker's tests stub Claude Code):
 
 - **A7** R30 to R35: each action applied (the rows, the events, the published job, the phase); each guard of R33
   refusing in its case; the second call's input with the first verdict; a second broken decision putting the task into
   waiting with both verdicts; a failed call (a timeout, an exit code, no `structured_output`) counted as broken; each
   call recorded (R26) and its cost added to the task's (R18); the question with the job's `user_field` (R34).
-- **A8** The triggers: R8 (the message taken, the task `running`, the decision due; the re-pin), R9 (an approval or a
+- **A8** The triggers: R8 (the message taken, the task `running`, the decision due), R9 (an approval or a
   rejection to a waiting task whose newest question names a job; refused otherwise, one that names none included), R15
   and R16 for the newest job only, a lost job's late result (R15), R19's loss without a retry; a decision due left by a
   crash taken up at start and in the sweep (R38), and not taken for a task an R13 or a cancel changed in between; a
@@ -606,12 +581,12 @@ returns a decision a test sets, as the worker's tests stub Claude Code) and `git
   history; a refused approval, an approval of an earlier count, and a failed or lost newest count count for nothing; an
   `ask_user` whose `approve_job` isn't the newest job of an approved template, or hasn't finished, is refused; R34's
   last line names the job; R35's question names the job the second `approval:` verdict lacked, and nothing for a first
-  one only; no job of `after`: refused; an approval to a task whose pin failed: refused. On software-change: an
-  approval of the plan starts implement, which resumes the plan's session; a reply's decision and a rejection's start a
-  plan that resumes the newest plan's session ([playbooks](playbooks.md) R9, D18); a reply that only asks a question
-  ([playbooks](playbooks.md) R18, D26), through the guards as they are: while the task waits on the plan's approval,
-  the reply's `ask_user` naming the same plan as `approve_job` passes guard 2, its question message names the plan, and
-  `/approve` then starts implement; the same with an `ask` job forking the plan in between.
+  one only; no job of `after`: refused. On software-change: an approval of the plan starts implement, which resumes the
+  plan's session; a reply's decision and a rejection's start a plan that resumes the newest plan's session
+  ([playbooks](playbooks.md) R9, D18); a reply that only asks a question ([playbooks](playbooks.md) R18, D26), through
+  the guards as they are: while the task waits on the plan's approval, the reply's `ask_user` naming the same plan as
+  `approve_job` passes guard 2, its question message names the plan, and `/approve` then starts implement; the same with
+  an `ask` job forking the plan in between.
 - **A10** R29: `fresh` and `resume` retries' specs and rows; attempt 2 lost goes to the router; a message of attempt 1
   after the retry is `stale_attempt`; `retry: none` goes to the router.
 - **A11** R10 and R12: the cancel's `TaskStatus`; a `started` of a cancelled task's job repeats it with the next `seq`;
@@ -623,19 +598,18 @@ returns a decision a test sets, as the worker's tests stub Claude Code) and `git
   unchanged, without `cut`; the cut idempotent; R31's 500-character step keeps `cut`; an input with a 13,738-character
   prompt and an 18,072-character spec about 11,700 characters shorter.
 - **A13** R32's command line and environment, exactly (`HOME` a temporary directory holding only `.claude.json`), and
-  its timeout; the lease extension by a decision's and a pin's hold (R30, R39); R32's
-  output as one object and as an array; R39 with a stub `git`: the pin, the job specs' `workspace`, a failure's question
-  and a reply that pins again; R40: only the two variables read, neither logged; R7 to R9 of [playbooks](playbooks.md)
-  for the first job of each of M3's playbooks; R23's workload: [k8s](k8s.md) A2 (`tini --`, the env file read-only at
-  the path `FACTORY_ENV_FILE` names, `FACTORY_WORKSPACE_RULES=WORKSPACE_SHARED.md`).
+  its timeout; the lease extension by a decision's hold (R30); R32's output as one object and as an array; R40: only
+  `CLAUDE_CODE_OAUTH_TOKEN` read, never logged; R7 and D29: a cancel stored before `task_created` is taken stays out
+  of the first job's prompt; R7 to R9 of [playbooks](playbooks.md) for the first job of each of M3's playbooks; R23's
+  workload: [k8s](k8s.md) A2 (`tini --`, the env file read-only at the path `FACTORY_ENV_FILE` names).
 - **A14** (D32) R41, R8, R24, R34, R35: a reply to a `done` task and to a `failed` one, at all 20 jobs and $10 of
   `question`, starts a stint in R8's unit (its start the message's `taken_at`, after every earlier job, its base the
   task's cost then), the router's `start_job` passes guard 3, its input's `left` is whole beside `stint_cost_usd` 0
   and the total `cost_usd`, and the total goes on rising after it; the router's `ask_user` with `at_limit` stores the
   flag on its question, one without stores false, and a reply to the flagged question starts a stint and the start
   the cost limit refused passes; a reply to an unflagged newest question after a flagged one starts none and guard 3
-  refuses both of the router's starts, and R35's question after those two `limit:` verdicts is unflagged; an approval,
-  a refused message and the re-pin start none; a job's budget after a new stint is what is left of the stint's. In the
+  refuses both of the router's starts, and R35's question after those two `limit:` verdicts is unflagged; an approval
+  and a refused message start none; a job's budget after a new stint is what is left of the stint's. In the
   router's tests, at software-change's limits (review 5 of 5, 40 jobs, $100): guard 3 refuses in the first stint and
   passes once a stint started after those jobs, `left` whole and the history whole; a base of $100 with the task at
   $100.5 gives $0.5 spent to guard 3, `left` and the budget at $99.5, and the input's `cost_usd` 100.5 beside
@@ -696,10 +670,7 @@ M3's, on the image, with the test playbooks on Haiku ([playbooks](playbooks.md) 
   restarted, it takes the decision due up, and one decision is applied.
 - **I18** Replay: `srt replay` of I11's task with the image's playbooks gives the same actions; with `test-flow`'s prose
   changed in a worktree ("complete after count"), the decision after `count` differs.
-- **I19** The workspace rules (D20): a `question` task in runtime asked for a rule that only the shared file holds (the
-  market-cap floors of showcase queries) knows it, and one that only `WORKSPACE.md`'s host-only part holds (the scratch
-  directories' table) doesn't; the task's `workspace` holds shibuihq's `master` at its creation, and every job spec of
-  the task carries it.
+- **I19** Removed (Nov 18 2026) with the workspace pin (D20); the workspace file's run is [worker](worker.md) I9.
 - **I20** The small playbooks: `srt submit runtime '<a question>'` answers on Sonnet 5.5 and the task is `done`; `srt
   reply` resumes it; `srt submit --template` with M1's I1 job runs it through `job` to `done`.
 
@@ -713,7 +684,7 @@ D30's, by hand on the host:
 
 ## Stops
 
-- A contract change beyond an added optional field, and beyond [contracts](contracts.md) D7 to D9.
+- A contract change beyond an added optional field, and beyond [contracts](contracts.md) D7, D9 and D15.
 - Orchestrator code that names a playbook, a template or a result field (DESIGN.md principle 7; GAM-214's third
   acceptance line).
 - A guard the router's decision can get around, or a job that could widen what a later job may do (DESIGN.md

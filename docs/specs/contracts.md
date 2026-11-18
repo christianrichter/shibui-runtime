@@ -30,10 +30,7 @@ can't express: how messages move, when they are acknowledged, how they may chang
   ([worker](worker.md) D20, R30). A value added to a field is more than an added optional field, so it needed
   Christian's go; it keeps `version` 1, and as R9 asks of an added kind, its consumer, the orchestrator, takes it
   before any worker sends it: both change in the same MR and run on the same image (Christian, Nov 3 2026).
-- **D8** (M3) `ClaudeJob` gains `workspace`, optional: the shibuihq `commit` the orchestrator pinned for the task and
-  the `path` of the shared rules file in it ([orchestrator](orchestrator.md) R39, [worker](worker.md) R31). An added
-  optional field: `version` 1, nothing else (R9) (Christian, Nov 3 2026; the path proposed with this spec, so that a
-  task's commit and the file's path can't disagree after a rename in shibuihq).
+- **D8** Removed (Nov 18 2026): `ClaudeJob`'s `workspace` went (D15).
 - **D9** (M3) `ToolPolicy` gains `credentials`, optional, default `true`: `false` runs the job without the GitLab and
   GitHub tokens ([worker](worker.md) D22, R32). An added optional field: `version` 1, nothing else (R9) (Christian, Nov
   3 2026, for the review job, after the spec check: a job with Bash and the tokens gets past any deny list).
@@ -70,6 +67,12 @@ can't express: how messages move, when they are acknowledged, how they may chang
   (Christian, Nov 15 2026; [orchestrator](orchestrator.md) D30). An added optional field keeps `version` 1 (R9), and
   its consumer, the orchestrator, takes a message without it, an older worker's during a deploy, and records no cost
   for it ([orchestrator](orchestrator.md) R18).
+- **D15** `ClaudeJob` loses `workspace`, and `Workspace` goes (Christian, Nov 18 2026): the orchestrator pins no
+  workspace rules any more ([orchestrator](orchestrator.md) R39, removed), and the worker writes the factory's
+  workspace file for every job ([worker](worker.md) R31, D35). It keeps `version` 1 (R9): the field was optional, so a
+  spec without it was valid before, and a spec queued or stored with it, before the deploy, still validates, the field
+  ignored (R9's consumers ignore fields they don't know). Accepted: a worker of the image before it, still started
+  during the deploy, runs a spec without `workspace` as it ran one before, with no workspace file above the repo.
 
 ## Requirements
 
@@ -150,8 +153,11 @@ can't express: how messages move, when they are acknowledged, how they may chang
   `factory.dead-letters`, and is logged. It is never retried.
 - **R9** Consumers ignore fields they don't know, so an added optional field keeps `version` 1 and needs nothing else. An
   added message type, event kind or job kind keeps `version` 1 too, but its consumers are updated before anything sends
-  it, since an older consumer dead-letters it (R8). Removing or renaming a field, or changing what it means, raises
-  `version`, and the consumers of the old version change in the same MR.
+  it, since an older consumer dead-letters it (R8). Removing or renaming a required field, or changing what a field
+  means, raises `version`, and the consumers of the old version change in the same MR. Removing an optional field
+  keeps `version` 1: a message without it was valid already, so every consumer accepts one, and a consumer ignores the
+  field in an older message. The decision that removes it says what an older consumer does with a message without it
+  (D15).
 - **R10** A message takes effect once. The orchestrator records the IDs of the messages it processed (`message_id`,
   `command_id`) and ignores a repeat.
 

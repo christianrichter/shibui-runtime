@@ -1,5 +1,5 @@
 """One job, from the message to the exit code (worker R5 to R22), and from M3 its task's cancel (R30), the workspace
-rules (R31), a job without credentials (R32), its context repos (R33) and its MCP servers' line (R34)."""
+file (R31), a job without credentials (R32), its context repos (R33) and its MCP servers' line (R34)."""
 
 from __future__ import annotations
 
@@ -150,7 +150,6 @@ class JobRun:
             'commit': None,
             'claude_version': claude_version,
             'worker': config.worker_name,
-            'workspace': job.workspace.model_dump() if job.workspace else None,  # R31
             'credentials': job.tools.credentials,  # R32
             'context': {},  # R13, R33: each context repo's commit
         }
@@ -194,19 +193,13 @@ class JobRun:
             env=setup_env,
             redactor=self.redactor,
         )
-        rules = None
-        if self.job.workspace is not None:  # R31, in the setup environment, with its tokens (R9, D32)
-            rules = await write_workspace_rules(
-                self.runner,
-                self.job.workspace,
-                task_id=self.job.task_id,
-                work_root=self.paths.work_root,
-                workspace_file=self.paths.workspace_file,
-                env=setup_env,
-                redactor=self.redactor,
-                context=self.context_repos,
-                mcp_servers=self.job.tools.mcp_servers,  # R34: the spec's, which the render merged (playbooks D43)
-            )
+        rules = write_workspace_rules(  # R31
+            task_id=self.job.task_id,
+            work_root=self.paths.work_root,
+            workspace_file=self.paths.workspace_file,
+            context=self.context_repos,
+            mcp_servers=self.job.tools.mcp_servers,  # R34: the spec's, which the render merged (playbooks D43)
+        )
         check_no_workspace_rules(path, allowed=rules)  # R10
         await init_repo(self.runner, path, env=job_env(self.env, credentials=self.credentials), redactor=self.redactor)
         if self.prompt is None:
