@@ -281,7 +281,7 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   the session reads a file in `sub/`; a symlink at `.claude/skills`, `.claude/commands` or `.claude/agents` is checked
   out, since D36's `!/…/` patterns match only directories; a `.claude` that is itself a symlink, at any depth, exposes
   the files behind it under their own names. A denylist also lets through anything a later Claude Code version reads
-  from `.claude/`.
+  from `.claude/`. D38 added two patterns at their end (Nov 19 2026).
   - `rules/` and `CLAUDE.md` are the instruction files Claude Code loads from a `.claude/` folder, the same ones R10
     checks above the repo. A symlink at or under `.claude/rules`, or at `.claude/CLAUDE.md`, is kept: rules and
     CLAUDE.md are content the job is meant to read.
@@ -296,6 +296,25 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
     with dropping and continuing, and fails a repo that symlinks a rules file; the same paths plus a failure only on a
     symlink named `.claude`, still a denylist; leaving nested folders out of scope, so a committed nested skill would
     load in a job.
+- **D38** Every `.claude/` folder nested anywhere below a `.claude/<folder>/` stays out of the job's clone, its
+  `rules/` and `CLAUDE.md` included: D37's patterns get two more at their end, `!**/.claude/*/**/.claude/rules` and
+  `!**/.claude/*/**/.claude/CLAUDE.md` (R35; Christian, Nov 19 2026, GAM-306). D37's add-backs match at any depth, so
+  they brought back a `.claude/rules/` or `.claude/CLAUDE.md` nested inside a folder D37 leaves out. Git decides a file
+  by the deepest folder of its path that a pattern matches, and among the patterns that match that folder the last one
+  wins: hence the two patterns at that depth, and last.
+  - With Claude Code 2.1.328 and the worker's flags (R14), `.claude/commands/.claude/rules/evilcmd.md` was listed as
+    the command `.claude:rules:evilcmd`, and `.claude/agents/.claude/rules/evilagent.md` as a subagent (checked Nov 19
+    2026): a branch's command, with its `allowed-tools`, or agent reached every job on that ref, which D36 and D37 guard
+    against. Nested `SKILL.md` files under `.claude/skills/…/.claude/rules/` were not listed.
+  - On git 2.43.0, with D37's patterns, the nested `rules/` files of a command and an agent,
+    `.claude/skills/x/.claude/CLAUDE.md` and `.claude/rules/deep/.claude/rules/x.md` were checked out; adding
+    `!**/.claude/*/**/.claude` changed nothing. With the two patterns, only the kept files were on disk, and the status
+    was clean (checked Nov 19 2026).
+  - A `.claude/` folder nested inside `.claude/rules/` is left out too, for example
+    `.claude/rules/deep/.claude/rules/x.md`: no repo has one, and this keeps the patterns simple.
+  - A file a job writes under such a nested folder now behaves as D36 describes.
+  - Not taken: `!**/.claude/*/**/.claude`, which matches a folder higher up and doesn't override the add-back; a check
+    after the checkout that fails the job, since D37 chose dropping and continuing.
 
 ## Requirements
 
@@ -366,14 +385,16 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   7. the prompt (R11);
   8. the MCP config (R14), when the tool policy names servers;
   9. the restore (R12), for `resume` and `fork`.
-- **R35** The job's clone without its repo's Claude Code configuration (D37): right after R9's clone of the job's repo,
-  before its `rev-parse` and its checkout, the worker runs `git sparse-checkout set --no-cone '/*' '!/.mcp.json'
-  '!**/.claude' '**/.claude/rules' '**/.claude/CLAUDE.md'` in the clone, in the setup environment (D18). The checkout
-  then writes every tracked file, the repo's CLAUDE.md files and every `.claude/rules/` included, except the following,
-  which it never writes: in every `.claude/` folder, at any depth, everything but `rules/` and `CLAUDE.md`; a symlink
-  named `.claude`, at any depth; the root `.mcp.json`. The history keeps them: `git show HEAD:<path>` shows one, and a
-  commit leaves them as they are at the ref. A failing command fails the job with `setup`, its output redacted (R19),
-  and no checkout follows. A context repo gets no sparse checkout; R33 is otherwise unchanged.
+- **R35** The job's clone without its repo's Claude Code configuration (D37, D38): right after R9's clone of the job's
+  repo, before its `rev-parse` and its checkout, the worker runs `git sparse-checkout set --no-cone '/*' '!/.mcp.json'
+  '!**/.claude' '**/.claude/rules' '**/.claude/CLAUDE.md' '!**/.claude/*/**/.claude/rules'
+  '!**/.claude/*/**/.claude/CLAUDE.md'` in the clone, in the setup environment (D18). The checkout then writes every
+  tracked file, the repo's CLAUDE.md files and every `.claude/rules/` included, except the following, which it never
+  writes: in every `.claude/` folder, at any depth, everything but `rules/` and `CLAUDE.md`; a `.claude/` folder nested
+  anywhere below a `.claude/<folder>/`; a symlink named `.claude`, at any depth; the root `.mcp.json`. The history
+  keeps them: `git show HEAD:<path>` shows one, and a commit leaves them as they are at the ref. A failing command fails
+  the job with `setup`, its output redacted (R19), and no checkout follows. A context repo gets no sparse checkout; R33
+  is otherwise unchanged.
 - **R10** No workspace rules but the factory's (D12, D21): above the repo, a job loads only the file R31 writes,
   `/home/richter/work/shibui/CLAUDE.md`, and the image holds none. The worker checks it: a `CLAUDE.md`,
   `CLAUDE.local.md`, `.claude/CLAUDE.md` or a file under `.claude/rules/` in any directory above the repo, but the file
@@ -720,6 +741,12 @@ Offline, in CI:
   `other.txt`; `deep/.claude` is absent; `git status --porcelain` is empty. After an edit of `.claude/rules/r.md` and
   the new files `.claude/rules/new.md` and `newpkg/.claude/rules/x.md`, `git add -A` exits 0 and stages exactly those
   three.
+- **A21** R35, D38, against real git: R9's clone of an origin that commits, each file's text its path,
+  `.claude/commands/.claude/rules/x.md`, `.claude/commands/.claude/rules/sub/w.md`,
+  `.claude/agents/.claude/rules/y.md`, `.claude/skills/s/.claude/CLAUDE.md`, `.claude/rules/deep/.claude/rules/z.md`,
+  `sub/.claude/commands/.claude/rules/v.md` and `sub/.claude/skills/t/.claude/CLAUDE.md`, and `.claude/rules/r.md`,
+  `.claude/CLAUDE.md`, `sub/.claude/rules/r.md` and `sub/.claude/CLAUDE.md`. The files on disk are exactly the last
+  four, and `git status --porcelain` is empty.
 
 Integration runs with Haiku, by hand:
 

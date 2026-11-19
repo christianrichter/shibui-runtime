@@ -54,7 +54,7 @@ LONG_TOKEN = 'glpat-ABCDEFGHIJKLMNOP'  # noqa: S105 (a fake)
 NO_SECRETS = Redactor(())  # for the calls whose test isn't about the redaction
 # R14's `--settings` value of a job without effort and without context repos (D14)
 NO_HOOKS_SETTINGS = json.dumps({'disableAllHooks': True})
-# R35's command in the job's clone, written out apart from the code (D37's patterns, in order)
+# R35's command in the job's clone, written out apart from the code (D37's and D38's patterns, in order)
 SPARSE_CHECKOUT = [
     'git',
     'sparse-checkout',
@@ -65,6 +65,8 @@ SPARSE_CHECKOUT = [
     '!**/.claude',
     '**/.claude/rules',
     '**/.claude/CLAUDE.md',
+    '!**/.claude/*/**/.claude/rules',
+    '!**/.claude/*/**/.claude/CLAUDE.md',
 ]
 
 

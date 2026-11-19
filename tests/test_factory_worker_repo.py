@@ -1,8 +1,8 @@
 """Worker A8 (the ref, against real git), A9 (the clone and its `local_state/`, R9, D24), A12 (the diff of a
 clone without its remote, R9), A14 (the context lists' loader, R33, D30), A15 (the MCP server lists, R34, D31), A16
 (git's credential helpers, R4, D32), A19 (the clone without the repo's Claude Code configuration, R35, D37), A20
-(every `.claude/` folder keeps only `rules/` and `CLAUDE.md`, R35, D37), R10 (no workspace rules), D19 and R30 (the
-setup runner's process group)."""
+(every `.claude/` folder keeps only `rules/` and `CLAUDE.md`, R35, D37), A21 (a `.claude/` folder nested below a
+`.claude/<folder>/` stays out, R35, D38), R10 (no workspace rules), D19 and R30 (the setup runner's process group)."""
 
 from __future__ import annotations
 
@@ -681,6 +681,30 @@ async def test_a_job_still_stages_its_rules(allowlist_clone: Path) -> None:
         '.claude/rules/r.md',
         'newpkg/.claude/rules/x.md',
     ]
+
+
+# --- A21, R35, D38: a .claude/ folder nested below a .claude/<folder>/ stays out, against real git ---
+
+# what the origin commits, each file's text its path: the nested files the clone leaves out, and the files it keeps
+A21_NESTED = (
+    '.claude/commands/.claude/rules/x.md',
+    '.claude/commands/.claude/rules/sub/w.md',
+    '.claude/agents/.claude/rules/y.md',
+    '.claude/skills/s/.claude/CLAUDE.md',
+    '.claude/rules/deep/.claude/rules/z.md',
+    'sub/.claude/commands/.claude/rules/v.md',
+    'sub/.claude/skills/t/.claude/CLAUDE.md',
+)
+A21_KEPT = ('.claude/rules/r.md', '.claude/CLAUDE.md', 'sub/.claude/rules/r.md', 'sub/.claude/CLAUDE.md')
+
+
+async def test_a_claude_folder_nested_below_a_claude_folder_stays_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A21, R35, D38."""
+    clone = await clone_origin(tmp_path, monkeypatch, (*A21_NESTED, *A21_KEPT))
+    assert files_of(clone) == sorted(A21_KEPT)
+    assert git(clone, 'status', '--porcelain') == ''
 
 
 # --- R9, D24: `local_state/` in every clone ---
