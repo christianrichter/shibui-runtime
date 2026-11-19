@@ -174,7 +174,8 @@ def _software_change(book: Playbook, repo: str, task_fields: dict[str, Any]) -> 
     r1 = s.add('review', result=review_result('1' * 40), cost_usd=1.25)
     s.add('fix', result=fix_result(str(r1.id), dispositions, commit='e' * 40, head='e' * 40), cost_usd=2.0)
     s.add('review', 'failed', failure_reason='claude_error', failure_detail='no result', reported=False)
-    s.add('review', result=review_result('f' * 40, []), cost_usd=0.5)
+    set_aside = [{'file': 'src/a.py', 'summary': 'a rename', 'matches': 'D3'}]
+    s.add('review', result=review_result('f' * 40, [], suppressed=set_aside), cost_usd=0.5)
     cases['report-with-a-head'] = s.render('report')
     s = planned()
     s.add('implement', 'failed', failure_reason='max_turns', reported=False)

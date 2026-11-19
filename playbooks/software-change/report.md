@@ -21,12 +21,12 @@ limits:
   max_turns: 20
 router_fields: [posted]
 ---
-{#- playbooks R16, R17, D19, D30, D32, D36, D47: report, rendered from the jobs; finished jobs give their results,
-    failed ones their reason. The pipeline is read once, for the head of the newest finished implement or fix, without
-    waiting; without one, not at all (D19). The note is written to a file in `local_state/` and posted from that file,
-    not inside the command (D30). On GitHub (D32) the pipeline is the head's checks, read with `gh pr view`, and the
-    note a `gh pr comment`. D36: the counts line names the five kinds; a review result from before them, without
-    `counts.precision`, renders 0. -#}
+{#- playbooks R16, R17, D19, D30, D32, D36, D47, D52: report, rendered from the jobs; finished jobs give their
+    results, failed ones their reason. The pipeline is read once, for the head of the newest finished implement or fix,
+    without waiting; without one, not at all (D19). The note is written to a file in `local_state/` and posted from
+    that file, not inside the command (D30). On GitHub (D32) the pipeline is the head's checks, read with `gh pr view`,
+    and the note a `gh pr comment`. D36: the counts line names the five kinds; a review result from before them,
+    without `counts.precision`, renders 0. D52: a finished round's `suppressed` entries follow its counts line. -#}
 {%- set branch = 'factory/' ~ task.short -%}
 {%- set github = task.forge == 'github' -%}
 {%- set poster = 'gh pr comment' if github else 'glab mr note create' -%}
@@ -120,6 +120,13 @@ Pipeline: not read, since no implement or fix job reported a head.
 {% if r.state == 'finished' %}
 Reviewed `{{ r.result.base[:12] }}..{{ r.result.head[:12] }}` (extraction `{{ r.result.extraction }}`):
 {{ r.result.counts.code }} code, {{ r.result.counts.test }} test, {{ r.result.counts.docs }} docs, {{ r.result.counts.precision | default(0) }} precision, {{ r.result.counts.wording }} wording; {{ r.result.suppressed | length }} suppressed as "Not findings".
+{%- if r.result.suppressed %}
+
+Set aside as "Not findings":
+{%- for s in r.result.suppressed %}
+- `{{ s.file }}`: {{ s.summary }} (matches {{ s.matches }})
+{%- endfor %}
+{%- endif %}
 {%- set found = r.result.counts.code + r.result.counts.test + r.result.counts.docs + (r.result.counts.precision | default(0)) + r.result.counts.wording %}
 {%- set fixes = jobs | selectattr('template', 'equalto', 'fix') | selectattr('state', 'equalto', 'finished') | selectattr('result.review', 'equalto', r.id) | list %}
 {%- if r.result.extraction == 'lost' %}
