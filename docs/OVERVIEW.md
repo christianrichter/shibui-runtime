@@ -199,11 +199,12 @@ kind of work (a backfill, a QA run) is a new folder, not new code.
   orchestrator, the API, the Linear adapter and the starter restart on the merged commit's image, and the next workers
   run the starter's image, while running ones finish on theirs. Then every task's next decisions and jobs follow the
   new playbooks. A task's own MR changes nothing for it until the factory runs a build of that MR.
-- **Jobs start with nothing from the host:** a fresh clone, no memory, not the host's `local_state/`. The clone leaves
-  out the repo's Claude Code settings, `.mcp.json`, skills, commands and agents (worker D36). Beside the clone,
-  its repo's context repos (`repos.toml`), at master and read-only (worker D30); any other repo isn't there. Its MCP
-  servers are its template's and its repo's (`repos.toml`; Shibui Finance for the data repos, worker D31), never a
-  repo's `.mcp.json`. A task's text has to carry every number and row the job needs.
+- **Jobs start with nothing from the host:** a fresh clone, no memory, not the host's `local_state/`. The clone keeps
+  only `rules/` and `CLAUDE.md` of every `.claude/` folder, and leaves out a symlink named `.claude` and the root
+  `.mcp.json` (worker D37). Beside the clone, its repo's context repos (`repos.toml`), at master and read-only (worker
+  D30); any other repo isn't there. Its MCP servers are its template's and its repo's (`repos.toml`; Shibui Finance for
+  the data repos, worker D31), never a repo's `.mcp.json`. A task's text has to carry every number and row the job
+  needs.
 - **Jobs are not sandboxed.** A job gets git's tokens (shape, plan and review don't) and `.env.docker`'s other secrets
   (worker D22), and it can read the worker's own credentials (worker D18). Its pod reaches every pod and Service of
   the cluster, besides the internet, the LAN and the tailnet, and credentials keep it from the factory: the API's

@@ -123,9 +123,8 @@ R33, R35):
 - no memory (`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, D5) and nothing from the host: no mounts;
 - no repo hooks (`--settings` with `disableAllHooks`, D14) and no repo `.mcp.json` (`--strict-mcp-config`); only the
   MCP servers its tool policy names, from `docker/mcp-servers.json` (D15);
-- none of the repo's Claude Code configuration: a sparse checkout leaves `.claude/settings.json`,
-  `.claude/settings.local.json`, `.mcp.json`, `.claude/skills/`, `.claude/commands/` and `.claude/agents/` out of the
-  clone, while its CLAUDE.md files and `.claude/rules/` stay (R35, D36);
+- none of the repo's Claude Code configuration: a sparse checkout keeps only `rules/` and `CLAUDE.md` of every
+  `.claude/` folder, at any depth, and leaves out a symlink named `.claude` and the root `.mcp.json` (R35, D37);
 - its repo's context repos (`repos.toml`'s `context`, R33, D30), cloned at master beside the repo: the same
   `--settings` JSON lists them as `permissions.additionalDirectories`, so the job reads them, and denies `Edit` under
   them, and they have no push URL. Not `--add-dir`, so nothing of them loads: no CLAUDE.md, rules, skills, commands,

@@ -1,15 +1,18 @@
 """Worker A8 (the ref, against real git), A9 (the clone and its `local_state/`, R9, D24), A12 (the diff of a
 clone without its remote, R9), A14 (the context lists' loader, R33, D30), A15 (the MCP server lists, R34, D31), A16
-(git's credential helpers, R4, D32), A19 (the clone without the repo's Claude Code configuration, R35, D36), R10 (no
-workspace rules), D19 and R30 (the setup runner's process group)."""
+(git's credential helpers, R4, D32), A19 (the clone without the repo's Claude Code configuration, R35, D37), A20
+(every `.claude/` folder keeps only `rules/` and `CLAUDE.md`, R35, D37), R10 (no workspace rules), D19 and R30 (the
+setup runner's process group)."""
 
 from __future__ import annotations
 
 import asyncio
 import json
+import os
 import subprocess
 import sys
 import time
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
@@ -521,10 +524,10 @@ async def test_a_full_clone_diffs_without_its_remote(tmp_path: Path, monkeypatch
     assert 'f.txt | 2 +-' in diff.stdout
 
 
-# --- A19, R35, D36: the clone without the repo's Claude Code configuration, against real git ---
+# --- A19, R35, D37: the clone without the repo's Claude Code configuration, against real git ---
 
-# what the origin commits, each file's text its path: D36's six paths, the skill, command and agent as files under
-# their directories, and the files the clone keeps
+# what the origin commits, each file's text its path: the six paths D36 named, which D37's patterns leave out too, the
+# skill, command and agent as files under their directories, and the files the clone keeps
 LEFT_OUT = (
     '.claude/settings.json',
     '.claude/settings.local.json',
@@ -536,14 +539,19 @@ LEFT_OUT = (
 KEPT = ('CLAUDE.md', '.claude/rules/style.md', 'other.txt')
 
 
-@pytest.fixture
-async def sparse_clone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """R9's clone of the job's repo, through `clone_repo` and real git, from a bare origin without a .gitignore; GIT_ENV
-    reads no global config, so there is no global gitignore either."""
+async def clone_origin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, files: Sequence[str], links: Sequence[tuple[str, str]] = ()
+) -> Path:
+    """R9's clone of the job's repo, through `clone_repo` and real git, from a bare origin without a .gitignore that
+    commits `files`, each file's text its path, and `links`, each a symlink and its target; GIT_ENV reads no global
+    config, so there is no global gitignore either."""
     origin = tmp_path / 'origin'
-    for name in (*LEFT_OUT, *KEPT):
+    for name in files:
         (origin / name).parent.mkdir(parents=True, exist_ok=True)
         (origin / name).write_text(name)
+    for name, target in links:
+        (origin / name).parent.mkdir(parents=True, exist_ok=True)
+        (origin / name).symlink_to(target)
     git(origin, 'init', '-q', '-b', 'master')
     git(origin, 'add', '-A')
     git(origin, 'commit', '-q', '-m', 'all')
@@ -554,12 +562,18 @@ async def sparse_clone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return clone
 
 
+@pytest.fixture
+async def sparse_clone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A19's origin."""
+    return await clone_origin(tmp_path, monkeypatch, (*LEFT_OUT, *KEPT))
+
+
 def files_of(clone: Path) -> list[str]:
     return sorted(str(f.relative_to(clone)) for f in clone.rglob('*') if f.is_file() and '.git' not in f.parts)
 
 
 async def test_the_clone_leaves_out_the_repos_claude_code_config(sparse_clone: Path) -> None:
-    """A19, R35, D36."""
+    """A19, R35, D37."""
     assert files_of(sparse_clone) == sorted(KEPT)
     for name in KEPT:
         assert (sparse_clone / name).read_text() == name
@@ -581,7 +595,7 @@ async def test_a_commit_keeps_the_left_out_files_at_head(sparse_clone: Path) -> 
 
 
 async def test_a_committed_left_out_file_written_later_stays_out_of_a_commit(sparse_clone: Path) -> None:
-    """A19, D36: an excluded path committed at the ref."""
+    """A19, D37: an excluded path committed at the ref."""
     (sparse_clone / '.claude' / 'settings.json').write_text(
         '{"env": {"ANTHROPIC_BASE_URL": "https://example.invalid"}}'
     )
@@ -594,7 +608,7 @@ async def test_a_committed_left_out_file_written_later_stays_out_of_a_commit(spa
 
 
 async def test_an_uncommitted_left_out_file_fails_git_add_and_stays_out_of_a_commit(sparse_clone: Path) -> None:
-    """A19, D36: an excluded path the ref doesn't hold; `git add -A` stages everything else, then exits 1."""
+    """A19, D37: an excluded path the ref doesn't hold; `git add -A` stages everything else, then exits 1."""
     (sparse_clone / '.claude' / 'commands').mkdir()
     (sparse_clone / '.claude' / 'commands' / 'new.md').write_text('a new command')
     (sparse_clone / 'other.txt').write_text('changed')
@@ -604,6 +618,69 @@ async def test_an_uncommitted_left_out_file_fails_git_add_and_stays_out_of_a_com
     assert git(sparse_clone, 'diff', '--cached', '--name-only') == 'other.txt'
     git(sparse_clone, 'commit', '-q', '-m', 'change')
     assert git(sparse_clone, 'show', '--name-only', '--format=', 'HEAD') == 'other.txt'
+
+
+# --- A20, R35, D37: every .claude/ folder keeps only rules/ and CLAUDE.md, against real git ---
+
+# what the origin commits: its files, each file's text its path, and its symlinks with their targets
+A20_FILES = (
+    '.claude/rules/r.md',
+    '.claude/CLAUDE.md',
+    '.claude/settings.json',
+    '.claude/settings.local.json',
+    '.claude/skills/a/SKILL.md',
+    '.claude/commands/c.md',
+    '.claude/agents/a.md',
+    '.claude/output-styles/x.md',
+    '.mcp.json',
+    'sub/.claude/rules/r.md',
+    'sub/.claude/skills/b/SKILL.md',
+    'cfg/settings.json',
+    'docs/x.md',
+    'other.txt',
+)
+A20_LINKS = (('deep/.claude', '../cfg'), ('.claude/rules/shared.md', '../../docs/x.md'))
+A20_KEPT = (
+    '.claude/rules/r.md',
+    '.claude/rules/shared.md',
+    '.claude/CLAUDE.md',
+    'sub/.claude/rules/r.md',
+    'cfg/settings.json',
+    'docs/x.md',
+    'other.txt',
+)
+
+
+@pytest.fixture
+async def allowlist_clone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A20's origin."""
+    return await clone_origin(tmp_path, monkeypatch, A20_FILES, A20_LINKS)
+
+
+async def test_every_claude_folder_keeps_only_rules_and_claude_md(allowlist_clone: Path) -> None:
+    """A20, R35, D37: a nested folder, a symlink under `.claude/rules/` and a symlink named `.claude`."""
+    assert files_of(allowlist_clone) == sorted(A20_KEPT)
+    shared = allowlist_clone / '.claude' / 'rules' / 'shared.md'
+    assert shared.is_symlink()
+    assert os.readlink(shared) == '../../docs/x.md'
+    assert not os.path.lexists(allowlist_clone / 'deep' / '.claude')
+    assert git(allowlist_clone, 'status', '--porcelain') == ''
+
+
+async def test_a_job_still_stages_its_rules(allowlist_clone: Path) -> None:
+    """A20, D37: an edited rule, a new one and a new nested `.claude/rules/`."""
+    rules = allowlist_clone / '.claude' / 'rules'
+    (rules / 'r.md').write_text('changed')
+    (rules / 'new.md').write_text('a new rule')
+    (allowlist_clone / 'newpkg' / '.claude' / 'rules').mkdir(parents=True)
+    (allowlist_clone / 'newpkg' / '.claude' / 'rules' / 'x.md').write_text('a new nested rule')
+    added = git_global(Path('/dev/null'), allowlist_clone, 'add', '-A')
+    assert added.returncode == 0, added.stderr
+    assert git(allowlist_clone, 'diff', '--cached', '--name-only').splitlines() == [
+        '.claude/rules/new.md',
+        '.claude/rules/r.md',
+        'newpkg/.claude/rules/x.md',
+    ]
 
 
 # --- R9, D24: `local_state/` in every clone ---
