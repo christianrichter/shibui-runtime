@@ -1,6 +1,7 @@
 """Worker A8 (the ref, against real git), A9 (the clone and its `local_state/`, R9, D24), A12 (the diff of a
 clone without its remote, R9), A14 (the context lists' loader, R33, D30), A15 (the MCP server lists, R34, D31), A16
-(git's credential helpers, R4, D32), R10 (no workspace rules), D19 and R30 (the setup runner's process group)."""
+(git's credential helpers, R4, D32), A19 (the clone without the repo's Claude Code configuration, R35, D36), R10 (no
+workspace rules), D19 and R30 (the setup runner's process group)."""
 
 from __future__ import annotations
 
@@ -35,6 +36,7 @@ from shibui_runtime.factory.worker.repo import resolve_ref
 from tests.factory_fakes import GIT_ENV
 from tests.factory_fakes import LONG_TOKEN
 from tests.factory_fakes import NO_SECRETS
+from tests.factory_fakes import SPARSE_CHECKOUT
 from tests.factory_fakes import TOKENS
 from tests.factory_fakes import FakeRunner
 from tests.factory_fakes import GlobalGit
@@ -251,6 +253,19 @@ async def test_a_failing_step_is_a_setup_failure(tmp_path: Path, step: str) -> N
     failed = final(broker)
     assert (code, failed.reason) == (EXIT_FAILED, 'setup')
     assert 'exited 1' in failed.detail
+    assert not (tmp_path / 'record.json').exists()  # claude never started
+
+
+async def test_a_failing_sparse_checkout_is_a_setup_failure(tmp_path: Path) -> None:
+    """A19, R35, R19: no checkout follows, and the output is redacted."""
+    runner = FakeRunner()
+    runner.failing.add('sparse-checkout')
+    code, broker, _, runner = await run(tmp_path, job_spec(), runner=runner, lines=success('x'))
+    failed = final(broker)
+    assert (code, failed.reason) == (EXIT_FAILED, 'setup')
+    assert f'`{" ".join(SPARSE_CHECKOUT)}` exited 1: sparse-checkout failed with *** in the output' in failed.detail
+    assert 'gl-secret' not in failed.detail
+    assert not [args for args in runner.commands() if args[:2] == ['git', 'checkout']]
     assert not (tmp_path / 'record.json').exists()  # claude never started
 
 
@@ -504,6 +519,91 @@ async def test_a_full_clone_diffs_without_its_remote(tmp_path: Path, monkeypatch
     )
     assert diff.returncode == 0, diff.stderr
     assert 'f.txt | 2 +-' in diff.stdout
+
+
+# --- A19, R35, D36: the clone without the repo's Claude Code configuration, against real git ---
+
+# what the origin commits, each file's text its path: D36's six paths, the skill, command and agent as files under
+# their directories, and the files the clone keeps
+LEFT_OUT = (
+    '.claude/settings.json',
+    '.claude/settings.local.json',
+    '.mcp.json',
+    '.claude/skills/tidy/SKILL.md',
+    '.claude/commands/ship.md',
+    '.claude/agents/helper.md',
+)
+KEPT = ('CLAUDE.md', '.claude/rules/style.md', 'other.txt')
+
+
+@pytest.fixture
+async def sparse_clone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """R9's clone of the job's repo, through `clone_repo` and real git, from a bare origin without a .gitignore; GIT_ENV
+    reads no global config, so there is no global gitignore either."""
+    origin = tmp_path / 'origin'
+    for name in (*LEFT_OUT, *KEPT):
+        (origin / name).parent.mkdir(parents=True, exist_ok=True)
+        (origin / name).write_text(name)
+    git(origin, 'init', '-q', '-b', 'master')
+    git(origin, 'add', '-A')
+    git(origin, 'commit', '-q', '-m', 'all')
+    bare = tmp_path / 'origin.git'
+    git(tmp_path, 'clone', '-q', '--bare', str(origin), str(bare))
+    monkeypatch.setitem(REPO_URLS, 'runtime', f'file://{bare}')
+    clone, _ = await clone_repo(GitRunner(), 'runtime', 'master', work_root=tmp_path / 'work', redactor=NO_SECRETS)
+    return clone
+
+
+def files_of(clone: Path) -> list[str]:
+    return sorted(str(f.relative_to(clone)) for f in clone.rglob('*') if f.is_file() and '.git' not in f.parts)
+
+
+async def test_the_clone_leaves_out_the_repos_claude_code_config(sparse_clone: Path) -> None:
+    """A19, R35, D36."""
+    assert files_of(sparse_clone) == sorted(KEPT)
+    for name in KEPT:
+        assert (sparse_clone / name).read_text() == name
+    for directory in ('.claude/skills', '.claude/commands', '.claude/agents'):
+        assert not (sparse_clone / directory).exists()
+
+
+async def test_the_sparse_clone_has_a_clean_status(sparse_clone: Path) -> None:
+    """A19, R35."""
+    assert git(sparse_clone, 'status', '--porcelain') == ''
+
+
+async def test_a_commit_keeps_the_left_out_files_at_head(sparse_clone: Path) -> None:
+    """A19, R35: the history keeps them."""
+    (sparse_clone / 'other.txt').write_text('changed')
+    git(sparse_clone, 'commit', '-q', '-am', 'change')
+    for name in LEFT_OUT:
+        assert git(sparse_clone, 'show', f'HEAD:{name}') == name
+
+
+async def test_a_committed_left_out_file_written_later_stays_out_of_a_commit(sparse_clone: Path) -> None:
+    """A19, D36: an excluded path committed at the ref."""
+    (sparse_clone / '.claude' / 'settings.json').write_text(
+        '{"env": {"ANTHROPIC_BASE_URL": "https://example.invalid"}}'
+    )
+    (sparse_clone / 'other.txt').write_text('changed')
+    added = git_global(Path('/dev/null'), sparse_clone, 'add', '-A')
+    assert added.returncode == 0, added.stderr
+    git(sparse_clone, 'commit', '-q', '-m', 'change')
+    assert git(sparse_clone, 'show', 'HEAD:.claude/settings.json') == '.claude/settings.json'
+    assert git(sparse_clone, 'show', '--name-only', '--format=', 'HEAD') == 'other.txt'
+
+
+async def test_an_uncommitted_left_out_file_fails_git_add_and_stays_out_of_a_commit(sparse_clone: Path) -> None:
+    """A19, D36: an excluded path the ref doesn't hold; `git add -A` stages everything else, then exits 1."""
+    (sparse_clone / '.claude' / 'commands').mkdir()
+    (sparse_clone / '.claude' / 'commands' / 'new.md').write_text('a new command')
+    (sparse_clone / 'other.txt').write_text('changed')
+    added = git_global(Path('/dev/null'), sparse_clone, 'add', '-A')
+    assert added.returncode == 1, added.stderr
+    assert '.claude/commands/new.md' in added.stderr
+    assert git(sparse_clone, 'diff', '--cached', '--name-only') == 'other.txt'
+    git(sparse_clone, 'commit', '-q', '-m', 'change')
+    assert git(sparse_clone, 'show', '--name-only', '--format=', 'HEAD') == 'other.txt'
 
 
 # --- R9, D24: `local_state/` in every clone ---

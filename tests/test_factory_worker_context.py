@@ -17,6 +17,7 @@ from shibui_runtime.factory.worker.job import EXIT_FAILED
 from shibui_runtime.factory.worker.job import EXIT_FINISHED
 from tests.factory_fakes import COMMIT
 from tests.factory_fakes import NO_HOOKS_SETTINGS
+from tests.factory_fakes import SPARSE_CHECKOUT
 from tests.factory_fakes import WORKSPACE_TEXT
 from tests.factory_fakes import FakeRunner
 from tests.factory_fakes import FakeS3
@@ -112,7 +113,7 @@ def settings_of(argv: list[str]) -> Any:
 async def test_the_context_repos_are_cloned_in_order_before_the_credentials_go(
     tmp_path: Path, credentials: bool
 ) -> None:
-    """A14, R33 and its setup environment (D18), R32; A12, R9, D9, D32: a gamble-infra job, with and without
+    """A14, R33 and its setup environment (D18), R32; A12, R9, D9, D32; A19, R35: a gamble-infra job, with and without
     credentials."""
     tools = {} if credentials else {'tools': {'credentials': False}}
     spec = job_spec(repo='gamble-infra', **tools)
@@ -123,6 +124,7 @@ async def test_the_context_repos_are_cloned_in_order_before_the_credentials_go(
     own = work(tmp_path) / 'gamble-infra'
     expected: list[tuple[list[str], Path | None]] = [
         (['git', 'clone', '--no-checkout', REPO_URLS['gamble-infra'], str(own)], None),
+        (SPARSE_CHECKOUT, own),
         (REV_PARSE_MASTER, own),
         (['git', 'checkout', '--detach', COMMIT], own),
     ]
@@ -280,17 +282,18 @@ async def test_the_mcp_line_follows_the_context_line(tmp_path: Path) -> None:
 
 
 async def test_a_job_without_context_runs_as_before(tmp_path: Path) -> None:
-    """A14, R33: runtime, which has no context repos."""
+    """A14, R33: runtime, which has no context repos; A19, R35."""
     spec = job_spec()
     code, _, s3, runner = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
     own = work(tmp_path) / 'runtime'
-    assert runner.calls[:3] == [
+    assert runner.calls[:4] == [
         (['git', 'clone', '--no-checkout', REPO_URLS['runtime'], str(own)], None),
+        (SPARSE_CHECKOUT, own),
         (REV_PARSE_MASTER, own),
         (['git', 'checkout', '--detach', COMMIT], own),
     ]
-    assert [args[:2] for args in runner.commands()[3:]] == [['make', 'init']]
+    assert [args[:2] for args in runner.commands()[4:]] == [['make', 'init']]
     argv = recorded(tmp_path)['argv']
     assert '--add-dir' not in argv
     assert argv[argv.index('--settings') + 1] == NO_HOOKS_SETTINGS

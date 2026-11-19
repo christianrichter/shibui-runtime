@@ -1,6 +1,6 @@
-"""The job's repo: git's credential helpers (R4, D32), the clone at the job's ref and its `local_state/` (R9, D24),
-the context repos' clones (R33) and the workspace file (R10, R31). The repo map, the clone paths and the forge are the
-factory's `repos.py`."""
+"""The job's repo: git's credential helpers (R4, D32), the clone at the job's ref without the repo's Claude Code
+configuration (R9, R35, D36) and its `local_state/` (R9, D24), the context repos' clones (R33) and the workspace file
+(R10, R31). The repo map, the clone paths and the forge are the factory's `repos.py`."""
 
 from __future__ import annotations
 
@@ -33,6 +33,17 @@ RULES_DIR = '.claude/rules'
 LOCAL_STATE = 'local_state'
 # A context repo's push URL (R33, D30): a path under /dev/null can never exist, so a push fails at once and locally.
 NO_PUSH_URL = '/dev/null/context-repo-read-only'
+# The repo's Claude Code configuration, which the job's clone leaves out (R35, D36), in this order; the one home of the
+# list, and the non-cone sparse-checkout patterns built from it: every file, then each of these left out
+CLAUDE_CONFIG_PATHS = (
+    '.claude/settings.json',
+    '.claude/settings.local.json',
+    '.mcp.json',
+    '.claude/skills/',
+    '.claude/commands/',
+    '.claude/agents/',
+)
+SPARSE_PATTERNS = ('/*', *(f'!/{path}' for path in CLAUDE_CONFIG_PATHS))
 
 
 class SetupError(Exception):
@@ -104,9 +115,11 @@ async def clone_repo(
     work_root: Path = WORK_ROOT,
     env: Mapping[str, str] | None = None,
     redactor: Redactor,
+    sparse: bool = True,
 ) -> tuple[Path, str]:
-    """R9, R33: the full clone (D9) of a repo of the map, the job's or a context repo, at the host's path, and the
-    checkout of the resolved commit. Returns the path and the commit."""
+    """R9, R33: the full clone (D9) of a repo of the map, the job's or a context repo, at the host's path, then with
+    `sparse` R35's sparse checkout, which leaves out D36's paths, and the checkout of the resolved commit. Returns the
+    path and the commit."""
     url = REPO_URLS.get(repo)
     if url is None:
         raise SetupError(f'unknown repo {repo!r}: the worker knows {", ".join(sorted(REPO_URLS))}')
@@ -120,6 +133,11 @@ async def clone_repo(
     result = await run(['git', 'clone', '--no-checkout', url, str(path)], env=env)
     if result.returncode != 0:
         raise SetupError(describe_failure(['git', 'clone', '--no-checkout', url], result, redactor))
+    if sparse:
+        args = ['git', 'sparse-checkout', 'set', '--no-cone', *SPARSE_PATTERNS]
+        result = await run(args, cwd=path, env=env)
+        if result.returncode != 0:
+            raise SetupError(describe_failure(args, result, redactor))
     commit = await resolve_ref(run, path, ref, env=env)
     checkout = ['git', 'checkout', '--detach', commit]
     result = await run(checkout, cwd=path, env=env)
@@ -137,12 +155,14 @@ async def clone_context_repos(
     redactor: Redactor,
 ) -> dict[str, str]:
     """R33, D30: each context repo, in order, cloned at the host's path and checked out at the commit `origin/master`
-    resolves to (R9's full clone), then given a push URL that can't exist. No `make init` and no `local_state/`. A
-    failure names the context repo. Returns each repo's commit."""
+    resolves to (R9's full clone), then given a push URL that can't exist. No `make init`, no `local_state/` and no
+    sparse checkout (R35). A failure names the context repo. Returns each repo's commit."""
     commits = {}
     for name in names:
         try:
-            path, commits[name] = await clone_repo(run, name, 'master', work_root=work_root, env=env, redactor=redactor)
+            path, commits[name] = await clone_repo(
+                run, name, 'master', work_root=work_root, env=env, redactor=redactor, sparse=False
+            )
             args = ['git', 'remote', 'set-url', '--push', 'origin', NO_PUSH_URL]
             result = await run(args, cwd=path, env=env)
             if result.returncode != 0:

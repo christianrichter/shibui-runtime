@@ -114,7 +114,7 @@ Code session started from that shell (clients D14).
 
 A job is a headless `claude -p` session in a fresh clone of its repo, at the host's path
 (`/home/richter/work/shibui/<repo>`, worker D7). It loads ([docs/specs/worker.md](docs/specs/worker.md) R10, R14, R15,
-R33):
+R33, R35):
 
 - the repo's committed CLAUDE.md and, above it, the factory's workspace file `/home/richter/work/shibui/CLAUDE.md`,
   which the worker writes for every job (R31, D21): `docker/workspace.md`, then a line naming the job's context repos
@@ -123,6 +123,9 @@ R33):
 - no memory (`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, D5) and nothing from the host: no mounts;
 - no repo hooks (`--settings` with `disableAllHooks`, D14) and no repo `.mcp.json` (`--strict-mcp-config`); only the
   MCP servers its tool policy names, from `docker/mcp-servers.json` (D15);
+- none of the repo's Claude Code configuration: a sparse checkout leaves `.claude/settings.json`,
+  `.claude/settings.local.json`, `.mcp.json`, `.claude/skills/`, `.claude/commands/` and `.claude/agents/` out of the
+  clone, while its CLAUDE.md files and `.claude/rules/` stay (R35, D36);
 - its repo's context repos (`repos.toml`'s `context`, R33, D30), cloned at master beside the repo: the same
   `--settings` JSON lists them as `permissions.additionalDirectories`, so the job reads them, and denies `Edit` under
   them, and they have no push URL. Not `--add-dir`, so nothing of them loads: no CLAUDE.md, rules, skills, commands,
