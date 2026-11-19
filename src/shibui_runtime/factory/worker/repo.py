@@ -1,5 +1,5 @@
 """The job's repo: git's credential helpers (R4, D32), the clone at the job's ref without the repo's Claude Code
-configuration (R9, R35, D36) and its `local_state/` (R9, D24), the context repos' clones (R33) and the workspace file
+configuration (R9, R35, D37) and its `local_state/` (R9, D24), the context repos' clones (R33) and the workspace file
 (R10, R31). The repo map, the clone paths and the forge are the factory's `repos.py`."""
 
 from __future__ import annotations
@@ -33,17 +33,10 @@ RULES_DIR = '.claude/rules'
 LOCAL_STATE = 'local_state'
 # A context repo's push URL (R33, D30): a path under /dev/null can never exist, so a push fails at once and locally.
 NO_PUSH_URL = '/dev/null/context-repo-read-only'
-# The repo's Claude Code configuration, which the job's clone leaves out (R35, D36), in this order; the one home of the
-# list, and the non-cone sparse-checkout patterns built from it: every file, then each of these left out
-CLAUDE_CONFIG_PATHS = (
-    '.claude/settings.json',
-    '.claude/settings.local.json',
-    '.mcp.json',
-    '.claude/skills/',
-    '.claude/commands/',
-    '.claude/agents/',
-)
-SPARSE_PATTERNS = ('/*', *(f'!/{path}' for path in CLAUDE_CONFIG_PATHS))
+# The job's clone's non-cone sparse-checkout patterns (R35, D37), their one home, in this order: every file; then the
+# root .mcp.json and every .claude, a folder or a symlink, at any depth, left out; then each .claude/ folder's rules/
+# and CLAUDE.md added back
+SPARSE_PATTERNS = ('/*', '!/.mcp.json', '!**/.claude', '**/.claude/rules', '**/.claude/CLAUDE.md')
 
 
 class SetupError(Exception):
@@ -118,8 +111,8 @@ async def clone_repo(
     sparse: bool = True,
 ) -> tuple[Path, str]:
     """R9, R33: the full clone (D9) of a repo of the map, the job's or a context repo, at the host's path, then with
-    `sparse` R35's sparse checkout, which leaves out D36's paths, and the checkout of the resolved commit. Returns the
-    path and the commit."""
+    `sparse` R35's sparse checkout with D37's patterns, and the checkout of the resolved commit. Returns the path and
+    the commit."""
     url = REPO_URLS.get(repo)
     if url is None:
         raise SetupError(f'unknown repo {repo!r}: the worker knows {", ".join(sorted(REPO_URLS))}')
