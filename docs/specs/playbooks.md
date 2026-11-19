@@ -620,6 +620,11 @@ The orchestrator's code knows none of them.
   that only asked a question is rendered too, since the template can't tell it apart. fix doesn't get the approved plan
   (GAM-290's scope). The review judged a round against the spec alone, so it reported as findings what Christian had
   decided with the plan or in a reply.
+- **D52** The report's note lists each finished review round's `suppressed` entries after its counts line (Christian,
+  Nov 19 2026, GAM-305): when they aren't empty, a blank line, the line `Set aside as "Not findings":`, then one
+  bullet per entry in the result's order, `` - `<file>`: <summary> (matches <matches>) ``; when empty, neither the
+  heading nor a blank line. Failed and lost rounds are unchanged. The note gave only the count, so findings set aside
+  on MR !151 were seen only in the task's record.
 
 ## Requirements
 
@@ -843,12 +848,13 @@ matter's (D46).
     dispositions as the four sorts, in their order (D22); after the sorts, when the previous round sorted findings
     `fix`, those findings with their files and kinds (D40); the outcomes, named in the schema's order (R16, D36);
   - report, rendered from `jobs`: per review round the counts of the five kinds (0 `precision` for a result without
-    it, D36) and what its fix sorted; the commits (from finished jobs only; a failed job is listed with its reason);
-    each job's cost and session ID, and the costs summed over every job of the task (D42). With a head (the `head` of
-    the newest finished implement or fix), the one command that reads its pipeline, once, in a block (D19; on GitHub
-    the head's checks, D32), and the note's `Pipeline: FACTORY_PIPELINE` line; without one, no such command. Either
-    way the note is written to `local_state/factory-note.md` and posted with one command, in a flush-left block (D30,
-    D32). Every command in a block is one report's tools allow.
+    it, D36), and, after the counts, its `suppressed` entries, each with its file, summary and match (D52), and what
+    its fix sorted; the commits (from finished jobs only; a failed job is listed with its reason); each job's cost and
+    session ID, and the costs summed over every job of the task (D42). With a head (the `head` of the newest finished
+    implement or fix), the one command that reads its pipeline, once, in a block (D19; on GitHub the head's checks,
+    D32), and the note's `Pipeline: FACTORY_PIPELINE` line; without one, no such command. Either way the note is
+    written to `local_state/factory-note.md` and posted with one command, in a flush-left block (D30, D32). Every
+    command in a block is one report's tools allow.
 - **R18** The prose (`playbook.md`'s body) holds the router's rules for software-change: DESIGN.md's six steps and
   gamble's review loop. Its wording is the file's own (D46); the router's decisions after a change to it are checked
   with `srt replay` ([clients](clients.md) R12). Its numbered rules read in the order they apply, the first that fits
@@ -937,9 +943,10 @@ Offline, in CI:
     conversation new and its newest message resumed; the resumed plan's newest reply or approval, a failed
     predecessor's ID and reason, and after the steps the spec and the newest finished plan, or the spec alone (D18);
   - report: its rounds, each job's row and the costs summed; the five kinds' counts, 0 `precision` for an older result;
-    with a head, the one pipeline command for the newest head, once, in a block, and the note's `FACTORY_PIPELINE` line,
-    and without one neither; the posting command once, in a flush-left block; every command in a block one its tools
-    allow, its note file under its `Edit` rule (D19, D30, D32); its schema's `posted` and `pipeline` name no forge;
+    a finished round's set-aside findings, and no such heading in a round without any (D52); with a head, the one
+    pipeline command for the newest head, once, in a block, and the note's `FACTORY_PIPELINE` line, and without one
+    neither; the posting command once, in a flush-left block; every command in a block one its tools allow, its note
+    file under its `Edit` rule (D19, D30, D32); its schema's `posted` and `pipeline` name no forge;
   - the prose: R18's order of the rules and their cross-references, the conditions outside them without a number, and
     R18's facts.
 - **A5** The version (R6) changes when a file changes and not otherwise.

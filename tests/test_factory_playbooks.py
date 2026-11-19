@@ -1672,11 +1672,14 @@ def test_the_report_sums_every_stints_jobs(books: dict[str, Playbook]) -> None:
 
 
 def test_the_report_renders_every_round(books: dict[str, Playbook]) -> None:
-    """R17 (report): a round whose findings were all suppressed, one whose findings were lost, a lost job, a clean one
-    and one with a finding each get a section, and nothing renders a missing value as `None`."""
+    """R17 (report), D52: a round whose findings were all suppressed, one whose findings were lost, a lost job, a clean
+    one and one with a finding each get a section, and nothing renders a missing value as `None`."""
     history = sc(books)
     history.add('implement')
-    suppressed = [{'file': 'src/a.py', 'summary': 'a rename', 'matches': 'D3'}]
+    suppressed = [
+        {'file': 'src/a.py', 'summary': 'a rename', 'matches': 'D3'},
+        {'file': 'docs/b.md', 'summary': 'a broad claim', 'matches': 'decision 2'},
+    ]
     history.add('review', result=review_result('1' * 40, [], extraction='text', suppressed=suppressed))
     history.add('review', result=review_result('2' * 40, [], extraction='lost'))
     history.add('review', 'lost', reported=False)
@@ -1684,7 +1687,12 @@ def test_the_report_renders_every_round(books: dict[str, Playbook]) -> None:
     history.add('review', result=review_result('4' * 40))
     rounds = (history.render('report').spec.prompt or '').split('### Round ')[1:]
     assert len(rounds) == 5
-    assert ('1 suppressed' in rounds[0], 'lost' in rounds[2]) == (True, True)
+    assert ('2 suppressed' in rounds[0], 'lost' in rounds[2]) == (True, True)
+    heading = 'Set aside as "Not findings":'
+    listed = f'{heading}\n- `src/a.py`: a rename (matches D3)\n- `docs/b.md`: a broad claim (matches decision 2)\n'
+    assert f'"Not findings".\n\n{listed}\nNothing to sort' in rounds[0]
+    assert '"Not findings".\n\nNothing to sort' in rounds[3]
+    assert [n for n, text in enumerate(rounds) if heading in text] == [0]
     assert 'None' not in ''.join(rounds)
 
 
