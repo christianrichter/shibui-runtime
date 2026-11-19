@@ -66,7 +66,7 @@ since, and when, is in git.
 | Spec | Milestone | Status |
 |---|---|---|
 | [contracts.md](contracts.md) | every milestone, first used by M1 | implemented, Nov 18 2026 |
-| [worker.md](worker.md) | M1, GAM-212; M3 (the cancel, the workspace rules), GAM-214; M5 (the worker as a k8s Job), GAM-206 | implemented, Nov 18 2026 |
+| [worker.md](worker.md) | M1, GAM-212; M3 (the cancel, the workspace rules), GAM-214; M5 (the worker as a k8s Job), GAM-206 | implemented, Nov 19 2026 |
 | [store.md](store.md) | M2, GAM-213; M3 (migration 0002), GAM-214; M4 (migration 0004, a task's Linear issue; migration 0005, the Linear adapter's record); M5 (Postgres's password), GAM-206 | implemented, Nov 18 2026 |
 | [api.md](api.md) | M2, GAM-213; M3 (playbooks, decisions), GAM-214; M4 (a task's Linear issue); M5 (the token), GAM-206 | implemented, Nov 18 2026 |
 | [orchestrator.md](orchestrator.md) | M2, GAM-213; M3 (the router, the guards), GAM-214; M4 (a task's Linear issue); M5 (k8s, Postgres's password), GAM-206 | implemented, Nov 18 2026 |

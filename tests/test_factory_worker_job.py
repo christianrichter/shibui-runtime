@@ -984,7 +984,7 @@ async def test_anthropic_api_key_does_not_reach_claude(tmp_path: Path, monkeypat
 async def test_setup_commands_run_without_the_workers_credentials(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """D18, R9, D32."""
+    """D18, R9, D32; R35's sparse checkout after the clone."""
     spec = job_spec()
     original = scenario_env
 
@@ -997,6 +997,7 @@ async def test_setup_commands_run_without_the_workers_credentials(
     assert code == EXIT_FINISHED
     assert [args[:2] for args in runner.commands()] == [
         ['git', 'clone'],
+        ['git', 'sparse-checkout'],
         ['git', 'rev-parse'],
         ['git', 'checkout'],
         ['make', 'init'],

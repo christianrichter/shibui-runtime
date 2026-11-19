@@ -252,6 +252,27 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   shibuihq's `WORKSPACE.md` the interactive sessions on the host; nothing is pinned per task, the orchestrator runs no
   git and needs no GitHub token, and the worker makes no clone of shibuihq for a rules file (shibuihq stays a target and
   a context repo, D30).
+- **D36** Every job's clone of its own repo leaves out the repo's Claude Code configuration, through a non-cone sparse
+  checkout (R35): `.claude/settings.json`, `.claude/settings.local.json`, `.mcp.json`, `.claude/skills/`,
+  `.claude/commands/` and `.claude/agents/`, in this order; the patterns are `/*`, then one `!/<path>` per path. The
+  list has one home, `CLAUDE_CONFIG_PATHS` in `worker/repo.py`, and the patterns are built from it (Christian, Nov 17
+  2026, GAM-298). Claude Code uses a repo's `env` block, helper commands such as `apiKeyHelper`, and a project skill's
+  hooks and `allowed-tools` even in a folder that was never trusted (Claude Code's docs, permissions, "What runs before
+  you trust a folder"); on Nov 16 2026, with 2.1.325 and the worker's flags (R14), a repo's `env` reached the session,
+  and an implement job's branch, which review, fix and report check out next, could carry one such as
+  `ANTHROPIC_BASE_URL`.
+  - A task that must change one of these paths isn't a factory task: Christian makes such changes by hand. On git
+    2.43.0, without a global gitignore: `git add <path>` on an excluded path refuses it, with git's sparse-checkout
+    advice and a non-zero exit. A file a job writes at an excluded path committed at the ref, `git add -A` and `git
+    commit -a` skip silently, with exit 0. At an excluded path not committed at the ref (today every repo's
+    `.claude/settings.json`, and `.claude/settings.local.json` everywhere but in shibuihq, whose `.gitignore` ignores
+    it), `git add -A` stages everything else, then exits 1 with the sparse-checkout warning. Nothing more is built for
+    this case.
+  - The flags stay: `disableAllHooks` (D14) and `--strict-mcp-config` (D15), and R14 is unchanged. The context repos
+    keep their full checkout: nothing of them loads (D30).
+  - Not taken: `--setting-sources user`, which also drops the repo's CLAUDE.md and rules (checked Nov 16 2026); the
+    worker passing the instructions itself with `--append-system-prompt-file`, a bigger change to what a job loads; a
+    setup check that fails on unknown settings keys, which detects instead of preventing.
 
 ## Requirements
 
@@ -298,13 +319,15 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
 - **R9** The repo (D9): a full clone, `git clone --no-checkout <url> /home/richter/work/shibui/<repo>`, with the URL
   from `repos.toml` (`REPO_URLS` in the factory's `repos.py`, D29). Full as D9 decides, and since a job without
   credentials (R32) diffs once its remote can't be reached: a blob-less clone fetches older file versions from the
-  remote when a diff needs them, and that fetch fails once the credentials are gone. The ref
+  remote when a diff needs them, and that fetch fails once the credentials are gone. In the job's repo, R35's sparse
+  checkout follows the clone. The ref
   resolves as `origin/<ref>` (a branch) if that exists, otherwise as `<ref>` (a tag or a commit), each tried with `git
   rev-parse --verify --end-of-options <candidate>^{commit}`; then `git checkout --detach <commit>` and `make init`,
   which downloads its dependencies (D28). Besides the job's repo, only its context repos are cloned, without `make
   init` (R33). A repo the map doesn't hold, a failing clone,
   a ref that doesn't resolve, or a failing `make init`: `failed` with reason `setup`. Every git command of the setup
-  (this clone, its `rev-parse` and its checkout, R33's clones and push-URL command) runs in the setup environment (D18),
+  (this clone, R35's sparse checkout, its `rev-parse` and its checkout, R33's clones and push-URL command) runs in the
+  setup environment (D18),
   which holds both tokens (R1), and authenticates through R4's helpers (D32). A directory already at that path is
   removed first (the image holds none, R23). D24: after the checkout succeeds, the worker makes `<clone>/local_state` a
   plain directory, in its own code and not as a setup command. A directory already there (the checkout brought one) is
@@ -313,7 +336,7 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   `failed` with reason `setup`.
 
   The preparation runs in this order (`prepare` in `worker/job.py`):
-  1. the clone and its checkout (above);
+  1. the clone, R35's sparse checkout and the checkout (above);
   2. `local_state/` (D24, above);
   3. the context repos (R33);
   4. the workspace file (R31);
@@ -322,6 +345,14 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   7. the prompt (R11);
   8. the MCP config (R14), when the tool policy names servers;
   9. the restore (R12), for `resume` and `fork`.
+- **R35** The job's clone without its repo's Claude Code configuration (D36): right after R9's clone of the job's repo,
+  before its `rev-parse` and its checkout, the worker runs `git sparse-checkout set --no-cone '/*'
+  '!/.claude/settings.json' '!/.claude/settings.local.json' '!/.mcp.json' '!/.claude/skills/' '!/.claude/commands/'
+  '!/.claude/agents/'` in the clone, in the setup environment (D18). The checkout then writes every tracked file but
+  D36's paths, the repo's CLAUDE.md files and `.claude/rules/` included, and never writes those. The history keeps
+  them: `git show HEAD:<path>` shows one, and a commit leaves them as they are at the ref. A failing command fails the
+  job with `setup`, its output redacted (R19), and no checkout follows. A context repo gets no sparse checkout; R33 is
+  otherwise unchanged.
 - **R10** No workspace rules but the factory's (D12, D21): above the repo, a job loads only the file R31 writes,
   `/home/richter/work/shibui/CLAUDE.md`, and the image holds none. The worker checks it: a `CLAUDE.md`,
   `CLAUDE.local.md`, `.claude/CLAUDE.md` or a file under `.claude/rules/` in any directory above the repo, but the file
@@ -650,6 +681,15 @@ Offline, in CI:
   input and of `tool_result`'s text redacted whole, both previews at most 2,000 characters; a secret split across two
   `text` deltas published as it came (the accepted case). With the stub `claude`, the three tokens in a tool's input,
   its result and a text delta reach no event.
+- **A19** R35, D36, against real git: R9's clone of an origin that commits D36's six paths (a skill, a command and an
+  agent as files under their directories), a CLAUDE.md, a file under `.claude/rules/` and another file. None of D36's
+  paths is in the clone, while the other three files are; `git status --porcelain` is empty; a commit after editing
+  the other file leaves each excluded file at HEAD as the origin's; a file written afterwards at an excluded path
+  committed at the ref stays out of a commit made with `git add -A`, which exits 0; one at an excluded path the ref
+  doesn't hold makes `git add -A` exit 1 naming it, the other file staged, and stays out of the commit. With the fake
+  runner: a failing sparse-checkout command fails the job with `setup`, its detail redacted, no checkout runs and
+  `claude` doesn't start; the job's repo's exact command lists (A12, A14) hold the command right after its clone, and
+  no context repo's does.
 
 Integration runs with Haiku, by hand:
 
@@ -691,6 +731,12 @@ GAM-268's check:
   and in `default`, and without them as the control. It shows whether Claude Code takes `additionalDirectories` and
   `Edit` deny rules from the flag settings, keeps the rest of that JSON, loads nothing of those directories, and lets
   the job read there but not edit, in `acceptEdits` and `default`.
+
+GAM-298's check:
+
+- **I13** After the deploy, a job on a scratch branch of a target repo, where the branch's `.claude/settings.json` sets
+  an `env` variable and `.claude/skills/` holds a skill (R35, D36): the job doesn't see the variable (`printenv`), and
+  neither file is in its clone.
 
 ## Stops
 
