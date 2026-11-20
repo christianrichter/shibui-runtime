@@ -39,6 +39,22 @@ issue the task comes from, in its description or in the chat. Every job of the t
 prompt; evidence that lives elsewhere (a run's record on the host, a screenshot, a PDF) has to fit into the task's
 text, at most 64 KiB ([api](api.md) R5), or doesn't reach the job.
 
+## Linear's uploads as found
+
+Christian's probe of Nov 20 2026, with the app's client-credentials token ([linear](linear.md) R24): the facts R18,
+R20 and R22 rest on, which a job can't look up.
+
+- A `GET` of an upload's URL with the token was answered 200 at once, with no redirect and no `Location`; without a
+  token, 401.
+- `Content-Disposition` named the file in `filename`, under either type, never in `filename*`: `inline` for a PDF and
+  for a JPEG (`inline; filename="ii1OTtwJ_400x400.jpg"`), `attachment` for a Python file (`text/x-python`,
+  `attachment; filename="serve.py"`) and for a CSV (`text/csv`,
+  `attachment; filename="insider_activists_detected.csv"`).
+- An issue's description, as the API gives it, holds a PDF as a Markdown link with its URL in angle brackets,
+  `[<name>](<https://uploads.linear.app/<org>/<uuid>/<uuid>>)`, with no query, its text with Markdown's backslash
+  escapes (`\_`); an image as a Markdown image; and a web link as
+  `[https://theuselessweb.com/](<https://theuselessweb.com/>)`.
+
 ## Decisions
 
 - **D1** Inputs only: the files attached to a task reach its jobs. Kept files, what a job leaves in `local_state/` for
@@ -208,9 +224,9 @@ text, at most 64 KiB ([api](api.md) R5), or doesn't reach the job.
 
 ### The Linear adapter
 
-- **R18** A request's uploads: every Markdown link or image whose URL starts with `https://uploads.linear.app/`, in all
-  of R19's texts of the request together, each URL once, in the order they first appear, for a task the
-  description's before the request's. Any other URL stays text.
+- **R18** A request's uploads: every Markdown link or image whose URL, in angle brackets or not, starts with
+  `https://uploads.linear.app/` ("Linear's uploads as found"), in all of R19's texts of the request together, each URL
+  once, in the order they first appear, for a task the description's before the request's. Any other URL stays text.
 - **R19** The texts (D11): for a task [linear](linear.md) R21 starts, the issue's description, as
   [linear](linear.md) R23 reads it, and the request; for a reply [linear](linear.md) R19 forwards, its body. A request
   stored while its session waits for a repo ([linear](linear.md) R22) has its uploads fetched when its task starts.
@@ -220,10 +236,11 @@ text, at most 64 KiB ([api](api.md) R5), or doesn't reach the job.
   or the one that takes the sum past 20 MiB while itself within 20 MiB (`above 20 MiB in all`), isn't downloaded or
   read further. Every upload R18 finds counts and is read, in R18's order, one R21 then leaves out included, until a
   limit stops the downloads, or the first upload whose download refuses the prompt (R22) or fails for now
-  ([linear](linear.md) R8) does. The name (D14): the file name of the answer's `Content-Disposition`, its `filename*`
-  (RFC 6266) before its `filename`, else the link's text where the URL first appears, else `file`; each character
-  outside `A-Z`, `a-z`, `0-9`, `.`, `_` and `-` replaced by `_`; cut to its last 91 characters; prefixed by `<8 hex>-`,
-  the first 8 hex digits of the SHA-256 of the URL.
+  ([linear](linear.md) R8) does. The name (D14): the file name of the answer's `Content-Disposition`, whatever its type
+  (`inline` or `attachment`), its `filename*` (RFC 6266) before its `filename`, else the link's text where the URL
+  first appears, without Markdown's backslash escapes, else `file`; each character outside `A-Z`, `a-z`, `0-9`, `.`,
+  `_` and `-` replaced by `_`; cut to its last 91 characters; prefixed by `<8 hex>-`, the first 8 hex digits of the
+  SHA-256 of the URL.
 - **R21** The request: the inputs go with `POST /tasks` ([linear](linear.md) R21) or `POST /tasks/{id}/messages`
   ([linear](linear.md) R19) as R1's `files`, but those of a reply whose name a message of the task that wasn't refused
   already holds (R7, read with the task's state, [linear](linear.md) R19); a name only a refused message holds is sent,
@@ -238,17 +255,17 @@ text, at most 64 KiB ([api](api.md) R5), or doesn't reach the job.
   sends the same names. A start whose answer was lost and whose repeat R22 refuses (its download now refused, or the
   description now past the limits) leaves the task the first try made unlinked; accepted, as [linear](linear.md) D25
   accepts its own such gap.
-- **R22** (D12) A download answered with a 4xx other than 401 and 429, or stopped by R20's limits, refuses the prompt,
-  `refused`; nothing starts and nothing is forwarded. For a task, the post is [linear](linear.md) R21's `error`
-  activity, keyed `refused:<activity id>` ([linear](linear.md) R25), "The factory refused the task: <detail>"; for a
-  reply, [linear](linear.md) R19's note, keyed `note:<activity id>`, "The factory refused it: <detail>", its type
-  following the session's task as every note's does ([linear](linear.md)'s "Words"). `<detail>` is the link's text
-  where the URL first appears (R20), or its URL when that text is empty, then `: ` and one of `the download was
-  answered <status>` and R20's three. For a task whose session waits for a repo ([linear](linear.md) R22), the wait
-  ends and the request goes, with " The request is dropped; send a new one." at the text's end, as
-  [linear](linear.md) R21 says. The API's 4xx for the files (R4, R5) is refused in the same way, with the API's
-  `detail` as `<detail>`. A 5xx, a 429 or no answer is [linear](linear.md) R8's: the prompt stays unhandled and is
-  tried again.
+- **R22** (D12) A download answered with any status but 200 that isn't a 401, a 429 or a 5xx, a 3xx too, since no
+  redirect is followed, or stopped by R20's limits, refuses the prompt, `refused`; nothing starts and nothing is
+  forwarded. For a task, the post is [linear](linear.md) R21's `error` activity, keyed `refused:<activity id>`
+  ([linear](linear.md) R25), "The factory refused the task: <detail>"; for a reply, [linear](linear.md) R19's note,
+  keyed `note:<activity id>`, "The factory refused it: <detail>", its type following the session's task as every
+  note's does ([linear](linear.md)'s "Words"). `<detail>` is the link's text where the URL first appears, as R20 takes
+  it, or its URL when that text is empty, then `: ` and one of `the download was answered <status>` and R20's three.
+  For a task whose session waits for a repo ([linear](linear.md) R22), the wait ends and the request goes, with " The
+  request is dropped; send a new one." at the text's end, as [linear](linear.md) R21 says. The API's 4xx for the files
+  (R4, R5) is refused in the same way, with the API's `detail` as `<detail>`. A 5xx, a 429 or no answer is
+  [linear](linear.md) R8's: the prompt stays unhandled and is tried again.
 
 ## Not in scope
 
@@ -264,17 +281,8 @@ text, at most 64 KiB ([api](api.md) R5), or doesn't reach the job.
 
 ## Open checks
 
-- **O1** How `uploads.linear.app` answers the adapter: Linear's docs say OAuth tokens and API keys work
-  (linear.app/developers/graphql, "Accessing Images", Nov 20 2026) and don't name client-credentials tokens; whether it
-  answers directly or redirects to another host (which would need the redirect followed without the `Authorization`
-  header); which header carries the original file name (the schema says only "the download headers"); and what
-  Markdown Linear's editor writes for an upload that isn't an image. Linear's file-storage page says a download sends
-  "the same access token" as the GraphQL calls. A probe on the host answers it before R18 to R22 are built: the app's
-  client-credentials token ([linear](linear.md) R24), one `GET` of an upload's URL, following a redirect without the
-  `Authorization` header, recording each answer's status, `Location` and `Content-Disposition`, and the description's
-  Markdown for an image and a PDF; I3 confirms it. The answer can change R18, R20 and the host the Stops name.
-- **O2** Whether a job that resumes a session reads the manifest again rather than trusting what its transcript holds
-  from an earlier run, as R15's sentence asks: I2. The answer can change R15.
+- **O1** Answered: see "Linear's uploads as found", R18 and R20.
+- **O2** Answered: see R15.
 
 ## Acceptance
 
@@ -331,12 +339,12 @@ Integration runs on x500, after the deploy, their results in the MR's descriptio
   both; `srt show` lists the three inputs; the objects are under `inputs/<task id>/` in x500's bucket.
 - **I2** (O2) A reply to I1's task with one more file, asking for a fact only that file holds: the next `answer`
   job, which resumes the first one's session, gives it, and its decision's input (`srt replay`) shows the reply's file.
-- **I3** (O1) A runtime issue whose description holds a PNG and a PDF, delegated to the factory: the task's inputs
-  are the two files (`srt show`), its text names their paths, and shape's spec describes what each holds. While the
-  task waits on the spec's approval, a chat reply with a screenshot is forwarded with it, and the next job's
-  `context.json` (R14) lists it. Once the task waits again, a reply with 21 small uploads is refused with R22's note
-  (`more than 20 files`; each a few KB), the session still waiting, and a reply after it is taken. Then the task is
-  cancelled.
+- **I3** (Linear's uploads as found) A runtime issue whose description holds a PNG and a PDF, delegated to the
+  factory: the task's inputs are the two files (`srt show`), its text names their paths, and shape's spec describes
+  what each holds. While the task waits on the spec's approval, a chat reply with a screenshot is forwarded with it,
+  and the next job's `context.json` (R14) lists it. Once the task waits again, a reply with 21 small uploads is refused
+  with R22's note (`more than 20 files`; each a few KB), the session still waiting, and a reply after it is taken. Then
+  the task is cancelled.
 
 ## Stops
 

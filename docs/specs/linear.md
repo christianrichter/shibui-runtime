@@ -20,9 +20,10 @@ HTTP as the TUI does, and keeps a small record of its own: which session holds w
 Christian's seven for M4 (Nov 6 2026), final, numbered as he numbered them:
 
 - **D1** Its own workload, `linear`. Funnel points only at it. It holds the Linear secrets (`.env.linear`, never
-  `.env.docker`), answers the webhook, posts the first activity within 10 seconds, and calls the API over HTTP like the
-  TUI. The API stays off the internet: no `/hooks/`, no Linear code, no Linear secret. This changes DESIGN.md, which put
-  `/hooks/` on the API. D13 is the API's one addition.
+  `.env.docker`), answers the webhook, posts the first activity within 10 seconds (later behind another prompt's
+  downloads, [inputs](inputs.md) D16), and calls the API over HTTP like the TUI. The API stays off the internet: no
+  `/hooks/`, no Linear code, no Linear secret. This changes DESIGN.md, which put `/hooks/` on the API. D13 is the API's
+  one addition.
 - **D2** A sweep at start, on x500's cluster ([k8s](k8s.md) D30), where the Tailscale operator creates the Funnel by
   itself. The sweep finds sessions with no task, since Linear gives up after 3 retries over about 7 hours and may
   disable the webhook.
@@ -80,7 +81,8 @@ Proposed with this spec and approved by Christian (Nov 6 2026), for what D1 to D
   with no stream to reconnect and no event to miss. What gets posted follows from the timeline and the record (R28), and
   `status_seq` says when to read it (R30). A stored position, the `status_seq` last worked through, is the whole state:
   nothing marks a task as finished with, so a task that comes back after an `srt reply`, or a job that ends after its
-  task was cancelled, is seen like any other change. The price is up to 5 seconds of lag, which suits a chat, no
+  task was cancelled, is seen like any other change. The price is up to 5 seconds of lag (more while a prompt's files
+  download, [inputs](inputs.md) D16), which suits a chat, no
   tool-level progress, and a limit: only the 500 newest tasks are looked at, about five weeks of work at today's rate,
   far longer than a task runs. A `done` or `failed` task can come back later: by a reply while its issue is open
   (D24), or by `srt reply`. One that has left the 500 newest by then isn't followed (R30), so nothing of its new run
@@ -191,7 +193,8 @@ From GAM-291 (Christian, Nov 15 and 16 2026):
   resume after a restart, the note "This may not have gone through", the stop's recorded list of tasks to cancel and
   the task R10 left without a link: one ID costs less than the machinery that avoided a repeat. One gap is accepted:
   a start whose answer was lost while another session of the issue starts a task before the retry; R20 then refuses
-  the retry, and the first task stays unlinked. A second one is closed (Christian, Nov 16 2026: a stop must stop what
+  the retry, and the first task stays unlinked ([inputs](inputs.md) R21 accepts one more of its kind, a retry its
+  downloads refuse). A second one is closed (Christian, Nov 16 2026: a stop must stop what
   exists): a stop in the session before the retry, which ends the start's prompt `ignored` (R16), cancels the task the
   start's ID names and links it to the session, so that its end is posted. The rollout's accepted windows are
   [store](store.md) R28's.
@@ -258,7 +261,9 @@ Christian; a `response` otherwise, which closes the session, where a `thought` w
 - **R7** One loop (D18) does one thing at a time: the prompts not yet handled, oldest first by their `createdAt`; every
   `FACTORY_LINEAR_POLL_S` seconds a pass (R30); at start and every `FACTORY_LINEAR_SWEEP_S` seconds a sweep (R35). A
   pass or a sweep stops to handle waiting prompts between any two calls, so that a long catch-up doesn't hold back a
-  first activity, and every call to Linear or the API times out after 5 seconds, so that a hung one can't either.
+  first activity, and every call to Linear or the API times out after 5 seconds, so that a hung one can't either (a
+  write with files has 10 minutes, and the loop does nothing else while a prompt's files download, [inputs](inputs.md)
+  R21).
 - **R8** A call that fails for now (no answer, a 5xx, a 429 or a GraphQL error whose `extensions.code` is
   `RATELIMITED`, a 401 after a new token, a token request that fails, R24; M5: the API's 401, R48)
   leaves its prompt unhandled, or its post unposted, and the loop tries again at the next pass. A prompt that fails
@@ -282,7 +287,8 @@ Christian; a `response` otherwise, which closes the session, where a `thought` w
   stop's cancels (R16). A write whose outcome isn't known, one that timed out or lost its connection after connecting,
   fails for now (R8), as one that couldn't connect, got a 5xx or the API's 401 (R48) does: the prompt stays
   unhandled, and its next try, at the next tick or after a restart, runs the prompt's rules again and sends the same
-  write with the same ID, which the API answers as it answered the first. The record keeps nothing of a write before
+  write with the same ID (with files, downloaded again, [inputs](inputs.md) R21), which the API answers as it answered
+  the first. The record keeps nothing of a write before
   its answer. A reply that landed makes its task `running` within seconds, so before R18a's check and R19's state
   rules a reply and an approval look for a message whose ID is their own on the timelines of the session's tasks,
   which the handling reads anyway; when it is there, the prompt ends `forwarded`, followed by the ephemeral "Got
@@ -299,8 +305,9 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
   session, its stop included, gets a note, "The factory takes work only from its owner.", and is `noted`. A mention's
   prompt carries the mentioner as its activity's `userId` and its session's `creatorId` (O4).
 - **R14** Removed (cut while this spec was a draft, Nov 6 2026).
-- **R15** A session's first prompt gets a persistent `thought` within 10 seconds, "Received, looking at <issue>.",
-  before anything else, whether or not the API answers (D1). Linear shows a session as unresponsive without it.
+- **R15** A session's first prompt gets a persistent `thought` within 10 seconds (later behind another prompt's
+  downloads, [inputs](inputs.md) D16), "Received, looking at <issue>.", before anything else, whether or not the API
+  answers (D1). Linear shows a session as unresponsive without it.
 - **R16** A stop: `signal` `stop` (D12), or a body that starts with `/stop`, followed by white space or the end, the
   rest of it ignored (D21), typed or put into the reply box by the Stop option (R28 item 4): `POST /tasks/{id}/cancel`,
   with the reason "Stopped in Linear" and R10's ID, at once, for each of the session's tasks that is `running` or
@@ -366,7 +373,8 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
 
   It takes no R18a check, since it answers nothing, and R8's "never held back" stays a stop's. A session waiting for a
   repo gets R22's question again (R17 comes first).
-- **R19** Any other body, by the state of the session's task, read from the API:
+- **R19** Any other body, by the state of the session's task, read from the API; its uploads go with its write as
+  files ([inputs](inputs.md) R18 to R22):
   - `waiting`: `POST /tasks/{id}/messages`, `forwarded`, followed by the ephemeral "Got it.". A 409 or another 4xx as in
     R18.
   - `running`: a note, "A job is running, I'll ask when it's done.", `noted`, and the reply is dropped (D5).
@@ -384,7 +392,8 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
 ### Starting a task
 
 - **R21** A task is started with `POST /tasks`: `playbook` `software-change`, `repo`, `ref` `master`, `prompt`,
-  `linear_issue` the issue's identifier, `source` `linear`. The repo is R17's when the prompt chose one, or else the
+  `linear_issue` the issue's identifier, `source` `linear`, and the uploads of the description and the request as
+  files ([inputs](inputs.md) R18 to R22). The repo is R17's when the prompt chose one, or else the
   issue's newest task's (D24), or else R22's. The answer's ID is linked in the record in the transaction that writes the
   prompt's outcome, `started`, and the session stops waiting for a repo. A 4xx is an `error` activity with the API's
   `detail`, and the prompt is `refused`. When the session waits for a repo (R22), the wait ends and the stored request
@@ -414,8 +423,9 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
   an issue whose task has ended starts a follow-up (D6, D24). The request is stripped when the prompt is rendered, so
   R22 stores the body as it came; a `@factory` anywhere else in the text stays.
 
-  The issue is read from Linear when the task starts, not taken from the payload. Above 64 KiB of UTF-8 ([api](api.md)
-  R5), the earlier spec is cut first, then the description, each with a line that says so.
+  The issue is read from Linear when the task starts, not taken from the payload. Each upload's URL in the description
+  and the request is replaced by its input's path before the cut ([inputs](inputs.md) R21). Above 64 KiB of UTF-8
+  ([api](api.md) R5), the earlier spec is cut first, then the description, each with a line that says so.
 
 ### Talking to Linear
 
@@ -533,7 +543,8 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
 - **R34** While a task is `running`, one ephemeral `thought`, the running line, says what it is doing (D17): `<template>
   is queued`, `<template> is running, <n> min`, with the attempt when it is above 1, or `Deciding what comes next` when
   no job is queued or running. It goes out when its template or state changes, and every 10 minutes since the session's
-  last activity, from a timeline R30 read or read for this. A pass that reads the task in another state forgets what its
+  last activity (later while a prompt's files download, [inputs](inputs.md) D16), from a timeline R30 read or read for
+  this. A pass that reads the task in another state forgets what its
   line showed, so that a task that comes back gets the line at once. The times are in memory, so the first pass after a
   start reads every running linked task once and posts the line again, which does no harm.
 
@@ -617,7 +628,7 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
   catalog. D13's field is what either would set, and without the adapter's link such a task doesn't show in Linear.
 - Mirroring a task from `srt` or the TUI into Linear; the adapter opening sessions (D19).
 - Comments and issue events (D12): a reply to a result comment, a label change, removing the delegate.
-- The session's `plan` checklist, tool-level progress (D17); attachments and images in an issue's text.
+- The session's `plan` checklist, tool-level progress (D17).
 - A guard that the MR really names the issue (R43), and reading the MR's state from GitLab (D19).
 - A Postgres login of the adapter's own (D14).
 - x500 (M5): the StatefulSet, the operator's Funnel Ingress and the Secrets are [k8s](k8s.md)'s. The adapter's needs

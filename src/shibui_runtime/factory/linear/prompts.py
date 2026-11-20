@@ -34,10 +34,20 @@ by its activity ID and never hold its text or a user's ID (R1).
 
 `Prompts.set_aside` is R8's end of a prompt whose handling raised a bug's exception three times (D26, the worker
 counts): its `error` activity, and the outcome `refused`, so that its session's later prompts are handled.
+
+Inputs (docs/specs/inputs.md R18 to R22): a start and a reply download the uploads of their texts (inputs R19: for a
+start the issue's description and the request, for a reply its body) only when they reach their write, a start once
+its repo is known and a reply after R10's, R18a's and R19's checks, so that a session that waits for a repo, a reply
+that landed and one that is dropped download nothing. The downloads and the write run inline in the one loop (inputs
+D16), in inputs R18's order, each counted against inputs D7's limits of a request as it comes (inputs R20). The text
+sent has each upload's URL replaced by its input's path (inputs R21); a reply leaves out the files whose names a
+message of the task that wasn't refused holds. An upload that can't be passed refuses the prompt as the API's 4xx
+would (inputs R22); a download that fails for now is R8's.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import re
 from collections.abc import Awaitable
@@ -50,10 +60,14 @@ from uuid import UUID
 from shibui_runtime.factory.api_client import ApiClient
 from shibui_runtime.factory.api_client import ApiError
 from shibui_runtime.factory.api_client import ApiUnavailableError
+from shibui_runtime.factory.api_models import MAX_REQUEST_FILE_BYTES
+from shibui_runtime.factory.api_models import MAX_REQUEST_FILES
+from shibui_runtime.factory.contracts import MAX_INPUT_BYTES
 from shibui_runtime.factory.linear.client import ActivityType
 from shibui_runtime.factory.linear.client import LinearClient
 from shibui_runtime.factory.linear.client import LinearGraphQLError
 from shibui_runtime.factory.linear.client import LinearUnavailableError
+from shibui_runtime.factory.linear.client import UploadRefusedError
 from shibui_runtime.factory.linear.for_now import FOR_NOW
 from shibui_runtime.factory.linear.posts import Poster
 from shibui_runtime.factory.linear.posts import end_key
@@ -73,6 +87,14 @@ from shibui_runtime.factory.linear.timeline import ENDED
 from shibui_runtime.factory.linear.timeline import UNFINISHED
 from shibui_runtime.factory.linear.timeline import TaskView
 from shibui_runtime.factory.linear.timeline import read_task
+from shibui_runtime.factory.linear.uploads import ABOVE_ALL
+from shibui_runtime.factory.linear.uploads import ABOVE_FILE
+from shibui_runtime.factory.linear.uploads import ANSWERED
+from shibui_runtime.factory.linear.uploads import TOO_MANY
+from shibui_runtime.factory.linear.uploads import detail
+from shibui_runtime.factory.linear.uploads import find
+from shibui_runtime.factory.linear.uploads import input_name
+from shibui_runtime.factory.linear.uploads import rewrite
 from shibui_runtime.factory.repos import REPO_URLS
 from shibui_runtime.factory.store import is_db_failure
 
@@ -484,7 +506,38 @@ class _Handling:
                 return await self.start(self.prompt.body, None, [t for _, t in tasks])
         elif task.state == 'cancelled':  # D24: the API refuses a reply to a cancelled task
             return await self.gate(self.prompt.body)
-        return await self.forward(lambda: self.p.api.reply(task.id, self.prompt.body, request_id=request_id))
+        fetched = await self.fetch(self.prompt.body)  # inputs R19: right before the write
+        if isinstance(fetched, str):
+            return await self.note(REFUSED.format(detail=fetched), 'refused')  # inputs R22
+        names, files = fetched
+        held = {i.name for message in task.messages if not message.refused for i in message.inputs}
+        sent = [file for file in files if file[0] not in held]  # inputs R21
+        text = rewrite(self.prompt.body, names)
+        return await self.forward(lambda: self.p.api.reply(task.id, text, request_id=request_id, files=sent))
+
+    async def fetch(self, *texts: str) -> tuple[dict[str, str], list[tuple[str, bytes]]] | str:
+        """inputs R18, R20, R22: the uploads of the texts downloaded in inputs R18's order, each counted against inputs
+        D7's limits of a request as it comes; their names by URL and the files, or inputs R22's `<detail>` of the first
+        upload that refuses the prompt, after which nothing more is requested. A download that fails for now is raised
+        (R8)."""
+        names: dict[str, str] = {}
+        files: list[tuple[str, bytes]] = []
+        total = 0
+        for index, upload in enumerate(find(*texts)):
+            if index == MAX_REQUEST_FILES:
+                return detail(upload, TOO_MANY)
+            try:
+                content, filename = await self.p.linear.download(upload.url, MAX_INPUT_BYTES + 1)
+            except UploadRefusedError as e:
+                return detail(upload, ANSWERED.format(status=e.status))
+            if len(content) > MAX_INPUT_BYTES:
+                return detail(upload, ABOVE_FILE)
+            total += len(content)
+            if total > MAX_REQUEST_FILE_BYTES:
+                return detail(upload, ABOVE_ALL)
+            names[upload.url] = input_name(upload, filename)
+            files.append((names[upload.url], content))
+        return names, files
 
     async def too_early(self, task: TaskView) -> Outcome | None:
         """R18a (D19): a prompt older than what it would answer, the task's newest question or its end, gets a note;
@@ -631,10 +684,16 @@ class _Handling:
             async with self.p.record.transaction() as tx:
                 await tx.set_waiting(prompt.session_id, True, request)
             return await self.finish('noted')
+        fetched = await self.fetch(issue.description, request)  # inputs R19: once the repo is known
+        if isinstance(fetched, str):
+            return await self.refused_start(fetched)  # inputs R22
+        names, files = fetched
+        issue = dataclasses.replace(issue, description=rewrite(issue.description, names))  # inputs R21
+        request = rewrite(request, names)
         text = follow_up_prompt(issue, request, tasks) if tasks else first_prompt(issue, request)
         try:
             task_id = await self.p.api.submit(
-                new_task(repo, text, issue.identifier), request_id=self.request_id(API_TASK)
+                new_task(repo, text, issue.identifier), request_id=self.request_id(API_TASK), files=files
             )
         except ApiUnavailableError:
             try:
