@@ -384,8 +384,8 @@ The `software-change` playbook's templates:
    - a finding sorted `ask`: the task waits for Christian;
    - no findings, or none left to fix: done;
    - a round whose fixed findings are all `wording` or `precision`: done after its commit;
-   - a finding on code the previous round changed for the same concern: simplified or asked, never patched again
-     ([specs/playbooks.md](specs/playbooks.md) D40);
+   - a finding on code the previous round changed for the same concern: simplified, left when its input can't occur
+     (D53), or asked, never patched again ([specs/playbooks.md](specs/playbooks.md) D40);
    - after round 5: the task waits for Christian;
    - the next round's "Not findings", written by the `review` template from the spec and the earlier `fix` results:
      the spec's decisions, the rejected findings with their evidence, the suggestions left as follow-ups.
