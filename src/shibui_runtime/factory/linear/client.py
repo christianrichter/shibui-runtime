@@ -21,6 +21,11 @@ team's workflow states of the type `started` (`IssueState`), and moves the issue
 only from a state of the type `triage`, `backlog` or `unstarted`. No method takes a state from its caller, and the
 mutation that sets an issue's state is written once in the code. O4 checked that mutation live, not `IssueState`:
 linear I8 checks it. R19's read of the issue's state type (D24, `issue_state_type`) is the same `IssueState` read.
+
+`download` is an upload's download (docs/specs/inputs.md R20, R22): `GET` on `uploads.linear.app` alone, with the
+token, a 401 fetching a new one once (R24); no redirect is followed. It sorts the answer as `graphql` does, into R8's
+`LinearUnavailableError` (no answer, a 5xx, a 429, a 401 after a new token) or, for any other status but 200,
+inputs R22's `UploadRefusedError`; a 200's body is read as it streams, up to a cap.
 """
 
 from __future__ import annotations
@@ -34,6 +39,9 @@ from typing import Any
 from typing import Literal
 
 import httpx
+
+from shibui_runtime.factory.linear.uploads import UPLOADS
+from shibui_runtime.factory.linear.uploads import disposition_name
 
 log = logging.getLogger(__name__)
 
@@ -115,6 +123,15 @@ class LinearGraphQLError(Exception):
         super().__init__(f'{message} ({code})' if code else message)
         self.message = message
         self.code = code
+
+
+class UploadRefusedError(Exception):
+    """inputs R22: an upload's download answered with a status that refuses its prompt: any but 200 that isn't a
+    401, a 429 or a 5xx, a 3xx included, since no redirect is followed."""
+
+    def __init__(self, status: int) -> None:
+        super().__init__(f'an upload: Linear answered {status}')
+        self.status = status
 
 
 class LinearIdConflictError(Exception):
@@ -391,6 +408,46 @@ class LinearClient:
         if status is None:
             raise self._r26('AgentSessionStatus', "an answer without the session's status", None)
         return status
+
+    # --- an upload's download (inputs R20, R22) ---
+
+    async def _get(self, url: str, cap: int) -> tuple[int, bytes, str | None]:
+        """One `GET` with the token: its status, and for a 200 its body's first `cap` bytes and the file name of its
+        `Content-Disposition`; any other answer's body is not read. No answer, the body's included, is R8's."""
+        token = self._token or await self._fetch_token()
+        try:
+            async with self.http.stream('GET', url, headers={'Authorization': f'Bearer {token}'}) as response:
+                if response.status_code != 200:
+                    return response.status_code, b'', None
+                body = bytearray()
+                async for chunk in response.aiter_bytes():
+                    body += chunk
+                    if len(body) >= cap:
+                        break
+                return 200, bytes(body[:cap]), disposition_name(response.headers.get('content-disposition'))
+        except httpx.RequestError as e:
+            raise LinearUnavailableError(f'an upload: no answer from Linear ({type(e).__name__})') from e
+
+    async def download(self, url: str, cap: int) -> tuple[bytes, str | None]:
+        """inputs R20: an upload's body, read to at most `cap` bytes and stopped there, and the file name its answer
+        gives. A URL on any other host than `uploads.linear.app` is refused before any request, so that the token
+        goes to no other host. A 401 fetches a new token once (R24); no answer, a 5xx, a 429 or a 401 after the new
+        token fail for now (R8); any other status but 200 raises `UploadRefusedError` (inputs R22)."""
+        if not url.startswith(UPLOADS):
+            raise ValueError('a download from another host than uploads.linear.app')
+        status, body, name = await self._get(url, cap)
+        if status == 401:
+            self._token = None  # R24: a new token, one retry
+            log.info('an upload: Linear answered 401, fetching a new token')
+            status, body, name = await self._get(url, cap)
+        if status == 401:
+            self._token = None
+            raise LinearUnavailableError('an upload: Linear answered 401 after a new token')
+        if status == 429 or status >= 500:
+            raise LinearUnavailableError(f'an upload: Linear answered {status}')
+        if status != 200:
+            raise UploadRefusedError(status)
+        return body, name
 
     # --- the issue's state and its move (R28 item 1, D7, D19; R19, D24) ---
 

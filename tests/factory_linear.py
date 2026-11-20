@@ -9,14 +9,17 @@ can be scripted to fail the next calls of an operation (`fail`), and answers oth
 `prompt_pages` answers the sweep's `PromptActivities` as Linear does, the newest first, in pages with a cursor, and
 `AgentSessionStatus` (R18b) answers each session's status from `session_statuses`, which a test sets. It holds
 the teams' workflow states and each issue's state (R28 item 1): it answers the move's `IssueState` from them, and its
-`IssueUpdate` takes only a move to the team's first started state (D7), recording any other in `wrong_moves`.
+`IssueUpdate` takes only a move to the team's first started state (D7), recording any other in `wrong_moves`. It
+serves `uploads.linear.app` too (inputs R20): each URL's answer from `uploads` (`Served`: a status, headers and a
+body, whole or streamed), a scripted failure by URL (`fail(url, ...)`), a 401 without a valid token, a 404 for a URL
+it doesn't serve; `upload_requests` lists the upload URLs requested.
 
 `FakeApi` holds timelines by task ID, in the API's own `TaskDetail` shape, lists them as `GET /tasks` does, gives a
 task's decisions, answers the calls the adapter makes with the API's rules for a 409, records each request with its
-body, and can be scripted to raise httpx's real errors or to answer a 5xx or a 4xx. As the API does (api R24), it
-answers 401 to a request without `Authorization: Bearer <token>` (its `token`, the tests' API_TOKEN unless a test
-changes it), after recording it, so every adapter test shows that the header is sent (linear R48, A11). `World` puts
-the two fakes, the in-memory record and a clock together for the service's tests.
+body and its timeouts (`timeouts`, inputs R21), and can be scripted to raise httpx's real errors or to answer a 5xx
+or a 4xx. As the API does (api R24), it answers 401 to a request without `Authorization: Bearer <token>` (its `token`,
+the tests' API_TOKEN unless a test changes it), after recording it, so every adapter test shows that the header is
+sent (linear R48, A11). `World` puts the two fakes, the in-memory record and a clock together for the service's tests.
 """
 
 from __future__ import annotations
@@ -28,6 +31,7 @@ import copy
 import hashlib
 import hmac
 import json
+from collections.abc import AsyncIterable
 from collections.abc import AsyncIterator
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -58,6 +62,7 @@ from shibui_runtime.factory.linear.record import LinearPostRow
 from shibui_runtime.factory.linear.record import LinearPromptRow
 from shibui_runtime.factory.linear.record import LinearSessionRow
 from shibui_runtime.factory.linear.record import MemoryLinearRecord
+from shibui_runtime.factory.linear.uploads import UPLOADS
 from shibui_runtime.factory.linear.worker import Worker
 from shibui_runtime.factory.repos import REPO_URLS
 from tests.factory_http import API_TOKEN
@@ -182,6 +187,16 @@ def unsuccessful() -> Failure:
     return Failure(unsuccessful=True)
 
 
+@dataclass
+class Served:
+    """inputs R20: an upload as `uploads.linear.app` answers it: its body, whole or as a function that streams it, its
+    status and its headers."""
+
+    body: bytes | Callable[[], AsyncIterable[bytes]] = b''
+    status: int = 200
+    headers: dict[str, str] = field(default_factory=dict)
+
+
 class FakeLinear:
     def __init__(self, client_id: str = CLIENT_ID, client_secret: str = CLIENT_SECRET) -> None:
         self.basic = 'Basic ' + base64.b64encode(f'{client_id}:{client_secret}'.encode()).decode()
@@ -202,6 +217,7 @@ class FakeLinear:
         self.issue_teams: dict[str, str] = {}
         self.issue_states: dict[str, str | None] = {}
         self.wrong_moves: list[dict[str, Any]] = []  # D7: every move to another state than the first started one
+        self.uploads: dict[str, Served] = {}  # inputs R20: each upload's answer, by URL
 
     # --- scripting ---
 
@@ -243,6 +259,10 @@ class FakeLinear:
                     found.append(payload.get('variables') or {})
         return found
 
+    def upload_requests(self) -> list[str]:
+        """inputs R20: the URL of every request to `uploads.linear.app`, in order, failed ones included."""
+        return [str(request.url) for request in self.requests if str(request.url).startswith(UPLOADS)]
+
     def posted_bodies(self) -> list[str]:
         """The bodies of every activity and comment sent, whatever the answer."""
         bodies = []
@@ -262,7 +282,25 @@ class FakeLinear:
             return self._token(request)
         if url == GRAPHQL_URL:
             return self._graphql(request)
+        if url.startswith(UPLOADS):
+            return self._upload(request)
         return httpx.Response(404)
+
+    def _upload(self, request: httpx.Request) -> httpx.Response:
+        """inputs R20: an upload's `GET`: a scripted failure first, then a 401 without a valid token, then its answer,
+        or a 404 for a URL not served."""
+        assert request.method == 'GET'
+        failure = self._next_failure(str(request.url))
+        if failure is not None:
+            return failure.respond(request)
+        auth = request.headers.get('authorization', '')
+        if not auth.startswith('Bearer ') or auth.removeprefix('Bearer ') not in self.valid:
+            return httpx.Response(401)
+        served = self.uploads.get(str(request.url))
+        if served is None:
+            return httpx.Response(404)
+        content = served.body() if callable(served.body) else served.body
+        return httpx.Response(served.status, headers=served.headers, content=content)
 
     def _token(self, request: httpx.Request) -> httpx.Response:
         assert request.method == 'POST'
@@ -706,6 +744,7 @@ class FakeApi:
         self.after: Callable[[str], None] | None = None
         self.order: list[str] | None = None  # shared with the World's Linear, to show what came first
         self.taken: set[str] = set()  # api R25: the request IDs of the writes it took
+        self.timeouts: list[tuple[str, dict[str, Any]]] = []  # inputs R21: each request's operation and timeouts
         self._failures: dict[str, list[ApiFailure]] = {}
 
     def transport(self) -> httpx.MockTransport:
@@ -753,6 +792,7 @@ class FakeApi:
         operation, task_id = self._operation(request)
         body = json.loads(request.content) if request.content else None
         self.requests.append((operation, task_id, body))
+        self.timeouts.append((operation, request.extensions['timeout']))
         if self.order is not None:
             self.order.append(f'api {operation}')
         if self.down:
