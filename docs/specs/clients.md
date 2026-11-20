@@ -212,22 +212,24 @@ both are HTTP and SSE clients of the API and run on the host.
   limits, the approvals) taken from `<dir>`'s playbook of the same name (default: the checkout's `playbooks/`, the one
   `srt` is installed from), the task's `left` computed again from that playbook's limits and the stored input alone,
   per stint ([orchestrator](orchestrator.md) R41; for an input without a stint's start, the whole history and the
-  task's `cost_usd`), and its first prompt cut as [orchestrator](orchestrator.md) D31 cuts it, is shrunk by
-  [orchestrator](orchestrator.md) R31's cap as the orchestrator shrinks it (one still above the cap is a failed call,
-  not sent), rendered with the router's frame and sent in the router's call ([orchestrator](orchestrator.md) R27, R32)
-  on the host, with `--model` or the router's model ([orchestrator](orchestrator.md) R32). The call runs as the
-  orchestrator's does ([orchestrator](orchestrator.md) R32), its `HOME`'s onboarding state the checkout's
-  `docker/claude.json`, so neither the host's `~/.claude/` (Christian's CLAUDE.md, settings, plugins, login) nor its
-  memory takes part, and `CLAUDE_CODE_OAUTH_TOKEN` from the checkout's `.env.docker` (`FACTORY_ENV_FILE`, as the
-  orchestrator reads it). A change to a template's `router_fields` can't be replayed: the stored history was already cut
-  with the stored playbook's fields. It prints per decision its task, number and trigger, the stored action and
-  template, the new ones, whether they differ, and whether the new decision passes guards 1 and 2 against the new
-  playbook (the others need the store); then the Claude Code version that made each stored decision ([store](store.md)
-  R17) and the host's, and the calls' cost. It writes nothing. Exit codes (R4): 0 all the same, 8 any differs, 2 when
-  the checkout's `docker/claude.json` or the token is missing, or a playbook it replays is missing or fails its checks
-  (a usage error), 1 and 3 as for the other commands. One that stops on an error after at least one decision was
-  replayed prints `stopped after N decision(s): M changed, the calls cost $X`, without the Claude Code line, and exits
-  with the error's own code, not 8.
+  task's `cost_usd`), its first prompt cut as [orchestrator](orchestrator.md) D31 cuts it, and its newest result's
+  `router_fields` put first, in the order of that playbook's template, as [orchestrator](orchestrator.md) D33 orders
+  the live input, is shrunk by [orchestrator](orchestrator.md) R31's cap as the orchestrator shrinks it (one still
+  above the cap is a failed call, not sent), rendered with the router's frame and sent in the router's call
+  ([orchestrator](orchestrator.md) R27, R32) on the host, with `--model` or the router's model
+  ([orchestrator](orchestrator.md) R32). The call runs as the orchestrator's does ([orchestrator](orchestrator.md) R32),
+  its `HOME`'s onboarding state the checkout's `docker/claude.json`, so neither the host's `~/.claude/` (Christian's
+  CLAUDE.md, settings, plugins, login) nor its memory takes part, and `CLAUDE_CODE_OAUTH_TOKEN` from the checkout's
+  `.env.docker` (`FACTORY_ENV_FILE`, as the orchestrator reads it). A change to a template's `router_fields` can't be
+  replayed for the older jobs: the stored history was already cut with the stored playbook's fields; the newest
+  result's order follows the given playbook ([orchestrator](orchestrator.md) D33). It prints per decision its task,
+  number and trigger, the stored action and template, the new ones, whether they differ, and whether the new decision
+  passes guards 1 and 2 against the new playbook (the others need the store); then the Claude Code version that made
+  each stored decision ([store](store.md) R17) and the host's, and the calls' cost. It writes nothing. Exit codes (R4):
+  0 all the same, 8 any differs, 2 when the checkout's `docker/claude.json` or the token is missing, or a playbook it
+  replays is missing or fails its checks (a usage error), 1 and 3 as for the other commands. One that stops on an error
+  after at least one decision was replayed prints `stopped after N decision(s): M changed, the calls cost $X`, without
+  the Claude Code line, and exits with the error's own code, not 8.
 
 ### M5: the token
 
@@ -292,9 +294,10 @@ share) that parses every write's body with the API's own request model (`api_mod
   and a stub `claude`: the same decision exits 0, a changed one 8, the playbook part taken from `--playbooks`, `left`
   from that playbook, from the stint's start (an item at the start included) and cost or, without them, from the whole
   history and the task's cost, an input above the cap not sent, a stored whole prompt cut before the shrink
-  ([orchestrator](orchestrator.md) D31's `cut` kept through [orchestrator](orchestrator.md) R31's 500-character step); a
-  stored `fork` decision whose source job reported no session fails guard 2; `show`'s decision right before the job or
-  question it led to; the TUI's `#<repo>/<playbook>` and `/go`.
+  ([orchestrator](orchestrator.md) D31's `cut` kept through [orchestrator](orchestrator.md) R31's 500-character step), a
+  stored newest result in the database's key order sent with its `router_fields` first ([orchestrator](orchestrator.md)
+  D33), the stored decision unchanged; a stored `fork` decision whose source job reported no session fails guard 2;
+  `show`'s decision right before the job or question it led to; the TUI's `#<repo>/<playbook>` and `/go`.
 - **A6** (D13) The TUI's detail pane. `srt show`'s lines for a task with every part are those it printed before, and its
   entries join into them; through `PaneMarkdown`, code blocks in a blockquote, in a nested list item and indented, and
   a fence after a `<div>` line, render as code, `<a>` and `<div>` keeping their brackets. With a recording log: each

@@ -5,6 +5,7 @@ them is in test_factory_orchestrator.py."""
 from __future__ import annotations
 
 import copy
+import dataclasses
 import hashlib
 import json
 import os
@@ -54,6 +55,7 @@ from shibui_runtime.factory.router.input import cut_prompt
 from shibui_runtime.factory.router.input import frame_version
 from shibui_runtime.factory.router.input import playbook_part
 from shibui_runtime.factory.router.input import prompt
+from shibui_runtime.factory.router.input import router_first
 from shibui_runtime.factory.router.input import serialize
 from shibui_runtime.factory.router.input import shrink
 from shibui_runtime.factory.router.input import stint_jobs
@@ -434,6 +436,90 @@ def test_the_cap_cuts_the_spec_the_trigger_and_the_newest_result_last() -> None:
     assert len(sent['trigger']['text']) == 2_000
     assert isinstance(sent['history'][-1]['result'], str)
     assert len(sent['history'][-1]['result']) == 20_000
+
+
+def newest_input(book: Playbook, template: str, result: dict[str, Any] | None) -> dict[str, Any]:
+    """An input whose one job, of `template`, finished with `result`, which is the trigger."""
+    clock = Clock()
+    task = task_row(clock(), playbook=book.name, template=None)
+    job = job_row(task.id, clock(), template=template, state='finished', result=result)
+    trigger = Trigger.model_validate({'kind': 'result', 'job_id': str(job.id), 'attempt': 1})
+    return build_input(book, task=task, jobs=[job], messages=[], decisions=[], trigger=trigger, mr_guard=None)
+
+
+# the stored results, each in jsonb's key order: the shortest key first
+PLAN = {'steps': [{'what': 'w'}], 'summary': 's' * 14_081, 'questions': ['Which one?']}
+SHAPE = {'spec': 'S', 'ready': False, 'reply': 'R', 'open_questions': ['Which one?']}
+IMPLEMENT = {
+    'head': 'h' * 40, 'branch': 'factory/abcd1234', 'checks': [{'command': 'make check', 'exit_code': 0}],
+    'mr_url': 'https://gitlab.com/mr/1', 'handoff': 'done', 'mr_title': 'Fix it', 'proposals': [],
+    'questions': ['Which one?'], 'mr_description': 'Body.',
+}  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ('template', 'stored', 'first'),
+    [
+        ('plan', PLAN, ['questions', 'steps', 'summary']),
+        ('shape', SHAPE, ['ready', 'open_questions', 'spec', 'reply']),
+        (
+            'implement',
+            IMPLEMENT,
+            ['mr_url', 'head', 'checks', 'questions', 'branch', 'handoff', 'mr_title', 'proposals', 'mr_description'],
+        ),
+    ],
+)
+def test_the_newest_result_shows_its_router_fields_first(
+    books: dict[str, Playbook], template: str, stored: dict[str, Any], first: list[str]
+) -> None:
+    """orchestrator D33."""
+    book = books['software-change']
+    before = list(stored)
+    result = newest_input(book, template, stored)['history'][-1]['result']
+    assert list(result) == first
+    assert result == stored  # the values as they were
+    ordered = router_first(book, template, stored)
+    assert list(ordered) == first
+    assert list(stored) == before  # the argument as it was
+    assert list(router_first(book, template, ordered)) == first  # idempotent
+
+
+def test_a_plans_questions_come_before_its_summary_in_the_sent_input(books: dict[str, Playbook]) -> None:
+    """orchestrator D33."""
+    text = serialize(newest_input(books['software-change'], 'plan', PLAN))
+    assert text.index('"questions": ') < text.index('"steps": ') < text.index('"summary": ')
+
+
+def test_a_router_field_the_result_lacks_is_skipped(books: dict[str, Playbook]) -> None:
+    """orchestrator D33."""
+    stored = {'head': 'h' * 40, 'branch': 'factory/abcd1234', 'mr_url': 'https://gitlab.com/mr/1', 'questions': []}
+    result = newest_input(books['software-change'], 'implement', stored)['history'][-1]['result']
+    assert list(result) == ['mr_url', 'head', 'questions', 'branch']
+    assert result == stored
+
+
+def test_a_newest_result_without_router_fields_to_put_first_is_unchanged(books: dict[str, Playbook]) -> None:
+    """orchestrator D33."""
+    book = books['software-change']
+    plan = book.templates['plan']
+    no_fields = plan.front.model_copy(update={'router_fields': []})
+    bare = dataclasses.replace(book, templates={**book.templates, 'plan': dataclasses.replace(plan, front=no_fields)})
+    stored = list(PLAN)
+    assert list(newest_input(bare, 'plan', PLAN)['history'][-1]['result']) == stored
+    assert list(newest_input(book, 'deploy', PLAN)['history'][-1]['result']) == stored
+    assert newest_input(book, 'plan', None)['history'][-1]['result'] is None
+    for template, result in (('plan', None), ('plan', '{"steps": []}'), ('deploy', PLAN)):
+        assert router_first(book, template, result) is result
+    assert router_first(bare, 'plan', PLAN) is PLAN
+
+
+def test_the_newest_result_cut_as_json_starts_with_its_router_fields(books: dict[str, Playbook]) -> None:
+    """orchestrator D33."""
+    stored = {'steps': [{'what': 'w' * 1_900} for _ in range(60)], 'summary': 's' * 14_081, 'questions': ['Q?']}
+    sent, failure = shrink(newest_input(books['software-change'], 'plan', stored))
+    assert failure is None
+    assert sent['shrunk'][-1] == 'the newest result, as JSON, cut to its first 20,000 characters'
+    assert sent['history'][-1]['result'].startswith('{"questions": ["Q?"], "steps": ')
 
 
 def input_row(message: Any, name: str, size: int) -> InputRow:

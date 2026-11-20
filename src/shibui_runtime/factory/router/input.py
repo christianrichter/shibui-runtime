@@ -1,11 +1,11 @@
-"""The router's input (docs/specs/orchestrator.md D14, D23, D31, R31, R35, R41) and its prompt (R25).
+"""The router's input (docs/specs/orchestrator.md D14, D23, D31, D33, R31, R35, R41) and its prompt (R25).
 
 The input is built from the store as JSON and capped at 100,000 characters, shrunk in R31's order while it is longer;
 the stored input is what was sent. The task's first prompt is cut to 2,000 characters with a note of its own (D31),
 since the task's spec holds the task. The prompt is the frame (`prompt.md`, the same for every playbook) and the input.
 What a job's result holds stays in the playbook: of an earlier job the router sees only its template's
-`router_fields` (principle 7). Each message, and a reply that is the trigger, carries its inputs' names and sizes, which
-no cutting step changes (inputs R11)."""
+`router_fields` (principle 7), of the newest its whole result, those fields first (D33). Each message, and a reply that
+is the trigger, carries its inputs' names and sizes, which no cutting step changes (inputs R11)."""
 
 from __future__ import annotations
 
@@ -121,8 +121,21 @@ def left(playbook: Playbook, templates: Sequence[str | None], cost_usd: float) -
     }
 
 
+def router_first(playbook: Playbook, template: str | None, result: Any) -> Any:
+    """D33: a dict result of a template of `playbook` with `router_fields` as a new dict, those fields first, in the
+    template's order, then its other fields in their order; any other result as it is. Only the order changes, so a
+    second call changes nothing. `srt replay` applies it to a stored input's newest result (clients R12)."""
+    found = playbook.templates.get(template or '')
+    fields = found.front.router_fields if found is not None else []
+    if not isinstance(result, dict) or not fields:
+        return result
+    first = {name: result[name] for name in fields if name in result}
+    return first | {key: value for key, value in result.items() if key not in first}
+
+
 def _job(playbook: Playbook, job: JobRow, newest: bool) -> dict[str, Any]:
-    """R31: a job of the history; of its result the template's `router_fields`, the newest job's whole."""
+    """R31: a job of the history; of its result the template's `router_fields`, the newest job's whole, those fields
+    first (D33)."""
     item: dict[str, Any] = {
         'id': str(job.id),
         'template': job.template,
@@ -134,7 +147,7 @@ def _job(playbook: Playbook, job: JobRow, newest: bool) -> dict[str, Any]:
         'created_at': _time(job.created_at),
     }
     if newest:
-        item['result'] = job.result
+        item['result'] = router_first(playbook, job.template, job.result)
         return item
     template = playbook.templates.get(job.template or '')
     fields = template.front.router_fields if template is not None else []

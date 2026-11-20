@@ -182,6 +182,16 @@ M3's decisions:
 
   The word is "stint", not "round": a round is software-change's review round, a review and its fix (Christian, Nov
   13 2026).
+- **D33** The newest job's result, which the router sees whole (D14), comes with its template's `router_fields` first,
+  in the template's order and only those the result holds, then its other fields in their order (Christian, Nov 20
+  2026, GAM-315). Why: `jsonb` keeps no key order, so a plan's result came as `steps`, `summary`, `questions`, and
+  with `questions` behind a 14,081-character summary the router overlooked them in 15 of 16 replays on Claude Code
+  2.1.316 and 2.1.329, and in none of 16 with `questions` first (Nov 20 2026). Only the order changes, never a value: a
+  result that isn't an object, and one of a template without `router_fields` or that the playbook doesn't hold, stays
+  as it is, and the older jobs keep only their `router_fields` (D14). R31's cutting steps keep the order, so the newest
+  result cut as JSON starts with those fields. A stored input comes back in the database's key order too, so `srt
+  replay` puts the newest result's `router_fields` first again, in the order of the playbook it replays with
+  ([clients](clients.md) R12); the ordering is idempotent.
 
 ## Requirements
 
@@ -399,7 +409,7 @@ M3's decisions:
     per template, cost; R41);
   - the history: each job, oldest first, with its ID, template, state, attempt, failure reason, cost, whether it
     reported a session, `created_at` (D27) and, of its result, its template's `router_fields`; the newest job's whole
-    result;
+    result, its template's `router_fields` first (D33);
   - the messages, oldest first, but those refused (D27): kind, text, source, `approved`, the job an approval, a
     rejection or a question approves (`approves_job_id`), `created_at`, and its inputs ([inputs](inputs.md) R11); the
     task's first `prompt` message, when its text is longer than 2,000 characters, shows its first 2,000 characters,
@@ -599,7 +609,10 @@ returns a decision a test sets, as the worker's tests stub Claude Code):
   be shrunk enough as a failed call; R35's second input near the cap, shrunk by R31's steps as a whole. D31: a long
   first prompt cut to 2,000 characters with its `cut`, the spec and the replies whole; a prompt of 2,000 or fewer
   unchanged, without `cut`; the cut idempotent; R31's 500-character step keeps `cut`; an input with a 13,738-character
-  prompt and an 18,072-character spec about 11,700 characters shorter.
+  prompt and an 18,072-character spec about 11,700 characters shorter. D33: the newest result's `router_fields` first,
+  in the template's order, those present only, the others after in their order; a result of a template without
+  `router_fields`, a null result and a job of a template the playbook doesn't hold unchanged; the cut JSON starting
+  with the `router_fields`.
 - **A13** R32's command line and environment, exactly (`HOME` a temporary directory holding only `.claude.json`), and
   its timeout; the lease extension by a decision's hold (R30); R32's output as one object and as an array; R40: only
   `CLAUDE_CODE_OAUTH_TOKEN` read, never logged; R7 and D29: a cancel stored before `task_created` is taken stays out
