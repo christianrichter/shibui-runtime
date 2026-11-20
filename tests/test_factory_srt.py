@@ -1597,6 +1597,46 @@ async def test_replay_cuts_a_stored_prompt_before_it_shrinks_it(
     assert fake.decisions == before
 
 
+async def test_replay_puts_the_newest_results_router_fields_first(
+    fake: FakeApi, router: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R12, A5 (orchestrator D33, R41)."""
+    import copy
+    from pathlib import Path
+
+    from shibui_runtime.factory.client import replay
+    from shibui_runtime.factory.playbooks import load_playbooks
+
+    async def version() -> str:
+        return '2.1.316'
+
+    monkeypatch.setattr(replay, 'claude_version', version)
+    output = {'action': 'ask_user', 'reason': 'r', 'question': 'Which one?'}
+    result = {'steps': [{'what': 'w'}], 'summary': 's' * 14_081, 'questions': ['Which one?']}  # jsonb's key order
+    plan = {'id': str(JOB), 'template': 'plan', 'state': 'finished', 'reported_session': True}
+    book = {'playbook': {'name': 'software-change'}}
+    as_dict = replay_input([plan | {'result': result}]) | book
+    as_text = replay_input([plan | {'result': json.dumps(result)[:5_000]}]) | book  # cut by orchestrator R31
+    shape = {'id': str(uuid4()), 'template': 'shape', 'state': 'finished', 'created_at': '2026-11-20T09:00:00+00:00'}
+    in_stint = replay_input([shape, plan | {'result': result, 'created_at': '2026-11-20T10:00:00+00:00'}]) | book
+    in_stint['task'] |= {'stint_started_at': '2026-11-20T09:30:00+00:00', 'stint_cost_usd': 0.0}  # after the shape
+    fake.decisions[TASK] = [stored('software-change', d, output) for d in (as_dict, as_text, in_stint)]
+    before = copy.deepcopy(fake.decisions)
+    router.decide(output, output, output, output)
+    code, _out, _ = await srt(fake, 'replay', 'abcd', call=stub_call(router))
+    assert code == 0
+    first, second, third = router.inputs()
+    assert list(first['history'][-1]['result']) == ['questions', 'steps', 'summary']
+    assert second['history'][-1]['result'] == json.dumps(result)[:5_000]
+    assert [item['id'] for item in third['history']] == [shape['id'], str(JOB)]  # the whole history, not the stint's
+    assert list(third['history'][-1]['result']) == ['questions', 'steps', 'summary']
+    # the fake API sends srt the decisions as JSON, so replay one here as an object the test still holds
+    books = load_playbooks(Path(__file__).resolve().parents[1] / 'playbooks', ['software-change'])
+    await replay.replay_decision(fake.decisions[TASK][0], books['software-change'], stub_call(router), None, TASK)
+    assert fake.decisions == before
+    assert list(fake.decisions[TASK][0]['input']['history'][-1]['result']) == ['steps', 'summary', 'questions']
+
+
 async def test_replay_counts_left_from_the_stints_start(
     fake: FakeApi, router: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:

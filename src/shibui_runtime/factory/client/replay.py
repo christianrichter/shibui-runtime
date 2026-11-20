@@ -39,6 +39,7 @@ from shibui_runtime.factory.router.guards import check_template
 from shibui_runtime.factory.router.input import cut_prompt
 from shibui_runtime.factory.router.input import left
 from shibui_runtime.factory.router.input import playbook_part
+from shibui_runtime.factory.router.input import router_first
 
 OAUTH_VARIABLE = 'CLAUDE_CODE_OAUTH_TOKEN'
 EXIT_CHANGED = 8  # R4
@@ -94,9 +95,10 @@ async def replay_decision(
 ) -> Replayed:
     """One stored decision: its input with the playbook part from `playbook`, the task's `left` from its limits and
     the stint's history and cost (R12, orchestrator R41: the whole history and the task's cost for an input without a
-    stint's start), its first prompt cut (orchestrator R31, D31), then the orchestrator's attempt (`make_attempt`:
-    R31's cap, one still too long a failed call, the call and guard 1) with guard 2 against that playbook (the others
-    need the store)."""
+    stint's start), its first prompt cut (orchestrator R31, D31), its newest result's `router_fields` first
+    (orchestrator D33), then the orchestrator's attempt (`make_attempt`: R31's cap, one still too long a failed call,
+    the call and guard 1) with guard 2 against that playbook (the others need the store). The stored decision is not
+    changed."""
     data = dict(stored['input'])
     data['playbook'] = playbook_part(playbook)
     history = data.get('history') or []
@@ -112,6 +114,11 @@ async def replay_decision(
     data['task'] = task
     if data.get('messages'):
         data['messages'] = cut_prompt(data['messages'])
+    items = data.get('history') or []
+    if items and 'result' in items[-1]:
+        newest = items[-1]
+        ordered = router_first(playbook, newest.get('template'), newest['result'])
+        data['history'] = [*items[:-1], {**newest, 'result': ordered}]
     facts = [JobFact.of_history(item) for item in data.get('history', [])]
     attempt = await make_attempt(
         data, call, model or MODEL, [lambda decision, cost: check_template(decision, playbook, facts)]

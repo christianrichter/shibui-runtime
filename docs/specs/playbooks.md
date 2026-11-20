@@ -672,8 +672,8 @@ The orchestrator's code knows none of them.
   - `model`, `effort`, `tools` (the fields of the contracts' `ToolPolicy`), `limits` (of `Limits`; `timeout_s` at most
     10,800);
   - `params`: the JSON Schema of the object the router fills for this template, default an object without properties;
-  - `router_fields`: the result's top-level fields the router sees of this job once a later job exists
-    ([orchestrator](orchestrator.md) D14);
+  - `router_fields`: the result's top-level fields the router sees of this job once a later job exists, and sees first
+    in its whole result while it is the newest ([orchestrator](orchestrator.md) D33);
   - `user_field`: the result field shown verbatim with the router's question when the task waits after this job;
   - `mr_fields`: the result fields the MR guard checks ([orchestrator](orchestrator.md) R36);
   - `spec_field`: the result field that becomes the task's spec (D5).
