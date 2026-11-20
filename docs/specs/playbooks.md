@@ -196,7 +196,8 @@ The orchestrator's code knows none of them.
     of kind `reply` that only asks a question and asks for no change (about a job's result, the spec, the plan, a
     finding or the router's own question). A rejection's or an approval's text, a reply that asks for a change or mixes
     a question with a change, and an answer to a job's questions that also asks something follow the rules as before
-    (for a plan, `start_job plan`, which resumes its session, D18).
+    (for a plan, `start_job plan`, which resumes its session, D18); so does a reply that comes with files
+    ([inputs](inputs.md) R12).
   - When the input holds the answer: `ask_user`, the answer taken only from the input and saying where it comes from.
     When it doesn't: `start_job ask`, with the question as `params.question` and as `source_job` the job the question
     is about (for the spec the newest finished `shape`, for the router's question about a failed job that job,
@@ -733,8 +734,9 @@ The orchestrator's code knows none of them.
   when the decision has `notes`, a last section `## Notes from the router` with them; `result_schema` the template's
   schema; `tools`, `model`, `effort` and `limits` from the front matter, with the repo's MCP servers merged into `tools`
   (D43; the same for a task's job template, R4) and `limits.max_budget_usd` the smaller of the template's and what is
-  left of the stint's `max_cost_usd` ([orchestrator](orchestrator.md) R37, R41); `pool` `default`. It must validate as a
-  `ClaudeJob`, and its JSON is at most 1 MiB ([api](api.md) D5).
+  left of the stint's `max_cost_usd` ([orchestrator](orchestrator.md) R37, R41); `pool` `default`; `inputs` the task's
+  inputs of R7's `messages`, for every playbook ([inputs](inputs.md) R10). It must validate as a `ClaudeJob`, and its
+  JSON is at most 1 MiB ([api](api.md) D5).
 - **R9** The session: for `new`, a new session ID. For `{resume: [...]}`, the session the newest job of those templates
   reported (orchestrator R8's "reported", passing over a session a later job found missing), resumed, on every
   decision (D18); with none, a new session. A resume restores the session's newest upload in S3, whichever template's

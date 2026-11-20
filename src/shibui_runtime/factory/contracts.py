@@ -15,6 +15,7 @@ from typing import Self
 from uuid import UUID
 
 import aio_pika
+from pydantic import AfterValidator
 from pydantic import BaseModel
 from pydantic import ConfigDict
 from pydantic import Field
@@ -60,6 +61,23 @@ Source = Literal['tui', 'web', 'linear', 'api']  # where a command came from (ap
 Effort = Literal['low', 'medium', 'high', 'xhigh', 'max']  # Claude Code's --effort
 MAX_SPEC_BYTES = 1024 * 1024  # a job spec's JSON is at most 1 MiB (api D5, D7; playbooks R8)
 MAX_TIMEOUT_S = 10_800  # a job's time limit, at most 3 hours (api D7); the starter's deadline is 4.5 (starter D2)
+INPUT_NAME_PATTERN = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$')  # an input's name (inputs R4), in full
+# refused as an input's name, in any case (inputs D10)
+INSTRUCTION_NAMES = ('claude.md', 'claude.local.md', 'agents.md')
+MAX_INPUT_BYTES = 20 * 1024 * 1024  # a file attached to a task is at most 20 MiB (inputs D7)
+
+
+def check_input_name(name: str) -> str:
+    """inputs R4, R9, D10: the name of a file attached to a task, matched in full (Python's `$` alone would pass a
+    trailing line break), and none of the names Claude Code loads instructions from, in any case."""
+    if not INPUT_NAME_PATTERN.fullmatch(name):
+        raise ValueError(f'the name {name!r} does not match {INPUT_NAME_PATTERN.pattern}')
+    if name.lower() in INSTRUCTION_NAMES:
+        raise ValueError(f'the name {name!r} is refused: Claude Code reads instructions from a file of that name')
+    return name
+
+
+InputName = Annotated[str, Field(pattern=INPUT_NAME_PATTERN.pattern), AfterValidator(check_input_name)]
 
 
 def jobs_queue(pool: str = DEFAULT_POOL) -> str:
@@ -84,7 +102,7 @@ def events_key(task_id: UUID) -> str:
     return f'task.{task_id}.#'
 
 
-# --- S3 keys, in the bucket named by FACTORY_S3_BUCKET (contracts R5). ---
+# --- S3 keys, in the bucket named by FACTORY_S3_BUCKET (contracts R5; inputs R6). ---
 
 
 def session_key(session_id: UUID) -> str:
@@ -102,6 +120,11 @@ def artifact_key(task_id: UUID, job_id: UUID, name: str) -> str:
     if not name or name.startswith('/') or '..' in name.split('/'):
         raise ValueError(f'invalid artifact name: {name!r}')
     return f'artifacts/{task_id}/{job_id}/{name}'
+
+
+def input_key(task_id: UUID, message_id: UUID, name: str) -> str:
+    """A file attached to a task with one of its messages (inputs R6); `name` is an input's name (inputs R4)."""
+    return f'inputs/{task_id}/{message_id}/{check_input_name(name)}'
 
 
 def project_dir_name(cwd: str) -> str:
@@ -174,6 +197,16 @@ class Limits(_Model):
     max_budget_usd: float | None = Field(default=None, gt=0, description='Passed as --max-budget-usd (an estimate).')
 
 
+class InputFile(_Model):
+    """A file attached to the job's task (inputs R9), which the worker downloads before Claude Code starts (inputs
+    R13)."""
+
+    name: InputName = Field(description='Its file name: the worker puts it at `local_state/inputs/<name>`.')
+    key: str = Field(description='Its S3 key (`input_key`).')
+    sha256: str = Field(pattern=r'^[0-9a-f]{64}$', description='The SHA-256 of its bytes, which the API computed.')
+    bytes: int = Field(ge=0, le=MAX_INPUT_BYTES, description='Its size in bytes.')
+
+
 class ClaudeJob(_Message):
     """One run of Claude Code: everything a worker needs, nothing more (the worker has no database access)."""
 
@@ -201,6 +234,11 @@ class ClaudeJob(_Message):
     effort: Effort | None = Field(default=None, description='Passed as --effort; the image default if empty.')
     limits: Limits
     created_at: datetime
+    inputs: tuple[InputFile, ...] = Field(
+        default=(),
+        description="The files attached to the task's messages the job sees (inputs R10), which the worker downloads "
+        'into `local_state/inputs/` and lists in `local_state/manifest.json` (inputs R13, R14).',
+    )
 
     @model_validator(mode='after')
     def _check(self) -> Self:

@@ -90,7 +90,8 @@ both are HTTP and SSE clients of the API and run on the host.
   its connection, and httpx sets no TCP keepalive on its sockets. The client is the side that can tell, since the API
   keeps such a stream ([api](api.md) D18, [k8s](k8s.md) O2). `ApiClient.events` opens the stream
   with a read timeout of `EVENTS_READ_TIMEOUT_S` (45 seconds; connect, write and pool stay at 30), which every read
-  from the network starts again, a comment's too; every other request keeps `DEFAULT_TIMEOUT` (30 seconds, a read 60).
+  from the network starts again, a comment's too; every other request keeps `DEFAULT_TIMEOUT` (30 seconds, a read 60),
+  but a write with files, whose timeouts are 10 minutes ([inputs](inputs.md) R16).
   httpx's `ReadTimeout` is a transport error, so it becomes the dropped stream's `ApiUnavailableError`, and `srt
   follow` (R2) and the TUI (R6) open the stream again after 2 seconds and print the new `state`, as after any drop.
   The timeout also bounds the wait for the stream's response headers: a stream whose headers don't come within 45
@@ -123,8 +124,10 @@ both are HTTP and SSE clients of the API and run on the host.
     the cost. M4: the task's Linear issue, `linear issue <ID>` right after the playbook line, only when it has one
     ([linear](linear.md) R40); a task without one shows as before. Each only when there is one: a job's `params <JSON>`,
     `resumes job <id>`, `worker <name>, Claude Code <version>`, `started twice: second worker <name>`, its started,
-    ended and lease times on one line, and a `warning: <text>` line per warning.
-  - (M3) `srt submit [<repo> <prompt>] [--playbook <name>] [--template <file>] [--ref <ref>] [--follow]`: with
+    ended and lease times on one line, and a `warning: <text>` line per warning; a message's inputs
+    ([inputs](inputs.md) R17).
+  - (M3) `srt submit [<repo> <prompt>] [--playbook <name>] [--template <file>] [--ref <ref>] [--attach <file>]...
+    [--follow]` (`--attach`: [inputs](inputs.md) R16): with
     `--template`, a task of the `job` playbook from the template file (any template field, [api](api.md) R4), the
     arguments overriding the file; otherwise a task of `--playbook` with the repo, the prompt and the ref, and without
     `--playbook` a task of the API's default playbook ([api](api.md) R4: `srt` names none). `--playbook` other than
@@ -144,8 +147,8 @@ both are HTTP and SSE clients of the API and run on the host.
     broken `state` or `overflow` ends is closed before the line that ends the read; when the client closes the stream
     early (`stream`'s `aclose`, through `contextlib.aclosing`), before that `aclose` returns. A gap in a stream's `seq`
     is named.
-  - `srt reply <id> <text> [--follow]` (`-` reads stdin), `srt approve <id> [<text>]`, `srt reject <id> [<text>]`, `srt
-    cancel <id> [<reason>]`. `submit --follow` and `reply --follow` don't end at a `state` from before their command
+  - `srt reply <id> <text> [--attach <file>]... [--follow]` (`-` reads stdin; `--attach`: [inputs](inputs.md) R16),
+    `srt approve <id> [<text>]`, `srt reject <id> [<text>]`, `srt cancel <id> [<reason>]`. `submit --follow` and `reply --follow` don't end at a `state` from before their command
     reached the orchestrator. `submit --follow` follows as `follow` does (D8). `reply --follow` first waits, asking `GET
     /tasks/{id}` every second for up to 180 seconds (the orchestrator takes a message only between decisions, each up to
     about two minutes, [orchestrator](orchestrator.md) D13), until its message is taken (its `taken_at`,

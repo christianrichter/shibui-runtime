@@ -33,10 +33,12 @@ from shibui_runtime.factory.api.main import SHUTDOWN_S
 from shibui_runtime.factory.api.outbox import Outbox
 from shibui_runtime.factory.management import ManagementClient
 from shibui_runtime.factory.playbooks import load_playbooks
+from shibui_runtime.factory.storage import Storage
 from shibui_runtime.factory.store import MemoryStore
 from shibui_runtime.factory.store import OutboxRow
 from shibui_runtime.factory.store import Store
 from shibui_runtime.factory.store import StoreUnavailableError
+from tests.factory_fakes import FakeS3
 from tests.factory_http import API_TOKEN
 from tests.factory_http import AUTH
 from tests.factory_http import Events
@@ -68,11 +70,14 @@ M1_I1_JOB: dict[str, Any] = {  # M1's I1 job spec (api's stops)
     'model': 'haiku',
     'limits': {'timeout_s': 600, 'max_turns': 20, 'max_budget_usd': 0.5},
 }
-START_ENV = {  # R1: what the start needs (M5: the token, R24)
+START_ENV = {  # R1: what the start needs (M5: the token, R24; inputs R2: the bucket and the credentials)
     'DATABASE_URL': 'postgresql://x',
     'AMQP_URL': 'amqp://x',
     'RABBITMQ_MANAGEMENT_URL': 'http://x',
     'FACTORY_API_TOKEN': API_TOKEN,
+    'FACTORY_S3_BUCKET': 'shibui-factory-test',
+    'AWS_ACCESS_KEY_ID': 'test-key-id',
+    'AWS_SECRET_ACCESS_KEY': 'test-secret',
 }
 
 
@@ -138,8 +143,19 @@ class Api:
             'http://admin:admin@rabbitmq:15672', transport=httpx.MockTransport(self.stub.handler)
         )
         self.outbox = Outbox(self.store, self.broker, self.clock)
+        self.s3 = FakeS3()  # inputs R6: the bucket the API puts the files into
         self.app = create_app(
-            Deps(self.store, self.broker, self.hub, self.management, self.outbox, self.clock, BOOKS, default_playbook),
+            Deps(
+                self.store,
+                self.broker,
+                self.hub,
+                self.management,
+                self.outbox,
+                self.clock,
+                BOOKS,
+                default_playbook,
+                storage=Storage(self.s3, 'shibui-factory-test', retry_pause_s=0),
+            ),
             token=API_TOKEN,
             start_outbox=False,
         )

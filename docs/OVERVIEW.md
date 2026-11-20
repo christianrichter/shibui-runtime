@@ -21,11 +21,11 @@ yours.
                       ▼
  you ── srt / TUI ──► API (:8000) ──► RabbitMQ ──► orchestrator ──► router (Haiku) + guards
                                           │              │
-                                          │              └── Postgres: tasks, jobs, messages, decisions
+                                          │              └── Postgres: tasks, jobs, messages, decisions, inputs
                                           ▼
                             starter ──► worker (at most 4 at once)
                                           │  a fresh clone of the repo, its context repos read-only beside it,
-                                          │  `claude -p` with the job's prompt
+                                          │  the task's files in local_state/inputs/, `claude -p` with the job's prompt
                                           └─► S3: the session's transcript and the job's artifacts
 ```
 
@@ -36,7 +36,8 @@ yours.
   publishes, turns an issue delegated to the factory into a `software-change` task, passes your replies, approvals and
   stop to the API, and posts what the task does back to the issue ("From Linear", below).
 - **Postgres** is the record. **S3** holds each job's transcript (`sessions/`) and artifacts (`artifacts/<task>/<job>/`:
-  `prompt.md`, `context.json`, `result.json`, `stderr.log`, `stream.jsonl`).
+  `prompt.md`, `context.json`, `result.json`, `stderr.log`, `stream.jsonl`), and the files attached to a task
+  (`inputs/<task>/<message>/`, which the API puts, [specs/inputs.md](specs/inputs.md)).
 - **Where it runs:** on x500's microk8s cluster, in the namespace `factory` ([specs/k8s.md](specs/k8s.md)), deployed
   by CI on every merge to master. RabbitMQ and Postgres are StatefulSets with their volumes on one node, the API a
   Deployment, the orchestrator, the Linear adapter and the starter StatefulSets of one; the starter creates a Job per
@@ -149,7 +150,8 @@ Approvals work only while the task is `waiting`; a reply also reaches a task tha
 works only on a question that names a job (it says "/approve approves <template> job <8 hex>"). A reply can do more than
 answer: "start the review", "go to the report", "end the task" (once an MR exists).
 
-The same from the shell: `srt submit`, `srt reply`, `srt approve`, `srt reject`, `srt cancel`. Also: `srt show <id>`
+The same from the shell: `srt submit`, `srt reply` (both take `--attach <file>`, repeatable), `srt approve`, `srt
+reject`, `srt cancel`. Also: `srt show <id>`
 (the timeline with every decision and its reason), `srt follow <id>`, `srt tasks`, `srt queues`, `srt session pull
 <session id> <repo>` and then `claude -r <session id>` (a job's transcript), `srt replay <id>` (a task's decisions made
 again with changed playbooks).
@@ -204,7 +206,8 @@ kind of work (a backfill, a QA run) is a new folder, not new code.
   `.mcp.json` (worker D37). Beside the clone, its repo's context repos (`repos.toml`), at master and read-only (worker
   D30); any other repo isn't there. Its MCP servers are its template's and its repo's (`repos.toml`; Shibui Finance for
   the data repos, worker D31), never a repo's `.mcp.json`. A task's text has to carry every number and row the job
-  needs.
+  needs, or a file attached to the task (`srt submit --attach`, `srt reply --attach`), which every job of the task
+  finds in `local_state/inputs/` ([specs/inputs.md](specs/inputs.md)).
 - **Jobs are not sandboxed.** A job gets git's tokens (shape, plan and review don't) and `.env.docker`'s other secrets
   (worker D22), and it can read the worker's own credentials (worker D18). Its pod reaches every pod and Service of
   the cluster, besides the internet, the LAN and the tailnet, and credentials keep it from the factory: the API's

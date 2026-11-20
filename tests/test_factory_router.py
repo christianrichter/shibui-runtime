@@ -58,6 +58,7 @@ from shibui_runtime.factory.router.input import serialize
 from shibui_runtime.factory.router.input import shrink
 from shibui_runtime.factory.router.input import stint_jobs
 from shibui_runtime.factory.router.input import with_broken
+from shibui_runtime.factory.store import InputRow
 from shibui_runtime.factory.store import Trigger
 from tests.factory_fakes import ended
 from tests.factory_fakes import kill_if_alive
@@ -213,8 +214,8 @@ def test_the_input_holds_what_r31_names(books: dict[str, Playbook]) -> None:
     assert (newest['failure_reason'], newest['reported_session']) == ('max_turns', False)
     assert [m['text'] for m in data['messages']] == ['Make srt session pull fail cleanly.', 'Approve?', 'go']
     assert data['messages'][1]['approves_job_id'] == str(jobs[0].id)
-    for message in data['messages']:  # R31, D27; a short prompt has no `cut` (D31)
-        assert set(message) == {'kind', 'text', 'source', 'approved', 'approves_job_id', 'created_at'}
+    for message in data['messages']:  # R31, D27; a short prompt has no `cut` (D31); inputs R11
+        assert set(message) == {'kind', 'text', 'source', 'approved', 'approves_job_id', 'created_at', 'inputs'}
     assert data['trigger'] == {
         'kind': 'failed',
         'job_id': str(jobs[1].id),
@@ -282,7 +283,7 @@ def test_an_earlier_decision_carries_its_trigger_and_its_job(books: dict[str, Pl
     ]
 
 
-MESSAGE_KEYS = {'kind', 'text', 'source', 'approved', 'approves_job_id', 'created_at'}
+MESSAGE_KEYS = {'kind', 'text', 'source', 'approved', 'approves_job_id', 'created_at', 'inputs'}  # inputs R11
 
 
 def prompted(books: dict[str, Playbook], prompt_text: str, spec: str | None, reply: str = 'r') -> dict[str, Any]:
@@ -433,6 +434,63 @@ def test_the_cap_cuts_the_spec_the_trigger_and_the_newest_result_last() -> None:
     assert len(sent['trigger']['text']) == 2_000
     assert isinstance(sent['history'][-1]['result'], str)
     assert len(sent['history'][-1]['result']) == 20_000
+
+
+def input_row(message: Any, name: str, size: int) -> InputRow:
+    return InputRow(
+        task_id=message.task_id, message_id=message.id, name=name, key=c.input_key(message.task_id, message.id, name),
+        sha256='c' * 64, bytes=size, created_at=message.created_at,
+    )  # fmt: skip
+
+
+def test_each_message_and_a_reply_trigger_carry_their_inputs(books: dict[str, Playbook]) -> None:
+    """inputs A3, R11."""
+    from tests.factory_rows import decision_row
+
+    book = books['software-change']
+    task, jobs, messages = software_change(books)
+    reply = message_row(task.id, Clock()(), kind='reply', text='See the log.')
+    messages = [*messages, reply]
+    prompt, refused = messages[0], messages[1]
+    rows = [input_row(prompt, 'z.png', 9), input_row(prompt, 'a.pdf', 3), input_row(refused, 'r.txt', 1)]
+    rows.append(input_row(reply, 'run.log', 12))
+    reply_trigger = Trigger.model_validate({'kind': 'reply', 'received_id': str(uuid4()), 'message_id': str(reply.id)})
+    earlier = decision_row(task.id, trigger=reply_trigger, action='ask_user', reason='rule 3')
+    data = build_input(
+        book, task=task, jobs=jobs, messages=messages, decisions=[earlier], trigger=reply_trigger, mr_guard=None,
+        inputs=rows,
+    )  # fmt: skip
+    assert [m['inputs'] for m in data['messages']] == [
+        [{'name': 'a.pdf', 'bytes': 3}, {'name': 'z.png', 'bytes': 9}],
+        [],
+        [],
+        [{'name': 'run.log', 'bytes': 12}],
+    ]
+    assert data['trigger'] == {
+        'kind': 'reply', 'text': 'See the log.', 'source': 'api', 'inputs': [{'name': 'run.log', 'bytes': 12}],
+    }  # fmt: skip
+    assert 'inputs' not in data['decisions'][0]['trigger']
+    approval = Trigger.model_validate({'kind': 'approval', 'message_id': str(messages[3].id)})
+    by_approval = build_input(
+        book, task=task, jobs=jobs, messages=messages, decisions=[], trigger=approval, mr_guard=None, inputs=rows
+    )
+    assert 'inputs' not in by_approval['trigger']
+
+
+def test_the_cutting_steps_keep_the_inputs(books: dict[str, Playbook]) -> None:
+    """inputs A3, R11 (orchestrator R31)."""
+    data = big_input(results=1_000, messages=6_000, decisions=3_000, newest=40_000)
+    files = [{'name': 'a.png', 'bytes': 7}]
+    for message in data['messages']:
+        message['inputs'] = files
+    data['trigger']['inputs'] = files
+    data['task']['spec'] = 's' * 90_000
+    data['trigger']['text'] = 't' * 60_000
+    sent, failure = shrink(data)
+    assert failure is None
+    assert len(sent['shrunk']) >= 5
+    assert all(message['inputs'] == files for message in sent['messages'])
+    assert sent['trigger']['inputs'] == files
 
 
 def test_an_input_that_cannot_be_shrunk_enough_is_a_failed_call() -> None:

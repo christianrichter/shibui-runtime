@@ -4,9 +4,11 @@ and a 401 is `ApiTokenError`."""
 
 from __future__ import annotations
 
+import base64
 import os
 import re
 from collections.abc import AsyncIterator
+from collections.abc import Sequence
 from typing import Any
 from uuid import UUID
 
@@ -14,6 +16,7 @@ import httpx
 
 DEFAULT_URL = 'http://127.0.0.1:8000'
 DEFAULT_TIMEOUT = httpx.Timeout(30, read=60)  # srt's and the TUI's (the Linear adapter's is 5 seconds, linear R7)
+FILES_TIMEOUT = httpx.Timeout(600)  # inputs R16: a write with files, which the API answers after its uploads
 EVENTS_READ_TIMEOUT_S = 45.0  # clients D15: a stream silent this long is dropped (three of api R18's comments missed)
 RESOLVE_LIMIT = 20  # clients R3: the matches a prefix's lookup asks for; as many back may mean more
 _HEX = re.compile(r'^[0-9a-fA-F-]{1,36}$')
@@ -127,20 +130,33 @@ class ApiClient:
     async def task(self, task_id: UUID) -> Any:
         return await self._request('GET', f'/tasks/{task_id}')
 
-    async def _write(self, path: str, body: dict[str, Any], request_id: UUID | None) -> UUID:
+    async def _write(
+        self, path: str, body: dict[str, Any], request_id: UUID | None, files: Sequence[tuple[str, bytes]] = ()
+    ) -> UUID:
         """One of the four writes (api R4, R9 to R11); `request_id` (api R25) sent only when given, so that a write
-        sent again with it is a repeat."""
+        sent again with it is a repeat. inputs R1, R16: `files`, each its name and its bytes, sent in base64, and the
+        request's timeouts then 10 minutes."""
         if request_id is not None:
             body = body | {'request_id': str(request_id)}
-        answer = await self._request('POST', path, json=body)
+        options: dict[str, Any] = {}
+        if files:
+            body = body | {'files': [{'name': n, 'content': base64.b64encode(data).decode()} for n, data in files]}
+            options['timeout'] = FILES_TIMEOUT
+        answer = await self._request('POST', path, json=body, **options)
         return UUID(answer['id'])
 
-    async def submit(self, request: dict[str, Any], *, request_id: UUID | None = None) -> UUID:
-        """api R4: a playbook (none: the API's default), the repo, the ref and the prompt, or a job template."""
-        return await self._write('/tasks', {**request, 'source': self.source}, request_id)
+    async def submit(
+        self, request: dict[str, Any], *, request_id: UUID | None = None, files: Sequence[tuple[str, bytes]] = ()
+    ) -> UUID:
+        """api R4: a playbook (none: the API's default), the repo, the ref and the prompt, or a job template; inputs
+        R16: the files attached."""
+        return await self._write('/tasks', {**request, 'source': self.source}, request_id, files)
 
-    async def reply(self, task_id: UUID, text: str, *, request_id: UUID | None = None) -> UUID:
-        return await self._write(f'/tasks/{task_id}/messages', {'text': text, 'source': self.source}, request_id)
+    async def reply(
+        self, task_id: UUID, text: str, *, request_id: UUID | None = None, files: Sequence[tuple[str, bytes]] = ()
+    ) -> UUID:
+        body = {'text': text, 'source': self.source}
+        return await self._write(f'/tasks/{task_id}/messages', body, request_id, files)
 
     async def approve(self, task_id: UUID, approved: bool, text: str = '', *, request_id: UUID | None = None) -> UUID:
         body = {'approved': approved, 'text': text, 'source': self.source}

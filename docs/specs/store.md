@@ -122,7 +122,8 @@ M2's first migration creates them. Each holds at least:
   record and the evidence for R14 and R15.
 - **R10** `outbox`: each command the API accepted: its `command_id`, task and type, its body (the command's JSON), when
   it was written and when the broker confirmed it.
-- **R11** `jobs`, `messages` and `outbox` refer to their task by a foreign key. Indexes serve the queries the specs
+- **R11** `jobs`, `messages` and `outbox` refer to their task by a foreign key; `inputs` its task and its message
+  ([inputs](inputs.md) R8). Indexes serve the queries the specs
   name: tasks by creation, jobs by task, running jobs by `lease_until` (the sweep), queued jobs not yet published, and
   outbox rows not yet published.
 - **R12** No component deletes a row.
@@ -134,8 +135,9 @@ M2's first migration creates them. Each holds at least:
 ### Who writes what
 
 - **R13** The API writes only (D4): a new task, in state `running`, with its first message (`prompt`) and its
-  `TaskCreated` in `outbox`; a reply, an approval or a cancel as a message with its command in `outbox`; and an outbox
-  row's publication time. Each of the first two in one transaction. R14's exception holds here too.
+  `TaskCreated` in `outbox`; a reply, an approval or a cancel as a message with its command in `outbox`; a new task's
+  and a reply's `inputs` rows, with their message ([inputs](inputs.md) R8); and an outbox row's publication time. Each
+  of the first two in one transaction. R14's exception holds here too.
 - **R14** Everything else is the orchestrator's: the jobs, every change of a task, the questions, `received`. The one
   exception is the Linear adapter's tables, the `linear_*` ones (R22): only the adapter reads or writes them, and it
   touches no other ([linear](linear.md) D14).
@@ -215,8 +217,9 @@ M2's first migration creates them. Each holds at least:
   value `json` can't encode (a UUID, a datetime), NaN or ±Infinity raises a `ValueError` naming the column, where
   asyncpg or Postgres refuses it. The memory store checks the foreign keys: a row's task (R11, R17) and a decision's
   job and message on insert, and `messages.job_id`, R19's `approves_job_id` and `jobs.resumes_job_id` on insert and on
-  update. The memory record checks a link's session (`linear_tasks.session_id`); it holds no tasks, so the foreign keys
-  to `tasks` are Postgres's alone.
+  update; an input's task and message, and its name once per task, on insert ([inputs](inputs.md) R8). The memory
+  record checks a link's session (`linear_tasks.session_id`); it holds no tasks, so the foreign keys to `tasks` are
+  Postgres's alone.
 - **R27** (D13) A transaction is read-only with `read_only=True`, on both bases. On a pool it is `REPEATABLE READ` and
   read-only: it reads one snapshot, and Postgres refuses a write in it. On the suites' one connection (I2) it is a
   savepoint, as every transaction there is: a savepoint can't set its own isolation, and one connection sees nothing
@@ -270,6 +273,11 @@ M2's first migration creates them. Each holds at least:
   Christian merges when no task is being created, no job is running and no task waits on the pin's question, whose
   reply would now go to the router ([orchestrator](orchestrator.md) R8) instead of pinning again.
 
+### Migration 0010: a task's inputs
+
+- **R31** `0010_inputs.sql` creates `inputs`, the files attached to a task; its content's one home is
+  [inputs](inputs.md) R8.
+
 ## Not in scope
 
 - Pruning old tasks; scheduled backups: by hand for now ([k8s](k8s.md) D4, R16), gamble-infra's later.
@@ -319,6 +327,8 @@ against Postgres in CI; the others on the migrations' texts, the manifests and t
   columns gone, and the rows read back with their `Trigger`s.
 - **A12** Migration 0009's text (R30): its one statement, the drop of `tasks.workspace`; the rows hold the columns the
   migrations create and add, less those they drop (A11's check); 0009 runs in I2's suites.
+- **A13** Migration 0010's text (R31) and the store's inputs, in A3's suite and so on Postgres too: [inputs](inputs.md)
+  A2.
 
 Integration runs:
 

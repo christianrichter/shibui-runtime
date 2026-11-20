@@ -1,13 +1,17 @@
 """S3: the bucket check (worker R2), the prompt (R11), the session restore (R12) and the uploads (R20), with the
-session's files redacted before they go (D33).
+session's files redacted before they go (D33); a task's inputs, put by the API (inputs R6) and downloaded by the worker
+(inputs R13).
 
-boto3 is synchronous; every call runs in a thread, so the heartbeats and the stream go on meanwhile.
+boto3 is synchronous; every call runs in a thread, so the heartbeats, the stream and the API's other requests go on
+meanwhile.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -19,6 +23,7 @@ from shibui_runtime.factory.redact import Redactor
 log = logging.getLogger(__name__)
 
 UPLOAD_ATTEMPTS = 3
+DOWNLOAD_CHUNK = 1024 * 1024  # inputs R13: an input is read in parts, so a cancel stops it between two
 
 
 class StorageError(Exception):
@@ -27,6 +32,11 @@ class StorageError(Exception):
 
 class MissingObjectError(StorageError):
     pass
+
+
+class InputMismatchError(StorageError):
+    """inputs R13: a downloaded input that isn't the size or the SHA-256 its spec gives; not tried again, since the key
+    holds the same object on a second read."""
 
 
 class RestoreError(StorageError):
@@ -141,19 +151,68 @@ class Storage:
             written.append(path)
         return written
 
-    async def upload(self, path: Path, key: str) -> str | None:
-        """R20: one file, tried three times. Returns None on success, otherwise what went wrong."""
+    async def _put(self, key: str, call: Callable[[], Any]) -> str | None:
+        """R20's tries: `call` in a thread, three times. Returns None on success, otherwise what went wrong."""
         error = ''
         for attempt in range(1, UPLOAD_ATTEMPTS + 1):
             try:
-                await asyncio.to_thread(self.client.upload_file, str(path), self.bucket, key)
+                await asyncio.to_thread(call)
                 return None
             except Exception as e:
                 error = str(e)
-                log.warning('upload of %s to %s failed (attempt %d): %s', path, key, attempt, e)
+                log.warning('upload of %s failed (attempt %d): %s', key, attempt, e)
                 if attempt < UPLOAD_ATTEMPTS:
                     await asyncio.sleep(self.retry_pause_s * attempt)
         return f'upload of {key} failed {UPLOAD_ATTEMPTS} times: {error}'
+
+    async def upload(self, path: Path, key: str) -> str | None:
+        """R20: one file, tried three times. Returns None on success, otherwise what went wrong."""
+        return await self._put(key, lambda: self.client.upload_file(str(path), self.bucket, key))
+
+    async def put_bytes(self, data: bytes, key: str) -> str | None:
+        """inputs R6: one object from bytes, tried three times as R20's uploads are. Returns None on success, otherwise
+        what went wrong."""
+        return await self._put(key, lambda: self.client.put_object(Bucket=self.bucket, Key=key, Body=data))
+
+    async def download_input(self, key: str, path: Path, size: int, sha256: str) -> None:
+        """inputs R13: one input to `path`, stopped once it passes `size`, then its size and SHA-256 checked. A missing
+        object raises MissingObjectError at once, another size or SHA-256 InputMismatchError; a failure of S3, AWS, the
+        network or the disk is tried three times, as R20's uploads are, then raises StorageError."""
+        errors = _s3_errors()
+        error = ''
+        for attempt in range(1, UPLOAD_ATTEMPTS + 1):
+            try:
+                await self._download_checked(key, path, size, sha256)
+                return
+            except errors as e:
+                if _is_missing(e):
+                    raise MissingObjectError(f's3://{self.bucket}/{key} does not exist') from e
+                error = str(e)
+                log.warning('download of %s failed (attempt %d): %s', key, attempt, e)
+                if attempt < UPLOAD_ATTEMPTS:
+                    await asyncio.sleep(self.retry_pause_s * attempt)
+        raise StorageError(f'download of s3://{self.bucket}/{key} failed {UPLOAD_ATTEMPTS} times: {error}')
+
+    async def _download_checked(self, key: str, path: Path, size: int, sha256: str) -> None:
+        """One try: the object's body read in parts, each in a thread, so a cancel stops it between two."""
+        response = await asyncio.to_thread(self.client.get_object, Bucket=self.bucket, Key=key)
+        body = response['Body']
+        digest = hashlib.sha256()
+        read = 0
+        try:
+            with path.open('wb') as out:
+                while chunk := await asyncio.to_thread(body.read, DOWNLOAD_CHUNK):
+                    read += len(chunk)
+                    if read > size:
+                        raise InputMismatchError(f's3://{self.bucket}/{key} is longer than its {size} bytes')
+                    digest.update(chunk)
+                    await asyncio.to_thread(out.write, chunk)
+        finally:
+            body.close()
+        if read != size:
+            raise InputMismatchError(f's3://{self.bucket}/{key} is {read} bytes, not {size}')
+        if digest.hexdigest() != sha256:
+            raise InputMismatchError(f's3://{self.bucket}/{key} has another SHA-256 than {sha256}')
 
     async def upload_session(self, session_id: UUID, project_dir: Path, redactor: Redactor) -> list[str]:
         """R20: the job's own transcript and its directory, when they exist, each file redacted in place by `redactor`

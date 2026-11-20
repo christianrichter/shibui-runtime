@@ -381,7 +381,8 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   6. `make init`;
   7. the prompt (R11);
   8. the MCP config (R14), when the tool policy names servers;
-  9. the restore (R12), for `resume` and `fork`.
+  9. the restore (R12), for `resume` and `fork`;
+  10. the task's inputs and their manifest, for a spec with inputs ([inputs](inputs.md) R13, R14).
 - **R35** The job's clone without its repo's Claude Code configuration (D37, D38): right after R9's clone of the job's
   repo, before its `rev-parse` and its checkout, the worker runs `git sparse-checkout set --no-cone '/*' '!/.mcp.json'
   '!**/.claude' '**/.claude/rules' '**/.claude/CLAUDE.md' '!**/.claude/*/**/.claude/rules'
@@ -405,7 +406,7 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   (`<id>/subagents/`, I6b).
 - **R13** The artifact `context.json` records the repo, the ref and the commit it resolved to, the Claude Code version
   and the worker's name, and `context`, a map from each context repo's name to the commit it was checked out at (R33),
-  `{}` when there are none.
+  `{}` when there are none; and `inputs`, the names of the spec's inputs ([inputs](inputs.md) R14).
 
 ### Run
 
@@ -568,7 +569,8 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   `/home/richter/work/shibui/CLAUDE.md`: the image's `/home/richter/factory/workspace.md` (what holds for every job, the
   one home of the rules about its environment, [playbooks](playbooks.md) D47: a fresh clone at the host's path, worked
   in directly, the host's rules that don't apply, the host's `local_state/` and `.local/` absent, the worker creating
-  `local_state/` in the clone (R9, D24) and a job's scratch files going there, never under `/tmp`, a long text passed to
+  `local_state/` in the clone (R9, D24), empty but for the task's inputs, and the manifest that lists them
+  ([inputs](inputs.md) R15), and a job's scratch files going there, never under `/tmp`, a long text passed to
   its command by a file there, `uv run <tool>`, a pipeline's exit code and the `pgrep -f` pitfall, a read-only job
   writing nothing, no memory, the result through the schema, claims verified before the result states them, proposals
   instead of memory writes and where a proposed rule goes, nobody answering questions during the job, and the principle

@@ -41,6 +41,7 @@ from shibui_runtime.factory.orchestrator.questions import invalid_spec_question
 from shibui_runtime.factory.orchestrator.questions import user_words
 from shibui_runtime.factory.router.decision import DECISION_SCHEMA_JSON
 from shibui_runtime.factory.store import DecisionRow
+from shibui_runtime.factory.store import InputRow
 from shibui_runtime.factory.store import JobRow
 from shibui_runtime.factory.store import MemoryStore
 from shibui_runtime.factory.store import StoreUnavailableError
@@ -248,7 +249,80 @@ async def test_a_reply_is_taken_and_marks_the_decision_due(world: World) -> None
     assert spec.model == world.orch.playbooks['question'].templates['answer'].front.model
     assert (await message(world, reply_id)).job_id == new.id
     assert (await world.task(task_id)).decision_due_at is None
-    assert world.router.inputs()[-1]['trigger'] == {'kind': 'reply', 'text': 'And the orchestrator?', 'source': 'api'}
+    assert world.router.inputs()[-1]['trigger'] == {
+        'kind': 'reply',
+        'text': 'And the orchestrator?',
+        'source': 'api',
+        'inputs': [],  # inputs R11
+    }
+
+
+async def attach(world: World, message: Any, *names: str) -> list[InputRow]:
+    """What the API writes with a message's files (inputs R6, R8): their rows, the message written first."""
+    rows = [
+        InputRow(
+            task_id=message.task_id, message_id=message.id, name=name, key=c.input_key(message.task_id, message.id, name),
+            sha256='d' * 64, bytes=len(name), created_at=message.created_at,
+        )
+        for name in names
+    ]  # fmt: skip
+    async with world.store.transaction() as tx:
+        if await tx.get_message(message.id) is None:
+            await tx.insert_message(message)
+        for row in rows:
+            await tx.insert_input(row)
+    return rows
+
+
+async def test_the_first_job_gets_its_prompts_inputs_alone(world: World) -> None:
+    """inputs A3, R10 (orchestrator D29): a reply stored before `task_created` was taken."""
+    task_id = await world.new_task('question', 'What does the PNG show?')
+    [prompt] = await world.messages(task_id)
+    await attach(world, prompt, 'shot.png', 'notes.txt')
+    await attach(world, message_row(task_id, world.clock(), kind='reply', text='early'), 'early.log')
+    await world.created(task_id)
+    [job] = await world.jobs(task_id)
+    spec = c.ClaudeJob.model_validate(job.spec)
+    assert [(i.name, i.key) for i in spec.inputs] == [
+        ('notes.txt', c.input_key(task_id, prompt.id, 'notes.txt')),
+        ('shot.png', c.input_key(task_id, prompt.id, 'shot.png')),
+    ]
+
+
+async def test_a_decision_sees_the_replys_inputs_and_its_job_gets_them(world: World) -> None:
+    """inputs A3, R10, R11."""
+    task_id = await world.new_task('question', 'What does the PNG show?')
+    [prompt] = await world.messages(task_id)
+    await attach(world, prompt, 'shot.png')
+    await world.created(task_id)
+    [first] = await world.jobs(task_id)
+    await world.run_job(first, {'answer': 'A heron.'})
+    reply = message_row(task_id, world.clock(), kind='reply', text='And in this one?')
+    await attach(world, reply, 'second.png')
+    await world.command(c.UserMessage(**world.cmd(task_id), user_message_id=reply.id))
+    sent = world.router.inputs()[-1]
+    assert sent['trigger']['inputs'] == [{'name': 'second.png', 'bytes': len('second.png')}]
+    assert [m['inputs'] for m in sent['messages'] if m['kind'] in ('prompt', 'reply')] == [
+        [{'name': 'shot.png', 'bytes': len('shot.png')}],
+        [{'name': 'second.png', 'bytes': len('second.png')}],
+    ]
+    job = (await world.jobs(task_id))[-1]
+    assert job.id != first.id
+    assert [i.name for i in c.ClaudeJob.model_validate(job.spec).inputs] == ['shot.png', 'second.png']
+
+
+async def test_a_retry_keeps_its_first_attempts_inputs(world: World) -> None:
+    """inputs A3, R10 (orchestrator R29): the task holds another input by the retry."""
+    task_id = await world.new_task('test-flow', 'Count the specs.')
+    [prompt] = await world.messages(task_id)
+    await attach(world, prompt, 'list.txt')
+    await world.created(task_id)
+    [count] = await world.jobs(task_id)
+    await attach(world, message_row(task_id, world.clock(), kind='reply', text='later'), 'later.txt')
+    await lose(world, count)
+    row = await world.job(count.id)
+    assert row.attempt == 2
+    assert [i.name for i in c.ClaudeJob.model_validate(row.spec).inputs] == ['list.txt']
 
 
 async def test_a_reply_while_a_decision_is_due_is_refused(world: World) -> None:

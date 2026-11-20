@@ -401,13 +401,14 @@ M3's decisions:
     reported a session, `created_at` (D27) and, of its result, its template's `router_fields`; the newest job's whole
     result;
   - the messages, oldest first, but those refused (D27): kind, text, source, `approved`, the job an approval, a
-    rejection or a question approves (`approves_job_id`), and `created_at`; the task's first `prompt` message, when its
-    text is longer than 2,000 characters, shows its first 2,000 characters, with `cut` saying so (D31);
+    rejection or a question approves (`approves_job_id`), `created_at`, and its inputs ([inputs](inputs.md) R11); the
+    task's first `prompt` message, when its text is longer than 2,000 characters, shows its first 2,000 characters,
+    with `cut` saying so (D31);
   - the earlier decisions, oldest first: action, template, reason, verdict, and (D27) the trigger and the job it
     started;
   - the trigger: a result names its job by ID (its result is the history's newest, not repeated) and its failure if
-    it failed; or the reply, the approval or rejection with its text, or the loss; and the MR guard's verdict on the
-    task's newest result that has `mr_fields` (R36).
+    it failed; or the reply (with its inputs, [inputs](inputs.md) R11), the approval or rejection with its text, or
+    the loss; and the MR guard's verdict on the task's newest result that has `mr_fields` (R36).
 
   At most 100,000 characters. While it is longer, in this order, each step to its end before the next: the older jobs
   lose their result fields, oldest first; the messages are cut to their first 500 characters, oldest first; the earlier

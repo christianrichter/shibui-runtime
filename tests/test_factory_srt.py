@@ -5,6 +5,7 @@ API (tests/factory_client_api.py); `srt replay` with a stub `claude` (tests/fact
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import io
 import json
@@ -420,6 +421,69 @@ async def test_reply_reads_stdin(fake: FakeApi) -> None:
     assert code == 0
     assert out.startswith('reply ')
     assert fake.posted() == [(f'/tasks/{TASK}/messages', {'text': 'from stdin\n', 'source': 'api'})]
+
+
+TEN_MINUTES = {'connect': 600.0, 'read': 600.0, 'write': 600.0, 'pool': 600.0}
+
+
+async def test_attach_sends_the_files_with_ten_minute_timeouts(fake: FakeApi, tmp_path: Any) -> None:
+    """inputs A5, R16."""
+    (tmp_path / 'shot.png').write_bytes(b'\x89PNG\r\n')
+    (tmp_path / 'sub').mkdir()
+    (tmp_path / 'sub' / 'run.log').write_bytes(b'the code word\n')
+    timeouts: list[tuple[str, str, dict[str, Any]]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        timeouts.append((request.method, request.url.path, request.extensions['timeout']))
+        return fake(request)
+
+    shot, log = str(tmp_path / 'shot.png'), str(tmp_path / 'sub' / 'run.log')
+    code, _, _ = await srt(fake, 'submit', 'runtime', 'What is it?', '--attach', shot, '--attach', log, handler=handler)
+    assert code == 0
+    code, _, _ = await srt(fake, 'reply', 'abcd', 'And this?', '--attach', log, handler=handler)
+    assert code == 0
+    code, _, _ = await srt(fake, 'reply', str(TASK), 'Without.', handler=handler)
+    assert code == 0
+    files = [
+        {'name': 'shot.png', 'content': base64.b64encode(b'\x89PNG\r\n').decode()},
+        {'name': 'run.log', 'content': base64.b64encode(b'the code word\n').decode()},
+    ]
+    assert fake.posted() == [
+        ('/tasks', {'repo': 'runtime', 'prompt': 'What is it?', 'source': 'api', 'files': files}),
+        (f'/tasks/{TASK}/messages', {'text': 'And this?', 'source': 'api', 'files': files[1:]}),
+        (f'/tasks/{TASK}/messages', {'text': 'Without.', 'source': 'api'}),
+    ]
+    default = {'connect': 30.0, 'read': 60.0, 'write': 30.0, 'pool': 30.0}
+    assert [(m, p, t) for m, p, t in timeouts] == [
+        ('POST', '/tasks', TEN_MINUTES),
+        ('GET', '/tasks', default),  # the prefix's lookup
+        ('POST', f'/tasks/{TASK}/messages', TEN_MINUTES),
+        ('POST', f'/tasks/{TASK}/messages', default),
+    ]
+
+
+@pytest.mark.parametrize('command', [('submit', 'runtime', 'hi'), ('reply', 'abcd', 'hi')], ids=['submit', 'reply'])
+async def test_an_unreadable_attachment_is_a_usage_error(
+    fake: FakeApi, tmp_path: Any, command: tuple[str, ...]
+) -> None:
+    """inputs A5, R16: a missing file and a directory."""
+    for path in (tmp_path / 'missing.png', tmp_path):
+        code, _, err = await srt(fake, *command, '--attach', str(path))
+        assert code == 2
+        assert err.startswith(f'srt: --attach {path}: ')
+    assert fake.requests == []
+
+
+async def test_show_lists_each_messages_inputs(fake: FakeApi) -> None:
+    """inputs A5, R17."""
+    files = [{'name': 'a.pdf', 'bytes': 1200, 'sha256': 'a' * 64}, {'name': 'shot.png', 'bytes': 7, 'sha256': 'b' * 64}]
+    fake.details[TASK] = task(messages=[message('prompt', 'Look.', inputs=files), message('reply', 'And?')])
+    code, out, _ = await srt(fake, 'show', str(TASK))
+    assert code == 0
+    lines = out.splitlines()
+    start = lines.index(next(line for line in lines if line.startswith('prompt from api')))
+    assert lines[start + 1 : start + 4] == ['  Look.', '  input a.pdf (1200 bytes)', '  input shot.png (7 bytes)']
+    assert lines[start + 4].startswith('reply from api')
 
 
 async def test_queues(fake: FakeApi) -> None:

@@ -15,6 +15,8 @@ from shibui_runtime.factory.store.base import MESSAGE_COLUMNS
 from shibui_runtime.factory.store.base import TASK_UPDATABLE
 from shibui_runtime.factory.store.base import DecisionRow
 from shibui_runtime.factory.store.base import Effect
+from shibui_runtime.factory.store.base import InputNameTakenError
+from shibui_runtime.factory.store.base import InputRow
 from shibui_runtime.factory.store.base import JobRow
 from shibui_runtime.factory.store.base import MessageRow
 from shibui_runtime.factory.store.base import OutboxRow
@@ -152,6 +154,18 @@ class PgTx:
     async def messages_of_task(self, task_id: UUID) -> list[MessageRow]:
         records = await self.conn.fetch('SELECT * FROM messages WHERE task_id = $1 ORDER BY created_at, id', task_id)
         return [MessageRow.model_validate(dict(r)) for r in records]
+
+    # --- inputs ---
+
+    async def insert_input(self, row: InputRow) -> None:
+        try:
+            await self._insert('inputs', row.model_dump())
+        except asyncpg.UniqueViolationError as e:  # 0010's key: one name per task (inputs R8)
+            raise InputNameTakenError(f'task {row.task_id} holds an input {row.name!r} already') from e
+
+    async def inputs_of_task(self, task_id: UUID) -> list[InputRow]:
+        records = await self.conn.fetch('SELECT * FROM inputs WHERE task_id = $1 ORDER BY created_at, name', task_id)
+        return [InputRow.model_validate(dict(r)) for r in records]
 
     # --- decisions ---
 

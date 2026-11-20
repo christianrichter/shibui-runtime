@@ -1,7 +1,8 @@
 """The in-memory store (store A3, D11): the API's and the orchestrator's tests use it, and the store suite runs against
 it and against Postgres. On the memory base (`database.py`), it behaves like Postgres wherever a caller can tell: a
 missing row raises `LookupError` (R25); every JSON column goes through `json`, and the foreign keys to `tasks` and
-`jobs` are checked (R26); a write in a read-only transaction is refused (R27)."""
+`jobs` are checked (R26), and an input's to its task and its message, with its key, one name per task (inputs R8); a
+write in a read-only transaction is refused (R27)."""
 
 from __future__ import annotations
 
@@ -17,6 +18,8 @@ from shibui_runtime.factory.store.base import MESSAGE_COLUMNS
 from shibui_runtime.factory.store.base import TASK_UPDATABLE
 from shibui_runtime.factory.store.base import DecisionRow
 from shibui_runtime.factory.store.base import Effect
+from shibui_runtime.factory.store.base import InputNameTakenError
+from shibui_runtime.factory.store.base import InputRow
 from shibui_runtime.factory.store.base import JobRow
 from shibui_runtime.factory.store.base import MessageRow
 from shibui_runtime.factory.store.base import OutboxRow
@@ -37,6 +40,7 @@ class _Tables:
     received: dict[UUID, ReceivedRow] = field(default_factory=dict)
     outbox: dict[UUID, OutboxRow] = field(default_factory=dict)
     decisions: dict[UUID, DecisionRow] = field(default_factory=dict)
+    inputs: dict[tuple[UUID, str], InputRow] = field(default_factory=dict)  # by (task, name): 0010's key
 
 
 def _order(row: Any) -> tuple[datetime, str]:
@@ -165,6 +169,21 @@ class MemoryTx:
 
     async def messages_of_task(self, task_id: UUID) -> list[MessageRow]:
         rows = sorted((r for r in self.t.messages.values() if r.task_id == task_id), key=_order)
+        return [r.model_copy(deep=True) for r in rows]
+
+    # --- inputs ---
+
+    async def insert_input(self, row: InputRow) -> None:
+        if row.task_id not in self.t.tasks:
+            raise ValueError(f'task {row.task_id} does not exist')  # the foreign keys (inputs R8)
+        if row.message_id not in self.t.messages:
+            raise ValueError(f'message {row.message_id} does not exist')
+        if (row.task_id, row.name) in self.t.inputs:
+            raise InputNameTakenError(f'task {row.task_id} holds an input {row.name!r} already')
+        self.t.inputs[row.task_id, row.name] = stored_row(row)
+
+    async def inputs_of_task(self, task_id: UUID) -> list[InputRow]:
+        rows = sorted((r for r in self.t.inputs.values() if r.task_id == task_id), key=lambda r: (r.created_at, r.name))
         return [r.model_copy(deep=True) for r in rows]
 
     # --- decisions ---

@@ -32,6 +32,7 @@ from shibui_runtime.factory.repos import REPO_URLS
 from shibui_runtime.factory.repos import ForgeError
 from shibui_runtime.factory.repos import forge
 from shibui_runtime.factory.router.guards import issue_pattern
+from shibui_runtime.factory.store import InputRow
 from shibui_runtime.factory.store import JobRow
 from shibui_runtime.factory.store import MessageRow
 from shibui_runtime.factory.store import TaskRow
@@ -380,6 +381,51 @@ def test_a_later_job_of_the_job_playbook_takes_the_newest_reply_unrendered(books
     )
     assert job.spec.session == c.SessionSpec(mode='resume', source_session_id=first.reported_session_id)
     assert job.resumes_job_id == first.id
+
+
+def input_of(message: MessageRow, name: str, size: int = 5) -> InputRow:
+    key = c.input_key(message.task_id, message.id, name)
+    return InputRow(
+        task_id=message.task_id, message_id=message.id, name=name, key=key, sha256='b' * 64, bytes=size,
+        created_at=message.created_at,
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize('playbook', ['job', 'question'])
+def test_the_specs_inputs(books: dict[str, Playbook], playbook: str) -> None:
+    """inputs A3, R10, D6."""
+    history = job_task(books) if playbook == 'job' else History(books['question'])
+    template = 'job' if playbook == 'job' else 'answer'
+    assert history.render(template).spec.inputs == ()
+    prompt = history.messages[0]
+    history.add(template, result={'answer': 'heron'})
+    refused = history.say('reply', 'A refused reply.', refused=True)
+    reply = history.say('reply', 'And these?')
+    rows = [input_of(reply, 'a.log'), input_of(refused, 'r.txt'), input_of(prompt, 'z.png'), input_of(prompt, 'b.pdf')]
+    spec = history.render(template, inputs=rows).spec
+    assert [(i.name, i.key, i.bytes) for i in spec.inputs] == [
+        ('b.pdf', rows[3].key, 5),
+        ('z.png', rows[2].key, 5),
+        ('a.log', rows[0].key, 5),
+    ]
+    assert spec.inputs[0] == c.InputFile(name='b.pdf', key=rows[3].key, sha256='b' * 64, bytes=5)
+
+
+@pytest.mark.parametrize('repo', ['runtime', 'shibuihq'])
+def test_every_prompt_is_the_same_with_inputs(books: dict[str, Playbook], repo: str) -> None:
+    """inputs A3, R10, D8, over every prompt case; `Story.render` checks each spec's inputs."""
+    assert prompt_cases(books, repo, attached=True) == prompt_cases(books, repo)
+
+
+def test_rule_3_leaves_out_a_reply_with_files(books: dict[str, Playbook]) -> None:
+    """inputs A3, R12 (playbooks D26)."""
+    prose = books['software-change'].prose
+    only_asks = next(title for title in re.findall(r'^## \d+\. (.*)$', prose, re.M) if 'only asks' in title)
+    rule = ' '.join(section(prose, only_asks).split())
+    assert (
+        "A reply that comes with files (its `inputs` aren't empty) isn't one that only asks a question: it follows the "
+        'rules below.'
+    ) in rule
 
 
 def test_a_later_job_of_the_job_playbook_without_a_reply_is_refused(books: dict[str, Playbook]) -> None:
@@ -992,7 +1038,7 @@ def test_the_router_prompt_shows_the_stints(books: dict[str, Playbook]) -> None:
     limits = books['software-change'].front.limits
     assert task['left']['per_template']['review'] == limits.per_template['review']
     assert len(data['history']) == 8
-    assert data['trigger'] == {'kind': 'reply', 'text': 'Go on.', 'source': 'api'}
+    assert data['trigger'] == {'kind': 'reply', 'text': 'Go on.', 'source': 'api', 'inputs': []}  # inputs R11
 
 
 # --- A4: software-change's templates ---

@@ -13,6 +13,7 @@ import signal
 import stat
 import subprocess
 import sys
+import threading
 import time
 import tomllib
 from collections.abc import Callable
@@ -198,7 +199,7 @@ class FakeS3Error(ClientError):
 
 
 class FakeS3:
-    """The boto3 S3 client calls the worker makes, over a dict of keys."""
+    """The boto3 S3 client calls the worker and the API make, over a dict of keys."""
 
     def __init__(self, objects: Mapping[str, bytes] | None = None) -> None:
         self.objects: dict[str, bytes] = dict(objects or {})
@@ -206,6 +207,9 @@ class FakeS3:
         self.list_fails = False  # every listing fails with a 500
         self.failing_uploads: set[str] = set()
         self.failing_downloads: set[str] = set()  # keys whose download fails with a 500
+        self.failing_gets: dict[str, int] = {}  # a key's next gets that fail with a 500, counted down
+        self.held_gets: threading.Event | None = None  # when set, every get waits for it (at most 10 s)
+        self.put_threads: list[int] = []  # the thread of each put_object (inputs R6: never the event loop's)
         self.calls: list[tuple[str, ...]] = []
 
     def head_bucket(self, Bucket: str) -> dict:  # noqa: N803 (boto3's names)
@@ -216,6 +220,11 @@ class FakeS3:
 
     def get_object(self, Bucket: str, Key: str) -> dict:  # noqa: N803
         self.calls.append(('get_object', Key))
+        if self.held_gets is not None:
+            self.held_gets.wait(10)
+        if self.failing_gets.get(Key):
+            self.failing_gets[Key] -= 1
+            raise FakeS3Error('500')
         if Key not in self.objects:
             raise FakeS3Error('NoSuchKey')
         return {'Body': io.BytesIO(self.objects[Key])}
@@ -240,6 +249,14 @@ class FakeS3:
         if key in self.failing_uploads:
             raise FakeS3Error('500')
         self.objects[key] = Path(filename).read_bytes()
+
+    def put_object(self, Bucket: str, Key: str, Body: bytes) -> dict:  # noqa: N803
+        self.calls.append(('put_object', Key))
+        self.put_threads.append(threading.get_ident())
+        if Key in self.failing_uploads:
+            raise FakeS3Error('500')
+        self.objects[Key] = bytes(Body)
+        return {}
 
     def uploaded(self) -> list[str]:
         return [call[2] for call in self.calls if call[0] == 'upload_file']
@@ -272,6 +289,8 @@ class FakeRunner:
         self.checkout_links: dict[str, str] = {}
         # at each `make init`: whether `<cwd>/local_state` was a directory, not a symlink (worker R9, D24)
         self.local_state_at_init: list[bool] = []
+        self.at_make_init: Callable[[Path], None] | None = None  # what the repo's `make init` does to its clone
+        # (inputs R13: it runs the repo's code after the worker made `local_state`)
 
     async def __call__(
         self,
@@ -293,6 +312,8 @@ class FakeRunner:
         if args[:2] == ['make', 'init'] and cwd is not None:
             local_state = cwd / 'local_state'
             self.local_state_at_init.append(local_state.is_dir() and not local_state.is_symlink())
+            if self.at_make_init is not None:
+                self.at_make_init(cwd)
         name = args[1] if args[0] == 'git' else args[0]
         if name in self.failing:
             return CmdResult(1, '', f'{name} failed with gl-secret in the output')

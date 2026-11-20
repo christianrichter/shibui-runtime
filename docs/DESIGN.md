@@ -31,7 +31,7 @@ Unattended planning, implementation and review sessions that end in an MR for Ch
 
 ## Principles
 
-1. **Postgres holds the truth.** RabbitMQ moves work and events; S3 holds sessions and artifacts.
+1. **Postgres holds the truth.** RabbitMQ moves work and events; S3 holds sessions, artifacts and a task's files.
 2. **A job is one run**, of Claude Code or of a command: input in, a structured result out, its session ID chosen
    before it starts, nothing left behind in the container.
 3. **Code runs, a router decides.** After each result a Haiku call picks the next step from a closed set of actions;
@@ -110,10 +110,12 @@ The wrapper around `claude -p`: one job per container, then it exits.
    master and read-only: Claude Code reads them through its settings' `additionalDirectories`, edits there are
    denied, and they have no push URL ([worker](specs/worker.md) D30, R33).
 3. For a resumed job, downloads the session from S3 to `~/.claude/projects/<encoded cwd>/<session id>.jsonl`.
-4. Runs Claude Code ("Running Claude Code" below), publishes its stream to `events`, and a `heartbeat` to `results`
+4. For a task with files attached, downloads them from S3 to `local_state/inputs/` and lists them in
+   `local_state/manifest.json` ([specs/inputs.md](specs/inputs.md) R13, R14).
+5. Runs Claude Code ("Running Claude Code" below), publishes its stream to `events`, and a `heartbeat` to `results`
    about every minute.
-5. Uploads the session and the job's artifacts to S3, also when the run failed.
-6. Publishes `finished` with the result, or `failed`, to `results`.
+6. Uploads the session and the job's artifacts to S3, also when the run failed.
+7. Publishes `finished` with the result, or `failed`, to `results`.
 
 It also listens for its task's status events, from before `started`, and stops the run on a cancel as at its limit
 (decided Nov 3 2026, [specs/worker.md](specs/worker.md) R30): workers take no commands, and the event reaches the
@@ -134,6 +136,7 @@ The tables are in [specs/store.md](specs/store.md); none of them is specific to 
 - `messages`: what Christian said, and the questions the factory asked.
 - `decisions`: every router call: its input, the action, the reason, the guards' verdict, the cost.
 - `outbox` and `received`: the API's commands until the broker confirms them, and the messages already taken.
+- `inputs`: the files attached to a task, each with its message ([specs/inputs.md](specs/inputs.md) R8).
 
 A workflow's own data lives in its jobs' results. A review's findings are fields of the `review` result, their
 dispositions fields of the `fix` result; the next round's "Not findings" are written by the `review` template from the
@@ -146,13 +149,14 @@ AWS S3 (decided Nov 1 2026), in eu-central-1: one bucket per environment.
 - `sessions/<session id>.jsonl`, plus the `<session id>/` directory when a session has one.
 - `artifacts/<task id>/<job id>/`: the rendered prompt, the context, the result, stderr and the event stream
   ([specs/worker.md](specs/worker.md) R20).
+- `inputs/<task id>/<message id>/<name>`: the files attached to a task, which the API puts and every job of the task
+  downloads ([specs/inputs.md](specs/inputs.md) R6, R13).
 - A transcript holds everything its session saw. The bucket blocks public access, is encrypted, and expires objects 90
-  days after they were written ([RUNTIME.md](RUNTIME.md), "The S3 bucket and the workers' identity"). Workers and the
-  API get an IAM identity that reaches this bucket only: the workers since M1, the API once a client without the
-  host's AWS profile needs it. M5 moves the API, not the clients, which stay on tp2, so `srt session pull` keeps using
-  the host's own AWS profile, and the API has no S3 access (decided Nov 2 2026, [specs/api.md](specs/api.md) D5). x500
-  has a bucket and an IAM user of its own, `shibui-factory-x500` and `shibui-factory-worker-x500`
-  ([specs/k8s.md](specs/k8s.md) D14).
+  days after they were written ([RUNTIME.md](RUNTIME.md), "The S3 bucket and the workers' identity"). The workers get
+  an IAM identity that reaches this bucket only (since M1), and the API uses the same identity, to put a task's files,
+  with none of its own ([specs/inputs.md](specs/inputs.md) D3). The clients stay on tp2, so `srt session pull` keeps
+  using the host's own AWS profile (decided Nov 2 2026, [specs/api.md](specs/api.md) D5). x500 has a bucket and an IAM
+  user of its own, `shibui-factory-x500` and `shibui-factory-worker-x500` ([specs/k8s.md](specs/k8s.md) D14).
 - The test suite stays offline: S3 and RabbitMQ are mocked, and Postgres too, except for the store's and the Linear
   record's suites, which CI runs against a `postgres:16` service ([specs/store.md](specs/store.md) I2).
 
@@ -172,8 +176,9 @@ round, and it would hand every job everything earlier jobs produced.
   ```
 
   The prompt holds whatever history the template takes from earlier results. A job spec above 1 MiB is refused; a
-  prompt in S3 (the spec's `prompt_key`, which the worker reads) comes when the API gets S3 access
-  ([specs/api.md](specs/api.md) D5).
+  prompt in S3 (the spec's `prompt_key`, which the worker reads) comes later ([specs/api.md](specs/api.md) D5). The
+  files attached to the task travel through S3, and the spec lists them (`inputs`, [specs/inputs.md](specs/inputs.md)
+  R9, R10).
 - **`results`:** the job ID and attempt, and one of `started` (the container or pod), `heartbeat`, `finished` (the
   structured result, the cost, the session ID) or `failed` (the error, and the session ID if there is one).
 - **`commands`:** the type, the task ID and the payload, such as a reply's text.

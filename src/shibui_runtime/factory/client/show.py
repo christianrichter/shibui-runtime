@@ -120,7 +120,8 @@ def _message_entry(message: dict[str, Any], templates: dict[str, Any]) -> ShowEn
         flags += f' -> job {short(message["job_id"])}'
     header = f'{message["kind"]} from {message["source"]} at {clock(message["created_at"])}{flags}:'
     text = message.get('text') or ''
-    lines = (header, *('  ' + line for line in text.splitlines()))
+    files = [f'  input {i["name"]} ({i["bytes"]} bytes)' for i in message.get('inputs') or []]  # inputs R17
+    lines = (header, *('  ' + line for line in text.splitlines()), *files)
     return ShowEntry('message', lines, header=header, text=text)
 
 

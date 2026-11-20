@@ -1,7 +1,7 @@
 """The store's rows and its interface, shared by the Postgres store and the in-memory one (store A3).
 
-The tables' one home is `migrations/`; the rows here hold the same columns. Who writes what: store R13 (the API) and
-R14 (the orchestrator).
+The tables' one home is `migrations/`; the rows here hold the same columns. Who writes what: store R13 (the API, which
+also writes a message's inputs, inputs R8) and R14 (the orchestrator).
 """
 
 from __future__ import annotations
@@ -33,6 +33,10 @@ _PREFIX = re.compile(r'^[0-9a-f-]{1,36}$')
 
 class StoreUnavailableError(Exception):
     """The database is unreachable, going away or out of resources (orchestrator D9): the work is tried again."""
+
+
+class InputNameTakenError(ValueError):
+    """inputs R8, D5: the task holds an input of that name already (the `inputs` table's key), in both stores."""
 
 
 class _Row(BaseModel):
@@ -175,6 +179,18 @@ class DecisionRow(_Row):
     created_at: datetime
 
 
+class InputRow(_Row):
+    """inputs R8 (store R31): a file attached to a task with one of its messages, its S3 key `input_key`'s."""
+
+    task_id: UUID
+    message_id: UUID
+    name: str
+    key: str
+    sha256: str
+    bytes: int
+    created_at: datetime
+
+
 class ReceivedRow(_Row):
     """store R9: a command or result message the orchestrator took, by its ID."""
 
@@ -294,6 +310,15 @@ class Tx(Protocol):
     async def update_message(self, message_id: UUID, **fields: Any) -> None: ...
     async def messages_of_task(self, task_id: UUID) -> list[MessageRow]:
         """In the order they were written."""
+        ...
+
+    # inputs (inputs R8): written by the API with their message, never changed
+    async def insert_input(self, row: InputRow) -> None:
+        """Raises `InputNameTakenError` for a name the task holds already."""
+        ...
+
+    async def inputs_of_task(self, task_id: UUID) -> list[InputRow]:
+        """In the order they were written, then by name."""
         ...
 
     # decisions (store R17, R20: never deleted)
