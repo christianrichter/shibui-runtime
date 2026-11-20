@@ -11,7 +11,8 @@ the same image with their own entrypoints ([specs/k8s.md](specs/k8s.md) R3; [spe
 ## Environment variables
 
 Stored in `.env.docker` (not committed). Every worker gets it as its environment, plus `AMQP_URL`, `FACTORY_POOL` and
-`AWS_REGION` (worker R1, R24); the orchestrator gets it mounted (it reads `CLAUDE_CODE_OAUTH_TOKEN` from it for the
+`AWS_REGION` (worker R1, R24); the API gets three of its variables, `FACTORY_S3_BUCKET`, `AWS_ACCESS_KEY_ID` and
+`AWS_SECRET_ACCESS_KEY`, to put a task's files ([specs/inputs.md](specs/inputs.md) R2); the orchestrator gets it mounted (it reads `CLAUDE_CODE_OAUTH_TOKEN` from it for the
 router, [specs/orchestrator.md](specs/orchestrator.md) R40), and `srt replay` reads the checkout's copy on the host (or
 `FACTORY_ENV_FILE`'s) for the router's token:
 
@@ -20,12 +21,13 @@ router, [specs/orchestrator.md](specs/orchestrator.md) R40), and `srt replay` re
 | `GITHUB_TOKEN` | GitHub PAT | A job: git, through its credential helper, which reads it from the environment, and `gh` for GitHub (worker R4, D32) |
 | `GITLAB_TOKEN` | GitLab PAT | A job: git, through its credential helper, which reads it from the environment, and `glab` for GitLab (worker R4, D32) |
 | `CLAUDE_CODE_OAUTH_TOKEN` | Anthropic | Claude Code auth |
-| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | IAM user `shibui-factory-worker-dev` | The worker's S3 access ("The S3 bucket and the workers' identity", below) |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | IAM user `shibui-factory-worker-dev` | The worker's S3 access, and the API's for a task's files ("The S3 bucket and the workers' identity", below) |
 | `FACTORY_S3_BUCKET` | `shibui-factory-dev` | The factory's bucket ("The S3 bucket and the workers' identity", below) |
 
 On x500 the workers and the orchestrator get the same file through Secrets, with `.env.x500`'s three variables, x500's
 bucket and IAM user, in place of its `FACTORY_S3_BUCKET`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`
-([specs/k8s.md](specs/k8s.md) D14, D15, R9; "The factory on x500", below).
+([specs/k8s.md](specs/k8s.md) D14, D15, R9; "The factory on x500", below), and the API those three by key
+([specs/k8s.md](specs/k8s.md) R10).
 
 The file also carries X API and email-server credentials; nothing in this repo reads them. The worker keeps its own
 credentials (the AWS keys, `AMQP_URL`, the `FACTORY_*` variables) out of the environment of a job's commands; that is
@@ -79,7 +81,8 @@ resources of another environment, are Christian's or need his go, until gamble-i
     after 7 days.
 - **The workers' identity:** an IAM user whose only policy allows `s3:ListBucket` on the bucket and `s3:GetObject` and
   `s3:PutObject` on its objects; nothing else, not even deleting, which the lifecycle rule does
-  ([specs/worker.md](specs/worker.md) R28). Its access keys go into `.env.docker` as `AWS_ACCESS_KEY_ID` and
+  ([specs/worker.md](specs/worker.md) R28). The API uses it too, to put a task's files, with no IAM user of its own
+  ([specs/inputs.md](specs/inputs.md) D3). Its access keys go into `.env.docker` as `AWS_ACCESS_KEY_ID` and
   `AWS_SECRET_ACCESS_KEY`; x500's go into `.env.x500` ([specs/k8s.md](specs/k8s.md) D14, R9; "Rebuilding x500's
   factory from scratch", below).
 

@@ -31,7 +31,8 @@ token.
   with this spec; Christian, Nov 2 2026).
 - **D5** No S3 for the API: `srt session pull` uses the host's AWS profile ([clients](clients.md) D2), and the API
   refuses a job spec above 1 MiB instead of storing its prompt in S3 (`prompt_key`). The API's AWS identity comes when
-  clients leave the host (Christian, Nov 2 2026).
+  clients leave the host (Christian, Nov 2 2026). For a task's inputs, [inputs](inputs.md) D3 replaces this: the API
+  puts them into S3 with the workers' identity.
 - **D6** SSE: one queue per API instance, bound per task while the task has a follower; a stream opens with the task's
   state; no replay (proposed with this spec; Christian, Nov 2 2026).
 - **D7** The API refuses a template the factory can't run: a repo the worker doesn't know, a pool other than
@@ -40,7 +41,9 @@ token.
 - **D8** When the API's broker connection comes back, every open stream gets a fresh `state`, since events were missed
   meanwhile (proposed with this spec; Christian, Nov 2 2026).
 - **D9** The API gets no `.env.docker`: it needs none of its secrets (proposed with this spec, for the orchestrator
-  too; Christian, Nov 2 2026). The orchestrator reads one of them ([orchestrator](orchestrator.md) D19).
+  too; Christian, Nov 2 2026). The orchestrator reads one of them ([orchestrator](orchestrator.md) D19). Amended by
+  [inputs](inputs.md) D3: the API takes the bucket and the workers' AWS credentials of the workers' Secret, and none of
+  its other variables.
 - **D10** Removed (GAM-294).
 - **D11** A template ignores the fields it doesn't know, as the contracts' models do (contracts R9), so a job spec of
   M1, which carries a `session`, serves as a template (orchestrator I1 submits M1's I1 job) (taken while implementing,
@@ -90,7 +93,8 @@ token.
 
 - **R1** `python -m shibui_runtime.factory.api`, configured by `DATABASE_URL`, `AMQP_URL`, `RABBITMQ_MANAGEMENT_URL`
   (with its credentials, `admin` and the password of [contracts](contracts.md) R5a), `FACTORY_API_PORT` (default 8000)
-  and, from M5, `FACTORY_API_TOKEN` (R24). It listens on all interfaces of its container; from outside the cluster
+  and, from M5, `FACTORY_API_TOKEN` (R24); for a task's inputs, `FACTORY_S3_BUCKET`, `AWS_REGION` and the AWS
+  credentials ([inputs](inputs.md) R2). It listens on all interfaces of its container; from outside the cluster
   only the tailnet's Ingress reaches it ([k8s](k8s.md) R7, R8).
 - **R2** At start: the store's migrations ([store](store.md) R4); then the broker: it declares `factory.commands`,
   `factory.events` and the dead letters (contracts R3), and its own queue for events (exclusive, auto-delete, no
@@ -110,7 +114,8 @@ token.
   `default`); each field means what it means in `ClaudeJob`, and the contracts' models validate it (`ToolPolicy`,
   `Limits`). For any other playbook, the rest is `repo`, `ref` (default `master`) and `prompt`; a template's field is
   refused (422), since the playbook's templates declare them. An optional `request_id`, for every playbook, the task's
-  own ID (R25), and not a field of a job template.
+  own ID (R25), and not a field of a job template. Optional `files`, for every playbook, and not a field of a job
+  template either ([inputs](inputs.md) R1, R4).
 - **R5** The checks of D7, each a 422 with its reason: the playbook is one the API loaded (R2; the reason names them);
   the repo is in the factory's map (`REPO_URLS`, worker R9). For a playbook with `task_template`: the pool is `default`,
   the only one before M6; `limits.timeout_s` is at most 10,800; a `ClaudeJob` rendered from the template validates, and
@@ -119,7 +124,8 @@ token.
   none). It isn't checked against `FACTORY_LINEAR_KEYS`, which are the orchestrator's.
 - **R6** In one transaction ([store](store.md) R13): the task, in state `running`, with its playbook and, for a playbook
   with `task_template`, its template; its first message (`prompt`, the prompt's text); a `TaskCreated` in the outbox.
-  The answer: 201 with the task's ID, `request_id` when given (R25).
+  With `files`, the files are put into S3 before it, and it writes their rows too ([inputs](inputs.md) R6). The answer:
+  201 with the task's ID, `request_id` when given (R25).
 - **R7** `GET /tasks`: the newest first, filtered by `state` (repeatable) and `id_prefix`, at most `limit` (default 50,
   at most 500). Each task with its ID, repo, ref, state, phase, question, cost, `status_seq` (the `seq` its next status
   event takes), creation and last change, and its latest job's ID, state and attempt. M3: and its playbook. M4: and its
@@ -128,7 +134,8 @@ token.
   in order, each with its state, attempt, the session its spec writes to and the session it reported (a job that failed
   in its setup reports none), the job it resumes, worker, times, lease, result, failure, cost, turns, duration, artifact
   keys and warnings, its second worker ([orchestrator](orchestrator.md) R13); its messages in order, each with the job
-  it started and whether it was refused ([orchestrator](orchestrator.md) R6a). M3: also the task's playbook and spec;
+  it started and whether it was refused ([orchestrator](orchestrator.md) R6a), and its inputs ([inputs](inputs.md) R7).
+  M3: also the task's playbook and spec;
   each job's template and `params`; each message's `taken_at` and `approves_job_id`; and the decisions in
   order, each with its trigger, call, action, template, reason, verdict, the job or question it led to, model, cost,
   duration and time, without its input and output (R23). An unknown task: 404. The task and its timeline are read in one
@@ -136,12 +143,14 @@ token.
 
 ### Commands
 
-- **R9** `POST /tasks/{id}/messages` (`text`, `source`): 409 unless the task is `done`, `failed` or `waiting` with no
-  job queued or running (a task is `running` while its job is, [orchestrator](orchestrator.md) R7, R34; M3: a task is
+- **R9** `POST /tasks/{id}/messages` (`text`, `source`, and optional `files`, [inputs](inputs.md) R1): 409 unless the
+  task is `done`, `failed` or `waiting` with no job queued or running (a task is `running` while its job is,
+  [orchestrator](orchestrator.md) R7, R34; M3: a task is
   `running` while a decision is due, orchestrator R30); 422 when the job the reply would start fails R5's checks (M3:
   for a playbook with `task_template` only, where the reply is the next job's prompt; for the other playbooks, a reply
-  above 64 KiB of UTF-8); otherwise, in one transaction, the message (`reply`) and a `UserMessage` with its ID; 202 with
-  the message's ID, `request_id` when given (R25).
+  above 64 KiB of UTF-8); then the checks of its files ([inputs](inputs.md) R5); otherwise, in one transaction, the
+  message (`reply`), its files' rows (their uploads before it, [inputs](inputs.md) R6) and a `UserMessage` with its
+  ID; 202 with the message's ID, `request_id` when given (R25).
 - **R10** (M3) `POST /tasks/{id}/approvals` (`approved`, `text`, `source`): 409 unless the task is `waiting` with no job
   queued or running, and its newest question names a job (its `approves_job_id`,
   [store](store.md) R19) (D15); when it names none, the 409's detail says to reply instead; 422 for a text above 64 KiB
@@ -198,7 +207,8 @@ token.
 - **R21** The Deployment `api` ([k8s](k8s.md) R3, D28): the runtime image with the entrypoint `python3 -m
   shibui_runtime.factory.api`, the port 8000, `DATABASE_URL` with Postgres's password ([store](store.md) R23),
   `AMQP_URL`, `RABBITMQ_MANAGEMENT_URL` and `FACTORY_API_TOKEN` (R24), the passwords and the token from the Secret
-  `factory-env` ([k8s](k8s.md) R10), ready once its port listens ([k8s](k8s.md) D24). No `.env.docker` (D9).
+  `factory-env` ([k8s](k8s.md) R10), ready once its port listens ([k8s](k8s.md) D24). No `.env.docker` (D9); three of
+  its variables by key from `factory-env-docker`, and `AWS_REGION` ([inputs](inputs.md) R2).
 - **R22** Removed (GAM-294); the ports, the names and RabbitMQ's node are [k8s](k8s.md) R3's and R8's.
 
 ### Decisions (M3)
@@ -232,7 +242,7 @@ token.
 ## Not in scope
 
 - Users, scopes or a token per client (D16); the webhook, which is the [Linear adapter](linear.md)'s; a web UI.
-- S3 and `prompt_key` (D5); deleting tasks.
+- S3 beyond a task's inputs ([inputs](inputs.md)), and `prompt_key` (D5); deleting tasks.
 
 ## Open checks
 
@@ -294,6 +304,6 @@ Integration runs with Haiku (M3's through `srt`, [orchestrator](orchestrator.md)
 
 ## Stops
 
-- Anything that needs a token other than R24's (users, scopes or a token per client, D16), S3, or a contract change
-  beyond an added optional field.
+- Anything that needs a token other than R24's (users, scopes or a token per client, D16), S3 beyond a task's inputs
+  ([inputs](inputs.md)), or a contract change beyond an added optional field.
 - A check of R5 that refuses a job spec M1's integration runs used.

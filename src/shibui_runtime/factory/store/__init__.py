@@ -4,6 +4,8 @@ asyncpg, a hard dependency; the in-memory store needs no database."""
 
 from shibui_runtime.factory.store.base import DecisionRow
 from shibui_runtime.factory.store.base import Effect
+from shibui_runtime.factory.store.base import InputNameTakenError
+from shibui_runtime.factory.store.base import InputRow
 from shibui_runtime.factory.store.base import JobRow
 from shibui_runtime.factory.store.base import MessageRow
 from shibui_runtime.factory.store.base import OutboxRow

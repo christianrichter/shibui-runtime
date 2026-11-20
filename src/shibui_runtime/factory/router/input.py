@@ -4,7 +4,8 @@ The input is built from the store as JSON and capped at 100,000 characters, shru
 the stored input is what was sent. The task's first prompt is cut to 2,000 characters with a note of its own (D31),
 since the task's spec holds the task. The prompt is the frame (`prompt.md`, the same for every playbook) and the input.
 What a job's result holds stays in the playbook: of an earlier job the router sees only its template's
-`router_fields` (principle 7)."""
+`router_fields` (principle 7). Each message, and a reply that is the trigger, carries its inputs' names and sizes, which
+no cutting step changes (inputs R11)."""
 
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 from shibui_runtime.factory.playbooks.load import Fork
 from shibui_runtime.factory.playbooks.load import Playbook
@@ -24,6 +26,7 @@ from shibui_runtime.factory.playbooks.load import Template
 from shibui_runtime.factory.playbooks.render import task_spec
 from shibui_runtime.factory.playbooks.render import visible_messages
 from shibui_runtime.factory.store.base import DecisionRow
+from shibui_runtime.factory.store.base import InputRow
 from shibui_runtime.factory.store.base import JobRow
 from shibui_runtime.factory.store.base import MessageRow
 from shibui_runtime.factory.store.base import TaskRow
@@ -140,7 +143,18 @@ def _job(playbook: Playbook, job: JobRow, newest: bool) -> dict[str, Any]:
     return item
 
 
-def _message(message: MessageRow) -> dict[str, Any]:
+Attached = Mapping[UUID, list[dict[str, Any]]]  # each message's inputs, as the input shows them (inputs R11)
+
+
+def attached(inputs: Sequence[InputRow]) -> dict[UUID, list[dict[str, Any]]]:
+    """inputs R11: each message's inputs, by name: its name and its size."""
+    by_message: dict[UUID, list[dict[str, Any]]] = {}
+    for row in sorted(inputs, key=lambda row: row.name):
+        by_message.setdefault(row.message_id, []).append({'name': row.name, 'bytes': row.bytes})
+    return by_message
+
+
+def _message(message: MessageRow, files: Attached) -> dict[str, Any]:
     return {
         'kind': message.kind,
         'text': message.text,
@@ -148,6 +162,7 @@ def _message(message: MessageRow) -> dict[str, Any]:
         'approved': message.approved,
         'approves_job_id': str(message.approves_job_id) if message.approves_job_id else None,
         'created_at': _time(message.created_at),
+        'inputs': files.get(message.id, []),  # inputs R11
     }
 
 
@@ -191,9 +206,12 @@ def _decision(row: DecisionRow, jobs: Sequence[JobRow], messages: Sequence[Messa
     }
 
 
-def trigger_part(trigger: Trigger, jobs: Sequence[JobRow], messages: Sequence[MessageRow]) -> dict[str, Any]:
+def trigger_part(
+    trigger: Trigger, jobs: Sequence[JobRow], messages: Sequence[MessageRow], files: Attached | None = None
+) -> dict[str, Any]:
     """R31's trigger, from the stored one (store R18): a result names its job (its result is the history's newest)
-    and its failure; a reply, an approval or a rejection carries its text; a loss names its job and attempt."""
+    and its failure; a reply, an approval or a rejection carries its text; a loss names its job and attempt. With
+    `files`, a reply carries its inputs too (inputs R11); an earlier decision's trigger is built without them."""
     if trigger.kind in ('result', 'lost'):
         job = next((j for j in jobs if j.id == trigger.job_id), None)
         part: dict[str, Any] = {
@@ -214,7 +232,10 @@ def trigger_part(trigger: Trigger, jobs: Sequence[JobRow], messages: Sequence[Me
             'text': message.text,
             'approves_job_id': str(message.approves_job_id) if message.approves_job_id else None,
         }
-    return {'kind': message.kind, 'text': message.text, 'source': message.source}
+    reply: dict[str, Any] = {'kind': message.kind, 'text': message.text, 'source': message.source}
+    if files is not None:
+        reply['inputs'] = files.get(message.id, [])
+    return reply
 
 
 def build_input(
@@ -226,10 +247,13 @@ def build_input(
     decisions: Sequence[DecisionRow],
     trigger: Trigger,
     mr_guard: Mapping[str, Any] | None,
+    inputs: Sequence[InputRow] = (),
 ) -> dict[str, Any]:
     """R31, before the cap. The messages a job sees: a refused one changed nothing (playbooks D16); the task's first
-    prompt cut (D31), its spec whole. The task's cost is its total; `left` is the stint's (R41)."""
+    prompt cut (D31), its spec whole. The task's cost is its total; `left` is the stint's (R41). `inputs` are the
+    task's, which each message and a reply that is the trigger show (inputs R11)."""
     shown = visible_messages(messages)
+    files = attached(inputs)
     stint = stint_jobs(jobs, task.stint_started_at)
     return {
         'playbook': playbook_part(playbook),
@@ -246,9 +270,9 @@ def build_input(
             'left': left(playbook, [job.template for job in stint], task.stint_cost_usd),
         },
         'history': [_job(playbook, job, i == len(jobs) - 1) for i, job in enumerate(jobs)],
-        'messages': cut_prompt([_message(m) for m in shown]),
+        'messages': cut_prompt([_message(m, files) for m in shown]),
         'decisions': [_decision(d, jobs, shown) for d in decisions],
-        'trigger': trigger_part(trigger, jobs, shown),
+        'trigger': trigger_part(trigger, jobs, shown, files),
         'mr_guard': dict(mr_guard) if mr_guard is not None else None,
     }
 

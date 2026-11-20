@@ -3,16 +3,19 @@
 template (`task_template`, playbooks D7). M5: every route but `GET /health` asks for the token, in a middleware ahead
 of the routing (api R24, `auth.py`). R25 (D19): the four writes take a client-chosen `request_id`, the new row's own
 ID; a request whose `request_id` names a row that exists is a repeat, answered as the first was, with nothing
-written."""
+written. inputs R1 to R7: a new task and a reply take files, which the API puts into S3 before the transaction that
+writes their message and their rows; a request's body is at most 28 MiB (`limits.py`)."""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import logging
 from collections.abc import AsyncIterator
 from collections.abc import Callable
 from collections.abc import Mapping
+from collections.abc import Sequence
 from dataclasses import dataclass
 from dataclasses import field
 from datetime import datetime
@@ -38,15 +41,18 @@ from shibui_runtime.factory.api.auth import TokenMiddleware
 from shibui_runtime.factory.api.events import OVERFLOW
 from shibui_runtime.factory.api.events import STATE
 from shibui_runtime.factory.api.events import EventHub
+from shibui_runtime.factory.api.limits import BodyLimitMiddleware
 from shibui_runtime.factory.api.outbox import Outbox
 from shibui_runtime.factory.api_models import Created
 from shibui_runtime.factory.api_models import DecisionDetail
 from shibui_runtime.factory.api_models import DecisionView
+from shibui_runtime.factory.api_models import InputView
 from shibui_runtime.factory.api_models import JobView
 from shibui_runtime.factory.api_models import LatestJob
 from shibui_runtime.factory.api_models import MessageView
 from shibui_runtime.factory.api_models import NewApproval
 from shibui_runtime.factory.api_models import NewCancel
+from shibui_runtime.factory.api_models import NewFile
 from shibui_runtime.factory.api_models import NewMessage
 from shibui_runtime.factory.api_models import NewTask
 from shibui_runtime.factory.api_models import Queues
@@ -58,7 +64,10 @@ from shibui_runtime.factory.management import ManagementUnavailableError
 from shibui_runtime.factory.playbooks import DEFAULT_PLAYBOOK
 from shibui_runtime.factory.playbooks import Playbook
 from shibui_runtime.factory.repos import REPO_URLS
+from shibui_runtime.factory.storage import Storage
 from shibui_runtime.factory.store import DecisionRow
+from shibui_runtime.factory.store import InputNameTakenError
+from shibui_runtime.factory.store import InputRow
 from shibui_runtime.factory.store import JobRow
 from shibui_runtime.factory.store import MessageRow
 from shibui_runtime.factory.store import OutboxRow
@@ -74,6 +83,8 @@ log = logging.getLogger(__name__)
 
 MAX_TEXT_BYTES = 64 * 1024  # R5 (M3), R9, R10, R11
 QUEUES = (c.jobs_queue(), c.COMMANDS_QUEUE, c.RESULTS_QUEUE, c.DEAD_LETTER_QUEUE)  # R14
+MAX_TASK_FILES = 50  # inputs D7: a task's files, refused messages' included, at most 50 ...
+MAX_TASK_FILE_BYTES = 100 * 1024 * 1024  # ... and at most 100 MiB in all
 
 
 class ApiBroker(Protocol):
@@ -97,6 +108,7 @@ class Deps:
     now: Callable[[], datetime]
     playbooks: Mapping[str, Playbook] = field(default_factory=dict)  # R2 (M3): loaded at start
     default_playbook: str = DEFAULT_PLAYBOOK  # R4: FACTORY_DEFAULT_PLAYBOOK
+    storage: Storage = field(kw_only=True)  # inputs R2, R6: the bucket, with the workers' identity
 
 
 def check_template(template: JobTemplate, prompt: str | None = None) -> None:
@@ -127,6 +139,23 @@ def check_text(text: str | None, what: str) -> None:
         raise HTTPException(422, f'{what} is above 64 KiB of UTF-8')
 
 
+def check_inputs(held: Sequence[InputRow], files: Sequence[NewFile]) -> None:
+    """inputs R5: against the task's inputs (`held`, refused messages' included), each a 422 naming the first of the
+    request's files the check refuses: first a name the task holds (inputs D5), then the task's limits (inputs D7),
+    the 50 files before the 100 MiB."""
+    names = {row.name for row in held}
+    taken = next((file for file in files if file.name in names), None)
+    if taken is not None:
+        raise HTTPException(422, f'file {taken.name}: the task holds a file of that name already')
+    count, total = len(held), sum(row.bytes for row in held)
+    for file in files:
+        count, total = count + 1, total + len(file.content)
+        if count > MAX_TASK_FILES:
+            raise HTTPException(422, f'file {file.name}: a task holds at most {MAX_TASK_FILES} files')
+        if total > MAX_TASK_FILE_BYTES:
+            raise HTTPException(422, f'file {file.name}: a task holds at most 100 MiB of files')
+
+
 def task_template_of(new: NewTask, playbook: Playbook) -> JobTemplate | None:
     """R4, R5: the job template of a playbook with `task_template`, validated by the template's model; for any other
     playbook, none, and a template's field is refused (its templates declare them)."""
@@ -138,9 +167,9 @@ def task_template_of(new: NewTask, playbook: Playbook) -> JobTemplate | None:
             )
         check_text(new.prompt, 'the prompt')
         return None
-    # the playbook, the source, the Linear issue (linear R40) and the request's ID (R25) are the task's, not its job
-    # template's
-    data = new.model_dump(exclude={'playbook', 'source', 'linear_issue', 'request_id'}, exclude_none=True)
+    # the playbook, the source, the Linear issue (linear R40), the request's ID (R25) and the files (inputs R1) are the
+    # task's, not its job template's
+    data = new.model_dump(exclude={'playbook', 'source', 'linear_issue', 'request_id', 'files'}, exclude_none=True)
     try:
         template = JobTemplate.model_validate(data)
     except ValidationError as e:
@@ -163,9 +192,10 @@ def job_view(job: JobRow) -> JobView:
     return JobView.model_validate(job.model_dump(exclude={'spec'}))
 
 
-def message_view(message: MessageRow) -> MessageView:
-    """R8: a message of the timeline."""
-    return MessageView.model_validate(message.model_dump(exclude={'task_id'}))
+def message_view(message: MessageRow, inputs: Sequence[InputRow] = ()) -> MessageView:
+    """R8: a message of the timeline; inputs R7: with its inputs, by name."""
+    views = [InputView(name=i.name, bytes=i.bytes, sha256=i.sha256) for i in sorted(inputs, key=lambda i: i.name)]
+    return MessageView.model_validate(message.model_dump(exclude={'task_id'}) | {'inputs': views})
 
 
 def decision_view(row: DecisionRow) -> DecisionView:
@@ -182,17 +212,18 @@ def decision_detail(row: DecisionRow) -> DecisionDetail:
 
 async def timeline(tx: Tx, task: TaskRow) -> TaskDetail:
     """R8; M3: the playbook, the spec, each job's template and params, each message's `taken_at` and
-    `approves_job_id`, and the decisions without their input and output."""
+    `approves_job_id`, and the decisions without their input and output; inputs R7: each message's inputs."""
     jobs = await tx.jobs_of_task(task.id)
     messages = await tx.messages_of_task(task.id)
     decisions = await tx.decisions_of_task(task.id)
+    inputs = await tx.inputs_of_task(task.id)
     summary = task_summary(task, jobs[-1] if jobs else None)
     return TaskDetail(
         **summary.model_dump(),
         template=task.template,
         spec=task.spec,
         jobs=[job_view(j) for j in jobs],
-        messages=[message_view(m) for m in messages],
+        messages=[message_view(m, [i for i in inputs if i.message_id == m.id]) for m in messages],
         decisions=[decision_view(d) for d in decisions],
     )
 
@@ -212,7 +243,8 @@ def create_app(deps: Deps, *, token: str, start_outbox: bool = True) -> FastAPI:
                     await task
 
     app = FastAPI(title='The software factory', lifespan=lifespan)
-    app.add_middleware(TokenMiddleware, token=Secret(token))  # R24: ahead of the routing
+    app.add_middleware(BodyLimitMiddleware)  # inputs R3: right after the token's check
+    app.add_middleware(TokenMiddleware, token=Secret(token))  # R24: ahead of the routing, and of the body's limit
 
     async def existing_task(task_id: UUID) -> TaskRow:
         async with deps.store.transaction() as tx:
@@ -221,6 +253,29 @@ def create_app(deps: Deps, *, token: str, start_outbox: bool = True) -> FastAPI:
             raise HTTPException(404, f'no task {task_id}')
         return task
 
+    async def upload(task_id: UUID, message_id: UUID, files: Sequence[NewFile]) -> list[InputRow]:
+        """inputs R6: each file put at its key, in the request's order, from a thread and tried three times (worker
+        R20); its size and SHA-256 the API's own (inputs D2). A put that still fails: 503, nothing written; the
+        objects put before it stay for the bucket's lifecycle rule. Returns the rows to write with the message."""
+        rows = []
+        for file in files:
+            key = c.input_key(task_id, message_id, file.name)
+            problem = await deps.storage.put_bytes(file.content, key)
+            if problem is not None:
+                raise HTTPException(503, f'{file.name}: {problem}')
+            rows.append(
+                InputRow(
+                    task_id=task_id,
+                    message_id=message_id,
+                    name=file.name,
+                    key=key,
+                    sha256=hashlib.sha256(file.content).hexdigest(),
+                    bytes=len(file.content),
+                    created_at=deps.now(),
+                )
+            )
+        return rows
+
     async def store_command(
         task_id: UUID,
         request_id: UUID | None,
@@ -228,12 +283,17 @@ def create_app(deps: Deps, *, token: str, start_outbox: bool = True) -> FastAPI:
         check: Callable[[TaskRow, Tx], Any],
         message: Callable[[UUID], MessageRow],
         command: Callable[[UUID, UUID], BaseModel],
+        files: Sequence[NewFile] = (),
     ) -> UUID:
         """R9 to R12: the check on the committed state, then the message and its command in one transaction. R25: after
         R12's 404 and before the check, a `request_id` that names a message of this task and of the route's `kind` is
         a repeat, answered with that message's ID and nothing written or woken; one that names a message of another
-        task or kind is a 422."""
-        async with deps.store.transaction() as tx:
+        task or kind is a 422. inputs R6: with files, the lookup and the check run once before the uploads, which run
+        outside any transaction, and again in the transaction that writes the message, its inputs and the command; a
+        name another request took meanwhile is a 422 with nothing written."""
+
+        async def checked(tx: Tx) -> UUID | None:
+            """The 404, the repeat's ID or None, then the check."""
             task = await tx.get_task(task_id)
             if task is None:
                 raise HTTPException(404, f'no task {task_id}')
@@ -244,18 +304,36 @@ def create_app(deps: Deps, *, token: str, start_outbox: bool = True) -> FastAPI:
                     )
                 return found.id
             await check(task, tx)
-            message_id, command_id = request_id or uuid4(), uuid4()
-            await tx.insert_message(message(message_id))
-            body = command(message_id, command_id)
-            await tx.insert_outbox(
-                OutboxRow(
-                    command_id=command_id,
-                    task_id=task_id,
-                    type=body.type,  # type: ignore[attr-defined]
-                    body=body.model_dump(mode='json'),
-                    created_at=deps.now(),
+            return None
+
+        message_id, command_id = request_id or uuid4(), uuid4()  # inputs R6: the message's ID before the uploads
+        rows: list[InputRow] = []
+        if files:
+            async with deps.store.transaction() as tx:
+                repeated = await checked(tx)
+            if repeated is not None:
+                return repeated
+            rows = await upload(task_id, message_id, files)
+        try:
+            async with deps.store.transaction() as tx:
+                repeated = await checked(tx)
+                if repeated is not None:
+                    return repeated
+                await tx.insert_message(message(message_id))
+                for row in rows:
+                    await tx.insert_input(row)
+                body = command(message_id, command_id)
+                await tx.insert_outbox(
+                    OutboxRow(
+                        command_id=command_id,
+                        task_id=task_id,
+                        type=body.type,  # type: ignore[attr-defined]
+                        body=body.model_dump(mode='json'),
+                        created_at=deps.now(),
+                    )
                 )
-            )
+        except InputNameTakenError as e:  # inputs R6: two replies at once
+            raise HTTPException(422, str(e)) from None
         deps.outbox.wake()
         return message_id
 
@@ -277,12 +355,19 @@ def create_app(deps: Deps, *, token: str, start_outbox: bool = True) -> FastAPI:
     @app.post('/tasks', status_code=201)
     async def create_task(new: NewTask) -> Created:
         """R4 to R6 (M3): a task of the named playbook, or of the default one. R25: a `request_id` that names a task
-        is a repeat, answered with its ID before R5's checks, and nothing written or woken."""
+        is a repeat, answered with its ID before R5's checks, and nothing written or woken. inputs R6: with files, the
+        lookup and R5's checks, then the uploads, outside any transaction, then the transaction, with the lookup
+        again; inputs R5's checks can't refuse a new task, which holds no inputs yet."""
         now = deps.now()
-        task_id, command_id = new.request_id or uuid4(), uuid4()
-        async with deps.store.transaction() as tx:
-            if new.request_id is not None and await tx.get_task(new.request_id) is not None:
-                return Created(id=new.request_id)
+        task_id, message_id, command_id = new.request_id or uuid4(), uuid4(), uuid4()
+
+        async def repeated() -> bool:
+            if new.request_id is None:
+                return False
+            async with deps.store.transaction() as tx:
+                return await tx.get_task(new.request_id) is not None
+
+        def checked() -> tuple[Playbook, JobTemplate | None]:
             name = new.playbook or deps.default_playbook
             playbook = deps.playbooks.get(name)
             if playbook is None:
@@ -291,7 +376,18 @@ def create_app(deps: Deps, *, token: str, start_outbox: bool = True) -> FastAPI:
                 raise HTTPException(
                     422, f'repo {new.repo!r} is not one the worker knows: {", ".join(sorted(REPO_URLS))}'
                 )
-            template = task_template_of(new, playbook)
+            return playbook, task_template_of(new, playbook)
+
+        rows: list[InputRow] = []
+        if new.files:
+            if await repeated():
+                return Created(id=task_id)
+            checked()
+            rows = await upload(task_id, message_id, new.files)
+        async with deps.store.transaction() as tx:
+            if new.request_id is not None and await tx.get_task(new.request_id) is not None:
+                return Created(id=new.request_id)
+            playbook, template = checked()
             command = c.TaskCreated(command_id=command_id, task_id=task_id, sent_at=now, source=new.source)
             await tx.insert_task(
                 TaskRow(
@@ -309,9 +405,11 @@ def create_app(deps: Deps, *, token: str, start_outbox: bool = True) -> FastAPI:
             )
             await tx.insert_message(
                 MessageRow(
-                    id=uuid4(), task_id=task_id, kind='prompt', text=new.prompt, source=new.source, created_at=now
+                    id=message_id, task_id=task_id, kind='prompt', text=new.prompt, source=new.source, created_at=now
                 )
             )
+            for row in rows:
+                await tx.insert_input(row)
             await tx.insert_outbox(
                 OutboxRow(
                     command_id=command_id,
@@ -354,7 +452,7 @@ def create_app(deps: Deps, *, token: str, start_outbox: bool = True) -> FastAPI:
     async def reply(task_id: UUID, new: NewMessage) -> Created:
         """R9: 409 unless the task can take a reply (a task is `running` while a decision is due, orchestrator R30);
         422 when the job it would start fails R5 (a task that carries a job template: the reply is its next job's
-        prompt), or for a reply above 64 KiB of UTF-8."""
+        prompt), or for a reply above 64 KiB of UTF-8; then inputs R5's checks of its files."""
 
         async def check(task: TaskRow, tx: Tx) -> None:
             if task.state not in ('done', 'failed', 'waiting'):
@@ -364,6 +462,8 @@ def create_app(deps: Deps, *, token: str, start_outbox: bool = True) -> FastAPI:
                 check_template(JobTemplate.model_validate(task.template), prompt=new.text)
             else:
                 check_text(new.text, 'the reply')
+            if new.files:
+                check_inputs(await tx.inputs_of_task(task_id), new.files)
 
         message_id = await store_command(
             task_id,
@@ -376,6 +476,7 @@ def create_app(deps: Deps, *, token: str, start_outbox: bool = True) -> FastAPI:
             lambda mid, cid: c.UserMessage(
                 command_id=cid, task_id=task_id, sent_at=deps.now(), source=new.source, user_message_id=mid
             ),
+            new.files,
         )
         return Created(id=message_id)
 

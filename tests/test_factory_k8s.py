@@ -57,10 +57,12 @@ WORKER_ENV = {
 RABBITMQ_PASSWORD = ('factory-env', 'FACTORY_RABBITMQ_PASSWORD')
 POSTGRES_PASSWORD = ('factory-env', 'FACTORY_POSTGRES_PASSWORD')
 API_TOKEN = ('factory-env', 'FACTORY_API_TOKEN')
+# inputs R2, D3: the bucket and the workers' credentials, by key, and nothing else of the workers' Secret
+API_S3 = {('factory-env-docker', key) for key in ('FACTORY_S3_BUCKET', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY')}
 SECRETS = {
     'rabbitmq': {RABBITMQ_PASSWORD},
     'postgres': {POSTGRES_PASSWORD},
-    'api': {RABBITMQ_PASSWORD, POSTGRES_PASSWORD, API_TOKEN},
+    'api': {RABBITMQ_PASSWORD, POSTGRES_PASSWORD, API_TOKEN, *API_S3},
     'orchestrator': {RABBITMQ_PASSWORD, POSTGRES_PASSWORD, ('factory-env-docker-file', MOUNTED)},
     'linear': {POSTGRES_PASSWORD, API_TOKEN, ('factory-env-linear', ALL)},
     'starter': {RABBITMQ_PASSWORD},
@@ -326,6 +328,7 @@ def test_the_variables_a_requirement_names(rendered: list[dict[str, Any]]) -> No
     }
     assert 'AMQP_URL' not in env['linear']
     assert not any('amqp' in value for value in env['linear'].values())  # it never connects to the broker
+    assert env['api']['AWS_REGION'] == 'eu-central-1'  # inputs R2
 
 
 def test_every_reference_names_a_variable_above_it(rendered: list[dict[str, Any]]) -> None:

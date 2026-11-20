@@ -64,8 +64,9 @@ job has reported an `mr_url`; before that, start no job: `ask_user` instead, say
 ## 3. A reply that only asks a question
 
 A reply that only asks a question and asks for no change (about a job's result, the spec, the plan, a finding, or
-your own question). A rejection's or an approval's text, a reply that asks for a change or mixes a question with a
-change, and an answer to a job's questions that also asks something follow the rules below as before (after a plan's
+your own question). A reply that comes with files (its `inputs` aren't empty) isn't one that only asks a question: it
+follows the rules below. A rejection's or an approval's text, a reply that asks for a change or mixes a question with
+a change, and an answer to a job's questions that also asks something follow the rules below as before (after a plan's
 questions, `start_job plan`, which resumes its session). Keep the gate: when the task's newest `question` message
 names a job (`approves_job_id`), every `ask_user` of this rule names that same job as `approve_job`, so `/approve` and
 `/reject` still answer it; otherwise it names none.

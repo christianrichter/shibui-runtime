@@ -259,6 +259,54 @@ def test_s3_keys() -> None:
             c.artifact_key(task, job_id, bad)
 
 
+def input_file(**overrides: object) -> dict:
+    return {'name': 'run.log', 'key': 'inputs/t/m/run.log', 'sha256': 'a' * 64, 'bytes': 3} | overrides
+
+
+@pytest.mark.parametrize(
+    'name',
+    ['CLAUDE.md', 'claude.local.md', 'agents.md', 'Agents.MD', '.claude', '-x', 'a' * 101, 'a\n', 'a b', 'a/b', ''],
+)
+def test_an_input_file_refuses_each_bad_name(name: str) -> None:
+    """inputs R9 (R4's pattern, D10's names)."""
+    with pytest.raises(ValidationError):
+        c.InputFile.model_validate(input_file(name=name))
+    with pytest.raises(ValueError, match='name'):
+        c.input_key(uuid4(), uuid4(), name)
+
+
+@pytest.mark.parametrize('name', ['a' * 100, 'a.B-c_1', '_x', '9.png', 'CLAUDE.md.txt'])
+def test_an_input_file_takes_a_good_name(name: str) -> None:
+    """inputs R9 (R4's pattern)."""
+    assert c.InputFile.model_validate(input_file(name=name)).name == name
+
+
+@pytest.mark.parametrize(
+    'field', [{'sha256': 'A' * 64}, {'sha256': 'a' * 63}, {'bytes': -1}, {'bytes': 20 * 2**20 + 1}]
+)
+def test_an_input_files_sha256_and_bytes(field: dict) -> None:
+    """inputs R9."""
+    with pytest.raises(ValidationError):
+        c.InputFile.model_validate(input_file(**field))
+    for size in (0, 20 * 2**20):
+        assert c.InputFile.model_validate(input_file(bytes=size)).bytes == size
+
+
+def test_input_key() -> None:
+    """inputs R6, R9."""
+    task, message = uuid4(), uuid4()
+    assert c.input_key(task, message, 'run.log') == f'inputs/{task}/{message}/run.log'
+
+
+def test_a_spec_without_inputs_keeps_version_1() -> None:
+    """inputs R9 (contracts R9)."""
+    spec = c.ClaudeJob.model_validate(job())
+    assert (spec.inputs, spec.version) == ((), 1)
+    attached = c.ClaudeJob.model_validate(job(inputs=[input_file()]))
+    assert c.ClaudeJob.model_validate_json(attached.model_dump_json()) == attached
+    assert attached.inputs[0].name == 'run.log'
+
+
 @pytest.mark.parametrize(
     'name',
     [

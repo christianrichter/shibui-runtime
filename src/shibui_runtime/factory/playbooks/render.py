@@ -2,8 +2,9 @@
 
 The context is the task, its messages and its earlier jobs as the store holds them (R7); the decision adds the
 template's `params`, a fork's `source_job` and the router's `notes`, which reach the prompt only in the section code
-appends (D2, R8). Every job of a repo gets the repo's MCP servers in its tools (D43). A rendering error is the
-decision's verdict (orchestrator R33's `render`).
+appends (D2, R8). Every job of a repo gets the repo's MCP servers in its tools (D43), and every job the inputs of the
+messages its render takes (inputs R10), which no prompt names. A rendering error is the decision's verdict
+(orchestrator R33's `render`).
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ from shibui_runtime.factory.repos import REPO_MCP_SERVERS
 from shibui_runtime.factory.repos import WORK_ROOT
 from shibui_runtime.factory.repos import ForgeError
 from shibui_runtime.factory.repos import forge
+from shibui_runtime.factory.store.base import InputRow
 from shibui_runtime.factory.store.base import JobRow
 from shibui_runtime.factory.store.base import MessageRow
 from shibui_runtime.factory.store.base import TaskRow
@@ -73,6 +75,14 @@ def project_dir(repo: str) -> str:
 def visible_messages(messages: Sequence[MessageRow]) -> list[MessageRow]:
     """The messages a job sees: a refused one changed nothing (orchestrator R6a), so it isn't the task's (D16)."""
     return [m for m in messages if not m.refused]
+
+
+def spec_inputs(messages: Sequence[MessageRow], inputs: Sequence[InputRow]) -> list[dict[str, Any]]:
+    """inputs R10, D6: the inputs of the messages a job sees (`messages` oldest first, the refused left out), by
+    message, oldest first, then by name."""
+    place = {m.id: i for i, m in enumerate(visible_messages(messages))}
+    kept = sorted((row for row in inputs if row.message_id in place), key=lambda row: (place[row.message_id], row.name))
+    return [{'name': row.name, 'key': row.key, 'sha256': row.sha256, 'bytes': row.bytes} for row in kept]
 
 
 def task_spec(task: TaskRow, messages: Sequence[MessageRow]) -> str | None:
@@ -254,9 +264,10 @@ def render_job(
     params: Mapping[str, Any] | None = None,
     source_job: UUID | None = None,
     notes: str | None = None,
+    inputs: Sequence[InputRow] = (),
 ) -> RenderedJob:
     """R7 to R9: the job spec of a new job of `template_name`, `attempt` 1. `jobs` are the task's jobs so far, oldest
-    first; `messages` its messages, oldest first. Raises RenderError."""
+    first; `messages` its messages, oldest first; `inputs` the task's (inputs R10). Raises RenderError."""
     template = playbook.templates.get(template_name)
     if template is None:
         raise RenderError(f'playbook {playbook.name} has no template {template_name!r}')
@@ -327,6 +338,7 @@ def render_job(
                 'session': session,
                 'prompt': with_notes(prompt, notes),
                 'created_at': created_at,
+                'inputs': spec_inputs(messages, inputs),
             }
         )
     except ValidationError as e:

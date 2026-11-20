@@ -338,9 +338,9 @@ Christian's, Nov 15 2026 (GAM-289):
   creates the namespace `factory` when it is missing, then creates or replaces in it, with the context `K8S_CONTEXT`
   (default `microk8s`):
   - `factory-env-docker`, from `.env.docker` with `.env.x500`'s variables in place of its own (D14, D15), a key per
-    variable, for the workers' `envFrom`. `.env.x500` (ignored by git's `.env*`, mode 600) holds exactly
-    `FACTORY_S3_BUCKET`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`; a missing file, another variable in it, or one
-    of the three missing is refused;
+    variable, for the workers' `envFrom`, and three of its keys for `api` ([inputs](inputs.md) R2). `.env.x500`
+    (ignored by git's `.env*`, mode 600) holds exactly `FACTORY_S3_BUCKET`, `AWS_ACCESS_KEY_ID` and
+    `AWS_SECRET_ACCESS_KEY`; a missing file, another variable in it, or one of the three missing is refused;
   - `factory-env-docker-file`, from the same merged content, as one file under one key, for the orchestrator's mount
     ([orchestrator](orchestrator.md) R40 reads a file);
   - `factory-env-linear`, from `.env.linear`, a key per variable;
@@ -394,14 +394,14 @@ Christian's, Nov 15 2026 (GAM-289):
   |---|---|
   | `rabbitmq` | `factory-env`: `FACTORY_RABBITMQ_PASSWORD` (also the Erlang cookie, [contracts](contracts.md) R5a) |
   | `postgres` | `factory-env`: `FACTORY_POSTGRES_PASSWORD` |
-  | `api` | `factory-env`: all three |
+  | `api` | `factory-env`: all three; `factory-env-docker`: `FACTORY_S3_BUCKET`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` ([inputs](inputs.md) R2) |
   | `orchestrator` | `factory-env`: the broker's and Postgres's passwords; `factory-env-docker-file`, mounted |
   | `linear` | `factory-env`: Postgres's password and the API's token; `factory-env-linear` |
   | `starter` | `factory-env`: the broker's password |
   | a worker | `factory-env-docker` only |
 
   A pod takes `factory-env`'s variables by key (`secretKeyRef`), only those named; a worker takes all of
-  `factory-env-docker` (`envFrom`), and `linear` all of `factory-env-linear`. A URL that holds a password is built in
+  `factory-env-docker` (`envFrom`), `api` only its three keys by key, and `linear` all of `factory-env-linear`. A URL that holds a password is built in
   the pod's environment from the Secret's variable (`amqp://admin:$(FACTORY_RABBITMQ_PASSWORD)@rabbitmq/`), so no
   Secret holds a URL. k8s expands `$(X)` only from a
   variable defined earlier in the same container (in its `env` above, or by its `envFrom`), and leaves any other

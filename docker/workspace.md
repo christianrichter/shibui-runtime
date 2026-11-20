@@ -11,10 +11,12 @@ its MCP servers, when it has them. What holds for every job of the factory:
   memory). The container and everything in it are gone when the job ends; only what is pushed, and the job's result,
   stay.
 - **Scratch files under `local_state/`.** The host's `local_state/` and `.local/` aren't here, and nothing written
-  outside the repo is kept. The worker creates an empty `local_state/` in the clone, which the repo's `.gitignore`
-  ignores: a job that writes scratch files (a script, a draft) puts them there, never under `/tmp`. The permission mode
-  `acceptEdits` covers only the checkout, so Read and Write can't reach `/tmp`: Bash can write there, but Read and Write
-  then can't. What another session needs goes into the result.
+  outside the repo is kept. The worker creates `local_state/` in the clone, empty but for the task's inputs, which the
+  repo's `.gitignore` ignores. When `local_state/manifest.json` exists, the worker wrote it for this job: it lists the
+  files attached to the task, which are in `local_state/inputs/`. A resumed session reads it again, since a reply can
+  add files. A job that writes scratch files (a script, a draft) puts them in `local_state/`, never under `/tmp`. The
+  permission mode `acceptEdits` covers only the checkout, so Read and Write can't reach `/tmp`: Bash can write there,
+  but Read and Write then can't. What another session needs goes into the result.
 - **A long text goes by file.** Claude Code refuses a Bash command it can't parse, and a long text inside a command (an
   MR's description, a note) fails that check: write it with the Write tool to a file under `local_state/`, and pass
   that file to the command.

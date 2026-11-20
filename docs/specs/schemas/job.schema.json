@@ -1,5 +1,42 @@
 {
   "$defs": {
+    "InputFile": {
+      "description": "A file attached to the job's task (inputs R9), which the worker downloads before Claude Code starts (inputs\nR13).",
+      "properties": {
+        "bytes": {
+          "description": "Its size in bytes.",
+          "maximum": 20971520,
+          "minimum": 0,
+          "title": "Bytes",
+          "type": "integer"
+        },
+        "key": {
+          "description": "Its S3 key (`input_key`).",
+          "title": "Key",
+          "type": "string"
+        },
+        "name": {
+          "description": "Its file name: the worker puts it at `local_state/inputs/<name>`.",
+          "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$",
+          "title": "Name",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "The SHA-256 of its bytes, which the API computed.",
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "key",
+        "sha256",
+        "bytes"
+      ],
+      "title": "InputFile",
+      "type": "object"
+    },
     "Limits": {
       "properties": {
         "max_budget_usd": {
@@ -177,6 +214,15 @@
       "default": null,
       "description": "Passed as --effort; the image default if empty.",
       "title": "Effort"
+    },
+    "inputs": {
+      "default": [],
+      "description": "The files attached to the task's messages the job sees (inputs R10), which the worker downloads into `local_state/inputs/` and lists in `local_state/manifest.json` (inputs R13, R14).",
+      "items": {
+        "$ref": "#/$defs/InputFile"
+      },
+      "title": "Inputs",
+      "type": "array"
     },
     "job_id": {
       "format": "uuid",

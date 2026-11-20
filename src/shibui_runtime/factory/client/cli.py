@@ -2,9 +2,9 @@
 
     srt tasks [--state <state>]... [--limit <n>]
     srt show <id>
-    srt submit [<repo> <prompt>] [--playbook <name>] [--template <file>] [--ref <ref>] [--follow]
+    srt submit [<repo> <prompt>] [--playbook <name>] [--template <file>] [--ref <ref>] [--attach <file>]... [--follow]
     srt follow <id> [--forever]
-    srt reply <id> <text> [--follow]          (`-` reads the text from stdin)
+    srt reply <id> <text> [--attach <file>]... [--follow]          (`-` reads the text from stdin)
     srt approve <id> [<text>] | srt reject <id> [<text>] | srt cancel <id> [<reason>]
     srt queues
     srt session pull <session id> <repo> [--bucket <bucket>] [--profile <profile>] [--region <region>]
@@ -74,6 +74,7 @@ REPLY_WAIT_S = 180.0  # R2 (M3): `reply --follow` waits up to 180 s for its mess
 TEMPLATE_PLAYBOOK = 'job'  # clients D10: `--template` means the playbook that runs a task's job template
 AWS_PROFILE = 'richter'  # clients D2: the host's profile, not the workers' identity
 WORK_ROOT = '/home/richter/work/shibui'
+ATTACH_HELP = "a file for the task's jobs, in local_state/inputs/ under its base name; repeatable (inputs R16)"
 
 
 class UsageError(Exception):
@@ -161,10 +162,24 @@ class Cli:
             request['ref'] = args.ref
         return request
 
+    @staticmethod
+    def attachments(args: argparse.Namespace) -> list[tuple[str, bytes]]:
+        """inputs R16: each `--attach` file read, named by its base name; one that can't be read is a usage error,
+        before any request."""
+        files = []
+        for given in args.attach:
+            path = Path(given)
+            try:
+                files.append((path.name, path.read_bytes()))
+            except OSError as e:
+                raise UsageError(f'--attach {given}: {e.strerror or e}') from e
+        return files
+
     async def submit(self, args: argparse.Namespace) -> int:
         if args.repo is not None and args.prompt is None:
             raise UsageError('srt submit <repo> <prompt>: the prompt is missing')
-        task_id = await self.api.submit(self.request(args))
+        files = self.attachments(args)
+        task_id = await self.api.submit(self.request(args), files=files)
         self.say(str(task_id))
         if not args.follow:
             return EXIT_OK
@@ -178,9 +193,10 @@ class Cli:
         )
 
     async def reply(self, args: argparse.Namespace) -> int:
+        files = self.attachments(args)  # inputs R16: before the prefix's lookup
         task_id = await self.api.resolve(args.id)
         text = self.stdin.read() if args.text == '-' else args.text
-        message_id = await self.api.reply(task_id, text)
+        message_id = await self.api.reply(task_id, text, files=files)
         self.say(f'reply {message_id}')
         if not args.follow:
             return EXIT_OK
@@ -324,6 +340,7 @@ def parser() -> argparse.ArgumentParser:
     submit.add_argument('--playbook', help="the task's playbook; without it, the API's default")
     submit.add_argument('--template', help='a JSON file with template fields: a task of the job playbook')
     submit.add_argument('--ref')
+    submit.add_argument('--attach', action='append', default=[], metavar='file', help=ATTACH_HELP)
     submit.add_argument('--follow', action='store_true')
 
     follow_ = sub.add_parser('follow', help="a task's stream, until it leaves running")
@@ -333,6 +350,7 @@ def parser() -> argparse.ArgumentParser:
     reply = sub.add_parser('reply', help='reply to a task (- reads stdin)')
     reply.add_argument('id')
     reply.add_argument('text')
+    reply.add_argument('--attach', action='append', default=[], metavar='file', help=ATTACH_HELP)
     reply.add_argument('--follow', action='store_true')
 
     for name in ('approve', 'reject'):

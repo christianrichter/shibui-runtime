@@ -107,9 +107,9 @@ can't express: how messages move, when they are acknowledged, how they may chang
   So the stamp proves that the sender holds the admin password, which no job does (R5a): the API and the starter hold
   it too, and of those only the orchestrator publishes a status.
 - **R5** S3: the bucket named by `FACTORY_S3_BUCKET` (eu-central-1). The keys are `sessions/<session id>.jsonl`,
-  `sessions/<session id>/…` and `artifacts/<task id>/<job id>/<name>`, built by `session_key`, `session_dir_prefix` and
-  `artifact_key`. `project_dir_name` gives the directory under `~/.claude/projects/` that a session started in a
-  working directory belongs to.
+  `sessions/<session id>/…`, `artifacts/<task id>/<job id>/<name>` and `inputs/<task id>/<message id>/<name>`, built by
+  `session_key`, `session_dir_prefix`, `artifact_key` and `input_key` ([inputs](inputs.md) R6). `project_dir_name`
+  gives the directory under `~/.claude/projects/` that a session started in a working directory belongs to.
 - **R5a** The broker's accounts. `admin` is for the API, the orchestrator and the starter; its password comes from
   `docker/.env` ([RUNTIME.md](../RUNTIME.md)), through the Secret made from it ([k8s](k8s.md) R9), and never from
   `.env.docker`, which every job gets. It is the Erlang cookie too: RabbitMQ's distribution port answers every pod, and

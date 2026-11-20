@@ -217,7 +217,8 @@ def test_the_image_holds_the_playbooks_and_the_workspace_file() -> None:
         'proposal',
     ):
         assert point in flat, point
-    assert 'The worker creates an empty `local_state/` in the clone' in flat  # R9, D24
+    # R9, D24; inputs R15
+    assert "The worker creates `local_state/` in the clone, empty but for the task's inputs" in flat
     # R31, R33: "this file" is the image's part, which the context repos' line follows
     clause = "no other repo of the workspace is there but the context repos named right after this file's own part"
     assert f'{clause}, when the job has any.' in flat

@@ -1040,6 +1040,7 @@ async def test_context_json_records_the_run(tmp_path: Path) -> None:
         'worker': 'factory-worker-test',
         'credentials': True,
         'context': {},
+        'inputs': [],  # inputs R14
     }
 
 

@@ -66,6 +66,7 @@ from shibui_runtime.factory.router.input import stint_jobs
 from shibui_runtime.factory.router.input import with_broken
 from shibui_runtime.factory.store import DecisionRow
 from shibui_runtime.factory.store import Effect
+from shibui_runtime.factory.store import InputRow
 from shibui_runtime.factory.store import JobRow
 from shibui_runtime.factory.store import MessageRow
 from shibui_runtime.factory.store import ReceivedRow
@@ -479,24 +480,33 @@ class Orchestrator:
             if prompt_message is not None:
                 await tx.update_message(prompt_message.id, refused=True)  # R6a
             return 'refused'
-        job = await self._first_job(tx, fx, task, messages)
+        job = await self._first_job(tx, fx, task, messages, await tx.inputs_of_task(task.id))
         if job is not None and prompt_message is not None:
             await tx.update_message(prompt_message.id, job_id=job.id)
         return 'applied'
 
-    async def _first_job(self, tx: Tx, fx: Effects, task: TaskRow, messages: list[MessageRow]) -> JobRow | None:
+    async def _first_job(
+        self, tx: Tx, fx: Effects, task: TaskRow, messages: list[MessageRow], inputs: list[InputRow]
+    ) -> JobRow | None:
         """R7: the first template of the task's playbook (playbooks R7 to R9; R4 for a `task_template` playbook); a
         job that doesn't render or validate puts the task into waiting with R7's question.
 
         It renders from the task's prompt alone (D29): the cancels the API stored before `task_created` was taken are
-        the task's only other messages then, and they aren't the task's text."""
+        the task's only other messages then, and they aren't the task's text; so its inputs are its prompt's (inputs
+        R10)."""
         playbook = self.playbooks.get(task.playbook)
         prompt_only = [m for m in messages if m.kind == 'prompt']
         try:
             if playbook is None:
                 raise RenderError(f'playbook {task.playbook} is not loaded')
             rendered = render_job(
-                playbook, playbook.front.first, task=task, messages=prompt_only, jobs=[], created_at=self.now()
+                playbook,
+                playbook.front.first,
+                task=task,
+                messages=prompt_only,
+                jobs=[],
+                created_at=self.now(),
+                inputs=inputs,
             )
         except RenderError as e:
             await self._ask(tx, fx, task, first_job_question(task.playbook, str(e)))
@@ -771,6 +781,7 @@ class Orchestrator:
             jobs = await tx.jobs_of_task(task_id)
             messages = await tx.messages_of_task(task_id)
             decisions = await tx.decisions_of_task(task_id)
+            inputs = await tx.inputs_of_task(task_id)  # inputs R10, R11
         if not self._still_due(task, jobs):
             log.info('task %s: no decision is due any more', short(task_id))
             return
@@ -782,9 +793,16 @@ class Orchestrator:
         assert trigger is not None  # R30: marked with the decision due
         mr = mr_verdict(playbook, jobs, self.linear_keys, task.linear_issue)  # R36: the task's own issue, linear R42
         full = build_input(
-            playbook, task=task, jobs=jobs, messages=messages, decisions=decisions, trigger=trigger, mr_guard=mr
+            playbook,
+            task=task,
+            jobs=jobs,
+            messages=messages,
+            decisions=decisions,
+            trigger=trigger,
+            mr_guard=mr,
+            inputs=inputs,
         )
-        guards = self._guards(playbook, task, jobs, messages, mr, task.cost_usd)
+        guards = self._guards(playbook, task, jobs, messages, inputs, mr, task.cost_usd)
         first = await make_attempt(full, self.call, MODEL, guards)
         if first.verdict.ok:
             await self._carry_out(task_id, playbook, trigger, first, 1, started)
@@ -792,7 +810,7 @@ class Orchestrator:
         await self._record_broken(task_id, playbook, trigger, first)  # R26: in a transaction of its own
         spent = task.cost_usd + (first.result.cost_usd or 0.0)
         second_full = with_broken(full, first.result.output, first.result.failure, first.verdict.text)
-        guards = self._guards(playbook, task, jobs, messages, mr, spent)
+        guards = self._guards(playbook, task, jobs, messages, inputs, mr, spent)
         second = await make_attempt(second_full, self.call, MODEL, guards)
         if second.verdict.ok:
             await self._carry_out(task_id, playbook, trigger, second, 2, started)
@@ -805,12 +823,13 @@ class Orchestrator:
         task: TaskRow,
         jobs: list[JobRow],
         messages: list[MessageRow],
+        inputs: list[InputRow],
         mr: Mapping[str, Any] | None,
         spent: float,
     ) -> list[Check]:
         """R33's guards 2 to 6, in order, for `make_attempt`. `spent` is the task's cost before the call, which the
         call's own adds to: guard 3 counts the stint's jobs and cost (R41), and a job renders with every job of the
-        task and its budget from that cost (R33's `render`, R37)."""
+        task, the task's inputs (inputs R10) and its budget from that cost (R33's `render`, R37)."""
         facts = [JobFact.of(j) for j in jobs]
         stint = stint_jobs(jobs, task.stint_started_at)
 
@@ -828,6 +847,7 @@ class Orchestrator:
                     params=decision.params,
                     source_job=decision.source_job,
                     notes=decision.notes,
+                    inputs=inputs,
                 )
             except RenderError as e:
                 return Verdict('render', str(e))

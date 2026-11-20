@@ -8,10 +8,12 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
+from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.playbooks import Playbook
 from shibui_runtime.factory.playbooks import render_job
 from shibui_runtime.factory.router.input import build_input
 from shibui_runtime.factory.router.input import prompt
+from shibui_runtime.factory.store import InputRow
 from shibui_runtime.factory.store import JobRow
 from shibui_runtime.factory.store import MessageRow
 from shibui_runtime.factory.store import TaskRow
@@ -43,12 +45,14 @@ MR_CASES = {
 
 class Story:
     """A task, its messages and its jobs, oldest first, every ID from a counter and every time from a clock, so that a
-    prompt renders the same each time; `render` renders a template for the task's next job."""
+    prompt renders the same each time; `render` renders a template for the task's next job. With `attached`, every
+    message comes with a file (inputs R10), whose IDs and times take nothing from the counter or the clock."""
 
-    def __init__(self, book: Playbook, repo: str, **task_fields: Any) -> None:
+    def __init__(self, book: Playbook, repo: str, *, attached: bool = False, **task_fields: Any) -> None:
         self.book = book
         self.clock = Clock()
         self.count = 0
+        self.attached = attached
         fields: dict[str, Any] = {'id': TASK_ID, 'repo': repo, 'playbook': book.name, 'template': None}
         if book.name == 'software-change':
             fields['spec'] = SPEC
@@ -56,6 +60,7 @@ class Story:
         self.task: TaskRow = task_row(self.clock(), **fields)
         self.messages: list[MessageRow] = []
         self.jobs: list[JobRow] = []
+        self.inputs: list[InputRow] = []
         self.say('prompt', PROMPT)
 
     def next_id(self) -> UUID:
@@ -65,6 +70,14 @@ class Story:
     def say(self, kind: str, text: str, **fields: Any) -> MessageRow:
         message = message_row(self.task.id, self.clock(), id=self.next_id(), kind=kind, text=text, **fields)
         self.messages.append(message)
+        if self.attached:
+            name = f'file-{len(self.messages)}.png'
+            key = c.input_key(self.task.id, message.id, name)
+            row = InputRow(
+                task_id=self.task.id, message_id=message.id, name=name, key=key, sha256='0' * 64, bytes=7,
+                created_at=message.created_at,
+            )  # fmt: skip
+            self.inputs.append(row)
         return message
 
     def add(
@@ -113,15 +126,20 @@ class Story:
             job_id=self.next_id(),
             params=params,
             source_job=source_job,
+            inputs=self.inputs,
         )
+        assert [i.name for i in job.spec.inputs] == [i.name for i in self.inputs if not self._refused(i.message_id)]
         return job.spec.prompt or ''
 
+    def _refused(self, message_id: UUID) -> bool:
+        return next(m for m in self.messages if m.id == message_id).refused
 
-def _software_change(book: Playbook, repo: str, task_fields: dict[str, Any]) -> dict[str, str]:
+
+def _software_change(book: Playbook, repo: str, task_fields: dict[str, Any], attached: bool) -> dict[str, str]:
     cases: dict[str, str] = {}
 
     def story() -> Story:
-        return Story(book, repo, **task_fields)
+        return Story(book, repo, attached=attached, **task_fields)
 
     s = story()
     cases['shape-new'] = s.render('shape')
@@ -191,26 +209,28 @@ def _software_change(book: Playbook, repo: str, task_fields: dict[str, Any]) -> 
     return cases
 
 
-def prompt_cases(books: dict[str, Playbook], repo: str, **task_fields: Any) -> dict[str, str]:
-    """Every case's prompt for a task of `repo`, keyed `<playbook>/<case>`; `task_fields` change the task."""
-    cases = {
-        f'software-change/{k}': v for k, v in _software_change(books['software-change'], repo, task_fields).items()
-    }
+def prompt_cases(
+    books: dict[str, Playbook], repo: str, *, attached: bool = False, **task_fields: Any
+) -> dict[str, str]:
+    """Every case's prompt for a task of `repo`, keyed `<playbook>/<case>`; `task_fields` change the task; with
+    `attached`, every message comes with a file (inputs R10)."""
+    software_change = _software_change(books['software-change'], repo, task_fields, attached)
+    cases = {f'software-change/{k}': v for k, v in software_change.items()}
 
-    s = Story(books['question'], repo, **task_fields)
+    s = Story(books['question'], repo, attached=attached, **task_fields)
     cases['question/answer-new'] = s.render('answer')
     s.add('answer', result={'answer': 'It starts workers.'})
     s.say('reply', 'And the orchestrator?')
     cases['question/answer-resumed'] = s.render('answer')
 
-    s = Story(books['test-flow'], repo, **task_fields)
+    s = Story(books['test-flow'], repo, attached=attached, **task_fields)
     cases['test-flow/count'] = s.render('count')
     count = s.add('count', result={'files': 3, 'names': ['README.md', 'api.md', 'clients.md']})
     s.say('question', 'Approve the count?', source='factory', approves_job_id=count.id)
     s.say('approval', 'Yes.', approved=True, approves_job_id=count.id)
     cases['test-flow/confirm'] = s.render('confirm')
 
-    s = Story(books['test-guards'], repo, **task_fields)
+    s = Story(books['test-guards'], repo, attached=attached, **task_fields)
     cases['test-guards/step'] = s.render('step')
     s.add('step', result={'done': True})
     cases['test-guards/mr'] = s.render('mr', params={'title': 'Fix the title check'})

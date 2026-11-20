@@ -1,5 +1,6 @@
 """One job, from the message to the exit code (worker R5 to R22), and from M3 its task's cancel (R30), the workspace
-file (R31), a job without credentials (R32), its context repos (R33) and its MCP servers' line (R34)."""
+file (R31), a job without credentials (R32), its context repos (R33) and its MCP servers' line (R34); the task's
+inputs and their manifest, the preparation's last step (inputs R13, R14)."""
 
 from __future__ import annotations
 
@@ -7,7 +8,9 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
 import shutil
+import stat
 import tempfile
 from collections.abc import Callable
 from collections.abc import Mapping
@@ -46,6 +49,7 @@ from shibui_runtime.factory.worker.outcome import Outcome
 from shibui_runtime.factory.worker.outcome import decide
 from shibui_runtime.factory.worker.process import Control
 from shibui_runtime.factory.worker.process import run_claude
+from shibui_runtime.factory.worker.repo import LOCAL_STATE
 from shibui_runtime.factory.worker.repo import WORKSPACE_FILE
 from shibui_runtime.factory.worker.repo import SetupError
 from shibui_runtime.factory.worker.repo import check_no_workspace_rules
@@ -71,6 +75,8 @@ STARTED_CONFIRM_S = 30.0  # R7
 FINAL_PUBLISH_S = 300.0  # R21
 
 ARTIFACTS = ('prompt.md', 'context.json', 'result.json', 'stderr.log', 'stream.jsonl')  # R20
+INPUTS_DIR = 'inputs'  # inputs R13: `local_state/inputs/<name>`
+MANIFEST = 'manifest.json'  # inputs R14: `local_state/manifest.json`
 
 EVENTS: TypeAdapter[Any] = TypeAdapter(c.Event)
 
@@ -152,6 +158,7 @@ class JobRun:
             'worker': config.worker_name,
             'credentials': job.tools.credentials,  # R32
             'context': {},  # R13, R33: each context repo's commit
+            'inputs': [i.name for i in job.inputs],  # inputs R14
         }
         self.events = EventSink(broker, job, self.redactor)  # D34
         self.parser = StreamParser(
@@ -174,7 +181,8 @@ class JobRun:
     # --- prepare: R9 to R13 ---
 
     async def prepare(self) -> Path | None:
-        """R9 to R13, R31 to R33. Returns the `--mcp-config` file, if the job names MCP servers."""
+        """R9 to R13, R31 to R33; inputs R13, R14 last. Returns the `--mcp-config` file, if the job names MCP
+        servers."""
         setup_env = job_env(self.env)  # D18; with both tokens, which git's helpers read (R9, D32)
         path, self.context['commit'] = await clone_repo(
             self.runner,
@@ -223,7 +231,50 @@ class JobRun:
                 # orchestrator R8a: `session_restore` means the transcript isn't there, which makes the next reply
                 # pass over the session; a passing S3 failure is the setup's
                 raise SetupError(f'restoring the session: {e}') from e
+        if self.job.inputs:
+            await self.fetch_inputs(path / LOCAL_STATE)
         return mcp_config
+
+    async def fetch_inputs(self, local_state: Path) -> None:
+        """inputs R13: `local_state` checked by `lstat`, since `make init` ran the repo's code after R9 made it; then
+        each input downloaded to `local_state/inputs/<name>`, its size and SHA-256 checked. inputs R14: then the
+        manifest, which replaces a file or a symlink at its path (a symlink removed, not followed). Each failure is the
+        setup's, naming the input; a cancel stops the downloads as it stops the preparation (R30)."""
+        try:
+            found = local_state.lstat()
+        except FileNotFoundError:
+            raise SetupError(f'`{LOCAL_STATE}` in the clone is gone after `make init` (inputs R13)') from None
+        if not stat.S_ISDIR(found.st_mode):
+            raise SetupError(f'`{LOCAL_STATE}` in the clone is not a directory after `make init` (inputs R13)')
+        inputs = local_state / INPUTS_DIR
+        if os.path.lexists(inputs):
+            raise SetupError(f'`{LOCAL_STATE}/{INPUTS_DIR}` is there already: the worker makes it (inputs R13)')
+        try:
+            inputs.mkdir()
+        except OSError as e:
+            raise SetupError(f'making `{LOCAL_STATE}/{INPUTS_DIR}`: {e}') from e
+        for item in self.job.inputs:
+            try:
+                await self.storage.download_input(item.key, inputs / item.name, item.bytes, item.sha256)
+            except StorageError as e:
+                raise SetupError(f'the input {item.name}: {e}') from e
+        manifest = local_state / MANIFEST
+        try:
+            there = manifest.lstat()
+        except FileNotFoundError:
+            there = None
+        if there is not None and stat.S_ISDIR(there.st_mode):
+            raise SetupError(f'`{LOCAL_STATE}/{MANIFEST}` is a directory: the worker writes the manifest (inputs R14)')
+        entries = [
+            {'name': i.name, 'path': f'{LOCAL_STATE}/{INPUTS_DIR}/{i.name}', 'bytes': i.bytes, 'sha256': i.sha256}
+            for i in self.job.inputs
+        ]
+        try:
+            if there is not None:
+                manifest.unlink()
+            manifest.write_text(json.dumps({'version': 1, 'inputs': entries}, indent=2) + '\n')
+        except OSError as e:
+            raise SetupError(f'writing `{LOCAL_STATE}/{MANIFEST}`: {e}') from e
 
     # --- run: R14 to R19 ---
 

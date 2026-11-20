@@ -1,5 +1,6 @@
 """The API's start (api R1, R2): the store's migrations, then (M3) the playbooks, then the broker, then it serves. M5:
-before all of them, the token's check (api R24): FACTORY_API_TOKEN set and at least 32 characters."""
+before all of them, the token's check (api R24): FACTORY_API_TOKEN set and at least 32 characters. inputs R2: the
+bucket and the workers' AWS credentials are required too, and the S3 client is made without any call to S3."""
 
 from __future__ import annotations
 
@@ -28,12 +29,17 @@ from shibui_runtime.factory.playbooks import PLAYBOOKS_DIR
 from shibui_runtime.factory.playbooks import Playbook
 from shibui_runtime.factory.playbooks import PlaybookError
 from shibui_runtime.factory.playbooks import load_playbooks
+from shibui_runtime.factory.storage import Storage
+from shibui_runtime.factory.storage import s3_client
 
 log = logging.getLogger(__name__)
 
 SHUTDOWN_S = 3
 TOKEN_VARIABLE = 'FACTORY_API_TOKEN'  # noqa: S105 (its name, R1, R24)
 MIN_TOKEN_LENGTH = 32  # R24
+# inputs R2: the bucket and the workers' credentials, which boto3 reads from the environment itself
+S3_VARIABLES = ('FACTORY_S3_BUCKET', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY')
+DEFAULT_REGION = 'eu-central-1'
 
 
 def now() -> datetime:
@@ -49,14 +55,17 @@ class Config:
     amqp_url: str = field(repr=False)
     management_url: str = field(repr=False)
     token: str = field(repr=False)  # R24 (M5)
+    bucket: str  # inputs R2
     port: int = 8000
     playbooks_dir: Path = PLAYBOOKS_DIR  # R2 (M3)
     default_playbook: str = DEFAULT_PLAYBOOK  # R4 (M3)
+    region: str = DEFAULT_REGION  # inputs R2: AWS_REGION
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> Config:
-        """R1; R24: a missing, empty or short FACTORY_API_TOKEN stops the start, named and never shown."""
-        names = ('DATABASE_URL', 'AMQP_URL', 'RABBITMQ_MANAGEMENT_URL', TOKEN_VARIABLE)
+        """R1; R24: a missing, empty or short FACTORY_API_TOKEN stops the start, named and never shown; inputs R2: so
+        does a missing bucket or AWS credential, each named."""
+        names = ('DATABASE_URL', 'AMQP_URL', 'RABBITMQ_MANAGEMENT_URL', TOKEN_VARIABLE, *S3_VARIABLES)
         missing = [name for name in names if not env.get(name)]
         if missing:
             raise SystemExit(f'missing configuration: {", ".join(missing)}')
@@ -67,9 +76,11 @@ class Config:
             amqp_url=env['AMQP_URL'],
             management_url=env['RABBITMQ_MANAGEMENT_URL'],
             token=env[TOKEN_VARIABLE],
+            bucket=env['FACTORY_S3_BUCKET'],
             port=int(env.get('FACTORY_API_PORT') or 8000),
             playbooks_dir=Path(env.get('FACTORY_PLAYBOOKS_DIR') or PLAYBOOKS_DIR),
             default_playbook=env.get('FACTORY_DEFAULT_PLAYBOOK') or DEFAULT_PLAYBOOK,
+            region=env.get('AWS_REGION') or DEFAULT_REGION,
         )
 
 
@@ -91,6 +102,7 @@ async def run(env: Mapping[str, str] | None = None) -> None:
     from shibui_runtime.factory.store.postgres import PgStore
 
     config = Config.from_env(os.environ if env is None else env)  # R24: before the store is reached
+    storage = Storage(s3_client(config.region), config.bucket)  # inputs R2: a client, no call to S3
     store = await PgStore.connect(config.database_url)  # store R4
     management = ManagementClient(config.management_url)
     try:
@@ -101,7 +113,7 @@ async def run(env: Mapping[str, str] | None = None) -> None:
         broker.on_restored = hub.restored
         outbox = Outbox(store, broker, now)
         app = create_app(
-            Deps(store, broker, hub, management, outbox, now, playbooks, config.default_playbook),
+            Deps(store, broker, hub, management, outbox, now, playbooks, config.default_playbook, storage=storage),
             token=config.token,
         )
         await server(app, config.port).serve()

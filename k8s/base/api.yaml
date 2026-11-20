@@ -2,7 +2,8 @@
 # two of it for a moment do no harm (D23); a rollout starts the new pod beside the old one and stops the old one once
 # the new one is ready (D28). Ready when its port listens, not on /health, which answers 503 while the broker or
 # Postgres is away (D24).
-# The passwords and the token come from the Secret factory-env by key, before the URLs that use them (R10).
+# The passwords and the token come from the Secret factory-env by key, before the URLs that use them (R10); the bucket
+# and the workers' AWS credentials from factory-env-docker by key, and nothing else of it (inputs R2, D3).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -58,6 +59,23 @@ spec:
               value: amqp://admin:$(FACTORY_RABBITMQ_PASSWORD)@rabbitmq/
             - name: RABBITMQ_MANAGEMENT_URL
               value: http://admin:$(FACTORY_RABBITMQ_PASSWORD)@rabbitmq:15672
+            - name: FACTORY_S3_BUCKET
+              valueFrom:
+                secretKeyRef:
+                  name: factory-env-docker
+                  key: FACTORY_S3_BUCKET
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: factory-env-docker
+                  key: AWS_ACCESS_KEY_ID
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: factory-env-docker
+                  key: AWS_SECRET_ACCESS_KEY
+            - name: AWS_REGION
+              value: eu-central-1
           readinessProbe:
             tcpSocket:
               port: 8000

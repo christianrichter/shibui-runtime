@@ -15,6 +15,8 @@ from uuid import uuid4
 
 import pytest
 
+from shibui_runtime.factory.store import InputNameTakenError
+from shibui_runtime.factory.store import InputRow
 from shibui_runtime.factory.store import MemoryStore
 from shibui_runtime.factory.store import Store
 from shibui_runtime.factory.store import Trigger
@@ -337,6 +339,28 @@ def test_migration_0009_drops_the_tasks_workspace() -> None:
     assert 'store.md R30' in header
     statements = [line for line in sql.splitlines() if line.strip() and not line.startswith('--')]
     assert statements == ['ALTER TABLE tasks DROP COLUMN workspace;']
+
+
+# --- A13: migration 0010's text (R31, inputs R8) ---
+
+
+def test_migration_0010_creates_the_inputs() -> None:
+    """store A13, R31 (inputs A2, R8)."""
+    from shibui_runtime.factory.store.base import InputRow
+
+    migration = package_migrations()[9]
+    assert migration.filename == '0010_inputs.sql'
+    sql = migration.sql
+    header = ' '.join(line for line in sql.splitlines() if line.startswith('--'))
+    assert 'store.md R31' in header
+    assert 'inputs R8' in header
+    tables = table_columns(sql)
+    assert list(tables) == ['inputs']
+    assert set(tables['inputs']) - {'PRIMARY'} == set(InputRow.model_fields)
+    assert re.search(r'task_id\s+uuid NOT NULL REFERENCES tasks \(id\)', sql)
+    assert re.search(r'message_id\s+uuid NOT NULL REFERENCES messages \(id\)', sql)
+    assert 'PRIMARY KEY (task_id, name)' in sql
+    assert not re.search(r'UPDATE |INSERT |DELETE |DROP |ALTER |BEGIN;|COMMIT', sql)
 
 
 async def test_migration_0008_on_the_rows_0007_left() -> None:
@@ -869,6 +893,72 @@ async def test_a_message_or_a_job_naming_a_job_that_does_not_exist_is_refused(st
         await tx.update_message(message.id, job_id=resumed.id)
     async with store.transaction() as tx:
         assert (await tx.get_message(message.id)).job_id == resumed.id  # type: ignore[union-attr]
+
+
+def input_row(task: UUID, message: UUID, name: str, at: datetime = T0, size: int = 3) -> InputRow:
+    return InputRow(
+        task_id=task, message_id=message, name=name, key=f'inputs/{task}/{message}/{name}', sha256='a' * 64,
+        bytes=size, created_at=at,
+    )  # fmt: skip
+
+
+async def add_message(store: Store, task: UUID, at: datetime = T0) -> UUID:
+    row = message_row(task, at, kind='reply')
+    async with store.transaction() as tx:
+        await tx.insert_message(row)
+    return row.id
+
+
+async def test_inputs_are_written_and_read_back(store: Store) -> None:
+    """inputs A2, R8."""
+    task, other = await add_task(store), await add_task(store)
+    first, second = await add_message(store, task), await add_message(store, task, later(1))
+    others = await add_message(store, other)
+    rows = [
+        input_row(task, second, 'b.png', later(2), size=0),
+        input_row(task, first, 'z.log', later(1), size=20 * 2**20),
+        input_row(task, first, 'a.pdf', later(1)),
+    ]
+    async with store.transaction() as tx:
+        for row in rows:
+            await tx.insert_input(row)
+        await tx.insert_input(input_row(other, others, 'a.pdf'))  # the same name in another task
+    async with store.transaction() as tx:
+        found = await tx.inputs_of_task(task)
+    assert found == [rows[2], rows[1], rows[0]]
+
+
+async def test_a_name_twice_in_a_task_is_refused(store: Store) -> None:
+    """inputs A2, R8, D5."""
+    task = await add_task(store)
+    message, again = await add_message(store, task), await add_message(store, task, later(1))
+    async with store.transaction() as tx:
+        await tx.insert_input(input_row(task, message, 'run.log'))
+
+    async def both(tx: Tx) -> None:
+        await tx.insert_input(input_row(task, again, 'other.log', later(1)))
+        await tx.insert_input(input_row(task, again, 'run.log', later(1)))
+
+    with pytest.raises(InputNameTakenError, match=r"'run\.log'"):
+        async with store.transaction() as tx:
+            await both(tx)
+    async with store.transaction() as tx:
+        assert [r.name for r in await tx.inputs_of_task(task)] == ['run.log']
+
+
+async def test_an_input_whose_task_or_message_does_not_exist_is_refused(store: Store) -> None:
+    """inputs A2, R8 (store R26)."""
+    import asyncpg
+
+    refused = (ValueError, asyncpg.ForeignKeyViolationError)
+    task = await add_task(store)
+    message = await add_message(store, task)
+    for row in (input_row(uuid4(), message, 'a.log'), input_row(task, uuid4(), 'a.log')):
+        with pytest.raises(refused):
+            async with store.transaction() as tx:
+                await tx.insert_input(row)
+    async with store.transaction() as tx:
+        assert await tx.inputs_of_task(task) == []
 
 
 async def test_the_memory_store_refuses_what_postgres_refuses() -> None:

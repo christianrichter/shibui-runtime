@@ -4,16 +4,22 @@ them from the store's rows (`api/app.py`)."""
 
 from __future__ import annotations
 
+import binascii
 from datetime import datetime
+from typing import Annotated
 from typing import Any
 from uuid import UUID
 
+from pydantic import AfterValidator
 from pydantic import BaseModel
+from pydantic import BeforeValidator
 from pydantic import ConfigDict
 from pydantic import Field
 
+from shibui_runtime.factory.contracts import MAX_INPUT_BYTES
 from shibui_runtime.factory.contracts import NAME_PATTERN
 from shibui_runtime.factory.contracts import REF_PATTERN
+from shibui_runtime.factory.contracts import InputName
 from shibui_runtime.factory.contracts import JobState
 from shibui_runtime.factory.contracts import Source
 from shibui_runtime.factory.contracts import TaskState
@@ -21,6 +27,41 @@ from shibui_runtime.factory.contracts import TaskState
 # R4: the fields of a job template (D3) beyond the repo, the ref and the prompt; only a `task_template` playbook takes
 # them
 TEMPLATE_FIELDS = ('result_schema', 'tools', 'model', 'effort', 'limits', 'pool')
+MAX_REQUEST_FILES = 20  # inputs D7: a request's files, at most 20 ...
+MAX_REQUEST_FILE_BYTES = 20 * 1024 * 1024  # ... and at most 20 MiB in all
+
+
+def _base64(value: Any) -> Any:
+    """inputs R1, R4: RFC 4648's base64, its standard alphabet, padded, and nothing else."""
+    if not isinstance(value, str):
+        raise ValueError('content is not a base64 string')
+    try:
+        return binascii.a2b_base64(value, strict_mode=True)
+    except ValueError as e:  # binascii.Error, or a character that isn't ASCII
+        raise ValueError(f'content is not base64 (RFC 4648, the standard alphabet, padded): {e}') from None
+
+
+class NewFile(BaseModel):
+    """inputs R1, R4: a file attached to a new task or a reply, its name and its bytes in base64."""
+
+    model_config = ConfigDict(extra='forbid')
+    name: InputName
+    content: Annotated[bytes, BeforeValidator(_base64), Field(max_length=MAX_INPUT_BYTES)]
+
+
+def _request_files(files: list[NewFile]) -> list[NewFile]:
+    """inputs R4: a request's files at most 20 MiB in all, and no name twice."""
+    if sum(len(f.content) for f in files) > MAX_REQUEST_FILE_BYTES:
+        raise ValueError('the files are above 20 MiB in all')
+    names = [f.name for f in files]
+    twice = next((name for i, name in enumerate(names) if name in names[:i]), None)
+    if twice is not None:
+        raise ValueError(f'the name {twice!r} is given twice')
+    return files
+
+
+# inputs R1, R4: a request's files, refused by the request's model, so before R25's lookup and R12's 404
+Files = Annotated[list[NewFile], Field(max_length=MAX_REQUEST_FILES), AfterValidator(_request_files)]
 
 
 class NewTask(BaseModel):
@@ -29,11 +70,12 @@ class NewTask(BaseModel):
     validates. Other fields are ignored, as in the contracts' models, so that a job spec of M1 serves as a template
     (D11). M4 (linear R40, D13): an optional Linear issue, for every playbook, stored on the task (R5's 422 for one
     that doesn't match). R25 (D19): an optional `request_id`, the new task's own ID, which makes the request
-    repeatable."""
+    repeatable. inputs R1: optional `files`, for every playbook, which are no field of a job template."""
 
     model_config = ConfigDict(extra='ignore')
 
     request_id: UUID | None = None
+    files: Files = []
     playbook: str | None = None
     source: Source = 'api'
     linear_issue: str | None = Field(default=None, pattern=r'^[A-Z][A-Z0-9]*-[0-9]+$')
@@ -53,12 +95,14 @@ class NewTask(BaseModel):
 
 
 class NewMessage(BaseModel):
-    """api R9: a reply; R25 (D19): `request_id`, the new message's own ID, as for the two below."""
+    """api R9: a reply; R25 (D19): `request_id`, the new message's own ID, as for the two below; inputs R1: optional
+    `files`, which the two below don't take."""
 
     model_config = ConfigDict(extra='forbid')
     text: str
     source: Source = 'api'
     request_id: UUID | None = None
+    files: Files = []
 
 
 class NewApproval(BaseModel):
@@ -143,9 +187,17 @@ class JobView(BaseModel):
     second_worker: str | None
 
 
+class InputView(BaseModel):
+    """inputs R7: a file attached to a message."""
+
+    name: str
+    bytes: int
+    sha256: str
+
+
 class MessageView(BaseModel):
     """api R8; M3: when the orchestrator took it (store R19) and the job it approves, or a question asks to
-    approve."""
+    approve; the files attached to it, by name (inputs R7)."""
 
     id: UUID
     kind: str
@@ -157,6 +209,7 @@ class MessageView(BaseModel):
     created_at: datetime
     taken_at: datetime | None
     approves_job_id: UUID | None
+    inputs: list[InputView] = []
 
 
 class DecisionView(BaseModel):
