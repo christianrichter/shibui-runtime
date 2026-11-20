@@ -249,7 +249,7 @@ class Cli:
             raise UsageError(str(e)) from e
 
     async def session_pull(self, args: argparse.Namespace) -> int:
-        """worker R26's: the transcript where `claude -r <id>` finds it on the host (clients D2). A failure is one line
+        """R2's: the transcript where `claude -r <id>` finds it on the host (clients D2). A failure is one line
         and R4's 9 (no transcript in the bucket) or 10 (S3 or AWS failed), D11: the bucket is checked first, so a 404
         after it means the session isn't there; a partial pull leaves its files and says so."""
         from botocore.exceptions import BotoCoreError

@@ -391,11 +391,11 @@ The orchestrator's code knows none of them.
   - fix's outcomes, the first that fits: `ask` (a finding sorted `ask`), `nothing_to_fix` (no finding sorted `fix`),
     `prose_only` (every finding sorted `fix` is `wording` or `precision`), `fixed` (otherwise). A fix without a review
     stays `fixed` with a commit and `nothing_to_fix` otherwise.
-  - The review loop's rule (R18): after a fix, `nothing_to_fix` or `prose_only` leads to `start_job report` (the round's
-    commit is the last; no review follows it), and `fixed` to `start_job review`. Code, test and contradiction (`docs`)
-    fixes keep the loop going, as before. The rule reads the fix's sorting, as `wording_only` did: a `code` finding
-    sorted `reject` or `leave` beside a fixed `precision` finding still ends the loop, since a `leave` alone never kept
-    it going (D22).
+  - The review loop's rule (R18): after a fix, a `commit` with `nothing_to_fix` leads to `start_job review` (its commit
+    is unreviewed work); otherwise `nothing_to_fix` or `prose_only` leads to `start_job report` (the round's commit is
+    the last; no review follows it), and `fixed` to `start_job review`. Code, test and contradiction (`docs`) fixes keep
+    the loop going, as before. The rule reads the fix's sorting, as `wording_only` did: a `code` finding sorted `reject`
+    or `leave` beside a fixed `precision` finding still ends the loop, since a `leave` alone never kept it going (D22).
   - No compatibility branch for `wording_only`: the review loop's rule reads a fix's outcome only in the decision right
     after that fix, so no task in flight is decided on an old value.
   - fix sorts a `precision` finding that holds as `fix` (Christian, Nov 10 2026: "a precision finding is real but
@@ -639,7 +639,7 @@ The orchestrator's code knows none of them.
 - **R2** `playbook.md`: YAML front matter between `---` lines, then the prose the router reads. The front matter:
   - `first`: the template a new task starts with;
   - `templates`: the templates the router may start;
-  - `limits`, each per stint ([orchestrator](orchestrator.md) R41, D42): `max_jobs` (a stint's jobs in all, retries
+  - `limits`, each per stint (D42; [orchestrator](orchestrator.md) R41): `max_jobs` (a stint's jobs in all, retries
     not counted), `max_cost_usd` (a stint's cost, the router's calls included), `per_template` (a template's jobs per
     stint; a template not named has no limit of its own);
   - `approvals`: a list of `{before: <template>, after: <template>}`: a job of `before` needs Christian's approval of
@@ -733,12 +733,12 @@ The orchestrator's code knows none of them.
 ### The playbooks of M3
 
 - **R11** `question` (D7): `first` and only template `answer`: `session: {resume: [answer]}`, `retry: fresh`,
-  read-only (`disallowed_tools` Edit, Write and NotebookEdit), the result `{"answer": string}` (clients D5's),
-  `user_field: answer`. Its prompt is the text of the task's newest `prompt` or `reply` message. The prose: after an
-  answer, `complete`; after a reply, `start_job answer`; after a failure, `fail` with its reason.
-- **R12** `job` (D7, R4): `task_template: true`; one template, `job`: `session: {resume: [job]}` (M2's orchestrator D3
-  and D10), `retry: none` (M2's lost job was final); its prompt as R4 says. The prose: after a finished job, `complete`;
-  after a failed or lost one, `fail` with its reason; after a reply, `start_job job`.
+  read-only (`disallowed_tools` Edit, Write and NotebookEdit), the result `{"answer": string}`, `user_field: answer`.
+  Its prompt is the text of the task's newest `prompt` or `reply` message. The prose: after an answer, `complete`;
+  after a reply, `start_job answer`; after a failure, `fail` with its reason.
+- **R12** `job` (D7, R4): `task_template: true`; one template, `job`: `session: {resume: [job]}`
+  ([orchestrator](orchestrator.md) D10), `retry: none` (a lost job is final); its prompt as R4 says. The prose: after
+  a finished job, `complete`; after a failed or lost one, `fail` with its reason; after a reply, `start_job job`.
 - **R13** `test-flow`, for the integration runs: `first: count`; templates `count` (read-only, `retry: fresh`: count
   the files in `docs/specs/` and return `{"files": integer, "names": [string]}`) and `confirm` (read-only, `retry:
   none`, `{"ok": boolean}`); `approvals: [{before: confirm, after: count}]`. The prose: start `count`; after it, ask for
@@ -784,9 +784,9 @@ matter's (D46).
     - implement and fix edit and run Bash, and their deny lists refuse a merge, an approval, a forced push and a push to
       master or main, on both forges (DESIGN.md "Guards": never a merge or an approval; a push to the default branch is
       a merge without review).
-    - review runs Bash, Read, Grep, Glob and the Skill tool (D10); its deny list refuses edits, commits, pushes, every
-      `gh` command, glab's MR writes (a note, an update, an approval, a merge) and its API, curl and wget: a reviewer
-      reads untrusted diffs, so it gets no API at all.
+    - review runs Bash, Read, Grep, Glob, Skill, Task and Agent (D10); its deny list refuses edits, commits, pushes,
+      every `gh` command, glab's MR writes (a note, an update, an approval, a merge) and its API, curl and wget: a
+      reviewer reads untrusted diffs, so it gets no API at all.
     - report reads, writes only under `local_state/`, and runs only its pipeline and posting commands, both forges'
       (D19, D30, D32).
   - A deny list holds against the commands it names, not against a job that has Bash and the tokens: a script in
@@ -866,10 +866,11 @@ matter's (D46).
     an approval rule of `playbook.approvals` names the template as its `after` (D23);
   - the MR guard's rule names a Linear issue other than the task's own ([linear](linear.md) R44);
   - the caps go by `task.left`, and every question asked at a limit sets `at_limit: true`
-    ([orchestrator](orchestrator.md) R34, R41, D42);
-  - the closing summary names the task's total cost, `task.cost_usd` ([linear](linear.md) R29, D42);
-  - after a fix, its `questions` ask the user, and its `outcome` decides: `ask` asks the user, `nothing_to_fix` and
-    `prose_only` start the report, and `fixed` a review (D21, D36).
+    (D42; [orchestrator](orchestrator.md) R34, R41);
+  - the closing summary names the task's total cost, `task.cost_usd` (D42; [linear](linear.md) R29);
+  - after a fix, its `questions` ask the user; then a fix whose `review` is empty, or that has a `commit` with the
+    `outcome` `nothing_to_fix`, gets a review (its commit is unreviewed work); then its `outcome` decides: `ask` asks
+    the user, `nothing_to_fix` and `prose_only` start the report, and `fixed` a review (D21, D36).
 
 ## Not in scope
 
@@ -963,8 +964,8 @@ Offline, in CI:
   template's `tools` as they are, of both; a template that already names the server, with its rule (a playbook built
   in a temporary directory) or without it (a task template), has each exactly once.
 
-Integration runs, in Compose, on the image, recorded at the time with their evidence; I1's and I2's
-records are in !73's description:
+Integration runs, on the image on x500's cluster, recorded at the time with their evidence. I1 and I2 ran on Compose,
+which [k8s](k8s.md) D30 removed; their records are in !73's description:
 
 - **I1** (O1, O2) The review template through the factory, on a test branch of runtime with two planted bugs in two
   commits (as [worker](worker.md) I6): two tasks of the `job` playbook whose job templates are software-change's

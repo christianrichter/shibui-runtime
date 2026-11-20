@@ -123,7 +123,7 @@ def test_the_first_tasks_prompt_holds_each_part() -> None:
 
 
 def test_the_follow_ups_prompt_with_the_spec_and_the_mrs() -> None:
-    """A4, R23 (D4): the request; that it follows task <8 hex>, the issue's newest, with a branch and an MR of its
+    """A4, R23 (D24): the request; that it follows task <8 hex>, the issue's newest, with a branch and an MR of its
     own; that task's state; the issue's title and description; the MRs of the issue's tasks; the newest spec."""
     tasks = [
         task(OLD, spec='the old spec', mrs=(MR_1,)),

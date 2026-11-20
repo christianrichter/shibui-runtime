@@ -1,4 +1,4 @@
-"""A task's job template (api D3, R4) and the job spec built from it (orchestrator D2, R7, R8).
+"""A task's job template (api D3, R4) and the job spec built from it (api R5, D3).
 
 The template is the fields of a `ClaudeJob` a client chooses, without the IDs, the attempt and the session. The API
 stores it with the task; the `job` playbook renders each of the task's jobs from it (playbooks R4).

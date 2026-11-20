@@ -67,7 +67,7 @@ tests/                       test_factory_*.py, the fakes and helpers
 playbooks/                   question, job, software-change, test-flow, test-guards (playbooks.md)
 docker/                      mcp-servers.json (worker D15), claude.json (the onboarding state), settings.json (worker
                              D16), workspace.md (above every job's repo, R31)
-k8s/                         k8s.md: the factory on x500's cluster, its Makefile
+k8s/                         the manifests (base/, x500/) and the Makefile (docs/specs/k8s.md)
 docs/                        DESIGN.md, OVERVIEW.md, specs/, RUNTIME.md ("Project Overview")
 Dockerfile, .dockerignore    The image
 Makefile, .gitlab-ci.yml     The commands (below) and CI

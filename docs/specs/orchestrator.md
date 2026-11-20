@@ -334,10 +334,12 @@ M3's decisions:
 
 - **R23** The StatefulSet `orchestrator` ([k8s](k8s.md) R3, D23): the runtime image with the entrypoint `python3 -m
   shibui_runtime.factory.orchestrator`, `DATABASE_URL` and `AMQP_URL`, with no ports. With D19, which changes
-  [api](api.md) D9 for the orchestrator: `tini --` first ([k8s](k8s.md) D18); the Secret `factory-env-docker-file`
-  mounted read-only at `/home/richter/work/shibui/runtime/.env.docker`, which `FACTORY_ENV_FILE` names (R40), and no
-  other of `.env.docker`'s variables; `FACTORY_LINEAR_KEYS=GAM`. `DATABASE_URL` carries Postgres's password
-  ([store](store.md) R23). k8s restarts it when it exits.
+  [api](api.md) D9 for the orchestrator: `tini --` first ([k8s](k8s.md) D18); the Secret `factory-env-docker-file`,
+  which holds the whole merged `.env.docker` ([k8s](k8s.md) R9), mounted read-only at
+  `/home/richter/work/shibui/runtime/.env.docker`, which `FACTORY_ENV_FILE` names; the orchestrator reads only
+  `CLAUDE_CODE_OAUTH_TOKEN` from it (R40), and none of `.env.docker`'s other variables is in its environment;
+  `FACTORY_LINEAR_KEYS=GAM`. `DATABASE_URL` carries Postgres's password ([store](store.md) R23). k8s restarts it when
+  it exits.
 
 ### M3: the router
 
@@ -494,7 +496,7 @@ M3's decisions:
   for every job, and [store](store.md) R30 drops the task's `workspace`.
 - **R40** The credential (D19): the orchestrator reads `FACTORY_ENV_FILE` (an env file, in which `.env.docker` is
   written: `NAME=value` lines, comments and blank lines, `envfile.parse_env`) for `CLAUDE_CODE_OAUTH_TOKEN`, required,
-  and for nothing else; it never logs it. The router's call gets it (R32), with `HOME` and `PATH` and nothing else.
+  and for nothing else; it never logs it. The router's call gets it, in R32's environment.
 
 ### The stints
 
@@ -628,8 +630,8 @@ Integration runs with Haiku, with `srt` ([clients](clients.md)):
   recalls the code word; the task is `done` again.
 - **I3** A cancel: a task cancelled while its job runs is `cancelled` at once; the job runs to its end and is
   `finished`; the task stays `cancelled`, and a reply gets 409.
-- **I4** A lost job: the worker's container killed (`docker kill`) during the run; after 5 × `heartbeat_s` the job is
-  `lost`, the task `failed`, and the stream shows the `JobStatus`.
+- **I4** A lost job: the worker's pod killed (`kubectl delete pod --force --grace-period=0`) during the run; after 5 ×
+  `heartbeat_s` the job is `lost`, the task `failed`, and the stream shows the `JobStatus`.
 - **I5** A restart: the orchestrator stopped during a job for longer than its lease, and started after the job ended,
   renews the lease (R1), takes the results waiting in `factory.results`, each once, and the job is `finished`, never
   `lost`.
@@ -660,14 +662,18 @@ M3's, on the image, with the test playbooks on Haiku ([playbooks](playbooks.md) 
   guard, a `complete` is refused twice, and the task waits; the router's input shows the violation.
 - **I14** Approvals: an `srt approve` while `count` runs gets 409; the router's question names the `count` job (R34's
   last line), and `confirm` starts only after an approval of that job.
-- **I15** A retry: `count`'s worker container killed (`docker kill`) during its run; after 5 heartbeats the job is
-  lost, attempt 2 starts in a new session and finishes, and the task goes on.
+- **I15** A retry: `count`'s worker pod killed (`kubectl delete pod --force --grace-period=0`) during its run; after 5
+  heartbeats the job is lost, attempt 2 starts in a new session and finishes, and the task goes on.
 - **I16** A cancel: a `job`-playbook task with M2's 40 × `sleep 15` template, cancelled while it runs; its worker stops
   within seconds, the job `failed` with `cancelled`, its session uploaded, the task `cancelled`. I16b: a task cancelled
-  while its job waits in the queue (the starter's three slots taken by other sleep jobs): when the job starts, the
-  repeated status stops it within seconds.
-- **I17** A crash in a decision: the orchestrator killed (`docker kill`) during the router's call after `count`;
-  restarted, it takes the decision due up, and one decision is applied.
+  while its job waits in the queue (every slot the starter has, 4 on x500 by [k8s](k8s.md) D17, taken by other sleep
+  jobs): when the job starts, the repeated status stops it within seconds.
+- **I17** A crash in a decision: the orchestrator's process, `tini`'s child, killed with SIGKILL inside its pod during
+  the router's call after `count`, with
+  `kubectl exec orchestrator-0 -- pkill -KILL -P 1 -f shibui_runtime.factory.orchestrator`; `tini` exits with it, and
+  k8s restarts the container in the same pod. Not a forced delete of the pod: it removes the pod's object at once,
+  while its container may still run, so the StatefulSet would start a new pod beside it, which [k8s](k8s.md) D23's
+  StatefulSet is there to prevent. Restarted, it takes the decision due up, and one decision is applied.
 - **I18** Replay: `srt replay` of I11's task with the image's playbooks gives the same actions; with `test-flow`'s prose
   changed in a worktree ("complete after count"), the decision after `count` differs.
 - **I19** Removed (Nov 18 2026) with the workspace pin (D20); the workspace file's run is [worker](worker.md) I9.

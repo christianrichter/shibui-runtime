@@ -8,8 +8,8 @@ orchestrator with the router, the guards and the playbooks; the Linear adapter; 
 ![The factory's components](factory-architecture.svg)
 
 The drawing's source is [factory-architecture.excalidraw](factory-architecture.excalidraw): open it on excalidraw.com
-(menu, Open), edit it, save it back here and export the SVG next to it. It shows the planned parts too: the web UI and
-Linear, which reaches the API through the `linear` service (M4).
+(menu, Open), edit it, save it back here and export the SVG next to it. It shows Linear, which reaches the API through
+the `linear` service (M4), and the web UI, the only part of it still planned.
 
 This document says why, and how the parts fit. What exactly each part does is in [specs/](specs/README.md), one per
 component; the messages' fields are code, `src/shibui_runtime/factory/contracts.py`.
@@ -147,11 +147,12 @@ AWS S3 (decided Nov 1 2026), in eu-central-1: one bucket per environment.
 - `artifacts/<task id>/<job id>/`: the rendered prompt, the context, the result, stderr and the event stream
   ([specs/worker.md](specs/worker.md) R20).
 - A transcript holds everything its session saw. The bucket blocks public access, is encrypted, and expires objects 90
-  days after they were written ([specs/worker.md](specs/worker.md) R27). Workers and the API get an IAM identity that
-  reaches this bucket only: the workers since M1, the API once a client without the host's AWS profile needs it. M5
-  moves the API, not the clients, which stay on tp2, so `srt session pull` keeps using the host's own AWS profile, and
-  the API has no S3 access (decided Nov 2 2026, [specs/api.md](specs/api.md) D5). x500 has a bucket and an IAM user
-  of its own, `shibui-factory-x500` and `shibui-factory-worker-x500` ([specs/k8s.md](specs/k8s.md) D14).
+  days after they were written ([RUNTIME.md](RUNTIME.md), "The S3 bucket and the workers' identity"). Workers and the
+  API get an IAM identity that reaches this bucket only: the workers since M1, the API once a client without the
+  host's AWS profile needs it. M5 moves the API, not the clients, which stay on tp2, so `srt session pull` keeps using
+  the host's own AWS profile, and the API has no S3 access (decided Nov 2 2026, [specs/api.md](specs/api.md) D5). x500
+  has a bucket and an IAM user of its own, `shibui-factory-x500` and `shibui-factory-worker-x500`
+  ([specs/k8s.md](specs/k8s.md) D14).
 - The test suite stays offline: S3 and RabbitMQ are mocked, and Postgres too, except for the store's and the Linear
   record's suites, which CI runs against a `postgres:16` service ([specs/store.md](specs/store.md) I2).
 

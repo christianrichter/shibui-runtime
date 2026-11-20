@@ -133,7 +133,7 @@ class SessionSpec(_Model):
     session_id: UUID | None = Field(
         default=None,
         description='The session this run writes to: required for new, equal to the source for resume, and for fork '
-        'the copy (only if Claude Code takes --session-id with --fork-session, an M1 check).',
+        'the copy.',
     )
     source_session_id: UUID | None = Field(default=None, description='The session to resume or fork.')
 
