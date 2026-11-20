@@ -474,8 +474,9 @@ The orchestrator's code knows none of them.
   - The rule: a `code` or `test` finding on code the previous round added or changed for the same concern isn't
     patched again. fix simplifies it (sorts it `fix`, removes or narrows the mechanism while the spec stays met, and
     says in `evidence` what it removed and which earlier finding it concerns), or sorts it `ask`, naming the simpler
-    alternative in `evidence` and in `questions`. `docs`, `precision` and `wording` findings are outside the rule: D36
-    ends a prose round, and a contradiction is still fixed.
+    alternative in `evidence` and in `questions`; a `test` finding whose surviving mutation changes behaviour only for
+    an input that can't occur is `leave` instead (D53). `docs`, `precision` and `wording` findings are outside the
+    rule: D36 ends a prose round, and a contradiction is still fixed.
   - No new disposition or outcome: `ask` already makes the router ask Christian (R18), before review's limit.
 - **D41** review looks for over-building, and fix removes it (Christian, Nov 11 2026: review checks for over-building
   and stops asking for hardening the spec doesn't require, and a test gap in code the spec doesn't require becomes
@@ -625,6 +626,21 @@ The orchestrator's code knows none of them.
   bullet per entry in the result's order, `` - `<file>`: <summary> (matches <matches>) ``; when empty, neither the
   heading nor a blank line. Failed and lost rounds are unchanged. The note gave only the count, so findings set aside
   on MR !151 were seen only in the task's record.
+- **D53** Under D40's rule, a `test` finding whose surviving mutation changes behaviour only for an input that can't
+  occur is `leave`, not `ask` (the rule Christian's, Nov 16 2026; its scope and the schema's description Christian's,
+  Nov 20 2026, GAM-297). An input can't occur when the playbook's rules, a guard, or every caller of the code excludes
+  it; `evidence` names what excludes it: the rule, the guard, or the caller and its line. Without that evidence, D40's
+  rule applies as before: fix simplifies the finding or sorts it `ask`. The sentences stand after D40's rule in fix's
+  "The previous round". Two fix jobs of one task stopped to ask about mutations that guard 4
+  ([orchestrator](orchestrator.md) R33) and the playbook's rules make unreachable (a plan approved, then rejected; a
+  failed or running plan newer than the approved one), since an unreachable case leaves nothing to simplify, and each
+  question cost a stop, a reply and another round.
+  - Only D40's `ask` is replaced; fix's sort, D22 and D37 stay. Outside D40's rule, a surviving mutation whose untested
+    behaviour the task's spec, a requirement or acceptance item of the repo's specs, or the MR's own change states
+    stays `fix`, with the test that kills it, even when its input can't occur: a behaviour a spec states keeps its
+    test.
+  - fix's schema describes `leave`'s `evidence` as "the follow-up, or what excludes the input". No disposition or
+    outcome is added, and review's step 4 (D37, D41) doesn't change.
 
 ## Requirements
 

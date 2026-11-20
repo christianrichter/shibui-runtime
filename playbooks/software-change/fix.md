@@ -34,7 +34,8 @@ mr_fields: [branch, mr_title, mr_description]
     and that has a finding outside `suppressed`; none otherwise. D35: the review's kind kept, raised to `docs` only;
     D36: a `precision` finding that holds is `fix`, and the outcome `prose_only`; D37: a surviving mutation's sort. D38:
     step 1's pointer to the workspace file's rule; D41: over-building sorted in the `fix` bullet. D40: the previous
-    round, the newest finished fix with a review, and the findings it sorted `fix`, shown with the churn rule. -#}
+    round, the newest finished fix with a review, and the findings it sorted `fix`, shown with the churn rule. D53:
+    a `test` finding of that rule whose input can't occur is `leave`. -#}
 {%- set ns = namespace(after=-1, review=none) -%}
 {%- for j in jobs -%}
 {%- if j.template in ['implement', 'fix'] and j.state == 'finished' -%}{%- set ns.after = loop.index0 -%}{%- endif -%}
@@ -120,6 +121,10 @@ A `code` or `test` finding of this review on code that round added or changed fo
 again. Either simplify: sort it `fix`, remove or narrow the mechanism while the spec stays met, and say in `evidence`
 what you removed and which finding above it concerns. Or sort it `ask`, and name the simpler alternative in `evidence`
 and in `questions`. Findings of the kinds `docs`, `precision` and `wording` are outside this rule.
+A `test` finding under this rule whose surviving mutation changes behaviour only for an input that can't occur is
+`leave`, not `ask`: an input can't occur when the playbook's rules, a guard, or every caller of the code excludes it.
+Name what excludes it in `evidence`: the rule, the guard, or the caller and its line. Without that evidence, simplify
+it or sort it `ask`, as above.
 {%- endif %}
 {%- else -%}
 ## No review this round
