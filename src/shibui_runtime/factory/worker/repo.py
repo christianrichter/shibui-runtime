@@ -29,7 +29,7 @@ OUTPUT_TAIL = 2000
 # none of them may exist above the repo (R10).
 MEMORY_FILES = ('CLAUDE.md', 'CLAUDE.local.md', '.claude/CLAUDE.md')
 RULES_DIR = '.claude/rules'
-# The clone's scratch directory, which every target repo's .gitignore ignores (R9, D24; playbooks D25)
+# The clone's scratch directory, which every target repo's .gitignore ignores (R9, D24; playbooks D47)
 LOCAL_STATE = 'local_state'
 # A context repo's push URL (R33, D30): a path under /dev/null can never exist, so a push fails at once and locally.
 NO_PUSH_URL = '/dev/null/context-repo-read-only'

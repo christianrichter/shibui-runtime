@@ -943,9 +943,7 @@ def test_the_prose_asks_for_an_approval_only_when_a_rule_names_it(books: dict[st
 
 
 def test_the_prose_names_what_other_specs_read(books: dict[str, Playbook]) -> None:
-    """R18: the MR guard's rule spares the task's own issue (linear R44); the caps go by `task.left` and set
-    `at_limit: true` (orchestrator R34, R41, D42); the closing summary names the task's total cost, `task.cost_usd`
-    (linear R29, D42)."""
+    """R18's bullets on the MR guard's rule, the caps and the closing summary."""
     prose = books['software-change'].prose
     assert "other than the task's own" in section(prose, 'The MR guard first')
     caps = section(prose, CONDITIONS)
@@ -955,9 +953,8 @@ def test_the_prose_names_what_other_specs_read(books: dict[str, Playbook]) -> No
 
 
 def test_after_a_fix_its_outcome_leads_to_the_report_or_a_review(books: dict[str, Playbook]) -> None:
-    """R18's review loop (D21, D36): a fix's `questions` ask the user first; then `nothing_to_fix` and `prose_only` lead
-    to the report, `fixed` to a review, `ask` to Christian; the outcomes are fix's schema's, and the prose names no
-    other."""
+    """R18's bullet on a fix (D21, D36), its `questions` and its outcome rules; the outcomes are fix's schema's, and the
+    prose names no other."""
     book = books['software-change']
     after_fix = section(book.prose, 'The review loop').split('After a `fix` job finished', 1)[1]
     first = after_fix.split(' - ')[1]

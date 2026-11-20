@@ -17,8 +17,8 @@ configuration doesn't change. Its network plugin enforces no NetworkPolicy and i
 the factory keeps jobs away from what they mustn't use with credentials, not with networks: a token for the API, a
 password for Postgres, the broker's accounts as they are, and no ServiceAccount token in any of its pods but the
 starter's. The starter starts the workers as Jobs. The Tailscale Kubernetes operator publishes `/hooks/linear` through
-Funnel and puts the API on the tailnet, where `srt` and the TUI on tp2 reach it with the token. x500's factory started
-on an empty record; nothing moved from tp2. Linear's webhook points at x500.
+Funnel and puts the API on the tailnet, where `srt` and the TUI on tp2 reach it with the token. Linear's webhook points
+at x500.
 
 ## The cluster as found
 
@@ -111,10 +111,11 @@ Proposed with this spec:
   URL in the environment uses (`amqp://…@rabbitmq/`, `http://api:8000`).
 - **D13** Postgres and RabbitMQ on hostpath volumes, both on `worker2` by a node selector. A hostpath volume can't move,
   so its node is named rather than left to the first scheduling; worker1 holds the registry, master most system pods.
-- **D14** x500 has its own S3 bucket and IAM user, as [worker](worker.md) R27 and R28 ask of every environment:
-  `shibui-factory-x500` and `shibui-factory-worker-x500`, with R27's settings and R28's policy on that bucket only, as
-  one inline policy, `factory-s3`, as the development user has it (Christian, Nov 10 2026).
-  Christian makes both by hand ([worker](worker.md) D17, R29), from the commands that made the development ones, which
+- **D14** x500 has its own S3 bucket and IAM user, as every environment has ([RUNTIME.md](../RUNTIME.md), "The S3
+  bucket and the workers' identity"): `shibui-factory-x500` and `shibui-factory-worker-x500`, with that section's
+  settings for the bucket and the policy of [worker](worker.md) R28 on that bucket only, as one inline policy,
+  `factory-s3`, as the development user has it (Christian, Nov 10 2026).
+  Christian makes both by hand ([worker](worker.md) D17), from the commands that made the development ones, which
   the host keeps in `local_state/AWS_SETUP.md` and the repo doesn't. A user and not a role: a role needs
   something to assume it with, and x500 has no instance profile or federation; reaching one would take a stored key
   anyway (a user's, or IAM Roles Anywhere's certificate), which a job can read as it reads the worker's environment
@@ -127,10 +128,10 @@ Proposed with this spec:
 - **D16** One factory (Christian, Nov 10 2026; since D30 there is no other): one Linear adapter answers the app's
   webhook, and no second one can run, so none is kept off by hand.
 - **D17** Every pod requests CPU and memory and has a memory limit (R6), and at most 4 workers run at once on x500
-  (`FACTORY_STARTER_MAX_CONTAINERS=4`, one more than tp2's 3), spread over the nodes. The requests fit on every node.
-  The limits don't: worker2, with Postgres and RabbitMQ at their limits and two workers at theirs, would need about 6.5
-  GiB of its 5.95. Accepted: Postgres and RabbitMQ use about 50 MB each, and a worker reaches 2 GiB only with a
-  parallel suite; a worker the kernel kills is a lost job, which its lease finds.
+  (`FACTORY_STARTER_MAX_CONTAINERS=4`), spread over the nodes. The requests fit on every node. The limits don't:
+  worker2, with Postgres and RabbitMQ at their limits and two workers at theirs, would need about 6.5 GiB of its 5.95.
+  Accepted: Postgres and RabbitMQ use about 50 MB each, and a worker reaches 2 GiB only with a parallel suite; a worker
+  the kernel kills is a lost job, which its lease finds.
 - **D18** The long-running containers `linear`, `orchestrator` and `starter`, and the workers, run `tini --` first (the
   image's `tini` package): the orchestrator as PID 1 ignored SIGTERM ([orchestrator](orchestrator.md) D19), and a
   `claude` can outlive its parent (DESIGN.md "Running Claude Code").
@@ -142,9 +143,10 @@ Proposed with this spec:
   (the bucket's variables, the Secrets, `K8S_CONFIG`, the first deploy, Linear's webhook) and points to that component;
   gamble-infra's `X500.md` points to both. The cluster itself, its VMs and add-ons, stays as it was set up from
   k8sdev, the private repository `christianrichter/k8sdev` that made x500's cluster (D1). The drawing
-  (`docs/factory-architecture.excalidraw` and its SVG, which still say KEDA) is changed by hand.
-- **D21** Linear's webhook is pointed at x500 only once x500 answers on R7's name, after tp2's factory has stopped
-  (R14); nobody writes in Linear's agent sessions in between, so no delivery is due, none fails, and Linear has no
+  (`docs/factory-architecture.excalidraw` and its SVG, which label the starter "KEDA / Docker Compose starter") is
+  changed by hand.
+- **D21** Linear's webhook is pointed at x500 only once x500 answers on R7's name (R14); nobody writes in Linear's agent
+  sessions while the first deploy runs (R14's steps 2 to 6), so no delivery is due, none fails, and Linear has no
   failing webhook to disable.
 - **D22** GAM-208 (M6): gamble's dev data (the EDGAR database, the parsed Parquet) stays outside the VMs, on x500's own
   NVMe (its Docker Postgres or a successor) or on 5950x, and jobs reach it over the network (DESIGN.md "Deployment":
@@ -452,11 +454,11 @@ Christian's, Nov 15 2026 (GAM-289):
   (Devices Core and Auth Keys, write, at least; recent versions also ask for Services, write) and the tag
   `tag:k8s-operator`. The tailnet policy gets `tagOwners` for `tag:k8s-operator` and `tag:k8s`, `nodeAttrs` with
   `funnel` for `tag:k8s`, and, if its access rules don't already let Christian's devices reach every node, a rule from
-  them to `tag:k8s` on port 443. MagicDNS and HTTPS are on already (tp2's Funnel uses them). The install is a component
-  of gamble-infra (D20), `gamble-infra/k8s/tailscale-operator/` (gamble-infra !32): a Makefile that runs `helm upgrade
-  --install` with the pinned chart version and a committed values file, the OAuth client's ID and secret read from a
-  local file and never committed. That component is made in a session there, and its README holds the OAuth client's
-  and the tailnet policy's steps (D20).
+  them to `tag:k8s` on port 443. MagicDNS and HTTPS are on already. The install is a component of gamble-infra (D20),
+  `gamble-infra/k8s/tailscale-operator/` (gamble-infra !32): a Makefile that runs `helm upgrade --install` with the
+  pinned chart version and a committed values file, the OAuth client's ID and secret read from a local file and never
+  committed. That component is made in a session there, and its README holds the OAuth client's and the tailnet
+  policy's steps (D20).
 
 ### The first deploy
 
@@ -467,9 +469,9 @@ Christian's, Nov 15 2026 (GAM-289):
      head in the registry (R5). No Secrets yet.
   2. From here to step 6's mention, nobody writes in Linear's agent sessions (D21).
   3. `make -C k8s secrets env=x500`, only now: the Secrets start the applied workloads on their empty volumes, `linear`
-     among them, which mustn't run beside tp2's. The migrations make the tables ([store](store.md) R4), and the
-     adapter records its first start ([linear](linear.md) R37), so no prompt written before it counts
-     ([linear](linear.md) R11).
+     among them, which mustn't run beside another adapter of the app (D16). The migrations make the tables
+     ([store](store.md) R4), and the adapter records its first start ([linear](linear.md) R37), so no prompt written
+     before it counts ([linear](linear.md) R11).
   4. `make -C k8s apply env=x500` from a checkout of master's head, which replaces no pod when CI's last deploy was
      that commit. The rollout finishes.
   5. `srt` on tp2 with `FACTORY_API_URL` at R7's API name (it reads the token from `docker/.env`,
@@ -669,7 +671,8 @@ Integration runs on x500, by Christian and a session:
   `docs/RUNTIME.md` say what it showed.
 - **I13** D14, before I1, as [worker](worker.md) I11 for the development ones: with `.env.x500`'s keys, `head-bucket`
   answers on `shibui-factory-x500`, and a `put-object` into `shibui-factory-dev` is refused;
-  `get-public-access-block`, `get-bucket-encryption` and `get-bucket-lifecycle-configuration` show R27's settings.
+  `get-public-access-block`, `get-bucket-encryption` and `get-bucket-lifecycle-configuration` show the bucket's
+  settings ([RUNTIME.md](../RUNTIME.md), "The S3 bucket and the workers' identity").
 
 ## Stops
 

@@ -319,7 +319,7 @@ async def test_a_session_is_recorded_once_and_waits_for_a_repo(both: tuple[Store
 
 
 async def test_links_by_session_and_by_issue(both: tuple[Store, LinearRecord]) -> None:
-    """R30, R20, D4, D6: every link, a session's and an issue's, oldest first by `(linked_at, task_id)`; `seen_seq` -1
+    """R30, R20, D24, D6: every link, a session's and an issue's, oldest first by `(linked_at, task_id)`; `seen_seq` -1
     when linked; one link per task."""
     import asyncpg
 

@@ -235,7 +235,7 @@ both are HTTP and SSE clients of the API and run on the host.
   (FACTORY_API_TOKEN)", exit code 1 (R4), and the TUI shows it in its status line and goes on. The token is never
   printed or logged.
 
-### The dev tool
+### Who reads the results queue
 
 - **R9** Nothing but the orchestrator consumes `factory.results`; `srt` reads a task's events only through the API.
 

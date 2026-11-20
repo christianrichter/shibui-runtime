@@ -68,7 +68,7 @@
             }
           ],
           "default": null,
-          "description": "The session this run writes to: required for new, equal to the source for resume, and for fork the copy (only if Claude Code takes --session-id with --fork-session, an M1 check).",
+          "description": "The session this run writes to: required for new, equal to the source for resume, and for fork the copy.",
           "title": "Session Id"
         },
         "source_session_id": {

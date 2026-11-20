@@ -253,18 +253,15 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   git and needs no GitHub token, and the worker makes no clone of shibuihq for a rules file (shibuihq stays a target and
   a context repo, D30).
 - **D36** Every job's clone of its own repo leaves out the repo's Claude Code configuration, through a non-cone sparse
-  checkout (R35): `.claude/settings.json`, `.claude/settings.local.json`, `.mcp.json`, `.claude/skills/`,
-  `.claude/commands/` and `.claude/agents/`, in this order; the patterns are `/*`, then one `!/<path>` per path. The
-  list has one home, `CLAUDE_CONFIG_PATHS` in `worker/repo.py`, and the patterns are built from it (Christian, Nov 17
-  2026, GAM-298). D37 replaced its list and its patterns (Nov 19 2026). Claude Code uses a repo's `env` block, helper
-  commands such as `apiKeyHelper`, and a project skill's hooks and `allowed-tools` even in a folder that was never
-  trusted (Claude Code's docs, permissions, "What runs before you trust a folder"); on Nov 16 2026, with 2.1.325 and the
-  worker's flags (R14), a repo's `env` reached the session, and an implement job's branch, which review, fix and report
-  check out next, could carry one such as `ANTHROPIC_BASE_URL`.
-  - A task that must change one of these paths isn't a factory task: Christian makes such changes by hand. On git
-    2.43.0, without a global gitignore: `git add <path>` on an excluded path refuses it, with git's sparse-checkout
-    advice and a non-zero exit. A file a job writes at an excluded path committed at the ref, `git add -A` and `git
-    commit -a` skip silently, with exit 0. At an excluded path not committed at the ref (today every repo's
+  checkout (R35; Christian, Nov 17 2026, GAM-298). D37 replaced its list and its patterns (Nov 19 2026). Claude Code
+  uses a repo's `env` block, helper commands such as `apiKeyHelper`, and a project skill's hooks and `allowed-tools`
+  even in a folder that was never trusted (Claude Code's docs, permissions, "What runs before you trust a folder"); on
+  Nov 16 2026, with 2.1.325 and the worker's flags (R14), a repo's `env` reached the session, and an implement job's
+  branch, which review, fix and report check out next, could carry one such as `ANTHROPIC_BASE_URL`.
+  - A task that must change a path D37's patterns leave out isn't a factory task: Christian makes such changes by hand.
+    On git 2.43.0, without a global gitignore: `git add <path>` on such a path refuses it, with git's sparse-checkout
+    advice and a non-zero exit. A file a job writes at such a path committed at the ref, `git add -A` and
+    `git commit -a` skip silently, with exit 0. At such a path not committed at the ref (today every repo's
     `.claude/settings.json`, and `.claude/settings.local.json` everywhere but in shibuihq, whose `.gitignore` ignores
     it), `git add -A` stages everything else, then exits 1 with the sparse-checkout warning. Nothing more is built for
     this case.

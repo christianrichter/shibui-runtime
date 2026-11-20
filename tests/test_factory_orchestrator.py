@@ -323,7 +323,7 @@ async def test_a_cancel_ends_the_task_and_leaves_its_job(world: World) -> None:
     assert (task.state, task.ended_at is not None) == ('cancelled', True)
     assert (await world.job(job.id)).state == 'running'
     assert world.status_events(task_id) == [('task_status', 3, 'cancelled')]
-    # D4: the job runs to its end, its result is recorded, nothing follows
+    # R10, R15: the job runs to its end, its result is recorded, nothing follows
     await world.result(world.finished(job))
     assert (await world.job(job.id)).state == 'finished'
     assert (await world.task(task_id)).state == 'cancelled'

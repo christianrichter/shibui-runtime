@@ -714,7 +714,7 @@ CASES = [
             ('cancelled', 'response'),
         )
     ],
-    # D6, D4, D19
+    # D6, D24, D19
     Case(
         'd6-in-a-new-session',
         lambda w: w.task('running', session=OTHER_SESSION),

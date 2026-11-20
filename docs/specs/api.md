@@ -137,7 +137,7 @@ token.
 ### Commands
 
 - **R9** `POST /tasks/{id}/messages` (`text`, `source`): 409 unless the task is `done`, `failed` or `waiting` with no
-  job queued or running (a task is `running` while its job is, [orchestrator](orchestrator.md) D6; M3: a task is
+  job queued or running (a task is `running` while its job is, [orchestrator](orchestrator.md) R7, R34; M3: a task is
   `running` while a decision is due, orchestrator R30); 422 when the job the reply would start fails R5's checks (M3:
   for a playbook with `task_template` only, where the reply is the next job's prompt; for the other playbooks, a reply
   above 64 KiB of UTF-8); otherwise, in one transaction, the message (`reply`) and a `UserMessage` with its ID; 202 with
