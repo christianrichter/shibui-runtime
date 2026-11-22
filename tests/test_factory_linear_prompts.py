@@ -9,6 +9,7 @@ in test_factory_linear_follow.py; here a stop is `forwarded` with no post, and R
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from dataclasses import field
@@ -24,7 +25,9 @@ import pytest
 from shibui_runtime.factory.linear.client import GRAPHQL_URL
 from shibui_runtime.factory.linear.follow import DECIDING
 from shibui_runtime.factory.linear.posts import end_key
+from shibui_runtime.factory.linear.posts import options_key
 from shibui_runtime.factory.linear.posts import post_id
+from shibui_runtime.factory.linear.posts import prompt_key
 from shibui_runtime.factory.linear.posts import question_key
 from shibui_runtime.factory.linear.prompts import ALREADY_RUNNING
 from shibui_runtime.factory.linear.prompts import API_DOWN
@@ -35,24 +38,31 @@ from shibui_runtime.factory.linear.prompts import JOB_RUNNING
 from shibui_runtime.factory.linear.prompts import NEW_WITHOUT_REQUEST
 from shibui_runtime.factory.linear.prompts import NOTHING_RUNNING
 from shibui_runtime.factory.linear.prompts import NOTHING_TO_APPROVE
+from shibui_runtime.factory.linear.prompts import OPTIONS_AGAIN_POST
 from shibui_runtime.factory.linear.prompts import OWNER_ONLY
 from shibui_runtime.factory.linear.prompts import READ_FAILED
 from shibui_runtime.factory.linear.prompts import WHICH_REPO
 from shibui_runtime.factory.linear.prompts import is_stop
 from shibui_runtime.factory.linear.record.memory import MemoryLinearTx
+from shibui_runtime.factory.linear.render import APPROVE_IT
 from shibui_runtime.factory.linear.render import options
+from shibui_runtime.factory.linear.uploads import TOO_MANY
+from shibui_runtime.factory.linear.uploads import UPLOADS
 from shibui_runtime.factory.linear.webhook import prompt_of
 from shibui_runtime.factory.linear.worker import Worker
 from shibui_runtime.factory.repos import REPO_URLS
 from tests.factory_linear import HELD_REPLY
 from tests.factory_linear import ISSUE
 from tests.factory_linear import MENTION
+from tests.factory_linear import ORGANIZATION
 from tests.factory_linear import OTHER_SESSION
 from tests.factory_linear import OTHER_USER
 from tests.factory_linear import SESSION
 from tests.factory_linear import START
 from tests.factory_linear import STATE_OF_TYPE
 from tests.factory_linear import STOP
+from tests.factory_linear import Failure
+from tests.factory_linear import Served
 from tests.factory_linear import World
 from tests.factory_linear import api_answer
 from tests.factory_linear import api_dropped
@@ -80,15 +90,23 @@ FIXTURE_SESSION = '510a1a69-6c9b-4c75-b633-b1b11529133c'
 
 
 def asked(
-    w: World, *, approves: bool = True, posted_at: datetime | None = START, session: str = SESSION, **fields: Any
+    w: World,
+    *,
+    approves: bool = True,
+    posted_at: datetime | None = START,
+    buttons: bool = False,
+    session: str = SESSION,
+    **fields: Any,
 ) -> UUID:
     """A task waiting on a question, which names a `shape` job to approve; its `question:` key posted at `posted_at`
-    (none when None)."""
+    (none when None), and with `buttons` its `options:` key too (R28 item 4)."""
     shape = job_view('shape')
     question = message_view('question', START - timedelta(hours=2), approves_job_id=shape['id'] if approves else None)
     task_id = w.task('waiting', session=session, jobs=[shape], messages=[question], **fields)
     if posted_at is not None:
         w.post(question_key(UUID(question['id'])), posted_at, session)
+        if buttons:
+            w.post(options_key(UUID(question['id'])), posted_at, session)
     return task_id
 
 
@@ -204,6 +222,27 @@ def approval(approved: bool, text: str) -> Callable[[World], None]:
         assert sent(w, 'approve') == [{'approved': approved, 'text': text, 'source': 'linear'}]
 
     return check
+
+
+BUTTONS = f'elicitation[select]: {APPROVE_IT}'  # linear D27: R28 item 4's options post, after a note
+# inputs R22: 21 uploads, one more than a request takes, each served
+UPLOAD_URLS = [f'{UPLOADS}{ORGANIZATION}/{UUID(int=n)}/{UUID(int=1000 + n)}' for n in range(1, 22)]
+TWENTY_ONE = ' '.join(f'[f{n}.txt]({url})' for n, url in enumerate(UPLOAD_URLS, 1))
+
+
+def shown_again(w: World) -> None:
+    """linear D27: the options post under the prompt's own key, with its ID and R28 item 4's options."""
+    [prompt] = w.record.tables.prompts.values()
+    key = prompt_key(OPTIONS_AGAIN_POST, prompt.id)
+    assert key in w.record.tables.posts
+    activity = w.linear.activities[str(post_id(key))]
+    assert (activity['signal'], activity['signalMetadata']) == ('select', options())
+
+
+def asked_with_21_uploads(w: World) -> None:
+    asked(w, buttons=True)
+    for url in UPLOAD_URLS:
+        w.linear.uploads[url] = Served(b'x')
 
 
 CASES = [
@@ -761,6 +800,92 @@ CASES = [
         ['submit'],
         body='@factory fix the sweep',
         check=lambda w: (submitted(w, 'runtime', '\nfix the sweep\n', absent=('@factory', 'It follows')), started(w)),
+    ),
+    # linear D27: the options again after a note, once they were shown
+    Case(
+        'd27-a-409-on-a-reply',
+        lambda w: (
+            asked(w, buttons=True),
+            w.api.fail('reply', api_answer(409, 'a job of the task is queued or running')),
+        ),
+        'noted',
+        ['elicitation: The factory refused it: a job of the task is queued or running', BUTTONS],
+        ['read t1', 'reply t1'],
+        check=shown_again,
+    ),
+    Case(
+        'd27-new-while-waiting',
+        lambda w: asked(w, buttons=True),
+        'noted',
+        [f'elicitation: {ALREADY_RUNNING.format(url=THIS_URL, task="{t1}")}', BUTTONS],
+        ['read t1'],
+        body='/new x',
+        check=shown_again,
+    ),
+    Case(
+        'd27-another-users-reply',
+        lambda w: asked(w, buttons=True),
+        'noted',
+        [f'elicitation: {OWNER_ONLY}', BUTTONS],
+        ['read t1'],
+        prompt=other_user(),
+        check=shown_again,
+    ),
+    Case(
+        'd27-a-reply-with-21-uploads',
+        asked_with_21_uploads,
+        'refused',
+        [f'elicitation: The factory refused it: {UPLOAD_URLS[20]}: {TOO_MANY}', BUTTONS],
+        ['read t1'],
+        body=TWENTY_ONE,
+        check=shown_again,
+    ),
+    Case(
+        'd27-r18a-after-the-options-went-out',
+        lambda w: asked(w, posted_at=t0_plus(30), buttons=True),
+        'noted',
+        [f'elicitation: {BEFORE_QUESTION}', BUTTONS],
+        ['read t1'],
+        check=shown_again,
+    ),
+    # linear D27: no options after the note
+    Case(
+        'd27-not-when-the-question-names-no-job',
+        lambda w: asked(w, approves=False, buttons=True),
+        'noted',
+        [f'elicitation: {ALREADY_RUNNING.format(url=THIS_URL, task="{t1}")}'],
+        ['read t1'],
+        body='/new x',
+    ),
+    Case(
+        'd27-not-r18a-before-the-options-went-out',
+        lambda w: asked(w, posted_at=t0_plus(30)),
+        'noted',
+        [f'elicitation: {BEFORE_QUESTION}'],
+        ['read t1'],
+    ),
+    Case(
+        'd27-not-while-the-task-runs',
+        lambda w: w.update(asked(w, buttons=True), state='running'),
+        'noted',
+        [f'thought: {JOB_RUNNING}'],
+        ['read t1'],
+    ),
+    Case(
+        'd27-not-once-the-task-ended',
+        lambda w: w.update(asked(w, buttons=True), state='done'),
+        'noted',
+        [f'response: {OWNER_ONLY}'],
+        ['read t1'],
+        prompt=other_user(),
+    ),
+    Case(  # R13's note is an `elicitation` here because the session waits for a repo; its task doesn't wait
+        'd27-not-while-the-session-waits-for-a-repo',
+        lambda w: (waiting_for_repo(w), w.update(asked(w, buttons=True), state='done')),
+        'noted',
+        [f'elicitation: {OWNER_ONLY}'],
+        ['read t1'],
+        prompt=other_user(),
     ),
 ]
 
@@ -1335,3 +1460,80 @@ async def test_a_worker_without_a_start_has_no_prompts() -> None:
     with pytest.raises(RuntimeError, match='not started'):
         _ = worker.prompts
     await w.close()
+
+
+# --- linear D27: the options again after a note ---
+
+
+def fail_the_buttons(failure: Failure) -> Callable[..., None]:
+    """The first options post after a note answered with `failure`."""
+
+    def arm(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+        handler = w.linear.handler
+        tripped: list[bool] = []
+
+        def took(request: httpx.Request) -> httpx.Response:
+            if not tripped and str(request.url) == GRAPHQL_URL:
+                payload = json.loads(request.content)
+                if payload['operationName'] == 'AgentActivityCreate':
+                    if payload['variables']['input']['content']['body'] == APPROVE_IT:
+                        tripped.append(True)
+                        w.linear.fail('AgentActivityCreate', failure)
+            return handler(request)
+
+        monkeypatch.setattr(w.linear, 'handler', took)
+
+    return arm
+
+
+def buttons_calls(w: World) -> list[dict[str, Any]]:
+    return [call for call in w.linear.calls('AgentActivityCreate') if call['input']['content']['body'] == APPROVE_IT]
+
+
+@pytest.mark.parametrize(
+    'arm',
+    [
+        fail_in_the_outcomes_transaction('finish_prompt', lambda prompt_id, outcome, *_: outcome == 'noted'),
+        fail_the_buttons(too_many()),
+    ],
+    ids=['after-the-options', 'the-options-for-now'],
+)
+async def test_d27_a_repeat_posts_the_options_once(
+    world: World, monkeypatch: pytest.MonkeyPatch, arm: Callable[..., None]
+) -> None:
+    """linear D27, R25, R8: the prompt left unhandled after the options went out, or by the options failing for now;
+    the next try posts the note once and the options once."""
+    worker = await world.started()
+    asked(world, buttons=True)
+    arm(world, monkeypatch)
+    prompt = world.prompt('/new x')
+    await worker.guarded(worker.round, 'a round')
+    assert world.outcome(prompt.id) is None
+    world.record.unavailable = None
+    await worker.tick()
+    assert world.outcome(prompt.id) == 'noted'
+    note = ALREADY_RUNNING.format(url=THIS_URL, task=world.shorts()['t1'])
+    assert world.posts() == [f'elicitation: {note}', BUTTONS]
+    notes = [c for c in world.linear.calls('AgentActivityCreate') if c['input']['content']['body'] == note]
+    assert len(notes) == 1
+    shown_again(world)
+
+
+async def test_d27_linears_error_on_the_options_is_logged(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """linear D27, R26: Linear's error on the options is logged and not tried again; the prompt's outcome is as
+    without them."""
+    caplog.set_level(logging.WARNING)
+    worker = await world.started()
+    asked(world, buttons=True)
+    fail_the_buttons(graphql_error('Argument Validation Error', 'INPUT_ERROR'))(world, monkeypatch)
+    prompt = world.prompt('/new x')
+    await worker.round()
+    assert world.outcome(prompt.id) == 'noted'
+    note = ALREADY_RUNNING.format(url=THIS_URL, task=world.shorts()['t1'])
+    assert world.posts() == [f'elicitation: {note}']
+    assert prompt_key(OPTIONS_AGAIN_POST, prompt.id) not in world.record.tables.posts
+    assert [r for r in caplog.records if f'its post {OPTIONS_AGAIN_POST} was dropped (R26)' in r.getMessage()]
+    await worker.tick()
+    assert len(buttons_calls(world)) == 1

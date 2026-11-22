@@ -203,6 +203,16 @@ From GAM-291 (Christian, Nov 15 and 16 2026):
   every tick and held back its session's later prompts for good. The count is in memory, so a restart gives the prompt
   three tries more.
 
+From GAM-325 (Christian, Nov 22 2026):
+
+- **D27 The buttons again after a note.** A note while the task waits is an `elicitation` without options, and once
+  one followed R28 item 4's options post, Linear showed no buttons any more (I3, Nov 22 2026: a reply with 21 files,
+  refused by [inputs](inputs.md) R22); nobody has checked Linear's docs for the rule behind it. Christian then had to
+  type `/approve` or `/stop`, and nothing in the chat said so. So such a note is followed by the options post again,
+  when the buttons were shown before ("Words"). The note can't carry the options itself: Linear's thread shows only
+  its own list for an elicitation with options (R28 item 4), so the note's text would be hidden. A typed `/approve` or
+  `/stop` keeps working (R18, D21).
+
 ## Requirements
 
 Words: a **prompt** is an `agentActivity` of content type `prompt`, which is what Christian's delegation, mention, reply
@@ -213,7 +223,9 @@ call to the API carries `source` `linear`. A **note** is a short answer to a pro
 follows from the session's task, so that the session's state does too: a persistent `thought` while the task is
 `running`; an `elicitation` while it is `waiting` or the session waits for a repo, which keeps the session waiting for
 Christian; a `response` otherwise, which closes the session, where a `thought` would leave it open with nothing to come
-(D17).
+(D17). A note posted as an `elicitation` while the session's task is `waiting`, whatever it says, is followed by R28
+item 4's options post again, keyed `options-again:<activity id>` (R25), when the task's newest question Q has an
+`approves_job_id` and `options:<Q>` is recorded, so the buttons were shown before (D27).
 
 ### Start
 
@@ -479,7 +491,8 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
      - `options:<Q>`, when Q has an `approves_job_id` and `question:<Q>` is recorded: a second `elicitation`, "Approve
        it?", with `signal` `select` and the options `{"label": "Approve", "value": "/approve"}`, `{"label": "Reject",
        "value": "/reject"}` and `{"label": "Stop", "value": "/stop"}` (D21), in that order. Linear's thread shows only
-       its own list for an elicitation with options, so the text has to go first, on its own;
+       its own list for an elicitation with options, so the text has to go first, on its own. A note while the task
+       waits is followed by this post again (Words, D27);
   5. the task's end, once it is `done`, `failed` or `cancelled`, R29's, `end:<task>:<ended_at>`, so that a task that
      ends again after a reply says so again.
 - **R29** The texts:
@@ -717,7 +730,13 @@ against the in-memory record in CI and against Postgres in I1.
   rest, stripped; `/new` and `/new   ` getting the note; `/news`, `/new-ish idea`, `/new.`, ` /new` and `/New` as
   replies; `/new x` while the session's task is `running` and `waiting`, R20's text as a `thought` and as an
   `elicitation`, nothing started, and a `response` for another session's task; R22's question again while the session
-  waits for a repo; another user's `/new`, R13's note.
+  waits for a repo; another user's `/new`, R13's note. D27: with the task waiting on a question that names a job and
+  its options posted, a reply's 409, `/new x`, another user's reply and a reply with 21 uploads each get their note,
+  then the options again under `options-again:`, and the outcome as before, as does R18a's note once the options were
+  posted; no options after the note when the question names no job, before the options were posted (R18a's note
+  included), while the task runs, once it has ended, or while the session waits for a repo; a repeat of the prompt,
+  after the options went out or with the options failing for now, posting them once and the note once; and Linear's
+  error on the options logged, the outcome as without them.
 - **A4** R21 to R23: the request, from the starting prompt and from R22's store; the repo from one label, in any case,
   from none, two and an unknown name, from R17, and the newest task's; the options; the follow-up's prompt with the spec
   and the MR, and after a task with no spec, carrying the issue's newest spec and its MRs; the 64 KiB cut; a 4xx; a 4xx
