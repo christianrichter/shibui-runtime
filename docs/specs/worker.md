@@ -146,8 +146,13 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   Nov 13 2026, GAM-268). A job cloned one repo and could read no other, which blocked cross-repo work and research.
   - The lists: shibuihq gets gamble, gamble2sql and runtime; gamble gets gamble2sql; gamble2sql gets gamble and
     shibuihq; gamble-infra gets gamble2sql, runtime and caddy-jsonrpc-matcher; shibui-workflow gets shibuihq;
-    steve-screener gets gamble and gamble2sql; runtime gets none. Each name is another repo of the file. A list isn't
-    chosen per task, per Linear label or per playbook: changing one means changing the file. Nothing is pinned per task.
+    steve-screener gets gamble and gamble2sql; resume-template gets runtime, gamble, gamble2sql, shibuihq and
+    shibui-workflow; runtime gets none. Each name is another repo of the file. A list isn't chosen per task, per Linear
+    label or per playbook: changing one means changing the file. Nothing is pinned per task.
+  - resume-template, Christian's site, joined the targets with all five (Christian, Nov 22 2026): the factory is to
+    write its blog posts (its `_blog/STRATEGY.md`, "The factory writes posts"), and the posts cite the factory, Shibui
+    Finance's data pipeline, MCP server and product repo, and the skills. A job drafts from the evidence files in that repo and checks
+    beside its clone each source a file cites in these repos.
   - shibuihq joined gamble2sql's list, and gamble2sql steve-screener's, when shibuihq's shared rules file stopped
     reaching jobs (D35; Christian, Nov 18 2026): gamble2sql's jobs read the content rules and the showcase floors in
     shibuihq's `CONTENT.md`, and steve-screener's the DuckDB rules in gamble2sql's `server_instructions.md.j2`. The MCP
@@ -181,7 +186,7 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   [playbooks](playbooks.md) D43) (Christian, Nov 13 2026, GAM-270). No template named `shibui-finance`, so no job
   could query Shibui Finance's data.
   - The lists: gamble2sql, gamble, shibuihq and steve-screener get `shibui-finance`; runtime, gamble-infra,
-    shibui-workflow and caddy-jsonrpc-matcher get none. A list isn't chosen per task or per template beyond what the
+    shibui-workflow, caddy-jsonrpc-matcher and resume-template get none. A list isn't chosen per task or per template beyond what the
     templates already name: changing one means changing the file, reviewed in runtime. Each name is a key of the
     catalog's `mcpServers`. The loader doesn't check it, since the catalog is `docker/`'s file and not the package's; a
     test checks the shipped file, and a spec naming a server the catalog lacks still fails its job with `setup` (R14).
