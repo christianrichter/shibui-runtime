@@ -1,5 +1,5 @@
-"""A prompt, from its arrival to its outcome (docs/specs/linear.md R9 to R22, D3, D5, D6, D16, D19, D21, D24), and a
-released prompt's check (R18b, D22).
+"""A prompt, from its arrival to its outcome (docs/specs/linear.md R9 to R22, D3, D5, D6, D16, D19, D21, D24, D27),
+and a released prompt's check (R18b, D22).
 
 `Prompts.handle` applies R11 to R21 in the spec's order, the first that fits deciding, but for R15, which adds a post
 and goes on; it ends with the prompt's outcome written (R9). A stop is the `stop` signal or a typed `/stop` (`is_stop`,
@@ -27,10 +27,12 @@ the same request with the same ID. A reply, an approval or a stop first looks fo
 timelines of the session's tasks, so that one that landed isn't judged by the state it changed (R10, R16).
 
 A prompt's own posts are keyed `<name>:<activity id>` (R25): `received`, R15's thought; `note`, the one note a prompt
-gets; `which-repo`, R22's question; `api-down`, R21's notice; `refused`, R21's error, which ends a session's wait for
-a repo and drops its request; `released`, R18b's `response`; `failed`, D26's `error` activity of a prompt set aside.
-A note's type follows the session's task, so that the session's state does too (the spec's words). Logs name a prompt
-by its activity ID and never hold its text or a user's ID (R1).
+gets; `options-again`, D27's Approve, Reject and Stop after a note that is an `elicitation`; `which-repo`, R22's
+question; `api-down`, R21's notice; `refused`, R21's error, which ends a session's wait for a repo and drops its
+request; `released`, R18b's `response`; `failed`, D26's `error` activity of a prompt set aside. A note's type follows
+the session's task, so that the session's state does too (the spec's words); a note that is an `elicitation` is
+followed by the options again once they were shown under the task's question (D27). Logs name a prompt by its
+activity ID and never hold its text or a user's ID (R1).
 
 `Prompts.set_aside` is R8's end of a prompt whose handling raised a bug's exception three times (D26, the worker
 counts): its `error` activity, and the outcome `refused`, so that its session's later prompts are handled.
@@ -71,6 +73,7 @@ from shibui_runtime.factory.linear.client import UploadRefusedError
 from shibui_runtime.factory.linear.for_now import FOR_NOW
 from shibui_runtime.factory.linear.posts import Poster
 from shibui_runtime.factory.linear.posts import end_key
+from shibui_runtime.factory.linear.posts import options_key
 from shibui_runtime.factory.linear.posts import post_id
 from shibui_runtime.factory.linear.posts import prompt_key
 from shibui_runtime.factory.linear.posts import question_key
@@ -79,6 +82,8 @@ from shibui_runtime.factory.linear.record import LinearPromptRow
 from shibui_runtime.factory.linear.record import LinearRecord
 from shibui_runtime.factory.linear.record import LinearSessionRow
 from shibui_runtime.factory.linear.record import Outcome
+from shibui_runtime.factory.linear.render import APPROVE_IT
+from shibui_runtime.factory.linear.render import options
 from shibui_runtime.factory.linear.start import first_prompt
 from shibui_runtime.factory.linear.start import follow_up_prompt
 from shibui_runtime.factory.linear.start import new_task
@@ -128,6 +133,7 @@ SET_ASIDE = (  # R8, D26
 
 RECEIVED_POST = 'received'
 NOTE_POST = 'note'
+OPTIONS_AGAIN_POST = 'options-again'  # D27
 WHICH_REPO_POST = 'which-repo'
 API_DOWN_POST = 'api-down'
 REFUSED_POST = 'refused'
@@ -343,10 +349,29 @@ class _Handling:
             log.warning('prompt %s: its post %s was dropped (R26): %s', self.prompt.id, name, e)
 
     async def note(self, text: str, outcome: Outcome) -> Outcome:
-        """A note, its type following the session's task, and the prompt's outcome."""
+        """A note, its type following the session's task, the options again after it (D27), and the prompt's
+        outcome."""
         kind = note_type(await self.session(), await self.session_task())
         await self.post(NOTE_POST, kind, text)
+        await self.options_again(kind)
         return await self.finish(outcome)
+
+    async def options_again(self, kind: ActivityType) -> None:
+        """D27: after a note posted as an `elicitation`, R28 item 4's options post again, keyed
+        `options-again:<activity id>`, when the session's task waits on a question that names a job and `options:<Q>`
+        is recorded, so the buttons were shown before. A prompt's own post (R25, R26); one that fails for now is
+        raised, and the next try skips the note, whose key is recorded."""
+        if kind != 'elicitation':
+            return
+        task = await self.session_task()
+        question = task.newest_question() if task is not None and task.state == 'waiting' else None
+        if question is None or question.approves_job_id is None:
+            return
+        async with self.p.record.transaction() as tx:
+            shown = await tx.get_post(options_key(question.id))
+        if shown is None:
+            return
+        await self.post(OPTIONS_AGAIN_POST, 'elicitation', APPROVE_IT, signal='select', signal_metadata=options())
 
     # --- R11 to R22 ---
 
@@ -662,6 +687,7 @@ class _Handling:
         text = ALREADY_RUNNING.format(url=url, task=task.short)
         kind = note_type(await self.session(), await self.session_task()) if note else 'response'
         await self.post(NOTE_POST, kind, text)
+        await self.options_again(kind)
         await self.stop_waiting()
         return await self.finish('noted')
 
