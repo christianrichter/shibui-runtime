@@ -86,6 +86,18 @@ token.
   the fields it doesn't know (D11), so a stray `id` in an old template would pin a task's ID. The primary keys of
   `tasks` and `messages` are its uniqueness constraint, so the store doesn't change (Christian, Nov 15 and 16 2026,
   GAM-291: the Linear adapter then sends a write whose answer it lost again, [linear](linear.md) D25).
+- **D20** (Christian, Nov 22 2026, GAM-326) The management API's client opens a new connection for every call, with
+  no keep-alive (`httpx.Limits(max_keepalive_connections=0)`). RabbitMQ's management server closes an idle keep-alive
+  connection after 5 seconds (measured from the API's pod, Nov 22 2026), and httpx keeps an idle one for 5 seconds
+  too (its default `keepalive_expiry`, httpx 0.28.1). The TUI asks for `/queues` every 5 seconds ([clients](clients.md)
+  D4, R5), so the first call of a poll raced the server's close and R14 answered 503: 8 polls of 1216 on x500, and 2
+  of 45 calls sent after about 5 seconds idle in a reproduction. The cost: a TCP connection per call inside the
+  cluster, four per `/queues` poll. The [starter](starter.md) shares the client, and so the rule (starter R2).
+  Rejected: a retry on `RemoteProtocolError` (more logic, and the failed attempt is still made); another poll interval
+  for the TUI or idle timeout for the broker (the race moves, it doesn't go). Also rejected (proposed while shaping,
+  Nov 22 2026; not Christian's): a `keepalive_expiry` below the server's 5 seconds, which narrows the race to a margin
+  without removing it: the expiry and the server's timeout are measured from different moments on different hosts, and
+  a change to the broker's timeout would bring the failure back.
 
 ## Requirements
 
@@ -268,7 +280,8 @@ on Postgres in CI, as [store](store.md) I2:
   each get every event; a slow stream is cut with `overflow` while the other gets everything; a client that
   disconnects is noticed and the binding goes after the last stream; a restored connection sends `state` again; an
   invalid event is dropped.
-- **A5** R3 and R14 with a stubbed management API.
+- **A5** R3 and R14 with a stubbed management API; D20: two calls through a `ManagementClient` built without a
+  transport arrive on two connections.
 - **A6** Removed (GAM-294).
 - **A7** (M3) R4 to R6 per playbook: `job` with M2's template and its checks; `question` with a repo and a prompt, and
   as the default; `FACTORY_DEFAULT_PLAYBOOK` honoured; a template's field with a playbook without `task_template`, an
