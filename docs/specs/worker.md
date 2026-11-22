@@ -317,6 +317,26 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   - A file a job writes under such a nested folder now behaves as D36 describes.
   - Not taken: `!**/.claude/*/**/.claude`, which matches a folder higher up and doesn't override the add-back; a check
     after the checkout that fails the job, since D37 chose dropping and continuing.
+- **D39** The image holds Ruby 3.4 from the Launchpad PPA `ppa:mubiinc/ruby`, with bundler and Ruby's headers, and no
+  gems (R23; Christian, Nov 22 2026). resume-template's jobs run `make init` (`bundle install`) and check a change with
+  `bundle exec jekyll build`, and without Ruby in the image each of them failed at `make init`. 3.4 is the minor version
+  Amplify (image `ruby:3.4`) and the site's GitHub CI build with; Ubuntu 24.04's own Ruby is 3.2.
+  - The Dockerfile installs the package `ruby3.4`, named by its minor version and not an exact build: the PPA publishes
+    only its newest build, so a pin such as `3.4.13-202611190~noble1` would break the build at its next upload. The
+    package holds `ruby`, `bundle` and `gem` in `/usr/bin`, so the image adds no links, and Ruby's headers under
+    `/usr/include/ruby-3.4.0`, since the PPA has no headers package (checked Nov 22 2026): the site's gems with native
+    extensions compile against them, with the image's `build-essential`.
+  - After the install, the build fails with a message unless `ruby -v` starts with `ruby 3.4.`, `bundle -v` runs and
+    `ruby.h` exists under `RbConfig::CONFIG["rubyhdrdir"]`, as it checks glab's version.
+  - The PPA is added as the Kubernetes and GitHub CLI repos are, in the Dockerfile's first `RUN`. Its signing key comes
+    with `curl -fsSL` from `https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x<fingerprint>`, and the build fails
+    unless `gpg --show-keys --with-colons` finds exactly one primary key in it, with that fingerprint; `gpg --dearmor`
+    writes it to `/etc/apt/keyrings/mubiinc-ruby.gpg`, made readable with `chmod go+r`, which the source line
+    `deb [signed-by=/etc/apt/keyrings/mubiinc-ruby.gpg] https://ppa.launchpadcontent.net/mubiinc/ruby/ubuntu noble main`
+    names. The fingerprint is pinned in one place, the build argument `RUBY_PPA_FINGERPRINT`, as Launchpad's API gives
+    it (`signing_key_fingerprint`). No `add-apt-repository` and no `gpg --recv-keys`.
+  - The image holds no gem and no gem cache: a job's `make init` installs its repo's gems into its clone, as D28's jobs
+    install their Python dependencies.
 
 ## Requirements
 
@@ -532,7 +552,8 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   (D26), and holds the MCP catalog `docker/mcp-servers.json` (D15). It installs the package's dependencies at
   `uv.lock`'s versions, the ones CI tested (`uv export --frozen --no-dev`, with their hashes, then the package with
   `--no-deps`; `uv.lock` is in `.dockerignore`'s allowlist; Christian, Nov 15 2026, GAM-281). It holds no uv cache, and
-  the build clones no repo and reads no secret (D28). The image's entrypoint is the factory worker (D11); it holds no clone of a target repo.
+  the build clones no repo and reads no secret (D28). It holds Ruby 3.4 from `ppa:mubiinc/ruby`, the package `ruby3.4`
+  with bundler and Ruby's headers in it, and no gems (D39). The image's entrypoint is the factory worker (D11); it holds no clone of a target repo.
   M3: it also holds the playbooks at `/home/richter/factory/playbooks/` ([playbooks](playbooks.md) R1) and the
   factory's workspace file (`docker/workspace.md`) at `/home/richter/factory/workspace.md` (R31); both are in
   `.dockerignore`'s allowlist. The image's user `richter` has `/bin/bash` as login shell, so a job's Bash tool runs

@@ -1,9 +1,12 @@
 # Build: make build (docker build -t shibui-runtime .)
 FROM ubuntu:24.04
 
-# Add external repos (Node.js, Kubernetes, GitHub CLI). kubectl from the Kubernetes apt repository of v1.36, the minor
-# version of x500's cluster (factory k8s R5): kubectl supports one minor version of skew, and the starter's k8s backend
-# runs it against that cluster (starter R12)
+# Add external repos (Node.js, Kubernetes, GitHub CLI, ppa:mubiinc/ruby). kubectl from the Kubernetes apt repository of
+# v1.36, the minor version of x500's cluster (factory k8s R5): kubectl supports one minor version of skew, and the
+# starter's k8s backend runs it against that cluster (starter R12). ppa:mubiinc/ruby's signing key comes from Ubuntu's
+# keyserver by its fingerprint, pinned here as Launchpad's API gives it (`signing_key_fingerprint` of
+# ~mubiinc/+archive/ubuntu/ruby); the build fails unless the download holds exactly that one primary key (worker D39)
+ARG RUBY_PPA_FINGERPRINT=AC06977C32894BE3E1938A0CEEC3C05259928381
 RUN apt-get update && \
     apt-get install -y --no-install-recommends curl ca-certificates gnupg && \
     curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && \
@@ -12,7 +15,13 @@ RUN apt-get update && \
     curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | tee /etc/apt/keyrings/githubcli-archive-keyring.gpg > /dev/null && \
     chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg && \
     echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" > /etc/apt/sources.list.d/github-cli.list && \
-    printf 'Package: gh\nPin: origin cli.github.com\nPin-Priority: 1001\n' > /etc/apt/preferences.d/github-cli
+    printf 'Package: gh\nPin: origin cli.github.com\nPin-Priority: 1001\n' > /etc/apt/preferences.d/github-cli && \
+    curl -fsSL -o /tmp/mubiinc-ruby.asc "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x${RUBY_PPA_FINGERPRINT}" && \
+    { [ "$(gpg --show-keys --with-colons /tmp/mubiinc-ruby.asc | grep -A1 '^pub:' | grep '^fpr:' | cut -d: -f10)" = "${RUBY_PPA_FINGERPRINT}" ] || \
+      { echo "the key from keyserver.ubuntu.com is not exactly the one primary key ${RUBY_PPA_FINGERPRINT}" >&2; exit 1; }; } && \
+    gpg --dearmor -o /etc/apt/keyrings/mubiinc-ruby.gpg /tmp/mubiinc-ruby.asc && rm /tmp/mubiinc-ruby.asc && \
+    chmod go+r /etc/apt/keyrings/mubiinc-ruby.gpg && \
+    echo "deb [signed-by=/etc/apt/keyrings/mubiinc-ruby.gpg] https://ppa.launchpadcontent.net/mubiinc/ruby/ubuntu noble main" > /etc/apt/sources.list.d/mubiinc-ruby.list
 
 # Install all apt packages. tini is the first process of the long-running containers and the workers (`tini --`,
 # factory k8s D18)
@@ -26,8 +35,21 @@ RUN apt-get update && \
         nodejs \
         kubectl \
         tini \
+        ruby3.4 \
         python3-pip python3-dev python3-venv && \
     apt-get clean && rm -rf /var/lib/apt/lists/*
+
+# Ruby 3.4 for resume-template's jobs: their `make init` installs the site's gems with bundler, some of which compile
+# native extensions against Ruby's headers, and they check a change with `bundle exec jekyll build`. 3.4 is the minor
+# version Amplify and the site's CI build with; Ubuntu 24.04's is 3.2. The package is named by its minor version, not
+# an exact build, since the PPA publishes only its newest one; it holds `ruby`, `bundle` and `gem` in /usr/bin and
+# Ruby's headers, with no headers package of its own. The build fails unless `ruby` is 3.4, `bundle` runs and ruby.h is
+# there. The image holds no gems: each job's `make init` installs its repo's own into its clone (Christian, Nov 22 2026;
+# worker D39)
+RUN { ruby -v | grep '^ruby 3\.4\.' || { echo "ruby -v is not 3.4: $(ruby -v)" >&2; exit 1; }; } && \
+    { bundle -v || { echo "bundle -v failed" >&2; exit 1; }; } && \
+    { test -f "$(ruby -e 'print RbConfig::CONFIG["rubyhdrdir"]')/ruby.h" || \
+      { echo "no ruby.h under $(ruby -e 'print RbConfig::CONFIG["rubyhdrdir"]')" >&2; exit 1; }; }
 
 # glab from GitLab's release, not Ubuntu's package: Ubuntu 24.04's glab 1.36.0 fails API calls such as `glab mr create`
 # and `glab ci status` with "rate: Wait(n=1) exceeds limiter's burst 0" (playbooks I2, Nov 3 2026), and no apt repo
