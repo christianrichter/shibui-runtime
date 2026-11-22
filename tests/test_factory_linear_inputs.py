@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import time
 from collections.abc import AsyncIterator
 from collections.abc import Callable
@@ -37,6 +38,7 @@ from shibui_runtime.factory.linear.prompts import REFUSED_POST
 from shibui_runtime.factory.linear.start import first_prompt
 from shibui_runtime.factory.linear.uploads import ABOVE_FILE
 from shibui_runtime.factory.linear.uploads import ANSWERED
+from shibui_runtime.factory.linear.uploads import UPLOADS
 from shibui_runtime.factory.linear.uploads import Upload
 from shibui_runtime.factory.linear.uploads import detail
 from shibui_runtime.factory.linear.uploads import disposition_name
@@ -75,6 +77,13 @@ def upload(n: int) -> str:
 
 
 A, B, C, D, E, F = (upload(n) for n in range(1, 7))
+JWT = 'eyJhbGciOiJIUzI1NiJ9.eyJwYXRoIjoiL3VwbG9hZHMifQ.bWFkZS11cA-_x'  # a made-up signature
+
+
+def chat_image(src: str, title: str = 'i3-screenshot.png') -> str:
+    """An image uploaded in the chat, as a prompt's body holds it (inputs "Linear's uploads as found", Nov 22 2026)."""
+    attrs = {'type': 'image', 'attrs': {'src': src, 'title': title}}
+    return f'<linear-image>{json.dumps(attrs, separators=(",", ":"))}</linear-image>'
 
 
 def prefix(url: str) -> str:
@@ -145,58 +154,82 @@ def the_token_goes_only_to_linear(world: World) -> Iterator[None]:
 # --- R18: the uploads found ---
 
 
-def test_r18_finds_images_and_links_with_and_without_angle_brackets() -> None:
-    """inputs A6, R18: an image, links with and without angle brackets, one in a code span, one URL twice and one in
-    both texts, beside a web link, another host's URL, a bare upload URL, a link with a title and one in angle
-    brackets with no `)` after them."""
+def test_r18_finds_every_upload_url_wherever_it_stands() -> None:
+    """inputs A6, R18, D17: an image, links with and without angle brackets, one URL twice, one in a code span, bare
+    ones before `,`, ending a sentence and ending the text, a chat tag's signed URL, one in upper-case hex, and one
+    upload under two signatures, in one text and across texts; beside a web link and another host's URL."""
+    upper = f'{UPLOADS}{ORG.upper()}/{UUID(int=8)}/{UUID(int=1008)}'
+    sentence = upload(7)
     description = (
         f'See ![shot.png]({A}) and [report.pdf](<{B}>), then [again]({A}).\n'
-        f'In code: `[log.txt]({C})`\n'
+        f'In code: `{C}`\n'
         '[https://theuselessweb.com/](<https://theuselessweb.com/>) [site](https://example.com/x.png) '
-        f'[x](https://uploads.example.com/{ORG}) a bare {D}, a title [t]({E} "title"), unclosed [u](<{upload(7)}> here'
+        f'[x](https://uploads.example.com/{ORG}/{UUID(int=9)}/{UUID(int=1009)}) a bare {D}, one ending a sentence: '
+        f'{sentence}. And the end: {E}.'
     )
-    request = f'and [the pdf again]({B}) plus [notes.md]({F})'
-    assert find(description, request) == [
-        Upload(A, 'shot.png'),
-        Upload(B, 'report.pdf'),
-        Upload(C, 'log.txt'),
-        Upload(F, 'notes.md'),
-    ]
-    assert find(request, description)[:2] == [Upload(B, 'the pdf again'), Upload(F, 'notes.md')]
+    request = f'{chat_image(f"{F}?signature={JWT}")} and {B}?signature=other, then {upper}'
+    assert find(description, request) == [Upload(url) for url in (A, B, C, D, sentence, E, F, upper)]
+    assert find(request, description)[:3] == [Upload(F), Upload(B), Upload(upper)]
+    assert find(f'{A}?signature=one and {A}?signature=two') == [Upload(A)]
     assert find('nothing here', '') == []
 
 
-def test_r18_the_link_text_without_markdowns_escapes() -> None:
-    """inputs A6, R18, R20: link texts with backslash escapes, and one after an unescaped `[`."""
-    text = (
-        f'[insider\\_activists\\_detected.csv](<{A}>) [a\\]b]({B}) [c\\d]({C}) [e\\\\\\_f]({D}) [outer [inner.txt]({E})'
-    )
-    assert [u.text for u in find(text)] == ['insider_activists_detected.csv', 'a]b', 'c\\d', 'e\\_f', 'inner.txt']
+@pytest.mark.parametrize(
+    'text',
+    [
+        chat_image('%E2%80%A6', 'pasted.png'),
+        'https://uploads.linear.app/<org>/<uuid>/<uuid>',
+        '[a](<https://uploads.linear.app/%3Corg%3E/%3Cuuid%3E/%3Cuuid%3E>)',
+        f'{A}/x',
+        f'{A}.png',
+        f'{A}.x',
+        f'{A}._x',
+        f'{A}.-x',
+        f'{A}_x',
+        f'{A}-x',
+        f'https://uploads.example.com/{ORG}/{UUID(int=1)}/{UUID(int=1001)}',
+    ],
+    ids=[
+        'pasted-tag',
+        'placeholder',
+        'percent-encoded',
+        'slash',
+        'dot-png',
+        'dot-x',
+        'dot-underscore',
+        'dot-hyphen',
+        'underscore',
+        'hyphen',
+        'host',
+    ],
+)
+def test_r18_what_stays_text(text: str) -> None:
+    """inputs A6, R18, D17: the tag of an image pasted as text ("Linear's uploads as found", Nov 22 2026), a
+    placeholder URL, a percent-encoded one, longer paths and another host. The longer paths pin R18's characters that
+    may not follow the third UUID, its rule for a `.` included: `/x`, `.png`, `.x`, `._x`, `.-x`, `_x` and `-x`."""
+    assert find(text) == []
+    assert rewrite(text, {A: 'aaaa-a.png'}) == text
 
 
 KIB_128 = 128 * 1024
+NEAR_MATCH = f'{UPLOADS}{ORG}/{UUID(int=1)}/'
 
 
 @pytest.mark.parametrize(
-    'unit',
-    ['\\[', '[a](<https://uploads.linear.app/', '[a](https://uploads.linear.app/', '[\\[](https://uploads.linear.app/'],
-    ids=['escaped-brackets', 'unclosed-angled', 'unclosed-plain', 'unclosed-escaped'],
+    ('text', 'found'),
+    [(NEAR_MATCH * (KIB_128 // len(NEAR_MATCH) + 1), []), (f'{A}?' + 'x' * KIB_128, [Upload(A)])],
+    ids=['near-matches', 'a-long-query'],
 )
-def test_r18_the_scan_is_linear(unit: str) -> None:
-    """inputs R18, D16 (uploads.py's docstring): 128 KiB of one unit repeated after a `[`, each unit holding a `[`
-    from which a scan that reads again what an earlier one read would run to the text's end."""
-    text = '[' + unit * (KIB_128 // len(unit))
+def test_r18_the_scan_is_linear(text: str, found: list[Upload]) -> None:
+    """inputs R18, D16, D17 (uploads.py's docstring): at least 128 KiB of a near-match repeated, the host and two
+    UUIDs and `/`, and of one match followed by a long query."""
+    assert len(text) >= KIB_128
     started = time.monotonic()
-    find(text)
-    rewrite(text, {A: 'aaaa-a.txt'})
+    uploads = find(text)
+    rewritten = rewrite(text, {A: 'aaaa-a.txt'})
     assert time.monotonic() - started < 2
-
-
-def test_r18_a_link_inside_an_unclosed_upload_url() -> None:
-    """inputs A6, R18: a link whose `[` is inside an upload URL that no `)` or `>` closes; then a link after it."""
-    text = f'[a]({A}[b](<{B}>) and [c]({C})'
-    assert find(text) == [Upload(B, 'b'), Upload(C, 'c')]
-    assert rewrite(text, {B: 'bbbb-b', C: 'cccc-c'}) == f'[a]({A}[b](<{path("bbbb-b")}>) and [c]({path("cccc-c")})'
+    assert uploads == found
+    assert rewritten == (path('aaaa-a.txt') if found else text)
 
 
 # --- R20: the name ---
@@ -230,48 +263,59 @@ def test_r20_the_disposition_name(header: str | None, name: str | None) -> None:
 
 def test_r20_the_name() -> None:
     """inputs A6, R20, D14; each name checked against inputs R4 and D10."""
-    linked = Upload(A, 'insider_activists_detected.csv')
     p = prefix(A)
     long = 'x' * 200 + '.pdf'
     cases = [
-        (linked, 'shot 1.png', f'{p}-shot_1.png'),
-        (linked, None, f'{p}-insider_activists_detected.csv'),
-        (Upload(A, ''), None, f'{p}-file'),
-        (linked, 'résumé (final).pdf', f'{p}-r_sum___final_.pdf'),
-        (linked, '../.claude/x', f'{p}-.._.claude_x'),
-        (linked, 'CLAUDE.md', f'{p}-CLAUDE.md'),
-        (linked, long, f'{p}-{long[-91:]}'),
+        ('shot 1.png', f'{p}-shot_1.png'),
+        (None, f'{p}-file'),
+        ('résumé (final).pdf', f'{p}-r_sum___final_.pdf'),
+        ('../.claude/x', f'{p}-.._.claude_x'),
+        ('CLAUDE.md', f'{p}-CLAUDE.md'),
+        (long, f'{p}-{long[-91:]}'),
     ]
-    for upload_, filename, expected in cases:
-        name = input_name(upload_, filename)
+    for filename, expected in cases:
+        name = input_name(Upload(A), filename)
         assert name == expected
         assert INPUT_NAME_PATTERN.fullmatch(name)
         assert check_input_name(name) == name
-    assert len(input_name(linked, long)) == 100
-    assert input_name(Upload(B, ''), None) != input_name(Upload(A, ''), None)
+    assert len(input_name(Upload(A), long)) == 100
+    assert input_name(Upload(B), None) != input_name(Upload(A), None)
+    [signed] = find(f'{A}?signature={JWT}')
+    assert input_name(signed, None) == f'{p}-file'
 
 
 # --- R21: the rewrite; R22: the detail ---
 
 
 def test_r21_the_rewrite() -> None:
-    """inputs A6, R21, D15: links with and without angle brackets, one URL twice, another host's link, a bare upload
-    URL, and a text without uploads."""
-    names = {A: 'aaaa-shot.png', B: 'bbbb-report.pdf'}
-    text = f'![shot]({A}) [report](<{B}>) [shot again]({A}) [web](https://theuselessweb.com/) a bare {A}'
-    assert rewrite(text, names) == (
-        f'![shot]({path("aaaa-shot.png")}) [report](<{path("bbbb-report.pdf")}>) '
-        f'[shot again]({path("aaaa-shot.png")}) [web](https://theuselessweb.com/) a bare {A}'
+    """inputs A6, R18, R21, D15, D17: an image, a link in angle brackets, a signed link, one in a code span, a bare URL
+    before `,`, a chat tag's signed `src`, a web link and a bare URL ending the text with `.`; signed URLs before a
+    backslash and in a code span, each query ending there; the longest path; a text without uploads."""
+    names = {A: 'aaaa-shot.png', B: 'bbbb-report.pdf', C: 'cccc-i3-screenshot.png'}
+    text = (
+        f'![shot]({A}) [report](<{B}>) [signed]({A}?signature={JWT}) `{B}` a bare {A}, '
+        f'{chat_image(f"{C}?signature={JWT}")} [web](https://theuselessweb.com/) the end {B}.'
     )
+    rewritten = rewrite(text, names)
+    assert rewritten == (
+        f'![shot]({path("aaaa-shot.png")}) [report](<{path("bbbb-report.pdf")}>) [signed]({path("aaaa-shot.png")}) '
+        f'`{path("bbbb-report.pdf")}` a bare {path("aaaa-shot.png")}, {chat_image(path("cccc-i3-screenshot.png"))} '
+        f'[web](https://theuselessweb.com/) the end {path("bbbb-report.pdf")}.'
+    )
+    assert 'signature=' not in rewritten
+    escaped = f'\\"src\\":\\"{A}?signature={JWT}\\", `{B}?signature={JWT}`'
+    assert rewrite(escaped, names) == f'\\"src\\":\\"{path("aaaa-shot.png")}\\", `{path("bbbb-report.pdf")}`'
+    assert len(rewrite(A, {A: input_name(Upload(A), 'x' * 200)})) == 119 < len(A)
     plain = 'no uploads [here](<https://theuselessweb.com/>)\n'
     assert rewrite(plain, names) == plain
     assert rewrite(text, {}) == text
 
 
 def test_r22_the_detail() -> None:
-    """inputs A6, R22: a link with a text, and one without."""
-    assert detail(Upload(A, 'shot.png'), ABOVE_FILE) == 'shot.png: above 20 MiB'
-    assert detail(Upload(A, ''), ANSWERED.format(status=404)) == f'{A}: the download was answered 404'
+    """inputs A6, R22: the URL without its query."""
+    [signed] = find(f'{A}?signature={JWT}')
+    assert detail(signed, ABOVE_FILE) == f'{A}: above 20 MiB'
+    assert detail(Upload(A), ANSWERED.format(status=404)) == f'{A}: the download was answered 404'
 
 
 # --- R20, R22: the download ---
@@ -385,7 +429,7 @@ async def test_a_url_off_the_upload_host_is_refused_before_any_request(world: Wo
 PDF, CSV, IMAGE, SCRIPT, NOTES, TRACE = A, B, C, D, E, F
 DESCRIPTION = (
     'The export misses rows; the evidence:\n\n'
-    f'[export-run.pdf](<{PDF}>)\n\n'
+    f'[export-run.pdf]({PDF})\n\n'
     f'[insider\\_activists\\_detected.csv](<{CSV}>)\n\n'
     f'![ii1OTtwJ\\_400x400.jpg]({IMAGE})\n\n'
     f'[serve.py](<{SCRIPT}>)\n\n'
@@ -408,7 +452,7 @@ def serve_the_description(w: World) -> list[tuple[str, bytes]]:
         ),
         (IMAGE, b'\xff\xd8\xff jpeg', disposition('inline', 'ii1OTtwJ_400x400.jpg'), 'ii1OTtwJ_400x400.jpg'),
         (SCRIPT, b'print(1)\n', {'Content-Type': 'text/x-python'} | disposition('attachment', 'serve.py'), 'serve.py'),
-        (NOTES, b'v2', {}, 'notes_v2.txt'),  # no header: the link's text, unescaped
+        (NOTES, b'v2', {}, 'file'),  # no header: `file`
     ]
     files = []
     for url, body, headers, name in served:
@@ -429,7 +473,7 @@ async def test_a_start_with_a_description_as_found(world: World) -> None:
     world.issues[ISSUE] = issue_node(description=DESCRIPTION)
     files = serve_the_description(world)
     world.linear.uploads[TRACE] = Served(b'trace')
-    files.append((f'{prefix(TRACE)}-the_trace', b'trace'))
+    files.append((f'{prefix(TRACE)}-file', b'trace'))
     worker = await world.started()
     request = f'@factory fix it; see [the trace]({TRACE}) and [export-run.pdf](<{PDF}>) again'
     prompt = world.prompt(request)
@@ -442,7 +486,8 @@ async def test_a_start_with_a_description_as_found(world: World) -> None:
     expected = first_prompt(linear_issue(replaced(DESCRIPTION, files, urls)), replaced(request, files, urls))
     assert body['prompt'] == expected
     assert 'uploads.linear.app' not in body['prompt']
-    assert f'[export-run.pdf](<{path(files[0][0])}>)' in body['prompt']
+    assert f'[export-run.pdf]({path(files[0][0])})' in body['prompt']
+    assert f'[export-run.pdf](<{path(files[0][0])}>) again' in body['prompt']
     assert f'![ii1OTtwJ\\_400x400.jpg]({path(files[2][0])})' in body['prompt']
     assert '[https://theuselessweb.com/](<https://theuselessweb.com/>)' in body['prompt']
     assert timeouts(world, 'submit') == [TEN_MINUTES]
@@ -465,7 +510,7 @@ async def test_a_request_stored_while_waiting_for_a_repo(world: World) -> None:
     assert world.outcome(click.id) == 'started'
     assert world.linear.upload_requests() == [A, B]
     [body] = world.api.bodies('submit')
-    names = [f'{prefix(A)}-app.log', f'{prefix(B)}-trace.txt']
+    names = [f'{prefix(A)}-file', f'{prefix(B)}-file']
     assert files_of(body) == [(names[0], b'log'), (names[1], b'trace')]
     assert f'[app.log]({path(names[0])})' in body['prompt']
     assert f'\nfix it, see [trace.txt]({path(names[1])})\n' in body['prompt']
@@ -473,9 +518,8 @@ async def test_a_request_stored_while_waiting_for_a_repo(world: World) -> None:
 
 @pytest.mark.parametrize('write', ['start', 'reply'])
 async def test_without_uploads_nothing_changes(world: World, write: str) -> None:
-    """inputs A6, R18, R21, linear R7: a text with a web link, another host's image in a code span and an upload URL
-    in no link."""
-    text = f'Go on, [the docs](https://example.com/docs), `![x](https://uploads.example.com/y)` and {A}.'
+    """inputs A6, R18, R21, linear R7: a text with a web link and another host's image in a code span."""
+    text = 'Go on, [the docs](https://example.com/docs) and `![x](https://uploads.example.com/y)`.'
     worker = await world.started()
     if write == 'start':
         world.issues[ISSUE] = issue_node(description=text)
@@ -497,40 +541,40 @@ async def test_without_uploads_nothing_changes(world: World, write: str) -> None
 
 
 def refused_404(w: World) -> tuple[str, str, list[str]]:
-    return f'[gone.pdf]({A})', 'gone.pdf: the download was answered 404', [A]
+    return f'[gone.pdf]({A})', f'{A}: the download was answered 404', [A]
 
 
-def refused_404_empty_text(w: World) -> tuple[str, str, list[str]]:
-    return f'![]({A})', f'{A}: the download was answered 404', [A]
+def refused_404_signed(w: World) -> tuple[str, str, list[str]]:
+    return chat_image(f'{A}?signature={JWT}'), f'{A}: the download was answered 404', [A]
 
 
 def refused_above_20_mib(w: World) -> tuple[str, str, list[str]]:
     w.linear.uploads[A] = Served(b'x' * 1)
     w.linear.uploads[B] = Served(b'x' * (20 * MIB + 1))
-    return f'[small.txt]({A}) ![big.png]({B})', 'big.png: above 20 MiB', [A, B]
+    return f'[small.txt]({A}) ![big.png]({B})', f'{B}: above 20 MiB', [A, B]
 
 
 def refused_21_files(w: World) -> tuple[str, str, list[str]]:
     urls = [upload(n) for n in range(11, 32)]
     for url in urls:
         w.linear.uploads[url] = Served(b'x')
-    return ' '.join(f'[f{n}.txt]({url})' for n, url in enumerate(urls, 1)), 'f21.txt: more than 20 files', urls[:20]
+    return ' '.join(f'[f{n}.txt]({url})' for n, url in enumerate(urls, 1)), f'{urls[20]}: more than 20 files', urls[:20]
 
 
 def refused_above_20_mib_in_all(w: World) -> tuple[str, str, list[str]]:
     w.linear.uploads[A] = Served(b'x' * (12 * MIB))
     w.linear.uploads[B] = Served(b'x' * (9 * MIB))
     w.linear.uploads[C] = Served(b'x')
-    return f'[a.bin]({A}) [b.bin]({B}) [c.bin]({C})', 'b.bin: above 20 MiB in all', [A, B]
+    return f'[a.bin]({A}) [b.bin]({B}) [c.bin]({C})', f'{B}: above 20 MiB in all', [A, B]
 
 
-REFUSALS = [refused_404, refused_404_empty_text, refused_above_20_mib, refused_21_files, refused_above_20_mib_in_all]
+REFUSALS = [refused_404, refused_404_signed, refused_above_20_mib, refused_21_files, refused_above_20_mib_in_all]
 
 
 @pytest.mark.parametrize('refusal', REFUSALS, ids=lambda r: r.__name__)
 async def test_refusals_of_a_start(world: World, refusal: Callable[[World], tuple[str, str, list[str]]]) -> None:
-    """inputs A6, R20, R22, linear R21, R25: a 404, behind a link with and without a text, an upload past 20 MiB, 21
-    uploads, and uploads past 20 MiB in all."""
+    """inputs A6, R20, R22, linear R21, R25: a 404, behind a link and behind a chat tag's signed URL, an upload past
+    20 MiB, 21 uploads, and uploads past 20 MiB in all."""
     description, expected, requested = refusal(world)
     world.issues[ISSUE] = issue_node(description=description)
     worker = await world.started()
@@ -548,7 +592,7 @@ async def test_refusals_of_a_start(world: World, refusal: Callable[[World], tupl
     [
         ([MAX_INPUT_BYTES], None),
         ([12 * MIB, MAX_REQUEST_FILE_BYTES - 12 * MIB], None),
-        ([12 * MIB, MAX_REQUEST_FILE_BYTES - 12 * MIB + 1], 'f2.bin: above 20 MiB in all'),
+        ([12 * MIB, MAX_REQUEST_FILE_BYTES - 12 * MIB + 1], f'{upload(41)}: above 20 MiB in all'),
     ],
     ids=['one-of-20-mib', '20-mib-in-all', 'a-byte-past-20-mib-in-all'],
 )
@@ -582,8 +626,8 @@ async def test_a_refused_start_while_waiting_for_a_repo_drops_the_request(world:
     await worker.round()
     assert world.outcome(click.id) == 'refused'
     assert world.posts()[-1] == (
-        'error: The factory refused the task: gone.log: the download was answered 404 The request is dropped; send a '
-        'new one.'
+        f'error: The factory refused the task: {A}: the download was answered 404 The request is dropped; send a new '
+        'one.'
     )
     session = world.record.tables.sessions[SESSION]
     assert (session.waits_for_repo, session.request) == (False, None)
@@ -596,7 +640,7 @@ async def test_a_refused_start_while_waiting_for_a_repo_drops_the_request(world:
 async def test_a_reply_with_uploads(world: World) -> None:
     """inputs A6, R18, R20, R21: a reply with an image twice, a link in angle brackets and another host's URLs, to a
     task whose messages hold two of the names, one of them in a refused message."""
-    held, old, new = f'{prefix(A)}-shot.png', f'{prefix(B)}-old.log', f'{prefix(C)}-new_one.txt'
+    held, old, new = f'{prefix(A)}-shot.png', f'{prefix(B)}-old.log', f'{prefix(C)}-file'
     earlier = message_view('reply', START - timedelta(hours=3), inputs=[input_view(held)])
     refused = message_view('reply', START - timedelta(hours=3), refused=True, inputs=[input_view(old)])
     worker = await world.started()
@@ -616,6 +660,68 @@ async def test_a_reply_with_uploads(world: World) -> None:
     assert files_of(body) == [(old, b'log'), (new, b'new')]
     assert body['text'] == text.replace(A, path(held)).replace(B, path(old)).replace(C, path(new))
     assert timeouts(world, 'reply') == [TEN_MINUTES]
+
+
+@pytest.mark.parametrize(
+    ('headers', 'name'),
+    [(disposition('inline', 'i3-screenshot.png'), 'i3-screenshot.png'), ({}, 'file')],
+    ids=['named', 'unnamed'],
+)
+async def test_a_reply_with_an_image_uploaded_in_the_chat(world: World, headers: dict[str, str], name: str) -> None:
+    """inputs A6, R18 to R21, D17 ("Linear's uploads as found", Nov 22 2026): a reply whose body holds an image
+    uploaded in the chat, its URL signed, answered with and without `Content-Disposition`."""
+    worker = await world.started()
+    waiting(world)
+    world.linear.uploads[A] = Served(b'\x89PNG shot', headers=headers)
+    text = f'The button is gone:\n\n{chat_image(f"{A}?signature={JWT}")}\n\nSee the screenshot.'
+    prompt = world.prompt(text)
+    await worker.round()
+    assert world.outcome(prompt.id) == 'forwarded'
+    assert world.linear.upload_requests() == [A]
+    assert not any(request.url.query for request in world.linear.requests)
+    [body] = world.api.bodies('reply')
+    sent = f'{prefix(A)}-{name}'
+    assert files_of(body) == [(sent, b'\x89PNG shot')]
+    assert body['text'] == f'The button is gone:\n\n{chat_image(path(sent))}\n\nSee the screenshot.'
+    assert 'signature=' not in body['text']
+
+
+async def test_one_upload_under_two_signatures_in_a_start(world: World) -> None:
+    """inputs A6, R18, R20, R21, D17: the description's upload in the request again, in a chat tag and bare, under two
+    signatures."""
+    world.issues[ISSUE] = issue_node(description=f'![shot.png]({A})')
+    world.linear.uploads[A] = Served(b'png', headers=disposition('inline', 'shot.png'))
+    worker = await world.started()
+    request = f'@factory fix it, see {chat_image(f"{A}?signature={JWT}")} and {A}?signature=other again'
+    prompt = world.prompt(request)
+    await worker.round()
+    assert world.outcome(prompt.id) == 'started'
+    assert world.linear.upload_requests() == [A]
+    assert not any(request.url.query for request in world.linear.requests)
+    [body] = world.api.bodies('submit')
+    name = f'{prefix(A)}-shot.png'
+    assert files_of(body) == [(name, b'png')]
+    expected = f'@factory fix it, see {chat_image(path(name))} and {path(name)} again'
+    assert body['prompt'] == first_prompt(linear_issue(f'![shot.png]({path(name)})'), expected)
+    assert 'signature=' not in body['prompt']
+
+
+async def test_one_upload_under_two_signatures_in_a_reply(world: World) -> None:
+    """inputs A6, R18, R20, R21, D17: a reply holding, under two signatures, the upload whose input the task's first
+    message holds from the description."""
+    held = f'{prefix(A)}-shot.png'
+    first = message_view('prompt', START - timedelta(hours=3), inputs=[input_view(held)])
+    worker = await world.started()
+    waiting(world, [first])
+    world.linear.uploads[A] = Served(b'png', headers=disposition('inline', 'shot.png'))
+    prompt = world.prompt(f'{chat_image(f"{A}?signature={JWT}")} is {A}?signature=other again')
+    await worker.round()
+    assert world.outcome(prompt.id) == 'forwarded'
+    assert world.linear.upload_requests() == [A]
+    assert not any(request.url.query for request in world.linear.requests)
+    [body] = world.api.bodies('reply')
+    assert files_of(body) == []
+    assert body['text'] == f'{chat_image(path(held))} is {path(held)} again'
 
 
 @pytest.mark.parametrize('state', ['waiting', 'done'])
@@ -661,7 +767,7 @@ async def test_the_apis_422_for_the_files_is_refused_the_same_way(world: World, 
     assert world.outcome(prompt.id) == 'refused'
     assert world.posts() == posts
     [body] = world.api.bodies('submit' if write == 'start' else 'reply')
-    assert files_of(body) == [(f'{prefix(A)}-run.log', b'log')]
+    assert files_of(body) == [(f'{prefix(A)}-file', b'log')]
 
 
 async def test_a_refusal_stops_the_downloads(world: World) -> None:
@@ -672,7 +778,7 @@ async def test_a_refusal_stops_the_downloads(world: World) -> None:
     prompt = world.prompt('@factory fix it')
     await worker.round()
     assert world.outcome(prompt.id) == 'refused'
-    assert world.posts()[-1] == 'error: The factory refused the task: gone.pdf: the download was answered 404'
+    assert world.posts()[-1] == f'error: The factory refused the task: {A}: the download was answered 404'
     assert world.linear.upload_requests() == [A]
 
 
@@ -718,7 +824,7 @@ async def test_a_401_fetches_a_new_token_once_in_a_start(world: World) -> None:
     assert world.outcome(prompt.id) == 'started'
     auths = [r.headers['authorization'] for r in world.linear.requests if str(r.url) == A]
     assert auths == ['Bearer token-1', 'Bearer token-2']
-    assert files_of(world.api.bodies('submit')[0]) == [(f'{prefix(A)}-run.log', b'log')]
+    assert files_of(world.api.bodies('submit')[0]) == [(f'{prefix(A)}-file', b'log')]
 
 
 async def test_a_302_is_refused_and_its_location_not_requested(world: World) -> None:
@@ -729,7 +835,7 @@ async def test_a_302_is_refused_and_its_location_not_requested(world: World) -> 
     prompt = world.prompt('@factory fix it')
     await worker.round()
     assert world.outcome(prompt.id) == 'refused'
-    assert world.posts()[-1] == 'error: The factory refused the task: f.pdf: the download was answered 302'
+    assert world.posts()[-1] == f'error: The factory refused the task: {A}: the download was answered 302'
     assert all(r.url.host in LINEAR_HOSTS for r in world.linear.requests)
 
 

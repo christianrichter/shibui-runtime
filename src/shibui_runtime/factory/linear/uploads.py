@@ -1,26 +1,27 @@
-"""Files uploaded to Linear in a prompt's texts (docs/specs/inputs.md R18, R20, R21, R22, D14, D15). Pure functions:
-the prompts' handling (`prompts.py`) downloads each upload with Linear's client (`client.py`) and sends it to the API.
+"""Files uploaded to Linear in a prompt's texts (docs/specs/inputs.md R18, R20, R21, R22, D14, D15, D17). Pure
+functions: the prompts' handling (`prompts.py`) downloads each upload with Linear's client (`client.py`) and sends it to
+the API.
 
-- `find` is R18: every Markdown link or image whose URL, in angle brackets or not, starts with UPLOADS, each URL once,
-  in the order it first appears in the texts as given, with the link's text where it first appears, Markdown's
-  backslash escapes removed (R20). A regex over the raw text, no Markdown parser: a link in a code span counts too,
-  and a link with a title, a bare URL and a URL on any other host stay text. The scan is linear in the text's length,
-  since it runs in the adapter's one loop (inputs D16): a `[` that opens no link is passed with its text, in which no
-  `[` could open a link either; an upload URL is read to its end once, and a link that starts inside it, whose URL
-  ends there too, takes that end without reading it again.
+- `find` is R18 (D17): an upload is its URL, wherever it stands in the text: every match of `_UPLOAD`, three UUIDs on
+  UPLOADS and an optional query, in a Markdown link, in a Linear tag's JSON, in a code span or bare. Neither Markdown
+  nor Linear's tags are parsed. An upload's identity is its URL without its query (`Upload.url`), each once, in the
+  order it first appears in the texts as given. The scan is linear in the text's length, since it runs in the
+  adapter's one loop (inputs D16): an attempt that fails reads at most 137 characters (a match's URL) and the
+  lookahead's two, and a query is read once, by the match that takes it.
 - `disposition_name` and `input_name` are R20's name (D14): the answer's `Content-Disposition` file name, its
-  `filename*` before its `filename`, whatever its type (`inline` or `attachment`), else the link's text, else `file`;
-  fitted to inputs R4's pattern and prefixed by the first 8 hex digits of the SHA-256 of the URL.
-- `rewrite` is R21 (D15): each upload's URL in a text replaced by its input's path, nothing else changed.
-- `detail` is R22's `<detail>`, with R22's four reasons."""
+  `filename*` before its `filename`, whatever its type (`inline` or `attachment`), else `file`; fitted to inputs R4's
+  pattern and prefixed by the first 8 hex digits of the SHA-256 of the URL without its query.
+- `rewrite` is R21 (D15): each match, its query included, replaced by its input's path, looked up by its identity;
+  every other character kept. A match is at least 137 characters and a path at most 119 (`local_state/inputs/` and a
+  name of at most 100), so a rewrite never makes a text longer.
+- `detail` is R22's `<detail>`: the URL without its query, so that no post holds a signature, with R22's four
+  reasons."""
 
 from __future__ import annotations
 
 import codecs
 import hashlib
 import re
-import string
-from collections.abc import Iterator
 from dataclasses import dataclass
 from urllib.parse import unquote
 
@@ -34,58 +35,30 @@ ABOVE_FILE = 'above 20 MiB'
 TOO_MANY = 'more than 20 files'
 ABOVE_ALL = 'above 20 MiB in all'
 
-# R18: a link's head, `[text](` and the upload URL's start, `<` before it in the angled form (an image's `!` before it
-# changes nothing found); the text allows backslash escapes, and an unescaped `[` or `]` ends it. Every `[` matches,
-# without `head` when it opens no link to an upload
-_HEAD = re.compile(rf'\[(?P<text>(?:\\.|[^\\\[\]])*)(?P<head>\]\((?P<angled><)?{re.escape(UPLOADS)})?', re.DOTALL)
-_URL_END = re.compile(r'[\s)>]')  # R18: an upload's URL runs to white space, `)` or `>`
-_ESCAPE = re.compile('\\\\([' + re.escape(string.punctuation) + '])')  # CommonMark: a backslash before punctuation
+_UUID = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
+# R18 (D17): an upload's URL, `url`, three UUIDs on UPLOADS, followed by no letter, digit, `/`, `_` or `-` and by no
+# `.` before one of them; then its query, if a `?` follows, to the first white space, quote, backtick, `<`, `>`, `(`,
+# `)`, `[`, `]` or backslash
+_UPLOAD = re.compile(
+    rf'(?P<url>{re.escape(UPLOADS)}{_UUID}/{_UUID}/{_UUID})(?![A-Za-z0-9/_-]|\.[A-Za-z0-9_-])'
+    r"""(?:\?[^\s"'`<>()\[\]\\]*)?"""
+)
 _PARAM = re.compile(r';\s*(?P<name>[^\s=;]+)\s*=\s*(?:"(?P<quoted>(?:\\.|[^"\\])*)"|(?P<token>[^\s;]*))', re.DOTALL)
 _UNSAFE = re.compile(r'[^A-Za-z0-9._-]')
 
 
 @dataclass(frozen=True)
 class Upload:
-    """R18: an upload's URL, and its link's text where the URL first appears, unescaped (R20)."""
+    """R18 (D17): an upload, by its URL without its query."""
 
     url: str
-    text: str
-
-
-def _links(text: str) -> Iterator[tuple[str, int, int]]:
-    """R18: the text's links to uploads, in order, none inside another: each its raw text and its URL's span. A head
-    whose URL isn't closed (`>)` in the angled form, `)` in the other) opens no link, and the scan goes on inside its
-    URL. A URL that starts inside it ends where it ends: that end is kept, so no URL is read to its end twice."""
-    pos = 0
-    run_end = -1  # the end of the last URL read to its end; URLs start in order, so one that starts by it is inside
-    while (match := _HEAD.search(text, pos)) is not None:
-        pos = match.end()
-        if match.group('head') is None:
-            continue
-        start = pos - len(UPLOADS)
-        if start > run_end:
-            stop = _URL_END.search(text, pos)
-            run_end = stop.start() if stop is not None else len(text)
-        closer = '>)' if match.group('angled') else ')'
-        if text.startswith(closer, run_end):
-            yield match.group('text'), start, run_end
-            pos = run_end + len(closer)
-
-
-def unescape(text: str) -> str:
-    """R20: a link's text without Markdown's backslash escapes (a backslash before an ASCII punctuation character)."""
-    return _ESCAPE.sub(r'\1', text)
 
 
 def find(*texts: str) -> list[Upload]:
-    """R18: the uploads of the texts, each URL once, in the order it first appears, the texts in the order given."""
-    found: dict[str, Upload] = {}
-    for text in texts:
-        for raw, start, end in _links(text):
-            url = text[start:end]
-            if url not in found:
-                found[url] = Upload(url, unescape(raw))
-    return list(found.values())
+    """R18: the uploads of the texts, each URL without its query once, in the order it first appears, the texts in the
+    order given."""
+    urls = dict.fromkeys(match.group('url') for text in texts for match in _UPLOAD.finditer(text))
+    return [Upload(url) for url in urls]
 
 
 def _extended(value: str | None) -> str | None:
@@ -117,26 +90,23 @@ def disposition_name(header: str | None) -> str | None:
 
 
 def input_name(upload: Upload, filename: str | None) -> str:
-    """R20 (D14): the file name, else the link's text, else `file`; each character outside `A-Za-z0-9._-` replaced by
-    `_`; its last 91 characters; prefixed by `<8 hex>-` of the SHA-256 of the URL."""
-    fitted = _UNSAFE.sub('_', filename or upload.text or 'file')[-NAME_CHARS:]
+    """R20 (D14): the file name, else `file`; each character outside `A-Za-z0-9._-` replaced by `_`; its last 91
+    characters; prefixed by `<8 hex>-` of the SHA-256 of the URL without its query."""
+    fitted = _UNSAFE.sub('_', filename or 'file')[-NAME_CHARS:]
     return f'{hashlib.sha256(upload.url.encode()).hexdigest()[:8]}-{fitted}'
 
 
 def detail(upload: Upload, reason: str) -> str:
-    """R22's `<detail>`: the link's text where the URL first appears, or its URL when that text is empty, and why."""
-    return f'{upload.text or upload.url}: {reason}'
+    """R22's `<detail>`: the upload's URL without its query, and why."""
+    return f'{upload.url}: {reason}'
 
 
 def rewrite(text: str, names: dict[str, str]) -> str:
-    """R21 (D15): each upload's URL that `names` names replaced by `local_state/inputs/<name>`, its angle brackets and
-    its link's text kept; every other character as it was."""
-    parts: list[str] = []
-    pos = 0
-    for _, start, end in _links(text):
-        name = names.get(text[start:end])
-        if name is not None:
-            parts += [text[pos:start], INPUTS, name]
-            pos = end
-    parts.append(text[pos:])
-    return ''.join(parts)
+    """R21 (D15): each upload's match whose URL without its query `names` names, the query included, replaced by
+    `local_state/inputs/<name>`; every other character as it was."""
+
+    def path(match: re.Match[str]) -> str:
+        name = names.get(match.group('url'))
+        return match.group() if name is None else INPUTS + name
+
+    return _UPLOAD.sub(path, text)
