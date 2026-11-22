@@ -36,6 +36,12 @@ url = "https://github.com/Shibui-Finance/steve-screener.git"
 context = ["gamble", "gamble2sql"]
 mcp_servers = ["shibui-finance"]
 
+# Christian's site, www.crichter.io (Jekyll, private): the factory writes its blog posts, which cite all five
+# context repos (worker D30).
+[repos.resume-template]
+url = "https://github.com/christianrichter/resume-template.git"
+context = ["runtime", "gamble", "gamble2sql", "shibuihq", "shibui-workflow"]
+
 # No context: the only public target, so a job here has no private repo beside it to copy from into a public PR, commit
 # or comment (worker D30).
 [repos.caddy-jsonrpc-matcher]
