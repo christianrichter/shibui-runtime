@@ -733,6 +733,29 @@ async def test_queues(api: Api) -> None:
     assert (await api.client.get('/queues')).status_code == 503
 
 
+async def test_the_management_client_opens_a_connection_per_call() -> None:
+    """A5, D20."""
+    clients: list[tuple[str, int]] = []
+
+    async def app(scope: dict[str, Any], receive: Any, send: Any) -> None:
+        assert scope['type'] == 'http'
+        clients.append(scope['client'])
+        name = scope['raw_path'].decode().removeprefix('/api/queues/%2F/')
+        body = {'name': name, 'messages_ready': 0, 'messages_unacknowledged': 0, 'consumers': 0}
+        await send({'type': 'http.response.start', 'status': 200, 'headers': [(b'content-type', b'application/json')]})
+        await send({'type': 'http.response.body', 'body': json.dumps(body).encode()})
+
+    async with serve(app) as base:
+        management = ManagementClient(base)
+        try:
+            await management.queue(c.jobs_queue())
+            await management.queue(c.COMMANDS_QUEUE)
+        finally:
+            await management.close()
+    [(_, first), (_, second)] = clients
+    assert first != second
+
+
 # --- A7 (M3): a task's playbook, the approvals, the decisions (R4 to R10, R23) ---
 
 

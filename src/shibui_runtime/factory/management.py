@@ -42,7 +42,9 @@ def split_credentials(url: str) -> tuple[str, tuple[str, str] | None]:
 class ManagementClient:
     def __init__(self, url: str, *, transport: httpx.AsyncBaseTransport | None = None, timeout_s: float = 5.0) -> None:
         base, auth = split_credentials(url)
-        self.client = httpx.AsyncClient(base_url=base, auth=auth, transport=transport, timeout=timeout_s)
+        # api D20: no keep-alive, so no call goes out on a connection the server is closing
+        limits = httpx.Limits(max_keepalive_connections=0)
+        self.client = httpx.AsyncClient(base_url=base, auth=auth, transport=transport, timeout=timeout_s, limits=limits)
 
     async def _get(self, path: str) -> Any:
         try:
