@@ -1,5 +1,5 @@
 """Worker A7: the configuration check exits with 3 before a message is taken (R1, R2); R3's environment. A13 and R23:
-the image's files, no plugin (D26, D27), the locked dependencies (D28)."""
+the image's files, no plugin (D26, D27), the locked dependencies (D28), Ruby 3.4 (D39)."""
 
 from __future__ import annotations
 
@@ -283,3 +283,34 @@ def test_the_image_installs_the_locked_dependencies() -> None:
     for call in calls:
         assert '--no-cache' in call.split(), call
     assert '!uv.lock' in (ROOT / '.dockerignore').read_text().splitlines()
+
+
+def test_the_image_has_ruby_3_4_from_its_ppa() -> None:
+    """R23, D39."""
+    dockerfile = (ROOT / 'Dockerfile').read_text()
+    [fingerprint] = re.findall(r'\b[0-9A-F]{40}\b', dockerfile, re.IGNORECASE)
+    assert f'ARG RUBY_PPA_FINGERPRINT={fingerprint}\n' in dockerfile
+    runs = [' '.join(line.split()) for line in dockerfile.replace('\\\n', ' ').splitlines() if line.startswith('RUN ')]
+    key_and_source = (
+        ' && curl -fsSL -o /tmp/mubiinc-ruby.asc '
+        '"https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x${RUBY_PPA_FINGERPRINT}" && '
+        "{ [ \"$(gpg --show-keys --with-colons /tmp/mubiinc-ruby.asc | grep -A1 '^pub:' | grep '^fpr:' | cut -d: -f10)\" "
+        '= "${RUBY_PPA_FINGERPRINT}" ] || { echo "the key from keyserver.ubuntu.com is not exactly the one primary key '
+        '${RUBY_PPA_FINGERPRINT}" >&2; exit 1; }; } && '
+        'gpg --dearmor -o /etc/apt/keyrings/mubiinc-ruby.gpg /tmp/mubiinc-ruby.asc && rm /tmp/mubiinc-ruby.asc && '
+        'chmod go+r /etc/apt/keyrings/mubiinc-ruby.gpg && '
+        'echo "deb [signed-by=/etc/apt/keyrings/mubiinc-ruby.gpg] https://ppa.launchpadcontent.net/mubiinc/ruby/ubuntu '
+        'noble main" > /etc/apt/sources.list.d/mubiinc-ruby.list'
+    )
+    check = (
+        'RUN { ruby -v | grep \'^ruby 3\\.4\\.\' || { echo "ruby -v is not 3.4: $(ruby -v)" >&2; exit 1; }; } && '
+        '{ bundle -v || { echo "bundle -v failed" >&2; exit 1; }; } && '
+        '{ test -f "$(ruby -e \'print RbConfig::CONFIG["rubyhdrdir"]\')/ruby.h" || '
+        '{ echo "no ruby.h under $(ruby -e \'print RbConfig::CONFIG["rubyhdrdir"]\')" >&2; exit 1; }; }'
+    )
+    assert runs[0].endswith(key_and_source)
+    install = runs[1][runs[1].index('apt-get install -y --no-install-recommends') :]
+    assert 'ruby3.4' in install[: install.index('apt-get clean')].split()
+    assert runs[2] == check
+    assert 'add-apt-repository' not in dockerfile
+    assert 'gem install' not in dockerfile

@@ -384,6 +384,8 @@ docker run -it --rm --env-file .env.docker --entrypoint bash shibui-runtime   # 
 - Python 3.12+ with pip, venv, dev headers
 - uv (Astral)
 - Node.js 22
+- Ruby 3.4 with bundler and Ruby's headers, all in the package `ruby3.4` from `ppa:mubiinc/ruby`, its key pinned by
+  fingerprint in the Dockerfile. No gems: each job's `make init` installs its repo's own (worker D39)
 - kubectl, from the Kubernetes apt repository of v1.36, the cluster's minor version (k8s R5); the starter's k8s backend
   runs it with its pod's ServiceAccount (starter R12)
 - tini, the first process of the long-running containers and the workers (`tini --`, k8s D18)
