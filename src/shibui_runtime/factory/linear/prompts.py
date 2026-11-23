@@ -150,8 +150,8 @@ API_CANCEL = 'api-cancel'  # R16: `api-cancel:<activity id>:<task id>`, one per 
 STOP = 'stop'  # R16, D12: the prompt's signal
 PENDING = 'pending'  # R18b, O5: the status a released prompt leaves its session in
 Release = Literal['keep', 'drop']  # R18b: whether the worker keeps a released ID for the next tick
-# R18: an approval or a rejection, by the one rule for a button and for typing (D10, D19: `/go` counts as `/approve`)
-_APPROVAL = re.compile(r'(/approve|/go|/reject)(?=\s|$)')
+# R18: an approval or a rejection, by the one rule for a button and for typing (D10, D28)
+_APPROVAL = re.compile(r'(/approve|/reject)(?=\s|$)')
 # R16, R18, D21: a typed stop, by the same rule; the Stop option's value (R28 item 4) is `/stop`
 _STOP_TYPED = re.compile(r'/stop(?=\s|$)')
 # R18, R18c: a new task, by the same rule

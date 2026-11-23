@@ -380,7 +380,7 @@ The `software-change` playbook's templates:
 ## The software-change playbook
 
 1. **Shape.** Christian describes the task in the TUI, or in a Linear issue from M4; each message resumes the shape
-   session. The phase ends when he approves the spec (`/go` in the TUI; the Approve button in Linear from M4).
+   session. The phase ends when he approves the spec (`/approve` in the TUI; the Approve button in Linear from M4).
 2. **Plan.** A new session reads the spec and the repo. Open questions put the task into waiting; after a reply to
    them it resumes its session, after a rejection it starts a new one.
 3. **Approval** of the plan by Christian, while the factory is new.

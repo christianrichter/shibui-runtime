@@ -55,7 +55,7 @@ HELP_LINES = (
     'FACTORY_DEFAULT_PLAYBOOK names another)',
     '  #<repo>/<playbook> <prompt>   start one of that playbook, e.g. #runtime/software-change <the task>',
     '  <text>               reply to the selected task (Enter or a click on its row selects it)',
-    "  /approve [<text>]    approve the job the selected task's question names; /go is the same",
+    "  /approve [<text>]    approve the job the selected task's question names",
     '  /reject [<text>]     reject it',
     '  /cancel [<reason>]   cancel the selected task',
     '  /help                this list',
@@ -64,7 +64,6 @@ HELP_LINES = (
 CommandKind = Literal['submit', 'reply', 'approve', 'reject', 'cancel', 'help', 'invalid', 'empty']
 _SLASH_KINDS: dict[str, CommandKind] = {
     'approve': 'approve',
-    'go': 'approve',  # clients D10: `/go` is `/approve`
     'reject': 'reject',
     'cancel': 'cancel',
     'help': 'help',
@@ -86,9 +85,9 @@ class Command:
 
 def parse_input(line: str) -> Command:
     """clients R7: `#<repo> <prompt>` starts a task of the API's default playbook, `#<repo>/<playbook> <prompt>` one
-    of that playbook; `/approve [<text>]` (or `/go`), `/reject [<text>]`, `/cancel [<reason>]` and `/help`; another
-    `/<word>` is unknown; any other text replies to the selected task. Only a line that starts with `#<repo>` or
-    `/<word>` is a command, so `# a heading` and `/etc/hosts is wrong` are replies."""
+    of that playbook; `/approve [<text>]`, `/reject [<text>]`, `/cancel [<reason>]` and `/help`; another `/<word>` is
+    unknown; any other text replies to the selected task. Only a line that starts with `#<repo>` or `/<word>` is a
+    command, so `# a heading` and `/etc/hosts is wrong` are replies."""
     line = line.strip()
     if not line:
         return Command('empty')

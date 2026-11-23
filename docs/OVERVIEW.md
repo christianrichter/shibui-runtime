@@ -81,7 +81,7 @@ labelled them (below).
    ▼
  shape ─── questions? ──► you reply ──► shape again (same session) ─┐
    │                                                                │
-   └── spec ready ──► you: /go  ◄───────────────────────────────────┘      GATE 1: the spec
+   └── spec ready ──► you: /approve ◄───────────────────────────────┘      GATE 1: the spec
                         │
                         ▼
                       plan ─── questions? ──► you reply ──► plan again (same session)
@@ -148,7 +148,7 @@ In the TUI (`srt tui`; `/help` lists it all):
 |---|---|
 | `#<repo>/<playbook> <text>` | start a task (`#runtime <question>`: the default playbook, `question`) |
 | plain text | reply to the selected task; the router decides what it leads to |
-| `/go` or `/approve [text]` | approve the job the question names; the text goes to the next job as notes |
+| `/approve [text]` | approve the job the question names; the text goes to the next job as notes |
 | `/reject [text]` | reject it: the same phase runs again with your reason |
 | `/cancel [reason]` | end the task; a running job is stopped |
 
@@ -171,7 +171,7 @@ The Linear adapter's rules are in [specs/linear.md](specs/linear.md).
   to the team's first started state.
 - **Talk** in the issue's agent chat: answers to the factory's questions go there, never in the issue's comments.
 - **Approve or reject** with the Approve and Reject buttons under a question that names a job, next to a Stop button,
-  or type `/approve`, `/go` or `/reject`, with text after it if you like.
+  or type `/approve` or `/reject`, with text after it if you like.
 - **Stop:** "Stop session" cancels the task, or type `/stop`, or the Stop button under a question.
 - **What comes back:** each job's result as a comment on the issue (shape's and plan's only once approved), a line per
   ended job and a running line in the chat, the MR in the session's header, and the task's end. The MR's description

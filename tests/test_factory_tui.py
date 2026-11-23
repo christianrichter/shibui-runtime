@@ -717,8 +717,9 @@ def test_stream_writer_state_is_the_summary() -> None:
             '#runtime/software-change',
             Command('invalid', '#runtime/software-change needs a prompt: #<repo>[/<playbook>] <prompt>'),
         ),
-        ('/go', Command('approve', '')),  # clients D10: /go is /approve
-        ('/go ship it', Command('approve', 'ship it')),
+        # clients D17: /go is an unknown command like any other /<word>
+        ('/go', Command('invalid', 'unknown command /go; /help lists the commands')),
+        ('/go ship it', Command('invalid', 'unknown command /go; /help lists the commands')),
         ('/approve', Command('approve', '')),
         ('/approve looks good', Command('approve', 'looks good')),
         ('/reject not\nthis way', Command('reject', 'not\nthis way')),
@@ -1223,7 +1224,6 @@ async def test_replies_and_the_slash_commands_go_to_the_selected_task(tmp_path: 
         assert fake.sent('POST', f'/tasks/{A}/approvals') == [
             {'approved': True, 'text': 'ship it', 'source': 'tui'},
             {'approved': False, 'text': '', 'source': 'tui'},
-            {'approved': True, 'text': '', 'source': 'tui'},
         ]
         assert fake.sent('POST', f'/tasks/{A}/cancel') == [
             {'reason': None, 'source': 'tui'},
@@ -1234,6 +1234,7 @@ async def test_replies_and_the_slash_commands_go_to_the_selected_task(tmp_path: 
         assert 'Task aaaaaaaa: approved.' in text
         assert 'Task aaaaaaaa: rejected.' in text
         assert 'Task aaaaaaaa: cancel sent.' in text
+        assert 'unknown command /go' in text  # clients D17: /go posts nothing
 
 
 async def test_the_apis_refusal_shows_in_the_detail(tmp_path: Path, fake: FakeApi) -> None:

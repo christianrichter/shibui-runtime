@@ -85,7 +85,7 @@ names a job (`approves_job_id`), every `ask_user` of this rule names that same j
 ## 4. Shape
 
 - After a `shape` job finished: when it is `ready` and has no `open_questions`, and an approval rule
-  (`playbook.approvals`) names `shape` as its `after`, `ask_user` whether Christian approves the spec (say that `/go`
+  (`playbook.approvals`) names `shape` as its `after`, `ask_user` whether Christian approves the spec (say that `/approve`
   approves it and a reply changes it), with that `shape` job's ID as `approve_job`; when it is `ready` and has no
   `open_questions` but no approval rule names `shape` as its `after`, `start_job plan`; otherwise `ask_user` with what
   it asks (its `reply` follows your question).

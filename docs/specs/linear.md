@@ -117,7 +117,7 @@ Proposed with this spec and approved by Christian (Nov 6 2026), for what D1 to D
     otherwise answer a question he never saw, or an `/approve` approve a plan he never read. So one written before the
     task's newest question reached the chat, or before the task's end, is answered with a note and goes no further
     (R18a).
-  - `/go` counts as `/approve`, as in the TUI ([clients](clients.md) D10): the router's question says "`/go`".
+  - `/go` is no longer an approval: D28.
   - D24's new task, through `/new` or once the issue is closed, starts from `master`, like every task, and a merge not
     yet made isn't in it. A `done` task's end says that `/new` starts a new task from master (R29).
   - D7's move follows Linear's guidance: only from a state of the type `triage`, `backlog` or `unstarted`, so a state of
@@ -212,6 +212,14 @@ From GAM-325 (Christian, Nov 22 2026):
   when the buttons were shown before ("Words"). The note can't carry the options itself: Linear's thread shows only
   its own list for an elicitation with options (R28 item 4), so the note's text would be hidden. A typed `/approve` or
   `/stop` keeps working (R18, D21).
+
+From GAM-335 (Christian, Nov 23 2026):
+
+- **D28 `/approve` only** (replaces D19's "`/go` counts as `/approve`"). `/go` is no longer an approval, here or in the
+  TUI ([clients](clients.md) D17): a body that starts with `/go` is an ordinary reply (R19), like any other text, with
+  no handling of its own. Why: the factory's record holds 98 Linear prompts starting with `/approve` from Nov 11 to
+  Nov 23 2026 and none with `/go`, and on Nov 23 2026 the router's question in a chat said "Send /go to approve it"
+  above a footer that said "/approve approves shape job …".
 
 ## Requirements
 
@@ -341,7 +349,7 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
 - **R17** A session waiting for a repo (R22): a body that, stripped, is one of `REPO_URLS` goes to R20 with that repo,
   and the request stays the one R22 stored; any other body gets R22's `elicitation` again, the request unchanged,
   `noted`.
-- **R18** A body that starts with `/approve`, `/go` or `/reject`, each followed by white space or the end, is an
+- **R18** A body that starts with `/approve` or `/reject`, each followed by white space or the end, is an
   approval, or a rejection, by the one rule for a button and for typing: a click puts the option's value into the reply
   box, verbatim. The rest of the body, stripped, is its text. `/stop`, by the same rule, is R16's (D21); `/new`, by the
   same rule, is R18c's.
@@ -703,9 +711,9 @@ against the in-memory record in CI and against Postgres in I1.
   another creator's session; another user's reply and stop, and the note in a session waiting for a repo; the first
   `thought` before any API call, with the API down and hung; stop for each state of the session's tasks, an older task
   brought back by `srt reply` among them, a 409, a 422 and one of two cancels refused, each with the refusal's
-  `response`, `refused`, and with none; a repo reply, valid and not, a stop while waiting, and
-  D6's refusal of a repo reply when another session started a task; `/approve`, `/go`, `/reject` with and without text,
-  `/approved` as a reply, a 409, a 422, and with no task; R18a, an approval and a reply written during a job and handled
+  `response`, `refused`, and with none; a repo reply, valid and not, a stop while waiting, and D6's refusal of a repo
+  reply when another session started a task; `/approve`, `/reject` with and without text, `/go` and `/approved` as
+  replies, a 409, a 422, and with no task; R18a, an approval and a reply written during a job and handled
   once the task waits on a question not yet posted, and one after that question was posted, a reply written after a
   task's end and before that end was posted, for a `done`, a `failed` and a `cancelled` task, the next pass then posting
   it; a repeated question that moved no `status_seq`, reaching the chat through R18a's reset; a note's type for each
