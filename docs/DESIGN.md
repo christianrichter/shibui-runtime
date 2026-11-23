@@ -322,9 +322,10 @@ Markdown in this repo (`playbooks/<name>/`), versioned and built into the factor
   phase, messages) and its earlier jobs' results, so it derives what it needs from them: the `review` template writes
   "Not findings" from the earlier `fix` results.
 
-Five exist: `question`, the default (one read-only answer); `job` (a task's own job template, any fields);
-`software-change` (below); and `test-flow` and `test-guards`, which the tests and the integration checks use. A new kind
-of work is a new playbook folder; the orchestrator's code doesn't change.
+Six exist: `question`, the default (one read-only answer); `job` (a task's own job template, any fields);
+`software-change` (below); `blog-post` (one post for resume-template's blog, unattended, from an idea with an evidence
+file to a pull request; [specs/blog-post.md](specs/blog-post.md)); and `test-flow` and `test-guards`, which the tests
+and the integration checks use. A new kind of work is a new playbook folder; the orchestrator's code doesn't change.
 
 A target repo's rules stay in that repo: its CLAUDE.md, and a `.factory/` folder for what the factory needs (the
 reviewer's prompt fragment, the commands a reviewer may not run, the check command, the number of review rounds).

@@ -1,0 +1,43 @@
+{
+  "type": "object",
+  "properties": {
+    "review": {"type": "string", "description": "The ID of the review job whose findings this fix sorted, as the prompt gives it; empty without one."},
+    "dispositions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "finding": {"type": "string", "description": "The finding, as the review summarised it."},
+          "file": {"type": "string"},
+          "kind": {"type": "string", "enum": ["fact", "sensitive", "rule", "wording"], "description": "The review's kind."},
+          "disposition": {"type": "string", "enum": ["fix", "reject", "leave"]},
+          "evidence": {"type": "string", "description": "fix: what was checked and what changed; reject: the evidence (the fact-sheet row, the evidence file's row, the rule's words); leave: why it breaks nothing written down."}
+        },
+        "required": ["finding", "file", "kind", "disposition", "evidence"],
+        "additionalProperties": false
+      },
+      "description": "One per finding of the review, in its order; empty without a review."
+    },
+    "outcome": {"type": "string", "enum": ["fixed", "prose_only", "nothing_to_fix"], "description": "The first that fits: fixed (a fact or sensitive finding sorted fix, or a fact-sheet row added or changed), prose_only (only rule or wording findings sorted fix), nothing_to_fix (none sorted fix). Without a review: fixed with a commit, nothing_to_fix without one."},
+    "commit": {"type": "string", "description": "The round's commit, pushed; empty when there was nothing to commit."},
+    "head": {"type": "string", "description": "git rev-parse HEAD after the push."},
+    "checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "command": {"type": "string"},
+          "exit_code": {"type": "integer"}
+        },
+        "required": ["command", "exit_code"],
+        "additionalProperties": false
+      },
+      "description": "Only the final runs of the two checks, on the round's final head (its commit, or the branch's head without one), before any push: never empty."
+    },
+    "branch": {"type": "string", "description": "The pull request's branch."},
+    "mr_title": {"type": "string", "description": "The pull request's title as it stands afterwards, its Draft: prefix included."},
+    "mr_description": {"type": "string", "description": "The pull request's description as it stands afterwards."}
+  },
+  "required": ["review", "dispositions", "outcome", "commit", "head", "checks", "branch", "mr_title", "mr_description"],
+  "additionalProperties": false
+}

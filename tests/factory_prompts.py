@@ -1,7 +1,9 @@
 """Every prompt the playbooks render, on the paths a task takes, with fixed IDs and times (playbooks D34, linear R43),
 for a task of a GitLab repo (runtime) or a GitHub repo (shibuihq), with a Linear issue or without one. The `job`
-playbook runs its task's template unrendered and has no case. The tests of linear R43 render these histories. And the
-router's prompt, the frame and software-change's prose with its input (playbooks A7, orchestrator R25, R31)."""
+playbook runs its task's template unrendered and has no case. The tests of linear R43 render these histories. blog-post's
+cases are rendered for resume-template alone and kept apart (`blog_post_cases`, blog-post A4): its prompts name `gh`
+whatever the forge (blog-post D1). And the router's prompt, the frame and software-change's prose with its input
+(playbooks A7, orchestrator R25, R31)."""
 
 from __future__ import annotations
 
@@ -10,6 +12,7 @@ from uuid import UUID
 
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.playbooks import Playbook
+from shibui_runtime.factory.playbooks import RenderedJob
 from shibui_runtime.factory.playbooks import render_job
 from shibui_runtime.factory.router.input import build_input
 from shibui_runtime.factory.router.input import prompt
@@ -24,6 +27,10 @@ from tests.factory_rows import message_row
 from tests.factory_rows import task_row
 from tests.factory_samples import disposition
 from tests.factory_samples import fix_result
+from tests.factory_samples import post_disposition
+from tests.factory_samples import post_finding
+from tests.factory_samples import post_fix
+from tests.factory_samples import post_review
 from tests.factory_samples import review_result
 from tests.factory_samples import sample
 
@@ -48,7 +55,9 @@ class Story:
     prompt renders the same each time; `render` renders a template for the task's next job. With `attached`, every
     message comes with a file (inputs R10), whose IDs and times take nothing from the counter or the clock."""
 
-    def __init__(self, book: Playbook, repo: str, *, attached: bool = False, **task_fields: Any) -> None:
+    def __init__(
+        self, book: Playbook, repo: str, *, attached: bool = False, prompt: str = PROMPT, **task_fields: Any
+    ) -> None:
         self.book = book
         self.clock = Clock()
         self.count = 0
@@ -61,7 +70,7 @@ class Story:
         self.messages: list[MessageRow] = []
         self.jobs: list[JobRow] = []
         self.inputs: list[InputRow] = []
-        self.say('prompt', PROMPT)
+        self.say('prompt', prompt)
 
     def next_id(self) -> UUID:
         self.count += 1
@@ -91,7 +100,7 @@ class Story:
     ) -> JobRow:
         session = self.next_id()
         if state == 'finished' and result is None:
-            result = sample(template)
+            result = sample(template, self.book.name)
         job = job_row(
             self.task.id,
             self.clock(),
@@ -116,6 +125,16 @@ class Story:
     ) -> str:
         """The prompt of the next job, rendered as the orchestrator renders it (playbooks R7 to R9). A new session's ID
         is random, but no template prints it: it only tells a resumed session from a new one."""
+        return self.job(template, params=params, source_job=source_job).spec.prompt or ''
+
+    def job(
+        self,
+        template: str,
+        *,
+        params: dict[str, Any] | None = None,
+        source_job: UUID | None = None,
+    ) -> RenderedJob:
+        """The next job as `render` renders it, its spec whole."""
         job = render_job(
             self.book,
             template,
@@ -129,7 +148,7 @@ class Story:
             inputs=self.inputs,
         )
         assert [i.name for i in job.spec.inputs] == [i.name for i in self.inputs if not self._refused(i.message_id)]
-        return job.spec.prompt or ''
+        return job
 
     def _refused(self, message_id: UUID) -> bool:
         return next(m for m in self.messages if m.id == message_id).refused
@@ -235,6 +254,83 @@ def prompt_cases(
     s.add('step', result={'done': True})
     cases['test-guards/mr'] = s.render('mr', params={'title': 'Fix the title check'})
     return cases
+
+
+NAMED = 'idea: claude-code-deny-rules'  # blog-post D3: a task by hand names its idea with this line
+
+
+def blog_post_cases(books: dict[str, Playbook], *, attached: bool = False, **task_fields: Any) -> dict[str, str]:
+    """blog-post's cases (blog-post A4), keyed `blog-post/<case>`, for a task of resume-template on the paths a task
+    takes; `task_fields` change the task; with `attached`, every message comes with a file (inputs R10)."""
+    book = books['blog-post']
+    cases: dict[str, str] = {}
+
+    def story(prompt: str = NAMED) -> Story:
+        return Story(book, 'resume-template', attached=attached, prompt=prompt, **task_fields)
+
+    def research(**fields: Any) -> dict[str, Any]:
+        return sample('research', 'blog-post') | fields
+
+    def drafted(prompt: str = NAMED) -> Story:
+        s = story(prompt)
+        s.add('research', cost_usd=0.8)
+        s.add('draft', cost_usd=4.0)
+        return s
+
+    s = story()
+    cases['research-named'] = s.render('research')
+    cases['research-scheduled'] = story('Write the next post.').render('research')
+    s.add('research', cost_usd=0.8)
+    cases['draft'] = s.render('draft')
+    s.add('draft', cost_usd=4.0)
+    cases['review-round-1'] = s.render('review')
+    r1 = s.add('review', result=post_review('1' * 40), cost_usd=1.5)
+    cases['fix-review'] = s.render('fix')
+    sorts = [
+        post_disposition('fix'),
+        post_disposition('reject', kind='rule', finding='a sentence of 40 words', evidence='WRITING.md sets no cap'),
+        post_disposition('leave', kind='wording', finding='a plain verb', evidence='no rule names it'),
+    ]
+    s.add('fix', result=post_fix(str(r1.id), sorts), cost_usd=2.0)
+    cases['review-after-a-fix'] = s.render('review')
+    s.add('review', result=post_review('d' * 40, [], cold_read=False), cost_usd=0.9)
+    cases['report-ready'] = s.render('report', params={'ready': True})
+
+    cases['fix-no-review'] = drafted().render('fix')  # the MR guard's fix (blog-post D16)
+
+    s = drafted()  # a failed fix stopped the task with the review open; a reply asks to go on (blog-post D17)
+    r1 = s.add('review', result=post_review('1' * 40))
+    s.add('fix', result=post_fix(str(r1.id), [post_disposition('fix')]))
+    s.add('review', result=post_review('d' * 40, [post_finding('rule', 'no link to a page of the site', line=30)]))
+    s.add('fix', 'failed', failure_reason='max_turns', reported=False)
+    s.add('report', result={'posted': True, 'ready': False, 'labeled': False, 'note': 'Stopped.'})
+    s.say('reply', 'Go on, and cut the second FAQ.')
+    cases['fix-after-a-reply'] = s.render('fix')
+
+    s = drafted()
+    s.add('review', 'failed', failure_reason='timeout', reported=False)
+    stopped = 'the review job failed (timeout)'
+    cases['report-not-ready'] = s.render('report', params={'ready': False, 'reason': stopped})
+
+    s = story()
+    s.add('research', result=research(verdict='park', reason='A post on the site answers its question.'))
+    cases['park'] = s.render('park')
+    s.add('park')
+    cases['report-after-park'] = s.render('report', params={'ready': True})
+
+    s = story()
+    s.add('research')
+    s.add('draft', result=sample('draft', 'blog-post') | {'park': 'Row 1 is not_found.', 'post': '', 'checks': []})
+    cases['park-after-a-draft'] = s.render('park')
+    s.add('park')
+    cases['report-after-a-draft-that-parked'] = s.render('report', params={'ready': True})
+
+    s = story()  # a failed draft; a reply asks to go on (blog-post D17)
+    s.add('research')
+    s.add('draft', 'failed', failure_reason='timeout', reported=False)
+    s.say('reply', 'Go on.')
+    cases['draft-after-a-reply'] = s.render('draft')
+    return {f'blog-post/{k}': v for k, v in cases.items()}
 
 
 def router_prompt(books: dict[str, Playbook], repo: str = 'runtime') -> str:

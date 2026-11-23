@@ -39,7 +39,15 @@ from shibui_runtime.factory.store import TaskRow
 from tests.factory_fakes import commit
 from tests.factory_fakes import git
 from tests.factory_fakes import repo_tables
+from tests.factory_playbook_checks import RESTATED
+from tests.factory_playbook_checks import allows
+from tests.factory_playbook_checks import flat
+from tests.factory_playbook_checks import refuses
+from tests.factory_playbook_checks import rule_globs
+from tests.factory_playbook_checks import section
+from tests.factory_playbook_checks import steps_of
 from tests.factory_prompts import MR_CASES
+from tests.factory_prompts import blog_post_cases
 from tests.factory_prompts import prompt_cases
 from tests.factory_prompts import router_prompt
 from tests.factory_rows import TEMPLATE
@@ -132,7 +140,7 @@ def sc(books: dict[str, Playbook], **task_fields: Any) -> History:
 
 
 def test_every_playbook_in_the_folder_loads(books: dict[str, Playbook]) -> None:
-    assert sorted(books) == ['job', 'question', 'software-change', 'test-flow', 'test-guards']
+    assert sorted(books) == ['blog-post', 'job', 'question', 'software-change', 'test-flow', 'test-guards']
     for book in books.values():
         assert book.front.first in book.allowed
         assert book.prose.strip()
@@ -830,49 +838,7 @@ def test_after_a_second_reply_plan_3_resumes_plan_2s_session(books: dict[str, Pl
     assert (plan_3.resumes_job_id, plan_3.session_id) == (plan_2.id, plan_1.reported_session_id)
 
 
-# --- the facts the tests read: a prompt's steps, a template's tools, the prose's sections ---
-
-
-def flat(text: str | None) -> str:
-    return re.sub(r'\s+', ' ', text or '')
-
-
-def steps_of(prompt: str) -> dict[int, str]:
-    """A prompt's top-level numbered steps, those after `## The steps` when it has that heading, up to the next
-    heading, each flattened (an indented list stays in its step)."""
-    body = prompt.split('## The steps', 1)[1] if '## The steps' in prompt else prompt
-    body = re.split(r'\n## ', body, maxsplit=1)[0]
-    parts = re.split(r'\n(\d+)\. ', '\n' + body)
-    return {int(n): flat(text) for n, text in zip(parts[1::2], parts[2::2], strict=True)}
-
-
-def _rules(rules: tuple[str, ...], tool: str) -> list[str]:
-    """The globs of a list's `<tool>(<glob>)` rules."""
-    return [r[len(tool) + 1 : -1] for r in rules if r.startswith(f'{tool}(') and r.endswith(')')]
-
-
-def refuses(tools: c.ToolPolicy | None, command: str) -> bool:
-    """Whether a template's deny list refuses a Bash command: `Bash` itself, or a `Bash(<glob>)` rule that the whole
-    command matches, `*` matching any text."""
-    assert tools is not None
-    return 'Bash' in tools.disallowed_tools or any(
-        fnmatchcase(command, g) for g in _rules(tools.disallowed_tools, 'Bash')
-    )
-
-
-def allows(tools: c.ToolPolicy | None, command: str) -> bool:
-    """Whether a headless job may run a Bash command: an allow rule takes it (nobody answers a prompt), and no deny rule
-    refuses it."""
-    assert tools is not None
-    taken = 'Bash' in tools.allowed_tools or any(fnmatchcase(command, g) for g in _rules(tools.allowed_tools, 'Bash'))
-    return taken and not refuses(tools, command)
-
-
-def section(prose: str, title: str) -> str:
-    """The prose's section headed `## <n>. <title>` or `## <title>`, flattened, up to the next heading."""
-    found = re.search(rf'^## (?:\d+\. )?{re.escape(title)}\n(.*?)(?=^## |\Z)', prose, re.S | re.M)
-    assert found, title
-    return flat(found.group(1))
+# --- the MR's branch (a prompt's steps, a template's tools, the prose's sections: factory_playbook_checks.py) ---
 
 
 def branch_of(history: History) -> str:
@@ -1303,24 +1269,6 @@ def test_a_prompt_names_only_its_forges_commands(books: dict[str, Playbook], rep
     for fields in ({}, {'linear_issue': ISSUE}):
         for name, prompt in prompt_cases(books, repo, **fields).items():
             assert not re.search(other, prompt), (repo, name)
-
-
-# D47: what `docker/workspace.md` says, which no prompt restates, and runtime's own examples
-RESTATED = (
-    '/tmp',
-    'worktree',
-    "rules for sessions on Christian's host",
-    'submit skill',
-    'The worker creates',
-    "can't parse",
-    'for runtime',
-    '-vv',
-    'uv run',
-    'pipefail',
-    'PIPESTATUS',
-    'pgrep',
-    'pkill',
-)
 
 
 @pytest.mark.parametrize('repo', ['runtime', 'shibuihq'])
@@ -1807,7 +1755,7 @@ def test_the_reports_commands_are_ones_its_tools_allow(books: dict[str, Playbook
         for command in commands:
             assert allows(tools, command), (name, command)
         for path in re.findall(r'local_state/\S+', ' '.join(commands)):
-            assert any(fnmatchcase(path, g) for g in _rules(tools.allowed_tools, 'Edit')), path
+            assert any(fnmatchcase(path, g) for g in rule_globs(tools.allowed_tools, 'Edit')), path
 
 
 def test_the_report_schema_names_no_forge(books: dict[str, Playbook]) -> None:
@@ -1862,9 +1810,10 @@ def test_implement_and_fix_close_the_tasks_issue(books: dict[str, Playbook], rep
 @pytest.mark.parametrize('repo', ['runtime', 'shibuihq'])
 def test_every_template_has_a_prompt_case(books: dict[str, Playbook], repo: str) -> None:
     """D34, linear R43: every template of every playbook in `playbooks/` but `job` (which runs its task's template
-    unrendered) has a case in `prompt_cases`, keyed `<playbook>/<template>` or `<playbook>/<template>-<variant>`, so
-    that the tests over every case cover each template."""
-    cases = set(prompt_cases(books, repo))
+    unrendered) has a case in `prompt_cases`, or blog-post's in `blog_post_cases` (blog-post A4), keyed
+    `<playbook>/<template>` or `<playbook>/<template>-<variant>`, so that the tests over every case cover each
+    template."""
+    cases = set(prompt_cases(books, repo)) | set(blog_post_cases(books))
     missing = [
         f'{name}/{template}'
         for name, book in sorted(books.items())

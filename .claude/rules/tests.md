@@ -9,6 +9,7 @@ paths:
   `factory_router.py` (the router's stub claude), `factory_world.py` (the orchestrator's world), `factory_http.py` and
   `factory_api_server.py` (the API served), `factory_client_api.py` (the clients' fake API, `FakeApi`, used by the
   `srt` and TUI suites), `factory_samples.py`, `factory_prompts.py` (every rendered prompt's case),
+  `factory_playbook_checks.py` (a prompt's steps, a template's allow and deny rules, the prose's sections),
   `factory_linear.py` and `factory_linear_server.py` (a fake Linear, the service served), `factory_pg.py` (the record
   suites' Postgres), `factory_starter.py` (the starter's stub kubectl and harness), `fixtures/factory/`.
 - `test_factory_k8s.py` renders `k8s/x500` with `kubectl kustomize`, so the suite needs `kubectl` on PATH.
