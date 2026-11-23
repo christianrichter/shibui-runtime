@@ -16,7 +16,9 @@ component; the messages' fields are code, `src/shibui_runtime/factory/contracts.
 
 ## Goal
 
-Unattended planning, implementation and review sessions that end in an MR for Christian to check and merge.
+Unattended planning, implementation and review sessions that end in an MR for Christian to check and merge. The one
+exception is `blog-post`'s pull requests: after the first few, resume-template's CI merges them once its report job
+has labelled them `auto-publish` (Christian, Nov 22 2026; [specs/blog-post.md](specs/blog-post.md)).
 
 - A task is described in Linear or the TUI, with a few rounds of back and forth until it has settled. Then a planning
   session, then the implementation, then a review loop that runs until the review finds nothing left to fix.
@@ -303,7 +305,8 @@ In code, not in the router:
 - The MR guard: the title, description and branch name no Linear issue but the task's own. Linear's GitLab
   integration closes every issue an MR names. Checked on what the job's result reports (decided Nov 3 2026), with the
   jobs' tool policies denying merges, approvals and force pushes.
-- Never a merge, an approval or a Linear status of Done.
+- Never a merge, an approval or a Linear status of Done. `blog-post`'s report job may add the label on which
+  resume-template's CI merges (the Goal's exception); it still merges nothing itself.
 
 A decision that breaks a guard, or isn't valid, goes back to the router once, with the reason. If the second decision
 fails too, the task waits for Christian.
