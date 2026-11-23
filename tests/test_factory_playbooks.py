@@ -1305,29 +1305,44 @@ def test_the_step_that_pushes_records_the_checks_before_the_push(books: dict[str
 
 
 @pytest.mark.parametrize('repo', ['runtime', 'shibuihq'])
-def test_no_prompt_names_a_native_draft(books: dict[str, Playbook], repo: str) -> None:
-    """D48, over every case, with a Linear issue and without one."""
+def test_no_prompt_outside_software_change_names_a_native_draft(books: dict[str, Playbook], repo: str) -> None:
+    """D48, over every case outside software-change (D54), with a Linear issue and without one."""
     for fields in ({}, {'linear_issue': ISSUE}):
         for name, prompt in prompt_cases(books, repo, **fields).items():
+            if name.startswith('software-change/'):
+                continue
             for native in ('--draft', '--ready', 'gh pr ready', 'isDraft'):
                 assert native not in prompt, (repo, name, native)
 
 
-RETITLE = {'runtime': 'glab mr update {branch} --title', 'shibuihq': 'gh pr edit {branch} --title'}
+DRAFT = {'runtime': 'glab mr update {branch} --draft', 'shibuihq': 'gh pr ready {branch} --undo'}
+FIND = {'runtime': 'glab mr list --source-branch {branch}', 'shibuihq': 'gh pr list --head {branch} --json url,title'}
 
 
 @pytest.mark.parametrize('repo', ['runtime', 'shibuihq'])
-def test_a_stopped_mr_is_a_draft_by_its_title(books: dict[str, Playbook], repo: str) -> None:
-    """D21, D48: implement's MR step and fix's step that pushes make a stopped MR a draft with a `Draft: ` title, with
-    the forge's command that changes a title; implement's MR step and fix's next one keep or remove the prefix, and no
-    other step names it."""
-    cases = prompt_cases(books, repo)
-    retitle = RETITLE[repo].format(branch=BRANCH)
-    for name, mr in MR_CASES.items():
-        steps = steps_of(cases[name])
-        draft = [mr] if 'implement' in name else [mr - 1, mr]
-        assert [n for n, text in steps.items() if '`Draft: `' in text] == draft, name
-        assert [n for n, text in steps.items() if f"`{retitle} 'Draft: <the title>'`" in text] == draft[:1], name
+def test_implement_and_fix_keep_the_mr_a_draft(books: dict[str, Playbook], repo: str) -> None:
+    """D54, with a Linear issue and without one: implement creates the MR as a draft; every `glab mr update` names the
+    branch and holds `--draft`; no prompt marks the MR ready or sets a `Draft: ` title; and step 1 of implement and of
+    fix names the forge's draft command, implement's after the command that shows whether the MR exists."""
+    draft = f'`{DRAFT[repo].format(branch=BRANCH)}`'
+    find = f'`{FIND[repo].format(branch=BRANCH)}`'
+    for fields in ({}, {'linear_issue': ISSUE}):
+        cases = prompt_cases(books, repo, **fields)
+        for name in MR_CASES:
+            prompt = cases[name]
+            creates = re.findall(r'`((?:glab mr|gh pr) create [^`]*)`', prompt)
+            assert len(creates) == (1 if 'implement' in name else 0), (repo, name)
+            assert all('--draft' in command.split() for command in creates), (repo, name)
+            for command in re.findall(r'glab mr update[^`]*', prompt):
+                words = command.split()
+                assert (words[3:4], '--draft' in words) == ([BRANCH], True), (repo, name, command)
+            readies = re.findall(r'gh pr ready[^`]*', prompt)
+            assert set(readies) <= {f'gh pr ready {BRANCH} --undo'}, (repo, name, readies)
+            assert ('--ready' in prompt, "--title 'Draft: " in prompt) == (False, False), (repo, name)
+            first = steps_of(prompt)[1]
+            assert draft in first, (repo, name)
+            if 'implement' in name:
+                assert -1 < first.find(find) < first.index(draft), (repo, name)
 
 
 @pytest.mark.parametrize('repo', ['runtime', 'shibuihq'])
@@ -1741,14 +1756,23 @@ def test_the_report_reads_the_heads_pipeline_once(books: dict[str, Playbook], re
     assert (prompt.count(posting), f'\n```\n{posting}\n```\n' in prompt) == (1, True)
 
 
+REPORT_CASES = (
+    'report-with-a-head',
+    'report-without-a-head',
+    'report-with-a-failing-check',
+    'report-after-a-failed-fix',
+)
+
+
 @pytest.mark.parametrize('repo', ['runtime', 'shibuihq'])
 def test_the_reports_commands_are_ones_its_tools_allow(books: dict[str, Playbook], repo: str) -> None:
-    """R17 (D30): with a head and without one, every command report's prompt names in a block is one its tools allow,
-    and the file it posts is one its Edit rule lets the Write tool write."""
+    """R17 (D30, D54): in every report case, every command report's prompt names in a block is one its tools allow,
+    and the file it posts is one its Edit rule lets the Write tool write; its tools refuse a change of the MR's
+    title."""
     tools = books['software-change'].templates['report'].tools
     assert tools is not None
     cases = prompt_cases(books, repo)
-    for name in ('report-with-a-head', 'report-without-a-head'):
+    for name in REPORT_CASES:
         blocks = re.findall(r'```\n(.*?)```', cases[f'software-change/{name}'], re.S)
         commands = [line.strip() for block in blocks for line in block.splitlines() if line.strip()]
         assert commands, name
@@ -1756,6 +1780,73 @@ def test_the_reports_commands_are_ones_its_tools_allow(books: dict[str, Playbook
             assert allows(tools, command), (name, command)
         for path in re.findall(r'local_state/\S+', ' '.join(commands)):
             assert any(fnmatchcase(path, g) for g in rule_globs(tools.allowed_tools, 'Edit')), path
+    for command in (f'glab mr update {BRANCH} --title x', f'gh pr edit {BRANCH} --title x'):
+        assert not allows(tools, command), command
+
+
+READY = {'runtime': 'glab mr update {branch} --ready', 'shibuihq': 'gh pr ready {branch}'}
+
+
+def made_rows(prompt: str) -> list[tuple[str, str, str]]:
+    """The note's job table rows of implement and fix jobs, oldest first: (8 hex digits, template, state)."""
+    rows = re.findall(r'^\| `(\w{8})` \| (\w+) \| (\w+)', prompt, re.M)
+    return [row for row in rows if row[1] in ('implement', 'fix')]
+
+
+def mr_line(prompt: str) -> str:
+    lines = re.findall(r'^MR: (.*)$', prompt, re.M)
+    assert len(lines) == 1, lines
+    return lines[0]
+
+
+@pytest.mark.parametrize('repo', ['runtime', 'shibuihq'])
+def test_the_report_marks_the_mr_ready_only_when_the_newest_work_passed(books: dict[str, Playbook], repo: str) -> None:
+    """D54: only with a head and the newest implement or fix finished with passing final checks, step 2 runs the ready
+    command, in a flush-left block, between step 1's pipeline and step 3's posting, and the note's `MR:` line holds the
+    token it sets, with its text for a ready command that failed; step 3 lets step 2 change the MR. Otherwise the line
+    is rendered with its case, and no command marks the MR ready."""
+    cases = prompt_cases(books, repo)
+    ready = READY[repo].format(branch=BRANCH)
+    reading, posting = READING[repo].format(branch=BRANCH), POSTING[repo].format(branch=BRANCH)
+    lines: dict[str, tuple[str, tuple[str, str, str]]] = {}
+    for name in REPORT_CASES:
+        prompt = cases[f'software-change/{name}']
+        marks = name == 'report-with-a-head'
+        assert (prompt.count(ready), f'\n```\n{ready}\n```\n' in prompt) == (int(marks), marks), (repo, name)
+        assert prompt.count('FACTORY_MR') == (2 if marks else 0), (repo, name)
+        assert prompt.count('FACTORY_PIPELINE') == (0 if name == 'report-without-a-head' else 2), (repo, name)
+        lines[name] = mr_line(prompt), made_rows(prompt)[-1]
+    steps = steps_of(cases['software-change/report-with-a-head'])
+    assert sorted(steps) == [1, 2, 3]
+    assert (reading in steps[1], ready in steps[2], posting in steps[3]) == (True, True, True)
+    assert ('FACTORY_MR' in steps[2], 'FACTORY_MR' in steps[3], 'FACTORY_PIPELINE' in steps[3]) == (True, False, False)
+    failed = "`not marked ready: the ready command failed: <the error's first line>`"
+    assert ('`marked ready`' in steps[2], failed in steps[2]) == (True, True)
+    assert "Don't change the MR beyond step 2" in steps[3]
+    assert lines['report-with-a-head'][0] == 'FACTORY_MR'
+    for name in ('report-without-a-head', 'report-after-a-failed-fix'):
+        line, (short, template, state) = lines[name]
+        assert (template, state) == (('implement', 'failed') if 'without' in name else ('fix', 'failed')), name
+        assert line == f'not marked ready: {template} {short} {state}', name
+    line, (short, template, _state) = lines['report-with-a-failing-check']
+    assert line == f'not marked ready: the final checks of {template} {short} failed: `make test`'
+
+
+def test_the_report_marks_the_mr_ready_by_the_newest_implement_or_fix(books: dict[str, Playbook]) -> None:
+    """D54: without a head, the `MR:` line's case 2; the newest implement or fix decides, not an earlier one's failing
+    checks or failure."""
+    history = sc(books)
+    history.add('implement', result=sample('implement') | {'head': '', 'mr_url': ''})
+    prompt = history.render('report').spec.prompt or ''
+    assert mr_line(prompt) == 'not marked ready: no implement or fix job reported a head'
+    assert ('--ready' in prompt, 'FACTORY_MR' in prompt) == (False, False)
+
+    history = sc(books)
+    history.add('implement', result=sample('implement') | {'checks': [{'command': 'make check', 'exit_code': 2}]})
+    history.add('fix', 'failed', failure_reason='timeout')
+    history.add('fix', result=fix_result())
+    prompt = history.render('report').spec.prompt or ''
+    assert (mr_line(prompt), f'glab mr update {branch_of(history)} --ready' in prompt) == ('FACTORY_MR', True)
 
 
 def test_the_report_schema_names_no_forge(books: dict[str, Playbook]) -> None:

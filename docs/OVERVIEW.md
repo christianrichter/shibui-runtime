@@ -89,7 +89,7 @@ labelled them (below).
                         └── plan ready ──► you: /approve                   GATE 2: the plan
                                              │
                                              ▼
-                                         implement ──► branch factory/<task>, MR opened
+                                         implement ──► branch factory/<task>, MR opened as a draft
                                              │
                      ┌───────────────────────┘
                      ▼
@@ -101,8 +101,8 @@ labelled them (below).
               └──────┤ something fixed ─► next round
                      │ nothing to fix, or prose only
                      ▼
-                  report ──► a note on the MR (rounds, costs, sessions, the pipeline)
-                     │
+                  report ──► the MR marked ready, except in the cases of specs/playbooks.md D54, and a note on it
+                     │       (rounds, costs, sessions, the pipeline)
                      ▼
                   complete ──► you review and merge
 ```
@@ -137,7 +137,7 @@ Who runs what:
 | review | Opus, high | always new (independent eyes) | Bash, read and the review skill; no tokens |
 | fix | Opus, xhigh | resumes implement's, then the last fix's | full |
 | research, ask | Sonnet, medium | new; ask forks an earlier job's | research: read-only and the web; ask: no tools |
-| report | Haiku, low | new | `glab mr note`, `glab ci get` (GitHub: `gh pr comment`, `gh pr view`), writes in `local_state/` |
+| report | Haiku, low | new | `glab mr note`, `glab ci get`, `glab mr update --ready` (GitHub: `gh pr comment`, `gh pr view`, `gh pr ready`), writes in `local_state/` |
 | the router | Haiku | one call per decision | none |
 
 ## What you type

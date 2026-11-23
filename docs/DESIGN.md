@@ -359,7 +359,7 @@ The `software-change` playbook's templates:
 | `fix` | resumes the implement session | full | per finding a `disposition` (fix, reject with evidence, leave as a follow-up, ask), `commit`, `checks` |
 | `research` | new | read-only | `answer`, `sources` |
 | `ask` | forks an ended job's session (`finished` or `failed`) | none | `answer` |
-| `report` | new | `glab mr note` and `glab ci get`, or `gh pr comment` and `gh pr view`, and writes in `local_state/` only | `posted`, `note`, `pipeline` |
+| `report` | new | `glab mr note`, `glab ci get` and `glab mr update --ready`, or `gh pr comment`, `gh pr view` and `gh pr ready`, and writes in `local_state/` only | `posted`, `note`, `pipeline` |
 
 - **`review` runs Claude Code's built-in `/code-review`:** round 1 reviews the changes since `origin/master`, later
   rounds the changes since the previous round's commit. The skill's level is `high` for a round over the whole MR and
@@ -399,7 +399,9 @@ The `software-change` playbook's templates:
    - the next round's "Not findings", written by the `review` template from the spec and the earlier `fix` results:
      the spec's decisions, the rejected findings with their evidence, the suggestions left as follow-ups.
 6. **Done.** A report on the MR (and from M4 a comment on the Linear issue): per round the findings fixed, rejected and
-   open, the commits, the cost and the session IDs. Christian merges.
+   open, the commits, the cost and the session IDs. The MR, a draft since implement opened it, is marked ready by the
+   report, except in the cases that [specs/playbooks.md](specs/playbooks.md) D54 numbers for the report note's `MR:`
+   line. Christian merges.
 
 ## Clients
 
