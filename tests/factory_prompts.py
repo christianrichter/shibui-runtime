@@ -217,6 +217,19 @@ def _software_change(book: Playbook, repo: str, task_fields: dict[str, Any], att
     s = planned()
     s.add('implement', 'failed', failure_reason='max_turns', reported=False)
     cases['report-without-a-head'] = s.render('report')
+    s = planned()  # playbooks D54: the newest finished fix's final checks hold a failing run
+    s.add('implement')
+    r1 = s.add('review', result=review_result('1' * 40))
+    checks = [{'command': 'make lint', 'exit_code': 0}, {'command': 'make test', 'exit_code': 1}]
+    s.add('fix', result=fix_result(str(r1.id), dispositions, checks=checks, questions=['`make test` fails.']))
+    cases['report-with-a-failing-check'] = s.render('report')
+    s = planned()  # playbooks D54: a fix failed after a finished one, which reported a head
+    s.add('implement')
+    r1 = s.add('review', result=review_result('1' * 40))
+    s.add('fix', result=fix_result(str(r1.id), dispositions))
+    s.add('review', result=review_result('d' * 40))
+    s.add('fix', 'failed', failure_reason='timeout', reported=False)
+    cases['report-after-a-failed-fix'] = s.render('report')
 
     s = planned()  # playbooks D40: the previous round fixed a `code` and a `test` finding, and rejected and left two
     s.add('implement')

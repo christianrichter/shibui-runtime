@@ -29,13 +29,13 @@ router_fields: [review, outcome, commit, questions]
 user_field: questions
 mr_fields: [branch, mr_title, mr_description]
 ---
-{#- playbooks R16, R17, D22, D45, D47 to D49: fix. Its review, decided here from the jobs before it: the newest finished
-    review after the newest finished implement or fix (any review when none has finished), whose extraction isn't lost
-    and that has a finding outside `suppressed`; none otherwise. D35: the review's kind kept, raised to `docs` only;
-    D36: a `precision` finding that holds is `fix`, and the outcome `prose_only`; D37: a surviving mutation's sort. D38:
-    step 1's pointer to the workspace file's rule; D41: over-building sorted in the `fix` bullet. D40: the previous
-    round, the newest finished fix with a review, and the findings it sorted `fix`, shown with the churn rule. D53:
-    a `test` finding of that rule whose input can't occur is `leave`. -#}
+{#- playbooks R16, R17, D22, D45, D47, D49, D54: fix. Its review, decided here from the jobs before it: the newest
+    finished review after the newest finished implement or fix (any review when none has finished), whose extraction
+    isn't lost and that has a finding outside `suppressed`; none otherwise. D35: the review's kind kept, raised to
+    `docs` only; D36: a `precision` finding that holds is `fix`, and the outcome `prose_only`; D37: a surviving
+    mutation's sort. D38: step 1's pointer to the workspace file's rule; D41: over-building sorted in the `fix` bullet.
+    D40: the previous round, the newest finished fix with a review, and the findings it sorted `fix`, shown with the
+    churn rule. D53: a `test` finding of that rule whose input can't occur is `leave`. -#}
 {%- set ns = namespace(after=-1, review=none) -%}
 {%- for j in jobs -%}
 {%- if j.template in ['implement', 'fix'] and j.state == 'finished' -%}{%- set ns.after = loop.index0 -%}{%- endif -%}
@@ -52,15 +52,18 @@ mr_fields: [branch, mr_title, mr_description]
     if rounds else [] -%}
 {%- set branch = 'factory/' ~ task.short -%}
 {%- set resumed = job.resumed -%}
-{#- D32: on GitHub the MR is the branch's pull request, with `gh pr` in place of `glab mr`; a draft is a title that
-    starts with `Draft: `, on both forges (D48); the final checks run in the foreground (D49). -#}
+{#- D32: on GitHub the MR is the branch's pull request, with `gh pr` in place of `glab mr`; D54: step 1 makes the MR
+    the forge's own draft every round, every `glab mr update` keeps it one, and only the report marks it ready; the
+    final checks run in the foreground (D49). -#}
 {%- set github = task.forge == 'github' -%}
 {%- if github -%}
-{%- set view, edit, api, probe = 'gh pr view', 'gh pr edit', 'gh api', 'gh pr checks' -%}
+{%- set view, api, probe = 'gh pr view', 'gh api', 'gh pr checks' -%}
 {%- set update = 'gh pr edit ' ~ branch ~ ' --title <the title> --body-file local_state/factory-pr.md' -%}
+{%- set draft = 'gh pr ready ' ~ branch ~ ' --undo' -%}
 {%- else -%}
-{%- set view, edit, api, probe = 'glab mr view', 'glab mr update', 'glab api', 'glab ci get' -%}
-{%- set update = 'glab mr update ' ~ branch -%}
+{%- set view, api, probe = 'glab mr view', 'glab api', 'glab ci get' -%}
+{%- set update = 'glab mr update ' ~ branch ~ ' --draft' -%}
+{%- set draft = update -%}
 {%- endif -%}
 You continue the work on the MR of branch `{{ branch }}` in the repo `{{ task.repo }}`. This checkout is a fresh clone
 in a container, detached at the branch's head: first run `git checkout -B {{ branch }} origin/{{ branch }}`.
@@ -138,9 +141,10 @@ an empty list.
 
 Work through every step; don't end your turn before the last one.
 
-1. Make the changes{{ ' the findings you sort `fix` need' if review else ' the notes ask for' }}. Keep to the task's
-   spec and build the least that meets it (the workspace file's rule *Build the least that meets the spec*); no change
-   beyond it.
+1. First, every round, make the MR a draft, before you change anything: `{{ draft }}`. It stays one until the report
+   marks it ready. Then make the changes{{ ' the findings you sort `fix` need' if review else ' the notes ask for' }}.
+   Keep to the task's spec and build the least that meets it (the workspace file's rule *Build the least that meets
+   the spec*); no change beyond it.
 2. Run the checks the repo's CLAUDE.md names again (for example `make check`) while you work, and fix what fails.
    These runs are for you: step 3 records the final ones.
 3. One commit for the round, with a message that says what it fixes, or none when there is nothing to commit. Then,
@@ -154,10 +158,8 @@ Work through every step; don't end your turn before the last one.
    goes into the round's commit: `git commit --amend` when the round
    has its own, unpushed commit, and a new commit when it has none (never amend a commit already pushed: its push
    would need force). Then push to `{{ branch }}`: `git push origin {{ branch }}`, when there is a commit to push. Never
-   force a push, never push to `{{ task.ref }}`. If you stop instead while a final run still fails: once the commit is
-   pushed, or at once when the round has no commit to push, mark the MR a draft: its title starts with `Draft: `
-   (`{{ edit }} {{ branch }} --title 'Draft: <the title>'`, the title as `{{ view }} {{ branch }}` shows it). Name the
-   failing check in `questions`. Never return a failing final
+   force a push, never push to `{{ task.ref }}`. If you stop instead while a final run still fails, push the round's
+   commit all the same, when it has one, and name the failing check in `questions`. Never return a failing final
    check with empty `questions`: the router reads a fix's `questions`, not its `checks`. Record the commit as `commit`
    (empty when there was nothing to commit), and `git rev-parse HEAD` after the push as `head`.
    Don't wait for the branch's pipeline after the push, and don't poll it, whatever the repo's CLAUDE.md says about a
@@ -165,20 +167,16 @@ Work through every step; don't end your turn before the last one.
    the report reads the pipeline later.
 4. Keep the MR's title and description current (`{{ update }}`
    {%- if github %}, the description written first with the Write tool to `local_state/factory-pr.md`{% endif %}), and
-   record them as they stand afterwards in `mr_title` and `mr_description`, the title as the MR holds it, a `Draft: `
-   prefix included; `branch` is `{{ branch }}`. {% if task.linear_issue -%}
+   record them as they stand afterwards in `mr_title` and `mr_description`, the title as the MR holds it (on GitLab
+   with its `Draft: ` prefix); `branch` is `{{ branch }}`. {% if task.linear_issue -%}
    The title and the description name no Linear issue but `{{ task.linear_issue }}`, and the branch and the round's
    commit name none (an ID like `GAM-<number>`): a merge closes every issue its MR names. The description ends
-   with the line `Closes {{ task.linear_issue }}`, and still does after `{{ edit }}` keeps it current, so that
+   with the line `Closes {{ task.linear_issue }}`, and still does after `{{ update }}` keeps it current, so that
    Christian's merge closes it.
    {%- else -%}
    None of them names a Linear issue (an ID like `GAM-<number>`).
-   {%- endif %} Until this step marks the MR ready, `<the title>` keeps a `Draft: ` prefix the MR's title has (step
-   3's, or an earlier job's): read the title first, with `{{ view }} {{ branch }}`. Read the MR with
-   `{{ view }} {{ branch }}`, and change its title and description with `{{ edit }}`; never `{{ api }}` on the MR: the
-   job's deny list refuses it. When the round's final checks pass and `questions` is empty, mark the MR ready: remove
-   the `Draft: ` prefix in the `{{ edit }}` that keeps it current. When you ask with passing checks, leave the MR as it
-   is.
+   {%- endif %} Read the MR with `{{ view }} {{ branch }}`, and change its title and description with `{{ update }}`;
+   never `{{ api }}` on the MR: the job's deny list refuses it.
 5. Choose the round's `outcome`, the first that fits, in this order:
    1. `ask`: a finding is sorted `ask`;
    2. `nothing_to_fix`: no finding is sorted `fix`;

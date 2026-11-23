@@ -76,8 +76,8 @@ The orchestrator's code knows none of them. A later playbook in this format, `bl
 - **D11** A target repo's `.factory/` (DESIGN.md "Playbooks") is not in M3: software-change holds the defaults (the
   skill's level by round (D31), review's limit of rounds, the checks the repo's CLAUDE.md names); `.factory/` comes with
   gamble's in M6 (GAM-202 point 6) (Christian, Nov 3 2026).
-- **D12** software-change ends with a `report` job that posts one note on the MR, then `complete`. Nothing goes
-  to Linear before M4 (proposed with this spec; Christian, Nov 3 2026).
+- **D12** software-change ends with a `report` job that posts one note on the MR, and marks the MR ready (D54), then
+  `complete`. Nothing goes to Linear before M4 (proposed with this spec; Christian, Nov 3 2026).
 - **D13** software-change caps each template's jobs and its jobs in all, per stint since D42; the values are its
   front matter's (D46). A `fix` result names the round's outcome (`nothing_to_fix`, `prose_only`, `fixed`, `ask`;
   `wording_only` until D36), from which the playbook's prose takes the stop rule; review's limit is a guard (proposed
@@ -140,7 +140,7 @@ The orchestrator's code knows none of them. A later playbook in this format, `bl
 - **D21** implement's and fix's `checks` show the state of the pushed head (Christian, Nov 4 2026). They list only the
   checks the repo's CLAUDE.md names, each run once after the final commit; earlier runs while the job worked, and
   other commands (probes such as `glab ci get`, single test files), don't go in. A final run that fails means the work
-  isn't done: the job fixes it and runs it again, or stops and asks in `questions`, the MR a draft. With every run
+  isn't done: the job fixes it and runs it again, or stops and asks in `questions`, the MR a draft (D54). With every run
   recorded, failing ones among them, the router's implement rule (a check whose `exit_code` isn't 0) gave the same
   data two decisions; with `checks` holding only the final runs, a failing one means the head fails.
   - The final run comes after the commit and before the push, in the step that commits (implement's 4, fix's 3); the
@@ -150,17 +150,13 @@ The orchestrator's code knows none of them. A later playbook in this format, `bl
     --amend` on the round's own, unpushed commit, and a new commit when the round had nothing to commit, since its
     head is then an earlier round's pushed commit, whose amend couldn't be pushed without force. The router's rules
     after a fix read its `questions`, not its `checks` (R18), so a fix that stops on a failing final check pushes its
-    commit, then marks the MR a draft (D48), and names it in `questions`; a round without a commit pushes nothing,
-    checks the branch's head, and marks the draft at once. A job that stops pushes once, then makes the MR a draft and
-    names the failing check in `questions`: implement opens the MR as one (step 5), or, when it continues a branch
-    whose MR exists (step 1), marks it one, as fix does.
+    commit and names it in `questions`; a round without a commit pushes nothing and checks the branch's head. Who
+    makes the MR a draft, and when: D54.
   - Each implement and each fix round runs the checks once more on its final commit, even when its last working run
     saw the same tree: the rule as Christian decided it. Recording that last working run when nothing changed since is
     a follow-up for him.
-  - implement's draft and ready commands stand in one step, its MR step (5), which steps 4 and 6 point to, so "mark it
-    a draft" stands once. An MR is marked ready (D48) when the work is done, the final checks passing and `questions`
-    empty: implement's existing MR in its step 5, fix's in its step 4. A fix that asks for another reason with passing
-    checks leaves the MR as it was (Christian, Nov 4 2026).
+  - Who makes the MR a draft and who marks it ready: D54, which replaced this decision's rule (a draft when a job
+    stops, ready when the work is done) on Nov 23 2026.
 - **D22** A fix round fixes only what breaks something written down (Christian, Nov 4 2026). It reproduces every finding
   first, then sorts it: `fix` when it holds and breaks the task's spec or decisions, a requirement, decision or
   acceptance item of the repo's specs, the repo's CLAUDE.md, a check, what the MR's own change says it does, the
@@ -299,7 +295,8 @@ The orchestrator's code knows none of them. A later playbook in this format, `bl
   factory works with both): implement, fix and report named only `glab`, so a task on shibuihq, the one target repo on
   github.com, failed at the MR step. D32 extends D19 to D30 to GitHub; they stay as written. Checked by hand on Nov 6
   2026 in the image: gh 2.103.3 has every flag of the commands' table below, and the jobs' GitHub token, a classic PAT
-  with the scopes `notifications`, `read:org` and `repo`, may open PRs.
+  with the scopes `notifications`, `read:org` and `repo`, may open PRs. The draft and ready flags of the table's last
+  two rows were checked on Nov 23 2026, in glab 1.128.0 and gh 2.104.0 (D54).
   - `task.forge` (R7) is `github` or `gitlab`, from the host of the repo's URL in the factory's `REPO_URLS`
     (`github.com`, `gitlab.com`; `forge()` in `repos.py`). An unknown repo or host raises, and never defaults to
     GitLab; a render for it is a `RenderError` naming the repo, the decision's verdict. There is no setting, no
@@ -321,12 +318,14 @@ The orchestrator's code knows none of them. A later playbook in this format, `bl
     | `glab mr view B` | `gh pr view B` |
     | `glab mr note create B < local_state/factory-note.md` | `gh pr comment B --body-file local_state/factory-note.md` |
     | never `glab api` on the MR | never `gh api`: the job's deny list refuses it |
+    | `glab mr update B --draft` (make it a draft, D54) | `gh pr ready B --undo` |
+    | `glab mr update B --ready` (mark it ready, D54) | `gh pr ready B` |
 
     The PR's description is written with the Write tool to `local_state/factory-pr.md` and passed with `--body-file`,
     as report's note is (D30): a long text inside a command fails Claude Code's parser. The probe example of
     implement's step 4 and fix's step 3 (D21) is `gh pr checks`. implement's and fix's deny lists already named `gh pr
     merge`, `gh pr review` and `gh api`, and don't change.
-  - Drafts: replaced by D48, a `Draft: ` title on both forges.
+  - Drafts: replaced by D48, a `Draft: ` title on both forges; in software-change by D54, the forges' own drafts.
   - report on GitHub reads once, with no second call and no wait, `gh pr view factory/{{ task.short }} --json
     headRefOid,statusCheckRollup`: `gh pr checks` exits 1 on a PR with no checks, `gh pr view` exits 0 with an empty
     `statusCheckRollup`. Then the first case that fits: `headRefOid` is the head and `statusCheckRollup` is empty, or
@@ -354,7 +353,7 @@ The orchestrator's code knows none of them. A later playbook in this format, `bl
   Christian, Nov 6 2026), so that the MR names the issue and Christian's merge closes it, while the MR guard takes it
   as the task's own ([orchestrator](orchestrator.md) R36).
   - R7's `task` gains `linear_issue`, none without one, so a template tests it under `StrictUndefined`.
-  - implement's step 5 and fix's step 4, once each, outside the forge branches (D48): with an issue, the MR's title
+  - implement's step 5 and fix's step 4, once each, outside the forge branches (D54): with an issue, the MR's title
     and description name no Linear issue but the task's, the branch and the commits none, and the description ends
     with the line `Closes <the issue>`; fix's keeps that line when `glab mr update` or `gh pr edit` keeps the MR
     current. GitLab has always closed the issues an MR names on its merge; on GitHub the line was shown to do it on
@@ -598,6 +597,7 @@ The orchestrator's code knows none of them. A later playbook in this format, `bl
   forge branches. Replaces D32's drafts: GitLab takes a `Draft: ` title as its own draft, and GitHub's free plan may
   refuse a native draft on a private repo, so one mechanism holds on both. Accepted: a stopped PR on
   caddy-jsonrpc-matcher gets the prefix instead of a native draft.
+  - software-change follows D54 since Nov 23 2026: the forges' own drafts, marked ready by the report.
 - **D49** implement and fix run their final checks in the foreground, with a Bash timeout long enough for them (at
   most 10 minutes), never with `run_in_background` or a Monitor (Christian, Nov 15 2026, GAM-290): in a job, ending
   the turn while a command runs in the background makes Claude Code demand its result at once, so the check never
@@ -643,6 +643,55 @@ The orchestrator's code knows none of them. A later playbook in this format, `bl
     test.
   - fix's schema describes `leave`'s `evidence` as "the follow-up, or what excludes the input". No disposition or
     outcome is added, and review's step 4 (D37, D41) doesn't change.
+- **D54** Every MR software-change opens is the forge's own draft from its creation until the `report` job marks it
+  ready (Christian, Nov 22 and Nov 23 2026); merging before that is Christian's own step: he marks the MR ready
+  himself. An MR was merged while a fix round's question was still open, and a `Draft: ` title is no draft on GitHub;
+  the forges' own drafts held on both forges, private and public, on Nov 23 2026 (glab 1.128, gh 2.104). Replaces D48
+  for software-change, and D21's rule of who drafts and who marks ready.
+  - implement opens every MR as a draft; implement and fix never mark it ready; report does.
+  - The forge's own commands (B the branch). GitLab: `glab mr create … --draft`, `glab mr update B --draft` (with or
+    without `--title` and `--description`) and `glab mr update B --ready`. On GitLab the title's prefix is the draft
+    itself: glab adds `Draft: ` unless the title has a draft marker, `--ready` removes every leading `Draft:`,
+    `[Draft]`, `(Draft)` and `WIP:`, and a title edit that drops the prefix marks the MR ready, so every `glab mr
+    update B` that implement and fix run carries `--draft`. GitHub: `gh pr create … --draft`, `gh pr ready B --undo`
+    and `gh pr ready B`; the draft is a state of its own, which `gh pr edit --title` leaves as it is, and the title
+    carries no `Draft: ` prefix.
+  - D48's parts that aren't about the draft hold as before: `mr_title` is the title as the MR holds it, with GitLab's
+    `Draft: ` prefix and without one on GitHub; the Linear issue's paragraph (D34) stands once in each MR step, outside
+    the forge branches.
+  - A push goes to a draft: a job that may push to a branch whose MR exists first makes the MR a draft, before it
+    changes anything (`glab mr update B --draft`, `gh pr ready B --undo`), so a ready MR never holds a commit no review
+    saw. fix does so every round, in its step 1; implement in its step 1 when it continues a branch whose MR exists
+    (`glab mr list` or `gh pr list` shows it). An MR a report had marked ready (Christian's reply to a finished task
+    starts a fix) is then a draft from that fix's start until the next report, also when the fix fails or is lost
+    before it pushes. Both commands leave a draft a draft and exit 0.
+  - report marks the MR ready whenever it runs, with two exceptions, in which the MR stays a draft and the note says
+    why: the task's newest implement or fix job didn't finish (it failed or was lost: it may have pushed a commit that
+    no check ran on); or the `checks` of the newest finished implement or fix hold a run whose `exit_code` isn't 0. The
+    pipeline report reads doesn't change this, and empty `checks` hold no failing run. Without a head (no finished
+    implement or fix reported one, D19), report runs no draft or ready command.
+  - The render gives report the exact command that marks the MR ready, `glab mr update B --ready` or `gh pr ready B`,
+    so the job (Haiku at low effort) runs a given command rather than composing one. report runs it after reading the
+    pipeline and before writing the note; when it fails, the MR stays a draft and the note says so.
+  - The note gains a line `MR: …` under its `Pipeline:` line, its text the first case that fits:
+    1. the task's newest implement or fix job didn't finish: `not marked ready: <template> <its 8 hex digits> <its
+       state>` (for example `not marked ready: fix 1a2b3c4d failed`);
+    2. without a head: `not marked ready: no implement or fix job reported a head`;
+    3. the `checks` of the newest finished implement or fix hold a failing run: `not marked ready: the final checks of
+       <template> <its 8 hex digits> failed: <each failing run's command, in backticks, comma-separated>`;
+    4. otherwise the ready command runs, and the line holds the token `FACTORY_MR`, which the job replaces with `marked
+       ready`, or, when the command failed, with `not marked ready: the ready command failed: <the error's first
+       line>`.
+
+    The first three cases are rendered, with no token and no ready step.
+  - report's steps: in case 4, step 1 reads the pipeline, as before; step 2 runs the ready command, in a flush-left
+    block, and sets the `FACTORY_MR` text; step 3 writes and posts the note, "unchanged but for its tokens", naming
+    none, so each token stands twice in the prompt, in the step that sets it and in the note. In cases 1 and 3 with a
+    head, step 1 reads the pipeline and step 2 writes and posts the note, as before, with no `FACTORY_MR`. Without a
+    head, as before, one paragraph posts the note and runs no other command, with no `FACTORY_MR`.
+  - The tools: report's `allowed_tools` gain only the ready command's shape on each forge, `Bash(glab mr update *
+    --ready)` and `Bash(gh pr ready *)`. implement's and fix's tool policies don't change: both have Bash, and a deny
+    list can't tell `gh pr ready` from `gh pr ready --undo`; the tests check that their prompts never mark the MR ready.
 
 ## Requirements
 
@@ -806,8 +855,8 @@ matter's (D46).
     - review runs Bash, Read, Grep, Glob, Skill, Task and Agent (D10); its deny list refuses edits, commits, pushes,
       every `gh` command, glab's MR writes (a note, an update, an approval, a merge) and its API, curl and wget: a
       reviewer reads untrusted diffs, so it gets no API at all.
-    - report reads, writes only under `local_state/`, and runs only its pipeline and posting commands, both forges'
-      (D19, D30, D32).
+    - report reads, writes only under `local_state/`, and runs only its pipeline, posting and ready commands, both
+      forges' (D19, D30, D32, D54).
   - A deny list holds against the commands it names, not against a job that has Bash and the tokens: a script in
     another language, or a command its patterns don't foresee, can still reach GitLab's API. What a job may do is
     bounded by its credentials ([worker](worker.md) D18, D22): review runs without them (D16 of
@@ -845,11 +894,11 @@ matter's (D46).
     created from the task's ref, or, when `origin/factory/{{ task.short }}` exists (an earlier implement pushed), that
     branch continued;
   - implement and fix: the one step that pushes records the final runs in `checks` before the push, runs them in the
-    foreground (D49), and names a failing check in `questions`, which the router reads (D21, R18); a stopped MR is a
-    draft by its `Draft: ` title, set with the forge's command that changes a title in implement's MR step and in
-    fix's step that pushes, and kept or removed in the MR step; no prompt names a forge's own draft (D48); with a Linear
-    issue, the instruction to end the MR's description with the line `Closes <the issue>`, once, in the MR step, and no
-    other issue ID; without one, no issue ID (D34, [linear](linear.md) R43);
+    foreground (D49), and names a failing check in `questions`, which the router reads (D21, R18); the MR is the
+    forge's own draft: implement creates it as one, step 1 of fix, and of implement when it continues a branch whose
+    MR exists, makes it one, every `glab mr update` carries `--draft`, and neither prompt marks it ready (D54); with a
+    Linear issue, the instruction to end the MR's description with the line `Closes <the issue>`, once, in the MR step,
+    and no other issue ID; without one, no issue ID (D34, [linear](linear.md) R43);
   - a prompt of a GitLab repo names no `gh` command, and one of a GitHub repo no `glab` (D32);
   - review: first `git rev-parse HEAD`, recorded as `head` before anything moves it; then `git reset --soft <base>`,
     where `<base>` is the `head` of the newest review that a finished `fix` names as its `review` (the commit the last
@@ -872,8 +921,10 @@ matter's (D46).
     session ID, and the costs summed over every job of the task (D42). With a head (the `head` of the newest finished
     implement or fix), the one command that reads its pipeline, once, in a block (D19; on GitHub the head's checks,
     D32), and the note's `Pipeline: FACTORY_PIPELINE` line; without one, no such command. Either way the note is
-    written to `local_state/factory-note.md` and posted with one command, in a flush-left block (D30, D32). Every
-    command in a block is one report's tools allow.
+    written to `local_state/factory-note.md` and posted with one command, in a flush-left block (D30, D32). The note's
+    `MR:` line holds the first of D54's cases that fits; only in the last, with a head and the newest implement or fix
+    finished with passing final checks, does step 2 hold the ready command, in a flush-left block, before the step
+    that posts, and the line the token `FACTORY_MR` (D54). Every command in a block is one report's tools allow.
 - **R18** The prose (`playbook.md`'s body) holds the router's rules for software-change: DESIGN.md's six steps and
   gamble's review loop. Its wording is the file's own (D46); the router's decisions after a change to it are checked
   with `srt replay` ([clients](clients.md) R12). Its numbered rules read in the order they apply, the first that fits
@@ -938,9 +989,11 @@ Offline, in CI:
     no prompt restates the workspace file (`/tmp`, worktrees, the host's rules, the submit skill, the worker creating
     `local_state/`, the parse sentence, a "for runtime" example, `-vv`, `uv run`, `pipefail`, `PIPESTATUS`, `pgrep` and
     `pkill`) (D47); every prompt with a second step says not to end the turn before its last (D6); implement's and fix's
-    one step that pushes names `checks` before the push, `questions` and the foreground run (D21, D49); no prompt names
-    `--draft`, `--ready`, `gh pr ready` or `isDraft`, a stopped MR's `Draft: ` title is set with the forge's title
-    command in implement's MR step and fix's step that pushes, and only those and fix's MR step name it (D48); fix names
+    one step that pushes names `checks` before the push, `questions` and the foreground run (D21, D49); no prompt
+    outside software-change names `--draft`, `--ready`, `gh pr ready` or `isDraft` (D48); implement's create command
+    holds `--draft`, every `glab mr update` of implement and fix names the branch and holds `--draft`, neither prompt
+    holds `--ready`, a `gh pr ready` without `--undo` or a `--title 'Draft: ` command, and step 1 of each names the
+    forge's draft command, with a Linear issue and without one (D54); fix names
     its outcomes in the schema's order, and, with a review, its dispositions as the sort's bullets in order; with an
     issue, implement and fix hold `Closes <the issue>` once, in their MR step, every issue ID the task's, and nothing
     else of the prompt changes; without one, no prompt names an issue ID; no playbook file names one (D34);
@@ -967,7 +1020,12 @@ Offline, in CI:
     a finished round's set-aside findings, and no such heading in a round without any (D52); with a head, the one
     pipeline command for the newest head, once, in a block, and the note's `FACTORY_PIPELINE` line, and without one
     neither; the posting command once, in a flush-left block; every command in a block one its tools allow, its note
-    file under its `Edit` rule (D19, D30, D32); its schema's `posted` and `pipeline` name no forge;
+    file under its `Edit` rule (D19, D30, D32); its schema's `posted` and `pipeline` name no forge; with a head and the
+    newest implement or fix finished with passing final checks, the ready command once, in a flush-left block in step
+    2, between the step that reads the pipeline and the one that posts, and `FACTORY_MR` twice, and otherwise neither;
+    the `MR:` line's case after a failed implement, after a failed fix that follows a finished one, with a failing
+    final check and without a head, the newest implement or fix deciding; its tools refuse a change of the MR's title
+    (D54);
   - the prose: R18's order of the rules and their cross-references, the conditions outside them without a number, and
     R18's facts.
 - **A5** The version (R6) changes when a file changes and not otherwise.
