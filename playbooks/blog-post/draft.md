@@ -152,8 +152,8 @@ for is done.
    - **The comparison.** `diff local_state/{{ research.slug }}.before-voice.md {{ post }}`: every fact in the fact sheet
      must still be in the post, unchanged; restore anything the pass dropped or bent. Measure the result with
      `python3 -I _blog/tools/voice_stats.py --markdown {{ post }}` against the baseline in `_blog/WRITING.md`; when the
-     sentences run long, or the questions and parentheses are missing, run the pass again with those numbers in its
-     brief. Then search for the tells, and rewrite what they find:
+     sentences run long, or the parentheses are missing, run the pass again with those numbers in its brief. Then
+     search for the tells, and rewrite what they find:
 
      ```
      grep -nP '\x{2014}|\s\x{2013}\s|\S - \S|\S -- \S' {{ post }}
