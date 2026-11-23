@@ -792,7 +792,7 @@ async def test_the_default_playbook_is_a_setting() -> None:
 @pytest.mark.parametrize(
     ('body', 'reason'),
     [
-        ({'playbook': 'deploy'}, "no playbook 'deploy': the API loaded job, question, software-change"),
+        ({'playbook': 'deploy'}, "no playbook 'deploy': the API loaded blog-post, job, question, software-change"),
         ({'model': 'claude-opus-5-5'}, "playbook question declares its templates: model is a job template's field"),
         ({'result_schema': {'type': 'object'}, 'limits': {'timeout_s': 60}}, 'result_schema, limits is a job'),
         ({'prompt': 'ä' * (32 * 1024 + 1)}, 'the prompt is above 64 KiB of UTF-8'),

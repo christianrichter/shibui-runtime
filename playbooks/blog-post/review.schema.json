@@ -1,0 +1,37 @@
+{
+  "type": "object",
+  "properties": {
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "file": {"type": "string"},
+          "line": {"type": "integer", "minimum": 0, "description": "0 when the finding names no line."},
+          "kind": {"type": "string", "enum": ["fact", "sensitive", "rule", "wording"]},
+          "summary": {"type": "string", "description": "What is wrong, and the source or the rule it goes against."},
+          "quote": {"type": "string", "description": "The line it quotes."}
+        },
+        "required": ["file", "line", "kind", "summary", "quote"],
+        "additionalProperties": false
+      },
+      "description": "The findings outside Not findings."
+    },
+    "counts": {
+      "type": "object",
+      "properties": {
+        "fact": {"type": "integer", "minimum": 0},
+        "sensitive": {"type": "integer", "minimum": 0},
+        "rule": {"type": "integer", "minimum": 0},
+        "wording": {"type": "integer", "minimum": 0}
+      },
+      "required": ["fact", "sensitive", "rule", "wording"],
+      "additionalProperties": false,
+      "description": "The findings per kind."
+    },
+    "cold_read": {"type": "boolean", "description": "Whether the cold read ran: the first round only."},
+    "head": {"type": "string", "description": "The branch's commit the round reviewed."}
+  },
+  "required": ["findings", "counts", "cold_read", "head"],
+  "additionalProperties": false
+}

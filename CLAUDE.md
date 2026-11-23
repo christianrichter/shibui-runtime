@@ -64,7 +64,7 @@ the factory into a task.
 ```
 src/shibui_runtime/factory/  The factory (Python, src-layout, hatchling)
 tests/                       test_factory_*.py, the fakes and helpers
-playbooks/                   question, job, software-change, test-flow, test-guards (playbooks.md)
+playbooks/                   question, job, software-change, blog-post, test-flow, test-guards (playbooks.md)
 docker/                      mcp-servers.json (worker D15), claude.json (the onboarding state), settings.json (worker
                              D16), workspace.md (above every job's repo, R31)
 k8s/                         the manifests (base/, x500/) and the Makefile (docs/specs/k8s.md)

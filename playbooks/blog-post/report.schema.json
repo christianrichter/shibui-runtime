@@ -1,0 +1,11 @@
+{
+  "type": "object",
+  "properties": {
+    "posted": {"type": "boolean", "description": "Whether the command that posts the comment on the pull request succeeded."},
+    "ready": {"type": "boolean", "description": "True when the job marked the pull request ready (removed the title's Draft: prefix) and that command succeeded; false otherwise."},
+    "labeled": {"type": "boolean", "description": "Whether the job added the publishing label and that command succeeded; false when the prompt named no label."},
+    "note": {"type": "string", "description": "The comment as posted, or, when posting failed, the comment and the command's error."}
+  },
+  "required": ["posted", "ready", "labeled", "note"],
+  "additionalProperties": false
+}

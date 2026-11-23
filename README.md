@@ -5,8 +5,8 @@ artifacts in S3, ending in merge requests. A Haiku router picks each task's next
 guards in code check every pick.
 
 What exists: the worker; the API, Postgres, the starter and the clients (`srt` and its TUI); the orchestrator with the
-router, the guards and the playbooks (`question`, `job`, `software-change`); the Linear adapter. Each milestone's state,
-and what is planned: [docs/DESIGN.md](docs/DESIGN.md) ("Milestones").
+router, the guards and the playbooks (`question`, `job`, `software-change`, `blog-post`); the Linear adapter. Each
+milestone's state, and what is planned: [docs/DESIGN.md](docs/DESIGN.md) ("Milestones").
 
 - [docs/OVERVIEW.md](docs/OVERVIEW.md): how it works, in short: the parts, a software-change task, what you type.
 - [docs/DESIGN.md](docs/DESIGN.md): why, and how the parts fit; the milestones and their state.

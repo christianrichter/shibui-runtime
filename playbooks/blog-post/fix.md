@@ -1,0 +1,165 @@
+---
+description: Sorts every finding of the round's review and does what the router's notes ask, either or both, pushes one commit and keeps the pull request a draft; resumes the draft's session.
+phase: review
+session: {resume: [draft, fix]}
+retry: resume
+ref: 'factory/{{ task.short }}'
+model: claude-opus-5-5
+effort: high
+tools:
+  permission_mode: acceptEdits
+  allowed_tools: [Bash, Read, Grep, Glob]
+  disallowed_tools:
+    - 'Bash(*gh pr merge*)'
+    - 'Bash(*gh pr review*)'
+    - 'Bash(*gh api*)'
+    - 'Bash(*git push*--force*)'
+    - 'Bash(*git push*-f *)'
+    - 'Bash(*git push*+*)'
+    - 'Bash(*git push*master*)'
+    - 'Bash(*git push*main*)'
+    - 'Bash(*--label*)'
+    - 'Bash(*--add-label*)'
+    - 'Bash(*auto-publish*)'
+    - 'Bash(*gh label*)'
+    - 'Bash(claude *)'
+    - 'Edit(_blog/evidence/**)'
+limits:
+  timeout_s: 7200
+  max_turns: 300
+router_fields: [review, outcome, checks]
+mr_fields: [branch, mr_title, mr_description]
+---
+{#- blog-post R2 to R4, D1, D5, D7, D9, D16, D17: fix. Its review, decided here from the jobs before it: the newest
+    finished review after the newest finished draft or fix that has a finding; none otherwise (after a clean review,
+    or a fix the MR guard's rule or a reply started without one). The router's notes reach it in the section code
+    appends. The three sorts and the three outcomes in the schema's order; the `Draft: ` prefix kept, or put back
+    before the push (D9). -#}
+{%- set ns = namespace(after=-1, review=none) -%}
+{%- for j in jobs -%}
+{%- if j.template in ['draft', 'fix'] and j.state == 'finished' -%}{%- set ns.after = loop.index0 -%}{%- endif -%}
+{%- endfor -%}
+{%- for r in jobs -%}
+{%- if loop.index0 > ns.after and r.template == 'review' and r.state == 'finished' and r.result.findings -%}
+{%- set ns.review = r -%}
+{%- endif -%}
+{%- endfor -%}
+{%- set review = ns.review -%}
+{%- set branch = 'factory/' ~ task.short -%}
+{%- set research = finished.research.result -%}
+{%- set post = finished.draft.result.post -%}
+{%- set replies = messages | selectattr('kind', 'equalto', 'reply') | list -%}
+You continue the work on the post `{{ post }}` in the repo `{{ task.repo }}`, on the branch `{{ branch }}` and its
+pull request. This checkout is a fresh clone in a container, detached at the branch's head: first run
+`git checkout -B {{ branch }} origin/{{ branch }}`. The repo is on GitHub: you read and change the pull request with
+`gh pr`.
+{%- if not job.resumed %} You don't have the earlier sessions' context: read the post, the branch's commits against
+`origin/{{ task.ref }}` and the pull request (`gh pr view {{ branch }}`) first, and the rules the post meets:
+`_blog/WRITING.md`, `_blog/STRATEGY.md`, `_blog/post-template.md`, the repo's CLAUDE.md ("Checklist per post"), and
+the evidence file `{{ research.evidence }}`.
+
+The evidence file's facts, as research checked them again (its rows by number; a `host` row isn't listed: it is taken
+as given):
+{% for f in research.facts %}
+- row {{ f.row }}: `{{ f.state }}`: {{ f.detail }}
+{%- else %}
+- none checked
+{%- endfor %}
+
+The facts research found itself:
+{% for f in research.found %}
+- {{ f.fact }} ({{ f.source }}, read {{ f.day }})
+{%- else %}
+- none
+{%- endfor %}
+{%- endif %}
+{%- if replies %}
+
+## Christian's replies, oldest first
+
+Each is a source and a decision: a fact he gives in one is taken as given, as a `host` row is, its fact-sheet row
+citing the reply and its day; a file attached to it (`local_state/inputs/`) is a source the same way; what he asks
+for is done.
+{% for m in replies %}
+{{ loop.index }}. ({{ m.created_at[:10] }}) {{ m.text }}
+{%- endfor %}
+{%- endif %}
+
+{% if review -%}
+## The review's findings
+
+The review job {{ review.id }} reviewed the branch at `{{ review.result.head[:12] }}` and found:
+{% for f in review.result.findings %}
+{{ loop.index }}. `{{ f.file }}:{{ f.line }}` ({{ f.kind }}): {{ f.summary }}; it quotes: {{ f.quote }}
+{%- endfor %}
+
+Check every finding against the post, its fact sheet, the evidence file, research's check and the rules first, then
+sort it, each one of:
+
+- `fix`: it holds, and it breaks something written down: the evidence file or research's check of it, the fact
+  sheet's sources, a rule of `_blog/WRITING.md`, `_blog/STRATEGY.md`, `_blog/post-template.md` or the CLAUDE.md's
+  "Checklist per post", or the sensitivity rules. A finding of the kind `wording` is `fix` only where the sentence says
+  something false. Fix it, and give in `evidence` what you checked and what you changed;
+- `reject`: it doesn't hold; give the evidence in `evidence` (the fact-sheet row, the evidence file's row, the rule's
+  words), never an opinion;
+- `leave`: it holds, but it breaks nothing written down; say so in `evidence`. A `leave` alone doesn't keep the
+  review loop going.
+
+There is no fourth sort: nobody answers during the run. A claim only Christian could confirm is cut or hedged, as
+`_blog/WRITING.md` says. Each disposition's `kind` is the review's. When the notes from the router at the end ask for
+more (Christian's reply, or a branch, title or description to change), do that too.
+
+Set `review` to `{{ review.id }}` in your result.
+{%- else -%}
+## No review this round
+
+This fix follows no review's findings: do what the notes from the router at the end ask (Christian's reply, a
+failing check, or a branch, title or description that names a Linear issue), make the repo's checks pass (step 3), and
+nothing else. Set `review` to an empty string, and
+`dispositions` to an empty list.
+{%- endif %}
+
+## The steps
+
+Work through every step; don't end your turn before the last one.
+
+1. Make the changes{{ ' the findings you sort `fix` need, and what the notes ask' if review else ' the notes ask for' }},
+   and what makes the repo's checks pass (step 3), and no change beyond them. State a fact only from the evidence file as research's check left it, from research's
+   own facts or from a reply; a fact you add or change gets its row in the fact sheet, with its source. You never
+   edit `_blog/evidence/`. A check no job can make (a probe that runs Claude Code, a live system) leaves the item to
+   be followed as written: what it says not to claim isn't claimed, and a result bound to a version is stated with
+   that version and its date, nothing claimed about a later version. Never run `claude` yourself.
+2. Run the repo's checks while you work, and fix what fails: `bundle exec jekyll build`, then
+   `ruby _blog/tools/check_posts.rb`. These runs are yours: step 3 records the final ones.
+3. One commit for the round, with a message that says what it changes, or none when there is nothing to commit. Then,
+   before any push, run both checks once more, in the foreground, on the round's final head (its commit, or the
+   branch's head when the round has none): `bundle exec jekyll build`, then `ruby _blog/tools/check_posts.rb`. `checks` lists only these two runs, each command with its exit code, so it
+   is never empty and shows the state of the branch's head after the round; earlier runs don't go in. A final run that
+   fails means the round isn't done: fix it in the round's commit (`git commit --amend` when the round has its own,
+   unpushed commit, and a new commit when it has none: never amend a commit already pushed) and run both again, still
+   before any push. If you can't make them pass, go on all the same: the pull request stays a draft, and the report
+   says why.
+4. Before any push, keep the pull request's title and description current. Read its title with
+   `gh pr view {{ branch }} --json title`, write the description with the Write tool to `local_state/factory-pr.md`,
+   then run `gh pr edit {{ branch }} --title 'Draft: <the title>' --body-file local_state/factory-pr.md`. The title
+   keeps its `Draft: ` prefix, and gets it back when it has none (an earlier report marked the pull request ready):
+   otherwise your push would let the CI build and merge a commit no review saw. Write the title in single quotes, each
+   `'` in it as `'\''`. Neither the title, the description, the branch nor the commit names a Linear issue (an ID like
+   `GAM-<number>`): a merge closes every issue its pull request names. Record them as they stand afterwards in
+   `mr_title` (the `Draft: ` prefix included) and `mr_description`; `branch` is `{{ branch }}`.
+5. Push the round's commit, when there is one: `git push origin {{ branch }}`. Never force a push, never push to
+   `{{ task.ref }}`. Don't wait for the pull request's CI after the push, and don't poll it, whatever the repo's
+   CLAUDE.md says: your checks are step 3's, and the CI runs them again. Record the commit as `commit` (empty when
+   there was nothing to commit), and `git rev-parse HEAD` afterwards as `head`.
+6. Choose the round's `outcome`, the first that fits, in this order:
+   1. `fixed`: a finding of the kind `fact` or `sensitive` is sorted `fix`, or a change adds or changes a row of the
+      fact sheet (a new section, the summary's key number, an FAQ answer with a new fact), whatever the finding's
+      kind, so that a review checks the new fact;
+   2. `prose_only`: a finding is sorted `fix`, each of the kind `rule` or `wording`;
+   3. `nothing_to_fix`: no finding is sorted `fix`.
+
+   A fix without a review: `fixed` when it pushed a commit, `nothing_to_fix` otherwise.
+7. Return the result: `review`, `dispositions`, `outcome`, `commit`, `head`, `checks`, `branch`, `mr_title` and
+   `mr_description`.
+
+Never merge the pull request or review it, never label it, never change a Linear issue.

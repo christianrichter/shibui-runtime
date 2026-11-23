@@ -76,7 +76,7 @@ since, and when, is in git.
 | [linear.md](linear.md) | M4, GAM-203; M5 (the API's token, k8s), GAM-206 | implemented, Nov 16 2026 |
 | [k8s.md](k8s.md) | M5, GAM-206; with M5's parts of api.md, clients.md, linear.md, orchestrator.md, starter.md, store.md and worker.md, named in each one's Milestone line | implemented, Nov 20 2026 |
 | [inputs.md](inputs.md) | none, GAM-231 | implemented, Nov 20 2026 |
-| [blog-post.md](blog-post.md) | none, GAM-251 | agreed, Nov 23 2026 |
+| [blog-post.md](blog-post.md) | none, GAM-251 | implemented, Nov 23 2026 |
 | the 5950x pool | M6, GAM-285 | its Linear issue only, for now |
 
 ## Implementing a spec
