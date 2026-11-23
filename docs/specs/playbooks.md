@@ -16,7 +16,8 @@ router, and in front matter what the guards enforce (DESIGN.md "Playbooks", prin
 prompt, result schema, session mode, tools, model and limits. This spec says how a playbook is written, checked and
 rendered into job specs, and what M3's three playbooks hold: `question` (a plain prompt), `job` (M2's job template) and
 `software-change` (from spec to MR through the review loop), plus two small test playbooks for the integration runs.
-The orchestrator's code knows none of them.
+The orchestrator's code knows none of them. A later playbook in this format, `blog-post`, has its own spec,
+[blog-post.md](blog-post.md).
 
 ## Decisions
 
@@ -932,7 +933,8 @@ Offline, in CI:
     its round's git commands and tests; with real git in a temporary repo, `git grep -O<cmd>`, a bundled `-nO<cmd>` and
     an abbreviated `--open=<cmd>` each run their command, and shape and plan allow it (D28);
   - over the cases of `tests/factory_prompts.py`'s `prompt_cases`, for runtime (GitLab) and shibuihq (GitHub): every
-    template has a case; no GitLab prompt names `gh` and no GitHub prompt `glab`, with a Linear issue and without one;
+    template has a case (blog-post's in cases of its own, rendered for resume-template, [blog-post](blog-post.md) A4);
+    no GitLab prompt names `gh` and no GitHub prompt `glab`, with a Linear issue and without one;
     no prompt restates the workspace file (`/tmp`, worktrees, the host's rules, the submit skill, the worker creating
     `local_state/`, the parse sentence, a "for runtime" example, `-vv`, `uv run`, `pipefail`, `PIPESTATUS`, `pgrep` and
     `pkill`) (D47); every prompt with a second step says not to end the turn before its last (D6); implement's and fix's
