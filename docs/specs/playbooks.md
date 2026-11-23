@@ -55,7 +55,7 @@ The orchestrator's code knows none of them. A later playbook in this format, `bl
   most 3 hours ([api](api.md) D7). No template sets a job's own budget, so a job's is what is left of the stint's
   ([orchestrator](orchestrator.md) R37).
 - **D9** Christian's two approvals are guards, declared in the playbook's front matter: `plan` needs his approval of
-  the newest `shape` job (the spec, `/go`), and `implement` his approval of the newest `plan` job (DESIGN.md "Guards")
+  the newest `shape` job (the spec), and `implement` his approval of the newest `plan` job (DESIGN.md "Guards")
   (Christian, Nov 3 2026). An approval is tied to the job it approves ([orchestrator](orchestrator.md) D15), and `fix`,
   which has the same tools as `implement`, needs the plan's approval too, so no job with full tools runs before it
   (found by the spec check, Nov 3 2026).

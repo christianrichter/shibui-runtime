@@ -507,8 +507,6 @@ CASES = [
         for body, approved, text in (
             ('/approve', True, ''),
             ('/approve and add a test', True, 'and add a test'),
-            ('/go', True, ''),
-            ('/go  looks good ', True, 'looks good'),
             ('/reject', False, ''),
             ('/reject\ntoo big, split it', False, 'too big, split it'),
         )
@@ -521,6 +519,25 @@ CASES = [
         ['read t1', 'reply t1'],
         body='/approved',
         check=replied,
+    ),
+    # D28: not an approval, so R19's path: a reply to the waiting task, its text the body as it came
+    Case(
+        'r19-go-is-a-reply',
+        asked,
+        'forwarded',
+        [GOT_IT],
+        ['read t1', 'reply t1'],
+        body='/go',
+        check=lambda w: replied_with(w, '/go'),
+    ),
+    Case(
+        'r19-go-with-text-is-a-reply',
+        asked,
+        'forwarded',
+        [GOT_IT],
+        ['read t1', 'reply t1'],
+        body='/go  looks good ',
+        check=lambda w: replied_with(w, '/go  looks good '),
     ),
     Case(
         'r18-a-409',

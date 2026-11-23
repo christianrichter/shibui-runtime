@@ -35,8 +35,8 @@ both are HTTP and SSE clients of the API and run on the host.
   worktree, and prints which actions changed; it writes nothing (DESIGN.md "The router": replayed before a change goes
   live) (proposed with this spec; Christian, Nov 3 2026).
 - **D10** (M3) `srt submit --playbook` names a playbook, and `--template` means `job`; in the TUI `#<repo>/<playbook>`
-  names one and `#<repo>` alone names none, so the API's default applies ([api](api.md) R4); `/go` is `/approve`; `srt
-  show` and the detail pane list the decisions (proposed with this spec; Christian, Nov 3 2026).
+  names one and `#<repo>` alone names none, so the API's default applies ([api](api.md) R4); `/approve` is the only
+  approval (D17); `srt show` and the detail pane list the decisions (proposed with this spec; Christian, Nov 3 2026).
 - **D11** `srt session pull`'s failures end with one line `srt: <what>` on stderr, nothing on stdout, and a code of
   their own (R4), so a script tells them from usage errors and the API's codes: 9 when the bucket holds no transcript
   for the session, 10 when S3 or AWS fails (the profile missing, no or expired credentials, access denied, a bucket
@@ -102,6 +102,11 @@ both are HTTP and SSE clients of the API and run on the host.
   characters `\n`, so that the line stays one line, as a `tool_use`'s JSON does (`follow.py`'s `tool_result_line`).
   `srt follow` prints it as a plain line; the TUI's stream pane writes it dim, and red when its `is_error` is true.
   `srt follow`'s line has no error marker (Christian, Nov 15 2026, GAM-278, the one-line rule proposed in shaping).
+- **D17** `/approve` is the TUI's only approval command: `/go`, its other name under D10, goes, as in the Linear adapter
+  ([linear](linear.md) D28). A typed `/go` is an unknown command like any other `/<word>` (R7), "unknown command /go;
+  /help lists the commands", with no handling of its own (Christian, Nov 23 2026, GAM-335). Why: the factory's record
+  holds 98 Linear prompts starting with `/approve` from Nov 11 to Nov 23 2026 and none with `/go`, and two names made
+  the chat contradict itself: the router's question said "Send /go to approve it" above a footer that said `/approve`.
 
 ## Requirements
 
@@ -199,7 +204,7 @@ both are HTTP and SSE clients of the API and run on the host.
   cancels its workers (D12); no worker or poll writes to a pane from then on.
 - **R7** (M3) The input: `#<repo> <prompt>` starts a task of the API's default playbook (the TUI names none),
   `#<repo>/<playbook> <prompt>` one of that playbook (`#runtime/software-change …`); other text replies to the selected
-  task; `/approve [<text>]`, its other name `/go [<text>]`, `/reject [<text>]`, `/cancel [<reason>]` and `/help`. The
+  task; `/approve [<text>]`, `/reject [<text>]`, `/cancel [<reason>]` and `/help`. The
   API's refusals (a reply or an approval while a job runs, an approval of a question that names no job: 409) show in
   the detail pane. The TUI sends `source` `tui`.
 - **R8** The display helpers (`format.py`: the icons, a result's fields; `show.py`: the age) and the input widget have
@@ -297,7 +302,8 @@ share) that parses every write's body with the API's own request model (`api_mod
   ([orchestrator](orchestrator.md) D31's `cut` kept through [orchestrator](orchestrator.md) R31's 500-character step), a
   stored newest result in the database's key order sent with its `router_fields` first ([orchestrator](orchestrator.md)
   D33), the stored decision unchanged; a stored `fork` decision whose source job reported no session fails guard 2;
-  `show`'s decision right before the job or question it led to; the TUI's `#<repo>/<playbook>` and `/go`.
+  `show`'s decision right before the job or question it led to; the TUI's `#<repo>/<playbook>`, and `/go` as an
+  unknown command (D17).
 - **A6** (D13) The TUI's detail pane. `srt show`'s lines for a task with every part are those it printed before, and its
   entries join into them; through `PaneMarkdown`, code blocks in a blockquote, in a nested list item and indented, and
   a fence after a `<div>` line, render as code, `<a>` and `<div>` keeping their brackets. With a recording log: each
