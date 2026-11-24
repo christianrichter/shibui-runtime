@@ -221,7 +221,7 @@ class Follow:
     async def _send(self, post: Post, link: LinearLinkRow, task: TaskView) -> PostOutcome:
         session, poster = link.session_id, self.poster
         if isinstance(post, Move):
-            return await poster.move(post.key, session, link.issue_id, task_id=task.id)
+            return await poster.move(post.key, session, link.issue_id, task_id=task.id, in_review=post.in_review)
         if isinstance(post, Comment):
             return await poster.comment(post.key, session, link.issue_id, post.body, task_id=task.id, tail=post.tail)
         if isinstance(post, ExternalUrl):

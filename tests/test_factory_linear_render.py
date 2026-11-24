@@ -1,7 +1,8 @@
 """What a task posts (docs/specs/linear.md A6: R28 and R29), from a timeline as data: `render.plan` is pure, so most of
 these build a `TaskView` from the fake API's timeline and look at the posts it lists. Each row of R29's mapping comes
-from tests/factory_samples.py's results. The issue's move (R28 item 1, D7) runs over the client, the poster and the
-fake Linear, which takes only a move to the team's first started state; and `issueUpdate` is written once in `src/`."""
+from tests/factory_samples.py's results. The issue's moves (R28 items 1 and 6, D7, D29) run over the client, the
+poster and the fake Linear, which takes only a move to the team's first started state or one forward to its In Review
+state; and `issueUpdate` is written once in `src/`."""
 
 from __future__ import annotations
 
@@ -23,6 +24,7 @@ from shibui_runtime.factory.linear.posts import HOLD_S
 from shibui_runtime.factory.linear.posts import Poster
 from shibui_runtime.factory.linear.posts import comment_key
 from shibui_runtime.factory.linear.posts import end_key
+from shibui_runtime.factory.linear.posts import in_review_key
 from shibui_runtime.factory.linear.posts import line_key
 from shibui_runtime.factory.linear.posts import mr_key
 from shibui_runtime.factory.linear.posts import options_key
@@ -37,6 +39,7 @@ from shibui_runtime.factory.linear.render import STOPPED
 from shibui_runtime.factory.linear.render import Activity
 from shibui_runtime.factory.linear.render import Comment
 from shibui_runtime.factory.linear.render import ExternalUrl
+from shibui_runtime.factory.linear.render import Move
 from shibui_runtime.factory.linear.render import Post
 from shibui_runtime.factory.linear.render import comment
 from shibui_runtime.factory.linear.render import done_summary
@@ -46,6 +49,7 @@ from shibui_runtime.factory.linear.timeline import TaskView
 from tests.factory_linear import CLIENT_ID
 from tests.factory_linear import CLIENT_SECRET
 from tests.factory_linear import FIRST_STARTED
+from tests.factory_linear import IN_REVIEW_STATE
 from tests.factory_linear import STATE_OF_TYPE
 from tests.factory_linear import TEAM_STATES
 from tests.factory_linear import FakeLinear
@@ -471,18 +475,111 @@ async def test_a_team_without_a_started_state_or_no_issue_is_held_and_tried_afte
         await poster.move(started_key(JOB), SESSION, 'issue-gone')
 
 
+# --- R28 item 6: the issue's move to In Review (D29) ---
+
+FORWARD = ('state-triage', 'state-backlog', 'state-todo', FIRST_STARTED)  # D29: the states the move goes forward from
+
+
+@pytest.mark.parametrize('state', [s['id'] for s in TEAM_STATES])
+async def test_the_move_to_in_review_from_each_state(mover: tuple[FakeLinear, Poster, Clock], state: str) -> None:
+    """R28 item 6, D29: from Triage, Backlog, Todo or In Progress to the team's In Review state; In Review, Done,
+    Canceled and Duplicate stay. The key is recorded either way, and a second move sends nothing."""
+    fake, poster, _ = mover
+    fake.issue_states[ISSUE] = state
+    key = in_review_key(JOB)
+    assert await poster.move(key, SESSION, ISSUE, task_id=TASK, in_review=True) == 'posted'
+    moved = state in FORWARD
+    assert fake.calls('IssueUpdate') == ([{'id': ISSUE, 'input': {'stateId': IN_REVIEW_STATE}}] if moved else [])
+    assert fake.issue_states[ISSUE] == (IN_REVIEW_STATE if moved else state)
+    async with poster.record.transaction() as tx:
+        row = await tx.get_post(key)
+    assert row is not None
+    assert (row.session_id, row.task_id, row.linear_id) == (SESSION, TASK, None)
+    requests = len(fake.requests)
+    assert await poster.move(key, SESSION, ISSUE, task_id=TASK, in_review=True) == 'already'
+    assert len(fake.requests) == requests
+
+
+async def test_no_single_in_review_state_is_held_and_tried_after_5_minutes(
+    mover: tuple[FakeLinear, Poster, Clock],
+) -> None:
+    """R26, D29: a team with no In Review state, or with two, is R26's error: held for 5 minutes, its key unrecorded,
+    never given up; once the team has one, the move goes out."""
+    fake, poster, clock = mover
+    fake.teams['team-2'] = [s for s in TEAM_STATES if s['id'] != IN_REVIEW_STATE]
+    fake.issue_teams[ISSUE] = 'team-2'
+    fake.issue_states[ISSUE] = FIRST_STARTED
+    key = in_review_key(JOB)
+    with pytest.raises(LinearGraphQLError, match='no single In Review state'):
+        await poster.move(key, SESSION, ISSUE, in_review=True)
+    assert await poster.move(key, SESSION, ISSUE, in_review=True) == 'held'
+    async with poster.record.transaction() as tx:
+        assert await tx.get_post(key) is None
+    clock.advance(HOLD_S)
+    fake.teams['team-2'].append({'id': 'state-checked', 'name': 'In Review', 'type': 'started', 'position': 2.5})
+    assert await poster.move(key, SESSION, ISSUE, in_review=True) == 'posted'
+    assert fake.calls('IssueUpdate') == [{'id': ISSUE, 'input': {'stateId': 'state-checked'}}]
+
+    fake.teams['team-2'].append({'id': 'state-again', 'name': 'In Review', 'type': 'started', 'position': 3.5})
+    fake.issue_teams['issue-8'], fake.issue_states['issue-8'] = 'team-2', FIRST_STARTED
+    with pytest.raises(LinearGraphQLError, match='no single In Review state'):
+        await poster.move(in_review_key(TASK), SESSION, 'issue-8', in_review=True)
+    assert len(fake.calls('IssueUpdate')) == 1
+
+
+def report_job(**result: Any) -> dict[str, Any]:
+    """A report job, finished with its sample result (`ready` true) and `result`'s fields changed."""
+    return job_view('report', result=sample('report') | result)
+
+
+def in_review_moves(view: TaskView, recorded: frozenset[str] = frozenset()) -> list[str]:
+    return [p.key for p in posts(view, recorded=recorded) if isinstance(p, Move) and p.in_review]
+
+
+def test_the_move_to_in_review_follows_a_ready_report() -> None:
+    """R28 item 6, D29: `plan`'s move to In Review over each of the task's states, the newest report's state and
+    `ready`, a newer implement, fix or report, its place after the end, and a second stint's key."""
+    implement, report = job_view('implement', result=sample('implement')), report_job()
+    key = in_review_key(UUID(report['id']))
+    for state in ('running', 'waiting'):
+        assert in_review_moves(task(state, jobs=[implement, report])) == [], state
+    for state in ('done', 'failed', 'cancelled'):
+        view = task(state, jobs=[implement, report])
+        assert keys(posts(view))[-2:] == [end_key(TASK, view.ended_at or T0), key], state
+        assert in_review_moves(view, frozenset({end_key(TASK, view.ended_at or T0)})) == [key], state
+    without = job_view('report', result={k: v for k, v in sample('report').items() if k != 'ready'})
+    # a failed and a lost report, their results holding `ready` true all the same
+    unfinished = [job_view('report', state, result=sample('report')) for state in ('failed', 'lost')]
+    for unready in (report_job(ready=False), report_job(ready='true'), without, *unfinished):
+        case = unready['state'], unready['result']
+        assert in_review_moves(task('done', jobs=[implement, unready])) == [], case
+        assert in_review_moves(task('done', jobs=[implement, report, unready])) == [], case
+    for after in (job_view('fix', 'failed'), job_view('fix', result=fix_result()), job_view('implement', 'lost')):
+        assert in_review_moves(task('done', jobs=[implement, report, after])) == [], after['template']
+    fix, second = job_view('fix', result=fix_result()), report_job()
+    assert in_review_moves(task('done', jobs=[implement, report, fix, second])) == [in_review_key(UUID(second['id']))]
+    assert in_review_moves(task('done', jobs=[implement, report, fix, report_job(ready=False)])) == []
+
+
 async def test_the_fake_refuses_a_move_to_another_state() -> None:
-    """D7: the fake Linear takes only a move to the team's first started state; any other is recorded and fails."""
+    """D7, D29: the fake Linear takes only a move to the team's first started state, or one forward to its In Review
+    state; any other, a move back to In Review from Done included, is recorded and fails."""
     fake = FakeLinear()
     client = LinearClient(CLIENT_ID, CLIENT_SECRET, transport=fake.transport())
     query = 'mutation IssueUpdate($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success } }'
     with pytest.raises(AssertionError, match='D7'):
         await client.graphql(query, {'id': ISSUE, 'input': {'stateId': 'state-done'}})
+    fake.issue_states[ISSUE] = STATE_OF_TYPE['completed']
+    with pytest.raises(AssertionError, match='D29'):
+        await client.graphql(query, {'id': ISSUE, 'input': {'stateId': IN_REVIEW_STATE}})
     await client.close()
-    assert fake.wrong_moves == [{'id': ISSUE, 'input': {'stateId': 'state-done'}}]
+    assert fake.wrong_moves == [
+        {'id': ISSUE, 'input': {'stateId': 'state-done'}},
+        {'id': ISSUE, 'input': {'stateId': IN_REVIEW_STATE}},
+    ]
     assert [json.loads(r.content)['operationName'] for r in fake.requests if str(r.url) == GRAPHQL_URL] == [
         'IssueUpdate'
-    ]
+    ] * 2
 
 
 def test_issueupdate_occurs_once_in_src() -> None:

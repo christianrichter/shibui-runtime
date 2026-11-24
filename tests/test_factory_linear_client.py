@@ -40,6 +40,7 @@ from shibui_runtime.factory.linear.posts import Poster
 from shibui_runtime.factory.linear.posts import comment_key
 from shibui_runtime.factory.linear.posts import end_key
 from shibui_runtime.factory.linear.posts import fit
+from shibui_runtime.factory.linear.posts import in_review_key
 from shibui_runtime.factory.linear.posts import line_key
 from shibui_runtime.factory.linear.posts import mr_key
 from shibui_runtime.factory.linear.posts import options_key
@@ -52,6 +53,7 @@ from shibui_runtime.factory.linear.record import MemoryLinearRecord
 from tests.factory_linear import CLIENT_ID
 from tests.factory_linear import CLIENT_SECRET
 from tests.factory_linear import FIRST_STARTED
+from tests.factory_linear import IN_REVIEW_STATE
 from tests.factory_linear import STATE_OF_TYPE
 from tests.factory_linear import TOKEN
 from tests.factory_linear import Failure
@@ -439,10 +441,10 @@ async def test_the_reads_send_t15s_queries(fake: FakeLinear, client: LinearClien
     assert fake.mutations == []
 
 
-# R28 item 1: the move's read, not checked live (linear I8), and its mutation, which O4 checked live
+# R28 items 1 and 6: the moves' read, not checked live (linear I8), and their mutation, which O4 checked live
 ISSUE_STATE = """
 query IssueState($id: String!) { issue(id: $id) {
-  id state { id type } team { id states(filter: {type: {eq: "started"}}) { nodes { id type position } } } } }
+  id state { id type } team { id states(filter: {type: {eq: "started"}}) { nodes { id name type position } } } } }
 """
 ISSUE_MOVE = """
 mutation IssueUpdate($id: String!, $input: IssueUpdateInput!) {
@@ -490,6 +492,44 @@ async def test_the_issue_move_sends_its_query(fake: FakeLinear, client: LinearCl
     with pytest.raises(LinearGraphQLError, match='did not succeed'):
         await client.move_to_first_started(ISSUE)
     assert fake.calls('IssueUpdate')[-1] == {'id': ISSUE, 'input': {'stateId': 'a'}}  # the lowest ID among equals
+
+
+def issue_state(kind: str, state_id: str, *started: tuple[str, str, float]) -> dict[str, Any]:
+    """`IssueState`'s answer: the issue's state, and its team's started states as (ID, name, position)."""
+    nodes = [{'id': i, 'name': name, 'type': 'started', 'position': position} for i, name, position in started]
+    state = {'id': state_id, 'type': kind}
+    return {'issue': {'id': ISSUE, 'state': state, 'team': {'id': 'team-1', 'states': {'nodes': nodes}}}}
+
+
+async def test_the_move_to_in_review_sends_its_query(fake: FakeLinear, client: LinearClient) -> None:
+    """R28 item 6, D29: from Todo and from In Progress, the move reads the issue's state and its team's started
+    states, then sets the one named exactly "In Review", by its ID; In Review itself stays. No such state, two, or only
+    a near name is R26's error. A started state at or after In Review's position, or not among the team's started
+    states, stays, and so does a closed issue, before the team's states are looked at."""
+    assert await client.move_to_in_review(ISSUE) is True
+    assert folded(sent_query(fake, 'IssueState')) == folded(ISSUE_STATE)
+    assert folded(sent_query(fake, 'IssueUpdate')) == folded(ISSUE_MOVE)
+    assert await client.move_to_in_review(ISSUE) is False  # now In Review: it stays
+    fake.issue_states[ISSUE] = FIRST_STARTED
+    assert await client.move_to_in_review(ISSUE) is True
+    assert fake.mutations == [('IssueUpdate', {'id': ISSUE, 'input': {'stateId': IN_REVIEW_STATE}})] * 2
+    progress = (FIRST_STARTED, 'In Progress', 2.0)
+    for names in ([], ['In Review', 'In Review'], ['In review'], ['In Review ']):
+        nodes = [progress, *((f'state-{n}', name, 3.0 + n) for n, name in enumerate(names))]
+        fake.answers['IssueState'] = issue_state('started', FIRST_STARTED, *nodes)
+        with pytest.raises(LinearGraphQLError, match='no single In Review state'):
+            await client.move_to_in_review(ISSUE)
+    review = (IN_REVIEW_STATE, 'In Review', 3.0)
+    for state_id, nodes in (
+        ('state-qa', [progress, review, ('state-qa', 'In QA', 4.0)]),
+        ('state-waiting', [progress, review, ('state-waiting', 'Waiting', 3.0)]),
+        ('state-elsewhere', [progress, review]),
+    ):
+        fake.answers['IssueState'] = issue_state('started', state_id, *nodes)
+        assert await client.move_to_in_review(ISSUE) is False, state_id
+    fake.answers['IssueState'] = issue_state('completed', 'state-done', progress)
+    assert await client.move_to_in_review(ISSUE) is False
+    assert len(fake.mutations) == 2
 
 
 async def test_the_issue_state_type_read(fake: FakeLinear, client: LinearClient) -> None:
@@ -628,6 +668,7 @@ def test_the_key_functions() -> None:
     assert question_key(message) == f'question:{message}'
     assert options_key(message) == f'options:{message}'
     assert started_key(task) == f'started:{task}'
+    assert in_review_key(job) == f'in-review:{job}'
     assert comment_key(job) == f'comment:{job}'
     assert line_key(job, 2) == f'line:{job}:2'
     assert mr_key('https://gitlab.example/1') == 'mr:https://gitlab.example/1'

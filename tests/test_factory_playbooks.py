@@ -1850,11 +1850,30 @@ def test_the_report_marks_the_mr_ready_by_the_newest_implement_or_fix(books: dic
 
 
 def test_the_report_schema_names_no_forge(books: dict[str, Playbook]) -> None:
-    """D32: `posted` and `pipeline` are described for both forges."""
+    """D32, linear D29: `posted`, `pipeline` and `ready` are described for both forges; `ready` is a required
+    boolean."""
     schema = books['software-change'].templates['report'].schema
     assert schema is not None
-    for name in ('posted', 'pipeline'):
-        assert not re.search(r'\b(glab|gh)\b', schema['properties'][name]['description']), name
+    for name in ('posted', 'pipeline', 'ready'):
+        assert not re.search(r'\b(glab|gh|gitlab|github)\b', schema['properties'][name]['description'], re.I), name
+    assert (schema['properties']['ready']['type'], 'ready' in schema['required']) == ('boolean', True)
+
+
+@pytest.mark.parametrize('repo', ['runtime', 'shibuihq'])
+def test_the_report_sets_ready_by_its_case(books: dict[str, Playbook], repo: str) -> None:
+    """D54, linear D29: with the ready step rendered, the step that posts sets `ready` to whether step 2's ready
+    command succeeded; in the other cases with a head, and in the paragraph without one, to false."""
+    cases = prompt_cases(books, repo)
+    marked, unmarked = '`ready` to whether the ready command of step 2 succeeded', '`ready` to false'
+    prompt = cases['software-change/report-with-a-head']
+    assert (marked in steps_of(prompt)[3], unmarked in flat(prompt)) == (True, False)
+    for name in ('report-with-a-failing-check', 'report-after-a-failed-fix'):
+        prompt = cases[f'software-change/{name}']
+        steps = steps_of(prompt)
+        assert sorted(steps) == [1, 2], (repo, name)
+        assert (steps[2].count(unmarked), flat(prompt).count(unmarked), marked in prompt) == (1, 1, False), (repo, name)
+    prompt = flat(cases['software-change/report-without-a-head'])
+    assert (prompt.count(unmarked), marked in prompt) == (1, False)
 
 
 # --- D34: a task's Linear issue (linear R43, R44) ---

@@ -1,8 +1,9 @@
-"""What a task posts (docs/specs/linear.md R28, R29; D7, D9, D17, D19): its posts in R28's order, each with its key,
-and their texts. Pure: `plan` takes the task's timeline and what the pass read for it, and gives the posts; the pass
-(`follow.py`) sends them through the poster, which skips every key the record holds (R25). A post is one of four
+"""What a task posts (docs/specs/linear.md R28, R29; D7, D9, D17, D19, D29): its posts in R28's order, each with its
+key, and their texts. Pure: `plan` takes the task's timeline and what the pass read for it, and gives the posts; the
+pass (`follow.py`) sends them through the poster, which skips every key the record holds (R25). A post is one of four
 kinds, each with its key and only its own fields: the issue's `Move`, a job's `Comment`, an `Activity` and an MR's
-`ExternalUrl`.
+`ExternalUrl`. The issue has two moves: to the first started state when the task starts (item 1), and to In Review
+once the task has ended after a report that marked the MR ready (item 6, `ready_report`).
 
 An activity can name a key it `requires`: a key the record must hold when the pass reaches the post, or else the post
 is left for later. The Approve, Reject and Stop options require their question's text (R28 item 4), so that they never
@@ -27,6 +28,7 @@ from shibui_runtime.factory.api_models import JobView
 from shibui_runtime.factory.linear.client import ActivityType
 from shibui_runtime.factory.linear.posts import comment_key
 from shibui_runtime.factory.linear.posts import end_key
+from shibui_runtime.factory.linear.posts import in_review_key
 from shibui_runtime.factory.linear.posts import line_key
 from shibui_runtime.factory.linear.posts import mr_key
 from shibui_runtime.factory.linear.posts import options_key
@@ -58,13 +60,17 @@ MR_LABEL = 'MR'  # R28 item 3: the link's label in the session's header
 
 GATED = ('shape', 'plan')  # D9: only their approved version is a comment
 JOB_ENDED = ('finished', 'failed', 'lost')  # R28 item 2: a job that has ended
+REPORT = 'report'  # R28 item 6, D29: the template whose result says whether it marked the MR ready
+DRAFTING = ('implement', 'fix')  # R28 item 6, playbooks D54: the templates that make the MR a draft again
 
 
 @dataclass(frozen=True)
 class Move:
-    """R28 item 1: the issue's move to the first started state (D7)."""
+    """R28 item 1: the issue's move to the first started state (D7); with `in_review`, item 6's to In Review
+    (D29)."""
 
     key: str
+    in_review: bool = False
 
 
 @dataclass(frozen=True)
@@ -113,6 +119,20 @@ def current_end_key(task: TaskView) -> str | None:
     return None
 
 
+def ready_report(task: TaskView) -> JobView | None:
+    """R28 item 6 (D29): once the task has ended (as for its end, item 5), its newest `report` job, when that job
+    finished with `ready` exactly true and no implement or fix job comes after it, since a fix makes the MR a draft at
+    its start (playbooks D54); none otherwise. A result without `ready`, from a report before D29, isn't ready."""
+    if current_end_key(task) is None:
+        return None
+    for job in reversed(task.jobs):
+        if job.template in DRAFTING:
+            return None
+        if job.template == REPORT:
+            return job if job.state == 'finished' and (job.result or {}).get('ready') is True else None
+    return None
+
+
 def done_summary(decisions: list[DecisionDetail]) -> str | None:
     """R29: the `summary` of the newest applied `complete` (verdict `ok`, orchestrator R34); none without one."""
     for decision in reversed(decisions):
@@ -125,7 +145,9 @@ def done_summary(decisions: list[DecisionDetail]) -> str | None:
 def plan(task: TaskView, *, session_url: str, summary: str | None, recorded: Callable[[str], bool]) -> list[Post]:
     """R28: the task's posts in order. `summary` is a `done` task's (`done_summary`); `recorded` tells whether the
     record holds a key, and is asked about the key of the task's current end only: once that is recorded, no job line
-    goes out (a job a cancel didn't reach ends after the end) and the end isn't listed again."""
+    goes out (a job a cancel didn't reach ends after the end) and the end isn't listed again. The move to In Review
+    (item 6) comes last, listed whenever `ready_report` finds a report, its end recorded or not: the poster skips its
+    key once recorded."""
     end = current_end_key(task)
     ended = end is not None and recorded(end)
     tail = '\n\n' + CHAT_LINK.format(url=session_url)
@@ -157,6 +179,9 @@ def plan(task: TaskView, *, session_url: str, summary: str | None, recorded: Cal
             )
     if end is not None and not ended:
         posts.append(end_post(task, end, summary))
+    report = ready_report(task)
+    if report is not None:
+        posts.append(Move(in_review_key(report.id), in_review=True))
     return posts
 
 

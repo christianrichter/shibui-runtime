@@ -38,8 +38,9 @@ Christian's seven for M4 (Nov 6 2026), final, numbered as he numbered them:
   task's end, R6's key drops it, and R18b closes again the session it reopened (D22).
 - **D6** A new session on an issue with an unfinished task (an `@factory` mention, a second delegation) gets "already
   running" and starts nothing. After the task is done it counts as D24's new task.
-- **D7** The factory moves the issue to the first started state when the task starts, and never to Done. The MR names
-  the issue, so Christian's merge closes it. That changes `implement`'s and `fix`'s prompts; D13 gives them, and the MR
+- **D7** The factory moves the issue to the first started state when the task starts, to In Review once a report has
+  marked the MR ready (D29), never back from In Review, and never to Done. The MR names the issue, so Christian's merge
+  closes it. That changes `implement`'s and `fix`'s prompts; D13 gives them, and the MR
   guard, the issue.
 
 From the spike (Christian, Nov 5 2026):
@@ -220,6 +221,29 @@ From GAM-335 (Christian, Nov 23 2026):
   no handling of its own. Why: the factory's record holds 98 Linear prompts starting with `/approve` from Nov 11 to
   Nov 23 2026 and none with `/go`, and on Nov 23 2026 the router's question in a chat said "Send /go to approve it"
   above a footer that said "/approve approves shape job …".
+
+From GAM-333 (Christian, Nov 22 and 24 2026):
+
+- **D29 The issue follows the MR to In Review.** An MR stays a draft until the report marks it ready
+  ([playbooks](playbooks.md) D54), and the issue showed none of that: it stayed In Progress until the merge closed it
+  (runtime !172 and shibui-workflow #90, Nov 23 2026). So:
+  - report's result says whether it marked the MR ready: `ready`, true only when the job ran the ready command and the
+    command succeeded, set the same way after `glab mr update B --ready` and after `gh pr ready B`
+    ([playbooks](playbooks.md) D32, D54). A result without `ready`, from a report before D29, counts as not ready;
+  - the adapter moves the issue to its team's In Review state once the task has ended (`done`, `failed` or
+    `cancelled`, with `ended_at` set, as for its end, R28 item 5), when the task's newest `report` job finished with
+    `ready` exactly true and no `implement` or `fix` job comes after it in the timeline's order: a fix makes the MR a
+    draft at its start (D54). The move doesn't depend on the forge, and Done stays the merge's (D7);
+  - In Review is the issue's team's workflow state of the type `started` whose name is exactly `In Review`
+    (case-sensitive, nothing stripped), read with D7's `IssueState`; a team with none, or with two, is R26's error;
+  - only forward: the issue moves from a state of the type `triage`, `backlog` or `unstarted`, or from one of its
+    team's started states with a lower `position` than In Review's; In Review itself, a started state at or after
+    it, and `completed`, `canceled` and `duplicate` stay. Nothing moves it back: a reply's stint after the report
+    leaves it In Review while its fix makes the MR a draft again, which is accepted;
+  - the move is keyed per report job (R28 item 6), so a later stint whose report marks the MR ready checks the issue
+    again.
+
+  A review request on the MR and Linear's magic words were considered and not taken.
 
 ## Requirements
 
@@ -481,7 +505,7 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
   1. the issue's move (D7), `started:<task>`: when the issue's state, read from Linear now, is of the type `triage`,
      `backlog` or `unstarted`, `issueUpdate` to the workflow state of the type `started` with the lowest `position` in
      the issue's team, which the app may do although its user is in no team (O4). The key is recorded either way. The
-     adapter has no code that sets any other state;
+     adapter sets no other state than this one and item 6's In Review, through the one `issueUpdate` of both;
   2. for each job, oldest first, once it has ended:
      - its comment (D9), `comment:<job>`: a `commentCreate` with the issue's ID, no session and no parent, from R29's
        mapping. A `finished` job's when it is neither `shape` nor `plan`; a `finished` `shape` or `plan` job's once a
@@ -502,7 +526,14 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
        its own list for an elicitation with options, so the text has to go first, on its own. A note while the task
        waits is followed by this post again (Words, D27);
   5. the task's end, once it is `done`, `failed` or `cancelled`, R29's, `end:<task>:<ended_at>`, so that a task that
-     ends again after a reply says so again.
+     ends again after a reply says so again;
+  6. the issue's move to In Review (D29), `in-review:<report>`, the task's newest `report` job: once the task is
+     `done`, `failed` or `cancelled` with an `ended_at`, when that report finished with `ready` exactly true and no
+     `implement` or `fix` job comes after it. When the issue's state, read from Linear now, is of the type `triage`,
+     `backlog` or `unstarted`, or one of its team's started states with a lower `position` than In Review's,
+     `issueUpdate` to its team's started state named exactly `In Review`; any other state stays. The key is recorded
+     either way, and listed whether or not the end's key is recorded. A team with no such state, or two, is R26's
+     error, as a team without a started state is for item 1.
 - **R29** The texts:
 
   | Template | Its comment |
@@ -764,7 +795,14 @@ against the in-memory record in CI and against Postgres in I1.
   only while `waiting`; the spec with a `shape` approval; the options, Approve, Reject and Stop (D21), after the text;
   each end; a task that ends twice;
   the issue's move from each of Linear's state types, `duplicate` included, its key recorded either way; no call
-  anywhere that sets a state other than `started`'s.
+  anywhere that sets a state other than `started`'s. D29: the move to In Review from each of the fixture team's states
+  (Triage, Backlog, Todo, In Progress, In Review, Done, Canceled, Duplicate), moving only forward, its key recorded
+  either way and a second try `already` with no call; no In Review state, two, or only a near name, R26's error, held
+  and posted after 5 minutes once the team has one; the move listed only after the end, for the newest report finished
+  with `ready` exactly true and no implement or fix after it, for `done`, `failed` and `cancelled`, not while the task
+  runs or waits, not for `ready` false or absent nor a failed report, and a second stint's ready report under its own
+  key; over a whole task, the issue Todo, In Progress at the start, In Review at the end, and a reply's stint leaving
+  it there.
 - **A7** R30 to R32, R34: an unchanged `status_seq` makes R30 read no timeline; a failed post leaves `seen_seq`, and the
   next pass posts it and nothing else; a restart after each step posts nothing twice; a catch-up over a whole task, its
   answered questions left out; a task that came back and ended between two passes; a job that ends after its task's
@@ -811,13 +849,15 @@ Linear app. GAM-203's three acceptance lines are I2, I3 and I4:
   end releases it. D6, a mention during a task, and after it. D24, a reply after done with the issue open: it goes on
   with the task, on its MR; and `/new <request>`: a new task, its prompt holding the spec, its own MR.
 - **I8** The merge: the MR's description names the issue, the guard passes, the issue moved to the first started state
-  when the task started and to Done only by Christian's merge.
+  when the task started, to In Review when the report marked the MR ready (D29), and to Done only by Christian's
+  merge.
 
 ## Stops
 
 - An API change beyond D13 and D25, or a Linear secret or call in any process but `linear`.
 - A connection to RabbitMQ, or a read or write of a table that isn't `linear_*` (D14), but for R2's migrations.
 - O4 or O5 answered in a way their own text doesn't provide for.
-- A Linear call that sets an issue's state to anything but the first started one (D7), merges, or approves.
-- A playbook change beyond R43 and R44 (D9).
+- A Linear call that sets an issue's state to anything but the first started one (D7) or In Review (D29), merges, or
+  approves.
+- A playbook change beyond R43 and R44 (D9), and D29's `ready` in report's result.
 - A contract change beyond D13.

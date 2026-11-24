@@ -25,6 +25,7 @@ from shibui_runtime.factory.linear.follow import running_line
 from shibui_runtime.factory.linear.for_now import FailsForNowError
 from shibui_runtime.factory.linear.posts import HOLD_S
 from shibui_runtime.factory.linear.posts import end_key
+from shibui_runtime.factory.linear.posts import in_review_key
 from shibui_runtime.factory.linear.posts import line_key
 from shibui_runtime.factory.linear.posts import question_key
 from shibui_runtime.factory.linear.prompts import BEFORE_END
@@ -40,6 +41,7 @@ from shibui_runtime.factory.linear.timeline import read_task
 from shibui_runtime.factory.linear.timeline import read_tasks
 from shibui_runtime.factory.linear.worker import Worker
 from tests.factory_http import API_TOKEN
+from tests.factory_linear import ISSUE
 from tests.factory_linear import SESSION
 from tests.factory_linear import START
 from tests.factory_linear import World
@@ -304,7 +306,7 @@ async def tick_restarted(w: World) -> None:
 
 
 async def test_a_restart_after_each_step_posts_nothing_twice(world: World) -> None:
-    """A7, R31: a whole task, step by step, a new worker after each: every post goes out once, the move once, the MR
+    """A7, R31: a whole task, step by step, a new worker after each: every post goes out once, each move once, the MR
     link once; only the running line comes again after a restart."""
     shape = job_view('shape', 'running', started_at=START)
     task_id = world.task('running', seen=-1, jobs=[shape])
@@ -350,7 +352,7 @@ async def test_a_restart_after_each_step_posts_nothing_twice(world: World) -> No
         f'response: Fixed the pull.\n\nMR: {MR_1}\n\n{DONE_LINE}',
     ]
     assert comments(world) == [head(job, task_id) for job in (shape, plan_job, *rest)]
-    assert len(world.linear.calls('IssueUpdate')) == 1
+    assert len(world.linear.calls('IssueUpdate')) == 2  # to In Progress, and to In Review after the ready report (D29)
     assert len(world.linear.calls('AgentSessionUpdate')) == 1
     assert world.posts().count('ephemeral thought: shape is running, 0 min') == 2  # once per restart
     no_doubles(world)
@@ -377,6 +379,42 @@ async def test_a_catch_up_over_a_whole_task_leaves_out_its_answered_questions(wo
     assert comments(world) == [head(job, task_id) for job in (shape, plan_job, *rest)]
     assert world.linear.external_urls == {SESSION: [{'label': 'MR', 'url': MR_1}]}
     assert seen(world, task_id) == 3
+
+
+async def test_the_issue_follows_the_mr_to_in_review(world: World) -> None:
+    """R28 items 1 and 6, D29: over a whole task, the issue moves from Todo to In Progress when the task starts, and to
+    In Review when it ends after a report that marked the MR ready; a reply's stint leaves it In Review, and the
+    stint's own ready report records its key with no move."""
+
+    def state() -> tuple[str, int]:
+        found = world.linear.state_of(ISSUE)
+        assert found is not None
+        return found['name'], len(world.linear.calls('IssueUpdate'))
+
+    worker = await world.started()
+    assert state() == ('Todo', 0)
+    implement = job_view('implement', 'running', started_at=START)
+    task_id = world.task('running', seen=-1, jobs=[implement])
+    await worker.tick()
+    assert state() == ('In Progress', 1)
+
+    implement, report = finished(implement), finished(job_view('report'))
+    world.update(task_id, state='done', jobs=[implement, report])
+    await worker.tick()
+    assert state() == ('In Review', 2)
+
+    fix = job_view('fix', 'running', started_at=START)
+    world.update(task_id, state='running', jobs=[implement, report, fix])
+    await worker.tick()
+    assert state() == ('In Review', 2)
+
+    world.clock.advance(3600)
+    second = finished(job_view('report'))
+    world.update(task_id, state='done', jobs=[implement, report, finished(fix), second])
+    await worker.tick()
+    assert state() == ('In Review', 2)
+    assert {in_review_key(UUID(job['id'])) for job in (report, second)} <= set(world.record.tables.posts)
+    assert seen(world, task_id) == world.api.tasks[task_id]['status_seq']
 
 
 async def test_a_task_that_came_back_and_ended_between_two_passes(world: World) -> None:
