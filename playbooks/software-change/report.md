@@ -29,7 +29,8 @@ router_fields: [posted]
     from that file, not inside the command (D30). On GitHub (D32) the pipeline is the head's checks, read with `gh pr
     view`, and the note a `gh pr comment`. D36: the counts line names the five kinds; a review result from before them,
     without `counts.precision`, renders 0. D52: a finished round's `suppressed` entries follow its counts line. D54:
-    the note's `MR:` line, the first case that fits; only in the last does a step mark the MR ready. -#}
+    the note's `MR:` line, the first case that fits; only in the last does a step mark the MR ready. linear D29: the
+    result's `ready`, true only when the ready command ran and succeeded, which the Linear adapter reads. -#}
 {%- set branch = 'factory/' ~ task.short -%}
 {%- set github = task.forge == 'github' -%}
 {%- set poster = 'gh pr comment' if github else 'glab mr note create' -%}
@@ -108,8 +109,9 @@ Work through these steps; don't end your turn before the last one.
    without "The note:" and the `---` line above it, which are this prompt's. Then post that file with exactly the one
    command below, with nothing added to it.
    Don't change the MR {{ 'beyond step 2' if ready else 'otherwise' }}, and post nothing else. Set `posted` to whether
-   `{{ poster }}` succeeded, `note` to the text you posted (or, when it failed, the note and the command's error), and
-   `pipeline` as step 1 says. This is the last step: the command and the note below are its own.
+   `{{ poster }}` succeeded, `note` to the text you posted (or, when it failed, the note and the command's error),
+   `pipeline` as step 1 says, and `ready` to {{ 'whether the ready command of step 2 succeeded' if ready else 'false' }}.
+   This is the last step: the command and the note below are its own.
 {%- else -%}
 Post the note below, unchanged, as one note on the MR of the branch `{{ branch }}`. First write it with the Write tool
 to `local_state/factory-note.md` in this checkout, as one file holding the note and nothing else: from its line
@@ -123,8 +125,8 @@ post that file with exactly the one command below, with nothing added to it.
 {%- if not head %}
 
 Don't change the MR otherwise, and post nothing else. Set `posted` to whether `{{ poster }}` succeeded, and
-`note` to the text you posted (or, when it failed, the note and the command's error). Set `pipeline` to `none`, and run
-no other command: no implement or fix job reported a head, so there is no pipeline to read.
+`note` to the text you posted (or, when it failed, the note and the command's error). Set `pipeline` to `none` and
+`ready` to false, and run no other command: no implement or fix job reported a head, so there is no pipeline to read.
 {%- endif %}
 
 The note:

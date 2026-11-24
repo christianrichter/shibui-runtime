@@ -4,8 +4,8 @@ Every activity and comment but the ephemeral lines has a stable key, and from it
 (`post_id`). A post whose key the record holds is skipped; a post Linear refuses because its ID exists counts as posted,
 so a crash between Linear's answer and the record sends the same ID again and doubles nothing (R25). A key whose post
 Linear answered with R26's error is held for 5 minutes, in memory only, so a restart tries it at once (R26). No text
-goes out longer than 50,000 characters (R27). The issue's move (R28 item 1) is a keyed post too, with no ID; and the
-poster keeps each session's last activity time for R34's running line.
+goes out longer than 50,000 characters (R27). The issue's two moves (R28 items 1 and 6) are keyed posts too, with no
+ID; and the poster keeps each session's last activity time for R34's running line.
 """
 
 from __future__ import annotations
@@ -57,6 +57,12 @@ def prompt_key(name: str, activity_id: str) -> str:
 def started_key(task_id: UUID) -> str:
     """R28 item 1: the issue's move when the task starts, `started:<the task's UUID>`, recorded whether it moved."""
     return f'started:{task_id}'
+
+
+def in_review_key(job_id: UUID) -> str:
+    """R28 item 6 (D29): the issue's move to In Review after a report that marked the MR ready, `in-review:<the report
+    job's UUID>`, recorded whether it moved."""
+    return f'in-review:{job_id}'
 
 
 def comment_key(job_id: UUID) -> str:
@@ -175,12 +181,18 @@ class Poster:
 
         return await self._post(key, session_id, task_id, None, send)
 
-    async def move(self, key: str, session_id: str, issue_id: str, *, task_id: UUID | None = None) -> PostOutcome:
-        """R28 item 1 (D7): the issue's move, with no ID of its own; its key is recorded whether the issue moved or
-        its state stayed, and R26's hold covers its reading of the issue's state too."""
+    async def move(
+        self, key: str, session_id: str, issue_id: str, *, task_id: UUID | None = None, in_review: bool = False
+    ) -> PostOutcome:
+        """R28 item 1 (D7), or with `in_review` item 6 (D29): the issue's move, with no ID of its own; its key is
+        recorded whether the issue moved or its state stayed, and R26's hold covers its reading of the issue's state
+        too."""
 
         async def send() -> None:
-            moved = await self.client.move_to_first_started(issue_id)
+            if in_review:
+                moved = await self.client.move_to_in_review(issue_id)
+            else:
+                moved = await self.client.move_to_first_started(issue_id)
             log.info('post %s: the issue %s', key, 'moved' if moved else 'stays where it is')
 
         return await self._post(key, session_id, task_id, None, send)

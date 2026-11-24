@@ -93,7 +93,7 @@ SAMPLES: dict[str, dict[str, Any]] = {
     'fix': fix_result(),
     'research': {'answer': 'It does.', 'sources': ['src/a.py:3']},
     'ask': {'answer': 'Because the spec says so.'},
-    'report': {'posted': True, 'note': '## The factory report', 'pipeline': 'success'},
+    'report': {'posted': True, 'note': '## The factory report', 'pipeline': 'success', 'ready': True},
 }
 
 

@@ -413,8 +413,9 @@ The `software-change` playbook's templates:
   starts a `software-change` task, with the issue's title and description as its text, and the repo from a `repo:<name>`
   label or a choice in buttons. The conversation runs in Linear's agent session, the chat next to the issue: the
   factory's questions, Christian's answers, Approve and Reject, "Stop session". Each job's result is a read-only comment
-  on the issue, of shape and plan only the approved version. The factory moves the issue to the first started state and
-  never to Done: the MR names the issue, so his merge closes it. A reply after the task is done or has failed goes on
+  on the issue, of shape and plan only the approved version. The factory moves the issue to the first started state
+  when the task starts and to In Review once the report has marked the MR ready, never back and never to Done: the MR
+  names the issue, so his merge closes it. A reply after the task is done or has failed goes on
   with it, on its branch and MR, while the issue is open; once the issue is closed, after a stop, or with `/new
   <request>`, a new task starts from master, with its own branch and MR, in the same session.
 

@@ -364,8 +364,8 @@ def imports(source: Path) -> list[tuple[str, list[str]]]:
 def test_the_adapter_keeps_to_its_bounds() -> None:
     """D1, D14 and the MR's stops: no broker, the environment read in `main.py` alone, of the store only the runner,
     the classifier and the record's helpers; and nothing outside the package imports it or names Linear's secrets. The
-    factory's modules it may import are test_factory_imports.py's table. D7's bound, the one move to the first started
-    state, is linear A6's (test_factory_linear_render.py)."""
+    factory's modules it may import are test_factory_imports.py's table. D7's and D29's bound, the moves to the first
+    started state and forward to In Review only, is linear A6's (test_factory_linear_render.py)."""
     sources = sorted(PACKAGE.rglob('*.py'))
     assert len(sources) >= 16
     for source in sources:

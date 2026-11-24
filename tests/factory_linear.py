@@ -8,8 +8,9 @@ with an existing ID gets O1's answer and creates nothing. A second `addedExterna
 can be scripted to fail the next calls of an operation (`fail`), and answers other queries from `answers`;
 `prompt_pages` answers the sweep's `PromptActivities` as Linear does, the newest first, in pages with a cursor, and
 `AgentSessionStatus` (R18b) answers each session's status from `session_statuses`, which a test sets. It holds
-the teams' workflow states and each issue's state (R28 item 1): it answers the move's `IssueState` from them, and its
-`IssueUpdate` takes only a move to the team's first started state (D7), recording any other in `wrong_moves`. It
+the teams' workflow states and each issue's state (R28 items 1 and 6): it answers the moves' `IssueState` from them,
+and its `IssueUpdate` takes only a move to the team's first started state (D7) or one forward to its started state
+named "In Review" (D29), recording any other in `wrong_moves`. It
 serves `uploads.linear.app` too (inputs R20): each URL's answer from `uploads` (`Served`: a status, headers and a
 body, whole or streamed), a scripted failure by URL (`fail(url, ...)`), a 401 without a valid token, a 404 for a URL
 it doesn't serve; `upload_requests` lists the upload URLs requested.
@@ -87,11 +88,12 @@ _CREATED = {'AgentActivityCreate': ('AgentActivity', 'agentActivity'), 'CommentC
 # order, so that the first listed isn't the first started one
 TEAM = 'team-1'
 FIRST_STARTED = 'state-progress'
+IN_REVIEW_STATE = 'state-review'  # R28 item 6, D29: the team's started state named "In Review"
 TEAM_STATES: list[dict[str, Any]] = [
     {'id': 'state-triage', 'name': 'Triage', 'type': 'triage', 'position': 0.0},
     {'id': 'state-backlog', 'name': 'Backlog', 'type': 'backlog', 'position': 0.0},
     {'id': 'state-todo', 'name': 'Todo', 'type': 'unstarted', 'position': 1.0},
-    {'id': 'state-review', 'name': 'In Review', 'type': 'started', 'position': 3.0},
+    {'id': IN_REVIEW_STATE, 'name': 'In Review', 'type': 'started', 'position': 3.0},
     {'id': FIRST_STARTED, 'name': 'In Progress', 'type': 'started', 'position': 2.0},
     {'id': 'state-done', 'name': 'Done', 'type': 'completed', 'position': 4.0},
     {'id': 'state-canceled', 'name': 'Canceled', 'type': 'canceled', 'position': 5.0},
@@ -216,7 +218,8 @@ class FakeLinear:
         self.teams: dict[str, list[dict[str, Any]]] = {TEAM: copy.deepcopy(TEAM_STATES)}
         self.issue_teams: dict[str, str] = {}
         self.issue_states: dict[str, str | None] = {}
-        self.wrong_moves: list[dict[str, Any]] = []  # D7: every move to another state than the first started one
+        # D7, D29: every move to another state than the first started one, or forward to In Review
+        self.wrong_moves: list[dict[str, Any]] = []
         self.uploads: dict[str, Served] = {}  # inputs R20: each upload's answer, by URL
 
     # --- scripting ---
@@ -375,7 +378,7 @@ class FakeLinear:
                 links.append(added)
         return httpx.Response(200, json={'data': {'agentSessionUpdate': {'success': True}}})
 
-    # --- the issue's state and its move (R28 item 1, D7) ---
+    # --- the issue's state and its moves (R28 items 1 and 6, D7, D29) ---
 
     def state_of(self, issue_id: str) -> dict[str, Any] | None:
         """The issue's state as Linear holds it: its team's state of that ID."""
@@ -396,7 +399,7 @@ class FakeLinear:
             return httpx.Response(200, json={'data': {'issue': None}})
         team = self.issue_teams.get(issue_id, TEAM)
         nodes = [
-            {'id': s['id'], 'type': s['type'], 'position': s['position']}
+            {'id': s['id'], 'name': s['name'], 'type': s['type'], 'position': s['position']}
             for s in self.teams[team]
             if s['type'] == 'started'
         ]
@@ -407,15 +410,34 @@ class FakeLinear:
         }
         return httpx.Response(200, json={'data': {'issue': issue}})
 
+    def in_review(self, issue_id: str) -> dict[str, Any] | None:
+        """D29: the issue's team's one started state named exactly "In Review"; none without one, or with two."""
+        team = self.teams[self.issue_teams.get(issue_id, TEAM)]
+        named = [s for s in team if s['type'] == 'started' and s['name'] == 'In Review']
+        return named[0] if len(named) == 1 else None
+
     def _issue_update(self, variables: dict[str, Any]) -> httpx.Response:
-        """D7: the only move is to the team's first started state. Another is recorded in `wrong_moves` (which the
-        World's `close` checks, since the pass logs an exception and goes on) and fails here."""
+        """D7: a move to the team's first started state; D29: a move to its In Review state, only forward, from a state
+        of the type `triage`, `backlog` or `unstarted` or a started state of a lower position. Another is recorded in
+        `wrong_moves` (which the World's `close` checks, since the pass logs an exception and goes on) and fails
+        here."""
         issue_id = variables['id']
-        first = self.first_started(issue_id)
-        if first is None or variables['input'] != {'stateId': first}:
+        first, review, state = self.first_started(issue_id), self.in_review(issue_id), self.state_of(issue_id)
+        forward = (
+            review is not None
+            and state is not None
+            and (
+                state['type'] in ('triage', 'backlog', 'unstarted')
+                or (state['type'] == 'started' and state['position'] < review['position'])
+            )
+        )
+        allowed = [{'stateId': first}] if first is not None else []
+        if forward and review is not None:
+            allowed.append({'stateId': review['id']})
+        if variables['input'] not in allowed:
             self.wrong_moves.append(variables)
-            raise AssertionError(f'D7: a move of {issue_id} to {variables["input"]}, not to {first}')
-        self.issue_states[issue_id] = first
+            raise AssertionError(f'D7, D29: a move of {issue_id} to {variables["input"]}, none of {allowed}')
+        self.issue_states[issue_id] = variables['input']['stateId']
         return httpx.Response(200, json={'data': {'issueUpdate': {'success': True}}})
 
 
@@ -1018,7 +1040,8 @@ class World:
         return worker
 
     async def close(self) -> None:
-        """The clients closed; and D7 held: no move to another state than the team's first started one."""
+        """The clients closed; and D7 and D29 held: no move to another state than the team's first started one, or
+        forward to its In Review state."""
         for client in self._clients:
             await client.close()
         assert self.linear.wrong_moves == []

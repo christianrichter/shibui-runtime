@@ -669,7 +669,9 @@ The orchestrator's code knows none of them. A later playbook in this format, `bl
     why: the task's newest implement or fix job didn't finish (it failed or was lost: it may have pushed a commit that
     no check ran on); or the `checks` of the newest finished implement or fix hold a run whose `exit_code` isn't 0. The
     pipeline report reads doesn't change this, and empty `checks` hold no failing run. Without a head (no finished
-    implement or fix reported one, D19), report runs no draft or ready command.
+    implement or fix reported one, D19), report runs no draft or ready command. report's result says whether it marked
+    the MR ready: `ready` is true only when report ran the ready command and that command succeeded, and false in every
+    other case, the same on both forges; the Linear adapter reads it ([linear](linear.md) D29).
   - The render gives report the exact command that marks the MR ready, `glab mr update B --ready` or `gh pr ready B`,
     so the job (Haiku at low effort) runs a given command rather than composing one. report runs it after reading the
     pipeline and before writing the note; when it fails, the MR stays a draft and the note says so.
@@ -924,7 +926,9 @@ matter's (D46).
     written to `local_state/factory-note.md` and posted with one command, in a flush-left block (D30, D32). The note's
     `MR:` line holds the first of D54's cases that fits; only in the last, with a head and the newest implement or fix
     finished with passing final checks, does step 2 hold the ready command, in a flush-left block, before the step
-    that posts, and the line the token `FACTORY_MR` (D54). Every command in a block is one report's tools allow.
+    that posts, and the line the token `FACTORY_MR` (D54). Every command in a block is one report's tools allow. The
+    step that posts sets `ready` to whether step 2's ready command succeeded when that step is rendered; in the other
+    cases with a head, and in the paragraph without one, to false; on both forges alike ([linear](linear.md) D29).
 - **R18** The prose (`playbook.md`'s body) holds the router's rules for software-change: DESIGN.md's six steps and
   gamble's review loop. Its wording is the file's own (D46); the router's decisions after a change to it are checked
   with `srt replay` ([clients](clients.md) R12). Its numbered rules read in the order they apply, the first that fits
@@ -1020,12 +1024,13 @@ Offline, in CI:
     a finished round's set-aside findings, and no such heading in a round without any (D52); with a head, the one
     pipeline command for the newest head, once, in a block, and the note's `FACTORY_PIPELINE` line, and without one
     neither; the posting command once, in a flush-left block; every command in a block one its tools allow, its note
-    file under its `Edit` rule (D19, D30, D32); its schema's `posted` and `pipeline` name no forge; with a head and the
-    newest implement or fix finished with passing final checks, the ready command once, in a flush-left block in step
-    2, between the step that reads the pipeline and the one that posts, and `FACTORY_MR` twice, and otherwise neither;
-    the `MR:` line's case after a failed implement, after a failed fix that follows a finished one, with a failing
-    final check and without a head, the newest implement or fix deciding; its tools refuse a change of the MR's title
-    (D54);
+    file under its `Edit` rule (D19, D30, D32); its schema's `posted`, `pipeline` and `ready` name no forge, and `ready`
+    is a required boolean; with a head and the newest implement or fix finished with passing final checks, the ready
+    command once, in a flush-left block in step 2, between the step that reads the pipeline and the one that posts, and
+    `FACTORY_MR` twice, and otherwise neither; the `MR:` line's case after a failed implement, after a failed fix that
+    follows a finished one, with a failing final check and without a head, the newest implement or fix deciding; its
+    tools refuse a change of the MR's title (D54); in each case, for runtime and shibuihq, its `ready` instruction:
+    whether the ready command succeeded in the case with the ready step, false in the others ([linear](linear.md) D29);
   - the prose: R18's order of the rules and their cross-references, the conditions outside them without a number, and
     R18's facts.
 - **A5** The version (R6) changes when a file changes and not otherwise.

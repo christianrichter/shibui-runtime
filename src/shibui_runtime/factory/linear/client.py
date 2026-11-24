@@ -16,10 +16,12 @@ Its reads are the queries Christian checked live (R22, R23, R35, R18b): the app'
 prompts (`prompt_activities`), an issue (`issue`) and a session's status (`session_status`). An answer that lacks what
 a read needs is R26's error, as Linear's own GraphQL errors are.
 
-The issue's move (R28 item 1, D7, D19) is one method, `move_to_first_started`: it reads the issue's state and its
-team's workflow states of the type `started` (`IssueState`), and moves the issue to the one with the lowest `position`
-only from a state of the type `triage`, `backlog` or `unstarted`. No method takes a state from its caller, and the
-mutation that sets an issue's state is written once in the code. O4 checked that mutation live, not `IssueState`:
+The issue's two moves share one read and one mutation. `move_to_first_started` (R28 item 1, D7, D19) reads the issue's
+state and its team's workflow states of the type `started` (`IssueState`), and moves the issue to the one with the
+lowest `position` only from a state of the type `triage`, `backlog` or `unstarted`. `move_to_in_review` (R28 item 6,
+D29) moves it, by the same read, to its team's started state named exactly `In Review`, and only forward: from those
+three types, or from a started state of a lower `position`. No method takes a state from its caller, and the mutation
+that sets an issue's state is written once in the code, for both. O4 checked that mutation live, not `IssueState`:
 linear I8 checks it. R19's read of the issue's state type (D24, `issue_state_type`) is the same `IssueState` read.
 
 `download` is an upload's download (docs/specs/inputs.md R20, R22): `GET` on `uploads.linear.app` alone, with the
@@ -94,12 +96,14 @@ query Issue($id: String!) { issue(id: $id) {
 # R18b, D22: a session's status, read with the app's token (Nov 9 2026): a session a released prompt reopened reads
 # `pending`
 _SESSION_STATUS = 'query AgentSessionStatus($id: String!) { agentSession(id: $id) { status } }'
-# R28 item 1, D7: the issue's state and its team's started states, for the move; not checked live (linear I8)
+# R28 items 1 and 6, D7, D29: the issue's state and its team's started states, for the moves; not checked live (linear
+# I8)
 _ISSUE_STATE = """
 query IssueState($id: String!) { issue(id: $id) {
-  id state { id type } team { id states(filter: {type: {eq: "started"}}) { nodes { id type position } } } } }
+  id state { id type } team { id states(filter: {type: {eq: "started"}}) { nodes { id name type position } } } } }
 """
-# R28 item 1, D7: the one mutation that sets an issue's state, as O4 checked it; its field's name is written once here
+# R28 items 1 and 6, D7, D29: the one mutation that sets an issue's state, as O4 checked it, for both moves; its
+# field's name is written once here
 _MOVE_FIELD = 'issueUpdate'
 _ISSUE_MOVE = f"""
 mutation IssueUpdate($id: String!, $input: IssueUpdateInput!) {{
@@ -108,6 +112,7 @@ mutation IssueUpdate($id: String!, $input: IssueUpdateInput!) {{
 """
 MOVABLE = ('triage', 'backlog', 'unstarted')  # R28 item 1, D19: the state types the move starts from
 STARTED = 'started'  # R28 item 1, D7: the type of the state it moves to
+IN_REVIEW = 'In Review'  # R28 item 6, D29: the name of the started state the second move goes to, exactly
 
 ActivityType = Literal['thought', 'elicitation', 'response', 'error']  # R25: the activities the adapter posts
 
@@ -211,6 +216,22 @@ class LinearIssue:
 
 def _text(value: Any) -> str | None:
     return value if isinstance(value, str) else None
+
+
+def _started_states(issue: dict[str, Any]) -> list[tuple[float, str, str | None]]:
+    """R28 items 1 and 6: the issue's team's started states in `IssueState`'s answer, as (position, ID, name); a node
+    without an ID or a numeric position is passed over."""
+    team = issue.get('team')
+    states = team.get('states') if isinstance(team, dict) else None
+    nodes = states.get('nodes') if isinstance(states, dict) else None
+    found: list[tuple[float, str, str | None]] = []
+    for node in nodes if isinstance(nodes, list) else []:
+        if not isinstance(node, dict) or node.get('type') != STARTED:
+            continue
+        state_id, position = _text(node.get('id')), node.get('position')
+        if state_id and isinstance(position, int | float) and not isinstance(position, bool):
+            found.append((float(position), state_id, _text(node.get('name'))))
+    return found
 
 
 class LinearClient:
@@ -449,7 +470,7 @@ class LinearClient:
             raise UploadRefusedError(status)
         return body, name
 
-    # --- the issue's state and its move (R28 item 1, D7, D19; R19, D24) ---
+    # --- the issue's state and its moves (R28 items 1 and 6, D7, D19, D29; R19, D24) ---
 
     async def _issue_state(self, issue_id: str) -> tuple[str, dict[str, Any]]:
         """D7's read, `IssueState`: the type of the issue's state, read from Linear now, and the issue as answered. An
@@ -477,19 +498,34 @@ class LinearClient:
         kind, issue = await self._issue_state(issue_id)
         if kind not in MOVABLE:
             return False
-        team = issue.get('team')
-        states = team.get('states') if isinstance(team, dict) else None
-        nodes = states.get('nodes') if isinstance(states, dict) else None
-        started: list[tuple[float, str]] = []
-        for node in nodes if isinstance(nodes, list) else []:
-            if not isinstance(node, dict) or node.get('type') != STARTED:
-                continue
-            state_id, position = _text(node.get('id')), node.get('position')
-            if state_id and isinstance(position, int | float) and not isinstance(position, bool):
-                started.append((float(position), state_id))
+        started = [(position, state_id) for position, state_id, _ in _started_states(issue)]
         if not started:
             raise self._r26('IssueState', "the issue's team has no started state", None)
         _, first = min(started)
         await self._mutate(_ISSUE_MOVE, {'id': issue_id, 'input': {'stateId': first}}, _MOVE_FIELD)
         log.info("moved issue %s to its team's first started state", issue_id)
+        return True
+
+    async def move_to_in_review(self, issue_id: str) -> bool:
+        """R28 item 6 (D29): the issue moves to its team's started state named exactly `In Review` when its state, read
+        from Linear now, is of the type `triage`, `backlog` or `unstarted`, or is one of its team's started states with
+        a lower `position` than In Review's. Any other state stays: In Review itself, a started state at or after it,
+        and a state of the type `completed`, `canceled` or `duplicate`, told apart before the team's states are looked
+        at. Whether it moved. An issue Linear doesn't give, an answer without its state, and a team with no single In
+        Review state are R26's errors."""
+        kind, issue = await self._issue_state(issue_id)
+        if kind not in MOVABLE and kind != STARTED:
+            return False
+        started = _started_states(issue)
+        named = [(position, state_id) for position, state_id, name in started if name == IN_REVIEW]
+        if len(named) != 1:
+            raise self._r26('IssueState', "the issue's team has no single In Review state", None)
+        [(target_position, target)] = named
+        if kind == STARTED:
+            state = issue.get('state')
+            current = _text(state.get('id')) if isinstance(state, dict) else None
+            if not any(state_id == current and position < target_position for position, state_id, _ in started):
+                return False
+        await self._mutate(_ISSUE_MOVE, {'id': issue_id, 'input': {'stateId': target}}, _MOVE_FIELD)
+        log.info("moved issue %s to its team's In Review state", issue_id)
         return True
