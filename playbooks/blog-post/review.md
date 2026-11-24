@@ -129,12 +129,13 @@ section, a reason only he knows) is no finding.
    into `findings`, with its file, its line, its `kind`, a summary and the line it quotes. Its `kind` is one of:
    - `fact`: a number or a claim without a row in the fact sheet; a row that disagrees with the evidence file, with
      research's check or with research's own facts; a fact only the host has that the evidence file doesn't hold; a
-     row research found `changed` or `not_found` used as the evidence file has it;
+     row research found `changed` or `not_found` used as the evidence file has it; a sentence that says or implies
+     something the evidence doesn't hold (a contrast, a comparison, an "unlike");
    - `sensitive`: anything of WRITING.md's "What never goes in a post" or of the evidence file's "Sensitive", or a
      claim its "Don't claim" rules out;
    - `rule`: a rule of WRITING.md, STRATEGY.md, `_blog/post-template.md` or the CLAUDE.md's "Checklist per post"
      broken: the structure, a length, an AI tell, the link to a page of the site;
-   - `wording`: how a sentence reads, no rule broken.
+   - `wording`: how a sentence reads: nothing false said or implied, no rule broken.
 
    Count the findings per kind in `counts`.
 6. Return the result: `findings`, `counts`, `cold_read` and `head`.

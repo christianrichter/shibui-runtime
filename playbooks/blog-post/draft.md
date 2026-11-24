@@ -163,6 +163,10 @@ for is done.
      ```
 
      Record in `voice` what the pass changed (its five biggest changes, what you restored) and voice_stats' numbers.
+   - **The fact check.** Check every number and every claim in the post, the front matter's title, description,
+     summary and FAQ included, against its row in the fact sheet and that row's source: the evidence file as
+     research's check left it, research's own facts, or a reply. The post states nothing the evidence file's "Don't
+     claim" rules out. Cut or correct what fails.
 6. Run the repo's checks while you work, and fix what fails: `bundle exec jekyll build`, then
    `ruby _blog/tools/check_posts.rb`. The post renders at `_site/blog/{{ research.slug }}/index.html`, and no raw
    Markdown reached it: `grep -nE '^#{2,3} |\*\*|^\| ' _site/blog/{{ research.slug }}/index.html` finds nothing (an

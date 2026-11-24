@@ -34,8 +34,9 @@ mr_fields: [branch, mr_title, mr_description]
     finished review after the newest finished draft or fix that has a finding; none otherwise (after a clean review,
     or a fix the MR guard's rule or a reply started without one). The router's notes reach it in the section code
     appends. The three sorts and the three outcomes in the schema's order; the pull request made a GitHub draft first,
-    every round, before any change (D9). -#}
-{%- set ns = namespace(after=-1, review=none) -%}
+    every round, before any change (D9). The later-round rule (D7) renders only when a finished fix names a finished
+    review, the test of review's base (D8), so that its review saw only a diff. -#}
+{%- set ns = namespace(after=-1, review=none, later=false) -%}
 {%- for j in jobs -%}
 {%- if j.template in ['draft', 'fix'] and j.state == 'finished' -%}{%- set ns.after = loop.index0 -%}{%- endif -%}
 {%- endfor -%}
@@ -43,6 +44,11 @@ mr_fields: [branch, mr_title, mr_description]
 {%- if loop.index0 > ns.after and r.template == 'review' and r.state == 'finished' and r.result.findings -%}
 {%- set ns.review = r -%}
 {%- endif -%}
+{%- endfor -%}
+{%- set named = jobs | selectattr('template', 'equalto', 'fix') | selectattr('state', 'equalto', 'finished')
+    | map(attribute='result') | map(attribute='review') | select | list -%}
+{%- for r in jobs if r.template == 'review' and r.state == 'finished' and r.id in named -%}
+{%- set ns.later = true -%}
 {%- endfor -%}
 {%- set review = ns.review -%}
 {%- set branch = 'factory/' ~ task.short -%}
@@ -98,16 +104,23 @@ sort it, each one of:
 
 - `fix`: it holds, and it breaks something written down: the evidence file or research's check of it, the fact
   sheet's sources, a rule of `_blog/WRITING.md`, `_blog/STRATEGY.md`, `_blog/post-template.md` or the CLAUDE.md's
-  "Checklist per post", or the sensitivity rules. A finding of the kind `wording` is `fix` only where the sentence says
-  something false. Fix it, and give in `evidence` what you checked and what you changed;
+  "Checklist per post", or the sensitivity rules. Fix it, and give in `evidence` what you checked and what you
+  changed;
 - `reject`: it doesn't hold; give the evidence in `evidence` (the fact-sheet row, the evidence file's row, the rule's
   words), never an opinion;
-- `leave`: it holds, but it breaks nothing written down; say so in `evidence`. A `leave` alone doesn't keep the
-  review loop going.
+- `leave`: it holds, but it breaks nothing written down; say so in `evidence`. Every finding of the kind `wording` is
+  `leave`, never `fix`. A `leave` alone doesn't keep the review loop going.
 
 There is no fourth sort: nobody answers during the run. A claim only Christian could confirm is cut or hedged, as
 `_blog/WRITING.md` says. Each disposition's `kind` is the review's. When the notes from the router at the end ask for
-more (Christian's reply, or a branch, title or description to change), do that too.
+more (Christian's reply, or a branch, title or description to change), do that too. A reply that only asks the task
+to go on ("go on", "run the review again") asks for no change: sort the findings by these rules alone.
+{%- if ns.later %}
+
+This is a later round: the review saw only the changes since the last round a fix sorted. Fix a finding of the kind
+`fact` or `sensitive` by cutting the claim, hedging it, or restating the evidence file's row in that row's terms: the
+fixes for its findings add no new claim and no new number.
+{%- endif %}
 
 Set `review` to `{{ review.id }}` in your result.
 {%- else -%}
@@ -127,14 +140,21 @@ Work through every step; don't end your turn before the last one.
    It stays one until the report marks it ready, so that your push never lands on a ready pull request, which the CI
    could build and, with the label, merge.
    Then make the changes{{ ' the findings you sort `fix` need, and what the notes ask' if review else ' the notes ask for' }},
-   and what makes the repo's checks pass (step 3), and no change beyond them. State a fact only from the evidence file as research's check left it, from research's
-   own facts or from a reply; a fact you add or change gets its row in the fact sheet, with its source. You never
+   and what makes the repo's checks pass (step 3), and no change beyond them. For a finding, change only the sentences
+   it quotes and what that change forces (its fact-sheet row, a sentence that refers to the changed one): no renamed
+   heading, moved paragraph or rewritten passage, unless a `rule` finding is about the structure itself. State a fact
+   only from the evidence file as research's check left it, from research's own facts or from a reply; a fact you add
+   or change gets its row in the fact sheet, with its source. You never
    edit `_blog/evidence/`. A check no job can make (a probe that runs Claude Code, a live system) leaves the item to
    be followed as written: what it says not to claim isn't claimed, and a result bound to a version is stated with
    that version and its date, nothing claimed about a later version. Never run `claude` yourself.
 2. Run the repo's checks while you work, and fix what fails: `bundle exec jekyll build`, then
    `ruby _blog/tools/check_posts.rb`. These runs are yours: step 3 records the final ones.
-3. One commit for the round, with a message that says what it changes, or none when there is nothing to commit. Then,
+3. Before the round's commit, read your own changes with `git diff HEAD`, and check every added or changed sentence
+   that states a number or a claim as the review checks `fact` and `sensitive` findings: against its row in the fact
+   sheet, that row against the evidence file, research's check of it, research's own facts or a reply, and against the
+   evidence file's "Don't claim". Cut or correct what fails, in this round.
+   One commit for the round, with a message that says what it changes, or none when there is nothing to commit. Then,
    before any push, run both checks once more, in the foreground, on the round's final head (its commit, or the
    branch's head when the round has none): `bundle exec jekyll build`, then `ruby _blog/tools/check_posts.rb`. `checks` lists only these two runs, each command with its exit code, so it
    is never empty and shows the state of the branch's head after the round; earlier runs don't go in. A final run that
@@ -153,10 +173,12 @@ Work through every step; don't end your turn before the last one.
    CLAUDE.md says: your checks are step 3's, and the CI runs them again. Record the commit as `commit` (empty when
    there was nothing to commit), and `git rev-parse HEAD` afterwards as `head`.
 6. Choose the round's `outcome`, the first that fits, in this order:
-   1. `fixed`: a finding of the kind `fact` or `sensitive` is sorted `fix`, or a change adds or changes a row of the
-      fact sheet (a new section, the summary's key number, an FAQ answer with a new fact), whatever the finding's
-      kind, so that a review checks the new fact;
-   2. `prose_only`: a finding is sorted `fix`, each of the kind `rule` or `wording`;
+   1. `fixed`: the round adds a number or a claim to what the page shows, or changes what one says other than by
+      cutting or hedging it; the page is the post's body and its front matter's title, description, summary and FAQ;
+   2. `prose_only`: a finding is sorted `fix`, the round's changes to the page only cut or hedge claims or change
+      wording, and its changes to the fact sheet only drop rows, narrow them to what the post now says, or add or
+      correct the row of a claim the page already shows, unchanged: the fact sheet is a Liquid comment that never
+      reaches the page;
    3. `nothing_to_fix`: no finding is sorted `fix`.
 
    A fix without a review: `fixed` when it pushed a commit, `nothing_to_fix` otherwise.

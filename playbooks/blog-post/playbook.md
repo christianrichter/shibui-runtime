@@ -2,9 +2,9 @@
 first: research
 templates: [research, draft, review, fix, report, park]
 limits:
-  max_jobs: 10
+  max_jobs: 11
   max_cost_usd: 40
-  per_template: {research: 1, draft: 1, review: 3, fix: 3, report: 1, park: 1}
+  per_template: {research: 1, draft: 1, review: 4, fix: 5, report: 1, park: 1}
 ---
 # blog-post
 
@@ -103,7 +103,8 @@ it holds; otherwise `start_job fix`, with notes that name each field, the issue 
 
 ## 7. The review loop: after a review
 
-- Its `counts` are all 0: `start_job report`, with `params.ready` true.
+- Its `counts` of `fact`, `sensitive` and `rule` are all 0 (a clean review, or one whose findings are all `wording`,
+  which stay open): `start_job report`, with `params.ready` true.
 - Otherwise: `start_job fix`.
 
 ## 8. The review loop: after a fix
