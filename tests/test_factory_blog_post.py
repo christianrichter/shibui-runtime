@@ -21,6 +21,7 @@ from shibui_runtime.factory.repos import REPO_CONTEXT
 from shibui_runtime.factory.repos import repo_dir
 from tests.factory_playbook_checks import RESTATED
 from tests.factory_playbook_checks import allows
+from tests.factory_playbook_checks import flat
 from tests.factory_playbook_checks import refuses
 from tests.factory_playbook_checks import rule_globs
 from tests.factory_playbook_checks import section
@@ -460,6 +461,16 @@ def test_draft_renders_research_the_branch_the_post_and_the_pull_request(cases: 
     assert -1 < first.find(f'gh pr list --head {BRANCH}') < first.index(f'`{UNDO}`')
 
 
+def test_draft_checks_its_facts_after_the_comparison(cases: dict[str, str]) -> None:
+    """blog-post A6 (R4, D5): step 5's fact check comes after the comparison and checks the post, its FAQ included,
+    against the fact sheet and the evidence file's "Don't claim"."""
+    fifth = steps_of(cases['draft'])[5]
+    assert -1 < fifth.find('**The comparison.**') < fifth.find('**The fact check.**')
+    check = fifth.split('**The fact check.**', 1)[1]
+    for word in ('fact sheet', "the evidence file as research's check left it", "Don't claim", 'FAQ'):
+        assert word in check, word
+
+
 @pytest.mark.parametrize('name', ['draft', 'fix-review', 'fix-no-review', 'fix-after-a-reply'])
 def test_the_step_that_pushes_records_the_checks_before_the_push(cases: dict[str, str], name: str) -> None:
     """blog-post A6, A8 (R4, D1, D9): draft's and fix's step that pushes, its `checks`, and fix's draft command and its
@@ -489,6 +500,17 @@ def test_review_renders_the_evidence_and_researchs_check(cases: dict[str, str]) 
     for name in ('review-round-1', 'review-after-a-fix'):
         assert sample('research', 'blog-post')['evidence'] in cases[name], name
         assert rows(cases[name]) == RESEARCHED, name
+
+
+def test_reviews_fact_kind_covers_a_false_implication(cases: dict[str, str]) -> None:
+    """blog-post A7 (R4, D7): the `fact` kind holds a sentence that implies what the evidence doesn't hold (a contrast,
+    a comparison, an "unlike"), and `wording` has nothing false implied."""
+    for name in ('review-round-1', 'review-after-a-fix'):
+        kinds = steps_of(cases[name])[5]
+        fact = kinds.split('- `fact`:', 1)[1].split('- `sensitive`:', 1)[0]
+        for word in ('implies', 'contrast', 'comparison', '"unlike"'):
+            assert word in fact, (name, word)
+        assert 'implied' in kinds.split('- `wording`:', 1)[1], name
 
 
 def test_the_cold_read_and_the_base(book: Playbook) -> None:
@@ -572,6 +594,101 @@ def test_fix_names_its_findings_its_sorts_and_its_outcomes_in_order(book: Playbo
         places = [step.index(f'`{outcome}`') for outcome in outcomes]
         assert places == sorted(places), name
         assert 'without a review' in step, name
+
+
+FIXES = ('fix-review', 'fix-no-review', 'fix-after-a-reply')
+FIRST_AND_LATER = ('fix-review', 'fix-after-a-reply')  # a fix's case in a first round and in a later one (D8)
+
+
+def findings_of(prompt: str) -> str:
+    """fix's section "The review's findings", up to the next heading, unflattened."""
+    return prompt.split("## The review's findings", 1)[1].split('\n## ', 1)[0]
+
+
+def sorts_of(prompt: str) -> dict[str, str]:
+    """fix's sorts, each bullet's text flattened."""
+    parts = re.split(r'\n- `(\w+)`: ', findings_of(prompt))
+    return {name: flat(text.split('\n\n', 1)[0]) for name, text in zip(parts[1::2], parts[2::2], strict=True)}
+
+
+def test_fix_changes_only_the_sentences_a_finding_quotes(cases: dict[str, str]) -> None:
+    """blog-post A8 (R4, D7): step 1 limits a finding's change to the sentences it quotes, with no renamed heading,
+    moved paragraph or rewritten passage unless a `rule` finding is about the structure."""
+    for name in FIXES:
+        first = steps_of(cases[name])[1]
+        for word in ('quotes', 'heading', 'paragraph', 'passage', '`rule`'):
+            assert word in first, (name, word)
+
+
+def later_round(prompt: str) -> list[bool]:
+    """Whether a fix's render holds each of two phrases of the later-round rule (blog-post D7)."""
+    return [phrase in prompt for phrase in ('no new number', "in that row's terms")]
+
+
+def test_the_later_round_rule_renders_only_in_a_later_round(cases: dict[str, str]) -> None:
+    """blog-post A8 (D7, D8): the later-round rule for the fixes of a review's findings, only when a finished fix names
+    a finished review: in `fix-after-a-reply`, not in a first round's fix or in one without a review."""
+    for name in FIXES:
+        assert later_round(cases[name]) == [name == 'fix-after-a-reply'] * 2, name
+    later = flat(findings_of(cases['fix-after-a-reply']))
+    assert 'the fixes for its findings add no new claim' in later[later.index('This is a later round') :]
+
+
+def test_the_later_round_rule_needs_a_finished_review_that_a_finished_fix_names(book: Playbook) -> None:
+    """blog-post A8 (D7, D8, D16)."""
+    s = drafted(book)
+    s.add('fix', result=post_fix('', []))  # the MR guard's fix, without a review (D16)
+    r1 = s.add('review', result=post_review('1' * 40))
+    assert later_round(s.render('fix')) == [False] * 2
+    s.add('fix', result=post_fix(str(r1.id), [post_disposition('fix')]))
+    s.add('review', result=post_review('2' * 40))
+    assert later_round(s.render('fix')) == [True] * 2
+    s = drafted(book)
+    failed = s.add('review', 'failed', failure_reason='timeout', reported=False)
+    s.add('fix', result=post_fix(str(failed.id), [post_disposition('fix')]))  # it names a review that isn't finished
+    s.add('review', result=post_review('3' * 40))
+    assert (later_round(s.render('fix')), base_of(s.render('review'))) == ([False] * 2, None)
+
+
+def test_fix_checks_its_own_diff_before_the_commit(cases: dict[str, str]) -> None:
+    """blog-post A8 (R4, D7): step 3 reads `git diff HEAD` before the round's commit, against the fact sheet and the
+    evidence file's "Don't claim"."""
+    for name in FIXES:
+        third = steps_of(cases[name])[3]
+        check = third[: third.index('One commit for the round')]
+        for word in ('git diff HEAD', 'fact sheet', "Don't claim"):
+            assert word in check, (name, word)
+
+
+def test_fixed_means_the_page_gains_or_changes_a_claim(cases: dict[str, str]) -> None:
+    """blog-post A8 (R4, D7): `fixed` names the page, its body and the front matter's title, description, summary and
+    FAQ, and no kind of finding; `prose_only` takes a fact-sheet row added or corrected for a claim the page already
+    shows."""
+    for name in FIXES:
+        step = next(text for text in steps_of(cases[name]).values() if '`prose_only`' in text)
+        fixed = step[step.index('`fixed`') : step.index('`prose_only`')]
+        prose_only = step[step.index('`prose_only`') : step.index('`nothing_to_fix`')]
+        page = ('page', 'title', 'description', 'summary', 'FAQ')
+        for word in ('number', 'claim', 'other than by cutting or hedging', *page):
+            assert word in fixed, (name, word)
+        assert ('`fact`' in fixed, '`sensitive`' in fixed) == (False, False), name
+        assert ('fact sheet' in prose_only, 'already shows' in prose_only) == (True, True), name
+
+
+def test_every_wording_finding_is_left(cases: dict[str, str]) -> None:
+    """blog-post A8 (R4, D7): `leave` takes every `wording` finding, and `fix` names none."""
+    for name in FIRST_AND_LATER:
+        sorts = sorts_of(cases[name])
+        assert ('`wording`' in sorts['fix'], '`wording`' in sorts['leave']) == (False, True), name
+
+
+def test_a_reply_that_only_asks_to_go_on_asks_for_no_change(cases: dict[str, str]) -> None:
+    """blog-post A8 (D7, D17): the line on a reply that only asks the task to go on stands after the sorts' bullets,
+    not in one of them."""
+    for name in FIRST_AND_LATER:
+        findings = findings_of(cases[name])
+        assert findings.index('\n- `leave`: ') < findings.index('asks for no change'), name
+        assert not any('asks for no change' in text for text in sorts_of(cases[name]).values()), name
 
 
 # --- A9: report ---
@@ -682,7 +799,7 @@ ORDER = ('reply', 'failed job', 'report', 'MR guard', 'research', 'draft', 'revi
 def test_the_prose(book: Playbook) -> None:
     """blog-post A11 (R5, D4, D7, D15): the numbered rules from 1 without a gap, in R5's order, every "rule <n>" one of
     them; the caps outside them, with no number; no `ask_user`; each verdict of research and each outcome of fix
-    named; the closing summary's `task.cost_usd`."""
+    named; the closing summary's `task.cost_usd`; rule 7's report on the counts of `fact`, `sensitive` and `rule`."""
     prose = book.prose
     titles = re.findall(r'^## (\d+)\. (.*)$', prose, re.M)
     assert [int(n) for n, _ in titles] == list(range(1, len(titles) + 1))
@@ -701,3 +818,7 @@ def test_the_prose(book: Playbook) -> None:
     for outcome in schemas['fix']['outcome']['enum']:
         assert f'`{outcome}`' in after_fix, outcome
     assert '`task.cost_usd`' in section(prose, 'After a report')
+    ready = section(prose, 'The review loop: after a review').split('`start_job report`', 1)[0]  # rule 7's report
+    assert '`counts`' in ready
+    places = [ready.find(f'`{kind}`') for kind in ('fact', 'sensitive', 'rule')]
+    assert (min(places) > -1, places == sorted(places)) == (True, True)

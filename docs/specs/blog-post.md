@@ -154,29 +154,52 @@ Read on Nov 22 and 23 2026, by hand and by a `job` task on the factory's image (
   `auto-publish` the CI merges right after the report, and Christian renames a calibration post's file when he merges it
   days later, if the gap matters to him. A pull request continued days after a stop (D17) keeps the draft's day too:
   accepted, since it takes a stop and a reply, and the post then sits a few days lower on `/blog/`.
-- **D7** review's findings are of four kinds, and a round that fixed a `fact` or `sensitive` finding gets another review
-  (Christian, Nov 22 2026):
+- **D7** review's findings are of four kinds; a review without a `fact`, `sensitive` or `rule` finding ends the loop,
+  and a round that adds a number or a claim to the page, or changes what one says other than by cutting or hedging
+  it, gets another review (Christian, Nov 22 2026; Nov 24 2026):
   - `fact`: a number or a claim without a row in the fact sheet; a row that disagrees with the evidence file, with
     research's re-check or with research's `found`; a fact only the host has that the evidence file doesn't hold; a
-    `changed` or `not_found` row used as the evidence file has it;
+    `changed` or `not_found` row used as the evidence file has it; a sentence that says or implies something the
+    evidence doesn't hold (a contrast, a comparison, an "unlike");
   - `sensitive`: anything of WRITING.md's "What never goes in a post" or the evidence file's "Sensitive", or a claim its
     "Don't claim" rules out (a fact stated as D5 says is none);
   - `rule`: a rule of WRITING.md, STRATEGY.md, `post-template.md` or CLAUDE.md's "Checklist per post" broken (the
     structure, a length, an AI tell, the link to a page of the site);
-  - `wording`: how a sentence reads, no rule broken.
+  - `wording`: how a sentence reads: nothing false said or implied, no rule broken.
 
-  fix sorts each finding: `fix` when it holds and breaks something written down (the evidence file, research's re-check,
-  a rule above), a `wording` finding only where the sentence says something false; `reject` when it doesn't hold, with
-  the evidence; `leave` when it holds and breaks nothing written down. There is no `ask`, since nobody answers (D15),
-  and a claim only Christian could confirm is cut or hedged (WRITING.md). fix's `outcome` is `fixed` when it sorted a
-  `fact` or `sensitive` finding `fix`, `prose_only` when it sorted only `rule` or `wording` findings `fix`, and
-  `nothing_to_fix` when it sorted none `fix`. After `fixed`, another review; after `prose_only` or `nothing_to_fix`, the
-  report. A rewrite for a `rule` finding is prose, and prose reviewed again draws more prose findings: software-change's
-  rule for prose ([playbooks](playbooks.md) D36), for posts. But a fix that adds or changes a row of the fact sheet (a
-  "What didn't work" section, the summary's key number, an FAQ answer with a new fact) is `fixed`, whatever the
-  finding's kind, so that a review checks the new fact. A fix without a review (D16, D17) is `fixed` when it pushed a
-  commit and `nothing_to_fix` otherwise, as software-change's ([playbooks](playbooks.md) R16), and a review follows it
-  either way.
+  After a review whose `fact`, `sensitive` and `rule` counts are all 0 (a clean one, or one whose findings are all
+  `wording`), the report, with `ready` true: its `wording` findings stay open, and the report shows them as a round no
+  fix sorted. After any other review, a fix, which sorts each finding: `fix` when it holds and breaks something written
+  down (the evidence file, research's re-check, a rule above); `reject` when it doesn't hold, with the evidence; `leave`
+  when it holds and breaks nothing written down, and every `wording` finding, never `fix`. There is no `ask`, since
+  nobody answers (D15), and a claim only Christian could confirm is cut or hedged (WRITING.md).
+  - **The scope.** fix changes the sentences a finding quotes and what that change forces (the fact-sheet row, a
+    sentence that refers to the changed one), and nothing else: no renamed heading, moved paragraph or rewritten
+    passage, unless a `rule` finding is about the structure itself.
+  - **A later round.** When its review reviewed a diff (D8), which fix's render tells as review's does (a finished fix
+    names a finished review), fix fixes a `fact` or `sensitive` finding by cutting the claim, hedging it, or restating
+    the evidence file's row in that row's terms: the fixes for its findings add no new claim and no new number. What a
+    reply asks for is still done (D17), and the review after a reply's fix checks it.
+  - **The self-check.** Before the round's commit, fix reads its own `git diff` and checks every added or changed
+    sentence that states a number or a claim by review's `fact` and `sensitive` tests (the fact sheet, the evidence
+    file, research's re-check and `found`, a reply, the evidence file's "Don't claim"); it cuts or corrects what fails
+    in the same round.
+  - **The outcomes.** `fixed` when the round adds a number or a claim to what the page shows, or changes what one says
+    other than by cutting or hedging it, the page being the body and the front matter's title, description, summary
+    and FAQ; `prose_only` when a finding is sorted `fix`, the round's changes to the page only cut or hedge claims or
+    change wording, and its changes to the fact sheet only drop rows, narrow them to what the post now says, or add or
+    correct the row of a claim the page already shows, unchanged (the fact sheet is a Liquid comment that never
+    reaches the page); `nothing_to_fix` when no finding is sorted `fix`. After `fixed`, another review; after
+    `prose_only` or `nothing_to_fix`, the report: prose reviewed again draws more prose findings, software-change's
+    rule for prose ([playbooks](playbooks.md) D36), for posts. A fix without a review (D16, D17) is `fixed` when it
+    pushed a commit and `nothing_to_fix` otherwise, as software-change's ([playbooks](playbooks.md) R16), and a review
+    follows it either way.
+
+  Replaces, on Nov 24 2026, the loop's end on all four counts 0, a `wording` finding sorted `fix` where its sentence
+  says something false, a round being `fixed` whenever it sorted a `fact` or `sensitive` finding `fix` (a claim cut or
+  hedged included), and a round that added or changed a fact-sheet row being `fixed` whatever the finding's kind:
+  of the first five stints, three stopped at fix's limit with findings open and none of their 13 reviews had all
+  counts 0, since each fix wrote new text, which the next review, seeing only that diff (D8), found its findings in.
 - **D8** The cold read runs in review's first round only (Christian, Nov 22 2026): a subagent started with the post's
   path and the skill's brief and nothing else, so that it reads as a reader, not against the rules. review sorts what it
   reports into the four kinds. A cold reader finds something every time, so a cold read in every round would keep the
@@ -320,12 +343,18 @@ Read on Nov 22 and 23 2026, by hand and by a `job` task on the factory's image (
     fix render the task's replies, oldest first.
   - fix's review is software-change's ([playbooks](playbooks.md) R16): the newest finished review after the newest
     finished draft or fix that has a finding, none otherwise. A fix started by a reply takes that review too, when the
-    task stopped with one open (at fix's limit, or after a failed fix), and sorts its findings beside doing what the
-    reply asks: fix's prompt holds its review's findings and the router's notes, either or both; after a clean review it
-    has none.
+    task stopped with one open (at fix's limit, after a failed fix, or after a review whose findings were all
+    `wording`, D7), and sorts its findings beside doing what the reply asks: fix's prompt holds its review's findings
+    and the router's notes, either or both; after a clean review it has none. A reply that only asks the task to go on
+    (case 3) asks for no change: fix sorts the open review's findings by D7 alone (Christian, Nov 24 2026).
   - A fix the router started for a reply always gets a review after it, whatever its `outcome`: the reply's change is
     reviewed before the report, and that review's base (D8) is the last round a fix sorted, so it sees the reply's
     commit.
+  - fix's limit is one above review's (Christian, Nov 24 2026), so that a stint a reply starts with a fix (cases 2 and
+    3) keeps a fix for its last review: that first fix spends one, and with equal limits its last review had no fix
+    left, so one finding there stopped the stint at fix's limit. A stint that starts with draft, each of its fixes
+    after a review, never reaches the extra fix. Not taken: leaving the reply's fix out of fix's count, which would need
+    the guard ([orchestrator](orchestrator.md) R33).
   - A reply after the merge fails at the fix's clone, and the report after it too (D15); a change to a published post is
     Christian's own edit, or a software-change task on resume-template. A path that edits a published post, from
     `master`, by WRITING.md's rule for updates, was left out (Christian, Nov 23 2026): the calibration is the window to
@@ -406,26 +435,37 @@ Read on Nov 22 and 23 2026, by hand and by a `job` task on the factory's image (
     `_posts/<day>-<slug>.md` with the UTC day, and `factory_task: {{ task.short }}`; the fact sheet in a Liquid comment
     whose first line starts with `Fact sheet, checked` (the text `check_posts.rb` looks for in the HTML, so that a leak
     fails the CI), each row with its source; the idea's status `published (…)`; the voice pass as a subagent with the
-    skill's brief, then the comparison, `voice_stats.py` and the searches for AI tells; the checks (`bundle exec jekyll
-    build`, `ruby _blog/tools/check_posts.rb`) in the foreground, once more after the commit and before the push,
-    recorded in `checks`; no wait for the pull request's CI (D1); the pull request opened with `gh pr create … --draft`,
-    or kept current with `gh pr edit … --title` when step 1 found it, its title without a prefix and its description
-    from `local_state/factory-pr.md`, which names the idea's title (D3), and no label; a final check that fails still
-    leaves the branch pushed and the pull request open, a draft (D9);
+    skill's brief, then the comparison, `voice_stats.py` and the searches for AI tells; then the fact check, every
+    number and claim, the title, description, summary and FAQ included, against its fact-sheet row and that row's
+    source, and nothing the evidence file's "Don't claim" rules out, what fails cut or corrected (D5; Christian, Nov 24
+    2026); the checks (`bundle exec jekyll build`, `ruby _blog/tools/check_posts.rb`) in the foreground, once more
+    after the commit and before the push, recorded in `checks`; no wait for the pull request's CI (D1); the pull
+    request opened with `gh pr create … --draft`, or kept current with `gh pr edit … --title` when step 1 found it, its
+    title without a prefix and its description from `local_state/factory-pr.md`, which names the idea's title (D3),
+    and no label; a final check that fails still leaves the branch pushed and the pull request open, a draft (D9);
   - review: the post's path from draft's result; the evidence file's path, research's `facts`, each row with its state,
     and research's `found` (D7's `fact` kind reads them); D5's rule for a check a job can't make, so that a fact stated
     with the file's version and date, claiming nothing later, is no finding; in the first round (no earlier finished
     review) the whole post and the cold read's subagent with the post's path and the brief alone; in a later round no
     cold read, and the changes since D8's base, the `head` of the newest finished review that a finished fix names, or
-    the whole post without one; the four kinds, each defined; the task's replies, oldest first, whose decisions and
-    facts are no finding (D17); "Not findings": every finding an earlier finished fix sorted `reject` (with its
-    evidence) or `leave`;
+    the whole post without one; the four kinds, each defined, `fact` with a sentence that says or implies what the
+    evidence doesn't hold (a contrast, a comparison, an "unlike") and `wording` with nothing false said or implied
+    (D7); the task's replies, oldest first, whose decisions and facts are no finding (D17); "Not findings": every
+    finding an earlier finished fix sorted `reject` (with its evidence) or `leave`;
   - fix: its review's findings and the router's notes (a reply's, the MR guard's), either or both, and the changes each
-    asks for; the task's replies, oldest first (D17); the three sorts in the schema's order; the outcomes, and a fix
-    without a review's (D7); the checks as draft's, run on the round's commit, or on the branch's head when the round
-    has none, so that `checks` is never empty, and no wait for the CI (D1); first, every round, before any change, the
-    pull request made a draft with `gh pr ready … --undo`, and before the push its title and description kept current
-    with `gh pr edit … --title`, the title without a prefix (D9);
+    asks for; the task's replies, oldest first (D17); the three sorts in the schema's order, every `wording` finding
+    `leave` and none `fix`, and after them that a reply that only asks to go on asks for no change (D17); in step 1,
+    the scope, the sentences a finding quotes and what that forces, no renamed heading, moved paragraph or rewritten
+    passage unless a `rule` finding is about the structure; in a later round alone (a finished fix names a finished
+    review, D8), the rule that the fixes for its findings cut, hedge or restate the evidence file's row in that row's
+    terms and add no new claim and no new number; at the start of step 3, before the round's commit, the self-check of
+    its own `git diff` against the fact sheet, the evidence file and "Don't claim"; the outcomes, `fixed` only when the
+    round adds a number or a claim to the page or changes what one says other than by cutting or hedging it,
+    `prose_only` also for a fact-sheet row added or corrected for a claim the page already shows, and a fix without a
+    review's (D7); the checks as draft's, run on the round's commit, or on the branch's head when the round has none,
+    so that `checks` is never empty, and no wait for the CI (D1); first, every round, before any change, the pull
+    request made a draft with `gh pr ready … --undo`, and before the push its title and description kept current with
+    `gh pr edit … --title`, the title without a prefix (D9);
   - report, rendered from `jobs`: the task's 8 hex digits, which `srt reply` takes (D17); with `ready` false,
     `params.reason` (D15); the post's path, or the parked idea and the reason to park it (draft's `park` when it gave
     one, research's `reason` otherwise), research's verdict, each review round's counts and its fix's sorts, each job's
@@ -447,7 +487,8 @@ Read on Nov 22 and 23 2026, by hand and by a `job` task on the factory's image (
   - after research, each verdict's next step (D4);
   - after a draft, park when it returned `park`, a review when it reported an `mr_url` and its final checks passed (at
     least one run, every run exiting 0) (D15 otherwise);
-  - after a review, the report with `ready` true when its `counts` are all 0, a fix otherwise;
+  - after a review, the report with `ready` true when its `counts` of `fact`, `sensitive` and `rule` are all 0, a fix
+    otherwise (D7);
   - after a fix, its final checks first (D15), then a fix without a review (the MR guard's, D16, or a reply's, D17) or
     one the router started for a reply (D17) gets a review, then its `outcome` (D7);
   - after park with an `mr_url`, the report with `ready` true; after a report that marked the pull request ready,
@@ -501,16 +542,25 @@ Offline, in CI:
   `origin/factory/<8 hex>`, `gh pr list --head`, `_posts/`, `factory_task: <8 hex>`, the two checks, a `gh pr create`
   with `--draft` and `--body-file local_state/factory-pr.md`, D9's `gh pr edit factory/<8 hex> --title '<the title>'
   --body-file local_state/factory-pr.md`, and no `--label`; its step 1 names `gh pr ready factory/<8 hex> --undo`
-  after `gh pr list --head`.
+  after `gh pr list --head`; its step 5's fact check after the comparison, naming the fact sheet, "Don't claim" and
+  the FAQ.
 - **A7** review's render: the evidence file's path and each of research's `facts` with its state; the cold read only
   without an earlier finished review; the base (D8): none in a first round, after a sorted round that review's `head`,
   after a review no fix sorted (a fix at its limit, a failed fix) still the last sorted round's `head`; "Not findings"
-  from the earlier finished fixes' `reject` and `leave` entries only.
+  from the earlier finished fixes' `reject` and `leave` entries only; the `fact` kind with a sentence that implies
+  what the evidence doesn't hold (a contrast, a comparison, an "unlike"), and `wording` with nothing false implied.
 - **A8** fix's render: with a review, its findings and the three sorts in order; without one, no findings and the
   outcome of a fix without a review; the outcomes in the schema's order; its review is the newest finished review with a
   finding after the newest finished draft or fix: none after a clean review, and the open one after a review left at
   fix's limit, also when a reply started the fix (D17); `gh pr ready factory/<8 hex> --undo` in its step 1, and D9's
   `gh pr edit factory/<8 hex> --title '<the title>' --body-file local_state/factory-pr.md`, both before the push.
+  Step 1's scope (the sentences a finding quotes; no heading, paragraph or passage changed unless a `rule` finding is
+  about the structure); the later-round rule (no new number, the row restated in that row's terms) in a later round's
+  fix and not in a first round's or one without a review; step 3's `git diff HEAD` before the round's commit, against
+  the fact sheet and "Don't claim"; `fixed` naming the page, its title, description, summary and FAQ, no kind of
+  finding, and a claim changed other than by cutting or hedging it, and `prose_only` taking a fact-sheet row for a
+  claim the page already shows; every `wording` finding under `leave` and none under `fix`; the line on a reply that
+  only asks to go on after the sorts' bullets, in none of them.
 - **A9** report's render: the task's 8 hex digits, with `ready` false `params.reason`, the rounds, each job's cost and
   the sum; with `ready` true and passing checks, `gh pr ready factory/<8 hex>` once; with the switch on (the playbook
   copied to a temporary directory with the constant changed), the label command once, before it; with `ready` false,
@@ -521,7 +571,8 @@ Offline, in CI:
   one `gh pr create` with `--draft` and no `Draft: ` title; each of its commands is one its tools allow, and its deny
   list refuses `git push origin factory/x:master` and a forced push.
 - **A11** The prose: R5's order of the rules and their cross-references, the caps outside them without a number, no
-  `ask_user`, each verdict of research and each outcome of fix named.
+  `ask_user`, each verdict of research and each outcome of fix named, and rule 7's report on the counts of `fact`,
+  `sensitive` and `rule`.
 
 By hand, on the factory on x500:
 

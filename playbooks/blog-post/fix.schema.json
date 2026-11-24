@@ -18,7 +18,7 @@
       },
       "description": "One per finding of the review, in its order; empty without a review."
     },
-    "outcome": {"type": "string", "enum": ["fixed", "prose_only", "nothing_to_fix"], "description": "The first that fits: fixed (a fact or sensitive finding sorted fix, or a fact-sheet row added or changed), prose_only (only rule or wording findings sorted fix), nothing_to_fix (none sorted fix). Without a review: fixed with a commit, nothing_to_fix without one."},
+    "outcome": {"type": "string", "enum": ["fixed", "prose_only", "nothing_to_fix"], "description": "The first that fits: fixed, prose_only, nothing_to_fix."},
     "commit": {"type": "string", "description": "The round's commit, pushed; empty when there was nothing to commit."},
     "head": {"type": "string", "description": "git rev-parse HEAD after the push."},
     "checks": {
