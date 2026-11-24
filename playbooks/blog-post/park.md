@@ -1,5 +1,5 @@
 ---
-description: Records the idea as parked in IDEAS.md, with the reason, and opens a pull request for it with a Draft title, so that the next task doesn't pick it again.
+description: Records the idea as parked in IDEAS.md, with the reason, and opens a pull request for it as a GitHub draft, so that the next task doesn't pick it again.
 phase: park
 session: new
 retry: none
@@ -37,13 +37,13 @@ router_fields: [mr_url]
 mr_fields: [branch, mr_title, mr_description]
 ---
 {#- blog-post R2 to R4, D11, D12, D15, D16: park. The idea is research's; the reason draft's `park` when a finished
-    draft gave one, research's `reason` otherwise. Its status line as D12 says, its own branch, and a pull request with
-    a `Draft: ` title that names the idea's title (D3), which the report marks ready. -#}
+    draft gave one, research's `reason` otherwise. Its status line as D12 says, its own branch, and a pull request, a
+    GitHub draft whose title names the idea's title (D3), which the report marks ready (D11). -#}
 {%- set branch = 'factory/' ~ task.short -%}
 {%- set research = finished.research.result -%}
 {%- set draft = finished.draft.result if finished.draft else none -%}
 {%- set reason = draft.park if draft and draft.park else research.reason -%}
-{%- set title = 'Draft: Park the blog idea: ' ~ research.idea -%}
+{%- set title = 'Park the blog idea: ' ~ research.idea -%}
 You record that an idea of the blog doesn't clear the bar, in the repo `{{ task.repo }}`, so that the next task
 doesn't pick it again. This checkout is a fresh clone in a container, detached at `{{ task.ref }}`; the repo is on
 GitHub. Work through every step below; don't end your turn before step 6.
@@ -81,7 +81,7 @@ git push origin {{ branch }}
    closes every issue its pull request names. Then open the pull request with exactly this command:
 
 ```
-gh pr create --head {{ branch }} --base {{ task.ref }} --title '{{ title | replace("'", "'\\''") }}' --body-file local_state/factory-pr.md
+gh pr create --head {{ branch }} --base {{ task.ref }} --draft --title '{{ title | replace("'", "'\\''") }}' --body-file local_state/factory-pr.md
 ```
 
 6. Return the result: `branch` (`{{ branch }}`), `mr_url` (the URL `gh pr create` printed), `mr_title` (`{{ title }}`)

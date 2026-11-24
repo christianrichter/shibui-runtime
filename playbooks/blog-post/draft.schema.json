@@ -6,7 +6,7 @@
     "head": {"type": "string", "description": "git rev-parse HEAD after the push; empty when nothing was pushed."},
     "post": {"type": "string", "description": "The post's path, _posts/<day>-<slug>.md; empty when no post was written."},
     "mr_url": {"type": "string", "description": "The pull request's URL; empty when none was opened or kept."},
-    "mr_title": {"type": "string", "description": "The pull request's title as it stands, its Draft: prefix included; empty without one."},
+    "mr_title": {"type": "string", "description": "The title as the pull request holds it; empty without one."},
     "mr_description": {"type": "string", "description": "The pull request's description as it stands; empty without one."},
     "checks": {
       "type": "array",

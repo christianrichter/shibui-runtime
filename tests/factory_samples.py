@@ -141,7 +141,7 @@ def post_fix(review: str = '', dispositions: list[dict[str, Any]] | None = None,
         'head': 'd' * 40,
         'checks': POST_CHECKS,
         'branch': 'factory/abcd1234',
-        'mr_title': 'Draft: Add the post on Claude Code deny rules',
+        'mr_title': 'Add the post on Claude Code deny rules',
         'mr_description': 'The idea, the post, the checks.',
     }
     result.update(fields)
@@ -171,7 +171,7 @@ POST_SAMPLES: dict[str, dict[str, Any]] = {
         'head': 'c' * 40,
         'post': POST,
         'mr_url': 'https://github.com/o/resume-template/pull/19',
-        'mr_title': 'Draft: Add the post on Claude Code deny rules',
+        'mr_title': 'Add the post on Claude Code deny rules',
         'mr_description': 'The idea, the post, the checks.',
         'checks': POST_CHECKS,
         'words': 1500,
@@ -184,7 +184,7 @@ POST_SAMPLES: dict[str, dict[str, Any]] = {
     'park': {
         'branch': 'factory/abcd1234',
         'mr_url': 'https://github.com/o/resume-template/pull/20',
-        'mr_title': 'Draft: Park the blog idea: Claude Code deny rules',
+        'mr_title': 'Park the blog idea: Claude Code deny rules',
         'mr_description': 'Why it is parked.',
     },
 }

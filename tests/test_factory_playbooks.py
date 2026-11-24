@@ -1305,8 +1305,11 @@ def test_the_step_that_pushes_records_the_checks_before_the_push(books: dict[str
 
 
 @pytest.mark.parametrize('repo', ['runtime', 'shibuihq'])
-def test_no_prompt_outside_software_change_names_a_native_draft(books: dict[str, Playbook], repo: str) -> None:
-    """D48, over every case outside software-change (D54), with a Linear issue and without one."""
+def test_no_prompt_outside_software_change_and_blog_post_names_a_native_draft(
+    books: dict[str, Playbook], repo: str
+) -> None:
+    """D48, over every case outside software-change (D54), with a Linear issue and without one; blog-post's cases
+    aren't among them (blog-post A4, D9)."""
     for fields in ({}, {'linear_issue': ISSUE}):
         for name, prompt in prompt_cases(books, repo, **fields).items():
             if name.startswith('software-change/'):

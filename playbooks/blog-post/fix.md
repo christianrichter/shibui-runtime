@@ -33,8 +33,8 @@ mr_fields: [branch, mr_title, mr_description]
 {#- blog-post R2 to R4, D1, D5, D7, D9, D16, D17: fix. Its review, decided here from the jobs before it: the newest
     finished review after the newest finished draft or fix that has a finding; none otherwise (after a clean review,
     or a fix the MR guard's rule or a reply started without one). The router's notes reach it in the section code
-    appends. The three sorts and the three outcomes in the schema's order; the `Draft: ` prefix kept, or put back
-    before the push (D9). -#}
+    appends. The three sorts and the three outcomes in the schema's order; the pull request made a GitHub draft first,
+    every round, before any change (D9). -#}
 {%- set ns = namespace(after=-1, review=none) -%}
 {%- for j in jobs -%}
 {%- if j.template in ['draft', 'fix'] and j.state == 'finished' -%}{%- set ns.after = loop.index0 -%}{%- endif -%}
@@ -123,7 +123,10 @@ nothing else. Set `review` to an empty string, and
 
 Work through every step; don't end your turn before the last one.
 
-1. Make the changes{{ ' the findings you sort `fix` need, and what the notes ask' if review else ' the notes ask for' }},
+1. First, every round, make the pull request a draft, before you change anything: `gh pr ready {{ branch }} --undo`.
+   It stays one until the report marks it ready, so that your push never lands on a ready pull request, which the CI
+   could build and, with the label, merge.
+   Then make the changes{{ ' the findings you sort `fix` need, and what the notes ask' if review else ' the notes ask for' }},
    and what makes the repo's checks pass (step 3), and no change beyond them. State a fact only from the evidence file as research's check left it, from research's
    own facts or from a reply; a fact you add or change gets its row in the fact sheet, with its source. You never
    edit `_blog/evidence/`. A check no job can make (a probe that runs Claude Code, a live system) leaves the item to
@@ -141,12 +144,10 @@ Work through every step; don't end your turn before the last one.
    says why.
 4. Before any push, keep the pull request's title and description current. Read its title with
    `gh pr view {{ branch }} --json title`, write the description with the Write tool to `local_state/factory-pr.md`,
-   then run `gh pr edit {{ branch }} --title 'Draft: <the title>' --body-file local_state/factory-pr.md`. The title
-   keeps its `Draft: ` prefix, and gets it back when it has none (an earlier report marked the pull request ready):
-   otherwise your push would let the CI build and merge a commit no review saw. Write the title in single quotes, each
-   `'` in it as `'\''`. Neither the title, the description, the branch nor the commit names a Linear issue (an ID like
-   `GAM-<number>`): a merge closes every issue its pull request names. Record them as they stand afterwards in
-   `mr_title` (the `Draft: ` prefix included) and `mr_description`; `branch` is `{{ branch }}`.
+   then run `gh pr edit {{ branch }} --title '<the title>' --body-file local_state/factory-pr.md`. Write the title in
+   single quotes, each `'` in it as `'\''`. Neither the title, the description, the branch nor the commit names a
+   Linear issue (an ID like `GAM-<number>`): a merge closes every issue its pull request names. Record them as the
+   pull request holds them afterwards in `mr_title` and `mr_description`; `branch` is `{{ branch }}`.
 5. Push the round's commit, when there is one: `git push origin {{ branch }}`. Never force a push, never push to
    `{{ task.ref }}`. Don't wait for the pull request's CI after the push, and don't poll it, whatever the repo's
    CLAUDE.md says: your checks are step 3's, and the CI runs them again. Record the commit as `commit` (empty when

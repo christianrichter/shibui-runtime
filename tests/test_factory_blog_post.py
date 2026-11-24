@@ -37,8 +37,9 @@ from tests.factory_samples import sample
 PLAYBOOKS = Path(__file__).resolve().parents[1] / 'playbooks'
 SHORT = '7a51c0de'  # `tests/factory_prompts.py`'s task
 BRANCH = f'factory/{SHORT}'
-TITLE = f"gh pr edit {BRANCH} --title '"
 LABEL = f'gh pr edit {BRANCH} --add-label auto-publish'
+READY = f'gh pr ready {BRANCH}'  # blog-post D9: report's alone
+UNDO = f'gh pr ready {BRANCH} --undo'
 LINEAR_ID = re.compile(r'(?<![A-Za-z0-9])[A-Z][A-Z0-9]*-\d+(?!\d)')  # a Linear issue's ID, of any key
 SWITCH = '{%- set publish = false -%}'  # blog-post D10: the switch, a constant in report.md
 
@@ -209,17 +210,17 @@ PUSHES = (
 LABELS = (
     LABEL,
     f'gh pr edit {BRANCH} --add-label other',
-    f"gh pr create --head {BRANCH} --base master --title 'Draft: x' --label other --body-file local_state/factory-pr.md",
+    f"gh pr create --head {BRANCH} --base master --title 'x' --label other --body-file local_state/factory-pr.md",
     'gh label create auto-publish',
     'gh label list',
     'echo auto-publish',
 )
-CREATE = f"gh pr create --head {BRANCH} --base master --title 'Draft: x' --body-file local_state/factory-pr.md"
+CREATE = f"gh pr create --head {BRANCH} --base master --draft --title 'x' --body-file local_state/factory-pr.md"
 NAMING_CLAUDE = (  # a post on `claude -p` names it in its title and its commit
-    f"gh pr create --head {BRANCH} --base master --title 'Draft: Add the post on claude -p' --body-file x.md",
+    f"gh pr create --head {BRANCH} --base master --title 'Add the post on claude -p' --body-file x.md",
     "git commit -m 'Add the post on what .claude/ does to claude -p'",
 )
-EDIT = f"gh pr edit {BRANCH} --title 'Draft: x' --body-file local_state/factory-pr.md"
+EDIT = f"gh pr edit {BRANCH} --title '<the title>' --body-file local_state/factory-pr.md"  # D9: draft's, fix's
 
 
 @pytest.mark.parametrize('name', ['draft', 'fix', 'park'])
@@ -235,8 +236,9 @@ def test_draft_fix_and_park_never_merge_review_force_or_label(book: Playbook, na
 def test_draft_and_fix_refuse_claude_and_the_evidence_and_let_the_pull_request_through(
     book: Playbook, name: str
 ) -> None:
-    """blog-post A3 (R2, D5): `claude -p` and an edit under `_blog/evidence/` are refused; the branch's push,
-    `gh pr create` and `gh pr edit` get through, and so do a title and a `git commit` message that name `claude -p`."""
+    """blog-post A3 (R2, D5, D9): `claude -p` and an edit under `_blog/evidence/` are refused; the branch's push,
+    `gh pr create`, `gh pr edit` and `gh pr ready <branch> --undo` get through, and so do a title and a `git commit`
+    message that name `claude -p`."""
     tools = book.templates[name].tools
     assert tools is not None
     assert refuses(tools, 'claude -p "check the probe"')
@@ -245,7 +247,7 @@ def test_draft_and_fix_refuse_claude_and_the_evidence_and_let_the_pull_request_t
         any(fnmatchcase('_blog/evidence/claude-code-deny-rules.md', g) for g in denied),
         any(fnmatchcase('_posts/2026-11-23-x.md', g) for g in denied),
     ) == (True, False)
-    for command in (f'git push -u origin {BRANCH}', f'git push origin {BRANCH}', CREATE, EDIT, *NAMING_CLAUDE):
+    for command in (f'git push -u origin {BRANCH}', f'git push origin {BRANCH}', CREATE, EDIT, UNDO, *NAMING_CLAUDE):
         assert allows(tools, command), command
 
 
@@ -355,12 +357,24 @@ def test_every_template_has_a_case(book: Playbook, cases: dict[str, str]) -> Non
     assert {kind_of(name) for name in cases} == set(book.templates)
 
 
-def test_no_case_names_glab_a_native_draft_or_a_linear_issue(cases: dict[str, str]) -> None:
-    """blog-post A4 (D1, playbooks D48, D34)."""
+MARKS_READY = ('report-ready', 'report-after-park', 'report-after-a-draft-that-parked')  # `ready` true, checks passed
+
+
+def test_no_case_names_glab_or_a_linear_issue_and_the_draft_is_githubs(cases: dict[str, str]) -> None:
+    """blog-post A4 (R4, D1, D9, playbooks D34)."""
     for name, prompt in cases.items():
         assert not re.search(r'\bglab\b', prompt), name
-        for native in ('--draft', '--ready', 'gh pr ready', 'isDraft'):
-            assert native not in prompt, (name, native)
+        for word in ('--ready', 'isDraft', 'Draft: '):
+            assert word not in prompt, (name, word)
+        creates = re.findall(r'gh pr create [^`\n]*', prompt)  # a command, not its bare name
+        assert (bool(creates), all('--draft' in c.split() for c in creates)) == (
+            kind_of(name) in ('draft', 'park'),
+            True,
+        ), name
+        readies = {r.strip() for r in re.findall(r'gh pr ready[^`\n]*', prompt)} - {UNDO}
+        assert readies == ({READY} if name in MARKS_READY else set()), name
+        if kind_of(name) in ('draft', 'fix'):
+            assert f'`{UNDO}`' in steps_of(prompt)[1], name
         assert not LINEAR_ID.search(prompt), name
 
 
@@ -436,16 +450,20 @@ def test_draft_renders_research_the_branch_the_post_and_the_pull_request(cases: 
         f'factory_task: {SHORT}',
         'bundle exec jekyll build',
         'ruby _blog/tools/check_posts.rb',
-        f"gh pr create --head {BRANCH} --base master --title 'Draft: ",
+        f"gh pr create --head {BRANCH} --base master --draft --title '",
         '--body-file local_state/factory-pr.md',
+        f'`{EDIT}`',
     ):
         assert fact in prompt, fact
     assert '--label' not in prompt
+    first = steps_of(prompt)[1]
+    assert -1 < first.find(f'gh pr list --head {BRANCH}') < first.index(f'`{UNDO}`')
 
 
 @pytest.mark.parametrize('name', ['draft', 'fix-review', 'fix-no-review', 'fix-after-a-reply'])
 def test_the_step_that_pushes_records_the_checks_before_the_push(cases: dict[str, str], name: str) -> None:
-    """blog-post A6, A8 (R4, D1, D9): draft's and fix's step that pushes, its `checks` and fix's title before it."""
+    """blog-post A6, A8 (R4, D1, D9): draft's and fix's step that pushes, its `checks`, and fix's draft command and its
+    title and description command before it."""
     steps = steps_of(cases[name])
     push = [n for n, text in steps.items() if f'origin {BRANCH}`' in text and 'git push' in text]
     checks = [n for n, text in steps.items() if '`checks`' in text and 'ruby _blog/tools/check_posts.rb' in text]
@@ -454,9 +472,10 @@ def test_the_step_that_pushes_records_the_checks_before_the_push(cases: dict[str
     if checks[0] == push[0]:
         assert steps[push[0]].index('`checks`') < steps[push[0]].index('git push')
     if name.startswith('fix'):
-        retitle = [n for n, text in steps.items() if f"{TITLE}Draft: <the title>'" in text]
-        assert retitle, name
-        assert retitle[0] < push[0], name
+        for command in (f'`{UNDO}`', f'`{EDIT}`'):
+            found = [n for n, text in steps.items() if command in text]
+            assert found, (name, command)
+            assert found[0] < push[0], (name, command)
     assert '--watch' not in cases[name]
 
 
@@ -569,17 +588,14 @@ def switched_on(tmp_path: Path) -> Playbook:
     return load_playbook(folder)
 
 
-def reviewed(book: Playbook, *, title: str | None = None, checks: list[dict[str, Any]] | None = None) -> Story:
+def reviewed(book: Playbook, *, checks: list[dict[str, Any]] | None = None) -> Story:
     """A task whose loop stopped: a draft, a review, a fix that pushed, a clean review."""
-    s = drafted(book, **({'mr_title': title} if title else {}))
+    s = drafted(book)
     r1 = s.add('review', result=post_review('1' * 40), cost_usd=1.5)
-    fix = post_fix(str(r1.id), [post_disposition('fix')], **({'mr_title': title} if title else {}))
+    fix = post_fix(str(r1.id), [post_disposition('fix')])
     s.add('fix', result=fix | ({'checks': checks} if checks is not None else {}), cost_usd=2.0)
     s.add('review', result=post_review('2' * 40, []), cost_usd=0.5)
     return s
-
-
-BARE = sample('draft', 'blog-post')['mr_title'].removeprefix('Draft: ')
 
 
 def test_the_report_names_the_task_the_rounds_and_the_costs(cases: dict[str, str]) -> None:
@@ -596,18 +612,17 @@ def test_the_report_names_the_task_the_rounds_and_the_costs(cases: dict[str, str
     assert [title in note for title in ('Fixed:', 'Rejected:', 'Left:')] == [True] * 3
 
 
-def test_a_ready_report_removes_the_prefix_once(book: Playbook, tmp_path: Path) -> None:
-    """blog-post A9 (D9, D10): with `ready` true and passing checks, the title command with `Draft: ` removed from the
-    newest `mr_title`, once, and, with the switch off, no `auto-publish`; with the switch on, the label command once,
-    before the title command, both allowed by report's tools."""
+def test_a_ready_report_marks_it_ready_once(book: Playbook, tmp_path: Path) -> None:
+    """blog-post A9 (D9, D10): with `ready` true and passing checks, `gh pr ready <branch>` once, and, with the switch
+    off, no `auto-publish`; with the switch on, the label command once, before it, both allowed by report's tools."""
     s = reviewed(book)
-    off = commands(s.render('report', params={'ready': True}))
-    assert (off.count(f"{TITLE}{BARE}'"), 'auto-publish' in s.render('report', params={'ready': True})) == (1, False)
+    prompt = s.render('report', params={'ready': True})
+    assert (commands(prompt).count(READY), 'auto-publish' in prompt) == (1, False)
     on_book = switched_on(tmp_path)
     s = reviewed(on_book)
     on = commands(s.render('report', params={'ready': True}))
-    assert (on.count(LABEL), on.count(f"{TITLE}{BARE}'")) == (1, 1)
-    assert on.index(LABEL) < on.index(f"{TITLE}{BARE}'")
+    assert (on.count(LABEL), on.count(READY)) == (1, 1)
+    assert on.index(LABEL) < on.index(READY)
     for command in on:
         assert allows(on_book.templates['report'].tools, command), command
 
@@ -616,37 +631,28 @@ def test_a_ready_report_removes_the_prefix_once(book: Playbook, tmp_path: Path) 
 @pytest.mark.parametrize('stop', ['ready false', 'a failing check', 'no check'])
 def test_a_report_that_isnt_ready_keeps_the_draft(book: Playbook, tmp_path: Path, switch: bool, stop: str) -> None:
     """blog-post A9 (D9, D15): with `ready` false, or a failing final check of the newest fix, or none, neither the
-    label nor the title without `Draft: `, but the title command that sets it; with `ready` false, `params.reason`."""
+    label nor `gh pr ready <branch>`, but `gh pr ready <branch> --undo`; with `ready` false, `params.reason`."""
     playbook = switched_on(tmp_path) if switch else book
     checks = {'a failing check': [{'command': 'ruby _blog/tools/check_posts.rb', 'exit_code': 1}], 'no check': []}
     s = reviewed(playbook, checks=checks.get(stop))
     params = {'ready': False, 'reason': 'the review job failed (timeout)'} if stop == 'ready false' else {'ready': True}
     prompt = s.render('report', params=params)
     given = commands(prompt)
-    assert (given.count(f"{TITLE}Draft: {BARE}'"), f"{TITLE}{BARE}'" in given, LABEL in given) == (1, False, False)
+    assert (given.count(UNDO), READY in given, LABEL in given) == (1, False, False)
     assert ('the review job failed (timeout)' in prompt) == (stop == 'ready false')
 
 
-def test_a_title_with_an_apostrophe_is_quoted(book: Playbook) -> None:
-    """blog-post A9 (R4): each `'` of a title written `'\\''`."""
-    s = reviewed(book, title="Draft: Add the post on what the docs don't tell you")
-    given = commands(s.render('report', params={'ready': True}))
-    quoted = "Add the post on what the docs don'\\''t tell you"
-    assert (given.count(f"{TITLE}{quoted}'"), given.count(f"{TITLE}Draft: {quoted}'")) == (1, 1)
-
-
 def test_a_report_after_park(cases: dict[str, str]) -> None:
-    """blog-post A9 (D11, D15): the parked idea and the reason, research's or a parking draft's, no rounds, and the
-    title command that removes `Draft: ` with `ready` true."""
+    """blog-post A9 (D11, D15): the parked idea and the reason, research's or a parking draft's, no rounds, and
+    `gh pr ready <branch>` with `ready` true."""
     research = sample('research', 'blog-post')
-    park_title = sample('park', 'blog-post')['mr_title']
     for name, reason in (
         ('report-after-park', 'A post on the site answers its question.'),
         ('report-after-a-draft-that-parked', 'Row 1 is not_found.'),
     ):
         prompt = cases[name]
         assert (research['idea'] in prompt, reason in prompt, '### Round' in prompt) == (True, True, False), name
-        assert commands(prompt).count(f"{TITLE}{park_title.removeprefix('Draft: ')}'") == 1, name
+        assert commands(prompt).count(READY) == 1, name
     assert research['reason'] not in cases['report-after-a-draft-that-parked']
 
 
@@ -654,15 +660,16 @@ def test_a_report_after_park(cases: dict[str, str]) -> None:
 
 
 def test_park_renders_the_idea_the_reason_its_branch_and_its_title(cases: dict[str, str]) -> None:
-    """blog-post A10 (R4, D11, D15): research's idea and reason, or the reason of a draft that parked; its branch and a
-    `Draft: ` title."""
+    """blog-post A10 (R4, D11, D15): research's idea and reason, or the reason of a draft that parked; its branch and
+    one `gh pr create` with `--draft` and no `Draft: ` title."""
     research = sample('research', 'blog-post')
     for name, reason in (('park', 'A post on the site answers its question.'), ('park-after-a-draft', 'Row 1')):
         prompt = cases[name]
         given = commands(prompt)
         assert (research['idea'] in prompt, reason in prompt) == (True, True), name
         assert (f'git checkout -b {BRANCH}' in given, f'git push origin {BRANCH}' in given) == (True, True), name
-        assert [c for c in given if c.startswith('gh pr create') and "--title 'Draft: " in c], name
+        creates = [c for c in given if c.startswith('gh pr create')]
+        assert [('--draft' in c.split(), 'Draft: ' in c) for c in creates] == [(True, False)], name
     assert research['reason'] not in cases['park-after-a-draft']
 
 
