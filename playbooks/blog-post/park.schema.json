@@ -3,7 +3,7 @@
   "properties": {
     "branch": {"type": "string", "description": "The branch pushed, factory/<8 hex digits>; empty when nothing was pushed."},
     "mr_url": {"type": "string", "description": "The pull request's URL; empty when none was opened."},
-    "mr_title": {"type": "string", "description": "The pull request's title as opened, its Draft: prefix included; empty without one."},
+    "mr_title": {"type": "string", "description": "The title as the pull request holds it; empty without one."},
     "mr_description": {"type": "string", "description": "The pull request's description; empty without one."}
   },
   "required": ["branch", "mr_url", "mr_title", "mr_description"],

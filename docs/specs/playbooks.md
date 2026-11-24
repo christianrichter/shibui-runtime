@@ -325,7 +325,8 @@ The orchestrator's code knows none of them. A later playbook in this format, `bl
     as report's note is (D30): a long text inside a command fails Claude Code's parser. The probe example of
     implement's step 4 and fix's step 3 (D21) is `gh pr checks`. implement's and fix's deny lists already named `gh pr
     merge`, `gh pr review` and `gh api`, and don't change.
-  - Drafts: replaced by D48, a `Draft: ` title on both forges; in software-change by D54, the forges' own drafts.
+  - Drafts: replaced by D48, a `Draft: ` title on both forges; in software-change by D54, the forges' own drafts, and
+    in blog-post by D54's GitHub commands ([blog-post](blog-post.md) D9).
   - report on GitHub reads once, with no second call and no wait, `gh pr view factory/{{ task.short }} --json
     headRefOid,statusCheckRollup`: `gh pr checks` exits 1 on a PR with no checks, `gh pr view` exits 0 with an empty
     `statusCheckRollup`. Then the first case that fits: `headRefOid` is the head and `statusCheckRollup` is empty, or
@@ -596,8 +597,13 @@ The orchestrator's code knows none of them. A later playbook in this format, `bl
   that pushes and its ready in the next. The Linear issue's paragraph (D34) stands once in each MR step, outside the
   forge branches. Replaces D32's drafts: GitLab takes a `Draft: ` title as its own draft, and GitHub's free plan may
   refuse a native draft on a private repo, so one mechanism holds on both. Accepted: a stopped PR on
-  caddy-jsonrpc-matcher gets the prefix instead of a native draft.
+  caddy-jsonrpc-matcher gets the prefix instead of a native draft. The free plan's premise didn't hold: on Nov 24 2026
+  a private, user-owned repo's PR (resume-template #22) was made a draft, marked ready and made a draft again (`gh pr
+  create --draft`, `gh pr ready`, `gh pr ready --undo`), and the Shibui-Finance org, on the free plan, holds drafts on
+  its private repos (D54's checks). D48, its trade-off included, is replaced by the two items below.
   - software-change follows D54 since Nov 23 2026: the forges' own drafts, marked ready by the report.
+  - blog-post follows D54's GitHub commands since Nov 24 2026 (GAM-350, [blog-post](blog-post.md) D9), so no playbook
+    uses the `Draft: ` title any more.
 - **D49** implement and fix run their final checks in the foreground, with a Bash timeout long enough for them (at
   most 10 minutes), never with `run_in_background` or a Monitor (Christian, Nov 15 2026, GAM-290): in a job, ending
   the turn while a command runs in the background makes Claude Code demand its result at once, so the check never
@@ -994,7 +1000,8 @@ Offline, in CI:
     `local_state/`, the parse sentence, a "for runtime" example, `-vv`, `uv run`, `pipefail`, `PIPESTATUS`, `pgrep` and
     `pkill`) (D47); every prompt with a second step says not to end the turn before its last (D6); implement's and fix's
     one step that pushes names `checks` before the push, `questions` and the foreground run (D21, D49); no prompt
-    outside software-change names `--draft`, `--ready`, `gh pr ready` or `isDraft` (D48); implement's create command
+    outside software-change and blog-post names `--draft`, `--ready`, `gh pr ready` or `isDraft` (D48; blog-post's
+    draft: [blog-post](blog-post.md) A4); implement's create command
     holds `--draft`, every `glab mr update` of implement and fix names the branch and holds `--draft`, neither prompt
     holds `--ready`, a `gh pr ready` without `--undo` or a `--title 'Draft: ` command, and step 1 of each names the
     forge's draft command, with a Linear issue and without one (D54); fix names

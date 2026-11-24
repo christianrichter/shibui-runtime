@@ -35,7 +35,7 @@
       "description": "Only the final runs of the two checks, on the round's final head (its commit, or the branch's head without one), before any push: never empty."
     },
     "branch": {"type": "string", "description": "The pull request's branch."},
-    "mr_title": {"type": "string", "description": "The pull request's title as it stands afterwards, its Draft: prefix included."},
+    "mr_title": {"type": "string", "description": "The title as the pull request holds it afterwards."},
     "mr_description": {"type": "string", "description": "The pull request's description as it stands afterwards."}
   },
   "required": ["review", "dispositions", "outcome", "commit", "head", "checks", "branch", "mr_title", "mr_description"],

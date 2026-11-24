@@ -10,8 +10,8 @@ limits:
 
 One post for www.crichter.io/blog/, in the repo resume-template, unattended. The phases: **research** (it picks an
 idea of `_blog/IDEAS.md` that has an evidence file, checks again what a job can reach, and gives its verdict:
-`go`, `park` or `none`), **draft** (the post and its fact sheet, a pushed branch and its pull request, whose title
-starts with `Draft: `), the **review loop** (each round a fresh `review`, then a `fix` that sorts every finding and
+`go`, `park` or `none`), **draft** (the post and its fact sheet, a pushed branch and its pull request, a GitHub
+draft), the **review loop** (each round a fresh `review`, then a `fix` that sorts every finding and
 pushes one commit), and the **report** (one comment on the pull request, which marks it ready when the run is done).
 When the idea doesn't clear the bar, **park** records it in IDEAS.md, in a pull request of its own, and the report
 follows. Christian merges a ready pull request, or resume-template's CI does once the report has labelled it.

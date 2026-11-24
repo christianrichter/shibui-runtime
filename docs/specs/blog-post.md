@@ -40,7 +40,7 @@ Read on Nov 22 and 23 2026, by hand and by a `job` task on the factory's image (
 - **D1** blog-post's templates are its own, and it borrows software-change's mechanisms by citing them (Christian, Nov
   22 2026): a playbook's templates are in its own folder ([playbooks](playbooks.md) R1, R5), and software-change's
   review, fix and report are built around `/code-review`, mutations, a pipeline and findings in code. What it borrows: a
-  long text passed by file ([playbooks](playbooks.md) D30, D32), the `Draft: ` title ([playbooks](playbooks.md) D48), a
+  long text passed by file ([playbooks](playbooks.md) D30, D32), GitHub's own draft ([playbooks](playbooks.md) D54), a
   reviewer without tokens ([playbooks](playbooks.md) R16), the jobs that push not waiting for the pipeline
   ([playbooks](playbooks.md) D19), and the rules every playbook follows ([playbooks](playbooks.md) D2, D6, D46, D47).
   - draft and fix don't wait for the pull request's CI and don't poll it, whatever resume-template's CLAUDE.md says
@@ -187,26 +187,31 @@ Read on Nov 22 and 23 2026, by hand and by a `job` task on the factory's image (
     review, the whole post. review records `head`, the branch's commit it reviewed. This is software-change's base
     ([playbooks](playbooks.md) R17, D31): a review left unsorted (at fix's limit, after a failed fix) doesn't move the
     base, so the next round sees its passages again. Rounds over the whole change rarely come back clean.
-- **D9** The pull request is a draft until the report marks it ready (Christian, Nov 22 2026; GAM-329's rule, which
-  blog-post follows on its own until GAM-329 brings it to software-change). draft opens it with a `Draft: ` title
-  ([playbooks](playbooks.md) D48's mechanism), fix keeps the prefix, and only report removes it: when the router starts
-  it with `ready` true and the final checks of the newest finished fix, or without one of the draft, passed (at least
-  one run, every run exiting 0); a park's pull request has no checks to pass. The router sets `ready` true after the
-  review loop's stop (D7) and after park, and false otherwise (D15). resume-template's CI merges no pull request whose
-  title starts with `Draft:`.
-  - A fix that finds the title without the prefix (an earlier report marked it ready, and a reply started a new stint,
-    D17) puts it back before it pushes, with `gh pr edit`, as GAM-329 has it for software-change: otherwise its push
-    would make the CI build and, with the label there, merge a commit no review saw.
+- **D9** The pull request is GitHub's own draft from its creation until the report marks it ready, and its title
+  carries no `Draft: ` prefix (Christian, Nov 22 2026; GitHub's own draft, Nov 24 2026, GAM-350): software-change's
+  rule ([playbooks](playbooks.md) D54), with D54's GitHub commands, B being `factory/{{ task.short }}`. draft opens it
+  with `gh pr create … --draft` (park too, D11), and only report marks it ready, with `gh pr ready B`: when the router
+  starts it with `ready` true and the final checks of the newest finished fix, or without one of the draft, passed (at
+  least one run, every run exiting 0); a park's pull request has no checks to pass. The router sets `ready` true after
+  the review loop's stop (D7) and after park, and false otherwise (D15). resume-template's CI merges no GitHub draft.
+  Replaces the `Draft: ` title ([playbooks](playbooks.md) D48), which blog-post used until Nov 24 2026: GitHub's free
+  plan holds drafts on private repos (D48).
+  - A push goes to a draft ([playbooks](playbooks.md) D54): fix makes the pull request a draft first, every round,
+    before it changes anything, with `gh pr ready B --undo`, and draft does so right after `gh pr list --head B` finds
+    the pull request of a branch it continues (D15). Otherwise a push after an earlier report marked it ready (a reply
+    started a new stint, D17) would make the CI build and, with the label there, merge a commit no review saw.
+  - draft and fix keep the title and description current with `gh pr edit B --title '<the title>' --body-file
+    local_state/factory-pr.md`, which leaves the draft as it is; `mr_title` is the title as the pull request holds it.
   - A draft or a fix whose final checks fail still commits, pushes and keeps (or opens) its pull request, a draft, so
     that report can comment on it ([playbooks](playbooks.md) D21's rule, for posts).
 - **D10** Publishing is one switch, a constant in `report.md`, off; the runtime MR that adds the CronJob turns it on
   (Christian, Nov 22 2026; its place in `report.md` proposed with this spec; Christian, Nov 23 2026). STRATEGY.md ties the label
   and the CronJob to the end of the calibration (the first two or three posts, merged by Christian), so one MR does
   both. With the switch on, report adds the label `auto-publish` before it marks the pull request ready, in a command of
-  its own, so that the CI's `publish` merges on one event only: the label's `labeled` event comes while the title still
-  starts with `Draft:`, and only the title's `edited` event finds both the label and a ready title. When the label's
-  command fails, report doesn't run the title's: the pull request stays a draft, `ready` is false, and the task fails
-  (D15), since a ready pull request without the label would never be merged.
+  its own, so that the CI's `publish` merges on one event only: the label's `labeled` event comes while the pull
+  request is still a draft, so `publish` skips it, and only the `ready_for_review` event finds both the label and a
+  ready pull request. When the label's command fails, report doesn't run `gh pr ready`: the pull request stays a draft,
+  `ready` is false, and the task fails (D15), since a ready pull request without the label would never be merged.
   - Not a task field: a task carries no field for it, only its prompt's text ([api](api.md) R4), and a free text that
     decides publishing fails on a typo. Not a file in resume-template: a job's own pull request could change it, and the
     CI lets `_blog/` through.
@@ -220,7 +225,7 @@ Read on Nov 22 and 23 2026, by hand and by a `job` task on the factory's image (
     bounds what it can merge.
 - **D11** An idea that doesn't clear the bar is parked in a pull request of its own (Christian, Nov 22 2026): park sets
   its status in IDEAS.md to `parked (<reason>; factory, <day>)` (D12's rule for the line), commits, pushes `factory/<8
-  hex>` and opens a pull request with a `Draft: ` title and the reason in its description; report marks it ready (D9),
+  hex>` and opens a pull request, a GitHub draft, with the reason in its description; report marks it ready (D9),
   so the CI merges it once the switch is on, since it changes only `_blog/`. Without that record, the next task would
   pick the same idea again. The reason shows on GitHub. When the token belongs to Christian's own account, GitHub sends
   him no notification of the pull requests it opens: the open pull requests are the signal either way.
@@ -261,15 +266,15 @@ Read on Nov 22 and 23 2026, by hand and by a `job` task on the factory's image (
     the same ends without an `mr_url`, so the task fails (above): rare, since draft's `resume` retry usually fails with
     `session_restore` ([playbooks](playbooks.md) D4).
   - After a failed or lost review or fix, after a draft or a fix whose final checks fail, or when the loop would go on
-    and review or fix is at its limit: report with `ready` false, which sets the `Draft: ` title again (an earlier
-    stint's report may have removed it, and a fix that failed before its push didn't put it back), so that the pull
-    request is a draft with report's comment saying why, and then `fail`, so that the task's record shows a stopped
-    task. The router gives the reason as report's `params.reason` (a failed job, a failing check, a limit), since a
-    render sees no limits ([playbooks](playbooks.md) R7), and the comment states it.
+    and review or fix is at its limit: report with `ready` false, which runs `gh pr ready B --undo` (D9; an earlier
+    stint's report may have marked it ready, and a fix that failed or was lost before its first step didn't make it a
+    draft), so that the pull request is a draft with report's comment saying why, and then `fail`, so that the task's
+    record shows a stopped task. The router gives the reason as report's `params.reason` (a failed job, a failing
+    check, a limit), since a render sees no limits ([playbooks](playbooks.md) R7), and the comment states it.
   - report's retry is `fresh`: a lost report's second attempt may post a second comment, accepted.
   - The rules for a failed or lost job come before the MR guard's (D16): a stopped task's pull request stays a draft,
     which the CI doesn't merge, so a violation left in it closes no issue. One exception, accepted: a report that fails
-    after its title command, its last, leaves the pull request ready, and the CI may merge it while the task's record
+    after its ready command, its last, leaves the pull request ready, and the CI may merge it while the task's record
     says failed.
 - **D16** The MR guard ([orchestrator](orchestrator.md) R36) holds for blog-post's pull requests (proposed with this
   spec; Christian, Nov 23 2026): draft, fix and park name `branch`, `mr_title` and `mr_description` as `mr_fields`, and the prompts
@@ -356,7 +361,8 @@ Read on Nov 22 and 23 2026, by hand and by a `job` task on the factory's image (
     - review reads (Read, Grep, Glob, `git log`, `git show`, `git diff`, `ls`), runs `_blog/tools/voice_stats.py` and
       starts a subagent (Agent); its deny list refuses edits, commits, pushes, any `gh`, curl and wget, and it has no
       web: it checks the post against the evidence file and research's result, which hold the sources;
-    - report reads, writes only under `local_state/`, and runs only `gh pr comment`, `gh pr edit` and `gh pr view`;
+    - report reads, writes only under `local_state/`, and runs only `gh pr comment`, `gh pr edit` (the label, D10),
+      `gh pr ready` (D9) and `gh pr view`;
     - park reads, edits only `_blog/IDEAS.md` and files under `local_state/`, and runs only `git checkout -b`, `git
       commit`, `git push origin factory/…` and `gh pr create`; its deny list is draft's (a merge, a review, `gh api`, a
       forced push, a push to `master` or `main`, the label): an allow rule can't name the branch (front matter isn't
@@ -377,14 +383,17 @@ Read on Nov 22 and 23 2026, by hand and by a `job` task on the factory's image (
   - fix: `review` (its review's ID, empty without one), `dispositions` (each finding with its kind, its sort, `fix`,
     `reject` or `leave`, and the evidence), `outcome` (`fixed`, `prose_only`, `nothing_to_fix`), `commit`, `head`,
     `checks`, `branch`, `mr_title`, `mr_description`;
-  - report: `posted`, `ready` (true when it marked the pull request ready and the command succeeded), `labeled`, `note`;
+  - report: `posted`, `ready` (true when it marked the pull request ready with `gh pr ready` and that command
+    succeeded; false otherwise), `labeled`, `note`;
   - park: `branch`, `mr_url`, `mr_title`, `mr_description`.
 - **R4** What the prompts keep. Their wording is the playbook files' own ([playbooks](playbooks.md) D46); these are the
   properties the router, the tests and resume-template's CI rely on:
   - every prompt of several steps says not to end the turn before the last ([playbooks](playbooks.md) D6); no prompt
-    restates the workspace file's rules ([playbooks](playbooks.md) D47); no prompt names `glab` (D1); no prompt names
-    `--draft`, `--ready`, `gh pr ready` or `isDraft` ([playbooks](playbooks.md) D48); no playbook file names a Linear
-    issue's ID;
+    restates the workspace file's rules ([playbooks](playbooks.md) D47); no prompt names `glab` (D1); the draft (D9):
+    draft's and park's `gh pr create` commands hold `--draft`, draft's step 1 and fix's step 1 name `gh pr ready
+    factory/{{ task.short }} --undo`, draft, fix and park hold no `gh pr ready` without `--undo`, report's `gh pr ready
+    factory/{{ task.short }}` without `--undo` stands only in its ready case, and no prompt holds `--ready`, `isDraft`,
+    a `--title 'Draft: ` or any `Draft: ` text; no playbook file names a Linear issue's ID;
   - research: the task's prompt; the pick's rule in D3's order, with `gh pr list --state open --json
     headRefName,title,body,files,createdAt` for the open pull requests; the three verdicts (D4); the re-check of `repo`
     and `web` rows, and not of `host` rows, and of a "Don't claim" item a job can check, and D5's rule for one it can't;
@@ -392,15 +401,17 @@ Read on Nov 22 and 23 2026, by hand and by a `job` task on the factory's image (
     check a job can't make (the fact dated, nothing claimed about a later version); when the post can't stand on them,
     `park` with the reason and nothing written, but never when it continues a pushed branch (D15); the branch
     `factory/{{ task.short }}` from the task's ref, or, when `origin/factory/{{ task.short }}` exists (an earlier
-    attempt pushed), that branch continued, and its pull request kept when `gh pr list --head` finds one; the file
+    attempt pushed), that branch continued, and its pull request kept when `gh pr list --head` finds one, and made a
+    draft right after with `gh pr ready … --undo` (D9); the file
     `_posts/<day>-<slug>.md` with the UTC day, and `factory_task: {{ task.short }}`; the fact sheet in a Liquid comment
     whose first line starts with `Fact sheet, checked` (the text `check_posts.rb` looks for in the HTML, so that a leak
     fails the CI), each row with its source; the idea's status `published (…)`; the voice pass as a subagent with the
     skill's brief, then the comparison, `voice_stats.py` and the searches for AI tells; the checks (`bundle exec jekyll
     build`, `ruby _blog/tools/check_posts.rb`) in the foreground, once more after the commit and before the push,
-    recorded in `checks`; no wait for the pull request's CI (D1); the pull request opened with a `Draft: ` title and its
-    description from `local_state/factory-pr.md`, which names the idea's title (D3), and no label; a final check that
-    fails still leaves the branch pushed and the pull request open (D9);
+    recorded in `checks`; no wait for the pull request's CI (D1); the pull request opened with `gh pr create … --draft`,
+    or kept current with `gh pr edit … --title` when step 1 found it, its title without a prefix and its description
+    from `local_state/factory-pr.md`, which names the idea's title (D3), and no label; a final check that fails still
+    leaves the branch pushed and the pull request open, a draft (D9);
   - review: the post's path from draft's result; the evidence file's path, research's `facts`, each row with its state,
     and research's `found` (D7's `fact` kind reads them); D5's rule for a check a job can't make, so that a fact stated
     with the file's version and date, claiming nothing later, is no finding; in the first round (no earlier finished
@@ -412,22 +423,21 @@ Read on Nov 22 and 23 2026, by hand and by a `job` task on the factory's image (
   - fix: its review's findings and the router's notes (a reply's, the MR guard's), either or both, and the changes each
     asks for; the task's replies, oldest first (D17); the three sorts in the schema's order; the outcomes, and a fix
     without a review's (D7); the checks as draft's, run on the round's commit, or on the branch's head when the round
-    has none, so that `checks` is never empty, and no wait for the CI (D1); the `Draft: ` prefix kept, or put back
-    before the push when the title has none (D9);
+    has none, so that `checks` is never empty, and no wait for the CI (D1); first, every round, before any change, the
+    pull request made a draft with `gh pr ready … --undo`, and before the push its title and description kept current
+    with `gh pr edit … --title`, the title without a prefix (D9);
   - report, rendered from `jobs`: the task's 8 hex digits, which `srt reply` takes (D17); with `ready` false,
     `params.reason` (D15); the post's path, or the parked idea and the reason to park it (draft's `park` when it gave
     one, research's `reason` otherwise), research's verdict, each review round's counts and its fix's sorts, each job's
     cost and their sum, and draft's `linkedin`; the comment written to `local_state/factory-note.md` and posted with `gh
     pr comment … --body-file`; when the comment posted, `params.ready` is true and D9's final checks passed (the newest
     finished fix's, or without one the draft's; none for park's pull request): with the switch on, `gh pr edit …
-    --add-label auto-publish`, then, only when it succeeded, the `gh pr edit … --title` that removes `Draft: ` from the
-    newest `mr_title`, each once and in that order; otherwise neither, and instead the `gh pr edit … --title` that sets
-    `Draft: ` and the newest `mr_title` without its prefix (D15). Each title stands in single quotes, every `'` in it
-    written `'\''`, since titles hold apostrophes ("what the docs don't tell you"). With the switch off, no command
-    names `auto-publish`;
+    --add-label auto-publish`, then, only when it succeeded, `gh pr ready factory/{{ task.short }}`, each once and in
+    that order; otherwise neither, and instead `gh pr ready factory/{{ task.short }} --undo` (D15). With the switch
+    off, no command names `auto-publish`;
   - park: research's `idea`, and as the reason draft's `park` when draft gave one, research's `reason` otherwise (D15);
-    the status line it writes; its branch `factory/{{ task.short }}`; its commands; its pull request's `Draft: ` title,
-    which names the idea's title (D3).
+    the status line it writes; its branch `factory/{{ task.short }}`; its commands, its `gh pr create` with `--draft`
+    (D9); its pull request's title, without a prefix, which names the idea's title (D3).
 - **R5** The prose (`playbook.md`'s body) holds the router's rules. Its numbered rules read in the order they apply, the
   first that fits winning, from 1 without a gap, and every "rule <n>" names one of them; the caps, checked before every
   `start_job`, stand outside them and name no value of the front matter. What it keeps:
@@ -456,8 +466,8 @@ Read on Nov 22 and 23 2026, by hand and by a `job` task on the factory's image (
 ## Open checks
 
 - **O1** What a post costs: the first task by hand (I1) shows it, and D14's cap follows.
-- **O2** Whether the CI's `publish` runs once when report adds the label and then removes `Draft: ` (D10): the first
-  task with the switch on shows it. The answer can change D10's order of the two commands and R4's report.
+- **O2** Whether the CI's `publish` runs once when report adds the label and then marks the pull request ready (D10):
+  the first task with the switch on shows it. The answer can change D10's order of the two commands and R4's report.
 - **O3** Whether Amplify deploys a merge that the CI's `publish` made with its own token (STRATEGY.md, "The publishing
   gate"): the first task with the switch on shows it. The answer can change D10 (whether the switch can stay on) and the
   CronJob's MR.
@@ -474,21 +484,24 @@ Offline, in CI:
 - **A3** The deny lists, each command matched against the rules with `*` as any text: draft, fix and park refuse a
   merge, a review, `gh api`, a forced push, a push to `master` or `main` and the label (`--label`, `--add-label`,
   `auto-publish`, `gh label`), and draft and fix refuse `claude -p` and an edit under `_blog/evidence/`; draft and fix
-  let the branch's push, `gh pr create` and `gh pr edit` through, and park its push and `gh pr create`; review refuses
-  edits, `git commit`, `git push`, any `gh`, curl and wget, and allows neither WebSearch nor WebFetch; research allows
-  `git -C <path> log` and `show` for each of resume-template's context repos and refuses them with an option before
-  `log` or `show` (`git -C <path> -c diff.external=x show`), for another path, and with `GIT_`, `--ext-diff` or
-  `--output` anywhere in the command (D5); every command report's and park's prompts give is one their tools allow.
+  let the branch's push, `gh pr create`, `gh pr edit` and `gh pr ready factory/<8 hex> --undo` through (D9), and park
+  its push and `gh pr create`; review refuses edits, `git commit`, `git push`, any `gh`, curl and wget, and allows
+  neither WebSearch nor WebFetch; research allows `git -C <path> log` and `show` for each of resume-template's context
+  repos and refuses them with an option before `log` or `show` (`git -C <path> -c diff.external=x show`), for another
+  path, and with `GIT_`, `--ext-diff` or `--output` anywhere in the command (D5); every command report's and park's
+  prompts give is one their tools allow.
 - **A4** Over blog-post's cases in `tests/factory_prompts.py`, rendered for resume-template and kept apart from the
   cases of runtime and shibuihq ([playbooks](playbooks.md) A4, whose "every template has a case" counts them): every
-  template has a case; no case names `glab`, `--draft`, `--ready`, `gh pr ready`, `isDraft` or a Linear issue's ID; no
-  case restates the workspace file ([playbooks](playbooks.md) A4's list); every case with a second step says not to end
+  template has a case; no case names `glab` or a Linear issue's ID; R4's property of the draft holds (D9); no case
+  restates the workspace file ([playbooks](playbooks.md) A4's list); every case with a second step says not to end
   the turn before its last; every case renders the same with inputs as without ([inputs](inputs.md) A3).
 - **A5** research's render holds the task's prompt, `idea: <slug>`, IDEAS.md's "Recommended order", `_blog/evidence/`,
   `gh pr list` with `headRefName`, `factory/`, `ready`, the three verdicts and the four states of a row.
 - **A6** draft's render holds research's slug, evidence path and checked rows, `park`, the branch `factory/<8 hex>` and
-  `origin/factory/<8 hex>`, `gh pr list --head`, `_posts/`, `factory_task: <8 hex>`, the two checks, a `--title 'Draft:
-  ` and `--body-file local_state/factory-pr.md`, and no `--label`.
+  `origin/factory/<8 hex>`, `gh pr list --head`, `_posts/`, `factory_task: <8 hex>`, the two checks, a `gh pr create`
+  with `--draft` and `--body-file local_state/factory-pr.md`, D9's `gh pr edit factory/<8 hex> --title '<the title>'
+  --body-file local_state/factory-pr.md`, and no `--label`; its step 1 names `gh pr ready factory/<8 hex> --undo`
+  after `gh pr list --head`.
 - **A7** review's render: the evidence file's path and each of research's `facts` with its state; the cold read only
   without an earlier finished review; the base (D8): none in a first round, after a sorted round that review's `head`,
   after a review no fix sorted (a fix at its limit, a failed fix) still the last sorted round's `head`; "Not findings"
@@ -496,17 +509,17 @@ Offline, in CI:
 - **A8** fix's render: with a review, its findings and the three sorts in order; without one, no findings and the
   outcome of a fix without a review; the outcomes in the schema's order; its review is the newest finished review with a
   finding after the newest finished draft or fix: none after a clean review, and the open one after a review left at
-  fix's limit, also when a reply started the fix (D17); the prefix put back before the push.
+  fix's limit, also when a reply started the fix (D17); `gh pr ready factory/<8 hex> --undo` in its step 1, and D9's
+  `gh pr edit factory/<8 hex> --title '<the title>' --body-file local_state/factory-pr.md`, both before the push.
 - **A9** report's render: the task's 8 hex digits, with `ready` false `params.reason`, the rounds, each job's cost and
-  the sum; with `ready` true and passing checks, the title command once, with `Draft: ` removed from the newest
-  `mr_title`; with the switch on (the playbook copied to a temporary directory with the constant changed), the label
-  command once, before the title command; with `ready` false, or with a failing final check or none, neither, and
-  instead the title command that sets `Draft: `; a title with an apostrophe quoted as R4 says; with the switch off, no
-  `auto-publish`; after park, the parked idea and no rounds, and the title command with `ready` true; after a draft that
-  parked, draft's reason.
+  the sum; with `ready` true and passing checks, `gh pr ready factory/<8 hex>` once; with the switch on (the playbook
+  copied to a temporary directory with the constant changed), the label command once, before it; with `ready` false,
+  or with a failing final check or none, neither, and instead `gh pr ready factory/<8 hex> --undo`; with the switch
+  off, no `auto-publish`; after park, the parked idea and no rounds, and `gh pr ready factory/<8 hex>` with `ready`
+  true; after a draft that parked, draft's reason.
 - **A10** park's render holds research's idea and reason, or draft's reason after a draft that parked, its branch and
-  `--title 'Draft: `; each of its commands is one its tools allow, and its deny list refuses `git push origin
-  factory/x:master` and a forced push.
+  one `gh pr create` with `--draft` and no `Draft: ` title; each of its commands is one its tools allow, and its deny
+  list refuses `git push origin factory/x:master` and a forced push.
 - **A11** The prose: R5's order of the rules and their cross-references, the caps outside them without a number, no
   `ask_user`, each verdict of research and each outcome of fix named.
 
@@ -514,8 +527,8 @@ By hand, on the factory on x500:
 
 - **I1** A task by hand with `idea: claude-code-deny-rules`, the switch off. Shown: each decision and the rule it
   applied, each job's template and cost, the task's total (O1); each decision's rule is one of R5's, and each job the
-  one R5 names after the job before it. A post's path: draft opens a pull request with a `Draft: ` title; the review
-  loop ends by D7 or at a limit (D15); report's comment; the title without `Draft: ` only after D7's stop; the CI's
+  one R5 names after the job before it. A post's path: draft opens a pull request, a GitHub draft; the review loop
+  ends by D7 or at a limit (D15); report's comment; the pull request marked ready only after D7's stop; the CI's
   build passes and its `publish` is skipped (no label); the pull request names no Linear issue; Christian merges it or
   closes it. A `park` or `none` is a result too, and then a task on the next idea follows, until one post has reached
   its report.

@@ -1,5 +1,5 @@
 ---
-description: Writes the post and its fact sheet from research's result, runs the voice pass and the checks, pushes the branch and opens its pull request with a Draft title; or writes nothing and returns park.
+description: Writes the post and its fact sheet from research's result, runs the voice pass and the checks, pushes the branch and opens its pull request as a GitHub draft; or writes nothing and returns park.
 phase: draft
 session: new
 retry: resume
@@ -31,9 +31,9 @@ mr_fields: [branch, mr_title, mr_description]
 ---
 {#- blog-post R2 to R4, D1, D5, D6, D9, D12, D13, D15 to D17: draft. It writes from research's result (D5), straight
     to `_posts/` with the UTC day (D6), marks the idea published (D12), runs the voice pass with the skill's brief, the
-    checks, and opens the pull request with a `Draft: ` title and no label (D9, D10); it never waits for the CI (D1).
-    When the post can't stand on what research left it returns `park`, but never on a branch an earlier attempt pushed
-    (D15). -#}
+    checks, and opens the pull request as a GitHub draft with no label (D9, D10), or makes a continued branch's pull
+    request a draft at once (D9); it never waits for the CI (D1). When the post can't stand on what research left it
+    returns `park`, but never on a branch an earlier attempt pushed (D15). -#}
 {%- set branch = 'factory/' ~ task.short -%}
 {%- set research = finished.research.result -%}
 {%- set replies = messages | selectattr('kind', 'equalto', 'reply') | list -%}
@@ -90,7 +90,8 @@ for is done.
 
 1. The branch is `{{ branch }}`. Run `git fetch origin`. When `origin/{{ branch }}` exists (an earlier attempt of this
    job pushed it), continue it: `git checkout -B {{ branch }} origin/{{ branch }}`, read what it holds first, and find
-   its pull request with `gh pr list --head {{ branch }} --json url,title`. Otherwise start it from the task's ref:
+   its pull request with `gh pr list --head {{ branch }} --json url,title`. When it finds one, make it a draft right
+   after, before you change anything: `gh pr ready {{ branch }} --undo`. Otherwise start it from the task's ref:
    `git checkout -b {{ branch }}`.
 2. Read the rules above in full, the idea's entry in `_blog/IDEAS.md`, the evidence file in full, and one or two posts
    of the same cluster in `_posts/`. Then decide whether the post can stand on what research left: when a fact its
@@ -181,16 +182,16 @@ for is done.
    its word count, what the voice pass changed, and the checks you ran. Then open it with
 
    ```
-   gh pr create --head {{ branch }} --base {{ task.ref }} --title 'Draft: <the title>' --body-file local_state/factory-pr.md
+   gh pr create --head {{ branch }} --base {{ task.ref }} --draft --title '<the title>' --body-file local_state/factory-pr.md
    ```
 
    unless step 1 found its pull request: then keep that one, and make its title and description current with
-   `gh pr edit {{ branch }} --title 'Draft: <the title>' --body-file local_state/factory-pr.md`. The title starts with
-   `Draft: ` whatever the checks showed: only the report removes it. After the prefix comes a plain imperative that
-   names the post ("Add the post on …"). Write the title in single quotes, each `'` in it as `'\''`. Add no label: only
-   the report labels a pull request. Neither the title, the description, the branch nor the commit names a Linear
-   issue (an ID like `GAM-<number>`): a merge closes every issue its pull request names. `mr_title` is the title as
-   the pull request holds it, the `Draft: ` prefix included.
+   `gh pr edit {{ branch }} --title '<the title>' --body-file local_state/factory-pr.md`. The pull request is a GitHub
+   draft whatever the checks showed: only the report marks it ready. The title is a plain imperative that names the
+   post ("Add the post on …"), with nothing before it. Write the title in single quotes, each `'` in it as `'\''`. Add
+   no label: only the report labels a pull request. Neither the title, the description, the branch nor the commit
+   names a Linear issue (an ID like `GAM-<number>`): a merge closes every issue its pull request names. `mr_title` is
+   the title as the pull request holds it.
 9. Return the result: `park` empty, `branch` (`{{ branch }}`), `head` (`git rev-parse HEAD` after the push), `post` (its
    path), `mr_url`, `mr_title` and `mr_description` as the pull request holds them, `checks`, `words` (voice_stats'
    count), `voice`, and `linkedin`: two or three sentences to share the post with on LinkedIn, a draft for Christian
