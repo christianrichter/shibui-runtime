@@ -479,8 +479,9 @@ directory's `playbooks/` (R1), each with its own spec.
     patched again. fix simplifies it (sorts it `fix`, removes or narrows the mechanism while the spec stays met, and
     says in `evidence` what it removed and which earlier finding it concerns), or sorts it `ask`, naming the simpler
     alternative in `evidence` and in `questions`; a `test` finding whose surviving mutation changes behaviour only for
-    an input that can't occur is `leave` instead (D53). `docs`, `precision` and `wording` findings are outside the
-    rule: D36 ends a prose round, and a contradiction is still fixed.
+    an input that can't occur is `leave` instead (D53), and so is a `test` finding about how closely a test checks a
+    text (D59). `docs`, `precision` and `wording` findings are outside the rule: D36 ends a prose round, and a
+    contradiction is still fixed.
   - No new disposition or outcome: `ask` already makes the router ask Christian (R18), before review's limit.
 - **D41** review looks for over-building, and fix removes it (Christian, Nov 11 2026: review checks for over-building
   and stops asking for hardening the spec doesn't require, and a test gap in code the spec doesn't require becomes
@@ -654,8 +655,8 @@ directory's `playbooks/` (R1), each with its own spec.
     behaviour the task's spec, a requirement or acceptance item of the repo's specs, or the MR's own change states
     stays `fix`, with the test that kills it, even when its input can't occur: a behaviour a spec states keeps its
     test.
-  - fix's schema describes `leave`'s `evidence` as "the follow-up, or what excludes the input". No disposition or
-    outcome is added, and review's step 4 (D37, D41) doesn't change.
+  - fix's schema described `leave`'s `evidence` as "the follow-up, or what excludes the input" (D59 extended it). No
+    disposition or outcome is added, and review's step 4 (D37, D41) doesn't change.
 - **D54** Every MR software-change opens is the forge's own draft from its creation until the `report` job marks it
   ready (Christian, Nov 22 and Nov 23 2026); merging before that is Christian's own step: he marks the MR ready
   himself. An MR was merged while a fix round's question was still open, and a `Draft: ` title is no draft on GitHub;
@@ -758,6 +759,31 @@ directory's `playbooks/` (R1), each with its own spec.
     the spec leaves open, and its `summary` names each of those choices, so Christian sees them when he approves the
     plan.
   - Prose only: shape's step 2 and plan's steps 2 and 3. No code reads a spec's sections.
+- **D59** Under D40's rule, a `test` finding about how closely a test checks a text is `leave`, not `ask`, and isn't
+  patched again (Christian, Nov 25 2026, GAM-371): a mutation that changes only a text survives the tests, or a test
+  fails on a change to a text that keeps its meaning, such as a rewording or a reflow. Most of the questions D40 sent
+  to Christian were of this kind: in task bf576e13, rounds 2 to 5, about $8, the router frame's stint sentence; in
+  4831f74f the orchestrator's start log line; in 35782b1b the conf directory's default path and the `useradd` line's
+  home; in 2ae21f41 the order of two commands in a prompt's step. Round 1 added a test, the next review found it too
+  loose or too strict, and each fix turned it the other way; each time Christian picked the simplest option: keep the
+  test, leave the gap, or go back to the plainest check. The questions where he asked for more work were about code
+  (tasks 9a8e93a3, 2ca6df4f, e16894d0, d093cf2a), and they stay as D40 has them.
+  - A text is the wording of a prompt, a doc, a comment, a log line or a message, and the order of its parts; or a
+    path or a name that a file states, such as a Dockerfile's `COPY` target, a default directory or a user's home. A
+    number (a limit, a timeout, a count), a condition, and a command or call that changes what the code does beyond a
+    text are not texts: a finding on one of them follows D40 as before, simplified or sorted `ask`. So a command that
+    writes a version (task af9d572b) stays asked, and so does a test tied to the order of the Dockerfile's `RUN`
+    commands (task 819f4c37); only that question's finding about copying the `echo` messages word for word is about a
+    text.
+  - `evidence` names the earlier round's test that already covers the text, and the follow-up. When no test covers
+    it, the finding is still `leave`, and `evidence` says so and names the follow-up: unlike D53, there is no fallback
+    to simplifying or asking.
+  - The sentences stand in fix's "The previous round", in a paragraph of their own after D53's and inside the same
+    condition, so they render exactly when D40's rule does. fix's schema describes `leave`'s `evidence` as "the
+    follow-up, what excludes the input, or the test that already covers the text". No disposition, outcome or field
+    is added: a `leave` alone still doesn't keep the loop going, and the next review gets it under "Not findings".
+  - What stays: outside D40's rule, a surviving mutation on a text that a spec states stays `fix`, with the test that
+    kills it (D22, D37); review's step 4 still runs its mutations, on texts too, and its "Not findings" don't change.
 
 ## Requirements
 
@@ -993,7 +1019,8 @@ matter's (D46).
     whose decisions "Not findings" covers too;
   - fix: its review (R16), named by its ID, or, without one, the router's notes; with a review, the schema's four
     dispositions as the four sorts, in their order (D22); after the sorts, when the previous round sorted findings
-    `fix`, those findings with their files and kinds (D40); the outcomes, named in the schema's order (R16, D36);
+    `fix`, those findings with their files and kinds, and the rule, with D59's `leave` for a finding on how a test
+    checks a text (D40, D59); the outcomes, named in the schema's order (R16, D36);
   - report, rendered from `jobs`: per review round the counts of the five kinds (0 `precision` for a result without
     it, D36), and, after the counts, its `suppressed` entries, each with its file, summary and match (D52), and what
     its fix sorted; the commits (from finished jobs only; a failed job is listed with its reason); each job's cost and
@@ -1096,7 +1123,8 @@ Offline, in CI:
     findings and after one whose findings were all suppressed (`counts` all 0); the review otherwise, also after a
     failed fix, after a failed implement and after a `clean` review whose own step found a test gap (D36); the previous
     round's fixed findings, with their kinds, in a second round and not its rejected or left ones, a third round listing
-    only the second's, and none in a first round or without a review (D40);
+    only the second's, and none in a first round or without a review (D40); in a second round D59's rule, its kinds of
+    text, the rewording case and `leave`, and none of it in a first round or without a review (D59);
   - every template renders with failed jobs among `jobs`; implement without the plan's session gets the plan; shape's
     conversation new and its newest message resumed; the resumed plan's newest reply or approval, a failed
     predecessor's ID and reason, and after the steps the spec and the newest finished plan, or the spec alone (D18);

@@ -1650,6 +1650,21 @@ def test_a_second_fix_round_shows_the_previous_rounds_fixes(books: dict[str, Pla
         assert previous_round(cases[f'software-change/{name}']) == [], name
 
 
+@pytest.mark.parametrize('repo', ['alpha', 'beta'])
+def test_a_second_fix_round_leaves_a_finding_on_how_a_test_checks_a_text(books: dict[str, Playbook], repo: str) -> None:
+    """D59, A4: the rule stands in a paragraph of the second round's "The previous round", and in no fix prompt
+    without a previous round."""
+    cases = prompt_cases(books, repo)
+    previous = cases['software-change/fix-second-round'].split('## The previous round', 1)[1].split('\n## ', 1)[0]
+    rule = [flat(p) for p in previous.split('\n\n') if 'reflow' in p]
+    assert len(rule) == 1, rule
+    for fact in ('a log line', 'a path', 'rewording', '`leave`, not `ask`'):
+        assert fact in rule[0], fact
+    for name in ('fix-review-new', 'fix-review-resumed', 'fix-no-review-new', 'fix-no-review-resumed'):
+        prompt = cases[f'software-change/{name}']
+        assert ('rewording' in prompt, 'reflow' in prompt) == (False, False), name
+
+
 def test_the_previous_round_is_the_newest_fix_with_a_review_that_fixed_something(books: dict[str, Playbook]) -> None:
     """D40."""
     history = sc(books)
