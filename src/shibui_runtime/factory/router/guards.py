@@ -180,7 +180,7 @@ def check_approval(
             said = 'has not approved it' if answer is None else 'rejected it'
             return Verdict(
                 'approval',
-                f'{rule.before} needs the approval of the newest {rule.after} job, {short(newest.id)}: Christian {said}',
+                f'{rule.before} needs the approval of the newest {rule.after} job, {short(newest.id)}: the user {said}',
                 rule.after,
             )
     return OK

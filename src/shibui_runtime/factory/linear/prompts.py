@@ -169,7 +169,7 @@ def is_stop(prompt: LinearPromptRow) -> bool:
 
 def note_type(session: LinearSessionRow | None, task: TaskView | None) -> ActivityType:
     """The spec's note: a persistent `thought` while the session's task runs; an `elicitation` while it waits, or the
-    session waits for a repo, which keeps the session waiting for Christian; a `response` otherwise, which closes it."""
+    session waits for a repo, which keeps the session waiting for the owner; a `response` otherwise, which closes it."""
     if task is not None and task.state == 'running':
         return 'thought'
     if (task is not None and task.state == 'waiting') or (session is not None and session.waits_for_repo):

@@ -15,5 +15,5 @@ router_fields: [ok]
 ---
 {%- set count = finished.count.result -%}
 An earlier job counted {{ count.files }} files directly in `docs/specs/` of this repo: {{ count.names | join(', ') }}.
-Christian approved that count. List `docs/specs/` once more (`ls -p docs/specs/` or the Glob tool, not its
+The user approved that count. List `docs/specs/` once more (`ls -p docs/specs/` or the Glob tool, not its
 subdirectories) and return `ok` true if the count and the names match, false otherwise.

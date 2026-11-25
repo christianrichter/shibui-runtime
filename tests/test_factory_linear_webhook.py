@@ -1,6 +1,6 @@
 """The Linear adapter's configuration and endpoint (docs/specs/linear.md A1: R1, R3 to R6, and R18b's hand-off of a
-repeated `prompted` delivery, D22), against Christian's three redacted payloads: a mention's `created` and a held
-reply's `prompted` (Nov 8 2026) and the spike's stop (Nov 5 2026), with Christian's, his organization's, the app
+repeated `prompted` delivery, D22), against the three redacted payloads: a mention's `created` and a held
+reply's `prompted` (Nov 8 2026) and the spike's stop (Nov 5 2026), with the owner's, their organization's, the app
 user's and the OAuth client's IDs replaced by the fakes of `tests/factory_linear.py`."""
 
 from __future__ import annotations
@@ -118,7 +118,7 @@ def test_a_bad_port_or_interval_exits_and_names_it(name: str, value: str) -> Non
     assert value not in str(stopped.value.code)
 
 
-# --- the fixtures: Christian's payloads ---
+# --- the fixtures: the redacted payloads ---
 
 
 def at(payload: dict[str, Any], path: str) -> Any:
@@ -155,7 +155,7 @@ def test_the_fixtures_hold_r6s_fields_at_t16s_paths(name: str) -> None:
 
 @pytest.mark.parametrize('name', FIXTURES)
 def test_the_fixtures_ids_are_the_fakes(name: str) -> None:
-    """Christian's user ID, the organization, the app user and the OAuth client are fakes wherever they stood;
+    """The owner's user ID, the organization, the app user and the OAuth client are fakes wherever they stood;
     nothing but the fakes stands in their place."""
     payload = load_payload(name)
     owner_paths = [
@@ -178,7 +178,7 @@ def test_the_fixtures_ids_are_the_fakes(name: str) -> None:
 
 
 def test_what_the_fixtures_show() -> None:
-    """Christian's notes on the payloads (Nov 8 2026)."""
+    """Notes on the payloads (Nov 8 2026)."""
     mention, held, stop = (load_payload(name) for name in FIXTURES)
     assert mention['action'] == 'created'
     assert at(mention, 'agentActivity.content.body').startswith('@factory ')

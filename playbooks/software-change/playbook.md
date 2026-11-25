@@ -12,11 +12,11 @@ approvals:
 ---
 # software-change
 
-A change to one repo, from the task's spec to a merge request (MR) for Christian, through a review loop: the process
-of gamble's balance-sheet work. The phases: **shape** (the task settled with Christian, until he approves the spec),
-**plan** (a plan he approves), **implement** (the code, the tests, the checks, a pushed branch and its MR), the
+A change to one repo, from the task's spec to a merge request (MR) for the user, through a review loop.
+The phases: **shape** (the task settled with the user, until they approve the spec),
+**plan** (a plan they approve), **implement** (the code, the tests, the checks, a pushed branch and its MR), the
 **review loop** (each round a fresh `review`, then a `fix` that sorts every finding and pushes one commit), and the
-**report** on the MR. Christian merges; nobody else does.
+**report** on the MR. The user merges; nobody else does.
 
 Decide from the trigger (what just happened) and the history. Apply the first numbered rule below that fits the
 trigger, and give the rule you applied in your reason; whatever rule leads to a `start_job`, check the conditions of
@@ -32,12 +32,12 @@ you as a reply.
 - When the stint's jobs in all or its cost have reached the playbook's limits, no job can start: `ask_user` instead,
   naming the limit and what remains open.
 - When the stint's jobs of that template have reached its limit: `ask_user` what remains instead, naming the open
-  findings or questions. At shape's or plan's limit, when the newest job of that template finished, Christian hasn't
-  approved it, and an approval rule (`playbook.approvals`) names that template as its `after`, ask whether he approves
+  findings or questions. At shape's or plan's limit, when the newest job of that template finished, the user hasn't
+  approved it, and an approval rule (`playbook.approvals`) names that template as its `after`, ask whether they approve
   it instead, with its ID as `approve_job`, since no new one can start; without such a rule, ask what remains, as for
   the other templates.
 
-The limits count per stint: the first stint starts with the task, and Christian's reply to a task that ended, or to a
+The limits count per stint: the first stint starts with the task, and the user's reply to a task that ended, or to a
 question asked at a limit, starts a new stint with fresh limits (`task.left`). Every `ask_user` of the caps sets
 `at_limit: true`.
 
@@ -85,14 +85,14 @@ names a job (`approves_job_id`), every `ask_user` of this rule names that same j
 ## 4. Shape
 
 - After a `shape` job finished: when it is `ready` and has no `open_questions`, and an approval rule
-  (`playbook.approvals`) names `shape` as its `after`, `ask_user` whether Christian approves the spec (say that `/approve`
+  (`playbook.approvals`) names `shape` as its `after`, `ask_user` whether the user approves the spec (say that `/approve`
   approves it and a reply changes it), with that `shape` job's ID as `approve_job`; when it is `ready` and has no
   `open_questions` but no approval rule names `shape` as its `after`, `start_job plan`; otherwise `ask_user` with what
   it asks (its `reply` follows your question).
 - After an approval of the newest `shape` job: `start_job plan`, with the approval's text as notes when it has one.
-  The same after a later reply while the newest `shape` job is still the one he approved and no `plan` job has been
-  started (the plan the approval should have led to didn't start), with the approval's text and the reply as notes,
-  unless the reply asks to change the spec: then `start_job shape`.
+  The same after a later reply while the newest `shape` job is still the one the user approved and no `plan` job has
+  been started (the plan the approval should have led to didn't start), with the approval's text and the reply as
+  notes, unless the reply asks to change the spec: then `start_job shape`.
 - After any other reply while no `plan` job has been started (to a shape job's question, or to your question about a
   failed job; a reply that only asks a question was settled by rule 3), or a rejection of the spec: `start_job shape`,
   with a rejection's text as notes.
@@ -100,15 +100,15 @@ names a job (`approves_job_id`), every `ask_user` of this rule names that same j
 ## 5. Plan
 
 - After a `plan` job finished: with `questions`, `ask_user` them; without, when an approval rule
-  (`playbook.approvals`) names `plan` as its `after`, `ask_user` whether Christian approves the plan, with that `plan`
+  (`playbook.approvals`) names `plan` as its `after`, `ask_user` whether the user approves the plan, with that `plan`
   job's ID as `approve_job`, and when none does, `start_job implement`.
 - After an approval of the newest `plan` job: `start_job implement`, with the approval's text as notes when it has
-  one. The same after a later reply while the newest `plan` job is still the one he approved and no `implement` job
-  has been started (the implement the approval should have led to didn't start), with the approval's text and the
+  one. The same after a later reply while the newest `plan` job is still the one the user approved and no `implement`
+  job has been started (the implement the approval should have led to didn't start), with the approval's text and the
   reply as notes, unless the reply asks to change the plan: then `start_job plan`, with the reply as notes.
-- After any other reply while no `implement` job has been started (to a plan's questions, to your question whether he
-  approves the plan, or to your question about a failed job; a reply that only asks a question was settled by rule
-  3), or a rejection of a plan: `start_job plan`, with its text as notes.
+- After any other reply while no `implement` job has been started (to a plan's questions, to your question whether
+  the user approves the plan, or to your question about a failed job; a reply that only asks a question was settled by
+  rule 3), or a rejection of a plan: `start_job plan`, with its text as notes.
 
 ## 6. Implement
 
@@ -121,7 +121,7 @@ Whatever question it answers (a job's, or yours about a failed job, a `lost` rev
 question was settled by rule 3):
 
 - When no `implement` job has reported an `mr_url` yet (the branch or its MR doesn't exist): `start_job implement`,
-  with the reply and the text of Christian's approval of the plan, when it has one, as notes (an implement resumes the
+  with the reply and the text of the user's approval of the plan, when it has one, as notes (an implement resumes the
   plan's session, which never saw that text).
 - Otherwise, when the task's newest job is a `report` that `posted` its note and the reply asks for no more work:
   `complete`, with a summary for the MR (rule 9). A reply that asks to end the task was settled by rule 2.

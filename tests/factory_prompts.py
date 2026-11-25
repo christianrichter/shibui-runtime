@@ -364,7 +364,7 @@ def blog_post_cases(books: dict[str, Playbook], *, attached: bool = False, **tas
 
 def router_prompt(books: dict[str, Playbook], repo: str = 'runtime') -> str:
     """The router's prompt as sent (orchestrator R25, R31) for a software-change task in its second stint (orchestrator
-    R41): review's limit reached in the first, the router's question asked at it (`at_limit`), and Christian's reply,
+    R41): review's limit reached in the first, the router's question asked at it (`at_limit`), and the user's reply,
     which started the stint and is the trigger."""
     s = Story(books['software-change'], repo)
     s.add('shape')

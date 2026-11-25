@@ -52,7 +52,7 @@ mr_fields: [branch, mr_title, mr_description]
 {%- set draft = update -%}
 {%- set view, api = 'glab mr view ' ~ branch, 'glab api' -%}
 {%- endif -%}
-Christian approved the plan{{ '' if resumed else ' below' }}. Implement it now, alone, in the repo `{{ task.repo }}`.
+The user approved the plan{{ '' if resumed else ' below' }}. Implement it now, alone, in the repo `{{ task.repo }}`.
 This checkout is the job's own fresh clone, in a container, detached at `{{ task.ref }}`. The repo's CLAUDE.md holds
 its commands, its conventions and its checks.
 {%- if github %}
@@ -107,11 +107,11 @@ Work through every step; don't end your turn before the last one.
    the checks you ran. `mr_title` is the title as the MR holds it (on GitLab with its `Draft: ` prefix).
    {% if task.linear_issue -%}
    The title and the description name no Linear issue but `{{ task.linear_issue }}`, and the branch and the commits
-   name none (an ID like `GAM-<number>`): a merge closes every issue its MR names. The description ends with the
-   line `Closes {{ task.linear_issue }}`, so that Christian's merge closes it.
+   name none (a Linear issue ID: the team's key, a dash and a number): a merge closes every issue its MR names. The
+   description ends with the line `Closes {{ task.linear_issue }}`, so that the user's merge closes it.
    {%- else -%}
-   Neither the title, the description, the branch nor a commit names a Linear issue (an ID like `GAM-<number>`): a
-   merge would close every issue its MR names.
+   Neither the title, the description, the branch nor a commit names a Linear issue (a Linear issue ID: the team's
+   key, a dash and a number): a merge would close every issue its MR names.
    {%- endif %} Read the MR with `{{ view }}`, and change its title and description with `{{ update }}`; never
    `{{ api }}` on the MR: the job's deny list refuses it.
 6. Stop and ask in `questions` at a decision outside the spec, a check you can't fix, or a budget that runs out. With a

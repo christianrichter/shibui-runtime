@@ -1,7 +1,7 @@
 {
   "$defs": {
     "Approval": {
-      "description": "Christian approves or rejects what the task waits for (the plan, while plans are approved by hand).",
+      "description": "The user approves or rejects what the task waits for (the plan, while plans are approved by hand).",
       "properties": {
         "approved": {
           "title": "Approved",
@@ -180,7 +180,7 @@
       "type": "object"
     },
     "UserMessage": {
-      "description": "The API has stored a message from Christian (a reply, an answer to a question).",
+      "description": "The API has stored a message from the user (a reply, an answer to a question).",
       "properties": {
         "command_id": {
           "description": "Unique per command; a command seen twice is ignored.",

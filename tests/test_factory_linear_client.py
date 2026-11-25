@@ -397,9 +397,9 @@ async def test_the_fake_refuses_an_id_that_is_not_v4(fake: FakeLinear, client: L
     assert fake.comments == {}
 
 
-# --- R22, R23, R35: the reads, as Christian checked them live ---
+# --- R22, R23, R35: the reads, as checked live ---
 
-# The queries' texts, word for word as Christian checked them live, but for each query's name
+# The queries' texts, word for word as checked live, but for each query's name
 T15A = """
 query PromptActivities($after: DateTimeOrDuration!, $cursor: String) {
   agentActivities(first: 50, after: $cursor, filter: {type: {eq: "prompt"}, createdAt: {gte: $after}}, orderBy: createdAt) {
@@ -429,7 +429,7 @@ def sent_query(fake: FakeLinear, operation: str) -> str:
 
 
 async def test_the_reads_send_t15s_queries(fake: FakeLinear, client: LinearClient) -> None:
-    """R35: each read sends Christian's query, with its name and nothing else changed."""
+    """R35: each read sends the query checked live, with its name and nothing else changed."""
     fake.answers['PromptActivities'] = prompt_pages([])
     fake.answers['Issue'] = {'issue': issue_node(ISSUE)}
     await client.viewer_id()

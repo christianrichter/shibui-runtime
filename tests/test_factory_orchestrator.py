@@ -704,7 +704,7 @@ async def test_a_rejected_count_is_recounted_and_keeps_confirm_refused(world: Wo
     assert rows[-2].verdict.startswith(
         f'approval: confirm needs the approval of the newest count job, {str(count.id)[:8]}'
     )
-    assert rows[-2].verdict.endswith('Christian rejected it')
+    assert rows[-2].verdict.endswith('the user rejected it')
     assert rows[-1].verdict == 'ok'
     recount = (await world.jobs(task_id))[-1]
     assert (recount.template, recount.id != count.id) == ('count', True)
@@ -726,7 +726,7 @@ async def test_a_lost_newest_count_counts_for_nothing(world: World) -> None:
     """A9: the count is approved, and a newer count, lost on both attempts, leaves `confirm` refused: the approval of
     the older count doesn't carry over (R33.4: the newest count job must have finished)."""
     task_id, count = await counted(world)
-    world.router.decide(begin('count'))  # the router counts again, though Christian approved the count
+    world.router.decide(begin('count'))  # the router counts again, though the user approved the count
     approval_id, _ = await answer(world, task_id, text='Yes, but count again.')
     approval = await message(world, approval_id)
     assert (approval.approved, approval.approves_job_id) == (True, count.id)
@@ -822,7 +822,7 @@ async def test_a_replys_decision_starts_a_plan_that_resumes_the_newest_plan(worl
     spec = c.ClaudeJob.model_validate(replan.spec)
     assert (replan.template, replan.resumes_job_id, replan.session_id) == ('plan', plan.id, plan.session_id)
     assert spec.session == c.SessionSpec(mode='resume', source_session_id=plan.session_id)
-    assert (spec.prompt or '').startswith('Christian answered:\n\nSplit step 2.\n')
+    assert (spec.prompt or '').startswith('The user answered:\n\nSplit step 2.\n')
 
 
 async def test_a_rejections_decision_starts_a_plan_that_resumes_the_rejected_plan(world: World) -> None:
@@ -835,7 +835,7 @@ async def test_a_rejections_decision_starts_a_plan_that_resumes_the_rejected_pla
     spec = c.ClaudeJob.model_validate(replan.spec)
     assert (replan.template, replan.resumes_job_id, replan.session_id) == ('plan', plan.id, plan.session_id)
     assert spec.session == c.SessionSpec(mode='resume', source_session_id=plan.session_id)
-    assert (spec.prompt or '').startswith('Christian answered:\n\nsmaller steps\n')
+    assert (spec.prompt or '').startswith('The user answered:\n\nsmaller steps\n')
 
 
 async def approve_after_the_answer(world: World, task_id: UUID, plan: JobRow) -> None:
@@ -1221,7 +1221,7 @@ async def test_a_late_result_sets_the_spec_when_no_newer_job_gave_one(world: Wor
     task = await world.task(task_id)
     assert (task.spec, task.state) == ('the late spec', 'waiting')
     assert len(world.router.calls()) == calls
-    # Christian approves that shape, and the plan reads its spec
+    # The user approves that shape, and the plan reads its spec
     world.router.decide(ask('Do you approve the spec?', lost.id))
     await world.reply(task_id, 'The late shape is fine.')
     world.router.decide(begin('plan'))

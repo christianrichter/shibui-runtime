@@ -543,7 +543,7 @@ FACTORY_ENV = {name: DOTENV[name] for name in k8s_secrets.FACTORY_ENV_KEYS}
 FILES = {'docker': '.env.docker', 'x500': '.env.x500', 'linear': '.env.linear', 'factory': 'docker/.env'}
 SECRET_NAMES = ('factory-env-docker', 'factory-env-docker-file', 'factory-env-linear', 'factory-env')
 APPLY = ['-n', 'factory', 'apply', '--server-side', '--field-manager=factory-k8s-secrets', '-f', '-']
-# D31: a run's last line, as Christian's decision gives it
+# D31: a run's last line, as the decision gives it
 RESTART_LINE = (
     'restart what reads the Secrets: kubectl --context {context} -n factory rollout restart deployment/api '
     'statefulset/orchestrator statefulset/linear statefulset/starter; after a new FACTORY_RABBITMQ_PASSWORD or '
