@@ -512,14 +512,6 @@ async def test_a_command_for_a_task_without_a_row(world: World) -> None:
     assert log == ['commit', 'ack', 'commit']  # R30, R38: the decisions due read after the ack
 
 
-AT_LIMIT = {
-    'action': 'ask_user',
-    'reason': 'rule 7: the cost limit',
-    'question': 'The limit is reached. Go on?',
-    'at_limit': True,
-}
-
-
 @pytest.mark.parametrize('end', ['done', 'failed'])
 async def test_a_reply_to_an_ended_task_starts_a_stint(world: World, end: str) -> None:
     """A14 (R8, R18, R31, R41, D32): a reply to a `done` or `failed` task at `question`'s limits."""
@@ -556,53 +548,43 @@ async def test_a_reply_to_an_ended_task_starts_a_stint(world: World, end: str) -
     assert (task.state, task.cost_usd) == ('done', pytest.approx(10.0 + 2 * ROUTER + 0.5))
 
 
-async def test_a_reply_to_a_question_asked_at_a_limit_starts_a_stint(world: World) -> None:
-    """A14 (R8, R34, R41): the router's `ask_user` with `at_limit`, and a reply to it."""
+QUESTIONS = {
+    'router': 'Go on?',  # the router's own `ask_user` (R34)
+    'factory': "The router's decisions broke the guards twice: 1. limit: the stint cost $10.00",  # R35's
+}
+
+
+@pytest.mark.parametrize('asker', ['router', 'factory'])
+async def test_a_reply_to_a_waiting_task_starts_a_stint(world: World, asker: str) -> None:
+    """A14 (R8, R35, R41, D32): a reply to a `waiting` task at `question`'s cost limit, whatever question it answers:
+    the router's, or the factory's own after guard 3 refused both of the router's starts."""
     task_id, job = await world.submit('question')
-    world.router.decide(AT_LIMIT)
+    first = [ask(QUESTIONS['router'])] if asker == 'router' else [begin('answer'), begin('answer')]
+    world.router.decide(*first)
     await world.run_job(job, {'answer': 'a'}, cost=10.0)  # question's $10
+    assert len(world.router.calls()) == len(first)  # every answer queued so far is used
     task = await world.task(task_id)
     question = (await world.messages(task_id))[-1]
-    assert (task.state, question.kind, question.at_limit) == ('waiting', 'question', True)
+    assert (task.state, question.kind, question.text.startswith(QUESTIONS[asker])) == ('waiting', 'question', True)
     world.router.decide(begin('answer'))
-    await world.reply(task_id, 'Go on.')
+    reply_id, _ = await world.reply(task_id, 'Go on.')
     after = await world.task(task_id)
-    assert (after.stint_started_at is not None, after.stint_base_cost_usd) == (True, task.cost_usd)
+    taken = (await message(world, reply_id)).taken_at
+    assert (after.stint_started_at, after.stint_base_cost_usd) == (taken, task.cost_usd)
     row = (await decisions(world, task_id))[-1]
-    assert (row.action, row.verdict) == ('start_job', 'ok')
+    assert (row.trigger.kind, row.action, row.verdict) == ('reply', 'start_job', 'ok')
     assert (await world.jobs(task_id))[-1].state == 'queued'
 
 
-async def test_an_unflagged_newest_question_starts_no_stint(world: World) -> None:
-    """A14 (R8, R35, R41, D32): a reply to an unflagged newest question after a flagged one, and R35's question after
-    it."""
-    task_id, job = await world.submit('question')
-    world.router.decide(AT_LIMIT)
-    await world.run_job(job, {'answer': 'a'}, cost=10.0)
-    async with world.store.transaction() as tx:  # a newer question of the factory's own, unflagged (R9)
-        await tx.insert_message(
-            message_row(task_id, world.clock(), kind='question', text='Something else?', source='factory')
-        )
-    world.router.decide(begin('answer'), begin('answer'))
-    await world.reply(task_id, 'Go on.')
-    task = await world.task(task_id)
-    assert (task.stint_started_at, task.stint_base_cost_usd, task.state) == (None, 0.0, 'waiting')
-    rows = await decisions(world, task_id)
-    assert [r.verdict[: len('limit: the stint cost $10.00')] for r in rows[-2:]] == ['limit: the stint cost $10.00'] * 2
-    question = (await world.messages(task_id))[-1]
-    assert question.text.startswith("The router's decisions broke the guards twice: 1. limit: the stint cost $10.00")
-    assert (question.source, question.at_limit) == ('factory', False)
-
-
-async def test_an_approval_starts_no_stint(world: World) -> None:
-    """A14 (R9, R41, D32): an approval of a question asked at a limit."""
+@pytest.mark.parametrize('approved', [True, False])
+async def test_an_approval_or_a_rejection_starts_no_stint(world: World, approved: bool) -> None:
+    """A14 (R9, R41, D32): an approval, and a rejection, of a waiting task's question."""
     task_id, count = await count_finished(world)
-    world.router.decide(AT_LIMIT | {'approve_job': str(count.id)})
+    world.router.decide(ask('Approve?', count.id))
     await world.run_job(count, COUNT)
-    assert (await world.messages(task_id))[-1].at_limit is True
-    world.router.decide(begin('confirm'))
-    _, approval = await answer(world, task_id)
-    assert await world.effect(approval) == 'applied'
+    world.router.decide(begin('confirm') if approved else {'action': 'fail', 'reason': 'the user rejected it'})
+    _, command = await answer(world, task_id, approved=approved)
+    assert await world.effect(command) == 'applied'
     assert (await world.task(task_id)).stint_started_at is None
 
 
@@ -1973,7 +1955,7 @@ async def test_the_question_carries_the_jobs_user_field(world: World) -> None:
     task = await world.task(task_id)
     assert task.question == 'Is that enough?\n\nIt starts workers.'
     question = (await world.messages(task_id))[-1]
-    assert (question.approves_job_id, question.at_limit) == (None, False)  # R34: not asked at a limit
+    assert question.approves_job_id is None  # R34: it asks for no approval
     assert world.task_statuses(task_id)[-1] == ('waiting', task.question)  # A7: its TaskStatus (R22, R34)
 
 

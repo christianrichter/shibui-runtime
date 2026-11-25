@@ -22,7 +22,8 @@ user_field: summary
     session (every later plan, D18) gets the user's newest answer first, a reply, an approval or a rejection, and last
     the spec and the plan it revises, for a session that doesn't hold them: a lost resumed plan's retry runs this prompt
     in a new session (orchestrator R29). The branch (D29) and the tools line stand under "The steps", which both share,
-    and so do D38's pointer (step 2), D39's design and D44's questions (step 3). -#}
+    and so do D38's pointer (step 2), D39's design and D44's questions (step 3), and D58's "Left to the plan" (steps 2
+    and 3). -#}
 {%- set resumed = job.resumed -%}
 {%- if resumed -%}
 {%- set before = jobs | selectattr('template', 'equalto', 'plan') | selectattr('reported_session_id', 'equalto', job.session_id) | list -%}
@@ -67,10 +68,12 @@ pattern.
 2. Write the plan as steps, in the order they are implemented, for the simplest design that meets the spec (the
    workspace file's rule *Build the least that meets the spec*). Each step names what it does (`what`), the files it
    creates or changes (`files`), the tests that cover it (`tests`), and its proof (`proof`: the command or the check
-   that shows it works). No step may need a decision the spec leaves open.
+   that shows it works). No step may need a decision the spec leaves open, except the items under its **Left to the
+   plan**, which you decide.
 3. Write `summary`: the plan for the user to approve, in prose. It opens with the design: the simplest design that
    meets the spec; the more elaborate alternatives it rejects, each with a reason; and a rough size (the files
-   touched, the lines added and removed, roughly). Then the steps in a few lines each, what it doesn't do, the risks.
+   touched, the lines added and removed, roughly). Then the steps in a few lines each, the choice you made for each
+   item under the spec's **Left to the plan**, what it doesn't do, the risks.
    It ends with your questions written out in full, each as it stands in `questions`, or says that there are none;
    never a pointer to them elsewhere ("listed below", "see `questions`").
 4. List in `questions` what you need answered before the implementation; leave it empty when nothing is open.

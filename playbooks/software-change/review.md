@@ -36,7 +36,9 @@ router_fields: [counts, extraction, head]
     taken and before the sort, skipped when they are lost. D41: code no spec requires (step 4's rule), the over-building
     step (5), skipped when the findings are lost, and the hardening item of "Not findings". D50: the narrow deny
     patterns. D51: after the spec, the newest finished plan when an approval names it, its newest approval's text and
-    every reply after that, oldest first. -#}
+    every reply after that, oldest first; D56: each such reply after the factory's question it answers, the newest
+    `question` message since the user's previous message, when there is one. D55: in "Not findings", after the `reject`
+    and `leave` items, what earlier finished fixes with a review sorted `fix`, with their commits. -#}
 {%- set named = jobs | selectattr('template', 'equalto', 'fix') | selectattr('state', 'equalto', 'finished')
     | map(attribute='result') | map(attribute='review') | select | list -%}
 {%- set ns = namespace(base=none) -%}
@@ -122,6 +124,11 @@ through every step below; don't end your turn before step 7.
 - `{{ d.file }}`: {{ d.finding }} ({{ 'rejected in an earlier round, with this evidence: ' ~ d.evidence if d.disposition == 'reject' else 'left as a follow-up in an earlier round' }})
 {%- endfor %}
 {%- endfor %}
+{%- for f in jobs if f.template == 'fix' and f.state == 'finished' and f.result.review %}
+{%- for d in f.result.dispositions if d.disposition == 'fix' %}
+- `{{ d.file }}`, {{ d.kind }}: {{ d.finding }} (fixed in an earlier round{{ ', commit ' ~ f.result.commit if f.result.commit }}). Undoing that change, by putting back what it removed, removing what it added or reversing it, is no finding without a case the change gets wrong: a failing test, or a command and its output. A finding about how the change was made still is one: a simpler design, a missing test, a case the change gets wrong.
+{%- endfor %}
+{%- endfor %}
 {%- for r in jobs if r.template == 'review' and r.state == 'finished' %}
 {%- for s in r.result.suppressed %}
 - `{{ s.file }}`: {{ s.summary }} (suppressed in an earlier round: {{ s.matches }})
@@ -142,14 +149,24 @@ The user's approval:
 
 {{ approval.message.text }}
 {%- endif %}
-{%- set after = namespace(approval=false) %}
+{%- set after = namespace(approval=false, question=none) %}
 {%- for m in messages %}
 {%- if after.approval and m.kind == 'reply' %}
+{%- if after.question %}
+
+The factory's question after it:
+
+{{ after.question.text }}
+
+The user's reply to that question:
+{%- else %}
 
 The user's reply after it:
+{%- endif %}
 
 {{ m.text }}
 {%- endif %}
 {%- if m is sameas approval.message %}{% set after.approval = true %}{% endif %}
+{%- set after.question = m if m.kind == 'question' else none %}
 {%- endfor %}
 {%- endif %}

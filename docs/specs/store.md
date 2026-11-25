@@ -53,9 +53,10 @@ express.
   database stay `factory` (Christian, Nov 9 2026: tokens, users and passwords instead of networks; the variable proposed
   with this spec).
 - **D10** Migration `0006` records a task's stint ([orchestrator](orchestrator.md) R41, D32): one start and one cost
-  base per task, read where the limits are counted, and a flag on a question the router asked at a limit (Christian,
-  Nov 13 2026). No table of stints, and no stint on a job: a stint's jobs are those created since its start, and its
-  cost the task's less its base, so the task's cost stays the one total that every client shows.
+  base per task, read where the limits are counted, and a flag on a question the router asked at a limit, which
+  migration 0011 drops (R32) (Christian, Nov 13 2026). No table of stints, and no stint on a job: a stint's jobs are
+  those created since its start, and its cost the task's less its base, so the task's cost stays the one total that
+  every client shows.
 - **D11** The store and the Linear adapter's record each keep an in-memory backend beside the Postgres one, both built
   on one Postgres base and one memory base (`database.py`), and the memory backends behave like Postgres wherever a
   caller can tell the difference (R25 to R27) (Christian, Nov 15 2026: about 360 tests run offline on them, and they
@@ -113,8 +114,7 @@ M2's first migration creates them. Each holds at least:
 - **R8** `messages`: its ID (the `user_message_id` of a command), its task, its kind (`prompt`, the task's first;
   `reply`; `approval`; `cancel`; `question`, which the factory asked), its text, whether an approval approves, where it
   came from (the command's `source`, or `factory` for a question), the job it started, whether the orchestrator
-  refused its command ([orchestrator](orchestrator.md) R6a), and when it was written; from 0006 whether a question was
-  asked at a limit (R24).
+  refused its command ([orchestrator](orchestrator.md) R6a), and when it was written.
 - **R9** `received`: every command and result message the orchestrator took, keyed by its ID (`command_id` or
   `message_id`): the queue, the type, the task, job and attempt it names, its body (JSON), its effect, and when it
   arrived. The effect is `applied`, or why it changed nothing: `stale_attempt` (contracts R14), `after_end`,
@@ -199,10 +199,10 @@ M2's first migration creates them. Each holds at least:
 
 - **R24** (D10) `0006_stints.sql` adds `tasks.stint_started_at` (a time, empty for the first stint, which counts from
   the task's start), `tasks.stint_base_cost_usd` (double precision, not null, default 0: the task's cost when its stint
-  started) and `messages.at_limit` (boolean, not null, default false: a question the router asked at a limit,
-  [orchestrator](orchestrator.md) R34). It changes no row: every task is in its first stint with base 0, and every
-  question is unflagged. The orchestrator writes them ([orchestrator](orchestrator.md) R8, R34, R41); the API's views
-  and the clients leave them out.
+  started) and `messages.at_limit` (boolean, not null, default false: a question the router asked at a limit, until
+  0011 drops it, R32). It changes no row: every task is in its first stint with base 0, and every question is
+  unflagged. The orchestrator writes the stint's two ([orchestrator](orchestrator.md) R8, R41); the API's views and the
+  clients leave them out.
 
 ### The backends (D11)
 
@@ -278,6 +278,19 @@ M2's first migration creates them. Each holds at least:
 - **R31** `0010_inputs.sql` creates `inputs`, the files attached to a task; its content's one home is
   [inputs](inputs.md) R8.
 
+### Migration 0011: a question's limit flag dropped
+
+- **R32** `0011_no_limit_flag.sql` drops `messages.at_limit`, in one statement: every reply starts a new stint
+  ([orchestrator](orchestrator.md) R8, R41; [playbooks](playbooks.md) D57), and nothing reads or writes the flag.
+  Postgres drops a column in its catalog only: no row is rewritten, and its lock lasts a moment. Accepted (Christian,
+  Nov 25 2026), as R28's window for 0007 and R29's for 0008: until the pods of the image before it have stopped, a new
+  `api` or `linear` pod may apply 0011 under them. Every message is inserted with all of `MessageRow`'s columns
+  (`postgres.py`'s `insert_message`, `row.model_dump()`), so an `orchestrator` pod of the old image fails on the
+  dropped column for every question it asks in that window, and an `api` pod of the old image answers 500 to every
+  message it writes: a new task's prompt, a reply, an approval and a cancel, which the Linear adapter retries
+  ([linear](linear.md) R8, R10). No other task runs while the task that brings this change runs, and none during its
+  deploy: Christian merges after that task has ended.
+
 ## Not in scope
 
 - Pruning old tasks; scheduled backups: by hand for now ([k8s](k8s.md) D4, R16), gamble-infra's later.
@@ -317,8 +330,8 @@ against Postgres in CI; the others on the migrations' texts, the manifests and t
 - **A8** (M5) R23, in the manifests: the pods that take `FACTORY_POSTGRES_PASSWORD` from `factory-env`, and no others
   ([k8s](k8s.md) A6).
 - **A9** Migration 0006's text (R24): its three columns, with their types and defaults, and no statement that changes
-  a row. In A3's suite, a task's stint start and base and a question's `at_limit` written and read back, empty, 0 and
-  false without them, so I2 covers them in `postgres.py` too, and 0006 runs there.
+  a row. In A3's suite, a task's stint start and base written and read back, empty and 0 without them, so I2 covers
+  them in `postgres.py` too, and 0006 runs there.
 - **A10** Migration 0007's text (R28): its one statement, the drop of R28's column, and no statement that changes a
   row; the record's rows hold the columns 0005 creates less that one; 0007 runs in I2's suites.
 - **A11** Migration 0008's text (R29): the four rewrites of a trigger's kind and the three drops, and nothing else; the
@@ -329,6 +342,8 @@ against Postgres in CI; the others on the migrations' texts, the manifests and t
   migrations create and add, less those they drop (A11's check); 0009 runs in I2's suites.
 - **A13** Migration 0010's text (R31) and the store's inputs, in A3's suite and so on Postgres too: [inputs](inputs.md)
   A2.
+- **A14** Migration 0011's text (R32): its one statement, the drop of `messages.at_limit`; the rows hold the columns the
+  migrations create and add, less those they drop (A11's check); 0011 runs in I2's suites.
 
 Integration runs:
 

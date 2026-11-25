@@ -381,10 +381,9 @@ class Orchestrator:
         task: TaskRow,
         question: str,
         approves: UUID | None = None,
-        at_limit: bool = False,
     ) -> tuple[TaskRow, MessageRow]:
-        """The task waits for the user: the question as a message (R9: every question a task waits on), flagged when
-        the router asked it at a limit (R34, R41), and on the task; a decision due is cleared."""
+        """The task waits for the user: the question as a message (R9: every question a task waits on) and on the
+        task; a decision due is cleared."""
         message = MessageRow(
             id=uuid4(),
             task_id=task.id,
@@ -393,7 +392,6 @@ class Orchestrator:
             source='factory',
             created_at=self.now(),
             approves_job_id=approves,
-            at_limit=at_limit,
         )
         await tx.insert_message(message)
         new = await self._set_task(
@@ -515,8 +513,7 @@ class Orchestrator:
         return job
 
     async def _reply(self, tx: Tx, fx: Effects, task: TaskRow, command: c.UserMessage) -> Effect:
-        """R8: a reply is the trigger of a decision, and a new stint's start to a task that ended or waits on a
-        question asked at a limit (R41)."""
+        """R8: a reply is the trigger of a decision, and starts a new stint (R41, D32)."""
         message = await tx.get_message(command.user_message_id)
         if message is None or message.task_id != task.id:
             return 'unknown'
@@ -527,19 +524,9 @@ class Orchestrator:
         now = self.now()
         await tx.update_message(message.id, taken_at=now)  # store R19
         trigger = Trigger(kind='reply', received_id=command.command_id, message_id=message.id)
-        stint: dict[str, Any] = {}
-        if await self._starts_stint(tx, task):
-            stint = {'stint_started_at': now, 'stint_base_cost_usd': task.cost_usd}  # R41, store R24
-        await self._mark_due(tx, fx, task, trigger, **stint)
+        # R41, store R24: the new stint's start and base
+        await self._mark_due(tx, fx, task, trigger, stint_started_at=now, stint_base_cost_usd=task.cost_usd)
         return 'applied'
-
-    @staticmethod
-    async def _starts_stint(tx: Tx, task: TaskRow) -> bool:
-        """R8, R41: a reply to a task that is `done` or `failed`, or whose newest question has `at_limit`."""
-        if task.state in ('done', 'failed'):
-            return True
-        question = newest_question(await tx.messages_of_task(task.id))
-        return question is not None and question.at_limit
 
     async def _approval(self, tx: Tx, fx: Effects, task: TaskRow, command: c.Approval) -> Effect:
         """R9 (D15): an approval or a rejection of a waiting task whose newest question names a job is the trigger of
@@ -942,7 +929,7 @@ class Orchestrator:
             elif decision.action == 'ask_user':
                 jobs = await tx.jobs_of_task(task_id)
                 text, approves = self._question(decision, jobs, task)
-                task, question = await self._ask(tx, fx, task, text, approves, decision.at_limit)  # R34
+                task, question = await self._ask(tx, fx, task, text, approves)  # R34
                 message_id = question.id
             elif decision.action == 'complete':
                 task = await self._end_task(tx, fx, task, 'done')

@@ -163,9 +163,10 @@ M3's decisions:
 - **D32** A playbook's limits count per stint (Christian, Nov 13 2026, GAM-264). Until then they counted over a task's
   whole life, so a task that reached one could run no more, neither after it ended nor at the limit's question.
   The limits stand in for Christian's checkpoint, so a stint starts only from his own message (R8, R41):
-  - a reply to a task that is `done` or `failed`, or to a `waiting` task whose newest `question` message the router
-    asked at a limit and flagged `at_limit` (R24, R34); the first stint starts with the task. An approval or a
-    rejection (R9) and a message R8 refuses start none;
+  - every reply R8 takes, to a task that is `done`, `failed` or `waiting`, whatever question it answers (since Nov 25
+    2026, [playbooks](playbooks.md) D57; until then only a reply to a task that ended, or to a question the router
+    had asked at a limit and flagged so); the first stint starts with the task. An approval or a rejection (R9) and a
+    message R8 refuses start none, and the limits bound what runs between two of Christian's messages;
   - every limit counts per stint: the jobs per template, the jobs in all, and the cost, the router's calls included.
     There is no ceiling on the whole task, and the code names no playbook (DESIGN.md principle 7), so a reply to an
     ended `question` or `job` task gets fresh limits too;
@@ -175,10 +176,7 @@ M3's decisions:
     budget and `srt replay`'s `left`;
   - a stint's jobs are those created at or after its start: R8 takes a message only while no job is queued or running,
     so the start splits them; a cost that arrives later for an earlier job (a lost job's late result, D5) counts in the
-    stint in which it arrives, since the stint's cost is the total less the cost at its start;
-  - the flag is the router's (R24, R34), with no other check: a missing flag only brings the limit's question back,
-    and a wrong one only gives fresh limits on Christian's own reply. The factory's own questions (R7, R13, R21a, R30,
-    R35) are never flagged.
+    stint in which it arrives, since the stint's cost is the total less the cost at its start.
 
   The word is "stint", not "round": a round is software-change's review round, a review and its fix (Christian, Nov
   13 2026).
@@ -242,11 +240,11 @@ M3's decisions:
 - **R8** (M3) `message` (D12): a task in `done`, `failed` or `waiting`, with no job queued or running and no decision
   due: the message is the trigger of a decision (R30). The unit marks the decision
   due, marks the message taken ([store](store.md) R19), makes the task `running` and clears its question, with a
-  `TaskStatus`; the decision follows (R30). When the task is `done` or `failed`, or its newest `question` message has
-  `at_limit` (R34), the same unit starts a new stint (R41, D32): the task's stint start becomes the time the message is
-  marked taken, and its stint's base its cost then ([store](store.md) R24), with no `TaskStatus` of its own. Any
-  other task: `refused`. (A job resuming the newest session a job of the task reported, passing over one a later job
-  found missing (R8a), is how [playbooks](playbooks.md) R9 finds the session of a `resume` template.)
+  `TaskStatus`; the decision follows (R30). The same unit starts a new stint for every reply it takes (R41, D32; an
+  approval or a rejection, R9, starts none): the task's stint start becomes the time the message is marked taken, and
+  its stint's base its cost then ([store](store.md) R24), with no `TaskStatus` of its own. Any other task: `refused`.
+  (A job resuming the newest session a job of the task reported, passing over one a later job found missing (R8a), is
+  how [playbooks](playbooks.md) R9 finds the session of a `resume` template.)
 - **R8a** `session_restore` means that the transcript to resume isn't in S3 (worker R12, contracts' `FailureReason`),
   not that S3 failed: the worker sends it for a missing transcript only (`MissingObjectError`), and `setup` for any
   other storage error of the restore, so a passing S3 failure never makes R8 pass over a session that is there.
@@ -357,14 +355,13 @@ M3's decisions:
 - **R24** A decision (D23) validates as the router package's `Decision` model, whose JSON Schema is the call's
   `--json-schema`: `action` (`start_job`, `ask_user`, `complete` or `fail`) and `reason` (not empty), always; for
   `start_job`, `template`, `params` (an object, empty by default), `source_job` (a job's full ID, as R31's history gives
-  it, for a template whose session is `fork`) and `notes`; for `ask_user`, `question`, `approve_job` (a job's full
-  ID, when the question asks for an approval of it) and `at_limit` (a boolean, false by default: true when the router
-  asks because a limit in `task.left` has been reached, R34, R41); for `complete`, `summary`. Fields another action
-  uses are ignored.
+  it, for a template whose session is `fork`) and `notes`; for `ask_user`, `question` and `approve_job` (a job's full
+  ID, when the question asks for an approval of it); for `complete`, `summary`. Fields another action uses are
+  ignored.
 - **R25** The router's prompt is a frame in the router package (`router/prompt.md`), the same for every playbook: that
-  it picks the next step of one task; the four actions and their fields, `ask_user`'s `at_limit` with what Christian's
-  reply then does (a new stint with fresh limits, R41); that it picks a template the playbook allows and fills its
-  `params`, and that its own words reach a job only as `notes`; that it decides by the playbook's prose;
+  it picks the next step of one task; the four actions and their fields; that every reply of Christian's starts a new
+  stint with fresh limits, and an approval or a rejection none (R41); that it picks a template the playbook allows and
+  fills its `params`, and that its own words reach a job only as `notes`; that it decides by the playbook's prose;
   then the input (R31) as JSON. The frame's SHA-256 is recorded with each decision, as the playbook's version is.
 - **R26** Each call is recorded in `decisions` ([store](store.md) R17) once it ends: a broken call in a transaction of
   its own, an applied one in R34's. The row holds the task; the trigger (R30's, [store](store.md) R18); the call's
@@ -468,10 +465,9 @@ M3's decisions:
     the job published after the commit (R20);
   - `ask_user`: a `question` message, the decision's `question` and, when the newest job's template has a `user_field`
     and its result a value there, a blank line and that value as it stands (D23, D26), with the decision's
-    `approve_job` as the job it approves ([store](store.md) R19), and the decision's `at_limit` (R41,
-    [store](store.md) R24); when it names one, a last line written by code, "/approve approves `<template>` job <8 hex
-    digits>; /reject rejects it.", so Christian sees what his approval counts for whatever the router wrote; the task
-    `waiting` with it;
+    `approve_job` as the job it approves ([store](store.md) R19); when it names one, a last line written by code,
+    "/approve approves `<template>` job <8 hex digits>; /reject rejects it.", so Christian sees what his approval
+    counts for whatever the router wrote; the task `waiting` with it;
   - `complete`: the task `done` and ended, the summary on the decision;
   - `fail`: the task `failed` and ended, the reason on the decision;
 
@@ -513,8 +509,9 @@ M3's decisions:
 ### The stints
 
 - **R41** A task's playbook's limits ([playbooks](playbooks.md) R2) count per stint (D32). The first stint starts with
-  the task; R8 starts a new one, and nothing else does. The task records its stint's start (`stint_started_at`, empty
-  in the first stint) and its cost at that start (`stint_base_cost_usd`, 0 in the first) ([store](store.md) R24).
+  the task; every reply R8 takes starts a new one, and nothing else does. The task records its stint's start
+  (`stint_started_at`, empty in the first stint) and its cost at that start (`stint_base_cost_usd`, 0 in the first)
+  ([store](store.md) R24).
   - The stint's jobs are the task's jobs whose `created_at` is at or after its start, every job in the first stint.
   - The stint's cost is the task's cost (R18) less its base, so a cost that arrives in a stint counts in it, whatever
     job it is of.
@@ -619,14 +616,13 @@ returns a decision a test sets, as the worker's tests stub Claude Code):
   `CLAUDE_CODE_OAUTH_TOKEN` read, never logged; R7 and D29: a cancel stored before `task_created` is taken stays out
   of the first job's prompt; R7 to R9 of [playbooks](playbooks.md) for the first job of each of M3's playbooks; R23's
   workload: [k8s](k8s.md) A2 (`tini --`, the env file read-only at the path `FACTORY_ENV_FILE` names).
-- **A14** (D32) R41, R8, R24, R34, R35: a reply to a `done` task and to a `failed` one, at all 20 jobs and $10 of
+- **A14** (D32) R41, R8, R9, R35: a reply to a `done` task and to a `failed` one, at all 20 jobs and $10 of
   `question`, starts a stint in R8's unit (its start the message's `taken_at`, after every earlier job, its base the
   task's cost then), the router's `start_job` passes guard 3, its input's `left` is whole beside `stint_cost_usd` 0
-  and the total `cost_usd`, and the total goes on rising after it; the router's `ask_user` with `at_limit` stores the
-  flag on its question, one without stores false, and a reply to the flagged question starts a stint and the start
-  the cost limit refused passes; a reply to an unflagged newest question after a flagged one starts none and guard 3
-  refuses both of the router's starts, and R35's question after those two `limit:` verdicts is unflagged; an approval
-  and a refused message start none; a job's budget after a new stint is what is left of the stint's. In the
+  and the total `cost_usd`, and the total goes on rising after it; a reply to a `waiting` task at `question`'s $10
+  starts a stint the same way, whatever question it answers, the router's own or R35's after guard 3 refused both of
+  the router's starts, and the start the cost limit refused passes; an approval, a rejection and a refused message
+  start none; a job's budget after a new stint is what is left of the stint's. In the
   router's tests, at software-change's limits (review 5 of 5, 40 jobs, $100): guard 3 refuses in the first stint and
   passes once a stint started after those jobs, `left` whole and the history whole; a base of $100 with the task at
   $100.5 gives $0.5 spent to guard 3, `left` and the budget at $99.5, and the input's `cost_usd` 100.5 beside

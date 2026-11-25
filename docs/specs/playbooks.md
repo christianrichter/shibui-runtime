@@ -509,19 +509,22 @@ directory's `playbooks/` (R1), each with its own spec.
     states, since step 4 reports code no spec requires as `code`.
   - The review's tools, deny list, model, effort and limits stay as their front matter has them.
 - **D42** A playbook's limits count per stint ([orchestrator](orchestrator.md) D32, R41; Christian, Nov 13 2026). The
-  first stint starts with the task; Christian's reply to a task that ended, or to a question the router asked at a
-  limit, starts a new one with fresh limits. "Stint", not "round": a round stays the review loop's, a review and its
-  fix (Christian, Nov 13 2026).
+  first stint starts with the task; every reply of Christian's starts a new one with fresh limits, and an approval or
+  a rejection starts none (D57; until Nov 25 2026 only a reply to a task that ended, or to a question the router asked
+  at a limit, started one). So the limits reset on every reply during shape and plan too: shape's limit and the
+  stint's cost bound only what runs between two of his messages. "Stint", not "round": a round stays the review
+  loop's, a review and its fix (Christian, Nov 13 2026).
   - R2's `limits` count per stint; software-change keeps its limits (D8, D13), each per stint; the other playbooks'
     limits stay.
-  - R18's caps name the stint's limits, say that the limits count per stint and that such a reply starts a new stint,
-    and every `ask_user` of the caps sets `at_limit: true` ([orchestrator](orchestrator.md) R24, R34); the rule about a
-    reply that only asks a question (D26) names the stint's limits, with `at_limit` as the caps say.
+  - R18's caps name the stint's limits, say that the limits count per stint, that every reply of the user starts a
+    new stint and that an approval or a rejection doesn't; the rule about a reply that only asks a question (D26)
+    names the stint's limits.
   - The task's cost stays the total across its stints. The done rule's `complete` summary names it, `task.cost_usd`,
     across all its stints, so Linear's closing post shows it ([linear](linear.md) R29); the report's cost line already
     sums every job of the task, the earlier stints' included, and stays as it is (R17).
-  - Prose only beyond the orchestrator's R41: the rule for a reply once an implement exists, shape's and the other
-    playbooks' prose don't change.
+  - Prose only beyond the orchestrator's R41: the rule for a reply once an implement exists and shape's prose don't
+    change. blog-post's caps and its reply cases say when a stint starts too, as D57 has them (its spec,
+    `conf/docs/blog-post.md`, D17).
 - **D43** Every job of a repo gets the repo's MCP servers ([worker](worker.md) D31, R34) (Christian, Nov 13 2026,
   GAM-270). The choice is the repo's, not the playbooks': the data repos need Shibui Finance's data in every kind of
   job, and a template's tools say what a kind of work may do, not which repo it runs in. The render merges the servers
@@ -623,16 +626,16 @@ directory's `playbooks/` (R1), each with its own spec.
   GAM-290). After the spec, review's prompt renders the newest finished `plan` job's `summary`, when a message of kind
   `approval` with `approved` true names that job as `approves_job_id`; the newest such approval's text, when it has one;
   and every message of kind `reply` that comes after that approval among the task's messages, oldest first, as it
-  stands. Without such an approval of the newest finished plan, nothing follows the spec: an older plan's approval
-  doesn't count (Christian, Nov 16 2026), since after implement starts the playbook's rules start no plan, and guard 4
-  lets implement start only when the newest plan job has finished and the newest approval or rejection taken for it
-  approves it, so that job is the newest finished plan. The review counts an approval with `approved` true whether or
-  not it was taken: the rendering context holds no `taken_at`. "Not findings"' first item covers the decisions of that
-  plan and of those replies as well as the spec's. R7's `messages` carry `approves_job_id`, the context's only way to
-  tie an approval to its job, generic: no code names a template. A refused message isn't in the context (D16); a reply
-  that only asked a question is rendered too, since the template can't tell it apart. fix doesn't get the approved plan
-  (GAM-290's scope). The review judged a round against the spec alone, so it reported as findings what Christian had
-  decided with the plan or in a reply.
+  stands, each after the factory's question it answers (D56). Without such an approval of the newest finished plan,
+  nothing follows the spec: an older plan's approval doesn't count (Christian, Nov 16 2026), since after implement
+  starts the playbook's rules start no plan, and guard 4 lets implement start only when the newest plan job has
+  finished and the newest approval or rejection taken for it approves it, so that job is the newest finished plan.
+  The review counts an approval with `approved` true whether or not it was taken: the rendering context holds no
+  `taken_at`. "Not findings"' first item covers the decisions of that plan and of those replies as well as the spec's.
+  R7's `messages` carry `approves_job_id`, the context's only way to tie an approval to its job, generic: no code
+  names a template. A refused message isn't in the context (D16); a reply that only asked a question is rendered too,
+  since the template can't tell it apart. fix doesn't get the approved plan (GAM-290's scope). The review judged a
+  round against the spec alone, so it reported as findings what Christian had decided with the plan or in a reply.
 - **D52** The report's note lists each finished review round's `suppressed` entries after its counts line (Christian,
   Nov 19 2026, GAM-305): when they aren't empty, a blank line, the line `Set aside as "Not findings":`, then one
   bullet per entry in the result's order, `` - `<file>`: <summary> (matches <matches>) ``; when empty, neither the
@@ -704,6 +707,57 @@ directory's `playbooks/` (R1), each with its own spec.
   - The tools: report's `allowed_tools` gain only the ready command's shape on each forge, `Bash(glab mr update *
     --ready)` and `Bash(gh pr ready *)`. implement's and fix's tool policies don't change: both have Bash, and a deny
     list can't tell `gh pr ready` from `gh pr ready --undo`; the tests check that their prompts never mark the MR ready.
+- **D55** The review sees what earlier rounds fixed (Christian, Nov 25 2026, GAM-369): a finding that would undo such
+  a change is set aside, unless it shows a case the change gets wrong. "Not findings" listed what earlier fixes sorted
+  `reject` or `leave` and what earlier reviews suppressed, but not what they sorted `fix`, so a round could ask to undo
+  the previous round's change: in task 4831f74f a `sorted()` was removed, put back and called redundant in turn.
+  - From every earlier finished `fix` whose result has a non-empty `review`, "Not findings" gets each disposition it
+    sorted `fix`: its `file`, its `kind`, its `finding`, and the fix's `commit` when it isn't empty. Not the
+    `evidence`: `git show <commit>` shows what changed. Failed fixes are passed over, as the other items pass them
+    over, and a fix that sorted nothing `fix` adds no item.
+  - These items stand after the `reject` and `leave` items and before the `suppressed` ones. Each says that undoing
+    that change (putting back what the round removed, removing what it added, or reversing it) is no finding without
+    a case the change gets wrong, a failing test or a command and its output, and that a finding about how the change
+    was made still is one: a simpler design, a missing test, a case the change gets wrong.
+  - Only review's prompt changes: its step 4, fix's prompt and D40's and D53's rules stay.
+- **D56** Each reply D51 shows stands after the factory's question it answers (Christian, Nov 25 2026, GAM-369): the
+  newest `question` message after Christian's previous message, which is the newest message before the reply whose
+  `kind` isn't `question`, among R7's `messages` (a refused one isn't there, D16). Without one (a reply to a task that
+  ended, or one right after another message of his), the reply is shown alone, as before. The review showed replies
+  such as "keep as is" or "continue" without the questions they answered. The template finds the question from R7's
+  `messages` and their `kind`; the context doesn't change.
+- **D57** Every reply starts a new stint ([orchestrator](orchestrator.md) D32, R8, R41; Christian, Nov 25 2026,
+  GAM-369), so that an answer doesn't leave the task one question away from a limit. Until then a reply started one
+  only to a task that ended, or to a question the router had asked at a limit and flagged so: an answer to a fix's
+  question started a fix in the same stint, so each question cost two of the stint's five fix jobs. In tasks 35782b1b
+  and 4831f74f the fix limit was reached right after an answer, and the router asked once more only to start a new
+  stint.
+  - Approvals and rejections still start none, and neither does a refused message; the limits still bound what runs
+    between two of Christian's messages.
+  - The flag goes, since nothing is left to read it: the decision's field and the frame's sentence on it
+    ([orchestrator](orchestrator.md) R24, R25), the question's column ([store](store.md) R32), and the prose's
+    sentences on it (D42, R18).
+  - software-change's caps, blog-post's caps and its reply cases, and the router's frame say what holds now: every
+    reply of the user starts a new stint with fresh limits, and an approval or a rejection doesn't. blog-post's case
+    1, a reply to the factory's own question, starts one too (its spec, `conf/docs/blog-post.md`, D17).
+  - Not taken: the router also setting the flag when it asks a fix's questions, which would then say "limit" on a
+    question that isn't one.
+- **D58** Shape leaves the how to the plan (Christian, Nov 25 2026, GAM-369). Once approved, a default of shape's
+  counts like Christian's decisions: in task 4831f74f a log line, its decision 17, became a requirement, and review
+  rounds 2 to 6 were about it.
+  - A default shape proposes under Decisions settles only what the plan can't settle, what must be true afterwards:
+    behaviour a user or another component sees or relies on, an interface (a function's or a command's contract, a
+    file's place, an environment variable), a refusal or an error, a scope edge, or a doc that must change. Christian's
+    own decisions stay decisions, whatever they are about.
+  - A gap in how the change is built goes into a new section of the spec, **Left to the plan**, as a short item with
+    no answer: a helper's name or shape, the text of a log line or a message, an order of output, which test asserts
+    what.
+  - The spec has no section for the issue's Agent notes: a fact from them that the plan needs goes into the section
+    it belongs to, never as a pointer to the notes, since the later jobs see only the spec.
+  - plan decides the items under "Left to the plan", the one exception to its rule that no step may need a decision
+    the spec leaves open, and its `summary` names each of those choices, so Christian sees them when he approves the
+    plan.
+  - Prose only: shape's step 2 and plan's steps 2 and 3. No code reads a spec's sections.
 
 ## Requirements
 
@@ -906,7 +960,8 @@ matter's (D46).
   - shape and plan: the commands their prompts say Bash runs are exactly those their tools allow, and the tools they
     name to read files are allowed (D24, D28); new and resumed, before their steps, they name the MR's branch,
     `factory/{{ task.short }}` (D14, D29). shape's new prompt holds the conversation, its resumed one the newest
-    message;
+    message. shape's step 2 names the spec's section "Left to the plan", for the gaps in how the change is built;
+    plan's step 2 lets the plan decide its items, and its step 3 has `summary` name each choice (D58);
   - plan: new, the spec; resumed (D18), Christian's newest `reply` or `approval` text (a rejection's included) before
     its steps and, when the job whose session it resumes failed, that job's
     ID and `failure_reason`; after its steps, for a session that doesn't hold them (a retry in a new session), the spec
@@ -930,9 +985,12 @@ matter's (D46).
     earlier review's head (D31); its findings from the skill's result or, as the fallback, from the Grep tool with the
     pattern `"type":"tool_use","id":"[^"]+","name":"(StructuredOutput|ReportFindings)"` in
     `~/.claude/projects/{{job.project_dir}}`, files `*/subagents/*.jsonl`; then "Not findings": the spec's decisions,
-    every finding an earlier finished `fix` sorted `reject` (with its evidence) or `leave`, and every finding an
-    earlier finished review put in `suppressed`; failed jobs, whose `result` is empty, are passed over; after the
-    spec, the plan Christian approved and what he replied after it (D51), whose decisions "Not findings" covers too;
+    every finding an earlier finished `fix` sorted `reject` (with its evidence) or `leave`, then every finding an
+    earlier finished `fix` with a `review` sorted `fix`, with its file, its kind and the fix's `commit`, and that
+    undoing that change is no finding without a case it gets wrong (D55), then every finding an earlier finished
+    review put in `suppressed`; failed jobs, whose `result` is empty, are passed over; after the spec, the plan
+    Christian approved and what he replied after it, each reply after the factory's question it answers (D51, D56),
+    whose decisions "Not findings" covers too;
   - fix: its review (R16), named by its ID, or, without one, the router's notes; with a review, the schema's four
     dispositions as the four sorts, in their order (D22); after the sorts, when the previous round sorted findings
     `fix`, those findings with their files and kinds (D40); the outcomes, named in the schema's order (R16, D36);
@@ -958,8 +1016,7 @@ matter's (D46).
   - after a shape or a plan, and at shape's or plan's limit, it asks for that job's approval (`approve_job`) only when
     an approval rule of `playbook.approvals` names the template as its `after` (D23);
   - the MR guard's rule names a Linear issue other than the task's own ([linear](linear.md) R44);
-  - the caps go by `task.left`, and every question asked at a limit sets `at_limit: true`
-    (D42; [orchestrator](orchestrator.md) R34, R41);
+  - the caps go by `task.left` (D42; [orchestrator](orchestrator.md) R41);
   - the closing summary names the task's total cost, `task.cost_usd` (D42; [linear](linear.md) R29);
   - after a fix, its `questions` ask the user; then a fix whose `review` is empty, or that has a `commit` with the
     `outcome` `nothing_to_fix`, gets a review (its commit is unreviewed work); then its `outcome` decides: `ask` asks
@@ -1026,12 +1083,15 @@ Offline, in CI:
     fix and report render their `ref` as it, also with a failed fix and a failed review among `jobs`;
   - the review base: the merge-base in round 1; R1, F1, R2 gives R2 R1's `head`; R1, F1, R2 `lost`, F2, R3 gives R3 R1's
     `head`; a review after a `lost` one or a failed fix gets the same base again; the skill's level follows the base
-    (D31); the round's named items in R17's order; "Not findings" from earlier `reject`, `leave` and `suppressed`
-    entries of finished jobs only; after the spec, the approved plan's `summary`, the text of its newest approval with
-    `approved` true and the later replies in that order, not an earlier approval of it, a reply before that approval, a
-    refused one or a factory question after it, and nothing after the spec when the newest finished plan is rejected or
-    unanswered, an older plan's approval notwithstanding (D51); review lets the restore of a file whose path holds
-    `commit` or `push` through (D50);
+    (D31); the round's named items in R17's order; "Not findings" from earlier entries of finished jobs only: the
+    `reject` and `leave` entries, then the `fix` entries of fixes with a review, each with its file, kind, finding and
+    commit and without its evidence, none for a fix without a review or one that sorted none `fix` (D55), then the
+    `suppressed` entries; after the spec, the approved plan's `summary`, the text of its newest approval with
+    `approved` true and the later replies in that order, the newest factory question since the previous message
+    before a reply and a reply with none alone (D56), not an earlier approval of it, a reply before that approval, a
+    refused one, an older question or one an approval answered, and nothing after the spec when the newest finished
+    plan is rejected or unanswered, an older plan's approval notwithstanding (D51); review lets the restore of a file
+    whose path holds `commit` or `push` through (D50);
   - a fix's review: none after implement, after an `ask` round, after a `lost` review, after a `clean` one without
     findings and after one whose findings were all suppressed (`counts` all 0); the review otherwise, also after a
     failed fix, after a failed implement and after a `clean` review whose own step found a test gap (D36); the previous
@@ -1058,7 +1118,7 @@ Offline, in CI:
   `router_fields` in such a playbook is refused; a later job's prompt is the newest reply's text, unrendered (a reply
   holding `{{` stays as it is).
 - **A7** (D42) The router's prompt in a task's second stint (`tests/factory_prompts.py`'s `router_prompt`) holds the
-  frame's `at_limit`, the prose, the task's stint start and cost beside its total, and what is left of review's limit
+  frame's "new stint", the prose, the task's stint start and cost beside its total, and what is left of review's limit
   by the front matter's; a report rendered after a new stint's start sums every job of the task; a job's budget (R8) is
   what is left of the stint's.
 - **A8** (D43, R8) A gamble2sql job gets `shibui-finance` in `tools.mcp_servers` and `mcp__shibui-finance` in

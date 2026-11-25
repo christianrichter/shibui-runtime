@@ -91,10 +91,7 @@ def test_the_decision_schema_is_the_models() -> None:
     assert schema['properties']['action']['enum'] == ['start_job', 'ask_user', 'complete', 'fail']
     assert set(schema['properties']) == {
         'action', 'reason', 'template', 'params', 'source_job', 'notes', 'question', 'approve_job', 'summary',
-        'at_limit',
     }  # fmt: skip
-    assert schema['properties']['at_limit']['type'] == 'boolean'  # R24: a flag of ask_user, not required (R41)
-    assert 'at_limit' not in schema['required']
     assert all(prop.get('description') for prop in schema['properties'].values())  # they reach the model
     assert schema['description'].startswith('The next step of the task')  # the docstring reaches it too
     assert not re.search(r'\bR\d+\b', DECISION_SCHEMA_JSON)  # so no requirement numbers
@@ -105,11 +102,7 @@ def test_the_decision_schema_is_the_models() -> None:
     [
         ({'action': 'start_job', 'reason': 'r', 'template': 'plan'}, None),
         ({'action': 'ask_user', 'reason': 'r', 'question': 'q?', 'approve_job': str(uuid4())}, None),
-        ({'action': 'ask_user', 'reason': 'r', 'question': 'q?', 'at_limit': True}, None),
-        (
-            {'action': 'complete', 'reason': 'r', 'summary': 's', 'at_limit': True},
-            None,
-        ),  # ignored with another action        ({'action': 'complete', 'reason': 'r', 'summary': 's'}, None),
+        ({'action': 'complete', 'reason': 'r', 'summary': 's'}, None),
         ({'action': 'fail', 'reason': 'r', 'template': 'ignored'}, None),  # another action's field is ignored
         ({'action': 'start_job', 'reason': 'r'}, 'start_job needs `template`'),
         ({'action': 'ask_user', 'reason': 'r', 'question': '  '}, 'ask_user needs `question`'),
@@ -142,7 +135,7 @@ def test_the_prompt_is_the_frame_then_the_input_as_json() -> None:
     assert json.loads(text.split('```json\n', 1)[1].rsplit('\n```', 1)[0]) == data
     assert frame_version() == hashlib.sha256(FRAME_PATH.read_bytes()).hexdigest()
     frame = FRAME_PATH.read_text()
-    said_words = ('start_job', 'ask_user', 'complete', 'fail', '`notes`', 'prose', '`params`', 'broken', '`at_limit`')
+    said_words = ('start_job', 'ask_user', 'complete', 'fail', '`notes`', 'prose', '`params`', 'broken')
     for said in (*said_words, 'new stint'):  # R25, orchestrator R41
         assert said in frame
 

@@ -985,8 +985,7 @@ def test_the_prose_names_what_other_specs_read(books: dict[str, Playbook]) -> No
     prose = books['software-change'].prose
     assert "other than the task's own" in section(prose, 'The MR guard first')
     caps = section(prose, CONDITIONS)
-    for fact in ('`task.left`', '`at_limit: true`'):
-        assert fact in caps, fact
+    assert '`task.left`' in caps
     assert '`task.cost_usd`' in section(prose, 'Done')
 
 
@@ -1023,7 +1022,7 @@ def test_the_router_prompt_shows_the_stints(books: dict[str, Playbook]) -> None:
     text = router_prompt(books)
     frame, sent = text.split('```json\n', 1)
     data = json.loads(sent.rsplit('\n```', 1)[0])
-    assert '`at_limit`' in frame
+    assert 'new stint' in frame
     assert data['playbook']['prose'] == books['software-change'].prose
     task = data['task']
     assert (task['cost_usd'], task['stint_cost_usd'], task['stint_started_at'] is not None) == (12.5, 0.0, True)
@@ -1272,6 +1271,17 @@ def test_the_mrs_branch(books: dict[str, Playbook]) -> None:
         assert command in implement, command
 
 
+def test_shape_leaves_the_how_to_the_plan_and_plan_decides_it(books: dict[str, Playbook]) -> None:
+    """R17 (D58): shape's step 2, new and resumed, names the spec's section "Left to the plan"; plan's step 2, new and
+    resumed, lets the plan decide its items, and its step 3 has `summary` name them."""
+    _history, renders = shape_and_plan_renders(books)
+    for job in renders:
+        steps = steps_of(job.spec.prompt or '')
+        assert 'Left to the plan' in steps[2], job.template
+        if job.template == 'plan':
+            assert ('Left to the plan' in steps[3], '`summary`' in steps[3]) == (True, True)
+
+
 def test_review_fix_and_report_run_at_the_mrs_branch(books: dict[str, Playbook]) -> None:
     """R16's `ref`: review, fix and report at the MR's branch, also after a failed fix and review; the others at the
     task's ref."""
@@ -1472,8 +1482,10 @@ def test_the_skills_level_follows_the_reviews_base(books: dict[str, Playbook]) -
 
 
 def test_the_review_writes_not_findings_from_finished_jobs_only(books: dict[str, Playbook]) -> None:
-    """R17 (review): "Not findings" holds the findings earlier finished fixes sorted `reject` (with the evidence) or
-    `leave` and those earlier finished reviews suppressed, not a fixed one; failed jobs are passed over."""
+    """R17 (review, D55): "Not findings" holds the findings earlier finished fixes sorted `reject` (with the evidence)
+    or `leave`, then those finished fixes with a review sorted `fix` (with the kind and the commit, not the evidence),
+    then those earlier finished reviews suppressed; a fix that sorted none `fix` adds none, and failed jobs are passed
+    over."""
     history = sc(books)
     history.add('implement')
     r1 = history.add(
@@ -1485,24 +1497,37 @@ def test_the_review_writes_not_findings_from_finished_jobs_only(books: dict[str,
     dispositions = [
         disposition('reject', finding='an off-by-one'),
         disposition('leave', file='src/c.py', finding='a rename', evidence='a follow-up: rename later'),
-        disposition('fix', file='src/d.py', finding='a missing test'),
+        disposition('fix', 'precision', file='src/d.py', finding='a vague docstring', evidence='the reproduction: R1'),
     ]
-    history.add('fix', result=fix_result(str(r1.id), dispositions))
+    history.add('fix', result=fix_result(str(r1.id), dispositions, commit='1' * 40))
     history.add('fix', 'failed', failure_reason='timeout')
+    r2 = history.add('review', result=review_result('2' * 40))
+    left = [disposition('leave', file='src/e.py', finding='a long line', evidence='a follow-up: wrap later')]
+    history.add('fix', result=fix_result(str(r2.id), left, commit='2' * 40))
+    history.add('fix', result=fix_result('', [disposition('fix', file='src/f.py')], commit='3' * 40))  # no review
     history.add('review', 'failed', failure_reason='claude_error')
     prompt = history.render('review').spec.prompt
     assert prompt is not None
     not_findings = prompt.split('## Not findings', 1)[1].split('## The task', 1)[0]
-    assert '`src/a.py`: an off-by-one (rejected in an earlier round, with this evidence: pytest' in not_findings
+    rejected = '`src/a.py`: an off-by-one (rejected in an earlier round, with this evidence: pytest'
+    assert rejected in not_findings
     assert '`src/c.py`: a rename (left as a follow-up in an earlier round)' in not_findings
+    assert '`src/e.py`: a long line (left as a follow-up in an earlier round)' in not_findings
+    fixed = not_findings[not_findings.index('`src/d.py`') :].split('\n', 1)[0]  # its item, one line
+    for fact in ('precision', 'a vague docstring', '1' * 40):  # the kind, a word the item's own text doesn't hold
+        assert fact in fixed, fact
     assert '`src/b.py`: a broad except (suppressed in an earlier round: decision 2)' in not_findings
-    assert 'src/d.py' not in not_findings
+    for absent in ('the reproduction: R1', '2' * 40, 'src/f.py', '3' * 40):
+        assert absent not in not_findings, absent
+    places = [not_findings.index(f'`src/{name}.py`') for name in 'aced']
+    assert max(places[:3]) < places[3] < not_findings.index('`src/b.py`')
 
 
 def test_the_review_shows_the_approved_plan_and_the_replies_after_it(books: dict[str, Playbook]) -> None:
-    """D51 (R7's `approves_job_id`): shape's approval; a plan approved, a reply, the plan revised, the factory's
-    question naming it, its approval, a reply, its second approval, replies after it, a factory question among them, a
-    refused one; then two tasks whose older plan was approved and whose newest plan was rejected, or not answered."""
+    """D51, D56 (R7's `approves_job_id`): shape's approval; a plan approved, a reply, the plan revised, the factory's
+    question naming it, its approval, a reply, its second approval, replies after it, the first alone, the last after
+    the newest of two factory questions, a refused one between; then two tasks whose older plan was approved and whose
+    newest plan was rejected, or not answered."""
     history = sc(books)
     shape = history.add('shape')
     history.say('approval', 'Go with the spec.', approved=True, approves_job_id=shape.id)
@@ -1515,14 +1540,21 @@ def test_the_review_shows_the_approved_plan_and_the_replies_after_it(books: dict
     history.say('reply', 'An earlier reply.')
     history.say('approval', 'Yes, and keep the old flag.', approved=True, approves_job_id=revised.id)
     history.add('implement')
-    history.say('reply', 'Rename the flag too.')
-    history.say('question', 'The implement job asks: which flag?', source='factory')  # not a reply of the user's
+    history.say('reply', 'Rename the flag too.')  # alone: the approval came before it
+    history.say('question', 'The review job failed. Again?', source='factory')  # not the newest question
+    history.say('question', 'The implement job asks: which flag?', source='factory')
     history.say('reply', 'A refused reply.', refused=True)
-    history.say('reply', 'And log it.')
+    history.say('reply', 'And log it.')  # after the question it answers (D56)
     prompt = history.render('review').spec.prompt or ''
     spec = history.task.spec or ''
     after = prompt.split(spec, 1)[1]
-    shown = ['Exit with code 10.', 'Yes, and keep the old flag.', 'Rename the flag too.', 'And log it.']
+    shown = [
+        'Exit with code 10.',
+        'Yes, and keep the old flag.',
+        'Rename the flag too.',
+        'The implement job asks: which flag?',
+        'And log it.',
+    ]
     places = [after.find(text) for text in shown]
     assert -1 not in places, places
     assert places == sorted(places)
@@ -1530,11 +1562,12 @@ def test_the_review_shows_the_approved_plan_and_the_replies_after_it(books: dict
         'Exit with code 9.',
         'First approval.',
         'Use code 10 instead.',
+        'Do you approve the plan?',
         'Approved once.',
         'An earlier reply.',
         'A refused reply.',
         'Go with the spec.',
-        'The implement job asks: which flag?',
+        'The review job failed. Again?',
     ):
         assert absent not in prompt, absent
 

@@ -112,8 +112,8 @@ stops and asks you when:
 - a job has questions (shape, plan, implement and fix can ask);
 - implement's final checks fail;
 - a cap is reached (software-change, per stint: 40 jobs, $100; per template: shape 20, plan 3, implement 2, review 5,
-  fix 5, research 5, ask 5, report 2); a reply to that question starts a new stint, with fresh limits, and so does a
-  reply to a task that ended (orchestrator R41);
+  fix 5, research 5, ask 5, report 2); every reply of yours starts a new stint, with fresh limits, and an approval or
+  a rejection doesn't (orchestrator R41);
 - a job fails or is lost, or a review lost its findings;
 - implement reported no MR, or the report didn't post its note;
 - the router's decisions broke the guards twice (orchestrator R35).
