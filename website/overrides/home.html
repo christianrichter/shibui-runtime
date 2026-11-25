@@ -1,0 +1,232 @@
+{% extends "main.html" %}
+
+{% block htmltitle %}
+  <title>{{ config.site_name }}</title>
+{% endblock %}
+
+{% block tabs %}
+{{ super() }}
+<div class="rt-home">
+<a id="__skip" tabindex="-1"></a>
+
+<section class="rt-band rt-hero">
+<div class="rt-wrap rt-hero__grid">
+<div class="rt-hero__text">
+<h1 class="rt-h1">Describe a change. Get a reviewed merge request.</h1>
+<p class="rt-lede">runtime runs each step of a change as a headless Claude Code job in its own container: a spec, a plan, the code, then review and fix rounds. Between jobs, a small model picks the next step from the workflow’s written rules, and code checks every pick.</p>
+<p class="rt-stop"><span class="rt-mark" aria-hidden="true"></span><span>It stops for you twice, at the spec and at the plan. It never merges.</span></p>
+<div class="rt-actions">
+<a class="rt-btn" href="#start">Get started</a>
+<a class="rt-link" href="{{ 'OVERVIEW/' | url }}">Read the overview →</a>
+</div>
+<p class="rt-stack">Python · RabbitMQ · Postgres · S3 · Kubernetes</p>
+</div>
+
+<figure class="rt-log">
+<figcaption class="rt-log__bar"><span><span class="rt-ps">$ </span>srt show 80ce1032</span><span class="rt-log__tag">Example task</span></figcaption>
+<ol class="rt-log__rows">
+<li><span class="rt-dim">09:14</span><span>task</span><span class="rt-log__ev"><span>“Add a --json flag to export”</span><span class="rt-dim">→ start_job shape</span></span></li>
+<li><span class="rt-dim">09:21</span><span>shape</span><span class="rt-log__ev"><span>finished · spec ready</span><span class="rt-dim rt-log__gate"><span>→ ask_user · approve the shape job</span><span class="rt-pill">GATE 1</span></span><span class="rt-dim">reason: plan needs the spec approved</span></span></li>
+<li><span class="rt-dim">09:40</span><span class="rt-you">you</span><span class="rt-log__ev"><span>/approve</span><span class="rt-dim">→ start_job plan</span></span></li>
+<li><span class="rt-dim">09:52</span><span>plan</span><span class="rt-log__ev"><span>finished · plan ready</span><span class="rt-dim rt-log__gate"><span>→ ask_user · approve the plan job</span><span class="rt-pill">GATE 2</span></span></span></li>
+<li><span class="rt-dim">10:05</span><span class="rt-you">you</span><span class="rt-log__ev"><span>/approve</span><span class="rt-dim">→ start_job implement</span></span></li>
+<li><span class="rt-dim">10:31</span><span>implement</span><span class="rt-log__ev"><span>finished · draft MR opened</span><span class="rt-dim">→ start_job review</span></span></li>
+<li><span class="rt-dim">10:44</span><span>review</span><span class="rt-log__ev"><span>finished · 3 findings</span><span class="rt-dim">→ start_job fix</span></span></li>
+<li><span class="rt-dim">11:02</span><span>fix</span><span class="rt-log__ev"><span>finished · 2 fixed, 1 left as follow-up</span><span class="rt-dim">→ start_job review</span><span class="rt-dim">reason: something was fixed, so another round</span></span></li>
+<li><span class="rt-dim">11:13</span><span>review</span><span class="rt-log__ev"><span>finished · nothing to fix</span><span class="rt-dim">→ start_job report</span></span></li>
+<li><span class="rt-dim">11:16</span><span>report</span><span class="rt-log__ev"><span>finished · MR marked ready</span><span class="rt-dim">→ complete</span></span></li>
+</ol>
+<div class="rt-log__next"><span class="rt-dot" aria-hidden="true"></span><span>next: you review and merge</span></div>
+</figure>
+</div>
+</section>
+
+<section id="how" class="rt-band">
+<div class="rt-wrap rt-how">
+<div class="rt-how__intro">
+<h2 class="rt-h2">How a change gets made</h2>
+<p class="rt-sub">The software-change workflow, from your task to a merge request that is ready for you. Each step is one job: one container, one <code>claude -p</code>.</p>
+<ul class="rt-legend">
+<li><span class="rt-legend__mark rt-mk-job" aria-hidden="true"></span><span>A job: Claude Code does the work.</span></li>
+<li><span class="rt-legend__mark rt-mk-gate" aria-hidden="true"></span><span>A gate, a stop for you: nothing goes on until you approve or reject.</span></li>
+<li><span class="rt-legend__mark rt-mk-hop" aria-hidden="true"></span><span>The router, a small model, picks the next step. Code checks the pick.</span></li>
+</ul>
+<p class="rt-note">It also stops and asks when a job has a question, a final check fails or a cap on jobs or cost is reached. When it stops at a cap, your reply gives it fresh limits.</p>
+<a class="rt-link" href="{{ 'OVERVIEW/' | url }}#the-words">Terms →</a>
+</div>
+
+<ol class="rt-track">
+<li class="rt-stn"><span class="rt-stn__mark" aria-hidden="true"></span><div class="rt-stn__body"><span class="rt-stn__name">shape</span><p>Writes the spec from your task. Asks you when something is unclear.</p></div><span class="rt-hop" aria-hidden="true"></span></li>
+<li class="rt-stn rt-stn--gate"><span class="rt-stn__mark" aria-hidden="true"></span><div class="rt-stn__body"><span class="rt-stn__title">You approve the spec <span class="rt-pill">GATE 1</span></span><p>Nothing is planned before you do. Reject it with a reason and shape runs again.</p></div><span class="rt-hop" aria-hidden="true"></span></li>
+<li class="rt-stn"><span class="rt-stn__mark" aria-hidden="true"></span><div class="rt-stn__body"><span class="rt-stn__name">plan</span><p>Plans the change against the approved spec, and asks if it has to.</p></div><span class="rt-hop" aria-hidden="true"></span></li>
+<li class="rt-stn rt-stn--gate"><span class="rt-stn__mark" aria-hidden="true"></span><div class="rt-stn__body"><span class="rt-stn__title">You approve the plan <span class="rt-pill">GATE 2</span></span><p>From here on it runs on its own.</p></div><span class="rt-hop" aria-hidden="true"></span></li>
+<li class="rt-stn"><span class="rt-stn__mark" aria-hidden="true"></span><div class="rt-stn__body"><span class="rt-stn__name">implement</span><p>Writes the code on its own branch and opens the merge request as a draft.</p></div><span class="rt-hop" aria-hidden="true"></span></li>
+<li class="rt-stn rt-stn--loop"><span class="rt-stn__mark" aria-hidden="true"></span><div class="rt-stn__body"><span class="rt-stn__name">review</span><p>A fresh session reviews the round’s changes.</p></div><span class="rt-hop" aria-hidden="true"></span></li>
+<li class="rt-stn"><span class="rt-stn__mark" aria-hidden="true"></span><div class="rt-stn__body"><span class="rt-stn__name">fix</span><p>Sorts every finding: fix, reject, leave or ask. If it fixed something, the next round starts at review.</p></div><span class="rt-hop" aria-hidden="true"></span></li>
+<li class="rt-stn"><span class="rt-stn__mark" aria-hidden="true"></span><div class="rt-stn__body"><span class="rt-stn__name">report</span><p>Notes the rounds, costs and pipeline on the merge request and marks it ready.</p></div><span class="rt-hop" aria-hidden="true"></span></li>
+<li class="rt-stn rt-stn--gate"><span class="rt-stn__mark" aria-hidden="true"></span><div class="rt-stn__body"><span class="rt-stn__title">You review and merge</span><p>The factory never merges or approves a merge request.</p></div></li>
+</ol>
+</div>
+</section>
+
+<section class="rt-band rt-band--surface">
+<div class="rt-wrap rt-section">
+<h2 class="rt-h2">What keeps it on track</h2>
+<div class="rt-pair">
+<div class="rt-feature"><h3 class="rt-h3">Judgment in prose, rules in code</h3><p>A workflow’s prose tells the router what comes next. Guards in code check every pick: the router can’t skip a gate or change a job’s model, tools or session.</p><code class="rt-chip">playbooks/&lt;name&gt;/playbook.md</code></div>
+<div class="rt-feature"><h3 class="rt-h3">Every decision has a reason</h3><p>Each pick is recorded with what triggered it and why. Change a workflow, then replay a past task to see how the router would decide now.</p><code class="rt-chip">srt replay &lt;id&gt; --playbooks &lt;dir&gt;</code></div>
+<div class="rt-feature"><h3 class="rt-h3">New work is a folder, not new code</h3><p>Each workflow, a playbook, lists its job templates, limits and approvals. A template sets one kind of job: its prompt, model, effort, tools and result schema. The orchestrator names no playbook.</p><code class="rt-chip">question · job · software-change</code></div>
+<div class="rt-feature"><h3 class="rt-h3">Every job starts clean</h3><p>A fresh clone of the repo, no memory, nothing from the host. Each job’s transcript and artifacts go to S3, and Postgres keeps the record.</p><code class="rt-chip">artifacts/&lt;task&gt;/&lt;job&gt;/stream.jsonl</code></div>
+</div>
+</div>
+</section>
+
+<section class="rt-band">
+<div class="rt-wrap rt-section">
+<h2 class="rt-h2">Work with it from the terminal or from Linear</h2>
+<div class="rt-ifaces">
+<div class="rt-iface">
+<h3 class="rt-h3 rt-h3--sm">The TUI</h3>
+<p>Start a task by naming the repo and the workflow, follow its jobs, and reply in plain text. The router decides what your reply leads to.</p>
+<pre class="rt-pre"><span class="rt-ps">$ </span>srt tui
+#myapp/software-change Add a --json flag
+<span class="rt-sig">/approve</span>
+<span class="rt-sig">/reject</span> the plan skips the migration
+/cancel</pre>
+</div>
+<div class="rt-iface">
+<h3 class="rt-h3 rt-h3--sm">The <code>srt</code> CLI</h3>
+<p>The same from the shell, plus attachments and a job’s transcript to resume in Claude Code.</p>
+<div class="rt-code"><pre class="rt-pre"><span class="rt-ps">$ </span>srt submit myapp \
+    "Add a --json flag" \
+    --playbook software-change \
+    --attach spec.pdf
+<span class="rt-ps">$ </span>srt follow 80ce1032
+<span class="rt-ps">$ </span>srt session pull &lt;session&gt; myapp
+<span class="rt-ps">$ </span>claude -r &lt;session&gt;</pre></div>
+</div>
+<div class="rt-iface">
+<h3 class="rt-h3 rt-h3--sm">Linear</h3>
+<p>Delegate an issue to the factory. The issue’s title and description become the task.</p>
+<ul class="rt-box">
+<li><span class="rt-sq" aria-hidden="true"></span><span>A <code>repo:&lt;name&gt;</code> label picks the repo.</span></li>
+<li><span class="rt-sq rt-sq--sig" aria-hidden="true"></span><span>Answer its questions in the agent chat. Approve or reject with the buttons under a question.</span></li>
+<li><span class="rt-sq" aria-hidden="true"></span><span>Each job’s result comes back as a comment. Your merge closes the issue.</span></li>
+</ul>
+</div>
+</div>
+</div>
+</section>
+
+<section id="security" class="rt-band rt-band--surface">
+<div class="rt-wrap rt-section">
+<div class="rt-section__head">
+<h2 class="rt-h2">Jobs are not sandboxed</h2>
+<p class="rt-sub">A job is Claude Code with Bash in a pod of its own. The pod keeps jobs apart from each other, and limits little else. What keeps a job away from the factory’s own parts is the credentials it doesn’t get.</p>
+</div>
+<div class="rt-pair">
+<div class="rt-feature">
+<h3 class="rt-h3">What code enforces</h3>
+<ul class="rt-checks">
+<li><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M2.5 8.5 L6.5 12 L13.5 4"></path></svg><span>A job’s tools come from its kind of job. Nothing a job reads or writes widens what a later job may do.</span></li>
+<li><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M2.5 8.5 L6.5 12 L13.5 4"></path></svg><span>The router picks from a closed set of actions, and guards in code check every pick.</span></li>
+<li><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M2.5 8.5 L6.5 12 L13.5 4"></path></svg><span>Review jobs get no GitLab or GitHub token, so they have no ready path to a merge.</span></li>
+<li><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M2.5 8.5 L6.5 12 L13.5 4"></path></svg><span>No job gets the API’s token, Postgres’s password or the broker’s admin account, and job pods hold no Kubernetes ServiceAccount token.</span></li>
+<li><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M2.5 8.5 L6.5 12 L13.5 4"></path></svg><span>Transcripts and artifacts are private, encrypted and expire.</span></li>
+</ul>
+</div>
+<div class="rt-feature">
+<h3 class="rt-h3">What a job can still do</h3>
+<ul class="rt-checks">
+<li><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M4 12 L12 4"></path><path d="M6 4 L12 4 L12 10"></path></svg><span>Reach every pod and Service in the cluster, your LAN, the host and the internet.</span></li>
+<li><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M4 12 L12 4"></path><path d="M6 4 L12 4 L12 10"></path></svg><span>Use the GitLab or GitHub token it gets (implement and fix do) on every repo that token reaches.</span></li>
+<li><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M4 12 L12 4"></path><path d="M6 4 L12 4 L12 10"></path></svg><span>Read the worker’s own credentials from <code>/proc</code>, and with them write to the S3 bucket or act as a worker on the broker.</span></li>
+<li><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M4 12 L12 4"></path><path d="M6 4 L12 4 L12 10"></path></svg><span>Run the target repo’s code: <code>make init</code> in every job, and in review any command on the diff under review.</span></li>
+<li><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M4 12 L12 4"></path><path d="M6 4 L12 4 L12 10"></path></svg><span>Follow what it reads. Jobs read untrusted text (issues, comments, web pages), and a job steered by such text can do all of the above.</span></li>
+</ul>
+</div>
+</div>
+<div class="rt-accordingly">
+<h3 class="rt-h3 rt-h3--sm">Run it accordingly</h3>
+<div class="rt-cards">
+<div class="rt-card"><h4 class="rt-h4">A cluster of its own</h4><p>A job reaches every pod beside it, so a flaw in another workload is a flaw it can use. Run nothing sensitive on the same cluster or network.</p></div>
+<div class="rt-card"><h4 class="rt-h4">Narrow git tokens</h4><p>Give it tokens for the repos it works on and nothing more: no admin rights, no other groups.</p></div>
+<div class="rt-card"><h4 class="rt-h4">A bucket of its own</h4><p>Jobs can read the worker’s AWS keys. Let those keys reach the factory’s bucket and nothing else.</p></div>
+</div>
+<p class="rt-note">The details are in <a href="{{ 'DESIGN/' | url }}#security">DESIGN.md, “Security”</a>, and in the worker and k8s specs.</p>
+</div>
+</div>
+</section>
+
+<section id="start" class="rt-band">
+<div class="rt-wrap rt-start">
+<div class="rt-start__intro">
+<h2 class="rt-h2">Get started</h2>
+<p class="rt-sub">runtime runs on your own Kubernetes cluster. RabbitMQ, Postgres, the API, the orchestrator and the job launcher run in one namespace, and the job launcher starts each job in a pod of its own, a few at a time.</p>
+<h3 class="rt-h3 rt-h3--sm rt-needs__title">You need</h3>
+<ul class="rt-needs">
+<li>A Kubernetes cluster (developed on microk8s)</li>
+<li>An S3 bucket for transcripts, artifacts and attached files</li>
+<li>A Claude Code OAuth token</li>
+<li>A GitLab or GitHub token for the repos it works on</li>
+<li class="rt-dim-ink">Optional: Linear, to delegate issues</li>
+</ul>
+</div>
+<ol class="rt-howto">
+<li><span class="rt-num" aria-hidden="true">1</span><div class="rt-howto__body"><h3 class="rt-h3 rt-h3--xs">Build the image</h3>
+<div class="rt-code"><pre class="rt-pre"><span class="rt-ps">$ </span>git clone [REPO URL] runtime &amp;&amp; cd runtime
+<span class="rt-ps">$ </span>make init    <span class="rt-cmt"># uv sync</span>
+<span class="rt-ps">$ </span>make build   <span class="rt-cmt"># the factory's image</span></pre></div></div></li>
+<li><span class="rt-num" aria-hidden="true">2</span><div class="rt-howto__body"><h3 class="rt-h3 rt-h3--xs">Deploy it to your cluster</h3>
+<div class="rt-placeholder">[DEPLOY STEPS] The Kustomize base in <code>k8s/base</code>, your own overlay, and the Secrets from your env files.</div>
+<p class="rt-note"><a href="{{ 'RUNTIME/' | url }}">Running it</a> has the image, the env files and how to operate it.</p></div></li>
+<li><span class="rt-num" aria-hidden="true">3</span><div class="rt-howto__body"><h3 class="rt-h3 rt-h3--xs">Start a task</h3>
+<div class="rt-code"><pre class="rt-pre"><span class="rt-ps">$ </span>srt submit myapp "Add a --json flag" \
+    --playbook software-change
+<span class="rt-ps">$ </span>srt follow &lt;task id&gt;</pre></div>
+<p class="rt-note">Without <code>--playbook</code>, a task runs <code>question</code>: one read-only answer from the repo.</p></div></li>
+</ol>
+</div>
+</section>
+
+</div>
+{% endblock %}
+
+{% block site_nav %}{% endblock %}
+{% block container %}{% endblock %}
+
+{% block scripts %}
+{{ super() }}
+<script>
+document.querySelectorAll('.rt-code').forEach(function (box) {
+  var pre = box.querySelector('pre');
+  var button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'rt-copy';
+  button.textContent = 'Copy';
+  button.setAttribute('aria-label', 'Copy the commands');
+  button.addEventListener('click', function () {
+    var clone = pre.cloneNode(true);
+    clone.querySelectorAll('.rt-ps, .rt-cmt').forEach(function (node) { node.remove(); });
+    var text = clone.textContent.replace(/[ \t]+$/gm, '').trim();
+    var done = function () {
+      button.textContent = 'Copied';
+      setTimeout(function () { button.textContent = 'Copy'; }, 1600);
+    };
+    var fallback = function () {
+      var range = document.createRange();
+      range.selectNodeContents(pre);
+      var selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+    };
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(text).then(done, fallback);
+    } else {
+      fallback();
+    }
+  });
+  box.appendChild(button);
+});
+</script>
+{% endblock %}

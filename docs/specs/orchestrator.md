@@ -235,9 +235,9 @@ M3's decisions:
   with `task_template` (playbooks R4), with no decision: a new `job_id`, `attempt` 1, `created_at`
   now. It is stored `queued`, with its template's name, its spec and session, and published (R20); the task's phase
   becomes the template's (playbooks R10); events: `TaskStatus` (`running`, the phase) and `JobStatus` (`queued`). A
-  first job that doesn't render or validate: the task waits with the question "The first job of playbook <name> couldn't
-  be rendered: <error>.", which a reply hands to the router (R8). A `task_created` for a task that has a job already, or
-  that isn't `running` (a cancel overtook it): `refused`.
+  first job that doesn't render or validate: the task waits with the question "The first job of playbook `<name>`
+  couldn't be rendered: `<error>`.", which a reply hands to the router (R8). A `task_created` for a task that has a job
+  already, or that isn't `running` (a cancel overtook it): `refused`.
 - **R8** (M3) `message` (D12): a task in `done`, `failed` or `waiting`, with no job queued or running and no decision
   due: the message is the trigger of a decision (R30). The unit marks the decision
   due, marks the message taken ([store](store.md) R19), makes the task `running` and clears its question, with a
@@ -273,7 +273,7 @@ M3's decisions:
   (D17).
 - **R13** A second `started` for the same attempt (another `message_id`), contracts R15, of any job of the task: the job
   records the second worker, and an error is logged. A `running` or `waiting` task goes `waiting` with the question
-  "Job <8 hex digits> attempt <n> was started twice, by <worker> and <worker>, and both runs write its session.
+  "Job <8 hex digits> attempt `<n>` was started twice, by `<worker>` and `<worker>`, and both runs write its session.
   `kubectl --context microk8s -n factory get pod <worker>` shows whether a run still goes (a worker's name is its pod's
   name, k8s D11); once both have ended, reply, or cancel the task.", stored as a `question` message, with a
   `TaskStatus`; the unit also clears a decision due of the task. The task keeps that question until Christian replies:
@@ -328,8 +328,8 @@ M3's decisions:
   older image stored) isn't published: in one unit (R2), the job becomes `failed`, with its end, the `failure_reason`
   `invalid_spec` and as `failure_detail` the validation's errors, each one's dotted location and its message, joined
   with `; ` (as for a rendered spec that doesn't validate, [playbooks](playbooks.md) R8), and a `JobStatus`
-  (`failed`); when its task is `running`, the task waits with the question "The <template> job <8 hex digits>
-  couldn't be published: its stored spec no longer validates: <the errors>." ("The job <8 hex digits> …" for a job
+  (`failed`); when its task is `running`, the task waits with the question "The `<template>` job <8 hex digits>
+  couldn't be published: its stored spec no longer validates: `<the errors>`." ("The job <8 hex digits> …" for a job
   without a template), a `question` message that names no job, which a reply hands to the router (R8). A task in
   another state isn't asked: an ended one needs no question, and a waiting one keeps the question it waits on. The
   other jobs are published as R21 has it, and the start (R1) and the sweep (R19) go on (Christian, Nov 15 2026,
@@ -398,7 +398,7 @@ M3's decisions:
   or running, so a reply or an approval is refused (R8, R9; [api](api.md) R9, R10). The decisions due of the start and
   of a sweep follow R38 too. A database failure during a decision (D9) leaves its decision due set, counts as an outage
   (R19a), and R38 takes the decision up again. Any other error (its playbook no longer loaded, an input that can't be
-  built): the task waits with the question "The router's decision failed: <error>. Reply, or cancel the task." (a
+  built): the task waits with the question "The router's decision failed: `<error>`. Reply, or cancel the task." (a
   `question` message, R9), and the decision due is cleared. The transaction that applies or ends a decision extends
   every running job's `lease_until` by the time the decision held the lock, the calls included (D13).
 - **R31** The input (D14, D23), built from the store, as JSON:
@@ -468,7 +468,7 @@ M3's decisions:
   - `ask_user`: a `question` message, the decision's `question` and, when the newest job's template has a `user_field`
     and its result a value there, a blank line and that value as it stands (D23, D26), with the decision's
     `approve_job` as the job it approves ([store](store.md) R19), and the decision's `at_limit` (R41,
-    [store](store.md) R24); when it names one, a last line written by code, "/approve approves <template> job <8 hex
+    [store](store.md) R24); when it names one, a last line written by code, "/approve approves `<template>` job <8 hex
     digits>; /reject rejects it.", so Christian sees what his approval counts for whatever the router wrote; the task
     `waiting` with it;
   - `complete`: the task `done` and ended, the summary on the decision;
@@ -476,13 +476,13 @@ M3's decisions:
 
   each with a `TaskStatus` when the task's state, phase or question changed.
 - **R35** A first call whose verdict isn't `ok` is recorded (R26), and a second call follows whose input adds the first
-  decision and its verdict, with "Your decision broke a guard: <verdict>. Decide again." (R31's cap and its steps apply
-  to that input as a whole). An `ok` second decision is applied (R34). A second broken one is recorded, and in the same
-  transaction the task waits with the question "The router's decisions broke the guards twice: 1. <verdict>. 2.
-  <verdict>. Reply with what to do, or cancel the task.", a `question` message, and the decision due is cleared. When
-  the second verdict is `approval:`, the question also names as its `approve_job` the newest job of that rule's `after`,
-  when it has finished, with R34's last line, so an approval can answer it; a first `approval:` verdict on another rule
-  names nothing.
+  decision and its verdict, with "Your decision broke a guard: `<verdict>`. Decide again." (R31's cap and its steps
+  apply to that input as a whole). An `ok` second decision is applied (R34). A second broken one is recorded, and in
+  the same transaction the task waits with the question "The router's decisions broke the guards twice: 1.
+  `<verdict>`. 2. `<verdict>`. Reply with what to do, or cancel the task.", a `question` message, and the decision due
+  is cleared. When the second verdict is `approval:`, the question also names as its `approve_job` the newest job of
+  that rule's `after`, when it has finished, with R34's last line, so an approval can answer it; a first `approval:`
+  verdict on another rule names nothing.
 - **R36** The MR guard (D16, D25): each string value of a result's `mr_fields` is searched for
   `(?<![A-Za-z0-9])<KEY>-\d+(?!\d)`, for each key in `FACTORY_LINEAR_KEYS` (comma-separated), in any case, so
   `gam-12-fix`, `fix_gam-12` and `gam-12_fix` match (a `\b` would miss the last two: `_` is a word character). A match

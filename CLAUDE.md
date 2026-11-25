@@ -68,7 +68,10 @@ playbooks/                   question, job, software-change, blog-post, test-flo
 docker/                      mcp-servers.json (worker D15), claude.json (the onboarding state), settings.json (worker
                              D16), workspace.md (above every job's repo, R31)
 k8s/                         the manifests (base/, x500/) and the Makefile (docs/specs/k8s.md)
-docs/                        DESIGN.md, OVERVIEW.md, specs/, RUNTIME.md ("Project Overview")
+docs/                        DESIGN.md, OVERVIEW.md, specs/, RUNTIME.md ("Project Overview"); index.md, the docs
+                             site's landing page
+zensical.toml, website/      The docs site (Zensical): its config, and in website/overrides/ the landing page's
+                             template, the theme overrides and the stylesheet
 Dockerfile, .dockerignore    The image
 Makefile, .gitlab-ci.yml     The commands (below) and CI
 .claude/rules/               factory-package.md (the module map, the import rule), tests.md (the helpers, the Postgres
@@ -93,7 +96,12 @@ make lock-check             # uv.lock up to date with pyproject.toml
 make check                  # what the CI test job runs: lock-check init lint format-check typecheck test
 make schemas                # docs/specs/schemas/ from factory/contracts.py (a test fails when they are stale)
 make build                  # the factory's image: shibui-runtime + stock2market/runtime:{latest,<commit>} (Docker)
+make docs                   # the docs site into site/ (zensical.toml; the docs group, not in make init or CI)
+make docs-serve             # the docs site's preview on localhost:8000
 ```
+
+On the docs site, a `<placeholder>` outside backticks in `docs/` is raw HTML: its text disappears, and `<template>`
+swallows the rest of the page. Write placeholders in backticks.
 
 The test suite needs `kubectl` on PATH (`test_factory_k8s.py` renders the manifests with `kubectl kustomize`). The k8s
 targets: `.claude/rules/k8s.md`.

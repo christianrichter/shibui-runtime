@@ -51,6 +51,15 @@ lock-check:
 schemas:
 	uv run python -m shibui_runtime.factory.schemas docs/specs/schemas
 
+# the docs site (zensical.toml) into site/, and its preview on localhost:8000; the docs group isn't in `make init`
+.PHONY: docs
+docs:
+	uv run --group docs zensical build
+
+.PHONY: docs-serve
+docs-serve:
+	uv run --group docs zensical serve
+
 # what the CI test job runs. lock-check first: uv sync and uv run rewrite a stale uv.lock, so after them it would pass
 .PHONY: check
 check: lock-check init lint format-check typecheck test
@@ -85,4 +94,4 @@ release: login
 
 .PHONY: clean
 clean:
-	rm -fr dist/ build/ *.egg-info reports/
+	rm -fr dist/ build/ *.egg-info reports/ site/

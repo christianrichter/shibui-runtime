@@ -350,7 +350,7 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
   prompt carries the mentioner as its activity's `userId` and its session's `creatorId` (O4).
 - **R14** Removed (cut while this spec was a draft, Nov 6 2026).
 - **R15** A session's first prompt gets a persistent `thought` within 10 seconds (later behind another prompt's
-  downloads, [inputs](inputs.md) D16), "Received, looking at <issue>.", before anything else, whether or not the API
+  downloads, [inputs](inputs.md) D16), "Received, looking at `<issue>`.", before anything else, whether or not the API
   answers (D1). Linear shows a session as unresponsive without it.
 - **R16** A stop: `signal` `stop` (D12), or a body that starts with `/stop`, followed by white space or the end, the
   rest of it ignored (D21), typed or put into the reply box by the Stop option (R28 item 4): `POST /tasks/{id}/cancel`,
@@ -366,7 +366,7 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
   and the pass posts the end (R29); a 409 counts, since it means the task is cancelled already. A cancel that fails
   for now (R8) leaves the stop unhandled, and its next try cancels again, each with its own ID, the tasks that still
   run or wait; one whose cancel landed gets its first 202 back. A cancel refused with another 4xx (R48's 401 fails for
-  now) gets, once the stop's other cancels went, R18's text, "The factory refused it: <the API's detail>", as a
+  now) gets, once the stop's other cancels went, R18's text, "The factory refused it: `<the API's detail>`", as a
   `response`, keyed `note:` (R25), which takes the session out of `stopping`, and the stop is `refused`. With none of
   these: a `response`, "Nothing is running here.", `noted`, since a session left in `stopping` waits for a
   `response`.
@@ -430,8 +430,8 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
     refuses it (R26's third case).
   - `cancelled`, or no task in the session: R20, with no read of the issue's state. The body is the request (R23).
 - **R20** The gate before any task (D3, D6, D19, D24). With an unfinished task of the issue, in whatever session, the
-  prompt gets a `response`, "Already running in <that session's URL>, task <8 hex>. Nothing was started.", `noted`, and
-  the session stops waiting for a repo; for `/new`, the spec's note instead (R18c). Otherwise R21 starts the task.
+  prompt gets a `response`, "Already running in `<that session's URL>`, task <8 hex>. Nothing was started.", `noted`,
+  and the session stops waiting for a repo; for `/new`, the spec's note instead (R18c). Otherwise R21 starts the task.
 
 ### Starting a task
 
@@ -549,7 +549,7 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
   | any other | the result as a JSON code block |
 
   Each starts with a line naming the template, the task and the job (`<8 hex>`), and ends with "Reply in the agent chat:
-  <the session's URL>" (D8). A field that is absent, empty, or not of its schema's type is left out, so that no result
+  `<the session's URL>`" (D8). A field that is absent, empty, or not of its schema's type is left out, so that no result
   fails the pass. A job whose template is null takes the "any other" row, and a `finished` job whose result is null has
   its job line and no comment. The ends:
   - `done`: a `response` with the `summary` of the newest applied `complete`, its MR's URL, and the line "While the
