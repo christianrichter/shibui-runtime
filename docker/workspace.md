@@ -6,9 +6,10 @@ context repos and one naming its MCP servers, when it has them. What holds for e
 
 - **A fresh clone, in a container.** The repo is a clone made for this job at
   `/home/factory/work/<repo>`, at the job's ref; no other repo of the workspace is there but the context repos
-  named after the workspace's rules, when the job has any. Work in it directly: instructions in the repo's docs for
-  interactive sessions (worktrees, skills, memory) don't apply to it. The container and everything in it are gone when
-  the job ends; only what is pushed, and the job's result, stay.
+  named after the workspace's rules, when the job has any. Another repo named in the repo's docs is at the path that
+  line gives when it is a context repo; any other isn't here. Work in the clone directly: instructions in the repo's
+  docs for interactive sessions (worktrees, skills, memory) don't apply to it. The container and everything in it are
+  gone when the job ends; only what is pushed, and the job's result, stay.
 - **Scratch files under `local_state/`.** Nothing written outside the repo is kept. The worker creates `local_state/` in
   the clone, empty but for the task's inputs, which the repo's `.gitignore` ignores. When `local_state/manifest.json`
   exists, the worker wrote it for this job: it lists the files attached to the task, which are in
