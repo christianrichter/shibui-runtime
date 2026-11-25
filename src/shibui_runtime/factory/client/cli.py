@@ -9,7 +9,7 @@
     srt queues
     srt session pull <session id> <repo> [--bucket <bucket>] [--profile <profile>] [--region <region>]
     srt tui
-    srt replay <id>... [--playbooks <dir>] [--model <model>]
+    srt replay <id>... [--playbooks <dir>] [--model <model>]   (and $FACTORY_CONF_DIR/playbooks, else conf/playbooks/)
 
 Exit codes (R4): 0 done; 1 the API or the orchestrator refused; 2 a usage error; 3 the API doesn't answer, or answers
 500 or above; 4 a reply not taken within 180 seconds; for a command that follows a task: 5 failed, 6 cancelled,
@@ -58,6 +58,7 @@ from shibui_runtime.factory.client.replay import Call
 from shibui_runtime.factory.client.replay import ReplayError
 from shibui_runtime.factory.client.replay import replay
 from shibui_runtime.factory.client.replay import router_call
+from shibui_runtime.factory.client.replay import workspace_playbooks
 from shibui_runtime.factory.client.show import age_str
 from shibui_runtime.factory.client.show import short
 from shibui_runtime.factory.client.show import show_lines
@@ -259,7 +260,13 @@ class Cli:
         try:
             call = self.call or router_call()
             return await replay(
-                self.api, args.ids, playbooks_dir=Path(args.playbooks), model=args.model, call=call, out=self.out
+                self.api,
+                args.ids,
+                playbooks_dir=Path(args.playbooks),
+                workspace_dir=workspace_playbooks(),
+                model=args.model,
+                call=call,
+                out=self.out,
             )
         except ReplayError as e:
             raise UsageError(str(e)) from e
@@ -377,7 +384,12 @@ def parser() -> argparse.ArgumentParser:
 
     replay_ = sub.add_parser('replay', help="stored decisions made again with a checkout's playbooks")
     replay_.add_argument('ids', nargs='+', metavar='id')
-    replay_.add_argument('--playbooks', default=str(CHECKOUT / 'playbooks'), help="default: the checkout's playbooks/")
+    replay_.add_argument(
+        '--playbooks',
+        default=str(CHECKOUT / 'playbooks'),
+        help="default: the checkout's playbooks/; a workspace's from $FACTORY_CONF_DIR/playbooks, else the checkout's "
+        'conf/playbooks/',
+    )
     replay_.add_argument('--model', help=f"the router's model; default {MODEL}")
     return p
 

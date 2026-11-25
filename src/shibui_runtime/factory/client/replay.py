@@ -2,7 +2,8 @@
 playbooks of a checkout, to see before a change goes live whether the router would decide otherwise.
 
 Each stored input keeps its task part, its history, its messages and its trigger; its playbook part (the prose, the
-templates, the limits, the approvals) comes from the given directory's playbook of the same name, the task's `left`
+templates, the limits, the approvals) comes from the playbook of the same name in the given directory or the
+workspace's (`workspace_playbooks`; a name in both, or in neither, is refused, naming both), the task's `left`
 is computed again from that playbook's limits and the stint's jobs and cost (orchestrator R41), the task's first prompt
 is cut as orchestrator R31 cuts it (orchestrator D31), so a decision stored before that cut shows it too, and
 orchestrator R31's cap applies as the orchestrator applies it. The call is the orchestrator's (orchestrator R32), with a
@@ -12,6 +13,7 @@ temporary `HOME` that holds only the checkout's `docker/claude.json`, and the OA
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -77,6 +79,14 @@ def router_call(checkout: Path = CHECKOUT, env: dict[str, str] | None = None) ->
     except EnvFileError as e:
         raise ReplayError(str(e)) from None
     return RouterCall(oauth_token=token, onboarding=onboarding, path=environ.get('PATH', '/usr/bin:/bin'))
+
+
+def workspace_playbooks(checkout: Path = CHECKOUT, env: Mapping[str, str] | None = None) -> Path:
+    """R12: the workspace's playbooks (playbooks R1), `$FACTORY_CONF_DIR/playbooks` when the variable is set, else the
+    checkout's `conf/playbooks/`; not the factory's conf directory, whose default `/opt/factory/conf` is the image's."""
+    environ = os.environ if env is None else env
+    conf = environ.get('FACTORY_CONF_DIR')
+    return Path(conf) / 'playbooks' if conf else checkout / 'conf' / 'playbooks'
 
 
 def _of(action: Any, output: Any) -> tuple[str | None, str | None]:
@@ -151,14 +161,16 @@ async def replay(
     ids: Sequence[str],
     *,
     playbooks_dir: Path,
+    workspace_dir: Path,
     model: str | None,
     call: Call,
     out: TextIO,
     host_version: str | None = None,
 ) -> int:
-    """R12: per decision its task, number and trigger, the stored action and template, the new ones, whether they
-    differ, whether the new decision passes guards 1 and 2; then the Claude Code versions and the calls' cost. 8 when
-    any differs, else 0. One that stops after a decision was replayed says how far it came, and the error goes up."""
+    """R12: each decision's playbook from `playbooks_dir` or the workspace's `workspace_dir`; per decision its task,
+    number and trigger, the stored action and template, the new ones, whether they differ, whether the new decision
+    passes guards 1 and 2; then the Claude Code versions and the calls' cost. 8 when any differs, else 0. One that stops
+    after a decision was replayed says how far it came, and the error goes up."""
 
     def say(text: str) -> None:
         out.write(text + '\n')
@@ -176,7 +188,7 @@ async def replay(
                 name = stored['playbook']
                 if name not in books:
                     try:
-                        books.update(load_playbooks(playbooks_dir, [name]))
+                        books.update(load_playbooks(playbooks_dir, [name], workspace=workspace_dir))
                     except PlaybookError as e:
                         raise ReplayError(f'playbook {name}: {e}') from None
                 done = await replay_decision(stored, books[name], call, model, task_id)

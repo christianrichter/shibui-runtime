@@ -16,8 +16,8 @@ router, and in front matter what the guards enforce (DESIGN.md "Playbooks", prin
 prompt, result schema, session mode, tools, model and limits. This spec says how a playbook is written, checked and
 rendered into job specs, and what M3's three playbooks hold: `question` (a plain prompt), `job` (M2's job template) and
 `software-change` (from spec to MR through the review loop), plus two small test playbooks for the integration runs.
-The orchestrator's code knows none of them. A later playbook in this format, `blog-post`, has its own spec,
-[blog-post.md](blog-post.md).
+The orchestrator's code knows none of them. A workspace may add playbooks of its own in this format, in its conf
+directory's `playbooks/` (R1), each with its own spec.
 
 ## Decisions
 
@@ -327,7 +327,7 @@ The orchestrator's code knows none of them. A later playbook in this format, `bl
     implement's step 4 and fix's step 3 (D21) is `gh pr checks`. implement's and fix's deny lists already named `gh pr
     merge`, `gh pr review` and `gh api`, and don't change.
   - Drafts: replaced by D48, a `Draft: ` title on both forges; in software-change by D54, the forges' own drafts, and
-    in blog-post by D54's GitHub commands ([blog-post](blog-post.md) D9).
+    in a workspace's playbook by D54's GitHub commands.
   - report on GitHub reads once, with no second call and no wait, `gh pr view factory/{{ task.short }} --json
     headRefOid,statusCheckRollup`: `gh pr checks` exits 1 on a PR with no checks, `gh pr view` exits 0 with an empty
     `statusCheckRollup`. Then the first case that fits: `headRefOid` is the head and `statusCheckRollup` is empty, or
@@ -606,8 +606,8 @@ The orchestrator's code knows none of them. A later playbook in this format, `bl
   create --draft`, `gh pr ready`, `gh pr ready --undo`), and the Shibui-Finance org, on the free plan, holds drafts on
   its private repos (D54's checks). D48, its trade-off included, is replaced by the two items below.
   - software-change follows D54 since Nov 23 2026: the forges' own drafts, marked ready by the report.
-  - blog-post follows D54's GitHub commands since Nov 24 2026 (GAM-350, [blog-post](blog-post.md) D9), so no playbook
-    uses the `Draft: ` title any more.
+  - A workspace's playbook follows D54's GitHub commands since Nov 24 2026 (GAM-350), so no playbook uses the `Draft: `
+    title any more.
 - **D49** implement and fix run their final checks in the foreground, with a Bash timeout long enough for them (at
   most 10 minutes), never with `run_in_background` or a Monitor (Christian, Nov 15 2026, GAM-290): in a job, ending
   the turn while a command runs in the background makes Claude Code demand its result at once, so the check never
@@ -709,12 +709,19 @@ The orchestrator's code knows none of them. A later playbook in this format, `bl
 
 ### The format
 
-- **R1** A playbook is the folder `playbooks/<name>/` (`<name>` as contracts' pool names: lower case, digits, `-`)
-  with a `playbook.md` and, per template, `<template>.md` and `<template>.schema.json`. The image holds them at
-  `/opt/factory/playbooks/` ([worker](worker.md) R23); the orchestrator and the API read the directory
-  `FACTORY_PLAYBOOKS_DIR` (default that path), and `srt replay` the one its `--playbooks` names (default the checkout's
-  `playbooks/`). The playbook a task gets when it names none is the API's setting `FACTORY_DEFAULT_PLAYBOOK`, default
-  `question` ([api](api.md) R4).
+- **R1** A playbook is a folder `<name>/` (`<name>` as contracts' pool names: lower case, digits, `-`) with a
+  `playbook.md` and, per template, `<template>.md` and `<template>.schema.json`, in one of two directories:
+  - the built-in playbooks, runtime's `playbooks/`. The image holds them at `/opt/factory/playbooks/`
+    ([worker](worker.md) R23); the orchestrator and the API read the directory `FACTORY_PLAYBOOKS_DIR` (default that
+    path), and `srt replay` the one its `--playbooks` names (default the checkout's `playbooks/`);
+  - a workspace's own playbooks, its conf directory's `playbooks/` ([worker](worker.md) D29). The orchestrator and the
+    API read the conf directory's, `/opt/factory/conf/playbooks/` in the image, and `srt replay`
+    `$FACTORY_CONF_DIR/playbooks`, else the checkout's `conf/playbooks/` ([clients](clients.md) R12). The directory
+    is optional: without it, the workspace has no playbooks of its own. A workspace doesn't override a built-in
+    playbook (R5).
+
+  The playbook a task gets when it names none is the API's setting `FACTORY_DEFAULT_PLAYBOOK`, default `question`
+  ([api](api.md) R4).
 - **R2** `playbook.md`: YAML front matter between `---` lines, then the prose the router reads. The front matter:
   - `first`: the template a new task starts with;
   - `templates`: the templates the router may start;
@@ -749,8 +756,10 @@ The orchestrator's code knows none of them. A later playbook in this format, `bl
 
 ### Loading and checking
 
-- **R5** The orchestrator and the API load every playbook at start, and `srt replay` the ones it replays. A playbook
+- **R5** The orchestrator and the API load every playbook of both directories of R1 at start, and `srt replay` the
+  ones it replays, each looked up in both (one in neither is refused, the error naming both directories). A playbook
   that fails a check stops the start, with an error naming its file and the check:
+  - a name in both directories, the error naming both folders: a workspace doesn't override a built-in playbook;
   - a front matter field that isn't one of R2 or R3, or a value of the wrong type;
   - `first`, `templates`, `per_template`, `approvals` or a `resume` list naming a template that isn't in the folder or
     not among `templates`;
@@ -998,16 +1007,14 @@ Offline, in CI:
     its round's git commands and tests; with real git in a temporary repo, `git grep -O<cmd>`, a bundled `-nO<cmd>` and
     an abbreviated `--open=<cmd>` each run their command, and shape and plan allow it (D28);
   - over the cases of `tests/factory_prompts.py`'s `prompt_cases`, for a GitLab repo and a GitHub repo of the tests'
-    fixture workspace (`alpha` and `beta`, [worker](worker.md) D29): every template but blog-post's has a case
-    (blog-post's are cases of their own, rendered for resume-template of `conf/repos.toml`, whose own check covers its
-    templates, [blog-post](blog-post.md) A4);
+    fixture workspace (`alpha` and `beta`, [worker](worker.md) D29): every template of the built-in playbooks has a
+    case (a workspace's playbooks are checked by their own tests);
     no GitLab prompt names `gh` and no GitHub prompt `glab`, with a Linear issue and without one;
-    no prompt restates the workspace file (`/tmp`, worktrees, the host's rules, the submit skill, the worker creating
+    no prompt restates the workspace file (`/tmp`, worktrees, the submit skill, the worker creating
     `local_state/`, the parse sentence, a "for runtime" example, `-vv`, `uv run`, `pipefail`, `PIPESTATUS`, `pgrep` and
     `pkill`) (D47); every prompt with a second step says not to end the turn before its last (D6); implement's and fix's
     one step that pushes names `checks` before the push, `questions` and the foreground run (D21, D49); no prompt
-    outside software-change and blog-post names `--draft`, `--ready`, `gh pr ready` or `isDraft` (D48; blog-post's
-    draft: [blog-post](blog-post.md) A4); implement's create command
+    outside software-change names `--draft`, `--ready`, `gh pr ready` or `isDraft` (D48); implement's create command
     holds `--draft`, every `glab mr update` of implement and fix names the branch and holds `--draft`, neither prompt
     holds `--ready`, a `gh pr ready` without `--undo` or a `--title 'Draft: ` command, and step 1 of each names the
     forge's draft command, with a Linear issue and without one (D54); fix names

@@ -68,15 +68,14 @@ since, and when, is in git.
 | [contracts.md](contracts.md) | every milestone, first used by M1 | implemented, Nov 20 2026 |
 | [worker.md](worker.md) | M1, GAM-212; M3 (the cancel, the workspace rules), GAM-214; M5 (the worker as a k8s Job), GAM-206 | implemented, Nov 25 2026 |
 | [store.md](store.md) | M2, GAM-213; M3 (migration 0002), GAM-214; M4 (migration 0004, a task's Linear issue; migration 0005, the Linear adapter's record); M5 (Postgres's password), GAM-206 | implemented, Nov 20 2026 |
-| [api.md](api.md) | M2, GAM-213; M3 (playbooks, decisions), GAM-214; M4 (a task's Linear issue); M5 (the token), GAM-206 | implemented, Nov 20 2026 |
-| [orchestrator.md](orchestrator.md) | M2, GAM-213; M3 (the router, the guards), GAM-214; M4 (a task's Linear issue); M5 (k8s, Postgres's password), GAM-206 | implemented, Nov 20 2026 |
+| [api.md](api.md) | M2, GAM-213; M3 (playbooks, decisions), GAM-214; M4 (a task's Linear issue); M5 (the token), GAM-206 | implemented, Nov 25 2026 |
+| [orchestrator.md](orchestrator.md) | M2, GAM-213; M3 (the router, the guards), GAM-214; M4 (a task's Linear issue); M5 (k8s, Postgres's password), GAM-206 | implemented, Nov 25 2026 |
 | [starter.md](starter.md) | M2, GAM-213; M5 (the k8s backend), GAM-206 | implemented, Nov 15 2026 |
-| [clients.md](clients.md) | M2, GAM-213; M3 (playbooks, `srt replay`), GAM-214; M4 (a task's Linear issue); M5 (the API's token), GAM-206 | implemented, Nov 23 2026 |
+| [clients.md](clients.md) | M2, GAM-213; M3 (playbooks, `srt replay`), GAM-214; M4 (a task's Linear issue); M5 (the API's token), GAM-206 | implemented, Nov 25 2026 |
 | [playbooks.md](playbooks.md) | M3, GAM-214; M4 (a task's Linear issue) | implemented, Nov 25 2026 |
 | [linear.md](linear.md) | M4, GAM-203; M5 (the API's token, k8s), GAM-206 | implemented, Nov 23 2026 |
 | [k8s.md](k8s.md) | M5, GAM-206; with M5's parts of api.md, clients.md, linear.md, orchestrator.md, starter.md, store.md and worker.md, named in each one's Milestone line | implemented, Nov 25 2026 |
 | [inputs.md](inputs.md) | none, GAM-231 | implemented, Nov 20 2026 |
-| [blog-post.md](blog-post.md) | none, GAM-251 | implemented, Nov 25 2026 |
 | the 5950x pool | M6, GAM-285 | its Linear issue only, for now |
 
 ## Implementing a spec

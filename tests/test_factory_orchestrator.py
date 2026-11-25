@@ -2475,11 +2475,49 @@ async def test_a_playbook_that_fails_its_checks_stops_the_start(
     assert not ready.exists()
 
 
-async def test_the_ready_file_once_the_consumers_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_name_in_both_directories_stops_the_start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """R1, R42 (playbooks R1, R5): a built-in name copied into a workspace."""
+    import shutil
+
+    ready = tmp_path / 'ready'
+    workspace = tmp_path / 'conf' / 'playbooks'
+    monkeypatch.setattr(orchestrator_main, 'READY_FILE', ready)
+    monkeypatch.setattr(orchestrator_main, 'WORKSPACE_PLAYBOOKS_DIR', workspace)
+    shutil.copytree(PLAYBOOKS / 'question', workspace / 'question')
+    env = {
+        'DATABASE_URL': 'postgresql://nowhere',
+        'AMQP_URL': 'amqp://admin:x@nowhere/',
+        'FACTORY_ENV_FILE': str(tmp_path / 'env'),
+        'FACTORY_PLAYBOOKS_DIR': str(PLAYBOOKS),
+    }
+    with pytest.raises(SystemExit, match='a playbook fails its checks') as raised:
+        await run(env)
+    assert str(workspace / 'question') in str(raised.value)
+    assert str(PLAYBOOKS / 'question') in str(raised.value)
+    assert not ready.exists()
+
+
+@pytest.mark.parametrize('workspace', ['the fixture workspace', 'missing'])
+async def test_the_ready_file_once_the_consumers_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, workspace: str
+) -> None:
     """R42, R1, k8s D29: the start runs (the in-memory store, a broker connection that answers), and the file exists
-    once the consumers run, before the decisions due."""
+    once the consumers run, before the decisions due; the start's log (R1; playbooks R1), with the fixture workspace
+    and without a workspace directory."""
     ready = tmp_path / 'ready'
     monkeypatch.setattr(orchestrator_main, 'READY_FILE', ready)
+    workspace_dir = orchestrator_main.WORKSPACE_PLAYBOOKS_DIR
+    if workspace == 'missing':
+        workspace_dir = tmp_path / 'conf' / 'playbooks'
+        monkeypatch.setattr(orchestrator_main, 'WORKSPACE_PLAYBOOKS_DIR', workspace_dir)
+    given: list[Any] = []  # the workspace directory the loader was given
+    load = orchestrator_main.load_playbooks
+
+    def load_and_record(*args: Any, **kwargs: Any) -> Any:
+        given.append(kwargs.get('workspace'))
+        return load(*args, **kwargs)
+
+    monkeypatch.setattr(orchestrator_main, 'load_playbooks', load_and_record)
     seen: dict[str, bool] = {}
 
     async def connect(url: str) -> MemoryStore:
@@ -2514,9 +2552,15 @@ async def test_the_ready_file_once_the_consumers_run(tmp_path: Path, monkeypatch
         'FACTORY_PLAYBOOKS_DIR': str(PLAYBOOKS),
         'PATH': str(no_claude),
     }
+    caplog.set_level(logging.INFO, logger=orchestrator_main.__name__)
     with pytest.raises(RuntimeError, match='ends the run here'):
         await run(env)
     assert seen == {'consume': False, 'take_due': True}
+    [started] = [r.getMessage() for r in caplog.records if r.getMessage().startswith('playbooks ')]
+    names, read = started.split(', looked up in ', 1)
+    assert given == [workspace_dir]
+    assert read.split(';')[0] == f'{PLAYBOOKS} and {workspace_dir}'  # a missing one too, the built-in one first
+    assert ('sample' in names) == (workspace != 'missing')
 
 
 @pytest.mark.parametrize(

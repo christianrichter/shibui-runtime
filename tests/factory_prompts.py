@@ -1,9 +1,10 @@
 """Every prompt the playbooks render, on the paths a task takes, with fixed IDs and times (playbooks D34, linear R43),
 for a task of a GitLab repo (the fixture workspace's alpha) or a GitHub repo (its beta), with a Linear issue or without
 one. The `job` playbook runs its task's template unrendered and has no case. The tests of linear R43 render these
-histories. blog-post's cases are rendered for resume-template alone, a repo of runtime's conf/ (`conf_repos`), and kept
-apart (`blog_post_cases`, blog-post A4): its prompts name `gh` whatever the forge (blog-post D1). And the router's
-prompt, the frame and software-change's prose with its input (playbooks A7, orchestrator R25, R31)."""
+histories. blog-post, a playbook of runtime's conf/ (conf/docs/blog-post.md), has its cases rendered for resume-template
+alone, a repo of conf/ (`conf_repos`), and kept apart (`blog_post_cases`, blog-post A4): its prompts name `gh` whatever
+the forge (blog-post D1). And the router's prompt, the frame and software-change's prose with its input (playbooks A7,
+orchestrator R25, R31)."""
 
 from __future__ import annotations
 
@@ -281,16 +282,17 @@ CONF_REPOS_TOML = Path(__file__).resolve().parents[1] / 'conf' / 'repos.toml'
 @contextlib.contextmanager
 def conf_repos() -> Iterator[None]:
     """The repo maps of runtime's conf/repos.toml in place of the fixture workspace's (worker D29), for blog-post's
-    renders, which are resume-template's (blog-post A4): every reader of the maps, the render's forge and servers
-    included, gets them while it lasts."""
+    renders, which are resume-template's (conf/docs/blog-post.md A4): every reader of the maps, the render's forge and
+    servers included, gets them while it lasts."""
     maps = repos.load_repos(CONF_REPOS_TOML.read_text())
     with mock.patch.object(repos, 'repo_maps', return_value=maps):
         yield
 
 
 def blog_post_cases(books: dict[str, Playbook], *, attached: bool = False, **task_fields: Any) -> dict[str, str]:
-    """blog-post's cases (blog-post A4), keyed `blog-post/<case>`, for a task of resume-template on the paths a task
-    takes; `task_fields` change the task; with `attached`, every message comes with a file (inputs R10)."""
+    """blog-post's cases (conf/docs/blog-post.md A4), keyed `blog-post/<case>`, for a task of resume-template on the
+    paths a task takes, from `books` as the caller loads them from conf/playbooks/; `task_fields` change the task; with
+    `attached`, every message comes with a file (inputs R10)."""
     book = books['blog-post']
     cases: dict[str, str] = {}
 

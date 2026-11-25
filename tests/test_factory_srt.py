@@ -9,11 +9,13 @@ import base64
 import contextlib
 import io
 import json
+import os
 from collections.abc import AsyncIterator
 from collections.abc import Callable
 from datetime import UTC
 from datetime import datetime
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 from typing import get_args
 from uuid import UUID
@@ -51,6 +53,7 @@ TASK = UUID('abcd1234-0000-4000-8000-000000000001')
 JOB = UUID('1234abcd-0000-4000-8000-000000000002')
 SESSION = UUID('5e551011-0000-4000-8000-000000000003')
 COMMAND_TIMEOUT_S = 10.0
+ROOT = Path(__file__).resolve().parents[1]  # the checkout, whose playbooks/ `srt replay` reads by default (R12)
 QUEUES = {
     'queues': [
         {'name': c.jobs_queue(), 'exists': True, 'messages_ready': 2, 'messages_unacknowledged': 0, 'consumers': 0},
@@ -1723,6 +1726,59 @@ async def test_replay_that_stops_after_a_change_keeps_the_errors_code(
     code, out, err = await srt(fake, 'replay', str(TASK), call=stub_call(router))
     assert (code, out) == (2, '')
     assert err.startswith('srt: playbook no-such-playbook: ')
+    # in neither directory: the error names both, the checkout's playbooks/ and the workspace's (R12)
+    assert str(ROOT / 'playbooks' / 'no-such-playbook') in err
+    assert str(Path(os.environ['FACTORY_CONF_DIR']) / 'playbooks' / 'no-such-playbook') in err
+
+
+def test_replays_workspace_directory(tmp_path: Any) -> None:
+    """R12: FACTORY_CONF_DIR unset, empty and set."""
+    from shibui_runtime.factory.client.replay import workspace_playbooks
+
+    checkout = tmp_path / 'checkout'
+    assert workspace_playbooks(checkout, {}) == checkout / 'conf' / 'playbooks'
+    assert workspace_playbooks(checkout, {'FACTORY_CONF_DIR': ''}) == checkout / 'conf' / 'playbooks'
+    assert workspace_playbooks(checkout, {'FACTORY_CONF_DIR': str(tmp_path / 'x')}) == tmp_path / 'x' / 'playbooks'
+
+
+async def test_replay_finds_a_workspace_playbook(fake: FakeApi, router: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """R12 (playbooks R1): a decision of the fixture workspace's `sample`."""
+    from shibui_runtime.factory.client import replay
+
+    monkeypatch.setattr(replay, 'claude_version', no_host_version)
+    output = {'action': 'complete', 'reason': 'r', 'summary': 's'}
+    history = [{'id': str(JOB), 'template': 'note', 'state': 'finished', 'reported_session': True}]
+    fake.decisions[TASK] = [stored('sample', replay_input(history) | {'playbook': {'name': 'sample'}}, output)]
+    router.decide(output)
+    code, out, _ = await srt(fake, 'replay', 'abcd', call=stub_call(router))
+    assert code == 0
+    assert 'stored complete, now complete: same' in out
+    [sent] = router.inputs()
+    assert sent['playbook']['name'] == 'sample'
+
+
+async def test_replay_refuses_a_name_in_both_directories(
+    fake: FakeApi, router: Any, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R12, R4 (playbooks R5): a built-in playbook with an empty workspace, then with a copy of it there."""
+    import shutil
+
+    from shibui_runtime.factory.client import replay
+
+    monkeypatch.setattr(replay, 'claude_version', no_host_version)
+    conf = tmp_path / 'conf'
+    conf.mkdir()
+    monkeypatch.setenv('FACTORY_CONF_DIR', str(conf))
+    output = {'action': 'ask_user', 'reason': 'r', 'question': 'Approve?'}
+    fake.decisions[TASK] = [stored('test-flow', replay_input(), output)]
+    router.decide(output)
+    code, _, _ = await srt(fake, 'replay', 'abcd', call=stub_call(router))
+    assert code == 0
+    shutil.copytree(ROOT / 'playbooks' / 'test-flow', conf / 'playbooks' / 'test-flow')
+    code, out, err = await srt(fake, 'replay', 'abcd', call=stub_call(router))
+    assert (code, out) == (2, '')
+    assert str(conf / 'playbooks' / 'test-flow') in err
+    assert str(ROOT / 'playbooks' / 'test-flow') in err
 
 
 def test_replays_call_runs_as_the_orchestrators(tmp_path: Any) -> None:

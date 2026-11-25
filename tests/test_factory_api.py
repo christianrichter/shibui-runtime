@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shutil
 import signal
 import sys
 from pathlib import Path
@@ -792,7 +793,10 @@ async def test_the_default_playbook_is_a_setting() -> None:
 @pytest.mark.parametrize(
     ('body', 'reason'),
     [
-        ({'playbook': 'deploy'}, "no playbook 'deploy': the API loaded blog-post, job, question, software-change"),
+        (
+            {'playbook': 'deploy'},
+            "no playbook 'deploy': the API loaded job, question, software-change, test-flow, test-guards",
+        ),
         ({'model': 'claude-opus-5-5'}, "playbook question declares its templates: model is a job template's field"),
         ({'result_schema': {'type': 'object'}, 'limits': {'timeout_s': 60}}, 'result_schema, limits is a job'),
         ({'prompt': 'ä' * (32 * 1024 + 1)}, 'the prompt is above 64 KiB of UTF-8'),
@@ -1117,15 +1121,17 @@ async def test_the_api_on_postgres() -> None:
         assert [row.type for row in await api.outbox_rows()] == ['task_created', 'cancel', 'message']
 
 
-def test_the_apis_start_refuses_a_bad_playbook_or_default(tmp_path: Path) -> None:
-    """R2 (M3): a playbook that fails its checks, or a default that names none, exits."""
+def test_the_apis_start_refuses_a_bad_playbook_or_default(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """R2 (M3; playbooks R1, R5): with the fixture workspace, a bad playbook, a bad default, a missing workspace
+    directory and a built-in name copied into a workspace."""
+    from shibui_runtime.factory.api import main as api_main
     from shibui_runtime.factory.api.main import Config
     from shibui_runtime.factory.api.main import playbooks_of
 
     env = START_ENV
     config = Config.from_env(env | {'FACTORY_PLAYBOOKS_DIR': str(ROOT / 'playbooks')})
     assert config.default_playbook == 'question'
-    assert sorted(playbooks_of(config)) == sorted(BOOKS)
+    assert sorted(playbooks_of(config)) == sorted([*BOOKS, 'sample'])
     with pytest.raises(SystemExit, match="FACTORY_DEFAULT_PLAYBOOK names 'deploy'"):
         playbooks_of(
             Config.from_env(
@@ -1135,6 +1141,14 @@ def test_the_apis_start_refuses_a_bad_playbook_or_default(tmp_path: Path) -> Non
     (tmp_path / 'bad').mkdir()
     with pytest.raises(SystemExit, match='a playbook fails its checks'):
         playbooks_of(Config.from_env(env | {'FACTORY_PLAYBOOKS_DIR': str(tmp_path)}))
+    workspace = tmp_path / 'conf' / 'playbooks'
+    monkeypatch.setattr(api_main, 'WORKSPACE_PLAYBOOKS_DIR', workspace)
+    assert sorted(playbooks_of(config)) == sorted(BOOKS)
+    shutil.copytree(ROOT / 'playbooks' / 'question', workspace / 'question')
+    with pytest.raises(SystemExit, match='a playbook fails its checks') as raised:
+        playbooks_of(config)
+    assert str(workspace / 'question') in str(raised.value)
+    assert str(ROOT / 'playbooks' / 'question') in str(raised.value)
 
 
 # --- A8 (M4): a task's Linear issue and the source `linear` (R4, R5, R7, R8; linear R40, D13) ---

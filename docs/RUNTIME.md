@@ -347,9 +347,10 @@ make build                  # docker build -t shibui-runtime ...
 
 The Claude Code version is pinned by the build argument `CLAUDE_CODE_VERSION` (the build fails if `claude --version`
 differs) and auto-update is off (`DISABLE_AUTOUPDATER=1`): a session resumes reliably only on the version that wrote it.
-The build also copies the workspace's files `conf/` (`repos.toml`, the MCP catalog `mcp-servers.json` and the
-workspace's rules `workspace.md`) to `/opt/factory/conf/`, and the playbooks (`playbooks/`) and the factory's
-workspace file `docker/workspace.md` to `/opt/factory/` (worker R23, D29). The `shibui-runtime` package
+The build also copies the workspace's files `conf/` (`repos.toml`, the MCP catalog `mcp-servers.json`, the
+workspace's rules `workspace.md`, its own playbooks `playbooks/` and their specs `docs/`) to `/opt/factory/conf/`, and
+the built-in playbooks (`playbooks/`) and the factory's workspace file `docker/workspace.md` to `/opt/factory/`
+(worker R23, D29). The `shibui-runtime` package
 is installed system-wide with `uv pip install --system`, its dependencies at `uv.lock`'s versions, the ones CI tested:
 the lock exported with `uv export --frozen --no-dev` and its hashes, then the package with `--no-deps`, without a uv
 cache. The build reads no secret and clones no repo, and a job's `make init` downloads its dependencies (worker D28).
@@ -383,7 +384,8 @@ docker run -it --rm --env-file .env.docker --entrypoint bash shibui-runtime   # 
 
 - Claude Code (native installer, ~/.local/bin/claude), the version of `CLAUDE_CODE_VERSION`, auto-update off
 - Under `/opt/factory/` the workspace's files in `conf/` (`repos.toml`, the MCP catalog `mcp-servers.json`,
-  the workspace's rules `workspace.md`), the playbooks and the factory's workspace file `workspace.md`
+  the workspace's rules `workspace.md`, its own playbooks `playbooks/` and their specs `docs/`), the built-in playbooks
+  and the factory's workspace file `workspace.md`
 - The shibui-runtime package (system-wide: the factory worker, the API, the orchestrator, the starter and `srt`)
 - Python 3.12+ with pip, venv, dev headers
 - uv (Astral)

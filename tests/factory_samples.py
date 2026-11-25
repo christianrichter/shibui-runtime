@@ -1,6 +1,7 @@
-"""Results of software-change's and blog-post's templates, valid against their schemas, for the tests of the playbooks
-and the orchestrator: one home, so no suite imports another's test module. The two playbooks share template names
-(research, review, fix, report), so `sample` takes the playbook's name."""
+"""Results of software-change's and blog-post's templates (blog-post: conf/docs/blog-post.md, a playbook of conf/),
+valid against their schemas, for the tests of the playbooks and the orchestrator: one home, so no suite imports
+another's test module. The two playbooks share template names (research, review, fix, report), so `sample` takes the
+playbook's name."""
 
 from __future__ import annotations
 
@@ -97,7 +98,7 @@ SAMPLES: dict[str, dict[str, Any]] = {
 }
 
 
-# --- blog-post's (docs/specs/blog-post.md R3) ---
+# --- blog-post's (conf/docs/blog-post.md R3) ---
 
 POST_KINDS = ('fact', 'sensitive', 'rule', 'wording')  # blog-post D7, in the schemas' order
 POST_CHECKS = [

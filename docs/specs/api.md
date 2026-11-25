@@ -111,8 +111,8 @@ token.
 - **R2** At start: the store's migrations ([store](store.md) R4); then the broker: it declares `factory.commands`,
   `factory.events` and the dead letters (contracts R3), and its own queue for events (exclusive, auto-delete, no
   bindings yet); then it serves. A failure exits non-zero. M3: before the broker, the playbooks from
-  `FACTORY_PLAYBOOKS_DIR` ([playbooks](playbooks.md) R5); a playbook that fails its checks, or a
-  `FACTORY_DEFAULT_PLAYBOOK` that names none of them, exits non-zero.
+  `FACTORY_PLAYBOOKS_DIR` and the workspace's ([playbooks](playbooks.md) R1, R5); a playbook that fails its checks,
+  or a `FACTORY_DEFAULT_PLAYBOOK` that names none of them, exits non-zero.
 - **R3** `GET /health`: 200 when Postgres and the broker answer; 503, naming which doesn't, otherwise.
 
 ### Tasks

@@ -26,6 +26,7 @@ from shibui_runtime.factory.api.outbox import Outbox
 from shibui_runtime.factory.management import ManagementClient
 from shibui_runtime.factory.playbooks import DEFAULT_PLAYBOOK
 from shibui_runtime.factory.playbooks import PLAYBOOKS_DIR
+from shibui_runtime.factory.playbooks import WORKSPACE_PLAYBOOKS_DIR
 from shibui_runtime.factory.playbooks import Playbook
 from shibui_runtime.factory.playbooks import PlaybookError
 from shibui_runtime.factory.playbooks import load_playbooks
@@ -85,10 +86,10 @@ class Config:
 
 
 def playbooks_of(config: Config) -> dict[str, Playbook]:
-    """R2 (M3): the playbooks, each checked (playbooks R5); one that fails, or a default that names none of them,
-    stops the start."""
+    """R2 (M3): the built-in playbooks and the workspace's (playbooks R1), each checked (playbooks R5); one that fails,
+    a name in both directories, or a default that names none of them, stops the start."""
     try:
-        playbooks = load_playbooks(config.playbooks_dir)
+        playbooks = load_playbooks(config.playbooks_dir, workspace=WORKSPACE_PLAYBOOKS_DIR)
     except PlaybookError as e:
         raise SystemExit(f'a playbook fails its checks: {e}') from None
     if config.default_playbook not in playbooks:

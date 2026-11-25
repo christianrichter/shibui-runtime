@@ -215,10 +215,14 @@ both are HTTP and SSE clients of the API and run on the host.
 
 - **R12** `srt replay <id>... [--playbooks <dir>] [--model <model>]` (D9): for each task, its decisions with their
   inputs ([api](api.md) R23). Each decision's stored input, with its playbook part (the prose, the templates, the
-  limits, the approvals) taken from `<dir>`'s playbook of the same name (default: the checkout's `playbooks/`, the one
-  `srt` is installed from), the task's `left` computed again from that playbook's limits and the stored input alone,
-  per stint ([orchestrator](orchestrator.md) R41; for an input without a stint's start, the whole history and the
-  task's `cost_usd`), its first prompt cut as [orchestrator](orchestrator.md) D31 cuts it, and its newest result's
+  limits, the approvals) taken from the playbook of the same name in `<dir>`, the built-in playbooks (default: the
+  checkout's `playbooks/`, the one `srt` is installed from), or in the workspace's directory,
+  `$FACTORY_CONF_DIR/playbooks` when that variable is set, else the checkout's `conf/playbooks/`
+  ([playbooks](playbooks.md) R1; a missing one holds none; a name in both is refused, naming both folders, as
+  [playbooks](playbooks.md) R5 refuses it at start, and a name in neither names both directories), the task's `left`
+  computed again from that playbook's limits and the stored input alone, per stint ([orchestrator](orchestrator.md)
+  R41; for an input without a stint's start, the whole history and the task's `cost_usd`), its first prompt cut as
+  [orchestrator](orchestrator.md) D31 cuts it, and its newest result's
   `router_fields` put first, in the order of that playbook's template, as [orchestrator](orchestrator.md) D33 orders
   the live input, is shrunk by [orchestrator](orchestrator.md) R31's cap as the orchestrator shrinks it (one still
   above the cap is a failed call, not sent), rendered with the router's frame and sent in the router's call
@@ -233,9 +237,9 @@ both are HTTP and SSE clients of the API and run on the host.
   passes guards 1 and 2 against the new playbook (the others need the store); then the Claude Code version that made
   each stored decision ([store](store.md) R17) and the host's, and the calls' cost. It writes nothing. Exit codes (R4):
   0 all the same, 8 any differs, 2 when the checkout's `docker/claude.json` or the token is missing, or a playbook it
-  replays is missing or fails its checks (a usage error), 1 and 3 as for the other commands. One that stops on an error
-  after at least one decision was replayed prints `stopped after N decision(s): M changed, the calls cost $X`, without
-  the Claude Code line, and exits with the error's own code, not 8.
+  replays is in neither directory or in both, or fails its checks (a usage error), 1 and 3 as for the other commands.
+  One that stops on an error after at least one decision was replayed prints `stopped after N decision(s): M changed,
+  the calls cost $X`, without the Claude Code line, and exits with the error's own code, not 8.
 
 ### M5: the token
 
@@ -297,7 +301,9 @@ share) that parses every write's body with the API's own request model (`api_mod
 - **A5** (M3) `submit`'s requests per playbook, with none (no `playbook` sent) and with `--template`; `--playbook` with
   `--template` a usage error; `show` with decisions; `reply --follow` waiting up to 180 seconds for `taken_at`; R12's
   environment (a temporary `HOME` with `.claude.json`, the token from the env file, nothing else); R12 with a fake API
-  and a stub `claude`: the same decision exits 0, a changed one 8, the playbook part taken from `--playbooks`, `left`
+  and a stub `claude`: the same decision exits 0, a changed one 8, the playbook part taken from `--playbooks` or from
+  the workspace's directory (its default, a playbook found there, none without it, a name in both refused naming both
+  folders, a name in neither naming both directories), `left`
   from that playbook, from the stint's start (an item at the start included) and cost or, without them, from the whole
   history and the task's cost, an input above the cap not sent, a stored whole prompt cut before the shrink
   ([orchestrator](orchestrator.md) D31's `cut` kept through [orchestrator](orchestrator.md) R31's 500-character step), a

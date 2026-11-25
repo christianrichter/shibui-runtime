@@ -17,8 +17,8 @@ component; the messages' fields are code, `src/shibui_runtime/factory/contracts.
 ## Goal
 
 Unattended planning, implementation and review sessions that end in an MR for Christian to check and merge. The one
-exception is `blog-post`'s pull requests: after the first few, resume-template's CI merges them once its report job
-has labelled them `auto-publish` (Christian, Nov 22 2026; [specs/blog-post.md](specs/blog-post.md)).
+exception: a workspace's playbook may leave the merge to its repo's CI, on a label its report sets (Christian, Nov 22
+2026).
 
 - A task is described in Linear or the TUI, with a few rounds of back and forth until it has settled. Then a planning
   session, then the implementation, then a review loop that runs until the review finds nothing left to fix.
@@ -304,8 +304,8 @@ In code, not in the router:
 - The MR guard: the title, description and branch name no Linear issue but the task's own. Linear's GitLab
   integration closes every issue an MR names. Checked on what the job's result reports (decided Nov 3 2026), with the
   jobs' tool policies denying merges, approvals and force pushes.
-- Never a merge, an approval or a Linear status of Done. `blog-post`'s report job may add the label on which
-  resume-template's CI merges (the Goal's exception); it still merges nothing itself.
+- Never a merge, an approval or a Linear status of Done. A workspace's playbook's report job may add the label on
+  which its repo's CI merges (the Goal's exception); it still merges nothing itself.
 
 A decision that breaks a guard, or isn't valid, goes back to the router once, with the reason. If the second decision
 fails too, the task waits for Christian.
@@ -321,10 +321,10 @@ Markdown in this repo (`playbooks/<name>/`), versioned and built into the factor
   phase, messages) and its earlier jobs' results, so it derives what it needs from them: the `review` template writes
   "Not findings" from the earlier `fix` results.
 
-Six exist: `question`, the default (one read-only answer); `job` (a task's own job template, any fields);
-`software-change` (below); `blog-post` (one post for resume-template's blog, unattended, from an idea with an evidence
-file to a pull request; [specs/blog-post.md](specs/blog-post.md)); and `test-flow` and `test-guards`, which the tests
-and the integration checks use. A new kind of work is a new playbook folder; the orchestrator's code doesn't change.
+Five are built in: `question`, the default (one read-only answer); `job` (a task's own job template, any fields);
+`software-change` (below); and `test-flow` and `test-guards`, which the tests and the integration checks use. A
+workspace may add its own in its conf directory's `playbooks/` ([specs/playbooks.md](specs/playbooks.md) R1), each with
+its own spec. A new kind of work is a new playbook folder; the orchestrator's code doesn't change.
 
 A target repo's rules stay in that repo: its CLAUDE.md, and a `.factory/` folder for what the factory needs (the
 reviewer's prompt fragment, the commands a reviewer may not run, the check command, the number of review rounds).
