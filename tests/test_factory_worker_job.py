@@ -32,6 +32,7 @@ from tests.factory_fakes import ENV
 from tests.factory_fakes import FIXTURES
 from tests.factory_fakes import LONG_TOKEN
 from tests.factory_fakes import NOW
+from tests.factory_fakes import WORKSPACE_RULES_TEXT
 from tests.factory_fakes import WORKSPACE_TEXT
 from tests.factory_fakes import FakeBroker
 from tests.factory_fakes import FakeDelivery
@@ -621,7 +622,7 @@ async def test_resume_restores_keys_into_the_project_dir(tmp_path: Path) -> None
         (f'{c.session_dir_prefix(source)}subagents/agent-1.jsonl', str(proj / str(source) / 'subagents/agent-1.jsonl')),
         (f'{c.session_dir_prefix(source)}tool-results/r1.txt', str(proj / str(source) / 'tool-results/r1.txt')),
     ]
-    assert recorded(tmp_path)['cwd'] == str(paths(tmp_path).work_root / 'runtime')
+    assert recorded(tmp_path)['cwd'] == str(paths(tmp_path).work_root / 'alpha')
     # a resume writes to its source session, so that is the one uploaded
     assert c.session_key(source) in s3.uploaded()
     assert final(broker).session_id == source
@@ -940,7 +941,7 @@ async def test_claude_gets_the_prompt_on_stdin_and_a_clean_environment(tmp_path:
     rec = recorded(tmp_path)
     assert rec['stdin'] == spec['prompt']
     assert spec['prompt'] not in rec['argv']
-    assert rec['cwd'] == str(paths(tmp_path).work_root / 'runtime')
+    assert rec['cwd'] == str(paths(tmp_path).work_root / 'alpha')
     assert rec['env']['CLAUDE_CODE_DISABLE_AUTO_MEMORY'] == '1'
     assert rec['env']['DISABLE_AUTOUPDATER'] == '1'
     assert rec['env']['CLAUDE_CODE_OAUTH_TOKEN'] == ENV['CLAUDE_CODE_OAUTH_TOKEN']
@@ -1033,7 +1034,7 @@ async def test_context_json_records_the_run(tmp_path: Path) -> None:
     assert code == EXIT_FINISHED
     key = c.artifact_key(UUID(spec['task_id']), UUID(spec['job_id']), 'context.json')
     assert json.loads(s3.objects[key]) == {
-        'repo': 'runtime',
+        'repo': 'alpha',
         'ref': 'feature-x',
         'commit': 'c0ffee' * 6 + 'abcd',
         'claude_version': '2.1.316',
@@ -1195,7 +1196,8 @@ async def test_a_job_without_credentials(tmp_path: Path) -> None:
     code, _, s3, runner = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
     # A12, R31: the workspace file as with the credentials
-    assert (tmp_path / 'work' / 'shibui' / 'CLAUDE.md').read_text() == WORKSPACE_TEXT.rstrip() + '\n'
+    written = WORKSPACE_TEXT.rstrip() + '\n' + WORKSPACE_RULES_TEXT.rstrip() + '\n'
+    assert (tmp_path / 'work' / 'shibui' / 'CLAUDE.md').read_text() == written
     for args, env in zip(runner.commands(), runner.envs, strict=True):
         assert env is not None
         if args == ['make', 'init']:

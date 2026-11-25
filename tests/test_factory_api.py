@@ -56,7 +56,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BOOKS = load_playbooks(ROOT / 'playbooks')
 JOB = TEMPLATE | {'playbook': 'job'}  # M2's template, through the playbook that runs a task's template (api R4)
 M1_I1_JOB: dict[str, Any] = {  # M1's I1 job spec (api's stops)
-    'repo': 'runtime',
+    'repo': 'alpha',
     'ref': 'master',
     'session': {'mode': 'new'},
     'prompt': 'Read the file docs/specs/README.md with the Read tool and report the text of its first heading.',
@@ -206,7 +206,7 @@ async def test_a_valid_template_gives_201_and_one_transaction(api: Api) -> None:
         assert task is not None
         assert (task.state, task.repo, task.ref, task.source, task.playbook) == (
             'running',
-            'runtime',
+            'alpha',
             'master',
             'tui',
             'job',
@@ -359,7 +359,7 @@ async def test_the_task_list_and_the_timeline(api: Api) -> None:
     assert (await api.client.get('/tasks?limit=501')).status_code == 422
     assert (await api.client.get('/tasks?id_prefix=a%25')).status_code == 422
     detail = (await api.client.get(f'/tasks/{first}')).json()
-    assert detail['template']['repo'] == 'runtime'
+    assert detail['template']['repo'] == 'alpha'
     assert detail['cost_usd'] == 0.5
     [job] = detail['jobs']
     assert job['result'] == {'answer': '42'}
@@ -762,8 +762,8 @@ async def test_the_management_client_opens_a_connection_per_call() -> None:
 async def test_a_question_task_with_a_repo_and_a_prompt_and_as_the_default(api: Api) -> None:
     """R4 to R6: the task, its first message and its TaskCreated in one transaction, as for `job`."""
     for body in (
-        {'repo': 'runtime', 'prompt': 'What does the starter do?'},
-        {'playbook': 'question', 'repo': 'runtime', 'prompt': 'Why?'},
+        {'repo': 'alpha', 'prompt': 'What does the starter do?'},
+        {'playbook': 'question', 'repo': 'alpha', 'prompt': 'Why?'},
     ):
         response = await api.client.post('/tasks', json=body | {'ref': 'm3', 'source': 'tui'})
         assert response.status_code == 201, response.text
@@ -781,7 +781,7 @@ async def test_a_question_task_with_a_repo_and_a_prompt_and_as_the_default(api: 
 
 async def test_the_default_playbook_is_a_setting() -> None:
     api = Api(default_playbook='test-flow')
-    response = await api.client.post('/tasks', json={'repo': 'runtime', 'prompt': 'Count.'})
+    response = await api.client.post('/tasks', json={'repo': 'alpha', 'prompt': 'Count.'})
     assert response.status_code == 201
     async with api.store.transaction() as tx:
         task = await tx.get_task(UUID(response.json()['id']))
@@ -801,7 +801,7 @@ async def test_the_default_playbook_is_a_setting() -> None:
     ],
 )
 async def test_the_playbook_checks_give_422(api: Api, body: dict[str, Any], reason: str) -> None:
-    response = await api.client.post('/tasks', json={'repo': 'runtime', 'prompt': 'Why?'} | body)
+    response = await api.client.post('/tasks', json={'repo': 'alpha', 'prompt': 'Why?'} | body)
     assert response.status_code == 422
     assert reason in response.json()['detail']
     assert api.log == []
@@ -1101,7 +1101,7 @@ async def test_the_api_on_postgres() -> None:
         assert (detail['state'], detail['source'], detail['template']['repo'], detail['jobs']) == (
             'done',
             'tui',
-            'runtime',
+            'alpha',
             [],
         )
         assert [(m['kind'], m['text']) for m in detail['messages']] == [
@@ -1144,9 +1144,9 @@ async def test_a_tasks_linear_issue_is_stored_and_returned(api: Api) -> None:
     """linear R40: stored on the task and given by GET /tasks and GET /tasks/{id}; null without one."""
     with_issue = await api.client.post(
         '/tasks',
-        json={'playbook': 'software-change', 'repo': 'runtime', 'prompt': 'Fix it.', 'linear_issue': 'GAM-7'},
+        json={'playbook': 'software-change', 'repo': 'alpha', 'prompt': 'Fix it.', 'linear_issue': 'GAM-7'},
     )
-    without = await api.client.post('/tasks', json={'playbook': 'software-change', 'repo': 'shibuihq', 'prompt': 'Hi.'})
+    without = await api.client.post('/tasks', json={'playbook': 'software-change', 'repo': 'beta', 'prompt': 'Hi.'})
     assert (with_issue.status_code, without.status_code) == (201, 201)
     own, none = UUID(with_issue.json()['id']), UUID(without.json()['id'])
     async with api.store.transaction() as tx:
@@ -1176,7 +1176,7 @@ async def test_a_bad_linear_issue_gives_422(api: Api, issue: str) -> None:
     """R5, linear R40: an issue that doesn't match `^[A-Z][A-Z0-9]*-[0-9]+$`, the empty string included, is refused,
     and nothing is written."""
     response = await api.client.post(
-        '/tasks', json={'playbook': 'software-change', 'repo': 'runtime', 'prompt': 'Fix it.', 'linear_issue': issue}
+        '/tasks', json={'playbook': 'software-change', 'repo': 'alpha', 'prompt': 'Fix it.', 'linear_issue': issue}
     )
     assert response.status_code == 422
     assert [error['loc'] for error in response.json()['detail']] == [['body', 'linear_issue']]
@@ -1187,7 +1187,7 @@ async def test_source_linear_on_tasks_messages_approvals_and_cancels(api: Api) -
     """R4, R9 to R11, linear R40: each command takes the source `linear`, which its message and its command carry;
     a source the contracts don't know is still a 422."""
     created = await api.client.post(
-        '/tasks', json={'playbook': 'software-change', 'repo': 'runtime', 'prompt': 'Fix it.', 'source': 'linear'}
+        '/tasks', json={'playbook': 'software-change', 'repo': 'alpha', 'prompt': 'Fix it.', 'source': 'linear'}
     )
     assert created.status_code == 201
     task_id = UUID(created.json()['id'])
@@ -1213,7 +1213,7 @@ async def test_source_linear_on_tasks_messages_approvals_and_cancels(api: Api) -
         ('approval', 'linear'),
         ('cancel', 'linear'),
     ]
-    refused = await api.client.post('/tasks', json={'repo': 'runtime', 'prompt': 'Hi.', 'source': 'slack'})
+    refused = await api.client.post('/tasks', json={'repo': 'alpha', 'prompt': 'Hi.', 'source': 'slack'})
     assert refused.status_code == 422
 
 

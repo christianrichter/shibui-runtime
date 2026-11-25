@@ -1,0 +1,23 @@
+# The tests' fixture workspace (worker D29): made-up repos, which `tests/__init__.py` points the factory at through
+# FACTORY_CONF_DIR. Each table's comment states its role in the tests.
+
+# A GitLab repo without context repos and without servers: job_spec's default repo, and the GitLab side of the paired
+# GitLab/GitHub tests.
+[repos.alpha]
+url = "https://gitlab.com/example/alpha.git"
+
+# A GitHub repo with one context repo and one server: the GitHub side of the paired tests.
+[repos.beta]
+url = "https://github.com/example/beta.git"
+context = ["alpha"]
+mcp_servers = ["example"]
+
+# A GitLab repo with a server and without context repos: the render's MCP tests.
+[repos.gamma]
+url = "https://gitlab.com/example/gamma.git"
+mcp_servers = ["example"]
+
+# A GitHub repo with three context repos and without servers: the context repos' tests.
+[repos.delta]
+url = "https://github.com/example/delta.git"
+context = ["alpha", "beta", "gamma"]

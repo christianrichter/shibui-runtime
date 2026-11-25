@@ -555,7 +555,7 @@ def issue_node(
     *,
     title: str = 'Fix the thing',
     description: str | None = 'The thing is broken.',
-    labels: tuple[str, ...] = ('repo:runtime',),
+    labels: tuple[str, ...] = ('repo:alpha',),
 ) -> dict[str, Any]:
     """An issue as R22's query returns it."""
     return {
@@ -628,7 +628,7 @@ def timeline(
     task_id: UUID | None = None,
     *,
     state: str = 'running',
-    repo: str = 'runtime',
+    repo: str = 'alpha',
     linear_issue: str | None = 'ENG-1',
     spec: str | None = None,
     ended_at: datetime | None = None,

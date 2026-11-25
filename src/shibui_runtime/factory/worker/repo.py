@@ -1,6 +1,7 @@
 """The job's repo: git's credential helpers (R4, D32), the clone at the job's ref without the repo's Claude Code
 configuration (R9, R35, D37, D38) and its `local_state/` (R9, D24), the context repos' clones (R33) and the workspace
-file (R10, R31). The repo map, the clone paths and the forge are the factory's `repos.py`."""
+file with the workspace's rules (R10, R31, D35). The repo map, the conf directory, the clone paths and the forge are the
+factory's `repos.py`."""
 
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ from uuid import UUID
 from shibui_runtime.factory.proc import CmdResult
 from shibui_runtime.factory.proc import Runner
 from shibui_runtime.factory.redact import Redactor
+from shibui_runtime.factory.repos import CONF_DIR
 from shibui_runtime.factory.repos import REPO_URLS
 from shibui_runtime.factory.repos import WORK_ROOT
 from shibui_runtime.factory.repos import credential_helper
@@ -23,6 +25,8 @@ log = logging.getLogger(__name__)
 
 # The image's factory workspace file (R23, R31): what holds for every job, written above the repo
 WORKSPACE_FILE = Path('/home/richter/factory/workspace.md')
+# The workspace's rules, conf's file (R31, D35), which follow the factory's text
+WORKSPACE_RULES = CONF_DIR / 'workspace.md'
 OUTPUT_TAIL = 2000
 
 # What Claude Code loads from every directory above its working directory (Claude Code 2.1.316, checked Nov 2 2026);
@@ -219,19 +223,26 @@ def write_workspace_rules(
     task_id: UUID,
     work_root: Path = WORK_ROOT,
     workspace_file: Path = WORKSPACE_FILE,
+    workspace_rules: Path = WORKSPACE_RULES,
     context: Sequence[str] = (),
     mcp_servers: Sequence[str] = (),
 ) -> Path:
-    """R31: `<work root>/CLAUDE.md` from the image's workspace file, with one line naming the job's `context` repos
-    when it has any (R33), then one naming its `mcp_servers` when it has any (R34, D31). Returns the file written."""
+    """R31: `<work root>/CLAUDE.md` from the image's workspace file, then the workspace's rules (D35), then one line
+    naming the job's `context` repos when it has any (R33), then one naming its `mcp_servers` when it has any (R34,
+    D31). Both files are read before anything is written. Returns the file written."""
     try:
         own = workspace_file.read_text()
     except OSError as e:
         raise SetupError(f"the factory's workspace file: {e}") from e
+    try:
+        rules = workspace_rules.read_text()
+    except OSError as e:  # its text names the file
+        raise SetupError(f"the workspace's rules: {e}") from e
     target = work_root / 'CLAUDE.md'
+    lines = f'{context_line(context, work_root)}{mcp_line(mcp_servers, task_id)}'
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(f'{own.rstrip()}\n{context_line(context, work_root)}{mcp_line(mcp_servers, task_id)}')
+        target.write_text(f'{own.rstrip()}\n{rules.rstrip()}\n{lines}')
     except OSError as e:
         raise SetupError(f"the factory's workspace file: {e}") from e
     return target

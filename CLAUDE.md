@@ -31,7 +31,8 @@ the factory into a task.
   `~/.claude/projects/-home-richter-work-shibui-shibui-workflow/memory/MEMORY.md` (the skills). Save a new memory into
   the dir of the repo it is about, even when the session started here.
 - Factory jobs load no memory and not the host's workspace rules ("What a job loads"). A rule a job in a target repo
-  must follow belongs in that repo's CLAUDE.md, or in `docker/workspace.md` when every repo's jobs must follow it.
+  must follow belongs in that repo's CLAUDE.md; one for every job of the factory in `docker/workspace.md`; one for every
+  job in this workspace, also one that isn't Shibui's (shell habits, how to state claims), in `conf/workspace.md`.
 
 ## Working conventions
 
@@ -52,21 +53,26 @@ the factory into a task.
   the spec's number (for example "playbooks D22") instead of restating the rule, so that a later change to the spec
   can't leave the test describing the old rule. The contracts are code (`factory/contracts.py`); `make schemas`
   regenerates `docs/specs/schemas/`, and a test fails when they are stale.
-- **Jobs run the image, not this checkout.** The package and the `docker/*.json` configs reach the factory worker only
-  in a built image: CI's build of a merged commit, which `deploy-k8s` deploys to x500. Each job clones its own repo
-  afresh, at its ref (worker R9).
-- **The repos a job can target are in one file,** `src/shibui_runtime/factory/repos.toml`, read through `REPO_URLS` by
-  the worker, the API, the orchestrator and the Linear adapter. Adding one: [docs/RUNTIME.md](docs/RUNTIME.md) ("Adding
-  a target repo"). Each target repo keeps a `make init` target, which the worker runs in every job's clone.
+- **Jobs run the image, not this checkout.** The package, the `docker/*.json` configs and `conf/` (worker D29) reach the
+  factory worker only in a built image: CI's build of a merged commit, which `deploy-k8s` deploys to x500. Each job
+  clones its own repo afresh, at its ref (worker R9).
+- **The repos a job can target are in one file,** `conf/repos.toml`, read through `REPO_URLS` by the worker, the API,
+  the orchestrator and the Linear adapter. `conf/` holds the workspace's files, laid out as the factory reads them
+  (`repos.toml`, the MCP catalog `mcp-servers.json`, the workspace's rules `workspace.md`); the image copies it to
+  `/home/richter/factory/conf/`, and the tests run against the fixture workspace `tests/fixtures/factory/conf/`
+  (worker D29). Adding one: [docs/RUNTIME.md](docs/RUNTIME.md) ("Adding a target repo"). Each target repo keeps a
+  `make init` target, which the worker runs in every job's clone.
 
 ## Repository layout
 
 ```
 src/shibui_runtime/factory/  The factory (Python, src-layout, hatchling)
-tests/                       test_factory_*.py, the fakes and helpers
+tests/                       test_factory_*.py, the fakes and helpers, fixtures/factory/conf/ (the fixture workspace)
 playbooks/                   question, job, software-change, blog-post, test-flow, test-guards (playbooks.md)
-docker/                      mcp-servers.json (worker D15), claude.json (the onboarding state), settings.json (worker
-                             D16), workspace.md (above every job's repo, R31)
+conf/                        The workspace's files (worker D29): repos.toml, mcp-servers.json (D15), workspace.md (the
+                             workspace's rules, R31, D35); the image copies it to /home/richter/factory/conf/
+docker/                      claude.json (the onboarding state), settings.json (worker D16), workspace.md (the
+                             factory's, above every job's repo, R31)
 k8s/                         the manifests (base/, x500/) and the Makefile (docs/specs/k8s.md)
 docs/                        DESIGN.md, OVERVIEW.md, specs/, RUNTIME.md ("Project Overview"); index.md, the docs
                              site's landing page
@@ -125,15 +131,16 @@ A job is a headless `claude -p` session in a fresh clone of its repo, at the hos
 R33, R35):
 
 - the repo's committed CLAUDE.md and, above it, the factory's workspace file `/home/richter/work/shibui/CLAUDE.md`,
-  which the worker writes for every job (R31, D21): `docker/workspace.md`, then a line naming the job's context repos
-  and one naming its MCP servers, when it has them. Not the host's `WORKSPACE.md` (D12). Any other `CLAUDE.md`,
-  `CLAUDE.local.md`, `.claude/CLAUDE.md` or `.claude/rules/` above the repo fails the job (R10);
+  which the worker writes for every job (R31, D21): `docker/workspace.md`, then the workspace's rules
+  `conf/workspace.md`, then a line naming the job's context repos and one naming its MCP servers, when it has them. Not
+  the host's `WORKSPACE.md` (D12). Any other `CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md` or `.claude/rules/`
+  above the repo fails the job (R10);
 - no memory (`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, D5) and nothing from the host: no mounts;
 - no repo hooks (`--settings` with `disableAllHooks`, D14) and no repo `.mcp.json` (`--strict-mcp-config`); only the
-  MCP servers its tool policy names, from `docker/mcp-servers.json` (D15);
+  MCP servers its tool policy names, from `conf/mcp-servers.json` (D15);
 - none of the repo's Claude Code configuration: a sparse checkout keeps only `rules/` and `CLAUDE.md` of every
   `.claude/` folder, at any depth, and leaves out a symlink named `.claude` and the root `.mcp.json` (R35, D37);
-- its repo's context repos (`repos.toml`'s `context`, R33, D30), cloned at master beside the repo: the same
+- its repo's context repos (`conf/repos.toml`'s `context`, R33, D30), cloned at master beside the repo: the same
   `--settings` JSON lists them as `permissions.additionalDirectories`, so the job reads them, and denies `Edit` under
   them, and they have no push URL. Not `--add-dir`, so nothing of them loads: no CLAUDE.md, rules, skills, commands,
   agents, settings or hooks;

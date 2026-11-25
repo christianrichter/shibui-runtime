@@ -100,8 +100,9 @@ RUN uv export --project /tmp/runtime-pkg --frozen --no-dev --no-emit-project --n
 COPY --chown=richter:richter docker/settings.json /home/richter/.claude/settings.json
 COPY --chown=richter:richter docker/claude.json /home/richter/.claude.json
 
-# The factory's MCP catalog (worker D15, R14): a job gets the servers its tool policy names, from here
-COPY --chown=richter:richter docker/mcp-servers.json /home/richter/factory/mcp-servers.json
+# The workspace's files (worker D29, D31, R23, R31): repos.toml, the MCP catalog, from which a job gets the servers its
+# tool policy names (worker D15, R14), and the workspace's rules, which follow the factory's workspace file
+COPY --chown=richter:richter conf /home/richter/factory/conf
 
 # The playbooks (playbooks R1, worker R23), which the orchestrator and the API load, and the factory's workspace file,
 # which a worker writes above every job's repo (worker R31)

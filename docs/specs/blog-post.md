@@ -52,8 +52,9 @@ Read on Nov 22 and 23 2026, by hand and by a `job` task on the factory's image (
     restate none of their rules. The skill's procedure, which a job can't read, stands in the prompts.
   - GitHub only, resume-template's forge: the prompts name `gh` and never `glab`, with no branch on `task.forge`
     ([playbooks](playbooks.md) D32). A task on another repo finds no `_blog/IDEAS.md`, and research ends it (D4). So its
-    prompts' cases are rendered for resume-template alone, beside the cases of runtime and shibuihq that the tests over
-    every playbook render ([playbooks](playbooks.md) A4), whose test of the forge a `gh` in a runtime prompt would fail.
+    prompts' cases are rendered for resume-template alone, a repo of `conf/repos.toml` ([worker](worker.md) D29), beside
+    the cases of the tests' fixture workspace that the tests over every playbook render ([playbooks](playbooks.md) A4),
+    whose test of the forge a `gh` in a GitLab prompt would fail.
 - **D2** The jobs are `research`, `draft`, `review`, `fix`, `report` and `park` (Christian, Nov 22 2026). The jobs
   GAM-251 proposed on Nov 10 2026 fold into them: verify into research (before the draft) and review (after it); the
   voice pass into draft, as a subagent with the skill's brief, so that draft compares the versions before and after it;
@@ -531,11 +532,12 @@ Offline, in CI:
   repos and refuses them with an option before `log` or `show` (`git -C <path> -c diff.external=x show`), for another
   path, and with `GIT_`, `--ext-diff` or `--output` anywhere in the command (D5); every command report's and park's
   prompts give is one their tools allow.
-- **A4** Over blog-post's cases in `tests/factory_prompts.py`, rendered for resume-template and kept apart from the
-  cases of runtime and shibuihq ([playbooks](playbooks.md) A4, whose "every template has a case" counts them): every
-  template has a case; no case names `glab` or a Linear issue's ID; R4's property of the draft holds (D9); no case
-  restates the workspace file ([playbooks](playbooks.md) A4's list); every case with a second step says not to end
-  the turn before its last; every case renders the same with inputs as without ([inputs](inputs.md) A3).
+- **A4** Over blog-post's cases in `tests/factory_prompts.py`, rendered for resume-template on `conf/repos.toml`
+  ([worker](worker.md) D29) and kept apart from the cases of the tests' fixture workspace ([playbooks](playbooks.md) A4,
+  whose "every template has a case" leaves blog-post to this check): every template has a case; no case names `glab` or
+  a Linear issue's ID; R4's property of the draft holds (D9); no case restates the workspace file
+  ([playbooks](playbooks.md) A4's list); every case with a second step says not to end the turn before its last; every
+  case renders the same with inputs as without ([inputs](inputs.md) A3).
 - **A5** research's render holds the task's prompt, `idea: <slug>`, IDEAS.md's "Recommended order", `_blog/evidence/`,
   `gh pr list` with `headRefName`, `factory/`, `ready`, the three verdicts and the four states of a row.
 - **A6** draft's render holds research's slug, evidence path and checked rows, `park`, the branch `factory/<8 hex>` and

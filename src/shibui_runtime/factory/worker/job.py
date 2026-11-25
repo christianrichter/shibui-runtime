@@ -51,6 +51,7 @@ from shibui_runtime.factory.worker.process import Control
 from shibui_runtime.factory.worker.process import run_claude
 from shibui_runtime.factory.worker.repo import LOCAL_STATE
 from shibui_runtime.factory.worker.repo import WORKSPACE_FILE
+from shibui_runtime.factory.worker.repo import WORKSPACE_RULES
 from shibui_runtime.factory.worker.repo import SetupError
 from shibui_runtime.factory.worker.repo import check_no_workspace_rules
 from shibui_runtime.factory.worker.repo import clone_context_repos
@@ -90,6 +91,7 @@ class Paths:
     mcp_catalog: Path = MCP_CATALOG
     scratch: Path | None = None  # the job's own files (artifacts, the MCP config); a new temp dir when None
     workspace_file: Path = WORKSPACE_FILE  # R31: the image's factory workspace file
+    workspace_rules: Path = WORKSPACE_RULES  # R31, D35: the workspace's rules, conf's file
 
 
 def cancel_watcher(job: c.ClaudeJob, cancelled: asyncio.Event) -> Callable[[bytes], None]:
@@ -205,6 +207,7 @@ class JobRun:
             task_id=self.job.task_id,
             work_root=self.paths.work_root,
             workspace_file=self.paths.workspace_file,
+            workspace_rules=self.paths.workspace_rules,
             context=self.context_repos,
             mcp_servers=self.job.tools.mcp_servers,  # R34: the spec's, which the render merged (playbooks D43)
         )

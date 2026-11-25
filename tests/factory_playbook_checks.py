@@ -10,7 +10,8 @@ from fnmatch import fnmatchcase
 
 from shibui_runtime.factory import contracts as c
 
-# playbooks D47: what `docker/workspace.md` says, which no prompt restates, and runtime's own examples
+# playbooks D47: what `docker/workspace.md` and `conf/workspace.md` say, which no prompt restates, and runtime's own
+# examples
 RESTATED = (
     '/tmp',
     'worktree',

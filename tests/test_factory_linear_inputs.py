@@ -116,7 +116,7 @@ def linear_issue(description: str) -> LinearIssue:
         'Fix the thing',
         description,
         'https://linear.app/acme/issue/ENG-1/fix-the-thing',
-        ('repo:runtime',),
+        ('repo:alpha',),
     )
 
 
@@ -505,7 +505,7 @@ async def test_a_request_stored_while_waiting_for_a_repo(world: World) -> None:
     await worker.round()
     assert world.outcome(first.id) == 'noted'
     assert world.linear.upload_requests() == []
-    click = world.prompt('runtime')
+    click = world.prompt('alpha')
     await worker.round()
     assert world.outcome(click.id) == 'started'
     assert world.linear.upload_requests() == [A, B]
@@ -622,7 +622,7 @@ async def test_a_refused_start_while_waiting_for_a_repo_drops_the_request(world:
     first = world.prompt(f'Fix it, see [gone.log]({A})')
     await worker.round()
     assert world.outcome(first.id) == 'noted'
-    click = world.prompt('runtime')
+    click = world.prompt('alpha')
     await worker.round()
     assert world.outcome(click.id) == 'refused'
     assert world.posts()[-1] == (

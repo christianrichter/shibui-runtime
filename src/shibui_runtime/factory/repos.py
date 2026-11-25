@@ -1,24 +1,32 @@
-"""The repos a job can target, their context repos and their MCP servers, from repos.toml (worker R9, R33, R34, D29 to
-D31), where a job clones them (D7), git's credential helper (D32), and a repo's forge (playbooks D32). Every component
-reads them here: the worker, the API, the orchestrator, the playbooks' render and the Linear adapter."""
+"""The repos a job can target, their context repos and their MCP servers, from the conf directory's repos.toml, loaded
+on first use (worker R9, R33, R34, D29 to D31), where a job clones them (D7), git's credential helper (D32), and a
+repo's forge (playbooks D32). Every component reads them here: the worker, the API, the orchestrator, the playbooks'
+render and the Linear adapter."""
 
 from __future__ import annotations
 
+import functools
+import os
 import tomllib
-from importlib import resources
 from pathlib import Path
+from typing import TYPE_CHECKING
 from typing import Literal
 from urllib.parse import urlsplit
 
 # The host's layout (D7): a session started here can be pulled to the host and opened with `claude -r`.
 WORK_ROOT = Path('/home/richter/work/shibui')
 
+# The workspace's files (D29, R14, R31): repos.toml, the MCP catalog and the workspace's rules, which the image copies
+# here from runtime's conf/. FACTORY_CONF_DIR exists for the tests' fixture alone (tests/__init__.py): the image, k8s
+# and the env files don't set it.
+CONF_DIR = Path(os.environ.get('FACTORY_CONF_DIR', '/home/richter/factory/conf'))
+
 
 def load_repos(text: str) -> tuple[dict[str, str], dict[str, tuple[str, ...]], dict[str, tuple[str, ...]]]:
     """R9, R33, R34, D29 to D31: each repo's URL, its context repos and its MCP servers from repos.toml's text, in the
     file's order, `()` for a table without `context` or `mcp_servers`. A context entry that is no repo of the file, or
     that names its own repo, raises ValueError; the rest isn't checked here (an MCP server's name neither: the catalog
-    is the image's file, D31): the tests check the file that ships, and a missing or broken one fails at import."""
+    is conf's other file, D31): the tests check conf's file, and a missing or broken one fails at first use."""
     tables = tomllib.loads(text)['repos']
     for name, table in tables.items():
         for entry in table.get('context', ()):
@@ -34,11 +42,31 @@ def load_repos(text: str) -> tuple[dict[str, str], dict[str, tuple[str, ...]], d
     return urls, context, mcp_servers
 
 
-# The repos a job can target, each one's context repos and its MCP servers, loaded from repos.toml (R9, R33, R34, D29 to
-# D31); the render reads REPO_MCP_SERVERS (playbooks D43), the worker only the spec's servers (R14)
-REPO_URLS, REPO_CONTEXT, REPO_MCP_SERVERS = load_repos(
-    resources.files('shibui_runtime.factory').joinpath('repos.toml').read_text()
-)
+@functools.cache
+def repo_maps() -> tuple[dict[str, str], dict[str, tuple[str, ...]], dict[str, tuple[str, ...]]]:
+    """D29: CONF_DIR's repos.toml through `load_repos`, read once, on first use: a module that imports a name below
+    loads it at its own import (the worker, the API, the Linear adapter), the render when it renders (the orchestrator),
+    and `srt` and the TUI never."""
+    return load_repos((CONF_DIR / 'repos.toml').read_text())
+
+
+# The repos a job can target, each one's context repos and its MCP servers, from repo_maps (R9, R33, R34, D29 to D31);
+# the render reads REPO_MCP_SERVERS (playbooks D43), the worker only the spec's servers (R14). Each name is the cached
+# dict itself, so a change to it (a test's `monkeypatch.setitem`) is what every reader sees.
+if TYPE_CHECKING:
+    REPO_URLS: dict[str, str]
+    REPO_CONTEXT: dict[str, tuple[str, ...]]
+    REPO_MCP_SERVERS: dict[str, tuple[str, ...]]
+
+_MAPS = ('REPO_URLS', 'REPO_CONTEXT', 'REPO_MCP_SERVERS')
+
+
+def __getattr__(name: str) -> object:
+    """D29: REPO_URLS, REPO_CONTEXT and REPO_MCP_SERVERS, served from repo_maps when first asked for (PEP 562)."""
+    if name in _MAPS:
+        return repo_maps()[_MAPS.index(name)]
+    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')
+
 
 Forge = Literal['github', 'gitlab']
 # The forge of a repo, by its URL's host (playbooks D32): a new repo needs only its table in repos.toml.
@@ -52,9 +80,10 @@ class ForgeError(ValueError):
 def forge(repo: str) -> Forge:
     """playbooks D32, R7: `github` or `gitlab`, from the host of the repo's URL in REPO_URLS. An unknown repo or host
     raises ForgeError: there is no default."""
-    url = REPO_URLS.get(repo)
+    urls = repo_maps()[0]
+    url = urls.get(repo)
     if url is None:
-        raise ForgeError(f'unknown repo {repo!r}: the worker knows {", ".join(sorted(REPO_URLS))}')
+        raise ForgeError(f'unknown repo {repo!r}: the worker knows {", ".join(sorted(urls))}')
     host = urlsplit(url).hostname
     found = FORGES.get(host or '')
     if found is None:

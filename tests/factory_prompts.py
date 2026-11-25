@@ -1,16 +1,21 @@
 """Every prompt the playbooks render, on the paths a task takes, with fixed IDs and times (playbooks D34, linear R43),
-for a task of a GitLab repo (runtime) or a GitHub repo (shibuihq), with a Linear issue or without one. The `job`
-playbook runs its task's template unrendered and has no case. The tests of linear R43 render these histories. blog-post's
-cases are rendered for resume-template alone and kept apart (`blog_post_cases`, blog-post A4): its prompts name `gh`
-whatever the forge (blog-post D1). And the router's prompt, the frame and software-change's prose with its input
-(playbooks A7, orchestrator R25, R31)."""
+for a task of a GitLab repo (the fixture workspace's alpha) or a GitHub repo (its beta), with a Linear issue or without
+one. The `job` playbook runs its task's template unrendered and has no case. The tests of linear R43 render these
+histories. blog-post's cases are rendered for resume-template alone, a repo of runtime's conf/ (`conf_repos`), and kept
+apart (`blog_post_cases`, blog-post A4): its prompts name `gh` whatever the forge (blog-post D1). And the router's
+prompt, the frame and software-change's prose with its input (playbooks A7, orchestrator R25, R31)."""
 
 from __future__ import annotations
 
+import contextlib
+from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
+from unittest import mock
 from uuid import UUID
 
 from shibui_runtime.factory import contracts as c
+from shibui_runtime.factory import repos
 from shibui_runtime.factory.playbooks import Playbook
 from shibui_runtime.factory.playbooks import RenderedJob
 from shibui_runtime.factory.playbooks import render_job
@@ -270,6 +275,17 @@ def prompt_cases(
 
 
 NAMED = 'idea: claude-code-deny-rules'  # blog-post D3: a task by hand names its idea with this line
+CONF_REPOS_TOML = Path(__file__).resolve().parents[1] / 'conf' / 'repos.toml'
+
+
+@contextlib.contextmanager
+def conf_repos() -> Iterator[None]:
+    """The repo maps of runtime's conf/repos.toml in place of the fixture workspace's (worker D29), for blog-post's
+    renders, which are resume-template's (blog-post A4): every reader of the maps, the render's forge and servers
+    included, gets them while it lasts."""
+    maps = repos.load_repos(CONF_REPOS_TOML.read_text())
+    with mock.patch.object(repos, 'repo_maps', return_value=maps):
+        yield
 
 
 def blog_post_cases(books: dict[str, Playbook], *, attached: bool = False, **task_fields: Any) -> dict[str, str]:

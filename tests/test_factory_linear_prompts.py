@@ -468,9 +468,9 @@ CASES = [
         'started',
         [],
         ['submit'],
-        body=' gamble\n',
+        body=' delta\n',
         check=lambda w: (
-            submitted(w, 'gamble', '\nFix the sweep\n', absent=('@factory',)),
+            submitted(w, 'delta', '\nFix the sweep\n', absent=('@factory',)),
             started(w),
             session_waits(w, False),
         ),
@@ -490,7 +490,7 @@ CASES = [
         'noted',
         [f'response: {ALREADY_RUNNING.format(url=OTHER_URL, task="{t1}")}'],
         ['read t1'],
-        body='runtime',
+        body='alpha',
         check=lambda w: session_waits(w, False),
     ),
     # R18
@@ -575,7 +575,7 @@ CASES = [
         ['read t1', 'submit'],
         body='/new  add a test \n',
         check=lambda w: (
-            submitted(w, 'runtime', 'It follows task', '\nadd a test\n', absent=('/new',)),
+            submitted(w, 'alpha', 'It follows task', '\nadd a test\n', absent=('/new',)),
             started(w),
             state_reads(w, 0),
         ),
@@ -587,7 +587,7 @@ CASES = [
         [],
         ['submit'],
         body='/new fix the sweep',
-        check=lambda w: (submitted(w, 'runtime', '\nfix the sweep\n', absent=('/new', 'It follows')), started(w)),
+        check=lambda w: (submitted(w, 'alpha', '\nfix the sweep\n', absent=('/new', 'It follows')), started(w)),
     ),
     *[
         Case(
@@ -650,7 +650,7 @@ CASES = [
         'noted',
         [f'elicitation[select]: {WHICH_REPO}'],
         [],
-        body='/new runtime',
+        body='/new alpha',
         check=lambda w: session_waits(w, True, '@factory Fix the sweep'),
     ),
     Case(
@@ -674,7 +674,7 @@ CASES = [
             [],
             ['read t1', 'submit'],
             check=lambda w: (
-                submitted(w, 'runtime', 'It follows task', 'please go on'),
+                submitted(w, 'alpha', 'It follows task', 'please go on'),
                 started(w),
                 state_reads(w, 1),
             ),
@@ -687,7 +687,7 @@ CASES = [
         'started',
         [],
         ['read t1', 'submit'],
-        check=lambda w: (submitted(w, 'runtime', 'It follows task', 'please go on'), started(w), state_reads(w, 0)),
+        check=lambda w: (submitted(w, 'alpha', 'It follows task', 'please go on'), started(w), state_reads(w, 0)),
     ),
     # D24: while the issue is open, the reply goes to the ended task, as to a waiting one
     *[
@@ -710,7 +710,7 @@ CASES = [
             [],
             ['read t1', 'submit'],
             check=lambda w: (
-                submitted(w, 'runtime', 'It follows task', 'please go on'),
+                submitted(w, 'alpha', 'It follows task', 'please go on'),
                 started(w),
                 state_reads(w, 1),
             ),
@@ -787,15 +787,15 @@ CASES = [
     ),
     Case(
         'd4-after-it',
-        lambda w: (ended(w), ended(w, 'cancelled', session=OTHER_SESSION, repo='gamble'), issue_in(w, 'completed')),
+        lambda w: (ended(w), ended(w, 'cancelled', session=OTHER_SESSION, repo='delta'), issue_in(w, 'completed')),
         'started',
         [],
         ['read t1', 'read t2', 'submit'],
-        check=lambda w: submitted(w, 'gamble', 'It follows task {t2}'.format(**w.shorts()), 'which is cancelled'),
+        check=lambda w: submitted(w, 'delta', 'It follows task {t2}'.format(**w.shorts()), 'which is cancelled'),
     ),
     Case(
         'd24-after-it-while-the-issue-is-open',
-        lambda w: (ended(w), ended(w, 'cancelled', session=OTHER_SESSION, repo='gamble')),
+        lambda w: (ended(w), ended(w, 'cancelled', session=OTHER_SESSION, repo='delta')),
         'forwarded',
         [GOT_IT],
         ['read t1', 'read t2', 'reply t1'],
@@ -807,7 +807,7 @@ CASES = [
         'started',
         [RECEIVED],
         ['read t1', 'submit'],
-        check=lambda w: (submitted(w, 'runtime', 'It follows task'), started(w), state_reads(w, 0)),
+        check=lambda w: (submitted(w, 'alpha', 'It follows task'), started(w), state_reads(w, 0)),
     ),
     Case(
         'a-mention-with-no-task',
@@ -816,7 +816,7 @@ CASES = [
         [RECEIVED],
         ['submit'],
         body='@factory fix the sweep',
-        check=lambda w: (submitted(w, 'runtime', '\nfix the sweep\n', absent=('@factory', 'It follows')), started(w)),
+        check=lambda w: (submitted(w, 'alpha', '\nfix the sweep\n', absent=('@factory', 'It follows')), started(w)),
     ),
     # linear D27: the options again after a note, once they were shown
     Case(
@@ -944,7 +944,7 @@ async def test_r11_to_r20_table(world: World, case: Case) -> None:
         ({'body': ' /stop'}, False),
         ({'body': '/Stop'}, False),
         ({'body': 'please /stop'}, False),
-        ({'signal': 'select', 'body': 'runtime'}, False),
+        ({'signal': 'select', 'body': 'alpha'}, False),
     ],
 )
 def test_d21_is_stop(fields: dict[str, Any], expected: bool) -> None:
@@ -1080,7 +1080,7 @@ async def test_r18a_judges_the_held_reply_by_its_createdat(world: World, posted:
     fixture_world(world)
     world.linear.issue_states[FIXTURE_ISSUE] = STATE_OF_TYPE['completed']
     worker = await world.started()
-    task_id = world.task('done', session=FIXTURE_SESSION, issue=FIXTURE_ISSUE, linear_issue='GAM-223', repo='gamble')
+    task_id = world.task('done', session=FIXTURE_SESSION, issue=FIXTURE_ISSUE, linear_issue='GAM-223', repo='delta')
     world.record.tables.sessions[FIXTURE_SESSION] = world.record.tables.sessions[FIXTURE_SESSION].model_copy(
         update={'issue_identifier': 'GAM-223', 'url': session_url(FIXTURE_SESSION)}
     )
@@ -1095,7 +1095,7 @@ async def test_r18a_judges_the_held_reply_by_its_createdat(world: World, posted:
         assert world.record.tables.links[task_id].seen_seq == -1
     else:
         [body] = world.api.bodies('submit')
-        assert (body['repo'], body['linear_issue']) == ('gamble', 'GAM-223')
+        assert (body['repo'], body['linear_issue']) == ('delta', 'GAM-223')
         assert "\nhey, what's up\n" in body['prompt']
 
 
@@ -1123,7 +1123,7 @@ async def test_a_mention_from_the_fixture_starts_a_task(world: World) -> None:
     assert world.posts() == ['thought: Received, looking at GAM-223.', f'elicitation[select]: {WHICH_REPO}']
     session = world.record.tables.sessions[FIXTURE_SESSION]
     assert (session.waits_for_repo, session.request) == (True, prompt.body)  # R23: R22 stores the raw body
-    reply = world.prompt('runtime', session_id=FIXTURE_SESSION, issue_id=FIXTURE_ISSUE, issue_identifier='GAM-223')
+    reply = world.prompt('alpha', session_id=FIXTURE_SESSION, issue_id=FIXTURE_ISSUE, issue_identifier='GAM-223')
     await worker.round()
     assert world.outcome(reply.id) == 'started'
     [body] = world.api.bodies('submit')
@@ -1199,7 +1199,7 @@ async def test_d25_a_reply_and_an_approval_on_the_timeline_are_forwarded_with_no
 async def test_the_options_of_which_repo(world: World) -> None:
     """R22: no label, two, or an unknown name: the session waits, with the request stored, and the question has one
     option per repo, sorted."""
-    for labels in ((), ('repo:runtime', 'repo:gamble'), ('repo:unknown',)):
+    for labels in ((), ('repo:alpha', 'repo:delta'), ('repo:unknown',)):
         w = World()
         w.issues[ISSUE] = issue_node(labels=labels)
         worker = await w.started()
@@ -1220,12 +1220,12 @@ async def test_a_repo_from_r17_and_from_the_newest_task(world: World) -> None:
     issue is closed, so that the reply starts a task (D24)."""
     worker = await world.started()
     issue_in(world, 'completed')
-    ended(world, repo='gamble2sql')
-    ended(world, repo='shibuihq')
+    ended(world, repo='gamma')
+    ended(world, repo='beta')
     prompt = world.prompt('again')
     await worker.round()
     assert world.outcome(prompt.id) == 'started'
-    submitted(world, 'shibuihq')
+    submitted(world, 'beta')
 
 
 async def test_a_4xx_on_post_tasks_is_an_error_activity_and_refused(world: World) -> None:
@@ -1283,16 +1283,16 @@ async def test_a_refused_start_ends_the_wait_for_a_repo(world: World) -> None:
     and the request goes, and the `error` activity says so. A new message, the old button's value again, is then a
     new request: no second `POST /tasks`, and R22 stores it and asks for the repo again."""
     worker = await waits_for_a_repo(world, BIG)
-    click = world.prompt('runtime')
+    click = world.prompt('alpha')
     await worker.round()
     assert world.outcome(click.id) == 'refused'
     assert world.posts()[-1] == DROPPED
     session_waits(world, False)
-    again = world.prompt('runtime')
+    again = world.prompt('alpha')
     await worker.round()
     assert world.outcome(again.id) == 'noted'
     assert world.api.ops() == ['submit']
-    session_waits(world, True, 'runtime')
+    session_waits(world, True, 'alpha')
     assert world.posts()[2:] == [DROPPED, f'elicitation[select]: {WHICH_REPO}']
 
 
@@ -1307,7 +1307,7 @@ async def test_a_start_whose_answer_was_lost_keeps_the_wait_and_is_sent_again(wo
     linked, and the prompt `started`."""
     worker = await waits_for_a_repo(world, 'Fix it')
     world.api.fail('submit', failure)
-    click = world.prompt('runtime')
+    click = world.prompt('alpha')
     await worker.round()
     assert world.outcome(click.id) is None
     assert world.posts()[-1] == f'thought: {API_DOWN}'
@@ -1380,7 +1380,7 @@ async def test_a_failed_write_before_the_refusals_outcome_changes_neither(
     one error, by its key (R25)."""
     worker = await waits_for_a_repo(world, BIG)
     arm(world, monkeypatch)
-    click = world.prompt('runtime')
+    click = world.prompt('alpha')
     await worker.guarded(worker.round, 'a round')
     assert world.outcome(click.id) is None
     session_waits(world, True, BIG)

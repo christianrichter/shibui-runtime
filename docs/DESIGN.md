@@ -108,7 +108,7 @@ The wrapper around `claude -p`: one job per container, then it exits.
    confirmed `started` ("Acknowledgements and leases").
 2. Makes a full clone of the target repo at the job's ref, at `/home/richter/work/shibui/<repo>`, the host's path, so
    that a session can be pulled to the host and opened there with `claude -r`. Its `make init` installs its
-   dependencies from PyPI ([worker](specs/worker.md) D28). Beside it, the repo's context repos (`repos.toml`), at
+   dependencies from PyPI ([worker](specs/worker.md) D28). Beside it, the repo's context repos (`conf/repos.toml`), at
    master and read-only: Claude Code reads them through its settings' `additionalDirectories`, edits there are
    denied, and they have no push URL ([worker](specs/worker.md) D30, R33).
 3. For a resumed job, downloads the session from S3 to `~/.claude/projects/<encoded cwd>/<session id>.jsonl`.
@@ -236,7 +236,7 @@ container, [specs/worker.md](specs/worker.md) O1 to O8):
 | Limits | `--max-turns`, `--max-budget-usd` (an estimate that can overshoot); the wall clock in the wrapper. |
 | Stopping a run | SIGINT ends the turn, also inside a running tool, which is aborted: a `result` event (`error_during_execution`) follows at once and Claude Code exits 0. The session resumes later; the model sees the interrupted turn. |
 | Tools per job kind | `--disallowedTools` (a reviewer: no edits, no push, no merge) and a permission mode, never `--dangerously-skip-permissions`. |
-| What else a job gets | No repo hooks (`--settings '{"disableAllHooks": true}'`; the repo's CLAUDE.md still loads); only the MCP servers its tool policy names, its template's plus its repo's from `repos.toml`, which the render adds (`--strict-mcp-config` keeps a repo's `.mcp.json` out); the effort per job, as `--effort` and as `CLAUDE_CODE_EFFORT_LEVEL` in `--settings`, since the image's settings set that variable and it outranks `--effort` ([specs/worker.md](specs/worker.md) D14 to D16, D31, R14); a clone without the repo's Claude Code configuration, whose `env` block, helper commands and skills' hooks Claude Code would use even in an untrusted folder: a sparse checkout keeps only `rules/` and `CLAUDE.md` of every `.claude/` folder, at any depth, and leaves out a symlink named `.claude` and the root `.mcp.json` ([specs/worker.md](specs/worker.md) D37, R35). |
+| What else a job gets | No repo hooks (`--settings '{"disableAllHooks": true}'`; the repo's CLAUDE.md still loads); only the MCP servers its tool policy names, its template's plus its repo's from `conf/repos.toml`, which the render adds (`--strict-mcp-config` keeps a repo's `.mcp.json` out); the effort per job, as `--effort` and as `CLAUDE_CODE_EFFORT_LEVEL` in `--settings`, since the image's settings set that variable and it outranks `--effort` ([specs/worker.md](specs/worker.md) D14 to D16, D31, R14); a clone without the repo's Claude Code configuration, whose `env` block, helper commands and skills' hooks Claude Code would use even in an untrusted folder: a sparse checkout keeps only `rules/` and `CLAUDE.md` of every `.claude/` folder, at any depth, and leaves out a symlink named `.claude` and the root `.mcp.json` ([specs/worker.md](specs/worker.md) D37, R35). |
 
 What the wrapper has to handle:
 
@@ -333,10 +333,12 @@ gamble's would carry the data-quality bar and the comment rule from `TASK_PROMPT
 comes with gamble's in M6; until then `software-change` holds the defaults (decided Nov 3 2026).
 
 The workspace rules reach jobs as the factory's own workspace file, `docker/workspace.md`, which the worker writes above
-every job's repo, followed by lines naming the job's context repos and MCP servers ([specs/worker.md](specs/worker.md)
-R31, D35). It holds the rules every job follows that no target repo owns; a rule about one subject (a repo's workflow,
-SQL, content) lives in the repo that owns it, which a job reads in its clone or, when its repo has that one as a
-context repo, beside it. Jobs never load shibuihq's `WORKSPACE.md`, the rules of the interactive sessions on the host.
+every job's repo, followed by the workspace's rules, `conf/workspace.md`, then lines naming the job's context repos and
+MCP servers ([specs/worker.md](specs/worker.md) R31, D35). The factory's file holds what holds for every job of the
+factory, the workspace's rules this workspace's habits and Shibui's lines; together they hold the rules every job
+follows that no target repo owns; a rule about one subject (a repo's workflow, SQL, content) lives in the repo that
+owns it, which a job reads in its clone or, when its repo has that one as a context repo, beside it. Jobs never load
+shibuihq's `WORKSPACE.md`, the rules of the interactive sessions on the host.
 
 ## Job kinds
 

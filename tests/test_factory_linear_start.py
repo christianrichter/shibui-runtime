@@ -32,7 +32,7 @@ ISSUE = LinearIssue(
     'Fix the sweep',
     'The sweep misses held prompts.',
     'https://linear.app/acme/issue/ENG-12/fix-the-sweep',
-    ('repo:runtime',),
+    ('repo:alpha',),
 )
 OLD = UUID('0badc0de-0000-4000-8000-000000000001')
 NEWER = UUID('5ca1ab1e-0000-4000-8000-000000000002')
@@ -53,17 +53,17 @@ def task(task_id: UUID, state: str = 'done', spec: str | None = None, mrs: tuple
 @pytest.mark.parametrize(
     ('labels', 'repo'),
     [
-        (('repo:runtime',), 'runtime'),
-        (('Repo:GAMBLE2SQL',), 'gamble2sql'),  # in any case
-        (('REPO:Gamble', 'bug'), 'gamble'),
-        (('repo:runtime', 'repo:Runtime'), 'runtime'),  # one repo, named twice
+        (('repo:alpha',), 'alpha'),
+        (('Repo:GAMMA',), 'gamma'),  # in any case
+        (('REPO:Delta', 'bug'), 'delta'),
+        (('repo:alpha', 'repo:Alpha'), 'alpha'),  # one repo, named twice
         ((), None),  # none
         (('bug', 'Other'), None),
-        (('repo:runtime', 'repo:gamble'), None),  # two
+        (('repo:alpha', 'repo:delta'), None),  # two
         (('repo:unknown',), None),  # an unknown name
-        (('repo:unknown', 'repo:shibuihq'), 'shibuihq'),  # the unknown name names no repo
-        (('repo: runtime',), None),
-        (('runtime',), None),
+        (('repo:unknown', 'repo:beta'), 'beta'),  # the unknown name names no repo
+        (('repo: alpha',), None),
+        (('alpha',), None),
     ],
 )
 def test_the_repo_from_one_label_in_any_case_none_two_and_an_unknown_name(labels: tuple[str, ...], repo: str) -> None:
@@ -72,9 +72,9 @@ def test_the_repo_from_one_label_in_any_case_none_two_and_an_unknown_name(labels
 
 
 def test_a_repo_label_in_a_group_matches_by_its_own_name() -> None:
-    """A4, R22: a label in a group comes back by its own name, so `repo:runtime` in the group `Repos` is found as
-    `repo:runtime`; the group's name is never part of it."""
-    assert repo_from_labels(['Other', 'repo:runtime']) == 'runtime'
+    """A4, R22: a label in a group comes back by its own name, so `repo:alpha` in the group `Repos` is found as
+    `repo:alpha`; the group's name is never part of it."""
+    assert repo_from_labels(['Other', 'repo:alpha']) == 'alpha'
 
 
 # --- R23: the request without its mention ---

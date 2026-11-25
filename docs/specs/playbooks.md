@@ -300,7 +300,8 @@ The orchestrator's code knows none of them. A later playbook in this format, `bl
   - `task.forge` (R7) is `github` or `gitlab`, from the host of the repo's URL in the factory's `REPO_URLS`
     (`github.com`, `gitlab.com`; `forge()` in `repos.py`). An unknown repo or host raises, and never defaults to
     GitLab; a render for it is a `RenderError` naming the repo, the decision's verdict. There is no setting, no
-    `.factory/`, no task field and nothing in the contracts: a new repo needs only its table in `repos.toml`.
+    `.factory/`, no task field and nothing in the contracts: a new repo needs only its table in `conf/repos.toml`
+    ([worker](worker.md) D29).
   - implement, fix and report choose each forge's commands by `task.forge`, in the same steps.
   - The words stay: `mr_url`, `mr_title`, `mr_description`, `mr_fields`, `playbook.md`'s prose, the router's frame and
     "the MR" in the prompts. On GitHub, one sentence of implement's and fix's intro says that "the MR" is the pull
@@ -365,7 +366,8 @@ The orchestrator's code knows none of them. A later playbook in this format, `bl
   - software-change's rule 1 says "a Linear issue other than the task's own" ([linear](linear.md) R44); nothing else of
     its prose changes.
   - Tested on both forges (Christian, Nov 6 2026): `tests/factory_prompts.py` renders, with fixed IDs and times and
-    for runtime (GitLab) and shibuihq (GitHub), every template that renders a prompt (software-change's on the paths a
+    for a GitLab repo and a GitHub repo of the tests' fixture workspace (`alpha` and `beta`, [worker](worker.md) D29),
+    every template that renders a prompt (software-change's on the paths a
     task takes; question, test-flow and test-guards; not `job`, which runs its task's template unrendered). With an
     issue, implement new and resumed, and fix with a review and without one, resumed and not, hold the line's
     instruction once, in their MR step, name no other issue, and change nothing outside that step; every other
@@ -571,19 +573,21 @@ The orchestrator's code knows none of them. A later playbook in this format, `bl
   front matter. One rule stood in up to six places: the prompt, the spec's decision, requirement and acceptance item,
   and the tests that pinned its sentences.
 
-- **D47** `docker/workspace.md` is the only home of the rules about a job's environment (Christian, Nov 15 2026,
-  GAM-290; `uv run <tool>`, a pipeline's exit code and the `pgrep -f` pitfall added by [worker](worker.md) D35, Nov 18
-  2026): the fresh clone at the job's ref, worked in directly; the rules for sessions on Christian's host that don't
-  apply (worktrees, the main checkout kept on master, the submit skill, memory); scratch files under `local_state/`,
-  never under `/tmp`, since the permission mode `acceptEdits` covers only the checkout, so Read and Write can't reach
-  `/tmp`; a long text (an MR's description, a note) written with the Write tool to a file under `local_state/` and
-  passed to its command by file, since Claude Code refuses a Bash command it can't parse; a read-only job writing
-  nothing, `local_state/` included; proposals instead of memory; `uv run <tool>`, a pipeline's exit code and the `pgrep
-  -f` pitfall. The file says where the context repos' line stands: right after its own part ([worker](worker.md) R31). A
-  prompt names its own files where its command uses them (`local_state/factory-pr.md`, `local_state/factory-note.md`),
-  restates none of these rules, and gives no example that holds for runtime alone; runtime's CLAUDE.md says how to name
-  each skipped test. Replaces D25. The prompts restated the file and contradicted it: shape's and plan's intros said
-  that `local_state/` doesn't apply, while the file said where scratch files go.
+- **D47** `docker/workspace.md` and `conf/workspace.md` are the only home of the rules about a job's environment
+  (Christian, Nov 15 2026, GAM-290; `uv run <tool>`, a pipeline's exit code and the `pgrep -f` pitfall added by
+  [worker](worker.md) D35, Nov 18 2026; split into the factory's file and the workspace's rules by [worker](worker.md)
+  D35, GAM-361, Christian, Nov 24 2026): the fresh clone at the job's ref, worked in directly; the rules for sessions on
+  Christian's host that don't apply (worktrees, the main checkout kept on master, the submit skill, memory); scratch
+  files under `local_state/`, never under `/tmp`, since the permission mode `acceptEdits` covers only the checkout, so
+  Read and Write can't reach `/tmp`; a long text (an MR's description, a note) written with the Write tool to a file
+  under `local_state/` and passed to its command by file, since Claude Code refuses a Bash command it can't parse; a
+  read-only job writing nothing, `local_state/` included; proposals instead of memory; `uv run <tool>`, a pipeline's
+  exit code and the `pgrep -f` pitfall. The factory's file says where the context repos' line stands: named after the
+  workspace's rules ([worker](worker.md) R31). A prompt names its own files where its command uses them
+  (`local_state/factory-pr.md`, `local_state/factory-note.md`), restates none of these rules, and gives no example that
+  holds for runtime alone; runtime's CLAUDE.md says how to name each skipped test. Replaces D25. The prompts restated
+  the file and contradicted it: shape's and plan's intros said that `local_state/` doesn't apply, while the file said
+  where scratch files go.
 
 - **D48** A stopped MR is a draft by its title, on both forges (Christian, Nov 15 2026, GAM-290): when a job stops (a
   failing final check, or a question with a commit, D21), the MR's title starts with `Draft: `, set when the MR is
@@ -993,8 +997,10 @@ Offline, in CI:
     update through; review refuses edits, commits, pushes, any `gh`, glab's MR writes and API, curl and wget, and runs
     its round's git commands and tests; with real git in a temporary repo, `git grep -O<cmd>`, a bundled `-nO<cmd>` and
     an abbreviated `--open=<cmd>` each run their command, and shape and plan allow it (D28);
-  - over the cases of `tests/factory_prompts.py`'s `prompt_cases`, for runtime (GitLab) and shibuihq (GitHub): every
-    template has a case (blog-post's in cases of its own, rendered for resume-template, [blog-post](blog-post.md) A4);
+  - over the cases of `tests/factory_prompts.py`'s `prompt_cases`, for a GitLab repo and a GitHub repo of the tests'
+    fixture workspace (`alpha` and `beta`, [worker](worker.md) D29): every template but blog-post's has a case
+    (blog-post's are cases of their own, rendered for resume-template of `conf/repos.toml`, whose own check covers its
+    templates, [blog-post](blog-post.md) A4);
     no GitLab prompt names `gh` and no GitHub prompt `glab`, with a Linear issue and without one;
     no prompt restates the workspace file (`/tmp`, worktrees, the host's rules, the submit skill, the worker creating
     `local_state/`, the parse sentence, a "for runtime" example, `-vv`, `uv run`, `pipefail`, `PIPESTATUS`, `pgrep` and
@@ -1036,7 +1042,7 @@ Offline, in CI:
     command once, in a flush-left block in step 2, between the step that reads the pipeline and the one that posts, and
     `FACTORY_MR` twice, and otherwise neither; the `MR:` line's case after a failed implement, after a failed fix that
     follows a finished one, with a failing final check and without a head, the newest implement or fix deciding; its
-    tools refuse a change of the MR's title (D54); in each case, for runtime and shibuihq, its `ready` instruction:
+    tools refuse a change of the MR's title (D54); in each case, for `alpha` and `beta`, its `ready` instruction:
     whether the ready command succeeded in the case with the ready step, false in the others ([linear](linear.md) D29);
   - the prose: R18's order of the rules and their cross-references, the conditions outside them without a number, and
     R18's facts.

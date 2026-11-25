@@ -54,7 +54,7 @@ def status(task_id: str, state: c.TaskState) -> c.TaskStatus:
 
 
 def local_state(tmp_path: Path) -> Path:
-    return paths(tmp_path).work_root / 'runtime' / 'local_state'
+    return paths(tmp_path).work_root / 'alpha' / 'local_state'
 
 
 def context_json(spec: dict[str, Any], s3: FakeS3) -> Any:

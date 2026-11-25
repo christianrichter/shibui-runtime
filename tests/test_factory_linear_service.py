@@ -69,7 +69,7 @@ async def world() -> AsyncIterator[World]:
         'GAM-223',
         title='test issue',
         description='test the linear integration',
-        labels=('Other', 'repo:runtime'),
+        labels=('Other', 'repo:alpha'),
     )
     yield w
     await w.close()

@@ -22,14 +22,13 @@ from jsonschema import Draft202012Validator
 from pydantic import ValidationError
 
 from shibui_runtime.factory import contracts as c
+from shibui_runtime.factory import repos  # the repo map when a job renders, never at import (worker D29)
 from shibui_runtime.factory.playbooks.load import Fork
 from shibui_runtime.factory.playbooks.load import Playbook
 from shibui_runtime.factory.playbooks.load import Resume
 from shibui_runtime.factory.playbooks.load import Template
-from shibui_runtime.factory.repos import REPO_MCP_SERVERS
 from shibui_runtime.factory.repos import WORK_ROOT
 from shibui_runtime.factory.repos import ForgeError
-from shibui_runtime.factory.repos import forge
 from shibui_runtime.factory.store.base import InputRow
 from shibui_runtime.factory.store.base import JobRow
 from shibui_runtime.factory.store.base import MessageRow
@@ -131,7 +130,7 @@ def context(
             'playbook': task.playbook,
             'spec': task_spec(task, shown),
             'phase': task.phase,
-            'forge': forge(task.repo),  # D32: raises ForgeError for a repo or host the factory doesn't know
+            'forge': repos.forge(task.repo),  # D32: raises ForgeError for a repo or host the factory doesn't know
             'linear_issue': task.linear_issue,  # D34, linear R41: none without one
         },
         'messages': [
@@ -325,7 +324,7 @@ def render_job(
         }
         template_budget = template.limits.max_budget_usd
     fields['repo'] = task.repo
-    fields['tools'] = with_repo_servers(fields['tools'], REPO_MCP_SERVERS.get(task.repo, ()))  # D43
+    fields['tools'] = with_repo_servers(fields['tools'], repos.REPO_MCP_SERVERS.get(task.repo, ()))  # D43
     fields['limits'] = {**fields['limits'], 'max_budget_usd': budget(template_budget, playbook, task)}
     try:
         spec = c.ClaudeJob.model_validate(
