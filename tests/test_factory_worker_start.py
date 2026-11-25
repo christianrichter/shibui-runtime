@@ -206,7 +206,7 @@ def test_the_image_holds_the_playbooks_and_the_workspace_file() -> None:
     flat = ' '.join(text.split())
     for point in (
         'fresh clone',
-        'Work in it directly',
+        'Work in the clone directly',
         "instructions in the repo's docs for interactive sessions (worktrees, skills, memory) don't apply to it",
         'local_state/',
         '/tmp',

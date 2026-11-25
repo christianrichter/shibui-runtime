@@ -628,12 +628,13 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
 - **R31** The workspace file (D21, D35): for every job, as step 4 of R9's order, the worker writes
   `/home/factory/work/CLAUDE.md`: the image's `/opt/factory/workspace.md` (`docker/workspace.md`, what
   holds for every job of the factory, [playbooks](playbooks.md) D47: a fresh clone at its path (D7), worked in
-  directly, the instructions for interactive sessions that don't apply, the worker creating `local_state/` in the
-  clone (R9, D24), empty but for the task's inputs, and the manifest that lists them ([inputs](inputs.md) R15), and a
-  job's scratch files going there, never under `/tmp`, a long text passed to its command by a file there, a read-only
-  job writing nothing, no memory, the result through the schema, proposals instead of memory writes, nobody answering
-  questions during the job, and the principle *Build the least that meets the spec*, D27), its trailing white space
-  cut and one newline added; then the workspace's rules, `/opt/factory/conf/workspace.md` (`conf/workspace.md`,
+  directly, another repo named in the repo's docs at the path the context repos' line gives when it is a context repo
+  and absent otherwise, the instructions for interactive sessions that don't apply, the worker creating `local_state/`
+  in the clone (R9, D24), empty but for the task's inputs, and the manifest that lists them ([inputs](inputs.md) R15),
+  and a job's scratch files going there, never under `/tmp`, a long text passed to its command by a file there, a
+  read-only job writing nothing, no memory, the result through the schema, proposals instead of memory writes, nobody
+  answering questions during the job, and the principle *Build the least that meets the spec*, D27), its trailing white
+  space cut and one newline added; then the workspace's rules, `/opt/factory/conf/workspace.md` (`conf/workspace.md`,
   D29, D35: the rules of sessions on Christian's host that don't apply, the host's `local_state/` and `.local/` absent,
   `uv run <tool>`, a pipeline's exit code, the `pgrep -f` pitfall, claims verified before the result states them, and
   where another rule goes), its trailing white space cut and one newline added. The factory's file says that the
