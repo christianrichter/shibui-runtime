@@ -203,7 +203,8 @@ M3's decisions:
   and the dead letters (contracts R3);
   it gives every `running` job a fresh lease, now plus 5 × its `heartbeat_s` (D8); it publishes the jobs not yet
   published (R21); then it consumes `factory.commands` and `factory.results`, each with a prefetch of 1. Also
-  `FACTORY_PLAYBOOKS_DIR` (the playbooks, loaded and checked before anything else, [playbooks](playbooks.md) R5),
+  `FACTORY_PLAYBOOKS_DIR` (the built-in playbooks, loaded and checked with the workspace's before anything else,
+  [playbooks](playbooks.md) R1, R5),
   `FACTORY_ENV_FILE` (R40), `FACTORY_LINEAR_KEYS` (R36, default `GAM`) and `FACTORY_ROUTER_TIMEOUT_S` (R32, default 60);
   a playbook that fails its checks or a missing token exits non-zero; after the unpublished jobs, once the consumers
   run, the decisions due (R38, D29). Between the consumers and the decisions due it writes its ready file (R42).

@@ -1,11 +1,11 @@
 # blog-post
 
 - **Milestone:** none; Linear GAM-251.
-- **Status:** its row in [README.md](README.md) ("The specs").
-- **Code:** `playbooks/blog-post/`; its tests in `tests/test_factory_blog_post.py`, its prompts' cases in
-  `tests/factory_prompts.py`. It has no code of its own: it is a playbook in the format of [playbooks.md](playbooks.md),
-  loaded, checked and rendered as playbooks R1 to R10 say, run by the orchestrator ([orchestrator.md](orchestrator.md)).
-  Its repo is resume-template, Christian's site, a target repo with five context repos ([worker](worker.md) D30, D39).
+- **Status:** implemented, Nov 25 2026; Linear GAM-251.
+- **Code:** `conf/playbooks/blog-post/`; its tests in `tests/test_factory_blog_post.py`, its prompts' cases in
+  `tests/factory_prompts.py`. It has no code of its own: it is a playbook in the format of [playbooks.md](../../docs/specs/playbooks.md),
+  loaded, checked and rendered as playbooks R1 to R10 say, run by the orchestrator ([orchestrator.md](../../docs/specs/orchestrator.md)).
+  Its repo is resume-template, Christian's site, a target repo with five context repos ([worker](../../docs/specs/worker.md) D30, D39).
 
 ## The task
 
@@ -14,7 +14,7 @@ it ("The factory writes posts"). A task picks an idea of `_blog/IDEAS.md` that h
 `_blog/evidence/`, checks again what a job can reach, drafts the post and its fact sheet, runs a review loop against
 `_blog/WRITING.md`, and ends in a pull request from a `factory/` branch: Christian merges the first ones, and
 resume-template's CI merges the later ones. When the idea doesn't clear the bar, the task parks it instead. The
-`blog-post` skill in resume-template is the procedure by hand; a job's clone drops the skill ([worker](worker.md) D36 to
+`blog-post` skill in resume-template is the procedure by hand; a job's clone drops the skill ([worker](../../docs/specs/worker.md) D36 to
 D38), so its procedure moves into the prompts, while the rules stay in resume-template's files. The CronJob that submits
 a task every 3 days is a later step.
 
@@ -38,11 +38,11 @@ Read on Nov 22 and 23 2026, by hand and by a `job` task on the factory's image (
 ## Decisions
 
 - **D1** blog-post's templates are its own, and it borrows software-change's mechanisms by citing them (Christian, Nov
-  22 2026): a playbook's templates are in its own folder ([playbooks](playbooks.md) R1, R5), and software-change's
+  22 2026): a playbook's templates are in its own folder ([playbooks](../../docs/specs/playbooks.md) R1, R5), and software-change's
   review, fix and report are built around `/code-review`, mutations, a pipeline and findings in code. What it borrows: a
-  long text passed by file ([playbooks](playbooks.md) D30, D32), GitHub's own draft ([playbooks](playbooks.md) D54), a
-  reviewer without tokens ([playbooks](playbooks.md) R16), the jobs that push not waiting for the pipeline
-  ([playbooks](playbooks.md) D19), and the rules every playbook follows ([playbooks](playbooks.md) D2, D6, D46, D47).
+  long text passed by file ([playbooks](../../docs/specs/playbooks.md) D30, D32), GitHub's own draft ([playbooks](../../docs/specs/playbooks.md) D54), a
+  reviewer without tokens ([playbooks](../../docs/specs/playbooks.md) R16), the jobs that push not waiting for the pipeline
+  ([playbooks](../../docs/specs/playbooks.md) D19), and the rules every playbook follows ([playbooks](../../docs/specs/playbooks.md) D2, D6, D46, D47).
   - draft and fix don't wait for the pull request's CI and don't poll it, whatever resume-template's CLAUDE.md says
     ("wait for it with `gh pr checks <number> --watch`"): its `publish` merges only after its build passed, and a job
     that waited would push past the `checks` and `head` it had recorded. report doesn't read the CI either.
@@ -51,9 +51,9 @@ Read on Nov 22 and 23 2026, by hand and by a `job` task on the factory's image (
     (the front matter) and its CLAUDE.md ("Checklist per post", "Factory jobs"). The prompts name these files and
     restate none of their rules. The skill's procedure, which a job can't read, stands in the prompts.
   - GitHub only, resume-template's forge: the prompts name `gh` and never `glab`, with no branch on `task.forge`
-    ([playbooks](playbooks.md) D32). A task on another repo finds no `_blog/IDEAS.md`, and research ends it (D4). So its
-    prompts' cases are rendered for resume-template alone, a repo of `conf/repos.toml` ([worker](worker.md) D29), beside
-    the cases of the tests' fixture workspace that the tests over every playbook render ([playbooks](playbooks.md) A4),
+    ([playbooks](../../docs/specs/playbooks.md) D32). A task on another repo finds no `_blog/IDEAS.md`, and research ends it (D4). So its
+    prompts' cases are rendered for resume-template alone, a repo of `conf/repos.toml` ([worker](../../docs/specs/worker.md) D29), beside
+    the cases of the tests' fixture workspace that the tests over every playbook render ([playbooks](../../docs/specs/playbooks.md) A4),
     whose test of the forge a `gh` in a GitLab prompt would fail.
 - **D2** The jobs are `research`, `draft`, `review`, `fix`, `report` and `park` (Christian, Nov 22 2026). The jobs
   GAM-251 proposed on Nov 10 2026 fold into them: verify into research (before the draft) and review (after it); the
@@ -68,8 +68,8 @@ Read on Nov 22 and 23 2026, by hand and by a `job` task on the factory's image (
   - report: one comment on the pull request, and the pull request marked ready when the run is done (D9).
   - park: the idea's status `parked`, with the reason, in a pull request (D11).
 - **D3** research picks the idea, by a rule its prompt spells out (Christian, Nov 22 2026): the render has only the
-  task's record ([playbooks](playbooks.md) R7) and the router only its history, so a pick there would be orchestrator
-  code that reads one repo ([playbooks](playbooks.md) Stops).
+  task's record ([playbooks](../../docs/specs/playbooks.md) R7) and the router only its history, so a pick there would be orchestrator
+  code that reads one repo ([playbooks](../../docs/specs/playbooks.md) Stops).
   - When the task's prompt names an idea: that idea, if its `Status:` line starts with `ready`, it has an evidence file
     and no open pull request. Evidence files stay after a post is published (their README), so the status keeps a named
     idea from being written twice or a published one from being parked. A prompt names an idea with a line `idea:
@@ -128,7 +128,7 @@ Read on Nov 22 and 23 2026, by hand and by a `job` task on the factory's image (
     commit's body in shibui-workflow, for one). Each rule names the path in full, since a `*` before `log` or `show`
     would also let git's own options through, and `-c diff.external=<program>` there, with `--ext-diff` after the
     subcommand, runs that program (git's docs: `git-config`'s `diff.external`, `git-show`'s `--ext-diff`). This is the
-    follow-up [worker](worker.md) D30 left to the playbooks, for research alone.
+    follow-up [worker](../../docs/specs/worker.md) D30 left to the playbooks, for research alone.
 
   - The evidence file's "Don't claim" and "Excerpts", and the idea's `[PIT]` marks and `Re-verify:` line in IDEAS.md,
     may ask for a check before a fact is used. One a job can make (reading a file in a context repo before quoting it)
@@ -192,8 +192,8 @@ Read on Nov 22 and 23 2026, by hand and by a `job` task on the factory's image (
     correct the row of a claim the page already shows, unchanged (the fact sheet is a Liquid comment that never
     reaches the page); `nothing_to_fix` when no finding is sorted `fix`. After `fixed`, another review; after
     `prose_only` or `nothing_to_fix`, the report: prose reviewed again draws more prose findings, software-change's
-    rule for prose ([playbooks](playbooks.md) D36), for posts. A fix without a review (D16, D17) is `fixed` when it
-    pushed a commit and `nothing_to_fix` otherwise, as software-change's ([playbooks](playbooks.md) R16), and a review
+    rule for prose ([playbooks](../../docs/specs/playbooks.md) D36), for posts. A fix without a review (D16, D17) is `fixed` when it
+    pushed a commit and `nothing_to_fix` otherwise, as software-change's ([playbooks](../../docs/specs/playbooks.md) R16), and a review
     follows it either way.
 
   Replaces, on Nov 24 2026, the loop's end on all four counts 0, a `wording` finding sorted `fix` where its sentence
@@ -209,25 +209,25 @@ Read on Nov 22 and 23 2026, by hand and by a `job` task on the factory's image (
     `head` of the newest finished review that a finished fix names as its `review`, and the round reviews the changes
     from that base to the branch's head, the passages they touch and the facts those passages state; without such a
     review, the whole post. review records `head`, the branch's commit it reviewed. This is software-change's base
-    ([playbooks](playbooks.md) R17, D31): a review left unsorted (at fix's limit, after a failed fix) doesn't move the
+    ([playbooks](../../docs/specs/playbooks.md) R17, D31): a review left unsorted (at fix's limit, after a failed fix) doesn't move the
     base, so the next round sees its passages again. Rounds over the whole change rarely come back clean.
 - **D9** The pull request is GitHub's own draft from its creation until the report marks it ready, and its title
   carries no `Draft: ` prefix (Christian, Nov 22 2026; GitHub's own draft, Nov 24 2026, GAM-350): software-change's
-  rule ([playbooks](playbooks.md) D54), with D54's GitHub commands, B being `factory/{{ task.short }}`. draft opens it
+  rule ([playbooks](../../docs/specs/playbooks.md) D54), with D54's GitHub commands, B being `factory/{{ task.short }}`. draft opens it
   with `gh pr create … --draft` (park too, D11), and only report marks it ready, with `gh pr ready B`: when the router
   starts it with `ready` true and the final checks of the newest finished fix, or without one of the draft, passed (at
   least one run, every run exiting 0); a park's pull request has no checks to pass. The router sets `ready` true after
   the review loop's stop (D7) and after park, and false otherwise (D15). resume-template's CI merges no GitHub draft.
-  Replaces the `Draft: ` title ([playbooks](playbooks.md) D48), which blog-post used until Nov 24 2026: GitHub's free
+  Replaces the `Draft: ` title ([playbooks](../../docs/specs/playbooks.md) D48), which blog-post used until Nov 24 2026: GitHub's free
   plan holds drafts on private repos (D48).
-  - A push goes to a draft ([playbooks](playbooks.md) D54): fix makes the pull request a draft first, every round,
+  - A push goes to a draft ([playbooks](../../docs/specs/playbooks.md) D54): fix makes the pull request a draft first, every round,
     before it changes anything, with `gh pr ready B --undo`, and draft does so right after `gh pr list --head B` finds
     the pull request of a branch it continues (D15). Otherwise a push after an earlier report marked it ready (a reply
     started a new stint, D17) would make the CI build and, with the label there, merge a commit no review saw.
   - draft and fix keep the title and description current with `gh pr edit B --title '<the title>' --body-file
     local_state/factory-pr.md`, which leaves the draft as it is; `mr_title` is the title as the pull request holds it.
   - A draft or a fix whose final checks fail still commits, pushes and keeps (or opens) its pull request, a draft, so
-    that report can comment on it ([playbooks](playbooks.md) D21's rule, for posts).
+    that report can comment on it ([playbooks](../../docs/specs/playbooks.md) D21's rule, for posts).
 - **D10** Publishing is one switch, a constant in `report.md`, off; the runtime MR that adds the CronJob turns it on
   (Christian, Nov 22 2026; its place in `report.md` proposed with this spec; Christian, Nov 23 2026). STRATEGY.md ties the label
   and the CronJob to the end of the calibration (the first two or three posts, merged by Christian), so one MR does
@@ -236,7 +236,7 @@ Read on Nov 22 and 23 2026, by hand and by a `job` task on the factory's image (
   request is still a draft, so `publish` skips it, and only the `ready_for_review` event finds both the label and a
   ready pull request. When the label's command fails, report doesn't run `gh pr ready`: the pull request stays a draft,
   `ready` is false, and the task fails (D15), since a ready pull request without the label would never be merged.
-  - Not a task field: a task carries no field for it, only its prompt's text ([api](api.md) R4), and a free text that
+  - Not a task field: a task carries no field for it, only its prompt's text ([api](../../docs/specs/api.md) R4), and a free text that
     decides publishing fails on a typo. Not a file in resume-template: a job's own pull request could change it, and the
     CI lets `_blog/` through.
   - The factory still merges nothing: a job adds a label, and resume-template's CI merges (DESIGN.md "Goal" and "Guards"
@@ -245,7 +245,7 @@ Read on Nov 22 and 23 2026, by hand and by a `job` task on the factory's image (
     jobs": "Christian merges") says then that the CI merges blog-post's pull requests.
   - A job of another playbook on resume-template (software-change's implement or fix, which hold the token and Bash)
     could add the label too, and the CI would merge its pull request when it changes only the blog's files. Accepted:
-    nothing tells such a job to, deny lists are best effort ([playbooks](playbooks.md) R16), and the CI's file filter
+    nothing tells such a job to, deny lists are best effort ([playbooks](../../docs/specs/playbooks.md) R16), and the CI's file filter
     bounds what it can merge.
 - **D11** An idea that doesn't clear the bar is parked in a pull request of its own (Christian, Nov 22 2026): park sets
   its status in IDEAS.md to `parked (<reason>; factory, <day>)` (D12's rule for the line), commits, pushes `factory/<8
@@ -264,7 +264,7 @@ Read on Nov 22 and 23 2026, by hand and by a `job` task on the factory's image (
   its jobs' costs (the router's calls not included, as in software-change's report), and the router's closing summary
   names the task's total, `task.cost_usd`.
 - **D14** The models, efforts and limits are Christian's (Nov 22 2026), and their values stand in the front matter alone
-  ([playbooks](playbooks.md) D46): the largest model for draft, review and fix, a smaller one for research, the smallest
+  ([playbooks](../../docs/specs/playbooks.md) D46): the largest model for draft, review and fix, a smaller one for research, the smallest
   for report and park; a task's jobs and cost capped, and each template's jobs. The cost cap was set without a post's
   cost measured (O1).
 - **D15** The router never asks (Christian, Nov 22 2026: no approvals, and no pass by Christian on a factory post): the
@@ -272,7 +272,7 @@ Read on Nov 22 and 23 2026, by hand and by a `job` task on the factory's image (
   TUI, where nobody watches a scheduled task, so a task that waited would leave its pull request a draft until Christian
   happened to look.
   - A pull request exists when a finished draft reported an `mr_url`; the router sees no result of a failed job
-    ([orchestrator](orchestrator.md) R31).
+    ([orchestrator](../../docs/specs/orchestrator.md) R31).
   - These end the task at once, with `fail` and the reason: a failed or lost research, draft, park or report (its retry
     included; park's retry is `none`, since a second attempt at the task's ref would find its own branch pushed); a
     draft or a park that finished without an `mr_url` (but a draft that gave `park` as its reason, below); the task's
@@ -288,37 +288,37 @@ Read on Nov 22 and 23 2026, by hand and by a `job` task on the factory's image (
     `not_found` or `changed`) writes nothing and returns `park` with the reason; park follows, as after research's
     `park` (D11), so that the next task doesn't pick the idea again. A draft that continues a pushed branch and finds
     the same ends without an `mr_url`, so the task fails (above): rare, since draft's `resume` retry usually fails with
-    `session_restore` ([playbooks](playbooks.md) D4).
+    `session_restore` ([playbooks](../../docs/specs/playbooks.md) D4).
   - After a failed or lost review or fix, after a draft or a fix whose final checks fail, or when the loop would go on
     and review or fix is at its limit: report with `ready` false, which runs `gh pr ready B --undo` (D9; an earlier
     stint's report may have marked it ready, and a fix that failed or was lost before its first step didn't make it a
     draft), so that the pull request is a draft with report's comment saying why, and then `fail`, so that the task's
     record shows a stopped task. The router gives the reason as report's `params.reason` (a failed job, a failing
-    check, a limit), since a render sees no limits ([playbooks](playbooks.md) R7), and the comment states it.
+    check, a limit), since a render sees no limits ([playbooks](../../docs/specs/playbooks.md) R7), and the comment states it.
   - report's retry is `fresh`: a lost report's second attempt may post a second comment, accepted.
   - The rules for a failed or lost job come before the MR guard's (D16): a stopped task's pull request stays a draft,
     which the CI doesn't merge, so a violation left in it closes no issue. One exception, accepted: a report that fails
     after its ready command, its last, leaves the pull request ready, and the CI may merge it while the task's record
     says failed.
-- **D16** The MR guard ([orchestrator](orchestrator.md) R36) holds for blog-post's pull requests (proposed with this
+- **D16** The MR guard ([orchestrator](../../docs/specs/orchestrator.md) R36) holds for blog-post's pull requests (proposed with this
   spec; Christian, Nov 23 2026): draft, fix and park name `branch`, `mr_title` and `mr_description` as `mr_fields`, and the prompts
   say that a pull request names no Linear issue, since a merge closes every issue its MR names. When the router's input
-  holds a violation (the verdict on the newest finished result with `mr_fields`, [orchestrator](orchestrator.md) R36): a
+  holds a violation (the verdict on the newest finished result with `mr_fields`, [orchestrator](../../docs/specs/orchestrator.md) R36): a
   fix without a review, its notes naming each field and the ID, or, at fix's limit, report with `ready` false and then
   `fail` (D15); when the result is park's, `fail` at once, naming the violation.
-  - Guard 6 refuses only a `complete` ([orchestrator](orchestrator.md) R33), and with the switch on the CI merges at
+  - Guard 6 refuses only a `complete` ([orchestrator](../../docs/specs/orchestrator.md) R33), and with the switch on the CI merges at
     report, before it. Before the merge, the prose's rule for the MR guard holds, from the verdict in the router's input
-    ([orchestrator](orchestrator.md) R31), and the prompts' rule. Accepted: no code stops a merge before `complete`,
+    ([orchestrator](../../docs/specs/orchestrator.md) R31), and the prompts' rule. Accepted: no code stops a merge before `complete`,
     since that would be orchestrator code for one playbook.
 - **D17** Christian's reply continues a task whose pull request may still be open, and ends any other (Christian, Nov 23
   2026): during the calibration, and after a task that stopped, the pull request waits, and a reply is how Christian
   steers its post (`srt reply <8 hex> "…"` or the TUI; `srt` takes a unique prefix of the task's ID,
-  [clients](clients.md) R3, and report's comment names it). The router reads what the reply asks for, the first case
+  [clients](../../docs/specs/clients.md) R3, and report's comment names it). The router reads what the reply asks for, the first case
   that fits:
   1. A reply while the task waits on the factory's own question (an error of the factory's,
-     [orchestrator](orchestrator.md) R7, R13, R21a, R30, R35; blog-post's router asks none, so every `question` message
+     [orchestrator](../../docs/specs/orchestrator.md) R7, R13, R21a, R30, R35; blog-post's router asks none, so every `question` message
      of the task is the factory's): the rules again, for the newest job as if it had just ended, the reply as the notes
-     of the job they start; with no job yet, research. It starts no new stint ([orchestrator](orchestrator.md) R8).
+     of the job they start; with no job yet, research. It starts no new stint ([orchestrator](../../docs/specs/orchestrator.md) R8).
   2. A reply to a task that ended (its newest decision `complete` or `fail`) that asks for a change to the post, when a
      finished draft reported an `mr_url`: a fix, the reply as its notes, with the open review below when there is one;
      then the rules as after any fix (its review, the loop, the report).
@@ -335,14 +335,14 @@ Read on Nov 22 and 23 2026, by hand and by a `job` task on the factory's image (
      writes another idea (`srt submit resume-template "idea: <slug>" --playbook blog-post`). No job closes a pull
      request, so Christian closes one he drops.
 
-  Cases 2 and 3 start a new stint, with fresh limits ([orchestrator](orchestrator.md) R8, [playbooks](playbooks.md)
+  Cases 2 and 3 start a new stint, with fresh limits ([orchestrator](../../docs/specs/orchestrator.md) R8, [playbooks](../../docs/specs/playbooks.md)
   D42).
-  - A reply is a source and a decision for the jobs after it ([playbooks](playbooks.md) D51's reason: a review that
+  - A reply is a source and a decision for the jobs after it ([playbooks](../../docs/specs/playbooks.md) D51's reason: a review that
     doesn't see Christian's replies reports as findings what he decided): a fact only he gives in it is taken as given,
     like a `host` row, its fact-sheet row citing the reply and its day; a file attached to it (`local_state/inputs/`) is
     a source the same way; and what it asks for (a cut section, a reason only he knows) is no finding. draft, review and
     fix render the task's replies, oldest first.
-  - fix's review is software-change's ([playbooks](playbooks.md) R16): the newest finished review after the newest
+  - fix's review is software-change's ([playbooks](../../docs/specs/playbooks.md) R16): the newest finished review after the newest
     finished draft or fix that has a finding, none otherwise. A fix started by a reply takes that review too, when the
     task stopped with one open (at fix's limit, after a failed fix, or after a review whose findings were all
     `wording`, D7), and sorts its findings beside doing what the reply asks: fix's prompt holds its review's findings
@@ -355,7 +355,7 @@ Read on Nov 22 and 23 2026, by hand and by a `job` task on the factory's image (
     3) keeps a fix for its last review: that first fix spends one, and with equal limits its last review had no fix
     left, so one finding there stopped the stint at fix's limit. A stint that starts with draft, each of its fixes
     after a review, never reaches the extra fix. Not taken: leaving the reply's fix out of fix's count, which would need
-    the guard ([orchestrator](orchestrator.md) R33).
+    the guard ([orchestrator](../../docs/specs/orchestrator.md) R33).
   - A reply after the merge fails at the fix's clone, and the report after it too (D15); a change to a published post is
     Christian's own edit, or a software-change task on resume-template. A path that edits a published post, from
     `master`, by WRITING.md's rule for updates, was left out (Christian, Nov 23 2026): the calibration is the window to
@@ -379,14 +379,14 @@ Read on Nov 22 and 23 2026, by hand and by a `job` task on the factory's image (
   | `park` | park | new | none | yes | the task's | `mr_url` | `branch`, `mr_title`, `mr_description` | |
 
   - No template has a `user_field` (no question is asked, D15) or a `spec_field`, so the task's spec stays its prompt
-    ([playbooks](playbooks.md) D5).
+    ([playbooks](../../docs/specs/playbooks.md) D5).
   - What the tools let a job do:
     - research reads (Read, Grep, Glob, `git log`, `git show`, `ls`, and `git -C <path> log` and `show` for each context
       repo, named by its path, D5), lists pull requests (`gh pr list`), and searches and fetches the web; it edits
       nothing;
     - draft and fix run Bash and edit in the checkout (`acceptEdits`), and draft starts a subagent (Agent); their deny
       lists refuse a merge, a review, `gh api`, a forced push and a push to `master` or `main`, as software-change's
-      implement and fix ([playbooks](playbooks.md) R16), the label (any command holding `--label`, `--add-label`,
+      implement and fix ([playbooks](../../docs/specs/playbooks.md) R16), the label (any command holding `--label`, `--add-label`,
       `auto-publish` or `gh label`; D10: only report adds it), edits under `_blog/evidence/` and `claude -p` (D5);
     - review reads (Read, Grep, Glob, `git log`, `git show`, `git diff`, `ls`), runs `_blog/tools/voice_stats.py` and
       starts a subagent (Agent); its deny list refuses edits, commits, pushes, any `gh`, curl and wget, and it has no
@@ -416,10 +416,10 @@ Read on Nov 22 and 23 2026, by hand and by a `job` task on the factory's image (
   - report: `posted`, `ready` (true when it marked the pull request ready with `gh pr ready` and that command
     succeeded; false otherwise), `labeled`, `note`;
   - park: `branch`, `mr_url`, `mr_title`, `mr_description`.
-- **R4** What the prompts keep. Their wording is the playbook files' own ([playbooks](playbooks.md) D46); these are the
+- **R4** What the prompts keep. Their wording is the playbook files' own ([playbooks](../../docs/specs/playbooks.md) D46); these are the
   properties the router, the tests and resume-template's CI rely on:
-  - every prompt of several steps says not to end the turn before the last ([playbooks](playbooks.md) D6); no prompt
-    restates the workspace file's rules ([playbooks](playbooks.md) D47); no prompt names `glab` (D1); the draft (D9):
+  - every prompt of several steps says not to end the turn before the last ([playbooks](../../docs/specs/playbooks.md) D6); no prompt
+    restates the workspace file's rules ([playbooks](../../docs/specs/playbooks.md) D47); no prompt names `glab` (D1); the draft (D9):
     draft's and park's `gh pr create` commands hold `--draft`, draft's step 1 and fix's step 1 name `gh pr ready
     factory/{{ task.short }} --undo`, draft, fix and park hold no `gh pr ready` without `--undo`, report's `gh pr ready
     factory/{{ task.short }}` without `--undo` stands only in its ready case, and no prompt holds `--ready`, `isDraft`,
@@ -503,7 +503,7 @@ Read on Nov 22 and 23 2026, by hand and by a `job` task on the factory's image (
 - The scout and the evidence files, resume-template's rules and files, the label's creation: resume-template's, by hand.
 - Linear: blog-post's tasks have no Linear issue. Screenshots and post-specific preview cards: posts use the generic
   card (resume-template's CLAUDE.md, "Factory jobs"). Sharing posts.
-- software-change, GAM-329's change to it, and moving software-change out of [playbooks.md](playbooks.md).
+- software-change, GAM-329's change to it, and moving software-change out of [playbooks.md](../../docs/specs/playbooks.md).
 
 ## Open checks
 
@@ -518,7 +518,7 @@ Read on Nov 22 and 23 2026, by hand and by a `job` task on the factory's image (
 
 Offline, in CI:
 
-- **A1** The playbook loads with the others ([playbooks](playbooks.md) A1, whose list of the folder's playbooks gains
+- **A1** The playbook loads with the others ([playbooks](../../docs/specs/playbooks.md) A1, whose list of the folder's playbooks gains
   it); R1's and R2's fields exactly: the templates, each template's phase, session, retry, credentials, `ref`,
   `router_fields`, `mr_fields`, `params`, and no `user_field`, `spec_field` or `approvals`.
 - **A2** Each template's schema accepts a sample result and refuses one without any of its required fields; R3's enums
@@ -533,11 +533,11 @@ Offline, in CI:
   path, and with `GIT_`, `--ext-diff` or `--output` anywhere in the command (D5); every command report's and park's
   prompts give is one their tools allow.
 - **A4** Over blog-post's cases in `tests/factory_prompts.py`, rendered for resume-template on `conf/repos.toml`
-  ([worker](worker.md) D29) and kept apart from the cases of the tests' fixture workspace ([playbooks](playbooks.md) A4,
+  ([worker](../../docs/specs/worker.md) D29) and kept apart from the cases of the tests' fixture workspace ([playbooks](../../docs/specs/playbooks.md) A4,
   whose "every template has a case" leaves blog-post to this check): every template has a case; no case names `glab` or
   a Linear issue's ID; R4's property of the draft holds (D9); no case restates the workspace file
-  ([playbooks](playbooks.md) A4's list); every case with a second step says not to end the turn before its last; every
-  case renders the same with inputs as without ([inputs](inputs.md) A3).
+  ([playbooks](../../docs/specs/playbooks.md) A4's list); every case with a second step says not to end the turn before its last; every
+  case renders the same with inputs as without ([inputs](../../docs/specs/inputs.md) A3).
 - **A5** research's render holds the task's prompt, `idea: <slug>`, IDEAS.md's "Recommended order", `_blog/evidence/`,
   `gh pr list` with `headRefName`, `factory/`, `ready`, the three verdicts and the four states of a row.
 - **A6** draft's render holds research's slug, evidence path and checked rows, `park`, the branch `factory/<8 hex>` and
@@ -593,5 +593,5 @@ By hand, on the factory on x500:
   `post-template.md`'s first comment, both about posts written by hand), D11's park and its signal, and D15's stops
   without a comment (STRATEGY.md, "The factory writes posts"), D5's checks a job can't make (IDEAS.md's `[PIT]` and
   `Re-verify:`).
-- Something blog-post would need orchestrator code for ([playbooks](playbooks.md) Stops).
+- Something blog-post would need orchestrator code for ([playbooks](../../docs/specs/playbooks.md) Stops).
 - resume-template, its CI or GitHub behaving otherwise than "resume-template as found" says.

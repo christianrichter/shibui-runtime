@@ -24,7 +24,6 @@ nav = [
     "specs/inputs.md",
     "specs/linear.md",
     "specs/k8s.md",
-    "specs/blog-post.md",
   ] },
   { "Running it" = "RUNTIME.md" },
 ]

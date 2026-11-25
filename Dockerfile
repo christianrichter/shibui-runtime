@@ -101,7 +101,8 @@ COPY --chown=factory:factory docker/settings.json /home/factory/.claude/settings
 COPY --chown=factory:factory docker/claude.json /home/factory/.claude.json
 
 # The workspace's files (worker D29, D31, R23, R31): repos.toml, the MCP catalog, from which a job gets the servers its
-# tool policy names (worker D15, R14), and the workspace's rules, which follow the factory's workspace file
+# tool policy names (worker D15, R14), the workspace's rules, which follow the factory's workspace file, and its own
+# playbooks, which the orchestrator and the API load beside the built-in ones (playbooks R1), with their specs
 COPY --chown=factory:factory conf /opt/factory/conf
 
 # The playbooks (playbooks R1, worker R23), which the orchestrator and the API load, and the factory's workspace file,

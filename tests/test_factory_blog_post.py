@@ -1,7 +1,10 @@
-"""blog-post (docs/specs/blog-post.md A1 to A11): the playbook's fields and schemas, its templates' tools, its prompts
-rendered for resume-template on the paths a task takes (`blog_post_cases` and the stories here), and the router's
-prose. The tests check facts, a field, a value, a command or the order of named items, never a whole sentence, and copy
-no value of the front matter (playbooks D46)."""
+"""blog-post (conf/docs/blog-post.md A1 to A11), a playbook of runtime's own conf/, the workspace's (playbooks R1): its
+fields and schemas, its templates' tools, its prompts rendered for resume-template on the paths a task takes
+(`blog_post_cases` and the stories here), and the router's prose. These are conf/'s tests, as `test_factory_conf.py`
+is: they read conf/playbooks/ by its path from the repo root, beside the built-in playbooks as the start loads them
+(playbooks R5), so with conf/ gone they fail and the factory's own tests still pass. The tests check facts, a field, a
+value, a command or the order of named items, never a whole sentence, and copy no value of the front matter (playbooks
+D46)."""
 
 from __future__ import annotations
 
@@ -37,7 +40,10 @@ from tests.factory_samples import post_fix
 from tests.factory_samples import post_review
 from tests.factory_samples import sample
 
-PLAYBOOKS = Path(__file__).resolve().parents[1] / 'playbooks'
+ROOT = Path(__file__).resolve().parents[1]
+PLAYBOOKS = ROOT / 'conf' / 'playbooks'  # the workspace's playbooks, read by their path, not through FACTORY_CONF_DIR
+# playbooks D47: what `conf/workspace.md` says, which no prompt restates, besides the factory's list
+CONF_RESTATED = ("rules for sessions on Christian's host",)
 SHORT = '7a51c0de'  # `tests/factory_prompts.py`'s task
 BRANCH = f'factory/{SHORT}'
 LABEL = f'gh pr edit {BRANCH} --add-label auto-publish'
@@ -56,7 +62,8 @@ def conf() -> Iterator[None]:
 
 @pytest.fixture(scope='module')
 def books() -> dict[str, Playbook]:
-    return load_playbooks(PLAYBOOKS)
+    """playbooks R1, R5: the built-in playbooks and conf/'s, loaded as the start loads them."""
+    return load_playbooks(ROOT / 'playbooks', workspace=PLAYBOOKS)
 
 
 @pytest.fixture(scope='module')
@@ -363,8 +370,8 @@ def test_every_command_report_and_park_give_is_one_their_tools_allow(
 
 
 def test_every_template_has_a_case(book: Playbook, cases: dict[str, str]) -> None:
-    """blog-post A4: every template of blog-post has a case in `blog_post_cases` (playbooks A4's count leaves blog-post
-    to this check)."""
+    """blog-post A4: every template of blog-post has a case in `blog_post_cases` (playbooks A4 counts the built-in
+    playbooks' templates)."""
     assert {kind_of(name) for name in cases} == set(book.templates)
 
 
@@ -390,9 +397,9 @@ def test_no_case_names_glab_or_a_linear_issue_and_the_draft_is_githubs(cases: di
 
 
 def test_no_case_restates_the_workspace_file(cases: dict[str, str]) -> None:
-    """blog-post A4 (playbooks D47, A4's list)."""
+    """blog-post A4 (playbooks D47, A4's list, and conf/workspace.md's host rule)."""
     for name, prompt in cases.items():
-        for restated in RESTATED:
+        for restated in (*RESTATED, *CONF_RESTATED):
             assert restated not in prompt, (name, restated)
 
 

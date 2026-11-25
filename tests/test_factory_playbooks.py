@@ -19,7 +19,9 @@ import pytest
 from jsonschema import Draft202012Validator
 
 from shibui_runtime.factory import contracts as c
+from shibui_runtime.factory import repos
 from shibui_runtime.factory.playbooks import NOTES_HEADING
+from shibui_runtime.factory.playbooks import WORKSPACE_PLAYBOOKS_DIR
 from shibui_runtime.factory.playbooks import Playbook
 from shibui_runtime.factory.playbooks import PlaybookError
 from shibui_runtime.factory.playbooks import RenderedJob
@@ -139,7 +141,7 @@ def sc(books: dict[str, Playbook], **task_fields: Any) -> History:
 
 
 def test_every_playbook_in_the_folder_loads(books: dict[str, Playbook]) -> None:
-    assert sorted(books) == ['blog-post', 'job', 'question', 'software-change', 'test-flow', 'test-guards']
+    assert sorted(books) == ['job', 'question', 'software-change', 'test-flow', 'test-guards']
     for book in books.values():
         assert book.front.first in book.allowed
         assert book.prose.strip()
@@ -313,6 +315,33 @@ def test_load_playbooks_named_ones_and_a_missing_one(tmp_path: Path) -> None:
         load_playbooks(tmp_path, ['gone'])
     with pytest.raises(PlaybookError, match='does not exist'):
         load_playbooks(tmp_path / 'nowhere')
+
+
+def test_load_playbooks_from_the_built_in_and_the_workspace_directory(
+    books: dict[str, Playbook], tmp_path: Path
+) -> None:
+    """R1, R5: with the fixture workspace, a missing workspace directory and a built-in name copied into a workspace;
+    all and named."""
+    assert WORKSPACE_PLAYBOOKS_DIR == repos.CONF_DIR / 'playbooks'
+    both = load_playbooks(PLAYBOOKS, workspace=WORKSPACE_PLAYBOOKS_DIR)
+    assert sorted(both) == sorted([*books, 'sample'])
+    assert both['sample'].path == WORKSPACE_PLAYBOOKS_DIR / 'sample'
+    assert sorted(load_playbooks(PLAYBOOKS, workspace=tmp_path / 'nowhere')) == sorted(books)
+    assert list(load_playbooks(PLAYBOOKS, ['sample', 'question'], workspace=WORKSPACE_PLAYBOOKS_DIR)) == [
+        'sample',
+        'question',
+    ]
+    with pytest.raises(PlaybookError, match='no such playbook') as raised:
+        load_playbooks(PLAYBOOKS, ['gone'], workspace=WORKSPACE_PLAYBOOKS_DIR)
+    assert str(PLAYBOOKS / 'gone') in str(raised.value)
+    assert str(WORKSPACE_PLAYBOOKS_DIR / 'gone') in str(raised.value)
+    workspace = tmp_path / 'playbooks'
+    shutil.copytree(PLAYBOOKS / 'question', workspace / 'question')
+    for names in (None, ['question']):
+        with pytest.raises(PlaybookError, match="doesn't override a built-in playbook") as raised:
+            load_playbooks(PLAYBOOKS, names, workspace=workspace)
+        assert str(PLAYBOOKS / 'question') in str(raised.value)
+        assert str(raised.value).startswith(str(workspace / 'question'))
 
 
 # --- A6: task_template (R4, R5) ---
@@ -1302,11 +1331,8 @@ def test_the_step_that_pushes_records_the_checks_before_the_push(books: dict[str
 
 
 @pytest.mark.parametrize('repo', ['alpha', 'beta'])
-def test_no_prompt_outside_software_change_and_blog_post_names_a_native_draft(
-    books: dict[str, Playbook], repo: str
-) -> None:
-    """D48, over every case outside software-change (D54), with a Linear issue and without one; blog-post's cases
-    aren't among them (blog-post A4, D9)."""
+def test_no_prompt_outside_software_change_names_a_native_draft(books: dict[str, Playbook], repo: str) -> None:
+    """D48, over every case outside software-change (D54), with a Linear issue and without one."""
     for fields in ({}, {'linear_issue': ISSUE}):
         for name, prompt in prompt_cases(books, repo, **fields).items():
             if name.startswith('software-change/'):
@@ -1920,14 +1946,13 @@ def test_implement_and_fix_close_the_tasks_issue(books: dict[str, Playbook], rep
 @pytest.mark.parametrize('repo', ['alpha', 'beta'])
 def test_every_template_has_a_prompt_case(books: dict[str, Playbook], repo: str) -> None:
     """D34, linear R43: every template of every playbook in `playbooks/` but `job` (which runs its task's template
-    unrendered) and `blog-post` (whose cases render for a repo of conf/ and hold their own check, blog-post A4) has a
-    case in `prompt_cases`, keyed `<playbook>/<template>` or `<playbook>/<template>-<variant>`, so that the tests over
-    every case cover each template."""
+    unrendered) has a case in `prompt_cases`, keyed `<playbook>/<template>` or `<playbook>/<template>-<variant>`, so
+    that the tests over every case cover each template."""
     cases = set(prompt_cases(books, repo))
     missing = [
         f'{name}/{template}'
         for name, book in sorted(books.items())
-        if name not in ('job', 'blog-post')
+        if name != 'job'
         for template in sorted(book.templates)
         if not any(key == f'{name}/{template}' or key.startswith(f'{name}/{template}-') for key in cases)
     ]

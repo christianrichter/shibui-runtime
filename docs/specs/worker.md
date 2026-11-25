@@ -149,9 +149,11 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
     `mcp-servers.json` (D15) and the workspace's rules `workspace.md` (D35), are runtime's top-level `conf/`, laid out
     as the factory reads them, which the image copies to `/opt/factory/conf/` (R23). The package ships no
     `repos.toml`, and `docker/` holds no catalog. `repos.py`'s `CONF_DIR` is that directory, or `FACTORY_CONF_DIR`
-    when set, which only the tests set: the image, `k8s/` and the env files don't. A later step that moves `conf/` out
+    when set, which the tests set, and which `srt replay` also reads on the host for the workspace's playbooks
+    ([clients](clients.md) R12): the image, `k8s/` and the env files don't set it. A later step that moves `conf/` out
     of runtime changes only how the files arrive, not the code. The image mixed Shibui's workspace into the factory in
-    three places.
+    three places. `conf/` also holds the workspace's own playbooks, `playbooks/` ([playbooks](playbooks.md) R1), and
+    their specs, `docs/` (GAM-366, Christian, Nov 25 2026).
   - `repos.py` loads `CONF_DIR`'s `repos.toml` once, on first use (`repo_maps`), and serves `REPO_URLS`,
     `REPO_CONTEXT` and `REPO_MCP_SERVERS` from it: the worker, the API and the Linear adapter import the names, so they
     load the file at their import and fail at startup when it is missing or broken; the orchestrator reaches it only
@@ -579,12 +581,13 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
 
 - **R23** The image pins the Claude Code version (a build argument), sets `DISABLE_AUTOUPDATER=1`, installs no plugin
   (D26), and holds runtime's `conf/` at `/opt/factory/conf/`: `repos.toml`, the MCP catalog `mcp-servers.json`
-  (D15) and the workspace's rules `workspace.md` (D29, R31; `!conf` is in `.dockerignore`'s allowlist). It installs the
+  (D15), the workspace's rules `workspace.md`, the workspace's own playbooks `playbooks/` ([playbooks](playbooks.md)
+  R1) and their specs `docs/` (D29, R31; `!conf` is in `.dockerignore`'s allowlist). It installs the
   package's dependencies at `uv.lock`'s versions, the ones CI tested (`uv export --frozen --no-dev`, with their hashes,
   then the package with `--no-deps`; `uv.lock` is in `.dockerignore`'s allowlist; Christian, Nov 15 2026, GAM-281). It
   holds no uv cache, and the build clones no repo and reads no secret (D28). It holds Ruby 3.4 from `ppa:mubiinc/ruby`,
   the package `ruby3.4` with bundler and Ruby's headers in it, and no gems (D39). The image's entrypoint is the factory
-  worker (D11); it holds no clone of a target repo. M3: it also holds the playbooks at
+  worker (D11); it holds no clone of a target repo. M3: it also holds the built-in playbooks at
   `/opt/factory/playbooks/` ([playbooks](playbooks.md) R1) and the factory's workspace file
   (`docker/workspace.md`) at `/opt/factory/workspace.md` (R31); both are in `.dockerignore`'s allowlist. The
   image's user `factory` has `/bin/bash` as login shell, so a job's Bash tool runs bash, and the image installs no zsh

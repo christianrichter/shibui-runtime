@@ -1,9 +1,11 @@
 """Loading and checking playbooks (docs/specs/playbooks.md R1 to R6).
 
-A playbook is the folder `playbooks/<name>/`: `playbook.md` (YAML front matter, then the prose the router reads) and,
-per template, `<template>.md` (front matter, then the Jinja2 prompt) with `<template>.schema.json`, the job's result
-schema. Everything a workflow needs comes through these files (DESIGN.md principle 7): the orchestrator's, the API's
-and the store's code names no playbook, no template and no result field.
+A playbook is a folder `<name>/` of the built-in directory, runtime's `playbooks/`, or of a workspace's, its conf
+directory's `playbooks/` (R1): `playbook.md` (YAML front matter, then the prose the router reads) and, per template,
+`<template>.md` (front matter, then the Jinja2 prompt) with `<template>.schema.json`, the job's result schema. A missing
+workspace directory holds no playbooks, and a name in both directories is refused (R5): a workspace doesn't override a
+built-in playbook. Everything a workflow needs comes through these files (DESIGN.md principle 7): the orchestrator's,
+the API's and the store's code names no playbook, no template and no result field.
 """
 
 from __future__ import annotations
@@ -30,10 +32,14 @@ from pydantic import ValidationError
 from pydantic import field_validator
 
 from shibui_runtime.factory import contracts as c
+from shibui_runtime.factory.repos import CONF_DIR
 
-# R1: the image's copy; the orchestrator and the API read FACTORY_PLAYBOOKS_DIR, default this path (`srt replay`
-# takes --playbooks)
+# R1: the image's copy of the built-in playbooks; the orchestrator and the API read FACTORY_PLAYBOOKS_DIR, default this
+# path (`srt replay` takes --playbooks)
 PLAYBOOKS_DIR = Path('/opt/factory/playbooks')
+# R1: a workspace's own playbooks, its conf directory's `playbooks/`, which the orchestrator and the API read beside
+# the built-in ones; optional (`srt replay` finds its own, clients R12)
+WORKSPACE_PLAYBOOKS_DIR = CONF_DIR / 'playbooks'
 DEFAULT_PLAYBOOK = 'question'  # R1: FACTORY_DEFAULT_PLAYBOOK's default, the API's setting (api R4)
 
 _NAME = re.compile(r'^[a-z0-9][a-z0-9-]*$')  # R1: as the contracts' pool names
@@ -343,15 +349,30 @@ def load_playbook(folder: Path) -> Playbook:
     return Playbook(name, folder, front, prose, templates, version_of(folder))
 
 
-def load_playbooks(directory: Path, names: list[str] | None = None) -> dict[str, Playbook]:
-    """R5: every playbook in `directory` (the orchestrator, the API), or the ones named (`srt replay`)."""
+def load_playbooks(
+    directory: Path, names: list[str] | None = None, *, workspace: Path | None = None
+) -> dict[str, Playbook]:
+    """R1, R5: every playbook in `directory`, the built-in ones, and in `workspace`, a workspace's (the orchestrator,
+    the API), or the ones named, each looked up in both (`srt replay`). A missing workspace directory holds none; a name
+    in both directories, or a named one in neither, raises PlaybookError naming both."""
     if not directory.is_dir():
         raise PlaybookError(directory, 'the playbooks directory does not exist')
+    roots = [directory] if workspace is None or not workspace.is_dir() else [directory, workspace]
     if names is None:
-        folders = sorted(p for p in directory.iterdir() if p.is_dir() and not p.name.startswith(('.', '_')))
+        wanted = sorted(
+            {p.name for root in roots for p in root.iterdir() if p.is_dir() and not p.name.startswith(('.', '_'))}
+        )
     else:
-        folders = [directory / name for name in names]
-        for folder in folders:
-            if not folder.is_dir():
-                raise PlaybookError(folder, 'no such playbook')
+        wanted = names
+    folders = []
+    for name in wanted:
+        found = [root / name for root in roots if (root / name).is_dir()]
+        if not found:
+            elsewhere = f', nor {workspace / name}' if workspace is not None else ''
+            raise PlaybookError(directory / name, f'no such playbook{elsewhere}')
+        if len(found) > 1:
+            raise PlaybookError(
+                found[1], f"the built-in {found[0]} has the same name: a workspace doesn't override a built-in playbook"
+            )
+        folders.append(found[0])
     return {folder.name: load_playbook(folder) for folder in folders}

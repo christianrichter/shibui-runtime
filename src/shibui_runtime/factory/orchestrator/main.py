@@ -24,6 +24,7 @@ from shibui_runtime.factory.envfile import read_env_file
 from shibui_runtime.factory.management import split_credentials
 from shibui_runtime.factory.orchestrator.core import Orchestrator
 from shibui_runtime.factory.playbooks import PLAYBOOKS_DIR
+from shibui_runtime.factory.playbooks import WORKSPACE_PLAYBOOKS_DIR
 from shibui_runtime.factory.playbooks import PlaybookError
 from shibui_runtime.factory.playbooks import load_playbooks
 from shibui_runtime.factory.router.call import TIMEOUT_S
@@ -189,7 +190,8 @@ async def run(env: Mapping[str, str] | None = None) -> None:
     environ = os.environ if env is None else env
     config = Config.from_env(environ)
     try:
-        playbooks = load_playbooks(config.playbooks_dir)  # R1: loaded and checked before anything else
+        # R1: the built-in playbooks and the workspace's (playbooks R1, R5), loaded and checked before anything else
+        playbooks = load_playbooks(config.playbooks_dir, workspace=WORKSPACE_PLAYBOOKS_DIR)
     except PlaybookError as e:
         raise SystemExit(f'a playbook fails its checks: {e}') from None
     secrets = credentials(config)
@@ -201,7 +203,13 @@ async def run(env: Mapping[str, str] | None = None) -> None:
         timeout_s=config.router_timeout_s,
     )
     version = await claude_version(path=path)  # R26
-    log.info('playbooks %s from %s; Claude Code %s', ', '.join(sorted(playbooks)), config.playbooks_dir, version)
+    log.info(
+        'playbooks %s, looked up in %s and %s; Claude Code %s',
+        ', '.join(sorted(playbooks)),
+        config.playbooks_dir,
+        WORKSPACE_PLAYBOOKS_DIR,
+        version,
+    )
     store = await PgStore.connect(config.database_url)  # store R4: the migrations first
     try:
         connection = await aio_pika.connect_robust(config.amqp_url, timeout=30)

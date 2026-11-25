@@ -10,8 +10,8 @@ You describe a change. The factory turns it into a spec, a plan, code, a merge r
 headless `claude -p` job in its own container. Between jobs a small model, the **router** (Haiku), reads what happened
 and picks the next step from the **playbook's** rules; code checks every pick against hard **guards**. It stops for you
 twice by design (the spec and the plan), and otherwise only when it has a question. It never merges: that is always
-yours, but for one exception, `blog-post`'s pull requests, which resume-template's CI merges once its report has
-labelled them (below).
+yours, but for one exception, a workspace's playbook that leaves the merge to its repo's CI, on a label its report sets
+(below).
 
 ## The parts
 
@@ -66,12 +66,10 @@ labelled them (below).
   session.
 - **`job`**: a task's own job template, any fields (`srt submit --template job.json`).
 - **`software-change`**: from a spec to an MR through the review loop (below).
-- **`blog-post`**: one post for resume-template's blog (www.crichter.io/blog/), unattended: research picks an idea of
-  `_blog/IDEAS.md` that has an evidence file and checks it again, draft writes the post and opens a pull request, a
-  review loop checks it against `_blog/WRITING.md` and the evidence, and the report comments and marks the pull request
-  ready; an idea that doesn't clear the bar is parked instead. No approvals and no questions
-  ([specs/blog-post.md](specs/blog-post.md)); `srt submit resume-template "idea: <slug>" --playbook blog-post`.
 - **`test-flow`** and **`test-guards`**: for the tests and the integration checks.
+- **A workspace's own playbooks**: in its conf directory's `playbooks/` (`conf/playbooks/`), each with its own spec,
+  loaded beside the built-in ones; one with a built-in playbook's name stops the start
+  ([specs/playbooks.md](specs/playbooks.md) R1, R5).
 
 ## A software-change task
 
@@ -223,9 +221,9 @@ kind of work (a backfill, a QA run) is a new folder, not new code.
 - **The router can't change a template's session mode, tools or model, and can't skip a gate.** It picks only which
   ended job an `ask` forks. Code enforces the rest.
 - **The factory never merges or approves an MR.** The review job runs without the GitLab and GitHub tokens (worker
-  D22: no hard boundary, but no ready path). The one exception, Christian's: once the switch in `blog-post`'s
-  `report.md` is on, its report adds the label `auto-publish`, on which resume-template's CI merges the pull request
-  (DESIGN.md "Goal"; [specs/blog-post.md](specs/blog-post.md) D10). Until then Christian merges those too.
+  D22: no hard boundary, but no ready path). The one exception, Christian's: a workspace's playbook may leave the merge
+  to its repo's CI, on a label its report sets once the playbook turns that on (DESIGN.md "Goal"). Until then
+  Christian merges those too.
 - **One job at a time per task; four at once overall**: heavy work on a node slows jobs and can make timing-sensitive
   tests fail.
 - **The soft layers are models reading text.** An ambiguous rule gets inconsistent decisions, and a prompt is guidance,

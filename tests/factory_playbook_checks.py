@@ -1,7 +1,7 @@
 """What the playbook suites check a playbook with, shared by software-change's tests (`test_factory_playbooks.py`) and
-blog-post's (`test_factory_blog_post.py`), so that no suite imports another's test module: a prompt's numbered steps,
-a template's allow and deny rules matched as a headless job meets them, a section of the router's prose, and what no
-prompt restates (playbooks D46, D47)."""
+blog-post's (`test_factory_blog_post.py`, conf/'s), so that no suite imports another's test module: a prompt's
+numbered steps, a template's allow and deny rules matched as a headless job meets them, a section of the router's
+prose, and what no prompt restates (playbooks D46, D47)."""
 
 from __future__ import annotations
 
@@ -10,12 +10,11 @@ from fnmatch import fnmatchcase
 
 from shibui_runtime.factory import contracts as c
 
-# playbooks D47: what `docker/workspace.md` and `conf/workspace.md` say, which no prompt restates, and runtime's own
-# examples
+# playbooks D47: what the workspace file says, which no prompt restates, and runtime's own examples; conf/'s tests add
+# their workspace's own phrases
 RESTATED = (
     '/tmp',
     'worktree',
-    "rules for sessions on Christian's host",
     'submit skill',
     'The worker creates',
     "can't parse",

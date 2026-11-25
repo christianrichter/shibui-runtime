@@ -58,19 +58,20 @@ the factory into a task.
   clones its own repo afresh, at its ref (worker R9).
 - **The repos a job can target are in one file,** `conf/repos.toml`, read through `REPO_URLS` by the worker, the API,
   the orchestrator and the Linear adapter. `conf/` holds the workspace's files, laid out as the factory reads them
-  (`repos.toml`, the MCP catalog `mcp-servers.json`, the workspace's rules `workspace.md`); the image copies it to
-  `/opt/factory/conf/`, and the tests run against the fixture workspace `tests/fixtures/factory/conf/`
-  (worker D29). Adding one: [docs/RUNTIME.md](docs/RUNTIME.md) ("Adding a target repo"). Each target repo keeps a
-  `make init` target, which the worker runs in every job's clone.
+  (`repos.toml`, the MCP catalog `mcp-servers.json`, the workspace's rules `workspace.md`, its own playbooks
+  `playbooks/` and their specs `docs/`); the image copies it to `/opt/factory/conf/`, and the tests run against the
+  fixture workspace `tests/fixtures/factory/conf/` (worker D29). Adding one: [docs/RUNTIME.md](docs/RUNTIME.md)
+  ("Adding a target repo"). Each target repo keeps a `make init` target, which the worker runs in every job's clone.
 
 ## Repository layout
 
 ```
 src/shibui_runtime/factory/  The factory (Python, src-layout, hatchling)
 tests/                       test_factory_*.py, the fakes and helpers, fixtures/factory/conf/ (the fixture workspace)
-playbooks/                   question, job, software-change, blog-post, test-flow, test-guards (playbooks.md)
+playbooks/                   The built-in playbooks: question, job, software-change, test-flow, test-guards (playbooks.md)
 conf/                        The workspace's files (worker D29): repos.toml, mcp-servers.json (D15), workspace.md (the
-                             workspace's rules, R31, D35); the image copies it to /opt/factory/conf/
+                             workspace's rules, R31, D35), playbooks/ (its own playbooks, playbooks R1) and docs/ (their
+                             specs); the image copies it to /opt/factory/conf/
 docker/                      claude.json (the onboarding state), settings.json (worker D16), workspace.md (the
                              factory's, above every job's repo, R31)
 k8s/                         the manifests (base/, x500/) and the Makefile (docs/specs/k8s.md)
