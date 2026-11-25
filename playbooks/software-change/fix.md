@@ -35,7 +35,8 @@ mr_fields: [branch, mr_title, mr_description]
     `docs` only; D36: a `precision` finding that holds is `fix`, and the outcome `prose_only`; D37: a surviving
     mutation's sort. D38: step 1's pointer to the workspace file's rule; D41: over-building sorted in the `fix` bullet.
     D40: the previous round, the newest finished fix with a review, and the findings it sorted `fix`, shown with the
-    churn rule. D53: a `test` finding of that rule whose input can't occur is `leave`. -#}
+    churn rule. D53: a `test` finding of that rule whose input can't occur is `leave`. D59: so is one about how
+    closely a test checks a text. -#}
 {%- set ns = namespace(after=-1, review=none) -%}
 {%- for j in jobs -%}
 {%- if j.template in ['implement', 'fix'] and j.state == 'finished' -%}{%- set ns.after = loop.index0 -%}{%- endif -%}
@@ -128,6 +129,14 @@ A `test` finding under this rule whose surviving mutation changes behaviour only
 `leave`, not `ask`: an input can't occur when the playbook's rules, a guard, or every caller of the code excludes it.
 Name what excludes it in `evidence`: the rule, the guard, or the caller and its line. Without that evidence, simplify
 it or sort it `ask`, as above.
+
+A `test` finding under this rule about how closely a test checks a text is `leave`, not `ask`, and isn't patched
+again: a mutation that changes only a text survives the tests, or a test fails on a change to a text that keeps its
+meaning, such as a rewording or a reflow. A text is the wording of a prompt, a doc, a comment, a log line or a message,
+and the order of its parts; or a path or a name that a file states, such as a Dockerfile's `COPY` target, a default
+directory or a user's home. A number (a limit, a timeout, a count), a condition, and a command or call that changes
+what the code does beyond a text are not texts: a finding on one of them follows the rule above. Name in `evidence`
+the test that already covers the text, or say that no test covers it, and name the follow-up.
 {%- endif %}
 {%- else -%}
 ## No review this round
