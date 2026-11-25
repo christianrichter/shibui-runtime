@@ -113,7 +113,7 @@ through every step below; don't end your turn before step 7.
 
 ## Not findings
 
-- The decisions in the task's spec{{ ', the plan Christian approved and his replies after it' if approval.plan }}, below.
+- The decisions in the task's spec{{ ', the plan the user approved and their replies after it' if approval.plan }}, below.
 - Hardening beyond what the spec requires: a guard, a check or a fallback against a case that the task's spec, the
   repo's specs and its CLAUDE.md don't ask to handle. This item never covers a defect that makes the change itself leak
   a secret, lose data or break existing behaviour.
@@ -133,12 +133,12 @@ through every step below; don't end your turn before step 7.
 {{ task.spec }}
 {%- if approval.plan %}
 
-## The plan Christian approved (plan job {{ approval.plan.id[:8] }})
+## The plan the user approved (plan job {{ approval.plan.id[:8] }})
 
 {{ approval.plan.result.summary }}
 {%- if approval.message.text %}
 
-His approval:
+The user's approval:
 
 {{ approval.message.text }}
 {%- endif %}
@@ -146,7 +146,7 @@ His approval:
 {%- for m in messages %}
 {%- if after.approval and m.kind == 'reply' %}
 
-His reply after it:
+The user's reply after it:
 
 {{ m.text }}
 {%- endif %}

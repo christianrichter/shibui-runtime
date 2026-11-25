@@ -428,14 +428,14 @@ class TaskCreated(_Command):
 
 
 class UserMessage(_Command):
-    """The API has stored a message from Christian (a reply, an answer to a question)."""
+    """The API has stored a message from the user (a reply, an answer to a question)."""
 
     type: Literal['message'] = 'message'
     user_message_id: UUID = Field(description='The stored message (the messages table), not an AMQP message ID.')
 
 
 class Approval(_Command):
-    """Christian approves or rejects what the task waits for (the plan, while plans are approved by hand)."""
+    """The user approves or rejects what the task waits for (the plan, while plans are approved by hand)."""
 
     type: Literal['approval'] = 'approval'
     user_message_id: UUID = Field(description='The stored message that carries the approval and any note.')

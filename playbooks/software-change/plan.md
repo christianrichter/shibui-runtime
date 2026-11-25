@@ -19,7 +19,7 @@ router_fields: [questions]
 user_field: summary
 ---
 {#- playbooks R16, R17, D18, D24, D27 to D29, D45, D47: plan. A new session (the first plan) gets the spec. A resumed
-    session (every later plan, D18) gets Christian's newest answer first, a reply, an approval or a rejection, and last
+    session (every later plan, D18) gets the user's newest answer first, a reply, an approval or a rejection, and last
     the spec and the plan it revises, for a session that doesn't hold them: a lost resumed plan's retry runs this prompt
     in a new session (orchestrator R29). The branch (D29) and the tools line stand under "The steps", which both share,
     and so do D38's pointer (step 2), D39's design and D44's questions (step 3). -#}
@@ -27,7 +27,7 @@ user_field: summary
 {%- if resumed -%}
 {%- set before = jobs | selectattr('template', 'equalto', 'plan') | selectattr('reported_session_id', 'equalto', job.session_id) | list -%}
 {%- set answers = messages | selectattr('kind', 'in', ['reply', 'approval']) | list -%}
-Christian answered:
+The user answered:
 
 {{ (answers | last).text if answers else '' }}
 
@@ -39,8 +39,8 @@ This session's last run, plan job {{ (before | last).id[:8] }}, ended ({{ (befor
 its result: finish the plan, taking in the answer.
 {%- endif %}
 {%- else -%}
-You plan the implementation of a task in the repo `{{ task.repo }}` (this checkout, at `{{ task.ref }}`). Christian
-approved its spec; he approves your plan before a later session implements it alone. You change nothing: you read the
+You plan the implementation of a task in the repo `{{ task.repo }}` (this checkout, at `{{ task.ref }}`). The user
+approved its spec; they approve your plan before a later session implements it alone. You change nothing: you read the
 repo and write the plan. This checkout is a fresh clone in a container, without GitLab or GitHub
 credentials; its CLAUDE.md describes the repo.
 
@@ -68,7 +68,7 @@ pattern.
    workspace file's rule *Build the least that meets the spec*). Each step names what it does (`what`), the files it
    creates or changes (`files`), the tests that cover it (`tests`), and its proof (`proof`: the command or the check
    that shows it works). No step may need a decision the spec leaves open.
-3. Write `summary`: the plan for Christian to approve, in prose. It opens with the design: the simplest design that
+3. Write `summary`: the plan for the user to approve, in prose. It opens with the design: the simplest design that
    meets the spec; the more elaborate alternatives it rejects, each with a reason; and a rough size (the files
    touched, the lines added and removed, roughly). Then the steps in a few lines each, what it doesn't do, the risks.
    It ends with your questions written out in full, each as it stands in `questions`, or says that there are none;

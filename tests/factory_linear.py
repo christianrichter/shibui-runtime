@@ -489,7 +489,7 @@ def post_row(key: str, session_id: str, at: datetime = T0, **fields: Any) -> Lin
 
 # --- Linear's reads (linear R22, R23, R35) ---
 
-OWNER = '11111111-1111-4111-8111-111111111111'  # the fixtures' fake for Christian's user ID, LINEAR_OWNER_ID
+OWNER = '11111111-1111-4111-8111-111111111111'  # the fixtures' fake for the owner's user ID, LINEAR_OWNER_ID
 ORGANIZATION = '22222222-2222-4222-8222-222222222222'  # the fixtures' fake organizationId
 APP_USER = '33333333-3333-4333-8333-333333333333'  # the fixtures' fake appUserId, the viewer of FakeLinear
 OAUTH_CLIENT = '44444444444444444444444444444444'  # the fixtures' fake oauthClientId

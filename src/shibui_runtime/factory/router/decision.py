@@ -28,7 +28,7 @@ class Decision(BaseModel):
     model_config = ConfigDict(extra='forbid', frozen=True)
 
     action: Action = Field(
-        description='start_job: start a job of a template; ask_user: ask Christian and wait; complete: the task is '
+        description='start_job: start a job of a template; ask_user: ask the user and wait; complete: the task is '
         'done; fail: the task failed.'
     )
     reason: str = Field(
@@ -50,15 +50,15 @@ class Decision(BaseModel):
         description='start_job: notes for the job, appended to its prompt in a section of their own; the only way your '
         'own words reach a job.',
     )
-    question: str | None = Field(default=None, description='ask_user: the question for Christian.')
+    question: str | None = Field(default=None, description='ask_user: the question for the user.')
     approve_job: UUID | None = Field(
         default=None,
-        description='ask_user, when the question asks Christian to approve a job: its full ID; /approve then approves '
+        description='ask_user, when the question asks the user to approve a job: its full ID; /approve then approves '
         'that job.',
     )
     at_limit: bool = Field(
         default=False,
-        description="ask_user, when you ask because a limit in `task.left` has been reached: true. Christian's reply "
+        description="ask_user, when you ask because a limit in `task.left` has been reached: true. The user's reply "
         'then starts a new stint with fresh limits.',
     )
     summary: str | None = Field(default=None, description='complete: the summary for the MR and Linear.')

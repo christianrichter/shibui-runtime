@@ -59,7 +59,7 @@ class _Front(BaseModel):
 
 
 class Approval(_Front):
-    """A job of `before` needs Christian's approval of the task's newest job of `after` (R2, orchestrator R33.4)."""
+    """A job of `before` needs the user's approval of the task's newest job of `after` (R2, orchestrator R33.4)."""
 
     before: str
     after: str

@@ -1,5 +1,5 @@
 ---
-description: Answers Christian's newest message about the repo, read-only; resumes the conversation's session.
+description: Answers the user's newest message about the repo, read-only; resumes the conversation's session.
 phase: answer
 session: {resume: [answer]}
 retry: fresh

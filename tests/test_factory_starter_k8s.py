@@ -395,7 +395,7 @@ async def test_the_launch_makes_no_reads_of_its_own(stub: StubKubectl, template:
 async def test_the_log_is_followed_once_the_listing_shows_the_container_started(
     stub: StubKubectl, template: Path
 ) -> None:
-    """R14, R5: not before; then with `--tail=-1` (Christian, Nov 10 2026), the pod found by its Job's label."""
+    """R14, R5: not before; then with `--tail=-1` (Nov 10 2026), the pod found by its Job's label."""
     backend = await k8s_backend(stub, template)
     launch = await launched(stub, backend, waiting('ContainerCreating'))
     await backend.workers()
@@ -412,7 +412,7 @@ async def test_the_log_is_followed_once_the_listing_shows_the_container_started(
 
 
 async def test_a_log_followed_late_gets_every_line(stub: StubKubectl, template: Path) -> None:
-    """With a selector kubectl gives only the last 10 lines unless `--tail` says otherwise (Christian, Nov 10 2026:
+    """With a selector kubectl gives only the last 10 lines unless `--tail` says otherwise (Nov 10 2026:
     `--tail=-1`)."""
     backend = await k8s_backend(stub, template)
     texts = [f'line {i}' for i in range(15)]

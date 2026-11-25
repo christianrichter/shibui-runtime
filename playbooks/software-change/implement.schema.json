@@ -33,7 +33,7 @@
       },
       "description": "Changes to docs or rules you suggest, instead of memory writes."
     },
-    "questions": {"type": "array", "items": {"type": "string"}, "description": "What Christian must answer before the work can go on; empty when nothing is open."}
+    "questions": {"type": "array", "items": {"type": "string"}, "description": "What the user must answer before the work can go on; empty when nothing is open."}
   },
   "required": ["branch", "head", "mr_url", "mr_title", "mr_description", "checks", "handoff", "proposals", "questions"],
   "additionalProperties": false

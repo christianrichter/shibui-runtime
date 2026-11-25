@@ -383,7 +383,7 @@ class Orchestrator:
         approves: UUID | None = None,
         at_limit: bool = False,
     ) -> tuple[TaskRow, MessageRow]:
-        """The task waits for Christian: the question as a message (R9: every question a task waits on), flagged when
+        """The task waits for the user: the question as a message (R9: every question a task waits on), flagged when
         the router asked it at a limit (R34, R41), and on the task; a decision due is cleared."""
         message = MessageRow(
             id=uuid4(),

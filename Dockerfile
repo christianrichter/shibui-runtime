@@ -44,7 +44,7 @@ RUN apt-get update && \
 # version Amplify and the site's CI build with; Ubuntu 24.04's is 3.2. The package is named by its minor version, not
 # an exact build, since the PPA publishes only its newest one; it holds `ruby`, `bundle` and `gem` in /usr/bin and
 # Ruby's headers, with no headers package of its own. The build fails unless `ruby` is 3.4, `bundle` runs and ruby.h is
-# there. The image holds no gems: each job's `make init` installs its repo's own into its clone (Christian, Nov 22 2026;
+# there. The image holds no gems: each job's `make init` installs its repo's own into its clone (Nov 22 2026;
 # worker D39)
 RUN { ruby -v | grep '^ruby 3\.4\.' || { echo "ruby -v is not 3.4: $(ruby -v)" >&2; exit 1; }; } && \
     { bundle -v || { echo "bundle -v failed" >&2; exit 1; }; } && \
@@ -53,7 +53,7 @@ RUN { ruby -v | grep '^ruby 3\.4\.' || { echo "ruby -v is not 3.4: $(ruby -v)" >
 
 # glab from GitLab's release, not Ubuntu's package: Ubuntu 24.04's glab 1.36.0 fails API calls such as `glab mr create`
 # and `glab ci status` with "rate: Wait(n=1) exceeds limiter's burst 0" (playbooks I2, Nov 3 2026), and no apt repo
-# tracks glab's releases (Christian chose the release's .deb). The version and the .deb's SHA-256, from the release's
+# tracks glab's releases (the release's .deb was chosen). The version and the .deb's SHA-256, from the release's
 # checksums.txt, are pinned: an upgrade changes both. gh comes from GitHub's repo above, pinned over Ubuntu's
 ARG GLAB_VERSION=1.128.0
 ARG GLAB_SHA256=b42db1c339cb66df2dbdaf190b8c4e359cb2ea3f7ac53e46302b04777f2cf405

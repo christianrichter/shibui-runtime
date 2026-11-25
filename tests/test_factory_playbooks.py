@@ -790,12 +790,12 @@ def test_plan_after_an_approval_or_a_rejection_resumes_the_newest_plans_session(
     books: dict[str, Playbook], approved: bool
 ) -> None:
     """R9, R17 (D18): on every decision, a rejection's and an approval's included, plan resumes the newest plan's
-    session, and its prompt opens with Christian's newest answer, the approval's or the rejection's text."""
+    session, and its prompt opens with the user's newest answer, the approval's or the rejection's text."""
     history, plan = planned(books)
     history.say('approval', 'Smaller steps.', approved=approved, approves_job_id=plan.id)
     job = history.render('plan')
     assert (job.spec.session.mode, job.resumes_job_id, job.session_id) == ('resume', plan.id, plan.reported_session_id)
-    assert (job.spec.prompt or '').startswith('Christian answered:\n\nSmaller steps.\n')
+    assert (job.spec.prompt or '').startswith('The user answered:\n\nSmaller steps.\n')
 
 
 def test_the_first_plan_gets_a_new_session(books: dict[str, Playbook]) -> None:
@@ -1179,7 +1179,7 @@ def test_an_allowed_git_grep_runs_the_program_its_pager_option_names(
     books: dict[str, Playbook], tmp_path: Path
 ) -> None:
     """D28: `git grep -O<cmd>` (`--open-files-in-pager`) runs `<cmd>`, and so do a bundled `-nO<cmd>` and an
-    abbreviated `--open=<cmd>`, so a deny list naming `-O` wouldn't hold; Christian kept `Bash(git grep *)` for shape
+    abbreviated `--open=<cmd>`, so a deny list naming `-O` wouldn't hold; `Bash(git grep *)` was kept for shape
     and plan with no deny entry (Nov 5 2026)."""
     repo = tmp_path / 'repo'
     repo.mkdir()
@@ -1490,7 +1490,7 @@ def test_the_review_shows_the_approved_plan_and_the_replies_after_it(books: dict
     history.say('approval', 'Yes, and keep the old flag.', approved=True, approves_job_id=revised.id)
     history.add('implement')
     history.say('reply', 'Rename the flag too.')
-    history.say('question', 'The implement job asks: which flag?', source='factory')  # not a reply of his
+    history.say('question', 'The implement job asks: which flag?', source='factory')  # not a reply of the user's
     history.say('reply', 'A refused reply.', refused=True)
     history.say('reply', 'And log it.')
     prompt = history.render('review').spec.prompt or ''
@@ -1949,7 +1949,7 @@ def test_shape_renders_the_conversation_new_and_the_newest_message_resumed(books
 
 
 def test_the_resumed_plan_prompt_holds_the_newest_reply_and_the_plan_it_revises(books: dict[str, Playbook]) -> None:
-    """R17 (D18): Christian's newest reply before the steps, and after them the spec and the newest finished plan, for
+    """R17 (D18): the user's newest reply before the steps, and after them the spec and the newest finished plan, for
     a session that doesn't hold them."""
     history, _plan_1 = planned(books)
     history.say('reply', 'Use exit code 9.')

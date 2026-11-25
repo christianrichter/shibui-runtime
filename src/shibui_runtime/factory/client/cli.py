@@ -249,7 +249,7 @@ class Cli:
         return EXIT_OK
 
     async def tui(self, args: argparse.Namespace) -> int:
-        """R5: the TUI on this client, until Christian quits (0). Textual is imported only here."""
+        """R5: the TUI on this client, until the user quits (0). Textual is imported only here."""
         from shibui_runtime.factory.client.tui.app import run_tui
 
         return await run_tui(self.api)

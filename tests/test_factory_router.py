@@ -894,7 +894,7 @@ def test_guard_4_the_approvals(books: dict[str, Playbook]) -> None:
         )
 
     implement = Decision(action='start_job', reason='r', template='implement')
-    assert check_approval(implement, book, jobs, []).text.endswith(f'{str(plan.id)[:8]}: Christian has not approved it')
+    assert check_approval(implement, book, jobs, []).text.endswith(f'{str(plan.id)[:8]}: the user has not approved it')
     assert check_approval(implement, book, jobs, [answer(plan.id, True)]).ok
     verdict = check_approval(implement, book, jobs, [answer(plan.id, True), answer(plan.id, False)])
     assert (verdict.guard, verdict.approval_after) == ('approval', 'plan')

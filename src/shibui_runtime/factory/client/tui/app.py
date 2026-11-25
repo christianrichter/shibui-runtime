@@ -485,7 +485,7 @@ def _reason(error: Exception) -> str:
 
 async def run_tui(api: ApiClient) -> int:
     """`srt tui` (clients R5), from `srt`'s `run`: the TUI on `api`, which `srt` built with `source` `tui` (R7) and the
-    API's token, found before Textual started (R13, D14); the history in ~/.srt_history. 0 when Christian quits."""
+    API's token, found before Textual started (R13, D14); the history in ~/.srt_history. 0 when the user quits."""
     app = FactoryTui(api, history_file=Path.home() / HISTORY_FILE_NAME)
     await app.run_async()
     return app.return_code or 0

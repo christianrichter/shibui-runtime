@@ -575,7 +575,7 @@ async def test_a_stops_cancel_that_timed_out_is_sent_again_with_its_id_and_takes
 
 @pytest.mark.parametrize('how', ['answer-lost', 'crash'])
 async def test_r16_a_stop_whose_cancel_landed_ends_forwarded_with_no_note(world: World, how: str) -> None:
-    """R16, R10 (Christian, Nov 16 2026): a stop whose cancel landed, its answer lost or the record failing after it,
+    """R16, R10 (Nov 16 2026): a stop whose cancel landed, its answer lost or the record failing after it,
     finds its own cancel on the timeline of the task, which the orchestrator has cancelled meanwhile: no second
     cancel, `forwarded` with no note, and the pass posts only the task's end, "Stopped."."""
     worker = await world.started()

@@ -12,7 +12,7 @@ takes no lock. An answer is sorted into one of three errors, or the call's `data
 It logs that a token was fetched, never its value, and an R26 error as the operation's name, Linear's message and its
 code. No secret, token, header, request variables or request body reaches a log or an exception's text (R1).
 
-Its reads are the queries Christian checked live (R22, R23, R35, R18b): the app's own user (`viewer_id`), a page of
+Its reads are the queries checked live (R22, R23, R35, R18b): the app's own user (`viewer_id`), a page of
 prompts (`prompt_activities`), an issue (`issue`) and a session's status (`session_status`). An answer that lacks what
 a read needs is R26's error, as Linear's own GraphQL errors are.
 
@@ -74,7 +74,7 @@ mutation AgentSessionUpdate($id: String!, $input: AgentSessionUpdateInput!) {
 }
 """
 
-# The reads, as Christian checked them live with the app's client-credentials token (Nov 6 and Nov 8 2026), each
+# The reads, as checked live with the app's client-credentials token (Nov 6 and Nov 8 2026), each
 # given a name, since the client sends named operations only; nothing else in them changes. `viewer { id }` is the one
 # not checked live (linear I6 checks it).
 _VIEWER = 'query Viewer { viewer { id } }'

@@ -430,7 +430,7 @@ class _Log:
         self.task: asyncio.Task[None] | None = None
 
     def command(self) -> list[str]:
-        """`--tail=-1`: with a selector kubectl gives only the last 10 lines (Christian, Nov 10 2026)."""
+        """`--tail=-1`: with a selector kubectl gives only the last 10 lines (Nov 10 2026)."""
         assert self.cli.namespace is not None
         args = ['kubectl', '-n', self.cli.namespace, 'logs', '-f', '--timestamps', '--tail=-1']
         args += ['-l', f'{JOB_NAME_LABEL}={self.name}']

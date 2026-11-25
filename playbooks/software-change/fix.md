@@ -91,7 +91,7 @@ Reproduce every finding first (a test, a command and its output, the line that s
   `evidence`, and fix it, with a test where the finding is about behaviour. A finding that the code does something
   the spec doesn't ask for, or that a simpler design meets the spec, is `fix` when it holds: remove or narrow the
   code, and add nothing. It is `ask` instead when the removal would leave the spec unmet, or when the simpler design
-  departs from the design of the plan Christian approved: say what he must decide in `evidence` and in `questions`. A
+  departs from the design of the plan the user approved: say what they must decide in `evidence` and in `questions`. A
   finding of the kind `wording` is `fix` only where the text says something false or contradicts the spec, not where
   it could read better. A finding of the kind `precision` that holds is `fix`, not `leave`: make the text exact, and
   change nothing else. A `test` finding of a mutation that survived is `fix` when the behaviour it leaves untested is
@@ -103,7 +103,7 @@ Reproduce every finding first (a test, a command and its output, the line that s
 - `leave`: it holds, but it breaks nothing written down: an edge case on a path no requirement names, a refactor, a
   cleanup, a text that could read better, a test that could be stronger, or a suggestion outside this MR's spec; a
   follow-up, named in `evidence`. A `leave` alone doesn't keep the review loop going;
-- `ask`: only Christian can decide it (a decision outside the spec); say what he must decide in `evidence` and in
+- `ask`: only the user can decide it (a decision outside the spec); say what they must decide in `evidence` and in
   `questions`.
 
 Each disposition's `kind` is the review's, with one exception: when your reproduction shows that a `precision` or
@@ -133,7 +133,7 @@ it or sort it `ask`, as above.
 ## No review this round
 
 This fix follows no review's findings: do what the notes from the router at the end ask (for example a rename the MR
-guard asks for, or what Christian asked for), and nothing else. Set `review` to an empty string, and `dispositions` to
+guard asks for, or what the user asked for), and nothing else. Set `review` to an empty string, and `dispositions` to
 an empty list.
 {%- endif %}
 
@@ -170,11 +170,11 @@ Work through every step; don't end your turn before the last one.
    record them as they stand afterwards in `mr_title` and `mr_description`, the title as the MR holds it (on GitLab
    with its `Draft: ` prefix); `branch` is `{{ branch }}`. {% if task.linear_issue -%}
    The title and the description name no Linear issue but `{{ task.linear_issue }}`, and the branch and the round's
-   commit name none (an ID like `GAM-<number>`): a merge closes every issue its MR names. The description ends
-   with the line `Closes {{ task.linear_issue }}`, and still does after `{{ update }}` keeps it current, so that
-   Christian's merge closes it.
+   commit name none (a Linear issue ID: the team's key, a dash and a number): a merge closes every issue its MR names.
+   The description ends with the line `Closes {{ task.linear_issue }}`, and still does after `{{ update }}` keeps it
+   current, so that the user's merge closes it.
    {%- else -%}
-   None of them names a Linear issue (an ID like `GAM-<number>`).
+   None of them names a Linear issue (a Linear issue ID: the team's key, a dash and a number).
    {%- endif %} Read the MR with `{{ view }} {{ branch }}`, and change its title and description with `{{ update }}`;
    never `{{ api }}` on the MR: the job's deny list refuses it.
 5. Choose the round's `outcome`, the first that fits, in this order:
@@ -186,7 +186,7 @@ Work through every step; don't end your turn before the last one.
    A fix without a review: `fixed` when it pushed a commit, `nothing_to_fix` otherwise.
 6. Before returning the result, stop every background command you started (`TaskStop`, or `kill`): one still running
    can wake the session after the result, and the worker then kills that turn. Then return the result, with
-   `questions` for Christian (empty when nothing is open).
+   `questions` for the user (empty when nothing is open).
 
 Never merge or approve the MR, never post a review or a note on it, never change a Linear issue.
 
