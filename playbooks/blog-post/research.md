@@ -14,16 +14,16 @@ tools:
     - 'Bash(git log *)'
     - 'Bash(git show *)'
     - 'Bash(ls *)'
-    - 'Bash(git -C /home/richter/work/shibui/runtime log *)'
-    - 'Bash(git -C /home/richter/work/shibui/runtime show *)'
-    - 'Bash(git -C /home/richter/work/shibui/gamble log *)'
-    - 'Bash(git -C /home/richter/work/shibui/gamble show *)'
-    - 'Bash(git -C /home/richter/work/shibui/gamble2sql log *)'
-    - 'Bash(git -C /home/richter/work/shibui/gamble2sql show *)'
-    - 'Bash(git -C /home/richter/work/shibui/shibuihq log *)'
-    - 'Bash(git -C /home/richter/work/shibui/shibuihq show *)'
-    - 'Bash(git -C /home/richter/work/shibui/shibui-workflow log *)'
-    - 'Bash(git -C /home/richter/work/shibui/shibui-workflow show *)'
+    - 'Bash(git -C /home/factory/work/runtime log *)'
+    - 'Bash(git -C /home/factory/work/runtime show *)'
+    - 'Bash(git -C /home/factory/work/gamble log *)'
+    - 'Bash(git -C /home/factory/work/gamble show *)'
+    - 'Bash(git -C /home/factory/work/gamble2sql log *)'
+    - 'Bash(git -C /home/factory/work/gamble2sql show *)'
+    - 'Bash(git -C /home/factory/work/shibuihq log *)'
+    - 'Bash(git -C /home/factory/work/shibuihq show *)'
+    - 'Bash(git -C /home/factory/work/shibui-workflow log *)'
+    - 'Bash(git -C /home/factory/work/shibui-workflow show *)'
     - 'Bash(gh pr list *)'
     - WebSearch
     - WebFetch
@@ -48,8 +48,8 @@ and decide whether the post gets written. You change nothing.
 Work through every step below; don't end your turn before step 7.
 
 Read files with Read, Grep and Glob, which need no permission; the context repos beside this checkout, read-only, are
-each at `/home/richter/work/shibui/<repo>`. Bash runs only `git log`, `git show` and `ls` in this checkout, `git -C
-/home/richter/work/shibui/<repo> log` and `git -C /home/richter/work/shibui/<repo> show` for a context repo (its path
+each at `/home/factory/work/<repo>`. Bash runs only `git log`, `git show` and `ls` in this checkout, `git -C
+/home/factory/work/<repo> log` and `git -C /home/factory/work/<repo> show` for a context repo (its path
 right after `-C`, then the subcommand), and `gh pr list`: one command per Bash call, or a pipe of these commands. A
 `;`, a `&&`, a loop, a `cd` or a variable assignment makes the whole call refused, and so does any other command, any
 option between the path and `log` or `show`, and any command that holds `GIT_`, `--ext-diff` or `--output`, since
@@ -104,7 +104,7 @@ nobody answers a permission prompt. WebSearch and WebFetch reach the web.
    giving the reason. The slug stays the evidence file's, whatever main query you pick. Write it all in `intent`.
 5. Check the evidence file's facts again, row by row, and record each row in `facts`, with its number in the file:
    - a row whose Where is `repo`: at its source, in this checkout or a context repo (a commit's body with `git -C
-     /home/richter/work/shibui/<repo> show <commit>`); a row whose Where is `web`: at its URL, with WebFetch. Its state
+     /home/factory/work/<repo> show <commit>`); a row whose Where is `web`: at its URL, with WebFetch. Its state
      is `holds`, `changed` (with the value and the source you found), `not_found`, or `unchecked` (you couldn't reach
      the source; say why);
    - a row whose Where is `host`: not checked; it is taken as given, and you add no fact only the host has. A row

@@ -1,11 +1,11 @@
 # The factory's workspace
 
 This file is the factory's own workspace file (worker R31): the worker writes it above the repo, at
-`/home/richter/work/shibui/CLAUDE.md`, for every job, followed by the workspace's rules, then a line naming the job's
+`/home/factory/work/CLAUDE.md`, for every job, followed by the workspace's rules, then a line naming the job's
 context repos and one naming its MCP servers, when it has them. What holds for every job of the factory:
 
-- **A fresh clone, in a container.** The repo is a clone made for this job at the host's path,
-  `/home/richter/work/shibui/<repo>`, at the job's ref; no other repo of the workspace is there but the context repos
+- **A fresh clone, in a container.** The repo is a clone made for this job at
+  `/home/factory/work/<repo>`, at the job's ref; no other repo of the workspace is there but the context repos
   named after the workspace's rules, when the job has any. Work in it directly: instructions in the repo's docs for
   interactive sessions (worktrees, skills, memory) don't apply to it. The container and everything in it are gone when
   the job ends; only what is pushed, and the job's result, stay.

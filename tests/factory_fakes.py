@@ -439,7 +439,7 @@ def kill_if_alive(pid_file: Path) -> None:
 
 
 def init_event(session_id: object) -> dict[str, Any]:
-    return {'type': 'system', 'subtype': 'init', 'session_id': str(session_id), 'cwd': '/home/richter/work/shibui/x'}
+    return {'type': 'system', 'subtype': 'init', 'session_id': str(session_id), 'cwd': '/home/factory/work/x'}
 
 
 def result_event(session_id: object, subtype: str = 'success', **fields: Any) -> dict[str, Any]:

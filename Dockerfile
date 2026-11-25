@@ -68,17 +68,17 @@ RUN curl -fsSL -o /tmp/glab.deb \
 COPY --from=ghcr.io/astral-sh/uv:0.12.21 /uv /uvx /usr/local/bin/
 
 # User setup
-RUN userdel -r ubuntu && useradd -m -u 1000 -s /bin/bash richter && \
-    usermod -aG sudo richter && echo "richter ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/richter && \
-    mkdir -p /home/richter/.claude /home/richter/.local/bin /home/richter/.local/share && \
-    chown -R richter:richter /home/richter/.claude /home/richter/.local
+RUN userdel -r ubuntu && useradd -m -u 1000 -s /bin/bash factory && \
+    usermod -aG sudo factory && echo "factory ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/factory && \
+    mkdir -p /home/factory/.claude /home/factory/.local/bin /home/factory/.local/share && \
+    chown -R factory:factory /home/factory/.claude /home/factory/.local
 
-USER richter
+USER factory
 
 # Install Claude Code (native installer), at a pinned version with auto-update off (factory worker R23): a session
 # resumes reliably only on the version that wrote it. The build fails if the installed version isn't the pinned one
 ARG CLAUDE_CODE_VERSION=2.1.316
-ENV PATH="/home/richter/.local/bin:$PATH" DISABLE_AUTOUPDATER=1
+ENV PATH="/home/factory/.local/bin:$PATH" DISABLE_AUTOUPDATER=1
 RUN curl -fsSL https://claude.ai/install.sh | bash -s "${CLAUDE_CODE_VERSION}" && \
     { claude --version | grep -q "^${CLAUDE_CODE_VERSION} " || \
       { echo "claude --version is not ${CLAUDE_CODE_VERSION}: $(claude --version)" >&2; exit 1; }; } && \
@@ -89,27 +89,27 @@ RUN curl -fsSL https://claude.ai/install.sh | bash -s "${CLAUDE_CODE_VERSION}" &
 # ones CI tested (factory worker R23): the lock exported with its hashes and installed, then the package without its
 # dependencies. --no-cache, so the layer holds no uv cache (worker R23, D28). Only the files the build reads: never
 # `COPY .`, which would bake .env.docker and the checkout into a layer (.dockerignore is the other guard)
-COPY --chown=richter:richter pyproject.toml README.md uv.lock /tmp/runtime-pkg/
-COPY --chown=richter:richter src /tmp/runtime-pkg/src
+COPY --chown=factory:factory pyproject.toml README.md uv.lock /tmp/runtime-pkg/
+COPY --chown=factory:factory src /tmp/runtime-pkg/src
 RUN uv export --project /tmp/runtime-pkg --frozen --no-dev --no-emit-project --no-cache -o /tmp/runtime-pkg/requirements.txt && \
     sudo uv pip install --system --break-system-packages --no-cache -r /tmp/runtime-pkg/requirements.txt && \
     sudo uv pip install --system --break-system-packages --no-cache --no-deps /tmp/runtime-pkg/ && \
     rm -rf /tmp/runtime-pkg/
 
 # Claude config
-COPY --chown=richter:richter docker/settings.json /home/richter/.claude/settings.json
-COPY --chown=richter:richter docker/claude.json /home/richter/.claude.json
+COPY --chown=factory:factory docker/settings.json /home/factory/.claude/settings.json
+COPY --chown=factory:factory docker/claude.json /home/factory/.claude.json
 
 # The workspace's files (worker D29, D31, R23, R31): repos.toml, the MCP catalog, from which a job gets the servers its
 # tool policy names (worker D15, R14), and the workspace's rules, which follow the factory's workspace file
-COPY --chown=richter:richter conf /home/richter/factory/conf
+COPY --chown=factory:factory conf /opt/factory/conf
 
 # The playbooks (playbooks R1, worker R23), which the orchestrator and the API load, and the factory's workspace file,
 # which a worker writes above every job's repo (worker R31)
-COPY --chown=richter:richter playbooks /home/richter/factory/playbooks
-COPY --chown=richter:richter docker/workspace.md /home/richter/factory/workspace.md
+COPY --chown=factory:factory playbooks /opt/factory/playbooks
+COPY --chown=factory:factory docker/workspace.md /opt/factory/workspace.md
 
-WORKDIR /home/richter
+WORKDIR /home/factory
 
 # The factory worker (worker R23, R24): one job from factory.jobs.<pool>, then it exits
 ENTRYPOINT ["python3", "-m", "shibui_runtime.factory.worker"]

@@ -24,7 +24,7 @@ from shibui_runtime.factory.repos import repo_dir
 log = logging.getLogger(__name__)
 
 # The image's factory workspace file (R23, R31): what holds for every job, written above the repo
-WORKSPACE_FILE = Path('/home/richter/factory/workspace.md')
+WORKSPACE_FILE = Path('/opt/factory/workspace.md')
 # The workspace's rules, conf's file (R31, D35), which follow the factory's text
 WORKSPACE_RULES = CONF_DIR / 'workspace.md'
 OUTPUT_TAIL = 2000
@@ -123,9 +123,9 @@ async def clone_repo(
     redactor: Redactor,
     sparse: bool = True,
 ) -> tuple[Path, str]:
-    """R9, R33: the full clone (D9) of a repo of the map, the job's or a context repo, at the host's path, then with
-    `sparse` R35's sparse checkout with D37's and D38's patterns, and the checkout of the resolved commit. Returns the
-    path and the commit."""
+    """R9, R33: the full clone (D9) of a repo of the map, the job's or a context repo, at its path under the work root,
+    then with `sparse` R35's sparse checkout with D37's and D38's patterns, and the checkout of the resolved commit.
+    Returns the path and the commit."""
     url = REPO_URLS.get(repo)
     if url is None:
         raise SetupError(f'unknown repo {repo!r}: the worker knows {", ".join(sorted(REPO_URLS))}')
@@ -160,9 +160,9 @@ async def clone_context_repos(
     env: Mapping[str, str] | None = None,
     redactor: Redactor,
 ) -> dict[str, str]:
-    """R33, D30: each context repo, in order, cloned at the host's path and checked out at the commit `origin/master`
-    resolves to (R9's full clone), then given a push URL that can't exist. No `make init`, no `local_state/` and no
-    sparse checkout (R35). A failure names the context repo. Returns each repo's commit."""
+    """R33, D30: each context repo, in order, cloned at its path under the work root and checked out at the commit
+    `origin/master` resolves to (R9's full clone), then given a push URL that can't exist. No `make init`, no
+    `local_state/` and no sparse checkout (R35). A failure names the context repo. Returns each repo's commit."""
     commits = {}
     for name in names:
         try:

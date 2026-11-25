@@ -2443,7 +2443,7 @@ def test_the_configuration(tmp_path: Path) -> None:
     }
     config = Config.from_env(base)
     assert (config.linear_keys, config.router_timeout_s, config.sweep_s) == (('GAM',), 60.0, 30.0)
-    assert str(config.playbooks_dir) == '/home/richter/factory/playbooks'
+    assert str(config.playbooks_dir) == '/opt/factory/playbooks'
     other = Config.from_env(base | {'FACTORY_LINEAR_KEYS': 'GAM, OPS'})
     assert other.linear_keys == ('GAM', 'OPS')
     with pytest.raises(SystemExit, match='FACTORY_ENV_FILE'):

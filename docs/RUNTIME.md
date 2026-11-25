@@ -145,7 +145,7 @@ webhook is still enabled in Linear and that the Ingress `factory-hooks` serves `
 ## Adding a target repo
 
 The repos a job can target are the tables of `conf/repos.toml` ([specs/worker.md](specs/worker.md) D29 to D31), which
-the image copies to `/home/richter/factory/conf/`; the worker, the API, the orchestrator and the Linear adapter read
+the image copies to `/opt/factory/conf/`; the worker, the API, the orchestrator and the Linear adapter read
 them through `REPO_URLS`. To add one:
 
 1. In that repo: a `make init` target (one that installs nothing is fine; the worker runs it in every job's clone,
@@ -165,7 +165,7 @@ them through `REPO_URLS`. To add one:
 A job gets the MCP servers its template's tool policy names and those of its repo's `mcp_servers` list in
 `conf/repos.toml`, which the render adds to that policy, each with its allow rule `mcp__<name>`
 ([specs/worker.md](specs/worker.md) D31, R34; [specs/playbooks.md](specs/playbooks.md) D43). Every name comes from the
-catalog `conf/mcp-servers.json`, in the image at `/home/richter/factory/conf/mcp-servers.json`; a repo's own `.mcp.json`
+catalog `conf/mcp-servers.json`, in the image at `/opt/factory/conf/mcp-servers.json`; a repo's own `.mcp.json`
 is ignored (worker D15). Today the catalog holds `shibui-finance`, which gamble2sql, gamble, shibuihq and
 steve-screener get. The catalog's rules (worker D31):
 
@@ -348,8 +348,8 @@ make build                  # docker build -t shibui-runtime ...
 The Claude Code version is pinned by the build argument `CLAUDE_CODE_VERSION` (the build fails if `claude --version`
 differs) and auto-update is off (`DISABLE_AUTOUPDATER=1`): a session resumes reliably only on the version that wrote it.
 The build also copies the workspace's files `conf/` (`repos.toml`, the MCP catalog `mcp-servers.json` and the
-workspace's rules `workspace.md`) to `/home/richter/factory/conf/`, and the playbooks (`playbooks/`) and the factory's
-workspace file `docker/workspace.md` to `/home/richter/factory/` (worker R23, D29). The `shibui-runtime` package
+workspace's rules `workspace.md`) to `/opt/factory/conf/`, and the playbooks (`playbooks/`) and the factory's
+workspace file `docker/workspace.md` to `/opt/factory/` (worker R23, D29). The `shibui-runtime` package
 is installed system-wide with `uv pip install --system`, its dependencies at `uv.lock`'s versions, the ones CI tested:
 the lock exported with `uv export --frozen --no-dev` and its hashes, then the package with `--no-deps`, without a uv
 cache. The build reads no secret and clones no repo, and a job's `make init` downloads its dependencies (worker D28).
@@ -382,7 +382,7 @@ docker run -it --rm --env-file .env.docker --entrypoint bash shibui-runtime   # 
 ## Installed tooling
 
 - Claude Code (native installer, ~/.local/bin/claude), the version of `CLAUDE_CODE_VERSION`, auto-update off
-- Under `/home/richter/factory/` the workspace's files in `conf/` (`repos.toml`, the MCP catalog `mcp-servers.json`,
+- Under `/opt/factory/` the workspace's files in `conf/` (`repos.toml`, the MCP catalog `mcp-servers.json`,
   the workspace's rules `workspace.md`), the playbooks and the factory's workspace file `workspace.md`
 - The shibui-runtime package (system-wide: the factory worker, the API, the orchestrator, the starter and `srt`)
 - Python 3.12+ with pip, venv, dev headers

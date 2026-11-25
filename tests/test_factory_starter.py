@@ -21,7 +21,7 @@ from tests.factory_starter import WORKER_CREDENTIALS
 from tests.factory_starter import Harness
 from tests.factory_starter import harness
 
-TEMPLATE_PATH = '/home/richter/factory/k8s/worker-job.yaml'  # k8s R4's FACTORY_K8S_JOB_TEMPLATE
+TEMPLATE_PATH = '/opt/factory/k8s/worker-job.yaml'  # k8s R4's FACTORY_K8S_JOB_TEMPLATE
 
 Make = Callable[..., Awaitable[Harness]]
 

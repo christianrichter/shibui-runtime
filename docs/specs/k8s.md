@@ -270,7 +270,7 @@ Christian's, Nov 15 2026 (GAM-289):
   starter is down ([starter](starter.md) D8). The workers take a new image with the starter's own, at a deploy (D10).
 
 - **R4** The worker's Job template, `k8s/base/worker-job.yaml`, in a ConfigMap mounted into the starter's pod as the
-  directory `/home/richter/factory/k8s/`, with `FACTORY_K8S_JOB_TEMPLATE=/home/richter/factory/k8s/worker-job.yaml`, and
+  directory `/opt/factory/k8s/`, with `FACTORY_K8S_JOB_TEMPLATE=/opt/factory/k8s/worker-job.yaml`, and
   never applied as an object itself: a Job with `backoffLimit: 0` and `restartPolicy: Never` ([worker](worker.md) R22:
   k8s never retries it); `ttlSecondsAfterFinished: 3600`, so that k8s deletes a finished Job, with its pod and its
   log, an hour after it ended ([starter](starter.md) D5); R2's pod settings, `automountServiceAccountToken: false` among them (the starter refuses a

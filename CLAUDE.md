@@ -59,7 +59,7 @@ the factory into a task.
 - **The repos a job can target are in one file,** `conf/repos.toml`, read through `REPO_URLS` by the worker, the API,
   the orchestrator and the Linear adapter. `conf/` holds the workspace's files, laid out as the factory reads them
   (`repos.toml`, the MCP catalog `mcp-servers.json`, the workspace's rules `workspace.md`); the image copies it to
-  `/home/richter/factory/conf/`, and the tests run against the fixture workspace `tests/fixtures/factory/conf/`
+  `/opt/factory/conf/`, and the tests run against the fixture workspace `tests/fixtures/factory/conf/`
   (worker D29). Adding one: [docs/RUNTIME.md](docs/RUNTIME.md) ("Adding a target repo"). Each target repo keeps a
   `make init` target, which the worker runs in every job's clone.
 
@@ -70,7 +70,7 @@ src/shibui_runtime/factory/  The factory (Python, src-layout, hatchling)
 tests/                       test_factory_*.py, the fakes and helpers, fixtures/factory/conf/ (the fixture workspace)
 playbooks/                   question, job, software-change, blog-post, test-flow, test-guards (playbooks.md)
 conf/                        The workspace's files (worker D29): repos.toml, mcp-servers.json (D15), workspace.md (the
-                             workspace's rules, R31, D35); the image copies it to /home/richter/factory/conf/
+                             workspace's rules, R31, D35); the image copies it to /opt/factory/conf/
 docker/                      claude.json (the onboarding state), settings.json (worker D16), workspace.md (the
                              factory's, above every job's repo, R31)
 k8s/                         the manifests (base/, x500/) and the Makefile (docs/specs/k8s.md)
@@ -126,11 +126,10 @@ Code session started from that shell (clients D14).
 
 ## What a job loads
 
-A job is a headless `claude -p` session in a fresh clone of its repo, at the host's path
-(`/home/richter/work/shibui/<repo>`, worker D7). It loads ([docs/specs/worker.md](docs/specs/worker.md) R10, R14, R15,
-R33, R35):
+A job is a headless `claude -p` session in a fresh clone of its repo, at `/home/factory/work/<repo>` (worker D7). It
+loads ([docs/specs/worker.md](docs/specs/worker.md) R10, R14, R15, R33, R35):
 
-- the repo's committed CLAUDE.md and, above it, the factory's workspace file `/home/richter/work/shibui/CLAUDE.md`,
+- the repo's committed CLAUDE.md and, above it, the factory's workspace file `/home/factory/work/CLAUDE.md`,
   which the worker writes for every job (R31, D21): `docker/workspace.md`, then the workspace's rules
   `conf/workspace.md`, then a line naming the job's context repos and one naming its MCP servers, when it has them. Not
   the host's `WORKSPACE.md` (D12). Any other `CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md` or `.claude/rules/`

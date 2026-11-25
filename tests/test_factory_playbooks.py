@@ -496,7 +496,7 @@ def test_the_context_holds_r7s_fields(tmp_path: Path) -> None:
         'id': str(job_id),
         'session_id': str(rendered.session_id),
         'resumed': False,  # `one`'s session is new
-        'project_dir': c.project_dir_name('/home/richter/work/shibui/alpha'),
+        'project_dir': c.project_dir_name('/home/factory/work/alpha'),
     }
     assert params == {}
 
@@ -1410,7 +1410,7 @@ def test_the_review_runs_its_round_in_order(books: dict[str, Playbook]) -> None:
         'git diff --cached --stat',
         '`code-review`',
         '"type":"tool_use","id":"[^"]+","name":"(StructuredOutput|ReportFindings)"',
-        f'/home/richter/.claude/projects/{c.project_dir_name("/home/richter/work/shibui/alpha")}',
+        f'/home/factory/.claude/projects/{c.project_dir_name("/home/factory/work/alpha")}',
         '*/subagents/*.jsonl',
         '## Not findings',
     ]

@@ -165,12 +165,13 @@ both are HTTP and SSE clients of the API and run on the host.
     seconds, within the same 180 seconds; its 401 (R13) and its other refusals end the command as before.
   - `srt queues`: [api](api.md) R14.
   - `srt session pull <session id> <repo> [--bucket <bucket>] [--profile <profile>] [--region <region>]`: a job's
-    session opens on the host: its transcript and its directory, downloaded as [worker](worker.md) R12 restores them,
-    to `~/.claude/projects/<project_dir_name(repo path)>/`, so that `claude -r <session id>` opens it in
-    `/home/richter/work/shibui/<repo>` ([worker](worker.md) D7). From `--bucket` or else `FACTORY_S3_BUCKET` (neither:
-    a usage error), with the host's AWS profile, `--profile` (default `richter`, D2), not the workers' identity
-    ([worker](worker.md) R28), in `--region` (default `AWS_REGION`, or else `eu-central-1`); its failures end with R4's
-    9 and 10 (D11).
+    session pulled to the host: its transcript and its directory, downloaded as [worker](worker.md) R12 restores them,
+    to `~/.claude/projects/<project_dir_name(repo path)>/`, the repo path in the host's layout,
+    `/home/richter/work/shibui/<repo>` (`cli.py`'s `WORK_ROOT`), where `claude -r <session id>` run in that directory
+    looks for it. The job recorded the session at `/home/factory/work/<repo>`; whether `claude -r` opens it on the host
+    is untested. From `--bucket` or else `FACTORY_S3_BUCKET` (neither: a usage error), with the host's AWS profile,
+    `--profile` (default `richter`, D2), not the workers' identity ([worker](worker.md) R28), in `--region` (default
+    `AWS_REGION`, or else `eu-central-1`); its failures end with R4's 9 and 10 (D11).
   - `srt tui`: R5.
   - (M3) `srt replay <id>... [--playbooks <dir>] [--model <model>]`: R12.
 - **R3** An `<id>` is a full ID or a unique prefix ([store](store.md) D2); a prefix that matches no task, or several,
