@@ -288,8 +288,8 @@ R18, R20 and R22 rest on, which a job can't look up.
 - **R22** (D12) A download answered with any status but 200 that isn't a 401, a 429 or a 5xx, a 3xx too, since no
   redirect is followed, or stopped by R20's limits, refuses the prompt, `refused`; nothing starts and nothing is
   forwarded. For a task, the post is [linear](linear.md) R21's `error` activity, keyed `refused:<activity id>`
-  ([linear](linear.md) R25), "The factory refused the task: <detail>"; for a reply, [linear](linear.md) R19's note,
-  keyed `note:<activity id>`, "The factory refused it: <detail>", its type following the session's task as every
+  ([linear](linear.md) R25), "The factory refused the task: `<detail>`"; for a reply, [linear](linear.md) R19's note,
+  keyed `note:<activity id>`, "The factory refused it: `<detail>`", its type following the session's task as every
   note's does ([linear](linear.md)'s "Words"). `<detail>` is the upload's URL without its query (R18), so that no post
   holds a signature, then `: ` and one of `the download was answered <status>` and R20's three.
   For a task whose session waits for a repo ([linear](linear.md) R22), the wait ends and the request goes, with " The

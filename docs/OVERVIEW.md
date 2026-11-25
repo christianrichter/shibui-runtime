@@ -153,8 +153,8 @@ In the TUI (`srt tui`; `/help` lists it all):
 | `/cancel [reason]` | end the task; a running job is stopped |
 
 Approvals work only while the task is `waiting`; a reply also reaches a task that is `done` or `failed`. `/approve`
-works only on a question that names a job (it says "/approve approves <template> job <8 hex>"). A reply can do more than
-answer: "start the review", "go to the report", "end the task" (once an MR exists).
+works only on a question that names a job (it says "/approve approves `<template>` job <8 hex>"). A reply can do more
+than answer: "start the review", "go to the report", "end the task" (once an MR exists).
 
 The same from the shell: `srt submit`, `srt reply` (both take `--attach <file>`, repeatable), `srt approve`, `srt
 reject`, `srt cancel`. Also: `srt show <id>`

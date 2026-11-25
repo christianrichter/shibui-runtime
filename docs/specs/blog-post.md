@@ -479,8 +479,8 @@ Read on Nov 22 and 23 2026, by hand and by a `job` task on the factory's image (
     the status line it writes; its branch `factory/{{ task.short }}`; its commands, its `gh pr create` with `--draft`
     (D9); its pull request's title, without a prefix, which names the idea's title (D3).
 - **R5** The prose (`playbook.md`'s body) holds the router's rules. Its numbered rules read in the order they apply, the
-  first that fits winning, from 1 without a gap, and every "rule <n>" names one of them; the caps, checked before every
-  `start_job`, stand outside them and name no value of the front matter. What it keeps:
+  first that fits winning, from 1 without a gap, and every "rule `<n>`" names one of them; the caps, checked before
+  every `start_job`, stand outside them and name no value of the front matter. What it keeps:
   - a reply first (D17), then a failed or lost job or a finished one without its `mr_url` but a draft that returned
     `park` (D15), the cases that end the task at once before the others, then the rule after a report (below), so that a
     stopped task stays stopped, then the MR guard's rule (D16);

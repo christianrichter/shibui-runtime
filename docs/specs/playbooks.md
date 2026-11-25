@@ -938,7 +938,7 @@ matter's (D46).
 - **R18** The prose (`playbook.md`'s body) holds the router's rules for software-change: DESIGN.md's six steps and
   gamble's review loop. Its wording is the file's own (D46); the router's decisions after a change to it are checked
   with `srt replay` ([clients](clients.md) R12). Its numbered rules read in the order they apply, the first that fits
-  winning, from 1 without a gap, and every "rule <n>" names one of them; the conditions checked before every
+  winning, from 1 without a gap, and every "rule `<n>`" names one of them; the conditions checked before every
   `start_job`, whatever rule leads to it (the caps, then research and ask), stand outside them, and name no value the
   front matter holds. The rule for a reply that only asks a question comes before shape's (D26). What it keeps, since
   the router's frame, the guards or another spec relies on it:
