@@ -81,11 +81,9 @@ R18, R20 and R22 rest on, which a job can't look up.
   `FACTORY_S3_BUCKET`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` by name from the Secret `factory-env-docker`
   ([k8s](k8s.md) R9), which holds x500's bucket and the workers' IAM user; no IAM user and no Secret of its own. Every
   job can read that identity already ([worker](worker.md) D18), so a put-only identity would guard only against a
-  compromised API pod, which holds Postgres's and the broker's passwords anyway. Inline in the job spec was turned
-  down: a spec is at most 1 MiB ([api](api.md) D7), the largest of 403 jobs was 62 kB (Nov 20 2026), which leaves
-  about 700 KiB of files per task after base64, and every job's row keeps its spec ([store](store.md) R7,
-  [store](store.md) R12). This replaces [api](api.md) D5's "no S3 for the API" for inputs, and amends [api](api.md)
-  D9: the API gets these three variables of the workers' Secret and none of the others.
+  compromised API pod, which holds Postgres's and the broker's passwords anyway. This replaces [api](api.md) D5's "no S3
+  for the API" for inputs, and amends [api](api.md) D9: the API gets these three variables of the workers' Secret and
+  none of the others.
 - **D4** Files reach the API base64-encoded in the JSON bodies of `POST /tasks` and `POST /tasks/{id}/messages`
   (Christian, Nov 20 2026): a model field and one cap on the body, rather than a multipart parser with checks of its
   own and a second content type per endpoint. The cost: a third more bytes on the wire, and the body in memory, at
@@ -144,12 +142,10 @@ R18, R20 and R22 rest on, which a job can't look up.
 - **D17** An upload is its URL, wherever it stands in the text: one regex finds every URL of an upload's shape (R18),
   and the adapter parses neither Markdown nor Linear's tags (Christian, Nov 22 2026). Linear writes an upload as a
   Markdown link in a description and as a tag in a chat's body ("Linear's uploads as found"), and may use other forms;
-  the URL is the one thing they share, and one regex keeps the scan linear by construction (D16), with no structure to
-  parse. It replaces R18's Markdown links and images, which missed the chat's tag (I3, Nov 22 2026); a first attempt
-  that parsed Markdown and tags grew a second scanner, JSON reads and rules for a link inside a tag, and was dropped.
-  Accepted: the job sees a tag's JSON with the path where the URL was; a refusal names the URL, not the file (R22); a
-  real upload URL quoted anywhere in a text (a code span, an example) is downloaded too; an upload at a path of
-  another shape is missed.
+  the URL is the one thing they share, and one regex keeps the scan linear by construction (D16). It replaces R18's
+  Markdown links and images, which missed the chat's tag. Accepted: the job sees a tag's JSON with the path where the
+  URL was; a refusal names the URL, not the file (R22); a real upload URL quoted anywhere in a text (a code span, an
+  example) is downloaded too; an upload at a path of another shape is missed.
 
 ## Requirements
 
@@ -319,55 +315,14 @@ R18, R20 and R22 rest on, which a job can't look up.
 Offline, in CI, with the repo's fakes (a stubbed S3, the in-memory store, the fake runner and the stub `claude`), and
 the store's tests also on Postgres ([store](store.md) I2):
 
-- **A1** R1 to R7: a task and a reply with two files give 201 and 202, each file put at its key from a thread and its
-  row written in the message's transaction; R4's 422s before the 404 (a `content` that isn't base64; `CLAUDE.md`,
-  `claude.local.md`, `agents.md`, `.claude`, `-x` and a name of 101 characters; 20 MiB and 1 byte in one file; 21
-  files; 20 MiB and 1 byte in sum; a name twice); R5's 422s after the 409 (a name the task holds, a refused message's
-  included; 51 files, 100 MiB and 1 byte in the task); R3's 413 by `Content-Length` and by a chunked body; a put that
-  fails three times gives 503 with nothing written; a unique violation gives 422; requests without files as before
-  ([api](api.md) A1, [api](api.md) A2 pass); the start fails without `FACTORY_S3_BUCKET` and without an AWS
-  credential, and calls no S3; R7's fields; R5's details naming the file and the limit (a reply whose second and third
-  names the task holds names the second; a task of 49 files and a reply of three names the second and the 50 files; a
-  task of 50 files and 99.5 MiB and a reply of one 1 MiB file names the 50 files; a task of 49 files and 99.9 MiB and a
-  reply of two 0.5 MiB files names the first and the 100 MiB; a task of 99.9 MiB and a reply whose first file is 0.5
-  MiB and whose second has a name the task holds names the second, for its name); the Deployment `api` with R2's
-  four variables, three from `factory-env-docker` by key, and nothing else of that Secret ([k8s](k8s.md) A6's test).
-- **A2** R8: migration 0010's text; the store writes and reads inputs, and refuses a name twice in a task and a row
-  whose task or message doesn't exist, in memory and on Postgres.
-- **A3** R9 to R12: `InputFile` refuses each bad name; `input_key`; the spec's `inputs` (a refused reply's left out,
-  the first job's from its prompt alone, R10's order, the `job` playbook's too, a retry's its first attempt's); every
-  template's rendered prompt the same with inputs as without; the router's input with each message's inputs and the
-  reply's that is the trigger, none on an earlier decision's trigger, and the inputs kept through
-  [orchestrator](orchestrator.md) R31's cutting steps; rule 3's sentence.
-- **A4** R13 to R15: the inputs at their paths and the manifest's parsed JSON equal to R14's; no manifest and no
-  `inputs/` without inputs; a `local_state` that `make init` replaced by a symlink, by a file or removed, and a
-  `local_state/inputs` already there, fail with `setup`; a missing object, another size, another SHA-256, a download
-  longer than `bytes` and a download failing three times each fail with `setup`, naming the input; a download failing
-  once is tried again, a missing object not; a cancel during the downloads gives `cancelled` before `claude` starts; a
-  symlink at the manifest's path replaced, its target untouched; a directory there, and a manifest that can't be
-  written, fail with `setup`; `context.json`'s `inputs`, `[]` without; `docker/workspace.md`'s text.
-- **A5** R16, R17: `--attach`'s request bodies for `submit` and `reply`, with their timeouts; an unreadable file is a
-  usage error and sends no request; `srt show`'s lines.
-- **A6** R18 to R22, with a fake Linear and a fake API: the uploads of a description, of a starting request, of a
-  request stored while the session waited for a repo, and of a reply (an image, a link, one in angle brackets, one URL
-  twice, one URL in the description and in the request, another host's URL left alone); the chat's tag of "Linear's
-  uploads as found" with a signed URL, named from `Content-Disposition` or `file`, the text sent with the path in
-  `src` and no signature; bare URLs before `,` and ending a sentence with `.`, also at the text's end, the `.` kept
-  after the path, and one in a code span; a signed URL's query ending at a backslash and at a backtick, the text after
-  it kept; one upload under two signatures, in one text and in a description and a reply, one input, downloaded once
-  per request without its query; left as text: the pasted image's tag, a placeholder URL, a percent-encoded one, a
-  longer path (`/x`, `.png`, `.x`, `._x`, `.-x`, `_x` or `-x` after the third UUID) and another host; the scan linear
-  on 128 KiB of a near-match repeated and of one match before a long query; the names (from `filename*`, from
-  `filename`, `file`, characters replaced, the cut, the prefix); the texts rewritten; a reply's upload that a message
-  not refused holds not sent again, though counted, and one only a refused message holds sent;
-  a write with files sent with 10-minute timeouts, one without with 5 seconds; a repeat downloading again and sending
-  the same names; a 404, a download past 20 MiB, a 21st upload and one past 20 MiB in all each refused with R22's
-  `<detail>`, the URL without its query, for a task with [linear](linear.md) R21's `error` keyed `refused:`, for a
-  reply with [linear](linear.md) R19's note keyed `note:`, an `elicitation` while the task waits and a `response` once
-  it is done, the outcome `refused` and nothing sent; a waiting session's request dropped; the API's 422 refused the
-  same way; a 404 ahead of an upload past 20 MiB refused with the 404's `<detail>`, the upload behind it not
-  requested, and a 5xx ahead of a 404 left for [linear](linear.md) R8, the 404's upload not requested; a 5xx and a 429
-  left for [linear](linear.md) R8; a 401 fetching a new token once.
+- **A1** `tests/test_factory_api_inputs.py`, `tests/test_factory_k8s.py`: R1 to R7, [api](api.md) A1, A2 and
+  [k8s](k8s.md) A6, offline.
+- **A2** `tests/test_factory_store.py`: R8 and D5, offline and on Postgres in CI.
+- **A3** `test_factory_contracts.py`, `test_factory_playbooks.py`, `test_factory_orchestrator.py`,
+  `test_factory_router.py` and `test_factory_blog_post.py` in `tests/`: R9 to R12 and orchestrator R31, offline.
+- **A4** `tests/test_factory_worker_inputs.py`: R13 to R15, offline.
+- **A5** `tests/test_factory_srt.py`: R16 and R17, offline.
+- **A6** `tests/test_factory_linear_inputs.py`: R18 to R22 and [linear](linear.md) R8, R19 and R21, offline.
 
 Integration runs on x500, after the deploy, their results in the MR's description:
 

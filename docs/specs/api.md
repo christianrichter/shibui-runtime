@@ -86,18 +86,12 @@ token.
   the fields it doesn't know (D11), so a stray `id` in an old template would pin a task's ID. The primary keys of
   `tasks` and `messages` are its uniqueness constraint, so the store doesn't change (Christian, Nov 15 and 16 2026,
   GAM-291: the Linear adapter then sends a write whose answer it lost again, [linear](linear.md) D25).
-- **D20** (Christian, Nov 22 2026, GAM-326) The management API's client opens a new connection for every call, with
-  no keep-alive (`httpx.Limits(max_keepalive_connections=0)`). RabbitMQ's management server closes an idle keep-alive
-  connection after 5 seconds (measured from the API's pod, Nov 22 2026), and httpx keeps an idle one for 5 seconds
-  too (its default `keepalive_expiry`, httpx 0.28.1). The TUI asks for `/queues` every 5 seconds ([clients](clients.md)
-  D4, R5), so the first call of a poll raced the server's close and R14 answered 503: 8 polls of 1216 on x500, and 2
-  of 45 calls sent after about 5 seconds idle in a reproduction. The cost: a TCP connection per call inside the
+- **D20** (Christian, Nov 22 2026, GAM-326) The management API's client opens a new connection for every call, with no
+  keep-alive (`httpx.Limits(max_keepalive_connections=0)`). RabbitMQ's management server closes an idle keep-alive
+  connection after 5 seconds, and httpx keeps an idle one for 5 seconds too (its default `keepalive_expiry`, httpx
+  0.28.1), so the first call of the TUI's poll of `/queues` every 5 seconds ([clients](clients.md) D4, R5) raced the
+  server's close, and R14 answered 503 to 8 polls of 1216 on x500. The cost: a TCP connection per call inside the
   cluster, four per `/queues` poll. The [starter](starter.md) shares the client, and so the rule (starter R2).
-  Rejected: a retry on `RemoteProtocolError` (more logic, and the failed attempt is still made); another poll interval
-  for the TUI or idle timeout for the broker (the race moves, it doesn't go). Also rejected (proposed while shaping,
-  Nov 22 2026; not Christian's): a `keepalive_expiry` below the server's 5 seconds, which narrows the race to a margin
-  without removing it: the expiry and the server's timeout are measured from different moments on different hosts, and
-  a change to the broker's timeout would bring the failure back.
 
 ## Requirements
 
@@ -270,39 +264,16 @@ scenarios of A1, A2, A7 and A10 (a task created, a reply and a cancel taken, eac
 R8's timeline and R23's decisions read, one request after another, without the outbox's task) also over a `PgStore`
 on Postgres in CI, as [store](store.md) I2:
 
-- **A1** R4 to R6: a valid template gives 201 and one transaction with the task, its message and its command; each
-  check of R5 gives 422.
-- **A2** R9 to R12: 202 or 409 for each task and job state; a reply that would make a job spec above 1 MiB gives 422,
-  and so do an approval text and a cancel reason above 64 KiB; 404 for an unknown task.
-- **A3** R13: the outbox's commands go out oldest first, each recorded after its confirm; a failed publish holds back
-  its task's later commands, not another task's, and is tried again first; what is left at start goes out.
-- **A4** R15 to R20: the binding comes before the `state` event, which carries `status_seq`; two streams of one task
-  each get every event; a slow stream is cut with `overflow` while the other gets everything; a client that
-  disconnects is noticed and the binding goes after the last stream; a restored connection sends `state` again; an
-  invalid event is dropped.
-- **A5** R3 and R14 with a stubbed management API; D20: two calls through a `ManagementClient` built without a
-  transport arrive on two connections.
+- **A1** `tests/test_factory_api.py`: R4 to R6, offline and on Postgres in CI.
+- **A2** `tests/test_factory_api.py`: R9 to R12, offline and on Postgres in CI.
+- **A3** `tests/test_factory_api.py`: R13, offline.
+- **A4** `tests/test_factory_api.py`: R15 to R20, offline.
+- **A5** `tests/test_factory_api.py`: R3, R14 and D20, offline.
 - **A6** Removed (GAM-294).
-- **A7** (M3) R4 to R6 per playbook: `job` with M2's template and its checks; `question` with a repo and a prompt, and
-  as the default; `FACTORY_DEFAULT_PLAYBOOK` honoured; a template's field with a playbook without `task_template`, an
-  unknown playbook and a prompt above 64 KiB each 422; R10's 409 for a task that isn't waiting, has a job queued or
-  running, or whose newest question names no job; R8's new fields and decisions; R23 with the inputs.
-- **A8** (M4) R4, R5, R7, R8 ([linear](linear.md) R40): a valid `linear_issue` stored, for `software-change` and for
-  `job`, where it stays out of the template; `GET /tasks` and `GET /tasks/{id}` give it, `null` without one; a 422 for
-  lower case, no number, the empty string and spaces, nothing written; `source` `linear` taken by tasks, replies,
-  approvals and cancels, their messages and commands carrying it.
-- **A9** (M5) R24: every route but `/health`, the event stream and FastAPI's own included, answers 401 without the
-  header, with another token, with a scheme other than `Bearer`, for an unknown task and for a body that doesn't
-  validate, and answers as before with the token; nothing is written or published on a 401; the start fails without
-  the variable and with a short one; no log line holds the token. [k8s](k8s.md) A6: the Deployment takes
-  `FACTORY_API_TOKEN` from the Secret `factory-env`. D17's header: each form D17 lets pass passes, and each form it
-  refuses gets 401; with two `Authorization` headers, the token first gives 200, the token second 401.
-- **A10** R25 (D19): for each of the four writes, a repeat with its `request_id` gets the same status and `id`, and
-  the store holds no second task or message and the outbox no second command, nor is it woken; a repeat after the
-  state changed (a reply once its task runs, an approval after a newer question, a cancel once its task is
-  cancelled) gets the first answer; a `request_id` that names another task's message, or another kind's, 422; without
-  one, a fresh ID, as before; a first request answered 4xx leaves nothing, and its repeat is judged anew; R12's 404
-  before the lookup, R5's and the 64 KiB checks after it, and the body not compared.
+- **A7** `tests/test_factory_api.py`: R4 to R6, R8, R10 and R23, offline and on Postgres in CI.
+- **A8** `tests/test_factory_api.py`: R4, R5, R7, R8 and [linear](linear.md) R40, offline.
+- **A9** `tests/test_factory_api.py`, `tests/test_factory_k8s.py`: R24, D16, D17 and [k8s](k8s.md) A6, offline.
+- **A10** `tests/test_factory_api.py`: R5, R12, R25 and D19, offline and on Postgres in CI.
 
 Integration runs with Haiku (M3's through `srt`, [orchestrator](orchestrator.md) I11 to I20):
 

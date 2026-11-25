@@ -48,8 +48,9 @@ that the `software-change` playbook's `shape` job writes ([playbooks.md](playboo
 6. **Open checks:** O1, O2, …: what isn't known yet, how to find out, and which requirements the answer can change.
    An answered check becomes a stub that points to the requirements, or the section of environment facts, holding the
    answer; what the probe found goes into the MR's description.
-7. **Acceptance:** A1, A2, … are offline tests that run in CI; I1, I2, … are integration runs, by hand or in a test
-   environment, each with what it must show. Their results go into the MR's description.
+7. **Acceptance:** A1, A2, … are offline tests that run in CI, each one line naming its test files, the requirements
+   and decisions they cover, and where they run; the tests hold the cases. I1, I2, … are integration runs, by hand or
+   in a test environment, each with what it must show. Their results go into the MR's description.
 8. **Stops:** when an implementing session stops and asks instead of deciding.
 
 A spec whose requirements rest on facts about an environment that a job can't look up (a cluster's configuration, a

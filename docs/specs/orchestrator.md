@@ -138,34 +138,29 @@ M3's decisions:
   for the cancels while implementing, Nov 18 2026).
 - **D30** A job's cost is its own cost, which the worker reads from Claude Code's stream ([worker](worker.md) R19,
   [contracts](contracts.md) D14): the `costUSD` of each model in each `result` event's `model_usage_since_last_result`,
-  summed over every `result` event of the run, since a run can have more than one (a background command that ends
-  after the turn starts another). Claude Code's `total_cost_usd`, for a resumed or forked session the session's running
-  total, stays on the job as `session_cost_usd` ([store](store.md) R7, D8) (Christian, Nov 15 2026; it reopens the rule
-  of Nov 4 2026, a total less a session's base, which migration 0003 applied to the jobs before it, [store](store.md)
-  D8). Why: I21 and the check of Nov 15 2026, 252 of x500's streams and the cases checked by hand, showed the stream's
-  figure to be the run's own cost, while the base needed a rule for every way a session is resumed,
-  forked or retried, and accepted five errors. One error is accepted: a run killed before its `result` event and then
+  summed over every `result` event of the run, since a run can have more than one (a background command that ends after
+  the turn starts another). Claude Code's `total_cost_usd`, for a resumed or forked session the session's running total,
+  stays on the job as `session_cost_usd` ([store](store.md) R7, D8) (Christian, Nov 15 2026; it reopens the rule of Nov
+  4 2026, a total less a session's base, which migration 0003 applied to the jobs before it, [store](store.md) D8). Why:
+  252 of x500's streams showed the stream's figure to be the run's own cost, while the base needed a rule for every way
+  a session is resumed, forked or retried. One error is accepted: a run killed before its `result` event and then
   resumed has its spend uncounted.
-- **D31** The router's input holds the task's text once (Christian, Nov 4 2026): one task's largest input, 91,322
-  characters against the cap of 100,000, held a 13,738-character prompt whole beside the 18,072-character spec built
-  from it. The task's first message of kind
-  `prompt`, when its text is longer than 2,000 characters, shows its first 2,000 characters as `text`, and a field of
-  its own, `cut`, says so, with the text's full length, and that the task's spec holds the task: `the first 2,000 of
-  13,738 characters; the task's spec (task.spec) holds the task`. The note is not appended to `text`, so R31's
-  500-character step cuts only the text and the note survives. A prompt of 2,000 characters or fewer is unchanged and
-  has no `cut`; every other message, Christian's replies included, stays whole. Until a `spec_field` sets a spec, the
-  spec is that prompt ([playbooks](playbooks.md) D5), so an uncut input holds the prompt twice verbatim; once shape has
-  written the spec from it, the spec holds the task. The cap and R31's cutting steps and their order
-  stay, and so does the frame (`router/prompt.md`). The cut is the router's input's only: a job's rendering context
-  still gets every message whole ([playbooks](playbooks.md) R7). The cut is idempotent (a message that has `cut` is
-  left as it is), and `srt replay` applies it to a stored input before R31's cap, so a decision stored before this cut
-  shows it too ([clients](clients.md) R12).
+- **D31** The router's input holds the task's text once (Christian, Nov 4 2026): one task's input of 91,322 characters,
+  against the cap of 100,000, held a 13,738-character prompt whole beside the spec built from it. The task's first
+  message of kind `prompt`, when its text is longer than 2,000 characters, shows its first 2,000 characters as `text`,
+  and a field of its own, `cut`, says so, with the text's full length, and that the task's spec holds the task: `the
+  first 2,000 of 13,738 characters; the task's spec (task.spec) holds the task`. The note is not appended to `text`, so
+  R31's 500-character step cuts only the text and the note survives. A prompt of 2,000 characters or fewer is unchanged
+  and has no `cut`; every other message, Christian's replies included, stays whole. The cap and R31's cutting steps and
+  their order stay, and so does the frame (`router/prompt.md`). The cut is the router's input's only: a job's rendering
+  context still gets every message whole ([playbooks](playbooks.md) R7). The cut is idempotent (a message that has `cut`
+  is left as it is), and `srt replay` applies it to a stored input before R31's cap, so a decision stored before this
+  cut shows it too ([clients](clients.md) R12).
 - **D32** A playbook's limits count per stint (Christian, Nov 13 2026, GAM-264). Until then they counted over a task's
   whole life, so a task that reached one could run no more, neither after it ended nor at the limit's question.
   The limits stand in for Christian's checkpoint, so a stint starts only from his own message (R8, R41):
-  - every reply R8 takes, to a task that is `done`, `failed` or `waiting`, whatever question it answers (since Nov 25
-    2026, [playbooks](playbooks.md) D57; until then only a reply to a task that ended, or to a question the router
-    had asked at a limit and flagged so); the first stint starts with the task. An approval or a rejection (R9) and a
+  - every reply R8 takes, to a task that is `done`, `failed` or `waiting`, whatever question it answers
+    ([playbooks](playbooks.md) D57); the first stint starts with the task. An approval or a rejection (R9) and a
     message R8 refuses start none, and the limits bound what runs between two of Christian's messages;
   - every limit counts per stint: the jobs per template, the jobs in all, and the cost, the router's calls included.
     There is no ceiling on the whole task, and the code names no playbook (DESIGN.md principle 7), so a reply to an
@@ -181,15 +176,14 @@ M3's decisions:
   The word is "stint", not "round": a round is software-change's review round, a review and its fix (Christian, Nov
   13 2026).
 - **D33** The newest job's result, which the router sees whole (D14), comes with its template's `router_fields` first,
-  in the template's order and only those the result holds, then its other fields in their order (Christian, Nov 20
-  2026, GAM-315). Why: `jsonb` keeps no key order, so a plan's result came as `steps`, `summary`, `questions`, and
-  with `questions` behind a 14,081-character summary the router overlooked them in 15 of 16 replays on Claude Code
-  2.1.316 and 2.1.329, and in none of 16 with `questions` first (Nov 20 2026). Only the order changes, never a value: a
-  result that isn't an object, and one of a template without `router_fields` or that the playbook doesn't hold, stays
-  as it is, and the older jobs keep only their `router_fields` (D14). R31's cutting steps keep the order, so the newest
-  result cut as JSON starts with those fields. A stored input comes back in the database's key order too, so `srt
-  replay` puts the newest result's `router_fields` first again, in the order of the playbook it replays with
-  ([clients](clients.md) R12); the ordering is idempotent.
+  in the template's order and only those the result holds, then its other fields in their order (Christian, Nov 20 2026,
+  GAM-315). Why: `jsonb` keeps no key order, and with `questions` behind a long `summary` the router overlooked them in
+  15 of 16 replays on Claude Code 2.1.316 and 2.1.329, and in none of 16 with `questions` first. Only the order changes,
+  never a value: a result that isn't an object, and one of a template without `router_fields` or that the playbook
+  doesn't hold, stays as it is, and the older jobs keep only their `router_fields` (D14). R31's cutting steps keep the
+  order, so the newest result cut as JSON starts with those fields. A stored input comes back in the database's key
+  order too, so `srt replay` puts the newest result's `router_fields` first again, in the order of the playbook it
+  replays with ([clients](clients.md) R12); the ordering is idempotent.
 
 ## Requirements
 
@@ -547,90 +541,30 @@ All answered.
 
 ## Acceptance
 
-Offline, in CI, with an in-memory store and the fake broker (`tests/factory_fakes.py`). A1 to A6 are M2's; M3 changes
-those of the requirements it changes (R7 to R10, R12, R15, R16, R19), which then show M3's behaviour:
+Offline, in CI, with an in-memory store and the fake broker (`tests/factory_fakes.py`):
 
-- **A1** Each command of R7 to R10 for each task state: the rows, the job published, the events, the effect in
-  `received`.
-- **A2** Each result message of R11 to R18 for each job state: a duplicate `started` (R13), a heartbeat after the end, a
-  late `finished` of a lost job that is the newest and one that isn't (D5), a repeat by ID (R4) that changes nothing; a
-  refused reply or `task_created` marks its message, a refused cancel is only in `received` (R6a); a job started twice:
-  R13's question for a running task, the first run's end recorded only, the second run's final message `after_end`
-  with its cost unrecorded, and a reply then taken (R13, R15, R17); a second `started` of a job of a `done` task leaving
-  it done (D32); a resume that failed with `session_restore` is
-  passed over (R8). A job's own cost (R18, D30): a final message's `own_cost_usd` the job's cost and added to
-  the task's, its `cost_usd` the job's `session_cost_usd`, a `finished` and a `failed` alike; a final message without
-  `own_cost_usd` recording no cost; the task's cost the sum of its jobs' own costs and its router calls'.
-- **A3** The sweep: a lease that runs out gives `lost` and a failed task; heartbeats in time keep the job running; the
-  unpublished jobs go out at start and in the sweep; an unconfirmed publish stays unpublished; the fresh lease at start
-  (R1) and after a broker or database outage, with no sweep meanwhile and the sweep back without any message arriving
-  (R19a).
-- **A4** R2: a unit's events are published in `seq` order before the next unit starts, and the acknowledgement follows
-  the commit; an invalid message is dead-lettered; a lost database connection requeues, a data error dead-letters (D9).
-- **A5** The rendering: the `ClaudeJob` of R7 and of R8 validates and carries the template's fields; a resume names the
-  latest job that reported a session, after a `finished` and after a `failed` with a session ID; with none (a setup
-  failure, a lost job), the session is `new`.
-- **A6** R8a, in the worker's tests: a restore that fails with a storage error other than a missing transcript fails
-  the job with `setup`; a missing transcript with `session_restore`.
+- **A1** `tests/test_factory_orchestrator.py`: R6a and R7 to R10, offline.
+- **A2** `tests/test_factory_orchestrator.py`: R4, R6a, R8, R11 to R18, D5, D30 and D32, offline.
+- **A3** `tests/test_factory_orchestrator.py`: R1 and R19 to R21a, offline.
+- **A4** `tests/test_factory_orchestrator.py`: R2, R3, R5 and D9, offline.
+- **A5** `tests/test_factory_orchestrator.py`: R7 and R8, offline.
+- **A6** `tests/test_factory_worker_job.py`: R8a, offline.
 
 M3's, with the router's call stubbed (a stub `claude` that records its command line, environment and stdin and
 returns a decision a test sets, as the worker's tests stub Claude Code):
 
-- **A7** R30 to R35: each action applied (the rows, the events, the published job, the phase); each guard of R33
-  refusing in its case; the second call's input with the first verdict; a second broken decision putting the task into
-  waiting with both verdicts; a failed call (a timeout, an exit code, no `structured_output`) counted as broken; each
-  call recorded (R26) and its cost added to the task's (R18); the question with the job's `user_field` (R34).
-- **A8** The triggers: R8 (the message taken, the task `running`, the decision due), R9 (an approval or a
-  rejection to a waiting task whose newest question names a job; refused otherwise, one that names none included), R15
-  and R16 for the newest job only, a lost job's late result (R15), R19's loss without a retry; a decision due left by a
-  crash taken up at start and in the sweep (R38), and not taken for a task an R13 or a cancel changed in between; a
-  reply during a decision refused; an error in a decision (its playbook gone) putting the task into waiting; the task's
-  spec following a `spec_field` (R15); the router's cost in the task's (R18).
-- **A9** The approval guard (R9, R33.2, R33.4, R34), on `test-flow` (`confirm` needs an approved `count`): an approval
-  records the job its question named; a rejected count is counted again and its rejection keeps `confirm` refused; a
-  "yes" or a "no" to a question that named no job is refused, also while an older question that named one is in the
-  history; a refused approval, an approval of an earlier count, and a failed or lost newest count count for nothing; an
-  `ask_user` whose `approve_job` isn't the newest job of an approved template, or hasn't finished, is refused; R34's
-  last line names the job; R35's question names the job the second `approval:` verdict lacked, and nothing for a first
-  one only; no job of `after`: refused. On software-change: an approval of the plan starts implement, which resumes the
-  plan's session; a reply's decision and a rejection's start a plan that resumes the newest plan's session
-  ([playbooks](playbooks.md) R9, D18); a reply that only asks a question ([playbooks](playbooks.md) R18, D26), through
-  the guards as they are: while the task waits on the plan's approval, the reply's `ask_user` naming the same plan as
-  `approve_job` passes guard 2, its question message names the plan, and `/approve` then starts implement; the same with
-  an `ask` job forking the plan in between.
-- **A10** R29: `fresh` and `resume` retries' specs and rows; attempt 2 lost goes to the router; a message of attempt 1
-  after the retry is `stale_attempt`; `retry: none` goes to the router.
-- **A11** R10 and R12: the cancel's `TaskStatus`; a `started` of a cancelled task's job repeats it with the next `seq`;
-  a `failed` with the reason `cancelled` changes nothing more.
-- **A12** R36 and R37: `GAM-12`, `gam-12-fix`, `fix_gam-12` and `gam-12_fix` in each of `mr_fields` refused, `UTF-8`,
-  `SHA-256` and `XGAM-12` not; a job's budget the smaller value; R31's cap, its shrinking order, and an input that can't
-  be shrunk enough as a failed call; R35's second input near the cap, shrunk by R31's steps as a whole. D31: a long
-  first prompt cut to 2,000 characters with its `cut`, the spec and the replies whole; a prompt of 2,000 or fewer
-  unchanged, without `cut`; the cut idempotent; R31's 500-character step keeps `cut`; an input with a 13,738-character
-  prompt and an 18,072-character spec about 11,700 characters shorter. D33: the newest result's `router_fields` first,
-  in the template's order, those present only, the others after in their order; a result of a template without
-  `router_fields`, a null result and a job of a template the playbook doesn't hold unchanged; the cut JSON starting
-  with the `router_fields`.
-- **A13** R32's command line and environment, exactly (`HOME` a temporary directory holding only `.claude.json`), and
-  its timeout; the lease extension by a decision's hold (R30); R32's output as one object and as an array; R40: only
-  `CLAUDE_CODE_OAUTH_TOKEN` read, never logged; R7 and D29: a cancel stored before `task_created` is taken stays out
-  of the first job's prompt; R7 to R9 of [playbooks](playbooks.md) for the first job of each of M3's playbooks; R23's
-  workload: [k8s](k8s.md) A2 (`tini --`, the env file read-only at the path `FACTORY_ENV_FILE` names).
-- **A14** (D32) R41, R8, R9, R35: a reply to a `done` task and to a `failed` one, at all 20 jobs and $10 of
-  `question`, starts a stint in R8's unit (its start the message's `taken_at`, after every earlier job, its base the
-  task's cost then), the router's `start_job` passes guard 3, its input's `left` is whole beside `stint_cost_usd` 0
-  and the total `cost_usd`, and the total goes on rising after it; a reply to a `waiting` task at `question`'s $10
-  starts a stint the same way, whatever question it answers, the router's own or R35's after guard 3 refused both of
-  the router's starts, and the start the cost limit refused passes; an approval, a rejection and a refused message
-  start none; a job's budget after a new stint is what is left of the stint's. In the
-  router's tests, at software-change's limits (review 5 of 5, 40 jobs, $100): guard 3 refuses in the first stint and
-  passes once a stint started after those jobs, `left` whole and the history whole; a base of $100 with the task at
-  $100.5 gives $0.5 spent to guard 3, `left` and the budget at $99.5, and the input's `cost_usd` 100.5 beside
-  `stint_cost_usd` 0.5; a job created at the stint's start is the stint's.
-- **A15** R42, with the file's path under the test's directory: a start that fails (a playbook that fails its checks, a
-  missing token) writes no file; a start that runs (the in-memory store, a broker connection that answers) has no file
-  when the consumers start and has it when the decisions due are taken
-  (`test_the_ready_file_once_the_consumers_run`).
+- **A7** `tests/test_factory_orchestrator.py`, `tests/test_factory_router.py`: R18, R26 and R30 to R35, offline.
+- **A8** `tests/test_factory_orchestrator.py`: R8, R9, R13, R15, R16, R18, R19 and R38, offline.
+- **A9** `tests/test_factory_orchestrator.py`, `tests/test_factory_router.py`: R9, R33 to R35 and
+  [playbooks](playbooks.md) R9, R13, R18, D18 and D26, offline.
+- **A10** `tests/test_factory_orchestrator.py`: R29, offline.
+- **A11** `tests/test_factory_orchestrator.py`: R10 and R12, offline.
+- **A12** `tests/test_factory_router.py`, `tests/test_factory_orchestrator.py`, `tests/test_factory_playbooks.py`: R31,
+  R35 to R37, D31 and D33, offline.
+- **A13** `tests/test_factory_router.py`, `tests/test_factory_orchestrator.py`, `tests/test_factory_k8s.py`: R7, R23,
+  R30, R32, R40, D29, [playbooks](playbooks.md) R7 to R9 and [k8s](k8s.md) A2, offline.
+- **A14** `tests/test_factory_orchestrator.py`, `tests/test_factory_router.py`: R8, R9, R35, R41 and D32, offline.
+- **A15** `tests/test_factory_orchestrator.py`: R42, offline.
 
 Integration runs with Haiku, with `srt` ([clients](clients.md)):
 
