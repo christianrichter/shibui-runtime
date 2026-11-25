@@ -138,11 +138,11 @@ def test_empty_lists_add_no_options() -> None:
 def test_context_repos_go_into_the_flag_settings() -> None:
     """A1, R14, R33, D30: two context repos, with and without effort."""
     sid = uuid4()
-    dirs = [Path('/home/richter/work/shibui/gamble2sql'), Path('/home/richter/work/shibui/runtime')]
+    dirs = [Path('/home/factory/work/gamble2sql'), Path('/home/factory/work/runtime')]
     permissions = (
-        '"permissions": {"additionalDirectories": ["/home/richter/work/shibui/gamble2sql", '
-        '"/home/richter/work/shibui/runtime"], "deny": ["Edit(//home/richter/work/shibui/gamble2sql/**)", '
-        '"Edit(//home/richter/work/shibui/runtime/**)"]}'
+        '"permissions": {"additionalDirectories": ["/home/factory/work/gamble2sql", '
+        '"/home/factory/work/runtime"], "deny": ["Edit(//home/factory/work/gamble2sql/**)", '
+        '"Edit(//home/factory/work/runtime/**)"]}'
     )
     job = make_job(session={'mode': 'new', 'session_id': str(sid)})
     assert flag_settings(job, dirs) == '{"disableAllHooks": true, ' + permissions + '}'

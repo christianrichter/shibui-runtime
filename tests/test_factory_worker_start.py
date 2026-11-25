@@ -160,7 +160,7 @@ def test_claude_env_drops_the_workers_credentials() -> None:
         'AWS_SECRET_ACCESS_KEY': 'b',
         'AWS_REGION': 'eu-central-1',
         'FACTORY_HEARTBEAT_S': '60',
-        'HOME': '/home/richter',
+        'HOME': '/home/factory',
         'PATH': '/usr/bin',
     }
     result = claude_env(config(), env)
@@ -168,7 +168,7 @@ def test_claude_env_drops_the_workers_credentials() -> None:
         'GITHUB_TOKEN': 'gh-secret',
         'GITLAB_TOKEN': 'gl-secret',
         'CLAUDE_CODE_OAUTH_TOKEN': 'oauth-secret',
-        'HOME': '/home/richter',
+        'HOME': '/home/factory',
         'PATH': '/usr/bin',
         'CLAUDE_CODE_DISABLE_AUTO_MEMORY': '1',
         'DISABLE_AUTOUPDATER': '1',
@@ -189,13 +189,13 @@ async def test_claude_version() -> None:
 
 
 def test_the_image_holds_the_playbooks_and_the_workspace_file() -> None:
-    """R23, R31, D27, D35; playbooks D47: the factory's file is the one home of the rules about a job's environment that
-    hold for every job of the factory, and names no person; the image copies conf/ beside it, whose rules
+    """R23, R31, D27, D29, D35; playbooks D47: the factory's file is the one home of the rules about a job's environment
+    that hold for every job of the factory, and names no person; the image copies conf/ beside it, whose rules
     tests/test_factory_conf.py checks, with the check that this file names no repo of conf/repos.toml."""
     dockerfile = (ROOT / 'Dockerfile').read_text()
-    assert f'COPY --chown=richter:richter playbooks {PLAYBOOKS_DIR}\n' in dockerfile
-    assert f'COPY --chown=richter:richter docker/workspace.md {WORKSPACE_FILE}\n' in dockerfile
-    assert 'COPY --chown=richter:richter conf /home/richter/factory/conf\n' in dockerfile
+    assert f'COPY --chown=factory:factory playbooks {PLAYBOOKS_DIR}\n' in dockerfile
+    assert f'COPY --chown=factory:factory docker/workspace.md {WORKSPACE_FILE}\n' in dockerfile
+    assert 'COPY --chown=factory:factory conf /opt/factory/conf\n' in dockerfile
     assert 'mcp-servers.json' not in dockerfile  # the catalog is conf's (D15, D31)
     allowed = (ROOT / '.dockerignore').read_text().splitlines()
     assert '!playbooks' in allowed
@@ -240,6 +240,14 @@ def test_the_image_holds_the_playbooks_and_the_workspace_file() -> None:
         assert flat.count(sentence) == 1, sentence
 
 
+def test_the_image_puts_claude_codes_config_in_its_users_home() -> None:
+    """R23, D16; orchestrator R32."""
+    dockerfile = (ROOT / 'Dockerfile').read_text()
+    assert '\nUSER factory\n' in dockerfile
+    assert 'COPY --chown=factory:factory docker/settings.json /home/factory/.claude/settings.json\n' in dockerfile
+    assert 'COPY --chown=factory:factory docker/claude.json /home/factory/.claude.json\n' in dockerfile
+
+
 def test_the_image_installs_no_plugin() -> None:
     """A13, R23, D26."""
     dockerfile = (ROOT / 'Dockerfile').read_text()
@@ -253,7 +261,7 @@ def test_the_image_installs_the_locked_dependencies() -> None:
     """A13, R23, D28: the dependencies at uv.lock's versions, exported with their hashes, then the package without its
     own; no install from pyproject.toml alone, and no uv cache in the layer."""
     dockerfile = (ROOT / 'Dockerfile').read_text().replace('\\\n', ' ')
-    assert 'COPY --chown=richter:richter pyproject.toml README.md uv.lock /tmp/runtime-pkg/\n' in dockerfile
+    assert 'COPY --chown=factory:factory pyproject.toml README.md uv.lock /tmp/runtime-pkg/\n' in dockerfile
     calls = [call.strip() for call in re.findall(r'\buv (?:export|pip install)\b[^&\n]*', dockerfile)]
     [export] = [call.split() for call in calls if call.startswith('uv export')]
     for flag in ('--frozen', '--no-dev', '--no-emit-project'):

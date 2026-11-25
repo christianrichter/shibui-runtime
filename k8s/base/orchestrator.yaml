@@ -1,6 +1,6 @@
 # The orchestrator (k8s R3; orchestrator R23, R40): a StatefulSet of one, `Parallel` (D23), so that a replacement
 # starts only once the old pod is gone; `tini --` first (D18). Its `.env.docker` is the Secret factory-env-docker-file,
-# mounted at the host path FACTORY_ENV_FILE names; a changed Secret takes effect at its restart (R9). The passwords come
+# mounted at the path FACTORY_ENV_FILE names; a changed Secret takes effect at its restart (R9). The passwords come
 # from factory-env by key, before the URLs (R10). Ready once /tmp/ready exists, which it writes when its start has
 # succeeded (D29; orchestrator R42); no liveness or startup probe.
 apiVersion: apps/v1
@@ -49,7 +49,7 @@ spec:
             - name: AMQP_URL
               value: amqp://admin:$(FACTORY_RABBITMQ_PASSWORD)@rabbitmq/
             - name: FACTORY_ENV_FILE
-              value: /home/richter/work/shibui/runtime/.env.docker
+              value: /opt/factory/env/.env.docker
             - name: FACTORY_LINEAR_KEYS
               value: GAM
           readinessProbe:
@@ -63,7 +63,7 @@ spec:
               memory: 1Gi
           volumeMounts:
             - name: env-docker
-              mountPath: /home/richter/work/shibui/runtime/.env.docker
+              mountPath: /opt/factory/env/.env.docker
               subPath: .env.docker
               readOnly: true
       volumes:

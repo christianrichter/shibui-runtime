@@ -13,13 +13,13 @@ from typing import TYPE_CHECKING
 from typing import Literal
 from urllib.parse import urlsplit
 
-# The host's layout (D7): a session started here can be pulled to the host and opened with `claude -r`.
-WORK_ROOT = Path('/home/richter/work/shibui')
+# The factory's own root for a job's repos, not the host's (D7).
+WORK_ROOT = Path('/home/factory/work')
 
 # The workspace's files (D29, R14, R31): repos.toml, the MCP catalog and the workspace's rules, which the image copies
 # here from runtime's conf/. FACTORY_CONF_DIR exists for the tests' fixture alone (tests/__init__.py): the image, k8s
 # and the env files don't set it.
-CONF_DIR = Path(os.environ.get('FACTORY_CONF_DIR', '/home/richter/factory/conf'))
+CONF_DIR = Path(os.environ.get('FACTORY_CONF_DIR', '/opt/factory/conf'))
 
 
 def load_repos(text: str) -> tuple[dict[str, str], dict[str, tuple[str, ...]], dict[str, tuple[str, ...]]]:

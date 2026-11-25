@@ -37,7 +37,8 @@ WRITTEN = WORKSPACE_TEXT.rstrip() + '\n' + WORKSPACE_RULES_TEXT.rstrip() + '\n'
 
 async def test_the_workspace_file_is_written_above_the_repo(tmp_path: Path) -> None:
     """A11, R31, D35: every job's file, the image's file and the workspace's rules alone for alpha (no context repos, no
-    MCP servers); A9, R9, D9: the job's repo is the only clone, a full one from the map's URL at the host's path."""
+    MCP servers); A9, R9, D9: the job's repo is the only clone, a full one from the map's URL at its path under the
+    work root."""
     spec = job_spec()
     code, _, s3, runner = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED

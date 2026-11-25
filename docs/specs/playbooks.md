@@ -711,7 +711,7 @@ The orchestrator's code knows none of them. A later playbook in this format, `bl
 
 - **R1** A playbook is the folder `playbooks/<name>/` (`<name>` as contracts' pool names: lower case, digits, `-`)
   with a `playbook.md` and, per template, `<template>.md` and `<template>.schema.json`. The image holds them at
-  `/home/richter/factory/playbooks/` ([worker](worker.md) R23); the orchestrator and the API read the directory
+  `/opt/factory/playbooks/` ([worker](worker.md) R23); the orchestrator and the API read the directory
   `FACTORY_PLAYBOOKS_DIR` (default that path), and `srt replay` the one its `--playbooks` names (default the checkout's
   `playbooks/`). The playbook a task gets when it names none is the API's setting `FACTORY_DEFAULT_PLAYBOOK`, default
   `question` ([api](api.md) R4).

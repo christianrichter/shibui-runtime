@@ -33,7 +33,7 @@ from shibui_runtime.factory import contracts as c
 
 # R1: the image's copy; the orchestrator and the API read FACTORY_PLAYBOOKS_DIR, default this path (`srt replay`
 # takes --playbooks)
-PLAYBOOKS_DIR = Path('/home/richter/factory/playbooks')
+PLAYBOOKS_DIR = Path('/opt/factory/playbooks')
 DEFAULT_PLAYBOOK = 'question'  # R1: FACTORY_DEFAULT_PLAYBOOK's default, the API's setting (api R4)
 
 _NAME = re.compile(r'^[a-z0-9][a-z0-9-]*$')  # R1: as the contracts' pool names

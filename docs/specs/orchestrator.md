@@ -94,7 +94,7 @@ M3's decisions:
   `resume` ([playbooks](playbooks.md) D4); a lost job that isn't retried goes to the router (DESIGN.md "Acknowledgements
   and leases") (proposed with this spec; Christian, Nov 3 2026).
 - **D19** The orchestrator runs Claude Code for the router, so it needs `CLAUDE_CODE_OAUTH_TOKEN`: it gets
-  `.env.docker` mounted read-only at its host path (on k8s the Secret `factory-env-docker-file`, [k8s](k8s.md) R9),
+  `.env.docker` mounted read-only at its mount path (on k8s the Secret `factory-env-docker-file`, [k8s](k8s.md) R9),
   reads that one only, and runs after `tini --`, since as PID 1 it ignored SIGTERM ([k8s](k8s.md) D18). This changes
   [api](api.md) D9 for the orchestrator (proposed with this spec; Christian, Nov 3 2026; `GITHUB_TOKEN` dropped with
   D20, Nov 18 2026).
@@ -346,7 +346,7 @@ M3's decisions:
   shibui_runtime.factory.orchestrator`, `DATABASE_URL` and `AMQP_URL`, with no ports. With D19, which changes
   [api](api.md) D9 for the orchestrator: `tini --` first ([k8s](k8s.md) D18); the Secret `factory-env-docker-file`,
   which holds the whole merged `.env.docker` ([k8s](k8s.md) R9), mounted read-only at
-  `/home/richter/work/shibui/runtime/.env.docker`, which `FACTORY_ENV_FILE` names; the orchestrator reads only
+  `/opt/factory/env/.env.docker`, which `FACTORY_ENV_FILE` names; the orchestrator reads only
   `CLAUDE_CODE_OAUTH_TOKEN` from it (R40), and none of `.env.docker`'s other variables is in its environment;
   `FACTORY_LINEAR_KEYS=GAM`. `DATABASE_URL` carries Postgres's password ([store](store.md) R23). k8s restarts it when
   it exits.

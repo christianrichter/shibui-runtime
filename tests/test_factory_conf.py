@@ -1,4 +1,4 @@
-"""runtime's own conf/, the workspace's files the image copies to /home/richter/factory/conf/ (worker D29 to D31, D35,
+"""runtime's own conf/, the workspace's files the image copies to /opt/factory/conf/ (worker D29 to D31, D35,
 R23, R31): read by its path from the repo root, never through FACTORY_CONF_DIR, which points the other tests at the
 fixture workspace (tests/__init__.py). With conf/ gone, these tests fail and the factory's own tests still pass."""
 

@@ -106,10 +106,9 @@ The wrapper around `claude -p`: one job per container, then it exits.
 
 1. Takes one message from `jobs`, publishes `started` to `results`, and acknowledges the job message once RabbitMQ has
    confirmed `started` ("Acknowledgements and leases").
-2. Makes a full clone of the target repo at the job's ref, at `/home/richter/work/shibui/<repo>`, the host's path, so
-   that a session can be pulled to the host and opened there with `claude -r`. Its `make init` installs its
-   dependencies from PyPI ([worker](specs/worker.md) D28). Beside it, the repo's context repos (`conf/repos.toml`), at
-   master and read-only: Claude Code reads them through its settings' `additionalDirectories`, edits there are
+2. Makes a full clone of the target repo at the job's ref, at `/home/factory/work/<repo>`. Its `make init` installs
+   its dependencies from PyPI ([worker](specs/worker.md) D28). Beside it, the repo's context repos (`conf/repos.toml`),
+   at master and read-only: Claude Code reads them through its settings' `additionalDirectories`, edits there are
    denied, and they have no push URL ([worker](specs/worker.md) D30, R33).
 3. For a resumed job, downloads the session from S3 to `~/.claude/projects/<encoded cwd>/<session id>.jsonl`.
 4. For a task with files attached, downloads them from S3 to `local_state/inputs/` and lists them in

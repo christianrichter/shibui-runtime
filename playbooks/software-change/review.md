@@ -66,7 +66,7 @@ through every step below; don't end your turn before step 7.
 3. Take its findings from the skill's result, and set `extraction` to `text`. When the result lists none and says only
    that the skill completed, find them with the Grep tool (not Bash): the pattern
    `"type":"tool_use","id":"[^"]+","name":"(StructuredOutput|ReportFindings)"`, the path
-   `/home/richter/.claude/projects/{{ job.project_dir }}`, the files `*/subagents/*.jsonl`, output mode content; the
+   `/home/factory/.claude/projects/{{ job.project_dir }}`, the files `*/subagents/*.jsonl`, output mode content; the
    input of the last such call holds them, and `extraction` is `transcript`. When the skill's result says it found
    nothing, or either source gives an empty list, `extraction` is `clean`. When neither source yields findings and the
    result doesn't say it found nothing, `extraction` is `lost`: say so, and return no findings.
