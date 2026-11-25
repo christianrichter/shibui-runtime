@@ -19,7 +19,7 @@ from shibui_runtime.factory.store import TaskRow
 T0 = datetime(2026, 11, 2, 9, 0, tzinfo=UTC)
 
 TEMPLATE: dict[str, Any] = {
-    'repo': 'runtime',
+    'repo': 'alpha',
     'ref': 'master',
     'prompt': 'Read note.txt and report the code word.',
     'result_schema': {'type': 'object', 'properties': {'answer': {'type': 'string'}}, 'required': ['answer']},
@@ -48,7 +48,7 @@ class Clock:
 def task_row(at: datetime = T0, **fields: Any) -> TaskRow:
     values: dict[str, Any] = {
         'id': uuid4(),
-        'repo': 'runtime',
+        'repo': 'alpha',
         'ref': 'master',
         'playbook': 'job',
         'template': TEMPLATE,

@@ -345,7 +345,7 @@ async def test_the_rendered_job_carries_the_templates_fields(world: World) -> No
     spec = world.publisher.jobs[-1]
     assert c.ClaudeJob.model_validate(spec.model_dump(mode='json')) == spec
     assert (spec.repo, spec.ref, spec.model, spec.effort, spec.pool) == (
-        'runtime',
+        'alpha',
         'master',
         'haiku',
         'medium',

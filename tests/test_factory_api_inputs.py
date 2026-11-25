@@ -28,7 +28,7 @@ from tests.test_factory_api import Api
 from tests.test_factory_api import FakeApiBroker
 
 MiB = 1024 * 1024
-QUESTION = {'playbook': 'question', 'repo': 'runtime', 'prompt': 'What does the PNG show?'}
+QUESTION = {'playbook': 'question', 'repo': 'alpha', 'prompt': 'What does the PNG show?'}
 
 
 @pytest.fixture

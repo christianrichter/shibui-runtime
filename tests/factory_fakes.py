@@ -1,6 +1,6 @@
 """Stand-ins for RabbitMQ, S3, git and `claude` in the factory worker's tests (worker A1 to A18): no network. Also the
-helpers the worker's test modules share: one worker run (`run`), real git in a temporary repo, repos.toml read apart
-from the loader."""
+helpers the worker's test modules share: one worker run (`run`), real git in a temporary repo, the fixture workspace's
+repos.toml read apart from the loader."""
 
 from __future__ import annotations
 
@@ -50,6 +50,9 @@ RESULT_SCHEMA = {
 FIXTURES = Path(__file__).parent / 'fixtures' / 'factory'
 # the image's file, in the tests; its trailing blank line is the worker's to strip (R31)
 WORKSPACE_TEXT = "# The factory's workspace\n\nA fresh clone, in a container.\n\n"
+# the workspace's rules, the fixture workspace's file, which follows the image's (worker R31, D35); its trailing blank
+# line is the worker's to strip too
+WORKSPACE_RULES_TEXT = (FIXTURES / 'conf' / 'workspace.md').read_text()
 # long enough that a cut through it leaves a recognisable part (R19's redaction before the cut)
 LONG_TOKEN = 'glpat-ABCDEFGHIJKLMNOP'  # noqa: S105 (a fake)
 NO_SECRETS = Redactor(())  # for the calls whose test isn't about the redaction
@@ -76,7 +79,7 @@ def job_spec(**overrides: Any) -> dict[str, Any]:
         'job_id': str(uuid4()),
         'task_id': str(uuid4()),
         'attempt': 1,
-        'repo': 'runtime',
+        'repo': 'alpha',
         'ref': 'master',
         'session': {'mode': 'new', 'session_id': str(uuid4())},
         'prompt': 'Read note.txt and report the code word.',
@@ -456,7 +459,9 @@ def result_event(session_id: object, subtype: str = 'success', **fields: Any) ->
     return event
 
 
-def paths(tmp_path: Path, catalog: Mapping[str, Any] | None = None, workspace: bool = True) -> Paths:
+def paths(
+    tmp_path: Path, catalog: Mapping[str, Any] | None = None, workspace: bool = True, workspace_rules: bool = True
+) -> Paths:
     catalog_path = tmp_path / 'mcp-servers.json'
     catalog_path.write_text(json.dumps({'mcpServers': dict(catalog or {})}))
     scratch = tmp_path / 'scratch'
@@ -464,16 +469,21 @@ def paths(tmp_path: Path, catalog: Mapping[str, Any] | None = None, workspace: b
     workspace_file = tmp_path / 'workspace.md'
     if workspace:  # False: the image's file is missing (worker R31)
         workspace_file.write_text(WORKSPACE_TEXT)
+    rules = tmp_path / 'conf' / 'workspace.md'
+    if workspace_rules:  # False: conf's file is missing (worker R31)
+        rules.parent.mkdir(exist_ok=True)
+        rules.write_text(WORKSPACE_RULES_TEXT)
     return Paths(
         work_root=tmp_path / 'work' / 'shibui',
         claude_home=tmp_path / 'home' / '.claude',
         mcp_catalog=catalog_path,
         scratch=scratch,
         workspace_file=workspace_file,
+        workspace_rules=rules,
     )
 
 
-def project_dir(p: Paths, repo: str = 'runtime') -> Path:
+def project_dir(p: Paths, repo: str = 'alpha') -> Path:
     return p.claude_home / 'projects' / c.project_dir_name(str(p.work_root / repo))
 
 
@@ -497,6 +507,7 @@ async def run(
     runner: FakeRunner | None = None,
     catalog: dict[str, Any] | None = None,
     workspace: bool = True,
+    workspace_rules: bool = True,
     write_transcript: bool = True,
     cfg: Any = None,
     **scenario: Any,
@@ -509,7 +520,7 @@ async def run(
         broker.bodies.append(body)
     s3 = s3 or FakeS3()
     runner = runner or FakeRunner()
-    p = paths(tmp_path, catalog, workspace)
+    p = paths(tmp_path, catalog, workspace, workspace_rules)
     if write_transcript and isinstance(spec, dict):
         session = spec['session']
         own = session.get('session_id') or session.get('source_session_id')
@@ -539,9 +550,9 @@ def final(broker: FakeBroker) -> Any:
     return finals[0]
 
 
-# --- real git, and repos.toml ---
+# --- real git, and the fixture's repos.toml ---
 
-REPOS_TOML = Path(__file__).resolve().parents[1] / 'src' / 'shibui_runtime' / 'factory' / 'repos.toml'
+REPOS_TOML = FIXTURES / 'conf' / 'repos.toml'  # the fixture workspace's (tests/__init__.py, worker D29)
 TOKENS = {'GITHUB_TOKEN': 'gh-token-1', 'GITLAB_TOKEN': 'gl-token-2'}  # fakes
 
 GIT_ENV = {
@@ -557,7 +568,7 @@ GIT_ENV = {
 
 
 def repo_tables() -> dict[str, dict[str, Any]]:
-    """The source tree's repos.toml, read apart from the loader: its tables by repo name, in the file's order."""
+    """The fixture workspace's repos.toml, read apart from the loader: its tables by repo name, in the file's order."""
     return tomllib.loads(REPOS_TOML.read_text())['repos']
 
 

@@ -47,7 +47,6 @@ from tests.factory_playbook_checks import rule_globs
 from tests.factory_playbook_checks import section
 from tests.factory_playbook_checks import steps_of
 from tests.factory_prompts import MR_CASES
-from tests.factory_prompts import blog_post_cases
 from tests.factory_prompts import prompt_cases
 from tests.factory_prompts import router_prompt
 from tests.factory_rows import TEMPLATE
@@ -368,7 +367,7 @@ def test_the_job_playbooks_fields_come_from_the_tasks_template(books: dict[str, 
     history = job_task(books, ref='feature', limits={'timeout_s': 900, 'max_turns': 9, 'max_budget_usd': 2.5})
     job = history.render('job')
     spec = job.spec
-    assert (spec.repo, spec.ref, spec.model, spec.effort) == ('runtime', 'feature', 'haiku', 'medium')
+    assert (spec.repo, spec.ref, spec.model, spec.effort) == ('alpha', 'feature', 'haiku', 'medium')
     assert spec.result_schema == TEMPLATE['result_schema']
     assert spec.tools == c.ToolPolicy(disallowed_tools=('Edit', 'Write', 'NotebookEdit'))
     assert (spec.limits.timeout_s, spec.limits.max_turns, spec.limits.max_budget_usd) == (900, 9, 2.5)
@@ -419,7 +418,7 @@ def test_the_specs_inputs(books: dict[str, Playbook], playbook: str) -> None:
     assert spec.inputs[0] == c.InputFile(name='b.pdf', key=rows[3].key, sha256='b' * 64, bytes=5)
 
 
-@pytest.mark.parametrize('repo', ['runtime', 'shibuihq'])
+@pytest.mark.parametrize('repo', ['alpha', 'beta'])
 def test_every_prompt_is_the_same_with_inputs(books: dict[str, Playbook], repo: str) -> None:
     """inputs A3, R10, D8, over every prompt case; `Story.render` checks each spec's inputs."""
     assert prompt_cases(books, repo, attached=True) == prompt_cases(books, repo)
@@ -472,7 +471,7 @@ def test_the_context_holds_r7s_fields(tmp_path: Path) -> None:
     assert task == {
         'id': str(history.task.id),
         'short': str(history.task.id)[:8],
-        'repo': 'runtime',
+        'repo': 'alpha',
         'ref': 'feature',
         'playbook': 'tiny',
         'spec': 'Make `srt session pull` fail cleanly.',  # D5: the first message until a spec_field sets one
@@ -497,7 +496,7 @@ def test_the_context_holds_r7s_fields(tmp_path: Path) -> None:
         'id': str(job_id),
         'session_id': str(rendered.session_id),
         'resumed': False,  # `one`'s session is new
-        'project_dir': c.project_dir_name('/home/richter/work/shibui/runtime'),
+        'project_dir': c.project_dir_name('/home/richter/work/shibui/alpha'),
     }
     assert params == {}
 
@@ -534,9 +533,9 @@ def test_the_forge_follows_the_host_of_the_repos_url(monkeypatch: pytest.MonkeyP
     assert {repo: forge(repo) for repo in REPO_URLS} == expected
     with pytest.raises(ForgeError, match="unknown repo 'elsewhere'"):
         forge('elsewhere')
-    monkeypatch.setitem(REPO_URLS, 'runtime', BITBUCKET)
-    with pytest.raises(ForgeError, match=re.escape("repo 'runtime' is on 'bitbucket.org'")):
-        forge('runtime')
+    monkeypatch.setitem(REPO_URLS, 'alpha', BITBUCKET)
+    with pytest.raises(ForgeError, match=re.escape("repo 'alpha' is on 'bitbucket.org'")):
+        forge('alpha')
 
 
 def test_a_render_for_an_unknown_forge_is_refused(
@@ -545,12 +544,12 @@ def test_a_render_for_an_unknown_forge_is_refused(
     """D32, R7: `task.forge` in the context; a repo or a host without a forge is a RenderError naming the repo, the
     decision's verdict, not an unhandled exception."""
     book = context_playbook(tmp_path, '{{ task.forge }}')
-    assert History(book, repo='shibuihq').render('one').spec.prompt == 'github'
-    assert History(book, repo='gamble').render('one').spec.prompt == 'gitlab'
+    assert History(book, repo='beta').render('one').spec.prompt == 'github'
+    assert History(book, repo='gamma').render('one').spec.prompt == 'gitlab'
     with pytest.raises(RenderError, match="the forge of repo 'elsewhere': unknown repo"):
         sc(books, repo='elsewhere').render('shape')
-    monkeypatch.setitem(REPO_URLS, 'runtime', BITBUCKET)
-    with pytest.raises(RenderError, match=r"the forge of repo 'runtime': .*'bitbucket\.org'"):
+    monkeypatch.setitem(REPO_URLS, 'alpha', BITBUCKET)
+    with pytest.raises(RenderError, match=r"the forge of repo 'alpha': .*'bitbucket\.org'"):
         sc(books).render('implement')
 
 
@@ -619,25 +618,25 @@ def test_the_job_spec_carries_the_templates_fields(tmp_path: Path) -> None:
 
 
 def test_a_data_repos_job_gets_its_mcp_servers_after_the_templates(books: dict[str, Playbook]) -> None:
-    """A8, D43, R8: a gamble2sql job, of a playbook template and of the `job` playbook's task template."""
-    history = sc(books, repo='gamble2sql')
+    """A8, D43, R8: a gamma job, of a playbook template and of the `job` playbook's task template."""
+    history = sc(books, repo='gamma')
     history.add('shape')
     history.add('plan')
     own = books['software-change'].templates['implement'].tools
     assert own is not None
     assert history.render('implement').spec.tools == own.model_copy(
-        update={'allowed_tools': (*own.allowed_tools, 'mcp__shibui-finance'), 'mcp_servers': ('shibui-finance',)}
+        update={'allowed_tools': (*own.allowed_tools, 'mcp__example'), 'mcp_servers': ('example',)}
     )
     tools = {'allowed_tools': ['Read'], 'disallowed_tools': ['Edit'], 'mcp_servers': ['other']}
-    job = History(books['job'], repo='gamble2sql', template={**TEMPLATE, 'repo': 'gamble2sql', 'tools': tools})
+    job = History(books['job'], repo='gamma', template={**TEMPLATE, 'repo': 'gamma', 'tools': tools})
     assert job.render('job').spec.tools == c.ToolPolicy(
-        allowed_tools=('Read', 'mcp__shibui-finance'),
+        allowed_tools=('Read', 'mcp__example'),
         disallowed_tools=('Edit',),
-        mcp_servers=('other', 'shibui-finance'),
+        mcp_servers=('other', 'example'),
     )
 
 
-@pytest.mark.parametrize('repo', ['runtime', 'gamble-infra', 'shibui-workflow', 'caddy-jsonrpc-matcher'])
+@pytest.mark.parametrize('repo', ['alpha', 'delta'])
 def test_a_job_of_a_repo_without_servers_keeps_its_templates_tools(books: dict[str, Playbook], repo: str) -> None:
     """A8, D43: a repo without `mcp_servers` (worker R34), of a playbook template and of a task template."""
     history = sc(books, repo=repo)
@@ -651,17 +650,15 @@ def test_a_job_of_a_repo_without_servers_keeps_its_templates_tools(books: dict[s
 
 def test_a_template_that_names_the_server_gets_it_once(books: dict[str, Playbook], tmp_path: Path) -> None:
     """A8, D43: a playbook template that names the server and allows its rule, and a task template that names only
-    the server, each rendered for gamble2sql."""
-    book = context_playbook(
-        tmp_path, 'x', tools="{mcp_servers: [shibui-finance], allowed_tools: ['mcp__shibui-finance', Bash]}"
+    the server, each rendered for gamma."""
+    book = context_playbook(tmp_path, 'x', tools="{mcp_servers: [example], allowed_tools: ['mcp__example', Bash]}")
+    assert History(book, repo='gamma').render('one').spec.tools == c.ToolPolicy(
+        allowed_tools=('mcp__example', 'Bash'), mcp_servers=('example',)
     )
-    assert History(book, repo='gamble2sql').render('one').spec.tools == c.ToolPolicy(
-        allowed_tools=('mcp__shibui-finance', 'Bash'), mcp_servers=('shibui-finance',)
-    )
-    tools = {'allowed_tools': ['Read'], 'mcp_servers': ['shibui-finance']}
-    job = History(books['job'], repo='gamble2sql', template={**TEMPLATE, 'repo': 'gamble2sql', 'tools': tools})
+    tools = {'allowed_tools': ['Read'], 'mcp_servers': ['example']}
+    job = History(books['job'], repo='gamma', template={**TEMPLATE, 'repo': 'gamma', 'tools': tools})
     assert job.render('job').spec.tools == c.ToolPolicy(
-        allowed_tools=('Read', 'mcp__shibui-finance'), mcp_servers=('shibui-finance',)
+        allowed_tools=('Read', 'mcp__example'), mcp_servers=('example',)
     )
 
 
@@ -1262,7 +1259,7 @@ def test_review_fix_and_report_run_at_the_mrs_branch(books: dict[str, Playbook])
         assert history.render(template).spec.ref == 'master', template
 
 
-@pytest.mark.parametrize(('repo', 'other'), [('runtime', r'(?<![\w-])gh '), ('shibuihq', r'\bglab\b')])
+@pytest.mark.parametrize(('repo', 'other'), [('alpha', r'(?<![\w-])gh '), ('beta', r'\bglab\b')])
 def test_a_prompt_names_only_its_forges_commands(books: dict[str, Playbook], repo: str, other: str) -> None:
     """R17 (D32): no prompt of a GitLab repo names `gh`, and none of a GitHub repo `glab`, with a Linear issue and
     without one."""
@@ -1271,7 +1268,7 @@ def test_a_prompt_names_only_its_forges_commands(books: dict[str, Playbook], rep
             assert not re.search(other, prompt), (repo, name)
 
 
-@pytest.mark.parametrize('repo', ['runtime', 'shibuihq'])
+@pytest.mark.parametrize('repo', ['alpha', 'beta'])
 def test_no_prompt_restates_the_workspace_file(books: dict[str, Playbook], repo: str) -> None:
     """D47: no prompt restates the rules about a job's environment, the workspace file's, or gives an example that holds
     for runtime alone."""
@@ -1280,7 +1277,7 @@ def test_no_prompt_restates_the_workspace_file(books: dict[str, Playbook], repo:
             assert restated not in prompt, (repo, name, restated)
 
 
-@pytest.mark.parametrize('repo', ['runtime', 'shibuihq'])
+@pytest.mark.parametrize('repo', ['alpha', 'beta'])
 def test_a_prompt_of_several_steps_says_to_work_to_the_last(books: dict[str, Playbook], repo: str) -> None:
     """D6: every prompt with a second step says not to end the turn before its last one."""
     cases = {name: prompt for name, prompt in prompt_cases(books, repo).items() if 2 in steps_of(prompt)}
@@ -1290,7 +1287,7 @@ def test_a_prompt_of_several_steps_says_to_work_to_the_last(books: dict[str, Pla
         assert "don't end your turn before" in prompt, name
 
 
-@pytest.mark.parametrize('repo', ['runtime', 'shibuihq'])
+@pytest.mark.parametrize('repo', ['alpha', 'beta'])
 def test_the_step_that_pushes_records_the_checks_before_the_push(books: dict[str, Playbook], repo: str) -> None:
     """R17 (D21, D49): implement's and fix's `checks` hold the runs made before the push, in the one step that pushes,
     which names a failing check in `questions`, the field the router reads after a fix (R18), and runs the final
@@ -1304,7 +1301,7 @@ def test_the_step_that_pushes_records_the_checks_before_the_push(books: dict[str
         assert ('in the foreground' in pushing[0], '`run_in_background`' in pushing[0]) == (True, True), name  # D49
 
 
-@pytest.mark.parametrize('repo', ['runtime', 'shibuihq'])
+@pytest.mark.parametrize('repo', ['alpha', 'beta'])
 def test_no_prompt_outside_software_change_and_blog_post_names_a_native_draft(
     books: dict[str, Playbook], repo: str
 ) -> None:
@@ -1318,11 +1315,11 @@ def test_no_prompt_outside_software_change_and_blog_post_names_a_native_draft(
                 assert native not in prompt, (repo, name, native)
 
 
-DRAFT = {'runtime': 'glab mr update {branch} --draft', 'shibuihq': 'gh pr ready {branch} --undo'}
-FIND = {'runtime': 'glab mr list --source-branch {branch}', 'shibuihq': 'gh pr list --head {branch} --json url,title'}
+DRAFT = {'alpha': 'glab mr update {branch} --draft', 'beta': 'gh pr ready {branch} --undo'}
+FIND = {'alpha': 'glab mr list --source-branch {branch}', 'beta': 'gh pr list --head {branch} --json url,title'}
 
 
-@pytest.mark.parametrize('repo', ['runtime', 'shibuihq'])
+@pytest.mark.parametrize('repo', ['alpha', 'beta'])
 def test_implement_and_fix_keep_the_mr_a_draft(books: dict[str, Playbook], repo: str) -> None:
     """D54, with a Linear issue and without one: implement creates the MR as a draft; every `glab mr update` names the
     branch and holds `--draft`; no prompt marks the MR ready or sets a `Draft: ` title; and step 1 of implement and of
@@ -1348,7 +1345,7 @@ def test_implement_and_fix_keep_the_mr_a_draft(books: dict[str, Playbook], repo:
                 assert -1 < first.find(find) < first.index(draft), (repo, name)
 
 
-@pytest.mark.parametrize('repo', ['runtime', 'shibuihq'])
+@pytest.mark.parametrize('repo', ['alpha', 'beta'])
 def test_fix_names_its_outcomes_and_dispositions_in_the_schemas_order(books: dict[str, Playbook], repo: str) -> None:
     """R16, R17 (fix), D22, D36: the step that chooses the outcome names the schema's outcomes in their order, with a
     review and without one; with a review, each of the schema's dispositions is one bullet of the sort, in order."""
@@ -1413,7 +1410,7 @@ def test_the_review_runs_its_round_in_order(books: dict[str, Playbook]) -> None:
         'git diff --cached --stat',
         '`code-review`',
         '"type":"tool_use","id":"[^"]+","name":"(StructuredOutput|ReportFindings)"',
-        f'/home/richter/.claude/projects/{c.project_dir_name("/home/richter/work/shibui/runtime")}',
+        f'/home/richter/.claude/projects/{c.project_dir_name("/home/richter/work/shibui/alpha")}',
         '*/subagents/*.jsonl',
         '## Not findings',
     ]
@@ -1579,7 +1576,7 @@ def previous_round(prompt: str) -> list[str]:
     return re.findall(r'^- `([^`]+)` \((\w+)\): ', prompt, re.M)
 
 
-@pytest.mark.parametrize('repo', ['runtime', 'shibuihq'])
+@pytest.mark.parametrize('repo', ['alpha', 'beta'])
 def test_a_second_fix_round_shows_the_previous_rounds_fixes(books: dict[str, Playbook], repo: str) -> None:
     """D40: the second fix round lists the findings the previous round sorted `fix`, with their kinds, not those it
     rejected or left, after the review's sorts and before the steps; a first round and a fix without a review list
@@ -1721,16 +1718,16 @@ def test_the_report_counts_five_kinds_old_results_too(books: dict[str, Playbook]
 
 NOTE_FILE = 'local_state/factory-note.md'
 READING = {
-    'runtime': 'glab ci get --branch {branch} --output json',
-    'shibuihq': 'gh pr view {branch} --json headRefOid,statusCheckRollup',
+    'alpha': 'glab ci get --branch {branch} --output json',
+    'beta': 'gh pr view {branch} --json headRefOid,statusCheckRollup',
 }
 POSTING = {
-    'runtime': f'glab mr note create {{branch}} < {NOTE_FILE}',
-    'shibuihq': f'gh pr comment {{branch}} --body-file {NOTE_FILE}',
+    'alpha': f'glab mr note create {{branch}} < {NOTE_FILE}',
+    'beta': f'gh pr comment {{branch}} --body-file {NOTE_FILE}',
 }
 
 
-@pytest.mark.parametrize('repo', ['runtime', 'shibuihq'])
+@pytest.mark.parametrize('repo', ['alpha', 'beta'])
 def test_the_report_reads_the_heads_pipeline_once(books: dict[str, Playbook], repo: str) -> None:
     """R17 (D19, D30, D32): with a finished implement or fix, one command in a block reads the pipeline of the newest
     one's head, and the note's `Pipeline:` line holds the token the job replaces; without one, no command reads it.
@@ -1767,7 +1764,7 @@ REPORT_CASES = (
 )
 
 
-@pytest.mark.parametrize('repo', ['runtime', 'shibuihq'])
+@pytest.mark.parametrize('repo', ['alpha', 'beta'])
 def test_the_reports_commands_are_ones_its_tools_allow(books: dict[str, Playbook], repo: str) -> None:
     """R17 (D30, D54): in every report case, every command report's prompt names in a block is one its tools allow,
     and the file it posts is one its Edit rule lets the Write tool write; its tools refuse a change of the MR's
@@ -1787,7 +1784,7 @@ def test_the_reports_commands_are_ones_its_tools_allow(books: dict[str, Playbook
         assert not allows(tools, command), command
 
 
-READY = {'runtime': 'glab mr update {branch} --ready', 'shibuihq': 'gh pr ready {branch}'}
+READY = {'alpha': 'glab mr update {branch} --ready', 'beta': 'gh pr ready {branch}'}
 
 
 def made_rows(prompt: str) -> list[tuple[str, str, str]]:
@@ -1802,7 +1799,7 @@ def mr_line(prompt: str) -> str:
     return lines[0]
 
 
-@pytest.mark.parametrize('repo', ['runtime', 'shibuihq'])
+@pytest.mark.parametrize('repo', ['alpha', 'beta'])
 def test_the_report_marks_the_mr_ready_only_when_the_newest_work_passed(books: dict[str, Playbook], repo: str) -> None:
     """D54: only with a head and the newest implement or fix finished with passing final checks, step 2 runs the ready
     command, in a flush-left block, between step 1's pipeline and step 3's posting, and the note's `MR:` line holds the
@@ -1862,7 +1859,7 @@ def test_the_report_schema_names_no_forge(books: dict[str, Playbook]) -> None:
     assert (schema['properties']['ready']['type'], 'ready' in schema['required']) == ('boolean', True)
 
 
-@pytest.mark.parametrize('repo', ['runtime', 'shibuihq'])
+@pytest.mark.parametrize('repo', ['alpha', 'beta'])
 def test_the_report_sets_ready_by_its_case(books: dict[str, Playbook], repo: str) -> None:
     """D54, linear D29: with the ready step rendered, the step that posts sets `ready` to whether step 2's ready
     command succeeded; in the other cases with a head, and in the paragraph without one, to false."""
@@ -1892,7 +1889,7 @@ def raw_steps(prompt: str) -> tuple[str, list[str]]:
     return head, re.split(r'\n(?=\d+\. )', steps)
 
 
-@pytest.mark.parametrize('repo', ['runtime', 'shibuihq'])
+@pytest.mark.parametrize('repo', ['alpha', 'beta'])
 def test_implement_and_fix_close_the_tasks_issue(books: dict[str, Playbook], repo: str) -> None:
     """D34, linear R43, on GitLab and on GitHub: implement new and resumed, and fix with a review and without one,
     resumed and not, rendered for a task with an issue, ask once, in their MR step, for the description's line
@@ -1920,17 +1917,17 @@ def test_implement_and_fix_close_the_tasks_issue(books: dict[str, Playbook], rep
             assert closing[name] == plain[name], (repo, name)
 
 
-@pytest.mark.parametrize('repo', ['runtime', 'shibuihq'])
+@pytest.mark.parametrize('repo', ['alpha', 'beta'])
 def test_every_template_has_a_prompt_case(books: dict[str, Playbook], repo: str) -> None:
     """D34, linear R43: every template of every playbook in `playbooks/` but `job` (which runs its task's template
-    unrendered) has a case in `prompt_cases`, or blog-post's in `blog_post_cases` (blog-post A4), keyed
-    `<playbook>/<template>` or `<playbook>/<template>-<variant>`, so that the tests over every case cover each
-    template."""
-    cases = set(prompt_cases(books, repo)) | set(blog_post_cases(books))
+    unrendered) and `blog-post` (whose cases render for a repo of conf/ and hold their own check, blog-post A4) has a
+    case in `prompt_cases`, keyed `<playbook>/<template>` or `<playbook>/<template>-<variant>`, so that the tests over
+    every case cover each template."""
+    cases = set(prompt_cases(books, repo))
     missing = [
         f'{name}/{template}'
         for name, book in sorted(books.items())
-        if name != 'job'
+        if name not in ('job', 'blog-post')
         for template in sorted(book.templates)
         if not any(key == f'{name}/{template}' or key.startswith(f'{name}/{template}-') for key in cases)
     ]

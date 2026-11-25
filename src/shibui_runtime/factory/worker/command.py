@@ -9,10 +9,11 @@ from typing import Any
 from uuid import UUID
 
 from shibui_runtime.factory.contracts import ClaudeJob
+from shibui_runtime.factory.repos import CONF_DIR
 from shibui_runtime.factory.worker.repo import SetupError
 
-# The image's catalog of MCP servers a job may name (D15, R23).
-MCP_CATALOG = Path('/home/richter/factory/mcp-servers.json')
+# The catalog of MCP servers a job may name, conf's file in the image (D15, D31, R23).
+MCP_CATALOG = CONF_DIR / 'mcp-servers.json'
 
 
 def flag_settings(job: ClaudeJob, context_dirs: Sequence[Path] = ()) -> str:

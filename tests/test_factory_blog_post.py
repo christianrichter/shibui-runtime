@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 import shutil
+from collections.abc import Iterator
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
@@ -14,10 +15,10 @@ from typing import Any
 import pytest
 from jsonschema import Draft202012Validator
 
+from shibui_runtime.factory import repos
 from shibui_runtime.factory.playbooks import Playbook
 from shibui_runtime.factory.playbooks import load_playbook
 from shibui_runtime.factory.playbooks import load_playbooks
-from shibui_runtime.factory.repos import REPO_CONTEXT
 from shibui_runtime.factory.repos import repo_dir
 from tests.factory_playbook_checks import RESTATED
 from tests.factory_playbook_checks import allows
@@ -29,6 +30,7 @@ from tests.factory_playbook_checks import steps_of
 from tests.factory_prompts import NAMED
 from tests.factory_prompts import Story
 from tests.factory_prompts import blog_post_cases
+from tests.factory_prompts import conf_repos
 from tests.factory_samples import POST_KINDS
 from tests.factory_samples import post_disposition
 from tests.factory_samples import post_fix
@@ -43,6 +45,13 @@ READY = f'gh pr ready {BRANCH}'  # blog-post D9: report's alone
 UNDO = f'gh pr ready {BRANCH} --undo'
 LINEAR_ID = re.compile(r'(?<![A-Za-z0-9])[A-Z][A-Z0-9]*-\d+(?!\d)')  # a Linear issue's ID, of any key
 SWITCH = '{%- set publish = false -%}'  # blog-post D10: the switch, a constant in report.md
+
+
+@pytest.fixture(scope='module', autouse=True)
+def conf() -> Iterator[None]:
+    """worker D29: the module runs on runtime's conf/repos.toml, which holds resume-template (`conf_repos`)."""
+    with conf_repos():
+        yield
 
 
 @pytest.fixture(scope='module')
@@ -298,7 +307,7 @@ def test_research_reads_each_context_repo_by_its_path_and_nothing_else(book: Pla
     refused: an option before `log` or `show`, another path, and `GIT_`, `--ext-diff` or `--output` anywhere."""
     tools = book.templates['research'].tools
     assert tools is not None
-    context = REPO_CONTEXT['resume-template']
+    context = repos.REPO_CONTEXT['resume-template']
     assert context
     for repo in context:
         path = repo_dir(repo)
@@ -354,7 +363,8 @@ def test_every_command_report_and_park_give_is_one_their_tools_allow(
 
 
 def test_every_template_has_a_case(book: Playbook, cases: dict[str, str]) -> None:
-    """blog-post A4 (playbooks A4's count of every playbook's cases takes these too)."""
+    """blog-post A4: every template of blog-post has a case in `blog_post_cases` (playbooks A4's count leaves blog-post
+    to this check)."""
     assert {kind_of(name) for name in cases} == set(book.templates)
 
 

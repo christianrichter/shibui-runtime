@@ -1,6 +1,7 @@
 # Allowlist: only what the Dockerfile reads. Everything else stays out of the build context, .env.docker above all.
 # A new file the build reads must be added here.
 *
+!conf
 !docker
 docker/.env*
 !playbooks

@@ -144,17 +144,18 @@ webhook is still enabled in Linear and that the Ingress `factory-hooks` serves `
 
 ## Adding a target repo
 
-The repos a job can target are the tables of `src/shibui_runtime/factory/repos.toml` ([specs/worker.md](specs/worker.md)
-D29 to D31); the worker, the API, the orchestrator and the Linear adapter read them through `REPO_URLS`. To add one:
+The repos a job can target are the tables of `conf/repos.toml` ([specs/worker.md](specs/worker.md) D29 to D31), which
+the image copies to `/home/richter/factory/conf/`; the worker, the API, the orchestrator and the Linear adapter read
+them through `REPO_URLS`. To add one:
 
 1. In that repo: a `make init` target (one that installs nothing is fine; the worker runs it in every job's clone,
    worker R9); `local_state` and `.local` in its `.gitignore`; and a CLAUDE.md whose rules hold for a headless job and
    that names the checks a job runs, or says CI is the check.
-2. Here: its table in `repos.toml`, its URL on github.com or gitlab.com, the hosts `FORGES` knows (a test checks it,
-   [specs/playbooks.md](specs/playbooks.md) D32), and its `context` list, the other repos its jobs read beside it; a
+2. Here: its table in `conf/repos.toml`, its URL on github.com or gitlab.com, the hosts `FORGES` knows (a test checks
+   it, [specs/playbooks.md](specs/playbooks.md) D32), and its `context` list, the other repos its jobs read beside it; a
    public repo gets none, so a job there has no private repo to copy from (worker D30, R33). Another repo's list may
-   name it too. Its `mcp_servers` list, the servers of the MCP catalog every job there gets (below; worker D31, R34),
-   or no key for none. CI deploys the merge to x500.
+   name it too. Its `mcp_servers` list, the servers of the MCP catalog every job there gets (below; worker D31, R34), or
+   no key for none. CI deploys the merge to x500.
 3. The factory's tokens reach it: the GitHub token's repository list, or GitLab's group.
 4. In Linear: a `repo:<name>` label in team Gamble, outside any label group ("The Linear adapter's setup", step 6).
 5. In shibuihq: its row in `WORKSPACE.md`'s repo table ("Where to start a session"), from a session in shibuihq.
@@ -162,16 +163,17 @@ D29 to D31); the worker, the API, the orchestrator and the Linear adapter read t
 ## The MCP catalog
 
 A job gets the MCP servers its template's tool policy names and those of its repo's `mcp_servers` list in
-`repos.toml`, which the render adds to that policy, each with its allow rule `mcp__<name>`
+`conf/repos.toml`, which the render adds to that policy, each with its allow rule `mcp__<name>`
 ([specs/worker.md](specs/worker.md) D31, R34; [specs/playbooks.md](specs/playbooks.md) D43). Every name comes from the
-catalog `docker/mcp-servers.json`, in the image at `/home/richter/factory/mcp-servers.json`; a repo's own `.mcp.json`
+catalog `conf/mcp-servers.json`, in the image at `/home/richter/factory/conf/mcp-servers.json`; a repo's own `.mcp.json`
 is ignored (worker D15). Today the catalog holds `shibui-finance`, which gamble2sql, gamble, shibuihq and
 steve-screener get. The catalog's rules (worker D31):
 
 - Remote HTTP servers only: no local commands (`npx`, `uvx`), which would run fetched code with the job's tokens.
 - No server that needs an interactive login (such as Linear's) or acts outward (such as email).
-- Adding a server is a change here: its entry in `docker/mcp-servers.json`, then the `mcp_servers` lists of the repos
-  whose jobs get it (a test checks every name against the catalog). Jobs get it with the image of that merge.
+- Adding a server is a change here: its entry in `conf/mcp-servers.json`, then the `mcp_servers` lists of the repos
+  whose jobs get it (`tests/test_factory_conf.py` checks every name against the catalog). Jobs get it with the image of
+  that merge.
 
 gamble2sql's Caddy allows 150 `tools/call` an hour and 350 a day per client IP, and every job on x500 shares its home
 IP; a job that hits the limit gets the tool's error and reports it (worker D31).
@@ -345,8 +347,9 @@ make build                  # docker build -t shibui-runtime ...
 
 The Claude Code version is pinned by the build argument `CLAUDE_CODE_VERSION` (the build fails if `claude --version`
 differs) and auto-update is off (`DISABLE_AUTOUPDATER=1`): a session resumes reliably only on the version that wrote it.
-The build also copies the factory's MCP catalog `docker/mcp-servers.json`, the playbooks (`playbooks/`) and the
-factory's workspace file `docker/workspace.md` to `/home/richter/factory/` (worker R23). The `shibui-runtime` package
+The build also copies the workspace's files `conf/` (`repos.toml`, the MCP catalog `mcp-servers.json` and the
+workspace's rules `workspace.md`) to `/home/richter/factory/conf/`, and the playbooks (`playbooks/`) and the factory's
+workspace file `docker/workspace.md` to `/home/richter/factory/` (worker R23, D29). The `shibui-runtime` package
 is installed system-wide with `uv pip install --system`, its dependencies at `uv.lock`'s versions, the ones CI tested:
 the lock exported with `uv export --frozen --no-dev` and its hashes, then the package with `--no-deps`, without a uv
 cache. The build reads no secret and clones no repo, and a job's `make init` downloads its dependencies (worker D28).
@@ -379,7 +382,8 @@ docker run -it --rm --env-file .env.docker --entrypoint bash shibui-runtime   # 
 ## Installed tooling
 
 - Claude Code (native installer, ~/.local/bin/claude), the version of `CLAUDE_CODE_VERSION`, auto-update off
-- Under `/home/richter/factory/` the MCP catalog `mcp-servers.json`, the playbooks and `workspace.md`
+- Under `/home/richter/factory/` the workspace's files in `conf/` (`repos.toml`, the MCP catalog `mcp-servers.json`,
+  the workspace's rules `workspace.md`), the playbooks and the factory's workspace file `workspace.md`
 - The shibui-runtime package (system-wide: the factory worker, the API, the orchestrator, the starter and `srt`)
 - Python 3.12+ with pip, venv, dev headers
 - uv (Astral)

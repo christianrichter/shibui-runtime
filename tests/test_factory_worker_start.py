@@ -189,24 +189,26 @@ async def test_claude_version() -> None:
 
 
 def test_the_image_holds_the_playbooks_and_the_workspace_file() -> None:
-    """R23, R31, D27, D35; playbooks D47: the file is the one home of the rules about a job's environment."""
+    """R23, R31, D27, D35; playbooks D47: the factory's file is the one home of the rules about a job's environment that
+    hold for every job of the factory, and names no person; the image copies conf/ beside it, whose rules
+    tests/test_factory_conf.py checks, with the check that this file names no repo of conf/repos.toml."""
     dockerfile = (ROOT / 'Dockerfile').read_text()
     assert f'COPY --chown=richter:richter playbooks {PLAYBOOKS_DIR}\n' in dockerfile
     assert f'COPY --chown=richter:richter docker/workspace.md {WORKSPACE_FILE}\n' in dockerfile
+    assert 'COPY --chown=richter:richter conf /home/richter/factory/conf\n' in dockerfile
+    assert 'mcp-servers.json' not in dockerfile  # the catalog is conf's (D15, D31)
     allowed = (ROOT / '.dockerignore').read_text().splitlines()
     assert '!playbooks' in allowed
     assert '!docker' in allowed
+    assert '!conf' in allowed
     assert (ROOT / 'docker' / 'workspace.md').is_file()
     text = (ROOT / 'docker' / 'workspace.md').read_text()
     flat = ' '.join(text.split())
     for point in (
         'fresh clone',
         'Work in it directly',
-        'worktrees',
-        'the main checkout kept on master',
-        'the submit skill',
+        "instructions in the repo's docs for interactive sessions (worktrees, skills, memory) don't apply to it",
         'local_state/',
-        '.local/',
         '/tmp',
         '`acceptEdits` covers only the checkout',
         'with the Write tool to a file under `local_state/`',
@@ -219,34 +221,16 @@ def test_the_image_holds_the_playbooks_and_the_workspace_file() -> None:
         assert point in flat, point
     # R9, D24; inputs R15
     assert "The worker creates `local_state/` in the clone, empty but for the task's inputs" in flat
-    # R31, R33: "this file" is the image's part, which the context repos' line follows
-    clause = "no other repo of the workspace is there but the context repos named right after this file's own part"
+    # R31, R33: the workspace's rules follow the factory's text, and the context repos' line follows them
+    clause = "no other repo of the workspace is there but the context repos named after the workspace's rules"
     assert f'{clause}, when the job has any.' in flat
-    for rule in (  # D35: the rules every job follows that no target repo owns, and where a proposed rule goes
-        "- **`uv run <tool>`, never the bare tool.** No virtual environment is active in the job's shell. A Python "
-        "repo's tools run through its make targets (its CLAUDE.md lists them), and anything without a target (one test "
-        'file, `ruff check --fix`, a CLI) as `uv run <tool>`, which uses the `.venv` that `make init` made in the '
-        'clone.',
-        "- **A pipeline returns its last command's exit code,** so `<check> | tail` succeeds when the check fails: "
-        "check `${PIPESTATUS[0]}` or use `set -o pipefail`. Don't trim the output of a linter, a type check or the "
-        "tests with `head` or `tail` before you've seen their errors.",
-        "- **`pgrep -f` and `pkill -f` match their own shell.** A Bash call runs as one string, so the shell's command "
-        'line holds the pattern: `pkill -f` kills that shell, and `until ! pgrep -f ...` never ends. A quoted bracket '
-        "(`'[g]ame'`) helps only if the same command doesn't also name the script. To wait for a process, start it "
-        'with `run_in_background`, or have it write a done file and wait on that. To stop one, use its pid: `$!`, or '
-        '`pgrep` in a separate call, then `kill <pid>`.',
-        "- **Don't state things as fact without verification,** in the result too. If no data supports a claim, say "
-        'so, and don\'t invent evidence to make an argument sound stronger. When unsure, hedge: "I think", "I found '
-        'no data on this". Never attribute a statement, question or interest to a person without a source the job '
-        'read (an issue, a comment, a message, a commit).',
-        'as a proposal, with its reason and the file it goes into',
+    for rule in (  # D35: where a proposal goes
+        'as a proposal, with its reason and the file it goes into.',
         "A rule about one subject (a repo's workflow, SQL, content) goes into the repo that owns the subject",
-        "Any other rule for factory jobs goes into runtime's `docker/workspace.md`, also one that isn't Shibui's",
-        "One for interactive sessions in every repo goes into shibuihq's `WORKSPACE.md`",
-        "Christian's global `~/.claude/CLAUDE.md`",
     ):
         assert flat.count(rule) == 1, rule
     assert 'shared rules' not in flat  # D21: the file carries no other rules file
+    assert 'Christian' not in flat  # D35: no person
     for sentence in (
         '- **Build the least that meets the spec.**',
         "No behaviour the spec doesn't ask for.",

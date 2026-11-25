@@ -7,7 +7,6 @@ clone without its remote, R9), A14 (the context lists' loader, R33, D30), A15 (t
 from __future__ import annotations
 
 import asyncio
-import json
 import os
 import subprocess
 import sys
@@ -17,7 +16,6 @@ from pathlib import Path
 
 import pytest
 
-from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory import proc as proc_module
 from shibui_runtime.factory import repos
 from shibui_runtime.factory.proc import CmdResult
@@ -26,7 +24,6 @@ from shibui_runtime.factory.redact import Redactor
 from shibui_runtime.factory.repos import REPO_CONTEXT
 from shibui_runtime.factory.repos import REPO_MCP_SERVERS
 from shibui_runtime.factory.repos import REPO_URLS
-from shibui_runtime.factory.repos import forge
 from shibui_runtime.factory.worker import repo as repo_module
 from shibui_runtime.factory.worker.job import EXIT_FAILED
 from shibui_runtime.factory.worker.job import EXIT_FINISHED
@@ -169,13 +166,21 @@ def test_the_mcp_server_lists_are_repos_toml_in_order() -> None:
     ]
 
 
-def test_every_mcp_server_of_repos_toml_is_in_the_catalog() -> None:
-    """R34, D31: the loader doesn't check the names, so this test checks the shipped file against the image's
-    catalog."""
-    catalog = json.loads((ROOT / 'docker' / 'mcp-servers.json').read_text())['mcpServers']
-    named = {name for servers in REPO_MCP_SERVERS.values() for name in servers}
-    assert named
-    assert named <= set(catalog), named - set(catalog)
+def test_srt_and_the_tui_import_without_the_conf_directory(tmp_path: Path) -> None:
+    """D29: `srt` and the TUI read no conf file at import, so they import on the host, where FACTORY_CONF_DIR's
+    directory is empty here."""
+    empty = tmp_path / 'conf'
+    empty.mkdir()
+    code = 'import shibui_runtime.factory.client.cli, shibui_runtime.factory.client.tui.app'
+    done = subprocess.run(  # noqa: S603 (the interpreter running the tests)
+        [sys.executable, '-c', code],
+        env={**os.environ, 'FACTORY_CONF_DIR': str(empty)},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert done.returncode == 0, done.stderr
 
 
 @pytest.mark.parametrize(
@@ -192,17 +197,10 @@ def test_a_context_entry_that_is_no_other_repo_fails(entry: str, error: str) -> 
         repos.load_repos(TWO_REPOS.format(entry=entry))
 
 
-def test_every_repo_has_a_contracts_name_and_a_forge() -> None:
-    """R9, D29; playbooks D32: each name is one the contracts take as a repo, and each URL's host is in FORGES."""
-    for name in REPO_URLS:
-        assert c.NAME_PATTERN.fullmatch(name), name
-        assert forge(name) in ('github', 'gitlab'), name
-
-
 def test_the_image_build_clones_no_repo_and_reads_no_secret() -> None:
-    """R23, D28."""
+    """R23, D28; that the Dockerfile names no repo URL of conf/repos.toml is tests/test_factory_conf.py's."""
     dockerfile = (ROOT / 'Dockerfile').read_text()
-    for text in ('git clone', 'type=secret', '/run/secrets', *REPO_URLS.values()):
+    for text in ('git clone', 'type=secret', '/run/secrets'):
         assert text not in dockerfile, text
     assert '--secret' not in (ROOT / 'Makefile').read_text()
 
@@ -218,9 +216,9 @@ async def test_an_unknown_repo_fails_before_any_command(tmp_path: Path) -> None:
 
 async def test_a_pre_clone_at_the_path_is_replaced(tmp_path: Path) -> None:
     """R9: a directory already at the repo path is replaced by a fresh clone."""
-    old = tmp_path / 'runtime'
+    old = tmp_path / 'alpha'
     (old / 'stale').mkdir(parents=True)
-    await clone_repo(FakeRunner(), 'runtime', 'master', work_root=tmp_path, redactor=NO_SECRETS)
+    await clone_repo(FakeRunner(), 'alpha', 'master', work_root=tmp_path, redactor=NO_SECRETS)
     assert not (old / 'stale').exists()
     assert (old / '.git').is_dir()
 
@@ -232,7 +230,7 @@ async def test_an_existing_local_state_directory_is_kept(tmp_path: Path) -> None
     spec = job_spec()
     code, _, _, runner = await run(tmp_path, spec, runner=runner, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
-    assert (tmp_path / 'work' / 'shibui' / 'runtime' / 'local_state' / 'notes.txt').read_text() == 'kept'
+    assert (tmp_path / 'work' / 'shibui' / 'alpha' / 'local_state' / 'notes.txt').read_text() == 'kept'
     assert runner.local_state_at_init == [True]
 
 
@@ -508,8 +506,8 @@ async def test_a_full_clone_diffs_without_its_remote(tmp_path: Path, monkeypatch
     bare = tmp_path / 'origin.git'
     git(tmp_path, 'clone', '-q', '--bare', str(origin), str(bare))
 
-    monkeypatch.setitem(REPO_URLS, 'runtime', f'file://{bare}')
-    clone, _ = await clone_repo(GitRunner(), 'runtime', 'master', work_root=tmp_path / 'work', redactor=NO_SECRETS)
+    monkeypatch.setitem(REPO_URLS, 'alpha', f'file://{bare}')
+    clone, _ = await clone_repo(GitRunner(), 'alpha', 'master', work_root=tmp_path / 'work', redactor=NO_SECRETS)
     bare.rename(tmp_path / 'gone.git')
     git(clone, 'reset', '-q', '--soft', base)
     diff = subprocess.run(
@@ -557,8 +555,8 @@ async def clone_origin(
     git(origin, 'commit', '-q', '-m', 'all')
     bare = tmp_path / 'origin.git'
     git(tmp_path, 'clone', '-q', '--bare', str(origin), str(bare))
-    monkeypatch.setitem(REPO_URLS, 'runtime', f'file://{bare}')
-    clone, _ = await clone_repo(GitRunner(), 'runtime', 'master', work_root=tmp_path / 'work', redactor=NO_SECRETS)
+    monkeypatch.setitem(REPO_URLS, 'alpha', f'file://{bare}')
+    clone, _ = await clone_repo(GitRunner(), 'alpha', 'master', work_root=tmp_path / 'work', redactor=NO_SECRETS)
     return clone
 
 
@@ -717,7 +715,7 @@ async def test_every_setup_path_creates_local_state_before_make_init(tmp_path: P
     spec = job_spec(**({} if credentials else {'tools': {'credentials': False}}))
     code, _, _, runner = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
-    local_state = tmp_path / 'work' / 'shibui' / 'runtime' / 'local_state'
+    local_state = tmp_path / 'work' / 'shibui' / 'alpha' / 'local_state'
     assert local_state.is_dir()
     assert not local_state.is_symlink()
     assert list(local_state.iterdir()) == []
@@ -745,7 +743,7 @@ async def test_a_local_state_that_is_no_directory_fails_the_job(tmp_path: Path, 
     assert f'`local_state` in the clone {error}: the worker creates it as a directory' in failed.detail
     assert ['make', 'init'] not in runner.commands()
     assert runner.local_state_at_init == []
-    local_state = tmp_path / 'work' / 'shibui' / 'runtime' / 'local_state'
+    local_state = tmp_path / 'work' / 'shibui' / 'alpha' / 'local_state'
     assert local_state.is_symlink() == (found != 'file')
     assert list(outside.iterdir()) == []
     assert not (tmp_path / 'gone').exists()
