@@ -33,8 +33,8 @@ checks passed when its `checks` hold at least one run and every run's `exit_code
   guard's violation).
 - When the stint's jobs of another template have reached its limit: `fail` instead, naming the limit.
 
-The limits count per stint: the first stint starts with the task, and Christian's reply to a task that ended starts a
-new stint with fresh limits (`task.left`).
+The limits count per stint: the first stint starts with the task, and every reply of Christian's starts a new stint
+with fresh limits (`task.left`); an approval or a rejection doesn't.
 
 ## 1. A reply
 
@@ -60,7 +60,7 @@ When the trigger is a reply, the first case that fits:
    reason when it is `fail`, saying that a new task writes another idea (`srt submit resume-template "idea: <slug>"
    --playbook blog-post`). No job closes a pull request: Christian closes one he drops.
 
-Cases 2 and 3 start a new stint.
+Every reply starts a new stint, case 1's included.
 
 ## 2. A failed job, or no pull request
 

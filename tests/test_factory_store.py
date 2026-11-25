@@ -363,6 +363,20 @@ def test_migration_0010_creates_the_inputs() -> None:
     assert not re.search(r'UPDATE |INSERT |DELETE |DROP |ALTER |BEGIN;|COMMIT', sql)
 
 
+# --- A14: migration 0011's text (R32, playbooks D57) ---
+
+
+def test_migration_0011_drops_the_questions_limit_flag() -> None:
+    """store A14, R32 (orchestrator R8, R41): its one statement, the drop of `messages.at_limit`."""
+    migration = package_migrations()[10]
+    assert migration.filename == '0011_no_limit_flag.sql'
+    sql = migration.sql
+    header = ' '.join(line for line in sql.splitlines() if line.startswith('--'))
+    assert 'store.md R32' in header
+    statements = [line for line in sql.splitlines() if line.strip() and not line.startswith('--')]
+    assert statements == ['ALTER TABLE messages DROP COLUMN at_limit;']
+
+
 async def test_migration_0008_on_the_rows_0007_left() -> None:
     """store A11, R29, I2: 0001 to 0007 in a schema of their own, inside the test's transaction, with a decision and a
     task due for each stored kind; then 0008: `message` reads as `reply`, an `approval` whose message has `approved`
@@ -774,25 +788,19 @@ async def test_a_tasks_linear_issue_is_written_and_read_back(store: Store) -> No
         assert (row.linear_issue, row.phase) == ('GAM-7', 'shape')
 
 
-async def test_a_tasks_stint_and_a_questions_flag_are_written_and_read_back(store: Store) -> None:
-    """store A3, A9, R24 (orchestrator R41, R34): a task's stint fields and a question's `at_limit`, without and with
-    them."""
+async def test_a_tasks_stint_is_written_and_read_back(store: Store) -> None:
+    """store A3, A9, R24 (orchestrator R41): a task's stint fields, without and with them."""
     task = await add_task(store, playbook='software-change', template=None, cost_usd=100.5)
-    plain = message_row(task, later(1), kind='question', text='Approve?', source='factory')
-    flagged = message_row(task, later(2), kind='question', text='The limit?', source='factory', at_limit=True)
     async with store.transaction() as tx:
         row = await tx.get_task(task)
         assert row is not None
         assert (row.stint_started_at, row.stint_base_cost_usd, row.stint_cost_usd) == (None, 0.0, 100.5)
-        await tx.insert_message(plain)
-        await tx.insert_message(flagged)
         await tx.update_task(task, stint_started_at=later(3), stint_base_cost_usd=100.0)
     async with store.transaction() as tx:
         row = await tx.get_task(task)
         assert row is not None
         assert (row.stint_started_at, row.stint_base_cost_usd, row.cost_usd) == (later(3), 100.0, 100.5)
         assert row.stint_cost_usd == pytest.approx(0.5)
-        assert [m.at_limit for m in await tx.messages_of_task(task)] == [False, True]
 
 
 # --- A3: R25 to R27, the backends alike ---

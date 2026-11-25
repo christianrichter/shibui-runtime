@@ -56,11 +56,6 @@ class Decision(BaseModel):
         description='ask_user, when the question asks the user to approve a job: its full ID; /approve then approves '
         'that job.',
     )
-    at_limit: bool = Field(
-        default=False,
-        description="ask_user, when you ask because a limit in `task.left` has been reached: true. The user's reply "
-        'then starts a new stint with fresh limits.',
-    )
     summary: str | None = Field(default=None, description='complete: the summary for the MR and Linear.')
 
     @model_validator(mode='after')

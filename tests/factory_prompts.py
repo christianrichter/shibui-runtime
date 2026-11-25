@@ -366,15 +366,15 @@ def blog_post_cases(books: dict[str, Playbook], *, attached: bool = False, **tas
 
 def router_prompt(books: dict[str, Playbook], repo: str = 'runtime') -> str:
     """The router's prompt as sent (orchestrator R25, R31) for a software-change task in its second stint (orchestrator
-    R41): review's limit reached in the first, the router's question asked at it (`at_limit`), and the user's reply,
-    which started the stint and is the trigger."""
+    R41): review's limit reached in the first, the router's question asked at it, and the user's reply, which started
+    the stint and is the trigger."""
     s = Story(books['software-change'], repo)
     s.add('shape')
     s.add('plan')
     s.add('implement', cost_usd=3.5)
     for _ in range(5):
         s.add('review', result=review_result('c' * 40), cost_usd=1.25)
-    s.say('question', 'Review has reached its limit of 5. Go on?', source='factory', at_limit=True)
+    s.say('question', 'Review has reached its limit of 5. Go on?', source='factory')
     reply = s.say('reply', 'Go on.')
     task = s.task.model_copy(update={'cost_usd': 12.5, 'stint_started_at': s.clock(), 'stint_base_cost_usd': 12.5})
     trigger = Trigger.model_validate({'kind': 'reply', 'received_id': str(s.next_id()), 'message_id': str(reply.id)})

@@ -318,7 +318,8 @@ Read on Nov 22 and 23 2026, by hand and by a `job` task on the factory's image (
   1. A reply while the task waits on the factory's own question (an error of the factory's,
      [orchestrator](../../docs/specs/orchestrator.md) R7, R13, R21a, R30, R35; blog-post's router asks none, so every `question` message
      of the task is the factory's): the rules again, for the newest job as if it had just ended, the reply as the notes
-     of the job they start; with no job yet, research. It starts no new stint ([orchestrator](../../docs/specs/orchestrator.md) R8).
+     of the job they start; with no job yet, research. It starts a new stint too, since Nov 25 2026
+     ([orchestrator](../../docs/specs/orchestrator.md) R8; [playbooks](../../docs/specs/playbooks.md) D57).
   2. A reply to a task that ended (its newest decision `complete` or `fail`) that asks for a change to the post, when a
      finished draft reported an `mr_url`: a fix, the reply as its notes, with the open review below when there is one;
      then the rules as after any fix (its review, the loop, the report).
@@ -335,8 +336,8 @@ Read on Nov 22 and 23 2026, by hand and by a `job` task on the factory's image (
      writes another idea (`srt submit resume-template "idea: <slug>" --playbook blog-post`). No job closes a pull
      request, so Christian closes one he drops.
 
-  Cases 2 and 3 start a new stint, with fresh limits ([orchestrator](../../docs/specs/orchestrator.md) R8, [playbooks](../../docs/specs/playbooks.md)
-  D42).
+  Every reply starts a new stint, with fresh limits, case 1's included
+  ([orchestrator](../../docs/specs/orchestrator.md) R8, [playbooks](../../docs/specs/playbooks.md) D42, D57).
   - A reply is a source and a decision for the jobs after it ([playbooks](../../docs/specs/playbooks.md) D51's reason: a review that
     doesn't see Christian's replies reports as findings what he decided): a fact only he gives in it is taken as given,
     like a `host` row, its fact-sheet row citing the reply and its day; a file attached to it (`local_state/inputs/`) is

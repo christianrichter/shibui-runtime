@@ -149,7 +149,6 @@ class MessageRow(_Row):
     created_at: datetime
     taken_at: datetime | None = None  # R19: when the orchestrator took it as a decision's trigger
     approves_job_id: UUID | None = None  # R19: the job a question asks to approve, and its answer approves
-    at_limit: bool = False  # R24: a question the router asked at a limit (orchestrator R34, R41)
 
 
 class DecisionRow(_Row):

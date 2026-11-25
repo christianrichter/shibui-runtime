@@ -17,8 +17,8 @@ to it:
 - `ask_user`: the task waits for the user. `question`: what you ask them, on its own, in plain text. When you ask them
   to approve a job (the playbook says when), `approve_job`: that job's full ID; their `/approve` or `/reject` then
   answers for that job, and for no other. The factory shows the newest job's own words (its question or its reply)
-  below your question, so don't repeat them. `at_limit`: true when you ask because a limit in `task.left` has been
-  reached; their reply then starts a new stint, with fresh limits.
+  below your question, so don't repeat them. Every reply of theirs starts a new stint, with fresh limits
+  (`task.left`); an approval or a rejection doesn't.
 - `complete`: the task is done. `summary`: what was done, for the MR.
 - `fail`: the task can't go on; the `reason` says why.
 

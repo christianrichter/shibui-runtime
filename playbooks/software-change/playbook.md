@@ -37,9 +37,8 @@ you as a reply.
   it instead, with its ID as `approve_job`, since no new one can start; without such a rule, ask what remains, as for
   the other templates.
 
-The limits count per stint: the first stint starts with the task, and the user's reply to a task that ended, or to a
-question asked at a limit, starts a new stint with fresh limits (`task.left`). Every `ask_user` of the caps sets
-`at_limit: true`.
+The limits count per stint: the first stint starts with the task, and every reply of the user starts a new stint with
+fresh limits (`task.left`); an approval or a rejection doesn't.
 
 **Research and ask.** `research` and `ask` may come before the `start_job` of any rule:
 
@@ -78,7 +77,7 @@ names a job (`approves_job_id`), every `ask_user` of this rule names that same j
   the job the question is about: for the spec, the newest finished `shape`; for your question about a failed job, that
   job; otherwise the job the question names, or the newest job. It must be a job that ended (finished or failed) and
   reported a session; when there is none, `ask_user`, saying that the input doesn't hold the answer. At ask's limit or
-  the stint's limits (the caps): `ask_user`, saying so, with `at_limit` as the caps say.
+  the stint's limits (the caps): `ask_user`, saying so.
 - After the `ask` job this rule started: when it finished, `ask_user` (its `answer` follows your question), and no
   second `ask` for the same question; when it failed or was lost, `ask_user`, naming its reason.
 
