@@ -219,7 +219,8 @@ M2's first migration creates them. Each holds at least:
   job and message on insert, and `messages.job_id`, R19's `approves_job_id` and `jobs.resumes_job_id` on insert and on
   update; an input's task and message, and its name once per task, on insert ([inputs](inputs.md) R8). The memory
   record checks a link's session (`linear_tasks.session_id`); it holds no tasks, so the foreign keys to `tasks` are
-  Postgres's alone.
+  Postgres's alone. The rows of the store and of the record hold the columns the migrations create and add, less those
+  they drop.
 - **R27** (D13) A transaction is read-only with `read_only=True`, on both bases. On a pool it is `REPEATABLE READ` and
   read-only: it reads one snapshot, and Postgres refuses a write in it. On the suites' one connection (I2) it is a
   savepoint, as every transaction there is: a savepoint can't set its own isolation, and one connection sees nothing
@@ -306,44 +307,20 @@ None.
 Offline, in CI: A1's runner tests against a fake connection; A3's suite against the in-memory store and, as I2,
 against Postgres in CI; the others on the migrations' texts, the manifests and the Linear adapter's record:
 
-- **A1** The runner: it takes the advisory lock first, applies only the missing files, in order, each with its row in
-  one transaction; a changed or missing applied file stops it; the package's migration files are numbered without
-  gaps.
-- **A2** The first migration's text creates the five tables and `schema_migrations`, with the columns R6 to R10 name.
-- **A3** One suite of store tests, run in CI against the in-memory store that the API's and the orchestrator's tests
-  use, and as I2 against Postgres: the sweep's selection, the unpublished jobs, `status_seq` incremented in the
-  change's transaction (R15), `id_prefix` on a UUID, NUL replaced (R12a). M3: a decision written and read back with
-  its input; the tasks with a decision due, oldest first; R19's `taken_at`. 0003: a job's `session_cost_usd` written
-  and read back, so I2 covers it in `postgres.py` too. R25: each write's `LookupError` on a missing row, which
-  `is_db_failure` doesn't count, and an update without fields that does nothing. R26: a UUID, a datetime, NaN and
-  ±Infinity in a JSON column refused, the memory store's `ValueError` naming the column; an integer key and a tuple
-  read back as Postgres gives them; `messages.job_id` and `jobs.resumes_job_id` refused for a job that doesn't exist.
-  R27: in memory, a write in a read-only transaction refused; on a pool over `factory_test`, a read-only transaction's
-  isolation, its read-only mode and a write refused in it.
-- **A4** (M3) Migration 0002's text: R17's table and index, R18's and R19's columns, `tasks.playbook` and
-  `jobs.template` set for the rows M2 wrote, `tasks.template` nullable.
+- **A1** `tests/test_factory_store.py`: R1 to R3, offline.
+- **A2** `tests/test_factory_store.py`: R6 to R10, offline.
+- **A3** `tests/test_factory_store.py`: R12a, R15, R18, R19, R25 to R27 and D8, offline and on Postgres in CI.
+- **A4** `tests/test_factory_store.py`: R17 to R19, offline.
 - **A5** Removed Nov 15 2026 by R3a (D14).
-- **A6** (M4) Migration 0004's text (R21): the one nullable text column on `tasks`, no default and no check, and no
-  statement that changes a row. In A3's suite, a task's `linear_issue` written and read back, empty without one, and
-  an update naming it refused, so I2 covers it in `postgres.py` too.
-- **A7** (M4) Migration 0005's text (R22) and the Linear adapter's record's suite: [linear](linear.md) A9.
-- **A8** (M5) R23, in the manifests: the pods that take `FACTORY_POSTGRES_PASSWORD` from `factory-env`, and no others
-  ([k8s](k8s.md) A6).
-- **A9** Migration 0006's text (R24): its three columns, with their types and defaults, and no statement that changes
-  a row. In A3's suite, a task's stint start and base written and read back, empty and 0 without them, so I2 covers
-  them in `postgres.py` too, and 0006 runs there.
-- **A10** Migration 0007's text (R28): its one statement, the drop of R28's column, and no statement that changes a
-  row; the record's rows hold the columns 0005 creates less that one; 0007 runs in I2's suites.
-- **A11** Migration 0008's text (R29): the four rewrites of a trigger's kind and the three drops, and nothing else; the
-  rows hold the columns the migrations create and add, less those they drop. In I2's suite, 0001 to 0007 in a schema
-  of their own with a decision and a task due for each stored kind, then 0008: each kind rewritten as R29 says, the
-  columns gone, and the rows read back with their `Trigger`s.
-- **A12** Migration 0009's text (R30): its one statement, the drop of `tasks.workspace`; the rows hold the columns the
-  migrations create and add, less those they drop (A11's check); 0009 runs in I2's suites.
-- **A13** Migration 0010's text (R31) and the store's inputs, in A3's suite and so on Postgres too: [inputs](inputs.md)
-  A2.
-- **A14** Migration 0011's text (R32): its one statement, the drop of `messages.at_limit`; the rows hold the columns the
-  migrations create and add, less those they drop (A11's check); 0011 runs in I2's suites.
+- **A6** `tests/test_factory_store.py`: R21, offline and on Postgres in CI.
+- **A7** `tests/test_factory_linear_record.py`: R22 and [linear](linear.md) A9, offline and on Postgres in CI.
+- **A8** `tests/test_factory_k8s.py`: R23 and [k8s](k8s.md) A6, offline.
+- **A9** `tests/test_factory_store.py`: R24 and D10, offline and on Postgres in CI.
+- **A10** `tests/test_factory_linear_record.py`: R26 and R28, offline and on Postgres in CI.
+- **A11** `tests/test_factory_store.py`: R26, R29 and D15, offline and on Postgres in CI.
+- **A12** `tests/test_factory_store.py`: R26 and R30, offline and on Postgres in CI.
+- **A13** `tests/test_factory_store.py`: R31 and [inputs](inputs.md) A2, offline and on Postgres in CI.
+- **A14** `tests/test_factory_store.py`: R26 and R32, offline and on Postgres in CI.
 
 Integration runs:
 

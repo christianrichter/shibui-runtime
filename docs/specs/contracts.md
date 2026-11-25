@@ -201,11 +201,10 @@ can't express: how messages move, when they are acknowledged, how they may chang
 
 ## Acceptance
 
-- **A1** (CI) `tests/test_factory_contracts.py`: the models' rules (`ToolResult` through `Event`, its `preview` capped
-  at 2,000 characters as `ToolUse`'s input is, D13, R18), the names, the queue arguments, the AMQP properties, the S3
-  keys, the session directory names, the worker's patterns against the real names (R5a; `tool_result` among the job
-  event keys), and the committed schemas equal the generated ones. The API's, the worker's and the orchestrator's tests show R4a.
-- **A2** (CI, M1) The worker's tests show R11 and R12 with a stubbed broker.
+- **A1** `tests/test_factory_contracts.py`, `tests/test_factory_api.py`, `tests/test_factory_worker_broker.py`,
+  `tests/test_factory_orchestrator.py`: R1, R4a, R5a, R18, D3 and D13, offline.
+- **A2** `tests/test_factory_worker_job.py`, `tests/test_factory_worker_broker.py`,
+  `tests/test_factory_worker_start.py`: R11 and R12 on the worker's side, offline.
 - **I1** (M1) A job spec with `version` 2 lands in `factory.dead-letters`.
 - **I2** R5a on a real RabbitMQ 4.4, by hand: the account refused for the default
   exchange, `amq.direct`, `amq.topic`, a task status, the binding keys `#`, `task.#` and `task.<id>.job.#`, reading the

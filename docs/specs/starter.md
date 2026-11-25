@@ -196,44 +196,13 @@ The starter starts one worker per job waiting in `factory.jobs.default`, up to a
 
 Offline, in CI, with a stub `kubectl` and a stubbed management API:
 
-- **A1** R3: the launches for given numbers of ready, starting and running workers and a maximum, never above it;
-  workers taken over count.
-- **A2** R6's pause after an exit with 3; R7's stop at the deadline; R8's takeover, finished workers counted for
-  nothing and never deleted.
-- **A3** R2: a missing queue counts 0; a management API that doesn't answer starts nothing.
-- **A4** R4's name, `factory-worker-` and 8 hex digits; a failing listing starts nothing and is logged. The worker's
-  Job and the variables it shares with the starter: [k8s](k8s.md) A2, A3.
-- **A5** R9a: the account's three `PUT`s before every launch; none without a job to start; a failure starts nothing and
-  is tried again; an exit with 3 during the calls still pauses; the URL's credentials decoded, and refused without a
-  password or with a privileged user.
-- **A6** (M5)
-  - D8, D9 in the shared loop:
-    - a launch not listed yet, and a listed worker without a container start, its own or taken over, count as
-      starting;
-    - one started 60 seconds ago no longer does;
-    - R7's deadline from the creation, a worker without a start included;
-    - R17's stop after 5 minutes without a start, its pause, and none for a worker taken over;
-    - a launch without an exit code logged and pausing nothing.
-  - The k8s backend (R12 to R16):
-    - the configuration and its start's failures, a missing `FACTORY_K8S_JOB_TEMPLATE` and a template without
-      `automountServiceAccountToken: false` among them;
-    - the template read once;
-    - R13's image in every Job;
-    - R14's Job (the name, both labels, the image, the deadline plus 300 seconds), no reads of its own but the poll's
-      listing, the log followed once the listing shows the container started, a stream that ends early followed again
-      without a line twice, a failed log stream tried again without ending the launch, the exit code from the pod's
-      status, and a Job that ended without one logged with its reason;
-    - R15's listing, a pending pod and a Job being deleted running, a Job without a pod listed without a start;
-    - R16's foreground delete;
-    - R17's reasons, a pod not yet scheduled's from its `PodScheduled` condition;
-    - the log read to its end after the container terminated, a line above 1 MiB as R14 says;
-    - a stopped worker's 143 read while its pod is deleted, and a Job gone before any code logged with the starter's
-      own stop as its reason;
-    - a failed create logged and pausing the launches for 60 seconds (R6,
-      `test_a_failed_create_is_logged_and_ends_the_launch`).
-- **A7** R19, with the file's path under the test's directory: a k8s backend whose start fails writes no file; a first
-  poll that raises writes none; once the first poll has returned, the next one finds the file
-  (`test_the_ready_file_once_the_first_poll_has_returned`).
+- **A1** `tests/test_factory_starter.py`: R3, offline.
+- **A2** `tests/test_factory_starter.py`, `tests/test_factory_starter_k8s.py`: R6 to R8, offline.
+- **A3** `tests/test_factory_starter.py`: R2, offline.
+- **A4** `tests/test_factory_starter.py`, `tests/test_factory_k8s.py`: R3, R4 and [k8s](k8s.md) A2, A3, offline.
+- **A5** `tests/test_factory_starter.py`: R9a, offline.
+- **A6** `tests/test_factory_starter_k8s.py`, `tests/test_factory_starter.py`: R6, R7, R12 to R17, D8 and D9, offline.
+- **A7** `tests/test_factory_starter_k8s.py`: R19, offline.
 
 Integration runs with Haiku:
 

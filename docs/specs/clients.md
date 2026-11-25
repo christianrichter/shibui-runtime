@@ -49,13 +49,12 @@ both are HTTP and SSE clients of the API and run on the host.
   unchanged. A pull that fails after writing files leaves them and says it is incomplete and that running it again
   overwrites them (Christian, Nov 3 2026).
 - **D12** Textual's own quit stops the TUI's work (Christian, Nov 15 2026; it replaces Nov 4's hook, an override of
-  `App._shutdown` with a stop and a wrapper around Textual's `work`, which guarded only the order `run_test` takes).
-  On the production path, `run_async` (which `App.run` and `srt tui` take), Textual 8.2.8's message loop ends by
-  cancelling the App's workers, setting `is_running` False and stopping its timers, and only then calls `_shutdown`,
-  which removes the screens; uv.lock pins 8.2.8, and a test quits through that path. The TUI's workers use Textual's
-  `work`; every write to a pane goes through `_pane`, which finds none once `is_running` is False; `on_unmount`
-  cancels the workers, saves the history and closes the API client. `run_test` calls `_shutdown` directly, which
-  removes the screens before the workers stop, so a test that starts workers cancels them before it leaves
+  `App._shutdown`). On the production path, `run_async` (which `App.run` and `srt tui` take), Textual 8.2.8's message
+  loop ends by cancelling the App's workers, setting `is_running` False and stopping its timers, and only then calls
+  `_shutdown`, which removes the screens; uv.lock pins 8.2.8, and a test quits through that path. The TUI's workers use
+  Textual's `work`; every write to a pane goes through `_pane`, which finds none once `is_running` is False;
+  `on_unmount` cancels the workers, saves the history and closes the API client. `run_test` calls `_shutdown` directly,
+  which removes the screens before the workers stop, so a test that starts workers cancels them before it leaves
   `run_test`.
 - **D13** The TUI's detail pane renders what `srt show` prints as plain lines (Christian, Nov 8 2026). Every message's
   text (the kinds `prompt`, `reply`, `approval`, `cancel` and `question`) is Markdown, under its header line. The spec
@@ -82,21 +81,19 @@ both are HTTP and SSE clients of the API and run on the host.
   an `env` there would put it into the session's transcript. x500's API takes it from the same file, through its
   Secret ([k8s](k8s.md) R9), and `srt` reaches that API on the tailnet ([k8s](k8s.md) R7) (Christian, Nov 9 2026: a
   bearer token; where the clients read it, proposed with this spec).
-- **D15** (M5) A task's event stream that brings nothing for 45 seconds, not even one of [api](api.md) R18's
-  keep-alive comments, counts as dropped: three of the 15-second comments missed (Christian, Nov 13 2026). A client
-  host that loses its network without the connection closing (a laptop that sleeps, a tailnet that goes down) would
-  leave the stream waiting silently for as long as nothing reaches it, possibly for good: the client only reads, so
-  TCP's retransmission limit (about 15 minutes on Linux), which applies to data sent and not acknowledged, never ends
-  its connection, and httpx sets no TCP keepalive on its sockets. The client is the side that can tell, since the API
-  keeps such a stream ([api](api.md) D18, [k8s](k8s.md) O2). `ApiClient.events` opens the stream
-  with a read timeout of `EVENTS_READ_TIMEOUT_S` (45 seconds; connect, write and pool stay at 30), which every read
-  from the network starts again, a comment's too; every other request keeps `DEFAULT_TIMEOUT` (30 seconds, a read 60),
-  but a write with files, whose timeouts are 10 minutes ([inputs](inputs.md) R16).
-  httpx's `ReadTimeout` is a transport error, so it becomes the dropped stream's `ApiUnavailableError`, and `srt
-  follow` (R2) and the TUI (R6) open the stream again after 2 seconds and print the new `state`, as after any drop.
-  The timeout also bounds the wait for the stream's response headers: a stream whose headers don't come within 45
-  seconds counts as one that never opened, so `srt follow` exits 3 (R2, R4) and the TUI opens it again after 2 seconds
-  (R6).
+- **D15** (M5) A task's event stream that brings nothing for 45 seconds, not even one of [api](api.md) R18's keep-alive
+  comments, counts as dropped: three of the 15-second comments missed (Christian, Nov 13 2026). A client host that loses
+  its network without the connection closing (a laptop that sleeps, a tailnet that goes down) would leave the stream
+  waiting silently, possibly for good: the client only reads, so TCP's retransmission limit never ends its connection,
+  and httpx sets no TCP keepalive; the client is the side that can tell, since the API keeps such a stream
+  ([api](api.md) D18, [k8s](k8s.md) O2). `ApiClient.events` opens the stream with a read timeout of
+  `EVENTS_READ_TIMEOUT_S` (45 seconds; connect, write and pool stay at 30), which every read from the network starts
+  again, a comment's too; every other request keeps `DEFAULT_TIMEOUT` (30 seconds, a read 60), but a write with files,
+  whose timeouts are 10 minutes ([inputs](inputs.md) R16). httpx's `ReadTimeout` is a transport error, so it becomes the
+  dropped stream's `ApiUnavailableError`, and `srt follow` (R2) and the TUI (R6) open the stream again after 2 seconds
+  and print the new `state`, as after any drop. The timeout also bounds the wait for the stream's response headers: a
+  stream whose headers don't come within 45 seconds counts as one that never opened, so `srt follow` exits 3 (R2, R4)
+  and the TUI opens it again after 2 seconds (R6).
 - **D16** A `tool_result` event ([contracts](contracts.md) D13) is one line in both clients: `[tool_result #<seq>]
   <name> <text>`, where `<text>` is the preview's first 300 characters with their line breaks shown as the two
   characters `\n`, so that the line stays one line, as a `tool_use`'s JSON does (`follow.py`'s `tool_result_line`).
@@ -270,68 +267,15 @@ Offline, in CI, with a fake API (httpx's mock transport, `tests/factory_client_a
 share) that parses every write's body with the API's own request model (`api_models`), answers one that fails it with
 422 as the API does, and fails the test when a client sent one:
 
-- **A1** Each `srt` command's requests, output and exit code, each final state's code included (D7); prefix
-  resolution (R3). `session pull`'s failures (D11), each one `srt:` line, no traceback, nothing on stdout: a missing
-  transcript 9; a bucket that doesn't answer, the profile missing, no credentials (found by the HeadBucket),
-  credentials that fail while the client is built (a failing `credential_process`), a failing listing (the transcript
-  stays, the pull called incomplete), a failing session file and a local write error 10. The restore wraps only D11's
-  error classes; a missing transcript is still `session_restore` in a job, a failing listing or file `setup`.
-- **A2** `follow`: a stream with `state`, deltas and status events prints as expected; a `tool_result` prints D16's
-  line, its line breaks as `\n`, cut at 300 characters; a gap in `seq` is named; it ends when the task leaves
-  `running`, and `reply --follow` doesn't end at a first `state` of `done`, waits until its message is taken (its
-  `taken_at`; a job alone doesn't do), ends with 1 on a refused reply and with 4 after R2's 180 seconds without either;
-  after a dropped connection it reconnects and prints the new `state`; for successive connections that bring every
-  kind of item, its whole output, exactly. The one loop (`stream`), on its own: each kind of line it names (a gap, an
-  invalid event, `overflow` and the stream opened again, a stream that ended, a drop and a 5xx once it had opened),
-  each broken `state` of R2 (the read ended, the stream opened again), a stream that never opened raised or opened
-  again as its client asks, the API's 401 and 404 raised after the stream had opened, any other exception raised
-  unchanged, and a read's connection closed as R2 says when a broken `state` or `overflow` ends it or its client
-  leaves.
-- **A3** The TUI: the display helpers and the input widget; the stream pane's writer, a `tool_result` as D16's line,
-  dim, and red when `is_error`; for the connections of A2 that bring every kind of item, the stream pane's lines and
-  their styles, exactly; a `state` the detail pane fails on named while the stream goes on; another exception named
-  and the stream ended, the TUI going on, and the stream opened again when the task is selected again; the input's
-  parsing (`#<repo>`, the slash commands); the table from a `GET /tasks` answer (Textual's test pilot, offline); once
-  the TUI has stopped, a `state` from the stream, the detail, a notice and the table's and the footer's polls write to
-  no pane and raise nothing (R6, `test_nothing_writes_to_a_pane_once_the_tui_has_stopped`). D12, on the production
-  path: `run_async` with a stream held open and the poll's timer running, quit through `exit()`, returns without an
-  exception, and afterwards no worker of the app runs, no poll reaches the API but one already in flight, and nothing
-  was written to a pane once `is_running` went False; the `run_test` tests cancel their workers before they leave it.
-- **A4** The `question` playbook's checks ([playbooks](playbooks.md) A1): in M3 it replaced D5's default template.
-- **A5** (M3) `submit`'s requests per playbook, with none (no `playbook` sent) and with `--template`; `--playbook` with
-  `--template` a usage error; `show` with decisions; `reply --follow` waiting up to 180 seconds for `taken_at`; R12's
-  environment (a temporary `HOME` with `.claude.json`, the token from the env file, nothing else); R12 with a fake API
-  and a stub `claude`: the same decision exits 0, a changed one 8, the playbook part taken from `--playbooks` or from
-  the workspace's directory (its default, a playbook found there, none without it, a name in both refused naming both
-  folders, a name in neither naming both directories), `left`
-  from that playbook, from the stint's start (an item at the start included) and cost or, without them, from the whole
-  history and the task's cost, an input above the cap not sent, a stored whole prompt cut before the shrink
-  ([orchestrator](orchestrator.md) D31's `cut` kept through [orchestrator](orchestrator.md) R31's 500-character step), a
-  stored newest result in the database's key order sent with its `router_fields` first ([orchestrator](orchestrator.md)
-  D33), the stored decision unchanged; a stored `fork` decision whose source job reported no session fails guard 2;
-  `show`'s decision right before the job or question it led to; the TUI's `#<repo>/<playbook>`, and `/go` as an
-  unknown command (D17).
-- **A6** (D13) The TUI's detail pane. `srt show`'s lines for a task with every part are those it printed before, and its
-  entries join into them; through `PaneMarkdown`, code blocks in a blockquote, in a nested list item and indented, and
-  a fence after a `<div>` line, render as code, `<a>` and `<div>` keeping their brackets. With a recording log: each
-  message's text as Markdown; no `spec:` line and none of the spec's lines above the timeline, while the spec shows in
-  its job's result; a rule right before each message
-  block and each result block and nowhere else; the other header lines, the job lines and the decision lines as
-  before; a message without text with its rule and header line and no Markdown. Through a Rich console without colour,
-  80 columns wide, for a message and for a long result field (`write_result`): a three-line plain text shows as three
-  lines; a heading, a numbered list, a table and fenced code render as Markdown; `task <8 hex>` and `<name>` in prose
-  keep their brackets; `` `srt show <8 hex>` `` and fenced code holding `<x>` show unchanged, without a backslash. The
-  rule spans the pane.
-- **A7** (M5) R13: every request `srt`, `srt replay` and the TUI make carries the header with the token, from the
-  variable when it is set and from the checkout's `docker/.env` otherwise; without either a command that calls the API
-  exits 2 before any request, and `srt session pull` runs; a 401
-  exits 1 with R13's message, and the TUI goes on; the token is in no output.
-- **A8** (M5) D15, on a socket, since httpx's mock transport enforces no timeout: a server on 127.0.0.1 serves a stream
-  that sends its `state` and then nothing; both clients' other requests go to the fake API. With the read timeout set
-  small, `srt follow` opens it again, with one `[disconnected]` line naming `ReadTimeout`, and prints the new `state`,
-  and the TUI writes the new `state` to its stream pane after the `[disconnected]` line. A stream whose headers don't come
-  makes `srt follow` exit 3. The stream's request asks for D15's read timeout, and `GET /tasks` for D15's
-  `DEFAULT_TIMEOUT`.
+- **A1** `tests/test_factory_srt.py`, `tests/test_factory_worker_job.py`: R1, R3, R4, D7 and D11, offline.
+- **A2** `tests/test_factory_srt.py`: R2 and D16, offline.
+- **A3** `tests/test_factory_tui.py`: R5 to R8, D12 and D16, offline.
+- **A4** `tests/test_factory_playbooks.py`: D5 and [playbooks](playbooks.md) A1, offline.
+- **A5** `tests/test_factory_srt.py`, `tests/test_factory_tui.py`: R12, D17 and [orchestrator](orchestrator.md) R31, D31
+  and D33, offline.
+- **A6** `tests/test_factory_srt.py`, `tests/test_factory_tui.py`: R2, R5 and D13, offline.
+- **A7** `tests/test_factory_srt.py`, `tests/test_factory_tui.py`: R13 and D14, offline.
+- **A8** `tests/test_factory_srt.py`, `tests/test_factory_tui.py`: R2, R6 and D15, offline.
 
 Integration runs with Haiku:
 

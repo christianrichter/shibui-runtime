@@ -80,17 +80,15 @@ Proposed with this spec:
   the whole cluster, every Secret included, and the image has `kubectl`. The starter's token is its means to start
   workers ([starter](starter.md) D1), and root over everything they run on.
 - **D9** The image is CI's build of a master commit, `registry.matheplus.ninja/stock2market/runtime:<commit hash>`,
-  deployed by that tag, as gamble and gamble2sql deploy on x500, and CI deploys every merge to master (Christian, Nov
-  10 2026):
+  deployed by that tag, as gamble and gamble2sql deploy on x500, and CI deploys every merge to master (Christian, Nov 10
+  2026; the variable `K8S_CONFIG` and the deploy of every merge kept, Nov 11 2026):
   - CI pushes the image only from master: branches build it, to show it builds, and push nothing, so the registry holds
     only merged commits, the versions that are deployed;
   - a `deploy-k8s` job runs `make -C k8s apply env=x500` after each master pipeline's `upload`, always, a merge that
     brings a migration included: the services apply it at their start ([store](store.md) R4), with no dump taken first.
-    The pipeline's structure is gamble's and gamble2sql's, with a `deploy` stage and the `.common` template that writes
-    the kubeconfig, as gamble2sql's `deploy-k8s` had it (Christian, Nov 11 2026: the variable stays, and so does the
-    deploy of every merge). One deploy runs at a time, and an older pipeline's never follows a newer one's by itself
-    (R5). A deploy that fails, or whose pods don't become ready, fails its job, and so its pipeline, which is how it
-    shows (R11);
+    The pipeline's structure is gamble's and gamble2sql's (R5). One deploy runs at a time, and an older pipeline's never
+    follows a newer one's by itself (R5). A deploy that fails, or whose pods don't become ready, fails its job, and so
+    its pipeline, which is how it shows (R11);
   - the same `make -C k8s apply` by hand, from tp2, serves the first deploy's step 4 (R14), a redeploy, and going back
     to an earlier commit; a retry of an earlier pipeline's `deploy-k8s`, which GitLab runs as a rollback (R5), goes back
     too (kept: Christian, Nov 11 2026); neither crosses a migration: a component refuses to start when the record holds
@@ -111,16 +109,13 @@ Proposed with this spec:
   URL in the environment uses (`amqp://…@rabbitmq/`, `http://api:8000`).
 - **D13** Postgres and RabbitMQ on hostpath volumes, both on `worker2` by a node selector. A hostpath volume can't move,
   so its node is named rather than left to the first scheduling; worker1 holds the registry, master most system pods.
-- **D14** x500 has its own S3 bucket and IAM user, as every environment has ([RUNTIME.md](../RUNTIME.md), "The S3
-  bucket and the workers' identity"): `shibui-factory-x500` and `shibui-factory-worker-x500`, with that section's
-  settings for the bucket and the policy of [worker](worker.md) R28 on that bucket only, as one inline policy,
-  `factory-s3`, as the development user has it (Christian, Nov 10 2026).
-  Christian makes both by hand ([worker](worker.md) D17), from the commands that made the development ones, which
-  the host keeps in `local_state/AWS_SETUP.md` and the repo doesn't. A user and not a role: a role needs
-  something to assume it with, and x500 has no instance profile or federation; reaching one would take a stored key
-  anyway (a user's, or IAM Roles Anywhere's certificate), which a job can read as it reads the worker's environment
-  ([worker](worker.md) D18). `srt session pull` reaches x500's sessions with `--bucket shibui-factory-x500` and the
-  host's profile.
+- **D14** x500 has its own S3 bucket and IAM user, as every environment has ([RUNTIME.md](../RUNTIME.md), "The S3 bucket
+  and the workers' identity"): `shibui-factory-x500` and `shibui-factory-worker-x500`, with that section's settings for
+  the bucket and the policy of [worker](worker.md) R28 on that bucket only, as one inline policy, `factory-s3`, as the
+  development user has it (Christian, Nov 10 2026). Christian makes both by hand ([worker](worker.md) D17). A user and
+  not a role: a role needs something to assume it with, and x500 has no instance profile or federation; reaching one
+  would take a stored key anyway, which a job can read as it reads the worker's environment ([worker](worker.md) D18).
+  `srt session pull` reaches x500's sessions with `--bucket shibui-factory-x500` and the host's profile.
 - **D15** The Secrets come from the env files on tp2 (`.env.docker`, `.env.linear`, `docker/.env`) by `make -C k8s
   secrets env=x500`, and none is committed. Each variable keeps its name and its file, but for the three that D14 makes
   differ from `.env.docker`'s development ones, `FACTORY_S3_BUCKET`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`,
@@ -185,28 +180,25 @@ Christian's, Nov 13 2026:
 
 - **D28** The API's Deployment rolls out with `RollingUpdate`, `maxSurge: 1` and `maxUnavailable: 0`, its readiness
   D24's (Christian, Nov 13 2026): a deploy, or a `kubectl rollout restart deployment/api`, starts the new pod beside the
-  old one and stops the old one once the new one is ready, so neither leaves a time without an API; until then a
-  rollout stopped the old pod first, and left a few seconds without one. The API listens only once its start has
-  succeeded ([api](api.md) R2), so a new API that fails its start never becomes ready and never replaces a running
-  one: the old one keeps serving, and the deploy fails at R11's rollout wait. Two APIs for that moment do no harm
-  (D23): each has its own events queue ([api](api.md) D6), and a command both outboxes publish is taken once
-  ([api](api.md) D4). The API migrates before it reads its playbooks and reaches the broker, so the old API serves on
-  a schema newer than its code from a deploy's migrations until it stops: for seconds at a deploy that brings a
-  migration, and until the fix is deployed when the new one fails after its migrations. Accepted, as the singletons
-  run old code on a just-migrated schema for seconds at such a deploy too ([store](store.md) R4); a migration that
-  drops or renames what the API reads is the case to reconsider.
+  old one and stops the old one once the new one is ready, so neither leaves a time without an API; until then a rollout
+  stopped the old pod first, and left a few seconds without one. The API listens only once its start has succeeded
+  ([api](api.md) R2), so a new API that fails its start never becomes ready and never replaces a running one: the old
+  one keeps serving, and the deploy fails at R11's rollout wait. Two APIs for that moment do no harm (D23). The API
+  migrates before it reads its playbooks and reaches the broker, so the old API serves on a schema newer than its code
+  from a deploy's migrations until it stops: for seconds at a deploy that brings a migration, and until the fix is
+  deployed when the new one fails after its migrations. Accepted, as the singletons run old code on a just-migrated
+  schema for seconds at such a deploy too ([store](store.md) R4); a migration that drops or renames what the API reads
+  is the case to reconsider.
 
 Christian's, Nov 15 2026 (GAM-281):
 
 - **D29** The orchestrator and the starter, which listen on no port, are ready once `/tmp/ready` exists: each writes
   that empty file once its start has succeeded ([orchestrator](orchestrator.md) R42, [starter](starter.md) R19), and
-  each has an exec readiness probe, `test -f /tmp/ready`, with k8s's default timing, and no liveness or startup
-  probe. Until then neither had a probe, so `deploy-k8s` passed while a new orchestrator or starter crash-looped at its
-  start; now its rollout wait fails (R11). On k8s a restarted container starts from a fresh writable layer, and
-  neither pod mounts anything at `/tmp`, so the file of a previous run is never there. The probe catches a failure
-  during the start, not a crash minutes later: neither process removes the file, and that is accepted. Not chosen:
-  an HTTP `/health` endpoint in each, which adds a server to two processes that serve nothing; a check of the pods'
-  restarts after the rollout in `k8s/Makefile`, which needs a wait of its own after every deploy.
+  each has an exec readiness probe, `test -f /tmp/ready`, with k8s's default timing, and no liveness or startup probe.
+  Until then neither had a probe, so `deploy-k8s` passed while a new orchestrator or starter crash-looped at its start;
+  now its rollout wait fails (R11). On k8s a restarted container starts from a fresh writable layer, and neither pod
+  mounts anything at `/tmp`, so the file of a previous run is never there. The probe catches a failure during the start,
+  not a crash minutes later: neither process removes the file, and that is accepted.
 
 Christian's, Nov 15 2026 (GAM-294):
 
@@ -259,50 +251,54 @@ Christian's, Nov 15 2026 (GAM-289):
   | `linear` | StatefulSet, `Parallel` (D23) | 8010 | port 8010 listens |
   | `starter` | StatefulSet, `Parallel` (D23) | none | `/tmp/ready` exists (D29) |
 
-  Each StatefulSet also has a headless Service, `<name>-pods`, as the one it is governed by. The checks are readiness
-  probes; nothing has a liveness or startup probe. A worker's pod reaches every pod and Service (D1, R17). k8s adds the
-  `KUBERNETES_*` variables to every container, which `enableServiceLinks: false` doesn't remove (the starter's kubectl
-  uses them). RabbitMQ's node is `rabbit@rabbitmq-0`, the StatefulSet's pod's name. There is no start order: a service
-  that can't reach Postgres or the broker at its start exits non-zero ([store](store.md) R4, [api](api.md) R2,
+  Each StatefulSet also has a headless Service, `<name>-pods`, as the one it is governed by. Each workload has one
+  container, of its name, and no container has `args`; `rabbitmq` and `postgres` run their image's own command, as
+  StatefulSets with the default pod management policy, and their claims are `ReadWriteOnce`. A Service's `targetPort`
+  equals its `port`, each port is named when there are more, and each Service selects its workload's name label. No pod
+  sets `hostname`, `subdomain`, `hostNetwork` or `hostPort`, and `api` and `linear` mount nothing. The checks are
+  readiness probes; nothing has a liveness or startup probe. A worker's pod reaches every pod and Service (D1, R17). k8s
+  adds the `KUBERNETES_*` variables to every container, which `enableServiceLinks: false` doesn't remove (the starter's
+  kubectl uses them). RabbitMQ's node is `rabbit@rabbitmq-0`, the StatefulSet's pod's name. There is no start order: a
+  service that can't reach Postgres or the broker at its start exits non-zero ([store](store.md) R4, [api](api.md) R2,
   [orchestrator](orchestrator.md) R1) and k8s restarts it, or it waits and asks again (the starter,
   [starter](starter.md) R2). A worker's name in the record is its pod's name, `factory-worker-<8 hex>-<5 characters>`
   (D11). A worker's Job has an `activeDeadlineSeconds` 5 minutes after the starter's deadline, which holds while the
   starter is down ([starter](starter.md) D8). The workers take a new image with the starter's own, at a deploy (D10).
 
-- **R4** The worker's Job template, `k8s/base/worker-job.yaml`, in a ConfigMap mounted into the starter's pod as the
-  directory `/opt/factory/k8s/`, with `FACTORY_K8S_JOB_TEMPLATE=/opt/factory/k8s/worker-job.yaml`, and
-  never applied as an object itself: a Job with `backoffLimit: 0` and `restartPolicy: Never` ([worker](worker.md) R22:
-  k8s never retries it); `ttlSecondsAfterFinished: 3600`, so that k8s deletes a finished Job, with its pod and its
-  log, an hour after it ended ([starter](starter.md) D5); R2's pod settings, `automountServiceAccountToken: false` among them (the starter refuses a
-  template without it, [starter](starter.md) R12); no image (the starter sets it, D10); the command `tini -- python3 -m
-  shibui_runtime.factory.worker`; `envFrom` the Secret `factory-env-docker` and nothing else of R9's, plus
-  [worker](worker.md) R24's `AMQP_URL=amqp://factory-worker:factory-worker@rabbitmq/`, `FACTORY_POOL=default` and
-  `AWS_REGION=eu-central-1`; no `DATABASE_URL`; the capability `NET_RAW` dropped ([worker](worker.md) D25: pods on a
-  node share a bridge too); D7's memory and R6's CPU, and no `ephemeral-storage` (R6); a topology spread over the nodes
-  (`maxSkew: 1`, `whenUnsatisfiable: ScheduleAnyway`); R1's labels, `app.kubernetes.io/name: factory-worker` and
-  `app.kubernetes.io/part-of: factory`, on the Job and its pod.
+- **R4** The worker's Job template, `k8s/base/worker-job.yaml`, in a ConfigMap mounted read-only into the starter's pod
+  as the directory `/opt/factory/k8s/`, with `FACTORY_K8S_JOB_TEMPLATE=/opt/factory/k8s/worker-job.yaml`, and never
+  applied as an object itself: a Job with `backoffLimit: 0` and `restartPolicy: Never` ([worker](worker.md) R22: k8s
+  never retries it); `ttlSecondsAfterFinished: 3600`, so that k8s deletes a finished Job, with its pod and its log, an
+  hour after it ended ([starter](starter.md) D5); R2's pod settings, `automountServiceAccountToken: false` among them
+  (the starter refuses a template without it, [starter](starter.md) R12); no image (the starter sets it, D10); the
+  command `tini -- python3 -m shibui_runtime.factory.worker`; `envFrom` the Secret `factory-env-docker` and nothing else
+  of R9's, plus [worker](worker.md) R24's `AMQP_URL=amqp://factory-worker:factory-worker@rabbitmq/`,
+  `FACTORY_POOL=default` and `AWS_REGION=eu-central-1`; no `DATABASE_URL`; the capability `NET_RAW` dropped
+  ([worker](worker.md) D25: pods on a node share a bridge too); D7's memory and R6's CPU, and no `ephemeral-storage`
+  (R6); a topology spread over the nodes (`maxSkew: 1`, `whenUnsatisfiable: ScheduleAnyway`); R1's labels,
+  `app.kubernetes.io/name: factory-worker` and `app.kubernetes.io/part-of: factory`, on the Job and its pod.
 - **R5** Every container of the runtime image runs `registry.matheplus.ninja/stock2market/runtime:<commit hash>` (D9),
   with `imagePullPolicy: IfNotPresent`; the base names the image without a tag, and the overlay's `images:` sets it
-  (R11).
-  The tag is the one CI's `upload` pushes, the Makefile's `COMMIT_HASH` (`git describe --match=NeVeRmAtCh --always
-  --abbrev=8`, the commit's first 8 or more hex digits: more when 8 are ambiguous among the objects of the clone that
-  makes it). RabbitMQ and Postgres run `rabbitmq:4-management` and `postgres:16`. The image installs `tini`
+  (R11). The tag is the one CI's `upload` pushes, the Makefile's `COMMIT_HASH` (`git describe --match=NeVeRmAtCh
+  --always --abbrev=8`, the commit's first 8 or more hex digits: more when 8 are ambiguous among the objects of the
+  clone that makes it). RabbitMQ and Postgres run `rabbitmq:4-management` and `postgres:16`. The image installs `tini`
   (D18), and its kubectl comes from the Kubernetes apt repository of v1.36, the cluster's minor version (kubectl
   supports one minor version of skew). CI (D9):
   - the stages `test`, `build`, `upload`, `release`, `deploy`, as gamble's and gamble2sql's;
   - `upload` runs on master's pipelines only; `build` still runs on every branch;
-  - the template `.common` writes `/kubeconfig` from the variable `K8S_CONFIG` (base64), as gamble2sql's did;
-  - the job `deploy-k8s` extends `.common`, in the stage `deploy`, with `environment: x500` and `resource_group: x500`
-    (one deploy at a time), only on master and only when `K8S_CONFIG` is set (`rules:` on the branch and the variable),
-    and runs `make -C k8s apply env=x500`, leaving `version` to `k8s/Makefile` (R11). The project's setting "Prevent
-    outdated deployment jobs" is on, so that GitLab skips an older pipeline's deploy after a newer one's. Its "Allow job
-    retries for rollback deployments" is on too, so a retry of an older pipeline's `deploy-k8s`, by hand, runs and
-    deploys that commit: a way back (D9, R11);
-  - `K8S_CONFIG` is a kubeconfig that can do anything in the cluster. It is the GitLab group `stock2market`'s
-    variable, set for gamble2sql's k8s deploy (removed Nov 5 2026), neither protected nor masked, so every pipeline of
-    the group's projects has it, a branch's that a job pushed included (R17) (Christian, Nov 11 2026: it stays).
-    Christian manages it in GitLab's settings by hand, outside any Claude Code session, never through `glab` or a
-    command whose output a session would hold.
+  - the template `.common` writes `/kubeconfig` from the variable `K8S_CONFIG` (base64), as gamble2sql's did; only
+    `.common` and `deploy-k8s` name `K8S_CONFIG`;
+  - the job `deploy-k8s`, the only one, extends `.common`, in the stage `deploy`, with `environment: x500` and
+    `resource_group: x500` (one deploy at a time), only on master and only when `K8S_CONFIG` is set (`rules:` on the
+    branch and the variable), and runs `make -C k8s apply env=x500`, leaving `version` to `k8s/Makefile` (R11). The
+    project's setting "Prevent outdated deployment jobs" is on, so that GitLab skips an older pipeline's deploy after a
+    newer one's. Its "Allow job retries for rollback deployments" is on too, so a retry of an older pipeline's
+    `deploy-k8s`, by hand, runs and deploys that commit: a way back (D9, R11);
+  - `K8S_CONFIG` is a kubeconfig that can do anything in the cluster. It is the GitLab group `stock2market`'s variable,
+    set for gamble2sql's k8s deploy (removed Nov 5 2026), neither protected nor masked, so every pipeline of the group's
+    projects has it, a branch's that a job pushed included (R17) (Christian, Nov 11 2026: it stays). Christian manages
+    it in GitLab's settings by hand, outside any Claude Code session, never through `glab` or a command whose output a
+    session would hold.
 - **R6** Resources (D7, D17):
 
   | Pod | CPU request | CPU limit | Memory request | Memory limit |
@@ -328,66 +324,68 @@ Christian's, Nov 15 2026 (GAM-289):
     clients' `FACTORY_API_URL`: `https://factory-api.tail464dff.ts.net`.
 
   The operator's proxy passes `/hooks/linear` and every path below it to the adapter whole, and answers every other
-  path itself with a plain-text 404 (O1): so a 401 from the hook's name is the adapter's.
+  path itself with a plain-text 404 (O1): so a 401 from the hook's name is the adapter's. Each backend's port is a
+  port of its Service.
 - **R8** No Service of the factory is a NodePort or a LoadBalancer, and the factory has no other Ingress: it answers
   nothing on the LAN, and on the tailnet only through R7.
 
 ### The Secrets
 
-- **R9** `make -C k8s secrets env=x500` reads its files at the checkout's root (the directory above `k8s/`), and
-  creates the namespace `factory` when it is missing, then creates or replaces in it, with the context `K8S_CONTEXT`
-  (default `microk8s`):
-  - `factory-env-docker`, from `.env.docker` with `.env.x500`'s variables in place of its own (D14, D15), a key per
-    variable, for the workers' `envFrom`, and three of its keys for `api` ([inputs](inputs.md) R2). `.env.x500`
-    (ignored by git's `.env*`, mode 600) holds exactly `FACTORY_S3_BUCKET`, `AWS_ACCESS_KEY_ID` and
+- **R9** `make -C k8s secrets env=x500` reads its files at the checkout's root (the directory above `k8s/`), and creates
+  the namespace `factory` when it is missing, then creates or replaces in it, with the context `K8S_CONTEXT` (default
+  `microk8s`):
+  - `factory-env-docker`, from `.env.docker` with `.env.x500`'s variables in place of its own, or appended when it lacks
+    one (D14, D15), a key per variable, for the workers' `envFrom`, and three of its keys for `api` ([inputs](inputs.md)
+    R2). `.env.x500` (ignored by git's `.env*`, mode 600) holds exactly `FACTORY_S3_BUCKET`, `AWS_ACCESS_KEY_ID` and
     `AWS_SECRET_ACCESS_KEY`; a missing file, another variable in it, or one of the three missing is refused;
   - `factory-env-docker-file`, from the same merged content, as one file under one key, for the orchestrator's mount
     ([orchestrator](orchestrator.md) R40 reads a file);
   - `factory-env-linear`, from `.env.linear`, a key per variable;
   - `factory-env`, from three of `docker/.env`'s variables and no others: `FACTORY_RABBITMQ_PASSWORD`,
-    `FACTORY_POSTGRES_PASSWORD` ([store](store.md) R23) and `FACTORY_API_TOKEN` ([api](api.md) R24). Any other
-    variable of `docker/.env` is no secret and changes no pod. One of the three missing is refused, naming it.
+    `FACTORY_POSTGRES_PASSWORD` ([store](store.md) R23) and `FACTORY_API_TOKEN` ([api](api.md) R24). Any other variable
+    of `docker/.env` is no secret and changes no pod. One of the three missing is refused, naming it.
 
-  A line can mean one thing as written, which is what `kubectl create secret --from-env-file` would read, and another
-  to `envfile.parse_env`, which reads the orchestrator's mounted `.env.docker` ([orchestrator](orchestrator.md) R40)
-  and `srt`'s `docker/.env` ([clients](clients.md) D14, R12): it takes quotes, `export`, white space at either end and
-  a comment after the value (a `#` after white space) away, and splits a line at every line break `str.splitlines()`
+  A line can mean one thing as written, which is what `kubectl create secret --from-env-file` would read, and another to
+  `envfile.parse_env`, which reads the orchestrator's mounted `.env.docker` ([orchestrator](orchestrator.md) R40) and
+  `srt`'s `docker/.env` ([clients](clients.md) D14, R12): it takes quotes, `export`, white space at either end and a
+  comment after the value (a `#` after white space) away, and splits a line at every line break `str.splitlines()`
   knows; and a shell that sources `docker/.env` (`docs/RUNTIME.md`'s commands) expands a `$`. So that a line means the
   same to each, the target first checks every line of the four files: each file is UTF-8, and holds only `NAME=value`
   lines, blank lines and whole-line comments, with no quote in a value, no `export`, no `#` (any `#`, the simpler rule,
-  though one that follows no white space is read alike), no `$`, no white space at either end of a value, and in no
-  line a line break other than `\n` (`\r`, `\x0b`, `\x0c`, `\x1c` to `\x1e`, `\x85`, U+2028, U+2029). It refuses
-  otherwise, naming the file and the line's number (the file alone when it isn't UTF-8), never its text. Once every
-  line of every file passes, the values come from `envfile.parse_env`, the one reader, which reads each as written; a
-  name given twice keeps its first place and its last value. The target applies each Secret with `kubectl apply
-  --server-side` (a client-side apply would copy the values into the annotation `last-applied-configuration`), writes
-  nothing to disk and prints no value. A Secret carries no annotation: the `source-sha256` annotation an earlier
-  version of the target set is dropped by its next apply, with the same field manager.
+  though one that follows no white space is read alike), no `$`, no white space at either end of a value, and in no line
+  a line break other than `\n` (`\r`, `\x0b`, `\x0c`, `\x1c` to `\x1e`, `\x85`, U+2028, U+2029). It refuses otherwise,
+  naming the file and the line's number (the file alone when it isn't UTF-8), never its text. Once every line of every
+  file passes, the values come from `envfile.parse_env`, the one reader, which reads each as written; a name given twice
+  keeps its first place and its last value. The target applies each Secret with `kubectl apply --server-side` (a
+  client-side apply would copy the values into the annotation `last-applied-configuration`), writes nothing to disk and
+  prints no value. A Secret carries no annotation: the `source-sha256` annotation an earlier version of the target set
+  is dropped by its next apply, with the same field manager.
 
   A pod reads a Secret only when it is recreated, so a run that succeeds ends, after `made the namespace factory` when
   it made it, with this line, `<context>` the one given (D31):
 
   `restart what reads the Secrets: kubectl --context <context> -n factory rollout restart deployment/api
   statefulset/orchestrator statefulset/linear statefulset/starter; after a new FACTORY_RABBITMQ_PASSWORD or
-  FACTORY_POSTGRES_PASSWORD, set first in the running broker and database, statefulset/rabbitmq statefulset/postgres
-  too (docs/RUNTIME.md, "The Secrets")`
+  FACTORY_POSTGRES_PASSWORD, set first in the running broker and database, statefulset/rabbitmq statefulset/postgres too
+  (docs/RUNTIME.md, "The Secrets")`
 
   The workers need no restart: the next ones take the Secret, and running ones keep theirs. `rabbitmq` and `postgres`
   are left out of the plain restart, which would cost the broker and the database for a moment. A new
-  `FACTORY_RABBITMQ_PASSWORD` or `FACTORY_POSTGRES_PASSWORD` takes effect in the broker or the database only on an
-  empty volume (`RABBITMQ_DEFAULT_PASS`, `POSTGRES_PASSWORD`), so it is set in the running one first (`rabbitmqctl
+  `FACTORY_RABBITMQ_PASSWORD` or `FACTORY_POSTGRES_PASSWORD` takes effect in the broker or the database only on an empty
+  volume (`RABBITMQ_DEFAULT_PASS`, `POSTGRES_PASSWORD`), so it is set in the running one first (`rabbitmqctl
   change_password`, `ALTER USER`, through `kubectl exec`, the value from `docker/.env` by the shell, never typed or
   printed), then `make -C k8s secrets env=x500`, then the restarts, these two included; `docs/RUNTIME.md` holds the
-  commands. Running the target again is safe. Neither the target nor `docs/RUNTIME.md` reads a Secret back (`kubectl
-  get secret`, which with `-o yaml`, `-o json` or a `jsonpath` shows the values): they would reach the session's
-  transcript. `kubectl describe secret` shows only the keys and their sizes, and is the check to use.
+  commands. Running the target again is safe. Neither the target nor `docs/RUNTIME.md` reads a Secret back (`kubectl get
+  secret`, which with `-o yaml`, `-o json` or a `jsonpath` shows the values): they would reach the session's transcript.
+  `kubectl describe secret` shows only the keys and their sizes, and is the check to use.
 
   A `kubectl` call that fails stops the target. `kubectl` can echo an object it was given or read, in any encoding, so
   only a call that neither sends nor reads a Secret shows its message. The first call, after the files' check, is a
   probe, `kubectl --context <K8S_CONTEXT> get namespace factory`: on NotFound the namespace is created; on any other
-  failure the target prints the call, its exit code and its stderr in full, and makes no other call. A failed `create
-  namespace` prints the same. A failed apply prints only the Secret's name and its exit code, or that it did not end
-  within its timeout, and nothing of `kubectl`'s output, and the target stops.
+  failure the target prints the call, its exit code and its stderr in full, only its trailing newlines dropped, and
+  makes no other call. A failed `create namespace` prints the same. A failed apply prints only the Secret's name and its
+  exit code, or that it did not end within its timeout, and nothing of `kubectl`'s output, and the target stops. Without
+  `kubectl` on `PATH` it stops, naming it.
 - **R10** Which pod gets which Secret, and nothing else of them:
 
   | Pod | Secrets |
@@ -395,7 +393,7 @@ Christian's, Nov 15 2026 (GAM-289):
   | `rabbitmq` | `factory-env`: `FACTORY_RABBITMQ_PASSWORD` (also the Erlang cookie, [contracts](contracts.md) R5a) |
   | `postgres` | `factory-env`: `FACTORY_POSTGRES_PASSWORD` |
   | `api` | `factory-env`: all three; `factory-env-docker`: `FACTORY_S3_BUCKET`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` ([inputs](inputs.md) R2) |
-  | `orchestrator` | `factory-env`: the broker's and Postgres's passwords; `factory-env-docker-file`, mounted |
+  | `orchestrator` | `factory-env`: the broker's and Postgres's passwords; `factory-env-docker-file`, mounted read-only by `subPath` at its `FACTORY_ENV_FILE` |
   | `linear` | `factory-env`: Postgres's password and the API's token; `factory-env-linear` |
   | `starter` | `factory-env`: the broker's password |
   | a worker | `factory-env-docker` only |
@@ -455,7 +453,7 @@ Christian's, Nov 15 2026 (GAM-289):
   `tag:k8s-operator`. The tailnet policy gets `tagOwners` for `tag:k8s-operator` and `tag:k8s`, `nodeAttrs` with
   `funnel` for `tag:k8s`, and, if its access rules don't already let Christian's devices reach every node, a rule from
   them to `tag:k8s` on port 443. MagicDNS and HTTPS are on already. The install is a component of gamble-infra (D20),
-  `gamble-infra/k8s/tailscale-operator/` (gamble-infra !32): a Makefile that runs `helm upgrade --install` with the
+  `gamble-infra/k8s/tailscale-operator/`: a Makefile that runs `helm upgrade --install` with the
   pinned chart version and a committed values file, the OAuth client's ID and secret read from a local file and never
   committed. That component is made in a session there, and its README holds the OAuth client's and the tailnet
   policy's steps (D20).
@@ -557,71 +555,18 @@ Christian's, Nov 15 2026 (GAM-289):
 ## Acceptance
 
 Offline, in CI and in a factory job alike. `tests/test_factory_k8s.py` reads what `kubectl kustomize k8s/x500`
-renders (kubectl's own kustomize: the factory's image has kubectl and no `kustomize`):
+renders (kubectl's own kustomize: the factory's image has kubectl and no `kustomize`), and checks the rendered objects
+alone, copying no value that a requirement or decision doesn't name:
 
-- **A1** R2: every pod but the starter's sets `automountServiceAccountToken: false`, and every pod
-  `enableServiceLinks: false`, `RuntimeDefault` and a 10-second grace period; the namespace's `default` ServiceAccount
-  sets it too; the starter's runs as `factory-starter`.
-- **A2** R3, R1, R6, R10, read from the rendered objects alone, with no value copied but those named here:
-  - the workloads are exactly R3's six (no third-party queue UI, D19), each with one replica and one container of its
-    name, of R3's kind: the API a Deployment with D28's `RollingUpdate` (`maxSurge: 1`, `maxUnavailable: 0`), the
-    singletons StatefulSets with D23's `Parallel`, `rabbitmq` and `postgres` StatefulSets with the default policy;
-  - `linear`, `orchestrator` and `starter` run `tini --` first (D18), then `python3 -m
-    shibui_runtime.factory.<name>`; `api` runs `python3 -m shibui_runtime.factory.api`; `rabbitmq` and `postgres` run
-    their image's own command; no container has `args`;
-  - the readiness probes: `api`'s and `linear`'s a `tcpSocket` probe on a port of their own Service (D24), the
-    orchestrator's and the starter's exactly `test -f /tmp/ready`, the path their processes write (D29), `rabbitmq`'s
-    and `postgres`'s an exec probe; no liveness or startup probe anywhere;
-  - `rabbitmq` and `postgres` each have one claim (D13's 5 Gi, `ReadWriteOnce`), their container's one mount, at the
-    path R3's table names, and worker2's node selector; the others have neither;
-  - the orchestrator's Secret `factory-env-docker-file` mounted read-only by `subPath` at its `FACTORY_ENV_FILE`; the
-    starter's ConfigMap mounted read-only, with `FACTORY_K8S_JOB_TEMPLATE` naming the template's key inside it (R4);
-    no mount in `api` and `linear`;
-  - a ClusterIP Service of the name for `rabbitmq`, `postgres`, `api` and `linear`, its `targetPort` equal to its
-    `port`, each port named when there are more, and none for the others; the headless `<name>-pods` of each
-    StatefulSet, its `serviceName`; no `hostname`, `subdomain`, `hostNetwork` or `hostPort`;
-  - every container, the worker's included, requests CPU and memory and limits memory (R6, D17; the values aren't
-    checked); R1's two labels and the namespace on every object, its name label a workload's or `factory`, and no Job
-    (R4) or Secret (R9) among the rendered objects; each Service selects the name label of its own;
-  - by name, the variables a requirement makes load-bearing: `rabbitmq`'s `RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS` and
-    `RABBITMQ_CTL_ERL_ARGS` start with `-setcookie $(FACTORY_RABBITMQ_PASSWORD)` ([contracts](contracts.md) R5a); the
-    starter's `FACTORY_WORKER_AMQP_URL` equals the worker template's `AMQP_URL` ([contracts](contracts.md) R5a,
-    [starter](starter.md) R9a), its `FACTORY_STARTER_MAX_CONTAINERS` is 4 (D17), and it has no
-    `FACTORY_STARTER_BACKEND`; the orchestrator's are those R10's table and [orchestrator](orchestrator.md) R23 name,
-    and no other; `linear` has no broker URL ([linear](linear.md) R45). The other variables' values aren't checked;
-  - every `$(X)` in a value names a variable defined earlier in the same container, by its `env` (R10).
-- **A3** R4: the worker template has `backoffLimit: 0`, `restartPolicy: Never`, R2's pod settings, no image, `tini --`
-  before the worker, `envFrom` only `factory-env-docker`, the three variables of [worker](worker.md) R24, no
-  `DATABASE_URL`, no reference to `factory-env` or `factory-env-linear`, `NET_RAW` dropped, a request of CPU and memory
-  and a memory limit (R6), `ttlSecondsAfterFinished: 3600` ([starter](starter.md) D5), the spread, both labels.
-- **A4** R5: every runtime container's image is `registry.matheplus.ninja/stock2market/runtime`, untagged in the
-  base and tagged `unset` by the committed overlay's `images:`, with `imagePullPolicy: IfNotPresent`, and `rabbitmq` and
-  `postgres` run R5's images; `…/runtime:unset` appears in the rendered output only as the four runtime workloads'
-  image, which R11's `sed` replaces (D32); the Dockerfile installs `tini` and takes kubectl from v1.36's repository; in
-  `.gitlab-ci.yml` (a test reads it): the five stages, `upload` only on master, `build` on every branch, `.common`
-  writing `/kubeconfig` from `K8S_CONFIG`, and only `.common` and `deploy-k8s` naming it; `deploy-k8s` the only job
-  extending `.common`, its rule only on master and only with `K8S_CONFIG`, `resource_group: x500`, running `make -C k8s
-  apply env=x500` without a `version`.
-- **A5** R7, R8: exactly the two Ingresses, both of class `tailscale`; the Funnel annotation only on `factory-hooks`,
-  which has exactly one path, `/hooks/linear`, `Prefix`, to `linear:8010`, and no default backend; `factory-api` has no
-  rule, and its default backend is the Service `api`; each backend's port is a port of its Service; no NodePort, no
-  LoadBalancer.
-- **A6** R9, R10: no Secret in `k8s/`; each pod references only the Secrets and keys R10 gives it; `.dockerignore`
-  keeps `docker/.env*` out of the image ([contracts](contracts.md) R5a).
-- **A7** R1, R11: `kubectl kustomize k8s/x500` renders (offline).
-- **A8** R9, D31, with a fake `kubectl`: the namespace made when missing, and kept at a second run; `.env.x500`'s three
-  variables in place of `.env.docker`'s, or appended, in both of R9's Secrets made from it, and a missing file, an
-  extra variable or a missing one refused; a name given twice taking its last value; `factory-env` with exactly the
-  three keys, one missing refused; the env files' check, each refused form refused with the file and the line's number
-  and no value in the output, the line breaks other than `\n` among them, and a file that isn't UTF-8 refused by its
-  name; server-side apply, with no annotation on any Secret and no `kubectl get secret`; the fixed line, with the
-  context given; a failing probe with its call, its exit code and its stderr in full (a multi-line one too, and one
-  with a blank first line, indented lines and spaces at its end, all kept; only its trailing newlines are dropped) and
-  no other call, and a failing `create namespace` with its stderr; a failing apply of each Secret, whose `kubectl`
-  writes every value, the Secret it was given and its stdin to stdout and stderr, as they are, in base64 and
-  JSON-escaped, with only the Secret's name and the exit code; an apply that doesn't end, with only its Secret and the
-  timeout; every call with the context; `kubectl` missing; no value in any output, as it is, in base64 or
-  JSON-escaped, and no file written.
+- **A1** `tests/test_factory_k8s.py`: R2 and D8, offline.
+- **A2** `tests/test_factory_k8s.py`: R1, R3, R4, R6, R9, R10, D13, D17 to D19, D23, D24, D28, D29, contracts R5a,
+  starter R9a, orchestrator R23 and linear R45, offline.
+- **A3** `tests/test_factory_k8s.py`: R2, R4, R6, [worker](worker.md) R24 and [starter](starter.md) D5, offline.
+- **A4** `tests/test_factory_k8s.py`: R5, R11, D9, D10 and D32, offline.
+- **A5** `tests/test_factory_k8s.py`: R7, R8 and D6, offline.
+- **A6** `tests/test_factory_k8s.py`: R9, R10 and [contracts](contracts.md) R5a, offline.
+- **A7** `tests/test_factory_k8s.py`: R1 and R11, offline.
+- **A8** `tests/test_factory_k8s.py`: R9, D15 and D31, offline.
 
 Integration runs on x500, by Christian and a session:
 
