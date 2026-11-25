@@ -11,7 +11,7 @@ parts fit together; a spec adds precision and doesn't repeat the design.
 | What a component must do | Its spec here: numbered requirements and acceptance tests |
 | The fields of a message | The code, `src/shibui_runtime/factory/contracts.py`, with the JSON Schemas generated from it in [schemas/](schemas/) |
 | Scope and order | The Linear issue. It points to the spec and repeats none of it. |
-| A spec's status | Its row in the table below: the status and its date; the spec's header points to the row |
+| A spec's status | Its row in the table below: the status; the spec's header points to the row |
 | How it was built: what was built when, the measurements, the runs, the costs | git and the MR descriptions |
 
 - **A spec stays true.** When an implementation has to deviate from its spec, the same MR changes the spec. A spec
@@ -58,24 +58,24 @@ k8s.md's "The cluster as found".
 
 ## The specs
 
-A row's status is draft, agreed or implemented, with the day it was reached: for implemented, the day the spec's newest
-part was built. A part counts as built when a change to the spec's code or its manifests landed, a removal included;
-a change to docs alone moves no date. The Milestone column names the milestones that shaped a spec; what changed it
-since, and when, is in git.
+A row's status is draft, agreed or implemented, with no date. A row changes only when its spec's status changes (draft
+to agreed to implemented); a change to the spec's code, its manifests or its text leaves the row as it is. The Milestone
+column names the milestones that shaped a spec; what changed it since, and when, is in git: the commits that touch the
+paths of its Code line.
 
 | Spec | Milestone | Status |
 |---|---|---|
-| [contracts.md](contracts.md) | every milestone, first used by M1 | implemented, Nov 20 2026 |
-| [worker.md](worker.md) | M1, GAM-212; M3 (the cancel, the workspace rules), GAM-214; M5 (the worker as a k8s Job), GAM-206 | implemented, Nov 25 2026 |
-| [store.md](store.md) | M2, GAM-213; M3 (migration 0002), GAM-214; M4 (migration 0004, a task's Linear issue; migration 0005, the Linear adapter's record); M5 (Postgres's password), GAM-206 | implemented, Nov 25 2026 |
-| [api.md](api.md) | M2, GAM-213; M3 (playbooks, decisions), GAM-214; M4 (a task's Linear issue); M5 (the token), GAM-206 | implemented, Nov 25 2026 |
-| [orchestrator.md](orchestrator.md) | M2, GAM-213; M3 (the router, the guards), GAM-214; M4 (a task's Linear issue); M5 (k8s, Postgres's password), GAM-206 | implemented, Nov 25 2026 |
-| [starter.md](starter.md) | M2, GAM-213; M5 (the k8s backend), GAM-206 | implemented, Nov 15 2026 |
-| [clients.md](clients.md) | M2, GAM-213; M3 (playbooks, `srt replay`), GAM-214; M4 (a task's Linear issue); M5 (the API's token), GAM-206 | implemented, Nov 25 2026 |
-| [playbooks.md](playbooks.md) | M3, GAM-214; M4 (a task's Linear issue) | implemented, Nov 25 2026 |
-| [linear.md](linear.md) | M4, GAM-203; M5 (the API's token, k8s), GAM-206 | implemented, Nov 23 2026 |
-| [k8s.md](k8s.md) | M5, GAM-206; with M5's parts of api.md, clients.md, linear.md, orchestrator.md, starter.md, store.md and worker.md, named in each one's Milestone line | implemented, Nov 25 2026 |
-| [inputs.md](inputs.md) | none, GAM-231 | implemented, Nov 20 2026 |
+| [contracts.md](contracts.md) | every milestone, first used by M1 | implemented |
+| [worker.md](worker.md) | M1, GAM-212; M3 (the cancel, the workspace rules), GAM-214; M5 (the worker as a k8s Job), GAM-206 | implemented |
+| [store.md](store.md) | M2, GAM-213; M3 (migration 0002), GAM-214; M4 (migration 0004, a task's Linear issue; migration 0005, the Linear adapter's record); M5 (Postgres's password), GAM-206 | implemented |
+| [api.md](api.md) | M2, GAM-213; M3 (playbooks, decisions), GAM-214; M4 (a task's Linear issue); M5 (the token), GAM-206 | implemented |
+| [orchestrator.md](orchestrator.md) | M2, GAM-213; M3 (the router, the guards), GAM-214; M4 (a task's Linear issue); M5 (k8s, Postgres's password), GAM-206 | implemented |
+| [starter.md](starter.md) | M2, GAM-213; M5 (the k8s backend), GAM-206 | implemented |
+| [clients.md](clients.md) | M2, GAM-213; M3 (playbooks, `srt replay`), GAM-214; M4 (a task's Linear issue); M5 (the API's token), GAM-206 | implemented |
+| [playbooks.md](playbooks.md) | M3, GAM-214; M4 (a task's Linear issue) | implemented |
+| [linear.md](linear.md) | M4, GAM-203; M5 (the API's token, k8s), GAM-206 | implemented |
+| [k8s.md](k8s.md) | M5, GAM-206; with M5's parts of api.md, clients.md, linear.md, orchestrator.md, starter.md, store.md and worker.md, named in each one's Milestone line | implemented |
+| [inputs.md](inputs.md) | none, GAM-231 | implemented |
 | the 5950x pool | M6, GAM-285 | its Linear issue only, for now |
 
 ## Implementing a spec

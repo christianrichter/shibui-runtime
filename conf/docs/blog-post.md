@@ -1,7 +1,7 @@
 # blog-post
 
 - **Milestone:** none; Linear GAM-251.
-- **Status:** implemented, Nov 25 2026; Linear GAM-251.
+- **Status:** implemented; Linear GAM-251.
 - **Code:** `conf/playbooks/blog-post/`; its tests in `tests/test_factory_blog_post.py`, its prompts' cases in
   `tests/factory_prompts.py`. It has no code of its own: it is a playbook in the format of [playbooks.md](../../docs/specs/playbooks.md),
   loaded, checked and rendered as playbooks R1 to R10 say, run by the orchestrator ([orchestrator.md](../../docs/specs/orchestrator.md)).
