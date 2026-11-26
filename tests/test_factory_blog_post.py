@@ -51,6 +51,7 @@ READY = f'gh pr ready {BRANCH}'  # blog-post D9: report's alone
 UNDO = f'gh pr ready {BRANCH} --undo'
 LINEAR_ID = re.compile(r'(?<![A-Za-z0-9])[A-Z][A-Z0-9]*-\d+(?!\d)')  # a Linear issue's ID, of any key
 SWITCH = '{%- set publish = false -%}'  # blog-post D10: the switch, a constant in report.md
+READER = "Write for a reader who hasn't seen the sources"  # WRITING.md's section (blog-post D7)
 
 
 @pytest.fixture(scope='module', autouse=True)
@@ -488,6 +489,23 @@ def test_draft_checks_its_facts_after_the_comparison(cases: dict[str, str]) -> N
         assert word in check, word
 
 
+def test_drafts_content_check_names_the_reader_rules_and_a_line_that_defers(cases: dict[str, str]) -> None:
+    """blog-post A6 (R4, D7)."""
+    fifth = steps_of(cases['draft'])[5]
+    check = fifth[fifth.index('**The content check.**') : fifth.index('**The voice pass.**')]
+    for word in (
+        READER,
+        'basis',
+        'adds up',
+        'two names',
+        '"Sensitive" or "Don\'t claim"',
+        'ask Christian before',
+        'prohibition',
+        'hints at more',
+    ):
+        assert word in check, word
+
+
 @pytest.mark.parametrize('name', ['draft', 'fix-review', 'fix-no-review', 'fix-after-a-reply'])
 def test_the_step_that_pushes_records_the_checks_before_the_push(cases: dict[str, str], name: str) -> None:
     """blog-post A6, A8 (R4, D1, D9): draft's and fix's step that pushes, its `checks`, and fix's draft command and its
@@ -519,15 +537,42 @@ def test_review_renders_the_evidence_and_researchs_check(cases: dict[str, str]) 
         assert rows(cases[name]) == RESEARCHED, name
 
 
+REVIEWS = ('review-round-1', 'review-after-a-fix')  # a review's case in a first round and in a later one (D8)
+
+
+def kinds_of(prompt: str) -> dict[str, str]:
+    """review's kinds, each bullet of its step 5, flattened."""
+    parts = re.split(r'- `(\w+)`: ', steps_of(prompt)[5])
+    return dict(zip(parts[1::2], parts[2::2], strict=True))
+
+
 def test_reviews_fact_kind_covers_a_false_implication(cases: dict[str, str]) -> None:
     """blog-post A7 (R4, D7): the `fact` kind holds a sentence that implies what the evidence doesn't hold (a contrast,
     a comparison, an "unlike"), and `wording` has nothing false implied."""
-    for name in ('review-round-1', 'review-after-a-fix'):
-        kinds = steps_of(cases[name])[5]
-        fact = kinds.split('- `fact`:', 1)[1].split('- `sensitive`:', 1)[0]
+    for name in REVIEWS:
+        kinds = kinds_of(cases[name])
         for word in ('implies', 'contrast', 'comparison', '"unlike"'):
-            assert word in fact, (name, word)
-        assert 'implied' in kinds.split('- `wording`:', 1)[1], name
+            assert word in kinds['fact'], (name, word)
+        assert 'implied' in kinds['wording'], name
+
+
+def test_reviews_kinds_hold_the_reader_rules_and_a_line_that_defers(cases: dict[str, str]) -> None:
+    """blog-post A7 (R4, D7)."""
+    for name in REVIEWS:
+        kinds = kinds_of(cases[name])
+        assert list(kinds) == list(POST_KINDS), name
+        for word in (READER, 'basis', "doesn't add up", 'one name', 'wrong sentence'):
+            assert word in kinds['rule'], (name, word)
+        for word in (READER, 'implied'):
+            assert word in kinds['wording'], (name, word)
+        for word in ('ask Christian before', 'prohibition', 'no more than the wording', 'hints at more'):
+            assert word in kinds['sensitive'], (name, word)
+
+
+def test_the_cold_read_sorts_a_point_that_breaks_a_reader_rule_as_rule(cases: dict[str, str]) -> None:
+    """blog-post A7 (R4, D7, D8)."""
+    first, later = (steps_of(cases[name])[4] for name in REVIEWS)
+    assert (READER in first, '`rule`' in first, READER in later) == (True, True, False)
 
 
 def test_the_cold_read_and_the_base(book: Playbook) -> None:
@@ -637,18 +682,44 @@ def test_fix_changes_only_the_sentences_a_finding_quotes(cases: dict[str, str]) 
             assert word in first, (name, word)
 
 
+def test_fix_takes_no_source_wording_as_evidence_and_cuts_past_a_line_that_defers(cases: dict[str, str]) -> None:
+    """blog-post A8 (R4, D7): in a fix with a review, in either round, and not in one without a review."""
+    words = (
+        'a fact-sheet row or a source note',
+        '`reject` or `leave`',
+        READER,
+        '"Sensitive" or "Don\'t claim"',
+        'ask Christian before',
+        'by cutting, in every round',
+        'hints at more',
+    )
+    for name in FIRST_AND_LATER:
+        findings = flat(findings_of(cases[name]))
+        for word in words:
+            assert word in findings, (name, word)
+    alone = flat(cases['fix-no-review'])
+    assert not [word for word in words if word in alone]
+
+
+LATER = ('no new number', "in that row's terms", "what the source's words mean", 'by cutting the sentence')
+
+
 def later_round(prompt: str) -> list[bool]:
-    """Whether a fix's render holds each of two phrases of the later-round rule (blog-post D7)."""
-    return [phrase in prompt for phrase in ('no new number', "in that row's terms")]
+    """Whether a fix's render holds each phrase of the later-round rule, `LATER` (blog-post D7)."""
+    text = flat(prompt)
+    return [phrase in text for phrase in LATER]
 
 
 def test_the_later_round_rule_renders_only_in_a_later_round(cases: dict[str, str]) -> None:
     """blog-post A8 (D7, D8): the later-round rule for the fixes of a review's findings, only when a finished fix names
     a finished review: in `fix-after-a-reply`, not in a first round's fix or in one without a review."""
     for name in FIXES:
-        assert later_round(cases[name]) == [name == 'fix-after-a-reply'] * 2, name
+        assert later_round(cases[name]) == [name == 'fix-after-a-reply'] * len(LATER), name
     later = flat(findings_of(cases['fix-after-a-reply']))
-    assert 'the fixes for its findings add no new claim' in later[later.index('This is a later round') :]
+    rule = later[later.index('This is a later round') :]
+    assert READER in rule
+    places = [rule.find(p) for p in ("what the source's words mean", 'by cutting the sentence', 'add no new claim')]
+    assert -1 < places[0] < places[1] < places[2], places
 
 
 def test_the_later_round_rule_needs_a_finished_review_that_a_finished_fix_names(book: Playbook) -> None:
@@ -656,15 +727,15 @@ def test_the_later_round_rule_needs_a_finished_review_that_a_finished_fix_names(
     s = drafted(book)
     s.add('fix', result=post_fix('', []))  # the MR guard's fix, without a review (D16)
     r1 = s.add('review', result=post_review('1' * 40))
-    assert later_round(s.render('fix')) == [False] * 2
+    assert later_round(s.render('fix')) == [False] * len(LATER)
     s.add('fix', result=post_fix(str(r1.id), [post_disposition('fix')]))
     s.add('review', result=post_review('2' * 40))
-    assert later_round(s.render('fix')) == [True] * 2
+    assert later_round(s.render('fix')) == [True] * len(LATER)
     s = drafted(book)
     failed = s.add('review', 'failed', failure_reason='timeout', reported=False)
     s.add('fix', result=post_fix(str(failed.id), [post_disposition('fix')]))  # it names a review that isn't finished
     s.add('review', result=post_review('3' * 40))
-    assert (later_round(s.render('fix')), base_of(s.render('review'))) == ([False] * 2, None)
+    assert (later_round(s.render('fix')), base_of(s.render('review'))) == ([False] * len(LATER), None)
 
 
 def test_fix_checks_its_own_diff_before_the_commit(cases: dict[str, str]) -> None:

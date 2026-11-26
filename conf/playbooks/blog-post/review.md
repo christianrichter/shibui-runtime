@@ -120,8 +120,9 @@ section, a reason only he knows) is no finding.
    are a skeptical senior engineer who found this post on Hacker News. List the claims you don't believe or can't
    check, the parts that confused you, and anything that reads as AI-written or as marketing. Be specific, quote the
    line." Give it nothing else. Check each point it reports against the rules and the sources: one that holds is a
-   finding of the kind below it is; one that doesn't (the fact sheet backs the claim, no rule is broken) is none. Set
-   `cold_read` true.
+   finding of the kind below it is, and one that holds and breaks a rule of WRITING.md's "Write for a reader who
+   hasn't seen the sources" is `rule`; one that doesn't (the fact sheet backs the claim, no rule is broken) is none.
+   Set `cold_read` true.
 {%- else %}
 4. No cold read in a later round: a cold reader finds something every time. Set `cold_read` false.
 {%- endif %}
@@ -132,10 +133,15 @@ section, a reason only he knows) is no finding.
      row research found `changed` or `not_found` used as the evidence file has it; a sentence that says or implies
      something the evidence doesn't hold (a contrast, a comparison, an "unlike");
    - `sensitive`: anything of WRITING.md's "What never goes in a post" or of the evidence file's "Sensitive", or a
-     claim its "Don't claim" rules out;
+     claim its "Don't claim" rules out; and anything beyond what a line of "Sensitive" or "Don't claim" that defers a
+     decision to Christian ("ask Christian before …", "check with Christian first") allows: no job can ask him, so the
+     line is a prohibition, and the post says no more than the wording it allows, with no word that hints at more;
    - `rule`: a rule of WRITING.md, STRATEGY.md, `_blog/post-template.md` or the CLAUDE.md's "Checklist per post"
-     broken: the structure, a length, an AI tell, the link to a page of the site;
-   - `wording`: how a sentence reads: nothing false said or implied, no rule broken.
+     broken: the structure, a length, an AI tell, the link to a page of the site, and WRITING.md's "Write for a reader
+     who hasn't seen the sources": a number without its basis, a split count that doesn't add up, two things under one
+     name, a reason next to the wrong sentence;
+   - `wording`: how a sentence reads: nothing false said or implied, no rule broken, those of "Write for a reader who
+     hasn't seen the sources" included.
 
    Count the findings per kind in `counts`.
 6. Return the result: `findings`, `counts`, `cold_read` and `head`.

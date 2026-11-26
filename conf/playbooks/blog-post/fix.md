@@ -111,6 +111,12 @@ sort it, each one of:
 - `leave`: it holds, but it breaks nothing written down; say so in `evidence`. Every finding of the kind `wording` is
   `leave`, never `fix`. A `leave` alone doesn't keep the review loop going.
 
+That a sentence uses the words of an evidence row, a fact-sheet row or a source note is no evidence to `reject` or
+`leave` a `rule` finding under WRITING.md's "Write for a reader who hasn't seen the sources". A `sensitive` finding on
+what goes beyond a line of the evidence file's "Sensitive" or "Don't claim" that defers a decision to Christian ("ask
+Christian before …", "check with Christian first") is fixed by cutting, in every round: the post says no more than the
+wording the line allows, with no word that hints at more.
+
 There is no fourth sort: nobody answers during the run. A claim only Christian could confirm is cut or hedged, as
 `_blog/WRITING.md` says. Each disposition's `kind` is the review's. When the notes from the router at the end ask for
 more (Christian's reply, or a branch, title or description to change), do that too. A reply that only asks the task
@@ -118,8 +124,9 @@ to go on ("go on", "run the review again") asks for no change: sort the findings
 {%- if ns.later %}
 
 This is a later round: the review saw only the changes since the last round a fix sorted. Fix a finding of the kind
-`fact` or `sensitive` by cutting the claim, hedging it, or restating the evidence file's row in that row's terms: the
-fixes for its findings add no new claim and no new number.
+`fact` or `sensitive` by cutting the claim, hedging it, or restating the evidence file's row in that row's terms, and a
+`rule` finding under "Write for a reader who hasn't seen the sources" by saying what the source's words mean or by
+cutting the sentence: the fixes for its findings add no new claim and no new number.
 {%- endif %}
 
 Set `review` to `{{ review.id }}` in your result.

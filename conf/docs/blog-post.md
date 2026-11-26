@@ -163,24 +163,37 @@ Read on Nov 22 and 23 2026, by hand and by a `job` task on the factory's image (
     `changed` or `not_found` row used as the evidence file has it; a sentence that says or implies something the
     evidence doesn't hold (a contrast, a comparison, an "unlike");
   - `sensitive`: anything of WRITING.md's "What never goes in a post" or the evidence file's "Sensitive", or a claim its
-    "Don't claim" rules out (a fact stated as D5 says is none);
+    "Don't claim" rules out (a fact stated as D5 says is none); and anything beyond the wording that a line of
+    "Sensitive" or "Don't claim" deferring a decision to Christian allows ("ask Christian before …", "check with
+    Christian first"), or a word that hints at more (Christian, Nov 26 2026): no job can ask him, so such a line is a
+    prohibition. resume-template's evidence README forbids such lines; this rule is the backstop for older files and a
+    scout's slip;
   - `rule`: a rule of WRITING.md, STRATEGY.md, `post-template.md` or CLAUDE.md's "Checklist per post" broken (the
-    structure, a length, an AI tell, the link to a page of the site);
-  - `wording`: how a sentence reads: nothing false said or implied, no rule broken.
+    structure, a length, an AI tell, the link to a page of the site), WRITING.md's "Write for a reader who hasn't seen
+    the sources" included: a number without its basis, a split count that doesn't add up, two things under one name, a
+    reason next to the wrong sentence, also in a point of the cold read (D8) that holds (Christian, Nov 26 2026: filed
+    as `wording`, which fix leaves, such sentences stayed in a post);
+  - `wording`: how a sentence reads: nothing false said or implied, no rule broken, those of "Write for a reader who
+    hasn't seen the sources" included.
 
   After a review whose `fact`, `sensitive` and `rule` counts are all 0 (a clean one, or one whose findings are all
   `wording`), the report, with `ready` true: its `wording` findings stay open, and the report shows them as a round no
   fix sorted. After any other review, a fix, which sorts each finding: `fix` when it holds and breaks something written
   down (the evidence file, research's re-check, a rule above); `reject` when it doesn't hold, with the evidence; `leave`
-  when it holds and breaks nothing written down, and every `wording` finding, never `fix`. There is no `ask`, since
-  nobody answers (D15), and a claim only Christian could confirm is cut or hedged (WRITING.md).
+  when it holds and breaks nothing written down, and every `wording` finding, never `fix`. That a sentence uses the
+  words of an evidence row, a fact-sheet row or a source note is no evidence to `reject` or `leave` a `rule` finding of
+  "Write for a reader who hasn't seen the sources", and a `sensitive` finding beyond a line that defers to Christian is
+  fixed by cutting, in every round (Christian, Nov 26 2026). There is no `ask`, since nobody answers (D15), and a claim
+  only Christian could confirm is cut or hedged (WRITING.md).
   - **The scope.** fix changes the sentences a finding quotes and what that change forces (the fact-sheet row, a
     sentence that refers to the changed one), and nothing else: no renamed heading, moved paragraph or rewritten
     passage, unless a `rule` finding is about the structure itself.
   - **A later round.** When its review reviewed a diff (D8), which fix's render tells as review's does (a finished fix
     names a finished review), fix fixes a `fact` or `sensitive` finding by cutting the claim, hedging it, or restating
-    the evidence file's row in that row's terms: the fixes for its findings add no new claim and no new number. What a
-    reply asks for is still done (D17), and the review after a reply's fix checks it.
+    the evidence file's row in that row's terms, and a `rule` finding of "Write for a reader who hasn't seen the
+    sources" by saying what the source's words mean or by cutting the sentence (Christian, Nov 26 2026): the fixes for
+    its findings add no new claim and no new number. What a reply asks for is still done (D17), and the review after a
+    reply's fix checks it.
   - **The self-check.** Before the round's commit, fix reads its own `git diff` and checks every added or changed
     sentence that states a number or a claim by review's `fact` and `sensitive` tests (the fact sheet, the evidence
     file, research's re-check and `found`, a reply, the evidence file's "Don't claim"); it cuts or corrects what fails
@@ -436,8 +449,10 @@ Read on Nov 22 and 23 2026, by hand and by a `job` task on the factory's image (
     draft right after with `gh pr ready … --undo` (D9); the file
     `_posts/<day>-<slug>.md` with the UTC day, and `factory_task: {{ task.short }}`; the fact sheet in a Liquid comment
     whose first line starts with `Fact sheet, checked` (the text `check_posts.rb` looks for in the HTML, so that a leak
-    fails the CI), each row with its source; the idea's status `published (…)`; the voice pass as a subagent with the
-    skill's brief, then the comparison, `voice_stats.py` and the searches for AI tells; then the fact check, every
+    fails the CI), each row with its source; the idea's status `published (…)`; step 5's content check naming the
+    three rules of WRITING.md's "Write for a reader who hasn't seen the sources" (a number's basis, a split count that
+    adds up, two things two names) and D7's rule for a line that defers to Christian; the voice pass as a subagent with
+    the skill's brief, then the comparison, `voice_stats.py` and the searches for AI tells; then the fact check, every
     number and claim, the title, description, summary and FAQ included, against its fact-sheet row and that row's
     source, and nothing the evidence file's "Don't claim" rules out, what fails cut or corrected (D5; Christian, Nov 24
     2026); the checks (`bundle exec jekyll build`, `ruby _blog/tools/check_posts.rb`) in the foreground, once more
@@ -448,20 +463,27 @@ Read on Nov 22 and 23 2026, by hand and by a `job` task on the factory's image (
   - review: the post's path from draft's result; the evidence file's path, research's `facts`, each row with its state,
     and research's `found` (D7's `fact` kind reads them); D5's rule for a check a job can't make, so that a fact stated
     with the file's version and date, claiming nothing later, is no finding; in the first round (no earlier finished
-    review) the whole post and the cold read's subagent with the post's path and the brief alone; in a later round no
+    review) the whole post and the cold read's subagent with the post's path and the brief alone, a point it reports
+    that holds and breaks a rule of "Write for a reader who hasn't seen the sources" being `rule`; in a later round no
     cold read, and the changes since D8's base, the `head` of the newest finished review that a finished fix names, or
     the whole post without one; the four kinds, each defined, `fact` with a sentence that says or implies what the
-    evidence doesn't hold (a contrast, a comparison, an "unlike") and `wording` with nothing false said or implied
-    (D7); the task's replies, oldest first, whose decisions and facts are no finding (D17); "Not findings": every
-    finding an earlier finished fix sorted `reject` (with its evidence) or `leave`;
+    evidence doesn't hold (a contrast, a comparison, an "unlike"), `sensitive` with anything beyond a line that defers
+    to Christian, `rule` with WRITING.md's "Write for a reader who hasn't seen the sources" and its rules, and
+    `wording` with nothing false said or implied and none of those rules broken (D7); the task's replies, oldest
+    first, whose decisions and facts are no finding (D17); "Not findings": every finding an earlier finished fix sorted
+    `reject` (with its evidence) or `leave`;
   - fix: its review's findings and the router's notes (a reply's, the MR guard's), either or both, and the changes each
     asks for; the task's replies, oldest first (D17); the three sorts in the schema's order, every `wording` finding
-    `leave` and none `fix`, and after them that a reply that only asks to go on asks for no change (D17); in step 1,
-    the scope, the sentences a finding quotes and what that forces, no renamed heading, moved paragraph or rewritten
-    passage unless a `rule` finding is about the structure; in a later round alone (a finished fix names a finished
-    review, D8), the rule that the fixes for its findings cut, hedge or restate the evidence file's row in that row's
-    terms and add no new claim and no new number; at the start of step 3, before the round's commit, the self-check of
-    its own `git diff` against the fact sheet, the evidence file and "Don't claim"; the outcomes, `fixed` only when the
+    `leave` and none `fix`; after them, that the words of an evidence row, a fact-sheet row or a source note are no
+    evidence to `reject` or `leave` a `rule` finding of "Write for a reader who hasn't seen the sources", and that a
+    `sensitive` finding beyond a line that defers to Christian is cut, in every round with a review (D7); and after
+    that, that a reply that only asks to go on asks for no change (D17); in step 1, the scope, the sentences a finding
+    quotes and what that forces, no renamed heading, moved paragraph or rewritten passage unless a `rule` finding is
+    about the structure; in a later round alone (a finished fix names a finished review, D8), the rule that the fixes
+    for its findings cut, hedge or restate the evidence file's row in that row's terms, a `rule` finding of that section
+    fixed by saying what the source's words mean or by cutting the sentence, and add no new claim and no new number; at
+    the start of step 3, before the round's commit, the self-check of its own `git diff` against the fact sheet, the
+    evidence file and "Don't claim"; the outcomes, `fixed` only when the
     round adds a number or a claim to the page or changes what one says other than by cutting or hedging it,
     `prose_only` also for a fact-sheet row added or corrected for a claim the page already shows, and a fix without a
     review's (D7); the checks as draft's, run on the round's commit, or on the branch's head when the round has none,
@@ -546,20 +568,26 @@ Offline, in CI:
   with `--draft` and `--body-file local_state/factory-pr.md`, D9's `gh pr edit factory/<8 hex> --title '<the title>'
   --body-file local_state/factory-pr.md`, and no `--label`; its step 1 names `gh pr ready factory/<8 hex> --undo`
   after `gh pr list --head`; its step 5's fact check after the comparison, naming the fact sheet, "Don't claim" and
-  the FAQ.
+  the FAQ; its step 5's content check naming the three rules of "Write for a reader who hasn't seen the sources" and
+  the rule for a line that defers to Christian.
 - **A7** review's render: the evidence file's path and each of research's `facts` with its state; the cold read only
   without an earlier finished review; the base (D8): none in a first round, after a sorted round that review's `head`,
   after a review no fix sorted (a fix at its limit, a failed fix) still the last sorted round's `head`; "Not findings"
   from the earlier finished fixes' `reject` and `leave` entries only; the `fact` kind with a sentence that implies
-  what the evidence doesn't hold (a contrast, a comparison, an "unlike"), and `wording` with nothing false implied.
+  what the evidence doesn't hold (a contrast, a comparison, an "unlike"), and `wording` with nothing false implied;
+  in both rounds, the `rule` kind naming "Write for a reader who hasn't seen the sources" and its rules, `wording`
+  without them and still with nothing false implied, and `sensitive` holding a line that defers to Christian; the cold
+  read's line that a point breaking one of those rules is `rule` in a first round only.
 - **A8** fix's render: with a review, its findings and the three sorts in order; without one, no findings and the
   outcome of a fix without a review; the outcomes in the schema's order; its review is the newest finished review with a
   finding after the newest finished draft or fix: none after a clean review, and the open one after a review left at
   fix's limit, also when a reply started the fix (D17); `gh pr ready factory/<8 hex> --undo` in its step 1, and D9's
   `gh pr edit factory/<8 hex> --title '<the title>' --body-file local_state/factory-pr.md`, both before the push.
   Step 1's scope (the sentences a finding quotes; no heading, paragraph or passage changed unless a `rule` finding is
-  about the structure); the later-round rule (no new number, the row restated in that row's terms) in a later round's
-  fix and not in a first round's or one without a review; step 3's `git diff HEAD` before the round's commit, against
+  about the structure); the later-round rule (no new number, the row restated in that row's terms, a reader-rule
+  finding fixed by saying what the source's words mean or by cutting) in a later round's fix and not in a first round's
+  or one without a review; the source-wording line and the cut of a `sensitive` finding beyond a line that defers to
+  Christian in a fix with a review, in either round; step 3's `git diff HEAD` before the round's commit, against
   the fact sheet and "Don't claim"; `fixed` naming the page, its title, description, summary and FAQ, no kind of
   finding, and a claim changed other than by cutting or hedging it, and `prose_only` taking a fact-sheet row for a
   claim the page already shows; every `wording` finding under `leave` and none under `fix`; the line on a reply that

@@ -136,8 +136,11 @@ for is done.
    - **The content check.** Read the post against `_blog/WRITING.md`: one question; the summary answers it in 40 to
      70 words; headings in the reader's words, statements and questions mixed; internal terms defined before use; vague
      quantities given as numbers; sections self-contained; "What didn't work" present; FAQ answers that add to the body
-     and stand alone; nothing from "What never goes in a post", nor from the evidence file's "Sensitive". Fix what it
-     finds.
+     and stand alone; "Write for a reader who hasn't seen the sources": every number with its basis, a split count that
+     adds up, two things under two names; nothing from "What never goes in a post", nor from the evidence file's
+     "Sensitive", nor beyond the wording that a line of its "Sensitive" or "Don't claim" deferring a decision to
+     Christian ("ask Christian before …", "check with Christian first") allows: no job can ask him, so the line is a
+     prohibition, and no word hints at more. Fix what it finds.
    - **The voice pass.** Copy the post to `local_state/{{ research.slug }}.before-voice.md`, then start one subagent
      (the Agent tool) with this brief, `<day>` filled in:
 
