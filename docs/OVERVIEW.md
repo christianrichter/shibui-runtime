@@ -160,9 +160,36 @@ reject`, `srt cancel`. Also: `srt show <id>`
 <session id> <repo>` and then `claude -r <session id>` (a job's transcript), `srt replay <id>` (a task's decisions made
 again with changed playbooks).
 
+## Writing a task
+
+A task's text is a Linear issue's title and description, or the text you give `srt submit` or the TUI.
+
+- **The text is the whole task.** A job reads the task's text, the files attached to the task, its repo and its
+  context repos (`conf/repos.toml`); it reads no memory, no database and no Linear. Every fact, decision and piece of
+  data the job needs goes into the text, or into a file attached to the task: one given to `srt submit --attach` or
+  `srt reply --attach`, or one uploaded in the Linear issue's description. Every job of the task finds those files in
+  `local_state/inputs/` ([specs/inputs.md](specs/inputs.md)).
+- **The sections** of a `software-change` task: The task, Decisions, The changes, Not in scope, The bar and Stops,
+  then Agent notes at the end. Shape turns The task, Decisions, Not in scope, The bar and Stops into the spec's
+  sections of the same names ([shape's prompt](../playbooks/software-change/shape.md), step 2). The spec has no
+  section for The changes: shape carries each of its items into the spec, under Decisions or as a list of their own,
+  so that each says what must change. Shape adds the spec's "Left to the plan" itself; the text has no such section.
+- **What, not how.** Decisions and The changes say what must be true afterwards. How it is built belongs to the plan,
+  unless you decided it; shape lists the open questions about how under "Left to the plan"
+  ([specs/playbooks.md](specs/playbooks.md) D58).
+- **The Agent notes reach shape only.** The spec has no section for them, and the later jobs see only the spec: a fact
+  the plan needs goes into The changes ([specs/playbooks.md](specs/playbooks.md) D58).
+- **Stops**, each as "condition: stop and say what", cover a precondition that may not hold, an assumption the text
+  couldn't verify, scope beyond what's listed, data or access the job lacks, and a decision only you make. The last
+  is always "A change the spec doesn't describe: stop and ask."
+- **No other issue's ID.** The text names no Linear issue but the task's own: the MR guard refuses to complete a task
+  whose MR names another ([specs/orchestrator.md](specs/orchestrator.md) D16, R36). A task started with `srt` or the
+  TUI has no issue of its own, so for it any Linear issue ID is refused.
+
 ## From Linear
 
 The Linear adapter's rules are in [specs/linear.md](specs/linear.md).
+How to write the issue's description: "Writing a task", above.
 
 - **Start:** delegate an issue to Factory, or mention it on one. A `repo:<name>` label picks the repo; without one,
   the chat asks, with a button per repo. The issue's title and description are the task's text, and the issue moves
@@ -210,9 +237,8 @@ kind of work (a backfill, a QA run) is a new folder, not new code.
   only `rules/` and `CLAUDE.md` of every `.claude/` folder, and leaves out a symlink named `.claude` and the root
   `.mcp.json` (worker D37). Beside the clone, its repo's context repos (`conf/repos.toml`), at master and read-only
   (worker D30); any other repo isn't there. Its MCP servers are its template's and its repo's (`conf/repos.toml`; Shibui
-  Finance for the data repos, worker D31), never a repo's `.mcp.json`. A task's text has to carry every number and row
-  the job needs, or a file attached to the task (`srt submit --attach`, `srt reply --attach`), which every job of the
-  task finds in `local_state/inputs/` ([specs/inputs.md](specs/inputs.md)).
+  Finance for the data repos, worker D31), never a repo's `.mcp.json`. What a task's text has to carry:
+  "Writing a task", above.
 - **Jobs are not sandboxed.** A job gets git's tokens (shape, plan and review don't) and `.env.docker`'s other secrets
   (worker D22), and it can read the worker's own credentials (worker D18). Its pod reaches every pod and Service of
   the cluster, besides the internet, the LAN and the tailnet, and credentials keep it from the factory: the API's
