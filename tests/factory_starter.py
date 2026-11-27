@@ -75,7 +75,7 @@ def stamp(at: datetime) -> str:
     return at.astimezone(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
-class Clock:
+class PauseClock:
     """The monotonic clock of the pauses, and the UTC time of the listings, which moves with it."""
 
     def __init__(self) -> None:
@@ -444,7 +444,7 @@ class K8sFleet:
     """The real k8s backend over the stub `kubectl`: a launch's pod is made once its Job is (by the harness, as the
     Job controller would), running with the line `taking one job`, or not started."""
 
-    def __init__(self, stub: StubKubectl, backend: K8sCli, clock: Clock) -> None:
+    def __init__(self, stub: StubKubectl, backend: K8sCli, clock: PauseClock) -> None:
         self.stub = stub
         self.backend: K8sCli = backend
         self.clock = clock
@@ -453,7 +453,7 @@ class K8sFleet:
         self.pods_made: set[str] = set()
 
     @classmethod
-    async def make(cls, root: Path, monkeypatch: pytest.MonkeyPatch, clock: Clock, deadline_s: float) -> K8sFleet:
+    async def make(cls, root: Path, monkeypatch: pytest.MonkeyPatch, clock: PauseClock, deadline_s: float) -> K8sFleet:
         stub = StubKubectl(root, monkeypatch)
         stub.set(now=stamp(clock.utcnow()))
         backend = await k8s_backend(stub, root / 'worker-job.yaml', deadline_s=deadline_s, log_rest_s=WAIT_S)
@@ -647,5 +647,5 @@ async def harness(
     deadline_s: float = 16_200,
 ) -> Harness:
     """The shared loop on the k8s backend over the stub `kubectl`."""
-    fleet = await K8sFleet.make(root, monkeypatch, Clock(), deadline_s)
+    fleet = await K8sFleet.make(root, monkeypatch, PauseClock(), deadline_s)
     return Harness(fleet, ready, max_containers=max_containers, deadline_s=deadline_s)

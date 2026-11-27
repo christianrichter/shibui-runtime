@@ -5,7 +5,7 @@
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/client/`: `cli.py` (`srt`, the console script in `pyproject.toml`),
   `follow.py` (a task's stream), `show.py` (`srt show`'s timeline and the helpers both clients share: `short`,
-  `clock`, the age), `replay.py` (`srt replay`), `checkout.py` (the checkout
+  `clock`, the age), `replay.py` (`srt replay`), `conf_check.py` (`srt conf check`), `checkout.py` (the checkout
   and, M5, the API's token, D14) and `tui/`, its input widget in `widgets.py` and its display helpers in `format.py`;
   and `src/shibui_runtime/factory/api_client.py` (HTTP and SSE, shared with the Linear adapter). The API they use:
   [api.md](api.md).
@@ -171,6 +171,21 @@ both are HTTP and SSE clients of the API and run on the host.
     `AWS_REGION`, or else `eu-central-1`); its failures end with R4's 9 and 10 (D11).
   - `srt tui`: R5.
   - (M3) `srt replay <id>... [--playbooks <dir>] [--model <model>]`: R12.
+  - `srt conf check <dir> [--playbooks <dir>]` (`conf_check.py`): a workspace's files checked as the factory reads them
+    ([worker](worker.md) D29), by hand. `repos.toml` is there, parses, has a `repos` table with at least one repo, gives
+    each repo a `url`, and passes `load_repos` (every `context` entry a repo of the file, none naming its own repo);
+    each repo's name matches the contracts' `NAME_PATTERN`, and its URL's host is one of `repos.FORGES`. Every MCP
+    server a repo names is in `mcp-servers.json`'s `mcpServers`; the file, when it is there, is JSON with an object
+    `mcpServers`, and may be absent only when no repo names a server. `workspace.md` is there and is a bullet list
+    without a heading ([worker](worker.md) R31, D35): not empty, its first non-blank line starts with `- `, every other
+    non-blank line with `- ` or white space, and no line with `#`. When `<dir>/playbooks/` is there, each folder in it
+    passes [playbooks](playbooks.md) R5's checks and has no built-in playbook's name, both through the playbooks loader,
+    against `--playbooks` (default the checkout's `playbooks/`, as `srt replay` finds them). Other files of `<dir>` are
+    ignored. Every check runs, and one whose input failed to load is skipped (the forges when `repos.toml` doesn't
+    parse). Each failure is one line on stdout, `<file>: <check>`, the file's path under `<dir>`, a workspace playbook
+    once per folder with the loader's first failure; a pass prints `<dir>: every check passed`. A `<dir>` or a
+    `--playbooks` that isn't a directory is a usage error. It doesn't call the API (R13); runtime's tests run it on
+    `conf/` and on `examples/conf/`.
 - **R3** An `<id>` is a full ID or a unique prefix ([store](store.md) D2); a prefix that matches no task, or several,
   fails and names the matches.
 - **R4** Exit codes: 0 done (and, for a command that follows, the task `done`); 1 the API or the orchestrator refused,
@@ -179,7 +194,8 @@ both are HTTP and SSE clients of the API and run on the host.
   answers 500 or above (it is there but fails, without its database for example); 4 `reply --follow`'s reply not
   taken in time (R2); for a command that follows (D7): 5 the task `failed`, 6 `cancelled`, 7 `waiting`; M3: 8
   `srt replay` found a decision whose action or template changed; 9 `srt session pull` found no transcript for the
-  session in the bucket, 10 it failed on S3 or AWS (D11); 130 a command other than `srt tui` stopped with Ctrl-C.
+  session in the bucket, 10 it failed on S3 or AWS (D11); 11 `srt conf check` found a failing check (R2); 130 a
+  command other than `srt tui` stopped with Ctrl-C.
 
 ### The TUI
 
@@ -243,7 +259,7 @@ both are HTTP and SSE clients of the API and run on the host.
 - **R13** Every request of `srt` and the TUI to the API, `srt replay`'s and the event streams included, carries
   `Authorization: Bearer <the token>`, the token as D14 finds it. Without one, a command that calls the API stops before
   it does, with "FACTORY_API_TOKEN is neither set nor in docker/.env" and exit code 2 (R4: a usage error); `srt session
-  pull`, which doesn't call the API, doesn't need it. A 401 is reported as "the API refused the token
+  pull` and `srt conf check`, which don't call the API, don't need it. A 401 is reported as "the API refused the token
   (FACTORY_API_TOKEN)", exit code 1 (R4), and the TUI shows it in its status line and goes on. The token is never
   printed or logged.
 
@@ -276,6 +292,7 @@ share) that parses every write's body with the API's own request model (`api_mod
 - **A6** `tests/test_factory_srt.py`, `tests/test_factory_tui.py`: R2, R5 and D13, offline.
 - **A7** `tests/test_factory_srt.py`, `tests/test_factory_tui.py`: R13 and D14, offline.
 - **A8** `tests/test_factory_srt.py`, `tests/test_factory_tui.py`: R2, R6 and D15, offline.
+- **A9** `tests/test_factory_conf_check.py`, `tests/test_factory_conf.py`: R2's `srt conf check`, R4 and R13, offline.
 
 Integration runs with Haiku:
 

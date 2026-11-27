@@ -5,13 +5,16 @@ paths:
 
 # The tests
 
-- The helpers: `factory_fakes.py` (stub claude, broker, S3, git), `factory_rows.py` (rows, a clock),
-  `factory_router.py` (the router's stub claude), `factory_world.py` (the orchestrator's world), `factory_http.py` and
-  `factory_api_server.py` (the API served), `factory_client_api.py` (the clients' fake API, `FakeApi`, used by the
-  `srt` and TUI suites), `factory_samples.py`, `factory_prompts.py` (every rendered prompt's case),
-  `factory_playbook_checks.py` (a prompt's steps, a template's allow and deny rules, the prose's sections),
-  `factory_linear.py` and `factory_linear_server.py` (a fake Linear, the service served), `factory_pg.py` (the record
-  suites' Postgres), `factory_starter.py` (the starter's stub kubectl and harness), `fixtures/factory/`.
+- The helpers: the package's `shibui_runtime.factory.testing` (playbooks R19: `Story`, the task's, job's and
+  message's rows, the clock, a prompt's steps, a template's allow and deny rules, the prose's sections, `RESTATED`),
+  `factory_fakes.py` (stub claude, broker, S3, git), `factory_rows.py` (the received, outbox and decision rows,
+  `later`), `factory_router.py` (the router's stub claude), `factory_world.py` (the orchestrator's world),
+  `factory_http.py` and `factory_api_server.py` (the API served), `factory_client_api.py` (the clients' fake API,
+  `FakeApi`, used by the `srt` and TUI suites), `factory_samples.py` (software-change's results), `factory_prompts.py`
+  (every built-in playbook's rendered case), `blog_post_support.py` (blog-post's cases and results, from the package
+  and the standard library only), `factory_linear.py` and `factory_linear_server.py` (a fake Linear, the service
+  served), `factory_pg.py` (the record suites' Postgres), `factory_starter.py` (the starter's stub kubectl and
+  harness), `fixtures/factory/`.
 - `test_factory_k8s.py` renders `k8s/x500` with `kubectl kustomize`, so the suite needs `kubectl` on PATH.
 - The Postgres side by hand, against x500's Postgres: `kubectl --context microk8s -n factory port-forward svc/postgres
   5433:5432`, then, with the URL built from `docker/.env` by the shell (store I2):

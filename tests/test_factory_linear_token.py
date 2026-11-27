@@ -21,6 +21,7 @@ from shibui_runtime.factory.linear.for_now import token_refused
 from shibui_runtime.factory.linear.prompts import API_DOWN
 from shibui_runtime.factory.linear.render import STOPPED
 from shibui_runtime.factory.linear.timeline import read_task
+from shibui_runtime.factory.testing import T0
 from tests.factory_http import API_TOKEN
 from tests.factory_linear import SESSION
 from tests.factory_linear import World
@@ -29,7 +30,6 @@ from tests.factory_linear import api_token_refused
 from tests.factory_linear import job_view
 from tests.factory_linear import message_view
 from tests.factory_linear import prompt_pages
-from tests.factory_rows import T0
 
 OTHER_TOKEN = 'other-token-' + 'y' * 32  # the tests' own
 GOT_IT = 'ephemeral thought: Got it.'

@@ -12,6 +12,7 @@ from uuid import uuid4
 import pytest
 
 from shibui_runtime.factory import contracts as c
+from shibui_runtime.factory import repos
 from shibui_runtime.factory.repos import REPO_URLS
 from shibui_runtime.factory.worker.job import EXIT_FAILED
 from shibui_runtime.factory.worker.job import EXIT_FINISHED
@@ -97,9 +98,20 @@ async def test_a_missing_workspace_rules_file_fails_the_setup(tmp_path: Path) ->
     code, broker, _, runner = await run(tmp_path, job_spec(), workspace_rules=False, lines=success('x'))
     failed = final(broker)
     assert (code, failed.reason) == (EXIT_FAILED, 'setup')
-    assert str(tmp_path / 'conf' / 'workspace.md') in failed.detail
+    assert failed.detail == repos.missing_workspace_file(tmp_path / 'conf' / 'workspace.md')
     assert ['make', 'init'] not in runner.commands()
     assert not (tmp_path / 'work' / 'shibui' / 'CLAUDE.md').exists()
+
+
+async def test_a_missing_repos_toml_fails_the_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """D29: without repos.toml in the conf directory."""
+    monkeypatch.setattr(repos, 'CONF_DIR', tmp_path / 'empty')
+    code, broker, _, runner = await run(tmp_path, job_spec(), lines=success('x'))
+    failed = final(broker)
+    line = repos.missing_workspace_file(tmp_path / 'empty' / 'repos.toml')
+    assert line is not None
+    assert (code, failed.reason, failed.detail) == (EXIT_FAILED, 'setup', line)
+    assert [args for args in runner.commands() if args[:2] == ['git', 'clone']] == []
 
 
 # --- A14: the context repos (R33, D30) ---

@@ -72,6 +72,8 @@ playbooks/                   The built-in playbooks: question, job, software-cha
 conf/                        The workspace's files (worker D29): repos.toml, mcp-servers.json (D15), workspace.md (the
                              workspace's rules, R31, D35), playbooks/ (its own playbooks, playbooks R1) and docs/ (their
                              specs); the image copies it to /opt/factory/conf/
+examples/                    conf/: an example workspace that documents the format (worker D29); nothing reads it, and
+                             the image doesn't copy it
 docker/                      claude.json (the onboarding state), settings.json (worker D16), workspace.md (the
                              factory's, above every job's repo, R31)
 k8s/                         the manifests (base/, x500/) and the Makefile (docs/specs/k8s.md)
@@ -102,6 +104,7 @@ make format-check           # ruff format --check src tests
 make lock-check             # uv.lock up to date with pyproject.toml
 make check                  # what the CI test job runs: lock-check init lint format-check typecheck test
 make schemas                # docs/specs/schemas/ from factory/contracts.py (a test fails when they are stale)
+uv run srt conf check conf/ # a workspace's files checked as the factory reads them (clients R2)
 make build                  # the factory's image: shibui-runtime + stock2market/runtime:{latest,<commit>} (Docker)
 make docs                   # the docs site into site/ (zensical.toml; the docs group, not in make init or CI)
 make docs-serve             # the docs site's preview on localhost:8000

@@ -30,8 +30,12 @@ client/                    clients.md: srt and the TUI
 linear/                    linear.md: the Linear adapter, with its own record (record/)
 management.py, envfile.py  RabbitMQ's management API (api, starter); .env.docker's OAuth token (orchestrator R40)
 k8s_secrets.py             k8s.md R9: x500's Secrets from the env files (`make -C k8s secrets`)
+testing.py                 playbooks.md R19: what a workspace playbook's tests need (Story, the rows and the clock, the
+                           checks, RESTATED); it imports only contracts, playbooks and store, and no pytest
 ```
 
 The packages `api/`, `orchestrator/`, `starter/`, `worker/`, `linear/` and `client/` are leaves that nothing imports;
 what two parts share lives in a flat module of `factory/`, and `contracts.py` may be imported everywhere. The table of
-which module may import which has its one home in `tests/test_factory_imports.py`, which checks it.
+which module may import which has its one home in `tests/test_factory_imports.py`, which checks it. Nothing in the
+package imports `testing.py`: it is for the tests of a playbook, runtime's and a workspace's (no row of the table lists
+it).

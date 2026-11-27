@@ -62,13 +62,13 @@ from shibui_runtime.factory.router.input import stint_jobs
 from shibui_runtime.factory.router.input import with_broken
 from shibui_runtime.factory.store import InputRow
 from shibui_runtime.factory.store import Trigger
+from shibui_runtime.factory.testing import Clock
+from shibui_runtime.factory.testing import job_row
+from shibui_runtime.factory.testing import message_row
+from shibui_runtime.factory.testing import task_row
 from tests.factory_fakes import ended
 from tests.factory_fakes import kill_if_alive
 from tests.factory_router import RouterStub
-from tests.factory_rows import Clock
-from tests.factory_rows import job_row
-from tests.factory_rows import message_row
-from tests.factory_rows import task_row
 
 ROOT = Path(__file__).resolve().parents[1]
 TOKEN = 'oauth-secret-ABCDEFGH'  # noqa: S105 (a fake)

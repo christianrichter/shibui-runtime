@@ -15,6 +15,7 @@ from shibui_runtime.factory.linear.client import LinearUnavailableError
 from shibui_runtime.factory.linear.prompts import JOB_RUNNING
 from shibui_runtime.factory.linear.sweep import node_row
 from shibui_runtime.factory.linear.webhook import prompt_of
+from shibui_runtime.factory.testing import T0
 from tests.factory_linear import HELD_REPLY
 from tests.factory_linear import ISSUE
 from tests.factory_linear import MENTION
@@ -28,7 +29,6 @@ from tests.factory_linear import graphql_error
 from tests.factory_linear import load_payload
 from tests.factory_linear import prompt_pages
 from tests.factory_linear import server_error
-from tests.factory_rows import T0
 
 
 def node(created_at: datetime, session: str = SESSION, **fields: Any) -> dict[str, Any]:

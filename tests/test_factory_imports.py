@@ -1,6 +1,8 @@
 """Which module of the factory may import which: the table below is the rule's one home, and
 `.claude/rules/factory-package.md` states the rule. The process packages and the clients are leaves that nothing
-imports; what two of them share lives in a flat module of `factory/`; `contracts` may be imported everywhere.
+imports; what two of them share lives in a flat module of `factory/`; `contracts` may be imported everywhere. The
+testing module (`testing`, playbooks R19) is for a playbook's tests: no row lists it, so no module of the package
+imports it, and it imports nothing outside the standard library and the package (no pytest).
 
 A unit is a package directory under `src/shibui_runtime/factory/`, its submodules included, or a module there by its
 stem. Every import counts, those inside functions too."""
@@ -8,6 +10,7 @@ stem. Every import counts, those inside functions too."""
 from __future__ import annotations
 
 import ast
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -30,15 +33,17 @@ ALLOWED: dict[str, frozenset[str]] = {
     'template': frozenset(),
     'playbooks': frozenset({'template', 'store', 'repos'}),
     'router': frozenset({'playbooks', 'store', 'proc', 'redact'}),
-    'orchestrator': frozenset({'router', 'playbooks', 'store', 'topology', 'management', 'envfile'}),
+    'orchestrator': frozenset({'router', 'playbooks', 'store', 'topology', 'management', 'envfile', 'repos'}),
     'api': frozenset({'api_models', 'store', 'playbooks', 'template', 'topology', 'management', 'repos', 'storage'}),
     'worker': frozenset({'topology', 'repos', 'proc', 'redact', 'storage'}),
     'starter': frozenset({'management'}),
-    'client': frozenset({'api_client', 'api_models', 'router', 'playbooks', 'storage', 'envfile'}),
+    'client': frozenset({'api_client', 'api_models', 'router', 'playbooks', 'storage', 'envfile', 'repos'}),
     'linear': frozenset({'api_client', 'api_models', 'store', 'repos'}),
     # the tools
     'schemas': frozenset(),
     'k8s_secrets': frozenset({'envfile'}),
+    # a workspace playbook's tests (playbooks R19); no row lists it
+    'testing': frozenset({'playbooks', 'store'}),
     # the package's own module: its docstring
     '__init__': frozenset(),
 }
@@ -90,3 +95,22 @@ def problems() -> list[str]:
 def test_each_module_imports_only_what_the_table_allows() -> None:
     found = problems()
     assert not found, '\n'.join(found)
+
+
+def test_the_testing_module_imports_only_the_standard_library_and_the_package() -> None:
+    """playbooks R19."""
+    source = FACTORY / 'testing.py'
+    found = []
+    for node in ast.walk(ast.parse(source.read_text())):
+        if isinstance(node, ast.Import):
+            names = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            names = [node.module or '']
+        else:
+            continue
+        found += [
+            n
+            for n in names
+            if n != '__future__' and n.split('.')[0] not in {*sys.stdlib_module_names, 'shibui_runtime'}
+        ]
+    assert found == []

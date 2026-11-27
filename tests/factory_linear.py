@@ -66,9 +66,9 @@ from shibui_runtime.factory.linear.record import MemoryLinearRecord
 from shibui_runtime.factory.linear.uploads import UPLOADS
 from shibui_runtime.factory.linear.worker import Worker
 from shibui_runtime.factory.repos import REPO_URLS
+from shibui_runtime.factory.testing import T0
+from shibui_runtime.factory.testing import Clock
 from tests.factory_http import API_TOKEN
-from tests.factory_rows import T0
-from tests.factory_rows import Clock
 
 CLIENT_ID = 'linear-client-id-0f3a'
 CLIENT_SECRET = 'linear-client-secret-9b7e5c1d'  # noqa: S105 (a fake)
