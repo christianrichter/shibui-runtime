@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import pytest
 
+from shibui_runtime.factory import repos
 from shibui_runtime.factory.worker.command import build_command
 from shibui_runtime.factory.worker.command import expected_session_id
 from shibui_runtime.factory.worker.command import flag_settings
@@ -175,5 +176,11 @@ def test_mcp_selection_takes_only_the_named_servers(tmp_path: Path) -> None:
     }
     with pytest.raises(SetupError, match='not in the catalog: postgres'):
         select_mcp_servers(('shibui-finance', 'postgres'), catalog)
-    with pytest.raises(SetupError, match='unreadable'):
+    missing = repos.missing_workspace_file(tmp_path / 'missing.json')
+    assert missing is not None
+    with pytest.raises(SetupError) as raised:  # worker D29: a missing catalog is the line that names it
         select_mcp_servers(('x',), tmp_path / 'missing.json')
+    assert str(raised.value) == missing
+    (tmp_path / 'broken.json').write_text('not JSON')
+    with pytest.raises(SetupError, match='unreadable'):
+        select_mcp_servers(('x',), tmp_path / 'broken.json')

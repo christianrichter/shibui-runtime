@@ -48,10 +48,10 @@ from shibui_runtime.factory.store import StoreUnavailableError
 from shibui_runtime.factory.store import Trigger
 from shibui_runtime.factory.store.postgres import PgStore
 from shibui_runtime.factory.store.postgres import is_db_failure
-from tests.factory_rows import TEMPLATE
-from tests.factory_rows import job_row
-from tests.factory_rows import message_row
-from tests.factory_rows import task_row
+from shibui_runtime.factory.testing import TEMPLATE
+from shibui_runtime.factory.testing import job_row
+from shibui_runtime.factory.testing import message_row
+from shibui_runtime.factory.testing import task_row
 from tests.factory_samples import sample
 from tests.factory_world import HB
 from tests.factory_world import LEASE

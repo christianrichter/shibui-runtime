@@ -1,0 +1,13 @@
+# The repos a factory job can target, every one of them a target, one table per repo: its `url`, an optional `context`
+# (other repos of this file that a job there gets beside its clone, read-only, at master) and an optional `mcp_servers`
+# (servers of mcp-servers.json that every job there gets). The repos here are made up.
+
+# A GitHub repo with a context repo
+[repos.web-app]
+url = "https://github.com/example-org/web-app.git"
+context = ["shared-lib"]
+
+# A GitLab repo with an MCP server
+[repos.shared-lib]
+url = "https://gitlab.com/example-org/shared-lib.git"
+mcp_servers = ["docs-search"]

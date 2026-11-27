@@ -51,6 +51,7 @@ from shibui_runtime.factory.linear.uploads import UPLOADS
 from shibui_runtime.factory.linear.webhook import prompt_of
 from shibui_runtime.factory.linear.worker import Worker
 from shibui_runtime.factory.repos import REPO_URLS
+from shibui_runtime.factory.testing import T0
 from tests.factory_linear import HELD_REPLY
 from tests.factory_linear import ISSUE
 from tests.factory_linear import MENTION
@@ -78,7 +79,6 @@ from tests.factory_linear import prompt_row
 from tests.factory_linear import server_error
 from tests.factory_linear import session_url
 from tests.factory_linear import too_many
-from tests.factory_rows import T0
 
 RECEIVED = 'thought: Received, looking at ENG-1.'
 GOT_IT = 'ephemeral thought: Got it.'

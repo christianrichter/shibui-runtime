@@ -183,6 +183,25 @@ def test_srt_and_the_tui_import_without_the_conf_directory(tmp_path: Path) -> No
     assert done.returncode == 0, done.stderr
 
 
+@pytest.mark.parametrize('service', ['api', 'orchestrator', 'linear'])
+def test_each_service_stops_at_start_without_repos_toml(tmp_path: Path, service: str) -> None:
+    """D29: with FACTORY_CONF_DIR at an empty directory."""
+    empty = tmp_path / 'conf'
+    empty.mkdir()
+    done = subprocess.run(  # noqa: S603 (the interpreter running the tests)
+        [sys.executable, '-m', f'shibui_runtime.factory.{service}'],
+        env={**os.environ, 'FACTORY_CONF_DIR': str(empty)},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    line = repos.missing_workspace_file(empty / 'repos.toml')
+    assert line is not None
+    assert ('repos.toml' in line, 'FACTORY_CONF_DIR' in line) == (True, True)
+    assert (done.returncode, done.stdout, done.stderr) == (1, '', line + '\n')
+
+
 @pytest.mark.parametrize(
     ('entry', 'error'),
     [

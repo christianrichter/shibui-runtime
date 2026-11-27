@@ -46,6 +46,8 @@ from shibui_runtime.factory.linear.render import done_summary
 from shibui_runtime.factory.linear.render import job_line
 from shibui_runtime.factory.linear.render import plan
 from shibui_runtime.factory.linear.timeline import TaskView
+from shibui_runtime.factory.testing import T0
+from shibui_runtime.factory.testing import Clock
 from tests.factory_linear import CLIENT_ID
 from tests.factory_linear import CLIENT_SECRET
 from tests.factory_linear import FIRST_STARTED
@@ -58,8 +60,6 @@ from tests.factory_linear import decision_view
 from tests.factory_linear import job_view
 from tests.factory_linear import message_view
 from tests.factory_linear import timeline
-from tests.factory_rows import T0
-from tests.factory_rows import Clock
 from tests.factory_samples import disposition
 from tests.factory_samples import finding
 from tests.factory_samples import fix_result

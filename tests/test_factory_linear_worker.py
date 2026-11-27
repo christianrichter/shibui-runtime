@@ -30,6 +30,7 @@ from shibui_runtime.factory.linear.record import LinearPromptRow
 from shibui_runtime.factory.linear.render import STOPPED
 from shibui_runtime.factory.linear.worker import BUG_TRIES
 from shibui_runtime.factory.store import StoreUnavailableError
+from shibui_runtime.factory.testing import T0
 from tests.factory_linear import CLIENT_ID
 from tests.factory_linear import CLIENT_SECRET
 from tests.factory_linear import ISSUE
@@ -50,7 +51,6 @@ from tests.factory_linear import job_view
 from tests.factory_linear import message_view
 from tests.factory_linear import prompt_pages
 from tests.factory_linear import too_many
-from tests.factory_rows import T0
 
 HUNG_S = 0.3  # a client's timeout, lowered for the hang (R7)
 GOT_IT = 'ephemeral thought: Got it.'

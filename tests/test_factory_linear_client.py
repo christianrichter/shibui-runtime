@@ -50,6 +50,7 @@ from shibui_runtime.factory.linear.posts import question_key
 from shibui_runtime.factory.linear.posts import started_key
 from shibui_runtime.factory.linear.record import LinearPostRow
 from shibui_runtime.factory.linear.record import MemoryLinearRecord
+from shibui_runtime.factory.testing import Clock
 from tests.factory_linear import CLIENT_ID
 from tests.factory_linear import CLIENT_SECRET
 from tests.factory_linear import FIRST_STARTED
@@ -73,7 +74,6 @@ from tests.factory_linear import server_error
 from tests.factory_linear import too_many
 from tests.factory_linear import unauthorized
 from tests.factory_linear import unsuccessful
-from tests.factory_rows import Clock
 
 VIEWER = 'query Viewer { viewer { id } }'
 SESSION = 'session-5f0e'

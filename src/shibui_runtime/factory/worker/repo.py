@@ -12,11 +12,11 @@ from collections.abc import Sequence
 from pathlib import Path
 from uuid import UUID
 
+from shibui_runtime.factory import repos
 from shibui_runtime.factory.proc import CmdResult
 from shibui_runtime.factory.proc import Runner
 from shibui_runtime.factory.redact import Redactor
 from shibui_runtime.factory.repos import CONF_DIR
-from shibui_runtime.factory.repos import REPO_URLS
 from shibui_runtime.factory.repos import WORK_ROOT
 from shibui_runtime.factory.repos import credential_helper
 from shibui_runtime.factory.repos import repo_dir
@@ -126,9 +126,10 @@ async def clone_repo(
     """R9, R33: the full clone (D9) of a repo of the map, the job's or a context repo, at its path under the work root,
     then with `sparse` R35's sparse checkout with D37's and D38's patterns, and the checkout of the resolved commit.
     Returns the path and the commit."""
-    url = REPO_URLS.get(repo)
+    urls = repos.REPO_URLS  # read when a job runs, not at import (D29)
+    url = urls.get(repo)
     if url is None:
-        raise SetupError(f'unknown repo {repo!r}: the worker knows {", ".join(sorted(REPO_URLS))}')
+        raise SetupError(f'unknown repo {repo!r}: the worker knows {", ".join(sorted(urls))}')
     path = repo_dir(repo, work_root)
     if path.exists():
         # the image holds none; a guard, so a clone never lands on an older checkout
@@ -199,9 +200,9 @@ def context_line(context: Sequence[str], work_root: Path = WORK_ROOT) -> str:
     """R31, R33: the workspace file's line naming the context repos, with its newline; empty without any."""
     if not context:
         return ''
-    repos = ', '.join(f'`{name}` (`{repo_dir(name, work_root)}`)' for name in context)
+    listed = ', '.join(f'`{name}` (`{repo_dir(name, work_root)}`)' for name in context)
     return (
-        f"- **Context repos, read-only.** Beside the repo, at master's commit when the job started: {repos}. Read their"
+        f"- **Context repos, read-only.** Beside the repo, at master's commit when the job started: {listed}. Read their"
         " code, docs and history; don't change them: edits there are denied and they have no push URL.\n"
     )
 
@@ -229,11 +230,14 @@ def write_workspace_rules(
 ) -> Path:
     """R31: `<work root>/CLAUDE.md` from the image's workspace file, then the workspace's rules (D35), then one line
     naming the job's `context` repos when it has any (R33), then one naming its `mcp_servers` when it has any (R34,
-    D31). Both files are read before anything is written. Returns the file written."""
+    D31). Both files are read before anything is written; a missing workspace's rules fail with D29's line. Returns
+    the file written."""
     try:
         own = workspace_file.read_text()
     except OSError as e:
         raise SetupError(f"the factory's workspace file: {e}") from e
+    if (missing := repos.missing_workspace_file(workspace_rules)) is not None:
+        raise SetupError(missing)  # D29
     try:
         rules = workspace_rules.read_text()
     except OSError as e:  # its text names the file

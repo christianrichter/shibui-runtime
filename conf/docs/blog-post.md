@@ -3,7 +3,7 @@
 - **Milestone:** none; Linear GAM-251.
 - **Status:** implemented; Linear GAM-251.
 - **Code:** `conf/playbooks/blog-post/`; its tests in `tests/test_factory_blog_post.py`, its prompts' cases in
-  `tests/factory_prompts.py`. It has no code of its own: it is a playbook in the format of [playbooks.md](../../docs/specs/playbooks.md),
+  `tests/blog_post_support.py`. It has no code of its own: it is a playbook in the format of [playbooks.md](../../docs/specs/playbooks.md),
   loaded, checked and rendered as playbooks R1 to R10 say, run by the orchestrator ([orchestrator.md](../../docs/specs/orchestrator.md)).
   Its repo is resume-template, Christian's site, a target repo with five context repos ([worker](../../docs/specs/worker.md) D30, D39).
 
@@ -555,7 +555,7 @@ Offline, in CI:
   repos and refuses them with an option before `log` or `show` (`git -C <path> -c diff.external=x show`), for another
   path, and with `GIT_`, `--ext-diff` or `--output` anywhere in the command (D5); every command report's and park's
   prompts give is one their tools allow.
-- **A4** Over blog-post's cases in `tests/factory_prompts.py`, rendered for resume-template on `conf/repos.toml`
+- **A4** Over blog-post's cases in `tests/blog_post_support.py`, rendered for resume-template on `conf/repos.toml`
   ([worker](../../docs/specs/worker.md) D29) and kept apart from the cases of the tests' fixture workspace ([playbooks](../../docs/specs/playbooks.md) A4,
   whose "every template has a case" leaves blog-post to this check): every template has a case; no case names `glab` or
   a Linear issue's ID; R4's property of the draft holds (D9); no case restates the workspace file

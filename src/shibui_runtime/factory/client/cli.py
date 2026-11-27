@@ -10,16 +10,17 @@
     srt session pull <session id> <repo> [--bucket <bucket>] [--profile <profile>] [--region <region>]
     srt tui
     srt replay <id>... [--playbooks <dir>] [--model <model>]   (and $FACTORY_CONF_DIR/playbooks, else conf/playbooks/)
+    srt conf check <dir> [--playbooks <dir>]
 
 Exit codes (R4): 0 done; 1 the API or the orchestrator refused; 2 a usage error; 3 the API doesn't answer, or answers
 500 or above; 4 a reply not taken within 180 seconds; for a command that follows a task: 5 failed, 6 cancelled,
 7 waiting; 8 `srt replay` found a decision whose action or template changed; 9 `srt session pull` found no transcript
-for the session in the bucket, 10 it failed on S3 or AWS (D11).
+for the session in the bucket, 10 it failed on S3 or AWS (D11); 11 `srt conf check` found a failing check.
 
 M5 (R13, D14): every command that calls the API, `tui` and `replay` included, sends the API's token, found once per
 run before any request: FACTORY_API_TOKEN, or else its line in the checkout's `docker/.env`; without either it stops
 with exit 2. A 401 ends any command with exit 1, a stream that had opened included, and nothing retries it.
-`session pull` doesn't call the API and doesn't look for the token.
+`session pull` and `conf check` don't call the API and don't look for the token.
 """
 
 from __future__ import annotations
@@ -50,6 +51,7 @@ from shibui_runtime.factory.api_client import ResolveError
 from shibui_runtime.factory.client.checkout import CHECKOUT
 from shibui_runtime.factory.client.checkout import NoTokenError
 from shibui_runtime.factory.client.checkout import api_token
+from shibui_runtime.factory.client.conf_check import check_conf
 from shibui_runtime.factory.client.follow import RECONNECT_S
 from shibui_runtime.factory.client.follow import STATES
 from shibui_runtime.factory.client.follow import Printer
@@ -71,6 +73,7 @@ EXIT_UNAVAILABLE = 3
 EXIT_NOT_TAKEN = 4
 EXIT_NOT_IN_S3 = 9  # clients R4, D11: `session pull` found no transcript for the session in the bucket
 EXIT_S3 = 10  # clients R4, D11: `session pull` failed on S3 or AWS (or writing under ~/.claude/projects/)
+EXIT_CONF = 11  # clients R4: `conf check` found a failing check
 REPLY_WAIT_S = 180.0  # R2 (M3): `reply --follow` waits up to 180 s for its message to be taken
 TEMPLATE_PLAYBOOK = 'job'  # clients D10: `--template` means the playbook that runs a task's job template
 AWS_PROFILE = 'richter'  # clients D2: the host's profile, not the workers' identity
@@ -100,7 +103,7 @@ class Cli:
         reconnect_s: float = RECONNECT_S,
         call: Call | None = None,
     ) -> None:
-        self._api = api  # none for `session pull`, which doesn't call the API (R13)
+        self._api = api  # none for `session pull` and `conf check`, which don't call the API (R13)
         self.out = out
         self.stdin = stdin
         self.sleep = sleep
@@ -110,7 +113,7 @@ class Cli:
 
     @property
     def api(self) -> ApiClient:
-        """The API's client, which every command but `session pull` has (R13)."""
+        """The API's client, which every command but `session pull` and `conf check` has (R13)."""
         assert self._api is not None, 'a command that calls the API runs without a client'
         return self._api
 
@@ -320,6 +323,22 @@ class Cli:
         self.say(f'open it with: cd {WORK_ROOT}/{args.repo} && claude -r {session_id}')
         return EXIT_OK
 
+    async def conf_check(self, args: argparse.Namespace) -> int:
+        """R2: a workspace's files checked as the factory reads them (`conf_check.py`); it writes nothing and calls no
+        API (R13). Each failure is one line, `<file>: <check>`; R4: 0 when every check passes, 11 when any fails."""
+        conf, builtin = Path(args.dir), Path(args.playbooks)
+        if not conf.is_dir():
+            raise UsageError(f'{conf} is not a directory')
+        if not builtin.is_dir():
+            raise UsageError(f'--playbooks {builtin} is not a directory')
+        failures = check_conf(conf, builtin)
+        for failure in failures:
+            self.say(f'{failure.file}: {failure.check}')
+        if failures:
+            return EXIT_CONF
+        self.say(f'{conf}: every check passed')
+        return EXIT_OK
+
 
 def task_limit(value: str) -> int:
     """api R7's limit: a value outside it is a usage error (R4: exit 2), not the API's 422."""
@@ -391,6 +410,16 @@ def parser() -> argparse.ArgumentParser:
         'conf/playbooks/',
     )
     replay_.add_argument('--model', help=f"the router's model; default {MODEL}")
+
+    conf = sub.add_parser('conf', help="a workspace's files")
+    conf_sub = conf.add_subparsers(dest='conf_command', required=True)
+    check = conf_sub.add_parser('check', help="check a workspace's files as the factory reads them")
+    check.add_argument('dir', help="the workspace's directory, as conf/")
+    check.add_argument(
+        '--playbooks',
+        default=str(CHECKOUT / 'playbooks'),
+        help="the built-in playbooks; default: the checkout's playbooks/",
+    )
     return p
 
 
@@ -417,7 +446,7 @@ async def run(
     except SystemExit as e:
         return EXIT_OK if e.code == 0 else EXIT_USAGE
     client = api
-    if client is None and args.command != 'session':  # R13: `session pull` doesn't call the API
+    if client is None and args.command not in ('session', 'conf'):  # R13: neither calls the API
         try:
             token = api_token(env, checkout)
         except NoTokenError as e:
@@ -439,6 +468,7 @@ async def run(
         'session': cli.session_pull,
         'tui': cli.tui,
         'replay': cli.replay,
+        'conf': cli.conf_check,
     }
     try:
         return await commands[args.command](args)

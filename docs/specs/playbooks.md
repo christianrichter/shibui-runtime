@@ -6,7 +6,8 @@
 - **Code:** `playbooks/<name>/` (the playbooks, built into the image), `src/shibui_runtime/factory/playbooks/` (loading,
   checking and rendering them; used by the orchestrator, the API and `srt replay`),
   `src/shibui_runtime/factory/template.py` (a task's job template, which the `job` playbook renders, R4, and `job_spec`,
-  the spec the API checks it with; [api](api.md) D3). Who runs them: [orchestrator.md](orchestrator.md) (the router, the
+  the spec the API checks it with; [api](api.md) D3), `src/shibui_runtime/factory/testing.py` (what a workspace
+  playbook's tests need, R19). Who runs them: [orchestrator.md](orchestrator.md) (the router, the
   guards); what a job is: [worker.md](worker.md); the job spec: [contracts.md](contracts.md).
 
 ## The task
@@ -880,6 +881,21 @@ matter's (D46).
     `outcome` `nothing_to_fix`, gets a review (its commit is unreviewed work); then its `outcome` decides: `ask` asks
     the user, `nothing_to_fix` and `prose_only` start the report, and `fixed` a review (D21, D36).
 
+### Testing a workspace's playbook
+
+- **R19** A workspace's playbook (R1) is tested with the package's testing module, `shibui_runtime.factory.testing`
+  (GAM-368, Christian, Nov 25 2026), so that its tests need nothing of runtime's `tests/`. It holds `Story` and
+  `TASK_ID` (a task, its messages and its jobs, every ID from a counter and every time from a clock, and a template
+  rendered for its next job as the orchestrator renders it, R7 to R10); the rows and the clock `Story` builds on (`T0`,
+  `TEMPLATE`, `Clock`, `task_row`, `job_row`, `message_row`); the checks on a prompt's steps, a template's allow and
+  deny rules and the prose's sections (`flat`, `steps_of`, `rule_globs`, `refuses`, `allows`, `section`); and
+  `RESTATED`, the phrases of the factory's workspace file, `docker/workspace.md`, that no prompt restates (D47), to
+  which a workspace's tests add its own rules' phrases. `Story` knows no playbook: a finished job's default result comes
+  from its caller (`results`). The module imports only `contracts`, `playbooks` and `store` of the package and nothing
+  outside the package's runtime dependencies (no pytest), so a repo that only installs the package can import it, and no
+  module of the package imports it (`tests/test_factory_imports.py`). runtime's own suites use it too; blog-post's tests
+  use it with their helpers in `tests/blog_post_support.py`.
+
 ## Not in scope
 
 - `.factory/` (D11; M6), command jobs (contracts D5; M6), the Linear adapter and asking in Linear (M4).
@@ -908,6 +924,8 @@ Offline, in CI:
 - **A6** `tests/test_factory_playbooks.py`: R4 and R5, offline.
 - **A7** `tests/test_factory_playbooks.py`: R8 and D42, offline.
 - **A8** `tests/test_factory_playbooks.py`: R8 and D43, offline.
+- **A9** `tests/test_factory_blog_post.py`, `tests/test_factory_playbooks.py`, `tests/test_factory_imports.py`: R19,
+  offline.
 
 Integration runs, on the image on x500's cluster, recorded at the time with their evidence. I1 and I2 ran on Compose,
 which [k8s](k8s.md) D30 removed; their records are in !73's description:

@@ -10,6 +10,7 @@ from uuid import UUID
 
 from shibui_runtime.factory.contracts import ClaudeJob
 from shibui_runtime.factory.repos import CONF_DIR
+from shibui_runtime.factory.repos import missing_workspace_file
 from shibui_runtime.factory.worker.repo import SetupError
 
 # The catalog of MCP servers a job may name, conf's file in the image (D15, D31, R23).
@@ -43,7 +44,10 @@ def expected_session_id(job: ClaudeJob) -> UUID | None:
 
 
 def select_mcp_servers(names: tuple[str, ...], catalog_path: Path = MCP_CATALOG) -> dict[str, Any]:
-    """The `--mcp-config` content with exactly the named servers; a name the catalog lacks is a setup failure."""
+    """The `--mcp-config` content with exactly the named servers; a missing catalog (D29's line), an unreadable one or a
+    name the catalog lacks is a setup failure."""
+    if (missing := missing_workspace_file(catalog_path)) is not None:
+        raise SetupError(missing)
     try:
         catalog = json.loads(catalog_path.read_text())['mcpServers']
     except (OSError, ValueError, KeyError) as e:

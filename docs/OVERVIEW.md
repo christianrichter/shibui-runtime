@@ -158,7 +158,7 @@ The same from the shell: `srt submit`, `srt reply` (both take `--attach <file>`,
 reject`, `srt cancel`. Also: `srt show <id>`
 (the timeline with every decision and its reason), `srt follow <id>`, `srt tasks`, `srt queues`, `srt session pull
 <session id> <repo>` and then `claude -r <session id>` (a job's transcript), `srt replay <id>` (a task's decisions made
-again with changed playbooks).
+again with changed playbooks), `srt conf check <dir>` (a workspace's files checked as the factory reads them).
 
 ## Writing a task
 

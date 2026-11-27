@@ -21,7 +21,7 @@ from shibui_runtime.factory.api.limits import BodyLimitMiddleware
 from shibui_runtime.factory.store import InputNameTakenError
 from shibui_runtime.factory.store import InputRow
 from shibui_runtime.factory.store.memory import MemoryTx
-from tests.factory_rows import TEMPLATE
+from shibui_runtime.factory.testing import TEMPLATE
 from tests.test_factory_api import ROOT
 from tests.test_factory_api import START_ENV
 from tests.test_factory_api import Api

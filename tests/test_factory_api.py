@@ -39,19 +39,19 @@ from shibui_runtime.factory.store import MemoryStore
 from shibui_runtime.factory.store import OutboxRow
 from shibui_runtime.factory.store import Store
 from shibui_runtime.factory.store import StoreUnavailableError
+from shibui_runtime.factory.testing import TEMPLATE
+from shibui_runtime.factory.testing import Clock
+from shibui_runtime.factory.testing import job_row
+from shibui_runtime.factory.testing import message_row
+from shibui_runtime.factory.testing import task_row
 from tests.factory_fakes import FakeS3
 from tests.factory_http import API_TOKEN
 from tests.factory_http import AUTH
 from tests.factory_http import Events
 from tests.factory_http import serve
 from tests.factory_pg import postgres_store
-from tests.factory_rows import TEMPLATE
-from tests.factory_rows import Clock
 from tests.factory_rows import decision_row
-from tests.factory_rows import job_row
-from tests.factory_rows import message_row
 from tests.factory_rows import outbox_row
-from tests.factory_rows import task_row
 
 ROOT = Path(__file__).resolve().parents[1]
 BOOKS = load_playbooks(ROOT / 'playbooks')

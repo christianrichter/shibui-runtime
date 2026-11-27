@@ -38,24 +38,24 @@ from shibui_runtime.factory.store import InputRow
 from shibui_runtime.factory.store import JobRow
 from shibui_runtime.factory.store import MessageRow
 from shibui_runtime.factory.store import TaskRow
+from shibui_runtime.factory.testing import RESTATED
+from shibui_runtime.factory.testing import TEMPLATE
+from shibui_runtime.factory.testing import Clock
+from shibui_runtime.factory.testing import allows
+from shibui_runtime.factory.testing import flat
+from shibui_runtime.factory.testing import job_row
+from shibui_runtime.factory.testing import message_row
+from shibui_runtime.factory.testing import refuses
+from shibui_runtime.factory.testing import rule_globs
+from shibui_runtime.factory.testing import section
+from shibui_runtime.factory.testing import steps_of
+from shibui_runtime.factory.testing import task_row
 from tests.factory_fakes import commit
 from tests.factory_fakes import git
 from tests.factory_fakes import repo_tables
-from tests.factory_playbook_checks import RESTATED
-from tests.factory_playbook_checks import allows
-from tests.factory_playbook_checks import flat
-from tests.factory_playbook_checks import refuses
-from tests.factory_playbook_checks import rule_globs
-from tests.factory_playbook_checks import section
-from tests.factory_playbook_checks import steps_of
 from tests.factory_prompts import MR_CASES
 from tests.factory_prompts import prompt_cases
 from tests.factory_prompts import router_prompt
-from tests.factory_rows import TEMPLATE
-from tests.factory_rows import Clock
-from tests.factory_rows import job_row
-from tests.factory_rows import message_row
-from tests.factory_rows import task_row
 from tests.factory_samples import KINDS
 from tests.factory_samples import disposition
 from tests.factory_samples import finding
@@ -64,6 +64,9 @@ from tests.factory_samples import review_result
 from tests.factory_samples import sample
 
 PLAYBOOKS = Path(__file__).resolve().parents[1] / 'playbooks'
+# D47: what runtime's workspace's rules say (conf/workspace.md) and runtime's own examples, which no prompt restates
+# either, besides the factory's file's phrases (`RESTATED`)
+RUNTIME_RESTATED = ('submit skill', 'for runtime', '-vv', 'uv run', 'pipefail', 'PIPESTATUS', 'pgrep', 'pkill')
 SRC = Path(__file__).resolve().parents[1] / 'src'
 SHA = 'a' * 40
 
@@ -864,7 +867,7 @@ def test_after_a_second_reply_plan_3_resumes_plan_2s_session(books: dict[str, Pl
     assert (plan_3.resumes_job_id, plan_3.session_id) == (plan_2.id, plan_1.reported_session_id)
 
 
-# --- the MR's branch (a prompt's steps, a template's tools, the prose's sections: factory_playbook_checks.py) ---
+# --- the MR's branch (a prompt's steps, a template's tools, the prose's sections: shibui_runtime.factory.testing) ---
 
 
 def branch_of(history: History) -> str:
@@ -1312,7 +1315,7 @@ def test_no_prompt_restates_the_workspace_file(books: dict[str, Playbook], repo:
     """D47: no prompt restates the rules about a job's environment, the workspace file's, or gives an example that holds
     for runtime alone."""
     for name, prompt in prompt_cases(books, repo).items():
-        for restated in RESTATED:
+        for restated in (*RESTATED, *RUNTIME_RESTATED):
             assert restated not in prompt, (repo, name, restated)
 
 

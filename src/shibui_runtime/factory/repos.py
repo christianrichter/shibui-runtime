@@ -20,7 +20,18 @@ WORK_ROOT = Path('/home/factory/work')
 # (playbooks R1), which the image copies here from runtime's conf/. The tests set FACTORY_CONF_DIR for their fixture
 # (tests/__init__.py), and `srt replay` reads it on the host (clients R12): the image, k8s and the env files don't set
 # it.
-CONF_DIR = Path(os.environ.get('FACTORY_CONF_DIR', '/opt/factory/conf'))
+DEFAULT_CONF_DIR = Path('/opt/factory/conf')
+CONF_DIR = Path(os.environ.get('FACTORY_CONF_DIR', str(DEFAULT_CONF_DIR)))
+
+
+def missing_workspace_file(path: Path | None = None) -> str | None:
+    """D29: None when the workspace's file `path` is there (default CONF_DIR's repos.toml, read when called), else the
+    one line that names it and FACTORY_CONF_DIR: the API, the orchestrator and the Linear adapter stop at start with it
+    (their `__main__.py`), and a worker's job fails its setup with it (repos.toml, workspace.md, the MCP catalog)."""
+    path = CONF_DIR / 'repos.toml' if path is None else path
+    if path.is_file():
+        return None
+    return f"{path} is missing: FACTORY_CONF_DIR names the workspace's directory (default {DEFAULT_CONF_DIR})"
 
 
 def load_repos(text: str) -> tuple[dict[str, str], dict[str, tuple[str, ...]], dict[str, tuple[str, ...]]]:
@@ -46,8 +57,8 @@ def load_repos(text: str) -> tuple[dict[str, str], dict[str, tuple[str, ...]], d
 @functools.cache
 def repo_maps() -> tuple[dict[str, str], dict[str, tuple[str, ...]], dict[str, tuple[str, ...]]]:
     """D29: CONF_DIR's repos.toml through `load_repos`, read once, on first use: a module that imports a name below
-    loads it at its own import (the worker, the API, the Linear adapter), the render when it renders (the orchestrator),
-    and `srt` and the TUI never."""
+    loads it at its own import (the API, the Linear adapter), the render when it renders (the orchestrator), the worker
+    in a job's setup, and `srt` and the TUI never."""
     return load_repos((CONF_DIR / 'repos.toml').read_text())
 
 

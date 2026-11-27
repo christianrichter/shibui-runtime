@@ -24,8 +24,8 @@ from pydantic import TypeAdapter
 from pydantic import ValidationError
 
 from shibui_runtime.factory import contracts as c
+from shibui_runtime.factory import repos
 from shibui_runtime.factory.proc import Runner
-from shibui_runtime.factory.repos import REPO_CONTEXT
 from shibui_runtime.factory.repos import WORK_ROOT
 from shibui_runtime.factory.repos import repo_dir
 from shibui_runtime.factory.storage import MissingObjectError
@@ -149,7 +149,7 @@ class JobRun:
         self.env = env
         self.redactor = config.redactor  # R19
         self.repo_path = repo_dir(job.repo, paths.work_root)
-        self.context_repos = REPO_CONTEXT.get(job.repo, ())  # R33
+        self.context_repos: tuple[str, ...] = ()  # R33: read in `prepare`, with the repo maps (D29)
         self.project_dir = paths.claude_home / 'projects' / c.project_dir_name(str(self.repo_path))
         self.prompt: str | None = job.prompt
         self.context: dict[str, Any] = {
@@ -184,7 +184,10 @@ class JobRun:
 
     async def prepare(self) -> Path | None:
         """R9 to R13, R31 to R33; inputs R13, R14 last. Returns the `--mcp-config` file, if the job names MCP
-        servers."""
+        servers. The repo maps are read here, not at import: without repos.toml the job fails its setup (D29)."""
+        if (missing := repos.missing_workspace_file()) is not None:
+            raise SetupError(missing)
+        self.context_repos = repos.REPO_CONTEXT.get(self.job.repo, ())  # R33
         setup_env = job_env(self.env)  # D18; with both tokens, which git's helpers read (R9, D32)
         path, self.context['commit'] = await clone_repo(
             self.runner,

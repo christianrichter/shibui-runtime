@@ -29,14 +29,14 @@ from shibui_runtime.factory.store import Store
 from shibui_runtime.factory.store import StoreUnavailableError
 from shibui_runtime.factory.store.migrate import MigrationError
 from shibui_runtime.factory.store.migrate import package_migrations
+from shibui_runtime.factory.testing import T0
+from shibui_runtime.factory.testing import task_row
 from tests.factory_linear import link_row
 from tests.factory_linear import post_row
 from tests.factory_linear import prompt_row
 from tests.factory_linear import session_row
 from tests.factory_pg import postgres_store_and_record
-from tests.factory_rows import T0
 from tests.factory_rows import later
-from tests.factory_rows import task_row
 
 # --- A9: migration 0005's text (store R22, linear R38) ---
 

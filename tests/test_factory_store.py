@@ -27,18 +27,18 @@ from shibui_runtime.factory.store.migrate import MigrationError
 from shibui_runtime.factory.store.migrate import migrate
 from shibui_runtime.factory.store.migrate import package_migrations
 from shibui_runtime.factory.store.migrate import wait_for
+from shibui_runtime.factory.testing import T0
+from shibui_runtime.factory.testing import job_row
+from shibui_runtime.factory.testing import message_row
+from shibui_runtime.factory.testing import task_row
 from tests.factory_pg import database_url
 from tests.factory_pg import postgres_connection
 from tests.factory_pg import postgres_store
 from tests.factory_pg import prepared_database_url
-from tests.factory_rows import T0
 from tests.factory_rows import decision_row
-from tests.factory_rows import job_row
 from tests.factory_rows import later
-from tests.factory_rows import message_row
 from tests.factory_rows import outbox_row
 from tests.factory_rows import received_row
-from tests.factory_rows import task_row
 
 # --- A1: the runner, with the connection mocked ---
 

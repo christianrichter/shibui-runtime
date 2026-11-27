@@ -40,6 +40,7 @@ from shibui_runtime.factory.linear.timeline import read_decisions
 from shibui_runtime.factory.linear.timeline import read_task
 from shibui_runtime.factory.linear.timeline import read_tasks
 from shibui_runtime.factory.linear.worker import Worker
+from shibui_runtime.factory.testing import T0
 from tests.factory_http import API_TOKEN
 from tests.factory_linear import ISSUE
 from tests.factory_linear import SESSION
@@ -55,7 +56,6 @@ from tests.factory_linear import job_view
 from tests.factory_linear import message_view
 from tests.factory_linear import timeline
 from tests.factory_linear import too_many
-from tests.factory_rows import T0
 from tests.factory_samples import sample
 
 MR_1 = sample('implement')['mr_url']

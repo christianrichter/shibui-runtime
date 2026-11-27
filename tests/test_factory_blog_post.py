@@ -23,28 +23,39 @@ from shibui_runtime.factory.playbooks import Playbook
 from shibui_runtime.factory.playbooks import load_playbook
 from shibui_runtime.factory.playbooks import load_playbooks
 from shibui_runtime.factory.repos import repo_dir
-from tests.factory_playbook_checks import RESTATED
-from tests.factory_playbook_checks import allows
-from tests.factory_playbook_checks import flat
-from tests.factory_playbook_checks import refuses
-from tests.factory_playbook_checks import rule_globs
-from tests.factory_playbook_checks import section
-from tests.factory_playbook_checks import steps_of
-from tests.factory_prompts import NAMED
-from tests.factory_prompts import Story
-from tests.factory_prompts import blog_post_cases
-from tests.factory_prompts import conf_repos
-from tests.factory_samples import POST_KINDS
-from tests.factory_samples import post_disposition
-from tests.factory_samples import post_fix
-from tests.factory_samples import post_review
-from tests.factory_samples import sample
+from shibui_runtime.factory.testing import RESTATED
+from shibui_runtime.factory.testing import Story
+from shibui_runtime.factory.testing import allows
+from shibui_runtime.factory.testing import flat
+from shibui_runtime.factory.testing import refuses
+from shibui_runtime.factory.testing import rule_globs
+from shibui_runtime.factory.testing import section
+from shibui_runtime.factory.testing import steps_of
+from tests.blog_post_support import NAMED
+from tests.blog_post_support import POST_KINDS
+from tests.blog_post_support import blog_post_cases
+from tests.blog_post_support import conf_repos
+from tests.blog_post_support import post_disposition
+from tests.blog_post_support import post_fix
+from tests.blog_post_support import post_review
+from tests.blog_post_support import post_sample
 
 ROOT = Path(__file__).resolve().parents[1]
 PLAYBOOKS = ROOT / 'conf' / 'playbooks'  # the workspace's playbooks, read by their path, not through FACTORY_CONF_DIR
-# playbooks D47: what `conf/workspace.md` says, which no prompt restates, besides the factory's list
-CONF_RESTATED = ("rules for sessions on Christian's host",)
-SHORT = '7a51c0de'  # `tests/factory_prompts.py`'s task
+# playbooks D47: what `conf/workspace.md` says and runtime's own examples, which no prompt restates, besides the
+# factory's file's phrases (`RESTATED`)
+CONF_RESTATED = (
+    "rules for sessions on Christian's host",
+    'submit skill',
+    'uv run',
+    'pipefail',
+    'PIPESTATUS',
+    'pgrep',
+    'pkill',
+    'for runtime',
+    '-vv',
+)
+SHORT = '7a51c0de'  # the task of `Story` (`shibui_runtime.factory.testing.TASK_ID`)
 BRANCH = f'factory/{SHORT}'
 LABEL = f'gh pr edit {BRANCH} --add-label auto-publish'
 READY = f'gh pr ready {BRANCH}'  # blog-post D9: report's alone
@@ -78,14 +89,14 @@ def cases(books: dict[str, Playbook]) -> dict[str, str]:
 
 
 def researched(book: Playbook, research: dict[str, Any] | None = None) -> Story:
-    s = Story(book, 'resume-template', prompt=NAMED)
+    s = Story(book, 'resume-template', prompt=NAMED, results=post_sample)
     s.add('research', result=research)
     return s
 
 
 def drafted(book: Playbook, **draft: Any) -> Story:
     s = researched(book)
-    s.add('draft', result=sample('draft', 'blog-post') | draft)
+    s.add('draft', result=post_sample('draft') | draft)
     return s
 
 
@@ -186,17 +197,17 @@ def test_each_schema_takes_a_sample_and_refuses_one_without_a_required_field(boo
     schema = book.templates[name].schema
     assert schema is not None
     validator = Draft202012Validator(schema)
-    assert list(validator.iter_errors(sample(name, 'blog-post'))) == []
+    assert list(validator.iter_errors(post_sample(name))) == []
     for field in schema['properties']:
-        broken = sample(name, 'blog-post')
+        broken = post_sample(name)
         del broken[field]
         assert list(validator.iter_errors(broken)), field
     for field, spec in schema['properties'].items():
         items = spec.get('items', {})
-        if items.get('type') != 'object' or not sample(name, 'blog-post')[field]:
+        if items.get('type') != 'object' or not post_sample(name)[field]:
             continue
         for inner in items['properties']:
-            broken = sample(name, 'blog-post')
+            broken = post_sample(name)
             del broken[field][0][inner]
             assert list(validator.iter_errors(broken)), (field, inner)
 
@@ -450,13 +461,13 @@ def rows(prompt: str) -> list[tuple[int, str]]:
     return [(int(n), state) for n, state in re.findall(r'^- row (\d+): `(\w+)`', prompt, re.M)]
 
 
-RESEARCHED = [(row['row'], row['state']) for row in sample('research', 'blog-post')['facts']]
+RESEARCHED = [(row['row'], row['state']) for row in post_sample('research')['facts']]
 
 
 def test_draft_renders_research_the_branch_the_post_and_the_pull_request(cases: dict[str, str]) -> None:
     """blog-post A6 (R4, D6, D9, D13, D15)."""
     prompt = cases['draft']
-    research = sample('research', 'blog-post')
+    research = post_sample('research')
     assert rows(prompt) == RESEARCHED
     for fact in (
         research['slug'],
@@ -533,7 +544,7 @@ def base_of(prompt: str) -> str | None:
 def test_review_renders_the_evidence_and_researchs_check(cases: dict[str, str]) -> None:
     """blog-post A7 (R4, D7): the evidence file's path and each of research's rows with its state."""
     for name in ('review-round-1', 'review-after-a-fix'):
-        assert sample('research', 'blog-post')['evidence'] in cases[name], name
+        assert post_sample('research')['evidence'] in cases[name], name
         assert rows(cases[name]) == RESEARCHED, name
 
 
@@ -647,7 +658,7 @@ def test_fix_names_its_findings_its_sorts_and_its_outcomes_in_order(book: Playbo
     assert schema is not None
     sorts = schema['properties']['dispositions']['items']['properties']['disposition']['enum']
     outcomes = schema['properties']['outcome']['enum']
-    finding = sample('review', 'blog-post')['findings'][0]['summary']
+    finding = post_sample('review')['findings'][0]['summary']
     assert re.findall(r'\n- `(\w+)`: ', cases['fix-review']) == sorts
     assert (finding in cases['fix-review'], finding in cases['fix-no-review']) == (True, False)
     assert re.findall(r'\n- `(\w+)`: ', cases['fix-no-review']) == []
@@ -808,7 +819,7 @@ def test_the_report_names_the_task_the_rounds_and_the_costs(cases: dict[str, str
     counts of the four kinds and its fix's sorts, each job's cost and their sum, and draft's `linkedin`."""
     prompt = cases['report-ready']
     note = prompt.split("## The factory's report", 1)[1]
-    draft = sample('draft', 'blog-post')
+    draft = post_sample('draft')
     for fact in (f'srt reply {SHORT}', draft['post'], 'verdict `go`', draft['linkedin'], '$9.20', '$0.80', '$4.00'):
         assert fact in note, fact
     assert re.findall(r'^### Round (\d+)', note, re.M) == ['1', '2']
@@ -850,7 +861,7 @@ def test_a_report_that_isnt_ready_keeps_the_draft(book: Playbook, tmp_path: Path
 def test_a_report_after_park(cases: dict[str, str]) -> None:
     """blog-post A9 (D11, D15): the parked idea and the reason, research's or a parking draft's, no rounds, and
     `gh pr ready <branch>` with `ready` true."""
-    research = sample('research', 'blog-post')
+    research = post_sample('research')
     for name, reason in (
         ('report-after-park', 'A post on the site answers its question.'),
         ('report-after-a-draft-that-parked', 'Row 1 is not_found.'),
@@ -867,7 +878,7 @@ def test_a_report_after_park(cases: dict[str, str]) -> None:
 def test_park_renders_the_idea_the_reason_its_branch_and_its_title(cases: dict[str, str]) -> None:
     """blog-post A10 (R4, D11, D15): research's idea and reason, or the reason of a draft that parked; its branch and
     one `gh pr create` with `--draft` and no `Draft: ` title."""
-    research = sample('research', 'blog-post')
+    research = post_sample('research')
     for name, reason in (('park', 'A post on the site answers its question.'), ('park-after-a-draft', 'Row 1')):
         prompt = cases[name]
         given = commands(prompt)

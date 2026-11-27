@@ -144,13 +144,25 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
     the files arrive, not the code. `conf/` also holds the workspace's own playbooks, `playbooks/`
     ([playbooks](playbooks.md) R1), and their specs, `docs/` (GAM-366, Christian, Nov 25 2026).
   - `repos.py` loads `CONF_DIR`'s `repos.toml` once, on first use (`repo_maps`), and serves `REPO_URLS`, `REPO_CONTEXT`
-    and `REPO_MCP_SERVERS` from it: the worker, the API and the Linear adapter import the names, so they load the file
-    at their import and fail at startup when it is missing or broken; the orchestrator reaches it only through the
-    render, which reads the map when it renders, so it fails at its first render instead (accepted); `srt` and the TUI
-    never read it, so they work on the host without `conf/`.
+    and `REPO_MCP_SERVERS` from it: the API and the Linear adapter import the names, so they load the file at their
+    import and a broken one fails their start; the orchestrator reaches it only through the render, which reads the map
+    when it renders, so a broken one fails its first render (accepted); the worker reads it in a job's setup; `srt` and
+    the TUI never read it, so they work on the host without `conf/`.
+  - Without a workspace, the services stop at start (GAM-368, Christian, Nov 25 2026): a missing file gave a traceback
+    at import, or the orchestrator's failure at its first render. `repos.py`'s `missing_workspace_file` gives the one
+    line `<path> is missing: FACTORY_CONF_DIR names the workspace's directory (default /opt/factory/conf)`. The API's,
+    the orchestrator's and the Linear adapter's `__main__.py` call it before they import their `main`, and without
+    `CONF_DIR`'s `repos.toml` end with that line on stderr and exit 1, no traceback; the orchestrator now stops at
+    start, not at its first render. The worker reads the repo maps in a job's setup, not at import: a missing
+    `repos.toml`, `workspace.md` (R31), or MCP catalog for a job that names servers (R14) fails the job with `setup` and
+    that line as the detail, and a broken `repos.toml` fails the setup too; its configuration check (R2) doesn't read
+    them. Nothing else is checked at start: a broken `repos.toml` still fails the API and the Linear adapter at import.
+  - `srt conf check <dir>` ([clients](clients.md) R2) checks a workspace's files, by hand, not in a workspace repo's CI.
+    runtime's tests run it on `conf/` and on `examples/conf/`, an example workspace that documents the format, which
+    nothing in the factory reads and the image doesn't copy.
   - The factory's tests run against a fixture workspace with made-up repos (`tests/fixtures/factory/conf/`, through
     `FACTORY_CONF_DIR`), and compute their expectations from its file; `tests/test_factory_conf.py` checks runtime's
-    `conf/`.
+    `conf/`, with `srt conf check`.
 - **D30** Each target repo has a static list of context repos, its table's `context` key in `conf/repos.toml` (D29), and
   every job gets its repo's context repos beside its clone, read-only, at master's commit when the job starts (R33)
   (Christian, Nov 13 2026, GAM-268): a job cloned one repo and could read no other, which blocked cross-repo work and

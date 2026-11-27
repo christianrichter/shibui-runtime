@@ -1,0 +1,6 @@
+{
+  "type": "object",
+  "properties": {"summary": {"type": "string", "description": "What the repo does, in at most five lines."}},
+  "required": ["summary"],
+  "additionalProperties": false
+}

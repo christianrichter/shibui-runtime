@@ -26,11 +26,11 @@ from shibui_runtime.factory.store import MessageRow
 from shibui_runtime.factory.store import ReceivedRow
 from shibui_runtime.factory.store import StoreUnavailableError
 from shibui_runtime.factory.store import TaskRow
+from shibui_runtime.factory.testing import TEMPLATE
+from shibui_runtime.factory.testing import Clock
+from shibui_runtime.factory.testing import message_row
+from shibui_runtime.factory.testing import task_row
 from tests.factory_router import RouterStub
-from tests.factory_rows import TEMPLATE
-from tests.factory_rows import Clock
-from tests.factory_rows import message_row
-from tests.factory_rows import task_row
 from tests.factory_samples import sample
 
 HB = 60
