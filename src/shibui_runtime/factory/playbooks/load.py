@@ -248,9 +248,11 @@ def _compile(env: SandboxedEnvironment, path: Path, source: str, what: str) -> j
 
 
 def version_of(folder: Path) -> str:
-    """R6: the SHA-256 of the folder's files, in the order of their paths, each path and its bytes."""
+    """R6: the SHA-256 of the folder's files, in the order of their paths, each path and its bytes; a path with a part
+    that starts with a dot is left out (D60)."""
     digest = hashlib.sha256()
-    for path in sorted(p for p in folder.rglob('*') if p.is_file()):
+    files = (p for p in folder.rglob('*') if p.is_file())
+    for path in sorted(p for p in files if not any(part.startswith('.') for part in p.relative_to(folder).parts)):
         data = path.read_bytes()
         digest.update(f'{path.relative_to(folder).as_posix()}\0{len(data)}\0'.encode())
         digest.update(data)
@@ -313,7 +315,7 @@ def load_playbook(folder: Path) -> Playbook:
 
     names: list[str] = []
     for entry in sorted(folder.iterdir()):
-        if entry.name == 'playbook.md':
+        if entry.name == 'playbook.md' or entry.name.startswith('.'):  # D60: a ConfigMap volume's `..data` and its kin
             continue
         stem = entry.name.removesuffix(_SCHEMA_SUFFIX) if entry.name.endswith(_SCHEMA_SUFFIX) else None
         if entry.is_file() and entry.suffix == '.md' and _NAME.match(entry.stem):
