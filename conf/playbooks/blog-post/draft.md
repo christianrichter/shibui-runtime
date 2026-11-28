@@ -29,11 +29,12 @@ limits:
 router_fields: [mr_url, checks]
 mr_fields: [branch, mr_title, mr_description]
 ---
-{#- blog-post R2 to R4, D1, D5, D6, D9, D12, D13, D15 to D17: draft. It writes from research's result (D5), straight
-    to `_posts/` with the UTC day (D6), marks the idea published (D12), runs the voice pass with the skill's brief, the
-    checks, and opens the pull request as a GitHub draft with no label (D9, D10), or makes a continued branch's pull
-    request a draft at once (D9); it never waits for the CI (D1). When the post can't stand on what research left it
-    returns `park`, but never on a branch an earlier attempt pushed (D15). -#}
+{#- blog-post R2 to R4, D1, D5, D6, D9, D12, D13, D15 to D17: draft. It writes from research's result (D5), a dated
+    number at the head with its commit and day (D5), straight to `_posts/` with the UTC day (D6), marks the idea
+    published (D12), runs the voice pass with the skill's brief, the checks, and opens the pull request as a GitHub
+    draft with no label (D9, D10), or makes a continued branch's pull request a draft at once (D9); it never waits for
+    the CI (D1). When the post can't stand on what research left it returns `park`, but never on a branch an earlier
+    attempt pushed (D15). -#}
 {%- set branch = 'factory/' ~ task.short -%}
 {%- set research = finished.research.result -%}
 {%- set replies = messages | selectattr('kind', 'equalto', 'reply') | list -%}
@@ -112,6 +113,10 @@ for is done.
      research found `changed` is stated with the value and the source it found; a `not_found` row isn't stated; an
      `unchecked` row is used as the evidence file has it. You add no fact only the host has, and you never edit
      `_blog/evidence/`.
+     Where research's own facts give a dated number of the evidence file (a size or a count measured at a commit or
+     on a day) at the head, state that value with its commit and day ("on November 28, 2026, at gamble 206d33e"), its
+     fact-sheet row citing research's fact; state the evidence file's dated value only where the story needs it (a
+     before and after, a growth), and then with its own commit and date.
    - A check the evidence file or the idea asks for that no job can make (a probe that runs Claude Code, a live
      system): follow the item as written. What it says not to claim isn't claimed; a number it says not to use
      without a re-check isn't used; a result bound to a version is stated with that version and its date, and nothing
