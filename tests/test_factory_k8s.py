@@ -1,5 +1,6 @@
-"""The factory on k8s (docs/specs/k8s.md A1 to A8): what `kubectl kustomize k8s/x500` renders, checked directly; the
-Dockerfile and .gitlab-ci.yml; k8s_secrets against a fake `kubectl`. Nothing reaches a cluster."""
+"""The factory on k8s (docs/specs/k8s.md A1 to A8): what `kubectl kustomize` renders of k8s/base through the test's
+overlay (D33's list), checked directly; the Dockerfile and .gitlab-ci.yml; k8s_secrets against a fake `kubectl`.
+Nothing reaches a cluster."""
 
 from __future__ import annotations
 
@@ -24,10 +25,11 @@ from shibui_runtime.factory.starter import main as starter_main
 from shibui_runtime.factory.starter.k8s import load_template
 
 ROOT = Path(__file__).resolve().parents[1]
+OVERLAY = ROOT / 'tests' / 'fixtures' / 'factory' / 'k8s-overlay'
 NAME = 'app.kubernetes.io/name'
 PART_OF = 'app.kubernetes.io/part-of'
 RUNTIME_IMAGE = 'registry.matheplus.ninja/stock2market/runtime'
-DEPLOYED = f'{RUNTIME_IMAGE}:unset'  # the committed overlay's tag (R11)
+DEPLOYED = f'{RUNTIME_IMAGE}:unset'  # the overlay's tag (D33)
 WORKER = 'factory-worker'
 WORKLOADS = ('rabbitmq', 'postgres', 'api', 'orchestrator', 'linear', 'starter')
 SINGLETONS = ('orchestrator', 'linear', 'starter')  # D23
@@ -72,18 +74,23 @@ SECRETS = {
 
 @pytest.fixture(scope='module')
 def rendered() -> list[dict[str, Any]]:
-    """`kubectl kustomize k8s/x500`, once (A7: it renders offline)."""
+    """`kubectl kustomize` of k8s/base through the test's overlay, once (A7: it renders offline)."""
     try:
         done = subprocess.run(  # noqa: S603 (the args are the test's)
-            ['kubectl', 'kustomize', str(ROOT / 'k8s' / 'x500')],  # noqa: S607 (kubectl from PATH)
+            ['kubectl', 'kustomize', str(OVERLAY)],  # noqa: S607 (kubectl from PATH)
             capture_output=True,
             text=True,
             timeout=120,
             check=False,
         )
     except FileNotFoundError:
-        pytest.fail('kubectl is not on PATH: these tests render k8s/x500 with `kubectl kustomize` (k8s A7)')
-    assert done.returncode == 0, f'`kubectl kustomize k8s/x500` exited {done.returncode}: {done.stderr}'
+        pytest.fail(
+            "kubectl is not on PATH: these tests render k8s/base through the test's overlay with `kubectl kustomize`"
+            ' (k8s A7)'
+        )
+    assert done.returncode == 0, (
+        f"`kubectl kustomize` of k8s/base through the test's overlay exited {done.returncode}: {done.stderr}"
+    )
     return [document for document in yaml.safe_load_all(done.stdout) if document is not None]
 
 
@@ -240,7 +247,7 @@ def test_each_workload_as_r3_says(rendered: list[dict[str, Any]], name: str) -> 
     else:
         assert probe['exec']['command']
 
-    # the claims on worker2 (D13), the orchestrator's .env.docker, the starter's template (R4)
+    # the claims, on worker2 by the overlay (D13), the orchestrator's .env.docker, the starter's template (R4)
     mounts = {mount['mountPath']: mount for mount in container.get('volumeMounts', [])}
     volumes = {volume['name']: volume for volume in spec.get('volumes', [])}
     claims = {claim['metadata']['name']: claim for claim in workload['spec'].get('volumeClaimTemplates', [])}
@@ -411,9 +418,9 @@ def test_the_image_has_tini_and_kubectl_from_v1_36() -> None:
 
 
 def test_every_runtime_container_runs_the_deployed_tag(rendered: list[dict[str, Any]]) -> None:
-    """k8s A4: R5, D9, D10: the four runtime workloads and the worker on the runtime image, RabbitMQ and Postgres on
-    theirs; the committed tag `unset` nowhere but as the four runtime workloads' image, which R11's sed replaces
-    (D32)."""
+    """k8s A4: R5, D9, D10, D33; A7: R1, D13: the four runtime workloads and the worker on the runtime image, RabbitMQ
+    and Postgres on theirs; the overlay's tag `unset` nowhere but as the four runtime workloads' image; the test's
+    overlay exactly D33's list."""
     assert yaml.safe_dump_all(rendered).count(DEPLOYED) == len(RUNTIME)
     found = pods(rendered)
     assert set(found) == {*RUNTIME, *IMAGES, WORKER}
@@ -433,15 +440,22 @@ def test_every_runtime_container_runs_the_deployed_tag(rendered: list[dict[str, 
     ]
     images = sorted(document['spec']['template']['spec']['containers'][0]['image'] for document in base)
     assert images == sorted([RUNTIME_IMAGE] * len(RUNTIME) + list(IMAGES.values()))  # untagged in the base
-    overlay = yaml.safe_load((ROOT / 'k8s' / 'x500' / 'kustomization.yaml').read_text())
+    overlay = yaml.safe_load((OVERLAY / 'kustomization.yaml').read_text())
+    assert set(overlay) == {'apiVersion', 'kind', 'namespace', 'resources', 'images', 'patches'}
     assert overlay['namespace'] == 'factory'
-    assert overlay['resources'] == ['../base']
+    assert overlay['resources'] == ['../../../../k8s/base']
     assert overlay['images'] == [{'name': RUNTIME_IMAGE, 'newTag': 'unset'}]
+    pinned = {'spec': {'template': {'spec': {'nodeSelector': WORKER2}}}}  # D13
+    assert [{**patch, 'patch': yaml.safe_load(patch['patch'])} for patch in overlay['patches']] == [
+        {'patch': {'apiVersion': 'apps/v1', 'kind': 'StatefulSet', 'metadata': {'name': name}, **pinned}}
+        for name in ('postgres', 'rabbitmq')
+    ]
 
 
 def test_ci_pushes_and_deploys_only_master() -> None:
-    """k8s A4: R5's CI, D9."""
-    ci = yaml.safe_load((ROOT / '.gitlab-ci.yml').read_text())
+    """k8s A4: R5's CI, D9, D33."""
+    text = (ROOT / '.gitlab-ci.yml').read_text()
+    ci = yaml.safe_load(text)
     assert ci['stages'] == ['test', 'build', 'upload', 'release', 'deploy']
     assert not {'only', 'except', 'rules'} & set(ci['build'])  # every branch builds
     assert ci['upload']['only'] == ['master']
@@ -449,18 +463,13 @@ def test_ci_pushes_and_deploys_only_master() -> None:
     assert ci['upload-prod']['only'] == ['tags']
     assert ci['release']['only'] == ['tags']
     assert ci['version']['when'] == 'manual'
-    [kubeconfig] = [line for line in ci['.common']['before_script'] if 'K8S_CONFIG' in line]
-    assert 'base64 -d' in kubeconfig
-    assert kubeconfig.endswith('> /kubeconfig')
-    deploy = ci['deploy-k8s']
-    [rule] = deploy['rules']  # only on master, and only with K8S_CONFIG
-    assert '$CI_COMMIT_BRANCH == "master"' in rule['if']
-    assert '$K8S_CONFIG' in rule['if']
-    assert deploy['script'] == ['make -C k8s apply env=x500']  # without a version (R11)
-    assert deploy['resource_group'] == 'x500'  # one deploy at a time
-    jobs = {name: job for name, job in ci.items() if isinstance(job, dict)}
-    assert [name for name, job in jobs.items() if job.get('extends') == '.common'] == ['deploy-k8s']
-    assert [name for name, job in jobs.items() if 'K8S_CONFIG' in json.dumps(job)] == ['.common', 'deploy-k8s']
+    assert '.common' not in ci
+    assert 'K8S_CONFIG' not in text
+    assert ci['deploy-k8s'] == {
+        'stage': 'deploy',
+        'rules': [{'if': '$CI_COMMIT_BRANCH == "master"'}],
+        'trigger': {'project': 'stock2market/shibui-factory', 'branch': 'master', 'strategy': 'depend'},
+    }
 
 
 # --- A5: R7, R8 ---
@@ -508,6 +517,15 @@ def test_each_pod_gets_r10s_secrets_and_no_other(rendered: list[dict[str, Any]])
             assert not re.search(r'^\s*kind:\s*Secret\s*$', text, re.MULTILINE), path
             assert 'secretGenerator' not in text, path
     assert 'docker/.env*' in (ROOT / '.dockerignore').read_text().splitlines()
+
+
+# --- A7: R1, D13 ---
+
+
+def test_the_base_names_no_node() -> None:
+    """k8s A7: R1, D13."""
+    for path in sorted((ROOT / 'k8s' / 'base').iterdir()):
+        assert not re.search(r'^\s*nodeSelector:', path.read_text(), re.MULTILINE), path
 
 
 # --- A8: R9, D31, k8s_secrets with a fake kubectl ---

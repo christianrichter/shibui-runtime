@@ -1,5 +1,5 @@
 # Postgres (k8s R3; store R16, R23): its image (R5), its variables, `pg_isready` as its readiness probe, its data on a
-# claim on worker2 (D13). The password comes from the Secret factory-env by key (R10);
+# claim on x500's worker2 (D13). The password comes from the Secret factory-env by key (R10);
 # POSTGRES_PASSWORD applies only to an empty volume (docs/RUNTIME.md says how to change it).
 apiVersion: apps/v1
 kind: StatefulSet
@@ -25,8 +25,6 @@ spec:
       securityContext:
         seccompProfile:
           type: RuntimeDefault
-      nodeSelector:
-        kubernetes.io/hostname: worker2
       containers:
         - name: postgres
           image: postgres:16

@@ -9,12 +9,6 @@ stages:
   - release
   - deploy
 
-# The deploy's kubeconfig, from the GitLab group's variable K8S_CONFIG (base64), as gamble2sql's .common wrote it
-# (docs/specs/k8s.md R5)
-.common:
-  before_script:
-    - printf '%s' "$K8S_CONFIG" | base64 -d > /kubeconfig
-
 # make check (Makefile), on every pipeline; as the first stage it gates the build, the uploads and the release. The
 # reports show in the pipeline's Tests tab and the MR (test summary, coverage). It runs with a `postgres:16` service,
 # its login CI-only, so the store's and the Linear record's suites run against Postgres too (docs/specs/store.md I2).
@@ -82,17 +76,14 @@ release:
   script:
     - make release version=$(echo $CI_COMMIT_TAG | tr -d '[:alpha:]') registry=123456789012.dkr.ecr.eu-central-1.amazonaws.com
 
-# Every master pipeline deploys its commit to x500's cluster after its upload, migrations included (docs/specs/k8s.md
-# D9, R5, R11): `make -C k8s apply` checks that the registry has the commit's tag, applies, and fails when a workload's
-# rollout doesn't finish within 5 minutes. The group's K8S_CONFIG is set, so every master pipeline has the job (D9);
-# one deploy at a time, and the project's "Prevent outdated deployment jobs" skips an older pipeline's after a newer
-# one's.
+# Every master pipeline hands its deploy to x500 to stock2market/shibui-factory's pipeline after its upload
+# (docs/specs/k8s.md D9, D33, R5): GitLab's own trigger, with no token and no variable; that pipeline deploys runtime's
+# master head, and strategy: depend makes a failed deploy fail this job, and so this pipeline.
 deploy-k8s:
-  extends: .common
   stage: deploy
-  environment: x500
-  resource_group: x500
   rules:
-    - if: '$CI_COMMIT_BRANCH == "master" && $K8S_CONFIG'
-  script:
-    - make -C k8s apply env=x500
+    - if: '$CI_COMMIT_BRANCH == "master"'
+  trigger:
+    project: stock2market/shibui-factory
+    branch: master
+    strategy: depend

@@ -237,7 +237,7 @@ M2's first migration creates them. Each holds at least:
   2026): during the rollout, an adapter pod of the image before it, still running after another applied 0007, names
   the dropped column in its inserts, so its deliveries answer 500 until it is gone, and Linear retries them, or the
   sweep finds them ([linear](linear.md) R6, R35). Accepted too, and the deploy's order stays (Christian, Nov 16 2026):
-  `make -C k8s apply` rolls the `api` Deployment and the `linear` StatefulSet together, so a new adapter pod may call an
+  a deploy rolls the `api` Deployment and the `linear` StatefulSet together, so a new adapter pod may call an
   API pod of the image before it, which refuses `request_id` ([api](api.md) R25) on a reply, an approval and a cancel
   with a 422, so that the prompt ends `refused` with that error, and ignores it on a new task, so that a start whose
   answer is lost in that window may start a second task on its retry ([linear](linear.md) R10).
