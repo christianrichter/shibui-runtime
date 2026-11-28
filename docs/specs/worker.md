@@ -170,10 +170,10 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   - The lists: shibuihq gets gamble, gamble2sql and runtime; gamble gets gamble2sql; gamble2sql gets gamble and
     shibuihq; gamble-infra gets gamble2sql, runtime and caddy-jsonrpc-matcher; shibui-workflow gets shibuihq;
     steve-screener gets gamble and gamble2sql; resume-template gets runtime, gamble, gamble2sql, shibuihq and
-    shibui-workflow (Christian, Nov 22 2026); runtime gets none. Each name is another repo of the file. A list isn't
-    chosen per task, per Linear label or per playbook: changing one means changing the file. Nothing is pinned per task.
-    Accepted (Christian, Nov 18 2026): shibui-workflow gets no SQL context for now, so its jobs can't read the SQL rules
-    its CLAUDE.md points to, gamble's and gamble2sql's.
+    shibui-workflow (Christian, Nov 22 2026); shibui-factory gets runtime (Christian, Nov 28 2026); runtime gets none.
+    Each name is another repo of the file. A list isn't chosen per task, per Linear label or per playbook: changing one
+    means changing the file. Nothing is pinned per task. Accepted (Christian, Nov 18 2026): shibui-workflow gets no SQL
+    context for now, so its jobs can't read the SQL rules its CLAUDE.md points to, gamble's and gamble2sql's.
   - caddy-jsonrpc-matcher gets none: it is the only public target, and a job there must have no private repo beside it
     to copy from into a public PR, commit or comment. gamble-infra still gets it, since reading a public repo is
     harmless.
@@ -196,9 +196,9 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   (R34, [playbooks](playbooks.md) D43) (Christian, Nov 13 2026, GAM-270): no template named `shibui-finance`, so no job
   could query Shibui Finance's data.
   - The lists: gamble2sql, gamble, shibuihq and steve-screener get `shibui-finance`; runtime, gamble-infra,
-    shibui-workflow, caddy-jsonrpc-matcher and resume-template get none. A list isn't chosen per task or per template
-    beyond what the templates already name: changing one means changing the file, reviewed in runtime. Each name is a
-    key of the catalog's `mcpServers`.
+    shibui-workflow, caddy-jsonrpc-matcher, resume-template and shibui-factory get none. A list isn't chosen per task
+    or per template beyond what the templates already name: changing one means changing the file, reviewed in runtime.
+    Each name is a key of the catalog's `mcpServers`.
   - The catalog's rules (Christian, Nov 13 2026): remote HTTP servers only, no local commands (`npx`, `uvx`), which
     would run fetched code with the job's tokens; no server that needs an interactive login (such as Linear's) or acts
     outward (such as email); adding a server is a change to `conf/mcp-servers.json` in runtime
