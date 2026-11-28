@@ -182,8 +182,8 @@ IP; a job that hits the limit gets the tool's error and reports it (worker D31).
 
 The factory runs on x500's microk8s cluster, in the namespace `factory`: one image, its entrypoints, its variables and
 credentials from the env files on tp2, with x500's own S3 bucket and IAM user ([specs/k8s.md](specs/k8s.md)). The
-manifests are `k8s/base/` and the overlay `k8s/x500/` (Kustomize), applied by `k8s/Makefile` from tp2 or from CI's
-`deploy-k8s`:
+manifests are `k8s/base/` (Kustomize); x500's overlay and its deploy are the private GitLab project
+`stock2market/shibui-factory`'s (k8s D33):
 
 - `rabbitmq` and `postgres`: StatefulSets on worker2 (D13), their data on 5 Gi claims; `api`: a Deployment;
   `orchestrator`, `linear` and `starter`: StatefulSets of one (D23). A worker is a Job the starter creates from the
@@ -229,9 +229,9 @@ A new `FACTORY_API_TOKEN` needs only the last two; `srt` and the TUI read it fro
 
 ### Rebuilding x500's factory from scratch
 
-By hand, in k8s R14's order (k8s D21, D26); x500 starts on an empty record. CI's deploys may have applied the manifests
-before it (k8s R14, D9): the workloads then exist, on empty volumes, and wait for the Secrets, and each master
-pipeline's `deploy-k8s` fails at its rollout wait until this is done. Until the last step's mention, nobody writes in
+By hand, in k8s R14's order (k8s D21, D26); x500 starts on an empty record. The deploys of master's merges may have
+applied the manifests before it (k8s R14, D9): the workloads then exist, on empty volumes, and wait for the Secrets,
+and every deploy fails at its rollout wait until this is done. Until the last step's mention, nobody writes in
 Linear's agent sessions (k8s R14, D21).
 
 1. Before:
@@ -260,8 +260,8 @@ Linear's agent sessions (k8s R14, D21).
    migrations make the tables (store R4), and the adapter records its first start (linear R37). `kubectl --context
    microk8s -n factory get pods` shows every pod ready; one that couldn't reach Postgres or the broker at its start has
    restarted meanwhile (k8s R3).
-3. From a checkout of master's head on tp2: `make -C k8s apply env=x500`, which replaces no pod when CI's last deploy
-   was that commit (`postgres` and `rabbitmq` may show `configured`, a change of metadata only); the rollout finishes.
+3. A run of `shibui-factory`'s pipeline by hand ("Deploying"), which deploys master's head and replaces no pod when the
+   last deploy was that commit; the rollout finishes.
 4. `FACTORY_API_URL=https://factory-api.tail464dff.ts.net srt tasks` on tp2 answers, with no task. Then the probe of the
    hook's name from outside the tailnet: an unsigned delivery (M4's `deliver.py`) to
    `https://factory-hooks.tail464dff.ts.net/hooks/linear`, repeated until it gets 401, so that the name answers with its
@@ -274,21 +274,18 @@ Linear's agent sessions (k8s R14, D21).
 
 ### Deploying
 
-- **CI** (k8s D9, R5): every merge to master deploys itself: its pipeline's `deploy-k8s` runs `make -C k8s apply
-  env=x500` after `upload`. A deploy that fails shows as a failed `deploy-k8s`, and so a failed pipeline (k8s R11).
-- **By hand**, from tp2 (k8s R11): `make -C k8s apply env=x500` deploys the checkout it runs in, its manifests and the
-  image of its commit, whose tag `sed` puts into the build in place of `unset`, so the checkout is never touched (k8s
-  D32); `make -C k8s dry-run env=x500` applies with `--dry-run=client`; `make -C k8s test env=x500` only
-  builds. When `apply` refuses a tag the registry doesn't have, name the one the pipeline's `upload` pushed:
-  `version=<tag>`. `K8S_CONTEXT` (default `microk8s`) names the context.
-- **Going back** to an earlier commit: `apply` in a worktree of that commit, or a retry of that commit's pipeline's
-  `deploy-k8s` in GitLab, but never across a migration: past one, go forward with a new merge (k8s R11, D9). Retrying
-  the newest pipeline's `deploy-k8s` brings master's head back. A commit whose image x500's weekly cleanup removed is
-  pushed again by retrying its pipeline's `build` and `upload` jobs (k8s R11).
-- **What an apply leaves** (k8s R11): delete by hand an object a commit removes, as the MR that removes it says. A
+- **CI** (k8s D9, R5): every merge to master is deployed: its pipeline's `deploy-k8s` starts `shibui-factory`'s
+  pipeline after `upload`, which deploys runtime's master head. A deploy that fails shows as a failed `deploy-k8s`, and
+  so a failed pipeline (k8s R5, R11).
+- **By hand**: a run of `shibui-factory`'s pipeline in GitLab deploys runtime's master head, or an older commit the
+  run names (k8s D9).
+- **Going back** to an earlier commit: a run by hand that names it, but never across a migration: past one, go forward
+  with a new merge (k8s D9). A commit whose image x500's weekly cleanup removed is pushed again by retrying its
+  pipeline's `build` and `upload` jobs (k8s R11).
+- **What a deploy leaves** (k8s R11): delete by hand an object a commit removes, as the MR that removes it says. A
   variable added by hand stays until it is removed by hand (`kubectl set env statefulset/<name> NAME-`).
 - **A singleton crashing at its start** (`orchestrator`, `linear`, `starter`): deploy the fix, and k8s replaces its pod
-  by itself (k8s R11, D23). One still unready when the apply's rollout wait fails: `kubectl --context microk8s -n
+  by itself (k8s R11, D23). One still unready when the deploy's rollout wait fails: `kubectl --context microk8s -n
   factory delete pod linear-0` (or `orchestrator-0`, `starter-0`), so that it starts again on the current template.
 - **While jobs run**, deploy as usual (k8s R12). The starter reads the worker's template at its start (starter R12), and
   every deploy restarts it.
@@ -297,14 +294,6 @@ Linear's agent sessions (k8s R14, D21).
   stops ends with exit code 3 (clients R4): run it again; the Linear adapter tries again by itself (linear R8). A
   stream open on the old pod (`srt follow`, the TUI) opens again on the new one (api R20; clients R2, R6). A new API
   that never becomes ready leaves the old one serving and fails `deploy-k8s`: deploy the fix (k8s D28, R11).
-
-### K8S_CONFIG
-
-The GitLab group `stock2market`'s variable that CI's `.common` writes to `/kubeconfig` (k8s R5; what it risks, k8s R17).
-Christian sets it in the group's settings (CI/CD, Variables) by hand, outside any Claude Code session: the kubeconfig
-in base64 on one line (`base64 -w0`), neither protected nor masked. Never through `glab` or a command whose output a
-session would hold (k8s R5). In the project's settings (CI/CD, General pipelines), "Prevent outdated deployment jobs"
-and "Allow job retries for rollback deployments" stay on (k8s R5; "Going back", above).
 
 ### Operating
 
@@ -364,7 +353,8 @@ I2).
 CI's `build` job (`make build`) builds the image on x500's Docker, the group runner, on every pipeline. A branch builds
 the image, to show it builds, and pushes nothing. A master pipeline's `upload` pushes `stock2market/runtime:<commit>`
 to registry.matheplus.ninja, so that registry holds only merged commits, the ones x500 runs, and its `deploy-k8s`
-deploys that tag to x500's cluster ("The factory on x500", [specs/k8s.md](specs/k8s.md) D9, R5). That registry serves
+starts `shibui-factory`'s pipeline, which deploys that tag to x500's cluster ("Deploying", [specs/k8s.md](specs/k8s.md)
+D9, R5). That registry serves
 pulls without credentials and is reachable only on the local LAN. The image holds no clone of a target repo and no
 plugin (worker D26), but its images stay on that registry (Nov 6 2026). A release's tag pipeline pushes to ECR
 `stock2market/runtime`: `upload-prod` the `:<commit>`, `release` the `:<version>` and `:latest`. ECR keeps the newest

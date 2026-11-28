@@ -54,8 +54,8 @@ the factory into a task.
   can't leave the test describing the old rule. The contracts are code (`factory/contracts.py`); `make schemas`
   regenerates `docs/specs/schemas/`, and a test fails when they are stale.
 - **Jobs run the image, not this checkout.** The package, the `docker/*.json` configs and `conf/` (worker D29) reach the
-  factory worker only in a built image: CI's build of a merged commit, which `deploy-k8s` deploys to x500. Each job
-  clones its own repo afresh, at its ref (worker R9).
+  factory worker only in a built image: CI's build of a merged commit, whose deploy to x500 `deploy-k8s` hands to
+  `shibui-factory`. Each job clones its own repo afresh, at its ref (worker R9).
 - **The repos a job can target are in one file,** `conf/repos.toml`, read through `REPO_URLS` by the worker, the API,
   the orchestrator and the Linear adapter. `conf/` holds the workspace's files, laid out as the factory reads them
   (`repos.toml`, the MCP catalog `mcp-servers.json`, the workspace's rules `workspace.md`, its own playbooks
@@ -76,7 +76,7 @@ examples/                    conf/: an example workspace that documents the form
                              the image doesn't copy it
 docker/                      claude.json (the onboarding state), settings.json (worker D16), workspace.md (the
                              factory's, above every job's repo, R31)
-k8s/                         the manifests (base/, x500/) and the Makefile (docs/specs/k8s.md)
+k8s/                         the manifests (base/) and the Makefile of the Secrets (docs/specs/k8s.md)
 docs/                        DESIGN.md, OVERVIEW.md, specs/, RUNTIME.md ("Project Overview"); index.md, the docs
                              site's landing page
 zensical.toml, website/      The docs site (Zensical): its config, and in website/overrides/ the landing page's

@@ -1,0 +1,31 @@
+# The overlay tests/test_factory_k8s.py renders k8s/base through (docs/specs/k8s.md R1, A7): D33's list and nothing
+# else, as x500's overlay in stock2market/shibui-factory supplies it; not an overlay runtime deploys.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: factory
+resources:
+  - ../../../../k8s/base
+images:
+  - name: registry.matheplus.ninja/stock2market/runtime
+    newTag: unset
+patches:
+  - patch: |-
+      apiVersion: apps/v1
+      kind: StatefulSet
+      metadata:
+        name: postgres
+      spec:
+        template:
+          spec:
+            nodeSelector:
+              kubernetes.io/hostname: worker2
+  - patch: |-
+      apiVersion: apps/v1
+      kind: StatefulSet
+      metadata:
+        name: rabbitmq
+      spec:
+        template:
+          spec:
+            nodeSelector:
+              kubernetes.io/hostname: worker2

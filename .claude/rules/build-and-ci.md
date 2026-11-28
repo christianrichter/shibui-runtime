@@ -12,9 +12,9 @@ paths:
 
 ## CI
 
-GitLab CI (`.gitlab-ci.yml`), test → build → upload → release → deploy, every job but `version` one make target in the
-builder image `disco-builder` (the `default: image`, with uv, a Python 3.12, Docker, the AWS CLI, kubectl and
-kustomize):
+GitLab CI (`.gitlab-ci.yml`), test → build → upload → release → deploy, every job but `version` and `deploy-k8s` one
+make target in the builder image `disco-builder` (the `default: image`, with uv, a Python 3.12, Docker, the AWS
+CLI, kubectl and kustomize, which no job here runs since `deploy-k8s` is a trigger):
 
 - **`test`**, on every pipeline: `make check`, which runs `uv lock --check` first (`uv sync` and `uv run` would rewrite
   a stale lock), with a `postgres:16` service, so the Postgres side runs, and fails instead of skipping without its URL
@@ -24,9 +24,9 @@ kustomize):
   only: `:<commit>` to registry.matheplus.ninja); **`version`** (manual, master) tags the next semver with go-semrel
   (the squash template's `fix:` gives a patch), and the tag's pipeline pushes to ECR. The registries:
   [docs/RUNTIME.md](../../docs/RUNTIME.md) ("CI and releases").
-- **`deploy-k8s`** (master only, with the GitLab group's `K8S_CONFIG`, which `.common` writes to `/kubeconfig`;
-  RUNTIME.md's "K8S_CONFIG"): `make -C k8s apply env=x500` after `upload`, so every merge deploys to x500, one at a time
-  (`resource_group: x500`); a failed apply or rollout fails the pipeline (k8s D9, R5, R11).
+- **`deploy-k8s`** (master only, after `upload` by stage order): a trigger of `stock2market/shibui-factory`'s pipeline
+  on its master (`strategy: depend`), which deploys runtime's master head to x500; it passes no variable and takes that
+  pipeline's result, so a failed deploy fails the pipeline (k8s D9, D33, R5).
 
 `make upload` and `make release` are CI's. All AWS calls use the profile `richter` locally (`AWS` in the Makefile); CI
 has the group's AWS keys.

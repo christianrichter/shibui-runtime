@@ -520,7 +520,7 @@ M3's decisions:
   fresh lease and the unpublished jobs, and the consumers), and before the decisions due (R38), the orchestrator
   writes `/tmp/ready`, an empty file, which k8s's readiness probe looks for ([k8s](k8s.md) D29). A start that fails
   writes none. Not after the decisions due: they catch their own errors and can take minutes in router calls, which
-  would eat into the rollout's 5 minutes ([k8s](k8s.md) R11). The orchestrator never removes the file or writes it
+  would eat into a deploy's rollout wait ([k8s](k8s.md) R11). The orchestrator never removes the file or writes it
   again, so a crash later on isn't caught (Christian, Nov 15 2026, GAM-281).
 
 ## Not in scope
