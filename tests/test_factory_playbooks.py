@@ -2081,6 +2081,28 @@ def test_the_version_follows_the_files(tmp_path: Path) -> None:
     assert version_of(folder) != changed
 
 
+def configmap_volume(plain: Path, root: Path, stamp: str) -> Path:
+    """`plain`'s files laid out as kubelet writes a ConfigMap volume: the files in `..<stamp>/`, a `..data` link to it,
+    and one link per file through `..data`."""
+    folder = root / plain.name
+    data = folder / f'..{stamp}'
+    data.mkdir(parents=True)
+    for path in plain.iterdir():
+        (data / path.name).write_bytes(path.read_bytes())
+        (folder / path.name).symlink_to(Path('..data') / path.name)
+    (folder / '..data').symlink_to(data.name)
+    return folder
+
+
+def test_a_playbook_mounted_from_a_configmap_loads_with_its_plain_version(tmp_path: Path) -> None:
+    """playbooks D60, R1, R6."""
+    plain = write_playbook(tmp_path / 'plain')
+    mounted = configmap_volume(plain, tmp_path / 'one', '2026_11_29_10_00_00.000000001')
+    assert load_playbook(mounted).version == version_of(plain)
+    again = configmap_volume(plain, tmp_path / 'two', '2026_11_29_11_30_00.000000002')
+    assert version_of(again) == version_of(plain)
+
+
 # --- principle 7: the code names no playbook and no template ---
 
 

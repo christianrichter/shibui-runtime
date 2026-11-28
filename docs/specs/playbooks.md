@@ -616,13 +616,18 @@ directory's `playbooks/` (R1), each with its own spec.
     added: a `leave` alone still doesn't keep the loop going, and the next review gets it under "Not findings".
   - What stays: outside D40's rule, a surviving mutation on a text that a spec states stays `fix`, with the test that
     kills it (D22, D37); review's step 4 still runs its mutations, on texts too, and its "Not findings" don't change.
+- **D60** In a playbook's folder, an entry whose name starts with a dot is skipped: R5's checks don't refuse it, and
+  R6's version leaves out every path with a part that starts with one (Christian, Nov 29 2026). A workspace's playbook
+  mounted from a ConfigMap holds kubelet's `..data` link and its timestamped directory, which R5 refused, and whose
+  timestamp changed the version at every pod start.
 
 ## Requirements
 
 ### The format
 
 - **R1** A playbook is a folder `<name>/` (`<name>` as contracts' pool names: lower case, digits, `-`) with a
-  `playbook.md` and, per template, `<template>.md` and `<template>.schema.json`, in one of two directories:
+  `playbook.md` and, per template, `<template>.md` and `<template>.schema.json`, and nothing else but entries whose
+  name starts with a dot (D60), in one of two directories:
   - the built-in playbooks, runtime's `playbooks/`. The image holds them at `/opt/factory/playbooks/`
     ([worker](worker.md) R23); the orchestrator and the API read the directory `FACTORY_PLAYBOOKS_DIR` (default that
     path), and `srt replay` the one its `--playbooks` names (default the checkout's `playbooks/`);
@@ -685,8 +690,8 @@ directory's `playbooks/` (R1), each with its own spec.
     contracts' models don't know, and a file in the folder that is neither `playbook.md` nor a template's `<name>.md`
     or `<name>.schema.json` (D17).
 - **R6** A playbook's version is the SHA-256 of its files, taken in the order of their paths, each path and its bytes
-  (the path relative to the folder, a NUL, the length in bytes, a NUL, the bytes); every decision records it
-  ([orchestrator](orchestrator.md) R26).
+  (the path relative to the folder, a NUL, the length in bytes, a NUL, the bytes), without a path that has a part
+  starting with a dot (D60); every decision records it ([orchestrator](orchestrator.md) R26).
 
 ### Rendering a job
 
@@ -920,7 +925,7 @@ Offline, in CI:
 - **A3** `tests/test_factory_playbooks.py`: R9 and D18, offline.
 - **A4** `tests/test_factory_playbooks.py`: R15 to R18, D6, D18, D19, D21, D28, D30 to D32, D34, D36, D40, D46 to D52,
   D54 to D56, D59, [worker](worker.md) D29 and [linear](linear.md) D29, offline.
-- **A5** `tests/test_factory_playbooks.py`: R6, offline.
+- **A5** `tests/test_factory_playbooks.py`: R6 and D60, offline.
 - **A6** `tests/test_factory_playbooks.py`: R4 and R5, offline.
 - **A7** `tests/test_factory_playbooks.py`: R8 and D42, offline.
 - **A8** `tests/test_factory_playbooks.py`: R8 and D43, offline.
