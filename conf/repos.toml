@@ -23,6 +23,11 @@ mcp_servers = ["shibui-finance"]
 [repos.runtime]
 url = "https://gitlab.com/stock2market/runtime.git"
 
+# x500's deploy of the factory: its overlay on runtime's k8s/base and its deploy pipeline
+[repos.shibui-factory]
+url = "https://gitlab.com/stock2market/shibui-factory.git"
+context = ["runtime"]
+
 [repos.gamble-infra]
 url = "https://gitlab.com/stock2market/gamble-infra.git"
 context = ["gamble2sql", "runtime", "caddy-jsonrpc-matcher"]
