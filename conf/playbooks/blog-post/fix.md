@@ -33,9 +33,10 @@ mr_fields: [branch, mr_title, mr_description]
 {#- blog-post R2 to R4, D1, D5, D7, D9, D16, D17: fix. Its review, decided here from the jobs before it: the newest
     finished review after the newest finished draft or fix that has a finding; none otherwise (after a clean review,
     or a fix the MR guard's rule or a reply started without one). The router's notes reach it in the section code
-    appends. The three sorts and the three outcomes in the schema's order; the pull request made a GitHub draft first,
-    every round, before any change (D9). The later-round rule (D7) renders only when a finished fix names a finished
-    review, the test of review's base (D8), so that its review saw only a diff. -#}
+    appends. The three sorts and the three outcomes in the schema's order; a `leave` finding's sentence left as it is,
+    and step 3's self-check of it with a review (D7); the pull request made a GitHub draft first, every round, before
+    any change (D9). The later-round rule (D7) renders only when a finished fix names a finished review, the test of
+    review's base (D8), so that its review saw only a diff. -#}
 {%- set ns = namespace(after=-1, review=none, later=false) -%}
 {%- for j in jobs -%}
 {%- if j.template in ['draft', 'fix'] and j.state == 'finished' -%}{%- set ns.after = loop.index0 -%}{%- endif -%}
@@ -109,7 +110,9 @@ sort it, each one of:
 - `reject`: it doesn't hold; give the evidence in `evidence` (the fact-sheet row, the evidence file's row, the rule's
   words), never an opinion;
 - `leave`: it holds, but it breaks nothing written down; say so in `evidence`. Every finding of the kind `wording` is
-  `leave`, never `fix`. A `leave` alone doesn't keep the review loop going.
+  `leave`, never `fix`. Leave the sentence it quotes as it is, however easy the change, unless a `fix` finding's change
+  forces one (the same sentence, or one that refers to the changed one); then name that finding in `evidence`. A
+  `leave` alone doesn't keep the review loop going.
 
 That a sentence uses the words of an evidence row, a fact-sheet row or a source note is no evidence to `reject` or
 `leave` a `rule` finding under WRITING.md's "Write for a reader who hasn't seen the sources". A `sensitive` finding on
@@ -161,6 +164,10 @@ Work through every step; don't end your turn before the last one.
    that states a number or a claim as the review checks `fact` and `sensitive` findings: against its row in the fact
    sheet, that row against the evidence file, research's check of it, research's own facts or a reply, and against the
    evidence file's "Don't claim". Cut or correct what fails, in this round.
+   {%- if review %}
+   In the same diff, check that no sentence a `leave` finding quotes changed, unless a `fix` finding's change forced
+   it, and undo any other change to it.
+   {%- endif %}
    One commit for the round, with a message that says what it changes, or none when there is nothing to commit. Then,
    before any push, run both checks once more, in the foreground, on the round's final head (its commit, or the
    branch's head when the round has none): `bundle exec jekyll build`, then `ruby _blog/tools/check_posts.rb`. `checks` lists only these two runs, each command with its exit code, so it

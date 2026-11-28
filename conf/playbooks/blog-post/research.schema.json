@@ -34,7 +34,7 @@
         "required": ["fact", "source", "day"],
         "additionalProperties": false
       },
-      "description": "Each fact research found itself: what ranks now, a page it fetched, a check it made, a file attached to the task."
+      "description": "Each fact research found itself: what ranks now, a page it fetched, a check it made, a file attached to the task; and a dated number of a repo row counted at the head when it differs from its cited source's, with the path, the head's short commit and the command as its source."
     },
     "candidates": {
       "type": "array",

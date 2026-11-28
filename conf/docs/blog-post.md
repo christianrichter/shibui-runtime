@@ -129,6 +129,25 @@ Read on Nov 22 and 23 2026, by hand and by a `job` task on the factory's image (
     would also let git's own options through, and `-c diff.external=<program>` there, with `--ext-diff` after the
     subcommand, runs that program (git's docs: `git-config`'s `diff.external`, `git-show`'s `--ext-diff`). This is the
     follow-up [worker](../../docs/specs/worker.md) D30 left to the playbooks, for research alone.
+  - A dated number of a `repo` row (or of the repo part of a row whose Where names `repo` and `host`), measured at a
+    named commit or on a date (a file's size in characters or lines, a count of files or rows), is counted at its
+    cited source, as every row is, and also at the head: the clone as cloned at the task's ref, or the context repo's
+    checkout, master as the worker cloned it (Christian, Nov 28 2026). research counts with a pipe of its commands
+    (`git show <commit>:<path> | wc -m`, `git -C <the repo's path> show <commit>:<path> | wc -m`). When the head gives
+    another value, research records it in `found`: the number as `fact`; the path, the head's short commit
+    (`git log -1 --format=%h`, `git -C <the repo's path> log -1 --format=%h`) and the command as `source`; the day it
+    counted as `day`. The row's
+    own state stays its cited source's (`holds` when the cited commit gives the row's value), and the same value at the
+    head adds nothing. A number research can't count at the head (a `host` row's, a live system's) follows the
+    row as written. Task a45383c9's post (Nov 28 2026): the evidence file's row 7 gave gamble's CLAUDE.md sizes
+    measured at commit 4ea243c; research checked the row at that same commit, so it held; it saw newer commits but had
+    no command to count characters, and the post said the root file "may be larger by now"; at gamble 206d33e,
+    `gambledbt/CLAUDE.md` had 61,453 characters, not the post's 50,232.
+  - research's tools allow `wc` as `Bash(wc *)`, a rule that may end in `*` while the `git -C` rules name their paths
+    (Christian, Nov 28 2026): `wc` reads any path, as Read, Grep, Glob and `ls` already do, and none of its options
+    writes a file or runs a program (`wc --help`: the counts, `--files0-from`, which reads a list of file names, and
+    `--total`), so research still edits nothing (R2); git's options, which a `*` before `log` or `show` would let
+    through, can run a program (above). draft and fix get nothing new: they allow Bash and run with deny rules only.
 
   - The evidence file's "Don't claim" and "Excerpts", and the idea's `[PIT]` marks and `Re-verify:` line in IDEAS.md,
     may ask for a check before a fact is used. One a job can make (reading a file in a context repo before quoting it)
@@ -145,10 +164,14 @@ Read on Nov 22 and 23 2026, by hand and by a `job` task on the factory's image (
   draft states a fact only from the evidence file, as research's re-check left it, or from a row of research's `found`:
   a fact research found itself (what ranks now, a page it fetched, a file attached to a task by hand in
   `local_state/inputs/`, taken as given like a `host` row), each with its source and the day it was read, so that review
-  can check the post against it. A row research left `unchecked` is used as the evidence file has it, and its fact-sheet
-  row says it wasn't checked again. No job edits `_blog/evidence/`: a row research found `changed` goes into the post's
-  fact sheet with the value and source found, and refreshing the file (its README: "Refresh a file when a source it
-  cites changes") is the scout's, on the host. draft's and fix's tools deny edits there.
+  can check the post against it. Where research's `found` gives a dated row's value at the head, the post states that
+  value with its commit and day ("on November 28, 2026, at gamble 206d33e"), its fact-sheet row citing research's
+  found fact; the evidence file's dated value is stated only where the story needs it (a before and after, a growth),
+  and then with its own commit and date (Christian, Nov 28 2026). A row research left `unchecked` is used as the
+  evidence file has it, and its fact-sheet row says it wasn't checked again. No job edits `_blog/evidence/`: a row
+  research found `changed` goes into the post's fact sheet with the value and source found, and refreshing the file
+  (its README: "Refresh a file when a source it cites changes") is the scout's, on the host. draft's and fix's tools
+  deny edits there.
 - **D6** The post goes straight to `_posts/<day>-<slug>.md`, its `date:` the same day: the day draft runs, in UTC
   (Christian, Nov 22 2026). The pull request is the draft, so `_drafts/` would only add a move, and a UTC day is never
   in the future in the site's `Europe/Berlin`, so a build never leaves the post out. No job changes the date later: with
@@ -180,14 +203,19 @@ Read on Nov 22 and 23 2026, by hand and by a `job` task on the factory's image (
   `wording`), the report, with `ready` true: its `wording` findings stay open, and the report shows them as a round no
   fix sorted. After any other review, a fix, which sorts each finding: `fix` when it holds and breaks something written
   down (the evidence file, research's re-check, a rule above); `reject` when it doesn't hold, with the evidence; `leave`
-  when it holds and breaks nothing written down, and every `wording` finding, never `fix`. That a sentence uses the
-  words of an evidence row, a fact-sheet row or a source note is no evidence to `reject` or `leave` a `rule` finding of
-  "Write for a reader who hasn't seen the sources", and a `sensitive` finding beyond a line that defers to Christian is
-  fixed by cutting, in every round (Christian, Nov 26 2026). There is no `ask`, since nobody answers (D15), and a claim
-  only Christian could confirm is cut or hedged (WRITING.md).
+  when it holds and breaks nothing written down, and every `wording` finding, never `fix`, its sentence left as it is
+  ("The scope", below). That a sentence uses the words of an evidence row, a fact-sheet row or a source note is no
+  evidence to `reject` or `leave` a `rule` finding of "Write for a reader who hasn't seen the sources", and a
+  `sensitive` finding beyond a line that defers to Christian is fixed by cutting, in every round (Christian, Nov 26
+  2026). There is no `ask`, since nobody answers (D15), and a claim only Christian could confirm is cut or hedged
+  (WRITING.md).
   - **The scope.** fix changes the sentences a finding quotes and what that change forces (the fact-sheet row, a
     sentence that refers to the changed one), and nothing else: no renamed heading, moved paragraph or rewritten
-    passage, unless a `rule` finding is about the structure itself.
+    passage, unless a `rule` finding is about the structure itself. A sentence a `leave` finding quotes stays as it is,
+    unless a `fix` finding's change forces a change to it (the same sentence, or one that refers to the changed one),
+    and then the `leave` disposition's `evidence` names that `fix` finding (Christian, Nov 28 2026): in task
+    a45383c9, both rounds' fixes changed sentences of `wording` findings they had sorted `leave` ("trivially fixed in
+    the same commit"), round 1 all six and round 2 one of two, which writes new text for the next review to pick at.
   - **A later round.** When its review reviewed a diff (D8), which fix's render tells as review's does (a finished fix
     names a finished review), fix fixes a `fact` or `sensitive` finding by cutting the claim, hedging it, or restating
     the evidence file's row in that row's terms, and a `rule` finding of "Write for a reader who hasn't seen the
@@ -197,7 +225,9 @@ Read on Nov 22 and 23 2026, by hand and by a `job` task on the factory's image (
   - **The self-check.** Before the round's commit, fix reads its own `git diff` and checks every added or changed
     sentence that states a number or a claim by review's `fact` and `sensitive` tests (the fact sheet, the evidence
     file, research's re-check and `found`, a reply, the evidence file's "Don't claim"); it cuts or corrects what fails
-    in the same round.
+    in the same round. In a fix with a review, the same read also checks that no sentence a `leave` finding quotes
+    changed other than as "The scope" allows, and undoes what does before the commit (Christian, Nov 28 2026); a fix
+    without a review has no `leave` finding, and its render has no such check.
   - **The outcomes.** `fixed` when the round adds a number or a claim to what the page shows, or changes what one says
     other than by cutting or hedging it, the page being the body and the front matter's title, description, summary
     and FAQ; `prose_only` when a finding is sorted `fix`, the round's changes to the page only cut or hedge claims or
@@ -395,9 +425,9 @@ Read on Nov 22 and 23 2026, by hand and by a `job` task on the factory's image (
   - No template has a `user_field` (no question is asked, D15) or a `spec_field`, so the task's spec stays its prompt
     ([playbooks](../../docs/specs/playbooks.md) D5).
   - What the tools let a job do:
-    - research reads (Read, Grep, Glob, `git log`, `git show`, `ls`, and `git -C <path> log` and `show` for each context
-      repo, named by its path, D5), lists pull requests (`gh pr list`), and searches and fetches the web; it edits
-      nothing;
+    - research reads (Read, Grep, Glob, `git log`, `git show`, `ls`, `wc`, and `git -C <path> log` and `show` for each
+      context repo, named by its path, D5), lists pull requests (`gh pr list`), and searches and fetches the web; it
+      edits nothing;
     - draft and fix run Bash and edit in the checkout (`acceptEdits`), and draft starts a subagent (Agent); their deny
       lists refuse a merge, a review, `gh api`, a forced push and a push to `master` or `main`, as software-change's
       implement and fix ([playbooks](../../docs/specs/playbooks.md) R16), the label (any command holding `--label`, `--add-label`,
@@ -441,8 +471,13 @@ Read on Nov 22 and 23 2026, by hand and by a `job` task on the factory's image (
   - research: the task's prompt; the pick's rule in D3's order, with `gh pr list --state open --json
     headRefName,title,body,files,createdAt` for the open pull requests; the three verdicts (D4); the re-check of `repo`
     and `web` rows, and not of `host` rows, and of a "Don't claim" item a job can check, and D5's rule for one it can't;
-  - draft: the task's prompt; research's `idea`, `slug`, `evidence`, `intent`, `facts` and `found`; D5's rule for a
-    check a job can't make (the fact dated, nothing claimed about a later version); when the post can't stand on them,
+    `wc` in its tools sentence (D5); in step 5, a dated `repo` number counted at its cited source and at the head with
+    `wc` in a pipe, the head's value, short commit, command and day in `found` when they differ and nothing when they
+    agree, a number it can't count at the head followed as written, and the row's state its cited source's (D5);
+  - draft: the task's prompt; research's `idea`, `slug`, `evidence`, `intent`, `facts` and `found`; in step 3, a dated
+    number research's `found` gives at the head stated with its commit and day, and the evidence file's dated value
+    only where the story needs it, with its own commit and date (D5); D5's rule for a check a job can't make (the fact
+    dated, nothing claimed about a later version); when the post can't stand on them,
     `park` with the reason and nothing written, but never when it continues a pushed branch (D15); the branch
     `factory/{{ task.short }}` from the task's ref, or, when `origin/factory/{{ task.short }}` exists (an earlier
     attempt pushed), that branch continued, and its pull request kept when `gh pr list --head` finds one, and made a
@@ -474,16 +509,19 @@ Read on Nov 22 and 23 2026, by hand and by a `job` task on the factory's image (
     `reject` (with its evidence) or `leave`;
   - fix: its review's findings and the router's notes (a reply's, the MR guard's), either or both, and the changes each
     asks for; the task's replies, oldest first (D17); the three sorts in the schema's order, every `wording` finding
-    `leave` and none `fix`; after them, that the words of an evidence row, a fact-sheet row or a source note are no
-    evidence to `reject` or `leave` a `rule` finding of "Write for a reader who hasn't seen the sources", and that a
-    `sensitive` finding beyond a line that defers to Christian is cut, in every round with a review (D7); and after
+    `leave` and none `fix`, and a `leave` finding's sentence left as it is unless a `fix` finding's change forces it,
+    that `fix` finding then named in `evidence` (D7); after them, that the words of an evidence row, a fact-sheet row
+    or a source note are no evidence to `reject` or `leave` a `rule` finding of "Write for a reader who hasn't seen
+    the sources", and that a `sensitive` finding beyond a line that defers to Christian is cut, in every round with a
+    review (D7); and after
     that, that a reply that only asks to go on asks for no change (D17); in step 1, the scope, the sentences a finding
     quotes and what that forces, no renamed heading, moved paragraph or rewritten passage unless a `rule` finding is
     about the structure; in a later round alone (a finished fix names a finished review, D8), the rule that the fixes
     for its findings cut, hedge or restate the evidence file's row in that row's terms, a `rule` finding of that section
     fixed by saying what the source's words mean or by cutting the sentence, and add no new claim and no new number; at
     the start of step 3, before the round's commit, the self-check of its own `git diff` against the fact sheet, the
-    evidence file and "Don't claim"; the outcomes, `fixed` only when the
+    evidence file and "Don't claim", and, in a fix with a review alone, that no sentence a `leave` finding quotes
+    changed other than as D7's scope allows, what does undone (D7); the outcomes, `fixed` only when the
     round adds a number or a claim to the page or changes what one says other than by cutting or hedging it,
     `prose_only` also for a fact-sheet row added or corrected for a claim the page already shows, and a fix without a
     review's (D7); the checks as draft's, run on the round's commit, or on the branch's head when the round has none,
@@ -553,8 +591,9 @@ Offline, in CI:
   its push and `gh pr create`; review refuses edits, `git commit`, `git push`, any `gh`, curl and wget, and allows
   neither WebSearch nor WebFetch; research allows `git -C <path> log` and `show` for each of resume-template's context
   repos and refuses them with an option before `log` or `show` (`git -C <path> -c diff.external=x show`), for another
-  path, and with `GIT_`, `--ext-diff` or `--output` anywhere in the command (D5); every command report's and park's
-  prompts give is one their tools allow.
+  path, and with `GIT_`, `--ext-diff` or `--output` anywhere in the command, and allows `wc` in the checkout and on a
+  context repo's path (D5); every command report's and park's prompts give is one their tools allow, and so is every
+  command research's step 5 gives for counting, each command of a pipe on its own.
 - **A4** Over blog-post's cases in `tests/blog_post_support.py`, rendered for resume-template on `conf/repos.toml`
   ([worker](../../docs/specs/worker.md) D29) and kept apart from the cases of the tests' fixture workspace ([playbooks](../../docs/specs/playbooks.md) A4,
   whose "every template has a case" leaves blog-post to this check): every template has a case; no case names `glab` or
@@ -562,14 +601,18 @@ Offline, in CI:
   ([playbooks](../../docs/specs/playbooks.md) A4's list); every case with a second step says not to end the turn before its last; every
   case renders the same with inputs as without ([inputs](../../docs/specs/inputs.md) A3).
 - **A5** research's render holds the task's prompt, `idea: <slug>`, IDEAS.md's "Recommended order", `_blog/evidence/`,
-  `gh pr list` with `headRefName`, `factory/`, `ready`, the three verdicts and the four states of a row.
+  `gh pr list` with `headRefName`, `factory/`, `ready`, the three verdicts and the four states of a row; `wc` in its
+  tools sentence, a command its tools allow; step 5's dated `repo` number counted at its cited source and at the head
+  (`HEAD`), the head's value, short commit, command and day in `found` when they differ and nothing when they agree, a
+  number it can't count at the head followed as written, and the row's state its cited source's (`holds`).
 - **A6** draft's render holds research's slug, evidence path and checked rows, `park`, the branch `factory/<8 hex>` and
   `origin/factory/<8 hex>`, `gh pr list --head`, `_posts/`, `factory_task: <8 hex>`, the two checks, a `gh pr create`
   with `--draft` and `--body-file local_state/factory-pr.md`, D9's `gh pr edit factory/<8 hex> --title '<the title>'
   --body-file local_state/factory-pr.md`, and no `--label`; its step 1 names `gh pr ready factory/<8 hex> --undo`
   after `gh pr list --head`; its step 5's fact check after the comparison, naming the fact sheet, "Don't claim" and
   the FAQ; its step 5's content check naming the three rules of "Write for a reader who hasn't seen the sources" and
-  the rule for a line that defers to Christian.
+  the rule for a line that defers to Christian; its step 3 stating a dated number at the head with its commit and day,
+  and the evidence file's dated value only where the story needs it, with its own commit and date.
 - **A7** review's render: the evidence file's path and each of research's `facts` with its state; the cold read only
   without an earlier finished review; the base (D8): none in a first round, after a sorted round that review's `head`,
   after a review no fix sorted (a fix at its limit, a failed fix) still the last sorted round's `head`; "Not findings"
@@ -590,8 +633,11 @@ Offline, in CI:
   Christian in a fix with a review, in either round; step 3's `git diff HEAD` before the round's commit, against
   the fact sheet and "Don't claim"; `fixed` naming the page, its title, description, summary and FAQ, no kind of
   finding, and a claim changed other than by cutting or hedging it, and `prose_only` taking a fact-sheet row for a
-  claim the page already shows; every `wording` finding under `leave` and none under `fix`; the line on a reply that
-  only asks to go on after the sorts' bullets, in none of them.
+  claim the page already shows; every `wording` finding under `leave` and none under `fix`; in a fix with a review, in
+  either round, the `leave` bullet leaving its sentence as it is unless a `fix` finding's change forces it (the same
+  sentence, or one that refers to the changed one), that finding named in `evidence`, and step 3's check of this in
+  `git diff HEAD` before "One commit for the round", which a fix without a review lacks; the line on a reply that only
+  asks to go on after the sorts' bullets, in none of them.
 - **A9** report's render: the task's 8 hex digits, with `ready` false `params.reason`, the rounds, each job's cost and
   the sum; with `ready` true and passing checks, `gh pr ready factory/<8 hex>` once; with the switch on (the playbook
   copied to a temporary directory with the constant changed), the label command once, before it; with `ready` false,

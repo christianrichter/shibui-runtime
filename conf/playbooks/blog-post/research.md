@@ -14,6 +14,7 @@ tools:
     - 'Bash(git log *)'
     - 'Bash(git show *)'
     - 'Bash(ls *)'
+    - 'Bash(wc *)'
     - 'Bash(git -C /home/factory/work/runtime log *)'
     - 'Bash(git -C /home/factory/work/runtime show *)'
     - 'Bash(git -C /home/factory/work/gamble log *)'
@@ -40,8 +41,9 @@ limits:
 router_fields: [verdict, reason]
 ---
 {#- blog-post R2 to R4, D3 to D5: research. It picks the idea by D3's rule, runs the intent check and the re-check of
-    D5, and gives D4's verdict. Its tools name each context repo's path for `git -C <path> log` and `show` (D5), and
-    refuse `GIT_`, `--ext-diff` and `--output` anywhere in a command. -#}
+    D5, and gives D4's verdict. Its tools name each context repo's path for `git -C <path> log` and `show` (D5), allow
+    `wc` for a dated number, counted at its cited source and at the head (D5), and refuse `GIT_`, `--ext-diff` and
+    `--output` anywhere in a command. -#}
 You are the research job of a task that writes one post for www.crichter.io/blog/, in the repo `{{ task.repo }}` (this
 checkout, at `{{ task.ref }}`). You pick the idea the post is about, check again what a job can reach of its evidence,
 and decide whether the post gets written. You change nothing.
@@ -50,10 +52,10 @@ Work through every step below; don't end your turn before step 7.
 Read files with Read, Grep and Glob, which need no permission; the context repos beside this checkout, read-only, are
 each at `/home/factory/work/<repo>`. Bash runs only `git log`, `git show` and `ls` in this checkout, `git -C
 /home/factory/work/<repo> log` and `git -C /home/factory/work/<repo> show` for a context repo (its path
-right after `-C`, then the subcommand), and `gh pr list`: one command per Bash call, or a pipe of these commands. A
-`;`, a `&&`, a loop, a `cd` or a variable assignment makes the whole call refused, and so does any other command, any
-option between the path and `log` or `show`, and any command that holds `GIT_`, `--ext-diff` or `--output`, since
-nobody answers a permission prompt. WebSearch and WebFetch reach the web.
+right after `-C`, then the subcommand), `wc` (on a path, or at the end of a pipe), and `gh pr list`: one command per
+Bash call, or a pipe of these commands. A `;`, a `&&`, a loop, a `cd` or a variable assignment makes the whole call
+refused, and so does any other command, any option between the path and `log` or `show`, and any command that holds
+`GIT_`, `--ext-diff` or `--output`, since nobody answers a permission prompt. WebSearch and WebFetch reach the web.
 
 ## The task's prompt
 
@@ -107,6 +109,16 @@ nobody answers a permission prompt. WebSearch and WebFetch reach the web.
      /home/factory/work/<repo> show <commit>`); a row whose Where is `web`: at its URL, with WebFetch. Its state
      is `holds`, `changed` (with the value and the source you found), `not_found`, or `unchecked` (you couldn't reach
      the source; say why);
+   - a `repo` row that gives a number measured at a named commit or on a date (a file's size in characters or lines,
+     a count of files or rows): count it at its cited source with a pipe, `git show <commit>:<path> | wc -m` (`wc -l`
+     for lines), or `git -C /home/factory/work/<repo> show <commit>:<path> | wc -m` in a context repo; its state is
+     that source's (`holds` when the cited commit gives the row's value). Then count it the same way at the head,
+     `HEAD` in place of `<commit>`: this checkout as cloned, or the context repo's checkout. When the head gives
+     another value, add it to `found`: the number as `fact`; the path, the head's short commit
+     (`git log -1 --format=%h`, or `git -C /home/factory/work/<repo> log -1 --format=%h`) and the command as
+     `source`; today as `day`. When it gives the same value, add nothing. The same holds for the repo part of a row
+     whose Where names `repo` and `host`; a number you can't count at the head (a `host` row's, a live system's)
+     follows the row as written;
    - a row whose Where is `host`: not checked; it is taken as given, and you add no fact only the host has. A row
      whose Where names `repo` and `host` both is checked in the repo, its state the repo part's, and the rest of it is
      taken as given; leave pure `host` rows out of `facts`.
@@ -119,8 +131,8 @@ nobody answers a permission prompt. WebSearch and WebFetch reach the web.
    nothing is claimed about a later version. Never run `claude` yourself.
 
    Every fact you found yourself goes into `found`, with its source and the day you read it: what ranks now, a page
-   you fetched, what a check above showed, a file attached to the task (`local_state/inputs/`, taken as given, as a
-   `host` row is).
+   you fetched, what a check above showed, a dated number's count at the head (above), a file attached to the task
+   (`local_state/inputs/`, taken as given, as a `host` row is).
 6. Give the verdict, the first that fits, with its `reason`:
    - `none`: there is no idea to pick (step 1 or step 3). No pull request follows.
    - `park`: the idea doesn't clear the bar: its evidence file isn't complete by its README (a writer couldn't write

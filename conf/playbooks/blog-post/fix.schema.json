@@ -11,7 +11,7 @@
           "file": {"type": "string"},
           "kind": {"type": "string", "enum": ["fact", "sensitive", "rule", "wording"], "description": "The review's kind."},
           "disposition": {"type": "string", "enum": ["fix", "reject", "leave"]},
-          "evidence": {"type": "string", "description": "fix: what was checked and what changed; reject: the evidence (the fact-sheet row, the evidence file's row, the rule's words); leave: why it breaks nothing written down."}
+          "evidence": {"type": "string", "description": "fix: what was checked and what changed; reject: the evidence (the fact-sheet row, the evidence file's row, the rule's words); leave: why it breaks nothing written down; its sentence is left as it is, and the fix finding whose change forced a change to it is named, when one did."}
         },
         "required": ["finding", "file", "kind", "disposition", "evidence"],
         "additionalProperties": false

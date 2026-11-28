@@ -322,14 +322,17 @@ def test_review_changes_nothing_and_reaches_neither_the_forge_nor_the_web(book: 
 
 
 def test_research_reads_each_context_repo_by_its_path_and_nothing_else(book: Playbook) -> None:
-    """blog-post A3 (R2, D5): `git -C <path> log` and `show` for each of resume-template's context repos get through;
-    refused: an option before `log` or `show`, another path, and `GIT_`, `--ext-diff` or `--output` anywhere."""
+    """blog-post A3 (R2, D5): `git -C <path> log` and `show` for each of resume-template's context repos get through,
+    and `wc` in the checkout and on each one's path; refused: an option before `log` or `show`, another path, and
+    `GIT_`, `--ext-diff` or `--output` anywhere."""
     tools = book.templates['research'].tools
     assert tools is not None
     context = repos.REPO_CONTEXT['resume-template']
     assert context
     for repo in context:
         path = repo_dir(repo)
+        for count in (f'wc -l {path}/CLAUDE.md', f'wc -m {path}/CLAUDE.md'):
+            assert allows(tools, count), count
         for sub in ('log', 'show'):
             assert allows(tools, f'git -C {path} {sub} --oneline -1'), (repo, sub)
             for refused in (
@@ -342,7 +345,13 @@ def test_research_reads_each_context_repo_by_its_path_and_nothing_else(book: Pla
             ):
                 assert not allows(tools, refused), refused
     assert not allows(tools, f'git -C {repo_dir("gamble-infra")} log --oneline -1')
-    for command in ('git log --oneline -1', 'git show HEAD', 'ls _blog', 'gh pr list --state open --json title'):
+    for command in (
+        'git log --oneline -1',
+        'git show HEAD',
+        'ls _blog',
+        'wc -m CLAUDE.md',
+        'gh pr list --state open --json title',
+    ):
         assert allows(tools, command), command
     for command in ('git log --output=x', 'git show --ext-diff HEAD', 'GIT_PAGER=x git log'):
         assert not allows(tools, command), command
@@ -456,6 +465,41 @@ def test_research_renders_the_pick_the_verdicts_and_the_states(cases: dict[str, 
         assert fact in text, fact
 
 
+@pytest.mark.parametrize('name', ['research-named', 'research-scheduled'])
+def test_research_counts_a_dated_number_at_its_source_and_at_the_head(
+    book: Playbook, cases: dict[str, str], name: str
+) -> None:
+    """blog-post A3, A5 (R4, D5)."""
+    tools = book.templates['research'].tools
+    paragraph = next(p for p in cases[name].split('\n\n') if 'Bash runs only' in p)
+    assert ('`wc`' in paragraph, allows(tools, 'wc -m CLAUDE.md')) == (True, True), name
+    fifth = steps_of(cases[name])[5]
+    dated = fifth[fifth.index('measured at a named commit') : fifth.index('a row whose Where is `host`')]
+    assert -1 < dated.find('show <commit>:<path> | wc -m') < dated.find('`HEAD`'), name
+    for word in (
+        "its state is that source's",
+        '`holds` when the cited commit',
+        'log -1 --format=%h',
+        '`found`',
+        '`fact`',
+        'and the command as `source`',
+        '`day`',
+        'When it gives the same value, add nothing',
+        "can't count at the head",
+        'follows the row as written',
+    ):
+        assert word in dated, (name, word)
+    context = repos.REPO_CONTEXT['resume-template'][0]
+    filled = {'<commit>': '4ea243c', '<path>': 'CLAUDE.md', '<repo>': context}
+    counts = [c for c in re.findall(r'`([^`]+)`', dated) if '| wc' in c or '--format=%h' in c]
+    assert any('| wc -m' in c for c in counts), name
+    for command in counts:
+        for placeholder, value in filled.items():
+            command = command.replace(placeholder, value)
+        for part in command.split(' | '):
+            assert allows(tools, part), (name, part)
+
+
 def rows(prompt: str) -> list[tuple[int, str]]:
     """The evidence file's rows a prompt lists, each with research's state."""
     return [(int(n), state) for n, state in re.findall(r'^- row (\d+): `(\w+)`', prompt, re.M)]
@@ -488,6 +532,21 @@ def test_draft_renders_research_the_branch_the_post_and_the_pull_request(cases: 
     assert '--label' not in prompt
     first = steps_of(prompt)[1]
     assert -1 < first.find(f'gh pr list --head {BRANCH}') < first.index(f'`{UNDO}`')
+
+
+def test_draft_states_a_dated_number_at_the_head(cases: dict[str, str]) -> None:
+    """blog-post A6 (R4, D5)."""
+    third = steps_of(cases['draft'])[3]
+    first = third[third.index('State a fact only') : third.index('A check the evidence file')]
+    for word in (
+        'at the head',
+        'commit and day',
+        "research's fact",
+        'where the story needs it',
+        'before and after',
+        'its own commit and date',
+    ):
+        assert word in first, word
 
 
 def test_draft_checks_its_facts_after_the_comparison(cases: dict[str, str]) -> None:
@@ -779,6 +838,29 @@ def test_every_wording_finding_is_left(cases: dict[str, str]) -> None:
     for name in FIRST_AND_LATER:
         sorts = sorts_of(cases[name])
         assert ('`wording`' in sorts['fix'], '`wording`' in sorts['leave']) == (False, True), name
+
+
+def test_a_left_findings_sentence_stays_as_it_is(cases: dict[str, str]) -> None:
+    """blog-post A8 (R4, D7)."""
+    for name in FIRST_AND_LATER:
+        leave = sorts_of(cases[name])['leave']
+        for word in (
+            'the sentence it quotes as it is',
+            "a `fix` finding's change forces",
+            'the same sentence, or one that refers to the changed one',
+            'that finding in `evidence`',
+        ):
+            assert word in leave, (name, word)
+
+
+def test_fixs_self_check_keeps_a_left_findings_sentence(cases: dict[str, str]) -> None:
+    """blog-post A8 (R4, D7)."""
+    for name in FIXES:
+        third = steps_of(cases[name])[3]
+        check = third[third.index('git diff HEAD') : third.index('One commit for the round')]
+        held = name in FIRST_AND_LATER
+        assert ('`leave`' in check, "a `fix` finding's" in check, 'undo' in check) == (held, held, held), name
+        assert ('`leave`' in third) == held, name
 
 
 def test_a_reply_that_only_asks_to_go_on_asks_for_no_change(cases: dict[str, str]) -> None:
