@@ -1,7 +1,9 @@
 # The Linear adapter (k8s R3; linear R45, R48): a StatefulSet of one, `Parallel` (D23); `tini --` first (D18). Linear's
 # secrets are the Secret factory-env-linear, all of it (linear R46); Postgres's password and the API's token come from
 # factory-env by key, before the URL that uses one (R10). Ready when its port
-# listens (D24); its public route is the Funnel Ingress factory-hooks (R7).
+# listens (D24); its public route is the Funnel Ingress factory-hooks (R7). The workspace's repos.toml comes from the
+# ConfigMap factory-workspace, which the overlay generates with its hash suffix, mounted by subPath at the path the code
+# reads (D33, D34).
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -62,6 +64,15 @@ spec:
               memory: 128Mi
             limits:
               memory: 512Mi
+          volumeMounts:
+            - name: workspace
+              mountPath: /opt/factory/conf/repos.toml
+              subPath: repos.toml
+              readOnly: true
+      volumes:
+        - name: workspace
+          configMap:
+            name: factory-workspace
 ---
 apiVersion: v1
 kind: Service

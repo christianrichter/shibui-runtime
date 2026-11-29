@@ -224,11 +224,38 @@ Christian's, Nov 26 and 27 2026:
   `stock2market/shibui-factory`, whose pipeline runtime's `deploy-k8s` starts (R5, D9), not ArgoCD or Flux;
   `K8S_CONFIG` stays the GitLab group's (R5). Why: runtime is to become open source. The overlay names runtime's
   `k8s/base` by its sibling path, runtime cloned next to `shibui-factory`, and supplies exactly this, the contract the
-  base builds against (R1):
+  base builds against (R1; the ConfigMaps and the playbooks' mounts since D34):
   - the namespace `factory`;
   - `images:` with `name: registry.matheplus.ninja/stock2market/runtime` and `newTag: unset`;
   - on the StatefulSets `postgres` and `rabbitmq`, the pod template's `nodeSelector` `kubernetes.io/hostname: worker2`
-    (D13).
+    (D13);
+  - the ConfigMap `factory-workspace`, with kustomize's hash suffix, of one key, the workspace's `repos.toml`;
+    required (D34);
+  - the ConfigMap `factory-conf`, under that fixed name, without a hash suffix (`disableNameSuffixHash: true`), of three
+    keys, the workspace's `repos.toml`, `mcp-servers.json` and `workspace.md`; required (D34);
+  - optionally, a ConfigMap per workspace playbook, which the overlay mounts read-only as a directory at
+    `/opt/factory/conf/playbooks/<name>/` in the container of `api` and of `orchestrator` ([playbooks](playbooks.md)
+    R1); the base names none.
+
+Christian's, Nov 25 and 28 2026 (GAM-380):
+
+- **D34** The base declares the mounts of the workspace's files, and a deployment's overlay generates D33's two
+  ConfigMaps from its own workspace: runtime is to become open source, and Shibui's workspace moves to
+  `shibui-factory`. Each file is a `volumeMount` of its own, read-only, its `subPath` the file's key, at
+  `/opt/factory/conf/<key>`, where the code reads it with `FACTORY_CONF_DIR` unset ([worker](worker.md) D29), and each
+  pod has one `configMap` volume of its ConfigMap: `api`, `orchestrator` and `linear` mount `factory-workspace`'s
+  `repos.toml`, and the workers' Job template (R4) mounts `factory-conf`'s `repos.toml`, `mcp-servers.json` and
+  `workspace.md`. No pod mounts a directory at `/opt/factory/conf/` or `/opt/factory/conf/playbooks/`, which would
+  hide an overlay's playbooks mounted below them (D33). `factory-workspace`'s hash suffix rolls the three workloads
+  when its content changes; `factory-conf`'s name is fixed, since the template reaches the starter as the data of the
+  ConfigMap `factory-worker-job`, inside which kustomize rewrites no name, and a worker's pod is new for every job, so
+  it reads the current content. Neither volume is `optional`: without `factory-workspace` the three pods don't start
+  and the deploy's rollout wait fails (R11); without `factory-conf` a worker's pod doesn't start, and its Job runs into
+  its deadline (R3). runtime's `conf/` and the image's copy of it at `/opt/factory/conf/` stay until a later change
+  drops them. The base's mounts hide only the files they mount, and an overlay's playbook mount hides the image's
+  whole folder of its name; the rest of the copy stays visible. Of that rest, only the playbooks are read, so an image
+  playbook that no overlay mounts under its name still loads in `api` and `orchestrator` ([playbooks](playbooks.md)
+  R1).
 
 ## Requirements
 
@@ -236,10 +263,11 @@ Christian's, Nov 26 and 27 2026:
 
 - **R1** `k8s/` holds plain manifests in `k8s/base/`, with a `kustomization.yaml`, and no overlay; they hold the
   namespace `factory`, and no Secret (R9). An overlay supplies D33's list and nothing else, and x500's is
-  `shibui-factory`'s (D33). Every object carries the label `app.kubernetes.io/part-of: factory` and the label
-  `app.kubernetes.io/name`: on the objects of a workload (R3) and on what only it uses (its Services, ConfigMap,
+  `shibui-factory`'s (D33). Every object of the base carries the label `app.kubernetes.io/part-of: factory` and the
+  label `app.kubernetes.io/name`: on the objects of a workload (R3) and on what only it uses (its Services, ConfigMap,
   ServiceAccount, Role and binding, and the Ingress whose backend it is), the workload's name (`factory-worker` for R4's
-  Jobs); on the namespace and its `default` ServiceAccount, `factory`.
+  Jobs); on the namespace and its `default` ServiceAccount, `factory`. The ConfigMaps an overlay supplies (D33) are
+  asked no labels.
 - **R2** Every pod of the factory sets `automountServiceAccountToken: false` (but the starter's, which mounts its token,
   D8), `enableServiceLinks: false`, the seccomp profile `RuntimeDefault` (a pod runs without one unless it asks, and the
   kubelets don't set one by default) and `terminationGracePeriodSeconds: 10` (which [api](api.md) R20 is timed
@@ -266,7 +294,10 @@ Christian's, Nov 26 and 27 2026:
   container, of its name, and no container has `args`; `rabbitmq` and `postgres` run their image's own command, as
   StatefulSets with the default pod management policy, and their claims are `ReadWriteOnce`. A Service's `targetPort`
   equals its `port`, each port is named when there are more, and each Service selects its workload's name label. No pod
-  sets `hostname`, `subdomain`, `hostNetwork` or `hostPort`, and `api` and `linear` mount nothing. The checks are
+  sets `hostname`, `subdomain`, `hostNetwork` or `hostPort`. The base mounts into `api` and `linear` only
+  `factory-workspace`'s `repos.toml` (D34), and into `orchestrator` that file beside its `.env.docker` (R10); an overlay
+  may add its playbooks to `api` and `orchestrator` (D33). No pod mounts a directory at `/opt/factory/conf/` or
+  `/opt/factory/conf/playbooks/` (D34). The checks are
   readiness probes; nothing has a liveness or startup probe. A worker's pod reaches every pod and Service (D1, R17). k8s
   adds the `KUBERNETES_*` variables to every container, which `enableServiceLinks: false` doesn't remove (the starter's
   kubectl uses them). RabbitMQ's node is `rabbit@rabbitmq-0`, the StatefulSet's pod's name. There is no start order: a
@@ -284,7 +315,9 @@ Christian's, Nov 26 and 27 2026:
   (the starter refuses a template without it, [starter](starter.md) R12); no image (the starter sets it, D10); the
   command `tini -- python3 -m shibui_runtime.factory.worker`; `envFrom` the Secret `factory-env-docker` and nothing else
   of R9's, plus [worker](worker.md) R24's `AMQP_URL=amqp://factory-worker:factory-worker@rabbitmq/`,
-  `FACTORY_POOL=default` and `AWS_REGION=eu-central-1`; no `DATABASE_URL`; the capability `NET_RAW` dropped
+  `FACTORY_POOL=default` and `AWS_REGION=eu-central-1`; no `DATABASE_URL`; `factory-conf`'s three files,
+  `repos.toml`, `mcp-servers.json` and `workspace.md`, each mounted read-only by `subPath` at `/opt/factory/conf/<key>`
+  from one `configMap` volume of `factory-conf`, and no other volume (D34); the capability `NET_RAW` dropped
   ([worker](worker.md) D25: pods on a node share a bridge too); D7's memory and R6's CPU, and no `ephemeral-storage`
   (R6); a topology spread over the nodes (`maxSkew: 1`, `whenUnsatisfiable: ScheduleAnyway`); R1's labels,
   `app.kubernetes.io/name: factory-worker` and `app.kubernetes.io/part-of: factory`, on the Job and its pod.
@@ -548,16 +581,21 @@ Christian's, Nov 26 and 27 2026:
 Offline, in CI and in a factory job alike. `tests/test_factory_k8s.py` reads what `kubectl kustomize` renders of
 `k8s/base` through the test's overlay, `tests/fixtures/factory/k8s-overlay/`, which supplies D33's list and nothing else
 (kubectl's own kustomize: the factory's image has kubectl and no `kustomize`), and checks the rendered objects alone,
-copying no value that a requirement or decision doesn't name:
+copying no value that a requirement or decision doesn't name. The overlay generates its ConfigMaps from the fixture
+workspace `tests/fixtures/factory/conf/`, its `repos.toml`, `mcp-servers.json`, `workspace.md` and the playbook
+`sample`, whose ConfigMap it mounts into `api` and `orchestrator` as `shibui-factory`'s overlay mounts its playbooks
+(D34); the three carry R1's labels, `app.kubernetes.io/name: factory`, so that R1's check covers every rendered object.
+Those files lie outside the overlay's directory, which kustomize's default load restrictor refuses, so the test renders
+with `--load-restrictor LoadRestrictionsNone`.
 
 - **A1** `tests/test_factory_k8s.py`: R2 and D8, offline.
-- **A2** `tests/test_factory_k8s.py`: R1, R3, R4, R6, R9, R10, D13, D17 to D19, D23, D24, D28, D29, contracts R5a,
+- **A2** `tests/test_factory_k8s.py`: R1, R3, R4, R6, R9, R10, D13, D17 to D19, D23, D24, D28, D29, D34, contracts R5a,
   starter R9a, orchestrator R23 and linear R45, offline.
-- **A3** `tests/test_factory_k8s.py`: R2, R4, R6, [worker](worker.md) R24 and [starter](starter.md) D5, offline.
+- **A3** `tests/test_factory_k8s.py`: R2, R4, R6, D34, [worker](worker.md) R24 and [starter](starter.md) D5, offline.
 - **A4** `tests/test_factory_k8s.py`: R5, D9, D10 and D33, offline.
 - **A5** `tests/test_factory_k8s.py`: R7, R8 and D6, offline.
 - **A6** `tests/test_factory_k8s.py`: R9, R10 and [contracts](contracts.md) R5a, offline.
-- **A7** `tests/test_factory_k8s.py`: R1, D13 and D33, offline.
+- **A7** `tests/test_factory_k8s.py`: R1, D13, D33 and D34, offline.
 - **A8** `tests/test_factory_k8s.py`: R9, D15 and D31, offline.
 
 Integration runs on x500, by Christian and a session:

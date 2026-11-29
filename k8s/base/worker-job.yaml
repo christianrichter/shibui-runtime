@@ -3,7 +3,9 @@
 # deadline (starter R13, R14). k8s never retries a worker (worker R22), and deletes a finished Job, with its pod and
 # its log, an hour after it ended (starter D5). No ServiceAccount token, which the starter checks (k8s D8);
 # `.env.docker` with x500's three variables, as a Secret, and nothing else of the factory's Secrets; no raw sockets on
-# the bridge it shares with other pods (worker D25); spread over the nodes (D7, D17).
+# the bridge it shares with other pods (worker D25); spread over the nodes (D7, D17). The workspace's repos.toml, MCP
+# catalog and rules come from the ConfigMap factory-conf, mounted by subPath at the paths the code reads (D33, D34): its
+# name is fixed, without a hash suffix, since kustomize doesn't rewrite names inside the ConfigMap this file goes into.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -57,3 +59,20 @@ spec:
             limits:
               cpu: '2'
               memory: 2Gi
+          volumeMounts:
+            - name: conf
+              mountPath: /opt/factory/conf/repos.toml
+              subPath: repos.toml
+              readOnly: true
+            - name: conf
+              mountPath: /opt/factory/conf/mcp-servers.json
+              subPath: mcp-servers.json
+              readOnly: true
+            - name: conf
+              mountPath: /opt/factory/conf/workspace.md
+              subPath: workspace.md
+              readOnly: true
+      volumes:
+        - name: conf
+          configMap:
+            name: factory-conf

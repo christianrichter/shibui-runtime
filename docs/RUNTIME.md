@@ -193,6 +193,11 @@ manifests are `k8s/base/` (Kustomize); x500's overlay and its deploy are the pri
   `https://factory-hooks.tail464dff.ts.net/hooks/linear`, both through the Tailscale operator (R7); nothing on the LAN
   (R8).
 - Only the starter's pod mounts a ServiceAccount token (R2, D8).
+- The workspace's files (`repos.toml`, the MCP catalog, the workspace's rules, its playbooks) come from
+  `shibui-factory`'s overlay, as the ConfigMaps of k8s D33 and D34, mounted over the image's copy below
+  `/opt/factory/conf/`: each file at its own path, and each playbook the overlay mounts as its folder. A playbook's
+  mount hides the image's whole folder of that name; an image playbook that the overlay doesn't mount under its name
+  still loads (k8s D34).
 
 ### The Secrets
 

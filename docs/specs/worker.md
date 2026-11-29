@@ -143,6 +143,12 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
     the image, `k8s/` and the env files don't set it. A later step that moves `conf/` out of runtime changes only how
     the files arrive, not the code. `conf/` also holds the workspace's own playbooks, `playbooks/`
     ([playbooks](playbooks.md) R1), and their specs, `docs/` (GAM-366, Christian, Nov 25 2026).
+  - On x500 the files arrive through ConfigMaps ([k8s](k8s.md) D33, [k8s](k8s.md) D34): `repos.toml` in the API, the
+    orchestrator and the Linear adapter, and `repos.toml`, `mcp-servers.json` and `workspace.md` in every worker,
+    mounted file by file at their paths under `/opt/factory/conf/`; each playbook the overlay mounts, as a directory
+    below `playbooks/` in the API and the orchestrator. The mounts hide the image's copy of what they mount, a
+    playbook's whole folder where the overlay mounts one of its name, until a later change drops it; the code is
+    unchanged.
   - `repos.py` loads `CONF_DIR`'s `repos.toml` once, on first use (`repo_maps`), and serves `REPO_URLS`, `REPO_CONTEXT`
     and `REPO_MCP_SERVERS` from it: the API and the Linear adapter import the names, so they load the file at their
     import and a broken one fails their start; the orchestrator reaches it only through the render, which reads the map
