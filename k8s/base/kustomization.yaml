@@ -2,6 +2,10 @@
 # `make secrets` makes them from the env files (R9). The worker's Job template is no resource: it goes into the
 # ConfigMap the starter mounts (R4), without a hash suffix, since an apply prunes nothing and every deploy restarts the
 # starter, which then reads the deployed template (starter R12).
+# The workspace's files are an overlay's, which generates two ConfigMaps the base mounts file by file under
+# /opt/factory/conf/ (D33, D34): factory-workspace (repos.toml, with its hash suffix) into api, orchestrator and linear,
+# and factory-conf (repos.toml, mcp-servers.json, workspace.md, under that fixed name, since kustomize doesn't rewrite
+# names inside factory-worker-job's data) into every worker, through the Job template.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:

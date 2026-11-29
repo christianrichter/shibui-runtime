@@ -2,7 +2,9 @@
 # starts only once the old pod is gone; `tini --` first (D18). Its `.env.docker` is the Secret factory-env-docker-file,
 # mounted at the path FACTORY_ENV_FILE names; a changed Secret takes effect at its restart (R9). The passwords come
 # from factory-env by key, before the URLs (R10). Ready once /tmp/ready exists, which it writes when its start has
-# succeeded (D29; orchestrator R42); no liveness or startup probe.
+# succeeded (D29; orchestrator R42); no liveness or startup probe. The workspace's repos.toml comes from the ConfigMap
+# factory-workspace, which the overlay generates with its hash suffix, mounted by subPath at the path the code reads
+# (D33, D34).
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -66,10 +68,17 @@ spec:
               mountPath: /opt/factory/env/.env.docker
               subPath: .env.docker
               readOnly: true
+            - name: workspace
+              mountPath: /opt/factory/conf/repos.toml
+              subPath: repos.toml
+              readOnly: true
       volumes:
         - name: env-docker
           secret:
             secretName: factory-env-docker-file
+        - name: workspace
+          configMap:
+            name: factory-workspace
 ---
 apiVersion: v1
 kind: Service

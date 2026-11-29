@@ -1,6 +1,6 @@
 """The factory on k8s (docs/specs/k8s.md A1 to A8): what `kubectl kustomize` renders of k8s/base through the test's
-overlay (D33's list), checked directly; the Dockerfile and .gitlab-ci.yml; k8s_secrets against a fake `kubectl`.
-Nothing reaches a cluster."""
+overlay (D33's list, its ConfigMaps from the fixture workspace, D34), checked directly; the Dockerfile and
+.gitlab-ci.yml; k8s_secrets against a fake `kubectl`. Nothing reaches a cluster."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ import pytest
 import yaml
 
 from shibui_runtime.factory import k8s_secrets
+from shibui_runtime.factory import repos
 from shibui_runtime.factory.envfile import parse_env
 from shibui_runtime.factory.orchestrator import main as orchestrator_main
 from shibui_runtime.factory.starter import main as starter_main
@@ -26,6 +27,7 @@ from shibui_runtime.factory.starter.k8s import load_template
 
 ROOT = Path(__file__).resolve().parents[1]
 OVERLAY = ROOT / 'tests' / 'fixtures' / 'factory' / 'k8s-overlay'
+FIXTURE_CONF = ROOT / 'tests' / 'fixtures' / 'factory' / 'conf'  # the fixture workspace the overlay's ConfigMaps hold
 NAME = 'app.kubernetes.io/name'
 PART_OF = 'app.kubernetes.io/part-of'
 RUNTIME_IMAGE = 'registry.matheplus.ninja/stock2market/runtime'
@@ -54,6 +56,11 @@ WORKER_ENV = {
     'FACTORY_POOL': 'default',
     'AWS_REGION': 'eu-central-1',
 }
+# D33, D34: where the code reads the workspace's files with FACTORY_CONF_DIR unset, and the two ConfigMaps' keys
+CONF = repos.DEFAULT_CONF_DIR.as_posix()
+WORKSPACE_KEYS = ('repos.toml',)  # factory-workspace's
+CONF_KEYS = ('repos.toml', 'mcp-servers.json', 'workspace.md')  # factory-conf's
+PLAYBOOK = 'sample'  # the test overlay's playbook, the fixture workspace's
 
 # R10
 RABBITMQ_PASSWORD = ('factory-env', 'FACTORY_RABBITMQ_PASSWORD')
@@ -74,10 +81,11 @@ SECRETS = {
 
 @pytest.fixture(scope='module')
 def rendered() -> list[dict[str, Any]]:
-    """`kubectl kustomize` of k8s/base through the test's overlay, once (A7: it renders offline)."""
+    """`kubectl kustomize` of k8s/base through the test's overlay, once (A7: it renders offline); its generators read
+    the fixture workspace outside the overlay's directory, which kustomize's default load restrictor refuses (D34)."""
     try:
         done = subprocess.run(  # noqa: S603 (the args are the test's)
-            ['kubectl', 'kustomize', str(OVERLAY)],  # noqa: S607 (kubectl from PATH)
+            ['kubectl', 'kustomize', '--load-restrictor=LoadRestrictionsNone', str(OVERLAY)],  # noqa: S607 (from PATH)
             capture_output=True,
             text=True,
             timeout=120,
@@ -150,6 +158,11 @@ def secret_refs(spec: dict[str, Any]) -> set[tuple[str, str]]:
             if 'secret' in source:
                 refs.add((source['secret']['name'], MOUNTED))
     return refs
+
+
+def under_conf(path: str) -> bool:
+    """A mount at the conf directory or below it (D34)."""
+    return path == CONF or path.startswith(f'{CONF}/')
 
 
 def assert_resources(container: dict[str, Any]) -> None:
@@ -247,10 +260,14 @@ def test_each_workload_as_r3_says(rendered: list[dict[str, Any]], name: str) -> 
     else:
         assert probe['exec']['command']
 
-    # the claims, on worker2 by the overlay (D13), the orchestrator's .env.docker, the starter's template (R4)
-    mounts = {mount['mountPath']: mount for mount in container.get('volumeMounts', [])}
+    # the claims, on worker2 by the overlay (D13), the orchestrator's .env.docker, the starter's template (R4); the
+    # mounts under the conf directory are D34's files and the overlay's playbooks (D33), which
+    # test_the_workspaces_files_are_mounted_at_their_paths checks; every volume mounted
+    every = container.get('volumeMounts', [])
+    mounts = {mount['mountPath']: mount for mount in every if not under_conf(mount['mountPath'])}
     volumes = {volume['name']: volume for volume in spec.get('volumes', [])}
     claims = {claim['metadata']['name']: claim for claim in workload['spec'].get('volumeClaimTemplates', [])}
+    assert {mount['name'] for mount in every} == set(volumes) | set(claims)
     if name in CLAIMED:
         [mount] = mounts.values()
         assert mount['mountPath'] == CLAIMED[name]
@@ -269,7 +286,7 @@ def test_each_workload_as_r3_says(rendered: list[dict[str, Any]], name: str) -> 
             'subPath': '.env.docker',
             'readOnly': True,
         }
-        assert volumes == {mount['name']: {'name': mount['name'], 'secret': {'secretName': 'factory-env-docker-file'}}}
+        assert volumes[mount['name']] == {'name': mount['name'], 'secret': {'secretName': 'factory-env-docker-file'}}
     if name == 'starter':
         [mount] = mounts.values()
         assert mount['readOnly'] is True
@@ -278,7 +295,6 @@ def test_each_workload_as_r3_says(rendered: list[dict[str, Any]], name: str) -> 
         assert posixpath.join(mount['mountPath'], key) == env['FACTORY_K8S_JOB_TEMPLATE']
     if name in ('api', 'linear'):
         assert not mounts
-        assert not volumes
 
     # a ClusterIP Service of the name, each port named when there are more; the headless one of each StatefulSet; the
     # kinds (D23, D28)
@@ -391,11 +407,50 @@ def test_the_worker_job_template(rendered: list[dict[str, Any]], tmp_path: Path)
     assert not re.search(r'name: factory-env$', text, re.MULTILINE)
     assert container['securityContext'] == {'capabilities': {'drop': ['NET_RAW']}}
     assert_resources(container)  # R6
-    assert 'volumes' not in spec
-    assert 'volumeMounts' not in container
+    # its only mounts are D34's, under the conf directory (test_the_workspaces_files_are_mounted_at_their_paths)
+    assert all(under_conf(mount['mountPath']) for mount in container['volumeMounts'])
+    assert {volume['name'] for volume in spec['volumes']} == {mount['name'] for mount in container['volumeMounts']}
     path = tmp_path / 'worker-job.yaml'
     path.write_text(text)
     assert load_template(str(path)) == job
+
+
+# --- A2, A3: R3, R4, D34; A7: D33 ---
+
+
+def test_the_workspaces_files_are_mounted_at_their_paths(rendered: list[dict[str, Any]]) -> None:
+    """k8s A2, A3: R3, R4, D34; A7: D33."""
+    configmaps = by_kind(rendered, 'ConfigMap')
+    [workspace] = [name for name in configmaps if name.startswith('factory-workspace-')]
+    [playbook] = [name for name in configmaps if name.startswith(f'factory-playbook-{PLAYBOOK}-')]
+    assert 'factory-conf' in configmaps
+
+    def files(configmap: str, keys: tuple[str, ...]) -> dict[str, tuple[str, str | None]]:
+        return {f'{CONF}/{key}': (configmap, key) for key in keys}
+
+    playbooks = {f'{CONF}/playbooks/{PLAYBOOK}': (playbook, None)}
+    expected = {
+        'api': files(workspace, WORKSPACE_KEYS) | playbooks,
+        'orchestrator': files(workspace, WORKSPACE_KEYS) | playbooks,
+        'linear': files(workspace, WORKSPACE_KEYS),
+        WORKER: files('factory-conf', CONF_KEYS),
+    }
+    for name, pod in pods(rendered).items():
+        container = only_container(pod)
+        volumes = {volume['name']: volume for volume in pod['spec'].get('volumes', [])}
+        found = {}
+        for mount in container.get('volumeMounts', []):
+            path = mount['mountPath']
+            assert path.rstrip('/') not in (CONF, f'{CONF}/playbooks'), (name, path)
+            if not under_conf(path):
+                continue
+            assert mount['readOnly'] is True, (name, path)
+            assert set(mount) <= {'name', 'mountPath', 'subPath', 'readOnly'}, (name, path)
+            volume = volumes[mount['name']]
+            assert set(volume) == {'name', 'configMap'}, (name, path)
+            assert set(volume['configMap']) == {'name'}, (name, path)  # D34: not optional, all its keys
+            found[path] = (volume['configMap']['name'], mount.get('subPath'))
+        assert found == expected.get(name, {}), name
 
 
 # --- A4: R5 ---
@@ -418,9 +473,8 @@ def test_the_image_has_tini_and_kubectl_from_v1_36() -> None:
 
 
 def test_every_runtime_container_runs_the_deployed_tag(rendered: list[dict[str, Any]]) -> None:
-    """k8s A4: R5, D9, D10, D33; A7: R1, D13: the four runtime workloads and the worker on the runtime image, RabbitMQ
-    and Postgres on theirs; the overlay's tag `unset` nowhere but as the four runtime workloads' image; the test's
-    overlay exactly D33's list."""
+    """k8s A4: R5, D9, D10, D33: the four runtime workloads and the worker on the runtime image, RabbitMQ and Postgres
+    on theirs; the overlay's tag `unset` nowhere but as the four runtime workloads' image."""
     assert yaml.safe_dump_all(rendered).count(DEPLOYED) == len(RUNTIME)
     found = pods(rendered)
     assert set(found) == {*RUNTIME, *IMAGES, WORKER}
@@ -440,16 +494,6 @@ def test_every_runtime_container_runs_the_deployed_tag(rendered: list[dict[str, 
     ]
     images = sorted(document['spec']['template']['spec']['containers'][0]['image'] for document in base)
     assert images == sorted([RUNTIME_IMAGE] * len(RUNTIME) + list(IMAGES.values()))  # untagged in the base
-    overlay = yaml.safe_load((OVERLAY / 'kustomization.yaml').read_text())
-    assert set(overlay) == {'apiVersion', 'kind', 'namespace', 'resources', 'images', 'patches'}
-    assert overlay['namespace'] == 'factory'
-    assert overlay['resources'] == ['../../../../k8s/base']
-    assert overlay['images'] == [{'name': RUNTIME_IMAGE, 'newTag': 'unset'}]
-    pinned = {'spec': {'template': {'spec': {'nodeSelector': WORKER2}}}}  # D13
-    assert [{**patch, 'patch': yaml.safe_load(patch['patch'])} for patch in overlay['patches']] == [
-        {'patch': {'apiVersion': 'apps/v1', 'kind': 'StatefulSet', 'metadata': {'name': name}, **pinned}}
-        for name in ('postgres', 'rabbitmq')
-    ]
 
 
 def test_ci_pushes_and_deploys_only_master() -> None:
@@ -519,7 +563,62 @@ def test_each_pod_gets_r10s_secrets_and_no_other(rendered: list[dict[str, Any]])
     assert 'docker/.env*' in (ROOT / '.dockerignore').read_text().splitlines()
 
 
-# --- A7: R1, D13 ---
+# --- A7: R1, D13, D33, D34 ---
+
+
+def test_the_overlay_supplies_d33s_list_and_nothing_else(rendered: list[dict[str, Any]]) -> None:
+    """k8s A7: R1, D13, D33, D34."""
+    overlay = yaml.safe_load((OVERLAY / 'kustomization.yaml').read_text())
+    assert set(overlay) == {
+        'apiVersion',
+        'kind',
+        'namespace',
+        'resources',
+        'images',
+        'generatorOptions',
+        'configMapGenerator',
+        'patches',
+    }
+    assert overlay['namespace'] == 'factory'
+    assert overlay['resources'] == ['../../../../k8s/base']
+    assert overlay['images'] == [{'name': RUNTIME_IMAGE, 'newTag': 'unset'}]
+    assert overlay['generatorOptions'] == {'labels': {PART_OF: 'factory', NAME: 'factory'}}  # R1's labels test
+    sample = sorted((FIXTURE_CONF / 'playbooks' / PLAYBOOK).iterdir())
+    assert overlay['configMapGenerator'] == [
+        {'name': 'factory-workspace', 'files': [f'../conf/{key}' for key in WORKSPACE_KEYS]},
+        {
+            'name': 'factory-conf',
+            'files': [f'../conf/{key}' for key in CONF_KEYS],
+            'options': {'disableNameSuffixHash': True},
+        },
+        {'name': f'factory-playbook-{PLAYBOOK}', 'files': [f'../conf/playbooks/{PLAYBOOK}/{p.name}' for p in sample]},
+    ]
+    assert all(set(patch) == {'patch'} for patch in overlay['patches'])
+    patches = [yaml.safe_load(patch['patch']) for patch in overlay['patches']]
+    pinned = {'spec': {'template': {'spec': {'nodeSelector': WORKER2}}}}  # D13
+    expected = [
+        {'apiVersion': 'apps/v1', 'kind': 'StatefulSet', 'metadata': {'name': name}, **pinned}
+        for name in ('postgres', 'rabbitmq')
+    ]
+    for kind, name, patch in zip(('Deployment', 'StatefulSet'), ('api', 'orchestrator'), patches[2:], strict=True):
+        volume = patch['spec']['template']['spec']['volumes'][0]['name']
+        mount = {'name': volume, 'mountPath': f'{CONF}/playbooks/{PLAYBOOK}', 'readOnly': True}
+        spec = {
+            'containers': [{'name': name, 'volumeMounts': [mount]}],
+            'volumes': [{'name': volume, 'configMap': {'name': f'factory-playbook-{PLAYBOOK}'}}],
+        }
+        expected.append(
+            {'apiVersion': 'apps/v1', 'kind': kind, 'metadata': {'name': name}, 'spec': {'template': {'spec': spec}}}
+        )
+    assert patches == expected
+
+    configmaps = by_kind(rendered, 'ConfigMap')
+    [workspace] = [name for name in configmaps if name.startswith('factory-workspace-')]
+    [playbook] = [name for name in configmaps if name.startswith(f'factory-playbook-{PLAYBOOK}-')]
+    assert set(configmaps) == {'factory-worker-job', workspace, 'factory-conf', playbook}
+    assert configmaps[workspace]['data'] == {key: (FIXTURE_CONF / key).read_text() for key in WORKSPACE_KEYS}
+    assert configmaps['factory-conf']['data'] == {key: (FIXTURE_CONF / key).read_text() for key in CONF_KEYS}
+    assert configmaps[playbook]['data'] == {path.name: path.read_text() for path in sample}
 
 
 def test_the_base_names_no_node() -> None:
