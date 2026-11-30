@@ -14,7 +14,7 @@ paths:
 
 GitLab CI (`.gitlab-ci.yml`), test → build → upload → release → deploy, every job but `version` and `deploy-k8s` one
 make target in the builder image `disco-builder` (the `default: image`, with uv, a Python 3.12, Docker, the AWS
-CLI, kubectl and kustomize, which no job here runs since `deploy-k8s` is a trigger):
+CLI, kubectl, kustomize, which no job here runs since `deploy-k8s` is a trigger, and helm):
 
 - **`test`**, on every pipeline: `make check`, which runs `uv lock --check` first (`uv sync` and `uv run` would rewrite
   a stale lock), with a `postgres:16` service, so the Postgres side runs, and fails instead of skipping without its URL
@@ -35,6 +35,10 @@ has the group's AWS keys.
 uv's version is set in three places, moved together: the builder image (`disco-builder`'s Dockerfile, then the
 `default: image` here), the `Dockerfile`'s `COPY --from=ghcr.io/astral-sh/uv:<version>`, and
 `[tool.uv] required-version` in `pyproject.toml` (a floor).
+
+helm's version is set in two places, moved together: the builder image (`disco-builder`'s `HELM_VERSION` and
+`HELM_SHA256`, then the `default: image` here) and the `Dockerfile`'s `HELM_VERSION` and `HELM_SHA256`, so that CI and
+a job render the chart with the same helm.
 
 ## The image
 
