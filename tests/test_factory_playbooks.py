@@ -64,8 +64,8 @@ from tests.factory_samples import review_result
 from tests.factory_samples import sample
 
 PLAYBOOKS = Path(__file__).resolve().parents[1] / 'playbooks'
-# D47: what x500's workspace's rules say (`shibui-factory`'s `conf/workspace.md`) and runtime's own examples, which no
-# prompt restates either, besides the factory's file's phrases (`RESTATED`)
+# D47: what x500's workspace's rules say (`shibui-factory`'s `values-x500.yaml`, its `workspace.rules`) and runtime's
+# own examples, which no prompt restates either, besides the factory's file's phrases (`RESTATED`)
 RUNTIME_RESTATED = ('submit skill', 'for runtime', '-vv', 'uv run', 'pipefail', 'PIPESTATUS', 'pgrep', 'pkill')
 SRC = Path(__file__).resolve().parents[1] / 'src'
 SHA = 'a' * 40

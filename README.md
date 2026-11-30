@@ -17,13 +17,13 @@ own; the Linear adapter. Each milestone's state, and what is planned: [docs/DESI
 
 ```bash
 make init               # uv sync: runtime deps + dev tooling
-make check              # what CI runs: lock, lint, format, mypy, tests (kubectl on PATH)
+make check              # what CI runs: lock, lint, format, mypy, tests (helm on PATH)
 make build              # the factory's image, shibui-runtime
 ```
 
 ## Usage
 
-The factory runs on x500's microk8s cluster, where CI deploys every merge to master (`k8s/`,
+The factory runs on x500's microk8s cluster, where CI deploys every merge to master (the chart `charts/factory/`,
 [docs/RUNTIME.md](docs/RUNTIME.md), "The factory on x500"). `srt` reaches its API on the tailnet (`FACTORY_API_URL`,
 [docs/RUNTIME.md](docs/RUNTIME.md), "Operating") with the token in `docker/.env`, the file of the broker's and
 Postgres's passwords and the API's token: [docs/RUNTIME.md](docs/RUNTIME.md) has the command that makes it.

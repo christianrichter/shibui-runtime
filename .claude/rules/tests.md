@@ -14,8 +14,7 @@ paths:
   (every built-in playbook's rendered case), `factory_linear.py` and `factory_linear_server.py` (a fake Linear, the service
   served), `factory_pg.py` (the record suites' Postgres), `factory_starter.py` (the starter's stub kubectl and
   harness), `fixtures/factory/`.
-- `test_factory_k8s.py` renders `k8s/base` through its overlay `fixtures/factory/k8s-overlay/` (k8s D33's list)
-  with `kubectl kustomize`, so the suite needs `kubectl` on PATH.
+- `test_factory_k8s.py` renders the chart `charts/factory/` with `helm template`, so the suite needs `helm` on PATH.
 - The Postgres side by hand, against x500's Postgres: `kubectl --context microk8s -n factory port-forward svc/postgres
   5433:5432`, then, with the URL built from `docker/.env` by the shell (store I2):
   `(. docker/.env; FACTORY_TEST_DATABASE_URL=postgresql://factory:$FACTORY_POSTGRES_PASSWORD@127.0.0.1:5433/factory_test uv run pytest …)`.

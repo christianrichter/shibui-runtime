@@ -140,18 +140,17 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
     format `examples/values.yaml` documents, and its own playbooks, `playbooks/` ([playbooks](playbooks.md) R1; GAM-366,
     Christian, Nov 25 2026). `repos.py`'s `CONF_DIR` is `/opt/factory/conf/`, or `FACTORY_CONF_DIR` when set, which the
     tests set, and which `srt replay` also reads on the host for the workspace's playbooks ([clients](clients.md) R12):
-    the image, `k8s/` and the env files don't set it. The package ships no `repos.toml`, `docker/` holds no catalog,
-    and the image holds no workspace (R23): a deployment's workspace is its own files, served as the ConfigMaps
-    runtime's base mounts ([k8s](k8s.md) D33, D34); x500's are `shibui-factory`'s, under its `conf/` (Christian, Nov 25
-    2026).
-  - On x500 the files arrive through ConfigMaps ([k8s](k8s.md) D33, [k8s](k8s.md) D34): `repos.toml` in the API, the
-    orchestrator and the Linear adapter, and `repos.toml`, `mcp-servers.json` and `workspace.md` in every worker,
-    mounted file by file at their paths under `/opt/factory/conf/`; each playbook the overlay mounts, as a directory
-    below `playbooks/` in the API and the orchestrator. The chart mounts the same files from its ConfigMap
-    `factory-conf`, which it renders from the values' `workspace`, and the playbooks `workspace.playbooks` names
-    ([k8s](k8s.md) D35). The image holds nothing beneath them, so `/opt/factory/conf/` in a pod holds only what is
-    mounted, and a workspace's playbooks in the API and the orchestrator are exactly those the overlay, or the chart,
-    mounts.
+    the image, the chart and the env files don't set it. The package ships no `repos.toml`, `docker/` holds no catalog,
+    and the image holds no workspace (R23): a deployment's workspace is its values' `workspace` and its own playbooks'
+    ConfigMaps ([k8s](k8s.md) D35); x500's are `shibui-factory`'s, `values-x500.yaml`'s `workspace` and its
+    `conf/playbooks/` (Christian, Nov 25 2026; [k8s](k8s.md) D33).
+  - On x500 the files arrive through the chart ([k8s](k8s.md) D34, [k8s](k8s.md) D35): its ConfigMap `factory-conf`,
+    rendered from `values-x500.yaml`'s `workspace`, gives `repos.toml` to the API, the orchestrator and the Linear
+    adapter, and `repos.toml`, `mcp-servers.json` and `workspace.md` to every worker, mounted file by file at their
+    paths under `/opt/factory/conf/`; each playbook `workspace.playbooks` names comes from the ConfigMap
+    `shibui-factory` applies, as a directory below `playbooks/` in the API and the orchestrator. The image holds nothing
+    beneath them, so `/opt/factory/conf/` in a pod holds only what is mounted, and a workspace's playbooks in the API
+    and the orchestrator are exactly those the chart mounts.
   - `repos.py` loads `CONF_DIR`'s `repos.toml` once, on first use (`repo_maps`), and serves `REPO_URLS`, `REPO_CONTEXT`
     and `REPO_MCP_SERVERS` from it: the API and the Linear adapter import the names, so they load the file at their
     import and a broken one fails their start; the orchestrator reaches it only through the render, which reads the map
@@ -256,7 +255,7 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   - The split (GAM-361, Christian, Nov 24 2026): `docker/workspace.md` holds what holds for every job of the factory,
     whatever the workspace, and names no workspace's repo and no person; the workspace's `workspace.md` holds the
     workspace's rules, this workspace's habits and Shibui's lines, which now live in `shibui-factory`'s
-    `conf/workspace.md`, while the factory's file stays with the factory.
+    `values-x500.yaml`, as its `workspace.rules`, while the factory's file stays with the factory.
   - A rule about one subject (a repo's workflow, SQL, content) lives in the repo that owns it, which a job reads in its
     clone or, when its repo has that one as a context repo, beside it (D30).
   - This replaces the shared rules file of shibuihq that the factory's file inlined at a commit the orchestrator pinned
