@@ -1,0 +1,57 @@
+# The values tests/test_factory_k8s.py renders the chart charts/factory/ with (docs/specs/k8s.md D35, A9): the fixture
+# workspace tests/fixtures/factory/conf/ as values (a test checks they are its files: its repos, catalog and rules, and
+# its playbook `sample`), and x500's settings, which shibui-factory's overlay of k8s/base gives today: worker2 for
+# postgres and rabbitmq (D13), the orchestrator's Linear keys, and both Ingresses as R7 has them. The image's tag is the
+# test overlay's, `unset`. Not a deployment's values.
+image:
+  repository: registry.matheplus.ninja/stock2market/runtime
+  tag: unset
+
+workspace:
+  repos:
+    alpha:
+      url: https://gitlab.com/example/alpha.git
+    beta:
+      url: https://github.com/example/beta.git
+      context: [alpha]
+      mcp_servers: [example]
+    gamma:
+      url: https://gitlab.com/example/gamma.git
+      mcp_servers: [example]
+    delta:
+      url: https://github.com/example/delta.git
+      context: [alpha, beta, gamma]
+  mcpServers:
+    example:
+      type: http
+      url: https://mcp.example.com/mcp
+  # kept as the fixture's workspace.md, with its blank last line
+  rules: |+
+    - **A fixture rule.** The tests' fixture workspace has rules of its own, which follow the factory's text.
+    - **Another fixture rule.** The worker writes them as they stand, their trailing white space cut.
+
+  playbooks: [sample]
+  playbooksChecksum: fixture-playbooks-checksum
+
+orchestrator:
+  linearKeys: GAM
+
+postgres:
+  nodeSelector:
+    kubernetes.io/hostname: worker2
+
+rabbitmq:
+  nodeSelector:
+    kubernetes.io/hostname: worker2
+
+ingress:
+  hooks:
+    enabled: true
+    className: tailscale
+    host: factory-hooks
+    annotations:
+      tailscale.com/funnel: 'true'
+  api:
+    enabled: true
+    className: tailscale
+    host: factory-api

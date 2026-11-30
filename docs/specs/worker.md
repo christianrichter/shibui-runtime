@@ -137,7 +137,7 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   read through `REPO_MCP_SERVERS`.
   - The conf directory (GAM-361, Christian, Nov 24 2026): the workspace's files, `repos.toml`, the MCP catalog
     `mcp-servers.json` (D15) and the workspace's rules `workspace.md` (D35), laid out as the factory reads them, in the
-    format `examples/conf/` documents, and its own playbooks, `playbooks/` ([playbooks](playbooks.md) R1; GAM-366,
+    format `examples/values.yaml` documents, and its own playbooks, `playbooks/` ([playbooks](playbooks.md) R1; GAM-366,
     Christian, Nov 25 2026). `repos.py`'s `CONF_DIR` is `/opt/factory/conf/`, or `FACTORY_CONF_DIR` when set, which the
     tests set, and which `srt replay` also reads on the host for the workspace's playbooks ([clients](clients.md) R12):
     the image, `k8s/` and the env files don't set it. The package ships no `repos.toml`, `docker/` holds no catalog,
@@ -147,9 +147,11 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   - On x500 the files arrive through ConfigMaps ([k8s](k8s.md) D33, [k8s](k8s.md) D34): `repos.toml` in the API, the
     orchestrator and the Linear adapter, and `repos.toml`, `mcp-servers.json` and `workspace.md` in every worker,
     mounted file by file at their paths under `/opt/factory/conf/`; each playbook the overlay mounts, as a directory
-    below `playbooks/` in the API and the orchestrator. The image holds nothing beneath them, so `/opt/factory/conf/`
-    in a pod holds only what is mounted, and a workspace's playbooks in the API and the orchestrator are exactly those
-    the overlay mounts.
+    below `playbooks/` in the API and the orchestrator. The chart mounts the same files from its ConfigMap
+    `factory-conf`, which it renders from the values' `workspace`, and the playbooks `workspace.playbooks` names
+    ([k8s](k8s.md) D35). The image holds nothing beneath them, so `/opt/factory/conf/` in a pod holds only what is
+    mounted, and a workspace's playbooks in the API and the orchestrator are exactly those the overlay, or the chart,
+    mounts.
   - `repos.py` loads `CONF_DIR`'s `repos.toml` once, on first use (`repo_maps`), and serves `REPO_URLS`, `REPO_CONTEXT`
     and `REPO_MCP_SERVERS` from it: the API and the Linear adapter import the names, so they load the file at their
     import and a broken one fails their start; the orchestrator reaches it only through the render, which reads the map
@@ -164,9 +166,10 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
     `repos.toml`, `workspace.md` (R31), or MCP catalog for a job that names servers (R14) fails the job with `setup` and
     that line as the detail, and a broken `repos.toml` fails the setup too; its configuration check (R2) doesn't read
     them. Nothing else is checked at start: a broken `repos.toml` still fails the API and the Linear adapter at import.
-  - `srt conf check <dir>` ([clients](clients.md) R2) checks a workspace's files; `shibui-factory`'s `make check` runs
-    it on x500's. runtime's tests run it on `examples/conf/`, an example workspace that documents the format, which
-    nothing in the factory reads and the image doesn't copy.
+  - `srt conf check <dir>` ([clients](clients.md) R2) checks a workspace's files, and `srt conf check --values <file>
+    <dir>` the workspace of a values file for the chart; `shibui-factory`'s `make check` runs it on x500's. runtime's
+    tests run it with `--values` on `examples/values.yaml`, an example values file that documents the format, with its
+    playbook under `examples/`, which nothing in the factory reads and the image doesn't copy.
   - The factory's tests run against a fixture workspace with made-up repos (`tests/fixtures/factory/conf/`, through
     `FACTORY_CONF_DIR`), and compute their expectations from its file.
 - **D30** Each target repo has a static list of context repos, its table's `context` key in the workspace's `repos.toml`

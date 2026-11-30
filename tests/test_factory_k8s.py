@@ -1,16 +1,19 @@
-"""The factory on k8s (docs/specs/k8s.md A1 to A8): what `kubectl kustomize` renders of k8s/base through the test's
-overlay (D33's list, its ConfigMaps from the fixture workspace, D34), checked directly; the Dockerfile and
+"""The factory on k8s (docs/specs/k8s.md A1 to A9): what `kubectl kustomize` renders of k8s/base through the test's
+overlay (D33's list, its ConfigMaps from the fixture workspace, D34), and what `helm template` renders of the chart
+charts/factory/ with the test values (D35), each shared check run on both renders, checked directly; the Dockerfile and
 .gitlab-ci.yml; k8s_secrets against a fake `kubectl`. Nothing reaches a cluster."""
 
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 import posixpath
 import re
 import subprocess
 import sys
+import tomllib
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -24,10 +27,16 @@ from shibui_runtime.factory.envfile import parse_env
 from shibui_runtime.factory.orchestrator import main as orchestrator_main
 from shibui_runtime.factory.starter import main as starter_main
 from shibui_runtime.factory.starter.k8s import load_template
+from shibui_runtime.factory.worker.command import select_mcp_servers
 
 ROOT = Path(__file__).resolve().parents[1]
 OVERLAY = ROOT / 'tests' / 'fixtures' / 'factory' / 'k8s-overlay'
 FIXTURE_CONF = ROOT / 'tests' / 'fixtures' / 'factory' / 'conf'  # the fixture workspace the overlay's ConfigMaps hold
+CHART = ROOT / 'charts' / 'factory'
+CHART_VALUES = (
+    ROOT / 'tests' / 'fixtures' / 'factory' / 'chart-values.yaml'
+)  # the fixture workspace and x500's settings
+EXAMPLE_VALUES = ROOT / 'examples' / 'values.yaml'
 NAME = 'app.kubernetes.io/name'
 PART_OF = 'app.kubernetes.io/part-of'
 RUNTIME_IMAGE = 'registry.matheplus.ninja/stock2market/runtime'
@@ -80,7 +89,7 @@ SECRETS = {
 
 
 @pytest.fixture(scope='module')
-def rendered() -> list[dict[str, Any]]:
+def kustomized() -> list[dict[str, Any]]:
     """`kubectl kustomize` of k8s/base through the test's overlay, once (A7: it renders offline); its generators read
     the fixture workspace outside the overlay's directory, which kustomize's default load restrictor refuses (D34)."""
     try:
@@ -100,6 +109,40 @@ def rendered() -> list[dict[str, Any]]:
         f"`kubectl kustomize` of k8s/base through the test's overlay exited {done.returncode}: {done.stderr}"
     )
     return [document for document in yaml.safe_load_all(done.stdout) if document is not None]
+
+
+def helm(*args: str) -> subprocess.CompletedProcess[str]:
+    """`helm` from PATH with the args; without it the test fails naming helm (A9, as A7 for kubectl)."""
+    try:
+        return subprocess.run(  # noqa: S603 (the args are the test's)
+            ['helm', *args],  # noqa: S607 (from PATH)
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+    except FileNotFoundError:
+        pytest.fail('helm is not on PATH: these tests render the chart charts/factory with `helm template` (k8s A9)')
+
+
+def helm_template(values: Path) -> list[dict[str, Any]]:
+    """`helm template -n factory` of the chart with a values file (A9, D35)."""
+    done = helm('template', 'factory', str(CHART), '-n', 'factory', '-f', str(values))
+    assert done.returncode == 0, f'`helm template` of the chart exited {done.returncode}: {done.stderr}'
+    return [document for document in yaml.safe_load_all(done.stdout) if document is not None]
+
+
+@pytest.fixture(scope='module')
+def charted() -> list[dict[str, Any]]:
+    """The chart rendered with the test values, once (A9, D35)."""
+    return helm_template(CHART_VALUES)
+
+
+@pytest.fixture(scope='module', params=['kustomized', 'charted'])
+def rendered(request: pytest.FixtureRequest) -> list[dict[str, Any]]:
+    """Each render a shared check runs on: k8s/base through the test's overlay, and the chart with the test values,
+    which give x500's settings as the overlay does (D35)."""
+    return request.getfixturevalue(request.param)
 
 
 def by_kind(rendered: list[dict[str, Any]], kind: str) -> dict[str, dict[str, Any]]:
@@ -190,8 +233,12 @@ def test_no_pod_but_the_starters_mounts_a_token(rendered: list[dict[str, Any]]) 
             assert spec['automountServiceAccountToken'] is False, name
             assert 'serviceAccountName' not in spec, name
             assert 'serviceAccount' not in spec, name
-    accounts = by_kind(rendered, 'ServiceAccount')
-    assert accounts['default']['automountServiceAccountToken'] is False
+
+
+def test_the_namespaces_default_account_mounts_no_token(kustomized: list[dict[str, Any]]) -> None:
+    """k8s A1: R2, D8, in k8s/base; the chart holds no namespace and no `default` (D35): `make -C k8s secrets` sets it
+    (A8)."""
+    assert by_kind(kustomized, 'ServiceAccount')['default']['automountServiceAccountToken'] is False
 
 
 # --- A2: R3, R1, R6, R10 ---
@@ -377,7 +424,6 @@ def test_the_worker_job_template(rendered: list[dict[str, Any]], tmp_path: Path)
     configmap = by_kind(rendered, 'ConfigMap')['factory-worker-job']
     assert list(configmap['data']) == ['worker-job.yaml']
     text = template_text(rendered)
-    assert text == (ROOT / 'k8s' / 'base' / 'worker-job.yaml').read_text()
     job = yaml.safe_load(text)
     assert (job['apiVersion'], job['kind']) == ('batch/v1', 'Job')
     assert job['metadata'] == {'labels': {NAME: WORKER, PART_OF: 'factory'}}  # the starter names it (starter R14)
@@ -415,15 +461,32 @@ def test_the_worker_job_template(rendered: list[dict[str, Any]], tmp_path: Path)
     assert load_template(str(path)) == job
 
 
+def test_the_bases_worker_job_configmap_is_its_file(kustomized: list[dict[str, Any]]) -> None:
+    """k8s A3: R4, k8s/base/worker-job.yaml as the ConfigMap's data."""
+    assert template_text(kustomized) == (ROOT / 'k8s' / 'base' / 'worker-job.yaml').read_text()
+
+
 # --- A2, A3: R3, R4, D34; A7: D33 ---
 
 
-def test_the_workspaces_files_are_mounted_at_their_paths(rendered: list[dict[str, Any]]) -> None:
-    """k8s A2, A3: R3, R4, D34; A7: D33."""
-    configmaps = by_kind(rendered, 'ConfigMap')
+def test_the_workspaces_files_are_mounted_at_their_paths(kustomized: list[dict[str, Any]]) -> None:
+    """k8s A2, A3: R3, R4, D34; A7: D33: factory-workspace's repos.toml and the overlay's playbook in the base."""
+    configmaps = by_kind(kustomized, 'ConfigMap')
     [workspace] = [name for name in configmaps if name.startswith('factory-workspace-')]
     [playbook] = [name for name in configmaps if name.startswith(f'factory-playbook-{PLAYBOOK}-')]
-    assert 'factory-conf' in configmaps
+    assert_conf_mounts(kustomized, workspace, playbook)
+
+
+def test_the_charts_workspace_files_are_mounted_at_their_paths(charted: list[dict[str, Any]]) -> None:
+    """k8s A9: D35, R3, R4: factory-conf's repos.toml and the playbook of `workspace.playbooks` in the chart."""
+    assert_conf_mounts(charted, 'factory-conf', f'factory-playbook-{PLAYBOOK}')
+
+
+def assert_conf_mounts(rendered: list[dict[str, Any]], workspace: str, playbook: str) -> None:
+    """The mounts under the conf directory (D34, D35): `workspace`'s repos.toml in api, orchestrator and linear, the
+    playbook's ConfigMap as its folder in api and orchestrator, factory-conf's three files in the workers; each
+    read-only, from a ConfigMap volume that isn't optional, and none at the directory or at playbooks/."""
+    assert 'factory-conf' in by_kind(rendered, 'ConfigMap')
 
     def files(configmap: str, keys: tuple[str, ...]) -> dict[str, tuple[str, str | None]]:
         return {f'{CONF}/{key}': (configmap, key) for key in keys}
@@ -473,8 +536,9 @@ def test_the_image_has_tini_and_kubectl_from_v1_36() -> None:
 
 
 def test_every_runtime_container_runs_the_deployed_tag(rendered: list[dict[str, Any]]) -> None:
-    """k8s A4: R5, D9, D10, D33: the four runtime workloads and the worker on the runtime image, RabbitMQ and Postgres
-    on theirs; the overlay's tag `unset` nowhere but as the four runtime workloads' image."""
+    """k8s A4: R5, D9, D10, D33; A9: D35: the four runtime workloads and the worker on the runtime image, RabbitMQ and
+    Postgres on theirs; the overlay's tag `unset`, the test values' too, nowhere but as the four runtime workloads'
+    image."""
     assert yaml.safe_dump_all(rendered).count(DEPLOYED) == len(RUNTIME)
     found = pods(rendered)
     assert set(found) == {*RUNTIME, *IMAGES, WORKER}
@@ -486,6 +550,10 @@ def test_every_runtime_container_runs_the_deployed_tag(rendered: list[dict[str, 
         else:
             assert container.get('image') == (None if name == WORKER else DEPLOYED), name
             assert container['imagePullPolicy'] == 'IfNotPresent', name
+
+
+def test_the_base_names_the_image_without_a_tag() -> None:
+    """k8s A4: R5, D33: an overlay's `images:` sets the tag."""
     base = [
         document
         for path in sorted((ROOT / 'k8s' / 'base').glob('*.yaml'))
@@ -551,11 +619,11 @@ def test_the_two_ingresses_and_nothing_published(rendered: list[dict[str, Any]])
 
 
 def test_each_pod_gets_r10s_secrets_and_no_other(rendered: list[dict[str, Any]]) -> None:
-    """k8s A6: R10, and no Secret in k8s/ (R9); docker/.env, the admin password's file, stays out of the image
-    (contracts R5a)."""
+    """k8s A6: R10, and no Secret in k8s/ or in the chart (R9, D35); docker/.env, the admin password's file, stays out
+    of the image (contracts R5a)."""
     for name, pod in pods(rendered).items():
         assert secret_refs(pod['spec']) == SECRETS[name], name
-    for path in (ROOT / 'k8s').rglob('*'):
+    for path in [*(ROOT / 'k8s').rglob('*'), *CHART.rglob('*')]:
         if path.is_file():
             text = path.read_text()
             assert not re.search(r'^\s*kind:\s*Secret\s*$', text, re.MULTILINE), path
@@ -566,7 +634,7 @@ def test_each_pod_gets_r10s_secrets_and_no_other(rendered: list[dict[str, Any]])
 # --- A7: R1, D13, D33, D34 ---
 
 
-def test_the_overlay_supplies_d33s_list_and_nothing_else(rendered: list[dict[str, Any]]) -> None:
+def test_the_overlay_supplies_d33s_list_and_nothing_else(kustomized: list[dict[str, Any]]) -> None:
     """k8s A7: R1, D13, D33, D34."""
     overlay = yaml.safe_load((OVERLAY / 'kustomization.yaml').read_text())
     assert set(overlay) == {
@@ -612,7 +680,7 @@ def test_the_overlay_supplies_d33s_list_and_nothing_else(rendered: list[dict[str
         )
     assert patches == expected
 
-    configmaps = by_kind(rendered, 'ConfigMap')
+    configmaps = by_kind(kustomized, 'ConfigMap')
     [workspace] = [name for name in configmaps if name.startswith('factory-workspace-')]
     [playbook] = [name for name in configmaps if name.startswith(f'factory-playbook-{PLAYBOOK}-')]
     assert set(configmaps) == {'factory-worker-job', workspace, 'factory-conf', playbook}
@@ -625,6 +693,164 @@ def test_the_base_names_no_node() -> None:
     """k8s A7: R1, D13."""
     for path in sorted((ROOT / 'k8s' / 'base').iterdir()):
         assert not re.search(r'^\s*nodeSelector:', path.read_text(), re.MULTILINE), path
+
+
+# --- A9: D35, the chart ---
+
+WORKSPACE_VALUES = yaml.safe_load(CHART_VALUES.read_text())['workspace']
+MINIMAL = {'image': {'repository': RUNTIME_IMAGE, 'tag': 'unset'}, 'workspace': {'repos': {'alpha': {'url': 'u'}}}}
+
+
+def write_values(tmp_path: Path, values: Mapping[str, Any]) -> Path:
+    path = tmp_path / 'values.yaml'
+    path.write_text(yaml.safe_dump(dict(values)))
+    return path
+
+
+def test_the_test_values_hold_the_fixture_workspace() -> None:
+    """k8s A9: D35: the test values' workspace is the fixture workspace's files, as the factory reads them."""
+    assert WORKSPACE_VALUES['repos'] == tomllib.loads((FIXTURE_CONF / 'repos.toml').read_text())['repos']
+    assert {'mcpServers': WORKSPACE_VALUES['mcpServers']} == json.loads((FIXTURE_CONF / 'mcp-servers.json').read_text())
+    assert WORKSPACE_VALUES['rules'] == (FIXTURE_CONF / 'workspace.md').read_text()
+    assert WORKSPACE_VALUES['playbooks'] == sorted(path.name for path in (FIXTURE_CONF / 'playbooks').iterdir())
+
+
+def test_the_rendered_workspace_reads_back_as_the_values(charted: list[dict[str, Any]], tmp_path: Path) -> None:
+    """k8s A9: D35: factory-conf's repos.toml, read by `repos.load_repos`, and its mcp-servers.json, read as
+    `select_mcp_servers` reads it, equal the values; its workspace.md is `rules`."""
+    data = by_kind(charted, 'ConfigMap')['factory-conf']['data']
+    assert set(data) == set(CONF_KEYS)
+    tables = WORKSPACE_VALUES['repos']
+    assert tomllib.loads(data['repos.toml']) == {'repos': tables}
+    assert repos.load_repos(data['repos.toml']) == (
+        {name: table['url'] for name, table in tables.items()},
+        {name: tuple(table.get('context', ())) for name, table in tables.items()},
+        {name: tuple(table.get('mcp_servers', ())) for name, table in tables.items()},
+    )
+    catalog = tmp_path / 'mcp-servers.json'
+    catalog.write_text(data['mcp-servers.json'])
+    servers = WORKSPACE_VALUES['mcpServers']
+    assert select_mcp_servers(tuple(servers), catalog) == {'mcpServers': servers}
+    assert data['workspace.md'] == WORKSPACE_VALUES['rules']
+
+
+def test_without_servers_or_rules_the_catalog_and_the_rules_are_empty(tmp_path: Path) -> None:
+    """k8s A9: D35: without `mcpServers` the catalog is `{"mcpServers": {}}`, without `rules` workspace.md is empty,
+    and without `playbooks` no playbook is mounted."""
+    rendered = helm_template(write_values(tmp_path, MINIMAL))
+    data = by_kind(rendered, 'ConfigMap')['factory-conf']['data']
+    assert json.loads(data['mcp-servers.json']) == {'mcpServers': {}}
+    assert data['workspace.md'] == ''
+    for name in ('api', 'orchestrator'):
+        spec = workloads(rendered)[name]['spec']['template']['spec']
+        assert not [volume for volume in spec['volumes'] if 'playbook' in volume['name']], name
+
+
+def test_the_charts_objects_keep_the_bases_names_selectors_and_claims(
+    kustomized: list[dict[str, Any]], charted: list[dict[str, Any]]
+) -> None:
+    """k8s A9: D35: the chart renders the base's objects, with their kinds and names, selectors, serviceNames and
+    claim templates, but the namespace, its `default` ServiceAccount and the overlay's ConfigMaps (factory-workspace,
+    the playbook's); its Services, the starter's account, Role and binding, and with x500's settings its Ingresses
+    are the base's."""
+    base = {(item['kind'], item['metadata']['name']): item for item in kustomized}
+    chart = {(item['kind'], item['metadata']['name']): item for item in charted}
+    configmaps = by_kind(kustomized, 'ConfigMap')
+    [workspace] = [name for name in configmaps if name.startswith('factory-workspace-')]
+    [playbook] = [name for name in configmaps if name.startswith(f'factory-playbook-{PLAYBOOK}-')]
+    only_base = {
+        ('Namespace', 'factory'),
+        ('ServiceAccount', 'default'),
+        ('ConfigMap', workspace),
+        ('ConfigMap', playbook),
+    }
+    assert set(base) - set(chart) == only_base
+    assert set(chart) - set(base) == set()
+    for key, item in chart.items():
+        kind = key[0]
+        if kind in ('Deployment', 'StatefulSet'):
+            for field in ('selector', 'serviceName', 'volumeClaimTemplates'):
+                assert item['spec'].get(field) == base[key]['spec'].get(field), (key, field)
+        elif kind != 'ConfigMap':
+            assert item == base[key], key
+
+
+def test_the_checksum_annotations(charted: list[dict[str, Any]]) -> None:
+    """k8s A9: D35: api, orchestrator and linear carry the checksum of the rendered repos.toml, api and orchestrator
+    the playbooks' checksum, the starter the checksum of the rendered workers' template; no other pod an annotation."""
+    configmaps = by_kind(charted, 'ConfigMap')
+
+    def sha256(text: str) -> str:
+        return hashlib.sha256(text.encode()).hexdigest()
+
+    workspace = {'checksum/repos.toml': sha256(configmaps['factory-conf']['data']['repos.toml'])}
+    playbooks = {'checksum/playbooks': WORKSPACE_VALUES['playbooksChecksum']}
+    expected = {
+        'api': workspace | playbooks,
+        'orchestrator': workspace | playbooks,
+        'linear': workspace,
+        'starter': {'checksum/worker-job.yaml': sha256(template_text(charted))},
+    }
+    for name, workload in workloads(charted).items():
+        assert workload['spec']['template']['metadata'].get('annotations', {}) == expected.get(name, {}), name
+
+
+def without(path: str) -> dict[str, Any]:
+    """MINIMAL without the value at the dotted `path`."""
+    values = json.loads(json.dumps(MINIMAL))
+    *parents, last = path.split('.')
+    parent = values
+    for key in parents:
+        parent = parent[key]
+    del parent[last]
+    return values
+
+
+def ingress(name: str, **fields: str) -> dict[str, Any]:
+    """MINIMAL with the Ingress `name` enabled and the fields given."""
+    return MINIMAL | {'ingress': {name: {'enabled': True, **fields}}}
+
+
+@pytest.mark.parametrize(
+    ('values', 'named'),
+    [
+        (without('workspace.repos'), 'workspace.repos is required'),
+        (MINIMAL | {'workspace': {'repos': {}}}, 'workspace.repos is required'),
+        (without('image.repository'), 'image.repository is required'),
+        (without('image.tag'), 'image.tag is required'),
+        (ingress('hooks', host='factory-hooks'), 'ingress.hooks.className is required'),
+        (ingress('hooks', className='tailscale'), 'ingress.hooks.host is required'),
+        (ingress('api', host='factory-api'), 'ingress.api.className is required'),
+        (ingress('api', className='tailscale'), 'ingress.api.host is required'),
+    ],
+    ids=['no-repos', 'empty-repos', 'no-repository', 'no-tag', 'hooks-class', 'hooks-host', 'api-class', 'api-host'],
+)
+def test_a_missing_value_fails_the_render_naming_it(tmp_path: Path, values: dict[str, Any], named: str) -> None:
+    """k8s A9: D35's required values: the workspace's repos, the image, an enabled Ingress's class and host."""
+    done = helm('template', 'factory', str(CHART), '-n', 'factory', '-f', str(write_values(tmp_path, values)))
+    assert done.returncode != 0
+    assert named in done.stderr, done.stderr
+
+
+def test_helm_lint_passes_with_the_test_values() -> None:
+    """k8s A9: D35."""
+    done = helm('lint', str(CHART), '-f', str(CHART_VALUES))
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+def test_the_example_values_render() -> None:
+    """k8s A9: D35: examples/values.yaml renders; without `orchestrator.linearKeys` FACTORY_LINEAR_KEYS is left out, and
+    without the Ingresses enabled there is none."""
+    rendered = helm_template(EXAMPLE_VALUES)
+    assert 'FACTORY_LINEAR_KEYS' not in k8s_env(only_container(workloads(rendered)['orchestrator']['spec']['template']))
+    assert not by_kind(rendered, 'Ingress')
+
+
+def test_without_helm_the_charts_tests_fail_naming_it(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """k8s A9, as A7 for kubectl."""
+    monkeypatch.setenv('PATH', str(tmp_path / 'nothing'))
+    with pytest.raises(pytest.fail.Exception, match='helm is not on PATH'):
+        helm('version')
 
 
 # --- A8: R9, D31, k8s_secrets with a fake kubectl ---
@@ -692,7 +918,7 @@ def save(name, value):
 
 
 control = load('control.json', {})
-cluster = load('cluster.json', {'namespace': False, 'secrets': {}})
+cluster = load('cluster.json', {'namespace': False, 'secrets': {}, 'accounts': {}})
 if args[:2] != ['--context', control.get('context', 'microk8s')]:
     print('fake kubectl: not the context: %s' % args[:2], file=sys.stderr)
     sys.exit(2)
@@ -700,7 +926,8 @@ rest = args[2:]
 namespace = None
 if rest[:2] == ['-n', 'factory']:
     namespace, rest = 'factory', rest[2:]
-fail = control.get('fail', {}).get(' '.join(rest[:2]))
+called = 'apply ' + json.loads(stdin)['kind'] if rest[:1] == ['apply'] else ' '.join(rest[:2])
+fail = control.get('fail', {}).get(called)
 if fail:
     print(fail[1], file=sys.stderr)
     sys.exit(fail[0])
@@ -719,6 +946,11 @@ elif rest == ['apply', '--server-side', '--field-manager=factory-k8s-secrets', '
         print('Error from server (NotFound): namespaces "factory" not found', file=sys.stderr)
         sys.exit(1)
     secret = json.loads(stdin)
+    if secret['kind'] == 'ServiceAccount':
+        cluster['accounts'][secret['metadata']['name']] = secret
+        save('cluster.json', cluster)
+        print('serviceaccount/%s serverside-applied' % secret['metadata']['name'])
+        sys.exit(0)
     if secret['metadata']['name'] == control.get('fail_apply'):
         decoded = [base64.b64decode(value).decode() for value in secret['data'].values()]
         for text in [*control.get('echo', []), *decoded, stdin]:
@@ -738,11 +970,11 @@ else:
 
 
 class FakeKubectl:
-    """`kubectl` on PATH, with a namespace and Secrets of its own under `state` (outside the root), recording every
-    call and its stdin; a call named in `fail` by its first two words fails with a code and a message, and so does the
-    apply of the Secret `fail_apply` names, which stores nothing and first writes every text of `echo`, each value of
-    the Secret it was given and its stdin to stdout and stderr, as they are, in base64 and JSON-escaped (with and
-    without `ensure_ascii`)."""
+    """`kubectl` on PATH, with a namespace, ServiceAccounts and Secrets of its own under `state` (outside the root),
+    recording every call and its stdin; a call named in `fail` by its first two words (an apply by `apply` and the kind
+    it was given) fails with a code and a message, and so does the apply of the Secret `fail_apply` names, which stores
+    nothing and first writes every text of `echo`, each value of the Secret it was given and its stdin to stdout and
+    stderr, as they are, in base64 and JSON-escaped (with and without `ensure_ascii`)."""
 
     def __init__(self, state: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         self.state = state
@@ -765,7 +997,7 @@ class FakeKubectl:
 
     def cluster(self) -> dict[str, Any]:
         path = self.state / 'cluster.json'
-        return json.loads(path.read_text()) if path.exists() else {'namespace': False, 'secrets': {}}
+        return json.loads(path.read_text()) if path.exists() else {'namespace': False, 'secrets': {}, 'accounts': {}}
 
     def secret(self, name: str) -> dict[str, Any]:
         return self.cluster()['secrets'][name]
@@ -856,13 +1088,23 @@ def secrets(tmp_path: Path, fake: FakeKubectl, capsys: pytest.CaptureFixture[str
 
 
 def test_the_first_run_makes_the_namespace_and_the_four_secrets(secrets: Secrets, fake: FakeKubectl) -> None:
-    """k8s A8: R9, D31, the namespace made when missing, the four Secrets applied server-side, x500's three variables in
+    """k8s A8: R9, D31, the namespace made when missing, its `default` ServiceAccount applied with only
+    automountServiceAccountToken: false (D8) before the four Secrets, applied server-side, x500's three variables in
     place of .env.docker's, factory-env exactly its three keys; each Secret labelled (R1) and without an annotation;
     then the fixed line, with the context given, naming R3's workloads."""
     code, out, err = secrets.run()
     assert code == 0, err
     calls = [call['args'][2:] for call in fake.calls()]
-    assert calls == [['get', 'namespace', 'factory'], ['create', 'namespace', 'factory'], *[APPLY] * 4]
+    assert calls == [['get', 'namespace', 'factory'], ['create', 'namespace', 'factory'], *[APPLY] * 5]
+    assert [json.loads(call['stdin'])['kind'] for call in fake.calls()[2:]] == ['ServiceAccount'] + ['Secret'] * 4
+    assert fake.cluster()['accounts'] == {
+        'default': {
+            'apiVersion': 'v1',
+            'kind': 'ServiceAccount',
+            'metadata': {'name': 'default', 'namespace': 'factory'},
+            'automountServiceAccountToken': False,
+        }
+    }
     expected = merged()
     assert list(expected) == list(DOCKER_ENV)  # in place, in .env.docker's order
     assert fake.data('factory-env-docker') == expected
@@ -882,16 +1124,17 @@ def test_the_first_run_makes_the_namespace_and_the_four_secrets(secrets: Secrets
 
 
 def test_a_second_run_keeps_the_namespace_and_applies_again(secrets: Secrets, fake: FakeKubectl) -> None:
-    """k8s A8: R9, D31: no change detected or reported; the namespace kept, the four Secrets applied again, and the same
-    fixed line."""
+    """k8s A8: R9, D31: no change detected or reported; the namespace kept, the `default` ServiceAccount and the four
+    Secrets applied again, and the same fixed line."""
     secrets.run()
-    before = fake.cluster()['secrets']
+    before = fake.cluster()
     fake.forget_calls()
     code, out, err = secrets.run()
     assert code == 0, err
-    assert [call['args'][2:] for call in fake.calls()] == [['get', 'namespace', 'factory'], *[APPLY] * 4]
+    assert [call['args'][2:] for call in fake.calls()] == [['get', 'namespace', 'factory'], *[APPLY] * 5]
+    assert json.loads(fake.calls()[1]['stdin'])['kind'] == 'ServiceAccount'
     assert out.splitlines() == [RESTART_LINE.format(context='microk8s')]
-    assert fake.cluster()['secrets'] == before
+    assert fake.cluster() == before
 
 
 def test_x500s_variables_are_appended_when_env_docker_lacks_one(secrets: Secrets, fake: FakeKubectl) -> None:
@@ -1044,14 +1287,16 @@ UNAUTHORIZED = 'error: You must be logged in to the server (Unauthorized)'
     [
         ('get namespace', '`kubectl --context microk8s get namespace factory` exited 1:', True),
         ('create namespace', '`kubectl --context microk8s create namespace factory` exited 1:', True),
-        ('apply --server-side', 'factory-env-docker: its apply exited 1', False),
+        ('apply ServiceAccount', 'the ServiceAccount default: its apply exited 1:', True),
+        ('apply Secret', 'factory-env-docker: its apply exited 1', False),
     ],
 )
 def test_a_failing_call_stops_and_names_it(
     secrets: Secrets, fake: FakeKubectl, call: str, named: str, shown: bool
 ) -> None:
-    """k8s A8: R9, a call that fails otherwise than with NotFound stops the target, naming the call, or the Secret of an
-    apply, and its exit code; kubectl's stderr only for the probe and create namespace."""
+    """k8s A8: R9, a call that fails otherwise than with NotFound stops the target, naming the call, or what an apply
+    applies, and its exit code; kubectl's stderr only for the probe, create namespace and the ServiceAccount's apply,
+    after which no Secret is applied."""
     fake.set(fail={call: [1, UNAUTHORIZED]})
     code, out, err = secrets.run()
     assert code == 1
@@ -1127,8 +1372,9 @@ def test_a_failing_apply_shows_no_value(secrets: Secrets, fake: FakeKubectl, fai
     assert err.splitlines() == ['k8s secrets: stopped:', f'{failed}: its apply exited 1']
     assert 'etcdserver' not in err
     assert 'apiVersion' not in err
-    applied = [json.loads(call['stdin'])['metadata']['name'] for call in fake.calls() if 'apply' in call['args']]
-    assert applied == list(SECRET_NAMES[: SECRET_NAMES.index(failed) + 1])
+    applied = [json.loads(call['stdin']) for call in fake.calls() if 'apply' in call['args']]
+    names = [manifest['metadata']['name'] for manifest in applied if manifest['kind'] == 'Secret']
+    assert names == list(SECRET_NAMES[: SECRET_NAMES.index(failed) + 1])
 
 
 def test_an_apply_that_does_not_end_names_its_secret(

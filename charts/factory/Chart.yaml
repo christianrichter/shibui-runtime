@@ -1,0 +1,7 @@
+# The factory's Helm chart (docs/specs/k8s.md D35): `helm upgrade --install -n <namespace>` with a values file, one
+# release per namespace. No appVersion: the image's tag is a required value (values.yaml).
+apiVersion: v2
+name: factory
+description: The software factory, runtime's control plane, its workers' Job template and its workspace
+type: application
+version: 0.1.0

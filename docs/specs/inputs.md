@@ -6,8 +6,9 @@
   [contracts](contracts.md) (`InputFile`, `ClaudeJob.inputs`, `input_key`), the render and the router's input
   ([playbooks](playbooks.md), [orchestrator](orchestrator.md)), software-change's `playbook.md`, the
   [worker](worker.md) (`worker/job.py`, `storage.py`), `srt` ([clients](clients.md)), the [Linear adapter](linear.md)
-  (`linear/`), `docker/workspace.md` and `k8s/base/api.yaml`. This spec is the one home of the inputs' rules (D13):
-  the docs of those parts point here where they would otherwise say something else, as found when it was agreed:
+  (`linear/`), `docker/workspace.md`, `k8s/base/api.yaml` and the chart's `charts/factory/templates/api.yaml`. This
+  spec is the one home of the inputs' rules (D13): the docs of those parts point here where they would otherwise say
+  something else, as found when it was agreed:
   - [api](api.md) D5, [api](api.md) D9, [api](api.md) R1's variables, [api](api.md) R4's and [api](api.md) R9's
     fields, [api](api.md) R6's and [api](api.md) R9's writes, [api](api.md) R8's messages, [api](api.md) R21's
     Deployment, and its Not in scope "S3" and its Stops;

@@ -2,9 +2,10 @@
 
 - **Milestone:** M5, Linear GAM-206.
 - **Status:** its row in [README.md](README.md) ("The specs").
-- **Code:** `k8s/` (the manifests, `k8s/base/`, and `k8s/Makefile`'s `secrets`),
-  `src/shibui_runtime/factory/k8s_secrets.py` (`make -C k8s secrets`), the `deploy` stage of `.gitlab-ci.yml` (the
-  trigger of x500's deploy, D33), `tests/test_factory_k8s.py` and its overlay `tests/fixtures/factory/k8s-overlay/`.
+- **Code:** `k8s/` (the manifests, `k8s/base/`, and `k8s/Makefile`'s `secrets`), the chart `charts/factory/` and its
+  example values `examples/values.yaml` (D35), `src/shibui_runtime/factory/k8s_secrets.py` (`make -C k8s secrets`), the
+  `deploy` stage of `.gitlab-ci.yml` (the trigger of x500's deploy, D33), `tests/test_factory_k8s.py`, its overlay
+  `tests/fixtures/factory/k8s-overlay/` and the chart's test values `tests/fixtures/factory/chart-values.yaml`.
   The parts other specs hold: the starter's k8s backend ([starter](starter.md) D8, D9, R12 to R17), the API's token
   ([api](api.md) D16, R24) and its clients' ([clients](clients.md) D14, R13; [linear](linear.md) D23, R48), Postgres's
   password ([store](store.md) D9, R23).
@@ -172,11 +173,7 @@ Christian's, Nov 10 2026, after the spec checks:
 - **D26** Nothing moves from tp2 (Christian, Nov 10 2026: "there is nothing to migrate"): x500 starts on an empty
   record, and tp2's factory doesn't run while x500's stack is deployed (D16). No drain, dump, restore or way back to
   tp2.
-- **D27** The factory's manifests are Kustomize, as gamble2sql's were, and not a Helm chart (Christian, Nov 10 2026):
-  one environment, and one value that changes per deploy, the image's tag. A chart can come when a second environment
-  does (a factory for tp2 on a Linear app of its own), or when deleting by hand the objects a commit removes (R11)
-  gets tedious; Helm then takes the existing objects over by its labels and annotations, the volumes kept. Third-party
-  parts, such as the Tailscale operator, are installed from their own Helm charts (R13).
+- **D27** Replaced by D35 (Nov 30 2026).
 
 Christian's, Nov 13 2026:
 
@@ -224,7 +221,8 @@ Christian's, Nov 26 and 27 2026:
   `stock2market/shibui-factory`, whose pipeline runtime's `deploy-k8s` starts (R5, D9), not ArgoCD or Flux;
   `K8S_CONFIG` stays the GitLab group's (R5). Why: runtime is to become open source. The overlay names runtime's
   `k8s/base` by its sibling path, runtime cloned next to `shibui-factory`, and supplies exactly this, the contract the
-  base builds against (R1; the ConfigMaps and the playbooks' mounts since D34):
+  base builds against (R1; the ConfigMaps and the playbooks' mounts since D34) until `shibui-factory` deploys the
+  chart, whose contract is its values (D35):
   - the namespace `factory`;
   - `images:` with `name: registry.matheplus.ninja/stock2market/runtime` and `newTag: unset`;
   - on the StatefulSets `postgres` and `rabbitmq`, the pod template's `nodeSelector` `kubernetes.io/hostname: worker2`
@@ -253,7 +251,55 @@ Christian's, Nov 25 and 28 2026 (GAM-380):
   and the deploy's rollout wait fails (R11); without `factory-conf` a worker's pod doesn't start, and its Job runs into
   its deadline (R3). The image holds no workspace ([worker](worker.md) R23), so `/opt/factory/conf/` in a pod holds
   only what is mounted, and a workspace's playbooks in `api` and `orchestrator` are exactly those the overlay mounts
-  ([playbooks](playbooks.md) R1).
+  ([playbooks](playbooks.md) R1). The chart mounts the same files at the same paths, all from its `factory-conf`, and
+  restarts the three by a checksum instead of a hash suffix (D35).
+
+Christian's, Nov 30 2026 (GAM-382):
+
+- **D35** A Helm chart in runtime, `charts/factory/`, replaces D27's Kustomize as the form a deployment installs:
+  `helm upgrade --install -n <namespace>` with a values file, and nothing else. Why: runtime is to become open source,
+  and a chart is the form another deployment can install. Third-party parts, such as the Tailscale operator, are
+  installed from their own charts (R13).
+  - The values, each commented in `charts/factory/values.yaml`, and `examples/values.yaml` a deployment's example:
+    the image (`image.repository`, `image.tag`, both required), the workspace (`workspace`), `awsRegion` (the
+    `AWS_REGION` of `api` and of the workers, default `eu-central-1`), the Secrets' names (`secrets`, their keys fixed,
+    R10), the Ingresses (`ingress.hooks`, `ingress.api`, R7), `postgres`'s and `rabbitmq`'s `nodeSelector` (D13), each
+    workload's and the workers' `resources` (R6's by default), `orchestrator.linearKeys` (its `FACTORY_LINEAR_KEYS`,
+    left out when empty, so the code's default applies) and `starter.maxContainers` (`FACTORY_STARTER_MAX_CONTAINERS`,
+    default 4, D17). What R2 to R6 fix besides is no value. The render fails with a message naming the value without
+    `workspace.repos` (or with it empty), `image.repository` or `image.tag`, and for an enabled Ingress without its
+    `className` or `host`.
+  - The workspace's three files are YAML values: `workspace.repos` is rendered into `repos.toml` as its `repos` table
+    (Helm's `toToml`, which orders the repos by name), `workspace.mcpServers` into `mcp-servers.json` as its
+    `mcpServers` object, `{}` when absent, and `workspace.rules` into `workspace.md`, empty when absent (the worker
+    fails a job only when the file is missing, [worker](worker.md) R31). They are the chart's ConfigMap `factory-conf`,
+    under that fixed name. `srt conf check --values` checks them as the chart renders them ([clients](clients.md) R2).
+  - The playbooks aren't values: a deployment makes one ConfigMap per playbook from its folder, outside the chart,
+    `factory-playbook-<name>`, one key per file, and names them in `workspace.playbooks`; the chart mounts each one
+    read-only as the directory `/opt/factory/conf/playbooks/<name>/` in the container of `api` and of `orchestrator`
+    ([playbooks](playbooks.md) R1). No ConfigMap volume is `optional` (D34's reasons): a missing playbook's ConfigMap
+    keeps both from starting, and the release's rollout fails.
+  - A workspace change restarts what reads it by checksum annotations on the pod templates, so the chart's ConfigMaps
+    keep fixed names: `api`, `orchestrator` and `linear` carry `checksum/repos.toml`, of the rendered `repos.toml`; the
+    starter `checksum/worker-job.yaml`, of the rendered workers' template, which it reads once, at its start
+    ([starter](starter.md) R12); `api` and `orchestrator` also `checksum/playbooks`, the value
+    `workspace.playbooksChecksum`, a checksum of the playbooks' files that the deployment passes, since Helm doesn't see
+    their ConfigMaps. The workers need none: every job's pod is new.
+  - Every object keeps the name, R1's labels, the selector (only `app.kubernetes.io/name`) and, for the StatefulSets,
+    the `serviceName` and the `volumeClaimTemplates` that `k8s/base` renders: Kubernetes lets neither a selector nor a
+    StatefulSet's claim templates change, and a later switch takes x500's running objects over in place, their volumes
+    kept. Names aren't prefixed with the release's, so one release goes into one namespace. The chart's templates set
+    R1's two labels and no other; Helm adds `app.kubernetes.io/managed-by: Helm` and its `meta.helm.sh/*` annotations
+    when it installs, never into a selector.
+  - The chart holds neither the namespace nor its `default` ServiceAccount: Helm 3 refuses to install an object that
+    exists without its release's labels and annotations, k8s makes `default` with every namespace, and `helm
+    uninstall` would delete the namespace with Postgres's and RabbitMQ's volumes. A release goes into the namespace
+    given to the install, which its objects and the starter's RoleBinding's subject name; `make -C k8s secrets` makes
+    `factory` when it is missing and sets its `default` ServiceAccount on every run (R9), so D8 holds.
+  - `k8s/base` stays, unchanged, with its kustomization, until `shibui-factory` deploys the chart: x500's deploy still
+    builds `shibui-factory`'s overlay over runtime master's `k8s/base` (D33), and fails without it. Until then D33's
+    list is the base's contract, and the chart's contract is its values; the requirements hold for both, each saying
+    where the chart differs.
 
 ## Requirements
 
@@ -265,7 +311,10 @@ Christian's, Nov 25 and 28 2026 (GAM-380):
   label `app.kubernetes.io/name`: on the objects of a workload (R3) and on what only it uses (its Services, ConfigMap,
   ServiceAccount, Role and binding, and the Ingress whose backend it is), the workload's name (`factory-worker` for R4's
   Jobs); on the namespace and its `default` ServiceAccount, `factory`. The ConfigMaps an overlay supplies (D33) are
-  asked no labels.
+  asked no labels. The chart `charts/factory/` (D35) renders the base's objects but the namespace and its `default`
+  ServiceAccount, with these two labels on every object, pod template and claim template, and no other; its
+  `factory-conf` carries `app.kubernetes.io/name: factory`. The playbooks' ConfigMaps a deployment makes for the chart
+  are asked no labels.
 - **R2** Every pod of the factory sets `automountServiceAccountToken: false` (but the starter's, which mounts its token,
   D8), `enableServiceLinks: false`, the seccomp profile `RuntimeDefault` (a pod runs without one unless it asks, and the
   kubelets don't set one by default) and `terminationGracePeriodSeconds: 10` (which [api](api.md) R20 is timed
@@ -294,8 +343,9 @@ Christian's, Nov 25 and 28 2026 (GAM-380):
   equals its `port`, each port is named when there are more, and each Service selects its workload's name label. No pod
   sets `hostname`, `subdomain`, `hostNetwork` or `hostPort`. The base mounts into `api` and `linear` only
   `factory-workspace`'s `repos.toml` (D34), and into `orchestrator` that file beside its `.env.docker` (R10); an overlay
-  may add its playbooks to `api` and `orchestrator` (D33). No pod mounts a directory at `/opt/factory/conf/` or
-  `/opt/factory/conf/playbooks/` (D34). The checks are
+  may add its playbooks to `api` and `orchestrator` (D33). The chart mounts `factory-conf`'s `repos.toml` in its place,
+  and the playbooks `workspace.playbooks` names into `api` and `orchestrator` (D35). No pod mounts a directory at
+  `/opt/factory/conf/` or `/opt/factory/conf/playbooks/` (D34). The checks are
   readiness probes; nothing has a liveness or startup probe. A worker's pod reaches every pod and Service (D1, R17). k8s
   adds the `KUBERNETES_*` variables to every container, which `enableServiceLinks: false` doesn't remove (the starter's
   kubectl uses them). RabbitMQ's node is `rabbit@rabbitmq-0`, the StatefulSet's pod's name. There is no start order: a
@@ -305,27 +355,30 @@ Christian's, Nov 25 and 28 2026 (GAM-380):
   (D11). A worker's Job has an `activeDeadlineSeconds` 5 minutes after the starter's deadline, which holds while the
   starter is down ([starter](starter.md) D8). The workers take a new image with the starter's own, at a deploy (D10).
 
-- **R4** The worker's Job template, `k8s/base/worker-job.yaml`, in a ConfigMap mounted read-only into the starter's pod
-  as the directory `/opt/factory/k8s/`, with `FACTORY_K8S_JOB_TEMPLATE=/opt/factory/k8s/worker-job.yaml`, and never
-  applied as an object itself: a Job with `backoffLimit: 0` and `restartPolicy: Never` ([worker](worker.md) R22: k8s
-  never retries it); `ttlSecondsAfterFinished: 3600`, so that k8s deletes a finished Job, with its pod and its log, an
-  hour after it ended ([starter](starter.md) D5); R2's pod settings, `automountServiceAccountToken: false` among them
-  (the starter refuses a template without it, [starter](starter.md) R12); no image (the starter sets it, D10); the
-  command `tini -- python3 -m shibui_runtime.factory.worker`; `envFrom` the Secret `factory-env-docker` and nothing else
-  of R9's, plus [worker](worker.md) R24's `AMQP_URL=amqp://factory-worker:factory-worker@rabbitmq/`,
-  `FACTORY_POOL=default` and `AWS_REGION=eu-central-1`; no `DATABASE_URL`; `factory-conf`'s three files,
-  `repos.toml`, `mcp-servers.json` and `workspace.md`, each mounted read-only by `subPath` at `/opt/factory/conf/<key>`
+- **R4** The worker's Job template, `k8s/base/worker-job.yaml` (the chart renders it from its values `awsRegion`,
+  `worker.resources` and `secrets.envDocker`, in place of the region, the resources and the Secret's name below, D35),
+  in the ConfigMap `factory-worker-job` mounted read-only into the starter's pod as the directory `/opt/factory/k8s/`,
+  with `FACTORY_K8S_JOB_TEMPLATE=/opt/factory/k8s/worker-job.yaml`, and never applied as an object itself: a Job with
+  `backoffLimit: 0` and `restartPolicy: Never` ([worker](worker.md) R22: k8s never retries it);
+  `ttlSecondsAfterFinished: 3600`, so that k8s deletes a finished Job, with its pod and its log, an hour after it ended
+  ([starter](starter.md) D5); R2's pod settings, `automountServiceAccountToken: false` among them (the starter refuses
+  a template without it, [starter](starter.md) R12); no image (the starter sets it, D10); the command `tini -- python3
+  -m shibui_runtime.factory.worker`; `envFrom` the Secret `factory-env-docker` and nothing else of R9's, plus
+  [worker](worker.md) R24's `AMQP_URL=amqp://factory-worker:factory-worker@rabbitmq/`, `FACTORY_POOL=default` and
+  `AWS_REGION=eu-central-1`; no `DATABASE_URL`; `factory-conf`'s three files, `repos.toml`, `mcp-servers.json` and
+  `workspace.md`, each mounted read-only by `subPath` at `/opt/factory/conf/<key>`
   from one `configMap` volume of `factory-conf`, and no other volume (D34); the capability `NET_RAW` dropped
   ([worker](worker.md) D25: pods on a node share a bridge too); D7's memory and R6's CPU, and no `ephemeral-storage`
   (R6); a topology spread over the nodes (`maxSkew: 1`, `whenUnsatisfiable: ScheduleAnyway`); R1's labels,
   `app.kubernetes.io/name: factory-worker` and `app.kubernetes.io/part-of: factory`, on the Job and its pod.
 - **R5** Every container of the runtime image runs `registry.matheplus.ninja/stock2market/runtime:<commit hash>` (D9),
   with `imagePullPolicy: IfNotPresent`; the base names the image without a tag, and an overlay's `images:` sets it
-  (R1, D33). The tag is the one CI's `upload` pushes, the Makefile's `COMMIT_HASH` (`git describe --match=NeVeRmAtCh
-  --always --abbrev=8`, the commit's first 8 or more hex digits: more when 8 are ambiguous among the objects of the
-  clone that makes it). RabbitMQ and Postgres run `rabbitmq:4-management` and `postgres:16`. The image installs `tini`
-  (D18), and its kubectl comes from the Kubernetes apt repository of v1.36, the cluster's minor version (kubectl
-  supports one minor version of skew). CI (D9):
+  (R1, D33); the chart runs `<image.repository>:<image.tag>`, both required values (D35). The tag is the one CI's
+  `upload` pushes, the Makefile's `COMMIT_HASH` (`git describe --match=NeVeRmAtCh --always --abbrev=8`, the commit's
+  first 8 or more hex digits: more when 8 are ambiguous among the objects of the clone that makes it). RabbitMQ and
+  Postgres run `rabbitmq:4-management` and `postgres:16`. The image installs `tini` (D18), and its kubectl comes from
+  the Kubernetes apt repository of v1.36, the cluster's minor version (kubectl supports one minor version of skew). CI
+  (D9):
   - the stages `test`, `build`, `upload`, `release`, `deploy`, as gamble's and gamble2sql's;
   - `upload` runs on master's pipelines only; `build` still runs on every branch;
   - the job `deploy-k8s`, the only one of the stage `deploy`, so it runs after `upload`, only on master (`rules:` on the
@@ -364,14 +417,21 @@ Christian's, Nov 25 and 28 2026 (GAM-380):
   The operator's proxy passes `/hooks/linear` and every path below it to the adapter whole, and answers every other
   path itself with a plain-text 404 (O1): so a 401 from the hook's name is the adapter's. Each backend's port is a
   port of its Service.
+
+  The chart renders each Ingress only when its value enables it, `ingress.hooks` or `ingress.api` (both off by
+  default), in these shapes, with the value's class (`className`), annotations and host (`tls.hosts`) in place of the
+  constants above; an enabled one without its class or its host fails the render, naming the value. With x500's
+  settings (the class `tailscale`, the hosts `factory-hooks` and `factory-api`, the Funnel annotation on
+  `factory-hooks`) both are the ones above (D35).
 - **R8** No Service of the factory is a NodePort or a LoadBalancer, and the factory has no other Ingress: it answers
   nothing on the LAN, and on the tailnet only through R7.
 
 ### The Secrets
 
 - **R9** `make -C k8s secrets env=x500` reads its files at the checkout's root (the directory above `k8s/`), and creates
-  the namespace `factory` when it is missing, then creates or replaces in it, with the context `K8S_CONTEXT` (default
-  `microk8s`):
+  the namespace `factory` when it is missing, then, on every run, applies in it the ServiceAccount `default` holding
+  only `automountServiceAccountToken: false` (D8; the chart holds none, D35), then creates or replaces in it, with the
+  context `K8S_CONTEXT` (default `microk8s`):
   - `factory-env-docker`, from `.env.docker` with `.env.x500`'s variables in place of its own, or appended when it lacks
     one (D14, D15), a key per variable, for the workers' `envFrom`, and three of its keys for `api` ([inputs](inputs.md)
     R2). `.env.x500` (ignored by git's `.env*`, mode 600) holds exactly `FACTORY_S3_BUCKET`, `AWS_ACCESS_KEY_ID` and
@@ -421,9 +481,13 @@ Christian's, Nov 25 and 28 2026 (GAM-380):
   only a call that neither sends nor reads a Secret shows its message. The first call, after the files' check, is a
   probe, `kubectl --context <K8S_CONTEXT> get namespace factory`: on NotFound the namespace is created; on any other
   failure the target prints the call, its exit code and its stderr in full, only its trailing newlines dropped, and
-  makes no other call. A failed `create namespace` prints the same. A failed apply prints only the Secret's name and its
-  exit code, or that it did not end within its timeout, and nothing of `kubectl`'s output, and the target stops. Without
-  `kubectl` on `PATH` it stops, naming it.
+  makes no other call. A failed `create namespace` prints the same. Then, before the Secrets, the `default`
+  ServiceAccount is applied with `kubectl apply --server-side` and the target's field manager, which also creates it
+  when k8s's controller hasn't yet; that call neither sends nor reads a Secret either, so its failure prints `the
+  ServiceAccount default: its apply exited <code>` and its stderr in full, and the target stops; the run's output
+  lines don't change. A failed apply of a Secret prints only the Secret's name and its exit code, or that it did not
+  end within its timeout, and nothing of `kubectl`'s output, and the target stops. Without `kubectl` on `PATH` it
+  stops, naming it.
 - **R10** Which pod gets which Secret, and nothing else of them:
 
   | Pod | Secrets |
@@ -454,7 +518,9 @@ Christian's, Nov 25 and 28 2026 (GAM-380):
   StatefulSet: one that doesn't finish fails the deploy. A field the manifests set and that was changed by hand
   (`kubectl set env`, `kubectl edit`) goes back to the manifest's at the next deploy; a field they don't set, such as
   an environment variable added by hand, stays until it is removed by hand (`kubectl set env … NAME-`). It prunes
-  nothing: an object a later commit removes is deleted by hand, as the MR that removes it says. A commit whose image
+  nothing: an object a later commit removes is deleted by hand, as the MR that removes it says. A `helm upgrade` of the
+  chart (D35) removes what a commit drops from it, but x500 deploys through `k8s/base` until `shibui-factory` deploys
+  the chart, and that deploy still prunes nothing. A commit whose image
   the weekly cleanup removed is built and pushed again by retrying its pipeline's `build` and `upload` jobs. A deploy
   whose new API never becomes ready leaves the old one serving and fails at the rollout wait (D28); the fix is deployed
   as usual, and nothing is deleted by hand. k8s replaces a singleton crashing at its start by itself once a deploy
@@ -584,7 +650,13 @@ workspace `tests/fixtures/factory/conf/`, its `repos.toml`, `mcp-servers.json`, 
 `sample`, whose ConfigMap it mounts into `api` and `orchestrator` as `shibui-factory`'s overlay mounts its playbooks
 (D34); the three carry R1's labels, `app.kubernetes.io/name: factory`, so that R1's check covers every rendered object.
 Those files lie outside the overlay's directory, which kustomize's default load restrictor refuses, so the test renders
-with `--load-restrictor LoadRestrictionsNone`.
+with `--load-restrictor LoadRestrictionsNone`. It also renders the chart (D35), `helm template -n factory` of
+`charts/factory/` with `tests/fixtures/factory/chart-values.yaml`, which holds the fixture workspace as values (its
+repos, catalog and rules, and `playbooks: [sample]`) and x500's settings (worker2 for `postgres` and `rabbitmq`, the
+orchestrator's Linear keys, both Ingresses as R7 has them), and runs every check the two renders share on both: R1,
+R2, R3, R4, R6, R7, R8, R10 and the mounts of the workspace's files. The base's own (its overlay, its files,
+`factory-workspace`, the `default` ServiceAccount) stay the kustomize render's. Without `helm` on `PATH` the chart's
+tests fail, naming it, as A7's do without `kubectl`.
 
 - **A1** `tests/test_factory_k8s.py`: R2 and D8, offline.
 - **A2** `tests/test_factory_k8s.py`: R1, R3, R4, R6, R9, R10, D13, D17 to D19, D23, D24, D28, D29, D34, contracts R5a,
@@ -595,6 +667,11 @@ with `--load-restrictor LoadRestrictionsNone`.
 - **A6** `tests/test_factory_k8s.py`: R9, R10 and [contracts](contracts.md) R5a, offline.
 - **A7** `tests/test_factory_k8s.py`: R1, D13, D33 and D34, offline.
 - **A8** `tests/test_factory_k8s.py`: R9, D15 and D31, offline.
+- **A9** `tests/test_factory_k8s.py`: D35: the test values are the fixture workspace's files; the rendered `repos.toml`
+  and `mcp-servers.json`, read back by `repos.load_repos` and as `select_mcp_servers` reads them, equal the values; the
+  defaults without `mcpServers`, `rules` and `playbooks`; the objects' kinds and names, selectors, `serviceName`s and
+  claim templates are the kustomize render's, its differences named; `factory-conf`'s mounts and the checksum
+  annotations; the required values; `helm lint`; `examples/values.yaml`'s render; offline.
 
 Integration runs on x500, by Christian and a session:
 

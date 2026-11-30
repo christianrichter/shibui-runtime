@@ -1,0 +1,59 @@
+# The factory's only ways in (k8s R7, R8, D35), each when its value enables it, with its class, host and annotations:
+# /hooks/linear to the Linear adapter (on x500 on the internet through the Tailscale operator's Funnel), and the API,
+# where srt and the TUI send its token (api R24). No Service is a NodePort or a LoadBalancer, and there is no other
+# Ingress.
+{{- with .Values.ingress.hooks }}
+{{- if .enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: factory-hooks
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "factory.labels" "linear" | nindent 4 }}
+  {{- with .annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  ingressClassName: {{ required "ingress.hooks.className is required when ingress.hooks is enabled" .className | quote }}
+  tls:
+    - hosts: [{{ required "ingress.hooks.host is required when ingress.hooks is enabled" .host | quote }}]
+  rules:
+    - http:
+        paths:
+          - path: /hooks/linear
+            pathType: Prefix
+            backend:
+              service:
+                name: linear
+                port:
+                  number: 8010
+{{- end }}
+{{- end }}
+{{- with .Values.ingress.api }}
+{{- if .enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: factory-api
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "factory.labels" "api" | nindent 4 }}
+  {{- with .annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  ingressClassName: {{ required "ingress.api.className is required when ingress.api is enabled" .className | quote }}
+  tls:
+    - hosts: [{{ required "ingress.api.host is required when ingress.api is enabled" .host | quote }}]
+  defaultBackend:
+    service:
+      name: api
+      port:
+        number: 8000
+{{- end }}
+{{- end }}

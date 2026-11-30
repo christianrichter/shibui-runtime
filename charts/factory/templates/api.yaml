@@ -1,0 +1,119 @@
+# The API (k8s R3; api R21, R24): a Deployment, not a StatefulSet as the singletons are, since two of it for a moment
+# do no harm (D23); a rollout starts the new pod beside the old one and stops the old one once the new one is ready
+# (D28). Ready when its port listens, not on /health, which answers 503 while the broker or Postgres is away (D24).
+# The passwords and the token come from the Secret `secrets.env` by key, before the URLs that use them (R10); the
+# bucket and the workers' AWS credentials from `secrets.envDocker` by key, and nothing else of it (inputs R2, D3).
+# The workspace's repos.toml comes from factory-conf, mounted by subPath at the path the code reads, and each playbook
+# of `workspace.playbooks` from its ConfigMap as its folder (D35); the checksums restart it when either changes.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "factory.labels" "api" | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: api
+  template:
+    metadata:
+      labels:
+        {{- include "factory.labels" "api" | nindent 8 }}
+      annotations:
+        checksum/repos.toml: {{ include "factory.reposToml" . | sha256sum | quote }}
+        checksum/playbooks: {{ .Values.workspace.playbooksChecksum | default "" | quote }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 10
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: api
+          image: {{ include "factory.image" . | quote }}
+          imagePullPolicy: IfNotPresent
+          command: [python3, -m, shibui_runtime.factory.api]
+          env:
+            - name: FACTORY_RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.env }}
+                  key: FACTORY_RABBITMQ_PASSWORD
+            - name: FACTORY_POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.env }}
+                  key: FACTORY_POSTGRES_PASSWORD
+            - name: FACTORY_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.env }}
+                  key: FACTORY_API_TOKEN
+            - name: DATABASE_URL
+              value: postgresql://factory:$(FACTORY_POSTGRES_PASSWORD)@postgres/factory
+            - name: AMQP_URL
+              value: amqp://admin:$(FACTORY_RABBITMQ_PASSWORD)@rabbitmq/
+            - name: RABBITMQ_MANAGEMENT_URL
+              value: http://admin:$(FACTORY_RABBITMQ_PASSWORD)@rabbitmq:15672
+            - name: FACTORY_S3_BUCKET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.envDocker }}
+                  key: FACTORY_S3_BUCKET
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.envDocker }}
+                  key: AWS_ACCESS_KEY_ID
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.envDocker }}
+                  key: AWS_SECRET_ACCESS_KEY
+            - name: AWS_REGION
+              value: {{ .Values.awsRegion | quote }}
+          readinessProbe:
+            tcpSocket:
+              port: 8000
+            periodSeconds: 10
+            timeoutSeconds: 10
+            failureThreshold: 6
+          resources:
+            {{- toYaml .Values.api.resources | nindent 12 }}
+          volumeMounts:
+            - name: conf
+              mountPath: /opt/factory/conf/repos.toml
+              subPath: repos.toml
+              readOnly: true
+            {{- with .Values.workspace.playbooks }}
+            {{- include "factory.playbookMounts" . | trim | nindent 12 }}
+            {{- end }}
+      volumes:
+        - name: conf
+          configMap:
+            name: factory-conf
+        {{- with .Values.workspace.playbooks }}
+        {{- include "factory.playbookVolumes" . | trim | nindent 8 }}
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "factory.labels" "api" | nindent 4 }}
+spec:
+  selector:
+    app.kubernetes.io/name: api
+  ports:
+    - port: 8000
+      targetPort: 8000
