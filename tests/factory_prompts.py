@@ -2,8 +2,8 @@
 linear R43), for a task of a GitLab repo (the fixture workspace's alpha) or a GitHub repo (its beta), with a Linear
 issue or without one, through the package's `Story` (playbooks R19), to which software-change's stories pass its spec
 and its sample results. The `job` playbook runs its task's template unrendered and has no case. The tests of linear R43
-render these histories. blog-post's cases are `tests/blog_post_support.py`'s. And the router's prompt, the frame and
-software-change's prose with its input (playbooks A7, orchestrator R25, R31)."""
+render these histories. And the router's prompt, the frame and software-change's prose with its input (playbooks A7,
+orchestrator R25, R31)."""
 
 from __future__ import annotations
 

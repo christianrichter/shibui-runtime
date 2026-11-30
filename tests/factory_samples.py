@@ -1,5 +1,5 @@
 """Results of software-change's templates, valid against their schemas, for the tests of the playbooks and the
-orchestrator: one home, so no suite imports another's test module. blog-post's are `tests/blog_post_support.py`'s."""
+orchestrator: one home, so no suite imports another's test module."""
 
 from __future__ import annotations
 

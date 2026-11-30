@@ -32,7 +32,8 @@ the factory into a task.
   the dir of the repo it is about, even when the session started here.
 - Factory jobs load no memory and not the host's workspace rules ("What a job loads"). A rule a job in a target repo
   must follow belongs in that repo's CLAUDE.md; one for every job of the factory in `docker/workspace.md`; one for every
-  job in this workspace, also one that isn't Shibui's (shell habits, how to state claims), in `conf/workspace.md`.
+  job in this workspace, also one that isn't Shibui's (shell habits, how to state claims), in `shibui-factory`'s
+  `conf/workspace.md`.
 
 ## Working conventions
 
@@ -53,15 +54,17 @@ the factory into a task.
   the spec's number (for example "playbooks D22") instead of restating the rule, so that a later change to the spec
   can't leave the test describing the old rule. The contracts are code (`factory/contracts.py`); `make schemas`
   regenerates `docs/specs/schemas/`, and a test fails when they are stale.
-- **Jobs run the image, not this checkout.** The package, the `docker/*.json` configs and `conf/` (worker D29) reach the
-  factory worker only in a built image: CI's build of a merged commit, whose deploy to x500 `deploy-k8s` hands to
-  `shibui-factory`. Each job clones its own repo afresh, at its ref (worker R9).
-- **The repos a job can target are in one file,** `conf/repos.toml`, read through `REPO_URLS` by the worker, the API,
-  the orchestrator and the Linear adapter. `conf/` holds the workspace's files, laid out as the factory reads them
-  (`repos.toml`, the MCP catalog `mcp-servers.json`, the workspace's rules `workspace.md`, its own playbooks
-  `playbooks/` and their specs `docs/`); the image copies it to `/opt/factory/conf/`, and the tests run against the
-  fixture workspace `tests/fixtures/factory/conf/` (worker D29). Adding one: [docs/RUNTIME.md](docs/RUNTIME.md)
-  ("Adding a target repo"). Each target repo keeps a `make init` target, which the worker runs in every job's clone.
+- **Jobs run the image, not this checkout.** The package and the `docker/*.json` configs reach the factory worker only
+  in a built image: CI's build of a merged commit, whose deploy to x500 `deploy-k8s` hands to `shibui-factory`; the
+  workspace's files aren't in it: x500's come from `shibui-factory`'s ConfigMaps (worker D29, k8s D34). Each job
+  clones its own repo afresh, at its ref (worker R9).
+- **The repos a job can target are in one file,** the workspace's `repos.toml`, read through `REPO_URLS` by the
+  worker, the API, the orchestrator and the Linear adapter. A deployment's workspace (`repos.toml`, the MCP catalog
+  `mcp-servers.json`, the workspace's rules `workspace.md`, its own playbooks `playbooks/`) is its own files, in the
+  format `examples/conf/` documents, mounted at `/opt/factory/conf/` (k8s D34); x500's are `shibui-factory`'s
+  `conf/`. The tests run against the fixture workspace `tests/fixtures/factory/conf/` (worker D29). Adding one:
+  [docs/RUNTIME.md](docs/RUNTIME.md) ("Adding a target repo"). Each target repo keeps a `make init` target, which the
+  worker runs in every job's clone.
 
 ## Repository layout
 
@@ -69,11 +72,8 @@ the factory into a task.
 src/shibui_runtime/factory/  The factory (Python, src-layout, hatchling)
 tests/                       test_factory_*.py, the fakes and helpers, fixtures/factory/conf/ (the fixture workspace)
 playbooks/                   The built-in playbooks: question, job, software-change, test-flow, test-guards (playbooks.md)
-conf/                        The workspace's files (worker D29): repos.toml, mcp-servers.json (D15), workspace.md (the
-                             workspace's rules, R31, D35), playbooks/ (its own playbooks, playbooks R1) and docs/ (their
-                             specs); the image copies it to /opt/factory/conf/
-examples/                    conf/: an example workspace that documents the format (worker D29); nothing reads it, and
-                             the image doesn't copy it
+examples/conf/               An example workspace that documents the format (worker D29); nothing reads it, and the
+                             image doesn't copy it
 docker/                      claude.json (the onboarding state), settings.json (worker D16), workspace.md (the
                              factory's, above every job's repo, R31)
 k8s/                         the manifests (base/) and the Makefile of the Secrets (docs/specs/k8s.md)
@@ -104,7 +104,7 @@ make format-check           # ruff format --check src tests
 make lock-check             # uv.lock up to date with pyproject.toml
 make check                  # what the CI test job runs: lock-check init lint format-check typecheck test
 make schemas                # docs/specs/schemas/ from factory/contracts.py (a test fails when they are stale)
-uv run srt conf check conf/ # a workspace's files checked as the factory reads them (clients R2)
+uv run srt conf check examples/conf/  # a workspace's files checked as the factory reads them (clients R2)
 make build                  # the factory's image: shibui-runtime + stock2market/runtime:{latest,<commit>} (Docker)
 make docs                   # the docs site into site/ (zensical.toml; the docs group, not in make init or CI)
 make docs-serve             # the docs site's preview on localhost:8000
@@ -134,19 +134,19 @@ A job is a headless `claude -p` session in a fresh clone of its repo, at `/home/
 loads ([docs/specs/worker.md](docs/specs/worker.md) R10, R14, R15, R33, R35):
 
 - the repo's committed CLAUDE.md and, above it, the factory's workspace file `/home/factory/work/CLAUDE.md`,
-  which the worker writes for every job (R31, D21): `docker/workspace.md`, then the workspace's rules
-  `conf/workspace.md`, then a line naming the job's context repos and one naming its MCP servers, when it has them. Not
-  the host's `WORKSPACE.md` (D12). Any other `CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md` or `.claude/rules/`
-  above the repo fails the job (R10);
+  which the worker writes for every job (R31, D21): `docker/workspace.md`, then the workspace's rules,
+  `/opt/factory/conf/workspace.md`, then a line naming the job's context repos and one naming its MCP servers, when it
+  has them. Not the host's `WORKSPACE.md` (D12). Any other `CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md` or
+  `.claude/rules/` above the repo fails the job (R10);
 - no memory (`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, D5) and nothing from the host: no mounts;
 - no repo hooks (`--settings` with `disableAllHooks`, D14) and no repo `.mcp.json` (`--strict-mcp-config`); only the
-  MCP servers its tool policy names, from `conf/mcp-servers.json` (D15);
+  MCP servers its tool policy names, from the workspace's catalog `/opt/factory/conf/mcp-servers.json` (D15);
 - none of the repo's Claude Code configuration: a sparse checkout keeps only `rules/` and `CLAUDE.md` of every
   `.claude/` folder, at any depth, and leaves out a symlink named `.claude` and the root `.mcp.json` (R35, D37);
-- its repo's context repos (`conf/repos.toml`'s `context`, R33, D30), cloned at master beside the repo: the same
-  `--settings` JSON lists them as `permissions.additionalDirectories`, so the job reads them, and denies `Edit` under
-  them, and they have no push URL. Not `--add-dir`, so nothing of them loads: no CLAUDE.md, rules, skills, commands,
-  agents, settings or hooks;
+- its repo's context repos (the `context` key of its table in the workspace's `repos.toml`, R33, D30), cloned at
+  master beside the repo: the same `--settings` JSON lists them as `permissions.additionalDirectories`, so the job
+  reads them, and denies `Edit` under them, and they have no push URL. Not `--add-dir`, so nothing of them loads: no
+  CLAUDE.md, rules, skills, commands, agents, settings or hooks;
 - no plugin its image installs (D26), and the image's `docker/settings.json`: max effort unless the job sets `effort`
   (D16);
 - its prompt on stdin, and its result schema as `--json-schema` (D2).

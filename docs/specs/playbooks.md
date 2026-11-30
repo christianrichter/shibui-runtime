@@ -233,8 +233,8 @@ directory's `playbooks/` (R1), each with its own spec.
   - `task.forge` (R7) is `github` or `gitlab`, from the host of the repo's URL in the factory's `REPO_URLS`
     (`github.com`, `gitlab.com`; `forge()` in `repos.py`). An unknown repo or host raises, and never defaults to GitLab;
     a render for it is a `RenderError` naming the repo, the decision's verdict. There is no setting, no `.factory/`, no
-    task field and nothing in the contracts: a new repo needs only its table in `conf/repos.toml` ([worker](worker.md)
-    D29).
+    task field and nothing in the contracts: a new repo needs only its table in the workspace's `repos.toml`
+    ([worker](worker.md) D29).
   - implement, fix and report choose each forge's commands by `task.forge`, in the same steps.
   - The words stay: `mr_url`, `mr_title`, `mr_description`, `mr_fields`, `playbook.md`'s prose, the router's frame and
     "the MR" in the prompts. On GitHub, one sentence of implement's and fix's intro says that "the MR" is the pull
@@ -460,12 +460,12 @@ directory's `playbooks/` (R1), each with its own spec.
   front matter. One rule stood in up to six places: the prompt, the spec's decision, requirement and acceptance item,
   and the tests that pinned its sentences.
 
-- **D47** `docker/workspace.md` and `conf/workspace.md` are the only home of the rules about a job's environment, which
-  [worker](worker.md) R31 lists (Christian, Nov 15 2026, GAM-290; split into the factory's file and the workspace's
-  rules by [worker](worker.md) D35, GAM-361, Christian, Nov 24 2026). A prompt names its own files where its command
-  uses them (`local_state/factory-pr.md`, `local_state/factory-note.md`), restates none of these rules, and gives no
-  example that holds for runtime alone; runtime's CLAUDE.md says how to name each skipped test. Replaces D25: the
-  prompts restated the file and contradicted it.
+- **D47** `docker/workspace.md` and the workspace's `workspace.md` are the only home of the rules about a job's
+  environment, which [worker](worker.md) R31 lists (Christian, Nov 15 2026, GAM-290; split into the factory's file and
+  the workspace's rules by [worker](worker.md) D35, GAM-361, Christian, Nov 24 2026). A prompt names its own files
+  where its command uses them (`local_state/factory-pr.md`, `local_state/factory-note.md`), restates none of these
+  rules, and gives no example that holds for runtime alone; runtime's CLAUDE.md says how to name each skipped test.
+  Replaces D25: the prompts restated the file and contradicted it.
 
 - **D48** Replaced by D54: for software-change on Nov 23 2026, and for a workspace's playbook, by D54's GitHub commands,
   on Nov 24 2026 (GAM-350), so no playbook uses its `Draft: ` title. Its rule that stands: no prompt of a built-in
@@ -632,10 +632,10 @@ directory's `playbooks/` (R1), each with its own spec.
     ([worker](worker.md) R23); the orchestrator and the API read the directory `FACTORY_PLAYBOOKS_DIR` (default that
     path), and `srt replay` the one its `--playbooks` names (default the checkout's `playbooks/`);
   - a workspace's own playbooks, its conf directory's `playbooks/` ([worker](worker.md) D29). The orchestrator and the
-    API read the conf directory's, `/opt/factory/conf/playbooks/` in the image, and `srt replay`
-    `$FACTORY_CONF_DIR/playbooks`, else the checkout's `conf/playbooks/` ([clients](clients.md) R12). The directory
-    is optional: without it, the workspace has no playbooks of its own. A workspace doesn't override a built-in
-    playbook (R5).
+    API read the conf directory's, `/opt/factory/conf/playbooks/` in a pod, where a deployment mounts its playbooks
+    ([k8s](k8s.md) D33, D34), and `srt replay` `$FACTORY_CONF_DIR/playbooks` when that variable is set, else none
+    ([clients](clients.md) R12). The directory is optional: without it, the workspace has no playbooks of its own. A
+    workspace doesn't override a built-in playbook (R5).
 
   The playbook a task gets when it names none is the API's setting `FACTORY_DEFAULT_PLAYBOOK`, default `question`
   ([api](api.md) R4).
@@ -674,8 +674,9 @@ directory's `playbooks/` (R1), each with its own spec.
 ### Loading and checking
 
 - **R5** The orchestrator and the API load every playbook of both directories of R1 at start, and `srt replay` the
-  ones it replays, each looked up in both (one in neither is refused, the error naming both directories). A playbook
-  that fails a check stops the start, with an error naming its file and the check:
+  ones it replays, each looked up in both, or in the built-in directory alone when it has no workspace directory (one
+  in neither is refused, the error naming the directories it was looked up in). A playbook that fails a check stops
+  the start, with an error naming its file and the check:
   - a name in both directories, the error naming both folders: a workspace doesn't override a built-in playbook;
   - a front matter field that isn't one of R2 or R3, or a value of the wrong type;
   - `first`, `templates`, `per_template`, `approvals` or a `resume` list naming a template that isn't in the folder or
@@ -898,8 +899,7 @@ matter's (D46).
   which a workspace's tests add its own rules' phrases. `Story` knows no playbook: a finished job's default result comes
   from its caller (`results`). The module imports only `contracts`, `playbooks` and `store` of the package and nothing
   outside the package's runtime dependencies (no pytest), so a repo that only installs the package can import it, and no
-  module of the package imports it (`tests/test_factory_imports.py`). runtime's own suites use it too; blog-post's tests
-  use it with their helpers in `tests/blog_post_support.py`.
+  module of the package imports it (`tests/test_factory_imports.py`). runtime's own suites use it too.
 
 ## Not in scope
 
@@ -929,8 +929,7 @@ Offline, in CI:
 - **A6** `tests/test_factory_playbooks.py`: R4 and R5, offline.
 - **A7** `tests/test_factory_playbooks.py`: R8 and D42, offline.
 - **A8** `tests/test_factory_playbooks.py`: R8 and D43, offline.
-- **A9** `tests/test_factory_blog_post.py`, `tests/test_factory_playbooks.py`, `tests/test_factory_imports.py`: R19,
-  offline.
+- **A9** `tests/test_factory_playbooks.py`, `tests/test_factory_imports.py`: R19, offline.
 
 Integration runs, on the image on x500's cluster, recorded at the time with their evidence. I1 and I2 ran on Compose,
 which [k8s](k8s.md) D30 removed; their records are in !73's description:

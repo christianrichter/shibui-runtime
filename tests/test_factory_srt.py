@@ -1732,13 +1732,12 @@ async def test_replay_that_stops_after_a_change_keeps_the_errors_code(
 
 
 def test_replays_workspace_directory(tmp_path: Any) -> None:
-    """R12: FACTORY_CONF_DIR unset, empty and set."""
+    """R12: FACTORY_CONF_DIR unset and empty give no workspace directory, set its playbooks/."""
     from shibui_runtime.factory.client.replay import workspace_playbooks
 
-    checkout = tmp_path / 'checkout'
-    assert workspace_playbooks(checkout, {}) == checkout / 'conf' / 'playbooks'
-    assert workspace_playbooks(checkout, {'FACTORY_CONF_DIR': ''}) == checkout / 'conf' / 'playbooks'
-    assert workspace_playbooks(checkout, {'FACTORY_CONF_DIR': str(tmp_path / 'x')}) == tmp_path / 'x' / 'playbooks'
+    assert workspace_playbooks({}) is None
+    assert workspace_playbooks({'FACTORY_CONF_DIR': ''}) is None
+    assert workspace_playbooks({'FACTORY_CONF_DIR': str(tmp_path / 'x')}) == tmp_path / 'x' / 'playbooks'
 
 
 async def test_replay_finds_a_workspace_playbook(fake: FakeApi, router: Any, monkeypatch: pytest.MonkeyPatch) -> None:

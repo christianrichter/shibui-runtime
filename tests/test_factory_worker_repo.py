@@ -217,7 +217,7 @@ def test_a_context_entry_that_is_no_other_repo_fails(entry: str, error: str) -> 
 
 
 def test_the_image_build_clones_no_repo_and_reads_no_secret() -> None:
-    """R23, D28; that the Dockerfile names no repo URL of conf/repos.toml is tests/test_factory_conf.py's."""
+    """R23, D28."""
     dockerfile = (ROOT / 'Dockerfile').read_text()
     for text in ('git clone', 'type=secret', '/run/secrets'):
         assert text not in dockerfile, text

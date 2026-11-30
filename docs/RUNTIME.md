@@ -144,36 +144,38 @@ webhook is still enabled in Linear and that the Ingress `factory-hooks` serves `
 
 ## Adding a target repo
 
-The repos a job can target are the tables of `conf/repos.toml` ([specs/worker.md](specs/worker.md) D29 to D31), which
-the image copies to `/opt/factory/conf/`; the worker, the API, the orchestrator and the Linear adapter read
-them through `REPO_URLS`. To add one:
+The repos a job can target are the tables of the workspace's `repos.toml` ([specs/worker.md](specs/worker.md) D29 to
+D31), on x500 `shibui-factory`'s `conf/repos.toml`, mounted at `/opt/factory/conf/repos.toml` (k8s D34); the worker,
+the API, the orchestrator and the Linear adapter read them through `REPO_URLS`. To add one:
 
 1. In that repo: a `make init` target (one that installs nothing is fine; the worker runs it in every job's clone,
    worker R9); `local_state` and `.local` in its `.gitignore`; and a CLAUDE.md whose rules hold for a headless job and
    that names the checks a job runs, or says CI is the check.
-2. Here: its table in `conf/repos.toml`, its URL on github.com or gitlab.com, the hosts `FORGES` knows (a test checks
-   it, [specs/playbooks.md](specs/playbooks.md) D32), and its `context` list, the other repos its jobs read beside it; a
+2. In `shibui-factory`: its table in `conf/repos.toml`, its URL on github.com or gitlab.com, the hosts `FORGES` knows
+   (its `make check` checks it with `srt conf check`, [specs/clients.md](specs/clients.md) R2;
+   [specs/playbooks.md](specs/playbooks.md) D32), and its `context` list, the other repos its jobs read beside it; a
    public repo gets none, so a job there has no private repo to copy from (worker D30, R33). Another repo's list may
    name it too. Its `mcp_servers` list, the servers of the MCP catalog every job there gets (below; worker D31, R34), or
-   no key for none. CI deploys the merge to x500.
+   no key for none. `shibui-factory`'s deploy takes it to x500.
 3. The factory's tokens reach it: the GitHub token's repository list, or GitLab's group.
 4. In Linear: a `repo:<name>` label in team Gamble, outside any label group ("The Linear adapter's setup", step 6).
 5. In shibuihq: its row in `WORKSPACE.md`'s repo table ("Where to start a session"), from a session in shibuihq.
 
 ## The MCP catalog
 
-A job gets the MCP servers its template's tool policy names and those of its repo's `mcp_servers` list in
-`conf/repos.toml`, which the render adds to that policy, each with its allow rule `mcp__<name>`
+A job gets the MCP servers its template's tool policy names and those of its repo's `mcp_servers` list in the
+workspace's `repos.toml`, which the render adds to that policy, each with its allow rule `mcp__<name>`
 ([specs/worker.md](specs/worker.md) D31, R34; [specs/playbooks.md](specs/playbooks.md) D43). Every name comes from the
-catalog `conf/mcp-servers.json`, in the image at `/opt/factory/conf/mcp-servers.json`; a repo's own `.mcp.json`
-is ignored (worker D15). Today the catalog holds `shibui-finance`, which gamble2sql, gamble, shibuihq and
+workspace's catalog `mcp-servers.json`, at `/opt/factory/conf/mcp-servers.json` in a worker's pod; a repo's own
+`.mcp.json` is ignored (worker D15). Today the catalog holds `shibui-finance`, which gamble2sql, gamble, shibuihq and
 steve-screener get. The catalog's rules (worker D31):
 
 - Remote HTTP servers only: no local commands (`npx`, `uvx`), which would run fetched code with the job's tokens.
 - No server that needs an interactive login (such as Linear's) or acts outward (such as email).
-- Adding a server is a change here: its entry in `conf/mcp-servers.json`, then the `mcp_servers` lists of the repos
-  whose jobs get it (`tests/test_factory_conf.py` checks every name against the catalog). Jobs get it with the image of
-  that merge.
+- Adding a server is a change in `shibui-factory`: its entry in `conf/mcp-servers.json`, then the `mcp_servers` lists in
+  `conf/repos.toml` of the repos whose jobs get it, checked by its `make check` (`srt conf check` checks every name
+  against the catalog, [specs/clients.md](specs/clients.md) R2). Jobs get it once `shibui-factory` deploys, since each
+  new worker pod reads `factory-conf`'s current content (k8s D34).
 
 gamble2sql's Caddy allows 150 `tools/call` an hour and 350 a day per client IP, and every job on x500 shares its home
 IP; a job that hits the limit gets the tool's error and reports it (worker D31).
@@ -193,11 +195,11 @@ manifests are `k8s/base/` (Kustomize); x500's overlay and its deploy are the pri
   `https://factory-hooks.tail464dff.ts.net/hooks/linear`, both through the Tailscale operator (R7); nothing on the LAN
   (R8).
 - Only the starter's pod mounts a ServiceAccount token (R2, D8).
-- The workspace's files (`repos.toml`, the MCP catalog, the workspace's rules, its playbooks) come from
-  `shibui-factory`'s overlay, as the ConfigMaps of k8s D33 and D34, mounted over the image's copy below
-  `/opt/factory/conf/`: each file at its own path, and each playbook the overlay mounts as its folder. A playbook's
-  mount hides the image's whole folder of that name; an image playbook that the overlay doesn't mount under its name
-  still loads (k8s D34).
+- The workspace's files (`repos.toml`, the MCP catalog, the workspace's rules, its playbooks) are `shibui-factory`'s,
+  under its `conf/`, in the format `examples/conf/` documents, served by its overlay as the ConfigMaps of k8s D33 and
+  D34 and mounted below `/opt/factory/conf/`: each file at its own path, and each playbook the overlay mounts as its
+  folder. The image holds no workspace, so that directory holds only what is mounted, and the workspace's playbooks in
+  `api` and `orchestrator` are exactly those the overlay mounts (k8s D34).
 
 ### The Secrets
 
@@ -341,13 +343,12 @@ make build                  # docker build -t shibui-runtime ...
 
 The Claude Code version is pinned by the build argument `CLAUDE_CODE_VERSION` (the build fails if `claude --version`
 differs) and auto-update is off (`DISABLE_AUTOUPDATER=1`): a session resumes reliably only on the version that wrote it.
-The build also copies the workspace's files `conf/` (`repos.toml`, the MCP catalog `mcp-servers.json`, the
-workspace's rules `workspace.md`, its own playbooks `playbooks/` and their specs `docs/`) to `/opt/factory/conf/`, and
-the built-in playbooks (`playbooks/`) and the factory's workspace file `docker/workspace.md` to `/opt/factory/`
-(worker R23, D29). The `shibui-runtime` package
-is installed system-wide with `uv pip install --system`, its dependencies at `uv.lock`'s versions, the ones CI tested:
-the lock exported with `uv export --frozen --no-dev` and its hashes, then the package with `--no-deps`, without a uv
-cache. The build reads no secret and clones no repo, and a job's `make init` downloads its dependencies (worker D28).
+The build also copies the built-in playbooks (`playbooks/`) and the factory's workspace file `docker/workspace.md` to
+`/opt/factory/`, and no workspace's files: a deployment mounts its own ("The factory on x500") (worker R23, D29). The
+`shibui-runtime` package is installed system-wide with `uv pip install --system`, its dependencies at `uv.lock`'s
+versions, the ones CI tested: the lock exported with `uv export --frozen --no-dev` and its hashes, then the package with
+`--no-deps`, without a uv cache. The build reads no secret and clones no repo, and a job's `make init` downloads its
+dependencies (worker D28).
 
 ## CI and releases
 
@@ -380,9 +381,8 @@ docker run -it --rm --env-file .env.docker --entrypoint bash shibui-runtime   # 
 ## Installed tooling
 
 - Claude Code (native installer, ~/.local/bin/claude), the version of `CLAUDE_CODE_VERSION`, auto-update off
-- Under `/opt/factory/` the workspace's files in `conf/` (`repos.toml`, the MCP catalog `mcp-servers.json`,
-  the workspace's rules `workspace.md`, its own playbooks `playbooks/` and their specs `docs/`), the built-in playbooks
-  and the factory's workspace file `workspace.md`
+- Under `/opt/factory/` the built-in playbooks and the factory's workspace file `workspace.md`; no workspace's files
+  (`/opt/factory/conf/` holds only what a deployment mounts)
 - The shibui-runtime package (system-wide: the factory worker, the API, the orchestrator, the starter and `srt`)
 - Python 3.12+ with pip, venv, dev headers
 - uv (Astral)

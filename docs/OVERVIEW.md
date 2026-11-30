@@ -67,8 +67,8 @@ yours, but for one exception, a workspace's playbook that leaves the merge to it
 - **`job`**: a task's own job template, any fields (`srt submit --template job.json`).
 - **`software-change`**: from a spec to an MR through the review loop (below).
 - **`test-flow`** and **`test-guards`**: for the tests and the integration checks.
-- **A workspace's own playbooks**: in its conf directory's `playbooks/` (`conf/playbooks/`), each with its own spec,
-  loaded beside the built-in ones; one with a built-in playbook's name stops the start
+- **A workspace's own playbooks**: in its conf directory's `playbooks/` (`/opt/factory/conf/playbooks/` in a pod), each
+  with its own spec, loaded beside the built-in ones; one with a built-in playbook's name stops the start
   ([specs/playbooks.md](specs/playbooks.md) R1, R5).
 
 ## A software-change task
@@ -165,10 +165,10 @@ again with changed playbooks), `srt conf check <dir>` (a workspace's files check
 A task's text is a Linear issue's title and description, or the text you give `srt submit` or the TUI.
 
 - **The text is the whole task.** A job reads the task's text, the files attached to the task, its repo and its
-  context repos (`conf/repos.toml`); it reads no memory, no database and no Linear. Every fact, decision and piece of
-  data the job needs goes into the text, or into a file attached to the task: one given to `srt submit --attach` or
-  `srt reply --attach`, or one uploaded in the Linear issue's description. Every job of the task finds those files in
-  `local_state/inputs/` ([specs/inputs.md](specs/inputs.md)).
+  context repos (the workspace's `repos.toml`); it reads no memory, no database and no Linear. Every fact, decision
+  and piece of data the job needs goes into the text, or into a file attached to the task: one given to `srt submit
+  --attach` or `srt reply --attach`, or one uploaded in the Linear issue's description. Every job of the task finds
+  those files in `local_state/inputs/` ([specs/inputs.md](specs/inputs.md)).
 - **The sections** of a `software-change` task: The task, Decisions, The changes, Not in scope, The bar and Stops,
   then Agent notes at the end. Shape turns The task, Decisions, Not in scope, The bar and Stops into the spec's
   sections of the same names ([shape's prompt](../playbooks/software-change/shape.md), step 2). The spec has no
@@ -235,10 +235,10 @@ kind of work (a backfill, a QA run) is a new folder, not new code.
   new playbooks. A task's own MR changes nothing for it until the factory runs a build of that MR.
 - **Jobs start with nothing from the host:** a fresh clone, no memory, not the host's `local_state/`. The clone keeps
   only `rules/` and `CLAUDE.md` of every `.claude/` folder, and leaves out a symlink named `.claude` and the root
-  `.mcp.json` (worker D37). Beside the clone, its repo's context repos (`conf/repos.toml`), at master and read-only
-  (worker D30); any other repo isn't there. Its MCP servers are its template's and its repo's (`conf/repos.toml`; Shibui
-  Finance for the data repos, worker D31), never a repo's `.mcp.json`. What a task's text has to carry:
-  "Writing a task", above.
+  `.mcp.json` (worker D37). Beside the clone, its repo's context repos (the workspace's `repos.toml`), at master and
+  read-only (worker D30); any other repo isn't there. Its MCP servers are its template's and its repo's (the
+  workspace's `repos.toml`; Shibui Finance for the data repos, worker D31), never a repo's `.mcp.json`. What a task's
+  text has to carry: "Writing a task", above.
 - **Jobs are not sandboxed.** A job gets git's tokens (shape, plan and review don't) and `.env.docker`'s other secrets
   (worker D22), and it can read the worker's own credentials (worker D18). Its pod reaches every pod and Service of
   the cluster, besides the internet, the LAN and the tailnet, and credentials keep it from the factory: the API's

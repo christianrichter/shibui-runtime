@@ -3,12 +3,13 @@ playbooks of a checkout, to see before a change goes live whether the router wou
 
 Each stored input keeps its task part, its history, its messages and its trigger; its playbook part (the prose, the
 templates, the limits, the approvals) comes from the playbook of the same name in the given directory or the
-workspace's (`workspace_playbooks`; a name in both, or in neither, is refused, naming both), the task's `left`
-is computed again from that playbook's limits and the stint's jobs and cost (orchestrator R41), the task's first prompt
-is cut as orchestrator R31 cuts it (orchestrator D31), so a decision stored before that cut shows it too, and
-orchestrator R31's cap applies as the orchestrator applies it. The call is the orchestrator's (orchestrator R32), with a
-temporary `HOME` that holds only the checkout's `docker/claude.json`, and the OAuth token from the checkout's
-`.env.docker` (or FACTORY_ENV_FILE). It reads nothing from the store but through the API and writes nothing."""
+workspace's (`workspace_playbooks`, none without FACTORY_CONF_DIR; a name in both is refused, naming both, and one in
+neither, naming the directories looked in), the task's `left` is computed again from that playbook's limits and the
+stint's jobs and cost (orchestrator R41), the task's first prompt is cut as orchestrator R31 cuts it (orchestrator
+D31), so a decision stored before that cut shows it too, and orchestrator R31's cap applies as the orchestrator applies
+it. The call is the orchestrator's (orchestrator R32), with a temporary `HOME` that holds only the checkout's
+`docker/claude.json`, and the OAuth token from the checkout's `.env.docker` (or FACTORY_ENV_FILE). It reads nothing
+from the store but through the API and writes nothing."""
 
 from __future__ import annotations
 
@@ -81,12 +82,13 @@ def router_call(checkout: Path = CHECKOUT, env: dict[str, str] | None = None) ->
     return RouterCall(oauth_token=token, onboarding=onboarding, path=environ.get('PATH', '/usr/bin:/bin'))
 
 
-def workspace_playbooks(checkout: Path = CHECKOUT, env: Mapping[str, str] | None = None) -> Path:
-    """R12: the workspace's playbooks (playbooks R1), `$FACTORY_CONF_DIR/playbooks` when the variable is set, else the
-    checkout's `conf/playbooks/`; not the factory's conf directory, whose default `/opt/factory/conf` is the image's."""
+def workspace_playbooks(env: Mapping[str, str] | None = None) -> Path | None:
+    """R12: the workspace's playbooks (playbooks R1), `$FACTORY_CONF_DIR/playbooks` when the variable is set and not
+    empty, else None, and replay loads the built-in playbooks alone; never the factory's default conf directory,
+    `/opt/factory/conf`, which is a pod's."""
     environ = os.environ if env is None else env
     conf = environ.get('FACTORY_CONF_DIR')
-    return Path(conf) / 'playbooks' if conf else checkout / 'conf' / 'playbooks'
+    return Path(conf) / 'playbooks' if conf else None
 
 
 def _of(action: Any, output: Any) -> tuple[str | None, str | None]:
@@ -161,7 +163,7 @@ async def replay(
     ids: Sequence[str],
     *,
     playbooks_dir: Path,
-    workspace_dir: Path,
+    workspace_dir: Path | None,
     model: str | None,
     call: Call,
     out: TextIO,

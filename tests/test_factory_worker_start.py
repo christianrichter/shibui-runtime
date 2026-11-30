@@ -190,17 +190,17 @@ async def test_claude_version() -> None:
 
 def test_the_image_holds_the_playbooks_and_the_workspace_file() -> None:
     """R23, R31, D27, D29, D35; playbooks D47: the factory's file is the one home of the rules about a job's environment
-    that hold for every job of the factory, and names no person; the image copies conf/ beside it, whose rules
-    tests/test_factory_conf.py checks, with the check that this file names no repo of conf/repos.toml."""
+    that hold for every job of the factory, and names no person; the image holds no workspace, whose files a deployment
+    mounts (R23, D29)."""
     dockerfile = (ROOT / 'Dockerfile').read_text()
     assert f'COPY --chown=factory:factory playbooks {PLAYBOOKS_DIR}\n' in dockerfile
     assert f'COPY --chown=factory:factory docker/workspace.md {WORKSPACE_FILE}\n' in dockerfile
-    assert 'COPY --chown=factory:factory conf /opt/factory/conf\n' in dockerfile
-    assert 'mcp-servers.json' not in dockerfile  # the catalog is conf's (D15, D31)
+    assert not re.findall(r'.*\bconf\b.*', dockerfile)  # R23, D29: the image holds no workspace
+    assert 'mcp-servers.json' not in dockerfile  # the catalog is the workspace's (D15, D29, D31)
     allowed = (ROOT / '.dockerignore').read_text().splitlines()
     assert '!playbooks' in allowed
     assert '!docker' in allowed
-    assert '!conf' in allowed
+    assert not [line for line in allowed if line.lstrip().startswith('!') and 'conf' in line]  # R23, D29
     assert (ROOT / 'docker' / 'workspace.md').is_file()
     text = (ROOT / 'docker' / 'workspace.md').read_text()
     flat = ' '.join(text.split())

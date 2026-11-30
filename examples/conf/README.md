@@ -2,7 +2,7 @@
 
 A workspace's files, laid out as the factory reads them ([docs/specs/worker.md](../../docs/specs/worker.md) D29). The
 repos, the server and the playbook here are made up. Nothing in the factory reads this directory, and the image doesn't
-copy it; runtime's own workspace is `conf/`.
+copy it; a deployment mounts its own workspace where the factory finds it (below).
 
 ## The files
 
@@ -21,7 +21,8 @@ Any other file, a README or the playbooks' specs, is the workspace's own: the fa
 
 ## Where the factory finds it
 
-The factory reads the directory that `FACTORY_CONF_DIR` names, or else `/opt/factory/conf/`, where the image holds it.
+The factory reads the directory that `FACTORY_CONF_DIR` names, or else `/opt/factory/conf/`, where a deployment mounts
+it.
 
 ## Checking it
 
