@@ -1,8 +1,8 @@
 # The values tests/test_factory_k8s.py renders the chart charts/factory/ with (docs/specs/k8s.md D35, A9): the fixture
 # workspace tests/fixtures/factory/conf/ as values (a test checks they are its files: its repos, catalog and rules, and
-# its playbook `sample`), and x500's settings, which shibui-factory's overlay of k8s/base gives today: worker2 for
-# postgres and rabbitmq (D13), the orchestrator's Linear keys, and both Ingresses as R7 has them. The image's tag is the
-# test overlay's, `unset`. Not a deployment's values.
+# its playbook `sample`), and x500's settings, those shibui-factory's values-x500.yaml gives (D33): worker2 for postgres
+# and rabbitmq (D13), the orchestrator's Linear keys, and both Ingresses as R7 has them. The image's tag, `unset`, is
+# these values' own. Not a deployment's values.
 image:
   repository: registry.matheplus.ninja/stock2market/runtime
   tag: unset

@@ -19,8 +19,8 @@ the factory into a task.
 ## Where to start a session
 
 - Start here for the software factory: the worker, the API, the store, the orchestrator, the starter, `srt` and the
-  TUI, the contracts and specs, the image (`Dockerfile`, `docker/`), x500's manifests and Secrets (`k8s/`), and the
-  milestones still to build.
+  TUI, the contracts and specs, the image (`Dockerfile`, `docker/`), the chart (`charts/factory/`), x500's Secrets
+  (`k8s/`), and the milestones still to build.
 - A job's change lands in its target repo, so review or fix that change from a session in that repo. Why a job behaved
   as it did (its spec, the image, the command line, what it loaded) is debugged here, from its record in S3 ("Running
   the factory"). The full repo and skill table is in the workspace CLAUDE.md (`../shibuihq/WORKSPACE.md`).
@@ -33,7 +33,7 @@ the factory into a task.
 - Factory jobs load no memory and not the host's workspace rules ("What a job loads"). A rule a job in a target repo
   must follow belongs in that repo's CLAUDE.md; one for every job of the factory in `docker/workspace.md`; one for every
   job in this workspace, also one that isn't Shibui's (shell habits, how to state claims), in `shibui-factory`'s
-  `conf/workspace.md`.
+  `values-x500.yaml`, its `workspace.rules`.
 
 ## Working conventions
 
@@ -56,15 +56,15 @@ the factory into a task.
   regenerates `docs/specs/schemas/`, and a test fails when they are stale.
 - **Jobs run the image, not this checkout.** The package and the `docker/*.json` configs reach the factory worker only
   in a built image: CI's build of a merged commit, whose deploy to x500 `deploy-k8s` hands to `shibui-factory`; the
-  workspace's files aren't in it: x500's come from `shibui-factory`'s ConfigMaps (worker D29, k8s D34). Each job
-  clones its own repo afresh, at its ref (worker R9).
-- **The repos a job can target are in one file,** the workspace's `repos.toml`, read through `REPO_URLS` by the
-  worker, the API, the orchestrator and the Linear adapter. A deployment's workspace (`repos.toml`, the MCP catalog
+  workspace's files aren't in it: x500's come through the chart from `shibui-factory`'s `values-x500.yaml` and its
+  playbooks' ConfigMaps (worker D29, k8s D35). Each job clones its own repo afresh, at its ref (worker R9).
+- **The repos a job can target are in one file,** the workspace's `repos.toml`, read through `REPO_URLS` by the worker,
+  the API, the orchestrator and the Linear adapter. A deployment's workspace (`repos.toml`, the MCP catalog
   `mcp-servers.json`, the workspace's rules `workspace.md`, its own playbooks `playbooks/`) is its own, in the format
-  `examples/values.yaml` documents, mounted at `/opt/factory/conf/` (k8s D34, D35); x500's are `shibui-factory`'s
-  `conf/`. The tests run against the fixture workspace `tests/fixtures/factory/conf/` (worker D29). Adding one:
-  [docs/RUNTIME.md](docs/RUNTIME.md) ("Adding a target repo"). Each target repo keeps a `make init` target, which the
-  worker runs in every job's clone.
+  `examples/values.yaml` documents, mounted at `/opt/factory/conf/` (k8s D34, D35); x500's is `shibui-factory`'s
+  `values-x500.yaml`'s `workspace` and its `conf/playbooks/`, through the chart. The tests run against the fixture
+  workspace `tests/fixtures/factory/conf/` (worker D29). Adding one: [docs/RUNTIME.md](docs/RUNTIME.md) ("Adding a
+  target repo"). Each target repo keeps a `make init` target, which the worker runs in every job's clone.
 
 ## Repository layout
 
@@ -78,8 +78,7 @@ examples/                    values.yaml, an example values file for the chart w
 docker/                      claude.json (the onboarding state), settings.json (worker D16), workspace.md (the
                              factory's, above every job's repo, R31)
 charts/factory/              The factory's Helm chart, what a deployment installs (docs/specs/k8s.md D35)
-k8s/                         the manifests (base/), which x500 deploys until shibui-factory switches to the chart, and
-                             the Makefile of the Secrets (docs/specs/k8s.md)
+k8s/                         the Makefile of x500's Secrets (docs/specs/k8s.md R9)
 docs/                        DESIGN.md, OVERVIEW.md, specs/, RUNTIME.md ("Project Overview"); index.md, the docs
                              site's landing page
 zensical.toml, website/      The docs site (Zensical): its config, and in website/overrides/ the landing page's
@@ -116,8 +115,8 @@ make docs-serve             # the docs site's preview on localhost:8000
 On the docs site, a `<placeholder>` outside backticks in `docs/` is raw HTML: its text disappears, and `<template>`
 swallows the rest of the page. Write placeholders in backticks.
 
-The test suite needs `kubectl` and `helm` on PATH (`test_factory_k8s.py` renders the manifests with `kubectl kustomize`
-and the chart with `helm template`). The k8s targets: `.claude/rules/k8s.md`.
+The test suite needs `helm` on PATH (`test_factory_k8s.py` renders the chart with `helm template`). The k8s targets:
+`.claude/rules/k8s.md`.
 
 ## Running the factory
 

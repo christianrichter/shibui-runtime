@@ -32,7 +32,7 @@ from typing import Any
 
 from shibui_runtime.factory.envfile import parse_env
 
-ENVS = ('x500',)  # the overlays k8s/Makefile knows (R11)
+ENVS = ('x500',)  # the environments k8s/Makefile knows (R11)
 NAMESPACE = 'factory'
 FIELD_MANAGER = 'factory-k8s-secrets'
 LABELS = {'app.kubernetes.io/part-of': 'factory'}  # R1

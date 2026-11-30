@@ -145,14 +145,15 @@ webhook is still enabled in Linear and that the Ingress `factory-hooks` serves `
 ## Adding a target repo
 
 The repos a job can target are the tables of the workspace's `repos.toml` ([specs/worker.md](specs/worker.md) D29 to
-D31), on x500 `shibui-factory`'s `conf/repos.toml`, mounted at `/opt/factory/conf/repos.toml` (k8s D34); the worker,
-the API, the orchestrator and the Linear adapter read them through `REPO_URLS`. To add one:
+D31), on x500 rendered from `shibui-factory`'s `values-x500.yaml`, its `workspace.repos`, and mounted at
+`/opt/factory/conf/repos.toml` (k8s D34, D35); the worker, the API, the orchestrator and the Linear adapter read them
+through `REPO_URLS`. To add one:
 
 1. In that repo: a `make init` target (one that installs nothing is fine; the worker runs it in every job's clone,
    worker R9); `local_state` and `.local` in its `.gitignore`; and a CLAUDE.md whose rules hold for a headless job and
    that names the checks a job runs, or says CI is the check.
-2. In `shibui-factory`: its table in `conf/repos.toml`, its URL on github.com or gitlab.com, the hosts `FORGES` knows
-   (its `make check` checks it with `srt conf check`, [specs/clients.md](specs/clients.md) R2;
+2. In `shibui-factory`: its table in `values-x500.yaml`'s `workspace.repos`, its URL on github.com or gitlab.com, the
+   hosts `FORGES` knows (its `make check` checks it with `srt conf check`, [specs/clients.md](specs/clients.md) R2;
    [specs/playbooks.md](specs/playbooks.md) D32), and its `context` list, the other repos its jobs read beside it; a
    public repo gets none, so a job there has no private repo to copy from (worker D30, R33). Another repo's list may
    name it too. Its `mcp_servers` list, the servers of the MCP catalog every job there gets (below; worker D31, R34), or
@@ -172,10 +173,10 @@ steve-screener get. The catalog's rules (worker D31):
 
 - Remote HTTP servers only: no local commands (`npx`, `uvx`), which would run fetched code with the job's tokens.
 - No server that needs an interactive login (such as Linear's) or acts outward (such as email).
-- Adding a server is a change in `shibui-factory`: its entry in `conf/mcp-servers.json`, then the `mcp_servers` lists in
-  `conf/repos.toml` of the repos whose jobs get it, checked by its `make check` (`srt conf check` checks every name
-  against the catalog, [specs/clients.md](specs/clients.md) R2). Jobs get it once `shibui-factory` deploys, since each
-  new worker pod reads `factory-conf`'s current content (k8s D34).
+- Adding a server is a change in `shibui-factory`'s `values-x500.yaml`: its entry in `workspace.mcpServers`, then the
+  `mcp_servers` lists in `workspace.repos` of the repos whose jobs get it, checked by its `make check` (`srt conf check`
+  checks every name against the catalog, [specs/clients.md](specs/clients.md) R2). Jobs get it once `shibui-factory`
+  deploys, since each new worker pod reads `factory-conf`'s current content (k8s D34, D35).
 
 gamble2sql's Caddy allows 150 `tools/call` an hour and 350 a day per client IP, and every job on x500 shares its home
 IP; a job that hits the limit gets the tool's error and reports it (worker D31).
@@ -185,23 +186,25 @@ IP; a job that hits the limit gets the tool's error and reports it (worker D31).
 The factory runs on x500's microk8s cluster, in the namespace `factory`: one image, its entrypoints, its variables and
 credentials from the env files on tp2, with x500's own S3 bucket and IAM user ([specs/k8s.md](specs/k8s.md)). A
 deployment installs runtime's Helm chart, `charts/factory/`, with a values file, `helm upgrade --install -n
-<namespace>` (k8s D35; `examples/values.yaml` is an example). x500 still deploys the manifests `k8s/base/` (Kustomize)
-until `shibui-factory` switches to the chart: x500's overlay and its deploy are the private GitLab project
-`stock2market/shibui-factory`'s (k8s D33):
+<namespace>` (k8s D35; `examples/values.yaml` is an example). x500's is the release `factory` of the chart in the
+namespace `factory`, with the values file `values-x500.yaml`; those values and the deploy (`make apply env=x500`, its
+pipeline) are the private GitLab project `stock2market/shibui-factory`'s (k8s D33):
 
 - `rabbitmq` and `postgres`: StatefulSets on worker2 (D13), their data on 5 Gi claims; `api`: a Deployment;
   `orchestrator`, `linear` and `starter`: StatefulSets of one (D23). A worker is a Job the starter creates from the
-  template `k8s/base/worker-job.yaml`, at most 4 at once, spread over the nodes (R4, D17); its pod's name,
-  `factory-worker-<8 hex>-<5 characters>`, is the record's `worker` (D11).
+  chart's template `charts/factory/templates/_worker-job.tpl`, at most 4 at once, spread over the nodes (R4, D17); its
+  pod's name, `factory-worker-<8 hex>-<5 characters>`, is the record's `worker` (D11).
 - The API on the tailnet, `https://factory-api.tail464dff.ts.net`, and Linear's webhook through Funnel,
   `https://factory-hooks.tail464dff.ts.net/hooks/linear`, both through the Tailscale operator (R7); nothing on the LAN
   (R8).
 - Only the starter's pod mounts a ServiceAccount token (R2, D8).
-- The workspace's files (`repos.toml`, the MCP catalog, the workspace's rules, its playbooks) are `shibui-factory`'s,
-  under its `conf/`, in the format `examples/values.yaml` documents, served by its overlay as the ConfigMaps of k8s
-  D33 and D34 and mounted below `/opt/factory/conf/`: each file at its own path, and each playbook the overlay mounts
-  as its folder. The image holds no workspace, so that directory holds only what is mounted, and the workspace's
-  playbooks in `api` and `orchestrator` are exactly those the overlay mounts (k8s D34).
+- The workspace is `shibui-factory`'s, in the format `examples/values.yaml` documents: its files (`repos.toml`, the MCP
+  catalog, the workspace's rules) are `values-x500.yaml`'s `workspace`, which the chart renders into its ConfigMap
+  `factory-conf`, and its playbooks are the folders of its `conf/playbooks/`, one ConfigMap `factory-playbook-<name>`
+  each, which its `make apply` applies before the install and `workspace.playbooks` names (k8s D33, D35). They are
+  mounted below `/opt/factory/conf/`: each file at its own path, and each playbook as its folder. The image holds no
+  workspace, so that directory holds only what is mounted, and the workspace's playbooks in `api` and `orchestrator`
+  are exactly those the chart mounts (k8s D34).
 
 ### The Secrets
 
@@ -238,10 +241,9 @@ A new `FACTORY_API_TOKEN` needs only the last two; `srt` and the TUI read it fro
 
 ### Rebuilding x500's factory from scratch
 
-By hand, in k8s R14's order (k8s D21, D26); x500 starts on an empty record. The deploys of master's merges may have
-applied the manifests before it (k8s R14, D9): the workloads then exist, on empty volumes, and wait for the Secrets,
-and every deploy fails at its rollout wait until this is done. Until the last step's mention, nobody writes in
-Linear's agent sessions (k8s R14, D21).
+By hand, in k8s R14's order (k8s D21, D26); x500 starts on an empty record. A deploy needs the namespace, which only
+step 2 makes, so every deploy of master's merges fails until then (k8s R14, D9). Until the last step's mention, nobody
+writes in Linear's agent sessions (k8s R14, D21).
 
 1. Before:
    1. The Tailscale operator: a component of gamble-infra, installed by Christian with Helm, with the tailnet's OAuth
@@ -262,15 +264,14 @@ Linear's agent sessions (k8s R14, D21).
       ```
 
    4. `FACTORY_POSTGRES_PASSWORD` and `FACTORY_API_TOKEN` in `docker/.env` ("Environment variables", above).
-   5. The image of master's head in the registry (master's pipeline pushed it). No Secrets yet: they start the applied
-      workloads, `linear` among them.
-2. `make -C k8s secrets env=x500` ("The Secrets", above): the pods start. The restarts its last line names don't apply
-   yet: no pod has started and the volumes are empty, so the pods that waited for the Secrets start by themselves. The
-   migrations make the tables (store R4), and the adapter records its first start (linear R37). `kubectl --context
-   microk8s -n factory get pods` shows every pod ready; one that couldn't reach Postgres or the broker at its start has
-   restarted meanwhile (k8s R3).
-3. A run of `shibui-factory`'s pipeline by hand ("Deploying"), which deploys master's head and replaces no pod when the
-   last deploy was that commit; the rollout finishes.
+   5. The image of master's head in the registry (master's pipeline pushed it). No Secrets yet.
+2. `make -C k8s secrets env=x500` ("The Secrets", above): it makes the namespace `factory`, its `default`
+   ServiceAccount and the Secrets, and starts nothing. The restarts its last line names don't apply yet: no pod runs.
+3. A run of `shibui-factory`'s pipeline by hand ("Deploying"): it installs the release `factory` with master's head,
+   and the pods start on their empty volumes, `linear` among them (k8s D16). The migrations make the tables (store
+   R4), and the adapter records its first start (linear R37). The rollout finishes: `kubectl --context microk8s -n
+   factory get pods` shows every pod ready; one that couldn't reach Postgres or the broker at its start has restarted
+   meanwhile (k8s R3).
 4. `FACTORY_API_URL=https://factory-api.tail464dff.ts.net srt tasks` on tp2 answers, with no task. Then the probe of the
    hook's name from outside the tailnet: an unsigned delivery (M4's `deliver.py`) to
    `https://factory-hooks.tail464dff.ts.net/hooks/linear`, repeated until it gets 401, so that the name answers with its
@@ -291,8 +292,10 @@ Linear's agent sessions (k8s R14, D21).
 - **Going back** to an earlier commit: a run by hand that names it, but never across a migration: past one, go forward
   with a new merge (k8s D9). A commit whose image x500's weekly cleanup removed is pushed again by retrying its
   pipeline's `build` and `upload` jobs (k8s R11).
-- **What a deploy leaves** (k8s R11): delete by hand an object a commit removes, as the MR that removes it says. A
-  variable added by hand stays until it is removed by hand (`kubectl set env statefulset/<name> NAME-`).
+- **What a deploy leaves** (k8s R11): an object a commit drops from the chart is deleted by the next deploy, unless it
+  carries `helm.sh/resource-policy: keep`. A field the chart sets that was changed by hand goes back to the chart's
+  value at the next deploy; a variable added by hand stays until it is removed by hand (`kubectl set env
+  statefulset/<name> NAME-`).
 - **A singleton crashing at its start** (`orchestrator`, `linear`, `starter`): deploy the fix, and k8s replaces its pod
   by itself (k8s R11, D23). One still unready when the deploy's rollout wait fails: `kubectl --context microk8s -n
   factory delete pod linear-0` (or `orchestrator-0`, `starter-0`), so that it starts again on the current template.

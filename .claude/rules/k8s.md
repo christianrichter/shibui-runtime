@@ -1,13 +1,15 @@
 ---
 paths:
+  - "charts/**"
   - "k8s/**"
 ---
 
 # k8s
 
-The factory on x500's cluster ([docs/specs/k8s.md](../../docs/specs/k8s.md)): `k8s/base/` (the manifests,
-`worker-job.yaml` the workers' Job template) and `k8s/Makefile` (the Secrets). x500's overlay, its deploy and how a
-deploy starts: [docs/RUNTIME.md](../../docs/RUNTIME.md) ("The factory on x500", "Deploying").
+The factory on x500's cluster ([docs/specs/k8s.md](../../docs/specs/k8s.md)): the chart `charts/factory/` (the
+manifests, `templates/_worker-job.tpl` the workers' Job template) and `k8s/Makefile` (the Secrets). x500's values and
+its deploy are `shibui-factory`'s; how a deploy starts: [docs/RUNTIME.md](../../docs/RUNTIME.md) ("The factory on
+x500", "Deploying").
 
 ```bash
 make -C k8s secrets env=x500    # x500's Secrets from .env.docker, .env.x500, .env.linear, docker/.env (k8s R9)
