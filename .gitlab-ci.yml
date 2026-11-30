@@ -33,11 +33,12 @@ test:
         coverage_format: cobertura
         path: reports/coverage.xml
 
-# The factory's image; the build clones no repo and reads no secret (docs/specs/worker.md R23, D28).
+# The factory's image; the build clones no repo and reads no secret (docs/specs/worker.md R23, D28). Its RUN steps use
+# the runner host's network, which reaches Launchpad's PPA over IPv6 (docs/RUNTIME.md, "CI and releases").
 build:
   stage: build
   script:
-    - make build
+    - make build network=host
 
 # Only master's image goes to registry.matheplus.ninja, `stock2market/runtime:<commit>`, the image x500's cluster runs
 # (docs/specs/k8s.md D9, R5): a branch builds its image, to show it builds, and pushes nothing, so the registry holds

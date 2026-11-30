@@ -355,7 +355,9 @@ CI's `test` job (`make check`) runs with a `postgres:16` service, its login CI-o
 the store's and the Linear record's suites run against Postgres on every pipeline ([specs/store.md](specs/store.md)
 I2).
 
-CI's `build` job (`make build`) builds the image on x500's Docker, the group runner, on every pipeline. A branch builds
+CI's `build` job (`make build`) builds the image on x500's Docker, the group runner, on every pipeline. Its RUN steps
+use the runner host's network (`make build network=host`): the host reaches Launchpad's PPA, where the image's Ruby
+comes from (worker D39), only over IPv6, and Docker's default bridge has only IPv4 (found Nov 30 2026). A branch builds
 the image, to show it builds, and pushes nothing. A master pipeline's `upload` pushes `stock2market/runtime:<commit>`
 to registry.matheplus.ninja, so that registry holds only merged commits, the ones x500 runs, and its `deploy-k8s`
 starts `shibui-factory`'s pipeline, which deploys that tag to x500's cluster ("Deploying", [specs/k8s.md](specs/k8s.md)
