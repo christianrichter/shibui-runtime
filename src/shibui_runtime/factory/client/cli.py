@@ -9,7 +9,7 @@
     srt queues
     srt session pull <session id> <repo> [--bucket <bucket>] [--profile <profile>] [--region <region>]
     srt tui
-    srt replay <id>... [--playbooks <dir>] [--model <model>]   (and $FACTORY_CONF_DIR/playbooks, else conf/playbooks/)
+    srt replay <id>... [--playbooks <dir>] [--model <model>]   (and $FACTORY_CONF_DIR/playbooks when it is set)
     srt conf check <dir> [--playbooks <dir>]
 
 Exit codes (R4): 0 done; 1 the API or the orchestrator refused; 2 a usage error; 3 the API doesn't answer, or answers
@@ -406,15 +406,14 @@ def parser() -> argparse.ArgumentParser:
     replay_.add_argument(
         '--playbooks',
         default=str(CHECKOUT / 'playbooks'),
-        help="default: the checkout's playbooks/; a workspace's from $FACTORY_CONF_DIR/playbooks, else the checkout's "
-        'conf/playbooks/',
+        help="default: the checkout's playbooks/; a workspace's from $FACTORY_CONF_DIR/playbooks when it is set",
     )
     replay_.add_argument('--model', help=f"the router's model; default {MODEL}")
 
     conf = sub.add_parser('conf', help="a workspace's files")
     conf_sub = conf.add_subparsers(dest='conf_command', required=True)
     check = conf_sub.add_parser('check', help="check a workspace's files as the factory reads them")
-    check.add_argument('dir', help="the workspace's directory, as conf/")
+    check.add_argument('dir', help="the workspace's directory, laid out as examples/conf/")
     check.add_argument(
         '--playbooks',
         default=str(CHECKOUT / 'playbooks'),

@@ -13,7 +13,7 @@ from shibui_runtime.factory.repos import CONF_DIR
 from shibui_runtime.factory.repos import missing_workspace_file
 from shibui_runtime.factory.worker.repo import SetupError
 
-# The catalog of MCP servers a job may name, conf's file in the image (D15, D31, R23).
+# The catalog of MCP servers a job may name, the conf directory's file (D15, D29, D31).
 MCP_CATALOG = CONF_DIR / 'mcp-servers.json'
 
 

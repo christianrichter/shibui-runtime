@@ -318,8 +318,8 @@ the store's tests also on Postgres ([store](store.md) I2):
 - **A1** `tests/test_factory_api_inputs.py`, `tests/test_factory_k8s.py`: R1 to R7, [api](api.md) A1, A2 and
   [k8s](k8s.md) A6, offline.
 - **A2** `tests/test_factory_store.py`: R8 and D5, offline and on Postgres in CI.
-- **A3** `test_factory_contracts.py`, `test_factory_playbooks.py`, `test_factory_orchestrator.py`,
-  `test_factory_router.py` and `test_factory_blog_post.py` in `tests/`: R9 to R12 and orchestrator R31, offline.
+- **A3** `test_factory_contracts.py`, `test_factory_playbooks.py`, `test_factory_orchestrator.py` and
+  `test_factory_router.py` in `tests/`: R9 to R12 and orchestrator R31, offline.
 - **A4** `tests/test_factory_worker_inputs.py`: R13 to R15, offline.
 - **A5** `tests/test_factory_srt.py`: R16 and R17, offline.
 - **A6** `tests/test_factory_linear_inputs.py`: R18 to R22 and [linear](linear.md) R8, R19 and R21, offline.

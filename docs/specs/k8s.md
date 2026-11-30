@@ -251,11 +251,9 @@ Christian's, Nov 25 and 28 2026 (GAM-380):
   ConfigMap `factory-worker-job`, inside which kustomize rewrites no name, and a worker's pod is new for every job, so
   it reads the current content. Neither volume is `optional`: without `factory-workspace` the three pods don't start
   and the deploy's rollout wait fails (R11); without `factory-conf` a worker's pod doesn't start, and its Job runs into
-  its deadline (R3). runtime's `conf/` and the image's copy of it at `/opt/factory/conf/` stay until a later change
-  drops them. The base's mounts hide only the files they mount, and an overlay's playbook mount hides the image's
-  whole folder of its name; the rest of the copy stays visible. Of that rest, only the playbooks are read, so an image
-  playbook that no overlay mounts under its name still loads in `api` and `orchestrator` ([playbooks](playbooks.md)
-  R1).
+  its deadline (R3). The image holds no workspace ([worker](worker.md) R23), so `/opt/factory/conf/` in a pod holds
+  only what is mounted, and a workspace's playbooks in `api` and `orchestrator` are exactly those the overlay mounts
+  ([playbooks](playbooks.md) R1).
 
 ## Requirements
 

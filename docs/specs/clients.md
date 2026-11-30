@@ -185,7 +185,7 @@ both are HTTP and SSE clients of the API and run on the host.
     parse). Each failure is one line on stdout, `<file>: <check>`, the file's path under `<dir>`, a workspace playbook
     once per folder with the loader's first failure; a pass prints `<dir>: every check passed`. A `<dir>` or a
     `--playbooks` that isn't a directory is a usage error. It doesn't call the API (R13); runtime's tests run it on
-    `conf/` and on `examples/conf/`.
+    `examples/conf/`.
 - **R3** An `<id>` is a full ID or a unique prefix ([store](store.md) D2); a prefix that matches no task, or several,
   fails and names the matches.
 - **R4** Exit codes: 0 done (and, for a command that follows, the task `done`); 1 the API or the orchestrator refused,
@@ -230,12 +230,12 @@ both are HTTP and SSE clients of the API and run on the host.
   inputs ([api](api.md) R23). Each decision's stored input, with its playbook part (the prose, the templates, the
   limits, the approvals) taken from the playbook of the same name in `<dir>`, the built-in playbooks (default: the
   checkout's `playbooks/`, the one `srt` is installed from), or in the workspace's directory,
-  `$FACTORY_CONF_DIR/playbooks` when that variable is set, else the checkout's `conf/playbooks/`
-  ([playbooks](playbooks.md) R1; a missing one holds none; a name in both is refused, naming both folders, as
-  [playbooks](playbooks.md) R5 refuses it at start, and a name in neither names both directories), the task's `left`
-  computed again from that playbook's limits and the stored input alone, per stint ([orchestrator](orchestrator.md)
-  R41; for an input without a stint's start, the whole history and the task's `cost_usd`), its first prompt cut as
-  [orchestrator](orchestrator.md) D31 cuts it, and its newest result's
+  `$FACTORY_CONF_DIR/playbooks` when that variable is set and not empty, else none ([playbooks](playbooks.md) R1; a
+  missing one holds none; a name in both is refused, naming both folders, as [playbooks](playbooks.md) R5 refuses it at
+  start, and a name in neither names the directories looked in, the built-in one alone without a workspace directory),
+  the task's `left` computed again from that playbook's limits and the stored input alone, per stint
+  ([orchestrator](orchestrator.md) R41; for an input without a stint's start, the whole history and the task's
+  `cost_usd`), its first prompt cut as [orchestrator](orchestrator.md) D31 cuts it, and its newest result's
   `router_fields` put first, in the order of that playbook's template, as [orchestrator](orchestrator.md) D33 orders
   the live input, is shrunk by [orchestrator](orchestrator.md) R31's cap as the orchestrator shrinks it (one still
   above the cap is a failed call, not sent), rendered with the router's frame and sent in the router's call
@@ -292,7 +292,7 @@ share) that parses every write's body with the API's own request model (`api_mod
 - **A6** `tests/test_factory_srt.py`, `tests/test_factory_tui.py`: R2, R5 and D13, offline.
 - **A7** `tests/test_factory_srt.py`, `tests/test_factory_tui.py`: R13 and D14, offline.
 - **A8** `tests/test_factory_srt.py`, `tests/test_factory_tui.py`: R2, R6 and D15, offline.
-- **A9** `tests/test_factory_conf_check.py`, `tests/test_factory_conf.py`: R2's `srt conf check`, R4 and R13, offline.
+- **A9** `tests/test_factory_conf_check.py`: R2's `srt conf check`, R4 and R13, offline.
 
 Integration runs with Haiku:
 

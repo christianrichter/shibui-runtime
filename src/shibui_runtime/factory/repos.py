@@ -17,9 +17,9 @@ from urllib.parse import urlsplit
 WORK_ROOT = Path('/home/factory/work')
 
 # The workspace's files (D29, R14, R31): repos.toml, the MCP catalog, the workspace's rules and its own playbooks
-# (playbooks R1), which the image copies here from runtime's conf/. The tests set FACTORY_CONF_DIR for their fixture
-# (tests/__init__.py), and `srt replay` reads it on the host (clients R12): the image, k8s and the env files don't set
-# it.
+# (playbooks R1), which a deployment mounts here (k8s D34; the image holds none, worker R23). The tests set
+# FACTORY_CONF_DIR for their fixture (tests/__init__.py), and `srt replay` reads it on the host (clients R12): the
+# image, k8s and the env files don't set it.
 DEFAULT_CONF_DIR = Path('/opt/factory/conf')
 CONF_DIR = Path(os.environ.get('FACTORY_CONF_DIR', str(DEFAULT_CONF_DIR)))
 
@@ -38,7 +38,8 @@ def load_repos(text: str) -> tuple[dict[str, str], dict[str, tuple[str, ...]], d
     """R9, R33, R34, D29 to D31: each repo's URL, its context repos and its MCP servers from repos.toml's text, in the
     file's order, `()` for a table without `context` or `mcp_servers`. A context entry that is no repo of the file, or
     that names its own repo, raises ValueError; the rest isn't checked here (an MCP server's name neither: the catalog
-    is conf's other file, D31): the tests check conf's file, and a missing or broken one fails at first use."""
+    is the conf directory's other file, D31): `srt conf check` checks a workspace's files (clients R2), and a missing or
+    broken one fails at first use."""
     tables = tomllib.loads(text)['repos']
     for name, table in tables.items():
         for entry in table.get('context', ()):

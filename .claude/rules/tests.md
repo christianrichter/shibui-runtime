@@ -11,8 +11,7 @@ paths:
   `later`), `factory_router.py` (the router's stub claude), `factory_world.py` (the orchestrator's world),
   `factory_http.py` and `factory_api_server.py` (the API served), `factory_client_api.py` (the clients' fake API,
   `FakeApi`, used by the `srt` and TUI suites), `factory_samples.py` (software-change's results), `factory_prompts.py`
-  (every built-in playbook's rendered case), `blog_post_support.py` (blog-post's cases and results, from the package
-  and the standard library only), `factory_linear.py` and `factory_linear_server.py` (a fake Linear, the service
+  (every built-in playbook's rendered case), `factory_linear.py` and `factory_linear_server.py` (a fake Linear, the service
   served), `factory_pg.py` (the record suites' Postgres), `factory_starter.py` (the starter's stub kubectl and
   harness), `fixtures/factory/`.
 - `test_factory_k8s.py` renders `k8s/base` through its overlay `fixtures/factory/k8s-overlay/` (k8s D33's list)
