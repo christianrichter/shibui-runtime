@@ -183,8 +183,10 @@ IP; a job that hits the limit gets the tool's error and reports it (worker D31).
 ## The factory on x500
 
 The factory runs on x500's microk8s cluster, in the namespace `factory`: one image, its entrypoints, its variables and
-credentials from the env files on tp2, with x500's own S3 bucket and IAM user ([specs/k8s.md](specs/k8s.md)). The
-manifests are `k8s/base/` (Kustomize); x500's overlay and its deploy are the private GitLab project
+credentials from the env files on tp2, with x500's own S3 bucket and IAM user ([specs/k8s.md](specs/k8s.md)). A
+deployment installs runtime's Helm chart, `charts/factory/`, with a values file, `helm upgrade --install -n
+<namespace>` (k8s D35; `examples/values.yaml` is an example). x500 still deploys the manifests `k8s/base/` (Kustomize)
+until `shibui-factory` switches to the chart: x500's overlay and its deploy are the private GitLab project
 `stock2market/shibui-factory`'s (k8s D33):
 
 - `rabbitmq` and `postgres`: StatefulSets on worker2 (D13), their data on 5 Gi claims; `api`: a Deployment;
@@ -196,10 +198,10 @@ manifests are `k8s/base/` (Kustomize); x500's overlay and its deploy are the pri
   (R8).
 - Only the starter's pod mounts a ServiceAccount token (R2, D8).
 - The workspace's files (`repos.toml`, the MCP catalog, the workspace's rules, its playbooks) are `shibui-factory`'s,
-  under its `conf/`, in the format `examples/conf/` documents, served by its overlay as the ConfigMaps of k8s D33 and
-  D34 and mounted below `/opt/factory/conf/`: each file at its own path, and each playbook the overlay mounts as its
-  folder. The image holds no workspace, so that directory holds only what is mounted, and the workspace's playbooks in
-  `api` and `orchestrator` are exactly those the overlay mounts (k8s D34).
+  under its `conf/`, in the format `examples/values.yaml` documents, served by its overlay as the ConfigMaps of k8s
+  D33 and D34 and mounted below `/opt/factory/conf/`: each file at its own path, and each playbook the overlay mounts
+  as its folder. The image holds no workspace, so that directory holds only what is mounted, and the workspace's
+  playbooks in `api` and `orchestrator` are exactly those the overlay mounts (k8s D34).
 
 ### The Secrets
 

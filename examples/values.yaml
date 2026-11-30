@@ -1,0 +1,62 @@
+# An example values file for the factory's Helm chart, charts/factory/ (docs/specs/k8s.md D35). A deployment is
+#
+#   helm upgrade --install factory charts/factory -n factory -f values.yaml
+#
+# into a namespace that holds the factory's four Secrets (k8s R9) and the playbooks' ConfigMaps (below). The repos, the
+# server, the rules and the playbook here are made up. Only `image` and `workspace` are set here: every other value
+# (the Secrets' names, the Ingresses, node placement, resources, the workers' region, the starter's limit) and its
+# default is in charts/factory/values.yaml, with its comments. The workspace is checked as the factory reads it, with
+# the playbooks' folders under examples/playbooks/ (docs/specs/clients.md R2):
+#
+#   uv run srt conf check --values examples/values.yaml examples/
+
+# The factory's image, required: its repository without the tag, and the tag, quoted (a tag of digits alone would be a
+# number). Every container of the factory and every worker runs it.
+image:
+  repository: registry.example.com/example-org/runtime
+  tag: '0123abcd'
+
+# The workspace (worker D29): the chart renders `repos`, `mcpServers` and `rules` into repos.toml, mcp-servers.json and
+# workspace.md, in the ConfigMap factory-conf, mounted file by file under /opt/factory/conf/, where the factory reads
+# them; a change restarts the pods that read them.
+workspace:
+  # repos.toml's `repos` table, required: the repos a job can target, one entry per repo, with its `url` (a GitHub or
+  # GitLab repo), an optional `context` (other repos of this list that a job there gets beside its clone, read-only,
+  # at master) and an optional `mcp_servers` (servers of `mcpServers` that every job there gets); worker D29 to D31.
+  # A name is lower-case letters, digits and dashes.
+  repos:
+    # A GitHub repo with a context repo
+    web-app:
+      url: https://github.com/example-org/web-app.git
+      context: [shared-lib]
+    # A GitLab repo with an MCP server
+    shared-lib:
+      url: https://gitlab.com/example-org/shared-lib.git
+      mcp_servers: [docs-search]
+  # mcp-servers.json's `mcpServers`, optional: the MCP catalog, the servers a repo may name (worker D15, D31). Without
+  # it the catalog is empty, and no repo may name a server.
+  mcpServers:
+    docs-search:
+      type: http
+      url: https://mcp.example.com/mcp
+  # workspace.md, optional: the workspace's rules, a bullet list without a heading, which the worker writes into every
+  # job's workspace file after the factory's own rules (worker R31, D35). Without it the file is empty.
+  rules: |
+    - **Run the repo's checks before you push.** Its CLAUDE.md names them; run them in the foreground and fix what
+      fails.
+    - **Name a source for every claim.** A fact in a result, a commit message or an MR names the file, the issue or the
+      page it comes from.
+  # The names of the workspace's own playbooks, optional: the factory loads them beside its built-in ones, and a
+  # workspace doesn't override a built-in playbook (playbooks R1, R5). The chart mounts each one's ConfigMap,
+  # factory-playbook-<name>, read-only as the folder /opt/factory/conf/playbooks/<name>/ in api and orchestrator; one
+  # that is missing keeps both from starting. A deployment makes it from the playbook's folder, one key per file, here
+  # examples/playbooks/summarize/ (one template, `summary`):
+  #
+  #   kubectl -n factory create configmap factory-playbook-summarize --from-file=examples/playbooks/summarize/ \
+  #     --dry-run=client -o yaml | kubectl apply -f -
+  playbooks: [summarize]
+  # Optional: a checksum of the playbooks' files, which the chart puts into api's and orchestrator's pods, so that a
+  # changed playbook restarts them (Helm doesn't see the playbooks' ConfigMaps). For example:
+  #
+  #   --set workspace.playbooksChecksum=$(sha256sum examples/playbooks/*/* | sha256sum | cut -c1-64)
+  playbooksChecksum: ''

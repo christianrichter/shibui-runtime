@@ -1,8 +1,0 @@
-{
-  "mcpServers": {
-    "docs-search": {
-      "type": "http",
-      "url": "https://mcp.example.com/mcp"
-    }
-  }
-}

@@ -1,0 +1,98 @@
+# The Linear adapter (k8s R3; linear R45, R48): a StatefulSet of one, `Parallel` (D23); `tini --` first (D18). Linear's
+# secrets are the Secret `secrets.envLinear`, all of it (linear R46); Postgres's password and the API's token come from
+# `secrets.env` by key, before the URL that uses one (R10). Ready when its port listens (D24); its public route is the
+# Ingress factory-hooks (R7). The workspace's repos.toml comes from factory-conf, mounted by subPath at the path the
+# code reads (D35); the checksum restarts it when it changes.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: linear
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "factory.labels" "linear" | nindent 4 }}
+spec:
+  replicas: 1
+  serviceName: linear-pods
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: linear
+  template:
+    metadata:
+      labels:
+        {{- include "factory.labels" "linear" | nindent 8 }}
+      annotations:
+        checksum/repos.toml: {{ include "factory.reposToml" . | sha256sum | quote }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 10
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: linear
+          image: {{ include "factory.image" . | quote }}
+          imagePullPolicy: IfNotPresent
+          command: [tini, --, python3, -m, shibui_runtime.factory.linear]
+          envFrom:
+            - secretRef:
+                name: {{ .Values.secrets.envLinear }}
+          env:
+            - name: FACTORY_POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.env }}
+                  key: FACTORY_POSTGRES_PASSWORD
+            - name: FACTORY_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.env }}
+                  key: FACTORY_API_TOKEN
+            - name: DATABASE_URL
+              value: postgresql://factory:$(FACTORY_POSTGRES_PASSWORD)@postgres/factory
+            - name: FACTORY_API_URL
+              value: http://api:8000
+          readinessProbe:
+            tcpSocket:
+              port: 8010
+            periodSeconds: 10
+            timeoutSeconds: 10
+            failureThreshold: 6
+          resources:
+            {{- toYaml .Values.linear.resources | nindent 12 }}
+          volumeMounts:
+            - name: conf
+              mountPath: /opt/factory/conf/repos.toml
+              subPath: repos.toml
+              readOnly: true
+      volumes:
+        - name: conf
+          configMap:
+            name: factory-conf
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: linear
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "factory.labels" "linear" | nindent 4 }}
+spec:
+  selector:
+    app.kubernetes.io/name: linear
+  ports:
+    - port: 8010
+      targetPort: 8010
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: linear-pods
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "factory.labels" "linear" | nindent 4 }}
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: linear

@@ -171,11 +171,12 @@ both are HTTP and SSE clients of the API and run on the host.
     `AWS_REGION`, or else `eu-central-1`); its failures end with R4's 9 and 10 (D11).
   - `srt tui`: R5.
   - (M3) `srt replay <id>... [--playbooks <dir>] [--model <model>]`: R12.
-  - `srt conf check <dir> [--playbooks <dir>]` (`conf_check.py`): a workspace's files checked as the factory reads them
-    ([worker](worker.md) D29), by hand. `repos.toml` is there, parses, has a `repos` table with at least one repo, gives
-    each repo a `url`, and passes `load_repos` (every `context` entry a repo of the file, none naming its own repo);
-    each repo's name matches the contracts' `NAME_PATTERN`, and its URL's host is one of `repos.FORGES`. Every MCP
-    server a repo names is in `mcp-servers.json`'s `mcpServers`; the file, when it is there, is JSON with an object
+  - `srt conf check <dir> [--values <file>] [--playbooks <dir>]` (`conf_check.py`): a workspace's files checked as the
+    factory reads them ([worker](worker.md) D29), by hand. `repos.toml` is there, parses, has a `repos` table with at
+    least one repo, gives each repo a `url`, and passes `load_repos`'s checks (every `context` entry a repo of the file,
+    none naming its own repo, in `load_repos`'s words); each repo's name matches the contracts' `NAME_PATTERN`, and its
+    URL's host is one of `repos.FORGES`. Every MCP server a repo names is in `mcp-servers.json`'s `mcpServers`; the
+    file, when it is there, is JSON with an object
     `mcpServers`, and may be absent only when no repo names a server. `workspace.md` is there and is a bullet list
     without a heading ([worker](worker.md) R31, D35): not empty, its first non-blank line starts with `- `, every other
     non-blank line with `- ` or white space, and no line with `#`. When `<dir>/playbooks/` is there, each folder in it
@@ -184,8 +185,20 @@ both are HTTP and SSE clients of the API and run on the host.
     ignored. Every check runs, and one whose input failed to load is skipped (the forges when `repos.toml` doesn't
     parse). Each failure is one line on stdout, `<file>: <check>`, the file's path under `<dir>`, a workspace playbook
     once per folder with the loader's first failure; a pass prints `<dir>: every check passed`. A `<dir>` or a
-    `--playbooks` that isn't a directory is a usage error. It doesn't call the API (R13); runtime's tests run it on
-    `examples/conf/`.
+    `--playbooks` that isn't a directory is a usage error. It doesn't call the API (R13).
+
+    With `--values <file>`, a values file for the chart ([k8s](k8s.md) D35), it checks the values' `workspace` as the
+    chart renders it, in Python, without helm, and `<dir>` holds only the playbooks: the file is YAML with a mapping
+    `workspace`; `workspace.repos` is a mapping of at least one repo, checked as `repos.toml`'s `repos` table;
+    `workspace.mcpServers`, when given, is a mapping, checked as the catalog's `mcpServers` (absent, it is empty, as the
+    chart renders it); `workspace.rules`, when given, is a text with `workspace.md`'s checks, so `""` fails as an empty
+    file does, and an absent or `null` one passes (the chart renders an empty `workspace.md`, which the worker takes);
+    `workspace.playbooks`, when given, is a list of names, each with a folder in `<dir>/playbooks/`, and every folder
+    there is named in it; and `<dir>/playbooks/` gets the checks above. Other keys of the values file are not read. A
+    failure's file is the value's path (`workspace.repos`, `workspace.mcpServers`, `workspace.rules`,
+    `workspace.playbooks`), a playbook's its path under `<dir>`, and a values file that doesn't parse its own path. A
+    `--values` that is missing or isn't a file is a usage error. runtime's tests run it on the fixture workspace
+    `tests/fixtures/factory/conf/`, and with `--values` on `examples/values.yaml` with `examples/`.
 - **R3** An `<id>` is a full ID or a unique prefix ([store](store.md) D2); a prefix that matches no task, or several,
   fails and names the matches.
 - **R4** Exit codes: 0 done (and, for a command that follows, the task `done`); 1 the API or the orchestrator refused,

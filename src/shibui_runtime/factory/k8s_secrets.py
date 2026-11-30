@@ -9,10 +9,12 @@ white space), a shell that sources `docker/.env` expands a `$`, and `parse_env` 
 too. The check refuses every `#` in a value, the simpler rule, though one that follows no white space (`a#b`) is read
 alike, and a file that isn't UTF-8. Each Secret is built in memory and applied server-side from stdin (a client-side
 apply would copy the values into an annotation). Nothing here prints, logs or writes a value, and no file is written: a
-refusal names the file and the line's number, or a variable R9 asks for, never a line's text. Of kubectl's output only
-the stderr of the probe (`get namespace`, the first call) and of `create namespace`, which neither send nor read a
-Secret, is printed; a failed apply names its Secret and the exit code. A run that succeeds ends with one fixed line, the
-restarts of what reads the Secrets (R9, D31)."""
+refusal names the file and the line's number, or a variable R9 asks for, never a line's text. After the probe (`get
+namespace`, the first call), and the namespace's creation when it is missing, every run applies the namespace's
+`default` ServiceAccount with `automountServiceAccountToken: false` (R9, D8), before the Secrets. Of kubectl's output
+only the stderr of the probe, of `create namespace` and of the ServiceAccount's apply, which neither send nor read a
+Secret, is printed; a failed apply of a Secret names it and the exit code. A run that succeeds ends with one fixed line,
+the restarts of what reads the Secrets (R9, D31)."""
 
 from __future__ import annotations
 
@@ -37,6 +39,13 @@ LABELS = {'app.kubernetes.io/part-of': 'factory'}  # R1
 OVERRIDES = ('FACTORY_S3_BUCKET', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY')  # .env.<env>'s, exactly (D14, D15)
 FACTORY_ENV_KEYS = ('FACTORY_RABBITMQ_PASSWORD', 'FACTORY_POSTGRES_PASSWORD', 'FACTORY_API_TOKEN')  # docker/.env's
 TIMEOUT_S = 60
+# the namespace's `default` ServiceAccount, which mounts no token (R9, D8), holding only that field
+DEFAULT_ACCOUNT = {
+    'apiVersion': 'v1',
+    'kind': 'ServiceAccount',
+    'metadata': {'name': 'default', 'namespace': NAMESPACE},
+    'automountServiceAccountToken': False,
+}
 # a run's last line (R9, D31): the workers need no restart, and the broker and the database one only with a password
 RESTART = (
     'restart what reads the Secrets: kubectl --context {context} -n factory rollout restart deployment/api '
@@ -219,28 +228,30 @@ def ensure_namespace(kubectl: Kubectl) -> bool:
     return True
 
 
+APPLY = ('-n', NAMESPACE, 'apply', '--server-side', f'--field-manager={FIELD_MANAGER}', '-f', '-')
+
+
+def default_account(kubectl: Kubectl) -> None:
+    """R9, D8: the namespace's `default` ServiceAccount applied server-side from stdin, holding only
+    `automountServiceAccountToken: false`, which also creates it when k8s's controller hasn't yet. The call neither
+    sends nor reads a Secret, so a failure shows kubectl's stderr."""
+    kubectl(*APPLY, stdin=json.dumps(DEFAULT_ACCOUNT), show_stderr=True, named='the ServiceAccount default: its apply')
+
+
 def apply(kubectl: Kubectl, secret: Secret) -> None:
     """The Secret applied server-side from stdin; a failure names the Secret and shows nothing of kubectl's output
     (R9)."""
-    kubectl(
-        '-n',
-        NAMESPACE,
-        'apply',
-        '--server-side',
-        f'--field-manager={FIELD_MANAGER}',
-        '-f',
-        '-',
-        stdin=json.dumps(secret.manifest()),
-        named=f'{secret.name}: its apply',
-    )
+    kubectl(*APPLY, stdin=json.dumps(secret.manifest()), named=f'{secret.name}: its apply')
 
 
 def run(root: Path, env: str, context: str) -> list[str]:
-    """The lines to print: the namespace when it was made, then RESTART (R9, D31). An apply that fails or doesn't end
-    stops the run, naming its Secret; running the target again is safe."""
+    """The lines to print: the namespace when it was made, then RESTART (R9, D31). The `default` ServiceAccount is
+    applied on every run, before the Secrets. An apply that fails or doesn't end stops the run, naming its Secret or
+    the ServiceAccount; running the target again is safe."""
     made = secrets(read_files(root, env))
     kubectl = Kubectl(context)
     lines = [f'made the namespace {NAMESPACE}'] if ensure_namespace(kubectl) else []
+    default_account(kubectl)
     for secret in made:
         apply(kubectl, secret)
     return [*lines, RESTART.format(context=context)]

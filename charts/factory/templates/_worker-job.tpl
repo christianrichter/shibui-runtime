@@ -1,0 +1,72 @@
+{{/* The worker's Job template (k8s R4, D35; worker R24, R25), never applied itself: the starter reads it from the
+ConfigMap factory-worker-job at its start (starter R12) and creates a Job from it per worker, named, with its own image
+and a deadline (starter R13, R14). k8s never retries a worker (worker R22), and deletes a finished Job, with its pod and
+its log, an hour after it ended (starter D5). No ServiceAccount token, which the starter checks (k8s D8); the Secret
+`secrets.envDocker`, and nothing else of the factory's Secrets; no raw sockets on the bridge it shares with other pods
+(worker D25); spread over the nodes (D7, D17). The workspace's three files come from the ConfigMap factory-conf, mounted
+by subPath at the paths the code reads (D34). */}}
+{{- define "factory.workerJob" -}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  labels:
+    {{- include "factory.labels" "factory-worker" | nindent 4 }}
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        {{- include "factory.labels" "factory-worker" | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 10
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: factory-worker
+      containers:
+        - name: factory-worker
+          imagePullPolicy: IfNotPresent
+          command: [tini, --, python3, -m, shibui_runtime.factory.worker]
+          envFrom:
+            - secretRef:
+                name: {{ .Values.secrets.envDocker }}
+          env:
+            - name: AMQP_URL
+              value: amqp://factory-worker:factory-worker@rabbitmq/
+            - name: FACTORY_POOL
+              value: default
+            - name: AWS_REGION
+              value: {{ .Values.awsRegion | quote }}
+          securityContext:
+            capabilities:
+              drop: [NET_RAW]
+          resources:
+            {{- toYaml .Values.worker.resources | nindent 12 }}
+          volumeMounts:
+            - name: conf
+              mountPath: /opt/factory/conf/repos.toml
+              subPath: repos.toml
+              readOnly: true
+            - name: conf
+              mountPath: /opt/factory/conf/mcp-servers.json
+              subPath: mcp-servers.json
+              readOnly: true
+            - name: conf
+              mountPath: /opt/factory/conf/workspace.md
+              subPath: workspace.md
+              readOnly: true
+      volumes:
+        - name: conf
+          configMap:
+            name: factory-conf
+{{- end }}

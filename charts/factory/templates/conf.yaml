@@ -1,0 +1,15 @@
+# The workspace's three files (k8s D35, D34; worker D29), rendered from the values' `workspace`: repos.toml from
+# `repos`, mcp-servers.json from `mcpServers`, workspace.md from `rules`, empty without it. api, orchestrator and linear
+# mount its repos.toml, and the workers' Job template all three, each by subPath under /opt/factory/conf/. Its name is
+# fixed: a pod template's checksum of repos.toml restarts what reads it, and a worker's pod is new for every job.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: factory-conf
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "factory.labels" "factory" | nindent 4 }}
+data:
+  repos.toml: {{ include "factory.reposToml" . | toJson }}
+  mcp-servers.json: {{ include "factory.catalog" . | toJson }}
+  workspace.md: {{ .Values.workspace.rules | default "" | toJson }}

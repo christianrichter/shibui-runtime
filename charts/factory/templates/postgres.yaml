@@ -1,0 +1,93 @@
+# Postgres (k8s R3; store R16, R23): its image (R5), its variables, `pg_isready` as its readiness probe, its data on a
+# claim, on the node `postgres.nodeSelector` names (D13). The password comes from the Secret `secrets.env` by key (R10);
+# POSTGRES_PASSWORD applies only to an empty volume (docs/RUNTIME.md says how to change it).
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "factory.labels" "postgres" | nindent 4 }}
+spec:
+  replicas: 1
+  serviceName: postgres-pods
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: postgres
+  template:
+    metadata:
+      labels:
+        {{- include "factory.labels" "postgres" | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 10
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with .Values.postgres.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: postgres
+          image: postgres:16
+          env:
+            - name: FACTORY_POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.env }}
+                  key: FACTORY_POSTGRES_PASSWORD
+            - name: POSTGRES_USER
+              value: factory
+            - name: POSTGRES_PASSWORD
+              value: $(FACTORY_POSTGRES_PASSWORD)
+            - name: POSTGRES_DB
+              value: factory
+          readinessProbe:
+            exec:
+              command: [pg_isready, -U, factory, -d, factory]
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 12
+          resources:
+            {{- toYaml .Values.postgres.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          {{- include "factory.labels" "postgres" | nindent 10 }}
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 5Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "factory.labels" "postgres" | nindent 4 }}
+spec:
+  selector:
+    app.kubernetes.io/name: postgres
+  ports:
+    - port: 5432
+      targetPort: 5432
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-pods
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "factory.labels" "postgres" | nindent 4 }}
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: postgres

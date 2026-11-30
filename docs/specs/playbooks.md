@@ -633,9 +633,10 @@ directory's `playbooks/` (R1), each with its own spec.
     path), and `srt replay` the one its `--playbooks` names (default the checkout's `playbooks/`);
   - a workspace's own playbooks, its conf directory's `playbooks/` ([worker](worker.md) D29). The orchestrator and the
     API read the conf directory's, `/opt/factory/conf/playbooks/` in a pod, where a deployment mounts its playbooks
-    ([k8s](k8s.md) D33, D34), and `srt replay` `$FACTORY_CONF_DIR/playbooks` when that variable is set, else none
-    ([clients](clients.md) R12). The directory is optional: without it, the workspace has no playbooks of its own. A
-    workspace doesn't override a built-in playbook (R5).
+    ([k8s](k8s.md) D33, D34; the chart mounts each of `workspace.playbooks` from its ConfigMap
+    `factory-playbook-<name>`, [k8s](k8s.md) D35), and `srt replay` `$FACTORY_CONF_DIR/playbooks` when that variable is
+    set, else none ([clients](clients.md) R12). The directory is optional: without it, the workspace has no playbooks
+    of its own. A workspace doesn't override a built-in playbook (R5).
 
   The playbook a task gets when it names none is the API's setting `FACTORY_DEFAULT_PLAYBOOK`, default `question`
   ([api](api.md) R4).

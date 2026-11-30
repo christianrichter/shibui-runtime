@@ -178,7 +178,7 @@
 <span class="rt-ps">$ </span>make init    <span class="rt-cmt"># uv sync</span>
 <span class="rt-ps">$ </span>make build   <span class="rt-cmt"># the factory's image</span></pre></div></div></li>
 <li><span class="rt-num" aria-hidden="true">2</span><div class="rt-howto__body"><h3 class="rt-h3 rt-h3--xs">Deploy it to your cluster</h3>
-<div class="rt-placeholder">[DEPLOY STEPS] The Kustomize base in <code>k8s/base</code>, your own overlay, and the Secrets from your env files.</div>
+<div class="rt-placeholder">[DEPLOY STEPS] The Helm chart in <code>charts/factory</code>, a values file like <code>examples/values.yaml</code>, and the Secrets from your env files.</div>
 <p class="rt-note"><a href="{{ 'RUNTIME/' | url }}">Running it</a> has the image, the env files and how to operate it.</p></div></li>
 <li><span class="rt-num" aria-hidden="true">3</span><div class="rt-howto__body"><h3 class="rt-h3 rt-h3--xs">Start a task</h3>
 <div class="rt-code"><pre class="rt-pre"><span class="rt-ps">$ </span>srt submit myapp "Add a --json flag" \

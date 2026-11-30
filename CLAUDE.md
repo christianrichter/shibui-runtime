@@ -60,8 +60,8 @@ the factory into a task.
   clones its own repo afresh, at its ref (worker R9).
 - **The repos a job can target are in one file,** the workspace's `repos.toml`, read through `REPO_URLS` by the
   worker, the API, the orchestrator and the Linear adapter. A deployment's workspace (`repos.toml`, the MCP catalog
-  `mcp-servers.json`, the workspace's rules `workspace.md`, its own playbooks `playbooks/`) is its own files, in the
-  format `examples/conf/` documents, mounted at `/opt/factory/conf/` (k8s D34); x500's are `shibui-factory`'s
+  `mcp-servers.json`, the workspace's rules `workspace.md`, its own playbooks `playbooks/`) is its own, in the format
+  `examples/values.yaml` documents, mounted at `/opt/factory/conf/` (k8s D34, D35); x500's are `shibui-factory`'s
   `conf/`. The tests run against the fixture workspace `tests/fixtures/factory/conf/` (worker D29). Adding one:
   [docs/RUNTIME.md](docs/RUNTIME.md) ("Adding a target repo"). Each target repo keeps a `make init` target, which the
   worker runs in every job's clone.
@@ -72,11 +72,14 @@ the factory into a task.
 src/shibui_runtime/factory/  The factory (Python, src-layout, hatchling)
 tests/                       test_factory_*.py, the fakes and helpers, fixtures/factory/conf/ (the fixture workspace)
 playbooks/                   The built-in playbooks: question, job, software-change, test-flow, test-guards (playbooks.md)
-examples/conf/               An example workspace that documents the format (worker D29); nothing reads it, and the
-                             image doesn't copy it
+examples/                    values.yaml, an example values file for the chart with a workspace, and the playbook its
+                             workspace names, playbooks/summarize/ (worker D29, k8s D35); nothing reads them, and the
+                             image doesn't copy them
 docker/                      claude.json (the onboarding state), settings.json (worker D16), workspace.md (the
                              factory's, above every job's repo, R31)
-k8s/                         the manifests (base/) and the Makefile of the Secrets (docs/specs/k8s.md)
+charts/factory/              The factory's Helm chart, what a deployment installs (docs/specs/k8s.md D35)
+k8s/                         the manifests (base/), which x500 deploys until shibui-factory switches to the chart, and
+                             the Makefile of the Secrets (docs/specs/k8s.md)
 docs/                        DESIGN.md, OVERVIEW.md, specs/, RUNTIME.md ("Project Overview"); index.md, the docs
                              site's landing page
 zensical.toml, website/      The docs site (Zensical): its config, and in website/overrides/ the landing page's
@@ -104,7 +107,7 @@ make format-check           # ruff format --check src tests
 make lock-check             # uv.lock up to date with pyproject.toml
 make check                  # what the CI test job runs: lock-check init lint format-check typecheck test
 make schemas                # docs/specs/schemas/ from factory/contracts.py (a test fails when they are stale)
-uv run srt conf check examples/conf/  # a workspace's files checked as the factory reads them (clients R2)
+uv run srt conf check --values examples/values.yaml examples/  # a workspace checked as the factory reads it (R2)
 make build                  # the factory's image: shibui-runtime + stock2market/runtime:{latest,<commit>} (Docker)
 make docs                   # the docs site into site/ (zensical.toml; the docs group, not in make init or CI)
 make docs-serve             # the docs site's preview on localhost:8000
@@ -113,8 +116,8 @@ make docs-serve             # the docs site's preview on localhost:8000
 On the docs site, a `<placeholder>` outside backticks in `docs/` is raw HTML: its text disappears, and `<template>`
 swallows the rest of the page. Write placeholders in backticks.
 
-The test suite needs `kubectl` on PATH (`test_factory_k8s.py` renders the manifests with `kubectl kustomize`). The k8s
-targets: `.claude/rules/k8s.md`.
+The test suite needs `kubectl` and `helm` on PATH (`test_factory_k8s.py` renders the manifests with `kubectl kustomize`
+and the chart with `helm template`). The k8s targets: `.claude/rules/k8s.md`.
 
 ## Running the factory
 

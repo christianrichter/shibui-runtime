@@ -1,0 +1,109 @@
+# The factory chart's values and their defaults (docs/specs/k8s.md D35). examples/values.yaml is an example of a
+# deployment's values file, with a workspace. What isn't a value is fixed by k8s R2 to R6: the claims' size and access
+# mode, RabbitMQ's and Postgres's images, the Secrets' keys, the ports and the probes. The chart holds neither the
+# namespace nor its `default` ServiceAccount: a release goes into the namespace given to the install (`-n`), and
+# `make -C k8s secrets` makes that namespace and sets its `default` ServiceAccount (k8s R9).
+
+# The factory's image, required: its repository without the tag, and the tag, quoted. Every runtime container runs
+# <repository>:<tag> with imagePullPolicy IfNotPresent, and every worker the starter's own (k8s R5, D10).
+image:
+  repository: ''
+  tag: ''
+
+# The workspace (worker D29), its keys as examples/values.yaml shows them: `repos` (required), rendered into
+# repos.toml; `mcpServers`, rendered into mcp-servers.json (empty when absent); `rules`, rendered into workspace.md
+# (empty when absent); `playbooks`, the names of the deployment's playbook ConfigMaps, factory-playbook-<name>, each
+# mounted into api and orchestrator; `playbooksChecksum`, a checksum of the playbooks' files, which restarts api and
+# orchestrator when it changes. `srt conf check --values` checks it (clients R2).
+workspace: {}
+
+# AWS_REGION of api and of the workers (inputs R2, worker R24).
+awsRegion: eu-central-1
+
+# The names of the four Secrets of k8s R9, which the chart doesn't make; their keys are fixed (k8s R10).
+secrets:
+  env: factory-env
+  envDocker: factory-env-docker
+  envDockerFile: factory-env-docker-file
+  envLinear: factory-env-linear
+
+# The two Ingresses (k8s R7), each off by default; an enabled one needs its class and its host, which its TLS names.
+# hooks: /hooks/linear to the Linear adapter (linear:8010), no default backend; api: the API (api:8000) as the default
+# backend.
+ingress:
+  hooks:
+    enabled: false
+    className: ''
+    host: ''
+    annotations: {}
+  api:
+    enabled: false
+    className: ''
+    host: ''
+    annotations: {}
+
+# Node placement for the two StatefulSets on hostpath claims, a node selector of their pod (k8s D13); none by default.
+# Resources: k8s R6's.
+postgres:
+  nodeSelector: {}
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+
+rabbitmq:
+  nodeSelector: {}
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+
+api:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+
+# linearKeys: the orchestrator's FACTORY_LINEAR_KEYS; empty leaves it out, so the code's default applies.
+orchestrator:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+  linearKeys: ''
+
+linear:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+
+# maxContainers: FACTORY_STARTER_MAX_CONTAINERS, the most workers at once (k8s D17).
+starter:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+  maxContainers: 4
+
+# A worker's resources, in the workers' Job template (k8s R4, D7).
+worker:
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1Gi
+    limits:
+      cpu: '2'
+      memory: 2Gi
