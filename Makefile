@@ -7,6 +7,10 @@ version ?= $(COMMIT_HASH)
 registry ?= registry.matheplus.ninja
 TARGET_DOCKER_REGISTRY = $(registry)
 
+# the network of the build's RUN steps: Docker's default bridge unless set; CI's build job sets host (docs/RUNTIME.md,
+# "CI and releases")
+network ?=
+
 # AWS: locally the profile richter; CI has the group's AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
 ifdef CI
 AWS = aws
@@ -69,6 +73,7 @@ check: lock-check init lint format-check typecheck test
 .PHONY: build
 build:
 	docker build \
+	$(if $(network),--network=$(network)) \
 	-f Dockerfile \
 	-t shibui-runtime \
 	-t $(PROJECT_SCOPE)/$(TARGET_IMAGE_NAME):latest \

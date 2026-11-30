@@ -20,7 +20,8 @@ CLI, kubectl and kustomize, which no job here runs since `deploy-k8s` is a trigg
   a stale lock), with a `postgres:16` service, so the Postgres side runs, and fails instead of skipping without its URL
   (store I2). Its JUnit and coverage reports show in the pipeline and the MR. A failing `test` stops the pipeline, and
   the project merges an MR only on a green pipeline.
-- **`build`** (`make build`, on x500, every pipeline: a branch builds and pushes nothing) and **`upload`** (master
+- **`build`** (`make build network=host`, on x500, every pipeline: a branch builds and pushes nothing; why the host's
+  network: [docs/RUNTIME.md](../../docs/RUNTIME.md), "CI and releases") and **`upload`** (master
   only: `:<commit>` to registry.matheplus.ninja); **`version`** (manual, master) tags the next semver with go-semrel
   (the squash template's `fix:` gives a patch), and the tag's pipeline pushes to ECR. The registries:
   [docs/RUNTIME.md](../../docs/RUNTIME.md) ("CI and releases").
