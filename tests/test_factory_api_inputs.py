@@ -415,11 +415,11 @@ async def test_the_start_needs_the_s3_settings_and_calls_no_s3(monkeypatch: pyte
     assert Config.from_env(START_ENV | {'AWS_REGION': 'us-east-1'}).region == 'us-east-1'
 
     s3 = FakeS3()
-    made: list[tuple[str, Any]] = []
+    made: list[str] = []
     served: list[Any] = []
 
-    def client(region: str, profile: str | None = None) -> FakeS3:
-        made.append((region, profile))
+    def client(region: str) -> FakeS3:
+        made.append(region)
         return s3
 
     async def connect_store(cls: type, url: str, **fields: Any) -> MemoryStore:
@@ -440,7 +440,7 @@ async def test_the_start_needs_the_s3_settings_and_calls_no_s3(monkeypatch: pyte
     monkeypatch.setattr(AmqpApiBroker, 'connect', classmethod(connect_broker))
     monkeypatch.setattr(api_main, 'server', lambda app, port: Server(app))
     await api_main.run(START_ENV | {'FACTORY_PLAYBOOKS_DIR': str(ROOT / 'playbooks')})
-    assert (made, len(served), s3.calls) == ([('eu-central-1', None)], 1, [])
+    assert (made, len(served), s3.calls) == (['eu-central-1'], 1, [])
 
 
 async def test_the_api_puts_with_a_client_of_its_own_bucket(api: Api) -> None:

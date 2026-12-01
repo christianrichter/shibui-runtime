@@ -29,7 +29,7 @@ token.
 - **D4** The API's commands go through the outbox ([store](store.md) D3, D4) and are published with confirms until the
   broker has them. A command can go out twice; the orchestrator's contracts R10 makes it take effect once (proposed
   with this spec; Christian, Nov 2 2026).
-- **D5** No S3 for the API: `srt session pull` uses the host's AWS profile ([clients](clients.md) D2), and the API
+- **D5** No S3 for the API: `srt session pull` uses the host's AWS credentials ([clients](clients.md) D18), and the API
   refuses a job spec above 1 MiB instead of storing its prompt in S3 (`prompt_key`). The API's AWS identity comes when
   clients leave the host (Christian, Nov 2 2026). For a task's inputs, [inputs](inputs.md) D3 replaces this: the API
   puts them into S3 with the workers' identity.

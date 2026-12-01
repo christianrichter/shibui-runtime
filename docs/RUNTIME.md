@@ -47,11 +47,14 @@ them ("The Secrets", below), and each workload the table names takes its own by 
 R9, R10); the worker gets none of them. They must stay out of `.env.docker`, which every job gets, and `.dockerignore`
 keeps the file out of the build. Each is made with `openssl rand -hex 32`: a value that goes into a URL has to be
 URL-safe, as hex is, and its 64 characters are above the token's 32 ([specs/api.md](specs/api.md) R24). On the host
-the file may also hold two settings of `srt session pull`, which `srt` reads as it reads the token and no workload
+the file may also hold the setting of `srt session pull`, which `srt` reads as it reads the token and no workload
 reads ([specs/clients.md](specs/clients.md) R2, D14): `FACTORY_WORK_ROOT`, the directory that holds the host's
-checkouts, and `FACTORY_AWS_PROFILE`, the pull's AWS profile (without it, AWS's default credentials); add them by hand
-as `NAME=value` lines. The `create secret` line of "The Secrets" copies them into `factory-env` as two keys no pod
-reads; they aren't secret, and that is accepted.
+checkouts; add it by hand as a `NAME=value` line. The `create secret` line of "The Secrets" copies it into
+`factory-env` as a key no pod reads; it isn't secret, and that is accepted. The pull's AWS credentials come from
+outside `srt`, as AWS's default credentials (an `AWS_PROFILE` in the environment among them, clients D18). Keep the
+keys in `~/.aws/credentials` and export at most `AWS_PROFILE`, not empty, and no `AWS_DEFAULT_PROFILE`, which boto3
+reads first: exported keys would win over the profile, and, like the API's token, would be in the environment of every
+Claude Code session started from that shell (clients D14).
 
 | Variable | What it is | Who gets it |
 |---|---|---|

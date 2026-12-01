@@ -7,7 +7,7 @@
     srt reply <id> <text> [--attach <file>]... [--follow]          (`-` reads the text from stdin)
     srt approve <id> [<text>] | srt reject <id> [<text>] | srt cancel <id> [<reason>]
     srt queues
-    srt session pull <session id> <repo> [--bucket <bucket>] [--profile <profile>] [--region <region>]
+    srt session pull <session id> <repo> [--bucket <bucket>] [--region <region>]
     srt tui
     srt replay <id>... [--playbooks <dir>] [--model <model>]   (and $FACTORY_CONF_DIR/playbooks when it is set)
     srt conf check <dir> [--values <file>] [--playbooks <dir>]
@@ -20,10 +20,9 @@ for the session in the bucket, 10 it failed on S3 or AWS (D11); 11 `srt conf che
 M5 (R13, D14): every command that calls the API, `tui` and `replay` included, sends the API's token, found once per
 run before any request: FACTORY_API_TOKEN, or else its line in the checkout's `docker/.env`; without either it stops
 with exit 2. A 401 ends any command with exit 1, a stream that had opened included, and nothing retries it.
-`session pull` and `conf check` don't call the API and don't look for the token. `session pull` finds its two
-settings the same way (R2, D2): FACTORY_WORK_ROOT, the directory that holds the host's checkouts, without which it stops
-with exit 2 before any S3 call, and FACTORY_AWS_PROFILE, which `--profile` overrides; with neither profile, boto3 uses
-AWS's default credentials.
+`session pull` and `conf check` don't call the API and don't look for the token. `session pull` finds its setting
+FACTORY_WORK_ROOT, the directory that holds the host's checkouts, the same way (R2), and without it stops with exit 2
+before any S3 call; its AWS credentials are AWS's default credentials, which come from outside srt (D18).
 """
 
 from __future__ import annotations
@@ -51,7 +50,6 @@ from shibui_runtime.factory.api_client import ApiError
 from shibui_runtime.factory.api_client import ApiTokenError
 from shibui_runtime.factory.api_client import ApiUnavailableError
 from shibui_runtime.factory.api_client import ResolveError
-from shibui_runtime.factory.client.checkout import AWS_PROFILE_VARIABLE
 from shibui_runtime.factory.client.checkout import CHECKOUT
 from shibui_runtime.factory.client.checkout import WORK_ROOT_VARIABLE
 from shibui_runtime.factory.client.checkout import NoTokenError
@@ -84,7 +82,7 @@ EXIT_CONF = 11  # clients R4: `conf check` found a failing check
 REPLY_WAIT_S = 180.0  # R2 (M3): `reply --follow` waits up to 180 s for its message to be taken
 TEMPLATE_PLAYBOOK = 'job'  # clients D10: `--template` means the playbook that runs a task's job template
 NO_WORK_ROOT = f"{WORK_ROOT_VARIABLE} is neither set nor in docker/.env (the directory that holds the host's checkouts)"
-DEFAULT_CREDENTIALS = "AWS's default credentials"  # clients D2: `session pull` without a profile
+DEFAULT_CREDENTIALS = "AWS's default credentials"  # clients D18: `session pull`'s, which its failures name
 ATTACH_HELP = "a file for the task's jobs, in local_state/inputs/ under its base name; repeatable (inputs R16)"
 
 
@@ -118,7 +116,7 @@ class Cli:
         self.sleep = sleep
         self.reconnect_s = reconnect_s
         self.call = call  # `srt replay`'s router call; R12's own when none is given
-        self.env = env  # where `session pull` finds its settings (D14): the environment, then checkout's docker/.env
+        self.env = env  # where `session pull` finds its setting (D14): the environment, then checkout's docker/.env
         self.checkout = checkout
         self.printer = Printer(out)
 
@@ -287,10 +285,9 @@ class Cli:
 
     async def session_pull(self, args: argparse.Namespace) -> int:
         """R2's: the transcript where `claude -r <id>` finds it on the host, under FACTORY_WORK_ROOT (without it a
-        usage error, before any S3 call), with the host's AWS credentials: `--profile`, else FACTORY_AWS_PROFILE, else
-        AWS's default credentials (D2, D14). A failure is one line and R4's 9 (no transcript in the bucket) or 10 (S3
-        or AWS failed), D11: the bucket is checked first, so a 404 after it means the session isn't there; a partial
-        pull leaves its files and says so."""
+        usage error, before any S3 call, D14), with the host's AWS credentials, AWS's default credentials (D18). A
+        failure is one line and R4's 9 (no transcript in the bucket) or 10 (S3 or AWS failed), D11: the bucket is
+        checked first, so a 404 after it means the session isn't there; a partial pull leaves its files and says so."""
         from botocore.exceptions import BotoCoreError
 
         from shibui_runtime.factory.storage import MissingObjectError
@@ -310,17 +307,15 @@ class Cli:
             raise UsageError(NO_WORK_ROOT)
         checkout = f'{work_root}/{args.repo}'  # the value as given (R2)
         project_dir = Path.home() / '.claude' / 'projects' / c.project_dir_name(checkout)
-        profile = args.profile or setting(AWS_PROFILE_VARIABLE, self.env, self.checkout)
-        credentials = f'the AWS profile {profile}' if profile else DEFAULT_CREDENTIALS
         try:
-            client = s3_client(args.region, profile=profile)
-        except BotoCoreError as e:  # D11: ProfileNotFound, or another failure building the client
-            raise PullError(EXIT_S3, f'{credentials}: {e}') from e
+            client = s3_client(args.region)
+        except BotoCoreError as e:  # D11: ProfileNotFound (the environment's profile doesn't exist), or another failure
+            raise PullError(EXIT_S3, f'{DEFAULT_CREDENTIALS}: {e}') from e
         storage = Storage(client, args.bucket)
         try:
             await storage.check()  # D11: HeadBucket, as worker R2's check
         except StorageError as e:
-            raise PullError(EXIT_S3, f'{e} ({credentials})') from e
+            raise PullError(EXIT_S3, f'{e} ({DEFAULT_CREDENTIALS})') from e
         try:
             written = await storage.restore_session(session_id, project_dir)
         except MissingObjectError as e:
@@ -421,7 +416,6 @@ def parser() -> argparse.ArgumentParser:
     pull.add_argument('session_id')
     pull.add_argument('repo', help='the repo the session ran in')
     pull.add_argument('--bucket', default=os.environ.get('FACTORY_S3_BUCKET'))
-    pull.add_argument('--profile', help="default: FACTORY_AWS_PROFILE; with neither, AWS's default credentials")
     pull.add_argument('--region', default=os.environ.get('AWS_REGION', 'eu-central-1'))
 
     sub.add_parser('tui', help='the interactive view')
@@ -473,7 +467,7 @@ async def run(
     """`srt`'s commands. Without `api`, a command that calls the API builds its client with the token found once,
     before any request (for `srt tui`, before Textual starts), from `env` (default the process's) or else
     `checkout`'s `docker/.env` (default the package's checkout), D14, R13: without either, exit 2; the TUI's client
-    sends `source` `tui` (R7); `session pull` finds its settings in the same places (R2); `transport` is httpx's, for
+    sends `source` `tui` (R7); `session pull` finds its setting in the same places (R2); `transport` is httpx's, for
     the tests."""
     try:
         args = parser().parse_args(argv)

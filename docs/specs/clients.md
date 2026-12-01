@@ -6,7 +6,7 @@
 - **Code:** `src/shibui_runtime/factory/client/`: `cli.py` (`srt`, the console script in `pyproject.toml`),
   `follow.py` (a task's stream), `show.py` (`srt show`'s timeline and the helpers both clients share: `short`,
   `clock`, the age), `replay.py` (`srt replay`), `conf_check.py` (`srt conf check`), `checkout.py` (the checkout,
-  M5's API token and `srt session pull`'s settings, D14) and `tui/`, its input widget in `widgets.py` and its display
+  M5's API token and `srt session pull`'s setting, D14) and `tui/`, its input widget in `widgets.py` and its display
   helpers in `format.py`; and `src/shibui_runtime/factory/api_client.py` (HTTP and SSE, shared with the Linear
   adapter). The API they use: [api.md](api.md).
 
@@ -18,9 +18,7 @@ both are HTTP and SSE clients of the API and run on the host.
 ## Decisions
 
 - **D1** Removed (Nov 15 2026); `srt session pull` is R2's, and R9 holds the rest.
-- **D2** `srt session pull` downloads with the host's AWS credentials, not through the API ([api](api.md) D5)
-  (Christian, Nov 2 2026): the profile `--profile` or `FACTORY_AWS_PROFILE` names, or without one AWS's default
-  credentials (Christian, Dec 1 2026).
+- **D2** Replaced by D18 (Dec 1 2026).
 - **D3** The TUI keeps the old TUI's layout and the commands that still apply; workflows, tags, `/advance` and deleting
   tasks go (Christian, Nov 2 2026).
 - **D4** The TUI polls `GET /tasks` every 5 seconds for its table and streams only the selected task. A line with
@@ -40,15 +38,15 @@ both are HTTP and SSE clients of the API and run on the host.
   approval (D17); `srt show` and the detail pane list the decisions (proposed with this spec; Christian, Nov 3 2026).
 - **D11** `srt session pull`'s failures end with one line `srt: <what>` on stderr, nothing on stdout, and a code of
   their own (R4), so a script tells them from usage errors and the API's codes: 9 when the bucket holds no transcript
-  for the session, 10 when S3 or AWS fails (the profile missing, no or expired credentials, access denied, a bucket
-  that doesn't answer, the network, a local write under `~/.claude/projects/`). The bucket is checked first (HeadBucket,
-  as [worker](worker.md) R2's check), so a 404 on the transcript after it means the session isn't there; that message
-  names `s3://<bucket>/<key>` and points at `srt show`, which lists the session each job reported. The restore wraps
-  its failures of S3, AWS, the network and the disk (botocore's `BotoCoreError` and `ClientError`, boto3's
-  `Boto3Error`, s3transfer's `S3DownloadFailedError`, `OSError`) in `StorageError`, and nothing else, so a bug still
-  shows; a missing transcript stays `MissingObjectError`, and the worker's outcomes ([worker](worker.md) R12) are
-  unchanged. A pull that fails after writing files leaves them and says it is incomplete and that running it again
-  overwrites them (Christian, Nov 3 2026).
+  for the session, 10 when S3 or AWS fails (an `AWS_PROFILE` that names no profile, no or expired credentials, access
+  denied, a bucket that doesn't answer, the network, a local write under `~/.claude/projects/`). The bucket is checked
+  first (HeadBucket, as [worker](worker.md) R2's check), so a 404 on the transcript after it means the session isn't
+  there; that message names `s3://<bucket>/<key>` and points at `srt show`, which lists the session each job
+  reported. The restore wraps its failures of S3, AWS, the network and the disk (botocore's `BotoCoreError` and
+  `ClientError`, boto3's `Boto3Error`, s3transfer's `S3DownloadFailedError`, `OSError`) in `StorageError`, and nothing
+  else, so a bug still shows; a missing transcript stays `MissingObjectError`, and the worker's outcomes
+  ([worker](worker.md) R12) are unchanged. A pull that fails after writing files leaves them and says it is incomplete
+  and that running it again overwrites them (Christian, Nov 3 2026).
 - **D12** Textual's own quit stops the TUI's work (Christian, Nov 15 2026; it replaces Nov 4's hook, an override of
   `App._shutdown`). On the production path, `run_async` (which `App.run` and `srt tui` take), Textual 8.2.8's message
   loop ends by cancelling the App's workers, setting `is_running` False and stopping its timers, and only then calls
@@ -81,10 +79,10 @@ both are HTTP and SSE clients of the API and run on the host.
   has to export it: an exported token would be in the environment of every Claude Code session started from that shell,
   and an `env` there would put it into the session's transcript. A deployment's API takes it from the same file,
   through its Secret ([k8s](k8s.md) R9), and `srt` reaches that API on the tailnet ([k8s](k8s.md) R7) (Christian, Nov
-  9 2026: a bearer token; where the clients read it, proposed with this spec). `srt session pull`'s two settings,
-  `FACTORY_WORK_ROOT` and `FACTORY_AWS_PROFILE` (R2), are found the same way: the environment when the variable is set
-  and not empty, else its line in the checkout's `docker/.env`; a missing or unreadable file, no line or an empty value
-  count as unset, and finding them needs no token (R13) (Christian, Dec 1 2026).
+  9 2026: a bearer token; where the clients read it, proposed with this spec). `srt session pull`'s setting,
+  `FACTORY_WORK_ROOT` (R2), is found the same way: the environment when the variable is set and not empty, else its
+  line in the checkout's `docker/.env`; a missing or unreadable file, no line or an empty value count as unset, and
+  finding it needs no token (R13) (Christian, Dec 1 2026).
 - **D15** (M5) A task's event stream that brings nothing for 45 seconds, not even one of [api](api.md) R18's keep-alive
   comments, counts as dropped: three of the 15-second comments missed (Christian, Nov 13 2026). A client host that loses
   its network without the connection closing (a laptop that sleeps, a tailnet that goes down) would leave the stream
@@ -108,6 +106,13 @@ both are HTTP and SSE clients of the API and run on the host.
   /help lists the commands", with no handling of its own (Christian, Nov 23 2026). Why: the factory's record
   holds 98 Linear prompts starting with `/approve` from Nov 11 to Nov 23 2026 and none with `/go`, and two names made
   the chat contradict itself: the router's question said "Send /go to approve it" above a footer that said `/approve`.
+- **D18** `srt session pull` downloads with the host's AWS credentials, not through the API ([api](api.md) D5)
+  (Christian, Nov 2 2026), and takes them from outside `srt`: AWS's default credentials, which boto3 finds in the
+  environment (an `AWS_PROFILE` among them) or the AWS config files, in its own order: exported keys before a profile
+  the environment names, `AWS_DEFAULT_PROFILE` before `AWS_PROFILE`; `srt` has no profile option or setting
+  (Christian, Dec 1 2026). Replaces D2's
+  `--profile` and D14's `FACTORY_AWS_PROFILE`, which kept the host's AWS credentials inside `srt`: they are set
+  outside it, as for the Makefile's `aws` calls. Its `--region` stays its own (R2).
 
 ## Requirements
 
@@ -165,18 +170,19 @@ both are HTTP and SSE clients of the API and run on the host.
     answer, or answers with 500 or above, prints `[disconnected] <the error>; again in 2 s` and is asked again after 2
     seconds, within the same 180 seconds; its 401 (R13) and its other refusals end the command as before.
   - `srt queues`: [api](api.md) R14.
-  - `srt session pull <session id> <repo> [--bucket <bucket>] [--profile <profile>] [--region <region>]`: a job's
+  - `srt session pull <session id> <repo> [--bucket <bucket>] [--region <region>]`: a job's
     session pulled to the host: its transcript and its directory, downloaded as [worker](worker.md) R12 restores them,
     to `~/.claude/projects/<project_dir_name(repo path)>/`, the repo path in the host's layout,
     `<FACTORY_WORK_ROOT>/<repo>`, the setting's value used as given, where `claude -r <session id>` run in that
     directory looks for it; the pull ends with `open it with: cd <FACTORY_WORK_ROOT>/<repo> && claude -r <session id>`.
     Without `FACTORY_WORK_ROOT`, the directory that holds the host's checkouts, it is a usage error, one `srt:` line
     naming it, before any S3 call. The job recorded the session at `/home/factory/work/<repo>`; whether `claude -r`
-    opens it on the host is untested. From `--bucket` or else `FACTORY_S3_BUCKET` (neither: a usage error), with the
-    host's AWS credentials (D2), not the workers' identity ([worker](worker.md) R28): the profile `--profile` names, or
-    else `FACTORY_AWS_PROFILE`, or with neither no profile, so boto3 uses AWS's default credentials (an `AWS_PROFILE` in
-    the environment among them), and a failure names those instead of a profile. Both settings are found as D14 finds
-    the token. In `--region` (default `AWS_REGION`, or else `eu-central-1`); its failures end with R4's 9 and 10 (D11).
+    opens it on the host is untested. From `--bucket` or else `FACTORY_S3_BUCKET` (neither: a usage error), with AWS's
+    default credentials (D18), which boto3 finds in the environment (an `AWS_PROFILE` among them) or the AWS config
+    files: the host's, not the workers' identity ([worker](worker.md) R28), unless the shell exports the workers' keys,
+    which boto3 then takes. A failure to build the client or to check the bucket names them (D11).
+    `FACTORY_WORK_ROOT` is found as D14 finds the token. In `--region` (default `AWS_REGION`, or else `eu-central-1`);
+    its failures end with R4's 9 and 10 (D11).
   - `srt tui`: R5.
   - (M3) `srt replay <id>... [--playbooks <dir>] [--model <model>]`: R12.
   - `srt conf check <dir> [--values <file>] [--playbooks <dir>]` (`conf_check.py`): a workspace's files checked as the
@@ -307,7 +313,7 @@ Offline, in CI, with a fake API (httpx's mock transport, `tests/factory_client_a
 share) that parses every write's body with the API's own request model (`api_models`), answers one that fails it with
 422 as the API does, and fails the test when a client sent one:
 
-- **A1** `tests/test_factory_srt.py`, `tests/test_factory_worker_job.py`: R1, R3, R4, D7 and D11, offline.
+- **A1** `tests/test_factory_srt.py`, `tests/test_factory_worker_job.py`: R1, R3, R4, D7, D11 and D18, offline.
 - **A2** `tests/test_factory_srt.py`: R2 and D16, offline.
 - **A3** `tests/test_factory_tui.py`: R5 to R8, D12 and D16, offline.
 - **A4** `tests/test_factory_playbooks.py`: D5 and [playbooks](playbooks.md) A1, offline.

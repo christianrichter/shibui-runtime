@@ -11,8 +11,7 @@ TARGET_DOCKER_REGISTRY = $(registry)
 # "CI and releases")
 network ?=
 
-# AWS: the environment's AWS_PROFILE when it is set, otherwise AWS's default credentials; CI has the group's
-# AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
+# AWS: AWS's default credentials, from outside; CI has the group's AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
 AWS = aws
 
 ACCOUNT_ID = $(shell $(AWS) sts get-caller-identity --query Account --output text)

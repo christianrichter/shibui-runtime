@@ -298,7 +298,7 @@ R18, R20 and R22 rest on, which a job can't look up.
 
 - Kept files (D1); the TUI's attach; inputs with approvals and cancels; a job adding inputs (a job reaches no API,
   [worker](worker.md) D25).
-- Downloading inputs through the API or `srt` (the host's AWS profile reaches the bucket, [clients](clients.md) D2);
+- Downloading inputs through the API or `srt` (the host's AWS credentials reach the bucket, [clients](clients.md) D18);
   removing them before the bucket's lifecycle does; a task outliving its inputs, whose next job then fails with `setup`
   (R13).
 - Checking what an input holds (a secret, a type) beyond D10's names.

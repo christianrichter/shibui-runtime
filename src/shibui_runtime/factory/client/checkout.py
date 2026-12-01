@@ -1,12 +1,11 @@
-"""`srt`'s checkout, the API's token and `srt session pull`'s settings (docs/specs/clients.md R1, R2, R12, R13, D2,
-D14).
+"""`srt`'s checkout, the API's token and `srt session pull`'s setting (docs/specs/clients.md R1, R2, R12, R13, D14).
 
 `srt` is installed editable from a checkout of runtime (clients R1), so the package's own path is the checkout's:
 `srt replay` reads its playbooks, `docker/claude.json` and `.env.docker` there (R12), and every command that calls the
 API reads the API's token from its `docker/.env` (D14), the file the token is made in (RUNTIME.md), when
 `FACTORY_API_TOKEN` isn't set. Nothing has to export it. The token is never printed or logged, and no message here
-holds it; the client doesn't check its length, which is the API's check (api R24). `srt session pull` finds its two
-settings, `FACTORY_WORK_ROOT` and `FACTORY_AWS_PROFILE`, the same way (R2, D2, D14).
+holds it; the client doesn't check its length, which is the API's check (api R24). `srt session pull` finds its
+setting, `FACTORY_WORK_ROOT`, the same way (R2, D14).
 """
 
 from __future__ import annotations
@@ -21,7 +20,6 @@ CHECKOUT = Path(__file__).resolve().parents[4]  # src/shibui_runtime/factory/cli
 TOKEN_VARIABLE = 'FACTORY_API_TOKEN'  # noqa: S105 (its name; api R24)
 NO_TOKEN = 'FACTORY_API_TOKEN is neither set nor in docker/.env'  # noqa: S105 (a message; clients R13)
 WORK_ROOT_VARIABLE = 'FACTORY_WORK_ROOT'  # R2: the directory that holds the host's checkouts
-AWS_PROFILE_VARIABLE = 'FACTORY_AWS_PROFILE'  # R2, D2: `session pull`'s AWS profile
 
 
 class NoTokenError(Exception):

@@ -452,7 +452,7 @@ Christian's, Nov 30 2026:
 - High availability: one replica of each; a node that fails takes what runs on it along until it is back, Postgres and
   RabbitMQ included (D13).
 - Terraform for the AWS resources ([worker](worker.md) D17).
-- The API's own S3 identity: `srt session pull` keeps the host's profile ([api](api.md) D5).
+- The API's own S3 identity: `srt session pull` keeps the host's AWS credentials ([api](api.md) D5).
 - Pools other than `default`, `command` jobs, a node outside the cluster (M6).
 - TLS between the factory's pods.
 - `.env.docker`'s X API keys and email password, which reach every job ([worker](worker.md) D22): Christian may
