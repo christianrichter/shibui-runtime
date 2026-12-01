@@ -29,8 +29,8 @@ CLI, kubectl, kustomize, which no job here runs since `deploy-k8s` is a trigger,
   on its master (`strategy: depend`), which deploys runtime's master head to x500; it passes no variable and takes that
   pipeline's result, so a failed deploy fails the pipeline (k8s D9, D33, R5).
 
-`make upload` and `make release` are CI's. All AWS calls use the profile `richter` locally (`AWS` in the Makefile); CI
-has the group's AWS keys.
+`make upload` and `make release` are CI's. Locally, `AWS` in the Makefile uses the environment's `AWS_PROFILE`, or
+AWS's default credentials without one; CI has the group's AWS keys.
 
 uv's version is set in three places, moved together: the builder image (`disco-builder`'s Dockerfile, then the
 `default: image` here), the `Dockerfile`'s `COPY --from=ghcr.io/astral-sh/uv:<version>`, and

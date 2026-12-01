@@ -411,7 +411,7 @@ async def test_the_start_needs_the_s3_settings_and_calls_no_s3(monkeypatch: pyte
             with pytest.raises(SystemExit, match=f'^missing configuration: {name}$'):
                 await api_main.run(env)
     config = Config.from_env(START_ENV)
-    assert (config.bucket, config.region) == ('shibui-factory-test', 'eu-central-1')
+    assert (config.bucket, config.region) == ('factory-test', 'eu-central-1')
     assert Config.from_env(START_ENV | {'AWS_REGION': 'us-east-1'}).region == 'us-east-1'
 
     s3 = FakeS3()
@@ -455,4 +455,4 @@ async def test_the_api_puts_with_a_client_of_its_own_bucket(api: Api) -> None:
     api.s3.put_object = record  # type: ignore[method-assign]
     response = await api.client.post('/tasks', json=QUESTION | {'files': [attached('a.txt')]})
     [row] = await inputs(api, UUID(response.json()['id']))
-    assert seen == [{'Bucket': 'shibui-factory-test', 'Key': row.key}]
+    assert seen == [{'Bucket': 'factory-test', 'Key': row.key}]

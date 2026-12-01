@@ -202,9 +202,9 @@ def test_a_request_still_above_64_kib_is_sent_as_it_is() -> None:
 
 def test_new_task() -> None:
     """R21: `software-change` from master, with the issue's identifier; the client adds `source`."""
-    assert new_task('gamble', 'the prompt', 'ENG-12') == {
+    assert new_task('web-app', 'the prompt', 'ENG-12') == {
         'playbook': 'software-change',
-        'repo': 'gamble',
+        'repo': 'web-app',
         'ref': 'master',
         'prompt': 'the prompt',
         'linear_issue': 'ENG-12',

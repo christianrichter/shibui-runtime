@@ -99,7 +99,7 @@ def config(**overrides: Any) -> Config:
     values: dict[str, Any] = {
         'amqp_url': 'amqp://test/',
         'pool': 'default',
-        'bucket': 'shibui-factory-test',
+        'bucket': 'factory-test',
         'region': 'eu-central-1',
         'github_token': 'gh-secret',
         'gitlab_token': 'gl-secret',
@@ -114,7 +114,7 @@ def config(**overrides: Any) -> Config:
 
 ENV = {
     'AMQP_URL': 'amqp://test/',
-    'FACTORY_S3_BUCKET': 'shibui-factory-test',
+    'FACTORY_S3_BUCKET': 'factory-test',
     'GITHUB_TOKEN': 'gh-secret',
     'GITLAB_TOKEN': 'gl-secret',
     'CLAUDE_CODE_OAUTH_TOKEN': 'oauth-secret',
@@ -529,7 +529,7 @@ async def run(
     worker = Worker(
         cfg or config(),
         broker,
-        Storage(s3, 'shibui-factory-test', retry_pause_s=0),
+        Storage(s3, 'factory-test', retry_pause_s=0),
         claude_version='2.1.316',
         runner=runner,  # type: ignore[arg-type]
         paths=p,

@@ -20,7 +20,10 @@ for the session in the bucket, 10 it failed on S3 or AWS (D11); 11 `srt conf che
 M5 (R13, D14): every command that calls the API, `tui` and `replay` included, sends the API's token, found once per
 run before any request: FACTORY_API_TOKEN, or else its line in the checkout's `docker/.env`; without either it stops
 with exit 2. A 401 ends any command with exit 1, a stream that had opened included, and nothing retries it.
-`session pull` and `conf check` don't call the API and don't look for the token.
+`session pull` and `conf check` don't call the API and don't look for the token. `session pull` finds its two
+settings the same way (R2, D2): FACTORY_WORK_ROOT, the directory that holds the host's checkouts, without which it stops
+with exit 2 before any S3 call, and FACTORY_AWS_PROFILE, which `--profile` overrides; with neither profile, boto3 uses
+AWS's default credentials.
 """
 
 from __future__ import annotations
@@ -48,9 +51,12 @@ from shibui_runtime.factory.api_client import ApiError
 from shibui_runtime.factory.api_client import ApiTokenError
 from shibui_runtime.factory.api_client import ApiUnavailableError
 from shibui_runtime.factory.api_client import ResolveError
+from shibui_runtime.factory.client.checkout import AWS_PROFILE_VARIABLE
 from shibui_runtime.factory.client.checkout import CHECKOUT
+from shibui_runtime.factory.client.checkout import WORK_ROOT_VARIABLE
 from shibui_runtime.factory.client.checkout import NoTokenError
 from shibui_runtime.factory.client.checkout import api_token
+from shibui_runtime.factory.client.checkout import setting
 from shibui_runtime.factory.client.conf_check import check_conf
 from shibui_runtime.factory.client.conf_check import check_values
 from shibui_runtime.factory.client.follow import RECONNECT_S
@@ -77,8 +83,8 @@ EXIT_S3 = 10  # clients R4, D11: `session pull` failed on S3 or AWS (or writing 
 EXIT_CONF = 11  # clients R4: `conf check` found a failing check
 REPLY_WAIT_S = 180.0  # R2 (M3): `reply --follow` waits up to 180 s for its message to be taken
 TEMPLATE_PLAYBOOK = 'job'  # clients D10: `--template` means the playbook that runs a task's job template
-AWS_PROFILE = 'richter'  # clients D2: the host's profile, not the workers' identity
-WORK_ROOT = '/home/richter/work/shibui'
+NO_WORK_ROOT = f"{WORK_ROOT_VARIABLE} is neither set nor in docker/.env (the directory that holds the host's checkouts)"
+DEFAULT_CREDENTIALS = "AWS's default credentials"  # clients D2: `session pull` without a profile
 ATTACH_HELP = "a file for the task's jobs, in local_state/inputs/ under its base name; repeatable (inputs R16)"
 
 
@@ -103,6 +109,8 @@ class Cli:
         sleep: Callable[[float], Awaitable[None]],
         reconnect_s: float = RECONNECT_S,
         call: Call | None = None,
+        env: Mapping[str, str] | None = None,
+        checkout: Path | None = None,
     ) -> None:
         self._api = api  # none for `session pull` and `conf check`, which don't call the API (R13)
         self.out = out
@@ -110,6 +118,8 @@ class Cli:
         self.sleep = sleep
         self.reconnect_s = reconnect_s
         self.call = call  # `srt replay`'s router call; R12's own when none is given
+        self.env = env  # where `session pull` finds its settings (D14): the environment, then checkout's docker/.env
+        self.checkout = checkout
         self.printer = Printer(out)
 
     @property
@@ -276,9 +286,11 @@ class Cli:
             raise UsageError(str(e)) from e
 
     async def session_pull(self, args: argparse.Namespace) -> int:
-        """R2's: the transcript where `claude -r <id>` finds it on the host (clients D2). A failure is one line
-        and R4's 9 (no transcript in the bucket) or 10 (S3 or AWS failed), D11: the bucket is checked first, so a 404
-        after it means the session isn't there; a partial pull leaves its files and says so."""
+        """R2's: the transcript where `claude -r <id>` finds it on the host, under FACTORY_WORK_ROOT (without it a
+        usage error, before any S3 call), with the host's AWS credentials: `--profile`, else FACTORY_AWS_PROFILE, else
+        AWS's default credentials (D2, D14). A failure is one line and R4's 9 (no transcript in the bucket) or 10 (S3
+        or AWS failed), D11: the bucket is checked first, so a 404 after it means the session isn't there; a partial
+        pull leaves its files and says so."""
         from botocore.exceptions import BotoCoreError
 
         from shibui_runtime.factory.storage import MissingObjectError
@@ -293,16 +305,22 @@ class Cli:
             session_id = UUID(args.session_id)
         except ValueError as e:
             raise UsageError(f'not a session ID: {args.session_id}') from e
-        project_dir = Path.home() / '.claude' / 'projects' / c.project_dir_name(f'{WORK_ROOT}/{args.repo}')
+        work_root = setting(WORK_ROOT_VARIABLE, self.env, self.checkout)
+        if work_root is None:
+            raise UsageError(NO_WORK_ROOT)
+        checkout = f'{work_root}/{args.repo}'  # the value as given (R2)
+        project_dir = Path.home() / '.claude' / 'projects' / c.project_dir_name(checkout)
+        profile = args.profile or setting(AWS_PROFILE_VARIABLE, self.env, self.checkout)
+        credentials = f'the AWS profile {profile}' if profile else DEFAULT_CREDENTIALS
         try:
-            client = s3_client(args.region, profile=args.profile)
+            client = s3_client(args.region, profile=profile)
         except BotoCoreError as e:  # D11: ProfileNotFound, or another failure building the client
-            raise PullError(EXIT_S3, f'the AWS profile {args.profile}: {e}') from e
+            raise PullError(EXIT_S3, f'{credentials}: {e}') from e
         storage = Storage(client, args.bucket)
         try:
             await storage.check()  # D11: HeadBucket, as worker R2's check
         except StorageError as e:
-            raise PullError(EXIT_S3, f'{e} (the AWS profile {args.profile})') from e
+            raise PullError(EXIT_S3, f'{e} ({credentials})') from e
         try:
             written = await storage.restore_session(session_id, project_dir)
         except MissingObjectError as e:
@@ -321,7 +339,7 @@ class Cli:
             raise PullError(EXIT_S3, message) from e
         for path in written:
             self.say(str(path))
-        self.say(f'open it with: cd {WORK_ROOT}/{args.repo} && claude -r {session_id}')
+        self.say(f'open it with: cd {checkout} && claude -r {session_id}')
         return EXIT_OK
 
     async def conf_check(self, args: argparse.Namespace) -> int:
@@ -403,7 +421,7 @@ def parser() -> argparse.ArgumentParser:
     pull.add_argument('session_id')
     pull.add_argument('repo', help='the repo the session ran in')
     pull.add_argument('--bucket', default=os.environ.get('FACTORY_S3_BUCKET'))
-    pull.add_argument('--profile', default=AWS_PROFILE)
+    pull.add_argument('--profile', help="default: FACTORY_AWS_PROFILE; with neither, AWS's default credentials")
     pull.add_argument('--region', default=os.environ.get('AWS_REGION', 'eu-central-1'))
 
     sub.add_parser('tui', help='the interactive view')
@@ -455,7 +473,8 @@ async def run(
     """`srt`'s commands. Without `api`, a command that calls the API builds its client with the token found once,
     before any request (for `srt tui`, before Textual starts), from `env` (default the process's) or else
     `checkout`'s `docker/.env` (default the package's checkout), D14, R13: without either, exit 2; the TUI's client
-    sends `source` `tui` (R7); `transport` is httpx's, for the tests."""
+    sends `source` `tui` (R7); `session pull` finds its settings in the same places (R2); `transport` is httpx's, for
+    the tests."""
     try:
         args = parser().parse_args(argv)
     except SystemExit as e:
@@ -469,7 +488,7 @@ async def run(
             return EXIT_USAGE
         source = 'tui' if args.command == 'tui' else 'api'
         client = ApiClient(args.api_url, token=token, source=source, transport=transport)
-    cli = Cli(client, out, stdin, sleep, reconnect_s, call)
+    cli = Cli(client, out, stdin, sleep, reconnect_s, call, env, checkout)
     commands: dict[str, Callable[[argparse.Namespace], Awaitable[int]]] = {
         'tasks': cli.tasks,
         'show': cli.show,

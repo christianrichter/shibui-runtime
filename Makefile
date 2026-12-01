@@ -11,12 +11,9 @@ TARGET_DOCKER_REGISTRY = $(registry)
 # "CI and releases")
 network ?=
 
-# AWS: locally the profile richter; CI has the group's AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
-ifdef CI
+# AWS: the environment's AWS_PROFILE when it is set, otherwise AWS's default credentials; CI has the group's
+# AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
 AWS = aws
-else
-AWS = aws --profile richter
-endif
 
 ACCOUNT_ID = $(shell $(AWS) sts get-caller-identity --query Account --output text)
 ECR_REGISTRY = $(ACCOUNT_ID).dkr.ecr.eu-central-1.amazonaws.com

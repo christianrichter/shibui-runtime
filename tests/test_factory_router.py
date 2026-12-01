@@ -974,49 +974,49 @@ def test_guard_4_follows_the_playbooks_approval_rules(books: dict[str, Playbook]
     assert (fix.guard, fix.approval_after) == ('approval', 'plan')  # the rules that stand still hold
 
 
-@pytest.mark.parametrize('text', ['GAM-12', 'gam-12-fix', 'fix_gam-12', 'gam-12_fix', 'Fix (Gam-7) now'])
+@pytest.mark.parametrize('text', ['ENG-12', 'eng-12-fix', 'fix_eng-12', 'eng-12_fix', 'Fix (Eng-7) now'])
 def test_the_mr_guard_finds_a_linear_issue(text: str) -> None:
     """R36, A12: in each of the `mr_fields`, in any case, `_` no word boundary."""
     for field in ('branch', 'mr_title', 'mr_description'):
         result = {'branch': 'factory/abcd1234', 'mr_title': 'Fix it', 'mr_description': 'Body.', field: text}
-        found = mr_violations(result, ['branch', 'mr_title', 'mr_description'], ['GAM'])
+        found = mr_violations(result, ['branch', 'mr_title', 'mr_description'], ['ENG'])
         assert len(found) == 1
         assert found[0].startswith(f'{field} names ')
 
 
-@pytest.mark.parametrize('text', ['UTF-8', 'SHA-256', 'XGAM-12', 'GAM-', 'GAMMA-12', 'gam12'])
+@pytest.mark.parametrize('text', ['UTF-8', 'SHA-256', 'XENG-12', 'ENG-', 'ENGINE-12', 'eng12'])
 def test_the_mr_guard_passes_other_words(text: str) -> None:
-    assert mr_violations({'mr_title': text}, ['mr_title'], ['GAM']) == []
+    assert mr_violations({'mr_title': text}, ['mr_title'], ['ENG']) == []
 
 
 def test_the_mr_guard_reads_every_key_and_nested_strings_but_the_tasks_own() -> None:
-    assert mr_violations({'mr_title': ['a', {'b': 'OPS-3'}]}, ['mr_title'], ['GAM', 'OPS']) == ['mr_title names OPS-3']
-    assert mr_violations({'mr_title': 'GAM-5 and GAM-6'}, ['mr_title'], ['GAM'], own_issue='gam-5') == [
-        'mr_title names GAM-6'
+    assert mr_violations({'mr_title': ['a', {'b': 'OPS-3'}]}, ['mr_title'], ['ENG', 'OPS']) == ['mr_title names OPS-3']
+    assert mr_violations({'mr_title': 'ENG-5 and ENG-6'}, ['mr_title'], ['ENG'], own_issue='eng-5') == [
+        'mr_title names ENG-6'
     ]
-    assert mr_violations({'other': 'GAM-5'}, ['mr_title'], ['GAM']) == []
+    assert mr_violations({'other': 'ENG-5'}, ['mr_title'], ['ENG']) == []
 
 
 def test_the_mr_verdict_is_on_the_newest_result_with_mr_fields(books: dict[str, Playbook]) -> None:
     book = books['software-change']
     clock = Clock()
     task = task_row(clock(), playbook='software-change', template=None)
-    result = {'branch': 'factory/x', 'mr_title': 'Fix GAM-9', 'mr_description': 'd'}
+    result = {'branch': 'factory/x', 'mr_title': 'Fix ENG-9', 'mr_description': 'd'}
     implement = job_row(task.id, clock(), template='implement', state='finished', result=result)
     review = job_row(task.id, clock(), template='review', state='finished', result={})
-    verdict = mr_verdict(book, [implement, review], ['GAM'])
+    verdict = mr_verdict(book, [implement, review], ['ENG'])
     assert verdict == {
         'job_id': str(implement.id),
         'template': 'implement',
         'verdict': 'violation',
-        'violations': ['mr_title names GAM-9'],
+        'violations': ['mr_title names ENG-9'],
     }
     fixed = job_row(task.id, clock(), template='fix', state='finished', result={**result, 'mr_title': 'Fix it'})
     failed = job_row(task.id, clock(), template='fix', state='failed')
-    assert mr_verdict(book, [implement, review, fixed, failed], ['GAM'])['verdict'] == 'ok'  # type: ignore[index]
-    assert mr_verdict(book, [review], ['GAM']) is None
+    assert mr_verdict(book, [implement, review, fixed, failed], ['ENG'])['verdict'] == 'ok'  # type: ignore[index]
+    assert mr_verdict(book, [review], ['ENG']) is None
     complete = Decision(action='complete', reason='r', summary='s')
-    assert check_mr(complete, verdict).text == f'mr: job {str(implement.id)[:8]} (implement): mr_title names GAM-9'
+    assert check_mr(complete, verdict).text == f'mr: job {str(implement.id)[:8]} (implement): mr_title names ENG-9'
     assert check_mr(complete, None).ok
     assert check_mr(Decision(action='ask_user', reason='r', question='q'), verdict).ok
 

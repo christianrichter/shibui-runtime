@@ -5,10 +5,10 @@
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/client/`: `cli.py` (`srt`, the console script in `pyproject.toml`),
   `follow.py` (a task's stream), `show.py` (`srt show`'s timeline and the helpers both clients share: `short`,
-  `clock`, the age), `replay.py` (`srt replay`), `conf_check.py` (`srt conf check`), `checkout.py` (the checkout
-  and, M5, the API's token, D14) and `tui/`, its input widget in `widgets.py` and its display helpers in `format.py`;
-  and `src/shibui_runtime/factory/api_client.py` (HTTP and SSE, shared with the Linear adapter). The API they use:
-  [api.md](api.md).
+  `clock`, the age), `replay.py` (`srt replay`), `conf_check.py` (`srt conf check`), `checkout.py` (the checkout,
+  M5's API token and `srt session pull`'s settings, D14) and `tui/`, its input widget in `widgets.py` and its display
+  helpers in `format.py`; and `src/shibui_runtime/factory/api_client.py` (HTTP and SSE, shared with the Linear
+  adapter). The API they use: [api.md](api.md).
 
 ## The task
 
@@ -18,8 +18,9 @@ both are HTTP and SSE clients of the API and run on the host.
 ## Decisions
 
 - **D1** Removed (Nov 15 2026); `srt session pull` is R2's, and R9 holds the rest.
-- **D2** `srt session pull` downloads with the host's AWS profile `richter`, not through the API ([api](api.md) D5)
-  (Christian, Nov 2 2026).
+- **D2** `srt session pull` downloads with the host's AWS credentials, not through the API ([api](api.md) D5)
+  (Christian, Nov 2 2026): the profile `--profile` or `FACTORY_AWS_PROFILE` names, or without one AWS's default
+  credentials (Christian, Dec 1 2026).
 - **D3** The TUI keeps the old TUI's layout and the commands that still apply; workflows, tags, `/advance` and deleting
   tasks go (Christian, Nov 2 2026).
 - **D4** The TUI polls `GET /tasks` every 5 seconds for its table and streams only the selected task. A line with
@@ -80,7 +81,10 @@ both are HTTP and SSE clients of the API and run on the host.
   has to export it: an exported token would be in the environment of every Claude Code session started from that shell,
   and an `env` there would put it into the session's transcript. A deployment's API takes it from the same file,
   through its Secret ([k8s](k8s.md) R9), and `srt` reaches that API on the tailnet ([k8s](k8s.md) R7) (Christian, Nov
-  9 2026: a bearer token; where the clients read it, proposed with this spec).
+  9 2026: a bearer token; where the clients read it, proposed with this spec). `srt session pull`'s two settings,
+  `FACTORY_WORK_ROOT` and `FACTORY_AWS_PROFILE` (R2), are found the same way: the environment when the variable is set
+  and not empty, else its line in the checkout's `docker/.env`; a missing or unreadable file, no line or an empty value
+  count as unset, and finding them needs no token (R13) (Christian, Dec 1 2026).
 - **D15** (M5) A task's event stream that brings nothing for 45 seconds, not even one of [api](api.md) R18's keep-alive
   comments, counts as dropped: three of the 15-second comments missed (Christian, Nov 13 2026). A client host that loses
   its network without the connection closing (a laptop that sleeps, a tailnet that goes down) would leave the stream
@@ -164,11 +168,15 @@ both are HTTP and SSE clients of the API and run on the host.
   - `srt session pull <session id> <repo> [--bucket <bucket>] [--profile <profile>] [--region <region>]`: a job's
     session pulled to the host: its transcript and its directory, downloaded as [worker](worker.md) R12 restores them,
     to `~/.claude/projects/<project_dir_name(repo path)>/`, the repo path in the host's layout,
-    `/home/richter/work/shibui/<repo>` (`cli.py`'s `WORK_ROOT`), where `claude -r <session id>` run in that directory
-    looks for it. The job recorded the session at `/home/factory/work/<repo>`; whether `claude -r` opens it on the host
-    is untested. From `--bucket` or else `FACTORY_S3_BUCKET` (neither: a usage error), with the host's AWS profile,
-    `--profile` (default `richter`, D2), not the workers' identity ([worker](worker.md) R28), in `--region` (default
-    `AWS_REGION`, or else `eu-central-1`); its failures end with R4's 9 and 10 (D11).
+    `<FACTORY_WORK_ROOT>/<repo>`, the setting's value used as given, where `claude -r <session id>` run in that
+    directory looks for it; the pull ends with `open it with: cd <FACTORY_WORK_ROOT>/<repo> && claude -r <session id>`.
+    Without `FACTORY_WORK_ROOT`, the directory that holds the host's checkouts, it is a usage error, one `srt:` line
+    naming it, before any S3 call. The job recorded the session at `/home/factory/work/<repo>`; whether `claude -r`
+    opens it on the host is untested. From `--bucket` or else `FACTORY_S3_BUCKET` (neither: a usage error), with the
+    host's AWS credentials (D2), not the workers' identity ([worker](worker.md) R28): the profile `--profile` names, or
+    else `FACTORY_AWS_PROFILE`, or with neither no profile, so boto3 uses AWS's default credentials (an `AWS_PROFILE` in
+    the environment among them), and a failure names those instead of a profile. Both settings are found as D14 finds
+    the token. In `--region` (default `AWS_REGION`, or else `eu-central-1`); its failures end with R4's 9 and 10 (D11).
   - `srt tui`: R5.
   - (M3) `srt replay <id>... [--playbooks <dir>] [--model <model>]`: R12.
   - `srt conf check <dir> [--values <file>] [--playbooks <dir>]` (`conf_check.py`): a workspace's files checked as the

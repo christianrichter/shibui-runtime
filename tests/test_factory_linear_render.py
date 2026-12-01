@@ -375,7 +375,7 @@ def test_done_summary_is_the_newest_applied_complete() -> None:
         decision_detail('complete', {'action': 'complete', 'summary': 'the first'}),
         decision_detail('start_job', {'action': 'start_job', 'template': 'fix'}),
         decision_detail('complete', {'action': 'complete', 'summary': 'the second'}),
-        decision_detail('complete', {'action': 'complete', 'summary': 'broken'}, verdict='mr: GAM-1 in branch'),
+        decision_detail('complete', {'action': 'complete', 'summary': 'broken'}, verdict='mr: ENG-1 in branch'),
     )
     assert done_summary(found) == 'the second'
     assert done_summary(decisions(decision_detail('start_job', {'action': 'start_job'}))) is None

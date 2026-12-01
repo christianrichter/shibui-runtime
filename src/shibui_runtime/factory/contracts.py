@@ -215,9 +215,7 @@ class ClaudeJob(_Message):
     task_id: UUID
     attempt: int = Field(ge=1, description='1 for the first run of this job, 2 for its retry.')
     pool: str = Field(default=DEFAULT_POOL, pattern=NAME_PATTERN.pattern)
-    repo: str = Field(
-        pattern=NAME_PATTERN.pattern, description='A repo the worker image knows, e.g. runtime or gamble2sql.'
-    )
+    repo: str = Field(pattern=NAME_PATTERN.pattern, description='A repo a job can target, e.g. web-app.')
     ref: str = Field(
         pattern=REF_PATTERN.pattern,
         description='The branch, tag or commit the repo is checked out at; never starts with "-" (git would read an '
@@ -249,7 +247,8 @@ class ClaudeJob(_Message):
         return self
 
 
-# One variant until command jobs come (5950x pool, M6); adding a variant is an additive change.
+# One variant until command jobs come (a pool on a node outside the cluster, M6); adding a variant is an additive
+# change.
 JobSpec = ClaudeJob
 
 

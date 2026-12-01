@@ -114,6 +114,7 @@ class World:
             'now': self.clock,
             'db_retry_s': 0,
             'is_db_failure': db_failure,
+            'linear_keys': ('ENG',),  # the suite's Linear key (factory_linear.py), not the code's default (R36)
         }
         values.update(fields)
         return Orchestrator(self.store, self.publisher, **values)

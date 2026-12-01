@@ -66,7 +66,7 @@ async def world() -> AsyncIterator[World]:
     w = World()
     w.issues[FIXTURE_ISSUE] = issue_node(
         FIXTURE_ISSUE,
-        'GAM-223',
+        'ENG-223',
         title='test issue',
         description='test the linear integration',
         labels=('Other', 'repo:alpha'),
@@ -284,7 +284,7 @@ async def test_nothing_secret_is_logged(world: World, caplog: pytest.LogCaptureF
     worker = await world.started()
     app = create_app(world.record, worker.wake, world.clock, WEBHOOK_SECRET, released=ignore)
     swept = activity_node(
-        'session-swept', world.clock.at, body='a swept body never logged', issue=(FIXTURE_ISSUE, 'GAM-223')
+        'session-swept', world.clock.at, body='a swept body never logged', issue=(FIXTURE_ISSUE, 'ENG-223')
     )
     world.linear.answers['PromptActivities'] = prompt_pages([swept])
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://linear') as client:

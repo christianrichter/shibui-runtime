@@ -598,10 +598,10 @@ async def test_prompt_activities_pages_and_parsing(fake: FakeLinear, client: Lin
 async def test_issue_parses_labels_and_a_null_description(fake: FakeLinear, client: LinearClient) -> None:
     """R22: a label comes back by its own name, not its group's (the group Area's label `Other` is `Other`); a null
     description is empty."""
-    node = issue_node(ISSUE, 'ENG-7', title='T', description=None, labels=('Other', 'repo:Gamble'))
+    node = issue_node(ISSUE, 'ENG-7', title='T', description=None, labels=('Other', 'repo:Web-App'))
     fake.answers['Issue'] = lambda variables: {'issue': node if variables == {'id': ISSUE} else None}
     issue = await client.issue(ISSUE)
-    assert issue == LinearIssue(ISSUE, 'ENG-7', 'T', '', node['url'], ('Other', 'repo:Gamble'))
+    assert issue == LinearIssue(ISSUE, 'ENG-7', 'T', '', node['url'], ('Other', 'repo:Web-App'))
 
 
 @pytest.mark.parametrize(

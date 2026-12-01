@@ -772,20 +772,20 @@ async def test_a_jobs_reported_total_is_written_and_read_back(store: Store) -> N
 async def test_a_tasks_linear_issue_is_written_and_read_back(store: Store) -> None:
     """store A3, A6, R21, linear R39: the issue written with the task and read back, empty without one; no update
     sets it, so it stays as written."""
-    own = await add_task(store, playbook='software-change', template=None, linear_issue='GAM-7')
+    own = await add_task(store, playbook='software-change', template=None, linear_issue='ENG-7')
     none = await add_task(store, later(1), playbook='software-change', template=None)
     async with store.transaction() as tx:
-        assert (await tx.get_task(own)).linear_issue == 'GAM-7'  # type: ignore[union-attr]
+        assert (await tx.get_task(own)).linear_issue == 'ENG-7'  # type: ignore[union-attr]
         assert (await tx.get_task(none)).linear_issue is None  # type: ignore[union-attr]
-        assert [(t.id, t.linear_issue) for t in await tx.list_tasks()] == [(none, None), (own, 'GAM-7')]
+        assert [(t.id, t.linear_issue) for t in await tx.list_tasks()] == [(none, None), (own, 'ENG-7')]
     with pytest.raises(ValueError, match='linear_issue'):
         async with store.transaction() as tx:
-            await tx.update_task(own, linear_issue='GAM-8')
+            await tx.update_task(own, linear_issue='ENG-8')
     async with store.transaction() as tx:
         await tx.update_task(own, phase='shape')  # every other change goes on as before
         row = await tx.get_task(own)
         assert row is not None
-        assert (row.linear_issue, row.phase) == ('GAM-7', 'shape')
+        assert (row.linear_issue, row.phase) == ('ENG-7', 'shape')
 
 
 async def test_a_tasks_stint_is_written_and_read_back(store: Store) -> None:

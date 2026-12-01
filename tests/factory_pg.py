@@ -1,10 +1,11 @@
 """The Postgres side of the record's suites: the store's (store A3, I2) and the Linear adapter's (linear A9, I1).
 
 A database of their own, `factory_test`, which the first test to need it drops and creates once per run and migrates
-with the runner, named by `FACTORY_TEST_DATABASE_URL`: on CI's `postgres:16` service, or by hand on x500's Postgres.
-Without it that side fails in CI (`CI` set) and is skipped elsewhere; a URL that names any other database fails, so the
-factory's own is never touched. Each test works on one connection, in a transaction rolled back at its end, so no test
-sees another's rows. Nothing here is named `test_*`, so pytest collects none of it where it is imported."""
+with the runner, named by `FACTORY_TEST_DATABASE_URL`: on CI's `postgres:16` service, or by hand on a deployment's
+Postgres. Without it that side fails in CI (`CI` set) and is skipped elsewhere; a URL that names any other database
+fails, so the factory's own is never touched. Each test works on one connection, in a transaction rolled back at its
+end, so no test sees another's rows. Nothing here is named `test_*`, so pytest collects none of it where it is
+imported."""
 
 from __future__ import annotations
 

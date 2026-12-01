@@ -2,7 +2,7 @@
 FROM ubuntu:24.04
 
 # Add external repos (Node.js, Kubernetes, GitHub CLI, ppa:mubiinc/ruby). kubectl from the Kubernetes apt repository of
-# v1.36, the minor version of x500's cluster (factory k8s R5): kubectl supports one minor version of skew, and the
+# v1.36, the cluster's minor version (factory k8s R5): kubectl supports one minor version of skew, and the
 # starter's k8s backend runs it against that cluster (starter R12). ppa:mubiinc/ruby's signing key comes from Ubuntu's
 # keyserver by its fingerprint, pinned here as Launchpad's API gives it (`signing_key_fingerprint` of
 # ~mubiinc/+archive/ubuntu/ruby); the build fails unless the download holds exactly that one primary key (worker D39)
@@ -39,13 +39,13 @@ RUN apt-get update && \
         python3-pip python3-dev python3-venv && \
     apt-get clean && rm -rf /var/lib/apt/lists/*
 
-# Ruby 3.4 for resume-template's jobs: their `make init` installs the site's gems with bundler, some of which compile
-# native extensions against Ruby's headers, and they check a change with `bundle exec jekyll build`. 3.4 is the minor
-# version Amplify and the site's CI build with; Ubuntu 24.04's is 3.2. The package is named by its minor version, not
-# an exact build, since the PPA publishes only its newest one; it holds `ruby`, `bundle` and `gem` in /usr/bin and
-# Ruby's headers, with no headers package of its own. The build fails unless `ruby` is 3.4, `bundle` runs and ruby.h is
-# there. The image holds no gems: each job's `make init` installs its repo's own into its clone (Nov 22 2026;
-# worker D39)
+# Ruby 3.4 for a target repo's jobs (a Jekyll site): their `make init` installs the site's gems with bundler, some of
+# which compile native extensions against Ruby's headers, and they check a change with `bundle exec jekyll build`. 3.4
+# is the minor version Amplify and the site's CI build with; Ubuntu 24.04's is 3.2. The package is named by its minor
+# version, not an exact build, since the PPA publishes only its newest one; it holds `ruby`, `bundle` and `gem` in
+# /usr/bin and Ruby's headers, with no headers package of its own. The build fails unless `ruby` is 3.4, `bundle` runs
+# and ruby.h is there. The image holds no gems: each job's `make init` installs its repo's own into its clone (Nov 22
+# 2026; worker D39)
 RUN { ruby -v | grep '^ruby 3\.4\.' || { echo "ruby -v is not 3.4: $(ruby -v)" >&2; exit 1; }; } && \
     { bundle -v || { echo "bundle -v failed" >&2; exit 1; }; } && \
     { test -f "$(ruby -e 'print RbConfig::CONFIG["rubyhdrdir"]')/ruby.h" || \

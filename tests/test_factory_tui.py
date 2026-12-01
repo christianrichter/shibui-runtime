@@ -707,7 +707,7 @@ def test_stream_writer_state_is_the_summary() -> None:
     ('line', 'expected'),
     [
         ('#runtime What does the worker do?', Command('submit', 'What does the worker do?', 'runtime')),
-        ('  #gamble2sql   two\nlines  ', Command('submit', 'two\nlines', 'gamble2sql')),
+        ('  #shared-lib   two\nlines  ', Command('submit', 'two\nlines', 'shared-lib')),
         ('#runtime', Command('invalid', '#runtime needs a prompt: #<repo>[/<playbook>] <prompt>')),
         (
             '#runtime/software-change Fail cleanly.',

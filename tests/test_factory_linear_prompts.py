@@ -1066,7 +1066,7 @@ def fixture_prompt(w: World, name: str) -> Any:
 
 def fixture_world(w: World) -> None:
     w.issues[FIXTURE_ISSUE] = issue_node(
-        FIXTURE_ISSUE, 'GAM-223', title='test issue', description='test the linear integration', labels=('Other',)
+        FIXTURE_ISSUE, 'ENG-223', title='test issue', description='test the linear integration', labels=('Other',)
     )
 
 
@@ -1080,9 +1080,9 @@ async def test_r18a_judges_the_held_reply_by_its_createdat(world: World, posted:
     fixture_world(world)
     world.linear.issue_states[FIXTURE_ISSUE] = STATE_OF_TYPE['completed']
     worker = await world.started()
-    task_id = world.task('done', session=FIXTURE_SESSION, issue=FIXTURE_ISSUE, linear_issue='GAM-223', repo='delta')
+    task_id = world.task('done', session=FIXTURE_SESSION, issue=FIXTURE_ISSUE, linear_issue='ENG-223', repo='delta')
     world.record.tables.sessions[FIXTURE_SESSION] = world.record.tables.sessions[FIXTURE_SESSION].model_copy(
-        update={'issue_identifier': 'GAM-223', 'url': session_url(FIXTURE_SESSION)}
+        update={'issue_identifier': 'ENG-223', 'url': session_url(FIXTURE_SESSION)}
     )
     key_at = posted or datetime(2026, 11, 8, 21, 36, tzinfo=UTC)
     world.post(end_key(task_id, world.ended_at(task_id)), key_at, FIXTURE_SESSION)
@@ -1095,7 +1095,7 @@ async def test_r18a_judges_the_held_reply_by_its_createdat(world: World, posted:
         assert world.record.tables.links[task_id].seen_seq == -1
     else:
         [body] = world.api.bodies('submit')
-        assert (body['repo'], body['linear_issue']) == ('delta', 'GAM-223')
+        assert (body['repo'], body['linear_issue']) == ('delta', 'ENG-223')
         assert "\nhey, what's up\n" in body['prompt']
 
 
@@ -1120,17 +1120,17 @@ async def test_a_mention_from_the_fixture_starts_a_task(world: World) -> None:
     prompt = fixture_prompt(world, MENTION)
     await worker.round()
     assert world.outcome(prompt.id) == 'noted'
-    assert world.posts() == ['thought: Received, looking at GAM-223.', f'elicitation[select]: {WHICH_REPO}']
+    assert world.posts() == ['thought: Received, looking at ENG-223.', f'elicitation[select]: {WHICH_REPO}']
     session = world.record.tables.sessions[FIXTURE_SESSION]
     assert (session.waits_for_repo, session.request) == (True, prompt.body)  # R23: R22 stores the raw body
-    reply = world.prompt('alpha', session_id=FIXTURE_SESSION, issue_id=FIXTURE_ISSUE, issue_identifier='GAM-223')
+    reply = world.prompt('alpha', session_id=FIXTURE_SESSION, issue_id=FIXTURE_ISSUE, issue_identifier='ENG-223')
     await worker.round()
     assert world.outcome(reply.id) == 'started'
     [body] = world.api.bodies('submit')
-    assert body['linear_issue'] == 'GAM-223'
+    assert body['linear_issue'] == 'ENG-223'
     assert '\nO4 test: read this comment and say what it asks\n' in body['prompt']
     assert '@factory' not in body['prompt']
-    assert '# GAM-223: test issue' in body['prompt']
+    assert '# ENG-223: test issue' in body['prompt']
     assert 'test the linear integration' in body['prompt']
 
 

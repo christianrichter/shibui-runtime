@@ -64,8 +64,8 @@ from tests.factory_samples import review_result
 from tests.factory_samples import sample
 
 PLAYBOOKS = Path(__file__).resolve().parents[1] / 'playbooks'
-# D47: what x500's workspace's rules say (`shibui-factory`'s `values-x500.yaml`, its `workspace.rules`) and runtime's
-# own examples, which no prompt restates either, besides the factory's file's phrases (`RESTATED`)
+# D47: what a deployment's workspace's rules say (its `workspace.rules`) and runtime's own examples, which no prompt
+# restates either, besides the factory's file's phrases (`RESTATED`)
 RUNTIME_RESTATED = ('submit skill', 'for runtime', '-vv', 'uv run', 'pipefail', 'PIPESTATUS', 'pgrep', 'pkill')
 SRC = Path(__file__).resolve().parents[1] / 'src'
 SHA = 'a' * 40
@@ -550,7 +550,7 @@ def test_the_context_gives_the_tasks_linear_issue(tmp_path: Path) -> None:
     book = context_playbook(
         tmp_path, '{% if task.linear_issue %}Closes {{ task.linear_issue }}{% else %}none{% endif %}'
     )
-    assert History(book, linear_issue='GAM-7').render('one').spec.prompt == 'Closes GAM-7'
+    assert History(book, linear_issue='ENG-7').render('one').spec.prompt == 'Closes ENG-7'
     assert History(book).render('one').spec.prompt == 'none'
 
 
@@ -941,7 +941,7 @@ def test_r11_to_r14s_prompts(books: dict[str, Playbook]) -> None:
     assert (' 2 files' in confirm, 'a.md, b.md' in confirm) == (True, True)
     guards = History(books['test-guards'])
     guards.add('step')
-    assert (guards.render('mr', params={'title': 'Fix GAM-1'}).spec.prompt or '').endswith('\n\nFix GAM-1\n')
+    assert (guards.render('mr', params={'title': 'Fix ENG-1'}).spec.prompt or '').endswith('\n\nFix ENG-1\n')
 
 
 # --- R18: software-change's prose, the facts the router, the guards and the other specs rely on ---
@@ -1955,7 +1955,7 @@ def test_the_report_sets_ready_by_its_case(books: dict[str, Playbook], repo: str
 
 # --- D34: a task's Linear issue (linear R43, R44) ---
 
-ISSUE = 'GAM-7'
+ISSUE = 'ENG-7'
 LINEAR_ID = re.compile(r'(?<![A-Za-z0-9])[A-Z][A-Z0-9]*-\d+(?!\d)')  # a Linear issue's ID, of any key
 
 
@@ -1981,7 +1981,7 @@ def test_implement_and_fix_close_the_tasks_issue(books: dict[str, Playbook], rep
         prompt = closing[name]
         assert [n for n, text in steps_of(prompt).items() if line in text] == [step], (repo, name)
         assert prompt.count(line) == 1, (repo, name)
-        named = issue_pattern('GAM').findall(prompt) + LINEAR_ID.findall(prompt)
+        named = issue_pattern('ENG').findall(prompt) + LINEAR_ID.findall(prompt)
         assert set(named) == {ISSUE}, (repo, name, named)
         head, parts = raw_steps(prompt)
         plain_head, plain_parts = raw_steps(plain[name])

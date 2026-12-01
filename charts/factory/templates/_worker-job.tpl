@@ -3,7 +3,7 @@ ConfigMap factory-worker-job at its start (starter R12) and creates a Job from i
 and a deadline (starter R13, R14). k8s never retries a worker (worker R22), and deletes a finished Job, with its pod and
 its log, an hour after it ended (starter D5). No ServiceAccount token, which the starter checks (k8s D8); the Secret
 `secrets.envDocker`, and nothing else of the factory's Secrets; no raw sockets on the bridge it shares with other pods
-(worker D25); spread over the nodes (D7, D17). The workspace's three files come from the ConfigMap factory-conf, mounted
+(worker D25); spread over the nodes (R4). The workspace's three files come from the ConfigMap factory-conf, mounted
 by subPath at the paths the code reads (D34). */}}
 {{- define "factory.workerJob" -}}
 apiVersion: batch/v1

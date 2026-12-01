@@ -384,12 +384,12 @@ async def test_git_remote_v_shows_no_token(tmp_path: Path) -> None:
     repo = tmp_path / 'repo'
     repo.mkdir()
     git(repo, 'init', '-q')
-    git(repo, 'remote', 'add', 'https', 'https://github.com/Shibui-Finance/shibuihq.git')
-    git(repo, 'remote', 'add', 'ssh', 'git@github.com:Shibui-Finance/shibuihq.git')
+    git(repo, 'remote', 'add', 'https', 'https://github.com/example-org/web-app.git')
+    git(repo, 'remote', 'add', 'ssh', 'git@github.com:example-org/web-app.git')
     shown = git_global(config, repo, 'remote', '-v', **TOKENS)
     assert shown.returncode == 0, shown.stderr
     assert shown.stdout.splitlines() == [
-        f'{name}\thttps://github.com/Shibui-Finance/shibuihq.git ({use})'
+        f'{name}\thttps://github.com/example-org/web-app.git ({use})'
         for name in ('https', 'ssh')
         for use in ('fetch', 'push')
     ]

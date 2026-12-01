@@ -240,7 +240,7 @@ def test_broker_names() -> None:
     task = UUID('00000000-0000-4000-8000-000000000001')
     job_id = UUID('00000000-0000-4000-8000-000000000002')
     assert c.jobs_queue() == 'factory.jobs.default'
-    assert c.jobs_queue('5950x') == 'factory.jobs.5950x'
+    assert c.jobs_queue('remote') == 'factory.jobs.remote'
     assert c.job_event_key(task, job_id, 'text') == f'task.{task}.job.{job_id}.text'
     assert c.task_status_key(task) == f'task.{task}.status'
     with pytest.raises(ValueError, match='pool'):
@@ -330,7 +330,7 @@ def test_the_worker_account_can_do_its_job() -> None:
     assert re.search(c.WORKER_CONFIGURE, status_queue)
     assert re.search(c.WORKER_WRITE, status_queue)  # binding it
     assert re.search(c.WORKER_READ, status_queue)
-    for name in (c.jobs_queue(), c.jobs_queue('5950x'), c.RESULTS_EXCHANGE, c.EVENTS_EXCHANGE):
+    for name in (c.jobs_queue(), c.jobs_queue('remote'), c.RESULTS_EXCHANGE, c.EVENTS_EXCHANGE):
         assert not re.search(c.WORKER_CONFIGURE, name), name
     assert re.search(c.WORKER_READ, c.jobs_queue())
     assert not re.search(c.WORKER_WRITE, c.jobs_queue())
@@ -355,10 +355,10 @@ def test_the_worker_account_on_the_events_exchange() -> None:
 def test_project_dir_name_matches_claude_code() -> None:
     # The rule matched all 21 session directories Claude Code had created on the host (Nov 2 2026), underscores and
     # spaces included: every character but a letter or digit becomes '-'.
-    assert c.project_dir_name('/home/richter/work/shibui/runtime') == '-home-richter-work-shibui-runtime'
+    assert c.project_dir_name('/home/dev/work/runtime') == '-home-dev-work-runtime'
     assert (
-        c.project_dir_name('/tmp/claude-1000/-home-richter-work-shibui-runtime/abc_1/scratchpad')
-        == '-tmp-claude-1000--home-richter-work-shibui-runtime-abc-1-scratchpad'
+        c.project_dir_name('/tmp/claude-1000/-home-dev-work-runtime/abc_1/scratchpad')
+        == '-tmp-claude-1000--home-dev-work-runtime-abc-1-scratchpad'
     )
 
 

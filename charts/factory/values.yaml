@@ -88,7 +88,7 @@ linear:
     limits:
       memory: 512Mi
 
-# maxContainers: FACTORY_STARTER_MAX_CONTAINERS, the most workers at once (k8s D17).
+# maxContainers: FACTORY_STARTER_MAX_CONTAINERS, the most workers at once (k8s D35).
 starter:
   resources:
     requests:
