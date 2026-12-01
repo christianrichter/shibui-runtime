@@ -85,6 +85,54 @@ async def test_a_missing_variable_exits_3_before_a_message_is_taken(tmp_path: Pa
     assert start.s3.calls == []
 
 
+KEY = 'sk-ant-secret'  # a fake API key
+WITHOUT_CREDENTIAL = {k: v for k, v in ENV.items() if k != 'CLAUDE_CODE_OAUTH_TOKEN'}
+
+
+@pytest.mark.parametrize(
+    ('given', 'credential'),
+    [
+        ({'CLAUDE_CODE_OAUTH_TOKEN': 'oauth-secret'}, ('CLAUDE_CODE_OAUTH_TOKEN', 'oauth-secret')),
+        ({'ANTHROPIC_API_KEY': KEY}, ('ANTHROPIC_API_KEY', KEY)),
+        (
+            {'CLAUDE_CODE_OAUTH_TOKEN': 'oauth-secret', 'ANTHROPIC_API_KEY': ''},
+            ('CLAUDE_CODE_OAUTH_TOKEN', 'oauth-secret'),
+        ),
+        ({'CLAUDE_CODE_OAUTH_TOKEN': '', 'ANTHROPIC_API_KEY': KEY}, ('ANTHROPIC_API_KEY', KEY)),
+    ],
+)
+def test_the_credential_is_the_one_variable_set(given: dict[str, str], credential: tuple[str, str]) -> None:
+    """R1, R2, R19: each credential alone, and each beside the other set empty."""
+    cfg = Config.from_env({**WITHOUT_CREDENTIAL, **given})
+    assert cfg.credential == credential
+    assert cfg.redactor.secrets == ('gh-secret', 'gl-secret', credential[1])
+
+
+@pytest.mark.parametrize(
+    'given',
+    [
+        {'CLAUDE_CODE_OAUTH_TOKEN': 'oauth-secret', 'ANTHROPIC_API_KEY': KEY},
+        {},
+        {'CLAUDE_CODE_OAUTH_TOKEN': '', 'ANTHROPIC_API_KEY': ''},
+        {'CLAUDE_CODE_OAUTH_TOKEN': ''},
+        {'ANTHROPIC_API_KEY': ''},
+    ],
+)
+async def test_both_credentials_or_neither_exit_3_before_a_message_is_taken(
+    tmp_path: Path, given: dict[str, str], caplog: pytest.LogCaptureFixture
+) -> None:
+    """R1, R2: both, neither, both empty, and each alone set empty."""
+    start = Start(tmp_path)
+    assert await start({**WITHOUT_CREDENTIAL, **given}) == EXIT_CONFIG
+    assert not start.broker_connected
+    assert start.s3.calls == []
+    [line] = [r.getMessage() for r in caplog.records if r.getMessage().startswith('configuration check failed')]
+    which = 'both' if all(given.values()) and len(given) == 2 else 'neither'
+    assert f'the environment sets {which} of CLAUDE_CODE_OAUTH_TOKEN and ANTHROPIC_API_KEY' in line
+    for value in ('oauth-secret', KEY, 'gh-secret', 'gl-secret'):
+        assert value not in caplog.text
+
+
 async def test_a_bucket_that_does_not_answer_exits_3(tmp_path: Path) -> None:
     start = Start(tmp_path)
     start.s3.head_fails = True
@@ -168,6 +216,31 @@ def test_claude_env_drops_the_workers_credentials() -> None:
         'GITHUB_TOKEN': 'gh-secret',
         'GITLAB_TOKEN': 'gl-secret',
         'CLAUDE_CODE_OAUTH_TOKEN': 'oauth-secret',
+        'HOME': '/home/factory',
+        'PATH': '/usr/bin',
+        'CLAUDE_CODE_DISABLE_AUTO_MEMORY': '1',
+        'DISABLE_AUTOUPDATER': '1',
+    }
+
+
+def test_claude_env_with_the_api_key() -> None:
+    """R3, R15, D18: the API key given, the token set empty in the worker's environment."""
+    env = {
+        **WITHOUT_CREDENTIAL,
+        'ANTHROPIC_API_KEY': KEY,
+        'CLAUDE_CODE_OAUTH_TOKEN': '',
+        'AWS_ACCESS_KEY_ID': 'a',
+        'AWS_SECRET_ACCESS_KEY': 'b',
+        'AWS_REGION': 'eu-central-1',
+        'FACTORY_HEARTBEAT_S': '60',
+        'HOME': '/home/factory',
+        'PATH': '/usr/bin',
+    }
+    result = claude_env(Config.from_env(env), env)
+    assert result == {
+        'GITHUB_TOKEN': 'gh-secret',
+        'GITLAB_TOKEN': 'gl-secret',
+        'ANTHROPIC_API_KEY': KEY,
         'HOME': '/home/factory',
         'PATH': '/usr/bin',
         'CLAUDE_CODE_DISABLE_AUTO_MEMORY': '1',

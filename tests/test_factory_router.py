@@ -608,7 +608,11 @@ def stub(tmp_path: Path) -> RouterStub:
 
 
 def call_of(stub: RouterStub, **kw: Any) -> RouterCall:
-    values: dict[str, Any] = {'oauth_token': TOKEN, 'onboarding': stub.onboarding, 'claude': stub.claude}
+    values: dict[str, Any] = {
+        'credential': ('CLAUDE_CODE_OAUTH_TOKEN', TOKEN),
+        'onboarding': stub.onboarding,
+        'claude': stub.claude,
+    }
     values.update(kw)
     return RouterCall(**values)
 
@@ -693,6 +697,43 @@ async def test_a_failed_call(stub: RouterStub, answer: dict[str, Any], failure: 
     assert result.failure is not None
     assert result.failure.startswith(failure)
     assert TOKEN not in result.failure
+
+
+KEY = 'sk-ant-secret-ABCDEFGH'  # a fake API key
+
+
+async def test_the_calls_environment_with_the_api_key(stub: RouterStub) -> None:
+    """R32, R40: the API key given."""
+    stub.decide({'action': 'fail', 'reason': 'r'})
+    result = await call_of(stub, credential=('ANTHROPIC_API_KEY', KEY), path='/usr/bin:/bin')('p', 'claude-haiku-5-5')
+    assert result.failure is None
+    [record] = stub.calls()
+    env = record['env']
+    assert set(env) - {'PWD', 'SHLVL', '_', 'LC_CTYPE'} == {
+        'HOME',
+        'PATH',
+        'ANTHROPIC_API_KEY',
+        'CLAUDE_CODE_DISABLE_AUTO_MEMORY',
+        'DISABLE_AUTOUPDATER',
+    }
+    assert (env['PATH'], env['ANTHROPIC_API_KEY']) == ('/usr/bin:/bin', KEY)
+
+
+@pytest.mark.parametrize(
+    ('answer', 'failure'),
+    [
+        ({'exit_code': 2, 'raw': '', 'stderr': f'boom with {KEY}'}, 'claude exited 2: boom with ***'),
+        ({'subtype': 'error_during_execution', 'result': f'refused {KEY}'}, 'the call ended error_during_execution: '),
+    ],
+)
+async def test_a_failed_call_redacts_the_api_key(stub: RouterStub, answer: dict[str, Any], failure: str) -> None:
+    """R32, R40: the API key given, in a failed call's stderr and in its result."""
+    stub.answer(answer)
+    result = await call_of(stub, credential=('ANTHROPIC_API_KEY', KEY))('p', 'm')
+    assert result.failure is not None
+    assert result.failure.startswith(failure)
+    assert '***' in result.failure
+    assert KEY not in result.failure
 
 
 async def test_a_call_past_its_time_is_stopped(stub: RouterStub) -> None:

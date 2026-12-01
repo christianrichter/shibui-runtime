@@ -93,11 +93,12 @@ M3's decisions:
 - **D18** A lost job is retried once, by code, as attempt 2 of the same job, when its template's `retry` is `fresh` or
   `resume` ([playbooks](playbooks.md) D4); a lost job that isn't retried goes to the router (DESIGN.md "Acknowledgements
   and leases") (proposed with this spec; Christian, Nov 3 2026).
-- **D19** The orchestrator runs Claude Code for the router, so it needs `CLAUDE_CODE_OAUTH_TOKEN`: it gets
-  `.env.docker` mounted read-only at its mount path (on k8s the Secret `factory-env-docker-file`, [k8s](k8s.md) R9),
-  reads that one only, and runs after `tini --`, since as PID 1 it ignored SIGTERM ([k8s](k8s.md) D18). This changes
-  [api](api.md) D9 for the orchestrator (proposed with this spec; Christian, Nov 3 2026; `GITHUB_TOKEN` dropped with
-  D20, Nov 18 2026).
+- **D19** The orchestrator runs Claude Code for the router, so it needs Claude Code's credential, one of
+  `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_API_KEY` (R40): it gets `.env.docker` mounted read-only at its mount path
+  (on k8s the Secret `factory-env-docker-file`, [k8s](k8s.md) R9), reads that one only, and runs after `tini --`, since
+  as PID 1 it ignored SIGTERM ([k8s](k8s.md) D18). This changes [api](api.md) D9 for the orchestrator (proposed with
+  this spec; Christian, Nov 3 2026; `GITHUB_TOKEN` dropped with D20, Nov 18 2026; the API key: Christian, Dec 1 2026,
+  GAM-386).
 - **D20** Removed (Nov 18 2026): the orchestrator pins no workspace rules; the worker writes the factory's workspace
   file for every job ([worker](worker.md) D21, D35).
 - **D21** A task carries a playbook ([playbooks](playbooks.md) D7), and its first job is the playbook's `first`
@@ -198,8 +199,9 @@ M3's decisions:
   `FACTORY_PLAYBOOKS_DIR` (the built-in playbooks, loaded and checked with the workspace's before anything else,
   [playbooks](playbooks.md) R1, R5),
   `FACTORY_ENV_FILE` (R40), `FACTORY_LINEAR_KEYS` (R36, default `GAM`) and `FACTORY_ROUTER_TIMEOUT_S` (R32, default 60);
-  a playbook that fails its checks or a missing token exits non-zero; after the unpublished jobs, once the consumers
-  run, the decisions due (R38, D29). Between the consumers and the decisions due it writes its ready file (R42).
+  a playbook that fails its checks or a credential missing or doubled (R40) exits non-zero; after the unpublished jobs,
+  once the consumers run, the decisions due (R38, D29). Between the consumers and the decisions due it writes its ready
+  file (R42).
 - **R2** One change at a time (D1). Handling a command, a result message or a sweep is one unit: its transaction, then
   the jobs it publishes, then its events, then the message's acknowledgement. The next unit starts after it.
 
@@ -340,9 +342,9 @@ M3's decisions:
   [api](api.md) D9 for the orchestrator: `tini --` first ([k8s](k8s.md) D18); the Secret `factory-env-docker-file`,
   which holds the whole merged `.env.docker` ([k8s](k8s.md) R9), mounted read-only at
   `/opt/factory/env/.env.docker`, which `FACTORY_ENV_FILE` names; the orchestrator reads only
-  `CLAUDE_CODE_OAUTH_TOKEN` from it (R40), and none of `.env.docker`'s other variables is in its environment;
-  `FACTORY_LINEAR_KEYS=GAM`. `DATABASE_URL` carries Postgres's password ([store](store.md) R23). k8s restarts it when
-  it exits.
+  `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_API_KEY` from it (R40), and none of `.env.docker`'s other variables is in
+  its environment; `FACTORY_LINEAR_KEYS=GAM`. `DATABASE_URL` carries Postgres's password ([store](store.md) R23). k8s
+  restarts it when it exits.
 
 ### M3: the router
 
@@ -422,11 +424,11 @@ M3's decisions:
 - **R32** The call (D24): `claude -p --model <the router's model> --tools "" --json-schema <R24's schema>
   --no-session-persistence --strict-mcp-config --output-format json --settings '{"disableAllHooks": true, "env":
   {"CLAUDE_CODE_EFFORT_LEVEL": "low"}}' --effort low`, the prompt on stdin, in a new empty temporary directory that is
-  removed afterwards, in an environment of `HOME`, `PATH`, `CLAUDE_CODE_OAUTH_TOKEN`,
-  `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` and `DISABLE_AUTOUPDATER=1` only. `HOME` is a second new temporary directory
-  holding only the image's onboarding state (`docker/claude.json` as `.claude.json`), so the image's
-  `~/.claude/settings.json` (thinking, verbose) and plugins don't take part, and `srt replay` makes the same call
-  ([clients](clients.md) R12). After `FACTORY_ROUTER_TIMEOUT_S` (60 seconds; a call with its input near the cap
+  removed afterwards, in an environment of `HOME`, `PATH`, the credential given (`CLAUDE_CODE_OAUTH_TOKEN` or
+  `ANTHROPIC_API_KEY`, R40), `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` and `DISABLE_AUTOUPDATER=1` only. `HOME` is a second
+  new temporary directory holding only the image's onboarding state (`docker/claude.json` as `.claude.json`), so the
+  image's `~/.claude/settings.json` (thinking, verbose) and plugins don't take part, and `srt replay` makes the same
+  call ([clients](clients.md) R12). After `FACTORY_ROUTER_TIMEOUT_S` (60 seconds; a call with its input near the cap
   took 3.6 to 11.0 seconds with Haiku 5.5, O3) it is stopped (SIGINT, then SIGKILL to its
   process group 5 seconds later). Once it has exited, its output is read until it closes, for up to 5 seconds; if it
   is still open then, SIGKILL goes to its process group and nothing more is read. Its `result` message (the output:
@@ -497,8 +499,10 @@ M3's decisions:
 - **R39** Removed (Nov 18 2026): the workspace pin (D20); [worker](worker.md) R31 writes the factory's workspace file
   for every job, and [store](store.md) R30 drops the task's `workspace`.
 - **R40** The credential (D19): the orchestrator reads `FACTORY_ENV_FILE` (an env file, in which `.env.docker` is
-  written: `NAME=value` lines, comments and blank lines, `envfile.parse_env`) for `CLAUDE_CODE_OAUTH_TOKEN`, required,
-  and for nothing else; it never logs it. The router's call gets it, in R32's environment.
+  written: `NAME=value` lines, comments and blank lines, `envfile.parse_env`) for `CLAUDE_CODE_OAUTH_TOKEN` and
+  `ANTHROPIC_API_KEY`, and for nothing else; exactly one of the two is set, an empty value counting as unset. Both or
+  neither stop the start, the message naming both and never a value. It never logs either value. The router's call
+  gets the one set, in R32's environment, and redacts its value from a failure's detail.
 
 ### The stints
 

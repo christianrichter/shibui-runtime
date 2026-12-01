@@ -8,8 +8,9 @@ neither, naming the directories looked in), the task's `left` is computed again 
 stint's jobs and cost (orchestrator R41), the task's first prompt is cut as orchestrator R31 cuts it (orchestrator
 D31), so a decision stored before that cut shows it too, and orchestrator R31's cap applies as the orchestrator applies
 it. The call is the orchestrator's (orchestrator R32), with a temporary `HOME` that holds only the checkout's
-`docker/claude.json`, and the OAuth token from the checkout's `.env.docker` (or FACTORY_ENV_FILE). It reads nothing
-from the store but through the API and writes nothing."""
+`docker/claude.json`, and Claude Code's credential, `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`, exactly one of the
+two, from the checkout's `.env.docker` (or FACTORY_ENV_FILE), never from the host's environment. It reads nothing from
+the store but through the API and writes nothing."""
 
 from __future__ import annotations
 
@@ -26,7 +27,9 @@ from uuid import UUID
 from shibui_runtime.factory.api_client import ApiClient
 from shibui_runtime.factory.client.checkout import CHECKOUT
 from shibui_runtime.factory.client.show import short
+from shibui_runtime.factory.envfile import CLAUDE_CREDENTIALS
 from shibui_runtime.factory.envfile import EnvFileError
+from shibui_runtime.factory.envfile import claude_credential
 from shibui_runtime.factory.envfile import read_env_file
 from shibui_runtime.factory.playbooks import Playbook
 from shibui_runtime.factory.playbooks import PlaybookError
@@ -44,12 +47,12 @@ from shibui_runtime.factory.router.input import left
 from shibui_runtime.factory.router.input import playbook_part
 from shibui_runtime.factory.router.input import router_first
 
-OAUTH_VARIABLE = 'CLAUDE_CODE_OAUTH_TOKEN'
 EXIT_CHANGED = 8  # R4
 
 
 class ReplayError(Exception):
-    """What replay needs and can't find: the playbooks, the onboarding file, the token (a usage error, exit 2)."""
+    """What replay needs and can't find: the playbooks, the onboarding file, exactly one of Claude Code's credentials
+    (a usage error, exit 2)."""
 
 
 @dataclass(frozen=True)
@@ -69,17 +72,18 @@ class Replayed:
 
 def router_call(checkout: Path = CHECKOUT, env: dict[str, str] | None = None) -> RouterCall:
     """R12: the orchestrator's call on the host: the checkout's onboarding state as the temporary HOME's
-    `.claude.json`, the token from FACTORY_ENV_FILE or the checkout's `.env.docker`, and the host's PATH."""
+    `.claude.json`, Claude Code's credential from FACTORY_ENV_FILE or the checkout's `.env.docker` (exactly one of
+    `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_API_KEY`, orchestrator R40), and the host's PATH."""
     environ = os.environ if env is None else env
     onboarding = checkout / 'docker' / 'claude.json'
     if not onboarding.is_file():
         raise ReplayError(f'no {onboarding}: srt replay runs from a checkout of runtime (uv tool install --editable)')
     env_file = Path(environ.get('FACTORY_ENV_FILE') or checkout / '.env.docker')
     try:
-        token = read_env_file(env_file, [OAUTH_VARIABLE])[OAUTH_VARIABLE]
+        credential = claude_credential(read_env_file(env_file, [], CLAUDE_CREDENTIALS), f'the env file {env_file}')
     except EnvFileError as e:
         raise ReplayError(str(e)) from None
-    return RouterCall(oauth_token=token, onboarding=onboarding, path=environ.get('PATH', '/usr/bin:/bin'))
+    return RouterCall(credential=credential, onboarding=onboarding, path=environ.get('PATH', '/usr/bin:/bin'))
 
 
 def workspace_playbooks(env: Mapping[str, str] | None = None) -> Path | None:

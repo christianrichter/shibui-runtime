@@ -12,17 +12,30 @@ the same image with their own entrypoints ([specs/k8s.md](specs/k8s.md) R3; [spe
 
 Stored in `.env.docker` (not committed). Every worker gets it as its environment, plus `AMQP_URL`, `FACTORY_POOL` and
 `AWS_REGION` (worker R1, R24); the API gets three of its variables, `FACTORY_S3_BUCKET`, `AWS_ACCESS_KEY_ID` and
-`AWS_SECRET_ACCESS_KEY`, to put a task's files ([specs/inputs.md](specs/inputs.md) R2); the orchestrator gets it mounted (it reads `CLAUDE_CODE_OAUTH_TOKEN` from it for the
-router, [specs/orchestrator.md](specs/orchestrator.md) R40), and `srt replay` reads the checkout's copy on the host (or
-`FACTORY_ENV_FILE`'s) for the router's token:
+`AWS_SECRET_ACCESS_KEY`, to put a task's files ([specs/inputs.md](specs/inputs.md) R2); the orchestrator gets it
+mounted (it reads Claude Code's credential, `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`, from it for the router,
+[specs/orchestrator.md](specs/orchestrator.md) R40), and `srt replay` reads the checkout's copy on the host (or
+`FACTORY_ENV_FILE`'s) for the router's credential:
 
 | Variable | Source | Purpose |
 |---|---|---|
 | `GITHUB_TOKEN` | GitHub PAT | A job: git, through its credential helper, which reads it from the environment, and `gh` for GitHub (worker R4, D32) |
 | `GITLAB_TOKEN` | GitLab PAT | A job: git, through its credential helper, which reads it from the environment, and `glab` for GitLab (worker R4, D32) |
-| `CLAUDE_CODE_OAUTH_TOKEN` | Anthropic | Claude Code auth |
+| `ANTHROPIC_API_KEY` | An API key from the Claude Console | Claude Code auth, the jobs' and the router's: this or `CLAUDE_CODE_OAUTH_TOKEN` |
+| `CLAUDE_CODE_OAUTH_TOKEN` | `claude setup-token`, on a Claude subscription | Claude Code auth, the jobs' and the router's: this or `ANTHROPIC_API_KEY` |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | IAM user `shibui-factory-worker-dev` | The worker's S3 access, and the API's for a task's files ("The S3 bucket and the workers' identity", below) |
 | `FACTORY_S3_BUCKET` | `shibui-factory-dev` | The factory's bucket ("The S3 bucket and the workers' identity", below) |
+
+Claude Code's credential is exactly one of `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`; an empty value counts as
+unset. With both set or neither, the worker exits with 3 before it takes a job, the orchestrator doesn't start, and
+`srt replay` exits with 2, each naming both variables (worker R1, R2; orchestrator R40; clients R12). Claude Code gets
+the one given, the job's setup commands neither (worker R3, D18). Each deployment uses its own credential. For
+automated use, such as the factory's, the API key is the one to use. Anthropic's [legal and compliance
+page](https://code.claude.com/docs/en/legal-and-compliance) (read Dec 1 2026) says, under "Authentication and credential
+use", that "Developers building products or services … should use API key authentication", and, under "Can customers
+offer Claude Code in their products?", that "Each end user must authenticate with their own Anthropic API key, Claude
+subscription plan credentials, or 3P inference provider credential" and that customers "may not remove, disable, or
+restrict any authentication method built into it": the image's Claude Code takes either credential.
 
 On x500 the workers and the orchestrator get the same file through Secrets, with `.env.x500`'s three variables, x500's
 bucket and IAM user, in place of its `FACTORY_S3_BUCKET`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`

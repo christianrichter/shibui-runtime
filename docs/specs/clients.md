@@ -76,9 +76,9 @@ both are HTTP and SSE clients of the API and run on the host.
     status event, a `state` from the stream, or a command the API takes).
 - **D14** (M5) `srt` and the TUI send the API's token ([api](api.md) D16), taken from `FACTORY_API_TOKEN` in their
   environment when it is set, and otherwise from that variable's line in the checkout's `docker/.env`, the file it is
-  made in (RUNTIME.md), as `srt replay` reads the router's token from the checkout's `.env.docker` (R12). Nothing has to
-  export it: an exported token would be in the environment of every Claude Code session started from that shell, and
-  an `env` there would put it into the session's transcript. x500's API takes it from the same file, through its
+  made in (RUNTIME.md), as `srt replay` reads the router's credential from the checkout's `.env.docker` (R12). Nothing
+  has to export it: an exported token would be in the environment of every Claude Code session started from that shell,
+  and an `env` there would put it into the session's transcript. x500's API takes it from the same file, through its
   Secret ([k8s](k8s.md) R9), and `srt` reaches that API on the tailnet ([k8s](k8s.md) R7) (Christian, Nov 9 2026: a
   bearer token; where the clients read it, proposed with this spec).
 - **D15** (M5) A task's event stream that brings nothing for 45 seconds, not even one of [api](api.md) R18's keep-alive
@@ -255,15 +255,18 @@ both are HTTP and SSE clients of the API and run on the host.
   ([orchestrator](orchestrator.md) R27, R32) on the host, with `--model` or the router's model
   ([orchestrator](orchestrator.md) R32). The call runs as the orchestrator's does ([orchestrator](orchestrator.md) R32),
   its `HOME`'s onboarding state the checkout's `docker/claude.json`, so neither the host's `~/.claude/` (Christian's
-  CLAUDE.md, settings, plugins, login) nor its memory takes part, and `CLAUDE_CODE_OAUTH_TOKEN` from the checkout's
-  `.env.docker` (`FACTORY_ENV_FILE`, as the orchestrator reads it). A change to a template's `router_fields` can't be
-  replayed for the older jobs: the stored history was already cut with the stored playbook's fields; the newest
-  result's order follows the given playbook ([orchestrator](orchestrator.md) D33). It prints per decision its task,
-  number and trigger, the stored action and template, the new ones, whether they differ, and whether the new decision
-  passes guards 1 and 2 against the new playbook (the others need the store); then the Claude Code version that made
-  each stored decision ([store](store.md) R17) and the host's, and the calls' cost. It writes nothing. Exit codes (R4):
-  0 all the same, 8 any differs, 2 when the checkout's `docker/claude.json` or the token is missing, or a playbook it
-  replays is in neither directory or in both, or fails its checks (a usage error), 1 and 3 as for the other commands.
+  CLAUDE.md, settings, plugins, login) nor its memory takes part, and Claude Code's credential, exactly one of
+  `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_API_KEY`, from the checkout's `.env.docker` (`FACTORY_ENV_FILE`, as the
+  orchestrator reads it, [orchestrator](orchestrator.md) R40), never from the host's environment. A change to a
+  template's `router_fields` can't be replayed for the older jobs: the stored history was already cut with the stored
+  playbook's fields; the newest result's order follows the given playbook ([orchestrator](orchestrator.md) D33). It
+  prints per decision its task, number and trigger, the stored action and template, the new ones, whether they differ,
+  and whether the new decision passes guards 1 and 2 against the new playbook (the others need the store); then the
+  Claude Code version that made each stored decision ([store](store.md) R17) and the host's, and the calls' cost. It
+  writes nothing. Exit codes (R4): 0 all the same, 8 any differs, 2 when the checkout's `docker/claude.json` is
+  missing, or the env file can't be read or sets both credentials or neither (the message naming both and never a
+  value), or a playbook it replays is in neither directory or in both, or fails its checks (a usage error), 1 and 3 as
+  for the other commands.
   One that stops on an error after at least one decision was replayed prints `stopped after N decision(s): M changed,
   the calls cost $X`, without the Claude Code line, and exits with the error's own code, not 8.
 
