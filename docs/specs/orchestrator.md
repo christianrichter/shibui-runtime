@@ -340,7 +340,7 @@ M3's decisions:
 - **R23** The StatefulSet `orchestrator` ([k8s](k8s.md) R3, D23): the runtime image with the entrypoint `python3 -m
   shibui_runtime.factory.orchestrator`, `DATABASE_URL` and `AMQP_URL`, with no ports. With D19, which changes
   [api](api.md) D9 for the orchestrator: `tini --` first ([k8s](k8s.md) D18); the Secret `factory-env-docker-file`,
-  which holds the whole merged `.env.docker` ([k8s](k8s.md) R9), mounted read-only at
+  which holds the whole `.env.docker` ([k8s](k8s.md) R9), mounted read-only at
   `/opt/factory/env/.env.docker`, which `FACTORY_ENV_FILE` names; the orchestrator reads only
   `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_API_KEY` from it (R40), and none of `.env.docker`'s other variables is in
   its environment; `FACTORY_LINEAR_KEYS=GAM`. `DATABASE_URL` carries Postgres's password ([store](store.md) R23). k8s

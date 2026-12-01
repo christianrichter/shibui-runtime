@@ -2,9 +2,8 @@
 
 - **Milestone:** M5, Linear GAM-206.
 - **Status:** its row in [README.md](README.md) ("The specs").
-- **Code:** `k8s/Makefile`'s `secrets`, the chart `charts/factory/` and its example values `examples/values.yaml`
-  (D35), `src/shibui_runtime/factory/k8s_secrets.py` (`make -C k8s secrets`), the `deploy` stage of `.gitlab-ci.yml`
-  (the trigger of x500's deploy, D33), `tests/test_factory_k8s.py` and the chart's test values
+- **Code:** the chart `charts/factory/` and its example values `examples/values.yaml` (D35), the `deploy` stage of
+  `.gitlab-ci.yml` (the trigger of x500's deploy, D33), `tests/test_factory_k8s.py` and the chart's test values
   `tests/fixtures/factory/chart-values.yaml`.
   The parts other specs hold: the starter's k8s backend ([starter](starter.md) D8, D9, R12 to R17), the API's token
   ([api](api.md) D16, R24) and its clients' ([clients](clients.md) D14, R13; [linear](linear.md) D23, R48), Postgres's
@@ -120,10 +119,7 @@ Proposed with this spec:
   not a role: a role needs something to assume it with, and x500 has no instance profile or federation; reaching one
   would take a stored key anyway, which a job can read as it reads the worker's environment ([worker](worker.md) D18).
   `srt session pull` reaches x500's sessions with `--bucket shibui-factory-x500` and the host's profile.
-- **D15** The Secrets come from the env files on tp2 (`.env.docker`, `.env.linear`, `docker/.env`) by `make -C k8s
-  secrets env=x500`, and none is committed. Each variable keeps its name and its file, but for the three that D14 makes
-  differ from `.env.docker`'s development ones, `FACTORY_S3_BUCKET`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`,
-  which a file of their own, `.env.x500`, holds (R9).
+- **D15** Moved to `stock2market/shibui-factory`'s README (Dec 1 2026, GAM-392).
 - **D16** One factory (Christian, Nov 10 2026; since D30 there is no other): one Linear adapter answers the app's
   webhook, and no second one can run, so none is kept off by hand.
 - **D17** Every pod requests CPU and memory and has a memory limit (R6), and at most 4 workers run at once on x500
@@ -210,10 +206,7 @@ Christian's, Nov 15 2026 (GAM-294):
 
 Christian's, Nov 15 2026 (GAM-289):
 
-- **D31** `make -C k8s secrets` applies the four Secrets server-side and, on success, ends with one fixed line naming
-  the restarts (R9). It keeps no hash of a Secret's content, so it names no restart per Secret, reports nothing of
-  what changed, and after a failed apply names no restarts so far: these cost more code than they were worth, and
-  restarts that weren't needed are accepted. The line check and the `.env.x500` merge (D15) stay.
+- **D31** Moved to `stock2market/shibui-factory`'s README (Dec 1 2026, GAM-392).
 - **D32** Moved to `stock2market/shibui-factory` (Nov 27 2026, D33).
 
 Christian's, Nov 26 and 27 2026:
@@ -288,20 +281,20 @@ Christian's, Nov 30 2026 (GAM-382):
   - The chart holds neither the namespace nor its `default` ServiceAccount: Helm 3 refuses to install an object that
     exists without its release's labels and annotations, k8s makes `default` with every namespace, and `helm
     uninstall` would delete the namespace with Postgres's and RabbitMQ's volumes. A release goes into the namespace
-    given to the install, which its objects and the starter's RoleBinding's subject name; `make -C k8s secrets` makes
-    `factory` when it is missing and sets its `default` ServiceAccount on every run (R9), so D8 holds.
+    given to the install, which its objects and the starter's RoleBinding's subject name; the deployment makes the
+    namespace and sets its `default` ServiceAccount before the first install (R9), so D8 holds.
 
 ## Requirements
 
 ### The manifests
 
-- **R1** `k8s/` holds only the Makefile of the Secrets (R11), and the factory's manifests are the chart
-  `charts/factory/`'s (D35), which holds no Secret (R9). Every object, pod template and claim template the chart renders
-  carries the label `app.kubernetes.io/part-of: factory` and the label `app.kubernetes.io/name`, and no other: on the
-  objects of a workload (R3) and on what only it uses (its Services, ConfigMap, ServiceAccount, Role and binding, and
-  the Ingress whose backend it is), the workload's name (`factory-worker` for R4's Jobs); on `factory-conf`, `factory`.
-  The namespace `factory` and its `default` ServiceAccount aren't the chart's: `make -C k8s secrets` makes them (R9),
-  and they are asked no labels. The playbooks' ConfigMaps a deployment makes for the chart are asked no labels.
+- **R1** The factory's manifests are the chart `charts/factory/`'s (D35), which holds no Secret (R9). Every object, pod
+  template and claim template the chart renders carries the label `app.kubernetes.io/part-of: factory` and the label
+  `app.kubernetes.io/name`, and no other: on the objects of a workload (R3) and on what only it uses (its Services,
+  ConfigMap, ServiceAccount, Role and binding, and the Ingress whose backend it is), the workload's name
+  (`factory-worker` for R4's Jobs); on `factory-conf`, `factory`. The release's namespace and its `default`
+  ServiceAccount aren't the chart's: the deployment makes them (R9), and they are asked no labels. The playbooks'
+  ConfigMaps a deployment makes for the chart are asked no labels.
 - **R2** Every pod of the factory sets `automountServiceAccountToken: false` (but the starter's, which mounts its token,
   D8), `enableServiceLinks: false`, the seccomp profile `RuntimeDefault` (a pod runs without one unless it asks, and the
   kubelets don't set one by default) and `terminationGracePeriodSeconds: 10` (which [api](api.md) R20 is timed
@@ -414,66 +407,50 @@ Christian's, Nov 30 2026 (GAM-382):
 
 ### The Secrets
 
-- **R9** `make -C k8s secrets env=x500` reads its files at the checkout's root (the directory above `k8s/`), and creates
-  the namespace `factory` when it is missing, then, on every run, applies in it the ServiceAccount `default` holding
-  only `automountServiceAccountToken: false` (D8; the chart holds none, D35), then creates or replaces in it, with the
-  context `K8S_CONTEXT` (default `microk8s`):
-  - `factory-env-docker`, from `.env.docker` with `.env.x500`'s variables in place of its own, or appended when it lacks
-    one (D14, D15), a key per variable, for the workers' `envFrom`, and three of its keys for `api` ([inputs](inputs.md)
-    R2). `.env.x500` (ignored by git's `.env*`, mode 600) holds exactly `FACTORY_S3_BUCKET`, `AWS_ACCESS_KEY_ID` and
-    `AWS_SECRET_ACCESS_KEY`; a missing file, another variable in it, or one of the three missing is refused;
-  - `factory-env-docker-file`, from the same merged content, as one file under one key, for the orchestrator's mount
-    ([orchestrator](orchestrator.md) R40 reads a file);
-  - `factory-env-linear`, from `.env.linear`, a key per variable;
-  - `factory-env`, from three of `docker/.env`'s variables and no others: `FACTORY_RABBITMQ_PASSWORD`,
-    `FACTORY_POSTGRES_PASSWORD` ([store](store.md) R23) and `FACTORY_API_TOKEN` ([api](api.md) R24). Any other variable
-    of `docker/.env` is no secret and changes no pod. One of the three missing is refused, naming it.
+- **R9** The four Secrets the chart's pods read (R10) live in the release's namespace, under the names the chart's
+  `secrets` values give (D35), by default `factory-env`, `factory-env-docker`, `factory-env-docker-file` and
+  `factory-env-linear`. The deployment makes them, with `docs/RUNTIME.md`'s commands ("The Secrets") or a secret
+  manager; neither the chart nor this repo holds one:
+  - `factory-env` holds exactly `FACTORY_RABBITMQ_PASSWORD`, `FACTORY_POSTGRES_PASSWORD` ([store](store.md) R23) and
+    `FACTORY_API_TOKEN` ([api](api.md) R24), the three variables of `docker/.env`;
+  - `factory-env-docker` holds a key per variable of the deployment's `.env.docker`, for the workers' `envFrom`, three
+    of whose keys `api` reads ([inputs](inputs.md) R2). Every job gets all of it, so it never holds any of
+    `factory-env`'s three;
+  - `factory-env-docker-file` holds the same content as one file under the key `.env.docker`, for the orchestrator's
+    mount ([orchestrator](orchestrator.md) R40 reads a file);
+  - `factory-env-linear` holds a key per variable of `.env.linear` ([linear](linear.md) R46).
 
-  A line can mean one thing as written, which is what `kubectl create secret --from-env-file` would read, and another to
+  A line can mean one thing as written, which is what `kubectl create secret --from-env-file` reads, and another to
   `envfile.parse_env`, which reads the orchestrator's mounted `.env.docker` ([orchestrator](orchestrator.md) R40) and
   `srt`'s `docker/.env` ([clients](clients.md) D14, R12): it takes quotes, `export`, white space at either end and a
   comment after the value (a `#` after white space) away, and splits a line at every line break `str.splitlines()`
-  knows; and a shell that sources `docker/.env` (`docs/RUNTIME.md`'s commands) expands a `$`. So that a line means the
-  same to each, the target first checks every line of the four files: each file is UTF-8, and holds only `NAME=value`
-  lines, blank lines and whole-line comments, with no quote in a value, no `export`, no `#` (any `#`, the simpler rule,
-  though one that follows no white space is read alike), no `$`, no white space at either end of a value, and in no line
-  a line break other than `\n` (`\r`, `\x0b`, `\x0c`, `\x1c` to `\x1e`, `\x85`, U+2028, U+2029). It refuses otherwise,
-  naming the file and the line's number (the file alone when it isn't UTF-8), never its text. Once every line of every
-  file passes, the values come from `envfile.parse_env`, the one reader, which reads each as written; a name given twice
-  keeps its first place and its last value. The target applies each Secret with `kubectl apply --server-side` (a
-  client-side apply would copy the values into the annotation `last-applied-configuration`), writes nothing to disk and
-  prints no value. A Secret carries no annotation: the `source-sha256` annotation an earlier version of the target set
-  is dropped by its next apply, with the same field manager.
+  knows; and a shell that sources `docker/.env` (`docs/RUNTIME.md`'s commands) expands a `$`. So that a value means the
+  same to each, every file the Secrets are made from is UTF-8, and holds only `NAME=value` lines, blank lines and
+  whole-line comments, with no quote in a value, no `export`, no `#` (any `#`, the simpler rule, though one that follows
+  no white space is read alike), no `$`, no white space at either end of a value, and in no line a line break other
+  than `\n` (`\r`, `\x0b`, `\x0c`, `\x1c` to `\x1e`, `\x85`, U+2028, U+2029); a secret manager's values keep the same
+  rule. Nothing checks it: a line that breaks it can give a pod a value other than the one written, without an error.
 
-  A pod reads a Secret only when it is recreated, so a run that succeeds ends, after `made the namespace factory` when
-  it made it, with this line, `<context>` the one given (D31):
+  The namespace is made before the first install, and its `default` ServiceAccount holds
+  `automountServiceAccountToken: false` (D8); the chart holds neither (D35). A Secret made with `kubectl` is applied
+  with `kubectl apply --server-side` (a client-side apply would copy the values into the annotation
+  `last-applied-configuration`). No value is printed, and no Secret is read back (`kubectl get secret`, which with `-o
+  yaml`, `-o json` or a `jsonpath` shows the values): they would reach the terminal and a session's transcript. `kubectl
+  describe secret` shows only the keys and their sizes, and is the check to use.
 
-  `restart what reads the Secrets: kubectl --context <context> -n factory rollout restart deployment/api
-  statefulset/orchestrator statefulset/linear statefulset/starter; after a new FACTORY_RABBITMQ_PASSWORD or
-  FACTORY_POSTGRES_PASSWORD, set first in the running broker and database, statefulset/rabbitmq statefulset/postgres too
-  (docs/RUNTIME.md, "The Secrets")`
-
-  The workers need no restart: the next ones take the Secret, and running ones keep theirs. `rabbitmq` and `postgres`
-  are left out of the plain restart, which would cost the broker and the database for a moment. A new
-  `FACTORY_RABBITMQ_PASSWORD` or `FACTORY_POSTGRES_PASSWORD` takes effect in the broker or the database only on an empty
-  volume (`RABBITMQ_DEFAULT_PASS`, `POSTGRES_PASSWORD`), so it is set in the running one first (`rabbitmqctl
+  A pod reads a Secret only when it is recreated, so after a change the deployment restarts what reads the Secrets:
+  `deployment/api statefulset/orchestrator statefulset/linear statefulset/starter`. The workers need no restart: the
+  next ones take the Secret, and running ones keep theirs. `rabbitmq` and `postgres` are left out of that restart,
+  which would cost the broker and the database for a moment. A new `FACTORY_RABBITMQ_PASSWORD` or
+  `FACTORY_POSTGRES_PASSWORD` takes effect in the broker or the database only on an empty volume
+  (`RABBITMQ_DEFAULT_PASS`, `POSTGRES_PASSWORD`), so it is set in the running one first (`rabbitmqctl
   change_password`, `ALTER USER`, through `kubectl exec`, the value from `docker/.env` by the shell, never typed or
-  printed), then `make -C k8s secrets env=x500`, then the restarts, these two included; `docs/RUNTIME.md` holds the
-  commands. Running the target again is safe. Neither the target nor `docs/RUNTIME.md` reads a Secret back (`kubectl get
-  secret`, which with `-o yaml`, `-o json` or a `jsonpath` shows the values): they would reach the session's transcript.
-  `kubectl describe secret` shows only the keys and their sizes, and is the check to use.
+  printed), then the Secrets are made, then the restarts, these two included. A new `FACTORY_API_TOKEN` needs only the
+  Secrets and the restarts. `docs/RUNTIME.md` holds the commands.
 
-  A `kubectl` call that fails stops the target. `kubectl` can echo an object it was given or read, in any encoding, so
-  only a call that neither sends nor reads a Secret shows its message. The first call, after the files' check, is a
-  probe, `kubectl --context <K8S_CONTEXT> get namespace factory`: on NotFound the namespace is created; on any other
-  failure the target prints the call, its exit code and its stderr in full, only its trailing newlines dropped, and
-  makes no other call. A failed `create namespace` prints the same. Then, before the Secrets, the `default`
-  ServiceAccount is applied with `kubectl apply --server-side` and the target's field manager, which also creates it
-  when k8s's controller hasn't yet; that call neither sends nor reads a Secret either, so its failure prints `the
-  ServiceAccount default: its apply exited <code>` and its stderr in full, and the target stops; the run's output
-  lines don't change. A failed apply of a Secret prints only the Secret's name and its exit code, or that it did not
-  end within its timeout, and nothing of `kubectl`'s output, and the target stops. Without `kubectl` on `PATH` it
-  stops, naming it.
+  x500's namespace, its `default` ServiceAccount and its Secrets come from `stock2market/shibui-factory`'s `make secrets
+  env=x500`, whose own rules (its files and how it reads them, the `.env.x500` merge, its line check, its `kubectl`
+  calls and their output, its final line) are in that repo's README (D15, D31).
 - **R10** Which pod gets which Secret, and nothing else of them:
 
   | Pod | Secrets |
@@ -497,11 +474,8 @@ Christian's, Nov 30 2026 (GAM-382):
 
 ### Deploying
 
-- **R11** `k8s/Makefile` has one target, `secrets` (R9): `env` must be `x500`, and `K8S_CONTEXT` (default `microk8s`)
-  names the context. It runs `python -m shibui_runtime.factory.k8s_secrets`, so that its logic is tested offline (A8).
-
-  A deploy (x500's: D9, D33) runs `helm upgrade --install` of the chart (D35) with the deployment's values, and its
-  `--wait`, the rollout wait, fails the deploy when the workloads don't become ready. As helm v3.22.1's
+- **R11** A deploy (x500's: D9, D33) runs `helm upgrade --install` of the chart (D35) with the deployment's values,
+  and its `--wait`, the rollout wait, fails the deploy when the workloads don't become ready. As helm v3.22.1's
   `pkg/kube/client.go` does it (`update`, `createPatch`): an object a commit drops from the chart is deleted by the next
   `helm upgrade`, unless it carries `helm.sh/resource-policy: keep`; a field the chart sets that was changed by hand
   (`kubectl set env`, `kubectl edit`) goes back to the chart's value at the next deploy, while a field the chart doesn't
@@ -533,16 +507,16 @@ Christian's, Nov 30 2026 (GAM-382):
 
 ### The first deploy
 
-- **R14** By hand, in this order, as `docs/RUNTIME.md` writes it (D21, D26). A deploy needs the namespace, which only
-  `make -C k8s secrets` makes (R9): `shibui-factory`'s `helm upgrade --install` has no `--create-namespace`, and its
-  apply of the playbooks' ConfigMaps before it needs the namespace too (D33). So on an empty cluster the deploys of
-  master's merges (D9) fail until step 3.
+- **R14** By hand, in this order, as `docs/RUNTIME.md` writes it (D21, D26). A deploy needs the namespace, which on
+  x500 only `shibui-factory`'s `make secrets env=x500` makes (R9): `shibui-factory`'s `helm upgrade --install` has no
+  `--create-namespace`, and its apply of the playbooks' ConfigMaps before it needs the namespace too (D33). So on an
+  empty cluster the deploys of master's merges (D9) fail until step 3.
   1. Before: R13; x500's bucket and IAM user made (D14), their three variables in `.env.x500`;
      `FACTORY_POSTGRES_PASSWORD` and `FACTORY_API_TOKEN` in `docker/.env` (`docs/RUNTIME.md`); the image of master's
      head in the registry (R5). No Secrets yet.
   2. From here to step 6's mention, nobody writes in Linear's agent sessions (D21).
-  3. `make -C k8s secrets env=x500`, only now: it makes the namespace, its `default` ServiceAccount and the Secrets, and
-     starts nothing.
+  3. `shibui-factory`'s `make secrets env=x500`, only now: it makes the namespace, its `default` ServiceAccount and the
+     Secrets, and starts nothing.
   4. A run of `shibui-factory`'s pipeline by hand (D9), which installs the release with master's head and starts the
      workloads on their empty volumes, `linear` among them, which mustn't run beside another adapter of the app (D16).
      The migrations make the tables ([store](store.md) R4), and the adapter records its first start
@@ -553,8 +527,8 @@ Christian's, Nov 30 2026 (GAM-382):
      certificate before any delivery of Linear's (O5: on Nov 11 2026 the probe got its 401 at its first try;
      only the API's name waited for its certificate, a first connection of 6.2 seconds, all of it the TLS handshake).
   6. In Linear: the Factory app's webhook URL changed to R7's, and saved. If saving gave it a new signing secret: into
-     `.env.linear`, `make -C k8s secrets env=x500`, `kubectl rollout restart statefulset/linear`. Then a mention on a
-     test issue arrives as a prompt `came_by` `webhook` and starts a task on x500.
+     `.env.linear`, `shibui-factory`'s `make secrets env=x500`, `kubectl rollout restart statefulset/linear`. Then a
+     mention on a test issue arrives as a prompt `came_by` `webhook` and starts a task on x500.
 - **R15** By hand, the test suites' Postgres side ([store](store.md) I2, [linear](linear.md) I1) runs against a
   database `factory_test` on x500's Postgres, reached through `kubectl port-forward svc/postgres 5433:5432`, with its
   URL built from `docker/.env` by the shell; CI runs the suites against its own service ([store](store.md) I2). The
@@ -644,7 +618,7 @@ doesn't name. Without `helm` on `PATH` the chart's tests fail, naming it.
 - **A5** `tests/test_factory_k8s.py`: R7, R8 and D6, offline.
 - **A6** `tests/test_factory_k8s.py`: R9, R10 and [contracts](contracts.md) R5a, offline.
 - **A7** `tests/test_factory_k8s.py`: D13, offline.
-- **A8** `tests/test_factory_k8s.py`: R9, D15 and D31, offline.
+- **A8** Removed (Dec 1 2026, GAM-392): the Secrets' tool and its tests are `stock2market/shibui-factory`'s.
 - **A9** `tests/test_factory_k8s.py`: D35 and R2: the test values are the fixture workspace's files; the rendered
   `repos.toml` and `mcp-servers.json`, read back by `repos.load_repos` and as `select_mcp_servers` reads them, equal the
   values; the defaults without `mcpServers`, `rules` and `playbooks`; the set of the objects (kind and name), each

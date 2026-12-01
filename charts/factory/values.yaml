@@ -1,8 +1,8 @@
 # The factory chart's values and their defaults (docs/specs/k8s.md D35). examples/values.yaml is an example of a
 # deployment's values file, with a workspace. What isn't a value is fixed by k8s R2 to R6: the claims' size and access
 # mode, RabbitMQ's and Postgres's images, the Secrets' keys, the ports and the probes. The chart holds neither the
-# namespace nor its `default` ServiceAccount: a release goes into the namespace given to the install (`-n`), and
-# `make -C k8s secrets` makes that namespace and sets its `default` ServiceAccount (k8s R9).
+# namespace nor its `default` ServiceAccount: a release goes into the namespace given to the install (`-n`), and the
+# deployment makes that namespace and sets its `default` ServiceAccount (k8s R9).
 
 # The factory's image, required: its repository without the tag, and the tag, quoted. Every runtime container runs
 # <repository>:<tag> with imagePullPolicy IfNotPresent, and every worker the starter's own (k8s R5, D10).

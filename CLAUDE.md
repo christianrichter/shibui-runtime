@@ -19,8 +19,8 @@ the factory into a task.
 ## Where to start a session
 
 - Start here for the software factory: the worker, the API, the store, the orchestrator, the starter, `srt` and the
-  TUI, the contracts and specs, the image (`Dockerfile`, `docker/`), the chart (`charts/factory/`), x500's Secrets
-  (`k8s/`), and the milestones still to build.
+  TUI, the contracts and specs, the image (`Dockerfile`, `docker/`), the chart (`charts/factory/`), and the milestones
+  still to build.
 - A job's change lands in its target repo, so review or fix that change from a session in that repo. Why a job behaved
   as it did (its spec, the image, the command line, what it loaded) is debugged here, from its record in S3 ("Running
   the factory"). The full repo and skill table is in the workspace CLAUDE.md (`../shibuihq/WORKSPACE.md`).
@@ -78,7 +78,6 @@ examples/                    values.yaml, an example values file for the chart w
 docker/                      claude.json (the onboarding state), settings.json (worker D16), workspace.md (the
                              factory's, above every job's repo, R31)
 charts/factory/              The factory's Helm chart, what a deployment installs (docs/specs/k8s.md D35)
-k8s/                         the Makefile of x500's Secrets (docs/specs/k8s.md R9)
 docs/                        DESIGN.md, OVERVIEW.md, specs/, RUNTIME.md ("Project Overview"); index.md, the docs
                              site's landing page
 zensical.toml, website/      The docs site (Zensical): its config, and in website/overrides/ the landing page's
@@ -86,7 +85,7 @@ zensical.toml, website/      The docs site (Zensical): its config, and in websit
 Dockerfile, .dockerignore    The image
 Makefile, .gitlab-ci.yml     The commands (below) and CI
 .claude/rules/               factory-package.md (the module map, the import rule), tests.md (the helpers, the Postgres
-                             side), k8s.md (the k8s targets), build-and-ci.md (CI, the image, uv's version)
+                             side), k8s.md (the chart), build-and-ci.md (CI, the image, uv's version)
 .worktreeinclude             The env files a worktree gets ("Worktrees")
 ```
 
@@ -115,8 +114,8 @@ make docs-serve             # the docs site's preview on localhost:8000
 On the docs site, a `<placeholder>` outside backticks in `docs/` is raw HTML: its text disappears, and `<template>`
 swallows the rest of the page. Write placeholders in backticks.
 
-The test suite needs `helm` on PATH (`test_factory_k8s.py` renders the chart with `helm template`). The k8s targets:
-`.claude/rules/k8s.md`.
+The test suite needs `helm` on PATH (`test_factory_k8s.py` renders the chart with `helm template`). The chart's rule,
+and where x500's Secrets are made: `.claude/rules/k8s.md`.
 
 ## Running the factory
 

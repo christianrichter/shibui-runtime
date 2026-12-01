@@ -31,7 +31,6 @@ linear/                    linear.md: the Linear adapter, with its own record (r
 management.py, envfile.py  RabbitMQ's management API (api, starter); Claude Code's credential, the token or the API key,
                            exactly one, from .env.docker or the worker's environment (orchestrator R40, worker R2,
                            clients R12)
-k8s_secrets.py             k8s.md R9: x500's Secrets from the env files (`make -C k8s secrets`)
 testing.py                 playbooks.md R19: what a workspace playbook's tests need (Story, the rows and the clock, the
                            checks, RESTATED); it imports only contracts, playbooks and store, and no pytest
 ```
