@@ -59,11 +59,13 @@ def _s3_errors() -> tuple[type[Exception], ...]:
     return BotoCoreError, ClientError, Boto3Error, S3DownloadFailedError, OSError
 
 
-def s3_client(region: str, profile: str | None = None) -> Any:
+def s3_client(region: str) -> Any:
+    """boto3's default credentials, from the environment or the AWS config files: the workers' identity for the worker
+    and the API (worker R2, R28; inputs R2), the host's for `srt session pull` (clients D18)."""
     import boto3  # a slow import, only where S3 is used
     from botocore.config import Config
 
-    session = boto3.Session(profile_name=profile, region_name=region)
+    session = boto3.Session(region_name=region)
     return session.client('s3', config=Config(retries={'mode': 'standard'}))
 
 
