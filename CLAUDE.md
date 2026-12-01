@@ -5,66 +5,45 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Project Overview
 
 runtime (older docs: shibui-runtime) is the software factory: headless Claude Code jobs, one per container, started
-through RabbitMQ, with their sessions and artifacts in S3, ending in MRs for Christian. A Haiku router picks each task's
-next step from a playbook's rules, and guards in code check every pick; the Linear adapter turns an issue delegated to
-the factory into a task.
+through RabbitMQ, with their sessions and artifacts in S3, ending in MRs for a person to review. A Haiku router picks
+each task's next step from a playbook's rules, and guards in code check every pick; the Linear adapter turns an issue
+delegated to the factory into a task.
 
 - [docs/OVERVIEW.md](docs/OVERVIEW.md): how it works, in short: the parts, a task, what you type.
 - [docs/DESIGN.md](docs/DESIGN.md): why, and how the parts fit; its "Milestones" table holds each milestone's state.
 - [docs/specs/](docs/specs/README.md): what each part does, one spec per component; the README holds the rules and each
   spec's status.
-- [docs/RUNTIME.md](docs/RUNTIME.md): the image, the env files, the Linear adapter's setup, the factory on x500, CI's
-  registries.
-
-## Where to start a session
-
-- Start here for the software factory: the worker, the API, the store, the orchestrator, the starter, `srt` and the
-  TUI, the contracts and specs, the image (`Dockerfile`, `docker/`), the chart (`charts/factory/`), and the milestones
-  still to build.
-- A job's change lands in its target repo, so review or fix that change from a session in that repo. Why a job behaved
-  as it did (its spec, the image, the command line, what it loaded) is debugged here, from its record in S3 ("Running
-  the factory"). The full repo and skill table is in the workspace CLAUDE.md (`../shibuihq/WORKSPACE.md`).
-- Launch in this main checkout; once a change is approved, the session moves into a worktree of its own
-  ("Worktrees", below).
-- Other repos' memory, read by path when a task touches them:
-  `~/.claude/projects/-home-richter-work-shibui-shibuihq/memory/MEMORY.md` (product context, the repo standard),
-  `~/.claude/projects/-home-richter-work-shibui-shibui-workflow/memory/MEMORY.md` (the skills). Save a new memory into
-  the dir of the repo it is about, even when the session started here.
-- Factory jobs load no memory and not the host's workspace rules ("What a job loads"). A rule a job in a target repo
-  must follow belongs in that repo's CLAUDE.md; one for every job of the factory in `docker/workspace.md`; one for every
-  job in this workspace, also one that isn't Shibui's (shell habits, how to state claims), in `shibui-factory`'s
-  `values-x500.yaml`, its `workspace.rules`.
+- [docs/RUNTIME.md](docs/RUNTIME.md): the image, the env files, the Linear adapter's setup, adding a target repo, the
+  MCP catalog, the Secrets, CI's registries.
 
 ## Working conventions
 
-- **Worktrees.** The flow is in the workspace CLAUDE.md (`../shibuihq/WORKSPACE.md`), "Worktrees": the main
-  checkout, `/home/richter/work/shibui/runtime`, stays on master, and every change goes through `EnterWorktree` and an
-  MR. Here: `EnterWorktree` copies the env files `.worktreeinclude` lists and moves the session into the worktree, so
-  its `.claude/rules/` load and Bash runs there; run `make init` there first.
+- **Worktrees.** A worktree Claude Code creates gets the env files `.worktreeinclude` lists; run `make init` there
+  first.
 - **Run `make check` before pushing:** a push runs it as CI's `test` job. Check the branch's pipeline is green before
   asking for a merge (`glab api 'projects/stock2market%2Fruntime/pipelines?ref=<branch>'`); GitLab merges only on
   a green pipeline.
 - **The suite stays offline:** no RabbitMQ, S3 or network; the tests use the fakes in `tests/factory_fakes.py` (a stub
   `claude`, a broker, S3, git). The Postgres side runs against CI's service, or a database given by hand
   (`.claude/rules/tests.md`), through `tests/factory_pg.py`.
-- **Submit** with `/shibui-workflow:submit`. GitLab squashes with the template `fix: %{title}`, so MR titles are plain
-  imperatives without a `fix:`/`feat:` prefix (a prefixed title gives `fix: feat: ...`, as in 8d71718).
+- **MR titles.** GitLab squashes with the template `fix: %{title}`, so MR titles are plain imperatives without a
+  `fix:`/`feat:` prefix (a prefixed title gives `fix: feat: ...`, as in 8d71718).
 - **Specs.** `docs/specs/README.md` holds the rules: one home per fact, requirements cited by number in code, tests and
   commits ("worker R9"), and a change that deviates from a spec changes it in the same MR. A test's docstring cites
   the spec's number (for example "playbooks D22") instead of restating the rule, so that a later change to the spec
   can't leave the test describing the old rule. The contracts are code (`factory/contracts.py`); `make schemas`
   regenerates `docs/specs/schemas/`, and a test fails when they are stale.
 - **Jobs run the image, not this checkout.** The package and the `docker/*.json` configs reach the factory worker only
-  in a built image: CI's build of a merged commit, whose deploy to x500 `deploy-k8s` hands to `shibui-factory`; the
-  workspace's files aren't in it: x500's come through the chart from `shibui-factory`'s `values-x500.yaml` and its
-  playbooks' ConfigMaps (worker D29, k8s D35). Each job clones its own repo afresh, at its ref (worker R9).
+  in a built image: CI's build of a merged commit, which a deployment installs with the chart; the workspace's files
+  aren't in it: a deployment's come through the chart from its values and its playbooks' ConfigMaps (worker D29, k8s
+  D34, D35). Each job clones its own repo afresh, at its ref (worker R9).
 - **The repos a job can target are in one file,** the workspace's `repos.toml`, read through `REPO_URLS` by the worker,
   the API, the orchestrator and the Linear adapter. A deployment's workspace (`repos.toml`, the MCP catalog
   `mcp-servers.json`, the workspace's rules `workspace.md`, its own playbooks `playbooks/`) is its own, in the format
-  `examples/values.yaml` documents, mounted at `/opt/factory/conf/` (k8s D34, D35); x500's is `shibui-factory`'s
-  `values-x500.yaml`'s `workspace` and its `conf/playbooks/`, through the chart. The tests run against the fixture
-  workspace `tests/fixtures/factory/conf/` (worker D29). Adding one: [docs/RUNTIME.md](docs/RUNTIME.md) ("Adding a
-  target repo"). Each target repo keeps a `make init` target, which the worker runs in every job's clone.
+  `examples/values.yaml` documents, mounted at `/opt/factory/conf/` (k8s D34, D35), from the deployment's values and
+  its playbooks' ConfigMaps. The tests run against the fixture workspace `tests/fixtures/factory/conf/` (worker D29).
+  Adding one: [docs/RUNTIME.md](docs/RUNTIME.md) ("Adding a target repo"). Each target repo keeps a `make init`
+  target, which the worker runs in every job's clone.
 
 ## Repository layout
 
@@ -86,7 +65,7 @@ Dockerfile, .dockerignore    The image
 Makefile, .gitlab-ci.yml     The commands (below) and CI
 .claude/rules/               factory-package.md (the module map, the import rule), tests.md (the helpers, the Postgres
                              side), k8s.md (the chart), build-and-ci.md (CI, the image, uv's version)
-.worktreeinclude             The env files a worktree gets ("Worktrees")
+.worktreeinclude             The env files a worktree gets ("Working conventions")
 ```
 
 Each package's spec names its modules in its **Code** line. A rule in `.claude/rules/` loads only when a session reads
@@ -115,19 +94,17 @@ On the docs site, a `<placeholder>` outside backticks in `docs/` is raw HTML: it
 swallows the rest of the page. Write placeholders in backticks.
 
 The test suite needs `helm` on PATH (`test_factory_k8s.py` renders the chart with `helm template`). The chart's rule,
-and where x500's Secrets are made: `.claude/rules/k8s.md`.
+with where a deployment's Secrets are made: `.claude/rules/k8s.md`.
 
 ## Running the factory
 
-The factory runs on x500's microk8s cluster, deployed by CI on every merge to master; there is no other factory (k8s
-D16, D30). `srt` and the TUI: [docs/OVERVIEW.md](docs/OVERVIEW.md) ("What you type"). The API's URL and token, a
-job's transcript, the logs, the port-forward to the record and a backup: [docs/RUNTIME.md](docs/RUNTIME.md)
-("Operating"); the record is Postgres's database `factory`, user `factory`, the password `docker/.env`'s
-`FACTORY_POSTGRES_PASSWORD` (store R23). A job's record in S3: its artifacts (`prompt.md`, `context.json`,
-`result.json`, `stderr.log`, `stream.jsonl`) under
-`artifacts/<task id>/<job id>/`, its transcript under `sessions/` (`artifact_key`, `session_key` in
-`factory/contracts.py`). Never export the API's token: an exported token would be in the environment of every Claude
-Code session started from that shell (clients D14).
+A deployment installs the chart `charts/factory/` with its values, `helm upgrade --install -n <namespace>` (k8s D35;
+`examples/values.yaml` is an example). `srt` and the TUI: [docs/OVERVIEW.md](docs/OVERVIEW.md) ("What you type"). The
+record is Postgres's database `factory`, user `factory`, the password `docker/.env`'s `FACTORY_POSTGRES_PASSWORD`
+(store R23). A job's record in S3: its artifacts (`prompt.md`, `context.json`, `result.json`, `stderr.log`,
+`stream.jsonl`) under `artifacts/<task id>/<job id>/`, its transcript under `sessions/` (`artifact_key`, `session_key`
+in `factory/contracts.py`). Never export the API's token: an exported token would be in the environment of every
+Claude Code session started from that shell (clients D14).
 
 ## What a job loads
 
@@ -137,7 +114,7 @@ loads ([docs/specs/worker.md](docs/specs/worker.md) R10, R14, R15, R33, R35):
 - the repo's committed CLAUDE.md and, above it, the factory's workspace file `/home/factory/work/CLAUDE.md`,
   which the worker writes for every job (R31, D21): `docker/workspace.md`, then the workspace's rules,
   `/opt/factory/conf/workspace.md`, then a line naming the job's context repos and one naming its MCP servers, when it
-  has them. Not the host's `WORKSPACE.md` (D12). Any other `CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md` or
+  has them. Not the host's workspace file (D12). Any other `CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md` or
   `.claude/rules/` above the repo fails the job (R10);
 - no memory (`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, D5) and nothing from the host: no mounts;
 - no repo hooks (`--settings` with `disableAllHooks`, D14) and no repo `.mcp.json` (`--strict-mcp-config`); only the
@@ -151,6 +128,10 @@ loads ([docs/specs/worker.md](docs/specs/worker.md) R10, R14, R15, R33, R35):
 - no plugin its image installs (D26), and the image's `docker/settings.json`: max effort unless the job sets `effort`
   (D16);
 - its prompt on stdin, and its result schema as `--json-schema` (D2).
+
+A rule a job must follow goes where the job loads it: a rule for one target repo in that repo's CLAUDE.md; one for
+every job of the factory in `docker/workspace.md`; one for every job of one deployment in its workspace's rules
+(`workspace.rules` in its values).
 
 ## Code Style
 

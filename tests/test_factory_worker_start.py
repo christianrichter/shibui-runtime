@@ -137,7 +137,7 @@ async def test_a_bucket_that_does_not_answer_exits_3(tmp_path: Path) -> None:
     start = Start(tmp_path)
     start.s3.head_fails = True
     assert await start(dict(ENV)) == EXIT_CONFIG
-    assert start.s3.calls == [('head_bucket', 'shibui-factory-test')]
+    assert start.s3.calls == [('head_bucket', 'factory-test')]
     assert not start.broker_connected
 
 
@@ -186,8 +186,8 @@ def test_defaults() -> None:
     cfg = Config.from_env(ENV)
     assert (cfg.pool, cfg.region, cfg.heartbeat_s, cfg.stop_grace_s) == ('default', 'eu-central-1', 60, 30)
     assert cfg.worker_name
-    cfg = Config.from_env({**ENV, 'FACTORY_POOL': '5950x', 'FACTORY_HEARTBEAT_S': '15', 'FACTORY_WORKER_NAME': 'w1'})
-    assert (cfg.pool, cfg.heartbeat_s, cfg.worker_name) == ('5950x', 15, 'w1')
+    cfg = Config.from_env({**ENV, 'FACTORY_POOL': 'remote', 'FACTORY_HEARTBEAT_S': '15', 'FACTORY_WORKER_NAME': 'w1'})
+    assert (cfg.pool, cfg.heartbeat_s, cfg.worker_name) == ('remote', 15, 'w1')
 
 
 @pytest.mark.parametrize(
@@ -327,7 +327,6 @@ def test_the_image_installs_no_plugin() -> None:
     assert 'claude plugin install' not in dockerfile
     added = re.findall(r'claude plugin marketplace add (\S+)', dockerfile)
     assert added == ['anthropics/claude-plugins-official', 'anthropics/knowledge-work-plugins']
-    assert 'shibui-workflow' not in dockerfile
 
 
 def test_the_image_installs_the_locked_dependencies() -> None:

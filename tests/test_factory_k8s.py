@@ -28,7 +28,7 @@ FIXTURE_CONF = ROOT / 'tests' / 'fixtures' / 'factory' / 'conf'  # the fixture w
 CHART = ROOT / 'charts' / 'factory'
 CHART_VALUES = (
     ROOT / 'tests' / 'fixtures' / 'factory' / 'chart-values.yaml'
-)  # the fixture workspace and x500's settings
+)  # the fixture workspace and a deployment's settings
 EXAMPLE_VALUES = ROOT / 'examples' / 'values.yaml'
 NAME = 'app.kubernetes.io/name'
 PART_OF = 'app.kubernetes.io/part-of'
@@ -51,7 +51,7 @@ SERVED = ('rabbitmq', 'postgres', 'api', 'linear')  # a ClusterIP Service of the
 READY_ON_PORT = ('api', 'linear')  # D24
 READY_ON_FILE = {'orchestrator': orchestrator_main.READY_FILE, 'starter': starter_main.READY_FILE}  # D29
 CLAIM = {'accessModes': ['ReadWriteOnce'], 'resources': {'requests': {'storage': '5Gi'}}}  # D13
-WORKER2 = {'kubernetes.io/hostname': 'worker2'}
+DATA_NODE = {'kubernetes.io/hostname': 'node-a'}
 # worker R24, k8s R4
 WORKER_ENV = {
     'AMQP_URL': 'amqp://factory-worker:factory-worker@rabbitmq/',
@@ -63,8 +63,8 @@ CONF = repos.DEFAULT_CONF_DIR.as_posix()
 CONF_KEYS = ('repos.toml', 'mcp-servers.json', 'workspace.md')
 PLAYBOOK = 'sample'  # the test values' playbook, the fixture workspace's
 
-# The objects the chart renders with the test values, as (kind, name): x500's running objects (D35's takeover); and
-# each one's name label, as R1 gives it
+# The objects the chart renders with the test values, as (kind, name): a deployment's running objects (D35's
+# takeover); and each one's name label, as R1 gives it
 OBJECTS = {
     ('Deployment', 'api'): 'api',
     ('Service', 'api'): 'api',
@@ -288,7 +288,7 @@ def test_each_workload_as_r3_says(rendered: list[dict[str, Any]], name: str) -> 
     else:
         assert probe['exec']['command']
 
-    # the claims, on worker2 by the test values (D13), the orchestrator's .env.docker, the starter's template (R4); the
+    # the claims, on the test values' node (D13), the orchestrator's .env.docker, the starter's template (R4); the
     # mounts under the conf directory are D34's files and the playbooks of `workspace.playbooks` (D35), which
     # test_the_workspaces_files_are_mounted_at_their_paths checks; every volume mounted
     every = container.get('volumeMounts', [])
@@ -301,7 +301,7 @@ def test_each_workload_as_r3_says(rendered: list[dict[str, Any]], name: str) -> 
         assert mount['mountPath'] == CLAIMED[name]
         assert set(claims) == {mount['name']}
         assert claims[mount['name']]['spec'] == CLAIM
-        assert spec['nodeSelector'] == WORKER2
+        assert spec['nodeSelector'] == DATA_NODE
         assert not volumes
     else:
         assert not claims
@@ -361,14 +361,14 @@ def test_the_workloads_are_r3s(rendered: list[dict[str, Any]]) -> None:
 
 
 def test_the_variables_a_requirement_names(rendered: list[dict[str, Any]]) -> None:
-    """k8s A2: the variables a requirement makes load-bearing, by name (contracts R5a, starter R9a, D17, R10,
+    """k8s A2: the variables a requirement makes load-bearing, by name (contracts R5a, starter R9a, k8s D35, R10,
     orchestrator R23, linear R45); the other variables' values go unchecked."""
     env = {name: k8s_env(only_container(pod)) for name, pod in pods(rendered).items()}
     for variable in ('RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS', 'RABBITMQ_CTL_ERL_ARGS'):
         assert env['rabbitmq'][variable].startswith('-setcookie $(FACTORY_RABBITMQ_PASSWORD)'), variable
     assert env['starter']['FACTORY_WORKER_AMQP_URL'] == env[WORKER]['AMQP_URL']
     assert env['starter']['FACTORY_STARTER_MAX_CONTAINERS'] == '4'
-    assert 'FACTORY_STARTER_BACKEND' not in env['starter']  # k8s D30: the starter has one backend
+    assert 'FACTORY_STARTER_BACKEND' not in env['starter']  # starter D8: the starter has one backend
     assert set(env['orchestrator']) == {  # orchestrator R23, R10's table: these and no other
         'FACTORY_RABBITMQ_PASSWORD',
         'FACTORY_POSTGRES_PASSWORD',
@@ -499,7 +499,7 @@ def test_the_image_has_tini_and_kubectl_from_v1_36() -> None:
 
 
 def test_every_runtime_container_runs_the_deployed_tag(rendered: list[dict[str, Any]]) -> None:
-    """k8s A4: R5, D9, D10, D33; A9: D35: the four runtime workloads and the worker on the runtime image, RabbitMQ and
+    """k8s A4: R5, D9, D10; A9: D35: the four runtime workloads and the worker on the runtime image, RabbitMQ and
     Postgres on theirs; the test values' tag `unset` nowhere but as the four runtime workloads' image."""
     assert yaml.safe_dump_all(rendered).count(DEPLOYED) == len(RUNTIME)
     found = pods(rendered)
@@ -515,7 +515,7 @@ def test_every_runtime_container_runs_the_deployed_tag(rendered: list[dict[str, 
 
 
 def test_ci_pushes_and_deploys_only_master() -> None:
-    """k8s A4: R5's CI, D9, D33."""
+    """k8s A4: R5's CI, D9."""
     text = (ROOT / '.gitlab-ci.yml').read_text()
     ci = yaml.safe_load(text)
     assert ci['stages'] == ['test', 'build', 'upload', 'release', 'deploy']
@@ -538,7 +538,7 @@ def test_ci_pushes_and_deploys_only_master() -> None:
 
 
 def test_the_two_ingresses_and_nothing_published(rendered: list[dict[str, Any]]) -> None:
-    """k8s A5: R7, R8, D6."""
+    """k8s A5: R7, R8."""
     ingresses = by_kind(rendered, 'Ingress')
     assert set(ingresses) == {'factory-hooks', 'factory-api'}
     for ingress in ingresses.values():
@@ -641,15 +641,15 @@ def test_without_servers_or_rules_the_catalog_and_the_rules_are_empty(tmp_path: 
 
 
 def claims(name: str) -> list[dict[str, Any]]:
-    """A hostpath StatefulSet's claim templates, as x500's running objects have them: the claim `data`, R1's labels,
-    R3's spec."""
+    """A hostpath StatefulSet's claim templates, as a deployment's running objects have them: the claim `data`, R1's
+    labels, R3's spec."""
     return [{'metadata': {'name': 'data', 'labels': {NAME: name, PART_OF: 'factory'}}, 'spec': CLAIM}]
 
 
-def test_the_chart_keeps_x500s_objects_selectors_and_claims(rendered: list[dict[str, Any]]) -> None:
+def test_the_chart_keeps_the_running_objects_selectors_and_claims(rendered: list[dict[str, Any]]) -> None:
     """k8s A9: D35's takeover: the chart's objects, and each workload's selector, serviceName and claim templates,
-    which Kubernetes doesn't let change, as x500's running objects have them, written out; R2: the starter's Role and
-    RoleBinding."""
+    which Kubernetes doesn't let change, as a deployment's running objects have them, written out; R2: the starter's
+    Role and RoleBinding."""
     assert {(item['kind'], item['metadata']['name']) for item in rendered} == set(OBJECTS)
     immutable = {
         'api': {'selector': {'matchLabels': {NAME: 'api'}}},

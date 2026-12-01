@@ -1,6 +1,6 @@
 # The factory's only ways in (k8s R7, R8, D35), each when its value enables it, with its class, host and annotations:
-# /hooks/linear to the Linear adapter (on x500 on the internet through the Tailscale operator's Funnel), and the API,
-# where srt and the TUI send its token (api R24). No Service is a NodePort or a LoadBalancer, and there is no other
+# /hooks/linear to the Linear adapter (on the internet, for example through the Tailscale operator's Funnel), and the
+# API, where srt and the TUI send its token (api R24). No Service is a NodePort or a LoadBalancer, and there is no other
 # Ingress.
 {{- with .Values.ingress.hooks }}
 {{- if .enabled }}

@@ -260,7 +260,7 @@ async def test_a_valid_delivery_is_stored_and_answered_200_without_linear_or_the
     assert row.session_id == at(payload, 'agentSession.id')
     assert row.session_url == at(payload, 'agentSession.url')
     assert row.session_creator_id == OWNER
-    assert (row.issue_id, row.issue_identifier) == ('7a8cb2db-9fa3-4037-a5f6-114d2714fa58', 'GAM-223')
+    assert (row.issue_id, row.issue_identifier) == ('7a8cb2db-9fa3-4037-a5f6-114d2714fa58', 'ENG-223')
     assert (row.came_by, row.arrived_at, row.handled_at, row.outcome) == ('webhook', hook.clock.at, None, None)
     assert hook.woken == [True]
 
@@ -453,7 +453,7 @@ async def test_funnels_headers_are_ignored_and_not_logged(hook: Hook, caplog: py
     headers = {
         'Tailscale-Funnel-Request': '?1',
         'X-Forwarded-For': '203.0.113.77',
-        'X-Forwarded-Host': 'tp2.tail-scale-example.ts.net',
+        'X-Forwarded-Host': 'host.tail-scale-example.ts.net',
         'X-Forwarded-Proto': 'https',
     }
     body = delivery(load_payload(MENTION), hook.clock.at)

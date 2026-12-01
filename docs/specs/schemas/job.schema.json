@@ -290,7 +290,7 @@
       "type": "string"
     },
     "repo": {
-      "description": "A repo the worker image knows, e.g. runtime or gamble2sql.",
+      "description": "A repo a job can target, e.g. web-app.",
       "pattern": "^[a-z0-9][a-z0-9-]*$",
       "title": "Repo",
       "type": "string"

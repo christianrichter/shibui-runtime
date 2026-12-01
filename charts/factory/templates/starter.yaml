@@ -1,7 +1,7 @@
 # The starter (k8s R3; starter R10, R12 to R17): a StatefulSet of one, `Parallel` (D23); `tini --` first (D18). The
 # worker's Job template from the ConfigMap factory-worker-job, mounted as a directory (R4), read once at its start
 # (starter R12), so the checksum of the template restarts it when the template changes; at most
-# `starter.maxContainers` workers (D17). Its pod alone mounts a ServiceAccount token, factory-starter's (R2, D8), and
+# `starter.maxContainers` workers (D35). Its pod alone mounts a ServiceAccount token, factory-starter's (R2, D8), and
 # its one container's image is the one every worker runs (starter R13, D10). The broker's password comes from
 # `secrets.env` by key, before the URL (R10). Ready once /tmp/ready exists, which it writes when its first poll has
 # returned (D29; starter R19); no liveness or startup probe.

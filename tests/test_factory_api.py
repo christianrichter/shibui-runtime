@@ -76,7 +76,7 @@ START_ENV = {  # R1: what the start needs (M5: the token, R24; inputs R2: the bu
     'AMQP_URL': 'amqp://x',
     'RABBITMQ_MANAGEMENT_URL': 'http://x',
     'FACTORY_API_TOKEN': API_TOKEN,
-    'FACTORY_S3_BUCKET': 'shibui-factory-test',
+    'FACTORY_S3_BUCKET': 'factory-test',
     'AWS_ACCESS_KEY_ID': 'test-key-id',
     'AWS_SECRET_ACCESS_KEY': 'test-secret',
 }
@@ -155,7 +155,7 @@ class Api:
                 self.clock,
                 BOOKS,
                 default_playbook,
-                storage=Storage(self.s3, 'shibui-factory-test', retry_pause_s=0),
+                storage=Storage(self.s3, 'factory-test', retry_pause_s=0),
             ),
             token=API_TOKEN,
             start_outbox=False,
@@ -234,7 +234,7 @@ async def test_m1s_job_spec_serves_as_a_template(api: Api) -> None:
     ('change', 'reason'),
     [
         ({'repo': 'elsewhere'}, 'is not one the worker knows'),
-        ({'pool': '5950x'}, "only 'default'"),
+        ({'pool': 'remote'}, "only 'default'"),
         ({'limits': {'timeout_s': 10_801}}, 'limits.timeout_s: Input should be less than or equal to 10800'),
         ({'prompt': 'x' * (1024 * 1024)}, 'above 1 MiB'),
         ({'result_schema': {'type': 'string'}}, 'does not validate'),
@@ -1158,17 +1158,17 @@ async def test_a_tasks_linear_issue_is_stored_and_returned(api: Api) -> None:
     """linear R40: stored on the task and given by GET /tasks and GET /tasks/{id}; null without one."""
     with_issue = await api.client.post(
         '/tasks',
-        json={'playbook': 'software-change', 'repo': 'alpha', 'prompt': 'Fix it.', 'linear_issue': 'GAM-7'},
+        json={'playbook': 'software-change', 'repo': 'alpha', 'prompt': 'Fix it.', 'linear_issue': 'ENG-7'},
     )
     without = await api.client.post('/tasks', json={'playbook': 'software-change', 'repo': 'beta', 'prompt': 'Hi.'})
     assert (with_issue.status_code, without.status_code) == (201, 201)
     own, none = UUID(with_issue.json()['id']), UUID(without.json()['id'])
     async with api.store.transaction() as tx:
-        assert (await tx.get_task(own)).linear_issue == 'GAM-7'  # type: ignore[union-attr]
+        assert (await tx.get_task(own)).linear_issue == 'ENG-7'  # type: ignore[union-attr]
         assert (await tx.get_task(none)).linear_issue is None  # type: ignore[union-attr]
     listed = {t['id']: t['linear_issue'] for t in (await api.client.get('/tasks')).json()}
-    assert listed == {str(own): 'GAM-7', str(none): None}
-    assert (await api.client.get(f'/tasks/{own}')).json()['linear_issue'] == 'GAM-7'
+    assert listed == {str(own): 'ENG-7', str(none): None}
+    assert (await api.client.get(f'/tasks/{own}')).json()['linear_issue'] == 'ENG-7'
     assert (await api.client.get(f'/tasks/{none}')).json()['linear_issue'] is None
 
 
@@ -1184,7 +1184,7 @@ async def test_a_job_task_takes_a_linear_issue_outside_its_template(api: Api) ->
 
 
 @pytest.mark.parametrize(
-    'issue', ['gam-7', 'Gam-7', 'GAM', 'GAM-', '-7', '7-7', '', ' GAM-7', 'GAM-7 ', 'GAM 7', 'GAM-7a']
+    'issue', ['eng-7', 'Eng-7', 'ENG', 'ENG-', '-7', '7-7', '', ' ENG-7', 'ENG-7 ', 'ENG 7', 'ENG-7a']
 )
 async def test_a_bad_linear_issue_gives_422(api: Api, issue: str) -> None:
     """R5, linear R40: an issue that doesn't match `^[A-Z][A-Z0-9]*-[0-9]+$`, the empty string included, is refused,

@@ -7,10 +7,8 @@ paths:
 
 The factory's Helm chart `charts/factory/` ([docs/specs/k8s.md](../../docs/specs/k8s.md); `templates/_worker-job.tpl`
 the workers' Job template), which holds no Secret and no namespace: a deployment makes them
-([docs/RUNTIME.md](../../docs/RUNTIME.md), "The Secrets"). x500's values, its deploy and its Secrets (`make secrets
-env=x500`) are `stock2market/shibui-factory`'s; how a deploy starts: [docs/RUNTIME.md](../../docs/RUNTIME.md) ("The
-factory on x500", "Deploying").
+([docs/RUNTIME.md](../../docs/RUNTIME.md), "The Secrets"), and its values and its deploy are its own (k8s D35).
 
 ```bash
-kubectl --context microk8s -n factory get pods    # x500's workloads and its running workers
+kubectl -n <namespace> get pods    # a deployment's workloads and its running workers
 ```

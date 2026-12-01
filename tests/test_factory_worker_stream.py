@@ -266,7 +266,8 @@ async def test_the_last_result_counts() -> None:
 
 
 async def test_the_own_cost_of_one_result_event() -> None:
-    """R19: a real result event (x500, Haiku, Claude Code 2.1.316): its one model's `costUSD` since the last one."""
+    """R19: a real result event (a deployment, Haiku, Claude Code 2.1.316): its one model's `costUSD` since the last
+    one."""
     parser = StreamParser(Collect(), None, redactor=NO_SECRETS)
     await parser.feed((FIXTURES / 'result_own_cost.json').read_bytes().strip())
     assert parser.state.own_cost_usd == pytest.approx(0.00369487)

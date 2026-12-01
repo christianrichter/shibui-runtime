@@ -2091,19 +2091,19 @@ async def test_the_render_guard(world: World) -> None:
 
 
 async def test_the_mr_guard_refuses_complete_and_shows_in_the_input(world: World) -> None:
-    """orchestrator I13 offline: `mr`'s result names GAM-1, a `complete` is refused twice, the task waits, the input
+    """orchestrator I13 offline: `mr`'s result names ENG-1, a `complete` is refused twice, the task waits, the input
     shows the violation."""
-    task_id, step = await world.submit('test-guards', 'start mr with the title Fix GAM-1 in the test')
-    world.router.decide(begin('mr', params={'title': 'Fix GAM-1 in the test'}))
+    task_id, step = await world.submit('test-guards', 'start mr with the title Fix ENG-1 in the test')
+    world.router.decide(begin('mr', params={'title': 'Fix ENG-1 in the test'}))
     await world.run_job(step, {'done': True})
     mr = (await world.jobs(task_id))[-1]
-    assert (mr.template, mr.params) == ('mr', {'title': 'Fix GAM-1 in the test'})
-    assert 'Fix GAM-1 in the test' in (world.publisher.jobs[-1].prompt or '')
+    assert (mr.template, mr.params) == ('mr', {'title': 'Fix ENG-1 in the test'})
+    assert 'Fix ENG-1 in the test' in (world.publisher.jobs[-1].prompt or '')
     world.router.decide(COMPLETE, COMPLETE)
-    await world.run_job(mr, {'mr_title': 'Fix GAM-1 in the test'})
+    await world.run_job(mr, {'mr_title': 'Fix ENG-1 in the test'})
     task = await world.task(task_id)
     assert task.state == 'waiting'
-    verdict = f'mr: job {str(mr.id)[:8]} (mr): mr_title names GAM-1'
+    verdict = f'mr: job {str(mr.id)[:8]} (mr): mr_title names ENG-1'
     assert task.question is not None
     assert f'1. {verdict}. 2. {verdict}.' in task.question
     data = world.router.inputs()[-2]
@@ -2111,16 +2111,16 @@ async def test_the_mr_guard_refuses_complete_and_shows_in_the_input(world: World
         'job_id': str(mr.id),
         'template': 'mr',
         'verdict': 'violation',
-        'violations': ['mr_title names GAM-1'],
+        'violations': ['mr_title names ENG-1'],
     }
 
 
 @pytest.mark.parametrize(
     ('own', 'closes', 'violation'),
     [
-        ('GAM-7', 'GAM-7', None),
-        ('GAM-7', 'GAM-8', 'mr_description names GAM-8'),
-        (None, 'GAM-7', 'mr_description names GAM-7'),
+        ('ENG-7', 'ENG-7', None),
+        ('ENG-7', 'ENG-8', 'mr_description names ENG-8'),
+        (None, 'ENG-7', 'mr_description names ENG-7'),
     ],
 )
 async def test_the_mr_guard_takes_the_tasks_own_issue(

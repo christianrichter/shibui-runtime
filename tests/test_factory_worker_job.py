@@ -90,7 +90,7 @@ async def test_recorded_stream_gives_events_and_result(tmp_path: Path) -> None:
     assert {(e.attempt, e.task_id, e.job_id) for _, e in broker.events} == {(1, task, job)}
     assert [key for key, _ in broker.events] == [c.job_event_key(task, job, e.kind) for _, e in broker.events]
     tool_use = broker.events[0][1]
-    assert json.loads(tool_use.input_preview) == {'file_path': '/home/richter/work/shibui/runtime/docs/specs/README.md'}
+    assert json.loads(tool_use.input_preview) == {'file_path': '/home/factory/work/runtime/docs/specs/README.md'}
     tool_result = broker.events[1][1]
     read = next(json.loads(line) for line in lines if '"type":"tool_result"' in line)
     assert (tool_result.is_error, tool_result.preview) == (False, read['message']['content'][0]['content'])
@@ -303,7 +303,7 @@ async def test_a_success_without_a_total_finishes_without_a_cost(tmp_path: Path)
 
 
 async def test_finished_carries_the_runs_own_cost(tmp_path: Path) -> None:
-    """R19, A3 (contracts D14): a real result event (x500, Haiku, Claude Code 2.1.316): `finished` carries its
+    """R19, A3 (contracts D14): a real result event (a deployment, Haiku, Claude Code 2.1.316): `finished` carries its
     `total_cost_usd` as `cost_usd` and the cost since the last result event as `own_cost_usd`."""
     event = json.loads((FIXTURES / 'result_own_cost.json').read_text())
     sid = event['session_id']
@@ -659,7 +659,7 @@ async def test_a_failing_listing_of_the_restore_fails_with_setup(tmp_path: Path)
     assert code == EXIT_FAILED
     assert final(broker).reason == 'setup'
     prefix = c.session_dir_prefix(source)
-    assert final(broker).detail.startswith(f'restoring the session: listing s3://shibui-factory-test/{prefix}: ')
+    assert final(broker).detail.startswith(f'restoring the session: listing s3://factory-test/{prefix}: ')
 
 
 async def test_a_failing_session_file_of_the_restore_fails_with_setup(tmp_path: Path) -> None:
@@ -672,7 +672,7 @@ async def test_a_failing_session_file_of_the_restore_fails_with_setup(tmp_path: 
     code, broker, _, _ = await run(tmp_path, spec, s3=s3, write_transcript=False)
     assert code == EXIT_FAILED
     assert final(broker).reason == 'setup'
-    assert final(broker).detail.startswith(f'restoring the session: downloading s3://shibui-factory-test/{key}: ')
+    assert final(broker).detail.startswith(f'restoring the session: downloading s3://factory-test/{key}: ')
 
 
 class RaisingS3(FakeS3):
