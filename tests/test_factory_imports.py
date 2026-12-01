@@ -41,7 +41,6 @@ ALLOWED: dict[str, frozenset[str]] = {
     'linear': frozenset({'api_client', 'api_models', 'store', 'repos'}),
     # the tools
     'schemas': frozenset(),
-    'k8s_secrets': frozenset({'envfile'}),
     # a workspace playbook's tests (playbooks R19); no row lists it
     'testing': frozenset({'playbooks', 'store'}),
     # the package's own module: its docstring

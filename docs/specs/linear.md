@@ -649,8 +649,8 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
 - **R46** `.env.linear` (gitignored, mode 600, outside the image: `.dockerignore` is an allowlist) holds
   `LINEAR_CLIENT_ID`, `LINEAR_CLIENT_SECRET`, `LINEAR_WEBHOOK_SECRET` and `LINEAR_OWNER_ID`. A worktree Claude creates
   gets a copy through `.worktreeinclude`, which copies `.env.docker`, `.env.linear`, `.env.x500` and `docker/.env`.
-  `make -C k8s secrets env=x500` makes the Secret `factory-env-linear` from it, and refuses a missing file
-  ([k8s](k8s.md) R9).
+  The deployment makes the Secret `factory-env-linear` from it ([k8s](k8s.md) R9); on x500,
+  `stock2market/shibui-factory`'s `make secrets env=x500` does.
 - **R47** The public route is the operator's Funnel Ingress `factory-hooks` ([k8s](k8s.md) R7): only `/hooks/linear` is
   public; `/health` isn't. The setup from scratch: `docs/RUNTIME.md`, "The Linear adapter's setup".
 

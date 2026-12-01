@@ -46,8 +46,8 @@ The file also carries X API and email-server credentials; nothing in this repo r
 credentials (the AWS keys, `AMQP_URL`, the `FACTORY_*` variables) out of the environment of a job's commands; that is
 no boundary, since a job's tool can read them from the worker's process (worker D18, an accepted risk).
 
-`docker/.env` (not committed, mode 600) holds three variables. `make -C k8s secrets` makes the Secret `factory-env`
-from them ("The Secrets", below), and each workload the table names takes its own by key ([specs/k8s.md](specs/k8s.md)
+`docker/.env` (not committed, mode 600) holds three variables. The deployment makes the Secret `factory-env` from
+them ("The Secrets", below), and each workload the table names takes its own by key ([specs/k8s.md](specs/k8s.md)
 R9, R10); the worker gets none of them. They must stay out of `.env.docker`, which every job gets, and `.dockerignore`
 keeps the file out of the build. Each is made with `openssl rand -hex 32`: a value that goes into a URL has to be
 URL-safe, as hex is, and its 64 characters are above the token's 32 ([specs/api.md](specs/api.md) R24).
@@ -112,11 +112,11 @@ are in `.env.linear` (R46), not committed, mode 600, and outside the image (`.do
 | `LINEAR_OWNER_ID` | The user whose sessions count, Christian (D3, R13) |
 
 The workload `linear` gets the file as the Secret `factory-env-linear` when its pod starts: after a change to the file,
-`make -C k8s secrets env=x500`, then the restarts its last line names ("The Secrets"). Saving the app's webhook form can
+make the Secrets, then restart ("The Secrets", below). Saving the app's webhook form can
 give the webhook a new signing secret (linear R4): copy it into `LINEAR_WEBHOOK_SECRET`, make the Secrets
 and restart `linear`, or every delivery gets 401. Linear doesn't retry a delivery refused with 401, so until then only
-the sweep brings the prompts in, within `FACTORY_LINEAR_SWEEP_S` (linear R35). `make -C k8s secrets`
-refuses a missing file; a worktree Claude creates gets a copy through `.worktreeinclude`.
+the sweep brings the prompts in, within `FACTORY_LINEAR_SWEEP_S` (linear R35). A worktree Claude creates gets a copy of
+the file through `.worktreeinclude`.
 
 The setup from scratch (R47):
 
@@ -194,6 +194,97 @@ steve-screener get. The catalog's rules (worker D31):
 gamble2sql's Caddy allows 150 `tools/call` an hour and 350 a day per client IP, and every job on x500 shares its home
 IP; a job that hits the limit gets the tool's error and reports it (worker D31).
 
+## The Secrets
+
+The chart reads four Secrets in the release's namespace and holds none of them, nor does this repo: the deployment
+makes them, from its env files with the commands below or with a secret manager ([specs/k8s.md](specs/k8s.md) R9).
+Their names are the chart's `secrets` values, which a deployment may change; their keys are fixed (k8s R10). The
+defaults:
+
+| Secret (its value) | Keys | Who reads it |
+|---|---|---|
+| `factory-env` (`secrets.env`) | `FACTORY_RABBITMQ_PASSWORD`, `FACTORY_POSTGRES_PASSWORD`, `FACTORY_API_TOKEN`: `docker/.env`'s three | each workload its own keys ("Environment variables", above) |
+| `factory-env-docker` (`secrets.envDocker`) | a key per variable of `.env.docker` | the workers, all of it; `api`, `FACTORY_S3_BUCKET`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` |
+| `factory-env-docker-file` (`secrets.envDockerFile`) | `.env.docker`, the whole file | `orchestrator`, mounted as its `FACTORY_ENV_FILE` |
+| `factory-env-linear` (`secrets.envLinear`) | a key per variable of `.env.linear` | `linear`, all of it |
+
+Write each value unquoted on a `NAME=value` line, so that `kubectl`, the factory's env-file reader
+(`envfile.parse_env`) and a shell all read the same value: each file is UTF-8 and holds only such lines, blank lines
+and whole-line comments, with no quote, `export`, `#` or `$`, no white space at either end of a value, and no line
+break but `\n` (the reasons: k8s R9). Nothing checks this, and a line that breaks it can silently give a pod a
+different value.
+
+Before the first install, make the namespace and set its `default` ServiceAccount to mount no token (k8s D8); the
+chart holds neither (k8s D35). The commands here use `factory`, x500's namespace; a deployment puts its own in its
+place, in the manifest and in every `-n`:
+
+```bash
+kubectl apply --server-side -f - <<'EOF'
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: factory
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: default
+  namespace: factory
+automountServiceAccountToken: false
+EOF
+```
+
+Then the Secrets, from the files in the checkout's root. `create` only builds each one (`--dry-run=client`), and the
+server-side apply makes or replaces it without copying a value into an annotation, so no value is printed; the same
+lines replace a Secret after its file changed:
+
+```bash
+kubectl -n factory create secret generic factory-env --from-env-file=docker/.env --dry-run=client -o yaml | kubectl apply --server-side -f -
+kubectl -n factory create secret generic factory-env-docker --from-env-file=.env.docker --dry-run=client -o yaml | kubectl apply --server-side -f -
+kubectl -n factory create secret generic factory-env-docker-file --from-file=.env.docker=.env.docker --dry-run=client -o yaml | kubectl apply --server-side -f -
+kubectl -n factory create secret generic factory-env-linear --from-env-file=.env.linear --dry-run=client -o yaml | kubectl apply --server-side -f -
+```
+
+To check a Secret, `kubectl -n factory describe secret factory-env` shows its keys and their sizes. Never `kubectl get
+secret` with `-o yaml`, `-o json` or a `jsonpath` (k8s R9): the values would reach the terminal, and a Claude Code
+session's transcript.
+
+A secret manager (External Secrets, Sealed Secrets) can make them instead: it must give the same four Secrets, with the
+same names, keys and values, in the release's namespace. The namespace and its `default` ServiceAccount are made as
+above.
+
+A pod reads a Secret only when it is recreated (k8s R9), so after a change restart what reads them; the workers need
+no restart, since the next ones take the Secret and running ones keep theirs:
+
+```bash
+kubectl -n factory rollout restart deployment/api statefulset/orchestrator statefulset/linear statefulset/starter
+```
+
+A new `FACTORY_RABBITMQ_PASSWORD` or `FACTORY_POSTGRES_PASSWORD` takes effect in the broker or the database only on an
+empty volume (k8s R9). So, with the new value in `docker/.env`, set it in the running broker and database first, then
+make the Secrets, then restart, `rabbitmq` and `postgres` too, one right after the other (between the first step and
+the restarts a new connection with the old password fails); `printf` is a shell builtin, so the Postgres password is
+on no command line:
+
+```bash
+(. docker/.env; kubectl -n factory exec rabbitmq-0 -- rabbitmqctl change_password admin "$FACTORY_RABBITMQ_PASSWORD")
+(. docker/.env; printf "ALTER USER factory PASSWORD '%s';\n" "$FACTORY_POSTGRES_PASSWORD" | kubectl -n factory exec -i postgres-0 -- psql -U factory -d factory -q -v ON_ERROR_STOP=1)
+kubectl -n factory create secret generic factory-env --from-env-file=docker/.env --dry-run=client -o yaml | kubectl apply --server-side -f -
+kubectl -n factory rollout restart statefulset/rabbitmq statefulset/postgres deployment/api statefulset/orchestrator statefulset/linear statefulset/starter
+```
+
+A new `FACTORY_API_TOKEN` needs only the last two; `srt` and the TUI read it from `docker/.env`.
+
+On x500 ("The factory on x500", below), `stock2market/shibui-factory`'s `make secrets env=x500` makes the namespace
+`factory`, its `default` ServiceAccount and the Secrets; its files and its rules are in that repo's README (k8s R9).
+There it takes the place of the namespace's manifest and of every `create secret` line above, the one among a new
+password's commands included. x500's `factory-env-docker` and `factory-env-docker-file` hold `.env.docker` with
+`.env.x500`'s three variables in place of its `FACTORY_S3_BUCKET`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`
+("Environment variables", above), and its Secrets were applied with a field manager of their own (`--field-manager`):
+the `create secret` lines above fail on a conflict when they change a value, and otherwise leave in the Secret a key
+that its file no longer holds. The other commands above stay, each with `--context microk8s`: `describe`, the two
+`exec` lines that set a new password in the running broker and database, and `rollout restart`.
+
 ## The factory on x500
 
 The factory runs on x500's microk8s cluster, in the namespace `factory`: one image, its entrypoints, its variables and
@@ -218,39 +309,6 @@ pipeline) are the private GitLab project `stock2market/shibui-factory`'s (k8s D3
   mounted below `/opt/factory/conf/`: each file at its own path, and each playbook as its folder. The image holds no
   workspace, so that directory holds only what is mounted, and the workspace's playbooks in `api` and `orchestrator`
   are exactly those the chart mounts (k8s D34).
-
-### The Secrets
-
-`make -C k8s secrets env=x500` reads `.env.docker`, `.env.x500`, `.env.linear` and `docker/.env` at the checkout's root
-and makes or replaces the four Secrets in the namespace `factory`, with the context `K8S_CONTEXT` (default `microk8s`):
-which Secret holds what, and which pod gets which, are k8s R9 and R10. Write every value unquoted, on a `NAME=value`
-line: the target refuses the forms k8s R9 names, naming the file and the line's number, before any `kubectl` call.
-
-It doesn't say which Secrets changed (k8s D31). A run that succeeds ends with one fixed line, which names the restarts:
-`kubectl --context microk8s -n factory rollout restart deployment/api statefulset/orchestrator statefulset/linear
-statefulset/starter`, and `statefulset/rabbitmq statefulset/postgres` too after a new `FACTORY_RABBITMQ_PASSWORD` or
-`FACTORY_POSTGRES_PASSWORD`, which is set in the running broker and database first (below). The workers need no
-restart: the next ones take the Secret, and running ones keep theirs.
-
-A run that fails stops at the failing `kubectl` call and prints what k8s R9 lets it print. Running it again is safe.
-
-To check a Secret, `kubectl --context microk8s -n factory describe secret <name>` shows its keys and their sizes. Never
-`kubectl get secret` with `-o yaml`, `-o json` or a `jsonpath` (k8s R9): the values would reach the terminal, and a
-Claude Code session's transcript.
-
-A new `FACTORY_RABBITMQ_PASSWORD` or `FACTORY_POSTGRES_PASSWORD` takes effect in the broker or the database only on an
-empty volume (k8s R9). So, with the new value in `docker/.env`, set it in the running broker and database first, then
-make the Secrets, then restart, one right after the other (between the first step and the restarts a new connection
-with the old password fails); `printf` is a shell builtin, so the Postgres password is on no command line:
-
-```bash
-(. docker/.env; kubectl --context microk8s -n factory exec rabbitmq-0 -- rabbitmqctl change_password admin "$FACTORY_RABBITMQ_PASSWORD")
-(. docker/.env; printf "ALTER USER factory PASSWORD '%s';\n" "$FACTORY_POSTGRES_PASSWORD" | kubectl --context microk8s -n factory exec -i postgres-0 -- psql -U factory -d factory -q -v ON_ERROR_STOP=1)
-make -C k8s secrets env=x500
-kubectl --context microk8s -n factory rollout restart statefulset/rabbitmq statefulset/postgres deployment/api statefulset/orchestrator statefulset/linear statefulset/starter
-```
-
-A new `FACTORY_API_TOKEN` needs only the last two; `srt` and the TUI read it from `docker/.env`.
 
 ### Rebuilding x500's factory from scratch
 
@@ -278,7 +336,7 @@ writes in Linear's agent sessions (k8s R14, D21).
 
    4. `FACTORY_POSTGRES_PASSWORD` and `FACTORY_API_TOKEN` in `docker/.env` ("Environment variables", above).
    5. The image of master's head in the registry (master's pipeline pushed it). No Secrets yet.
-2. `make -C k8s secrets env=x500` ("The Secrets", above): it makes the namespace `factory`, its `default`
+2. `shibui-factory`'s `make secrets env=x500` ("The Secrets", above): it makes the namespace `factory`, its `default`
    ServiceAccount and the Secrets, and starts nothing. The restarts its last line names don't apply yet: no pod runs.
 3. A run of `shibui-factory`'s pipeline by hand ("Deploying"): it installs the release `factory` with master's head,
    and the pods start on their empty volumes, `linear` among them (k8s D16). The migrations make the tables (store
@@ -291,8 +349,8 @@ writes in Linear's agent sessions (k8s R14, D21).
    certificate before any delivery of Linear's (k8s R14).
 5. In Linear: check that the Factory app's webhook URL is k8s R7's,
    `https://factory-hooks.tail464dff.ts.net/hooks/linear`, and save it if it isn't. If saving gave it a new signing
-   secret: into `.env.linear`, `make -C k8s secrets env=x500`, `kubectl --context microk8s -n factory rollout restart
-   statefulset/linear`. Then a mention on a test issue arrives as a prompt `came_by` `webhook` and starts a task on
+   secret: into `.env.linear`, `shibui-factory`'s `make secrets env=x500`, `kubectl --context microk8s -n factory
+   rollout restart statefulset/linear`. Then a mention on a test issue arrives as a prompt `came_by` `webhook` and starts a task on
    x500.
 
 ### Deploying
