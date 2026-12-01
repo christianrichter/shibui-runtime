@@ -1,6 +1,6 @@
 # Inputs
 
-- **Milestone:** none; Linear GAM-231.
+- **Milestone:** none.
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** the [API](api.md) (`api/`, `api_models.py`), the [store](store.md) (migration `0010_inputs.sql`), the
   [contracts](contracts.md) (`InputFile`, `ClaudeJob.inputs`, `input_key`), the render and the router's input
@@ -80,11 +80,11 @@ R18, R20 and R22 rest on, which a job can't look up.
   2026). No client needs AWS credentials, and the API computes each file's size and SHA-256 itself.
 - **D3** The files travel through S3, put by the API with the workers' identity (Christian, Nov 20 2026): the API takes
   `FACTORY_S3_BUCKET`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` by name from the Secret `factory-env-docker`
-  ([k8s](k8s.md) R9), which holds x500's bucket and the workers' IAM user; no IAM user and no Secret of its own. Every
-  job can read that identity already ([worker](worker.md) D18), so a put-only identity would guard only against a
-  compromised API pod, which holds Postgres's and the broker's passwords anyway. This replaces [api](api.md) D5's "no S3
-  for the API" for inputs, and amends [api](api.md) D9: the API gets these three variables of the workers' Secret and
-  none of the others.
+  ([k8s](k8s.md) R9), which holds the deployment's bucket and the workers' IAM user; no IAM user and no Secret of its
+  own. Every job can read that identity already ([worker](worker.md) D18), so a put-only identity would guard only
+  against a compromised API pod, which holds Postgres's and the broker's passwords anyway. This replaces [api](api.md)
+  D5's "no S3 for the API" for inputs, and amends [api](api.md) D9: the API gets these three variables of the workers'
+  Secret and none of the others.
 - **D4** Files reach the API base64-encoded in the JSON bodies of `POST /tasks` and `POST /tasks/{id}/messages`
   (Christian, Nov 20 2026): a model field and one cap on the body, rather than a multipart parser with checks of its
   own and a second content type per endpoint. The cost: a third more bytes on the wire, and the body in memory, at
@@ -325,11 +325,11 @@ the store's tests also on Postgres ([store](store.md) I2):
 - **A5** `tests/test_factory_srt.py`: R16 and R17, offline.
 - **A6** `tests/test_factory_linear_inputs.py`: R18 to R22 and [linear](linear.md) R8, R19 and R21, offline.
 
-Integration runs on x500, after the deploy, their results in the MR's description:
+Integration runs on a deployment, after the deploy, their results in the MR's description:
 
 - **I1** `srt submit runtime --playbook question` with a text file holding a code word, a PNG and a file of about
   19 MiB attached, through the tailnet's Ingress, asking for the code word and what the PNG shows: the answer gives
-  both; `srt show` lists the three inputs; the objects are under `inputs/<task id>/` in x500's bucket.
+  both; `srt show` lists the three inputs; the objects are under `inputs/<task id>/` in the deployment's bucket.
 - **I2** (O2) A reply to I1's task with one more file, asking for a fact only that file holds: the next `answer`
   job, which resumes the first one's session, gives it, and its decision's input (`srt replay`) shows the reply's file.
 - **I3** (Linear's uploads as found) A runtime issue whose description holds a PNG and a PDF, delegated to the

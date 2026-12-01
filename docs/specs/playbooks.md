@@ -1,6 +1,6 @@
 # Playbooks
 
-- **Milestone:** M3, Linear GAM-214; M4 (a task's Linear issue in implement's and fix's prompts, D34,
+- **Milestone:** M3; M4 (a task's Linear issue in implement's and fix's prompts, D34,
   [linear](linear.md) R41, R43, R44).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `playbooks/<name>/` (the playbooks, built into the image), `src/shibui_runtime/factory/playbooks/` (loading,
@@ -47,7 +47,7 @@ directory's `playbooks/` (R1), each with its own spec.
   carries, as M2 did, so run templates and experiments need no image rebuild (Christian, Nov 3 2026). A playbook says so
   in its front matter (`task_template`), so neither the API nor the orchestrator names `job`, and the default playbook
   is a setting (found by the spec check, Nov 3 2026: naming it would be workflow in code, DESIGN.md principle 7). The
-  `job` playbook stays (Christian, Nov 15 2026, GAM-290): 18 tasks ran on it from Nov 11 to 14 2026, all through
+  `job` playbook stays (Christian, Nov 15 2026): 18 tasks ran on it from Nov 11 to 14 2026, all through
   `srt submit --template`.
 - **D8** software-change's models, efforts and limits are Christian's (Nov 3 2026; per stint, Nov 13 2026, D42): the
   largest model for shaping, planning, implementing, fixing and reviewing, smaller ones for research, ask and the
@@ -74,7 +74,7 @@ directory's `playbooks/` (R1), each with its own spec.
   disable that step.
 - **D11** A target repo's `.factory/` (DESIGN.md "Playbooks") is not in M3: software-change holds the defaults (the
   skill's level by round (D31), review's limit of rounds, the checks the repo's CLAUDE.md names); `.factory/` comes with
-  gamble's in M6 (GAM-202 point 6) (Christian, Nov 3 2026).
+  a data project's in M6 (Christian, Nov 3 2026).
 - **D12** software-change ends with a `report` job that posts one note on the MR, and marks the MR ready (D54), then
   `complete`. Nothing goes to Linear before M4 (proposed with this spec; Christian, Nov 3 2026).
 - **D13** software-change caps each template's jobs and its jobs in all, per stint since D42; the values are its
@@ -83,7 +83,7 @@ directory's `playbooks/` (R1), each with its own spec.
   with this spec; Christian, Nov 3 2026).
 - **D14** An MR's branch is `factory/<the task's 8 hex digits>` (proposed with this spec; Christian, Nov 3 2026).
 - **D15** The integration runs: two test playbooks on a small model show the router, the guards, the approvals, the
-  retry and the replay; GAM-214's acceptance is one real runtime task through software-change on its own models
+  retry and the replay; M3's acceptance is one real runtime task through software-change on its own models
   (Christian, Nov 3 2026).
 - **D16** A refused message ([orchestrator](orchestrator.md) R6a) is not in the rendering context: it changed nothing,
   so a prompt that takes the newest reply (`question`, a `task_template` playbook's later job, R4, R11) never takes one
@@ -226,8 +226,8 @@ directory's `playbooks/` (R1), each with its own spec.
   setting is provisional: if most of the new findings get rejected or left over the next tasks, it goes back to
   `medium`.
 - **D32** software-change works on GitHub repos as it does on GitLab repos (Christian, Nov 6 2026: in the end the
-  factory works with both): implement, fix and report named only `glab`, so a task on shibuihq, the one target repo on
-  github.com, failed at the MR step. D32 extends D19 to D30 to GitHub; they stay as written. The commands' flags were
+  factory works with both): implement, fix and report named only `glab`, so a task on the one target repo on
+  github.com failed at the MR step. D32 extends D19 to D30 to GitHub; they stay as written. The commands' flags were
   checked in the image's gh 2.103.3 on Nov 6 2026, and the draft and ready rows in glab 1.128.0 and gh 2.104.0 on Nov 23
   2026 (D54).
   - `task.forge` (R7) is `github` or `gitlab`, from the host of the repo's URL in the factory's `REPO_URLS`
@@ -271,13 +271,13 @@ directory's `playbooks/` (R1), each with its own spec.
   - report's tools (R16): front matter isn't rendered per task, so `allowed_tools` holds both forges' commands. report's
     result schema changes only the descriptions of `posted` and `pipeline`, which name neither `glab` nor `gh`;
     implement's and fix's schemas don't change.
-  - Not in scope: branch protection, CI or any setting on shibuihq (the token can merge; as on GitLab, deny lists are
-    best effort, [orchestrator](orchestrator.md) D16); a `--repo` flag or `gh repo set-default`, a follow-up only if gh
-    can't find the repo from `origin`; a forge other than these two.
+  - Not in scope: branch protection, CI or any setting on a GitHub repo (the token can merge; as on GitLab, deny lists
+    are best effort, [orchestrator](orchestrator.md) D16); a `--repo` flag or `gh repo set-default`, a follow-up only if
+    gh can't find the repo from `origin`; a forge other than these two.
 - **D33** review's guard against the plugin's command goes with the plugin, which left the image ([worker](worker.md)
-  D26) (Christian, Nov 6 2026): `Skill(shibui-workflow:code-review)` left review's `disallowed_tools` (R16), and the
-  sentence "Never use `shibui-workflow:code-review`: that is a different command." left step 2 of its prompt (R17). The
-  skill is still named exactly `code-review` (D10), and the review's other tools, its limits and the rest of its prompt
+  D26) (Christian, Nov 6 2026): the `Skill` rule for the plugin's `code-review` command left review's
+  `disallowed_tools` (R16), and the sentence that forbade that command left step 2 of its prompt (R17). The skill is
+  still named exactly `code-review` (D10), and the review's other tools, its limits and the rest of its prompt
   stay as they were.
 - **D34** A task's Linear issue reaches implement's and fix's prompts ([linear](linear.md) D7, D13, R41, R43, R44;
   Christian, Nov 6 2026), so that the MR names the issue and Christian's merge closes it, while the MR guard takes it as
@@ -291,9 +291,9 @@ directory's `playbooks/` (R1), each with its own spec.
     no playbook file holds a literal issue ID: an example belongs in the tests.
   - software-change's rule 1 says "a Linear issue other than the task's own" ([linear](linear.md) R44); nothing else of
     its prose changes.
-- **D35** A finding's kind is one of five, each defined in review's prompt (proposed with GAM-247's spec; Christian, Nov
-  10 2026): findings about how a spec words a rule, sorted `docs` whether they were contradictions or matters of
-  precision, kept a review loop going to review's limit.
+- **D35** A finding's kind is one of five, each defined in review's prompt (proposed with that change's spec;
+  Christian, Nov 10 2026): findings about how a spec words a rule, sorted `docs` whether they were contradictions or
+  matters of precision, kept a review loop going to review's limit.
   - The kind is `code`, `test`, `docs`, `precision` or `wording`, in this order, in review's `findings` and in fix's
     `dispositions`; `counts` requires all five. `precision` is a kind, not a field on `docs`: the enum stays flat.
   - review's sort defines each kind in one line: `code`, the code does something wrong, or something the spec doesn't
@@ -306,7 +306,7 @@ directory's `playbooks/` (R1), each with its own spec.
     can't end the loop (D36).
 - **D36** A round whose fixed findings are all `wording` or `precision` ends after its fix, with the report: the outcome
   `wording_only` becomes `prose_only` (the rule Christian's, Nov 10 2026; the rename and the rest proposed with
-  GAM-247's spec; Christian, Nov 10 2026). fix's outcomes are R16's, and the review loop's rule after a fix R18's.
+  that change's spec; Christian, Nov 10 2026). fix's outcomes are R16's, and the review loop's rule after a fix R18's.
   - The rule reads the fix's sorting, as `wording_only` did: a `code` finding sorted `reject` or `leave` beside a fixed
     `precision` finding still ends the loop, since a `leave` alone never kept it going (D22). No compatibility branch
     for `wording_only`: the rule reads a fix's outcome only in the decision right after that fix.
@@ -319,8 +319,8 @@ directory's `playbooks/` (R1), each with its own spec.
   - report's counts line names all five kinds and sums them; a review result without `counts.precision` renders 0, with
     `| default(0)`.
 - **D37** Every review round looks for test gaps by naming mutations and running a few (Christian, Nov 10 2026: in
-  software-change's review, and later in the lighter playbook's; the details proposed with GAM-247's spec; Christian,
-  Nov 10 2026): a mutation that passed every test had gone unfound by the reviews.
+  software-change's review, and later in the lighter playbook's; the details proposed with that change's spec;
+  Christian, Nov 10 2026): a mutation that passed every test had gone unfound by the reviews.
   - Where: a step of the review job itself, step 4, in every round (`high` and `medium`, D31), after the skill's
     findings are taken (step 3) and before the sort. It is not part of the skill's arguments: the rendered prompt holds
     it, while the skill's recipe is Claude Code's.
@@ -351,7 +351,7 @@ directory's `playbooks/` (R1), each with its own spec.
     could be stronger"). The sentence stands in fix's `fix` bullet.
   - A mutation whose command the review's deny list refuses doesn't run, and the round runs fewer.
 - **D38** plan, implement and fix point to the workspace file's rule *Build the least that meets the spec*
-  ([worker](worker.md) D27) (the rule's home Christian's, Nov 11 2026; the pointers proposed with GAM-253's spec;
+  ([worker](worker.md) D27) (the rule's home Christian's, Nov 11 2026; the pointers proposed with that change's spec;
   Christian, Nov 11 2026): an implement built more than its spec asked, and the fix rounds patched what it built until
   review's limit.
   - Each names the rule by its title, "(the workspace file's rule *Build the least that meets the spec*)", and none
@@ -360,15 +360,15 @@ directory's `playbooks/` (R1), each with its own spec.
     one. shape's, review's and report's prompts don't name it.
   - The lighter playbook's templates, when they come, take D38 to D41 too (Christian, Nov 11 2026).
 - **D39** The plan names its design, so that Christian sees it where changing it costs least (Christian, Nov 11 2026;
-  the form proposed with GAM-253's spec; Christian, Nov 11 2026). plan's step 3 says that `summary` opens with the
+  the form proposed with that change's spec; Christian, Nov 11 2026). plan's step 3 says that `summary` opens with the
   design: the simplest design that meets the spec; the more elaborate alternatives it rejects, each with a reason;
   and a rough size (the files touched, the lines added and removed, roughly). The steps, what it doesn't do and the
   risks follow, and the questions close it (D44). The step stands in "The steps", which the new and resumed prompts
   share, so a revised plan returns its design again. No new schema field: D39 adds none to `plan.schema.json`, and
   implement's prompt without the plan's session, which renders `summary`, receives the design.
 - **D40** A fix doesn't patch again what the previous round patched for the same concern (Christian, Nov 11 2026: the
-  trigger is the same concern in two consecutive rounds; the mechanics proposed with GAM-253's spec; Christian, Nov 11
-  2026): fix rounds patched one concern again and again, each building on the last.
+  trigger is the same concern in two consecutive rounds; the mechanics proposed with that change's spec; Christian,
+  Nov 11 2026): fix rounds patched one concern again and again, each building on the last.
   - The previous round is the newest finished `fix` whose `review` isn't empty. When this fix has a review and that
     round sorted a finding `fix`, the prompt shows "## The previous round" after the sorts: those findings (file, kind,
     finding), none sorted `reject`, `leave` or `ask`, and the rule. Without a review, without a previous round, or after
@@ -383,8 +383,8 @@ directory's `playbooks/` (R1), each with its own spec.
   - No new disposition or outcome: `ask` already makes the router ask Christian (R18), before review's limit.
 - **D41** review looks for over-building, and fix removes it (Christian, Nov 11 2026: review checks for over-building
   and stops asking for hardening the spec doesn't require, and a test gap in code the spec doesn't require becomes
-  "remove the code"; the placement, the item's limit and fix's sort proposed with GAM-253's spec; Christian, Nov 11
-  2026).
+  "remove the code"; the placement, the item's limit and fix's sort proposed with that change's spec; Christian,
+  Nov 11 2026).
   - Step 4 (D37): a surviving mutation in code that the task's spec, the repo's specs and its CLAUDE.md don't require is
     a `code` finding, its summary "remove the code: …", not a `test` finding.
   - Step 5, new, in every round (`high` and `medium`), skipped when `extraction` is `lost` as step 4 is: the job reads
@@ -418,9 +418,9 @@ directory's `playbooks/` (R1), each with its own spec.
   - The task's cost stays the total across its stints. The done rule's `complete` summary names it, `task.cost_usd`,
     across all its stints, so Linear's closing post shows it ([linear](linear.md) R29); the report's cost line sums
     every job of the task, the earlier stints' included (R17).
-- **D43** Every job of a repo gets the repo's MCP servers ([worker](worker.md) D31, R34) (Christian, Nov 13 2026,
-  GAM-270). The choice is the repo's, not the playbooks': the data repos need Shibui Finance's data in every kind of
-  job, and a template's tools say what a kind of work may do, not which repo it runs in. The render merges the servers
+- **D43** Every job of a repo gets the repo's MCP servers ([worker](worker.md) D31, R34) (Christian, Nov 13 2026).
+  The choice is the repo's, not the playbooks': a repo such as `shared-lib` needs `docs-search` in every kind of job,
+  and a template's tools say what a kind of work may do, not which repo it runs in. The render merges the servers
   into the job spec's `tools` after both of its sources, a template's front matter (R8) and the task's job template
   (R4):
   - `mcp_servers` is the template's own servers followed by the repo's that aren't there yet;
@@ -432,15 +432,15 @@ directory's `playbooks/` (R1), each with its own spec.
   it once. `disallowed_tools` and the rest of `tools` stay as the template has them, and a repo without servers renders
   as before. The templates and the API's check of a task's job template ([api](api.md) R5) don't change.
 - **D44** A plan's `summary` ends with its questions written out in full, each as it stands in `questions`, or says that
-  there are none, and never points to them elsewhere ("listed below", "see `questions`") (Christian, Nov 14 2026,
-  GAM-277): "Your questions last" was read two ways, and one plan pointed to a question "below", where nothing followed.
+  there are none, and never points to them elsewhere ("listed below", "see `questions`") (Christian, Nov 14 2026):
+  "Your questions last" was read two ways, and one plan pointed to a question "below", where nothing followed.
   - The order stays (Christian, Nov 14 2026): the router's question first, then the summary, then the approval line
     ([orchestrator](orchestrator.md) D23, R34), so the task tables of `srt tasks` and the TUI keep showing the router's
     sentence. Showing the question twice is accepted.
   - Prose only: plan's step 3, in "The steps" that the new and resumed prompts share, and the `summary` description in
     `plan.schema.json` say it; no code checks the summary's text.
 
-- **D45** Code with no user goes, and what was written twice is written once (Christian, Nov 15 2026, GAM-290):
+- **D45** Code with no user goes, and what was written twice is written once (Christian, Nov 15 2026):
   - the router's model is a constant of the router package ([orchestrator](orchestrator.md) R32), not a playbook's
     `router_model`, which no playbook set;
   - the playbook's `description` leaves its front matter: nothing showed it. A template's stays: the router's input
@@ -454,35 +454,35 @@ directory's `playbooks/` (R1), each with its own spec.
   - R7's `job.resumed` says whether the job resumes a session, in place of each template's own test of its session.
 
 - **D46** The playbook files are the only home of a prompt's wording, and the front matter the only home of a
-  template's models, efforts, time and turn limits and allow lists and of a playbook's limits (Christian, Nov 15 2026,
-  GAM-290). This spec keeps the properties a playbook must keep (R15 to R18), and the tests check them by facts, a
+  template's models, efforts, time and turn limits and allow lists and of a playbook's limits (Christian, Nov 15 2026).
+  This spec keeps the properties a playbook must keep (R15 to R18), and the tests check them by facts, a
   field, a value, a command or the order of named items, never by a whole sentence; no test copies a value of the
   front matter. One rule stood in up to six places: the prompt, the spec's decision, requirement and acceptance item,
   and the tests that pinned its sentences.
 
 - **D47** `docker/workspace.md` and the workspace's `workspace.md` are the only home of the rules about a job's
-  environment, which [worker](worker.md) R31 lists (Christian, Nov 15 2026, GAM-290; split into the factory's file and
-  the workspace's rules by [worker](worker.md) D35, GAM-361, Christian, Nov 24 2026). A prompt names its own files
+  environment, which [worker](worker.md) R31 lists (Christian, Nov 15 2026; split into the factory's file and
+  the workspace's rules by [worker](worker.md) D35, Christian, Nov 24 2026). A prompt names its own files
   where its command uses them (`local_state/factory-pr.md`, `local_state/factory-note.md`), restates none of these
   rules, and gives no example that holds for runtime alone; runtime's CLAUDE.md says how to name each skipped test.
   Replaces D25: the prompts restated the file and contradicted it.
 
 - **D48** Replaced by D54: for software-change on Nov 23 2026, and for a workspace's playbook, by D54's GitHub commands,
-  on Nov 24 2026 (GAM-350), so no playbook uses its `Draft: ` title. Its rule that stands: no prompt of a built-in
+  on Nov 24 2026, so no playbook uses its `Draft: ` title. Its rule that stands: no prompt of a built-in
   playbook outside software-change names `--draft`, `--ready`, `gh pr ready` or `isDraft`.
 - **D49** implement and fix run their final checks in the foreground, with a Bash timeout long enough for them (at
-  most 10 minutes), never with `run_in_background` or a Monitor (Christian, Nov 15 2026, GAM-290): in a job, ending
+  most 10 minutes), never with `run_in_background` or a Monitor (Christian, Nov 15 2026): in a job, ending
   the turn while a command runs in the background makes Claude Code demand its result at once, so the check never
   finishes. D20's stop of every background command before the result stays.
 
 - **D50** review's deny list refuses `git commit`, `git push` and `gh` by the command's start, `Bash(git commit*)`,
-  `Bash(git push*)` and `Bash(gh *)`, in place of patterns that match anywhere in the command (Christian, Nov 15 2026,
-  GAM-290). Edit, Write, NotebookEdit, glab's MR writes and API, curl and wget stay refused. The wide patterns refused
+  `Bash(git push*)` and `Bash(gh *)`, in place of patterns that match anywhere in the command (Christian, Nov 15 2026).
+  Edit, Write, NotebookEdit, glab's MR writes and API, curl and wget stay refused. The wide patterns refused
   a mutation's restore whose path held `commit` or `push`, and a mutation whose command held `gh `. Accepted:
   `git -C <dir> commit` and `bash -c '…'` get through; the review has no credentials (D27), so a commit can't leave
   its throwaway clone (checked by hand on Claude Code 2.1.316).
-- **D51** The review sees what Christian approved with the plan and what he replied after (Christian, Nov 15 2026,
-  GAM-290). After the spec, review's prompt renders the newest finished `plan` job's `summary`, when a message of kind
+- **D51** The review sees what Christian approved with the plan and what he replied after (Christian, Nov 15 2026).
+  After the spec, review's prompt renders the newest finished `plan` job's `summary`, when a message of kind
   `approval` with `approved` true names that job as `approves_job_id`; the newest such approval's text, when it has one;
   and every message of kind `reply` that comes after that approval among the task's messages, oldest first, as it
   stands, each after the factory's question it answers (D56). Without such an approval of the newest finished plan,
@@ -492,13 +492,13 @@ directory's `playbooks/` (R1), each with its own spec.
   the review judged a round against the spec alone, so it reported as findings what Christian had decided with the plan
   or in a reply.
 - **D52** The report's note lists each finished review round's `suppressed` entries after its counts line (Christian,
-  Nov 19 2026, GAM-305): when they aren't empty, a blank line, the line `Set aside as "Not findings":`, then one bullet
+  Nov 19 2026): when they aren't empty, a blank line, the line `Set aside as "Not findings":`, then one bullet
   per entry in the result's order, `` - `<file>`: <summary> (matches <matches>) ``; when empty, neither the heading nor
   a blank line. Failed and lost rounds are unchanged. The note gave only the count, so findings set aside were seen only
   in the task's record.
 - **D53** Under D40's rule, a `test` finding whose surviving mutation changes behaviour only for an input that can't
   occur is `leave`, not `ask` (the rule Christian's, Nov 16 2026; its scope and the schema's description Christian's,
-  Nov 20 2026, GAM-297). An input can't occur when the playbook's rules, a guard, or every caller of the code excludes
+  Nov 20 2026). An input can't occur when the playbook's rules, a guard, or every caller of the code excludes
   it; `evidence` names what excludes it: the rule, the guard, or the caller and its line. Without that evidence, D40's
   rule applies as before: fix simplifies the finding or sorts it `ask`. The sentences stand after D40's rule in fix's
   "The previous round". Why: an unreachable case leaves nothing to simplify, and each question about one cost a stop, a
@@ -554,7 +554,7 @@ directory's `playbooks/` (R1), each with its own spec.
   - The tools: report's `allowed_tools` gain only the ready command's shape on each forge, `Bash(glab mr update *
     --ready)` and `Bash(gh pr ready *)`. implement's and fix's tool policies don't change: both have Bash, and a deny
     list can't tell `gh pr ready` from `gh pr ready --undo`.
-- **D55** The review sees what earlier rounds fixed (Christian, Nov 25 2026, GAM-369): a finding that would undo such a
+- **D55** The review sees what earlier rounds fixed (Christian, Nov 25 2026): a finding that would undo such a
   change is set aside, unless it shows a case the change gets wrong. "Not findings" listed what earlier fixes sorted
   `reject` or `leave` and what earlier reviews suppressed, but not what they sorted `fix`, so a round could ask to undo
   the previous round's change.
@@ -566,14 +566,14 @@ directory's `playbooks/` (R1), each with its own spec.
     change (putting back what the round removed, removing what it added, or reversing it) is no finding without a case
     the change gets wrong, a failing test or a command and its output, and that a finding about how the change was made
     still is one: a simpler design, a missing test, a case the change gets wrong.
-- **D56** Each reply D51 shows stands after the factory's question it answers (Christian, Nov 25 2026, GAM-369): the
+- **D56** Each reply D51 shows stands after the factory's question it answers (Christian, Nov 25 2026): the
   newest `question` message after Christian's previous message, which is the newest message before the reply whose
   `kind` isn't `question`, among R7's `messages` (a refused one isn't there, D16). Without one (a reply to a task that
   ended, or one right after another message of his), the reply is shown alone, as before. The review showed replies
   such as "keep as is" or "continue" without the questions they answered. The template finds the question from R7's
   `messages` and their `kind`; the context doesn't change.
-- **D57** Every reply starts a new stint ([orchestrator](orchestrator.md) D32, R8, R41; Christian, Nov 25 2026,
-  GAM-369), so that an answer doesn't leave the task one question away from a limit. It replaces the rule under which a
+- **D57** Every reply starts a new stint ([orchestrator](orchestrator.md) D32, R8, R41; Christian, Nov 25 2026),
+  so that an answer doesn't leave the task one question away from a limit. It replaces the rule under which a
   reply started one only to a task that ended, or to a question the router had asked at a limit and flagged so: an
   answer to a fix's question started a fix in the same stint, so each question cost two of the stint's five fix jobs.
   - Approvals and rejections still start none, and neither does a refused message; the limits still bound what runs
@@ -581,7 +581,7 @@ directory's `playbooks/` (R1), each with its own spec.
   - The flag goes, since nothing is left to read it: the decision's field and the frame's sentence on it
     ([orchestrator](orchestrator.md) R24, R25), the question's column ([store](store.md) R32), and the prose's sentences
     on it (D42, R18).
-- **D58** Shape leaves the how to the plan (Christian, Nov 25 2026, GAM-369). Once approved, a default of shape's counts
+- **D58** Shape leaves the how to the plan (Christian, Nov 25 2026). Once approved, a default of shape's counts
   like Christian's decisions, so a default about how a change is built became a requirement the reviews then argued
   about.
   - A default shape proposes under Decisions settles only what the plan can't settle, what must be true afterwards:
@@ -596,7 +596,7 @@ directory's `playbooks/` (R1), each with its own spec.
     spec leaves open, and its `summary` names each of those choices, so Christian sees them when he approves the plan.
   - Prose only (R17): no code reads a spec's sections.
 - **D59** Under D40's rule, a `test` finding about how closely a test checks a text is `leave`, not `ask`, and isn't
-  patched again (Christian, Nov 25 2026, GAM-371): a mutation that changes only a text survives the tests, or a test
+  patched again (Christian, Nov 25 2026): a mutation that changes only a text survives the tests, or a test
   fails on a change to a text that keeps its meaning, such as a rewording or a reflow. Most of the questions D40 sent to
   Christian were of this kind, a test turned too loose and then too strict, and each time he picked the simplest option:
   keep the test, leave the gap, or go back to the plainest check. The questions where he asked for more work were about
@@ -873,9 +873,9 @@ matter's (D46).
     step that posts sets `ready` to whether step 2's ready command succeeded when that step is rendered; in the other
     cases with a head, and in the paragraph without one, to false; on both forges alike ([linear](linear.md) D29).
 - **R18** The prose (`playbook.md`'s body) holds the router's rules for software-change: DESIGN.md's six steps and
-  gamble's review loop. Its wording is the file's own (D46); the router's decisions after a change to it are checked
-  with `srt replay` ([clients](clients.md) R12). Its numbered rules read in the order they apply, the first that fits
-  winning, from 1 without a gap, and every "rule `<n>`" names one of them; the conditions checked before every
+  a data project's review loop. Its wording is the file's own (D46); the router's decisions after a change to it are
+  checked with `srt replay` ([clients](clients.md) R12). Its numbered rules read in the order they apply, the first that
+  fits winning, from 1 without a gap, and every "rule `<n>`" names one of them; the conditions checked before every
   `start_job`, whatever rule leads to it (the caps, then research and ask), stand outside them, and name no value the
   front matter holds. The rule for a reply that only asks a question comes before shape's (D26). What it keeps, since
   the router's frame, the guards or another spec relies on it:
@@ -891,7 +891,7 @@ matter's (D46).
 ### Testing a workspace's playbook
 
 - **R19** A workspace's playbook (R1) is tested with the package's testing module, `shibui_runtime.factory.testing`
-  (GAM-368, Christian, Nov 25 2026), so that its tests need nothing of runtime's `tests/`. It holds `Story` and
+  (Christian, Nov 25 2026), so that its tests need nothing of runtime's `tests/`. It holds `Story` and
   `TASK_ID` (a task, its messages and its jobs, every ID from a counter and every time from a clock, and a template
   rendered for its next job as the orchestrator renders it, R7 to R10); the rows and the clock `Story` builds on (`T0`,
   `TEMPLATE`, `Clock`, `task_row`, `job_row`, `message_row`); the checks on a prompt's steps, a template's allow and
@@ -913,9 +913,9 @@ matter's (D46).
 - **O1** Whether D10's conditions hold on Opus 5.5 with the skill at `medium`. **Answered** in I1: the name and the
   findings held, the scope only with D10's fourth condition (R17's review step 2); D11's `medium` stays (by round since
   D31).
-- **O2** Whether `Skill(shibui-workflow:code-review)` in `disallowed_tools` keeps the plugin's command from a review
-  job. **Answered**: it does (the call is blocked by permission rules), so R16's review tools kept it until D33 (Nov 6
-  2026), when the plugin left the image ([worker](worker.md) D26).
+- **O2** Whether a `Skill` rule in `disallowed_tools` for the plugin's `code-review` command keeps that command from a
+  review job. **Answered**: it does (the call is blocked by permission rules), so R16's review tools kept it until D33
+  (Nov 6 2026), when the plugin left the image ([worker](worker.md) D26).
 
 ## Acceptance
 
@@ -932,8 +932,8 @@ Offline, in CI:
 - **A8** `tests/test_factory_playbooks.py`: R8 and D43, offline.
 - **A9** `tests/test_factory_playbooks.py`, `tests/test_factory_imports.py`: R19, offline.
 
-Integration runs, on the image on x500's cluster, recorded at the time with their evidence. I1 and I2 ran on Compose,
-which [k8s](k8s.md) D30 removed; their records are in !73's description:
+Integration runs, on the image on a deployment, recorded at the time with their evidence. I1 and I2 ran on Compose;
+their records are in their MR's description:
 
 - **I1** (O1, O2) The review template through the factory, on a test branch of runtime with two planted bugs in two
   commits (as [worker](worker.md) I6): two tasks of the `job` playbook whose job templates are software-change's
@@ -941,8 +941,8 @@ which [k8s](k8s.md) D30 removed; their records are in !73's description:
   `head` is the first commit, and a finished fix whose `review` names it), rendered by a helper of the run (R17's Grep
   path needs no session ID, so the rendered prompt holds for the job's own session). Round 1 reports both bugs, round 2
   only the second commit's; the findings come from the skill's text or the transcript, as `extraction` says; no
-  `shibui-workflow:code-review` in the stream. On Opus 5.5.
-- **I2** GAM-214's acceptance (D15): `#runtime/software-change` in the TUI with the task "`srt session pull` ends with a
+  call of the plugin's `code-review` command in the stream. On Opus 5.5.
+- **I2** M3's acceptance (D15): `#runtime/software-change` in the TUI with the task "`srt session pull` ends with a
   clear error and its own exit code, not a traceback, when the session isn't in S3 or AWS fails" (M2's follow-up C-3);
   shape with at least one reply, `/go`, the plan approved by `/approve`, implement opens an MR, the review loop runs to
   its stop rule, the report is on the MR. Shown: each decision (action, reason, verdict, cost), each job's template,

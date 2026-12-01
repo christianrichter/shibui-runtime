@@ -22,8 +22,8 @@ can't express: how messages move, when they are acknowledged, how they may chang
   (Christian, Nov 1 2026, with the spec approach).
 - **D4** The names on the broker carry a `factory.` prefix, which kept them apart from the old pipeline's while both
   shared a broker; the old pipeline is deleted, and the prefix stays (proposed with this spec; Christian, Nov 2 2026).
-- **D5** One job kind for now, `claude`. `command` jobs come with the 5950x pool (M6) as an added variant (proposed with
-  this spec; Christian, Nov 2 2026).
+- **D5** One job kind for now, `claude`. `command` jobs come with a pool on a node outside the cluster (M6) as an added
+  variant (proposed with this spec; Christian, Nov 2 2026).
 - **D6** Classic queues, not quorum queues: one broker node, and a quorum queue's delivery limit would add a second
   retry rule next to the orchestrator's (proposed with this spec; Christian, Nov 2 2026).
 - **D7** (M3) `FailureReason` gains `cancelled`: a job its worker stopped because its task was cancelled
@@ -58,7 +58,7 @@ can't express: how messages move, when they are acknowledged, how they may chang
 - **D13** A new job event kind, `tool_result`: `ToolResult`, with `name` (the tool's, from its tool use), `is_error`
   and `preview` (the result's text, at most 2,000 characters), one per tool result in Claude Code's stream
   ([worker](worker.md) R16), so that a job's live stream shows what each tool returned, not only its call (Christian,
-  Nov 15 2026, GAM-278). An added event kind keeps `version` 1 (R9), and its consumers take it before any worker sends
+  Nov 15 2026). An added event kind keeps `version` 1 (R9), and its consumers take it before any worker sends
   it: the API relays any `Event` unchanged ([api](api.md) R20) and runs on the workers' image, and `srt` and the TUI
   print it as one line ([clients](clients.md) D16). An `srt` or a TUI older than this change prints an
   `[invalid event]` line and a gap in `seq` for it, and goes on.

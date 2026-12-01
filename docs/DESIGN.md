@@ -1,7 +1,7 @@
 # Software factory design
 
 The rebuild of runtime, written Nov 1 2026. What exists: the worker; the API, Postgres, the starter and the clients; the
-orchestrator with the router, the guards and the playbooks; the Linear adapter; the factory on x500's k8s cluster.
+orchestrator with the router, the guards and the playbooks; the Linear adapter; the factory on a k8s cluster.
 "Milestones" has each milestone's state and what is planned, [specs/README.md](specs/README.md) each spec's status.
 [OVERVIEW.md](OVERVIEW.md) is a shorter map of what is built.
 
@@ -22,14 +22,14 @@ exception: a workspace's playbook may leave the merge to its repo's CI, on a lab
 
 - A task is described in Linear or the TUI, with a few rounds of back and forth until it has settled. Then a planning
   session, then the implementation, then a review loop that runs until the review finds nothing left to fix.
-- The process it automates is the one of gamble's balance-sheet work: a task prompt that answers the decisions upfront
-  (gamble's `tools/xbrl_mirror/TASK_PROMPT.md`), a session that implements alone and stops at defined points, and a
-  review loop with a fresh reviewer each round (`tools/xbrl_mirror/REVIEW_LOOP.md`).
+- The process it automates is the one of a data project: a task prompt that answers the decisions upfront (its
+  `TASK_PROMPT.md`), a session that implements alone and stops at defined points, and a review loop with a fresh
+  reviewer each round (its `REVIEW_LOOP.md`).
 - The same machinery runs other work: a data backfill, a QA run, a report. A new kind of work is a new playbook, not new
   orchestrator code.
 - It works with GitLab and GitHub repos alike: an MR on GitLab, a pull request on GitHub, each forge's commands chosen
   by the host of the repo's URL ([specs/playbooks.md](specs/playbooks.md) D32).
-- It runs on the k8s cluster on x500, with its own S3 bucket and user ([specs/k8s.md](specs/k8s.md), M5).
+- It runs on a k8s cluster, with its own S3 bucket and user ([specs/k8s.md](specs/k8s.md), M5).
 
 ## Principles
 
@@ -63,7 +63,7 @@ FastAPI: REST for tasks, replies, approvals and cancels; server-sent events (SSE
 | Name | Type | From | To | Carries |
 |---|---|---|---|---|
 | `commands` | durable queue | API | orchestrator | a new task, a reply, an approval, a cancel |
-| `jobs` | durable queue (later one per pool, e.g. `jobs.5950x`) | orchestrator | worker | a job spec |
+| `jobs` | durable queue (later one per pool, e.g. one for a node outside the cluster) | orchestrator | worker | a job spec |
 | `results` | durable queue, fed by an exchange of its own | worker | orchestrator | a job's lifecycle: `started`, `heartbeat`, `finished` with the structured result, `failed` |
 | `events` | topic exchange | worker, orchestrator | each API instance's own queue | thinking and text deltas, tool calls, status changes |
 
@@ -155,9 +155,9 @@ AWS S3 (decided Nov 1 2026), in eu-central-1: one bucket per environment.
 - A transcript holds everything its session saw. The bucket blocks public access, is encrypted, and expires objects 90
   days after they were written ([RUNTIME.md](RUNTIME.md), "The S3 bucket and the workers' identity"). The workers get
   an IAM identity that reaches this bucket only (since M1), and the API uses the same identity, to put a task's files,
-  with none of its own ([specs/inputs.md](specs/inputs.md) D3). The clients stay on tp2, so `srt session pull` keeps
-  using the host's own AWS profile (decided Nov 2 2026, [specs/api.md](specs/api.md) D5). x500 has a bucket and an IAM
-  user of its own, `shibui-factory-x500` and `shibui-factory-worker-x500` ([specs/k8s.md](specs/k8s.md) D14).
+  with none of its own ([specs/inputs.md](specs/inputs.md) D3). The clients stay on the host, so `srt session pull`
+  keeps using the host's own AWS profile (decided Nov 2 2026, [specs/api.md](specs/api.md) D5). Each deployment has a
+  bucket and an IAM user of its own.
 - The test suite stays offline: S3 and RabbitMQ are mocked, and Postgres too, except for the store's and the Linear
   record's suites, which CI runs against a `postgres:16` service ([specs/store.md](specs/store.md) I2).
 
@@ -171,7 +171,7 @@ round, and it would hand every job everything earlier jobs produced.
 - **`jobs`: the job spec,** complete for one run and no more. The orchestrator renders it before publishing:
 
   ```json
-  {"job_id": "…", "task_id": "…", "attempt": 1, "repo": "gamble2sql", "ref": "origin/master",
+  {"job_id": "…", "task_id": "…", "attempt": 1, "repo": "web-app", "ref": "origin/master",
    "session": {"mode": "resume", "source_session_id": "…"}, "prompt": "…rendered…",
    "result_schema": {"…": "…"}, "tools": {"…": "…"}, "limits": {"max_turns": 200, "timeout_s": 3600}}
   ```
@@ -329,8 +329,9 @@ its own spec. A new kind of work is a new playbook folder; the orchestrator's co
 
 A target repo's rules stay in that repo: its CLAUDE.md, and a `.factory/` folder for what the factory needs (the
 reviewer's prompt fragment, the commands a reviewer may not run, the check command, the number of review rounds).
-gamble's would carry the data-quality bar and the comment rule from `TASK_PROMPT.md` and `REVIEW_LOOP.md`. `.factory/`
-comes with gamble's in M6; until then `software-change` holds the defaults (decided Nov 3 2026).
+A data project's would carry the data-quality bar and the comment rule from its `TASK_PROMPT.md` and
+`REVIEW_LOOP.md`. `.factory/` comes with the data project's in M6; until then `software-change` holds the defaults
+(decided Nov 3 2026).
 
 The workspace rules reach jobs as the factory's own workspace file, `docker/workspace.md`, which the worker writes above
 every job's repo, followed by the workspace's rules, its `workspace.md`, then lines naming the job's context repos and
@@ -338,7 +339,7 @@ MCP servers ([specs/worker.md](specs/worker.md) R31, D35). The factory's file ho
 factory, the workspace's rules this workspace's habits and Shibui's lines; together they hold the rules every job
 follows that no target repo owns; a rule about one subject (a repo's workflow, SQL, content) lives in the repo that
 owns it, which a job reads in its clone or, when its repo has that one as a context repo, beside it. Jobs never load
-shibuihq's `WORKSPACE.md`, the rules of the interactive sessions on the host.
+the host's workspace file, the rules of its interactive sessions.
 
 ## Job kinds
 
@@ -347,8 +348,8 @@ Two kinds, run by the same worker; only `claude` is built:
 - **`claude`:** a prompt from a template, a repo and ref, a tool policy, a JSON schema, and a session (new, resume or
   fork).
 - **`command`** (M6, [specs/contracts.md](specs/contracts.md) D5): a script on a pool, with a longer timeout (for
-  example a re-parse on 5950x, about two hours). Its result is the exit status, the log's S3 key and the declared
-  outputs.
+  example a re-parse on a node outside the cluster, about two hours). Its result is the exit status, the log's S3
+  key and the declared outputs.
 
 The `software-change` playbook's templates:
 
@@ -376,8 +377,8 @@ The `software-change` playbook's templates:
   ([specs/playbooks.md](specs/playbooks.md) D37).
 - **`proposals` replace memory writes:** doc or rule changes a job suggests, with the reason. Christian promotes them,
   as a doc MR.
-- **`ask` is gamble's "asking the previous session":** a question to the session that did earlier work, on a copy of it,
-  with no tools.
+- **`ask` is the data project's "asking the previous session":** a question to the session that did earlier work, on
+  a copy of it, with no tools.
 
 ## The software-change playbook
 
@@ -390,8 +391,8 @@ The `software-change` playbook's templates:
    can't fix, or the budget.
 5. **Review loop.** Each round a fresh `review`, then a `fix` that sorts every finding and pushes one commit. It fixes
    only a finding that breaks something written down (the spec, the repo's specs or CLAUDE.md, a check, what the MR says
-   it does) and leaves the rest as follow-ups ([specs/playbooks.md](specs/playbooks.md) D22). The rules, from gamble's
-   loop:
+   it does) and leaves the rest as follow-ups ([specs/playbooks.md](specs/playbooks.md) D22). The rules, from the data
+   project's loop:
    - a finding sorted `ask`: the task waits for Christian;
    - no findings, or none left to fix: done;
    - a round whose fixed findings are all `wording` or `precision`: done after its commit;
@@ -425,8 +426,9 @@ The `software-change` playbook's templates:
 **The public route** (M4; Tailscale Funnel decided Nov 1 2026, its target Nov 6 2026): Tailscale Funnel, no Caddy, for
 the path `/hooks/linear` only, to the service `linear`. The API stays off the internet.
 
-- On x500 (M5): a Funnel Ingress of the Tailscale Kubernetes operator, which routes only that path.
-- The public name is `<name>.tail464dff.ts.net`: Funnel serves only the tailnet's own names, on port 443, 8443 or 10000.
+- On the cluster (M5): a Funnel Ingress of the Tailscale Kubernetes operator, which routes only that path.
+- The public name is one of the tailnet's, `<name>.<tailnet>.ts.net`: Funnel serves only the tailnet's own names, on
+  port 443, 8443 or 10000.
 - Linear retries a failed delivery three times (after 1 minute, 1 hour and 6 hours) and may disable a webhook that stays
   unreachable. So the service also sweeps: at start and on a timer it asks Linear for the prompts no delivery brought.
 - The endpoint checks every request: the `Linear-Signature` header (an HMAC-SHA256 of the raw body with the webhook's
@@ -436,19 +438,19 @@ the path `/hooks/linear` only, to the service `linear`. The API stays off the in
 
 ## Deployment
 
-- **x500** (built, M5, [specs/k8s.md](specs/k8s.md)): microk8s in three VMs, its configuration as it is (flannel, which
-  enforces no NetworkPolicy; RBAC off). One replica of each: the API as a Deployment; the orchestrator, the `linear`
-  service and the starter as StatefulSets, so that two of one never run at once; Postgres and RabbitMQ as StatefulSets
-  with their volumes; the starter creates a Job per worker; the Tailscale Kubernetes operator for the Funnel Ingress of
-  `/hooks/linear` and the API's name on the tailnet; Secrets made from the env files on tp2. The factory's services
-  and its workers run one image; S3 is AWS's. One factory, so one Linear adapter ([specs/k8s.md](specs/k8s.md) D16,
-  D30). x500 started on an empty record; nothing moved from tp2. CI pushes the image only from master and deploys
-  every merge to master, migrations included ([specs/k8s.md](specs/k8s.md) D9). A worker's Job carries no task or job
-  ID, since its worker takes its message after the Job exists: the record's `worker`, the pod's name, says which job
-  ran where (`srt show`) ([specs/k8s.md](specs/k8s.md) D11).
-- Data a job reads beyond its repo (gamble's dev database, the parsed Parquet, the archives on 5950x) is a network
-  service or an S3 object, never a mounted directory. Jobs that write shared data (dbt builds, loads, re-parses) take a
-  Postgres advisory lock.
+- **A k8s cluster** (built, M5, [specs/k8s.md](specs/k8s.md)), its configuration as it is: the factory relies on
+  neither the cluster's NetworkPolicies nor its authorization, and also runs on a cluster whose network plugin enforces
+  no NetworkPolicy and whose authorization allows everything ([specs/k8s.md](specs/k8s.md) D1). One replica of each: the
+  API as a Deployment; the orchestrator, the `linear` service and the starter as StatefulSets, so that two of one never
+  run at once; Postgres and RabbitMQ as StatefulSets with their volumes; the starter creates a Job per worker; the
+  Tailscale Kubernetes operator for the Funnel Ingress of `/hooks/linear` and the API's name on the tailnet; Secrets
+  made from the env files on the host. The factory's services and its workers run one image; S3 is AWS's. CI pushes the
+  image only from master and deploys every merge to master, migrations included ([specs/k8s.md](specs/k8s.md) D9). A
+  worker's Job carries no task or job ID, since its worker takes its message after the Job exists: the record's
+  `worker`, the pod's name, says which job ran where (`srt show`) ([specs/k8s.md](specs/k8s.md) D11).
+- Data a job reads beyond its repo (a data project's dev database, its parsed Parquet, its archives on a node outside
+  the cluster) is a network service or an S3 object, never a mounted directory. Jobs that write shared data (dbt
+  builds, loads, re-parses) take a Postgres advisory lock.
 
 ## Security
 
@@ -460,10 +462,10 @@ the path `/hooks/linear` only, to the service `linear`. The API stays off the in
   password, the broker's accounts (the workers' can't touch the commands queue or delete the factory's queues, and a
   task status counts only with the orchestrator's stamp, so approvals come only through the API,
   [specs/contracts.md](specs/contracts.md) R4a, R5a), Linear's signature, and no ServiceAccount token in any pod of the
-  factory but the starter's. Every other pod of the cluster holds a token that can do anything, so a flaw in an add-on
-  a job can reach would give it the cluster (Christian, Nov 9 2026: "it's just me on a local LAN";
-  [specs/k8s.md](specs/k8s.md) D1, R17). It reaches the internet, the LAN and the tailnet (through x500's NAT,
-  [specs/k8s.md](specs/k8s.md) O4): accepted.
+  factory but the starter's. On a cluster whose authorization allows everything, every other pod holds a token that
+  can do anything, so a flaw in an add-on a job can reach would give it the cluster (Christian, Nov 9 2026;
+  [specs/k8s.md](specs/k8s.md) D1, R17). It reaches the internet, and any LAN or tailnet its nodes reach
+  ([specs/k8s.md](specs/k8s.md) O4): accepted.
 - Transcripts and artifacts are private, encrypted and expire.
 - The broker, the database and the API are never reachable from the internet; only `/hooks/linear` of the `linear`
   service is, through Funnel, and only signed, fresh deliveries get past it. That service alone holds the Linear
@@ -478,8 +480,8 @@ the path `/hooks/linear` only, to the service `linear`. The API stays off the in
 | M2 | The API, Postgres, the four RabbitMQ parts, the starter and SSE; a minimal orchestrator (a command starts one job, results and leases are kept); `srt` and the TUI over HTTP; one `claude` job kind | Two clients stream the same job independently | built, Nov 2 2026 |
 | M3 | The full orchestrator: the router, the guards and the `software-change` playbook | A task on runtime itself goes from spec to MR through the review loop, with the approval step on | built, Nov 3 2026 |
 | M4 | The Linear adapter, with the Funnel route | A Linear issue goes through shape, questions and answers in its agent session, to an MR whose merge closes it | built, Nov 9 2026 |
-| M5 | x500: the factory on k8s beside Compose, the API's token, Postgres's password | A software-change task runs on the cluster as on Compose, a pod killed in a job is found by its lease, and from the internet only `/hooks/linear` answers ([specs/k8s.md](specs/k8s.md)) | built, Nov 11 2026 |
-| M6 | gamble's balance-sheet work: the data as services, the lock, the 5950x pool, gamble's `.factory/` | One balance-sheet MR goes through the factory with every approval step on | planned |
+| M5 | The factory on k8s beside Compose, the API's token, Postgres's password | A software-change task runs on the cluster as on Compose, a pod killed in a job is found by its lease, and from the internet only `/hooks/linear` answers ([specs/k8s.md](specs/k8s.md)) | built, Nov 11 2026 |
+| M6 | A data project: the data as services, the lock, a pool on a node outside the cluster, its `.factory/` | One MR of the data project goes through the factory with every approval step on | planned |
 
 ## Open decisions
 

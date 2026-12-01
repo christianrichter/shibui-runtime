@@ -1,8 +1,8 @@
 # Store
 
-- **Milestone:** M2, Linear GAM-213; M3 (migration 0002: the router's table, a task's playbook), GAM-214; M4 (a task's
-  Linear issue, migration 0004, [linear](linear.md) R39; the Linear adapter's record, migration 0005,
-  [linear](linear.md) R38); M5 (Postgres's password, k8s), GAM-206.
+- **Milestone:** M2; M3 (migration 0002: the router's table, a task's playbook); M4 (a task's Linear issue, migration
+  0004, [linear](linear.md) R39; the Linear adapter's record, migration 0005, [linear](linear.md) R38); M5 (Postgres's
+  password, k8s).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/store/`: the migrations `migrations/NNNN_<name>.sql` (the tables'
   one home), the runner, the queries the API and the orchestrator share, and `database.py`, the Postgres base and the
@@ -146,8 +146,9 @@ M2's first migration creates them. Each holds at least:
 
 ### Deployment
 
-- **R16** The StatefulSet `postgres` (`postgres:16`, [k8s](k8s.md) R3, R5) has its data on a claim on worker2
-  ([k8s](k8s.md) D13), the database and user `factory`, the password R23's, and a readiness probe (`pg_isready`).
+- **R16** The StatefulSet `postgres` (`postgres:16`, [k8s](k8s.md) R3, R5) has its data on a claim on the node of
+  its `nodeSelector` ([k8s](k8s.md) D13), the database and user `factory`, the password R23's, and a readiness probe
+  (`pg_isready`).
 
 ### M3: migration 0002
 
@@ -158,7 +159,7 @@ M2's first migration creates them. Each holds at least:
   cost, its duration and when it was written. Indexes: by task and time.
 - **R18** `tasks` gains `playbook` (text, not null; the rows M2 wrote get `job`, whose template they carry, and their
   jobs get the template name `job`, so a reply to an M2 task resumes its session, [playbooks](playbooks.md) R9), `spec`
-  (text), `workspace` (JSON: the orchestrator's pin of shibuihq, which 0009 drops, R30), `decision_due_at` (a time,
+  (text), `workspace` (JSON: the orchestrator's workspace pin, which 0009 drops, R30), `decision_due_at` (a time,
   empty when none is due) and `decision_trigger` (JSON); `template` may be empty (a task whose playbook has no
   `task_template`, [playbooks](playbooks.md) R2). An index on the tasks with a decision due. A trigger (D15) is a JSON
   object with its `kind` and, as text, the IDs it names, and no key for one it doesn't name: `reply` (R8 of the
@@ -192,8 +193,8 @@ M2's first migration creates them. Each holds at least:
   `docker/.env`'s `FACTORY_POSTGRES_PASSWORD` ([k8s](k8s.md) R3, R9, R10); `factory` is not the password.
   `POSTGRES_PASSWORD` applies only to an empty volume: a new password is set in the running database first (`ALTER
   USER factory PASSWORD …`, `docs/RUNTIME.md`). By hand, the suites' database (I2) takes the same login, so
-  `FACTORY_TEST_DATABASE_URL` carries the password too, and it is on x500's Postgres ([k8s](k8s.md) R15); in CI it
-  takes the service's own login (I2).
+  `FACTORY_TEST_DATABASE_URL` carries the password too, on a deployment's Postgres; in CI it takes
+  the service's own login (I2).
 
 ### Migration 0006: a task's stint
 
@@ -294,7 +295,7 @@ M2's first migration creates them. Each holds at least:
 
 ## Not in scope
 
-- Pruning old tasks; scheduled backups: by hand for now ([k8s](k8s.md) D4, R16), gamble-infra's later.
+- Pruning old tasks; scheduled backups: by hand for now, later the deployment's infrastructure's.
 - Testing only against Postgres: the other suites use the in-memory store (D11, DESIGN.md "S3"); CI runs I2 and the
   API's scenarios on Postgres ([api](api.md)'s acceptance) against its service.
 
@@ -331,8 +332,8 @@ Integration runs:
   database of its own, `factory_test`, which the suites drop and create once per run, before the first test that needs
   it, and migrate with the runner (`tests/factory_pg.py`), named by `FACTORY_TEST_DATABASE_URL`. CI's `test` job runs
   it on every pipeline against a `postgres:16` service with a CI-only login; in CI (`CI` set) the suites fail without
-  the URL instead of skipping that side, as they do elsewhere. By hand it is only for a run against x500's Postgres
-  ([k8s](k8s.md) R15). The suites refuse a URL whose database isn't `factory_test`, so the factory's own is never
+  the URL instead of skipping that side, as they do elsewhere. By hand it is only for a run against a deployment's
+  Postgres. The suites refuse a URL whose database isn't `factory_test`, so the factory's own is never
   touched. Each test runs in a transaction that is rolled back, so no test sees another's rows.
 - **I3** (M3) `0002` on the factory's own volume, which holds M2's tasks: applied once at the first start of M3's
   image; M2's tasks show as playbook `job` with their templates and their jobs as template `job`, `srt show` still

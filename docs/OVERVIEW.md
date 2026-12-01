@@ -39,13 +39,12 @@ yours, but for one exception, a workspace's playbook that leaves the merge to it
 - **Postgres** is the record. **S3** holds each job's transcript (`sessions/`) and artifacts (`artifacts/<task>/<job>/`:
   `prompt.md`, `context.json`, `result.json`, `stderr.log`, `stream.jsonl`), and the files attached to a task
   (`inputs/<task>/<message>/`, which the API puts, [specs/inputs.md](specs/inputs.md)).
-- **Where it runs:** on x500's microk8s cluster, in the namespace `factory` ([specs/k8s.md](specs/k8s.md)), deployed
-  by CI on every merge to master. RabbitMQ and Postgres are StatefulSets with their volumes on one node, the API a
-  Deployment, the orchestrator, the Linear adapter and the starter StatefulSets of one; the starter creates a Job per
-  worker, at most 4 at once. The Tailscale operator publishes `/hooks/linear` through Funnel and puts the API on the
-  tailnet, at `https://factory-api.tail464dff.ts.net`, where `srt` and the TUI reach it with the API's token
-  (`FACTORY_API_URL`). Everything runs one image, CI's build of a master commit, and S3 is AWS's (docs/RUNTIME.md,
-  "The factory on x500").
+- **Where it runs:** on a k8s cluster, in a namespace of its own ([specs/k8s.md](specs/k8s.md)), deployed by CI on
+  every merge to master. RabbitMQ and Postgres are StatefulSets with their volumes on one node, the API a Deployment,
+  the orchestrator, the Linear adapter and the starter StatefulSets of one; the starter creates a Job per worker, at
+  most 4 at once by default. The Tailscale operator publishes `/hooks/linear` through Funnel and puts the API on the
+  tailnet, under one of the tailnet's names, where `srt` and the TUI reach it with the API's token
+  (`FACTORY_API_URL`). Everything runs one image, CI's build of a master commit, and S3 is AWS's (docs/RUNTIME.md).
 
 ## The words
 
@@ -210,7 +209,7 @@ How to write the issue's description: "Writing a task", above.
 
 | Layer | Holds | To change it |
 |---|---|---|
-| **Code**: orchestrator, worker, guards, store, contracts | the mechanics: queues, sessions, costs, the record, the guards | an MR and the merge, which CI deploys to x500 |
+| **Code**: orchestrator, worker, guards, store, contracts | the mechanics: queues, sessions, costs, the record, the guards | an MR and the merge, which CI deploys |
 | **Playbook**: `playbooks/<name>/playbook.md` | front matter the code enforces (templates, the first one, limits, approvals); prose the router follows | edit the folder; then the same merge |
 | **Template**: `<template>.md` and `.schema.json` | one job kind: model, effort, tools, session, retry, limits; the prompt; the result's shape and who sees which field | edit the files; then the same merge |
 
@@ -229,7 +228,7 @@ kind of work (a backfill, a QA run) is a new folder, not new code.
 
 ## Constraints
 
-- **A change reaches the factory with a build.** On x500 every merge to master is built and deployed by CI: the
+- **A change reaches the factory with a build.** Every merge to master is built and deployed by CI: the
   orchestrator, the API, the Linear adapter and the starter restart on the merged commit's image, and the next workers
   run the starter's image, while running ones finish on theirs. Then every task's next decisions and jobs follow the
   new playbooks. A task's own MR changes nothing for it until the factory runs a build of that MR.
@@ -237,8 +236,8 @@ kind of work (a backfill, a QA run) is a new folder, not new code.
   only `rules/` and `CLAUDE.md` of every `.claude/` folder, and leaves out a symlink named `.claude` and the root
   `.mcp.json` (worker D37). Beside the clone, its repo's context repos (the workspace's `repos.toml`), at master and
   read-only (worker D30); any other repo isn't there. Its MCP servers are its template's and its repo's (the
-  workspace's `repos.toml`; Shibui Finance for the data repos, worker D31), never a repo's `.mcp.json`. What a task's
-  text has to carry: "Writing a task", above.
+  workspace's `repos.toml`, such as `docs-search` for `shared-lib`, worker D31), never a repo's `.mcp.json`. What a
+  task's text has to carry: "Writing a task", above.
 - **Jobs are not sandboxed.** A job gets git's tokens (shape, plan and review don't) and `.env.docker`'s other secrets
   (worker D22), and it can read the worker's own credentials (worker D18). Its pod reaches every pod and Service of
   the cluster, besides the internet, the LAN and the tailnet, and credentials keep it from the factory: the API's

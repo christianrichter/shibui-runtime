@@ -1,6 +1,6 @@
 # Starter
 
-- **Milestone:** M2, Linear GAM-213; M5 (the k8s backend), GAM-206.
+- **Milestone:** M2; M5 (the k8s backend).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/starter/` (`python -m shibui_runtime.factory.starter`), and the RabbitMQ
   management API client it shares with the [API](api.md), `src/shibui_runtime/factory/management.py`. The protocol its
@@ -9,7 +9,7 @@
 
 ## The task
 
-The starter starts one worker per job waiting in `factory.jobs.default`, up to a limit, as a Job on x500's cluster
+The starter starts one worker per job waiting in `factory.jobs.default`, up to a limit, as a Job on the cluster
 ([k8s](k8s.md)). It only counts: each worker takes its message itself (DESIGN.md "Starter").
 
 ## Decisions
@@ -32,7 +32,7 @@ The starter starts one worker per job waiting in `factory.jobs.default`, up to a
   Job, with its pod and its log, an hour after it ended, by the worker template's `ttlSecondsAfterFinished: 3600`
   ([k8s](k8s.md) R4). So every worker's log can be read for an hour after it ends (`kubectl logs job/<name>`), one taken
   over at a restart included (D6): a starter restarted by a deploy doesn't follow the workers it takes over, and their
-  logs went with the Jobs it deleted, on every merge (Christian, Nov 15 2026, GAM-289; it replaces the removal at every
+  logs went with the Jobs it deleted, on every merge (Christian, Nov 15 2026; it replaces the removal at every
   poll, taken while implementing on Nov 2 2026). Not taken: following the workers it took over by their Job's name. A
   worker stopped by R7 or R17 loses its log with its Job: R16's delete is the stop, and k8s deletes a failed Job's pods
   too.
@@ -45,8 +45,8 @@ The starter starts one worker per job waiting in `factory.jobs.default`, up to a
   Nov 5 2026). It runs before every worker, and a new volume and an existing one take the same path, with no step by
   hand.
 - **D8** (M5) On k8s the starter starts the workers with a backend behind a protocol (`workers`, `launch`, `stop`),
-  through `kubectl`, which the image has (Christian, Nov 9 2026, not KEDA: [k8s](k8s.md) D5); since GAM-294
-  its only backend ([k8s](k8s.md) D30). It talks to the cluster with its pod's ServiceAccount, the only pod of the
+  through `kubectl`, which the image has (Christian, Nov 9 2026, not KEDA: [k8s](k8s.md) D5); it is its only
+  backend. It talks to the cluster with its pod's ServiceAccount, the only pod of the
   factory that mounts a token ([k8s](k8s.md) D8). The rules stay in the shared loop, and the protocol gives them what
   the backend can tell (proposed with this spec):
   - a worker carries its creation time as well as its container's start, which is empty until the container has
@@ -66,8 +66,9 @@ The starter starts one worker per job waiting in `factory.jobs.default`, up to a
 - **D9** (M5) A worker whose container hasn't started 5 minutes after its creation (its image can't be pulled, no node
   takes it, or the Job can't make a pod) would hold its slot until the deadline: so it is stopped, and launches pause
   as after an exit with 3 (R6), since the next one would wait the same way; its message stays queued. The rule is the
-  shared loop's (proposed with this spec). On x500 a node's first pull of the image is well within the 5 minutes: a
-  worker's pod on a node without the image started 70 seconds after its Job, all of it the pull (k8s O6, Nov 11 2026).
+  shared loop's (proposed with this spec). Measured on a deployment, a node's first pull of the
+  image was well within the 5 minutes: a worker's pod on a node without the image started 70 seconds after its Job,
+  all of it the pull (k8s O6, Nov 11 2026).
 
 ## Requirements
 
@@ -91,8 +92,8 @@ The starter starts one worker per job waiting in `factory.jobs.default`, up to a
 - **R6** A worker it started that exits with 3 (its configuration check, worker R2) pauses all launches for 60
   seconds, logged as an error: the next one would fail the same way, and the job stays in the queue. A launch that
   fails (the backend's launch raises, such as a `kubectl create` the cluster refuses, R14) pauses all launches for 60
-  seconds too, as an exit with 3 does, logged as an error naming the failure and the pause (Christian, Nov 15 2026,
-  GAM-281). A worker it took over pauses nothing (D6).
+  seconds too, as an exit with 3 does, logged as an error naming the failure and the pause (Christian, Nov 15 2026).
+  A worker it took over pauses nothing (D6).
 - **R7** A worker created `FACTORY_STARTER_DEADLINE_S` seconds ago (M5, D8: the seconds count from its creation) is
   stopped (R16's delete), and that is logged. The worker sends no final message; the orchestrator finds the job lost by
   its lease ([orchestrator](orchestrator.md) D5). A worker is stopped once
@@ -172,7 +173,7 @@ The starter starts one worker per job waiting in `factory.jobs.default`, up to a
   at a restart (R8) is stopped the same way, and pauses nothing (D6). A stop whose delete fails is logged and tried
   again at the next poll, as R7's, and the retry doesn't pause the launches again: the pause comes once per worker
   (`test_a_failed_r17_stop_is_tried_again_and_pauses_the_launches_once`).
-- **R18** Removed (GAM-294).
+- **R18** Removed (Nov 15 2026).
 
 ### Readiness
 
@@ -180,7 +181,7 @@ The starter starts one worker per job waiting in `factory.jobs.default`, up to a
   listing that fails, are the poll's own, logged, and asked again), the starter writes `/tmp/ready`, an empty file,
   which k8s's readiness probe looks for ([k8s](k8s.md) D29). A configuration that fails (R1, R12), a k8s backend whose
   start fails (R12, R13), or an exception that escapes the first poll leaves no file. The starter never removes the
-  file or writes it again, so a crash later on isn't caught (Christian, Nov 15 2026, GAM-281).
+  file or writes it again, so a crash later on isn't caught (Christian, Nov 15 2026).
 
 ## Not in scope
 
@@ -190,7 +191,7 @@ The starter starts one worker per job waiting in `factory.jobs.default`, up to a
 
 ## Open checks
 
-- **O1** Removed (GAM-294).
+- **O1** Removed (Nov 15 2026).
 
 ## Acceptance
 
@@ -206,7 +207,7 @@ Offline, in CI, with a stub `kubectl` and a stubbed management API:
 
 Integration runs with Haiku:
 
-- **I1** to **I4** Removed (Nov 15 2026, GAM-294): they ran on Compose; I5 is their run on k8s.
+- **I1** to **I4** Removed (Nov 15 2026): they ran on Compose; I5 is their run on k8s.
 - **I5** (M5) I1 to I4 on k8s: [k8s](k8s.md) I7.
 
 ## Stops
