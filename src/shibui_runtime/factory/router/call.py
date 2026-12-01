@@ -68,12 +68,14 @@ def command(model: str, claude: str = 'claude') -> list[str]:
     ]
 
 
-def environment(home: Path, oauth_token: str, path: str) -> dict[str, str]:
-    """R32: these five, nothing else of the orchestrator's environment."""
+def environment(home: Path, credential: tuple[str, str], path: str) -> dict[str, str]:
+    """R32: these five, nothing else of the orchestrator's environment; the third is Claude Code's credential, the name
+    of the variable given (`CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`, R40) and its value."""
+    name, value = credential
     return {
         'HOME': str(home),
         'PATH': path,
-        'CLAUDE_CODE_OAUTH_TOKEN': oauth_token,
+        name: value,
         'CLAUDE_CODE_DISABLE_AUTO_MEMORY': '1',
         'DISABLE_AUTOUPDATER': '1',
     }
@@ -94,19 +96,20 @@ def result_of(stdout: str) -> dict[str, Any] | None:
 class RouterCall:
     """One call per decision attempt: `await call(prompt, model)`. `claude` is the executable (the tests' stub);
     `onboarding` the image's `docker/claude.json` (the orchestrator's `~/.claude.json`, `srt replay`'s checkout's
-    file), copied as the temporary `HOME`'s `.claude.json`."""
+    file), copied as the temporary `HOME`'s `.claude.json`; `credential` Claude Code's, its variable's name and value
+    (R40), redacted from a failure's detail."""
 
     def __init__(
         self,
         *,
-        oauth_token: str,
+        credential: tuple[str, str],
         onboarding: Path,
         claude: str = 'claude',
         path: str | None = None,
         timeout_s: float = TIMEOUT_S,
         stop_grace_s: float = STOP_GRACE_S,
     ) -> None:
-        self.oauth_token = oauth_token
+        self.credential = credential
         self.onboarding = onboarding
         self.claude = claude
         self.path = path if path is not None else os.environ.get('PATH', '/usr/bin:/bin')
@@ -127,11 +130,11 @@ class RouterCall:
             shutil.rmtree(home, ignore_errors=True)
 
     def _redact(self, text: str) -> str:
-        return redact(text, (self.oauth_token,))
+        return redact(text, (self.credential[1],))
 
     async def _run(self, prompt: str, model: str, workdir: Path, home: Path, started: float) -> CallResult:
         proc = await spawn(
-            command(model, self.claude), cwd=workdir, env=environment(home, self.oauth_token, self.path), stdin=True
+            command(model, self.claude), cwd=workdir, env=environment(home, self.credential, self.path), stdin=True
         )
 
         async def stop(process: asyncio.subprocess.Process) -> int:

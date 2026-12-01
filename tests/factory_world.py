@@ -96,7 +96,7 @@ class World:
         if self.during_call is not None:
             await self.during_call()
         call = RouterCall(
-            oauth_token='oauth-secret',  # noqa: S106 (a fake)
+            credential=('CLAUDE_CODE_OAUTH_TOKEN', 'oauth-secret'),  # a fake
             onboarding=self.router.onboarding,
             claude=self.router.claude,
             timeout_s=self.timeout_s,

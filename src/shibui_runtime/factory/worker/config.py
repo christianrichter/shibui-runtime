@@ -10,14 +10,17 @@ from functools import cached_property
 
 from shibui_runtime.factory.contracts import DEFAULT_POOL
 from shibui_runtime.factory.contracts import jobs_queue
+from shibui_runtime.factory.envfile import EnvFileError
+from shibui_runtime.factory.envfile import claude_credential
 from shibui_runtime.factory.redact import Redactor
 
-REQUIRED = ('AMQP_URL', 'FACTORY_S3_BUCKET', 'GITHUB_TOKEN', 'GITLAB_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN')
+# and exactly one of Claude Code's credentials, CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY (R1, R2)
+REQUIRED = ('AMQP_URL', 'FACTORY_S3_BUCKET', 'GITHUB_TOKEN', 'GITLAB_TOKEN')
 
 # Variables the worker needs and the job's commands don't (worker D18): kept out of their environment, so nothing in a
 # job picks them up by itself; a tool that reads the worker's /proc/<pid>/environ still gets them (D18's accepted
-# risk). ANTHROPIC_API_KEY would take precedence over the OAuth token (R3). The OAuth token is kept out of the setup
-# commands, `make init` included, with and without credentials; claude_env gives it back to Claude Code alone (R15).
+# risk). Both of Claude Code's credentials are kept out of the setup commands, `make init` included, with and without
+# credentials, and out of Claude Code's environment; claude_env gives the one given back to Claude Code alone (R3, R15).
 WORKER_ONLY = ('ANTHROPIC_API_KEY', 'AMQP_URL', 'CLAUDE_CODE_OAUTH_TOKEN')
 WORKER_ONLY_PREFIXES = ('AWS_', 'FACTORY_')
 # What a job without credentials (R32, D22) doesn't get either: its setup after the clone, and Claude Code
@@ -36,23 +39,29 @@ class Config:
     region: str
     github_token: str
     gitlab_token: str
-    oauth_token: str
+    credential: tuple[str, str]  # Claude Code's: the name of the variable given and its value (R1, R3)
     heartbeat_s: int
     stop_grace_s: int
     worker_name: str
 
     @cached_property
     def redactor(self) -> Redactor:
-        """R19: the worker's one redactor, of its three tokens, built once per configuration."""
-        return Redactor((self.github_token, self.gitlab_token, self.oauth_token))
+        """R19: the worker's one redactor, of its two tokens and Claude Code's credential, built once per
+        configuration."""
+        return Redactor((self.github_token, self.gitlab_token, self.credential[1]))
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Config:
-        """Read R1's variables; a missing required one or an invalid value raises ConfigError (R2)."""
+        """Read R1's variables; a missing required one, both of Claude Code's credentials or neither, or an invalid
+        value raises ConfigError (R2)."""
         env = os.environ if env is None else env
         missing = [name for name in REQUIRED if not env.get(name)]
         if missing:
             raise ConfigError(f'missing environment variables: {", ".join(missing)}')
+        try:
+            credential = claude_credential(env, 'the environment')
+        except EnvFileError as e:
+            raise ConfigError(str(e)) from None
         pool = env.get('FACTORY_POOL') or DEFAULT_POOL
         try:
             jobs_queue(pool)
@@ -65,7 +74,7 @@ class Config:
             region=env.get('AWS_REGION') or 'eu-central-1',
             github_token=env['GITHUB_TOKEN'],
             gitlab_token=env['GITLAB_TOKEN'],
-            oauth_token=env['CLAUDE_CODE_OAUTH_TOKEN'],
+            credential=credential,
             heartbeat_s=_positive_int(env, 'FACTORY_HEARTBEAT_S', 60),
             stop_grace_s=_positive_int(env, 'FACTORY_STOP_GRACE_S', 30),
             worker_name=env.get('FACTORY_WORKER_NAME') or socket.gethostname(),
@@ -86,9 +95,9 @@ def _positive_int(env: Mapping[str, str], name: str, default: int) -> int:
 
 
 def job_env(env: Mapping[str, str] | None = None, *, credentials: bool = True) -> dict[str, str]:
-    """The worker's environment without its own credentials (D18), the OAuth token among them: what the setup commands
-    run in (`make init` runs the repo's code at the job's ref), and the base of Claude Code's (`claude_env`). Without
-    `credentials` (R32), without the GitLab and GitHub tokens too."""
+    """The worker's environment without its own credentials (D18), both of Claude Code's among them: what the setup
+    commands run in (`make init` runs the repo's code at the job's ref), and the base of Claude Code's (`claude_env`).
+    Without `credentials` (R32), without the GitLab and GitHub tokens too."""
     env = os.environ if env is None else env
     drop = WORKER_ONLY if credentials else (*WORKER_ONLY, *GIT_TOKENS)
     return {k: v for k, v in env.items() if k not in drop and not k.startswith(WORKER_ONLY_PREFIXES)}
@@ -96,10 +105,12 @@ def job_env(env: Mapping[str, str] | None = None, *, credentials: bool = True) -
 
 def claude_env(config: Config, env: Mapping[str, str] | None = None, *, credentials: bool = True) -> dict[str, str]:
     """The environment of `claude -p`: the worker's, without its own credentials (R3, D18), plus R15's variables, the
-    OAuth token among them, which `job_env` drops; without `credentials`, without the GitLab and GitHub tokens (R32)."""
+    credential given among them (never the other one, which `job_env` drops with it); without `credentials`, without
+    the GitLab and GitHub tokens (R32)."""
+    name, value = config.credential
     result = job_env(env, credentials=credentials)
     result |= {
-        'CLAUDE_CODE_OAUTH_TOKEN': config.oauth_token,
+        name: value,
         'CLAUDE_CODE_DISABLE_AUTO_MEMORY': '1',
         'DISABLE_AUTOUPDATER': '1',
     }

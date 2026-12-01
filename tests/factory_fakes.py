@@ -103,7 +103,7 @@ def config(**overrides: Any) -> Config:
         'region': 'eu-central-1',
         'github_token': 'gh-secret',
         'gitlab_token': 'gl-secret',
-        'oauth_token': 'oauth-secret',
+        'credential': ('CLAUDE_CODE_OAUTH_TOKEN', 'oauth-secret'),
         'heartbeat_s': 60,
         'stop_grace_s': 1,
         'worker_name': 'factory-worker-test',

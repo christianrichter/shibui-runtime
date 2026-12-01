@@ -1455,7 +1455,9 @@ def router(tmp_path: Any) -> Any:
 def stub_call(router: Any) -> Any:
     from shibui_runtime.factory.router.call import RouterCall
 
-    return RouterCall(oauth_token='oauth-secret', onboarding=router.onboarding, claude=router.claude)  # noqa: S106
+    return RouterCall(
+        credential=('CLAUDE_CODE_OAUTH_TOKEN', 'oauth-secret'), onboarding=router.onboarding, claude=router.claude
+    )
 
 
 async def test_replay_the_same_decision_exits_0(fake: FakeApi, router: Any, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1795,14 +1797,17 @@ def test_replays_call_runs_as_the_orchestrators(tmp_path: Any) -> None:
         router_call(checkout, {'PATH': '/bin'})
     (checkout / '.env.docker').write_text('CLAUDE_CODE_OAUTH_TOKEN=oa-1\nGITHUB_TOKEN=gh-2\n')
     call = router_call(checkout, {'PATH': '/bin:/usr/bin'})
-    assert (call.oauth_token, call.onboarding, call.path) == (
-        'oa-1',
+    assert (call.credential, call.onboarding, call.path) == (
+        ('CLAUDE_CODE_OAUTH_TOKEN', 'oa-1'),
         checkout / 'docker' / 'claude.json',
         '/bin:/usr/bin',
     )
     other = tmp_path / 'other.env'
     other.write_text('CLAUDE_CODE_OAUTH_TOKEN=oa-3\n')
-    assert router_call(checkout, {'PATH': '/bin', 'FACTORY_ENV_FILE': str(other)}).oauth_token == 'oa-3'  # noqa: S105 (a fake)
+    assert router_call(checkout, {'PATH': '/bin', 'FACTORY_ENV_FILE': str(other)}).credential == (
+        'CLAUDE_CODE_OAUTH_TOKEN',
+        'oa-3',
+    )
 
 
 async def test_replays_call_environment(router: Any, tmp_path: Any) -> None:
@@ -1831,6 +1836,75 @@ async def test_replays_call_environment(router: Any, tmp_path: Any) -> None:
         'CLAUDE_CODE_DISABLE_AUTO_MEMORY',
         'DISABLE_AUTOUPDATER',
     }
+
+
+CREDENTIALS = 'CLAUDE_CODE_OAUTH_TOKEN and ANTHROPIC_API_KEY'
+
+
+@pytest.mark.parametrize(
+    ('lines', 'expected'),
+    [
+        ('CLAUDE_CODE_OAUTH_TOKEN=oa-1\n', ('CLAUDE_CODE_OAUTH_TOKEN', 'oa-1')),
+        ('ANTHROPIC_API_KEY=sk-2\n', ('ANTHROPIC_API_KEY', 'sk-2')),
+        ('CLAUDE_CODE_OAUTH_TOKEN=oa-1\nANTHROPIC_API_KEY=\n', ('CLAUDE_CODE_OAUTH_TOKEN', 'oa-1')),
+        ('CLAUDE_CODE_OAUTH_TOKEN=\nANTHROPIC_API_KEY=sk-2\n', ('ANTHROPIC_API_KEY', 'sk-2')),
+        ('CLAUDE_CODE_OAUTH_TOKEN=oa-1\nANTHROPIC_API_KEY=sk-2\n', f'sets both of {CREDENTIALS}'),
+        ('GITHUB_TOKEN=gh-3\n', f'sets neither of {CREDENTIALS}'),
+        ('CLAUDE_CODE_OAUTH_TOKEN=\nANTHROPIC_API_KEY=\n', f'sets neither of {CREDENTIALS}'),
+    ],
+)
+def test_replays_credential_is_exactly_one_of_the_two(
+    tmp_path: Any, lines: str, expected: tuple[str, str] | str
+) -> None:
+    """R12, orchestrator R40: each credential alone, each beside the other set empty, both, neither, and both empty."""
+    from shibui_runtime.factory.client.replay import ReplayError
+    from shibui_runtime.factory.client.replay import router_call
+
+    checkout = tmp_path / 'checkout'
+    (checkout / 'docker').mkdir(parents=True)
+    (checkout / 'docker' / 'claude.json').write_text('{}')
+    (checkout / '.env.docker').write_text(lines)
+    if isinstance(expected, tuple):
+        assert router_call(checkout, {'PATH': '/bin'}).credential == expected
+        return
+    with pytest.raises(ReplayError, match=expected) as raised:
+        router_call(checkout, {'PATH': '/bin'})
+    for secret in ('oa-1', 'sk-2', 'gh-3'):
+        assert secret not in str(raised.value)
+
+
+def test_replay_reads_no_credential_from_the_hosts_environment(tmp_path: Any) -> None:
+    """R12: the host's environment holding the credential the env file lacks."""
+    from shibui_runtime.factory.client.replay import ReplayError
+    from shibui_runtime.factory.client.replay import router_call
+
+    checkout = tmp_path / 'checkout'
+    (checkout / 'docker').mkdir(parents=True)
+    (checkout / 'docker' / 'claude.json').write_text('{}')
+    (checkout / '.env.docker').write_text('CLAUDE_CODE_OAUTH_TOKEN=oa-1\n')
+    host = {'PATH': '/bin', 'ANTHROPIC_API_KEY': 'sk-host'}
+    assert router_call(checkout, host).credential == ('CLAUDE_CODE_OAUTH_TOKEN', 'oa-1')
+    (checkout / '.env.docker').write_text('GITHUB_TOKEN=gh-3\n')
+    with pytest.raises(ReplayError, match=f'sets neither of {CREDENTIALS}'):
+        router_call(checkout, {'PATH': '/bin', 'CLAUDE_CODE_OAUTH_TOKEN': 'oa-host'})
+
+
+@pytest.mark.parametrize(
+    'lines', ['CLAUDE_CODE_OAUTH_TOKEN=oa-1\nANTHROPIC_API_KEY=sk-2\n', 'GITHUB_TOKEN=gh-3\n'], ids=['both', 'neither']
+)
+async def test_replay_without_exactly_one_credential_exits_2(
+    fake: FakeApi, tmp_path: Any, monkeypatch: pytest.MonkeyPatch, lines: str
+) -> None:
+    """R12, R4: `srt replay` with its own call and the checkout's onboarding state, FACTORY_ENV_FILE setting both
+    credentials or neither."""
+    env_file = tmp_path / 'env'
+    env_file.write_text(lines)
+    monkeypatch.setenv('FACTORY_ENV_FILE', str(env_file))
+    code, out, err = await srt(fake, 'replay', 'abcd')
+    assert (code, out) == (2, '')
+    assert CREDENTIALS in err
+    for secret in ('oa-1', 'sk-2', 'gh-3'):
+        assert secret not in err
 
 
 # --- A7 (M5): the API's token (clients R13, D14) ---

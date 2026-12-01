@@ -251,8 +251,9 @@ What the wrapper has to handle:
   completed". With a forked command as the prompt, nothing reaches stdout until it ends. When the forked skill ends
   with text instead, which it did in four runs of five on Nov 3 2026, that text is the Skill tool's result
   ([specs/playbooks.md](specs/playbooks.md) D10).
-- **Auth:** `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) for Christian's own use, with `ANTHROPIC_API_KEY`
-  unset in the container, since it takes precedence. If others use the factory, an API key.
+- **Auth:** exactly one of `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`), each
+  deployment its own; the API key for automated use, as Anthropic's terms for Claude Code in a product ask, and the
+  image removes no authentication method ([RUNTIME.md](RUNTIME.md), "Environment variables").
 - **The Claude Code version is pinned** in the image, and auto-update is off. The transcript format is internal, and a
   session resumes reliably only on the version that wrote it.
 - **Every `result` subtype but `success` fails the job,** with the subtype as the reason: `error_max_turns`,

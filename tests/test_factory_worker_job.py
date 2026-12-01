@@ -1026,6 +1026,78 @@ async def test_setup_commands_run_without_the_oauth_token(tmp_path: Path, creden
     assert recorded(tmp_path)['env']['CLAUDE_CODE_OAUTH_TOKEN'] == ENV['CLAUDE_CODE_OAUTH_TOKEN']
 
 
+API_KEY = 'sk-ant-secret'  # a fake API key
+
+
+def with_api_key(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """The worker's environment with the API key, and the token set empty (R1); a config whose credential is the API
+    key."""
+    original = scenario_env
+
+    def env(path: Path, **scenario: Any) -> dict[str, str]:
+        return {**original(path, **scenario), 'CLAUDE_CODE_OAUTH_TOKEN': '', 'ANTHROPIC_API_KEY': API_KEY}
+
+    monkeypatch.setattr('tests.factory_fakes.scenario_env', env)
+    return config(credential=('ANTHROPIC_API_KEY', API_KEY))
+
+
+@pytest.mark.parametrize('credentials', [True, False])
+async def test_claude_gets_the_api_key_and_no_setup_command_gets_either(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, credentials: bool
+) -> None:
+    """R3, R15, D18, R32: the API key given, the token set empty in the worker's environment; with and without
+    credentials."""
+    cfg = with_api_key(monkeypatch)
+    spec = job_spec(tools={'credentials': credentials})
+    runner = FakeRunner()
+    code, _, _, _ = await run(tmp_path, spec, runner=runner, cfg=cfg, lines=success(spec['session']['session_id']))
+    assert code == EXIT_FINISHED
+    commands = list(zip(runner.commands(), runner.envs, strict=True))
+    assert ['make', 'init'] in [args for args, _ in commands]
+    for args, env in commands:
+        assert env is not None, args
+        assert 'CLAUDE_CODE_OAUTH_TOKEN' not in env, args
+        assert 'ANTHROPIC_API_KEY' not in env, args
+    claude = recorded(tmp_path)['env']
+    assert claude['ANTHROPIC_API_KEY'] == API_KEY
+    assert 'CLAUDE_CODE_OAUTH_TOKEN' not in claude
+
+
+async def test_the_api_key_is_redacted_as_the_tokens_are(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """R19, R20, D33, D34: the API key given, in the prompt, a stdout line, a text delta, stderr and the transcript."""
+    cfg = with_api_key(monkeypatch)
+    spec = job_spec(prompt=f'The prompt, with {API_KEY}.')
+    sid = spec['session']['session_id']
+    text = {'type': 'content_block_delta', 'index': 0, 'delta': {'type': 'text_delta', 'text': f'{API_KEY}.'}}
+    lines = [
+        init_event(sid),
+        f'not json, with {API_KEY}',
+        {'type': 'stream_event', 'event': text, 'parent_tool_use_id': None},
+        result_event(sid, result=f'Done, {API_KEY}.'),
+    ]
+    transcript = str(project_dir(paths(tmp_path)) / f'{sid}.jsonl')
+    code, broker, s3, _ = await run(
+        tmp_path,
+        spec,
+        cfg=cfg,
+        lines=lines,
+        stderr=f'a warning with {API_KEY}\n',
+        write_files={transcript: f'{{"type":"user","text":"{API_KEY}"}}\n'},
+    )
+    assert code == EXIT_FINISHED
+    finished = final(broker)
+    assert [w for w in finished.warnings if 'not JSON' in w] == ['stdout line 2 skipped, not JSON: not json, with ***']
+    assert API_KEY not in finished.model_dump_json()
+    published = [event.model_dump_json() for _, event in broker.events]
+    assert [event.kind for _, event in broker.events] == ['text']
+    assert not [body for body in published if API_KEY in body]
+    keys = [c.artifact_key(UUID(spec['task_id']), UUID(spec['job_id']), name) for name in ARTIFACTS]
+    keys.append(c.session_key(UUID(sid)))
+    for key in keys:
+        assert API_KEY.encode() not in s3.objects[key], key
+    assert s3.objects[c.session_key(UUID(sid))] == b'{"type":"user","text":"***"}\n'
+
+
 async def test_context_json_records_the_run(tmp_path: Path) -> None:
     """R13; R33: an empty `context` for a repo without context repos."""
     spec = job_spec(ref='feature-x')

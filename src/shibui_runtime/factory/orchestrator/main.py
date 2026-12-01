@@ -19,7 +19,9 @@ import aiormq
 from pydantic import BaseModel
 
 from shibui_runtime.factory import contracts as c
+from shibui_runtime.factory.envfile import CLAUDE_CREDENTIALS
 from shibui_runtime.factory.envfile import EnvFileError
+from shibui_runtime.factory.envfile import claude_credential
 from shibui_runtime.factory.envfile import read_env_file
 from shibui_runtime.factory.management import split_credentials
 from shibui_runtime.factory.orchestrator.core import Orchestrator
@@ -38,8 +40,6 @@ log = logging.getLogger(__name__)
 EVENT_PUBLISH_TIMEOUT_S = 2.0
 JOB_CONFIRM_TIMEOUT_S = 30.0
 
-
-OAUTH_VARIABLE = 'CLAUDE_CODE_OAUTH_TOKEN'
 READY_FILE = Path('/tmp/ready')  # noqa: S108 (R42, k8s D29: the readiness probe's file, written once)
 
 
@@ -76,10 +76,13 @@ class Config:
         )
 
 
-def credentials(config: Config) -> dict[str, str]:
-    """R40: `CLAUDE_CODE_OAUTH_TOKEN`, required; nothing else of the file. It is never logged."""
+def credentials(config: Config) -> tuple[str, str]:
+    """R40: Claude Code's credential, `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`, exactly one of the two set
+    (an empty value counts as unset): the name of the one set and its value; nothing else of the file. Both or neither
+    stop the start, naming both and never a value. Neither value is ever logged."""
     try:
-        return read_env_file(config.env_file, [OAUTH_VARIABLE])
+        values = read_env_file(config.env_file, [], CLAUDE_CREDENTIALS)
+        return claude_credential(values, f'the env file {config.env_file}')
     except EnvFileError as e:
         raise SystemExit(str(e)) from None
 
@@ -194,10 +197,10 @@ async def run(env: Mapping[str, str] | None = None) -> None:
         playbooks = load_playbooks(config.playbooks_dir, workspace=WORKSPACE_PLAYBOOKS_DIR)
     except PlaybookError as e:
         raise SystemExit(f'a playbook fails its checks: {e}') from None
-    secrets = credentials(config)
+    credential = credentials(config)
     path = environ.get('PATH', '/usr/bin:/bin')
     call = RouterCall(
-        oauth_token=secrets[OAUTH_VARIABLE],
+        credential=credential,
         onboarding=Path.home() / '.claude.json',  # the image's docker/claude.json (R32)
         path=path,
         timeout_s=config.router_timeout_s,

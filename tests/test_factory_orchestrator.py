@@ -2398,19 +2398,42 @@ async def test_a_cancel_stored_before_task_created_stays_out_of_the_first_prompt
     assert 'Stop it.' not in prompt
 
 
-def test_only_the_oauth_token_is_read_and_never_logged(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
-    """orchestrator R40: `CLAUDE_CODE_OAUTH_TOKEN` alone, required; the file's other variables are neither read nor
-    logged."""
+OTHERS = 'GITHUB_TOKEN=gh-1\nGITLAB_TOKEN=gl-2\nX_BEARER_TOKEN=x-4\n'  # the file's other variables
+BOTH = 'CLAUDE_CODE_OAUTH_TOKEN and ANTHROPIC_API_KEY'
+
+
+@pytest.mark.parametrize(
+    ('lines', 'expected'),
+    [
+        ('CLAUDE_CODE_OAUTH_TOKEN=oa-3\n', ('CLAUDE_CODE_OAUTH_TOKEN', 'oa-3')),
+        ('ANTHROPIC_API_KEY=sk-5\n', ('ANTHROPIC_API_KEY', 'sk-5')),
+        ('CLAUDE_CODE_OAUTH_TOKEN=oa-3\nANTHROPIC_API_KEY=\n', ('CLAUDE_CODE_OAUTH_TOKEN', 'oa-3')),
+        ('CLAUDE_CODE_OAUTH_TOKEN=\nANTHROPIC_API_KEY=sk-5\n', ('ANTHROPIC_API_KEY', 'sk-5')),
+        ('CLAUDE_CODE_OAUTH_TOKEN=oa-3\nANTHROPIC_API_KEY=sk-5\n', f'sets both of {BOTH}'),
+        ('', f'sets neither of {BOTH}'),
+        ('CLAUDE_CODE_OAUTH_TOKEN=\nANTHROPIC_API_KEY=\n', f'sets neither of {BOTH}'),
+    ],
+)
+def test_exactly_one_credential_is_read_and_never_logged(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, lines: str, expected: tuple[str, str] | str
+) -> None:
+    """orchestrator R40, D19: beside the file's other variables, each credential alone, each beside the other set empty,
+    both, neither, and both empty."""
     env = tmp_path / '.env.docker'
-    env.write_text('GITHUB_TOKEN=gh-1\nGITLAB_TOKEN=gl-2\nCLAUDE_CODE_OAUTH_TOKEN=oa-3\nX_BEARER_TOKEN=x-4\n')
+    env.write_text(OTHERS + lines)
     base = {'DATABASE_URL': 'postgresql://x', 'AMQP_URL': 'amqp://admin:x@x/', 'FACTORY_ENV_FILE': str(env)}
     caplog.set_level(logging.DEBUG)
-    assert credentials(Config.from_env(base)) == {'CLAUDE_CODE_OAUTH_TOKEN': 'oa-3'}
-    env.write_text('GITHUB_TOKEN=gh-1\n')
-    with pytest.raises(SystemExit, match='has no CLAUDE_CODE_OAUTH_TOKEN'):
-        credentials(Config.from_env(base))
-    for secret in ('gh-1', 'gl-2', 'oa-3', 'x-4'):
+    if isinstance(expected, tuple):
+        assert credentials(Config.from_env(base)) == expected
+        message = ''
+    else:
+        with pytest.raises(SystemExit, match=expected) as raised:
+            credentials(Config.from_env(base))
+        message = str(raised.value)
+        assert message == f'the env file {env} {expected}; it must set exactly one (an empty value counts as unset)'
+    for secret in ('gh-1', 'gl-2', 'oa-3', 'sk-5', 'x-4'):
         assert secret not in caplog.text
+        assert secret not in message
 
 
 # --- start and readiness (R1, R7, R42; A13, A15) ---
@@ -2452,8 +2475,47 @@ async def test_a_playbook_that_fails_its_checks_stops_the_start(
         await run(env)
     (bad / 'playbook.md').unlink()
     bad.rmdir()
-    with pytest.raises(SystemExit, match=r'has no CLAUDE_CODE_OAUTH_TOKEN|cannot be read'):
+    with pytest.raises(SystemExit, match=r'CLAUDE_CODE_OAUTH_TOKEN and ANTHROPIC_API_KEY|cannot be read'):
         await run(env)
+    assert not ready.exists()
+
+
+@pytest.mark.parametrize(
+    'lines',
+    [
+        'CLAUDE_CODE_OAUTH_TOKEN=oa-1\nANTHROPIC_API_KEY=sk-2\n',
+        '',
+        'CLAUDE_CODE_OAUTH_TOKEN=\nANTHROPIC_API_KEY=\n',
+        'GITHUB_TOKEN=gh-3\n',
+    ],
+)
+async def test_a_doubled_or_missing_credential_stops_the_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lines: str
+) -> None:
+    """R1, R40, R42: the built-in playbooks, and an env file with both credentials, neither, both empty, or only another
+    variable."""
+    ready = tmp_path / 'ready'
+    monkeypatch.setattr(orchestrator_main, 'READY_FILE', ready)
+    connected: list[str] = []
+
+    async def connect(url: str) -> MemoryStore:
+        connected.append(url)
+        return MemoryStore()
+
+    monkeypatch.setattr(PgStore, 'connect', connect)
+    env_file = tmp_path / '.env.docker'
+    env_file.write_text(lines)
+    env = {
+        'DATABASE_URL': 'postgresql://nowhere',
+        'AMQP_URL': 'amqp://admin:x@nowhere/',
+        'FACTORY_ENV_FILE': str(env_file),
+        'FACTORY_PLAYBOOKS_DIR': str(PLAYBOOKS),
+    }
+    with pytest.raises(SystemExit, match=BOTH) as raised:
+        await run(env)
+    for secret in ('oa-1', 'sk-2', 'gh-3'):
+        assert secret not in str(raised.value)
+    assert connected == []
     assert not ready.exists()
 
 
@@ -2480,12 +2542,19 @@ async def test_a_name_in_both_directories_stops_the_start(tmp_path: Path, monkey
 
 
 @pytest.mark.parametrize('workspace', ['the fixture workspace', 'missing'])
+@pytest.mark.parametrize(
+    'credential', [('CLAUDE_CODE_OAUTH_TOKEN', 'oa-1'), ('ANTHROPIC_API_KEY', 'sk-1')], ids=['token', 'api key']
+)
 async def test_the_ready_file_once_the_consumers_run(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, workspace: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    workspace: str,
+    credential: tuple[str, str],
 ) -> None:
     """R42, R1, k8s D29: the start runs (the in-memory store, a broker connection that answers), and the file exists
     once the consumers run, before the decisions due; the start's log (R1; playbooks R1), with the fixture workspace
-    and without a workspace directory."""
+    and without a workspace directory. R40, R32: with each credential."""
     ready = tmp_path / 'ready'
     monkeypatch.setattr(orchestrator_main, 'READY_FILE', ready)
     workspace_dir = orchestrator_main.WORKSPACE_PLAYBOOKS_DIR
@@ -2500,7 +2569,7 @@ async def test_the_ready_file_once_the_consumers_run(
         return load(*args, **kwargs)
 
     monkeypatch.setattr(orchestrator_main, 'load_playbooks', load_and_record)
-    seen: dict[str, bool] = {}
+    seen: dict[str, Any] = {}
 
     async def connect(url: str) -> MemoryStore:
         return MemoryStore()
@@ -2516,6 +2585,7 @@ async def test_the_ready_file_once_the_consumers_run(
 
     async def take_due(self: Orchestrator) -> None:
         seen['take_due'] = ready.exists()
+        seen['credential'] = self.call.credential  # type: ignore[attr-defined]  # the RouterCall run made
         raise RuntimeError('the test ends the run here')
 
     monkeypatch.setattr(PgStore, 'connect', connect)
@@ -2524,7 +2594,7 @@ async def test_the_ready_file_once_the_consumers_run(
     monkeypatch.setattr(AmqpPublisher, 'consume', consume)
     monkeypatch.setattr(Orchestrator, 'take_due', take_due)
     env_file = tmp_path / '.env.docker'
-    env_file.write_text('CLAUDE_CODE_OAUTH_TOKEN=oa-1\n')
+    env_file.write_text(f'{credential[0]}={credential[1]}\n')
     no_claude = tmp_path / 'bin'  # `claude --version` can't run: the version is `unknown` (R26)
     no_claude.mkdir()
     env = {
@@ -2537,7 +2607,8 @@ async def test_the_ready_file_once_the_consumers_run(
     caplog.set_level(logging.INFO, logger=orchestrator_main.__name__)
     with pytest.raises(RuntimeError, match='ends the run here'):
         await run(env)
-    assert seen == {'consume': False, 'take_due': True}
+    assert seen == {'consume': False, 'take_due': True, 'credential': credential}
+    assert credential[1] not in caplog.text
     [started] = [r.getMessage() for r in caplog.records if r.getMessage().startswith('playbooks ')]
     names, read = started.split(', looked up in ', 1)
     assert given == [workspace_dir]

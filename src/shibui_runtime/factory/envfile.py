@@ -1,20 +1,27 @@
 """Reading an env file (`.env.docker`, `docker/.env`): `NAME=value` lines, comments and blank lines, a value quoted or
-not. For `CLAUDE_CODE_OAUTH_TOKEN`, which the orchestrator and `srt replay` take from `.env.docker`
-(docs/specs/orchestrator.md R40, clients.md R12), and `srt`'s token from `docker/.env` (clients.md D14). Nothing read
-here is logged."""
+not. For Claude Code's credential, `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`, exactly one of the two, which the
+orchestrator and `srt replay` take from `.env.docker` (docs/specs/orchestrator.md R40, clients.md R12) and the worker
+from its environment (worker.md R1, R2), and `srt`'s token from `docker/.env` (clients.md D14). Nothing read here is
+logged."""
 
 from __future__ import annotations
 
 import re
 from collections.abc import Iterable
+from collections.abc import Mapping
 from pathlib import Path
 
 _LINE = re.compile(r'^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$')
 _ESCAPES = {'n': '\n', 't': '\t', 'r': '\r', '"': '"', '\\': '\\', '$': '$'}
 
+# Claude Code's credential: a subscription token or an Anthropic API key, exactly one of the two (worker R1, R2;
+# orchestrator R40; clients R12)
+CLAUDE_CREDENTIALS = ('CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY')
+
 
 class EnvFileError(Exception):
-    """The file can't be read, or a variable it must hold is missing or empty. Names the variable, never a value."""
+    """The file can't be read, or a variable it must hold is missing or empty; or the values given to
+    `claude_credential` set both of Claude Code's credentials or neither. Names the variables, never a value."""
 
 
 def _closing(raw: str, quote: str) -> int | None:
@@ -62,3 +69,17 @@ def read_env_file(path: Path, required: Iterable[str], optional: Iterable[str] =
         raise EnvFileError(f'the env file {path} has no {", ".join(missing)}')
     wanted = [*required, *optional]
     return {name: values[name] for name in wanted if values.get(name)}
+
+
+def claude_credential(values: Mapping[str, str], source: str) -> tuple[str, str]:
+    """The name and value of the one credential of `CLAUDE_CREDENTIALS` that `values` sets, an empty value counting as
+    unset; both or neither raise EnvFileError, naming `source` and both variables, never a value (worker R2,
+    orchestrator R40, clients R12)."""
+    given = [name for name in CLAUDE_CREDENTIALS if values.get(name)]
+    if len(given) != 1:
+        which = 'both' if given else 'neither'
+        raise EnvFileError(
+            f'{source} sets {which} of {" and ".join(CLAUDE_CREDENTIALS)}; it must set exactly one (an empty value '
+            'counts as unset)'
+        )
+    return given[0], values[given[0]]

@@ -7,7 +7,8 @@
   (contracts R1 to R3's declarations, shared with the API and the orchestrator), `repos.py` (the conf directory, and the
   target repos, their context repos and their MCP servers from its `repos.toml`, D29 to D31; the clone paths, the forge,
   git's credential helper), `proc.py` (a setup command in its own process group, D19; shared with the router's call),
-  `redact.py` (R19's redaction) and `storage.py` (S3, shared with `srt session pull`). Contracts:
+  `redact.py` (R19's redaction), `envfile.py` (R2's check of Claude Code's credential, shared with the orchestrator
+  and `srt replay`) and `storage.py` (S3, shared with `srt session pull`). Contracts:
   [contracts.md](contracts.md).
 
 ## The task
@@ -59,15 +60,16 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   aren't versioned; nothing in this repo creates or changes them. Later a small Terraform project in gamble-infra
   manages the factory's cloud resources, importing these (Christian, Nov 2 2026).
 - **D18** Claude Code and the job's setup commands (`git`, and `make init`, which runs the repo's code at the job's ref)
-  don't get the worker's own credentials in their environment: it is the worker's without `ANTHROPIC_API_KEY`,
-  `AMQP_URL` and every `AWS_*` and `FACTORY_*` variable, so nothing in a job picks them up by itself (an `aws` call, an
-  SDK that reads `AWS_*`). It is no boundary: the job's commands run as the worker's user, so a tool that reads the
+  don't get the worker's own credentials in their environment: it is the worker's without `AMQP_URL` and every `AWS_*`
+  and `FACTORY_*` variable, so nothing in a job picks them up by itself (an `aws` call, an SDK that reads `AWS_*`). It
+  is no boundary: the job's commands run as the worker's user, so a tool that reads the
   worker's `/proc/<pid>/environ` gets them, and with them could do what the worker's broker account allows
   ([contracts](contracts.md) R5a) or overwrite objects in the bucket (DESIGN.md "Security"). That risk is accepted for
   now; running the job's commands as a second user would close it. `GITHUB_TOKEN` and `GITLAB_TOKEN` stay, for `gh` and
   `glab` (taken while implementing, by the implementing session, Nov 2 2026; extended to the setup commands, and the
-  risk accepted by Christian, the same day). The setup commands don't get `CLAUDE_CODE_OAUTH_TOKEN` either, with
-  credentials and without, while Claude Code gets it (R15) (Christian, Nov 15 2026, GAM-281).
+  risk accepted by Christian, the same day). The setup commands get neither `CLAUDE_CODE_OAUTH_TOKEN` nor
+  `ANTHROPIC_API_KEY`, with credentials and without, while Claude Code gets the one given (R3, R15) (Christian, Nov 15
+  2026, GAM-281; the API key: Christian, Dec 1 2026, GAM-386).
 - **D19** Each setup command (`git`, `make init`) has a limit of 15 minutes; a hanging one would keep its job alive on
   heartbeats forever. At the limit it is killed with what it started (it runs in its own process group), and the job
   fails with `setup`. A command's exit ends it even while a process it started holds its output; that process is
@@ -326,15 +328,18 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
 - **R1** The configuration comes from the environment: `AMQP_URL` (its account, [contracts](contracts.md) R5a),
   `FACTORY_POOL` (default `default`),
   `FACTORY_S3_BUCKET`, `AWS_REGION` (default `eu-central-1`), AWS credentials (variables, on k8s too: [k8s](k8s.md)
-  D14), `GITHUB_TOKEN`, `GITLAB_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `FACTORY_HEARTBEAT_S` (default 60),
+  D14), `GITHUB_TOKEN`, `GITLAB_TOKEN`, Claude Code's credential (exactly one of `CLAUDE_CODE_OAUTH_TOKEN` and
+  `ANTHROPIC_API_KEY`, an empty value counting as unset), `FACTORY_HEARTBEAT_S` (default 60),
   `FACTORY_STOP_GRACE_S` (default 30) and `FACTORY_WORKER_NAME` (default: the host name; on k8s the pod's name, which
   the record keeps as the job's `worker`, [k8s](k8s.md) D11).
-- **R2** Before it takes a message, the worker checks that every required variable is set and that the S3 bucket
-  answers (a `HeadBucket`, which proves the AWS credentials however they are provided), then that `claude --version`
-  answers, that R4's git config is written and that the broker answers and has its jobs queue, `factory.results-in` and
-  `factory.events` ([contracts](contracts.md) R3). A failure exits with 3 and takes no message.
-- **R3** `ANTHROPIC_API_KEY` is removed from the environment Claude Code runs in: it would take precedence over the OAuth
-  token. So are the worker's own credentials (D18).
+- **R2** Before it takes a message, the worker checks that every required variable is set, and exactly one of
+  `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_API_KEY` (both or neither fail the check, the message naming both and never
+  a value), and that the S3 bucket answers (a `HeadBucket`, which proves the AWS credentials however they are
+  provided), then that `claude --version` answers, that R4's git config is written and that the broker answers and has
+  its jobs queue, `factory.results-in` and `factory.events` ([contracts](contracts.md) R3). A failure exits with 3 and
+  takes no message.
+- **R3** The environment Claude Code runs in holds the credential given (R1) and not the other variable, even one the
+  worker's environment holds empty; the worker's own credentials are removed from it (D18).
 - **R4** Git gets credentials for github.com and gitlab.com from `GITHUB_TOKEN` and `GITLAB_TOKEN` in its environment,
   through credential helpers (D32). The worker writes these entries to the container's global git config (never to a
   repo's `.git/config`), in this order, each with `git config --global --replace-all`, so a second run leaves one value
@@ -439,7 +444,7 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   The prompt goes on stdin, never into the arguments: an option that takes a list swallows a prompt that follows it.
   The worker's log line holds the whole command, `--output-format stream-json` included, and not the prompt.
 - **R15** Claude Code runs in the repo's directory with `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, `DISABLE_AUTOUPDATER=1`
-  and the OAuth token.
+  and the credential given (R1, R3).
 - **R16** Each line on stdout is one JSON event. A line that isn't JSON, or is longer than 10 MB, is skipped, logged,
   and named in the final message's warnings or detail. The worker publishes, each with the job's `attempt`
   ([contracts](contracts.md) R16 to R18):
@@ -494,9 +499,10 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   run's own cost as `own_cost_usd` ([contracts](contracts.md) D14; [orchestrator](orchestrator.md) R18, D30): the
   `costUSD` of each model in each `result` event's `model_usage_since_last_result`, summed over every `result` event
   of the run (a run can have more than one, as when a background command ends after the turn); none when no `result`
-  event carried that field. The GitHub, GitLab and OAuth tokens are replaced
-  by `***` in `detail`, the warnings, every artifact (`prompt.md`, `context.json`, `result.json`, `stderr.log`,
-  `stream.jsonl`, R20) and every job event (D34), before a text is cut, and in the uploaded session (R20, D33).
+  event carried that field. The GitHub and GitLab tokens and Claude Code's credential (the token or the API key, R1)
+  are replaced by `***` in `detail`, the warnings, every artifact (`prompt.md`, `context.json`, `result.json`,
+  `stderr.log`, `stream.jsonl`, R20) and every job event (D34), before a text is cut, and in the uploaded session (R20,
+  D33).
 - **R20** Uploads, after a failure too: the job's own session (`session_id`, or for a `fork` the init event's ID),
   meaning its transcript and its directory when they exist, and never the source session; and the artifacts
   `prompt.md`, `context.json`, `result.json` (the `result` event), `stderr.log` and `stream.jsonl`, each redacted
@@ -606,8 +612,8 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   to 5 with the credentials (R9's setup environment), then runs `make init` and the rest of the preparation, whose
   environment, like Claude Code's (R15, D18), lacks `GITLAB_TOKEN` and `GITHUB_TOKEN`: the branch under review runs its
   Makefile without them, and R4's helpers answer an empty password (D32). That environment also lacks
-  `CLAUDE_CODE_OAUTH_TOKEN`, as every job's setup does (D18), while Claude Code gets it (R15). `context.json` records
-  `credentials: false`.
+  `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_API_KEY`, as every job's setup does (D18), while Claude Code gets the one
+  given (R3, R15). `context.json` records `credentials: false`.
 
 ### The context repos
 
