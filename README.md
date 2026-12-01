@@ -1,38 +1,124 @@
-# runtime
+# shibui-runtime
 
-The software factory: headless Claude Code jobs, one per container, started through RabbitMQ, with their sessions and
-artifacts in S3, ending in merge requests. A Haiku router picks each task's next step from a playbook's rules, and
-guards in code check every pick.
+Run Claude Code agents on your own Kubernetes: playbooks, review loops and approvals, from issue to merge request.
 
-What exists: the worker; the API, Postgres, the starter and the clients (`srt` and its TUI); the orchestrator with the
-router, the guards and the built-in playbooks (`question`, `job`, `software-change`), to which a workspace may add its
-own; the Linear adapter. Each milestone's state, and what is planned: [docs/DESIGN.md](docs/DESIGN.md) ("Milestones").
+## What it is
 
-- [docs/OVERVIEW.md](docs/OVERVIEW.md): how it works, in short: the parts, a software-change task, what you type.
-- [docs/DESIGN.md](docs/DESIGN.md): why, and how the parts fit; the milestones and their state.
-- [docs/specs/](docs/specs/README.md): what each part does exactly, one spec per component, with each one's status.
-- [docs/RUNTIME.md](docs/RUNTIME.md): the image, its env files, and the factory on x500's cluster.
+shibui-runtime runs headless Claude Code jobs, each in a container of its own. Between jobs a router (Claude Haiku)
+picks each task's next step from a playbook's rules, and guards in code check every pick. Tasks start from Linear's
+agent sessions, from the CLI `srt` or from its TUI, and a change ends in a merge request for a person to review.
 
-## Install
+## Why
+
+I built it as a budget solution, to get my AI loops off my laptop and onto a box at home.
+
+- **Open and fully self-hosted, with a fresh container per step.** The factory's parts (the API, the orchestrator,
+  RabbitMQ, Postgres, the Linear adapter, the starter and the workers) run in your own cluster, installed from one Helm
+  chart, and keep their transcripts and artifacts in your own S3 bucket. Each step is a job in a new container with a
+  fresh clone of its repo, where the repo's Claude Code configuration is stripped down to its `CLAUDE.md` files and
+  rules, hooks are off, and only allow-listed MCP servers run: those the job's template and its repo name, from the
+  workspace's catalog.
+- **Playbooks as data.** A playbook is a folder of rules and prompts, not code. A router picks each step from its
+  rules, and guards in code check every pick. The built-in `software-change` playbook stops twice for your approval,
+  of the spec and of the plan, then implements the change, opens a merge request and runs a review loop on it; a Linear
+  issue delegated to the factory runs that playbook. Other tasks run the playbook they name, and `srt submit` without
+  `--playbook` starts `question`, a read-only answer from the repo. The factory never merges or approves a merge
+  request, except where a workspace's own playbook leaves the merge to its repo's CI.
+- **Linear-native, on GitLab and GitHub.** Delegate a Linear issue to the factory and work with it in the issue's agent
+  session: its questions, your replies and approvals, a stop. The repos it changes are on GitHub or GitLab.
+
+Frameworks such as kagent are the infrastructure layer for agents on Kubernetes. shibui-runtime is an open, self-hosted
+workflow layer for coding work, from issue to merge request; it neither uses nor needs kagent.
+
+How the parts work together, and a software-change task step by step: [docs/OVERVIEW.md](docs/OVERVIEW.md), "The parts"
+and "A software-change task".
+
+## Quick start
+
+### What a deployment needs
+
+- A Kubernetes cluster and Helm 3.
+- An S3 bucket and an IAM user for the workers: [docs/RUNTIME.md](docs/RUNTIME.md), "The S3 bucket and the workers'
+  identity".
+- A GitHub or GitLab token for the jobs: [docs/RUNTIME.md](docs/RUNTIME.md), "Environment variables".
+- Claude Code's credential, exactly one of `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`; which one suits automated
+  use: [docs/RUNTIME.md](docs/RUNTIME.md), "Environment variables".
+- A Linear app: the chart always runs the Linear adapter, and its Linear settings are required
+  ([docs/RUNTIME.md](docs/RUNTIME.md), "The Linear adapter's setup").
+
+### 1. The image
 
 ```bash
-make init               # uv sync: runtime deps + dev tooling
-make check              # what CI runs: lock, lint, format, mypy, tests (helm on PATH)
-make build              # the factory's image, shibui-runtime
+make build                                               # the image, tagged shibui-runtime
+docker tag shibui-runtime <your registry>/<name>:<tag>
+docker push <your registry>/<name>:<tag>
 ```
 
-## Usage
+Push it to a registry your cluster pulls from. Its repository and its tag go into your values' `image.repository` and
+`image.tag` ([charts/factory/values.yaml](charts/factory/values.yaml)).
 
-The factory runs on x500's microk8s cluster, where CI deploys every merge to master (the chart `charts/factory/`,
-[docs/RUNTIME.md](docs/RUNTIME.md), "The factory on x500"). `srt` reaches its API on the tailnet (`FACTORY_API_URL`,
-[docs/RUNTIME.md](docs/RUNTIME.md), "Operating") with the token in `docker/.env`, the file of the broker's and
-Postgres's passwords and the API's token: [docs/RUNTIME.md](docs/RUNTIME.md) has the command that makes it.
+### 2. The env files, the namespace and the Secrets
+
+The env files, the namespace and the four Secrets the chart reads, made from those files:
+[docs/RUNTIME.md](docs/RUNTIME.md), "Environment variables", "The Linear adapter's setup" and "The Secrets".
+
+### 3. The values and the install
+
+Write a values file like [examples/values.yaml](examples/values.yaml): the image, and the workspace (the repos jobs may
+target, the MCP servers they may use, your rules and your playbooks), each key explained in the file's comments. That
+file's header gives the two commands: the first checks the workspace as the factory reads it, the second installs the
+chart. Put your values file, and the folder that holds your `playbooks/`, in place of the example's:
 
 ```bash
-uv tool install --editable .                          # srt on the host
-srt submit runtime 'What does the starter do?' --follow
-srt submit runtime '<the task>' --playbook software-change
+uv run srt conf check --values examples/values.yaml examples/
+helm upgrade --install factory charts/factory -n factory -f values.yaml
+```
+
+### 4. `srt` and a first task
+
+```bash
+uv tool install --editable .
+```
+
+`srt` talks to the API at `FACTORY_API_URL`, by default `http://127.0.0.1:8000`. The API is the chart's Service `api`,
+on port 8000: reach it, for example, with `kubectl -n factory port-forward svc/api 8000:8000`, or through the chart's
+`ingress.api`. `srt` takes the API's token from `FACTORY_API_TOKEN` when that is set, and otherwise from the checkout's
+`docker/.env`, where the token was made; the install is editable so that `srt` finds that file.
+
+A first task, a question about one of your workspace's repos, and then the TUI:
+
+```bash
+srt submit <repo> '<question>' --follow
 srt tui
 ```
 
-Every `srt` command, and what the TUI takes: [docs/OVERVIEW.md](docs/OVERVIEW.md) ("What you type").
+Every command, and what the TUI takes: [docs/OVERVIEW.md](docs/OVERVIEW.md), "What you type".
+
+## Limits
+
+- Claude only: the jobs run Claude Code, and the router is a Claude model.
+- No network egress limits per job unless your cluster enforces a NetworkPolicy, which the chart doesn't ship: without
+  one, a job's pod reaches the internet and every pod and Service of the cluster
+  ([docs/specs/k8s.md](docs/specs/k8s.md), D1 and R17).
+- Run by one deployment so far.
+- No web UI: a CLI, `srt`, and its TUI.
+
+## Support, security and license
+
+- **Support:** I maintain shibui-runtime as I need it. Issues are welcome; there are no promises, no response times and
+  no roadmap.
+- **Security:** please report a vulnerability as [SECURITY.md](SECURITY.md) says, not in a public issue.
+- **License:** Apache 2.0, in [LICENSE](LICENSE).
+
+## Development
+
+```bash
+make init       # uv sync: the runtime's dependencies and the dev tools
+make check      # what CI runs: the lock, lint, format, mypy and the tests (helm on PATH)
+make build      # the image, shibui-runtime
+```
+
+- [docs/OVERVIEW.md](docs/OVERVIEW.md): how it works, in short.
+- [docs/DESIGN.md](docs/DESIGN.md): why, and how the parts fit.
+- [docs/specs/](docs/specs/README.md): what each part does, one spec per component.
+- [docs/RUNTIME.md](docs/RUNTIME.md): the image, the env files, the Linear adapter's setup and the Secrets.

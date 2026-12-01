@@ -11,6 +11,7 @@ version = "0.1.0"
 description = "The software factory: headless Claude Code jobs, one per container, over RabbitMQ and S3"
 authors = [{name = "Richter"}]
 readme = "README.md"
+license = "Apache-2.0"
 requires-python = ">=3.12"
 
 dependencies = [

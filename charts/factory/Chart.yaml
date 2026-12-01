@@ -1,7 +1,10 @@
 # The factory's Helm chart (docs/specs/k8s.md D35): `helm upgrade --install -n <namespace>` with a values file, one
 # release per namespace. No appVersion: the image's tag is a required value (values.yaml).
 apiVersion: v2
-name: factory
-description: The software factory, runtime's control plane, its workers' Job template and its workspace
+name: shibui-runtime
+description: 'Run Claude Code agents on your own Kubernetes: playbooks, review loops and approvals, from issue to merge request.'
 type: application
 version: 0.1.0
+home: https://github.com/christianrichter/shibui-runtime
+sources:
+  - https://github.com/christianrichter/shibui-runtime
