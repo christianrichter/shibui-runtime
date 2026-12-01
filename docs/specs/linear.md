@@ -1,6 +1,6 @@
 # Linear adapter
 
-- **Milestone:** M4, Linear GAM-203; M5 (the API's token, k8s), GAM-206.
+- **Milestone:** M4; M5 (the API's token, k8s).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/linear/` (`python -m shibui_runtime.factory.linear`), the workload `linear`
   ([k8s](k8s.md) R3), migrations `0004`, `0005` and `0007` of the [store](store.md). It is a client of the
@@ -24,9 +24,8 @@ Christian's seven for M4 (Nov 6 2026), final, numbered as he numbered them:
   downloads, [inputs](inputs.md) D16), and calls the API over HTTP like the TUI. The API stays off the internet: no
   `/hooks/`, no Linear code, no Linear secret. This changes DESIGN.md, which put `/hooks/` on the API. D13 is the API's
   one addition.
-- **D2** A sweep at start, on x500's cluster ([k8s](k8s.md) D30), where the Tailscale operator creates the Funnel by
-  itself. The sweep finds sessions with no task, since Linear gives up after 3 retries over about 7 hours and may
-  disable the webhook.
+- **D2** A sweep at start, on the cluster, where the Tailscale operator creates the Funnel by itself. The sweep finds
+  sessions with no task, since Linear gives up after 3 retries over about 7 hours and may disable the webhook.
 - **D3** A delegation starts `software-change`, with the issue's title and description as the task text, and only
   sessions Christian started count. The repo comes from a `repo:<name>` label, else a choice of the target repos with
   buttons. A `question` playbook can come later.
@@ -99,7 +98,7 @@ Proposed with this spec and approved by Christian (Nov 6 2026), for what D1 to D
   takes a session's state from its last activity, so a `thought` would reopen a session the end closed (O3). Nothing at
   tool level: the timeline doesn't hold it (D15), and a job's stream stays `srt follow`'s.
 - **D18 One worker.** As in the orchestrator (D1 there): one loop does one thing at a time, so that a prompt and a pass
-  never race for a session, and one replica only, on x500 too. The webhook handler only stores and answers.
+  never race for a session, and one replica only, on the cluster too. The webhook handler only stores and answers.
 - **D19 The cases D1 to D7 don't name.**
   - A reply after `failed` goes as one after `done` does, by D24: the API takes a reply to a failed task as to a done
     one. A reply after `cancelled` starts a new task, since the API refuses a reply to a cancelled task.
@@ -149,14 +148,14 @@ From M4's integration runs (Christian, Nov 9 2026, final):
   it cancels the task, so its release finds nothing left to stop). The IDs are kept in memory only, with no record
   change: after a restart between the delivery and the post the session stays `pending`, which is accepted.
 
-From M5's spec (GAM-206):
+From M5's spec:
 
 - **D23** The adapter sends the API's token ([api](api.md) D16) on every call to the API, as `srt` does (Christian, Nov
   9 2026, [k8s](k8s.md) D3, which says why). A 401 from the API is a call that fails for now (R8), not a refusal: a
   wrong token is a mistake in the configuration, and the prompts wait until it is fixed rather than being answered as
   refused (proposed with this spec).
 
-From GAM-265 (Christian, Nov 13 2026):
+Christian's, Nov 13 2026:
 
 - **D24 A reply to an ended task goes by the issue's state** (reverses D4, under which a reply after the task's end
   started a new task from master, with its own branch and MR, where a fix and a review on the open MR would have done).
@@ -178,7 +177,7 @@ From GAM-265 (Christian, Nov 13 2026):
   - a merge Linear's GitLab integration misses leaves the issue open, so a reply continues the merged task's branch;
     `/new` covers that case, and no guard checks for it.
 
-From GAM-291 (Christian, Nov 15 and 16 2026):
+Christian's, Nov 15 and 16 2026:
 
 - **D25 Writes to the API repeat** (replaces D16's last part). Each write to the API carries an ID of its prompt's key,
   which the API takes as the new row's own ([api](api.md) D19, R25), so a write whose answer was lost, by a timeout, a
@@ -195,7 +194,7 @@ From GAM-291 (Christian, Nov 15 and 16 2026):
   every tick and held back its session's later prompts for good. The count is in memory, so a restart gives the prompt
   three tries more.
 
-From GAM-325 (Christian, Nov 22 2026):
+Christian's, Nov 22 2026:
 
 - **D27 The buttons again after a note.** A note while the task waits is an `elicitation` without options, and once
   one followed R28 item 4's options post, Linear showed no buttons any more (I3, Nov 22 2026: a reply with 21 files,
@@ -205,7 +204,7 @@ From GAM-325 (Christian, Nov 22 2026):
   its own list for an elicitation with options (R28 item 4), so the note's text would be hidden. A typed `/approve` or
   `/stop` keeps working (R18, D21).
 
-From GAM-335 (Christian, Nov 23 2026):
+Christian's, Nov 23 2026:
 
 - **D28 `/approve` only** (replaces D19's "`/go` counts as `/approve`"). `/go` is no longer an approval, here or in the
   TUI ([clients](clients.md) D17): a body that starts with `/go` is an ordinary reply (R19), like any other text, with
@@ -213,7 +212,7 @@ From GAM-335 (Christian, Nov 23 2026):
   Nov 23 2026 and none with `/go`, and on Nov 23 2026 the router's question in a chat said "Send /go to approve it"
   above a footer that said "/approve approves shape job …".
 
-From GAM-333 (Christian, Nov 22 and 24 2026):
+Christian's, Nov 22 and 24 2026:
 
 - **D29 The issue follows the MR to In Review.** An MR stays a draft until the report marks it ready
   ([playbooks](playbooks.md) D54), and the issue showed none of that: it stayed In Progress until the merge closed it.
@@ -648,9 +647,8 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
   URL: it never connects to RabbitMQ.
 - **R46** `.env.linear` (gitignored, mode 600, outside the image: `.dockerignore` is an allowlist) holds
   `LINEAR_CLIENT_ID`, `LINEAR_CLIENT_SECRET`, `LINEAR_WEBHOOK_SECRET` and `LINEAR_OWNER_ID`. A worktree Claude creates
-  gets a copy through `.worktreeinclude`, which copies `.env.docker`, `.env.linear`, `.env.x500` and `docker/.env`.
-  The deployment makes the Secret `factory-env-linear` from it ([k8s](k8s.md) R9); on x500,
-  `stock2market/shibui-factory`'s `make secrets env=x500` does.
+  gets a copy through `.worktreeinclude`. The deployment makes the Secret `factory-env-linear` from it ([k8s](k8s.md)
+  R9).
 - **R47** The public route is the operator's Funnel Ingress `factory-hooks` ([k8s](k8s.md) R7): only `/hooks/linear` is
   public; `/health` isn't. The setup from scratch: `docs/RUNTIME.md`, "The Linear adapter's setup".
 
@@ -673,8 +671,8 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
 - The session's `plan` checklist, tool-level progress (D17).
 - A guard that the MR really names the issue (R43), and reading the MR's state from GitLab (D19).
 - A Postgres login of the adapter's own (D14).
-- x500 (M5): the StatefulSet, the operator's Funnel Ingress and the Secrets are [k8s](k8s.md)'s. The adapter's needs
-  stay one replica, `DATABASE_URL`, the API's URL and token, and the four variables.
+- A deployment (M5): the StatefulSet, the operator's Funnel Ingress and the Secrets are [k8s](k8s.md)'s. The adapter's
+  needs stay one replica, `DATABASE_URL`, the API's URL and token, and the four variables.
 - Rendering the mapping generically from marked template fields (D9): a playbook change, deferred.
 
 ## Open checks
@@ -721,7 +719,7 @@ against the in-memory record in CI and against Postgres in I1.
   `tests/test_factory_linear_webhook.py`: R48 and D23, offline.
 
 Integration runs, on a test issue, by an interactive session on the host: a job has no `.env.linear`, no Funnel and no
-Linear app. GAM-203's three acceptance lines are I2, I3 and I4:
+Linear app. M4's three acceptance lines are I2, I3 and I4:
 
 - **I1** The record's suite against Postgres (`FACTORY_TEST_DATABASE_URL`) runs in CI, as [store](store.md) I2;
   migrations 0004 and 0005 on the factory's own volume, after a `pg_dump`, stay with this interactive session.

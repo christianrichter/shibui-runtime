@@ -1,7 +1,7 @@
 # Clients
 
-- **Milestone:** M2, Linear GAM-213; M3 (playbooks, decisions, `srt replay`), GAM-214; M4 (a task's Linear issue in
-  `srt show`, [linear](linear.md) R40); M5 (the API's token), GAM-206.
+- **Milestone:** M2; M3 (playbooks, decisions, `srt replay`); M4 (a task's Linear issue in `srt show`,
+  [linear](linear.md) R40); M5 (the API's token).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/client/`: `cli.py` (`srt`, the console script in `pyproject.toml`),
   `follow.py` (a task's stream), `show.py` (`srt show`'s timeline and the helpers both clients share: `short`,
@@ -17,7 +17,7 @@ both are HTTP and SSE clients of the API and run on the host.
 
 ## Decisions
 
-- **D1** Removed (Nov 15 2026, GAM-283); `srt session pull` is R2's, and R9 holds the rest.
+- **D1** Removed (Nov 15 2026); `srt session pull` is R2's, and R9 holds the rest.
 - **D2** `srt session pull` downloads with the host's AWS profile `richter`, not through the API ([api](api.md) D5)
   (Christian, Nov 2 2026).
 - **D3** The TUI keeps the old TUI's layout and the commands that still apply; workflows, tags, `/advance` and deleting
@@ -78,9 +78,9 @@ both are HTTP and SSE clients of the API and run on the host.
   environment when it is set, and otherwise from that variable's line in the checkout's `docker/.env`, the file it is
   made in (RUNTIME.md), as `srt replay` reads the router's credential from the checkout's `.env.docker` (R12). Nothing
   has to export it: an exported token would be in the environment of every Claude Code session started from that shell,
-  and an `env` there would put it into the session's transcript. x500's API takes it from the same file, through its
-  Secret ([k8s](k8s.md) R9), and `srt` reaches that API on the tailnet ([k8s](k8s.md) R7) (Christian, Nov 9 2026: a
-  bearer token; where the clients read it, proposed with this spec).
+  and an `env` there would put it into the session's transcript. A deployment's API takes it from the same file,
+  through its Secret ([k8s](k8s.md) R9), and `srt` reaches that API on the tailnet ([k8s](k8s.md) R7) (Christian, Nov
+  9 2026: a bearer token; where the clients read it, proposed with this spec).
 - **D15** (M5) A task's event stream that brings nothing for 45 seconds, not even one of [api](api.md) R18's keep-alive
   comments, counts as dropped: three of the 15-second comments missed (Christian, Nov 13 2026). A client host that loses
   its network without the connection closing (a laptop that sleeps, a tailnet that goes down) would leave the stream
@@ -98,10 +98,10 @@ both are HTTP and SSE clients of the API and run on the host.
   <name> <text>`, where `<text>` is the preview's first 300 characters with their line breaks shown as the two
   characters `\n`, so that the line stays one line, as a `tool_use`'s JSON does (`follow.py`'s `tool_result_line`).
   `srt follow` prints it as a plain line; the TUI's stream pane writes it dim, and red when its `is_error` is true.
-  `srt follow`'s line has no error marker (Christian, Nov 15 2026, GAM-278, the one-line rule proposed in shaping).
+  `srt follow`'s line has no error marker (Christian, Nov 15 2026, the one-line rule proposed in shaping).
 - **D17** `/approve` is the TUI's only approval command: `/go`, its other name under D10, goes, as in the Linear adapter
   ([linear](linear.md) D28). A typed `/go` is an unknown command like any other `/<word>` (R7), "unknown command /go;
-  /help lists the commands", with no handling of its own (Christian, Nov 23 2026, GAM-335). Why: the factory's record
+  /help lists the commands", with no handling of its own (Christian, Nov 23 2026). Why: the factory's record
   holds 98 Linear prompts starting with `/approve` from Nov 11 to Nov 23 2026 and none with `/go`, and two names made
   the chat contradict itself: the router's question said "Send /go to approve it" above a footer that said `/approve`.
 
@@ -312,7 +312,7 @@ share) that parses every write's body with the API's own request model (`api_mod
 
 Integration runs with Haiku:
 
-- **I1** Two clients stream the same job independently (GAM-213's first acceptance line): `srt follow` and the TUI,
+- **I1** Two clients stream the same job independently (M2's first acceptance line): `srt follow` and the TUI,
   or two `srt follow`, on one job that streams for at least 10 minutes (for example, a summary of each file of a repo
   in turn). Both get every event of the attempt (`seq` without gaps) and the same status events; the lag from each
   event's `sent_at` to each client, and the API's CPU, are measured against these limits: no client misses an event or
@@ -324,7 +324,7 @@ Integration runs with Haiku:
   the queue depths change as it goes.
 - **I4** (M3) `srt replay`: [orchestrator](orchestrator.md) I18. The TUI with a playbook, `/go` and `/approve`:
   [playbooks](playbooks.md) I2.
-- **I5** (M5) `srt` and the TUI on tp2 against x500 with the token: [k8s](k8s.md) I2 and I8.
+- **I5** (M5) `srt` and the TUI on the host against a deployment with the token: [k8s](k8s.md) I8.
 
 ## Stops
 

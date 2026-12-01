@@ -1,6 +1,6 @@
 # The factory on k8s
 
-- **Milestone:** M5, Linear GAM-206.
+- **Milestone:** M5.
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** the chart `charts/factory/` and its example values `examples/values.yaml` (D35), the `deploy` stage of
   `.gitlab-ci.yml` (the trigger of x500's deploy, D33), `tests/test_factory_k8s.py` and the chart's test values
@@ -11,64 +11,37 @@
 
 ## The task
 
-The factory runs on x500's microk8s cluster, and only there (D30): one image, its entrypoints, its environment
-variables and its credentials, from the env files on tp2, with x500's own S3 bucket and user. The cluster's
-configuration doesn't change. Its network plugin enforces no NetworkPolicy and its authorization allows everything, so
-the factory keeps jobs away from what they mustn't use with credentials, not with networks: a token for the API, a
-password for Postgres, the broker's accounts as they are, and no ServiceAccount token in any of its pods but the
-starter's. The starter starts the workers as Jobs. The Tailscale Kubernetes operator publishes `/hooks/linear` through
-Funnel and puts the API on the tailnet, where `srt` and the TUI on tp2 reach it with the token. Linear's webhook points
-at x500.
-
-## The cluster as found
-
-x500's cluster as it was read on Nov 9 and 11 2026 (read-only, `kubectl --context microk8s`, `ssh x500`): the facts
-the requirements below rest on, which a job can't look up. gamble-infra's `X500.md` is x500's runbook.
-
-- microk8s v1.36 with containerd in three LXD VMs on x500 (AMD 5700G, 8 cores and 16 threads, 64 GB): `master`,
-  `worker1` and `worker2`, each with 4 vCPUs, 6 GiB (about 5.95 GB allocatable) and a 78 GiB disk, none tainted. In
-  use before the factory: master 1.2 GB (most system pods), the workers about 0.5 GB each.
-- **The network plugin is flannel,** which enforces no NetworkPolicy: the API server stores one, and nothing applies it.
-- **Authorization allows everything:** the `rbac` add-on is disabled and the API server runs with
-  `--authorization-mode=AlwaysAllow`, so any authenticated request may do anything, a pod's ServiceAccount token
-  included, and every pod of the add-ons holds such a token. A request without credentials gets 401; the kubelets
-  refuse anonymous requests and have no read-only port.
-- Storage: one StorageClass, `microk8s-hostpath` (default, `WaitForFirstConsumer`, no expansion). A volume is a
-  directory on the node where its pod first ran, and stays there.
-- The registry `registry.matheplus.ninja` (the registry add-on, on worker1) has no authentication: anyone on the LAN,
-  or in the cluster, can push and delete. x500's weekly cleanup keeps each repo's 20 newest tags and every tag a
-  cluster pod or workload names as `<repo>:<tag>`, and deletes every other manifest by digest: an image named by
-  digest alone counts as unused. CI pulls its builder image from it by tag. CI's pushes are a single Docker v2 manifest
-  (`application/vnd.docker.distribution.manifest.v2+json`), not an index whose untagged children the cleanup would
-  delete (O7).
-- The ingress (ingress-nginx, class `public`) is on MetalLB's one LAN address; cert-manager and external-dns run
-  beside it.
-- Also on x500: the GitLab runner (Docker executor, 5 jobs at once), gamble's dev stack in Docker (its Postgres
-  published on `0.0.0.0:15439`), Tailscale on the host. The VMs reach the LAN on `br0` and the internet through x500's
-  NAT.
-- Every change on x500 and in its cluster needs Christian's go, each time (`X500.md`).
+The factory runs on a k8s cluster, and only there: one image, its entrypoints, its environment variables and its
+credentials, from the env files on the host, with the deployment's own S3 bucket and user. It relies on neither the
+cluster's NetworkPolicies nor its authorization: it needs no change to the cluster's configuration, and also runs on a
+cluster whose network plugin enforces no NetworkPolicy and whose authorization allows everything (D1). So the factory
+keeps jobs away from what they mustn't use with credentials, not with networks: a token for the API, a password for
+Postgres, the broker's accounts as they are, and no ServiceAccount token in any of its pods but the starter's.
+The starter starts the workers as Jobs. The Tailscale Kubernetes operator publishes `/hooks/linear` through Funnel and
+puts the API on the tailnet, where `srt` and the TUI on the host reach it with the token. Linear's webhook points at the
+deployment.
 
 ## Decisions
 
 Christian's, Nov 9 2026, final:
 
-- **D1** The cluster's configuration doesn't change: its network plugin and its authorization stay as they are. "This
-  is not an enterprise environment, it's just me on a local LAN for now." Jobs are kept from the factory by tokens,
-  users and passwords, not by networks. Installing Helm charts, such as the Tailscale operator, is no such change.
+- **D1** The factory relies on neither the cluster's NetworkPolicies nor its authorization: it needs no change to the
+  cluster's configuration, and also runs on a cluster whose network plugin enforces no NetworkPolicy and whose
+  authorization allows everything. Jobs are kept from the factory by tokens, users and passwords, not by networks.
+  Installing Helm charts, such as the Tailscale operator, is no such change.
 - **D2** Replaced by D30 (Nov 15 2026).
 - **D3** The API is on the tailnet, with a bearer token, which `srt`, the TUI and the Linear adapter send. The adapter
   answers Linear's webhook, whose deliveries carry Linear's signature, and it also calls the API, as `srt` does, to
   start tasks and pass replies, approvals and stops. A call from inside the cluster proves nothing, since a job's pod
   is inside too (D1).
-- **D4** Backups of the record by hand for now; gamble-infra takes them over once everything runs.
+- **D4** Removed (Dec 2026): a deployment's own.
 - **D5** The starter starts the workers on k8s, with a backend for k8s; not KEDA, which DESIGN.md had planned. The
   starter's rules (the limit, the 60 seconds, the pause after an exit with 3, the deadline, the workers' broker
   account) stay, behind the starter's protocol, tested offline, with nothing more to install. KEDA would have been a
   second mechanism with rules of its own: an extra pod now and then for a message another pod is about to take, no
   pause after a broken configuration, the workers' account made elsewhere, and a ScaledJob update that stops running
   Jobs unless its rollout is `gradual`.
-- **D6** The Tailscale Kubernetes operator: a Funnel Ingress for `/hooks/linear` only, and a tailnet Ingress for the
-  API. Nothing on x500's host and no port on the LAN.
+- **D6** Removed (Dec 2026): a deployment's own.
 - **D7** A worker's memory: 1 GiB requested, a 2 GiB limit, so that a repo's parallel test suite has room: a worker
   peaked at 654 MiB (implement with `make check`; fix 541, review 402) and about 1.3 cores, with every target repo's
   pytest in one process (Nov 9 2026).
@@ -76,9 +49,9 @@ Christian's, Nov 9 2026, final:
 Proposed with this spec:
 
 - **D8** No ServiceAccount token in any pod of the factory but the starter's (`automountServiceAccountToken: false`,
-  also on the namespace's `default` ServiceAccount and in the workers' Job template). With `AlwaysAllow` a token is
-  the whole cluster, every Secret included, and the image has `kubectl`. The starter's token is its means to start
-  workers ([starter](starter.md) D1), and root over everything they run on.
+  also on the namespace's `default` ServiceAccount and in the workers' Job template). On a cluster whose authorization
+  allows everything, a token is the whole cluster, every Secret included, and the image has `kubectl`. The starter's
+  token is its means to start workers ([starter](starter.md) D1), and root over everything they run on.
 - **D9** The image is CI's build of a master commit, `registry.matheplus.ninja/stock2market/runtime:<commit hash>`,
   deployed by that tag, as gamble and gamble2sql deploy on x500, and CI deploys every merge to master (Christian, Nov 10
   2026; the deploy of every merge kept, Nov 11 2026; through `shibui-factory` since Nov 27 2026, D33):
@@ -106,48 +79,23 @@ Proposed with this spec:
   labelling it afterwards needs the k8s API, which D8 keeps from jobs. The record's `worker`, which is the pod's name
   ([worker](worker.md) R1's `FACTORY_WORKER_NAME`, the host name), says which pod ran which job (`srt show`). This
   changes DESIGN.md's "Deployment", which had planned the labels.
-- **D12** The names: the namespace `factory`; the Services `rabbitmq`, `postgres`, `api` and `linear`, the names every
-  URL in the environment uses (`amqp://…@rabbitmq/`, `http://api:8000`).
-- **D13** Postgres and RabbitMQ on hostpath volumes, both on `worker2` by a node selector, from x500's values
-  (`postgres.nodeSelector`, `rabbitmq.nodeSelector`, D33); the chart's defaults name no node. A hostpath volume can't
-  move, so its node is named rather than left to the first scheduling; worker1 holds the registry, master most system
-  pods.
-- **D14** x500 has its own S3 bucket and IAM user, as every environment has ([RUNTIME.md](../RUNTIME.md), "The S3 bucket
-  and the workers' identity"): `shibui-factory-x500` and `shibui-factory-worker-x500`, with that section's settings for
-  the bucket and the policy of [worker](worker.md) R28 on that bucket only, as one inline policy, `factory-s3`, as the
-  development user has it (Christian, Nov 10 2026). Christian makes both by hand ([worker](worker.md) D17). A user and
-  not a role: a role needs something to assume it with, and x500 has no instance profile or federation; reaching one
-  would take a stored key anyway, which a job can read as it reads the worker's environment ([worker](worker.md) D18).
-  `srt session pull` reaches x500's sessions with `--bucket shibui-factory-x500` and the host's profile.
-- **D15** Moved to `stock2market/shibui-factory`'s README (Dec 1 2026, GAM-392).
-- **D16** One factory (Christian, Nov 10 2026; since D30 there is no other): one Linear adapter answers the app's
-  webhook, and no second one can run, so none is kept off by hand.
-- **D17** Every pod requests CPU and memory and has a memory limit (R6), and at most 4 workers run at once on x500
-  (`FACTORY_STARTER_MAX_CONTAINERS=4`), spread over the nodes. The requests fit on every node. The limits don't:
-  worker2, with Postgres and RabbitMQ at their limits and two workers at theirs, would need about 6.5 GiB of its 5.95.
-  Accepted: Postgres and RabbitMQ use about 50 MB each, and a worker reaches 2 GiB only with a parallel suite; a worker
-  the kernel kills is a lost job, which its lease finds.
+- **D12** The names: the Services `rabbitmq`, `postgres`, `api` and `linear`, the names every URL in the environment
+  uses (`amqp://…@rabbitmq/`, `http://api:8000`).
+- **D13** Postgres and RabbitMQ on hostpath claims, placed by the values' `nodeSelector` (`postgres.nodeSelector`,
+  `rabbitmq.nodeSelector`); the chart's defaults name no node. On a cluster whose storage is hostpath, a volume can't
+  move, so its node is named rather than left to the first scheduling.
+- **D14** Removed (Dec 2026): a deployment's own.
+- **D15** Removed (Dec 1 2026): a deployment's own.
+- **D16** Removed (Dec 2026): a deployment's own.
+- **D17** Every pod requests CPU and memory and has a memory limit (R6).
 - **D18** The long-running containers `linear`, `orchestrator` and `starter`, and the workers, run `tini --` first (the
   image's `tini` package): the orchestrator as PID 1 ignored SIGTERM ([orchestrator](orchestrator.md) D19), and a
   `claude` can outlive its parent (DESIGN.md "Running Claude Code").
 - **D19** No third-party queue UI: an unpinned third-party image would hold the admin password. RabbitMQ's own UI
   through `kubectl port-forward` serves instead.
-- **D20** Shared cluster infrastructure lives in gamble-infra, the factory's own objects in runtime (Christian, Nov 10
-  2026): the Tailscale operator is a component of gamble-infra (R13), with what it needs of the tailnet (the OAuth
-  client, the tailnet policy's tags, Funnel and access rule), and `docs/RUNTIME.md` holds the factory's setup on x500
-  (the bucket's variables, the Secrets, the first deploy, Linear's webhook) and points to that component;
-  gamble-infra's `X500.md` points to both. x500's values and its deploy are `shibui-factory`'s (D33). The cluster
-  itself, its VMs and add-ons, stays as it was set up from k8sdev, the private repository `christianrichter/k8sdev`
-  that made x500's cluster (D1). The drawing (`docs/factory-architecture.excalidraw` and its SVG, which label the
-  starter "KEDA / Docker Compose starter") is changed by hand.
-- **D21** Linear's webhook is pointed at x500 only once x500 answers on R7's name (R14); nobody writes in Linear's agent
-  sessions while the first deploy runs (R14's steps 2 to 6), so no delivery is due, none fails, and Linear has no
-  failing webhook to disable.
-- **D22** GAM-208 (M6): gamble's dev data (the EDGAR database, the parsed Parquet) stays outside the VMs, on x500's own
-  NVMe (its Docker Postgres or a successor) or on 5950x, and jobs reach it over the network (DESIGN.md "Deployment":
-  "a network service or an S3 object, never a mounted directory"), as a job's pod reaches x500's host already (R17).
-  Its heavy steps (30 GB peaks) don't fit a 6 GiB VM: they run as M6's command jobs on a pool of their own. So the VMs'
-  sizes and hostpath storage set no limit for M6.
+- **D20** Removed (Dec 2026): a deployment's own.
+- **D21** Removed (Dec 2026): a deployment's own.
+- **D22** Removed (Dec 2026): a deployment's own.
 - **D23** The singletons (`orchestrator`, `linear`, `starter`) are StatefulSets of one replica, not Deployments: a
   Deployment's ReplicaSet starts a replacement as soon as a pod is deleted or evicted, while the old one is still
   stopping, whatever its strategy, and two orchestrators, adapters or starters must never run at once
@@ -165,11 +113,8 @@ Proposed with this spec:
 
 Christian's, Nov 10 2026, after the spec checks:
 
-- **D25** The CI runner's risk (R17's first accepted item) is accepted for now: every branch a job pushes runs CI on
-  x500 with the host's Docker socket. Closing it is a later task for x500, not M5's.
-- **D26** Nothing moves from tp2 (Christian, Nov 10 2026: "there is nothing to migrate"): x500 starts on an empty
-  record, and tp2's factory doesn't run while x500's stack is deployed (D16). No drain, dump, restore or way back to
-  tp2.
+- **D25** Removed (Dec 2026): a deployment's own.
+- **D26** Removed (Dec 2026).
 - **D27** Replaced by D35 (Nov 30 2026).
 
 Christian's, Nov 13 2026:
@@ -186,7 +131,7 @@ Christian's, Nov 13 2026:
   schema for seconds at such a deploy too ([store](store.md) R4); a migration that drops or renames what the API reads
   is the case to reconsider.
 
-Christian's, Nov 15 2026 (GAM-281):
+Christian's, Nov 15 2026:
 
 - **D29** The orchestrator and the starter, which listen on no port, are ready once `/tmp/ready` exists: each writes
   that empty file once its start has succeeded ([orchestrator](orchestrator.md) R42, [starter](starter.md) R19), and
@@ -196,64 +141,46 @@ Christian's, Nov 15 2026 (GAM-281):
   mounts anything at `/tmp`, so the file of a previous run is never there. The probe catches a failure during the start,
   not a crash minutes later: neither process removes the file, and that is accepted.
 
-Christian's, Nov 15 2026 (GAM-294):
+Christian's, Nov 15 2026:
 
-- **D30** Compose goes: the factory runs on x500's cluster only, and D2 is reversed. Compose on tp2 couldn't be a way
-  back (D26), nor run beside x500 (D16), so it couldn't test a branch either, and every new service or variable had to
-  be built twice. Gone with it: the starter's Docker backend and its choice (`FACTORY_STARTER_BACKEND`), the compose
-  file with rabbitscout, the image's Docker CLI and compose plugin, and `make pull`. Nothing will need that backend
-  again: M6's 5950x has no Docker. tp2's volumes and Funnel are Christian's to delete by hand.
+- **D30** Removed (Dec 2026).
 
-Christian's, Nov 15 2026 (GAM-289):
+Christian's, Nov 15 2026:
 
-- **D31** Moved to `stock2market/shibui-factory`'s README (Dec 1 2026, GAM-392).
-- **D32** Moved to `stock2market/shibui-factory` (Nov 27 2026, D33).
+- **D31** Removed (Dec 1 2026): a deployment's own.
+- **D32** Removed (Nov 27 2026): a deployment's own.
 
 Christian's, Nov 26 and 27 2026:
 
-- **D33** x500's values file `values-x500.yaml`, its make targets (`make apply`, `make dry-run`, `make test`, `make
-  check`, each `env=x500`) and its deploy pipeline live in the private GitLab project `stock2market/shibui-factory`,
-  whose pipeline runtime's `deploy-k8s` starts (R5, D9), not ArgoCD or Flux; `K8S_CONFIG` stays the GitLab group's
-  (R5). Why: runtime is to become open source. `shibui-factory` installs runtime's chart by its sibling path, runtime
-  cloned next to it, and the chart's values are the contract between them (D35). `values-x500.yaml` sets:
-  - `image.repository`, `registry.matheplus.ninja/stock2market/runtime` (R5);
-  - the workspace: `repos`, `mcpServers`, `rules` and `playbooks: [blog-post]` (D34, D35);
-  - `kubernetes.io/hostname: worker2` as the `nodeSelector` of `postgres` and of `rabbitmq` (D13);
-  - `orchestrator.linearKeys: GAM`;
-  - both Tailscale Ingresses, as R7 has them.
+- **D33** Removed (Dec 2026): a deployment's own.
 
-  Its `make apply env=x500` applies one ConfigMap `factory-playbook-<name>` per folder of its `conf/playbooks/` (D35),
-  then installs the release `factory` in the namespace `factory` (R11), passing `image.tag` (R5) and
-  `workspace.playbooksChecksum` (D35) with `--set`. Changed by GAM-384 (Christian, Nov 30 2026): x500 deploys the chart.
-
-Christian's, Nov 25 and 28 2026 (GAM-380):
+Christian's, Nov 25 and 28 2026:
 
 - **D34** Each of the workspace's files is a `volumeMount` of its own, read-only, its `subPath` the file's key, at
   `/opt/factory/conf/<key>`, where the code reads it with `FACTORY_CONF_DIR` unset ([worker](worker.md) D29), and each
   pod has one `configMap` volume of the chart's ConfigMap `factory-conf` (D35): `api`, `orchestrator` and `linear` mount
   its `repos.toml`, and the workers' Job template (R4) its `repos.toml`, `mcp-servers.json` and `workspace.md`. Why:
-  runtime is to become open source, and Shibui's workspace lives in `shibui-factory` (D33). No pod mounts a directory
-  at `/opt/factory/conf/` or `/opt/factory/conf/playbooks/`, which would hide the playbooks mounted below them (D35). No
-  ConfigMap volume is `optional`, so a pod whose ConfigMap is missing doesn't start, rather than run without its
-  workspace: `api`, `orchestrator` and `linear` then fail the deploy's rollout wait (R11), and a worker's Job runs into
-  its deadline (R3). The image holds no workspace ([worker](worker.md) R23), so `/opt/factory/conf/` in a pod holds only
-  what is mounted, and a workspace's playbooks in `api` and `orchestrator` are exactly those mounted
-  ([playbooks](playbooks.md) R1). Changed by GAM-384 (Christian, Nov 30 2026): the chart's `factory-conf` holds all
-  three files.
+  runtime is to become open source, and a deployment's workspace lives in the deployment's own repo. No pod mounts a
+  directory at `/opt/factory/conf/` or `/opt/factory/conf/playbooks/`, which would hide the playbooks mounted below them
+  (D35). No ConfigMap volume is `optional`, so a pod whose ConfigMap is missing doesn't start, rather than run without
+  its workspace: `api`, `orchestrator` and `linear` then fail the deploy's rollout wait (R11), and a worker's Job runs
+  into its deadline (R3). The image holds no workspace ([worker](worker.md) R23), so `/opt/factory/conf/` in a pod holds
+  only what is mounted, and a workspace's playbooks in `api` and `orchestrator` are exactly those mounted
+  ([playbooks](playbooks.md) R1). Changed (Christian, Nov 30 2026): the chart's `factory-conf` holds all three files.
 
-Christian's, Nov 30 2026 (GAM-382):
+Christian's, Nov 30 2026:
 
 - **D35** A Helm chart in runtime, `charts/factory/`, replaces D27 as the form a deployment installs:
   `helm upgrade --install -n <namespace>` with a values file, and nothing else. Why: runtime is to become open source,
   and a chart is the form another deployment can install. Third-party parts, such as the Tailscale operator, are
-  installed from their own charts (R13).
+  installed from their own charts.
   - The values, each commented in `charts/factory/values.yaml`, and `examples/values.yaml` a deployment's example:
     the image (`image.repository`, `image.tag`, both required), the workspace (`workspace`), `awsRegion` (the
     `AWS_REGION` of `api` and of the workers, default `eu-central-1`), the Secrets' names (`secrets`, their keys fixed,
     R10), the Ingresses (`ingress.hooks`, `ingress.api`, R7), `postgres`'s and `rabbitmq`'s `nodeSelector` (D13), each
     workload's and the workers' `resources` (R6's by default), `orchestrator.linearKeys` (its `FACTORY_LINEAR_KEYS`,
     left out when empty, so the code's default applies) and `starter.maxContainers` (`FACTORY_STARTER_MAX_CONTAINERS`,
-    default 4, D17). What R2 to R6 fix besides is no value. The render fails with a message naming the value without
+    default 4). What R2 to R6 fix besides is no value. The render fails with a message naming the value without
     `workspace.repos` (or with it empty), `image.repository` or `image.tag`, and for an enabled Ingress without its
     `className` or `host`.
   - The workspace's three files are YAML values: `workspace.repos` is rendered into `repos.toml` as its `repos` table
@@ -273,11 +200,11 @@ Christian's, Nov 30 2026 (GAM-382):
     `workspace.playbooksChecksum`, a checksum of the playbooks' files that the deployment passes, since Helm doesn't see
     their ConfigMaps. The workers need none: every job's pod is new.
   - Every object keeps the name, R1's labels, the selector (only `app.kubernetes.io/name`) and, for the StatefulSets,
-    the `serviceName` and the `volumeClaimTemplates` that x500's running objects have: Kubernetes lets neither a
-    selector nor a StatefulSet's claim templates change, and the release took those objects over in place (Nov 30 2026),
-    their volumes kept. Names aren't prefixed with the release's, so one release goes into one namespace. The chart's
-    templates set R1's two labels and no other; Helm adds `app.kubernetes.io/managed-by: Helm` and its `meta.helm.sh/*`
-    annotations when it installs, never into a selector.
+    the `serviceName` and the `volumeClaimTemplates` that a deployment's running objects have: Kubernetes lets neither
+    a selector nor a StatefulSet's claim templates change, and the release took those objects over in place (Nov 30
+    2026), their volumes kept. Names aren't prefixed with the release's, so one release goes into one namespace. The
+    chart's templates set R1's two labels and no other; Helm adds `app.kubernetes.io/managed-by: Helm` and its
+    `meta.helm.sh/*` annotations when it installs, never into a selector.
   - The chart holds neither the namespace nor its `default` ServiceAccount: Helm 3 refuses to install an object that
     exists without its release's labels and annotations, k8s makes `default` with every namespace, and `helm
     uninstall` would delete the namespace with Postgres's and RabbitMQ's volumes. A release goes into the namespace
@@ -299,10 +226,11 @@ Christian's, Nov 30 2026 (GAM-382):
   D8), `enableServiceLinks: false`, the seccomp profile `RuntimeDefault` (a pod runs without one unless it asks, and the
   kubelets don't set one by default) and `terminationGracePeriodSeconds: 10` (which [api](api.md) R20 is timed
   against; k8s's default is 30). The namespace's `default` ServiceAccount sets `automountServiceAccountToken: false`
-  too. The starter's pod runs as the ServiceAccount `factory-starter`, with a Role in `factory` for Jobs (create, get,
-  list, delete) and pods and their logs (get, list), bound to it: it binds nothing while RBAC is off, and says what the
-  starter needs. `enableServiceLinks: false` keeps k8s from adding a variable per Service (`RABBITMQ_PORT=tcp://…`,
-  `POSTGRES_PORT=…`) to every container, which RabbitMQ's image could read as its own setting.
+  too. The starter's pod runs as the ServiceAccount `factory-starter`, with a Role in the release's namespace for Jobs
+  (create, get, list, delete) and pods and their logs (get, list), bound to it: on a cluster with RBAC off it binds
+  nothing, and it says what the starter needs. `enableServiceLinks: false` keeps k8s from adding a variable per Service
+  (`RABBITMQ_PORT=tcp://…`, `POSTGRES_PORT=…`) to every container, which RabbitMQ's image could read as its own
+  setting.
 - **R3** The workloads, one replica each, each its component's deployment ([api](api.md) R21, [store](store.md) R16,
   [orchestrator](orchestrator.md) R23, [linear](linear.md) R45, [starter](starter.md) R10): its entrypoint (through
   `tini --` where D18 says) and the environment variables its component reads, a password or the token taken from a
@@ -310,8 +238,8 @@ Christian's, Nov 30 2026 (GAM-382):
 
   | Name | Kind | Ports (a ClusterIP Service of the name) | Ready when |
   |---|---|---|---|
-  | `rabbitmq` | StatefulSet, a 5 Gi claim at `/var/lib/rabbitmq`, on worker2 (D13) | 5672, 15672 | `rabbitmq-diagnostics -q ping` succeeds, every 10 s, 10 s timeout, 6 failures, after 30 s |
-  | `postgres` | StatefulSet, a 5 Gi claim at `/var/lib/postgresql/data`, on worker2 | 5432 | `pg_isready -U factory -d factory` succeeds, every 5 s, 5 s timeout, 12 failures |
+  | `rabbitmq` | StatefulSet, a 5 Gi claim at `/var/lib/rabbitmq`, placed by its `nodeSelector` (D13) | 5672, 15672 | `rabbitmq-diagnostics -q ping` succeeds, every 10 s, 10 s timeout, 6 failures, after 30 s |
+  | `postgres` | StatefulSet, a 5 Gi claim at `/var/lib/postgresql/data`, placed by its `nodeSelector` | 5432 | `pg_isready -U factory -d factory` succeeds, every 5 s, 5 s timeout, 12 failures |
   | `api` | Deployment, `RollingUpdate` (D28) | 8000 | port 8000 listens |
   | `orchestrator` | StatefulSet, `Parallel` (D23) | none | `/tmp/ready` exists (D29) |
   | `linear` | StatefulSet, `Parallel` (D23) | 8010 | port 8010 listens |
@@ -381,27 +309,21 @@ Christian's, Nov 30 2026 (GAM-382):
   | `linear` | 50m | | 128 Mi | 512 Mi |
   | `starter` | 50m | | 128 Mi | 512 Mi (a `kubectl logs -f` per worker it follows, and its poll's two listings every 2 seconds, [starter](starter.md) R14, R15) |
 
-  No pod requests or limits `ephemeral-storage`: a worker on gamble, the largest clone, writes far less than a node's
-  free disk (O3: gamble's clone with its `.venv` took 739 MiB and a gamble job about 0.8 GiB, an estimate, against
-  55 GiB free on worker1, Nov 11 2026; since worker D28 a job's `make init` also downloads its packages, gamble's
-  710 MB on tp2).
+  No pod requests or limits `ephemeral-storage`: a worker on the largest target repo writes far less than a node's free
+  disk (O3: that repo's clone with its `.venv` took 739 MiB and a job on it about 0.8 GiB, an estimate, against 55 GiB
+  free on a node, Nov 11 2026; since worker D28 a job's `make init` also downloads its packages, that repo's 710 MB on
+  the host).
 
-- **R7** Two Ingresses of the class `tailscale` (D6), both TLS on the tailnet's names:
+- **R7** Two Ingresses of the class `tailscale`, both TLS on the tailnet's names:
   - `factory-hooks`: the annotation `tailscale.com/funnel: "true"`, `tls.hosts: [factory-hooks]`, one rule with one
-    path, `/hooks/linear`, of type `Prefix`, to `linear:8010`, and no default backend. Its URL:
-    `https://factory-hooks.tail464dff.ts.net/hooks/linear`.
-  - `factory-api`: no Funnel annotation, `tls.hosts: [factory-api]`, the default backend `api:8000`. Its URL, the
-    clients' `FACTORY_API_URL`: `https://factory-api.tail464dff.ts.net`.
+    path, `/hooks/linear`, of type `Prefix`, to `linear:8010`, and no default backend.
+  - `factory-api`: no Funnel annotation, `tls.hosts: [factory-api]`, the default backend `api:8000`.
 
-  The operator's proxy passes `/hooks/linear` and every path below it to the adapter whole, and answers every other
-  path itself with a plain-text 404 (O1): so a 401 from the hook's name is the adapter's. Each backend's port is a
-  port of its Service.
+  Each backend's port is a port of its Service.
 
   The chart renders each Ingress only when its value enables it, `ingress.hooks` or `ingress.api` (both off by
   default), in these shapes, with the value's class (`className`), annotations and host (`tls.hosts`) in place of the
-  constants above; an enabled one without its class or its host fails the render, naming the value. With x500's
-  settings (the class `tailscale`, the hosts `factory-hooks` and `factory-api`, the Funnel annotation on
-  `factory-hooks`) both are the ones above (D35).
+  constants above; an enabled one without its class or its host fails the render, naming the value.
 - **R8** No Service of the factory is a NodePort or a LoadBalancer, and the factory has no other Ingress: it answers
   nothing on the LAN, and on the tailnet only through R7.
 
@@ -448,9 +370,8 @@ Christian's, Nov 30 2026 (GAM-382):
   printed), then the Secrets are made, then the restarts, these two included. A new `FACTORY_API_TOKEN` needs only the
   Secrets and the restarts. `docs/RUNTIME.md` holds the commands.
 
-  x500's namespace, its `default` ServiceAccount and its Secrets come from `stock2market/shibui-factory`'s `make secrets
-  env=x500`, whose own rules (its files and how it reads them, the `.env.x500` merge, its line check, its `kubectl`
-  calls and their output, its final line) are in that repo's README (D15, D31).
+  A deployment may make the namespace, its `default` ServiceAccount and the Secrets with a tool of its own, whose rules
+  are the deployment's.
 - **R10** Which pod gets which Secret, and nothing else of them:
 
   | Pod | Secrets |
@@ -474,13 +395,13 @@ Christian's, Nov 30 2026 (GAM-382):
 
 ### Deploying
 
-- **R11** A deploy (x500's: D9, D33) runs `helm upgrade --install` of the chart (D35) with the deployment's values,
+- **R11** A deploy runs `helm upgrade --install` of the chart (D35) with the deployment's values,
   and its `--wait`, the rollout wait, fails the deploy when the workloads don't become ready. As helm v3.22.1's
   `pkg/kube/client.go` does it (`update`, `createPatch`): an object a commit drops from the chart is deleted by the next
   `helm upgrade`, unless it carries `helm.sh/resource-policy: keep`; a field the chart sets that was changed by hand
   (`kubectl set env`, `kubectl edit`) goes back to the chart's value at the next deploy, while a field the chart doesn't
   set, such as an environment variable added by hand, stays until it is removed by hand (`kubectl set env … NAME-`). A
-  commit whose image the weekly cleanup removed is built and pushed again by retrying its pipeline's `build` and
+  commit whose image the registry's cleanup removed is built and pushed again by retrying its pipeline's `build` and
   `upload` jobs. A deploy whose new API never becomes ready leaves the old one serving and fails at the rollout wait
   (D28); the fix is deployed as usual, and nothing is deleted by hand. k8s replaces a singleton crashing at its start by
   itself once a deploy mends its template (O8, D23): nothing is deleted by hand. A singleton that runs but is still
@@ -494,164 +415,103 @@ Christian's, Nov 30 2026 (GAM-382):
 
 ### The Tailscale operator
 
-- **R13** Installed by Christian with Helm (the chart `tailscale/tailscale-operator` at a pinned version), in its own
-  namespace `tailscale`, with an OAuth client of the tailnet with the scopes the pinned version's documentation names
-  (Devices Core and Auth Keys, write, at least; recent versions also ask for Services, write) and the tag
-  `tag:k8s-operator`. The tailnet policy gets `tagOwners` for `tag:k8s-operator` and `tag:k8s`, `nodeAttrs` with
-  `funnel` for `tag:k8s`, and, if its access rules don't already let Christian's devices reach every node, a rule from
-  them to `tag:k8s` on port 443. MagicDNS and HTTPS are on already. The install is a component of gamble-infra (D20),
-  `gamble-infra/k8s/tailscale-operator/`: a Makefile that runs `helm upgrade --install` with the
-  pinned chart version and a committed values file, the OAuth client's ID and secret read from a local file and never
-  committed. That component is made in a session there, and its README holds the OAuth client's and the tailnet
-  policy's steps (D20).
+- **R13** Removed (Dec 2026): a deployment's own.
 
 ### The first deploy
 
-- **R14** By hand, in this order, as `docs/RUNTIME.md` writes it (D21, D26). A deploy needs the namespace, which on
-  x500 only `shibui-factory`'s `make secrets env=x500` makes (R9): `shibui-factory`'s `helm upgrade --install` has no
-  `--create-namespace`, and its apply of the playbooks' ConfigMaps before it needs the namespace too (D33). So on an
-  empty cluster the deploys of master's merges (D9) fail until step 3.
-  1. Before: R13; x500's bucket and IAM user made (D14), their three variables in `.env.x500`;
-     `FACTORY_POSTGRES_PASSWORD` and `FACTORY_API_TOKEN` in `docker/.env` (`docs/RUNTIME.md`); the image of master's
-     head in the registry (R5). No Secrets yet.
-  2. From here to step 6's mention, nobody writes in Linear's agent sessions (D21).
-  3. `shibui-factory`'s `make secrets env=x500`, only now: it makes the namespace, its `default` ServiceAccount and the
-     Secrets, and starts nothing.
-  4. A run of `shibui-factory`'s pipeline by hand (D9), which installs the release with master's head and starts the
-     workloads on their empty volumes, `linear` among them, which mustn't run beside another adapter of the app (D16).
-     The migrations make the tables ([store](store.md) R4), and the adapter records its first start
-     ([linear](linear.md) R37), so no prompt written before it counts ([linear](linear.md) R11). The rollout finishes.
-  5. `srt` on tp2 with `FACTORY_API_URL` at R7's API name (it reads the token from `docker/.env`,
-     [clients](clients.md) D14): `srt tasks` answers, with no task. Then the probe of R7's hook name: an unsigned
-     delivery from outside, repeated until it gets 401 (M4's `deliver.py`), so that the name answers with its
-     certificate before any delivery of Linear's (O5: on Nov 11 2026 the probe got its 401 at its first try;
-     only the API's name waited for its certificate, a first connection of 6.2 seconds, all of it the TLS handshake).
-  6. In Linear: the Factory app's webhook URL changed to R7's, and saved. If saving gave it a new signing secret: into
-     `.env.linear`, `shibui-factory`'s `make secrets env=x500`, `kubectl rollout restart statefulset/linear`. Then a
-     mention on a test issue arrives as a prompt `came_by` `webhook` and starts a task on x500.
-- **R15** By hand, the test suites' Postgres side ([store](store.md) I2, [linear](linear.md) I1) runs against a
-  database `factory_test` on x500's Postgres, reached through `kubectl port-forward svc/postgres 5433:5432`, with its
-  URL built from `docker/.env` by the shell; CI runs the suites against its own service ([store](store.md) I2). The
-  suites refuse every other database, so the factory's own is never touched.
+- **R14** Removed (Dec 2026): a deployment's own.
+- **R15** Removed (Dec 2026): a deployment's own.
 
-### Backups (D4)
+### Backups
 
-- **R16** By hand, when Christian wants one: `kubectl exec postgres-0 -- pg_dump -U factory -d factory` into
-  `local_state/backups/` on tp2. A deploy doesn't wait for one (D9).
+- **R16** Removed (Dec 2026): a deployment's own.
 
 ### What a job reaches
 
-- **R17** Accepted (D1), and written in DESIGN.md's "Security" and `docs/RUNTIME.md`: a job's pod reaches every pod and
-  Service of the cluster, the LAN, x500's host and its open ports (gamble's dev database on 15439, whose login is in
-  gamble's README, as on tp2: [worker](worker.md) D25), the tailnet through x500's NAT (every device and port the
-  tailnet policy lets x500 reach, O4), and the internet. It holds no ServiceAccount token (R2, R4), so the k8s API
-  answers it 401. What keeps it from the factory:
+- **R17** Accepted (D1), and written in DESIGN.md's "Security" and `docs/RUNTIME.md`: on a cluster that enforces no
+  NetworkPolicy, a job's pod reaches every pod and Service of the cluster, and the internet. It holds no ServiceAccount
+  token (R2, R4), so the k8s API answers it 401. What keeps it from the factory:
   - the API: the token ([api](api.md) R24), which no job gets;
   - Postgres: its password ([store](store.md) R23), which no job gets;
   - RabbitMQ: the workers' account and its permissions ([contracts](contracts.md) R5a); the admin password is in no
     job's environment;
   - `linear`: Linear's signature on every delivery ([linear](linear.md) R4);
-  - the operator's proxies: their tailnet keys are in Secrets of the namespace `tailscale`, which nothing in a job can
+  - the operator's proxies: their tailnet keys are in Secrets of the operator's namespace, which nothing in a job can
     read without a token.
 
-  Accepted as well (the first by Christian, D25; the others proposed with this spec):
-  - CI: every branch a job pushes (implement and fix push as their work) runs that branch's `.gitlab-ci.yml` on x500's
-    group runner, which builds through x500's Docker socket. So a job can run code as root on x500, and from there
-    reach the cluster as its admin (`lxc exec master -- microk8s kubectl`), read every Secret, or retag the image
-    master's `upload` is about to push. That pipeline also has `K8S_CONFIG` (R5, D33), unmasked: a branch whose CI
-    prints it puts the cluster's admin kubeconfig into a job log, which the job reads with its GitLab token, and from
-    its own pod it then reaches the k8s API as its admin; the same reach by a shorter way. This held before M5 for x500;
-    M5 puts the factory's secrets there. Closing the socket's way takes a change to the runner (no socket for branch
-    pipelines, or a runner for protected branches only), which is x500's configuration, not this spec's (D1);
-  - every other pod of the cluster holds a token that can do anything (the add-ons, the operator and its proxies), so
-    a job that runs code in one of them holds the cluster, the factory's Secrets included. What stands in the way is
-    each add-on's own surface: the ingress runs without its admission webhook, the dashboard asks for a token, the
-    datastore for a client certificate; no other workload pulls an image by tag from the open registry today;
-  - the registry (D9, with D25): a job can push and delete there, the factory's tag included. A pod that pulls the
-    deployed tag after a job replaced it (a node that hadn't pulled it yet) runs the job's image, with that pod's
-    Secrets, and the starter's token too if it is the starter's. A deleted tag stops new workers on nodes without the
-    image ([starter](starter.md) D9), which shows; R11's retry of the commit's `build` and `upload` mends it;
+  Accepted as well (proposed with this spec):
+  - on a cluster whose authorization allows everything, every other pod of the cluster holds a token that can do
+    anything (the add-ons, the operator and its proxies), so a job that runs code in one of them holds the cluster, the
+    factory's Secrets included; what stands in the way is each add-on's own surface;
   - RabbitMQ's metrics on 15692 ([contracts](contracts.md) R5a); another running job's open ports.
 
 ## Not in scope
 
 - NetworkPolicies, another network plugin, RBAC, an upgrade of the add-ons (D1); KEDA (D5).
-- Scheduled backups (D4).
+- Scheduled backups.
 - High availability: one replica of each; a node that fails takes what runs on it along until it is back, Postgres and
   RabbitMQ included (D13).
 - Terraform for the AWS resources ([worker](worker.md) D17).
 - The API's own S3 identity: `srt session pull` keeps the host's profile ([api](api.md) D5).
-- Pools other than `default`, `command` jobs, the 5950x, gamble's dev data (M6, D22).
+- Pools other than `default`, `command` jobs, a node outside the cluster (M6).
 - TLS between the factory's pods.
 - `.env.docker`'s X API keys and email password, which reach every job ([worker](worker.md) D22): Christian may
   remove them from the file, since nothing in the factory reads them.
 - Temporary S3 credentials per job (deferred by Christian, Nov 10 2026): the starter, not the workers, would hold the
-  long-lived key of D14's user and give each Job credentials from an `AssumeRole` of a role with the same policy, valid
-  until the Job's deadline. A job that reads its credentials ([worker](worker.md) D18) would then hold hours of access
-  to the bucket, not access until the key is rotated. It needs code in the starter.
+  long-lived key of the workers' IAM user and give each Job credentials from an `AssumeRole` of a role with the same
+  policy, valid until the Job's deadline. A job that reads its credentials ([worker](worker.md) D18) would then hold
+  hours of access to the bucket, not access until the key is rotated. It needs code in the starter.
 
 ## Open checks
 
 - **O1** Answered: see R7.
-- **O7** Answered: see "The cluster as found".
+- **O7** Answered (Dec 2026): a deployment's own.
 - **O8** Answered: see R11 and D23.
 - **O2** Answered: see [api](api.md) R18, [api](api.md) D18 and [clients](clients.md) D15.
 - **O3** Answered: see R6.
 - **O4** Answered: see R17.
-- **O5** Answered: see R14.
+- **O5** Answered (Dec 2026): a deployment's own.
 - **O6** Answered: see [starter](starter.md) D9 and R17.
 
 ## Acceptance
 
 Offline, in CI and in a factory job alike. `tests/test_factory_k8s.py` reads what `helm template -n factory` renders of
 the chart `charts/factory/` (D35) with `tests/fixtures/factory/chart-values.yaml`, which holds the fixture workspace
-`tests/fixtures/factory/conf/` as values (its repos, catalog and rules, and `playbooks: [sample]`) and x500's settings
-(worker2 for `postgres` and `rabbitmq`, the orchestrator's Linear keys, both Ingresses as R7 has them), and what it
-renders with other values, and checks the rendered objects alone, copying no value that a requirement or decision
-doesn't name. Without `helm` on `PATH` the chart's tests fail, naming it.
+`tests/fixtures/factory/conf/` as values (its repos, catalog and rules, and `playbooks: [sample]`) and a deployment's
+settings (a node for `postgres` and `rabbitmq`, the orchestrator's Linear keys, both Ingresses as R7 has them), and
+what it renders with other values, and checks the rendered objects alone, copying no value that a requirement or
+decision doesn't name. Without `helm` on `PATH` the chart's tests fail, naming it.
 
 - **A1** `tests/test_factory_k8s.py`: R2 and D8, offline.
 - **A2** `tests/test_factory_k8s.py`: R1, R3, R4, R6, R9, R10, D13, D17 to D19, D23, D24, D28, D29, D34, contracts R5a,
   starter R9a, orchestrator R23 and linear R45, offline.
 - **A3** `tests/test_factory_k8s.py`: R2, R4, R6, D34, [worker](worker.md) R24 and [starter](starter.md) D5, offline.
-- **A4** `tests/test_factory_k8s.py`: R5, D9, D10 and D33, offline.
-- **A5** `tests/test_factory_k8s.py`: R7, R8 and D6, offline.
+- **A4** `tests/test_factory_k8s.py`: R5, D9 and D10, offline.
+- **A5** `tests/test_factory_k8s.py`: R7 and R8, offline.
 - **A6** `tests/test_factory_k8s.py`: R9, R10 and [contracts](contracts.md) R5a, offline.
 - **A7** `tests/test_factory_k8s.py`: D13, offline.
-- **A8** Removed (Dec 1 2026, GAM-392): the Secrets' tool and its tests are `stock2market/shibui-factory`'s.
+- **A8** Removed (Dec 1 2026): a deployment's own.
 - **A9** `tests/test_factory_k8s.py`: D35 and R2: the test values are the fixture workspace's files; the rendered
   `repos.toml` and `mcp-servers.json`, read back by `repos.load_repos` and as `select_mcp_servers` reads them, equal the
   values; the defaults without `mcpServers`, `rules` and `playbooks`; the set of the objects (kind and name), each
   workload's selector, `serviceName` and claim templates, and the starter's Role and RoleBinding equal the values the
-  test writes out, x500's running objects'; `factory-conf`'s mounts and the checksum annotations; the required values;
-  `helm lint`; `examples/values.yaml`'s render; offline.
+  test writes out, a deployment's running objects'; `factory-conf`'s mounts and the checksum annotations; the required
+  values; `helm lint`; `examples/values.yaml`'s render; offline.
 
-Integration runs on x500, by Christian and a session:
+Integration runs on a deployment, by its operator and a session:
 
-- **I1** The first deploy (R14): every step; x500's record empty and migrated at its first start; every
-  pod ready, and none restarted in the 5 minutes after all were (restarts while they wait for each other at the start,
-  R3's start order, don't count); O1's names; O5; O7.
-- **I2** The token ([api](api.md) R24): R7's API name answers 401 without the token and with a wrong one, `/health`
-  200, and `srt tasks` works with it.
-- **I3** GAM-206's first line: a `software-change` task on runtime, delegated in Linear, goes from shape to its MR, its
-  review loop and its report. One Job per job run (the starter's log of its launches against the
+- **I1** Removed (Dec 2026): a deployment's own.
+- **I2** Removed (Dec 2026): a deployment's own.
+- **I3** The milestone's first acceptance line: a `software-change` task on runtime, delegated in Linear, goes from
+  shape to its MR, its review loop and its report. One Job per job run (the starter's log of its launches against the
   record's jobs; finished Jobs stay listed for an hour, [starter](starter.md) D5), never two runs
   of one attempt (no job with a second `started`); the workers' account in `rabbitmqctl list_users` after the first
   launch ([starter](starter.md) R9a); O3 measured on its implement job.
-- **I4** GAM-206's second line: a worker's pod deleted in the middle of a `review` job (`kubectl delete pod --force
-  --grace-period=0`): the job is lost when its lease runs out, retried `fresh` as review's template says, and the task
-  goes on.
-- **I5** GAM-206's third line: from the internet only `/hooks/linear` answers (M4's `deliver.py` from outside, through
-  Funnel's public relays): unsigned and forged deliveries 401, a stale one 400; `/`, `/health` and `/hooks` don't reach
-  the adapter (O1); R7's API name has no public answer; the MetalLB address and the LAN serve nothing of the factory
-  (R8).
-- **I6** What a job reaches (R17): a `job` task whose job tries each and reports: no token under
-  `/var/run/secrets/kubernetes.io/`, and the k8s API's 401; the API's 401 without the token; Postgres refusing
-  `factory:factory`; the management API refusing `factory-worker`; its environment without `FACTORY_RABBITMQ_PASSWORD`,
-  `FACTORY_POSTGRES_PASSWORD` and `FACTORY_API_TOKEN`, and without variables for the factory's Services (only the
-  `KUBERNETES_*` ones k8s always adds); the nodes' ports it can reach answering nothing that helps it: the API server
-  (16443) 401, the kubelet (10250) 401, the datastore (12379) nothing without a client certificate, and microk8s's
-  cluster agent (25000) nothing without its token; and O4.
+- **I4** The milestone's second acceptance line: a worker's pod deleted in the middle of a `review` job (`kubectl
+  delete pod --force --grace-period=0`): the job is lost when its lease runs out, retried `fresh` as review's template
+  says, and the task goes on.
+- **I5** Removed (Dec 2026): a deployment's own.
+- **I6** Removed (Dec 2026): a deployment's own.
 - **I7** The starter on k8s ([starter](starter.md) I5): five tasks at once and never more than 4 workers (`kubectl get
   pods` every 2 seconds); the starter's pod deleted while a worker runs, the worker going on, the new starter starting
   only once the old one is gone (D23) and counting the worker; the deadline with `FACTORY_STARTER_DEADLINE_S=60` for
@@ -660,22 +520,15 @@ Integration runs on x500, by Christian and a session:
   set it and a deploy wouldn't (R11); an exit with 3 (the ConfigMap's template given a
   `FACTORY_S3_BUCKET` that doesn't exist, and the starter restarted, [starter](starter.md) R12) pausing launches for 60
   seconds, the job still queued; then the template put back and the starter restarted again.
-- **I8** O2: `srt follow` through R7's name during a job, and tp2's network cut while it follows.
-- **I9** R12 and D9: a merge to master while a job runs; CI's `deploy-k8s` starts its deploy (D33), that job ends on
+- **I8** O2: `srt follow` through R7's name during a job, and the host's network cut while it follows.
+- **I9** R12 and D9: a merge to master while a job runs; CI's `deploy-k8s` starts its deploy, that job ends on
   its image, and the next job's pod runs the new tag; a branch's pipeline pushes no image and has no `deploy-k8s`; two
   merges in quick succession deploy one at a time, never the older over the newer; a deploy whose pods don't become
   ready fails its job; O6 measured on a node that hadn't pulled the image (see O6).
-- **I10** x500 rebooted (Christian, with `x500-check`): the factory comes back by itself, a task that waited before can
-  be approved from Linear after it, and the adapter's sweep brings any prompt whose delivery failed meanwhile.
-- **I11** R16: a dump from x500 restored into a scratch database on x500's own Postgres (`factory_restore_check`,
-  made and filled through `kubectl exec`), with the same number of tasks; the scratch database dropped afterwards.
-- **I12** O8: the starter made to crash at its start, then a deploy of the deployed commit (a run of
-  `shibui-factory`'s pipeline by hand), which sets it back: whether the starter's pod is replaced by itself within a
-  minute, or only once it is deleted; R11 and `docs/RUNTIME.md` say what it showed.
-- **I13** D14, before I1, as [worker](worker.md) I11 for the development ones: with `.env.x500`'s keys, `head-bucket`
-  answers on `shibui-factory-x500`, and a `put-object` into `shibui-factory-dev` is refused;
-  `get-public-access-block`, `get-bucket-encryption` and `get-bucket-lifecycle-configuration` show the bucket's
-  settings ([RUNTIME.md](../RUNTIME.md), "The S3 bucket and the workers' identity").
+- **I10** Removed (Dec 2026): a deployment's own.
+- **I11** Removed (Dec 2026): a deployment's own.
+- **I12** Removed (Dec 2026).
+- **I13** Removed (Dec 2026): a deployment's own.
 
 ## Stops
 

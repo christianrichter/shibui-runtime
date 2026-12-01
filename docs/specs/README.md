@@ -38,8 +38,7 @@ parts fit together; a spec adds precision and doesn't repeat the design.
 Every spec has these sections. The task, the decisions, what is not in scope and the stops are also parts of the spec
 that the `software-change` playbook's `shape` job writes ([playbooks.md](playbooks.md)).
 
-1. **Header:** the milestone, the Linear issue, a **Status** line that points to the spec's row below, the code it
-   governs.
+1. **Header:** the milestone, a **Status** line that points to the spec's row below, the code it governs.
 2. **The task:** a paragraph.
 3. **Decisions:** D1, D2, …, each its rule, who decided it and when, and one line of why, naming what it replaced. A
    decision taken while implementing is added here and marked as such.
@@ -54,8 +53,7 @@ that the `software-change` playbook's `shape` job writes ([playbooks.md](playboo
 8. **Stops:** when an implementing session stops and asks instead of deciding.
 
 A spec whose requirements rest on facts about an environment that a job can't look up (a cluster's configuration, a
-service's behaviour) holds those facts in a section of their own after the task, with the dates they were read:
-k8s.md's "The cluster as found".
+service's behaviour) holds those facts in a section of their own after the task, with the dates they were read.
 
 ## The specs
 
@@ -67,17 +65,16 @@ paths of its Code line.
 | Spec | Milestone | Status |
 |---|---|---|
 | [contracts.md](contracts.md) | every milestone, first used by M1 | implemented |
-| [worker.md](worker.md) | M1, GAM-212; M3 (the cancel, the workspace rules), GAM-214; M5 (the worker as a k8s Job), GAM-206 | implemented |
-| [store.md](store.md) | M2, GAM-213; M3 (migration 0002), GAM-214; M4 (migration 0004, a task's Linear issue; migration 0005, the Linear adapter's record); M5 (Postgres's password), GAM-206 | implemented |
-| [api.md](api.md) | M2, GAM-213; M3 (playbooks, decisions), GAM-214; M4 (a task's Linear issue); M5 (the token), GAM-206 | implemented |
-| [orchestrator.md](orchestrator.md) | M2, GAM-213; M3 (the router, the guards), GAM-214; M4 (a task's Linear issue); M5 (k8s, Postgres's password), GAM-206 | implemented |
-| [starter.md](starter.md) | M2, GAM-213; M5 (the k8s backend), GAM-206 | implemented |
-| [clients.md](clients.md) | M2, GAM-213; M3 (playbooks, `srt replay`), GAM-214; M4 (a task's Linear issue); M5 (the API's token), GAM-206 | implemented |
-| [playbooks.md](playbooks.md) | M3, GAM-214; M4 (a task's Linear issue) | implemented |
-| [linear.md](linear.md) | M4, GAM-203; M5 (the API's token, k8s), GAM-206 | implemented |
-| [k8s.md](k8s.md) | M5, GAM-206; with M5's parts of api.md, clients.md, linear.md, orchestrator.md, starter.md, store.md and worker.md, named in each one's Milestone line | implemented |
-| [inputs.md](inputs.md) | none, GAM-231 | implemented |
-| the 5950x pool | M6, GAM-285 | its Linear issue only, for now |
+| [worker.md](worker.md) | M1; M3 (the cancel, the workspace rules); M5 (the worker as a k8s Job) | implemented |
+| [store.md](store.md) | M2; M3 (migration 0002); M4 (migration 0004, a task's Linear issue; migration 0005, the Linear adapter's record); M5 (Postgres's password) | implemented |
+| [api.md](api.md) | M2; M3 (playbooks, decisions); M4 (a task's Linear issue); M5 (the token) | implemented |
+| [orchestrator.md](orchestrator.md) | M2; M3 (the router, the guards); M4 (a task's Linear issue); M5 (k8s, Postgres's password) | implemented |
+| [starter.md](starter.md) | M2; M5 (the k8s backend) | implemented |
+| [clients.md](clients.md) | M2; M3 (playbooks, `srt replay`); M4 (a task's Linear issue); M5 (the API's token) | implemented |
+| [playbooks.md](playbooks.md) | M3; M4 (a task's Linear issue) | implemented |
+| [linear.md](linear.md) | M4; M5 (the API's token, k8s) | implemented |
+| [k8s.md](k8s.md) | M5; with M5's parts of api.md, clients.md, linear.md, orchestrator.md, starter.md, store.md and worker.md, named in each one's Milestone line | implemented |
+| [inputs.md](inputs.md) | none | implemented |
 
 ## Implementing a spec
 

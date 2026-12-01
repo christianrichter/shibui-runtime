@@ -1,8 +1,8 @@
 # API
 
-- **Milestone:** M2, Linear GAM-213; M3 (a task's playbook, the decisions), GAM-214. M4 adds a task's optional Linear
+- **Milestone:** M2; M3 (a task's playbook, the decisions). M4 adds a task's optional Linear
   issue ([linear](linear.md) D13, R40); the webhook is the Linear adapter's, not the API's ([linear](linear.md) D1). M5
-  (the token, k8s), GAM-206.
+  (the token, k8s).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/api/` (`python -m shibui_runtime.factory.api`), with its request and response
   models in `src/shibui_runtime/factory/api_models.py` (FastAPI serves them at `/openapi.json`; the Linear adapter
@@ -14,7 +14,7 @@
 
 The API is the clients' only way into the factory (DESIGN.md, principle 5). It stores what comes in, publishes the
 command for it, serves the tasks and their timelines from Postgres, and streams each task's events over server-sent
-events (SSE). It runs on x500's k8s cluster, reachable on the tailnet ([k8s](k8s.md)), and asks every client for its
+events (SSE). It runs on a k8s cluster, reachable on the tailnet ([k8s](k8s.md)), and asks every client for its
 token.
 
 ## Decisions
@@ -22,7 +22,7 @@ token.
 - **D1** FastAPI (DESIGN.md), a release with its built-in SSE (`fastapi.sse.EventSourceResponse`), served by uvicorn;
   asyncpg
   ([store](store.md) D1); httpx in the tests (proposed with this spec; Christian, Nov 2 2026).
-- **D2** Removed (GAM-294); the API's reach is [k8s](k8s.md) R7's, its token D16's.
+- **D2** Removed (Nov 15 2026); the API's reach is [k8s](k8s.md) R7's, its token D16's.
 - **D3** A new task carries a job template: the fields of a `ClaudeJob` a client chooses (repo, ref, prompt, result
   schema, tools, model, effort, limits, pool), without the IDs, the attempt and the session. The orchestrator renders
   the job from it (Christian, Nov 2 2026). From M3 only a task whose playbook has `task_template` carries one (D14).
@@ -44,22 +44,22 @@ token.
   too; Christian, Nov 2 2026). The orchestrator reads one of them ([orchestrator](orchestrator.md) D19). Amended by
   [inputs](inputs.md) D3: the API takes the bucket and the workers' AWS credentials of the workers' Secret, and none of
   its other variables.
-- **D10** Removed (GAM-294).
+- **D10** Removed (Nov 15 2026).
 - **D11** A template ignores the fields it doesn't know, as the contracts' models do (contracts R9), so a job spec of
   M1, which carries a `session`, serves as a template (orchestrator I1 submits M1's I1 job) (taken while implementing,
   by the implementing session, Nov 2 2026).
 - **D12** The API's queue for events is named `factory.api.<8 random hex digits>`, so the management API shows whose it
   is (I4); FastAPI's keep-alive comment is `: ping` (taken while implementing, by the implementing session, Nov 2
   2026).
-- **D13** Removed (GAM-294); the names on k8s are [k8s](k8s.md) D12's and R3's.
+- **D13** Removed (Nov 15 2026); the names on k8s are [k8s](k8s.md) D12's and R3's.
 - **D14** (M3) A new task names a playbook ([playbooks](playbooks.md) D7), or gets the default, `question`; a playbook
   with `task_template` (M3's `job`) carries M2's job template (Christian, Nov 3 2026).
 - **D15** (M3) An approval is refused while a job of the task is queued or running, as a reply is
   ([orchestrator](orchestrator.md) D15), and when the task's newest question names no job to approve: it would approve
   nothing (Christian, Nov 3 2026).
-- **D16** (M5) A bearer token, one for all clients: on x500 the API is on the tailnet, and
-  every pod of the cluster reaches it, a job's included, since the cluster enforces no NetworkPolicy and its
-  configuration stays as it is ([k8s](k8s.md) D1 to D3). One token and no users: Christian is the one user, and `srt`,
+- **D16** (M5) A bearer token, one for all clients: the API is on the tailnet, and every pod of the
+  cluster reaches it, a job's included, on a cluster that enforces no NetworkPolicy and whose configuration stays as
+  it is ([k8s](k8s.md) D1 to D3). One token and no users: Christian is the one user, and `srt`,
   the TUI and the Linear adapter send it (Christian, Nov 9 2026). The token is `docker/.env`'s, made as the broker's
   password is (RUNTIME.md), and never `.env.docker`'s, which every job gets.
 - **D17** (M5) R24's header is read as HTTP reads credentials, `auth-scheme 1*SP token68` (RFC 9110 11.4, which
@@ -84,14 +84,14 @@ token.
   answer's `id`; a client that lost an answer sends the write again with the same ID and gets the first answer (R25).
   Without one the API makes the ID, as before; `srt` and the TUI send none. It isn't called `id`: a template ignores
   the fields it doesn't know (D11), so a stray `id` in an old template would pin a task's ID. The primary keys of
-  `tasks` and `messages` are its uniqueness constraint, so the store doesn't change (Christian, Nov 15 and 16 2026,
-  GAM-291: the Linear adapter then sends a write whose answer it lost again, [linear](linear.md) D25).
-- **D20** (Christian, Nov 22 2026, GAM-326) The management API's client opens a new connection for every call, with no
+  `tasks` and `messages` are its uniqueness constraint, so the store doesn't change (Christian, Nov 15 and 16 2026:
+  the Linear adapter then sends a write whose answer it lost again, [linear](linear.md) D25).
+- **D20** (Christian, Nov 22 2026) The management API's client opens a new connection for every call, with no
   keep-alive (`httpx.Limits(max_keepalive_connections=0)`). RabbitMQ's management server closes an idle keep-alive
   connection after 5 seconds, and httpx keeps an idle one for 5 seconds too (its default `keepalive_expiry`, httpx
   0.28.1), so the first call of the TUI's poll of `/queues` every 5 seconds ([clients](clients.md) D4, R5) raced the
-  server's close, and R14 answered 503 to 8 polls of 1216 on x500. The cost: a TCP connection per call inside the
-  cluster, four per `/queues` poll. The [starter](starter.md) shares the client, and so the rule (starter R2).
+  server's close, and R14 answered 503 to 8 polls of 1216 on the cluster. The cost: a TCP connection per call inside
+  the cluster, four per `/queues` poll. The [starter](starter.md) shares the client, and so the rule (starter R2).
 
 ## Requirements
 
@@ -215,7 +215,7 @@ token.
   `AMQP_URL`, `RABBITMQ_MANAGEMENT_URL` and `FACTORY_API_TOKEN` (R24), the passwords and the token from the Secret
   `factory-env` ([k8s](k8s.md) R10), ready once its port listens ([k8s](k8s.md) D24). No `.env.docker` (D9); three of
   its variables by key from `factory-env-docker`, and `AWS_REGION` ([inputs](inputs.md) R2).
-- **R22** Removed (GAM-294); the ports, the names and RabbitMQ's node are [k8s](k8s.md) R3's and R8's.
+- **R22** Removed (Nov 15 2026); the ports, the names and RabbitMQ's node are [k8s](k8s.md) R3's and R8's.
 
 ### Decisions (M3)
 
@@ -269,7 +269,7 @@ on Postgres in CI, as [store](store.md) I2:
 - **A3** `tests/test_factory_api.py`: R13, offline.
 - **A4** `tests/test_factory_api.py`: R15 to R20, offline.
 - **A5** `tests/test_factory_api.py`: R3, R14 and D20, offline.
-- **A6** Removed (GAM-294).
+- **A6** Removed (Nov 15 2026).
 - **A7** `tests/test_factory_api.py`: R4 to R6, R8, R10 and R23, offline and on Postgres in CI.
 - **A8** `tests/test_factory_api.py`: R4, R5, R7, R8 and [linear](linear.md) R40, offline.
 - **A9** `tests/test_factory_api.py`, `tests/test_factory_k8s.py`: R24, D16, D17 and [k8s](k8s.md) A6, offline.
@@ -279,10 +279,10 @@ Integration runs with Haiku (M3's through `srt`, [orchestrator](orchestrator.md)
 
 - **I1** The outbox: with RabbitMQ stopped, `POST /tasks` answers 201; once the broker is back, the command goes out and
   the task runs.
-- **I2** A client reconnects (GAM-213's second acceptance line): a follower stopped during a job and started again gets
+- **I2** A client reconnects (M2's second acceptance line): a follower stopped during a job and started again gets
   a `state` with the job's state and lease, then the live events; after the job, `GET /tasks/{id}` shows the timeline,
   the job with its result and cost, and the messages.
-- **I3** Removed (GAM-294); on x500, [k8s](k8s.md) I5.
+- **I3** Removed (Nov 15 2026).
 - **I4** (O1) A follower killed: the binding `task.<id>.#` is gone from the API's queue within 15 seconds (the
   management API's bindings).
 

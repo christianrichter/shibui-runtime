@@ -1,8 +1,8 @@
 # Orchestrator
 
-- **Milestone:** M2 (the minimal orchestrator), Linear GAM-213; M3 (the router, the guards, the retry of a lost job,
-  the cancel of a running job), GAM-214; M4 (a task's Linear issue, the MR guard's own issue, [linear](linear.md) R42);
-  M5 (k8s, Postgres's password), GAM-206.
+- **Milestone:** M2 (the minimal orchestrator); M3 (the router, the guards, the retry of a lost job, the cancel of a
+  running job); M4 (a task's Linear issue, the MR guard's own issue, [linear](linear.md) R42); M5 (k8s, Postgres's
+  password).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/orchestrator/` (`python -m shibui_runtime.factory.orchestrator`), and from M3
   `src/shibui_runtime/factory/router/` (the router's call, its prompt's frame, the guards and `attempt.py`, which runs
@@ -97,14 +97,13 @@ M3's decisions:
   `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_API_KEY` (R40): it gets `.env.docker` mounted read-only at its mount path
   (on k8s the Secret `factory-env-docker-file`, [k8s](k8s.md) R9), reads that one only, and runs after `tini --`, since
   as PID 1 it ignored SIGTERM ([k8s](k8s.md) D18). This changes [api](api.md) D9 for the orchestrator (proposed with
-  this spec; Christian, Nov 3 2026; `GITHUB_TOKEN` dropped with D20, Nov 18 2026; the API key: Christian, Dec 1 2026,
-  GAM-386).
+  this spec; Christian, Nov 3 2026; `GITHUB_TOKEN` dropped with D20, Nov 18 2026; the API key: Christian, Dec 1 2026).
 - **D20** Removed (Nov 18 2026): the orchestrator pins no workspace rules; the worker writes the factory's workspace
   file for every job ([worker](worker.md) D21, D35).
 - **D21** A task carries a playbook ([playbooks](playbooks.md) D7), and its first job is the playbook's `first`
   template, rendered with no decision (Christian, Nov 3 2026).
 - **D22** A decision that breaks a guard, or a call that fails, goes back to the router once with the verdict; if the
-  second breaks one too, the task waits for Christian with both verdicts as its question (DESIGN.md "Guards"; GAM-214's
+  second breaks one too, the task waits for Christian with both verdicts as its question (DESIGN.md "Guards"; M3's
   acceptance; the list of guards proposed with this spec, Christian, Nov 3 2026).
 - **D23** The decision: `action` and `reason` always; `template`, `params`, `source_job` and `notes` for `start_job`;
   `question` for `ask_user`, asked in the TUI and `srt`, and `approve_job` when it asks for an
@@ -116,7 +115,7 @@ M3's decisions:
   router"; the flags proposed with this spec, Christian, Nov 3 2026).
 - **D25** A job's budget is the smaller of its template's and what is left of its stint's (R41, D32); the MR guard's
   pattern is the Linear team keys (`GAM-<n>`), not any `ABC-123`, which would match "UTF-8" (proposed with this spec;
-  Christian, Nov 3 2026), matched in any case, since Linear's branch names are lower case (`gam-213-…`; the spec
+  Christian, Nov 3 2026), matched in any case, since Linear's branch names are lower case (`gam-<n>-…`; the spec
   check).
 - **D26** The newest job's `user_field` value in R34's question "as it stands": a string as it is, a list of strings
   one item per line (`- <item>`), any other value as indented JSON, and nothing for an empty value (none, `""`, `[]`,
@@ -143,9 +142,9 @@ M3's decisions:
   the turn starts another). Claude Code's `total_cost_usd`, for a resumed or forked session the session's running total,
   stays on the job as `session_cost_usd` ([store](store.md) R7, D8) (Christian, Nov 15 2026; it reopens the rule of Nov
   4 2026, a total less a session's base, which migration 0003 applied to the jobs before it, [store](store.md) D8). Why:
-  252 of x500's streams showed the stream's figure to be the run's own cost, while the base needed a rule for every way
-  a session is resumed, forked or retried. One error is accepted: a run killed before its `result` event and then
-  resumed has its spend uncounted.
+  252 of a deployment's streams showed the stream's figure to be the run's own cost, while the base needed a rule for
+  every way a session is resumed, forked or retried. One error is accepted: a run killed before its `result` event and
+  then resumed has its spend uncounted.
 - **D31** The router's input holds the task's text once (Christian, Nov 4 2026): one task's input of 91,322 characters,
   against the cap of 100,000, held a 13,738-character prompt whole beside the spec built from it. The task's first
   message of kind `prompt`, when its text is longer than 2,000 characters, shows its first 2,000 characters as `text`,
@@ -157,7 +156,7 @@ M3's decisions:
   context still gets every message whole ([playbooks](playbooks.md) R7). The cut is idempotent (a message that has `cut`
   is left as it is), and `srt replay` applies it to a stored input before R31's cap, so a decision stored before this
   cut shows it too ([clients](clients.md) R12).
-- **D32** A playbook's limits count per stint (Christian, Nov 13 2026, GAM-264). Until then they counted over a task's
+- **D32** A playbook's limits count per stint (Christian, Nov 13 2026). Until then they counted over a task's
   whole life, so a task that reached one could run no more, neither after it ended nor at the limit's question.
   The limits stand in for Christian's checkpoint, so a stint starts only from his own message (R8, R41):
   - every reply R8 takes, to a task that is `done`, `failed` or `waiting`, whatever question it answers
@@ -177,8 +176,8 @@ M3's decisions:
   The word is "stint", not "round": a round is software-change's review round, a review and its fix (Christian, Nov
   13 2026).
 - **D33** The newest job's result, which the router sees whole (D14), comes with its template's `router_fields` first,
-  in the template's order and only those the result holds, then its other fields in their order (Christian, Nov 20 2026,
-  GAM-315). Why: `jsonb` keeps no key order, and with `questions` behind a long `summary` the router overlooked them in
+  in the template's order and only those the result holds, then its other fields in their order (Christian, Nov 20
+  2026). Why: `jsonb` keeps no key order, and with `questions` behind a long `summary` the router overlooked them in
   15 of 16 replays on Claude Code 2.1.316 and 2.1.329, and in none of 16 with `questions` first. Only the order changes,
   never a value: a result that isn't an object, and one of a template without `router_fields` or that the playbook
   doesn't hold, stays as it is, and the older jobs keep only their `router_fields` (D14). R31's cutting steps keep the
@@ -327,8 +326,7 @@ M3's decisions:
   couldn't be published: its stored spec no longer validates: `<the errors>`." ("The job <8 hex digits> …" for a job
   without a template), a `question` message that names no job, which a reply hands to the router (R8). A task in
   another state isn't asked: an ended one needs no question, and a waiting one keeps the question it waits on. The
-  other jobs are published as R21 has it, and the start (R1) and the sweep (R19) go on (Christian, Nov 15 2026,
-  GAM-282).
+  other jobs are published as R21 has it, and the start (R1) and the sweep (R19) go on (Christian, Nov 15 2026).
 - **R22** Status events: a `JobStatus` for each change of a job's state (or attempt, R29), a `TaskStatus` for each
   change of a task's state, phase or question (and R12's repeat of `cancelled`), under `task.<task id>.status`
   (contracts R4), transient and without a confirm (contracts R7), after the commit. Each takes its `seq` from the
@@ -343,8 +341,9 @@ M3's decisions:
   which holds the whole `.env.docker` ([k8s](k8s.md) R9), mounted read-only at
   `/opt/factory/env/.env.docker`, which `FACTORY_ENV_FILE` names; the orchestrator reads only
   `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_API_KEY` from it (R40), and none of `.env.docker`'s other variables is in
-  its environment; `FACTORY_LINEAR_KEYS=GAM`. `DATABASE_URL` carries Postgres's password ([store](store.md) R23). k8s
-  restarts it when it exits.
+  its environment; `FACTORY_LINEAR_KEYS` from the values' `orchestrator.linearKeys`, left out when empty
+  ([k8s](k8s.md) D35). `DATABASE_URL` carries Postgres's password ([store](store.md) R23). k8s restarts it when it
+  exits.
 
 ### M3: the router
 
@@ -525,7 +524,7 @@ M3's decisions:
   writes `/tmp/ready`, an empty file, which k8s's readiness probe looks for ([k8s](k8s.md) D29). A start that fails
   writes none. Not after the decisions due: they catch their own errors and can take minutes in router calls, which
   would eat into a deploy's rollout wait ([k8s](k8s.md) R11). The orchestrator never removes the file or writes it
-  again, so a crash later on isn't caught (Christian, Nov 15 2026, GAM-281).
+  again, so a crash later on isn't caught (Christian, Nov 15 2026).
 
 ## Not in scope
 
@@ -605,9 +604,9 @@ M3's, on the image, with the test playbooks on Haiku ([playbooks](playbooks.md) 
 - **I11** (O1, O2, O3) `test-flow` to `done`: `count`, the router asks for the approval of its count, `srt approve`,
   `confirm`, `complete`. Each decision recorded (action, reason, verdict `ok`, cost, duration); each job's template and
   the task's phase in the status stream; nothing under the orchestrator's `~/.claude/projects/`.
-- **I12** GAM-214's second acceptance line: `test-guards` with the message "start forbidden": the router's start of a
+- **I12** M3's second acceptance line: `test-guards` with the message "start forbidden": the router's start of a
   template the playbook doesn't allow is refused, then the second call's too, and the task waits with both verdicts.
-- **I13** The MR guard: `test-guards` with "start mr with the title Fix GAM-1 in the test": `mr`'s result breaks the
+- **I13** The MR guard: `test-guards` with "start mr with the title Fix `<KEY>-1` in the test": `mr`'s result breaks the
   guard, a `complete` is refused twice, and the task waits; the router's input shows the violation.
 - **I14** Approvals: an `srt approve` while `count` runs gets 409; the router's question names the `count` job (R34's
   last line), and `confirm` starts only after an approval of that job.
@@ -615,8 +614,8 @@ M3's, on the image, with the test playbooks on Haiku ([playbooks](playbooks.md) 
   heartbeats the job is lost, attempt 2 starts in a new session and finishes, and the task goes on.
 - **I16** A cancel: a `job`-playbook task with M2's 40 × `sleep 15` template, cancelled while it runs; its worker stops
   within seconds, the job `failed` with `cancelled`, its session uploaded, the task `cancelled`. I16b: a task cancelled
-  while its job waits in the queue (every slot the starter has, 4 on x500 by [k8s](k8s.md) D17, taken by other sleep
-  jobs): when the job starts, the repeated status stops it within seconds.
+  while its job waits in the queue (every slot the starter has, `starter.maxContainers` by [k8s](k8s.md) D35, taken by
+  other sleep jobs): when the job starts, the repeated status stops it within seconds.
 - **I17** A crash in a decision: the orchestrator's process, `tini`'s child, killed with SIGKILL inside its pod during
   the router's call after `count`, with
   `kubectl exec orchestrator-0 -- pkill -KILL -P 1 -f shibui_runtime.factory.orchestrator`; `tini` exits with it, and
@@ -629,7 +628,7 @@ M3's, on the image, with the test playbooks on Haiku ([playbooks](playbooks.md) 
 - **I20** The small playbooks: `srt submit runtime '<a question>'` answers on Sonnet 5.5 and the task is `done`; `srt
   reply` resumes it; `srt submit --template` with M1's I1 job runs it through `job` to `done`.
 
-GAM-214's first acceptance line is [playbooks](playbooks.md) I2.
+M3's first acceptance line is [playbooks](playbooks.md) I2.
 
 D30's, by hand on the host:
 
@@ -640,8 +639,8 @@ D30's, by hand on the host:
 ## Stops
 
 - A contract change beyond an added optional field, and beyond [contracts](contracts.md) D7, D9 and D15.
-- Orchestrator code that names a playbook, a template or a result field (DESIGN.md principle 7; GAM-214's third
+- Orchestrator code that names a playbook, a template or a result field (DESIGN.md principle 7; M3's third
   acceptance line).
 - A guard the router's decision can get around, or a job that could widen what a later job may do (DESIGN.md
   "Security").
-- An AWS change, or a change to shibuihq's `WORKSPACE.md` (Christian's, GAM-202).
+- An AWS change, or a change to the host's workspace file (Christian's).
