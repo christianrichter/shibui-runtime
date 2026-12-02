@@ -43,8 +43,6 @@ and "A software-change task".
 - A GitHub or GitLab token for the jobs: [docs/RUNTIME.md](docs/RUNTIME.md), "Environment variables".
 - Claude Code's credential, exactly one of `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`; which one suits automated
   use: [docs/RUNTIME.md](docs/RUNTIME.md), "Environment variables".
-- A Linear app: the chart always runs the Linear adapter, and its Linear settings are required; your team's key or keys
-  go into the values' `orchestrator.linearKeys` ([docs/RUNTIME.md](docs/RUNTIME.md), "The Linear adapter's setup").
 
 ### 1. The image
 
@@ -59,8 +57,8 @@ Push it to a registry your cluster pulls from. Its repository and its tag go int
 
 ### 2. The env files, the namespace and the Secrets
 
-The env files, the namespace and the four Secrets the chart reads, made from those files:
-[docs/RUNTIME.md](docs/RUNTIME.md), "Environment variables", "The Linear adapter's setup" and "The Secrets".
+The env files, the namespace and the three Secrets the chart reads, plus a fourth with Linear (step 5), made from those
+files: [docs/RUNTIME.md](docs/RUNTIME.md), "Environment variables" and "The Secrets".
 
 ### 3. The values and the install
 
@@ -93,6 +91,12 @@ srt tui
 ```
 
 Every command, and what the TUI takes: [docs/OVERVIEW.md](docs/OVERVIEW.md), "What you type".
+
+### 5. Optional: Linear
+
+To delegate Linear issues to the factory, set `linear.enabled: true` in your values, make the Secret
+`factory-env-linear` from `.env.linear`, and install again. The Linear app, its webhook, the hooks Ingress and your
+team's keys: [docs/RUNTIME.md](docs/RUNTIME.md), "The Linear adapter's setup" and "The Secrets".
 
 ## Limits
 

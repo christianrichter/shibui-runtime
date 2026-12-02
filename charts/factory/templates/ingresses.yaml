@@ -2,8 +2,12 @@
 # /hooks/linear to the Linear adapter (on the internet, for example through the Tailscale operator's Funnel), and the
 # API, where srt and the TUI send its token (api R24). No Service is a NodePort or a LoadBalancer, and there is no other
 # Ingress.
+{{- /* hooks needs linear.enabled: without the adapter, an enabled hooks fails the render, naming both (k8s D36) */}}
 {{- with .Values.ingress.hooks }}
 {{- if .enabled }}
+{{- if not $.Values.linear.enabled }}
+{{- fail "ingress.hooks.enabled needs linear.enabled: the Ingress factory-hooks routes /hooks/linear to the Linear adapter, which the chart renders only with linear.enabled" }}
+{{- end }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: Ingress

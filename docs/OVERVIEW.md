@@ -33,7 +33,8 @@ yours, but for one exception, a workspace's playbook that leaves the merge to it
 - **API:** what `srt`, the TUI and the Linear adapter talk to. **Orchestrator:** takes the results and your messages,
   asks the router, applies the decision. **Starter:** starts one worker container per waiting job. **Worker:** runs one
   job and exits.
-- **Linear adapter** (`linear`): the one part that talks to Linear. It answers Linear's webhook, which Tailscale Funnel
+- **Linear adapter** (`linear`): optional, on with the chart's `linear.enabled` ([specs/k8s.md](specs/k8s.md) D36);
+  the one part that talks to Linear. It answers Linear's webhook, which Tailscale Funnel
   publishes, turns an issue delegated to the factory into a `software-change` task, passes your replies, approvals and
   stop to the API, and posts what the task does back to the issue ("From Linear", below).
 - **Postgres** is the record. **S3** holds each job's transcript (`sessions/`) and artifacts (`artifacts/<task>/<job>/`:

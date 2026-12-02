@@ -584,8 +584,10 @@ def test_each_pod_gets_r10s_secrets_and_no_other(rendered: list[dict[str, Any]])
 
 def test_without_node_selectors_no_pod_names_a_node(tmp_path: Path) -> None:
     """k8s A7: D13: rendered without `postgres.nodeSelector` and `rabbitmq.nodeSelector`, the chart sets no
-    nodeSelector on any pod."""
-    for name, pod in pods(helm_template(write_values(tmp_path, MINIMAL))).items():
+    nodeSelector on any pod; `linear.enabled` on, so the adapter's pod is among them (D36)."""
+    found = pods(helm_template(write_values(tmp_path, MINIMAL | LINEAR_ON)))
+    assert set(found) == {*WORKLOADS, WORKER}
+    for name, pod in found.items():
         assert 'nodeSelector' not in pod['spec'], name
 
 
@@ -593,6 +595,9 @@ def test_without_node_selectors_no_pod_names_a_node(tmp_path: Path) -> None:
 
 WORKSPACE_VALUES = yaml.safe_load(CHART_VALUES.read_text())['workspace']
 MINIMAL = {'image': {'repository': RUNTIME_IMAGE, 'tag': 'unset'}, 'workspace': {'repos': {'alpha': {'url': 'u'}}}}
+LINEAR_ON = {'linear': {'enabled': True}}  # D36
+# The Linear adapter's objects, which the chart renders only with `linear.enabled` (D36)
+ADAPTER = {('StatefulSet', 'linear'), ('Service', 'linear'), ('Service', 'linear-pods'), ('Ingress', 'factory-hooks')}
 
 
 def write_values(tmp_path: Path, values: Mapping[str, Any]) -> Path:
@@ -725,8 +730,8 @@ def ingress(name: str, **fields: str) -> dict[str, Any]:
         (MINIMAL | {'workspace': {'repos': {}}}, 'workspace.repos is required'),
         (without('image.repository'), 'image.repository is required'),
         (without('image.tag'), 'image.tag is required'),
-        (ingress('hooks', host='factory-hooks'), 'ingress.hooks.className is required'),
-        (ingress('hooks', className='tailscale'), 'ingress.hooks.host is required'),
+        (ingress('hooks', host='factory-hooks') | LINEAR_ON, 'ingress.hooks.className is required'),
+        (ingress('hooks', className='tailscale') | LINEAR_ON, 'ingress.hooks.host is required'),
         (ingress('api', host='factory-api'), 'ingress.api.className is required'),
         (ingress('api', className='tailscale'), 'ingress.api.host is required'),
     ],
@@ -739,6 +744,32 @@ def test_a_missing_value_fails_the_render_naming_it(tmp_path: Path, values: dict
     assert named in done.stderr, done.stderr
 
 
+def test_without_linear_the_chart_renders_no_adapter(rendered: list[dict[str, Any]], tmp_path: Path) -> None:
+    """k8s A9: D36: the test values without `linear` (the default) and with `ingress.hooks` off render none of the
+    adapter's objects, and `factory-env-linear` nowhere; every other object as the test values render it."""
+    values = yaml.safe_load(CHART_VALUES.read_text())
+    del values['linear']
+    values['ingress']['hooks']['enabled'] = False
+    done = helm('template', 'factory', str(CHART), '-n', 'factory', '-f', str(write_values(tmp_path, values)))
+    assert done.returncode == 0, done.stderr
+    assert 'factory-env-linear' not in done.stdout
+    found = {(item['kind'], item['metadata']['name']): item for item in yaml.safe_load_all(done.stdout) if item}
+    assert not {name for _, name in found} & {'linear', 'linear-pods', 'factory-hooks'}
+    on = {(item['kind'], item['metadata']['name']): item for item in rendered}
+    assert set(found) == set(on) - ADAPTER
+    for key, item in found.items():
+        assert item == on[key], key
+
+
+def test_the_hooks_ingress_without_linear_fails_the_render(tmp_path: Path) -> None:
+    """k8s A9: D36: an enabled `ingress.hooks` without `linear.enabled` fails the render, naming both."""
+    values = ingress('hooks', className='tailscale', host='factory-hooks')
+    done = helm('template', 'factory', str(CHART), '-n', 'factory', '-f', str(write_values(tmp_path, values)))
+    assert done.returncode != 0
+    assert 'linear.enabled' in done.stderr, done.stderr
+    assert 'ingress.hooks.enabled' in done.stderr, done.stderr
+
+
 def test_helm_lint_passes_with_the_test_values() -> None:
     """k8s A9: D35."""
     done = helm('lint', str(CHART), '-f', str(CHART_VALUES))
@@ -747,10 +778,11 @@ def test_helm_lint_passes_with_the_test_values() -> None:
 
 def test_the_example_values_render() -> None:
     """k8s A9: D35: examples/values.yaml renders; without `orchestrator.linearKeys` FACTORY_LINEAR_KEYS is left out, and
-    without the Ingresses enabled there is none."""
+    without the Ingresses enabled there is none; D36."""
     rendered = helm_template(EXAMPLE_VALUES)
     assert 'FACTORY_LINEAR_KEYS' not in k8s_env(only_container(workloads(rendered)['orchestrator']['spec']['template']))
     assert not by_kind(rendered, 'Ingress')
+    assert not {(item['kind'], item['metadata']['name']) for item in rendered} & ADAPTER
 
 
 def test_without_helm_the_charts_tests_fail_naming_it(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

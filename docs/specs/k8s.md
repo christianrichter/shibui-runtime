@@ -179,10 +179,11 @@ Christian's, Nov 30 2026:
     `AWS_REGION` of `api` and of the workers, default `eu-central-1`), the Secrets' names (`secrets`, their keys fixed,
     R10), the Ingresses (`ingress.hooks`, `ingress.api`, R7), `postgres`'s and `rabbitmq`'s `nodeSelector` (D13), each
     workload's and the workers' `resources` (R6's by default), `orchestrator.linearKeys` (its `FACTORY_LINEAR_KEYS`,
-    left out when empty, and the orchestrator then has no keys, [orchestrator](orchestrator.md) D34) and
-    `starter.maxContainers` (`FACTORY_STARTER_MAX_CONTAINERS`, default 4). What R2 to R6 fix besides is no value. The
-    render fails with a message naming the value without `workspace.repos` (or with it empty), `image.repository` or
-    `image.tag`, and for an enabled Ingress without its `className` or `host`.
+    left out when empty, and the orchestrator then has no keys, [orchestrator](orchestrator.md) D34),
+    `starter.maxContainers` (`FACTORY_STARTER_MAX_CONTAINERS`, default 4) and `linear.enabled` (the Linear adapter, off
+    by default, D36). What R2 to R6 fix besides is no value. The render fails with a message naming the value without
+    `workspace.repos` (or with it empty), `image.repository` or `image.tag`, for an enabled Ingress without its
+    `className` or `host`, and for an enabled `ingress.hooks` without `linear.enabled`, naming both (D36).
   - The workspace's three files are YAML values: `workspace.repos` is rendered into `repos.toml` as its `repos` table
     (Helm's `toToml`, which orders the repos by name), `workspace.mcpServers` into `mcp-servers.json` as its
     `mcpServers` object, `{}` when absent, and `workspace.rules` into `workspace.md`, empty when absent (the worker
@@ -210,6 +211,17 @@ Christian's, Nov 30 2026:
     uninstall` would delete the namespace with Postgres's and RabbitMQ's volumes. A release goes into the namespace
     given to the install, which its objects and the starter's RoleBinding's subject name; the deployment makes the
     namespace and sets its `default` ServiceAccount before the first install (R9), so D8 holds.
+
+Christian's, Dec 2 2026:
+
+- **D36** The Linear adapter is opt-in, as the Ingresses and `orchestrator.linearKeys` are: the value `linear.enabled`,
+  `false` by default. With it on, the chart renders the StatefulSet `linear`, its Services `linear` and `linear-pods`
+  and, with `ingress.hooks`, the Ingress `factory-hooks`, as before the value existed. With it off, it renders none of
+  them and nothing that uses `secrets.envLinear`, so the deployment needs three Secrets, not four (R9). The hooks Ingress
+  belongs to the adapter: an enabled `ingress.hooks` with `linear.enabled` off fails the render, with a message naming
+  both, and `ingress.hooks` stays where it is in the values. `orchestrator.linearKeys` doesn't depend on it. Why: a
+  deployment that starts its tasks only from `srt`, the TUI or the API needs no Linear app, and its first install
+  doesn't fail when an adapter without Linear's settings starts.
 
 ## Requirements
 
@@ -242,15 +254,17 @@ Christian's, Nov 30 2026:
   | `postgres` | StatefulSet, a 5 Gi claim at `/var/lib/postgresql/data`, placed by its `nodeSelector` | 5432 | `pg_isready -U factory -d factory` succeeds, every 5 s, 5 s timeout, 12 failures |
   | `api` | Deployment, `RollingUpdate` (D28) | 8000 | port 8000 listens |
   | `orchestrator` | StatefulSet, `Parallel` (D23) | none | `/tmp/ready` exists (D29) |
-  | `linear` | StatefulSet, `Parallel` (D23) | 8010 | port 8010 listens |
+  | `linear`, only with `linear.enabled` (D36) | StatefulSet, `Parallel` (D23) | 8010 | port 8010 listens |
   | `starter` | StatefulSet, `Parallel` (D23) | none | `/tmp/ready` exists (D29) |
 
-  Each StatefulSet also has a headless Service, `<name>-pods`, as the one it is governed by. Each workload has one
+  Each StatefulSet also has a headless Service, `<name>-pods`, as the one it is governed by. `linear` and its Services
+  `linear` and `linear-pods` exist only with `linear.enabled` (D36). Each workload has one
   container, of its name, and no container has `args`; `rabbitmq` and `postgres` run their image's own command, as
   StatefulSets with the default pod management policy, and their claims are `ReadWriteOnce`. A Service's `targetPort`
   equals its `port`, each port is named when there are more, and each Service selects its workload's name label. No pod
   sets `hostname`, `subdomain`, `hostNetwork` or `hostPort`. The chart mounts `factory-conf`'s `repos.toml` into `api`,
-  `orchestrator` and `linear` (D34), beside it into `orchestrator` its `.env.docker` (R10), and the playbooks
+  `orchestrator` and, with `linear.enabled`, `linear` (D34, D36), beside it into `orchestrator` its `.env.docker`
+  (R10), and the playbooks
   `workspace.playbooks` names into `api` and `orchestrator` (D35), and nothing else into these three; no pod mounts a
   directory at `/opt/factory/conf/` or `/opt/factory/conf/playbooks/` (D34). The checks are readiness probes; nothing
   has a liveness or startup probe. A worker's pod reaches every pod and Service (D1, R17). k8s adds the `KUBERNETES_*`
@@ -324,16 +338,17 @@ Christian's, Nov 30 2026:
 
   The chart renders each Ingress only when its value enables it, `ingress.hooks` or `ingress.api` (both off by
   default), in these shapes, with the value's class (`className`), annotations and host (`tls.hosts`) in place of the
-  constants above; an enabled one without its class or its host fails the render, naming the value.
+  constants above; an enabled one without its class or its host fails the render, naming the value. `factory-hooks`
+  renders only with `linear.enabled` too: an enabled `ingress.hooks` without it fails the render, naming both (D36).
 - **R8** No Service of the factory is a NodePort or a LoadBalancer, and the factory has no other Ingress: it answers
   nothing on the LAN, and on the tailnet only through R7.
 
 ### The Secrets
 
-- **R9** The four Secrets the chart's pods read (R10) live in the release's namespace, under the names the chart's
-  `secrets` values give (D35), by default `factory-env`, `factory-env-docker`, `factory-env-docker-file` and
-  `factory-env-linear`. The deployment makes them, with `docs/RUNTIME.md`'s commands ("The Secrets") or a secret
-  manager; neither the chart nor this repo holds one:
+- **R9** The three Secrets the chart's pods read (R10), plus `factory-env-linear` with `linear.enabled` (D36), live in
+  the release's namespace, under the names the chart's `secrets` values give (D35), by default `factory-env`,
+  `factory-env-docker`, `factory-env-docker-file` and `factory-env-linear`. The deployment makes them, with
+  `docs/RUNTIME.md`'s commands ("The Secrets") or a secret manager; neither the chart nor this repo holds one:
   - `factory-env` holds exactly `FACTORY_RABBITMQ_PASSWORD`, `FACTORY_POSTGRES_PASSWORD` ([store](store.md) R23) and
     `FACTORY_API_TOKEN` ([api](api.md) R24), the three variables of `docker/.env`;
   - `factory-env-docker` holds a key per variable of the deployment's `.env.docker`, for the workers' `envFrom`, three
@@ -341,7 +356,8 @@ Christian's, Nov 30 2026:
     `factory-env`'s three;
   - `factory-env-docker-file` holds the same content as one file under the key `.env.docker`, for the orchestrator's
     mount ([orchestrator](orchestrator.md) R40 reads a file);
-  - `factory-env-linear` holds a key per variable of `.env.linear` ([linear](linear.md) R46).
+  - `factory-env-linear`, only with `linear.enabled`, holds a key per variable of `.env.linear` ([linear](linear.md)
+    R46).
 
   A line can mean one thing as written, which is what `kubectl create secret --from-env-file` reads, and another to
   `envfile.parse_env`, which reads the orchestrator's mounted `.env.docker` ([orchestrator](orchestrator.md) R40) and
@@ -362,7 +378,8 @@ Christian's, Nov 30 2026:
   describe secret` shows only the keys and their sizes, and is the check to use.
 
   A pod reads a Secret only when it is recreated, so after a change the deployment restarts what reads the Secrets:
-  `deployment/api statefulset/orchestrator statefulset/linear statefulset/starter`. The workers need no restart: the
+  `deployment/api statefulset/orchestrator statefulset/starter`, and `statefulset/linear` with `linear.enabled`. The
+  workers need no restart: the
   next ones take the Secret, and running ones keep theirs. `rabbitmq` and `postgres` are left out of that restart,
   which would cost the broker and the database for a moment. A new `FACTORY_RABBITMQ_PASSWORD` or
   `FACTORY_POSTGRES_PASSWORD` takes effect in the broker or the database only on an empty volume
@@ -381,12 +398,13 @@ Christian's, Nov 30 2026:
   | `postgres` | `factory-env`: `FACTORY_POSTGRES_PASSWORD` |
   | `api` | `factory-env`: all three; `factory-env-docker`: `FACTORY_S3_BUCKET`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` ([inputs](inputs.md) R2) |
   | `orchestrator` | `factory-env`: the broker's and Postgres's passwords; `factory-env-docker-file`, mounted read-only by `subPath` at its `FACTORY_ENV_FILE` |
-  | `linear` | `factory-env`: Postgres's password and the API's token; `factory-env-linear` |
+  | `linear`, with `linear.enabled` (D36) | `factory-env`: Postgres's password and the API's token; `factory-env-linear` |
   | `starter` | `factory-env`: the broker's password |
   | a worker | `factory-env-docker` only |
 
   A pod takes `factory-env`'s variables by key (`secretKeyRef`), only those named; a worker takes all of
-  `factory-env-docker` (`envFrom`), `api` only its three keys by key, and `linear` all of `factory-env-linear`. A URL that holds a password is built in
+  `factory-env-docker` (`envFrom`), `api` only its three keys by key, and `linear`, with `linear.enabled`, all of
+  `factory-env-linear`. A URL that holds a password is built in
   the pod's environment from the Secret's variable (`amqp://admin:$(FACTORY_RABBITMQ_PASSWORD)@rabbitmq/`), so no
   Secret holds a URL. k8s expands `$(X)` only from a
   variable defined earlier in the same container (in its `env` above, or by its `envFrom`), and leaves any other
@@ -478,7 +496,8 @@ Christian's, Nov 30 2026:
 Offline, in CI and in a factory job alike. `tests/test_factory_k8s.py` reads what `helm template -n factory` renders of
 the chart `charts/factory/` (D35) with `tests/fixtures/factory/chart-values.yaml`, which holds the fixture workspace
 `tests/fixtures/factory/conf/` as values (its repos, catalog and rules, and `playbooks: [sample]`) and a deployment's
-settings (a node for `postgres` and `rabbitmq`, the orchestrator's Linear keys, both Ingresses as R7 has them), and
+settings (a node for `postgres` and `rabbitmq`, the orchestrator's Linear keys, `linear.enabled: true` (D36), both
+Ingresses as R7 has them), and
 what it renders with other values, and checks the rendered objects alone, copying no value that a requirement or
 decision doesn't name. Without `helm` on `PATH` the chart's tests fail, naming it.
 
@@ -496,7 +515,9 @@ decision doesn't name. Without `helm` on `PATH` the chart's tests fail, naming i
   values; the defaults without `mcpServers`, `rules` and `playbooks`; the set of the objects (kind and name), each
   workload's selector, `serviceName` and claim templates, and the starter's Role and RoleBinding equal the values the
   test writes out, a deployment's running objects'; `factory-conf`'s mounts and the checksum annotations; the required
-  values; `helm lint`; `examples/values.yaml`'s render; offline.
+  values; D36: the render with `linear.enabled` off (none of the adapter's objects, no `factory-env-linear`, every other
+  object as with it on) and the failure of an enabled `ingress.hooks` without it; `helm lint`; `examples/values.yaml`'s
+  render; offline.
 
 Integration runs on a deployment, by its operator and a session:
 
