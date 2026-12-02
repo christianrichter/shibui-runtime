@@ -52,12 +52,15 @@ READY_ON_PORT = ('api', 'linear')  # D24
 READY_ON_FILE = {'orchestrator': orchestrator_main.READY_FILE, 'starter': starter_main.READY_FILE}  # D29
 CLAIM = {'accessModes': ['ReadWriteOnce'], 'resources': {'requests': {'storage': '5Gi'}}}  # D13
 DATA_NODE = {'kubernetes.io/hostname': 'node-a'}
-# worker R24, k8s R4
+# worker R24, k8s R4, in this order; the commit identity from the test values' `git` (worker D40)
 WORKER_ENV = {
     'AMQP_URL': 'amqp://factory-worker:factory-worker@rabbitmq/',
     'FACTORY_POOL': 'default',
     'AWS_REGION': 'eu-central-1',
+    'FACTORY_GIT_NAME': 'Factory Bot',
+    'FACTORY_GIT_EMAIL': 'bot@example.com',
 }
+GIT_IDENTITY = ('FACTORY_GIT_NAME', 'FACTORY_GIT_EMAIL')  # only the workers' (worker D40)
 # D34, D35: where the code reads the workspace's files with FACTORY_CONF_DIR unset, and factory-conf's keys
 CONF = repos.DEFAULT_CONF_DIR.as_posix()
 CONF_KEYS = ('repos.toml', 'mcp-servers.json', 'workspace.md')
@@ -401,7 +404,7 @@ def test_every_reference_names_a_variable_above_it(rendered: list[dict[str, Any]
 
 
 def test_the_worker_job_template(rendered: list[dict[str, Any]], tmp_path: Path) -> None:
-    """k8s A3: R4; worker R24, R25, D25; starter R12's check of the template."""
+    """k8s A3: R4; worker R24, R25, D25, D40; starter R12's check of the template."""
     configmap = by_kind(rendered, 'ConfigMap')['factory-worker-job']
     assert list(configmap['data']) == ['worker-job.yaml']
     text = template_text(rendered)
@@ -427,7 +430,10 @@ def test_the_worker_job_template(rendered: list[dict[str, Any]], tmp_path: Path)
     assert 'image' not in container  # the starter's own (starter R13, D10)
     assert container['command'] == [*TINI, 'python3', '-m', 'shibui_runtime.factory.worker']
     assert container['envFrom'] == [{'secretRef': {'name': 'factory-env-docker'}}]
-    assert k8s_env(container) == WORKER_ENV
+    assert list(k8s_env(container).items()) == list(WORKER_ENV.items())
+    for name, pod in pods(rendered).items():
+        if name != WORKER:
+            assert not set(GIT_IDENTITY) & set(k8s_env(only_container(pod))), name
     assert 'DATABASE_URL' not in text
     assert 'secretKeyRef' not in text
     assert 'factory-env-linear' not in text
@@ -777,10 +783,13 @@ def test_helm_lint_passes_with_the_test_values() -> None:
 
 
 def test_the_example_values_render() -> None:
-    """k8s A9: D35: examples/values.yaml renders; without `orchestrator.linearKeys` FACTORY_LINEAR_KEYS is left out, and
-    without the Ingresses enabled there is none; D36."""
+    """k8s A9: D35: examples/values.yaml renders; without `orchestrator.linearKeys` FACTORY_LINEAR_KEYS is left out,
+    without `git` neither of worker D40's variables is anywhere, and without the Ingresses enabled there is none;
+    D36."""
     rendered = helm_template(EXAMPLE_VALUES)
     assert 'FACTORY_LINEAR_KEYS' not in k8s_env(only_container(workloads(rendered)['orchestrator']['spec']['template']))
+    for variable in GIT_IDENTITY:
+        assert variable not in yaml.safe_dump_all(rendered), variable
     assert not by_kind(rendered, 'Ingress')
     assert not {(item['kind'], item['metadata']['name']) for item in rendered} & ADAPTER
 

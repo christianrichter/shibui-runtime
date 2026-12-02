@@ -176,8 +176,10 @@ Christian's, Nov 30 2026:
   installed from their own charts.
   - The values, each commented in `charts/factory/values.yaml`, and `examples/values.yaml` a deployment's example:
     the image (`image.repository`, `image.tag`, both required), the workspace (`workspace`), `awsRegion` (the
-    `AWS_REGION` of `api` and of the workers, default `eu-central-1`), the Secrets' names (`secrets`, their keys fixed,
-    R10), the Ingresses (`ingress.hooks`, `ingress.api`, R7), `postgres`'s and `rabbitmq`'s `nodeSelector` (D13), each
+    `AWS_REGION` of `api` and of the workers, default `eu-central-1`), `git.name` and `git.email` (the workers'
+    `FACTORY_GIT_NAME` and `FACTORY_GIT_EMAIL`, left out when empty, the worker's defaults then applying,
+    [worker](worker.md) D40), the Secrets' names (`secrets`, their keys fixed, R10), the Ingresses (`ingress.hooks`,
+    `ingress.api`, R7), `postgres`'s and `rabbitmq`'s `nodeSelector` (D13), each
     workload's and the workers' `resources` (R6's by default), `orchestrator.linearKeys` (its `FACTORY_LINEAR_KEYS`,
     left out when empty, and the orchestrator then has no keys, [orchestrator](orchestrator.md) D34),
     `starter.maxContainers` (`FACTORY_STARTER_MAX_CONTAINERS`, default 4) and `linear.enabled` (the Linear adapter, off
@@ -277,21 +279,24 @@ Christian's, Dec 2 2026:
   starter is down ([starter](starter.md) D8). The workers take a new image with the starter's own, at a deploy (D10).
 
 - **R4** The worker's Job template, `charts/factory/templates/_worker-job.tpl`, rendered from the values `awsRegion`,
-  `worker.resources` and `secrets.envDocker`, whose defaults are the region, the resources and the Secret's name below
-  (D35), in the ConfigMap `factory-worker-job` mounted read-only into the starter's pod as the directory
-  `/opt/factory/k8s/`, with `FACTORY_K8S_JOB_TEMPLATE=/opt/factory/k8s/worker-job.yaml`, and never applied as an object
-  itself: a Job with `backoffLimit: 0` and `restartPolicy: Never` ([worker](worker.md) R22: k8s never retries it);
+  `worker.resources` and `secrets.envDocker`, whose defaults are the region, the resources and the Secret's name below,
+  and `git.name` and `git.email`, empty by default (D35), in the ConfigMap `factory-worker-job` mounted read-only into
+  the starter's pod as the directory `/opt/factory/k8s/`, with
+  `FACTORY_K8S_JOB_TEMPLATE=/opt/factory/k8s/worker-job.yaml`, and never applied as an object itself: a Job with
+  `backoffLimit: 0` and `restartPolicy: Never` ([worker](worker.md) R22: k8s never retries it);
   `ttlSecondsAfterFinished: 3600`, so that k8s deletes a finished Job, with its pod and its log, an hour after it ended
   ([starter](starter.md) D5); R2's pod settings, `automountServiceAccountToken: false` among them (the starter refuses a
   template without it, [starter](starter.md) R12); no image (the starter sets it, D10); the command `tini -- python3 -m
   shibui_runtime.factory.worker`; `envFrom` the Secret `factory-env-docker` and nothing else of R9's, plus
   [worker](worker.md) R24's `AMQP_URL=amqp://factory-worker:factory-worker@rabbitmq/`, `FACTORY_POOL=default` and
-  `AWS_REGION=eu-central-1`; no `DATABASE_URL`; `factory-conf`'s three files, `repos.toml`, `mcp-servers.json` and
-  `workspace.md`, each mounted read-only by `subPath` at `/opt/factory/conf/<key>` from one `configMap` volume of
-  `factory-conf`, and no other volume (D34); the capability `NET_RAW` dropped ([worker](worker.md) D25: pods on a node
-  share a bridge too); D7's memory and R6's CPU, and no `ephemeral-storage` (R6); a topology spread over the nodes
-  (`maxSkew: 1`, `whenUnsatisfiable: ScheduleAnyway`); R1's labels, `app.kubernetes.io/name: factory-worker` and
-  `app.kubernetes.io/part-of: factory`, on the Job and its pod.
+  `AWS_REGION=eu-central-1`, then `FACTORY_GIT_NAME` from `git.name` and `FACTORY_GIT_EMAIL` from `git.email`, each only
+  when its value is set ([worker](worker.md) D40), an `env` entry that wins over the same variable in
+  `factory-env-docker` (Kubernetes takes `env` over `envFrom`); no `DATABASE_URL`; `factory-conf`'s three files,
+  `repos.toml`, `mcp-servers.json` and `workspace.md`, each mounted read-only by `subPath` at `/opt/factory/conf/<key>`
+  from one `configMap` volume of `factory-conf`, and no other volume (D34); the capability `NET_RAW` dropped
+  ([worker](worker.md) D25: pods on a node share a bridge too); D7's memory and R6's CPU, and no `ephemeral-storage`
+  (R6); a topology spread over the nodes (`maxSkew: 1`, `whenUnsatisfiable: ScheduleAnyway`); R1's labels,
+  `app.kubernetes.io/name: factory-worker` and `app.kubernetes.io/part-of: factory`, on the Job and its pod.
 - **R5** Every container of the runtime image runs `registry.matheplus.ninja/stock2market/runtime:<commit hash>` (D9),
   with `imagePullPolicy: IfNotPresent`: the chart runs `<image.repository>:<image.tag>`, both required values (D35);
   x500's values file gives the repository, and `shibui-factory`'s make passes the tag (`--set image.tag=<tag>`, D33).

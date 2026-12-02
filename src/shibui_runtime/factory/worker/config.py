@@ -43,6 +43,8 @@ class Config:
     heartbeat_s: int
     stop_grace_s: int
     worker_name: str
+    git_name: str  # the commit identity git's global config gets (R4, D40)
+    git_email: str
 
     @cached_property
     def redactor(self) -> Redactor:
@@ -78,6 +80,9 @@ class Config:
             heartbeat_s=_positive_int(env, 'FACTORY_HEARTBEAT_S', 60),
             stop_grace_s=_positive_int(env, 'FACTORY_STOP_GRACE_S', 30),
             worker_name=env.get('FACTORY_WORKER_NAME') or socket.gethostname(),
+            # R1, D40: the defaults' one home; unset or empty takes them
+            git_name=env.get('FACTORY_GIT_NAME') or 'Claude',
+            git_email=env.get('FACTORY_GIT_EMAIL') or 'claude@localhost',
         )
 
 

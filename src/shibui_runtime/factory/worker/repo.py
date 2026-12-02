@@ -1,7 +1,7 @@
-"""The job's repo: git's credential helpers (R4, D32), the clone at the job's ref without the repo's Claude Code
-configuration (R9, R35, D37, D38) and its `local_state/` (R9, D24), the context repos' clones (R33) and the workspace
-file with the workspace's rules (R10, R31, D35). The repo map, the conf directory, the clone paths and the forge are the
-factory's `repos.py`."""
+"""The job's repo: git's credential helpers and identity (R4, D32, D40), the clone at the job's ref without the repo's
+Claude Code configuration (R9, R35, D37, D38) and its `local_state/` (R9, D24), the context repos' clones (R33) and the
+workspace file with the workspace's rules (R10, R31, D35). The repo map, the conf directory, the clone paths and the
+forge are the factory's `repos.py`."""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ from shibui_runtime.factory.repos import CONF_DIR
 from shibui_runtime.factory.repos import WORK_ROOT
 from shibui_runtime.factory.repos import credential_helper
 from shibui_runtime.factory.repos import repo_dir
+from shibui_runtime.factory.worker.config import Config
 
 log = logging.getLogger(__name__)
 
@@ -62,27 +63,27 @@ def describe_failure(args: Sequence[str], result: CmdResult, redactor: Redactor)
     return f'`{" ".join(args)}` exited {result.returncode}: {output[-OUTPUT_TAIL:]}'
 
 
-# R4, D32: the global config's entries, in this order. The empty helper first: it clears every helper read before it,
-# and would clear the per-forge helpers too if it came after them. No key or value holds a token.
+# R4, D32: the global config's first entries, in this order, before the configuration's identity (D40). The empty
+# helper first: it clears every helper read before it, and would clear the per-forge helpers too if it came after them.
+# No key or value holds a token.
 GIT_SETTINGS = (
     ('credential.helper', ''),
     ('credential.https://github.com.helper', credential_helper('x-access-token', 'GITHUB_TOKEN')),
     ('credential.https://gitlab.com.helper', credential_helper('oauth2', 'GITLAB_TOKEN')),
     ('url.https://github.com/.insteadOf', 'git@github.com:'),
-    ('user.name', 'Claude'),
-    ('user.email', 'claude@shibui.finance'),
 )
 
 
-async def configure_git(run: Runner, redactor: Redactor) -> None:
-    """R4, D32: the credential helpers, the `git@github.com:` rewrite and the identity in the container's global git
-    config, never in a repo's .git/config; `--replace-all`, so a second run leaves one value of each. A failure's
-    output is redacted (R19)."""
-    for key, value in GIT_SETTINGS:
+async def configure_git(run: Runner, config: Config) -> None:
+    """R4, D32, D40: the credential helpers, the `git@github.com:` rewrite and the configuration's identity in the
+    container's global git config, never in a repo's .git/config; `--replace-all`, so a second run leaves one value of
+    each. A failure's output is redacted (R19)."""
+    identity = (('user.name', config.git_name), ('user.email', config.git_email))
+    for key, value in (*GIT_SETTINGS, *identity):
         args = ['git', 'config', '--global', '--replace-all', key, value]
         result = await run(args)
         if result.returncode != 0:
-            raise SetupError(describe_failure(args, result, redactor))
+            raise SetupError(describe_failure(args, result, config.redactor))
 
 
 def check_no_workspace_rules(path: Path, allowed: Path | None = None) -> None:

@@ -306,6 +306,16 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
     it (`signing_key_fingerprint`). No `add-apt-repository` and no `gpg --recv-keys`.
   - The image holds no gem and no gem cache: a job's `make init` installs its repo's gems into its clone, as D28's jobs
     install their Python dependencies.
+- **D40** The name and e-mail every job's commits are authored with are a deployment's settings, the chart's values
+  `git.name` and `git.email`, passed to the worker as `FACTORY_GIT_NAME` and `FACTORY_GIT_EMAIL`, which it writes as
+  R4's entries 5 and 6, in R4's order (Christian, Dec 2 2026). Why: R4 fixed one identity in the code, the same in
+  every deployment, whose e-mail named the first deployment's company's domain, and runtime is being open-sourced.
+  - The default is `Claude` and `claude@localhost`: it works without a setting and names no real domain. A deployment
+    sets its own, for example a bot account's address, so that its forge links the commits to that account.
+  - The default lives in the worker's configuration (`Config.from_env` in `worker/config.py`): an unset or empty
+    variable takes it, as `FACTORY_POOL` and `AWS_REGION` do. The chart's `git.name` and `git.email` are empty by
+    default, and the workers' Job template renders each variable only when its value is set ([k8s](k8s.md) R4, D35),
+    so with the default values it renders neither.
 
 ## Requirements
 
@@ -316,8 +326,9 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   `FACTORY_S3_BUCKET`, `AWS_REGION` (default `eu-central-1`), AWS credentials (variables, on k8s too: [k8s](k8s.md)
   D14), `GITHUB_TOKEN`, `GITLAB_TOKEN`, Claude Code's credential (exactly one of `CLAUDE_CODE_OAUTH_TOKEN` and
   `ANTHROPIC_API_KEY`, an empty value counting as unset), `FACTORY_HEARTBEAT_S` (default 60),
-  `FACTORY_STOP_GRACE_S` (default 30) and `FACTORY_WORKER_NAME` (default: the host name; on k8s the pod's name, which
-  the record keeps as the job's `worker`, [k8s](k8s.md) D11).
+  `FACTORY_STOP_GRACE_S` (default 30), `FACTORY_WORKER_NAME` (default: the host name; on k8s the pod's name, which
+  the record keeps as the job's `worker`, [k8s](k8s.md) D11), `FACTORY_GIT_NAME` (default `Claude`) and
+  `FACTORY_GIT_EMAIL` (default `claude@localhost`), an empty value of these two counting as unset (D40).
 - **R2** Before it takes a message, the worker checks that every required variable is set, and exactly one of
   `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_API_KEY` (both or neither fail the check, the message naming both and never
   a value), and that the S3 bucket answers (a `HeadBucket`, which proves the AWS credentials however they are
@@ -336,8 +347,8 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   3. `credential.https://gitlab.com.helper` =
      `!f() { echo username=oauth2; echo "password=$GITLAB_TOKEN"; }; f`;
   4. `url.https://github.com/.insteadOf` = `git@github.com:`;
-  5. `user.name` = `Claude`;
-  6. `user.email` = `claude@shibui.finance`.
+  5. `user.name` = R1's `FACTORY_GIT_NAME` (D40);
+  6. `user.email` = R1's `FACTORY_GIT_EMAIL` (D40).
 
   The global config holds no token. A failing command's output is redacted (R19), and the worker exits with 3 (R2).
 - **R5** The worker takes one message from `factory.jobs.<pool>`. An empty queue: it exits with 0.
@@ -542,7 +553,8 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   the runtime image with the entrypoint `python3 -m shibui_runtime.factory.worker` (D11) after `tini --`, and no
   volumes. Its environment is `.env.docker` (the Secret `factory-env-docker`, [k8s](k8s.md) R9) plus the R1
   variables `AMQP_URL=amqp://factory-worker:factory-worker@rabbitmq/`, `FACTORY_POOL=default` and
-  `AWS_REGION=eu-central-1`. It drops `NET_RAW` (D25).
+  `AWS_REGION=eu-central-1`, and `FACTORY_GIT_NAME` and `FACTORY_GIT_EMAIL` from the chart's `git.name` and
+  `git.email`, each only when set (D40, [k8s](k8s.md) D35). It drops `NET_RAW` (D25).
 - **R25** The worker never connects to Postgres: its environment has no `DATABASE_URL`.
 
 ### The S3 bucket and the workers' identity
