@@ -93,6 +93,11 @@ settings and this policy:
 
 ## The Linear adapter's setup
 
+The adapter is optional, and off by default: the chart renders the StatefulSet `linear` and its Services `linear` and
+`linear-pods`, and lets `ingress.hooks` render the Ingress `factory-hooks`, only with `linear.enabled: true` in the
+deployment's values ([specs/k8s.md](specs/k8s.md) D36). So set that first. Without it none of these four objects
+exists, and there is no Linear app and no Secret `factory-env-linear`.
+
 The service `linear` ([specs/linear.md](specs/linear.md)) is the only part of the factory with Linear's secrets. They
 are in `.env.linear` (R46), not committed, mode 600, and outside the image (`.dockerignore` is an allowlist); never in
 `.env.docker`, which every job gets:
@@ -182,7 +187,8 @@ workspace's catalog `mcp-servers.json`, at `/opt/factory/conf/mcp-servers.json` 
 
 ## The Secrets
 
-The chart reads four Secrets in the release's namespace and holds none of them, nor does this repo: the deployment
+The chart reads three Secrets in the release's namespace, plus a fourth, `factory-env-linear`, with `linear.enabled`
+([specs/k8s.md](specs/k8s.md) D36), and holds none of them, nor does this repo: the deployment
 makes them, from its env files with the commands below or with a secret manager ([specs/k8s.md](specs/k8s.md) R9).
 Their names are the chart's `secrets` values, which a deployment may change; their keys are fixed (k8s R10). The
 defaults:
@@ -192,7 +198,7 @@ defaults:
 | `factory-env` (`secrets.env`) | `FACTORY_RABBITMQ_PASSWORD`, `FACTORY_POSTGRES_PASSWORD`, `FACTORY_API_TOKEN`: `docker/.env`'s three | each workload its own keys ("Environment variables", above) |
 | `factory-env-docker` (`secrets.envDocker`) | a key per variable of `.env.docker` | the workers, all of it; `api`, `FACTORY_S3_BUCKET`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` |
 | `factory-env-docker-file` (`secrets.envDockerFile`) | `.env.docker`, the whole file | `orchestrator`, mounted as its `FACTORY_ENV_FILE` |
-| `factory-env-linear` (`secrets.envLinear`) | a key per variable of `.env.linear` | `linear`, all of it |
+| `factory-env-linear` (`secrets.envLinear`), only with `linear.enabled` | a key per variable of `.env.linear` | `linear`, all of it |
 
 Write each value unquoted on a `NAME=value` line, so that `kubectl`, the factory's env-file reader
 (`envfile.parse_env`) and a shell all read the same value: each file is UTF-8 and holds only such lines, blank lines
@@ -228,6 +234,7 @@ lines replace a Secret after its file changed:
 kubectl -n factory create secret generic factory-env --from-env-file=docker/.env --dry-run=client -o yaml | kubectl apply --server-side -f -
 kubectl -n factory create secret generic factory-env-docker --from-env-file=.env.docker --dry-run=client -o yaml | kubectl apply --server-side -f -
 kubectl -n factory create secret generic factory-env-docker-file --from-file=.env.docker=.env.docker --dry-run=client -o yaml | kubectl apply --server-side -f -
+# only with linear.enabled
 kubectl -n factory create secret generic factory-env-linear --from-env-file=.env.linear --dry-run=client -o yaml | kubectl apply --server-side -f -
 ```
 
@@ -235,7 +242,8 @@ To check a Secret, `kubectl -n factory describe secret factory-env` shows its ke
 secret` with `-o yaml`, `-o json` or a `jsonpath` (k8s R9): the values would reach the terminal, and a Claude Code
 session's transcript.
 
-A secret manager (External Secrets, Sealed Secrets) can make them instead: it must give the same four Secrets, with the
+A secret manager (External Secrets, Sealed Secrets) can make them instead: it must give the same Secrets (three, or
+four with `linear.enabled`), with the
 same names, keys and values, in the release's namespace. The namespace and its `default` ServiceAccount are made as
 above.
 
@@ -243,8 +251,10 @@ A pod reads a Secret only when it is recreated (k8s R9), so after a change resta
 no restart, since the next ones take the Secret and running ones keep theirs:
 
 ```bash
-kubectl -n factory rollout restart deployment/api statefulset/orchestrator statefulset/linear statefulset/starter
+kubectl -n factory rollout restart deployment/api statefulset/orchestrator statefulset/starter
 ```
+
+With `linear.enabled` on, add `statefulset/linear` to this restart and to the one below.
 
 A new `FACTORY_RABBITMQ_PASSWORD` or `FACTORY_POSTGRES_PASSWORD` takes effect in the broker or the database only on an
 empty volume (k8s R9). So, with the new value in `docker/.env`, set it in the running broker and database first, then
@@ -256,7 +266,7 @@ on no command line:
 (. docker/.env; kubectl -n factory exec rabbitmq-0 -- rabbitmqctl change_password admin "$FACTORY_RABBITMQ_PASSWORD")
 (. docker/.env; printf "ALTER USER factory PASSWORD '%s';\n" "$FACTORY_POSTGRES_PASSWORD" | kubectl -n factory exec -i postgres-0 -- psql -U factory -d factory -q -v ON_ERROR_STOP=1)
 kubectl -n factory create secret generic factory-env --from-env-file=docker/.env --dry-run=client -o yaml | kubectl apply --server-side -f -
-kubectl -n factory rollout restart statefulset/rabbitmq statefulset/postgres deployment/api statefulset/orchestrator statefulset/linear statefulset/starter
+kubectl -n factory rollout restart statefulset/rabbitmq statefulset/postgres deployment/api statefulset/orchestrator statefulset/starter
 ```
 
 A new `FACTORY_API_TOKEN` needs only the last two; `srt` and the TUI read it from `docker/.env`.

@@ -1,3 +1,6 @@
+{{- /* Only with linear.enabled, off by default: without it no linear, linear-pods or factory-hooks, and nothing reads
+secrets.envLinear (k8s D36). */ -}}
+{{- if .Values.linear.enabled }}
 # The Linear adapter (k8s R3; linear R45, R48): a StatefulSet of one, `Parallel` (D23); `tini --` first (D18). Linear's
 # secrets are the Secret `secrets.envLinear`, all of it (linear R46); Postgres's password and the API's token come from
 # `secrets.env` by key, before the URL that uses one (R10). Ready when its port listens (D24); its public route is the
@@ -96,3 +99,4 @@ spec:
   clusterIP: None
   selector:
     app.kubernetes.io/name: linear
+{{- end }}

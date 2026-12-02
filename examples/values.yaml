@@ -2,11 +2,13 @@
 #
 #   helm upgrade --install factory charts/factory -n factory -f values.yaml
 #
-# into a namespace that holds the factory's four Secrets (k8s R9) and the playbooks' ConfigMaps (below). The repos, the
+# into a namespace that holds the factory's three Secrets (k8s R9) and the playbooks' ConfigMaps (below). The repos, the
 # server, the rules and the playbook here are made up. Only `image` and `workspace` are set here: every other value
-# (the Secrets' names, the Ingresses, node placement, resources, the workers' region, the starter's limit) and its
-# default is in charts/factory/values.yaml, with its comments. The workspace is checked as the factory reads it, with
-# the playbooks' folders under examples/playbooks/ (docs/specs/clients.md R2):
+# (the Secrets' names, the Ingresses, node placement, resources, the workers' region, the starter's limit, the Linear
+# adapter) and its default is in charts/factory/values.yaml, with its comments. This deployment runs without Linear; to
+# turn it on, set `linear.enabled: true` and make the fourth Secret, factory-env-linear (docs/RUNTIME.md, "The Linear
+# adapter's setup", k8s D36). The workspace is checked as the factory reads it, with the playbooks' folders under
+# examples/playbooks/ (docs/specs/clients.md R2):
 #
 #   uv run srt conf check --values examples/values.yaml examples/
 

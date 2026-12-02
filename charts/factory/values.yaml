@@ -20,7 +20,8 @@ workspace: {}
 # AWS_REGION of api and of the workers (inputs R2, worker R24).
 awsRegion: eu-central-1
 
-# The names of the four Secrets of k8s R9, which the chart doesn't make; their keys are fixed (k8s R10).
+# The names of the Secrets of k8s R9, which the chart doesn't make; their keys are fixed (k8s R10). Only the Linear
+# adapter reads envLinear, so a deployment makes that one only with `linear.enabled` (k8s D36).
 secrets:
   env: factory-env
   envDocker: factory-env-docker
@@ -28,8 +29,8 @@ secrets:
   envLinear: factory-env-linear
 
 # The two Ingresses (k8s R7), each off by default; an enabled one needs its class and its host, which its TLS names.
-# hooks: /hooks/linear to the Linear adapter (linear:8010), no default backend; api: the API (api:8000) as the default
-# backend.
+# hooks: /hooks/linear to the Linear adapter (linear:8010), no default backend, and it needs `linear.enabled`: without
+# it an enabled hooks fails the render (k8s D36); api: the API (api:8000) as the default backend.
 ingress:
   hooks:
     enabled: false
@@ -80,7 +81,11 @@ orchestrator:
       memory: 1Gi
   linearKeys: ''
 
+# enabled: the Linear adapter (k8s D36), off by default. On, the chart renders the StatefulSet linear and its Services
+# linear and linear-pods, and `ingress.hooks` may render factory-hooks; the deployment then needs a Linear app and the
+# Secret `secrets.envLinear` (docs/RUNTIME.md, "The Linear adapter's setup").
 linear:
+  enabled: false
   resources:
     requests:
       cpu: 50m

@@ -639,7 +639,8 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
 
 ### Deployment
 
-- **R45** The StatefulSet `linear` ([k8s](k8s.md) R3, D23): the runtime image with the entrypoint `python3 -m
+- **R45** The StatefulSet `linear` ([k8s](k8s.md) R3, D23), which exists when the chart's `linear.enabled` is on
+  ([k8s](k8s.md) D36): the runtime image with the entrypoint `python3 -m
   shibui_runtime.factory.linear` after `tini --` ([k8s](k8s.md) D18), the port 8010, all of the Secret
   `factory-env-linear` (R46), `DATABASE_URL` with Postgres's password ([store](store.md) R23),
   `FACTORY_API_URL=http://api:8000` and, M5, `FACTORY_API_TOKEN` (R48), the password and the token from the Secret
@@ -649,8 +650,9 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
   `LINEAR_CLIENT_ID`, `LINEAR_CLIENT_SECRET`, `LINEAR_WEBHOOK_SECRET` and `LINEAR_OWNER_ID`. A worktree Claude creates
   gets a copy through `.worktreeinclude`. The deployment makes the Secret `factory-env-linear` from it ([k8s](k8s.md)
   R9).
-- **R47** The public route is the operator's Funnel Ingress `factory-hooks` ([k8s](k8s.md) R7): only `/hooks/linear` is
-  public; `/health` isn't. The setup from scratch: `docs/RUNTIME.md`, "The Linear adapter's setup".
+- **R47** The public route is the operator's Funnel Ingress `factory-hooks` ([k8s](k8s.md) R7), which exists when the
+  chart's `linear.enabled` is on ([k8s](k8s.md) D36): only `/hooks/linear` is public; `/health` isn't. The setup from
+  scratch: `docs/RUNTIME.md`, "The Linear adapter's setup".
 
 ### M5: the API's token
 
