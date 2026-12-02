@@ -13,6 +13,8 @@ built through the API's response models, so they keep the API's shape.
 - `details`: GET /tasks/{id} by task ID: an answer, or a list of successive answers whose last one repeats; 404 for
   another task.
 - `decisions`: GET /tasks/{id}/decisions by task ID (none for a task without them); `queues`: GET /queues.
+- `sessions`: a session's files by session ID, each path's bytes: GET /sessions/{id} lists them in the dict's order
+  (api R26), GET /sessions/{id}/files/{path} answers one; 404 for another session or another path.
 - `events`: GET /tasks/{id}/events by task ID: a script, or a list of scripts for successive connections whose last
   one repeats; 404 for a task without one. A script is a body (bytes or str); a callable that returns an async
   iterator of bytes, built afresh per connection (a body held open); an exception, raised as the connection opens; a
@@ -44,12 +46,14 @@ from shibui_runtime.factory.api_models import NewCancel
 from shibui_runtime.factory.api_models import NewMessage
 from shibui_runtime.factory.api_models import NewTask
 from shibui_runtime.factory.api_models import Queues
+from shibui_runtime.factory.api_models import SessionFile
 from shibui_runtime.factory.api_models import TaskDetail
 from shibui_runtime.factory.api_models import TaskSummary
 from tests.factory_http import API_TOKEN
 
 CREATED = UUID('eeeeeeee-0000-4000-8000-000000000005')  # the ID `POST /tasks` answers unless a test sets another
 _TASK_PATH = re.compile(r'/tasks/([0-9a-fA-F-]{36})(?:/(\w+))?')
+_SESSION_PATH = re.compile(r'/sessions/([0-9a-fA-F-]{36})(?:/files/(.*))?')
 _WRITES: dict[str | None, type[BaseModel]] = {  # api R4, R9 to R11: the request model of each write
     None: NewTask,
     'messages': NewMessage,
@@ -100,6 +104,7 @@ class FakeApi:
         self.decisions: dict[UUID, list[dict[str, Any]]] = {}
         self.queues: dict[str, Any] = {'queues': []}
         self.events: dict[UUID, Script | list[Script]] = {}
+        self.sessions: dict[UUID, dict[str, bytes]] = {}
         self.created = CREATED
         self.message_ids: list[UUID] = []
         self.answered: list[str] = []
@@ -129,6 +134,8 @@ class FakeApi:
             return httpx.Response(status, json={'detail': detail})
         if path == '/queues':
             return httpx.Response(200, json=_dumped(Queues, self.queues))
+        if (session := _SESSION_PATH.fullmatch(path)) is not None:
+            return self._session(UUID(session.group(1)), session.group(2))
         if path == '/tasks':
             if method == 'POST':
                 return httpx.Response(201, json={'id': str(self.created)})
@@ -171,6 +178,17 @@ class FakeApi:
             if (not prefix or str(task['id']).startswith(prefix)) and (not states or task['state'] in states)
         ]
         return [_dumped(TaskSummary, task) for task in found[: int(params.get('limit', 50))]]
+
+    def _session(self, session_id: UUID, path: str | None) -> httpx.Response:
+        files = self.sessions.get(session_id)
+        if files is None:
+            return httpx.Response(404, json={'detail': 'no such session'})
+        if path is None:
+            listing = [_dumped(SessionFile, {'path': name, 'bytes': len(data)}) for name, data in files.items()]
+            return httpx.Response(200, json=listing)
+        if path not in files:
+            return httpx.Response(404, json={'detail': 'no such file'})
+        return httpx.Response(200, content=files[path], headers={'content-type': 'application/octet-stream'})
 
     def _stream(self, task_id: UUID) -> httpx.Response:
         if task_id not in self.events:

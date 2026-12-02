@@ -1,6 +1,6 @@
 """S3: the bucket check (worker R2), the prompt (R11), the session restore (R12) and the uploads (R20), with the
 session's files redacted before they go (D33); a task's inputs, put by the API (inputs R6) and downloaded by the worker
-(inputs R13).
+(inputs R13); a session's files, listed and read for the API (api R26).
 
 boto3 is synchronous; every call runs in a thread, so the heartbeats, the stream and the API's other requests go on
 meanwhile.
@@ -14,10 +14,12 @@ import logging
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from typing import NamedTuple
 from uuid import UUID
 
 from shibui_runtime.factory.contracts import session_dir_prefix
 from shibui_runtime.factory.contracts import session_key
+from shibui_runtime.factory.contracts import session_path
 from shibui_runtime.factory.redact import Redactor
 
 log = logging.getLogger(__name__)
@@ -40,17 +42,25 @@ class InputMismatchError(StorageError):
 
 
 class RestoreError(StorageError):
-    """R12, clients D11: the restore failed on S3 or on the disk; `written` are the files it wrote before, left in
-    place."""
+    """R12: the restore failed on S3 or on the disk; `written` are the files it wrote before, left in place."""
 
     def __init__(self, message: str, written: list[Path]) -> None:
         super().__init__(message)
         self.written = written
 
 
+class SessionObject(NamedTuple):
+    """api R26: a file of a session, its path relative to the directory `claude -r` reads, its key and its size."""
+
+    path: str
+    key: str
+    size: int
+
+
 def _s3_errors() -> tuple[type[Exception], ...]:
-    """clients D11: what a download or a listing raises for S3, AWS, the network or the disk, and nothing else, so a bug
-    is not taken for a failing S3. Imported here: a slow import, only where S3 is used."""
+    """worker R12, api R26, clients D11: what a download, a read or a listing raises for S3, AWS, the network or the
+    disk, and nothing else, so a bug is not taken for a failing S3. Imported here: a slow import, only where S3 is
+    used."""
     from boto3.exceptions import Boto3Error
     from botocore.exceptions import BotoCoreError
     from botocore.exceptions import ClientError
@@ -60,8 +70,8 @@ def _s3_errors() -> tuple[type[Exception], ...]:
 
 
 def s3_client(region: str) -> Any:
-    """boto3's default credentials, from the environment or the AWS config files: the workers' identity for the worker
-    and the API (worker R2, R28; inputs R2), the host's for `srt session pull` (clients D18)."""
+    """boto3's default credentials, from the environment or the AWS config files: the workers' identity, for the worker
+    and the API (worker R2, R28; inputs R2; api D21)."""
     import boto3  # a slow import, only where S3 is used
     from botocore.config import Config
 
@@ -101,18 +111,22 @@ class Storage:
             raise StorageError(f'reading s3://{self.bucket}/{key}: {e}') from e
         return bytes(body).decode()
 
-    async def _list(self, prefix: str) -> list[str]:
-        keys: list[str] = []
+    async def _objects(self, prefix: str) -> list[tuple[str, int]]:
+        """Each object under `prefix`, its key and its size, in the listing's order, page after page."""
+        objects: list[tuple[str, int]] = []
         token: str | None = None
         while True:
             kwargs: dict[str, Any] = {'Bucket': self.bucket, 'Prefix': prefix}
             if token:
                 kwargs['ContinuationToken'] = token
             page = await asyncio.to_thread(self.client.list_objects_v2, **kwargs)
-            keys += [obj['Key'] for obj in page.get('Contents', [])]
+            objects += [(obj['Key'], obj['Size']) for obj in page.get('Contents', [])]
             if not page.get('IsTruncated'):
-                return keys
+                return objects
             token = page['NextContinuationToken']
+
+    async def _list(self, prefix: str) -> list[str]:
+        return [key for key, _ in await self._objects(prefix)]
 
     async def _download(self, key: str, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -122,8 +136,8 @@ class Storage:
         """R12: the transcript and every object under the session's directory, into `project_dir`.
 
         A missing transcript raises MissingObjectError (`session_restore`). Any other failure of S3, AWS or the disk
-        raises RestoreError with the files written before it (clients D11); anything else, a bug, is not wrapped.
-        Returns the files written.
+        raises RestoreError with the files written before it; anything else, a bug, is not wrapped. Returns the files
+        written.
         """
         errors = _s3_errors()
         transcript = project_dir / f'{session_id}.jsonl'
@@ -152,6 +166,49 @@ class Storage:
                 raise RestoreError(f'downloading s3://{self.bucket}/{key}: {e}', list(written)) from e
             written.append(path)
         return written
+
+    async def session_files(self, session_id: UUID) -> list[SessionObject]:
+        """api R26: the session's files as R12 restores them, from one listing: the transcript first, as
+        `<session id>.jsonl`, then each object under the session's directory, in the listing's order, as
+        `contracts.session_path` gives its path; a key it refuses is skipped, as the restore skips it.
+
+        A missing transcript raises MissingObjectError; a failure of S3, AWS or the network StorageError; anything
+        else, a bug, is not wrapped."""
+        prefix = session_dir_prefix(session_id).removesuffix('/')  # the transcript and the directory, both
+        try:
+            objects = await self._objects(prefix)
+        except _s3_errors() as e:
+            raise StorageError(f'listing s3://{self.bucket}/{prefix}: {e}') from e
+        transcript = session_key(session_id)
+        files = [SessionObject(f'{session_id}.jsonl', key, size) for key, size in objects if key == transcript]
+        if not files:
+            raise MissingObjectError(f's3://{self.bucket}/{transcript} does not exist')
+        directory = session_dir_prefix(session_id)
+        for key, size in objects:
+            if not key.startswith(directory):
+                continue
+            path = session_path(session_id, key[len(directory) :])
+            if path is None:
+                log.warning('skipping s3://%s/%s: not a file under the session directory', self.bucket, key)
+                continue
+            files.append(SessionObject(path, key, size))
+        return files
+
+    async def read_session_file(self, session_id: UUID, path: str) -> bytes:
+        """api R26: one file of the session, by the path `session_files` gives it, checked against a fresh listing.
+        A path it doesn't hold, a missing transcript or an object gone since the listing raise MissingObjectError; a
+        failure of S3, AWS or the network StorageError; anything else, a bug, is not wrapped."""
+        found = next((file for file in await self.session_files(session_id) if file.path == path), None)
+        if found is None:
+            raise MissingObjectError(f'session {session_id} has no file {path}')
+        try:
+            response = await asyncio.to_thread(self.client.get_object, Bucket=self.bucket, Key=found.key)
+            body = await asyncio.to_thread(response['Body'].read)
+        except _s3_errors() as e:
+            if _is_missing(e):
+                raise MissingObjectError(f's3://{self.bucket}/{found.key} does not exist') from e
+            raise StorageError(f'reading s3://{self.bucket}/{found.key}: {e}') from e
+        return bytes(body)
 
     async def _put(self, key: str, call: Callable[[], Any]) -> str | None:
         """R20's tries: `call` in a thread, three times. Returns None on success, otherwise what went wrong."""

@@ -1251,6 +1251,8 @@ ROUTES = [  # every route but GET /health (R24), FastAPI's own and an unknown pa
     ('GET', '/tasks/{task}/decisions', None),
     ('GET', '/tasks/{task}/events', None),
     ('GET', '/queues', None),
+    ('GET', '/sessions/{task}', None),
+    ('GET', '/sessions/{task}/files/{task}.jsonl', None),
     ('GET', '/docs', None),
     ('GET', '/redoc', None),
     ('GET', '/openapi.json', None),
@@ -1275,6 +1277,7 @@ async def nothing_happened(api: Api, tasks: int) -> None:
     assert len(api.store.tables.tasks) == tasks
     assert api.store.tables.outbox == {}
     assert api.broker.published == []
+    assert api.s3.calls == []  # R26: nor S3
 
 
 @pytest.mark.parametrize('headers', list(WRONG_HEADERS.values()), ids=list(WRONG_HEADERS))
@@ -1301,6 +1304,8 @@ async def test_an_unknown_task_and_a_body_that_does_not_validate_get_401_not_404
         ('POST', '/tasks', {'repo': 'elsewhere', 'playbook': 'deploy'}),
         ('POST', '/tasks', {'limits': 'not an object'}),
         ('GET', '/tasks/not-a-uuid', None),
+        ('GET', f'/sessions/{unknown}', None),
+        ('GET', '/sessions/not-a-uuid/files/x', None),
         ('GET', '/tasks?limit=0', None),
     ]:
         assert_refused(await api.bare.request(method, path, json=body))

@@ -12,10 +12,10 @@ you type".
 
 Stored in `.env.docker` (not committed). Every worker gets it as its environment, plus `AMQP_URL`, `FACTORY_POOL` and
 `AWS_REGION` (worker R1, R24); the API gets three of its variables, `FACTORY_S3_BUCKET`, `AWS_ACCESS_KEY_ID` and
-`AWS_SECRET_ACCESS_KEY`, to put a task's files ([specs/inputs.md](specs/inputs.md) R2); the orchestrator gets it
-mounted (it reads Claude Code's credential, `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`, from it for the router,
-[specs/orchestrator.md](specs/orchestrator.md) R40), and `srt replay` reads the checkout's copy on the host (or
-`FACTORY_ENV_FILE`'s) for the router's credential:
+`AWS_SECRET_ACCESS_KEY`, to put a task's files and read the sessions ([specs/inputs.md](specs/inputs.md) R2,
+[specs/api.md](specs/api.md) R26); the orchestrator gets it mounted (it reads Claude Code's credential,
+`CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`, from it for the router, [specs/orchestrator.md](specs/orchestrator.md)
+R40), and `srt replay` reads the checkout's copy on the host (or `FACTORY_ENV_FILE`'s) for the router's credential:
 
 | Variable | Source | Purpose |
 |---|---|---|
@@ -23,7 +23,7 @@ mounted (it reads Claude Code's credential, `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHRO
 | `GITLAB_TOKEN` | GitLab PAT | A job: git, through its credential helper, which reads it from the environment, and `glab` for GitLab (worker R4, D32) |
 | `ANTHROPIC_API_KEY` | An API key from the Claude Console | Claude Code auth, the jobs' and the router's: this or `CLAUDE_CODE_OAUTH_TOKEN` |
 | `CLAUDE_CODE_OAUTH_TOKEN` | `claude setup-token`, on a Claude subscription | Claude Code auth, the jobs' and the router's: this or `ANTHROPIC_API_KEY` |
-| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | The deployment's IAM user for its workers | The worker's S3 access, and the API's for a task's files ("The S3 bucket and the workers' identity", below) |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | The deployment's IAM user for its workers | The worker's S3 access, and the API's for a task's files and the sessions ("The S3 bucket and the workers' identity", below) |
 | `FACTORY_S3_BUCKET` | The deployment's bucket | The factory's bucket ("The S3 bucket and the workers' identity", below) |
 
 Claude Code's credential is exactly one of `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`; an empty value counts as
@@ -50,11 +50,8 @@ URL-safe, as hex is, and its 64 characters are above the token's 32 ([specs/api.
 the file may also hold the setting of `srt session pull`, which `srt` reads as it reads the token and no workload
 reads ([specs/clients.md](specs/clients.md) R2, D14): `FACTORY_WORK_ROOT`, the directory that holds the host's
 checkouts; add it by hand as a `NAME=value` line. The `create secret` line of "The Secrets" copies it into
-`factory-env` as a key no pod reads; it isn't secret, and that is accepted. The pull's AWS credentials come from
-outside `srt`, as AWS's default credentials (an `AWS_PROFILE` in the environment among them, clients D18). Keep the
-keys in `~/.aws/credentials` and export at most `AWS_PROFILE`, not empty, and no `AWS_DEFAULT_PROFILE`, which boto3
-reads first: exported keys would win over the profile, and, like the API's token, would be in the environment of every
-Claude Code session started from that shell (clients D14).
+`factory-env` as a key no pod reads; it isn't secret, and that is accepted. The pull downloads through the API with
+the token and needs no AWS credentials ([specs/clients.md](specs/clients.md) D19).
 
 | Variable | What it is | Who gets it |
 |---|---|---|
@@ -90,9 +87,9 @@ settings and this policy:
     after 7 days.
 - **The workers' identity:** an IAM user whose only policy allows `s3:ListBucket` on the bucket and `s3:GetObject` and
   `s3:PutObject` on its objects; nothing else, not even deleting, which the lifecycle rule does
-  ([specs/worker.md](specs/worker.md) R28). The API uses it too, to put a task's files, with no IAM user of its own
-  ([specs/inputs.md](specs/inputs.md) D3). Its access keys go into `.env.docker` as `AWS_ACCESS_KEY_ID` and
-  `AWS_SECRET_ACCESS_KEY`.
+  ([specs/worker.md](specs/worker.md) R28). The API uses it too, to put a task's files and read the sessions, with no
+  IAM user of its own ([specs/inputs.md](specs/inputs.md) D3, [specs/api.md](specs/api.md) D21). Its access keys go
+  into `.env.docker` as `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`.
 
 ## The Linear adapter's setup
 

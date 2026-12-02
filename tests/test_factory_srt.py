@@ -630,83 +630,74 @@ async def test_submit_carries_linear_issue_and_source(fake: FakeApi) -> None:
     assert fake.sent('POST', '/tasks') == [request | {'source': 'linear'}]
 
 
-async def test_session_pull_needs_a_bucket(fake: FakeApi, monkeypatch: pytest.MonkeyPatch) -> None:
-    code, _, err = await srt(fake, 'session', 'pull', str(SESSION), 'runtime', '--bucket', '')
-    assert code == 2
-    assert 'no bucket' in err
-
-
-PULL_BUCKET = 'factory-test'
-PULL_ENV = {'FACTORY_WORK_ROOT': '/home/dev/work'}
+PULL_ENV = {'FACTORY_WORK_ROOT': '/home/dev/work', 'FACTORY_API_TOKEN': API_TOKEN}
 PULL_DIR = '-home-dev-work-runtime'
+TRANSCRIPT = f'{SESSION}.jsonl'
+AGENT = f'{SESSION}/subagents/agent-1.jsonl'
+LINE = '{"type":"user"}\n'
 
 
-def pulling(monkeypatch: pytest.MonkeyPatch, tmp_path: Any, s3: Any) -> list[str]:
-    """`session pull`'s S3 client is `s3`, its HOME `tmp_path`; the list gets the region of each client built."""
-    from shibui_runtime.factory import storage
-
-    built: list[str] = []
-
-    def client(region: str) -> Any:
-        built.append(region)
-        return s3
-
-    monkeypatch.setattr(storage, 's3_client', client)
+async def pull(
+    fake: FakeApi,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Any,
+    *extra: str,
+    env: dict[str, str] = PULL_ENV,
+    checkout: Any = None,
+) -> tuple[int, str, str]:
+    """`srt session pull <SESSION> runtime` as it runs, its HOME `tmp_path`, the token and its setting found in `env`
+    or else `checkout`'s docker/.env (default `tmp_path`'s), its requests on the fake API."""
     monkeypatch.setenv('HOME', str(tmp_path))
-    return built
+    argv = ('session', 'pull', str(SESSION), 'runtime', *extra)
+    return await srt_looking_up(fake, *argv, env=env, checkout=tmp_path if checkout is None else checkout)
 
 
 async def test_session_pull(fake: FakeApi, monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
-    """R2, D14, D18: the setting from the environment, and one S3 client in the region given."""
-    from tests.factory_fakes import FakeS3
-
-    built = pulling(monkeypatch, tmp_path, FakeS3({c.session_key(SESSION): b'{"type":"user"}\n'}))
-    argv = ('session', 'pull', str(SESSION), 'runtime', '--bucket', PULL_BUCKET, '--region', 'eu-west-1')
-    code, out, _ = await srt_looking_up(fake, *argv, env=PULL_ENV, checkout=tmp_path)
-    assert code == 0
-    assert built == ['eu-west-1']
-    path = tmp_path / '.claude' / 'projects' / PULL_DIR / f'{SESSION}.jsonl'
-    assert path.read_text() == '{"type":"user"}\n'
-    assert out.endswith(f'open it with: cd /home/dev/work/runtime && claude -r {SESSION}\n')
+    """R2, D19: a transcript and two files under its directory, one with `#`, a space and `%` in its name."""
+    odd = f'{SESSION}/tool-results/r#1 50%.txt'
+    fake.sessions[SESSION] = {TRANSCRIPT: LINE.encode(), AGENT: b'{}\n', odd: b'out'}
+    code, out, err = await pull(fake, monkeypatch, tmp_path)
+    assert (code, err) == (0, '')
+    project = tmp_path / '.claude' / 'projects' / PULL_DIR
+    for name, data in fake.sessions[SESSION].items():
+        assert (project / name).read_bytes() == data
+    opening = f'open it with: cd /home/dev/work/runtime && claude -r {SESSION}\n'
+    assert out == ''.join(f'{project / name}\n' for name in fake.sessions[SESSION]) + opening
+    assert [target for _, target, _ in fake.requests] == [
+        f'/sessions/{SESSION}',
+        *(f'/sessions/{SESSION}/files/{name}' for name in (TRANSCRIPT, AGENT, odd)),
+    ]
 
 
 @pytest.mark.parametrize(
-    ('env', 'file', 'root'),
+    ('env', 'root'),
     [
-        ({}, 'FACTORY_WORK_ROOT=/srv/checkouts\n', '/srv/checkouts'),
-        (PULL_ENV, 'FACTORY_WORK_ROOT=/srv/checkouts\n', '/home/dev/work'),
-        ({'FACTORY_WORK_ROOT': ''}, 'FACTORY_WORK_ROOT=/srv/checkouts\n', '/srv/checkouts'),
+        ({}, '/srv/checkouts'),
+        ({'FACTORY_WORK_ROOT': '/home/dev/work'}, '/home/dev/work'),
+        ({'FACTORY_WORK_ROOT': ''}, '/srv/checkouts'),
     ],
     ids=['docker-env', 'environment-first', 'empty-is-unset'],
 )
 async def test_session_pull_finds_its_setting(
-    fake: FakeApi, monkeypatch: pytest.MonkeyPatch, tmp_path: Any, env: dict[str, str], file: str, root: str
+    fake: FakeApi, monkeypatch: pytest.MonkeyPatch, tmp_path: Any, env: dict[str, str], root: str
 ) -> None:
     """R2, D14: the file alone, the environment with the file, an empty variable."""
-    from tests.factory_fakes import FakeS3
-
-    built = pulling(monkeypatch, tmp_path, FakeS3({c.session_key(SESSION): b'{"type":"user"}\n'}))
+    fake.sessions[SESSION] = {TRANSCRIPT: LINE.encode()}
     checkout = tmp_path / 'checkout'
     checkout.mkdir()
-    docker_env(checkout, file)
-    pull = ('session', 'pull', str(SESSION), 'runtime', '--bucket', PULL_BUCKET)
-    code, out, err = await srt_looking_up(fake, *pull, env=env, checkout=checkout)
+    docker_env(checkout, f'FACTORY_WORK_ROOT=/srv/checkouts\nFACTORY_API_TOKEN={API_TOKEN}\n')
+    code, out, err = await pull(fake, monkeypatch, tmp_path, env=env, checkout=checkout)
     assert (code, err) == (0, '')
-    assert len(built) == 1
-    path = tmp_path / '.claude' / 'projects' / c.project_dir_name(f'{root}/runtime') / f'{SESSION}.jsonl'
-    assert path.read_text() == '{"type":"user"}\n'
+    path = tmp_path / '.claude' / 'projects' / c.project_dir_name(f'{root}/runtime') / TRANSCRIPT
+    assert path.read_text() == LINE
     assert out.endswith(f'open it with: cd {root}/runtime && claude -r {SESSION}\n')
 
 
-async def test_session_pull_without_a_work_root_exits_2_before_any_s3_call(
+async def test_session_pull_without_a_work_root_exits_2_before_any_request(
     fake: FakeApi, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
 ) -> None:
     """R2, R4, D14: FACTORY_WORK_ROOT empty, and docker/.env missing, without its line, with an empty value, or a
     directory."""
-    from tests.factory_fakes import FakeS3
-
-    built = pulling(monkeypatch, tmp_path, FakeS3())
-    argv = ('session', 'pull', str(SESSION), 'runtime', '--bucket', PULL_BUCKET)
     for n, text in enumerate([None, 'FACTORY_S3_BUCKET=other\n', 'FACTORY_WORK_ROOT=\n', 'directory']):
         checkout = tmp_path / str(n)
         checkout.mkdir()
@@ -714,31 +705,35 @@ async def test_session_pull_without_a_work_root_exits_2_before_any_s3_call(
             (checkout / 'docker' / '.env').mkdir(parents=True)
         elif text is not None:
             docker_env(checkout, text)
-        result = await srt_looking_up(fake, *argv, env={'FACTORY_WORK_ROOT': ''}, checkout=checkout)
+        env = {'FACTORY_WORK_ROOT': '', 'FACTORY_API_TOKEN': API_TOKEN}
+        result = await pull(fake, monkeypatch, tmp_path, env=env, checkout=checkout)
         message = (
             "srt: FACTORY_WORK_ROOT is neither set nor in docker/.env (the directory that holds the host's checkouts)\n"
         )
         assert result == (2, '', message), text
-    assert built == []
     assert fake.requests == []
 
 
-async def failed_pull(
-    fake: FakeApi, monkeypatch: pytest.MonkeyPatch, tmp_path: Any, s3: Any = None, error: Exception | None = None
-) -> tuple[int, str]:
-    """clients D11: `session pull` with the client factory answering `s3` or raising `error`; its failure is one `srt:`
-    line (`one_line_failure`)."""
-    from shibui_runtime.factory import storage
-
-    def client(region: str) -> Any:
-        if error is not None:
-            raise error
-        return s3
-
-    monkeypatch.setattr(storage, 's3_client', client)
+async def test_session_pull_of_an_id_that_is_not_a_uuid_exits_2_before_any_request(
+    fake: FakeApi, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    """R2, R4, D19: `abcd`."""
     monkeypatch.setenv('HOME', str(tmp_path))
-    argv = ('session', 'pull', str(SESSION), 'runtime', '--bucket', PULL_BUCKET)
-    return one_line_failure(*await srt_looking_up(fake, *argv, env=PULL_ENV, checkout=tmp_path))
+    result = await srt_looking_up(fake, 'session', 'pull', 'abcd', 'runtime', env=PULL_ENV, checkout=tmp_path)
+    assert result == (2, '', 'srt: not a session ID: abcd\n')
+    assert fake.requests == []
+
+
+@pytest.mark.parametrize(
+    'option', [('--bucket', 'factory'), ('--region', 'eu-west-1'), ('--profile', 'dev')], ids=lambda o: o[0]
+)
+async def test_session_pull_takes_no_aws_option(
+    fake: FakeApi, monkeypatch: pytest.MonkeyPatch, tmp_path: Any, option: tuple[str, str]
+) -> None:
+    """R2, R4, D19: `--bucket`, `--region` and `--profile`."""
+    code, out, _ = await pull(fake, monkeypatch, tmp_path, *option)
+    assert (code, out) == (2, '')
+    assert fake.requests == []
 
 
 def one_line_failure(code: int, out: str, err: str) -> tuple[int, str]:
@@ -751,151 +746,102 @@ def one_line_failure(code: int, out: str, err: str) -> tuple[int, str]:
     return code, err
 
 
-async def test_session_pull_of_a_missing_transcript_exits_9(
+SHOW_LINE = '`srt show <task>` lists the session each job reported'
+
+
+@pytest.mark.parametrize(
+    ('status', 'detail', 'code', 'line'),
+    [
+        (404, 'Not Found', 9, f'srt: session {SESSION}: the API answered 404: Not Found; {SHOW_LINE}\n'),
+        (422, 'refused', 1, 'srt: the API refused (422): refused\n'),
+        (503, 'listing s3://f/x: failed', 3, 'srt: the API answered 503: listing s3://f/x: failed\n'),
+    ],
+    ids=['404', 'another 4xx', '503'],
+)
+async def test_session_pull_of_a_listing_the_api_refuses(
+    fake: FakeApi, monkeypatch: pytest.MonkeyPatch, tmp_path: Any, status: int, detail: str, code: int, line: str
+) -> None:
+    """R4, D11, D19: the listing answered 404 with FastAPI's `Not Found` (an API without api R26's routes), 422 and
+    503."""
+    fake.refuse['GET', f'/sessions/{SESSION}'] = (status, detail)
+    assert one_line_failure(*await pull(fake, monkeypatch, tmp_path)) == (code, line)
+    assert not (tmp_path / '.claude').exists()
+
+
+async def test_session_pull_with_an_api_that_does_not_answer_exits_3(
     fake: FakeApi, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
 ) -> None:
-    """clients R4, D11: the bucket answers, the transcript isn't in it."""
-    from tests.factory_fakes import FakeS3
+    """R4, D11, D19."""
+    fake.down = True
+    code, err = one_line_failure(*await pull(fake, monkeypatch, tmp_path))
+    assert code == 3
+    assert err.startswith('srt: the API at ')
+    assert ' does not answer: ' in err
 
-    code, err = await failed_pull(fake, monkeypatch, tmp_path, s3=FakeS3())
-    assert code == 9
-    assert f'session {SESSION} is not in s3://{PULL_BUCKET}/{c.session_key(SESSION)}' in err
-    assert 'srt show' in err
 
-
-@pytest.mark.parametrize('answer', ['403', '404'])
-async def test_session_pull_with_a_bucket_that_does_not_answer_exits_10(
-    fake: FakeApi, monkeypatch: pytest.MonkeyPatch, tmp_path: Any, answer: str
+@pytest.mark.parametrize(
+    ('status', 'detail', 'code', 'line'),
+    [
+        (404, 'gone', 9, f'srt: session {SESSION}, file {AGENT}: the API answered 404: gone; {SHOW_LINE}'),
+        (503, 'reading s3://f/x: failed', 3, 'srt: the API answered 503: reading s3://f/x: failed'),
+    ],
+    ids=['404', '503'],
+)
+async def test_session_pull_that_fails_after_a_file_says_it_is_incomplete(
+    fake: FakeApi, monkeypatch: pytest.MonkeyPatch, tmp_path: Any, status: int, detail: str, code: int, line: str
 ) -> None:
-    """clients R4, D11: HeadBucket first, so a missing bucket's 404 isn't read as a missing session."""
-    from tests.factory_fakes import FakeS3
-    from tests.factory_fakes import FakeS3Error
-
-    s3 = FakeS3({c.session_key(SESSION): b'{"type":"user"}\n'})
-
-    def head_bucket(**kwargs: Any) -> dict:
-        s3.calls.append(('head_bucket', kwargs['Bucket']))
-        raise FakeS3Error(answer)
-
-    s3.head_bucket = head_bucket  # type: ignore[method-assign]
-    code, err = await failed_pull(fake, monkeypatch, tmp_path, s3=s3)
-    assert code == 10
-    assert f'bucket {PULL_BUCKET} does not answer' in err
-    assert f'({answer})' in err
-    assert "(AWS's default credentials)" in err
-    assert s3.calls == [('head_bucket', PULL_BUCKET)]
-
-
-async def test_session_pull_with_a_missing_aws_profile_exits_10(
-    fake: FakeApi, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
-) -> None:
-    """clients R4, D11, D18: an `AWS_PROFILE` from outside that names no profile, with the real `s3_client`, as worker
-    R2's test does: boto3 raises ProfileNotFound before any call, and its message names the profile."""
-    empty = tmp_path / 'aws-config'
-    empty.write_text('')
-    monkeypatch.delenv('AWS_DEFAULT_PROFILE', raising=False)  # botocore reads it before AWS_PROFILE
-    monkeypatch.setenv('AWS_PROFILE', 'factory-test-missing')
-    monkeypatch.setenv('AWS_CONFIG_FILE', str(empty))
-    monkeypatch.setenv('AWS_SHARED_CREDENTIALS_FILE', str(empty))
-    monkeypatch.setenv('HOME', str(tmp_path))
-    argv = ('session', 'pull', str(SESSION), 'runtime', '--bucket', PULL_BUCKET)
-    code, err = one_line_failure(*await srt_looking_up(fake, *argv, env=PULL_ENV, checkout=tmp_path))
-    assert code == 10
-    assert err.startswith("srt: AWS's default credentials: ")
-    assert 'The config profile (factory-test-missing) could not be found' in err
-
-
-async def test_session_pull_takes_no_profile(fake: FakeApi, monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
-    """clients R2, D18: no `--profile`; a usage error, before any S3 call."""
-    from tests.factory_fakes import FakeS3
-
-    built = pulling(monkeypatch, tmp_path, FakeS3())
-    argv = ('session', 'pull', str(SESSION), 'runtime', '--bucket', PULL_BUCKET, '--profile', 'dev')
-    code, _, _ = await srt_looking_up(fake, *argv, env=PULL_ENV, checkout=tmp_path)
-    assert code == 2
-    assert built == []
-
-
-async def test_session_pull_without_credentials_exits_10(
-    fake: FakeApi, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
-) -> None:
-    """clients R4, D11, D18: no credentials. boto3 builds the client without them and finds out on the first call, the
-    HeadBucket."""
-    from botocore.exceptions import NoCredentialsError
-
-    from tests.factory_fakes import FakeS3
-
-    s3 = FakeS3({c.session_key(SESSION): b'{"type":"user"}\n'})
-
-    def head_bucket(**kwargs: Any) -> dict:
-        raise NoCredentialsError()
-
-    s3.head_bucket = head_bucket  # type: ignore[method-assign]
-    code, err = await failed_pull(fake, monkeypatch, tmp_path, s3=s3)
-    assert code == 10
-    assert 'Unable to locate credentials' in err
-    assert err.endswith(" (AWS's default credentials)\n")
-
-
-async def test_session_pull_with_failing_credentials_exits_10(
-    fake: FakeApi, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
-) -> None:
-    """clients R4, D11 (a BotoCoreError other than ProfileNotFound while the client is built): a profile whose
-    `credential_process` fails, which boto3 runs when it builds the client, raising CredentialRetrievalError."""
-    from botocore.exceptions import CredentialRetrievalError
-
-    error = CredentialRetrievalError(provider='custom-process', error_msg='the process exited 1')
-    code, err = await failed_pull(fake, monkeypatch, tmp_path, error=error)
-    assert code == 10
-    assert "srt: AWS's default credentials: Error when retrieving credentials from custom-process" in err
-
-
-async def test_session_pull_with_a_failing_listing_exits_10_and_keeps_the_transcript(
-    fake: FakeApi, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
-) -> None:
-    """clients R4, D11: a pull that fails after writing files leaves them and says so."""
-    from tests.factory_fakes import FakeS3
-
-    s3 = FakeS3({c.session_key(SESSION): b'{"type":"user"}\n'})
-    s3.list_fails = True
-    code, err = await failed_pull(fake, monkeypatch, tmp_path, s3=s3)
-    assert code == 10
-    assert f'listing s3://{PULL_BUCKET}/{c.session_dir_prefix(SESSION)}' in err
-    assert f'the pull of session {SESSION} is incomplete (1 file(s) written under' in err
-    assert 'running it again overwrites them' in err
-    path = tmp_path / '.claude' / 'projects' / PULL_DIR / f'{SESSION}.jsonl'
-    assert path.read_text() == '{"type":"user"}\n'
-
-
-async def test_session_pull_with_a_failing_session_file_exits_10(
-    fake: FakeApi, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
-) -> None:
-    """clients R4, D11: a file under the session's directory that fails to download."""
-    from tests.factory_fakes import FakeS3
-
-    key = f'{c.session_dir_prefix(SESSION)}subagents/agent-1.jsonl'
-    s3 = FakeS3({c.session_key(SESSION): b'{"type":"user"}\n', key: b'{}\n'})
-    s3.failing_downloads.add(key)
-    code, err = await failed_pull(fake, monkeypatch, tmp_path, s3=s3)
-    assert code == 10
-    assert f'downloading s3://{PULL_BUCKET}/{key}: ' in err
-    assert 'incomplete' in err
+    """R4, D11, D19: the second file answered 404 or 503, after the transcript was written."""
+    fake.sessions[SESSION] = {TRANSCRIPT: LINE.encode(), AGENT: b'{}\n'}
+    fake.refuse['GET', f'/sessions/{SESSION}/files/{AGENT}'] = (status, detail)
+    project = tmp_path / '.claude' / 'projects' / PULL_DIR
+    assert one_line_failure(*await pull(fake, monkeypatch, tmp_path)) == (
+        code,
+        f'{line}; the pull of session {SESSION} is incomplete (1 file(s) written under {project} stay; running it '
+        'again overwrites them)\n',
+    )
+    assert (project / TRANSCRIPT).read_text() == LINE
+    assert not (project / AGENT).exists()
 
 
 async def test_session_pull_with_a_local_write_error_exits_10(
     fake: FakeApi, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
 ) -> None:
-    """clients R4, D11: writing under ~/.claude/projects/ fails (a file where the project directory goes, which fails
-    for root too); nothing was written, so the pull isn't called incomplete."""
-    from tests.factory_fakes import FakeS3
-
+    """R4, D11: a file where the project directory goes (which fails for root too), before any file was written."""
     (tmp_path / '.claude' / 'projects').mkdir(parents=True)
     (tmp_path / '.claude' / 'projects' / PULL_DIR).write_text('not a directory')
-    s3 = FakeS3({c.session_key(SESSION): b'{"type":"user"}\n'})
-    code, err = await failed_pull(fake, monkeypatch, tmp_path, s3=s3)
+    fake.sessions[SESSION] = {TRANSCRIPT: LINE.encode()}
+    code, err = one_line_failure(*await pull(fake, monkeypatch, tmp_path))
     assert code == 10
-    assert f'downloading s3://{PULL_BUCKET}/{c.session_key(SESSION)}: ' in err
+    assert err.startswith(f'srt: writing {tmp_path / ".claude" / "projects" / PULL_DIR / TRANSCRIPT}: ')
     assert 'incomplete' not in err
+
+
+async def test_session_pull_writes_only_the_sessions_own_files(
+    fake: FakeApi, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    """D19: a listing with paths outside the session's directory, not normalised, absolute, and another session's
+    transcript."""
+    other = UUID('5e551011-0000-4000-8000-000000000004')
+    fake.sessions[SESSION] = {
+        TRANSCRIPT: LINE.encode(),
+        f'{SESSION}/ok.txt': b'ok',
+        f'{SESSION}/../escape': b'x',
+        '../outside': b'x',
+        f'{other}.jsonl': b'x',
+        f'{SESSION}/': b'',
+        f'{SESSION}/a/../b': b'x',
+        str(tmp_path / 'absolute.txt'): b'x',
+    }
+    code, _, err = await pull(fake, monkeypatch, tmp_path)
+    assert (code, err) == (0, '')
+    assert [target for _, target, _ in fake.requests] == [
+        f'/sessions/{SESSION}',
+        f'/sessions/{SESSION}/files/{TRANSCRIPT}',
+        f'/sessions/{SESSION}/files/{SESSION}/ok.txt',
+    ]
+    project = Path('.claude') / 'projects' / PULL_DIR
+    written = sorted(path.relative_to(tmp_path) for path in tmp_path.rglob('*') if path.is_file())
+    assert written == [project / str(SESSION) / 'ok.txt', project / TRANSCRIPT]
 
 
 # --- A2: following a task ---
@@ -2095,19 +2041,20 @@ async def test_without_a_token_each_api_command_exits_2_before_any_request(
     assert fake.requests == []
 
 
-async def test_session_pull_needs_no_token(fake: FakeApi, monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
-    """A7, R13: `srt session pull` doesn't call the API, so it runs without the token."""
-    from shibui_runtime.factory import storage
-    from tests.factory_fakes import FakeS3
-
-    s3 = FakeS3({c.session_key(SESSION): b'{"type":"user"}\n'})
-    monkeypatch.setattr(storage, 's3_client', lambda region: s3)
-    monkeypatch.setenv('HOME', str(tmp_path))
-    argv = ('session', 'pull', str(SESSION), 'runtime', '--bucket', PULL_BUCKET)
-    code, out, _ = await srt_looking_up(fake, *argv, env={'FACTORY_WORK_ROOT': '/home/dev/work'}, checkout=tmp_path)
+async def test_session_pull_needs_the_token(fake: FakeApi, monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
+    """A7, R13, D19: no token, another one, and the one in docker/.env."""
+    fake.sessions[SESSION] = {TRANSCRIPT: LINE.encode()}
+    root = {'FACTORY_WORK_ROOT': '/home/dev/work'}
+    no_token = (2, '', 'srt: FACTORY_API_TOKEN is neither set nor in docker/.env\n')
+    assert await pull(fake, monkeypatch, tmp_path, env=root) == no_token
+    assert fake.requests == []
+    refused = one_line_failure(*await pull(fake, monkeypatch, tmp_path, env=root | {'FACTORY_API_TOKEN': OTHER_TOKEN}))
+    assert refused == (1, 'srt: the API refused the token (FACTORY_API_TOKEN)\n')
+    docker_env(tmp_path, f'FACTORY_API_TOKEN={API_TOKEN}\n')
+    code, out, _ = await pull(fake, monkeypatch, tmp_path, env=root)
     assert code == 0
     assert f'claude -r {SESSION}' in out
-    assert fake.requests == []
+    assert fake.authorizations == [f'Bearer {OTHER_TOKEN}', f'Bearer {API_TOKEN}', f'Bearer {API_TOKEN}']
 
 
 async def test_srt_tui_looks_for_the_token_before_textual_starts(

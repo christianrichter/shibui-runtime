@@ -4,7 +4,8 @@ template (`task_template`, playbooks D7). M5: every route but `GET /health` asks
 of the routing (api R24, `auth.py`). R25 (D19): the four writes take a client-chosen `request_id`, the new row's own
 ID; a request whose `request_id` names a row that exists is a repeat, answered as the first was, with nothing
 written. inputs R1 to R7: a new task and a reply take files, which the API puts into S3 before the transaction that
-writes their message and their rows; a request's body is at most 28 MiB (`limits.py`)."""
+writes their message and their rows; a request's body is at most 28 MiB (`limits.py`). R26 (D21): a session's files,
+listed and read from S3 one by one, for `srt session pull`."""
 
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ import hashlib
 import logging
 from collections.abc import AsyncIterator
 from collections.abc import Callable
+from collections.abc import Iterator
 from collections.abc import Mapping
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -29,6 +31,7 @@ from fastapi import Depends
 from fastapi import FastAPI
 from fastapi import HTTPException
 from fastapi import Query
+from fastapi import Response
 from fastapi.responses import JSONResponse
 from fastapi.sse import EventSourceResponse
 from fastapi.sse import ServerSentEvent
@@ -57,6 +60,7 @@ from shibui_runtime.factory.api_models import NewMessage
 from shibui_runtime.factory.api_models import NewTask
 from shibui_runtime.factory.api_models import Queues
 from shibui_runtime.factory.api_models import QueueView
+from shibui_runtime.factory.api_models import SessionFile
 from shibui_runtime.factory.api_models import TaskDetail
 from shibui_runtime.factory.api_models import TaskSummary
 from shibui_runtime.factory.management import ManagementClient
@@ -64,7 +68,9 @@ from shibui_runtime.factory.management import ManagementUnavailableError
 from shibui_runtime.factory.playbooks import DEFAULT_PLAYBOOK
 from shibui_runtime.factory.playbooks import Playbook
 from shibui_runtime.factory.repos import REPO_URLS
+from shibui_runtime.factory.storage import MissingObjectError
 from shibui_runtime.factory.storage import Storage
+from shibui_runtime.factory.storage import StorageError
 from shibui_runtime.factory.store import DecisionRow
 from shibui_runtime.factory.store import InputNameTakenError
 from shibui_runtime.factory.store import InputRow
@@ -108,7 +114,7 @@ class Deps:
     now: Callable[[], datetime]
     playbooks: Mapping[str, Playbook] = field(default_factory=dict)  # R2 (M3): loaded at start
     default_playbook: str = DEFAULT_PLAYBOOK  # R4: FACTORY_DEFAULT_PLAYBOOK
-    storage: Storage = field(kw_only=True)  # inputs R2, R6: the bucket, with the workers' identity
+    storage: Storage = field(kw_only=True)  # inputs R2, R6; R26: the bucket, with the workers' identity
 
 
 def check_template(template: JobTemplate, prompt: str | None = None) -> None:
@@ -132,6 +138,18 @@ def check_template(template: JobTemplate, prompt: str | None = None) -> None:
     size = len(job.model_dump_json().encode())
     if size > c.MAX_SPEC_BYTES:  # D5, D7, R5
         raise HTTPException(422, f'the job spec is {size} bytes, above 1 MiB (prompts in S3 come later, api D5)')
+
+
+@contextlib.contextmanager
+def session_answers() -> Iterator[None]:
+    """R26: a missing session or file is a 404, a failing S3 a 503 naming the call; anything else, a bug, is not
+    caught (500)."""
+    try:
+        yield
+    except MissingObjectError as e:
+        raise HTTPException(404, str(e)) from e
+    except StorageError as e:
+        raise HTTPException(503, str(e)) from e
 
 
 def check_text(text: str | None, what: str) -> None:
@@ -573,6 +591,20 @@ def create_app(deps: Deps, *, token: str, start_outbox: bool = True) -> FastAPI:
         except ManagementUnavailableError as e:
             raise HTTPException(503, str(e)) from e
         return Queues(queues=views)
+
+    @app.get('/sessions/{session_id}')
+    async def session_files(session_id: UUID) -> list[SessionFile]:
+        """R26 (D21): the session's files, the transcript first, each with its path and its size."""
+        with session_answers():
+            files = await deps.storage.session_files(session_id)
+        return [SessionFile(path=file.path, bytes=file.size) for file in files]
+
+    @app.get('/sessions/{session_id}/files/{path:path}')
+    async def session_file(session_id: UUID, path: str) -> Response:
+        """R26 (D21): one file of the listing, whole."""
+        with session_answers():
+            data = await deps.storage.read_session_file(session_id, path)
+        return Response(data, media_type='application/octet-stream')
 
     @app.get('/tasks/{task_id}/events', response_class=EventSourceResponse)
     async def events(

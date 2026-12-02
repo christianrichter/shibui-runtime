@@ -7,22 +7,22 @@
     srt reply <id> <text> [--attach <file>]... [--follow]          (`-` reads the text from stdin)
     srt approve <id> [<text>] | srt reject <id> [<text>] | srt cancel <id> [<reason>]
     srt queues
-    srt session pull <session id> <repo> [--bucket <bucket>] [--region <region>]
+    srt session pull <session id> <repo>
     srt tui
     srt replay <id>... [--playbooks <dir>] [--model <model>]   (and $FACTORY_CONF_DIR/playbooks when it is set)
     srt conf check <dir> [--values <file>] [--playbooks <dir>]
 
 Exit codes (R4): 0 done; 1 the API or the orchestrator refused; 2 a usage error; 3 the API doesn't answer, or answers
 500 or above; 4 a reply not taken within 180 seconds; for a command that follows a task: 5 failed, 6 cancelled,
-7 waiting; 8 `srt replay` found a decision whose action or template changed; 9 `srt session pull` found no transcript
-for the session in the bucket, 10 it failed on S3 or AWS (D11); 11 `srt conf check` found a failing check.
+7 waiting; 8 `srt replay` found a decision whose action or template changed; 9 the API answered `srt session pull`
+404, 10 `srt session pull` failed to write under ~/.claude/projects/ (D11); 11 `srt conf check` found a failing check.
 
-M5 (R13, D14): every command that calls the API, `tui` and `replay` included, sends the API's token, found once per
-run before any request: FACTORY_API_TOKEN, or else its line in the checkout's `docker/.env`; without either it stops
-with exit 2. A 401 ends any command with exit 1, a stream that had opened included, and nothing retries it.
-`session pull` and `conf check` don't call the API and don't look for the token. `session pull` finds its setting
-FACTORY_WORK_ROOT, the directory that holds the host's checkouts, the same way (R2), and without it stops with exit 2
-before any S3 call; its AWS credentials are AWS's default credentials, which come from outside srt (D18).
+M5 (R13, D14): every command that calls the API, `tui`, `replay` and `session pull` included, sends the API's token,
+found once per run before any request: FACTORY_API_TOKEN, or else its line in the checkout's `docker/.env`; without
+either it stops with exit 2. A 401 ends any command with exit 1, a stream that had opened included, and nothing retries
+it. `conf check` doesn't call the API and doesn't look for the token. `session pull` downloads through the API (D19)
+and finds its setting FACTORY_WORK_ROOT, the directory that holds the host's checkouts, the same way (R2); without it,
+it stops with exit 2 before any request.
 """
 
 from __future__ import annotations
@@ -31,7 +31,6 @@ import argparse
 import asyncio
 import contextlib
 import json
-import os
 import sys
 import time
 from collections.abc import Awaitable
@@ -76,13 +75,12 @@ EXIT_REFUSED = 1
 EXIT_USAGE = 2
 EXIT_UNAVAILABLE = 3
 EXIT_NOT_TAKEN = 4
-EXIT_NOT_IN_S3 = 9  # clients R4, D11: `session pull` found no transcript for the session in the bucket
-EXIT_S3 = 10  # clients R4, D11: `session pull` failed on S3 or AWS (or writing under ~/.claude/projects/)
+EXIT_NOT_FOUND = 9  # clients R4, D11: the API answered `session pull` 404, its listing or a file
+EXIT_WRITE = 10  # clients R4, D11: `session pull` failed to write under ~/.claude/projects/
 EXIT_CONF = 11  # clients R4: `conf check` found a failing check
 REPLY_WAIT_S = 180.0  # R2 (M3): `reply --follow` waits up to 180 s for its message to be taken
 TEMPLATE_PLAYBOOK = 'job'  # clients D10: `--template` means the playbook that runs a task's job template
 NO_WORK_ROOT = f"{WORK_ROOT_VARIABLE} is neither set nor in docker/.env (the directory that holds the host's checkouts)"
-DEFAULT_CREDENTIALS = "AWS's default credentials"  # clients D18: `session pull`'s, which its failures name
 ATTACH_HELP = "a file for the task's jobs, in local_state/inputs/ under its base name; repeatable (inputs R16)"
 
 
@@ -91,7 +89,7 @@ class UsageError(Exception):
 
 
 class PullError(Exception):
-    """clients D11: `session pull`'s failure, with its exit code (R4: 9 or 10) and its one line."""
+    """clients D11: `session pull`'s failure, with its exit code (R4: 1, 3, 9 or 10) and its one line."""
 
     def __init__(self, code: int, message: str) -> None:
         super().__init__(message)
@@ -110,7 +108,7 @@ class Cli:
         env: Mapping[str, str] | None = None,
         checkout: Path | None = None,
     ) -> None:
-        self._api = api  # none for `session pull` and `conf check`, which don't call the API (R13)
+        self._api = api  # none for `conf check`, which doesn't call the API (R13)
         self.out = out
         self.stdin = stdin
         self.sleep = sleep
@@ -122,7 +120,7 @@ class Cli:
 
     @property
     def api(self) -> ApiClient:
-        """The API's client, which every command but `session pull` and `conf check` has (R13)."""
+        """The API's client, which every command but `conf check` has (R13)."""
         assert self._api is not None, 'a command that calls the API runs without a client'
         return self._api
 
@@ -284,20 +282,11 @@ class Cli:
             raise UsageError(str(e)) from e
 
     async def session_pull(self, args: argparse.Namespace) -> int:
-        """R2's: the transcript where `claude -r <id>` finds it on the host, under FACTORY_WORK_ROOT (without it a
-        usage error, before any S3 call, D14), with the host's AWS credentials, AWS's default credentials (D18). A
-        failure is one line and R4's 9 (no transcript in the bucket) or 10 (S3 or AWS failed), D11: the bucket is
-        checked first, so a 404 after it means the session isn't there; a partial pull leaves its files and says so."""
-        from botocore.exceptions import BotoCoreError
-
-        from shibui_runtime.factory.storage import MissingObjectError
-        from shibui_runtime.factory.storage import RestoreError
-        from shibui_runtime.factory.storage import Storage
-        from shibui_runtime.factory.storage import StorageError
-        from shibui_runtime.factory.storage import s3_client
-
-        if not args.bucket:
-            raise UsageError('no bucket: pass --bucket or set FACTORY_S3_BUCKET')
+        """R2's: the session's files, listed and downloaded through the API (api R26, D19), written where `claude -r
+        <id>` finds them on the host, under FACTORY_WORK_ROOT (without it a usage error, before any request, D14); only
+        the transcript and the files under its directory (`pulled`). A failure is one line and R4's code (D11): 9 for
+        the API's 404, 10 for a local write, 1 and 3 as for every command; a pull that fails after writing files leaves
+        them and says so."""
         try:
             session_id = UUID(args.session_id)
         except ValueError as e:
@@ -307,31 +296,32 @@ class Cli:
             raise UsageError(NO_WORK_ROOT)
         checkout = f'{work_root}/{args.repo}'  # the value as given (R2)
         project_dir = Path.home() / '.claude' / 'projects' / c.project_dir_name(checkout)
+        written: list[Path] = []
+        what = f'session {session_id}'  # the request a 404 answered (D11)
         try:
-            client = s3_client(args.region)
-        except BotoCoreError as e:  # D11: ProfileNotFound (the environment's profile doesn't exist), or another failure
-            raise PullError(EXIT_S3, f'{DEFAULT_CREDENTIALS}: {e}') from e
-        storage = Storage(client, args.bucket)
-        try:
-            await storage.check()  # D11: HeadBucket, as worker R2's check
-        except StorageError as e:
-            raise PullError(EXIT_S3, f'{e} ({DEFAULT_CREDENTIALS})') from e
-        try:
-            written = await storage.restore_session(session_id, project_dir)
-        except MissingObjectError as e:
-            raise PullError(
-                EXIT_NOT_IN_S3,
-                f'session {session_id} is not in s3://{args.bucket}/{c.session_key(session_id)}; '
-                f'`srt show <task>` lists the session each job reported',
-            ) from e
-        except StorageError as e:
-            message = str(e)
-            if isinstance(e, RestoreError) and e.written:  # D11: nothing is deleted
-                message += (
-                    f'; the pull of session {session_id} is incomplete ({len(e.written)} file(s) written under '
-                    f'{project_dir} stay; running it again overwrites them)'
+            for file in await self.api.session_files(session_id):
+                if not pulled(session_id, file['path']):  # D19: nothing outside the session's own files
+                    continue
+                what = f'session {session_id}, file {file["path"]}'
+                data = await self.api.session_file(session_id, file['path'])
+                path = project_dir / file['path']
+                try:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(data)
+                except OSError as e:
+                    raise PullError(EXIT_WRITE, f'writing {path}: {e}') from e
+                written.append(path)
+        except (PullError, ApiError, ApiUnavailableError) as e:
+            failure = pull_failure(e, what)
+            if written:  # D11: nothing is deleted
+                failure = PullError(
+                    failure.code,
+                    f'{failure}; the pull of session {session_id} is incomplete ({len(written)} file(s) written under '
+                    f'{project_dir} stay; running it again overwrites them)',
                 )
-            raise PullError(EXIT_S3, message) from e
+            if failure is e:
+                raise
+            raise failure from e
         for path in written:
             self.say(str(path))
         self.say(f'open it with: cd {checkout} && claude -r {session_id}')
@@ -358,6 +348,32 @@ class Cli:
             return EXIT_CONF
         self.say(f'{conf}: every check passed')
         return EXIT_OK
+
+
+def pulled(session_id: UUID, path: str) -> bool:
+    """clients D19: a path of the API's listing that `session pull` writes: the transcript, or a file under its
+    directory as `contracts.session_path` gives it; any other path is skipped."""
+    if path == f'{session_id}.jsonl':
+        return True
+    return c.session_path(session_id, path.removeprefix(f'{session_id}/')) == path
+
+
+def pull_failure(error: PullError | ApiError | ApiUnavailableError, what: str) -> PullError:
+    """clients R4, D11: `session pull`'s failure as its one line and its code; `what` names the request a 404
+    answered (R4: 9), the listing's or a file's. A refused token is 1 (R13), another 4xx 1, an API that fails or
+    doesn't answer 3, each in the words `run` uses for every command."""
+    if isinstance(error, PullError):
+        return error
+    if isinstance(error, ApiTokenError):  # before ApiUnavailableError, its base
+        return PullError(EXIT_REFUSED, str(error))
+    if isinstance(error, ApiUnavailableError):
+        return PullError(EXIT_UNAVAILABLE, str(error))
+    if error.status == 404:
+        return PullError(
+            EXIT_NOT_FOUND,
+            f'{what}: the API answered 404: {error.detail}; `srt show <task>` lists the session each job reported',
+        )
+    return PullError(EXIT_REFUSED, f'the API refused ({error.status}): {error.detail}')
 
 
 def task_limit(value: str) -> int:
@@ -410,13 +426,11 @@ def parser() -> argparse.ArgumentParser:
 
     sub.add_parser('queues', help='the queue depths')
 
-    session = sub.add_parser('session', help='sessions in S3')
+    session = sub.add_parser('session', help="a job's sessions, through the API")
     session_sub = session.add_subparsers(dest='session_command', required=True)
-    pull = session_sub.add_parser('pull', help='download a session so `claude -r <id>` opens it on the host')
+    pull = session_sub.add_parser('pull', help='download a session through the API, so `claude -r <id>` opens it')
     pull.add_argument('session_id')
     pull.add_argument('repo', help='the repo the session ran in')
-    pull.add_argument('--bucket', default=os.environ.get('FACTORY_S3_BUCKET'))
-    pull.add_argument('--region', default=os.environ.get('AWS_REGION', 'eu-central-1'))
 
     sub.add_parser('tui', help='the interactive view')
 
@@ -474,7 +488,7 @@ async def run(
     except SystemExit as e:
         return EXIT_OK if e.code == 0 else EXIT_USAGE
     client = api
-    if client is None and args.command not in ('session', 'conf'):  # R13: neither calls the API
+    if client is None and args.command != 'conf':  # R13: `conf check` alone doesn't call the API
         try:
             token = api_token(env, checkout)
         except NoTokenError as e:

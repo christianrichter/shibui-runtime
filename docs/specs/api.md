@@ -29,10 +29,9 @@ token.
 - **D4** The API's commands go through the outbox ([store](store.md) D3, D4) and are published with confirms until the
   broker has them. A command can go out twice; the orchestrator's contracts R10 makes it take effect once (proposed
   with this spec; Christian, Nov 2 2026).
-- **D5** No S3 for the API: `srt session pull` uses the host's AWS credentials ([clients](clients.md) D18), and the API
-  refuses a job spec above 1 MiB instead of storing its prompt in S3 (`prompt_key`). The API's AWS identity comes when
-  clients leave the host (Christian, Nov 2 2026). For a task's inputs, [inputs](inputs.md) D3 replaces this: the API
-  puts them into S3 with the workers' identity.
+- **D5** The API refuses a job spec above 1 MiB instead of storing its prompt in S3 (`prompt_key`) (Christian, Nov 2
+  2026). Its "no S3 for the API" is replaced by [inputs](inputs.md) D3 for a task's inputs, which the API puts into S3
+  with the workers' identity, and by D21 for sessions, which it reads with the same identity.
 - **D6** SSE: one queue per API instance, bound per task while the task has a follower; a stream opens with the task's
   state; no replay (proposed with this spec; Christian, Nov 2 2026).
 - **D7** The API refuses a template the factory can't run: a repo the worker doesn't know, a pool other than
@@ -92,6 +91,15 @@ token.
   0.28.1), so the first call of the TUI's poll of `/queues` every 5 seconds ([clients](clients.md) D4, R5) raced the
   server's close, and R14 answered 503 to 8 polls of 1216 on the cluster. The cost: a TCP connection per call inside
   the cluster, four per `/queues` poll. The [starter](starter.md) shares the client, and so the rule (starter R2).
+- **D21** (Christian, Dec 2 2026) `srt session pull` downloads through the API, so `srt` needs only the API's URL and
+  token ([clients](clients.md) D19). The API serves a session file by file, a listing and one file per request, not one
+  archive, so that a later web viewer can open single files (a transcript, a tool result, a subagent's transcript).
+  The listing and the reading are functions of `storage.py`, beside the worker's restore and with its path checks
+  (R26), which a later server-rendered viewer can call directly. The API reads with the workers' identity, which it
+  holds for a task's inputs ([inputs](inputs.md) D3) and whose policy allows `s3:ListBucket` on the bucket and
+  `s3:GetObject` on its objects (RUNTIME.md), so no IAM user, policy or Secret changes; it hands out no presigned links,
+  as [inputs](inputs.md) D2 has it. Replaces D5's "no S3 for the API" for sessions: AWS credentials on the host were
+  the one thing `srt` needed beyond the API.
 
 ## Requirements
 
@@ -99,9 +107,9 @@ token.
 
 - **R1** `python -m shibui_runtime.factory.api`, configured by `DATABASE_URL`, `AMQP_URL`, `RABBITMQ_MANAGEMENT_URL`
   (with its credentials, `admin` and the password of [contracts](contracts.md) R5a), `FACTORY_API_PORT` (default 8000)
-  and, from M5, `FACTORY_API_TOKEN` (R24); for a task's inputs, `FACTORY_S3_BUCKET`, `AWS_REGION` and the AWS
-  credentials ([inputs](inputs.md) R2). It listens on all interfaces of its container; from outside the cluster
-  only the tailnet's Ingress reaches it ([k8s](k8s.md) R7, R8).
+  and, from M5, `FACTORY_API_TOKEN` (R24); for a task's inputs and the sessions (R26), `FACTORY_S3_BUCKET`,
+  `AWS_REGION` and the AWS credentials ([inputs](inputs.md) R2). It listens on all interfaces of its container; from
+  outside the cluster only the tailnet's Ingress reaches it ([k8s](k8s.md) R7, R8).
 - **R2** At start: the store's migrations ([store](store.md) R4); then the broker: it declares `factory.commands`,
   `factory.events` and the dead letters (contracts R3), and its own queue for events (exclusive, auto-delete, no
   bindings yet); then it serves. A failure exits non-zero. M3: before the broker, the playbooks from
@@ -214,7 +222,8 @@ token.
   shibui_runtime.factory.api`, the port 8000, `DATABASE_URL` with Postgres's password ([store](store.md) R23),
   `AMQP_URL`, `RABBITMQ_MANAGEMENT_URL` and `FACTORY_API_TOKEN` (R24), the passwords and the token from the Secret
   `factory-env` ([k8s](k8s.md) R10), ready once its port listens ([k8s](k8s.md) D24). No `.env.docker` (D9); three of
-  its variables by key from `factory-env-docker`, and `AWS_REGION` ([inputs](inputs.md) R2).
+  its variables by key from `factory-env-docker`, and `AWS_REGION` ([inputs](inputs.md) R2), for a task's inputs and
+  the sessions (R26).
 - **R22** Removed (Nov 15 2026); the ports, the names and RabbitMQ's node are [k8s](k8s.md) R3's and R8's.
 
 ### Decisions (M3)
@@ -245,10 +254,29 @@ token.
   repeat sent while the first's transaction is still open waits on the key and, once the first commits, fails with
   the key's conflict, which answers 500, left unhandled; its next try gets the first answer.
 
+### Sessions
+
+- **R26** (D21) A session's files as [worker](worker.md) R12 restores them, read from S3 by `storage.py`'s
+  `session_files` and `read_session_file`:
+  - `GET /sessions/{session_id}`: a JSON list of the session's files, each with its `path` and its size in `bytes`,
+    from one listing: first the transcript, `sessions/<session id>.jsonl`, as `<session id>.jsonl`; then each object
+    under `sessions/<session id>/`, in the listing's order, as `<session id>/<its path under the directory>`,
+    normalised. The paths are relative to the directory `claude -r` reads. A key ending in `/`, an empty path, or a
+    path that resolves outside `<session id>/` is never listed (`contracts.session_path`), only logged.
+  - `GET /sessions/{session_id}/files/{path}`: one file's bytes, whole, as `application/octet-stream`. `path`, which
+    may contain `/`, is a path that a fresh listing holds; nothing else is served.
+  - 404 for a session without a transcript in the bucket, and so for every file of it; for a path the listing doesn't
+    hold, a path outside the session's keys among them; and for an object gone between the listing and the read (the
+    bucket's lifecycle rule). The detail names the missing key or path.
+  - 503 when S3, AWS or the network fails (the errors `storage.py`'s `_s3_errors` names), as for an input's put (R6),
+    with a detail that names the failing call, `listing s3://…` or `reading s3://…`, and never a credential. Anything
+    else, a bug, isn't caught (500).
+  - A `session_id` that isn't a UUID gets FastAPI's 422. R24's 401 comes before any of them.
+
 ## Not in scope
 
 - Users, scopes or a token per client (D16); the webhook, which is the [Linear adapter](linear.md)'s; a web UI.
-- S3 beyond a task's inputs ([inputs](inputs.md)), and `prompt_key` (D5); deleting tasks.
+- S3 beyond a task's inputs ([inputs](inputs.md)) and R26's reads of sessions, and `prompt_key` (D5); deleting tasks.
 
 ## Open checks
 
@@ -274,6 +302,8 @@ on Postgres in CI, as [store](store.md) I2:
 - **A8** `tests/test_factory_api.py`: R4, R5, R7, R8 and [linear](linear.md) R40, offline.
 - **A9** `tests/test_factory_api.py`, `tests/test_factory_k8s.py`: R24, D16, D17 and [k8s](k8s.md) A6, offline.
 - **A10** `tests/test_factory_api.py`: R5, R12, R25 and D19, offline and on Postgres in CI.
+- **A11** `tests/test_factory_api_sessions.py`, `tests/test_factory_api.py`: R26 and D21, R24 on R26's routes included,
+  offline.
 
 Integration runs with Haiku (M3's through `srt`, [orchestrator](orchestrator.md) I11 to I20):
 
@@ -289,5 +319,5 @@ Integration runs with Haiku (M3's through `srt`, [orchestrator](orchestrator.md)
 ## Stops
 
 - Anything that needs a token other than R24's (users, scopes or a token per client, D16), S3 beyond a task's inputs
-  ([inputs](inputs.md)), or a contract change beyond an added optional field.
+  ([inputs](inputs.md)) and R26's reads of sessions, or a contract change beyond an added optional field.
 - A check of R5 that refuses a job spec M1's integration runs used.
