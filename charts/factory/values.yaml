@@ -20,6 +20,13 @@ workspace: {}
 # AWS_REGION of api and of the workers (inputs R2, worker R24).
 awsRegion: eu-central-1
 
+# The name and e-mail every job's commits are authored with, the workers' FACTORY_GIT_NAME and FACTORY_GIT_EMAIL
+# (worker D40). Empty leaves the worker's defaults, `Claude` and `claude@localhost`. A forge links a commit to an
+# account by its e-mail.
+git:
+  name: ''
+  email: ''
+
 # The names of the Secrets of k8s R9, which the chart doesn't make; their keys are fixed (k8s R10). Only the Linear
 # adapter reads envLinear, so a deployment makes that one only with `linear.enabled` (k8s D36).
 secrets:

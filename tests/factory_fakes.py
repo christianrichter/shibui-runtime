@@ -107,6 +107,8 @@ def config(**overrides: Any) -> Config:
         'heartbeat_s': 60,
         'stop_grace_s': 1,
         'worker_name': 'factory-worker-test',
+        'git_name': 'Claude',
+        'git_email': 'claude@localhost',
     }
     values.update(overrides)
     return Config(**values)

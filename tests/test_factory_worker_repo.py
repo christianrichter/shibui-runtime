@@ -25,6 +25,7 @@ from shibui_runtime.factory.repos import REPO_CONTEXT
 from shibui_runtime.factory.repos import REPO_MCP_SERVERS
 from shibui_runtime.factory.repos import REPO_URLS
 from shibui_runtime.factory.worker import repo as repo_module
+from shibui_runtime.factory.worker.config import Config
 from shibui_runtime.factory.worker.job import EXIT_FAILED
 from shibui_runtime.factory.worker.job import EXIT_FINISHED
 from shibui_runtime.factory.worker.repo import SetupError
@@ -315,25 +316,38 @@ R4_ENTRIES = [
     ('credential.https://gitlab.com.helper', '!f() { echo username=oauth2; echo "password=$GITLAB_TOKEN"; }; f'),
     ('url.https://github.com/.insteadOf', 'git@github.com:'),
     ('user.name', 'Claude'),
-    ('user.email', 'claude@shibui.finance'),
+    ('user.email', 'claude@localhost'),
 ]
+# the real-git tests' configuration: the fake's, with TOKENS' tokens to redact (R19)
+TOKENS_CONFIG = config(github_token=TOKENS['GITHUB_TOKEN'], gitlab_token=TOKENS['GITLAB_TOKEN'])
 
 
-async def test_configure_git_writes_the_helpers_in_order() -> None:
-    """R4, D32, A16."""
+@pytest.mark.parametrize(
+    ('given', 'entries'),
+    [
+        (config(), R4_ENTRIES),
+        (
+            config(git_name='Factory Bot', git_email='bot@example.com'),
+            [*R4_ENTRIES[:4], ('user.name', 'Factory Bot'), ('user.email', 'bot@example.com')],
+        ),
+    ],
+    ids=['default', 'set'],
+)
+async def test_configure_git_writes_the_helpers_in_order(given: Config, entries: list[tuple[str, str]]) -> None:
+    """R4, D32, D40, A16."""
     runner = FakeRunner()
-    await configure_git(runner, Redactor(('gh-secret', 'gl-secret')))
+    await configure_git(runner, given)
     assert runner.calls == [
-        (['git', 'config', '--global', '--replace-all', key, value], None) for key, value in R4_ENTRIES
+        (['git', 'config', '--global', '--replace-all', key, value], None) for key, value in entries
     ]
-    assert runner.envs == [None] * len(R4_ENTRIES)
+    assert runner.envs == [None] * len(entries)
 
 
 async def test_the_global_config_holds_no_token_against_real_git(tmp_path: Path) -> None:
     """R4, D32, A16."""
     config = tmp_path / 'gitconfig'
-    await configure_git(GlobalGit(config), Redactor(tuple(TOKENS.values())))
-    await configure_git(GlobalGit(config), Redactor(tuple(TOKENS.values())))
+    await configure_git(GlobalGit(config), TOKENS_CONFIG)
+    await configure_git(GlobalGit(config), TOKENS_CONFIG)
     listed = git_global(config, tmp_path, 'config', '--global', '--list')
     assert listed.returncode == 0, listed.stderr
     expected = []
@@ -355,7 +369,7 @@ SYSTEM_HELPER = '[credential]\n\thelper = "!f() { echo username=system; echo pas
 async def test_the_helpers_answer_from_the_environment(tmp_path: Path, host: str, username: str, variable: str) -> None:
     """R4, D32, A16."""
     config = tmp_path / 'gitconfig'
-    await configure_git(GlobalGit(config), Redactor(tuple(TOKENS.values())))
+    await configure_git(GlobalGit(config), TOKENS_CONFIG)
     system_file = tmp_path / 'system-gitconfig'
     system_file.write_text(SYSTEM_HELPER)
     system = {'GIT_CONFIG_NOSYSTEM': '0', 'GIT_CONFIG_SYSTEM': str(system_file)}
@@ -380,7 +394,7 @@ async def test_the_helpers_answer_from_the_environment(tmp_path: Path, host: str
 async def test_git_remote_v_shows_no_token(tmp_path: Path) -> None:
     """R4, D32, A16: an https remote and an SSH-style one, the tokens in git's environment."""
     config = tmp_path / 'gitconfig'
-    await configure_git(GlobalGit(config), Redactor(tuple(TOKENS.values())))
+    await configure_git(GlobalGit(config), TOKENS_CONFIG)
     repo = tmp_path / 'repo'
     repo.mkdir()
     git(repo, 'init', '-q')
@@ -471,7 +485,7 @@ async def test_a_failing_git_config_names_no_token() -> None:
     runner = FakeRunner()
     runner.failing.add('config')
     with pytest.raises(SetupError) as error:
-        await configure_git(runner, config().redactor)
+        await configure_git(runner, config())
     message = str(error.value)
     assert (
         message
@@ -484,7 +498,7 @@ async def test_a_failing_git_config_names_no_token() -> None:
         return CmdResult(1, '', 'config failed with oauth-secret in the output')
 
     with pytest.raises(SetupError) as error:
-        await configure_git(oauth_in_the_output, config().redactor)  # type: ignore[arg-type]
+        await configure_git(oauth_in_the_output, config())  # type: ignore[arg-type]
     message = str(error.value)
     assert message.endswith(': config failed with *** in the output')
     assert 'oauth-secret' not in message

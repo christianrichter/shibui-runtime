@@ -173,6 +173,7 @@ async def test_all_checks_pass_then_one_message_is_taken(tmp_path: Path) -> None
     assert start.broker.log == ['get']
     assert start.broker.closed
     assert ['git', 'config', '--global', '--replace-all', 'user.name', 'Claude'] in start.runner.commands()
+    assert ['git', 'config', '--global', '--replace-all', 'user.email', 'claude@localhost'] in start.runner.commands()
 
 
 def test_the_redactor_is_built_once_from_the_three_tokens() -> None:
@@ -188,6 +189,25 @@ def test_defaults() -> None:
     assert cfg.worker_name
     cfg = Config.from_env({**ENV, 'FACTORY_POOL': 'remote', 'FACTORY_HEARTBEAT_S': '15', 'FACTORY_WORKER_NAME': 'w1'})
     assert (cfg.pool, cfg.heartbeat_s, cfg.worker_name) == ('remote', 15, 'w1')
+
+
+@pytest.mark.parametrize(
+    ('given', 'identity'),
+    [
+        ({}, ('Claude', 'claude@localhost')),
+        ({'FACTORY_GIT_NAME': '', 'FACTORY_GIT_EMAIL': ''}, ('Claude', 'claude@localhost')),
+        (
+            {'FACTORY_GIT_NAME': 'Factory Bot', 'FACTORY_GIT_EMAIL': 'bot@example.com'},
+            ('Factory Bot', 'bot@example.com'),
+        ),
+        ({'FACTORY_GIT_EMAIL': 'bot@example.com'}, ('Claude', 'bot@example.com')),
+    ],
+    ids=['unset', 'empty', 'set', 'email-only'],
+)
+def test_the_commit_identity(given: dict[str, str], identity: tuple[str, str]) -> None:
+    """R1, D40."""
+    cfg = Config.from_env({**ENV, **given})
+    assert (cfg.git_name, cfg.git_email) == identity
 
 
 @pytest.mark.parametrize(
