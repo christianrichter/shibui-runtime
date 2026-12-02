@@ -179,10 +179,10 @@ Christian's, Nov 30 2026:
     `AWS_REGION` of `api` and of the workers, default `eu-central-1`), the Secrets' names (`secrets`, their keys fixed,
     R10), the Ingresses (`ingress.hooks`, `ingress.api`, R7), `postgres`'s and `rabbitmq`'s `nodeSelector` (D13), each
     workload's and the workers' `resources` (R6's by default), `orchestrator.linearKeys` (its `FACTORY_LINEAR_KEYS`,
-    left out when empty, so the code's default applies) and `starter.maxContainers` (`FACTORY_STARTER_MAX_CONTAINERS`,
-    default 4). What R2 to R6 fix besides is no value. The render fails with a message naming the value without
-    `workspace.repos` (or with it empty), `image.repository` or `image.tag`, and for an enabled Ingress without its
-    `className` or `host`.
+    left out when empty, and the orchestrator then has no keys, [orchestrator](orchestrator.md) D34) and
+    `starter.maxContainers` (`FACTORY_STARTER_MAX_CONTAINERS`, default 4). What R2 to R6 fix besides is no value. The
+    render fails with a message naming the value without `workspace.repos` (or with it empty), `image.repository` or
+    `image.tag`, and for an enabled Ingress without its `className` or `host`.
   - The workspace's three files are YAML values: `workspace.repos` is rendered into `repos.toml` as its `repos` table
     (Helm's `toToml`, which orders the repos by name), `workspace.mcpServers` into `mcp-servers.json` as its
     `mcpServers` object, `{}` when absent, and `workspace.rules` into `workspace.md`, empty when absent (the worker
@@ -284,8 +284,9 @@ Christian's, Nov 30 2026:
   The tag is the one CI's `upload` pushes, the Makefile's `COMMIT_HASH` (`git describe --match=NeVeRmAtCh --always
   --abbrev=8`, the commit's first 8 or more hex digits: more when 8 are ambiguous among the objects of the clone that
   makes it). RabbitMQ and Postgres run `rabbitmq:4-management` and `postgres:16`. The image installs `tini` (D18), and
-  its kubectl comes from the Kubernetes apt repository of v1.36, the cluster's minor version (kubectl supports one minor
-  version of skew). CI (D9):
+  its kubectl comes from the Kubernetes apt repository of v1.36, which fits clusters 1.35 to 1.37, since kubectl
+  supports one minor version of skew; a cluster outside that window needs an image built with another kubectl. CI
+  (D9):
   - the stages `test`, `build`, `upload`, `release`, `deploy`, as gamble's and gamble2sql's;
   - `upload` runs on master's pipelines only; `build` still runs on every branch;
   - the job `deploy-k8s`, the only one of the stage `deploy`, so it runs after `upload`, only on master (`rules:` on the

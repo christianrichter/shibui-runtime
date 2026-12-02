@@ -1013,11 +1013,11 @@ def test_after_a_fix_its_outcome_leads_to_the_report_or_a_review(books: dict[str
 
 
 def test_no_playbook_names_a_linear_issue() -> None:
-    """Orchestrator R36's pattern (`GAM`, the factory's key) finds nothing in the playbooks, so a job that repeats its
-    prompt's rule in an MR's text doesn't trip the MR guard."""
+    """Orchestrator R36: no built-in playbook holds a Linear issue ID of any key, since it ships to every deployment,
+    whatever its keys, so a job that repeats its prompt's rule in an MR's text doesn't trip the MR guard."""
     for path in sorted(PLAYBOOKS.rglob('*')):
         if path.is_file():
-            assert not re.search(r'(?<![A-Za-z0-9])GAM-\d+(?!\d)', path.read_text(), re.IGNORECASE), path
+            assert not LINEAR_ID.search(path.read_text()), path
 
 
 def test_the_router_prompt_shows_the_stints(books: dict[str, Playbook]) -> None:

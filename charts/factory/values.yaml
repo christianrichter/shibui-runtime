@@ -70,7 +70,7 @@ api:
     limits:
       memory: 512Mi
 
-# linearKeys: the orchestrator's FACTORY_LINEAR_KEYS; empty leaves it out, so the code's default applies.
+# linearKeys: the orchestrator's FACTORY_LINEAR_KEYS; empty leaves it out, and the orchestrator then has no keys.
 orchestrator:
   resources:
     requests:
