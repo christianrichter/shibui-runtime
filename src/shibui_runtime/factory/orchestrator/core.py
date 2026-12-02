@@ -135,7 +135,7 @@ class Orchestrator:
         playbooks: Mapping[str, Playbook],
         call: Call,
         claude_version: str = 'unknown',
-        linear_keys: Sequence[str] = ('GAM',),
+        linear_keys: Sequence[str] = (),
         now: Callable[[], datetime] = utcnow,
         db_retry_s: float = DB_RETRY_S,
         is_db_failure: Callable[[BaseException], bool] | None = None,

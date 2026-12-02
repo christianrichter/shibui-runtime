@@ -2152,6 +2152,31 @@ async def test_the_mr_guard_takes_the_tasks_own_issue(
     assert f'1. {verdict}. 2. {verdict}.' in task.question
 
 
+async def test_without_linear_keys_the_mr_guard_finds_no_issue(tmp_path: Path) -> None:
+    """orchestrator R36, D34: with no keys, `mr`'s result naming ENG-1 gets the verdict `ok`, and the first `complete`
+    is applied."""
+    world = World(tmp_path, linear_keys=())
+    await world.start()
+    task_id, step = await world.submit('test-guards', 'start mr with the title Fix ENG-1 in the test')
+    world.router.decide(begin('mr', params={'title': 'Fix ENG-1 in the test'}))
+    await world.run_job(step, {'done': True})
+    mr = (await world.jobs(task_id))[-1]
+    world.router.decide(COMPLETE)
+    await world.run_job(mr, {'mr_title': 'Fix ENG-1 in the test'})
+    assert world.router.inputs()[-1]['mr_guard'] == {
+        'job_id': str(mr.id),
+        'template': 'mr',
+        'verdict': 'ok',
+        'violations': [],
+    }
+    assert (await world.task(task_id)).state == 'done'
+
+
+def test_an_orchestrator_built_without_linear_keys_has_none() -> None:
+    """orchestrator D34."""
+    assert Orchestrator(MemoryStore(), MagicMock(), playbooks={}, call=AsyncMock()).linear_keys == ()
+
+
 async def test_a_template_the_playbook_doesnt_allow_twice(world: World) -> None:
     """orchestrator I12 offline: `start forbidden`, refused twice, the task waits with both verdicts."""
     task_id, step = await world.submit('test-guards', 'start forbidden')
@@ -2440,17 +2465,19 @@ def test_exactly_one_credential_is_read_and_never_logged(
 
 
 def test_the_configuration(tmp_path: Path) -> None:
-    """R1, R40: FACTORY_ENV_FILE is required, the defaults as R1 names."""
+    """R1, R40: FACTORY_ENV_FILE is required, the defaults as R1 names; D34: no Linear keys by default."""
     base = {
         'DATABASE_URL': 'postgresql://x',
         'AMQP_URL': 'amqp://admin:x@x/',
         'FACTORY_ENV_FILE': str(tmp_path / 'env'),
     }
     config = Config.from_env(base)
-    assert (config.linear_keys, config.router_timeout_s, config.sweep_s) == (('GAM',), 60.0, 30.0)
+    assert (config.linear_keys, config.router_timeout_s, config.sweep_s) == ((), 60.0, 30.0)
     assert str(config.playbooks_dir) == '/opt/factory/playbooks'
-    other = Config.from_env(base | {'FACTORY_LINEAR_KEYS': 'GAM, OPS'})
-    assert other.linear_keys == ('GAM', 'OPS')
+    for none in ('', ' , '):
+        assert Config.from_env(base | {'FACTORY_LINEAR_KEYS': none}).linear_keys == (), none
+    other = Config.from_env(base | {'FACTORY_LINEAR_KEYS': 'ENG, OPS'})
+    assert other.linear_keys == ('ENG', 'OPS')
     with pytest.raises(SystemExit, match='FACTORY_ENV_FILE'):
         Config.from_env({k: v for k, v in base.items() if k != 'FACTORY_ENV_FILE'})
 

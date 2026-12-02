@@ -184,6 +184,10 @@ M3's decisions:
   order, so the newest result cut as JSON starts with those fields. A stored input comes back in the database's key
   order too, so `srt replay` puts the newest result's `router_fields` first again, in the order of the playbook it
   replays with ([clients](clients.md) R12); the ordering is idempotent.
+- **D34** `FACTORY_LINEAR_KEYS` has no default (Christian, Dec 2 2026): unset, empty or only separators, the
+  orchestrator has no Linear keys, so the MR guard finds no issue ID, its verdict is `ok` on any result (R36), and guard
+  6 refuses no `complete` on its account (R33). A deployment that uses Linear sets the chart's `orchestrator.linearKeys`
+  to its team's key or keys, comma-separated ([k8s](k8s.md) D35). Why: the public image carries no workspace's team key.
 
 ## Requirements
 
@@ -197,10 +201,10 @@ M3's decisions:
   published (R21); then it consumes `factory.commands` and `factory.results`, each with a prefetch of 1. Also
   `FACTORY_PLAYBOOKS_DIR` (the built-in playbooks, loaded and checked with the workspace's before anything else,
   [playbooks](playbooks.md) R1, R5),
-  `FACTORY_ENV_FILE` (R40), `FACTORY_LINEAR_KEYS` (R36, default `GAM`) and `FACTORY_ROUTER_TIMEOUT_S` (R32, default 60);
-  a playbook that fails its checks or a credential missing or doubled (R40) exits non-zero; after the unpublished jobs,
-  once the consumers run, the decisions due (R38, D29). Between the consumers and the decisions due it writes its ready
-  file (R42).
+  `FACTORY_ENV_FILE` (R40), `FACTORY_LINEAR_KEYS` (R36, no default, D34) and `FACTORY_ROUTER_TIMEOUT_S` (R32, default
+  60); a playbook that fails its checks or a credential missing or doubled (R40) exits non-zero; after the unpublished
+  jobs, once the consumers run, the decisions due (R38, D29). Between the consumers and the decisions due it writes its
+  ready file (R42).
 - **R2** One change at a time (D1). Handling a command, a result message or a sweep is one unit: its transaction, then
   the jobs it publishes, then its events, then the message's acknowledgement. The next unit starts after it.
 
@@ -480,7 +484,8 @@ M3's decisions:
   `gam-12-fix`, `fix_gam-12` and `gam-12_fix` match (a `\b` would miss the last two: `_` is a word character). A match
   that isn't the task's own Linear issue (its `linear_issue`, compared in any case, [linear](linear.md) R42) is a
   violation, naming the field and the ID. The verdict on the task's newest result that has `mr_fields` goes into the
-  router's input (R31) and refuses a `complete` (R33).
+  router's input (R31) and refuses a `complete` (R33). With no keys (`FACTORY_LINEAR_KEYS` unset, empty or only
+  separators), nothing matches and the verdict is `ok` (D34).
 - **R37** A job's budget (D25): its `limits.max_budget_usd` is the smaller of its template's (when set) and the
   playbook's `max_cost_usd` less its stint's cost (R41: the task's cost, R18, its router calls' included, less the
   cost at the stint's start; [playbooks](playbooks.md) R8). A stint with nothing left is refused by guard 3 first.

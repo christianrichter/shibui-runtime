@@ -2,8 +2,8 @@
 FROM ubuntu:24.04
 
 # Add external repos (Node.js, Kubernetes, GitHub CLI, ppa:mubiinc/ruby). kubectl from the Kubernetes apt repository of
-# v1.36, the cluster's minor version (factory k8s R5): kubectl supports one minor version of skew, and the
-# starter's k8s backend runs it against that cluster (starter R12). ppa:mubiinc/ruby's signing key comes from Ubuntu's
+# v1.36, which fits clusters 1.35 to 1.37 (factory k8s R5): kubectl supports one minor version of skew, and the
+# starter's k8s backend runs it against the cluster (starter R12). ppa:mubiinc/ruby's signing key comes from Ubuntu's
 # keyserver by its fingerprint, pinned here as Launchpad's API gives it (`signing_key_fingerprint` of
 # ~mubiinc/+archive/ubuntu/ruby); the build fails unless the download holds exactly that one primary key (worker D39)
 ARG RUBY_PPA_FINGERPRINT=AC06977C32894BE3E1938A0CEEC3C05259928381

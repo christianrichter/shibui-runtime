@@ -52,7 +52,7 @@ class Config:
     env_file: Path
     sweep_s: float = 30.0
     playbooks_dir: Path = PLAYBOOKS_DIR
-    linear_keys: tuple[str, ...] = ('GAM',)  # R36
+    linear_keys: tuple[str, ...] = ()  # R36, D34: no default
     router_timeout_s: float = TIMEOUT_S  # R32
 
     @classmethod
@@ -64,14 +64,14 @@ class Config:
         if broker_login is None or broker_login[0] != c.ORCHESTRATOR_USER:
             # the broker would refuse every status event's `user_id` (contracts R4a)
             raise SystemExit(f'AMQP_URL must name the user {c.ORCHESTRATOR_USER}')
-        keys = tuple(k.strip() for k in (env.get('FACTORY_LINEAR_KEYS') or 'GAM').split(',') if k.strip())
+        keys = tuple(k.strip() for k in env.get('FACTORY_LINEAR_KEYS', '').split(',') if k.strip())
         return cls(
             database_url=env['DATABASE_URL'],
             amqp_url=env['AMQP_URL'],
             env_file=Path(env['FACTORY_ENV_FILE']),
             sweep_s=float(env.get('FACTORY_SWEEP_S') or 30),
             playbooks_dir=Path(env.get('FACTORY_PLAYBOOKS_DIR') or PLAYBOOKS_DIR),
-            linear_keys=keys or ('GAM',),
+            linear_keys=keys,
             router_timeout_s=float(env.get('FACTORY_ROUTER_TIMEOUT_S') or TIMEOUT_S),
         )
 

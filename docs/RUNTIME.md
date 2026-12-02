@@ -138,6 +138,9 @@ The setup from scratch (R47):
    its task in that repo; without one, the chat asks which (R22). Each is a label of its own named `repo:<name>`, not a
    label `runtime` in a group `repo`: Linear gives that label by its own name, `runtime`, which names no repo
    (`LinearIssue` in `linear/client.py`, linear R22).
+7. The team's key or keys, comma-separated, in the chart's `orchestrator.linearKeys`: with them, the orchestrator's MR
+   guard refuses an MR whose text names another issue of those keys (orchestrator R36); without them, it refuses
+   nothing (orchestrator D34).
 
 After the setup, the webhook goes off with the Ingress `factory-hooks`, or with the `linear` service behind it when
 that stops for longer than a restart, and back on with them: off before they go, and on only once the Ingress serves
@@ -317,8 +320,8 @@ docker run -it --rm --env-file .env.docker --entrypoint bash shibui-runtime   # 
 - Node.js 22
 - Ruby 3.4 with bundler and Ruby's headers, all in the package `ruby3.4` from `ppa:mubiinc/ruby`, its key pinned by
   fingerprint in the Dockerfile. No gems: each job's `make init` installs its repo's own (worker D39)
-- kubectl, from the Kubernetes apt repository of v1.36, the cluster's minor version (k8s R5); the starter's k8s backend
-  runs it with its pod's ServiceAccount (starter R12)
+- kubectl, from the Kubernetes apt repository of v1.36, which fits clusters 1.35 to 1.37 (k8s R5); the starter's k8s
+  backend runs it with its pod's ServiceAccount (starter R12)
 - helm, from its release tarball, its version (the CI builder image's) and SHA-256 pinned in the Dockerfile, for a
   job's `make check` in runtime
 - tini, the first process of the long-running containers and the workers (`tini --`, k8s D18)

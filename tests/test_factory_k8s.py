@@ -483,8 +483,8 @@ def test_the_workspaces_files_are_mounted_at_their_paths(rendered: list[dict[str
 
 
 def test_the_image_has_tini_and_kubectl_from_v1_36() -> None:
-    """R5: kubectl from the Kubernetes apt repository of v1.36, the cluster's minor version (kubectl supports one minor
-    version of skew); D18: `tini`, the first process on k8s, installed with the other apt packages."""
+    """R5: kubectl from the Kubernetes apt repository of v1.36; D18: `tini`, the first process on k8s, installed with
+    the other apt packages."""
     dockerfile = (ROOT / 'Dockerfile').read_text()
     install = dockerfile[dockerfile.index('apt-get install -y --no-install-recommends \\') :]
     packages = install[: install.index('apt-get clean')].split()
