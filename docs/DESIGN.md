@@ -154,10 +154,10 @@ AWS S3 (decided Nov 1 2026), in eu-central-1: one bucket per environment.
   downloads ([specs/inputs.md](specs/inputs.md) R6, R13).
 - A transcript holds everything its session saw. The bucket blocks public access, is encrypted, and expires objects 90
   days after they were written ([RUNTIME.md](RUNTIME.md), "The S3 bucket and the workers' identity"). The workers get
-  an IAM identity that reaches this bucket only (since M1), and the API uses the same identity, to put a task's files,
-  with none of its own ([specs/inputs.md](specs/inputs.md) D3). The clients stay on the host, so `srt session pull`
-  keeps using the host's own AWS credentials (decided Nov 2 2026, [specs/api.md](specs/api.md) D5). Each deployment
-  has a bucket and an IAM user of its own.
+  an IAM identity that reaches this bucket only (since M1), and the API uses the same identity, with none of its own,
+  to put a task's files and to read the sessions that `srt session pull` downloads through it
+  ([specs/inputs.md](specs/inputs.md) D3, [specs/api.md](specs/api.md) D21), so `srt` needs only the API's URL and
+  token. Each deployment has a bucket and an IAM user of its own.
 - The test suite stays offline: S3 and RabbitMQ are mocked, and Postgres too, except for the store's and the Linear
   record's suites, which CI runs against a `postgres:16` service ([specs/store.md](specs/store.md) I2).
 

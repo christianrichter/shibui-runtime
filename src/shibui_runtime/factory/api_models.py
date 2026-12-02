@@ -253,6 +253,13 @@ class TaskDetail(TaskSummary):
     decisions: list[DecisionView]
 
 
+class SessionFile(BaseModel):
+    """api R26: a file of a session, its path relative to the directory `claude -r` reads, and its size in bytes."""
+
+    path: str
+    bytes: int
+
+
 class QueueView(BaseModel):
     name: str
     exists: bool

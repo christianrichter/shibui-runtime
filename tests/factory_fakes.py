@@ -245,7 +245,7 @@ class FakeS3:
         if self.list_fails:
             raise FakeS3Error('500')
         keys = sorted(k for k in self.objects if k.startswith(Prefix))
-        return {'Contents': [{'Key': k} for k in keys], 'IsTruncated': False}
+        return {'Contents': [{'Key': k, 'Size': len(self.objects[k])} for k in keys], 'IsTruncated': False}
 
     def upload_file(self, filename: str, bucket: str, key: str) -> None:
         self.calls.append(('upload_file', filename, key))

@@ -6,6 +6,7 @@ here, and docs/specs/schemas/ holds the JSON Schemas generated from these models
 
 from __future__ import annotations
 
+import posixpath
 import re
 from datetime import datetime
 from typing import Annotated
@@ -113,6 +114,16 @@ def session_key(session_id: UUID) -> str:
 def session_dir_prefix(session_id: UUID) -> str:
     """The session's own directory (tool results, subagent transcripts), when it has one."""
     return f'sessions/{session_id}/'
+
+
+def session_path(session_id: UUID, relative: str) -> str | None:
+    """A file of the session's directory, `relative` to it, as the directory `claude -r` reads holds it:
+    `<session id>/<relative>`, normalised. None for what is never listed, served nor written (worker R12, api R26,
+    clients D19): an empty path, one ending in `/`, or one that resolves outside `<session id>/`."""
+    if not relative or relative.endswith('/'):
+        return None
+    path = posixpath.normpath(posixpath.join(str(session_id), relative))
+    return path if path.startswith(f'{session_id}/') else None
 
 
 def artifact_key(task_id: UUID, job_id: UUID, name: str) -> str:

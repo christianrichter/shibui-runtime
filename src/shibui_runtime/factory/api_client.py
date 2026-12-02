@@ -10,6 +10,7 @@ import re
 from collections.abc import AsyncIterator
 from collections.abc import Sequence
 from typing import Any
+from urllib.parse import quote
 from uuid import UUID
 
 import httpx
@@ -107,7 +108,7 @@ class ApiClient:
     async def close(self) -> None:
         await self.http.aclose()
 
-    async def _request(self, method: str, path: str, **kwargs: Any) -> Any:
+    async def _send(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
         try:
             response = await self.http.request(method, path, **kwargs)
         except httpx.TransportError as e:
@@ -118,7 +119,10 @@ class ApiClient:
             raise ApiTokenError()
         if response.status_code >= 400:
             raise ApiError(response.status_code, _detail(response))
-        return response.json()
+        return response
+
+    async def _request(self, method: str, path: str, **kwargs: Any) -> Any:
+        return (await self._send(method, path, **kwargs)).json()
 
     async def tasks(self, states: list[str] | None = None, id_prefix: str | None = None, limit: int = 50) -> Any:
         params: list[tuple[str, str | int]] = [('limit', limit)]
@@ -171,6 +175,16 @@ class ApiClient:
 
     async def queues(self) -> Any:
         return await self._request('GET', '/queues')
+
+    async def session_files(self, session_id: UUID) -> Any:
+        """api R26 (clients D19): the session's files, each with its path and its size."""
+        return await self._request('GET', f'/sessions/{session_id}')
+
+    async def session_file(self, session_id: UUID, path: str) -> bytes:
+        """api R26 (clients D19): one file's bytes, `path` as the listing gives it, each of its segments
+        percent-encoded."""
+        quoted = '/'.join(quote(segment, safe='') for segment in path.split('/'))
+        return (await self._send('GET', f'/sessions/{session_id}/files/{quoted}')).content
 
     async def resolve(self, ident: str) -> UUID:
         """clients R3: a full ID, or a unique prefix of one."""

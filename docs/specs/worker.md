@@ -7,8 +7,8 @@
   target repos, their context repos and their MCP servers from its `repos.toml`, D29 to D31; the clone paths, the forge,
   git's credential helper), `proc.py` (a setup command in its own process group, D19; shared with the router's call),
   `redact.py` (R19's redaction), `envfile.py` (R2's check of Claude Code's credential, shared with the orchestrator
-  and `srt replay`) and `storage.py` (S3, shared with `srt session pull`). Contracts:
-  [contracts.md](contracts.md).
+  and `srt replay`) and `storage.py` (S3, shared with the API, [inputs](inputs.md) R6 and [api](api.md) R26).
+  Contracts: [contracts.md](contracts.md).
 
 ## The task
 

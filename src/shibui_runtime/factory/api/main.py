@@ -1,6 +1,7 @@
 """The API's start (api R1, R2): the store's migrations, then (M3) the playbooks, then the broker, then it serves. M5:
 before all of them, the token's check (api R24): FACTORY_API_TOKEN set and at least 32 characters. inputs R2: the
-bucket and the workers' AWS credentials are required too, and the S3 client is made without any call to S3."""
+bucket and the workers' AWS credentials are required too (a task's inputs, and the sessions, api R26, D21), and the S3
+client is made without any call to S3."""
 
 from __future__ import annotations
 
