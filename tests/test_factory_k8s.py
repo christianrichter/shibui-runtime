@@ -41,6 +41,7 @@ TINI = ['tini', '--']  # D18
 REF = re.compile(r'\$\(([A-Za-z_][A-Za-z0-9_]*)\)')  # k8s's $(X)
 ALL = '(all of it)'  # a Secret taken by envFrom
 MOUNTED = '(mounted)'  # a Secret mounted as files
+OPTIONAL = '(optional)'  # a key taken with `optional: true`, after its name
 
 # R3's table and A2
 KINDS = dict.fromkeys(WORKLOADS, 'StatefulSet') | {'api': 'Deployment'}
@@ -97,8 +98,12 @@ OBJECTS = {
 RABBITMQ_PASSWORD = ('factory-env', 'FACTORY_RABBITMQ_PASSWORD')
 POSTGRES_PASSWORD = ('factory-env', 'FACTORY_POSTGRES_PASSWORD')
 API_TOKEN = ('factory-env', 'FACTORY_API_TOKEN')
-# inputs R2, D3: the bucket and the workers' credentials, by key, and nothing else of the workers' Secret
-API_S3 = {('factory-env-docker', key) for key in ('FACTORY_S3_BUCKET', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY')}
+# inputs R2, D3, worker D41: the bucket by key, the workers' keys and their role by key when the Secret holds them, and
+# nothing else of the workers' Secret
+API_S3 = {('factory-env-docker', 'FACTORY_S3_BUCKET')} | {
+    ('factory-env-docker', f'{key} {OPTIONAL}')
+    for key in ('AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'FACTORY_AWS_ROLE_ARN')
+}
 SECRETS = {
     'rabbitmq': {RABBITMQ_PASSWORD},
     'postgres': {POSTGRES_PASSWORD},
@@ -175,14 +180,18 @@ def k8s_env(container: dict[str, Any]) -> dict[str, str]:
 
 
 def secret_refs(spec: dict[str, Any]) -> set[tuple[str, str]]:
-    """The Secrets a pod references, with the key or how: by key, all of it (envFrom), mounted."""
+    """The Secrets a pod references, with the key or how: by key (`optional: true` marked after it), all of it
+    (envFrom), mounted."""
     refs = set()
     for container in spec['containers'] + spec.get('initContainers', []):
         for item in container.get('env', []):
             source = item.get('valueFrom', {})
             assert set(source) <= {'secretKeyRef'}, item['name']
             if 'secretKeyRef' in source:
-                refs.add((source['secretKeyRef']['name'], source['secretKeyRef']['key']))
+                ref = source['secretKeyRef']
+                assert set(ref) <= {'name', 'key', 'optional'}, item['name']
+                assert ref.get('optional', True) is True, item['name']
+                refs.add((ref['name'], f'{ref["key"]} {OPTIONAL}' if 'optional' in ref else ref['key']))
         for item in container.get('envFrom', []):
             assert set(item) == {'secretRef'}, item
             refs.add((item['secretRef']['name'], ALL))
@@ -225,6 +234,47 @@ def test_no_pod_but_the_starters_mounts_a_token(rendered: list[dict[str, Any]]) 
             assert spec['automountServiceAccountToken'] is False, name
             assert 'serviceAccountName' not in spec, name
             assert 'serviceAccount' not in spec, name
+
+
+IRSA = 'eks.amazonaws.com/role-arn'  # the annotation of EKS's IRSA (worker D41)
+
+
+@pytest.mark.parametrize(
+    ('account', 'name', 'annotations'),
+    [
+        ({'enabled': True, 'annotations': {IRSA: 'arn:aws:iam::123456789012:role/factory'}}, 'factory', True),
+        ({'enabled': True, 'name': 'factory-s3'}, 'factory-s3', False),
+    ],
+    ids=['irsa', 'pod-identity'],
+)
+def test_with_the_service_account_api_and_the_workers_run_as_it(
+    tmp_path: Path, account: dict[str, Any], name: str, annotations: bool
+) -> None:
+    """k8s A1: R2 and D8, with D35's ServiceAccount on; A2: R1; A3: R4."""
+    rendered = helm_template(
+        write_values(tmp_path, yaml.safe_load(CHART_VALUES.read_text()) | {'serviceAccount': account})
+    )
+    accounts = by_kind(rendered, 'ServiceAccount')
+    assert set(accounts) == {'factory-starter', name}
+    metadata = {'name': name, 'namespace': 'factory', 'labels': {NAME: 'factory', PART_OF: 'factory'}}
+    if annotations:
+        metadata['annotations'] = account['annotations']
+    assert accounts[name] == {
+        'apiVersion': 'v1',
+        'kind': 'ServiceAccount',
+        'metadata': metadata,
+        'automountServiceAccountToken': False,
+    }
+    found = pods(rendered)
+    assert set(found) == {*WORKLOADS, WORKER}
+    for pod_name, pod in found.items():
+        spec = pod['spec']
+        assert spec['automountServiceAccountToken'] is (pod_name == 'starter'), pod_name
+        assert spec.get('serviceAccountName') == {'starter': 'factory-starter', 'api': name, WORKER: name}.get(pod_name)
+        assert 'serviceAccount' not in spec, pod_name
+        for volume in spec.get('volumes', []):
+            for source in volume.get('projected', {}).get('sources', []):
+                assert 'serviceAccountToken' not in source, pod_name
 
 
 # --- A2: R3, R1, R6, R10 ---
@@ -740,11 +790,23 @@ def ingress(name: str, **fields: str) -> dict[str, Any]:
         (ingress('hooks', className='tailscale') | LINEAR_ON, 'ingress.hooks.host is required'),
         (ingress('api', host='factory-api'), 'ingress.api.className is required'),
         (ingress('api', className='tailscale'), 'ingress.api.host is required'),
+        (MINIMAL | {'serviceAccount': {'enabled': True, 'name': ''}}, 'serviceAccount.name is required'),
     ],
-    ids=['no-repos', 'empty-repos', 'no-repository', 'no-tag', 'hooks-class', 'hooks-host', 'api-class', 'api-host'],
+    ids=[
+        'no-repos',
+        'empty-repos',
+        'no-repository',
+        'no-tag',
+        'hooks-class',
+        'hooks-host',
+        'api-class',
+        'api-host',
+        'sa-name',
+    ],
 )
 def test_a_missing_value_fails_the_render_naming_it(tmp_path: Path, values: dict[str, Any], named: str) -> None:
-    """k8s A9: D35's required values: the workspace's repos, the image, an enabled Ingress's class and host."""
+    """k8s A9: D35's required values: the workspace's repos, the image, an enabled Ingress's class and host, an enabled
+    ServiceAccount's name."""
     done = helm('template', 'factory', str(CHART), '-n', 'factory', '-f', str(write_values(tmp_path, values)))
     assert done.returncode != 0
     assert named in done.stderr, done.stderr

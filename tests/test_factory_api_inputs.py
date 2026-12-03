@@ -398,7 +398,7 @@ async def test_the_timeline_gives_each_messages_inputs(api: Api) -> None:
 
 
 async def test_the_start_needs_the_s3_settings_and_calls_no_s3(monkeypatch: pytest.MonkeyPatch) -> None:
-    """inputs A1, R2."""
+    """inputs A1, R2; worker D41."""
     from shibui_runtime.factory.api import main as api_main
     from shibui_runtime.factory.api.broker import AmqpApiBroker
     from shibui_runtime.factory.api.main import Config
@@ -406,10 +406,11 @@ async def test_the_start_needs_the_s3_settings_and_calls_no_s3(monkeypatch: pyte
     from shibui_runtime.factory.store.postgres import PgStore
     from tests.factory_fakes import FakeS3
 
-    for name in ('FACTORY_S3_BUCKET', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY'):
-        for env in ({k: v for k, v in START_ENV.items() if k != name}, START_ENV | {name: ''}):
-            with pytest.raises(SystemExit, match=f'^missing configuration: {name}$'):
-                await api_main.run(env)
+    assert not [name for name in START_ENV if name.startswith('AWS_')]
+    name = 'FACTORY_S3_BUCKET'
+    for env in ({k: v for k, v in START_ENV.items() if k != name}, START_ENV | {name: ''}):
+        with pytest.raises(SystemExit, match=f'^missing configuration: {name}$'):
+            await api_main.run(env)
     config = Config.from_env(START_ENV)
     assert (config.bucket, config.region) == ('factory-test', 'eu-central-1')
     assert Config.from_env(START_ENV | {'AWS_REGION': 'us-east-1'}).region == 'us-east-1'

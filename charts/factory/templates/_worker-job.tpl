@@ -1,11 +1,12 @@
 {{/* The worker's Job template (k8s R4, D35; worker R24, R25), never applied itself: the starter reads it from the
 ConfigMap factory-worker-job at its start (starter R12) and creates a Job from it per worker, named, with its own image
 and a deadline (starter R13, R14). k8s never retries a worker (worker R22), and deletes a finished Job, with its pod and
-its log, an hour after it ended (starter D5). No ServiceAccount token, which the starter checks (k8s D8); the Secret
-`secrets.envDocker`, and nothing else of the factory's Secrets; no raw sockets on the bridge it shares with other pods
-(worker D25); spread over the nodes (R4). FACTORY_GIT_NAME and FACTORY_GIT_EMAIL only when `git.name` and `git.email`
-are set (worker D40). The workspace's three files come from the ConfigMap factory-conf, mounted by subPath at the paths
-the code reads (D34). */}}
+its log, an hour after it ended (starter D5). No ServiceAccount token, which the starter checks (k8s D8); with
+`serviceAccount.enabled`, the ServiceAccount of api and the workers, which carries their AWS role (R2, R4; worker D41).
+The Secret `secrets.envDocker`, and nothing else of the factory's Secrets; no raw sockets on the bridge it shares with
+other pods (worker D25); spread over the nodes (R4). FACTORY_GIT_NAME and FACTORY_GIT_EMAIL only when `git.name` and
+`git.email` are set (worker D40). The workspace's three files come from the ConfigMap factory-conf, mounted by subPath
+at the paths the code reads (D34). */}}
 {{- define "factory.workerJob" -}}
 apiVersion: batch/v1
 kind: Job
@@ -21,6 +22,9 @@ spec:
         {{- include "factory.labels" "factory-worker" | nindent 8 }}
     spec:
       restartPolicy: Never
+      {{- if .Values.serviceAccount.enabled }}
+      serviceAccountName: {{ .Values.serviceAccount.name }}
+      {{- end }}
       automountServiceAccountToken: false
       enableServiceLinks: false
       terminationGracePeriodSeconds: 10

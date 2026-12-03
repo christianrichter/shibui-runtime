@@ -1,7 +1,8 @@
 """The API's start (api R1, R2): the store's migrations, then (M3) the playbooks, then the broker, then it serves. M5:
 before all of them, the token's check (api R24): FACTORY_API_TOKEN set and at least 32 characters. inputs R2: the
-bucket and the workers' AWS credentials are required too (a task's inputs, and the sessions, api R26, D21), and the S3
-client is made without any call to S3."""
+bucket is required too (a task's inputs, and the sessions, api R26, D21); the workers' AWS credentials come from boto3's
+default chain, or the role FACTORY_AWS_ROLE_ARN names (worker D41), and the S3 client is made without any call to S3 or
+STS."""
 
 from __future__ import annotations
 
@@ -39,8 +40,6 @@ log = logging.getLogger(__name__)
 SHUTDOWN_S = 3
 TOKEN_VARIABLE = 'FACTORY_API_TOKEN'  # noqa: S105 (its name, R1, R24)
 MIN_TOKEN_LENGTH = 32  # R24
-# inputs R2: the bucket and the workers' credentials, which boto3 reads from the environment itself
-S3_VARIABLES = ('FACTORY_S3_BUCKET', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY')
 DEFAULT_REGION = 'eu-central-1'
 
 
@@ -66,8 +65,8 @@ class Config:
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> Config:
         """R1; R24: a missing, empty or short FACTORY_API_TOKEN stops the start, named and never shown; inputs R2: so
-        does a missing bucket or AWS credential, each named."""
-        names = ('DATABASE_URL', 'AMQP_URL', 'RABBITMQ_MANAGEMENT_URL', TOKEN_VARIABLE, *S3_VARIABLES)
+        does a missing bucket, named. The AWS credentials aren't read here: s3_client's chain reads them (worker D41)."""
+        names = ('DATABASE_URL', 'AMQP_URL', 'RABBITMQ_MANAGEMENT_URL', TOKEN_VARIABLE, 'FACTORY_S3_BUCKET')
         missing = [name for name in names if not env.get(name)]
         if missing:
             raise SystemExit(f'missing configuration: {", ".join(missing)}')

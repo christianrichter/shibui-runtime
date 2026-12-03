@@ -71,14 +71,12 @@ M1_I1_JOB: dict[str, Any] = {  # M1's I1 job spec (api's stops)
     'model': 'haiku',
     'limits': {'timeout_s': 600, 'max_turns': 20, 'max_budget_usd': 0.5},
 }
-START_ENV = {  # R1: what the start needs (M5: the token, R24; inputs R2: the bucket and the credentials)
+START_ENV = {  # R1: what the start needs (M5: the token, R24; inputs R2: the bucket)
     'DATABASE_URL': 'postgresql://x',
     'AMQP_URL': 'amqp://x',
     'RABBITMQ_MANAGEMENT_URL': 'http://x',
     'FACTORY_API_TOKEN': API_TOKEN,
     'FACTORY_S3_BUCKET': 'factory-test',
-    'AWS_ACCESS_KEY_ID': 'test-key-id',
-    'AWS_SECRET_ACCESS_KEY': 'test-secret',
 }
 
 

@@ -79,12 +79,15 @@ R18, R20 and R22 rest on, which a job can't look up.
 - **D2** The API takes the bytes; no client touches S3, and the API hands out no presigned links (Christian, Nov 8
   2026). No client needs AWS credentials, and the API computes each file's size and SHA-256 itself.
 - **D3** The files travel through S3, put by the API with the workers' identity (Christian, Nov 20 2026): the API takes
-  `FACTORY_S3_BUCKET`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` by name from the Secret `factory-env-docker`
-  ([k8s](k8s.md) R9), which holds the deployment's bucket and the workers' IAM user; no IAM user and no Secret of its
-  own. Every job can read that identity already ([worker](worker.md) D18), so a put-only identity would guard only
-  against a compromised API pod, which holds Postgres's and the broker's passwords anyway. This replaces [api](api.md)
-  D5's "no S3 for the API" for inputs, and amends [api](api.md) D9: the API gets these three variables of the workers'
-  Secret and none of the others.
+  `FACTORY_S3_BUCKET` by name from the Secret `factory-env-docker` ([k8s](k8s.md) R9), which holds the deployment's
+  bucket, and `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `FACTORY_AWS_ROLE_ARN` by name when the Secret holds
+  them, the workers' keys and their role; on EKS the workers' role may come through the chart's ServiceAccount instead
+  ([worker](worker.md) D41, [k8s](k8s.md) D35). No IAM identity and no Secret of its own. Every job can read that
+  identity already ([worker](worker.md) D18), so a put-only identity would guard only against a compromised API pod,
+  which holds Postgres's and the broker's passwords anyway. This replaces [api](api.md) D5's "no S3 for the API" for
+  inputs, and amends [api](api.md) D9: the API gets these four variables of the workers' Secret and none of the
+  others. Changed by [worker](worker.md) D41 (Christian, Dec 2 2026): the keys became optional and the role was added,
+  so that a deployment can reach S3 through a role.
 - **D4** Files reach the API base64-encoded in the JSON bodies of `POST /tasks` and `POST /tasks/{id}/messages`
   (Christian, Nov 20 2026): a model field and one cap on the body, rather than a multipart parser with checks of its
   own and a second content type per endpoint. The cost: a third more bytes on the wire, and the body in memory, at
@@ -159,11 +162,14 @@ R18, R20 and R22 rest on, which a job can't look up.
   `files` (`NewTask` ignores fields it doesn't know) and refuses a reply's (422), an orchestrator of that image renders
   job specs and router inputs without them (a job so rendered keeps its spec on a retry), and a worker of that image
   ignores a spec's `inputs`; accepted: the window is the deploy's, as [contracts](contracts.md) D15 accepts its own.
-- **R2** The API's S3 settings (D3): `FACTORY_S3_BUCKET`, `AWS_REGION` (default `eu-central-1`) and the AWS
-  credentials as variables, as [worker](worker.md) R1 reads them; a missing `FACTORY_S3_BUCKET` or credential fails the
-  start, naming the variable. The API calls no S3 at start, and `/health` stays as it is ([api](api.md) R3). The
-  Deployment `api` ([api](api.md) R21) takes `FACTORY_S3_BUCKET`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from
-  the Secret `factory-env-docker` by `secretKeyRef`, and `AWS_REGION=eu-central-1`; nothing else of that Secret.
+- **R2** The API's S3 settings (D3): `FACTORY_S3_BUCKET`, `AWS_REGION` (default `eu-central-1`), and the AWS
+  credentials and `FACTORY_AWS_ROLE_ARN` as [worker](worker.md) R1 and [worker](worker.md) D41 read them; a missing or
+  empty `FACTORY_S3_BUCKET` fails the start, naming it, and no other S3 setting does. The API calls neither S3 nor STS
+  at start, and `/health` stays as it is ([api](api.md) R3): a missing or wrong credential shows at its first put or
+  read, answered 503. The Deployment `api` ([api](api.md) R21) takes `FACTORY_S3_BUCKET` from the Secret
+  `factory-env-docker` by `secretKeyRef`, and `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `FACTORY_AWS_ROLE_ARN`
+  by `secretKeyRef` with `optional: true`, so that a Secret without them works, and `AWS_REGION=eu-central-1`; nothing
+  else of that Secret.
 - **R3** A request's body is at most 28 MiB, on every route, checked right after [api](api.md) R24's token: a
   `Content-Length` above it is answered 413 before the body is read, and a body without one, or longer than it said,
   is counted as it arrives and answered 413 once it passes the limit.
@@ -341,7 +347,8 @@ Integration runs on a deployment, after the deploy, their results in the MR's de
 ## Stops
 
 - A contract change beyond an added optional field.
-- An IAM permission, an IAM user or a Secret beyond D3's three `secretKeyRef`s.
+- An IAM permission, an IAM user or role, or a Secret beyond D3's `secretKeyRef`s: the bucket's and the three optional
+  ones.
 - Anything that lets a job add inputs, or gives a job one of D10's names through inputs.
 - A rendered prompt that changes (R10).
 - Linear: reading issue comments outside the chat or issue attachments, or downloading from a host other than

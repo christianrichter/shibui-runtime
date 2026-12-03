@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import os
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -26,6 +27,10 @@ log = logging.getLogger(__name__)
 
 UPLOAD_ATTEMPTS = 3
 DOWNLOAD_CHUNK = 1024 * 1024  # inputs R13: an input is read in parts, so a cancel stops it between two
+# worker D41: the role S3 goes through, when set and not empty, assumed as `factory` with the default chain's credentials
+ROLE_VARIABLE = 'FACTORY_AWS_ROLE_ARN'
+ROLE_SESSION_NAME = 'factory'
+ROLE_METHOD = 'factory-assume-role'  # the credentials' source, as botocore names one
 
 
 class StorageError(Exception):
@@ -70,13 +75,47 @@ def _s3_errors() -> tuple[type[Exception], ...]:
 
 
 def s3_client(region: str) -> Any:
-    """boto3's default credentials, from the environment or the AWS config files: the workers' identity, for the worker
-    and the API (worker R2, R28; inputs R2; api D21)."""
+    """The workers' identity, for the worker and the API (worker R2, R28, D41; inputs R2; api D21): boto3's default
+    credentials (the environment, the AWS config files, EKS's web identity or Pod Identity) or, with FACTORY_AWS_ROLE_ARN
+    set and not empty, the role it names, assumed with them. No call to S3 or STS here: the role is assumed on the
+    client's first request, and again on a request near its credentials' expiry."""
     import boto3  # a slow import, only where S3 is used
     from botocore.config import Config
 
     session = boto3.Session(region_name=region)
+    role_arn = os.environ.get(ROLE_VARIABLE, '')
+    if role_arn:
+        source = session.get_credentials()
+        if source is not None:  # none: the first request raises NoCredentialsError, as without a role
+            session = _role_session(session, source, role_arn)
     return session.client('s3', config=Config(retries={'mode': 'standard'}))
+
+
+def _role_session(source: Any, credentials: Any, role_arn: str) -> Any:
+    """worker D41: a boto3 session in `source`'s region whose credentials are `role_arn`'s, assumed through `source`'s
+    STS client with `credentials`, as `factory`, when a request first needs them and again before they expire: botocore's
+    fetcher and refreshing credentials, the ones its own assume-role provider uses, behind a resolver of their own."""
+    import boto3
+    import botocore.session
+    from botocore.credentials import AssumeRoleCredentialFetcher
+    from botocore.credentials import CredentialProvider
+    from botocore.credentials import CredentialResolver
+    from botocore.credentials import DeferredRefreshableCredentials
+
+    fetcher = AssumeRoleCredentialFetcher(
+        source.client, credentials, role_arn, extra_args={'RoleSessionName': ROLE_SESSION_NAME}
+    )
+    assumed = DeferredRefreshableCredentials(fetcher.fetch_credentials, ROLE_METHOD)
+
+    class Role(CredentialProvider):
+        METHOD = ROLE_METHOD
+
+        def load(self) -> Any:
+            return assumed
+
+    session = botocore.session.get_session()
+    session.register_component('credential_provider', CredentialResolver([Role()]))
+    return boto3.Session(region_name=source.region_name, botocore_session=session)
 
 
 def _is_missing(error: Exception) -> bool:

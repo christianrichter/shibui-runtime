@@ -316,6 +316,33 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
     variable takes it, as `FACTORY_POOL` and `AWS_REGION` do. The chart's `git.name` and `git.email` are empty by
     default, and the workers' Job template renders each variable only when its value is set ([k8s](k8s.md) R4, D35),
     so with the default values it renders neither.
+- **D41** The worker and the API reach S3 with the credentials of boto3's default chain: keys in the environment, EKS's
+  web identity (IRSA) or EKS Pod Identity. Of the S3 variables, both require only `FACTORY_S3_BUCKET` (Christian, Dec 2
+  2026). With `FACTORY_AWS_ROLE_ARN` set and not empty, `storage.s3_client` assumes that role with STS `AssumeRole`,
+  with the chain's credentials, and builds the S3 client on the temporary credentials, which refresh themselves before
+  they expire; empty or unset, the client is the chain's, as before (Christian, Dec 2 2026). Why: a deployment can keep
+  the bucket's permissions on a role, reached on a local cluster from a key that can do nothing but assume it, and on
+  EKS from the pods' ServiceAccount ([k8s](k8s.md) D35); a job runs for hours, longer than the role's credentials last.
+  The factory names its own variable since boto3 reads `AWS_ROLE_ARN` only beside `AWS_WEB_IDENTITY_TOKEN_FILE`, and
+  takes keys in the environment before any other source.
+  - The assume is lazy: building the client calls neither S3 nor STS. The first request assumes the role, and a
+    request within botocore's refresh window, 15 minutes before the expiry (botocore 1.43.123), assumes it again. A
+    role that can't be assumed fails that request with STS's error, and no credentials at all with
+    `NoCredentialsError`, the role then not tried: either fails R2's `HeadBucket`, and the API's first put or read
+    answers 503 ([inputs](inputs.md) R2) (proposed in shaping).
+  - The assume's parameters are fixed: `RoleSessionName` `factory`; no `DurationSeconds`, so the role's default of one
+    hour applies (role chaining allows no more); no `ExternalId` and no session policy; STS in the S3 client's region,
+    `AWS_REGION`. No other variable (proposed in shaping).
+  - D18's rule keeps `FACTORY_AWS_ROLE_ARN`, and the `AWS_*` variables EKS adds, out of a job's environment. A job can
+    still read the worker's credentials, as D18 accepts: its environment, and on EKS the mounted AWS token and Pod
+    Identity's agent; on a local cluster the minimal key can assume the role. So a job holds the same bucket access as
+    before; the key itself carries none, and the role holds the policy (proposed in shaping). Temporary credentials per
+    job stay [k8s](k8s.md)'s "Not in scope".
+  - The refresh uses botocore's public names only: the classes `botocore.credentials` exports without a leading
+    underscore (`AssumeRoleCredentialFetcher`, `DeferredRefreshableCredentials`, `CredentialProvider`,
+    `CredentialResolver`) and the public methods of `botocore.session.Session` and `boto3.Session`, though boto3's
+    documentation describes none of them; no name or attribute with a leading underscore, and no temporary AWS config
+    file with a profile (confirmed in shaping, Dec 3 2026).
 
 ## Requirements
 
@@ -323,8 +350,8 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
 
 - **R1** The configuration comes from the environment: `AMQP_URL` (its account, [contracts](contracts.md) R5a),
   `FACTORY_POOL` (default `default`),
-  `FACTORY_S3_BUCKET`, `AWS_REGION` (default `eu-central-1`), AWS credentials (variables, on k8s too: [k8s](k8s.md)
-  D14), `GITHUB_TOKEN`, `GITLAB_TOKEN`, Claude Code's credential (exactly one of `CLAUDE_CODE_OAUTH_TOKEN` and
+  `FACTORY_S3_BUCKET`, `AWS_REGION` (default `eu-central-1`), the AWS credentials as boto3's default chain finds them
+  and `FACTORY_AWS_ROLE_ARN`, the role to assume with them, optional (D41), `GITHUB_TOKEN`, `GITLAB_TOKEN`, Claude Code's credential (exactly one of `CLAUDE_CODE_OAUTH_TOKEN` and
   `ANTHROPIC_API_KEY`, an empty value counting as unset), `FACTORY_HEARTBEAT_S` (default 60),
   `FACTORY_STOP_GRACE_S` (default 30), `FACTORY_WORKER_NAME` (default: the host name; on k8s the pod's name, which
   the record keeps as the job's `worker`, [k8s](k8s.md) D11), `FACTORY_GIT_NAME` (default `Claude`) and
@@ -561,8 +588,10 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
 
 - **R27** Removed (Nov 15 2026); the bucket's settings: [RUNTIME.md](../RUNTIME.md), "The S3 bucket and the
   workers' identity".
-- **R28** The workers' identity may list the bucket and get and put its objects, nothing else, and the worker deletes
-  nothing. Its setup: [RUNTIME.md](../RUNTIME.md), "The S3 bucket and the workers' identity".
+- **R28** The workers' identity, an IAM user, or the role when one is assumed or given (D41), may list the bucket and
+  get and put its objects, nothing else, and the worker deletes nothing. With a role, a user whose key assumes it may
+  do nothing but `sts:AssumeRole` that role, and the role holds these permissions. Its setup:
+  [RUNTIME.md](../RUNTIME.md), "The S3 bucket and the workers' identity".
 - **R29** Removed (Nov 15 2026); who creates and changes the bucket and the identity: D17 and
   [RUNTIME.md](../RUNTIME.md), "The S3 bucket and the workers' identity".
 
@@ -692,6 +721,7 @@ Offline, in CI:
   `tests/test_factory_worker_job.py`: R9, R35, D36 and D37, offline.
 - **A20** `tests/test_factory_worker_repo.py`: R35 and D37, offline.
 - **A21** `tests/test_factory_worker_repo.py`: R35 and D38, offline.
+- **A22** `tests/test_factory_worker_s3.py`, `tests/test_factory_worker_start.py`: R2 and D41, offline.
 
 Integration runs with Haiku, by hand:
 

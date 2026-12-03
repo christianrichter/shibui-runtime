@@ -11,9 +11,9 @@ you type".
 ## Environment variables
 
 Stored in `.env.docker` (not committed). Every worker gets it as its environment, plus `AMQP_URL`, `FACTORY_POOL` and
-`AWS_REGION` (worker R1, R24); the API gets three of its variables, `FACTORY_S3_BUCKET`, `AWS_ACCESS_KEY_ID` and
-`AWS_SECRET_ACCESS_KEY`, to put a task's files and read the sessions ([specs/inputs.md](specs/inputs.md) R2,
-[specs/api.md](specs/api.md) R26); the orchestrator gets it mounted (it reads Claude Code's credential,
+`AWS_REGION` (worker R1, R24); the API gets `FACTORY_S3_BUCKET`, and `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and
+`FACTORY_AWS_ROLE_ARN` when the file has them, to put a task's files and read the sessions
+([specs/inputs.md](specs/inputs.md) R2, [specs/api.md](specs/api.md) R26); the orchestrator gets it mounted (it reads Claude Code's credential,
 `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`, from it for the router, [specs/orchestrator.md](specs/orchestrator.md)
 R40), and `srt replay` reads the checkout's copy on the host (or `FACTORY_ENV_FILE`'s) for the router's credential:
 
@@ -23,7 +23,8 @@ R40), and `srt replay` reads the checkout's copy on the host (or `FACTORY_ENV_FI
 | `GITLAB_TOKEN` | GitLab PAT | A job: git, through its credential helper, which reads it from the environment, and `glab` for GitLab (worker R4, D32) |
 | `ANTHROPIC_API_KEY` | An API key from the Claude Console | Claude Code auth, the jobs' and the router's: this or `CLAUDE_CODE_OAUTH_TOKEN` |
 | `CLAUDE_CODE_OAUTH_TOKEN` | `claude setup-token`, on a Claude subscription | Claude Code auth, the jobs' and the router's: this or `ANTHROPIC_API_KEY` |
-| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | The deployment's IAM user for its workers | The worker's S3 access, and the API's for a task's files and the sessions ("The S3 bucket and the workers' identity", below) |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | The keys of the deployment's IAM user for its workers: the user that holds the S3 policy, or a minimal one that can only assume the role; none on EKS | The worker's S3 access, and the API's for a task's files and the sessions ("The S3 bucket and the workers' identity", below) |
+| `FACTORY_AWS_ROLE_ARN` | The ARN of the workers' role, with a minimal user's keys; optional | The role the worker and the API assume with the keys, and reach S3 with (worker D41) |
 | `FACTORY_S3_BUCKET` | The deployment's bucket | The factory's bucket ("The S3 bucket and the workers' identity", below) |
 
 Claude Code's credential is exactly one of `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`; an empty value counts as
@@ -76,20 +77,105 @@ starter's ([specs/starter.md](specs/starter.md) R9a). Removing the volume loses 
 
 ## The S3 bucket and the workers' identity
 
-Each deployment has its own bucket and an IAM user for its workers, made outside this repo
-([specs/worker.md](specs/worker.md) D17), which holds no policy file and no commands for them. They have these
-settings and this policy:
+Each deployment has its own bucket and an AWS identity for its workers, made outside this repo
+([specs/worker.md](specs/worker.md) D17), which makes no IAM resource; the policies below are examples to adapt. They
+have these settings and this policy:
 
 - **The bucket,** its name including the environment, in eu-central-1, with:
   - all four Block Public Access settings on, and ACLs disabled (bucket owner enforced);
   - default encryption (SSE-S3);
   - a lifecycle rule that expires every object 90 days after it was written, and aborts incomplete multipart uploads
     after 7 days.
-- **The workers' identity:** an IAM user whose only policy allows `s3:ListBucket` on the bucket and `s3:GetObject` and
-  `s3:PutObject` on its objects; nothing else, not even deleting, which the lifecycle rule does
+- **The workers' identity:** an IAM user, or a role, whose only policy allows `s3:ListBucket` on the bucket and
+  `s3:GetObject` and `s3:PutObject` on its objects; nothing else, not even deleting, which the lifecycle rule does
   ([specs/worker.md](specs/worker.md) R28). The API uses it too, to put a task's files and read the sessions, with no
-  IAM user of its own ([specs/inputs.md](specs/inputs.md) D3, [specs/api.md](specs/api.md) D21). Its access keys go
-  into `.env.docker` as `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`.
+  identity of its own ([specs/inputs.md](specs/inputs.md) D3, [specs/api.md](specs/api.md) D21). The policy, with the
+  bucket's name in place of `BUCKET`:
+
+  ```json
+  {
+    "Version": "2012-10-17",
+    "Statement": [
+      {"Effect": "Allow", "Action": "s3:ListBucket", "Resource": "arn:aws:s3:::BUCKET"},
+      {"Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject"], "Resource": "arn:aws:s3:::BUCKET/*"}
+    ]
+  }
+  ```
+
+The worker and the API take their AWS credentials from boto3's default chain, and with `FACTORY_AWS_ROLE_ARN` assume
+that role with them ([specs/worker.md](specs/worker.md) D41). So a deployment reaches the bucket in one of three ways:
+
+- **Plain keys:** an IAM user with the policy above; its access keys go into `.env.docker` as `AWS_ACCESS_KEY_ID` and
+  `AWS_SECRET_ACCESS_KEY`.
+- **A minimal key and a role:** the role holds the policy above, and an IAM user may do nothing but assume it. Its keys
+  go into `.env.docker` as above, and the role's ARN as `FACTORY_AWS_ROLE_ARN`. The worker and the API assume the role
+  on their first request to S3, as the session `factory`, for the role's default hour, and again before its credentials
+  expire. The user's only policy, with the role's ARN in place of `ROLE_ARN`:
+
+  ```json
+  {
+    "Version": "2012-10-17",
+    "Statement": [{"Effect": "Allow", "Action": "sts:AssumeRole", "Resource": "ROLE_ARN"}]
+  }
+  ```
+
+  and the role's trust policy, naming that user (`USER_ARN`):
+
+  ```json
+  {
+    "Version": "2012-10-17",
+    "Statement": [{"Effect": "Allow", "Principal": {"AWS": "USER_ARN"}, "Action": "sts:AssumeRole"}]
+  }
+  ```
+
+- **EKS:** the role holds the policy above and reaches the pods of `api` and the workers through the chart's
+  ServiceAccount: `serviceAccount.enabled: true` in the deployment's values, its name `serviceAccount.name` (default
+  `factory`), in the release's namespace (k8s D35). `.env.docker` holds no AWS key and no `FACTORY_AWS_ROLE_ARN`.
+  Either:
+  - IRSA: the role's ARN in `serviceAccount.annotations` as `eks.amazonaws.com/role-arn`, and the role's trust policy
+    naming the cluster's OIDC provider (`OIDC_PROVIDER`, the cluster's issuer without `https://`, registered in IAM)
+    and the ServiceAccount, `NAMESPACE` and `NAME`:
+
+    ```json
+    {
+      "Version": "2012-10-17",
+      "Statement": [{
+        "Effect": "Allow",
+        "Principal": {"Federated": "arn:aws:iam::ACCOUNT:oidc-provider/OIDC_PROVIDER"},
+        "Action": "sts:AssumeRoleWithWebIdentity",
+        "Condition": {"StringEquals": {
+          "OIDC_PROVIDER:aud": "sts.amazonaws.com",
+          "OIDC_PROVIDER:sub": "system:serviceaccount:NAMESPACE:NAME"
+        }}
+      }]
+    }
+    ```
+
+  - or EKS Pod Identity: no annotation, the cluster's EKS Pod Identity Agent, an association of the role with the
+    release's namespace and the ServiceAccount's name (`aws eks create-pod-identity-association --cluster-name CLUSTER
+    --role-arn ROLE_ARN --namespace NAMESPACE --service-account NAME`), and the role's trust policy:
+
+    ```json
+    {
+      "Version": "2012-10-17",
+      "Statement": [{
+        "Effect": "Allow",
+        "Principal": {"Service": "pods.eks.amazonaws.com"},
+        "Action": ["sts:AssumeRole", "sts:TagSession"]
+      }]
+    }
+    ```
+
+  The factory relies on EKS mounting its AWS token into a pod that mounts no ServiceAccount token
+  (`automountServiceAccountToken: false`, k8s D8): that token's audience, `sts.amazonaws.com` for IRSA and
+  `pods.eks.amazonaws.com` for Pod Identity, isn't the Kubernetes API's. This is unverified on a live cluster as of
+  Dec 3 2026. The trust policies follow AWS's EKS user guide as read on Dec 3 2026.
+
+Leave a key's line out of `.env.docker` rather than set it empty: boto3 (botocore 1.43.123) takes an empty
+`AWS_ACCESS_KEY_ID` as unset, but a key beside an empty `AWS_SECRET_ACCESS_KEY` stops the start of the worker (exit 3)
+and of the API (`PartialCredentialsError`). A wrong or missing credential, or a role that can't be assumed, fails the
+worker's bucket check (worker R2: it exits with 3 and takes no job), and the API's first put or read, answered 503
+([specs/inputs.md](specs/inputs.md) R2).
 
 ## The Linear adapter's setup
 
@@ -196,7 +282,7 @@ defaults:
 | Secret (its value) | Keys | Who reads it |
 |---|---|---|
 | `factory-env` (`secrets.env`) | `FACTORY_RABBITMQ_PASSWORD`, `FACTORY_POSTGRES_PASSWORD`, `FACTORY_API_TOKEN`: `docker/.env`'s three | each workload its own keys ("Environment variables", above) |
-| `factory-env-docker` (`secrets.envDocker`) | a key per variable of `.env.docker` | the workers, all of it; `api`, `FACTORY_S3_BUCKET`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` |
+| `factory-env-docker` (`secrets.envDocker`) | a key per variable of `.env.docker` | the workers, all of it; `api`, `FACTORY_S3_BUCKET`, and `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `FACTORY_AWS_ROLE_ARN` when it holds them |
 | `factory-env-docker-file` (`secrets.envDockerFile`) | `.env.docker`, the whole file | `orchestrator`, mounted as its `FACTORY_ENV_FILE` |
 | `factory-env-linear` (`secrets.envLinear`), only with `linear.enabled` | a key per variable of `.env.linear` | `linear`, all of it |
 
