@@ -182,10 +182,20 @@ Christian's, Nov 30 2026:
     `ingress.api`, R7), `postgres`'s and `rabbitmq`'s `nodeSelector` (D13), each
     workload's and the workers' `resources` (R6's by default), `orchestrator.linearKeys` (its `FACTORY_LINEAR_KEYS`,
     left out when empty, and the orchestrator then has no keys, [orchestrator](orchestrator.md) D34),
-    `starter.maxContainers` (`FACTORY_STARTER_MAX_CONTAINERS`, default 4) and `linear.enabled` (the Linear adapter, off
-    by default, D36). What R2 to R6 fix besides is no value. The render fails with a message naming the value without
-    `workspace.repos` (or with it empty), `image.repository` or `image.tag`, for an enabled Ingress without its
-    `className` or `host`, and for an enabled `ingress.hooks` without `linear.enabled`, naming both (D36).
+    `starter.maxContainers` (`FACTORY_STARTER_MAX_CONTAINERS`, default 4), `linear.enabled` (the Linear adapter, off
+    by default, D36) and `serviceAccount.enabled`, `serviceAccount.name` and `serviceAccount.annotations` (the
+    ServiceAccount of `api` and the workers, off by default, below). What R2 to R6 fix besides is no value. The render
+    fails with a message naming the value without `workspace.repos` (or with it empty), `image.repository` or
+    `image.tag`, for an enabled Ingress without its `className` or `host`, for an enabled `ingress.hooks` without
+    `linear.enabled`, naming both (D36), and for an enabled `serviceAccount` without its `name`.
+  - The ServiceAccount of `api` and the workers (Christian, Dec 2 2026; [worker](worker.md) D41): with
+    `serviceAccount.enabled` (default `false`), the chart renders one ServiceAccount named `serviceAccount.name`
+    (default `factory`) in the release's namespace, with `serviceAccount.annotations` (default `{}`: IRSA's
+    `eks.amazonaws.com/role-arn`, or none for EKS Pod Identity, which associates a role with the ServiceAccount's
+    namespace and name) and `automountServiceAccountToken: false`, and `api`'s pod and the workers' Job template run as
+    it (R2, R4). Off, nothing of it renders, and the workers' template is as without the value. The chart names no
+    ServiceAccount made outside it. Why: on EKS the workers' AWS role reaches the pods through their ServiceAccount,
+    and `factory-env-docker` then holds no AWS key.
   - The workspace's three files are YAML values: `workspace.repos` is rendered into `repos.toml` as its `repos` table
     (Helm's `toToml`, which orders the repos by name), `workspace.mcpServers` into `mcp-servers.json` as its
     `mcpServers` object, `{}` when absent, and `workspace.rules` into `workspace.md`, empty when absent (the worker
@@ -233,14 +243,17 @@ Christian's, Dec 2 2026:
   template and claim template the chart renders carries the label `app.kubernetes.io/part-of: factory` and the label
   `app.kubernetes.io/name`, and no other: on the objects of a workload (R3) and on what only it uses (its Services,
   ConfigMap, ServiceAccount, Role and binding, and the Ingress whose backend it is), the workload's name
-  (`factory-worker` for R4's Jobs); on `factory-conf`, `factory`. The release's namespace and its `default`
+  (`factory-worker` for R4's Jobs); on `factory-conf` and on the ServiceAccount of `api` and the workers (D35), which
+  they share, `factory`. The release's namespace and its `default`
   ServiceAccount aren't the chart's: the deployment makes them (R9), and they are asked no labels. The playbooks'
   ConfigMaps a deployment makes for the chart are asked no labels.
 - **R2** Every pod of the factory sets `automountServiceAccountToken: false` (but the starter's, which mounts its token,
   D8), `enableServiceLinks: false`, the seccomp profile `RuntimeDefault` (a pod runs without one unless it asks, and the
   kubelets don't set one by default) and `terminationGracePeriodSeconds: 10` (which [api](api.md) R20 is timed
   against; k8s's default is 30). The namespace's `default` ServiceAccount sets `automountServiceAccountToken: false`
-  too. The starter's pod runs as the ServiceAccount `factory-starter`, with a Role in the release's namespace for Jobs
+  too. With `serviceAccount.enabled` (D35), `api`'s pod and the workers' Job template run as that ServiceAccount,
+  still with `automountServiceAccountToken: false`, which the ServiceAccount sets too; no other pod names it. The
+  starter's pod runs as the ServiceAccount `factory-starter`, with a Role in the release's namespace for Jobs
   (create, get, list, delete) and pods and their logs (get, list), bound to it: on a cluster with RBAC off it binds
   nothing, and it says what the starter needs. `enableServiceLinks: false` keeps k8s from adding a variable per Service
   (`RABBITMQ_PORT=tcp://…`, `POSTGRES_PORT=…`) to every container, which RabbitMQ's image could read as its own
@@ -280,13 +293,14 @@ Christian's, Dec 2 2026:
 
 - **R4** The worker's Job template, `charts/factory/templates/_worker-job.tpl`, rendered from the values `awsRegion`,
   `worker.resources` and `secrets.envDocker`, whose defaults are the region, the resources and the Secret's name below,
-  and `git.name` and `git.email`, empty by default (D35), in the ConfigMap `factory-worker-job` mounted read-only into
+  `git.name` and `git.email`, empty by default, and `serviceAccount`, off by default (D35), in the ConfigMap `factory-worker-job` mounted read-only into
   the starter's pod as the directory `/opt/factory/k8s/`, with
   `FACTORY_K8S_JOB_TEMPLATE=/opt/factory/k8s/worker-job.yaml`, and never applied as an object itself: a Job with
   `backoffLimit: 0` and `restartPolicy: Never` ([worker](worker.md) R22: k8s never retries it);
   `ttlSecondsAfterFinished: 3600`, so that k8s deletes a finished Job, with its pod and its log, an hour after it ended
   ([starter](starter.md) D5); R2's pod settings, `automountServiceAccountToken: false` among them (the starter refuses a
-  template without it, [starter](starter.md) R12); no image (the starter sets it, D10); the command `tini -- python3 -m
+  template without it, [starter](starter.md) R12), and with `serviceAccount.enabled` the `serviceAccountName` of D35's
+  ServiceAccount; no image (the starter sets it, D10); the command `tini -- python3 -m
   shibui_runtime.factory.worker`; `envFrom` the Secret `factory-env-docker` and nothing else of R9's, plus
   [worker](worker.md) R24's `AMQP_URL=amqp://factory-worker:factory-worker@rabbitmq/`, `FACTORY_POOL=default` and
   `AWS_REGION=eu-central-1`, then `FACTORY_GIT_NAME` from `git.name` and `FACTORY_GIT_EMAIL` from `git.email`, each only
@@ -356,9 +370,9 @@ Christian's, Dec 2 2026:
   `docs/RUNTIME.md`'s commands ("The Secrets") or a secret manager; neither the chart nor this repo holds one:
   - `factory-env` holds exactly `FACTORY_RABBITMQ_PASSWORD`, `FACTORY_POSTGRES_PASSWORD` ([store](store.md) R23) and
     `FACTORY_API_TOKEN` ([api](api.md) R24), the three variables of `docker/.env`;
-  - `factory-env-docker` holds a key per variable of the deployment's `.env.docker`, for the workers' `envFrom`, three
-    of whose keys `api` reads ([inputs](inputs.md) R2). Every job gets all of it, so it never holds any of
-    `factory-env`'s three;
+  - `factory-env-docker` holds a key per variable of the deployment's `.env.docker`, for the workers' `envFrom`, of
+    whose keys `api` reads the bucket's and, when the Secret holds them, the workers' AWS keys and their role
+    ([inputs](inputs.md) R2). Every job gets all of it, so it never holds any of `factory-env`'s three;
   - `factory-env-docker-file` holds the same content as one file under the key `.env.docker`, for the orchestrator's
     mount ([orchestrator](orchestrator.md) R40 reads a file);
   - `factory-env-linear`, only with `linear.enabled`, holds a key per variable of `.env.linear` ([linear](linear.md)
@@ -401,14 +415,15 @@ Christian's, Dec 2 2026:
   |---|---|
   | `rabbitmq` | `factory-env`: `FACTORY_RABBITMQ_PASSWORD` (also the Erlang cookie, [contracts](contracts.md) R5a) |
   | `postgres` | `factory-env`: `FACTORY_POSTGRES_PASSWORD` |
-  | `api` | `factory-env`: all three; `factory-env-docker`: `FACTORY_S3_BUCKET`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` ([inputs](inputs.md) R2) |
+  | `api` | `factory-env`: all three; `factory-env-docker`: `FACTORY_S3_BUCKET`, and, optional, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `FACTORY_AWS_ROLE_ARN` ([inputs](inputs.md) R2) |
   | `orchestrator` | `factory-env`: the broker's and Postgres's passwords; `factory-env-docker-file`, mounted read-only by `subPath` at its `FACTORY_ENV_FILE` |
   | `linear`, with `linear.enabled` (D36) | `factory-env`: Postgres's password and the API's token; `factory-env-linear` |
   | `starter` | `factory-env`: the broker's password |
   | a worker | `factory-env-docker` only |
 
   A pod takes `factory-env`'s variables by key (`secretKeyRef`), only those named; a worker takes all of
-  `factory-env-docker` (`envFrom`), `api` only its three keys by key, and `linear`, with `linear.enabled`, all of
+  `factory-env-docker` (`envFrom`), `api` only its bucket's key by key and its three optional keys by key with
+  `optional: true`, which a Secret without them satisfies, and `linear`, with `linear.enabled`, all of
   `factory-env-linear`. A URL that holds a password is built in
   the pod's environment from the Secret's variable (`amqp://admin:$(FACTORY_RABBITMQ_PASSWORD)@rabbitmq/`), so no
   Secret holds a URL. k8s expands `$(X)` only from a
@@ -506,7 +521,7 @@ Ingresses as R7 has them), and
 what it renders with other values, and checks the rendered objects alone, copying no value that a requirement or
 decision doesn't name. Without `helm` on `PATH` the chart's tests fail, naming it.
 
-- **A1** `tests/test_factory_k8s.py`: R2 and D8, offline.
+- **A1** `tests/test_factory_k8s.py`: R2 and D8, with D35's ServiceAccount off and on, offline.
 - **A2** `tests/test_factory_k8s.py`: R1, R3, R4, R6, R9, R10, D13, D17 to D19, D23, D24, D28, D29, D34, contracts R5a,
   starter R9a, orchestrator R23 and linear R45, offline.
 - **A3** `tests/test_factory_k8s.py`: R2, R4, R6, D34, [worker](worker.md) R24 and [starter](starter.md) D5, offline.

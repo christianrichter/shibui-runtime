@@ -38,7 +38,8 @@ and "A software-change task".
 ### What a deployment needs
 
 - A Kubernetes cluster of 1.35 to 1.37, the versions the image's kubectl (v1.36) supports, and Helm 3.
-- An S3 bucket and an IAM user for the workers: [docs/RUNTIME.md](docs/RUNTIME.md), "The S3 bucket and the workers'
+- An S3 bucket and an AWS identity for the workers: an IAM user's keys, a role that a minimal key assumes, or on EKS a
+  role through the chart's ServiceAccount: [docs/RUNTIME.md](docs/RUNTIME.md), "The S3 bucket and the workers'
   identity".
 - A GitHub or GitLab token for the jobs: [docs/RUNTIME.md](docs/RUNTIME.md), "Environment variables".
 - Claude Code's credential, exactly one of `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`; which one suits automated

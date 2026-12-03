@@ -1,8 +1,10 @@
 # The API (k8s R3; api R21, R24): a Deployment, not a StatefulSet as the singletons are, since two of it for a moment
 # do no harm (D23); a rollout starts the new pod beside the old one and stops the old one once the new one is ready
 # (D28). Ready when its port listens, not on /health, which answers 503 while the broker or Postgres is away (D24).
-# The passwords and the token come from the Secret `secrets.env` by key, before the URLs that use them (R10); the
-# bucket and the workers' AWS credentials from `secrets.envDocker` by key, and nothing else of it (inputs R2, D3).
+# The passwords and the token come from the Secret `secrets.env` by key, before the URLs that use them (R10); from
+# `secrets.envDocker` by key the bucket, and the workers' AWS keys and their role when the Secret holds them, and nothing
+# else of it (inputs R2, D3; worker D41). With `serviceAccount.enabled`, it runs as that ServiceAccount, still without
+# a token (R2).
 # The workspace's repos.toml comes from factory-conf, mounted by subPath at the path the code reads, and each playbook
 # of `workspace.playbooks` from its ConfigMap as its folder (D35); the checksums restart it when either changes.
 apiVersion: apps/v1
@@ -30,6 +32,9 @@ spec:
         checksum/repos.toml: {{ include "factory.reposToml" . | sha256sum | quote }}
         checksum/playbooks: {{ .Values.workspace.playbooksChecksum | default "" | quote }}
     spec:
+      {{- if .Values.serviceAccount.enabled }}
+      serviceAccountName: {{ .Values.serviceAccount.name }}
+      {{- end }}
       automountServiceAccountToken: false
       enableServiceLinks: false
       terminationGracePeriodSeconds: 10
@@ -73,11 +78,19 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.secrets.envDocker }}
                   key: AWS_ACCESS_KEY_ID
+                  optional: true
             - name: AWS_SECRET_ACCESS_KEY
               valueFrom:
                 secretKeyRef:
                   name: {{ .Values.secrets.envDocker }}
                   key: AWS_SECRET_ACCESS_KEY
+                  optional: true
+            - name: FACTORY_AWS_ROLE_ARN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.envDocker }}
+                  key: FACTORY_AWS_ROLE_ARN
+                  optional: true
             - name: AWS_REGION
               value: {{ .Values.awsRegion | quote }}
           readinessProbe:

@@ -220,13 +220,18 @@ def test_invalid_values(override: dict[str, str]) -> None:
 
 
 def test_claude_env_drops_the_workers_credentials() -> None:
-    """R3, D18, R15."""
+    """R3, D18, R15; D41: the role, and the variables EKS's IRSA and Pod Identity add."""
     env = {
         **ENV,
         'ANTHROPIC_API_KEY': 'sk',
         'AWS_ACCESS_KEY_ID': 'a',
         'AWS_SECRET_ACCESS_KEY': 'b',
         'AWS_REGION': 'eu-central-1',
+        'FACTORY_AWS_ROLE_ARN': 'arn:aws:iam::123456789012:role/factory-s3',
+        'AWS_ROLE_ARN': 'arn:aws:iam::123456789012:role/factory-eks',
+        'AWS_WEB_IDENTITY_TOKEN_FILE': '/var/run/secrets/eks.amazonaws.com/serviceaccount/token',
+        'AWS_CONTAINER_CREDENTIALS_FULL_URI': 'http://169.254.170.23/v1/credentials',
+        'AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE': '/var/run/secrets/pods.eks.amazonaws.com/serviceaccount/eks-pod-identity-token',
         'FACTORY_HEARTBEAT_S': '60',
         'HOME': '/home/factory',
         'PATH': '/usr/bin',

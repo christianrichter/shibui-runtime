@@ -157,7 +157,8 @@ AWS S3 (decided Nov 1 2026), in eu-central-1: one bucket per environment.
   an IAM identity that reaches this bucket only (since M1), and the API uses the same identity, with none of its own,
   to put a task's files and to read the sessions that `srt session pull` downloads through it
   ([specs/inputs.md](specs/inputs.md) D3, [specs/api.md](specs/api.md) D21), so `srt` needs only the API's URL and
-  token. Each deployment has a bucket and an IAM user of its own.
+  token. Each deployment has a bucket and an identity of its own: an IAM user, or a role that a minimal key assumes
+  or EKS gives the pods ([specs/worker.md](specs/worker.md) D41).
 - The test suite stays offline: S3 and RabbitMQ are mocked, and Postgres too, except for the store's and the Linear
   record's suites, which CI runs against a `postgres:16` service ([specs/store.md](specs/store.md) I2).
 
