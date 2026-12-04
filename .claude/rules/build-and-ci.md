@@ -12,8 +12,8 @@ paths:
 
 ## CI
 
-The GitHub Actions workflow `.github/workflows/ci.yml` (k8s D37, R5), on every push and pull request, its jobs on
-`ubuntu-24.04`:
+The GitHub Actions workflow `.github/workflows/ci.yml` (k8s D37, R5), on a push to master and on every pull request, a
+fork's included (nothing else runs it), its jobs on `ubuntu-24.04`:
 
 - **`test`**: `make check`, which runs `uv lock --check` first (`uv sync` and `uv run` would rewrite a stale lock),
   with a `postgres:16` service and its CI-only login, so the Postgres side runs, and fails instead of skipping without

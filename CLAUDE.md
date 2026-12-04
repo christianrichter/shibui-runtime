@@ -20,9 +20,9 @@ delegated to the factory into a task.
 
 - **Worktrees.** A worktree Claude Code creates gets the env files `.worktreeinclude` lists; run `make init` there
   first.
-- **Run `make check` before pushing:** a push runs it as CI's `test` job (`.github/workflows/ci.yml`). Check the
-  branch's checks are green before asking for a merge (`gh pr checks <branch>`, or `gh run list --branch <branch>`);
-  merge only on green checks.
+- **Run `make check` before pushing:** a branch's pull request runs it as CI's `test` job (`.github/workflows/ci.yml`);
+  a push alone doesn't. Check the branch's checks are green before asking for a merge (`gh pr checks <branch>`, or
+  `gh run list --branch <branch>`); merge only on green checks.
 - **The suite stays offline:** no RabbitMQ, S3 or network; the tests use the fakes in `tests/factory_fakes.py` (a stub
   `claude`, a broker, S3, git). The Postgres side runs against CI's service, or a database given by hand
   (`.claude/rules/tests.md`), through `tests/factory_pg.py`.

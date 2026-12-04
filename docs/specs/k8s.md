@@ -55,8 +55,8 @@ Proposed with this spec:
 - **D9** The image is CI's build of a master commit, `ghcr.io/christianrichter/shibui-runtime:<commit hash>`,
   deployed by that tag, and CI triggers the deploy of every merge to master (Christian, Nov 10 2026; the deploy of every
   merge kept, Nov 11 2026; the workflow and ghcr.io since Dec 4 2026, D37):
-  - the workflow pushes the image only from master: branches, tags, pull requests and forks build it, to show it
-    builds, and push nothing, so the registry holds only merged commits, the versions that are deployed;
+  - the workflow pushes the image only from master: pull requests, forks' included, build it, to show it builds, and
+    push nothing, so the registry holds only merged commits, the versions that are deployed;
   - a master run's last step, after the image's push and the chart's publishing, triggers the deployment's deploy
     pipeline (R5), always, a merge that brings a migration included: the services apply it at their start
     ([store](store.md) R4), with no dump taken first. The workflow doesn't wait for the deploy: a deploy that fails, or
@@ -242,12 +242,13 @@ Christian's, Dec 4 2026:
   to that public repo, and another deployment installs what it publishes.
   - The image is `ghcr.io/christianrichter/shibui-runtime:<commit hash>`, the Makefile's `COMMIT_HASH` (R5), pushed
     from master only; no `latest` and no release tags.
-  - Every push (any branch or tag) and every pull request runs the job `test`, `make check` on `ubuntu-24.04` with a
-    `postgres:16` service and its CI-only login ([store](store.md) I2), helm and uv installed from their release
+  - A push to master and every pull request, forks' included, run the job `test`, `make check` on `ubuntu-24.04` with
+    a `postgres:16` service and its CI-only login ([store](store.md) I2), helm and uv installed from their release
     tarballs at the Dockerfile's versions, each checked against its SHA-256; then the job `build`, `make build`, without
-    `network=host`. Only a `push` to `refs/heads/master` in the repository `christianrichter/shibui-runtime`, after both
-    succeeded, pushes the image, then publishes the chart, then triggers the deploy; a pull request, another branch, a
-    tag or a fork's run only checks and builds.
+    `network=host`. A push to another branch, or a tag, runs nothing: a branch is checked through its pull request
+    (Christian, Dec 4 2026). Only a `push` to `refs/heads/master` in the repository `christianrichter/shibui-runtime`,
+    after both succeeded, pushes the image, then publishes the chart, then triggers the deploy; a pull request's run, a
+    fork's included, only checks and builds.
   - The chart is an OCI chart, `oci://ghcr.io/christianrichter/charts/shibui-runtime`, under `charts/` so that it
     doesn't share the image's name, and each version is published once: the workflow asks the registry whether
     `Chart.yaml`'s `version` exists. Only a clear "not found" counts as absent: the chart is then packaged with the
@@ -351,7 +352,7 @@ Christian's, Dec 4 2026:
   its kubectl comes from the Kubernetes apt repository of v1.36, which fits clusters 1.35 to 1.37, since kubectl
   supports one minor version of skew; a cluster outside that window needs an image built with another kubectl. CI is
   the workflow `.github/workflows/ci.yml` (D9, D37):
-  - every push and pull request runs the job `test`, then the job `build`, which builds the image;
+  - a push to master and every pull request run the job `test`, then the job `build`, which builds the image;
   - only a push to master in `christianrichter/shibui-runtime`, after both, pushes the image, then publishes the
     chart, both in `build`, the job with `packages: write`; then the job `deploy`, after `build`, triggers the
     deployment's deploy with the secrets `DEPLOY_TRIGGER_URL` and `DEPLOY_TRIGGER_TOKEN`, without waiting for it, and
