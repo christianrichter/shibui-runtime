@@ -4,7 +4,7 @@
 # keys, the Linear adapter on (`linear.enabled`, D36), both Ingresses as R7 has them, and the workers' commit identity
 # (worker D40). The image's tag, `unset`, is these values' own. Not a deployment's values.
 image:
-  repository: registry.matheplus.ninja/stock2market/runtime
+  repository: registry.example.com/example-org/runtime
   tag: unset
 
 git:

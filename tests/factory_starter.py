@@ -35,7 +35,7 @@ NOW = datetime(2026, 11, 2, 12, 0, tzinfo=UTC)
 WORKER_CREDENTIALS = ('factory-worker', 'its-password')
 NAMESPACE = 'factory'
 STARTER_POD = 'starter-0'
-IMAGE = 'registry.matheplus.ninja/stock2market/runtime:0a1b2c3d'
+IMAGE = 'registry.example.com/example-org/runtime:0a1b2c3d'
 WAIT_S = 10.0  # the longest any helper waits for a launch
 
 # The worker's Job template as the tests have it (k8s R4's is charts/factory/templates/_worker-job.tpl, which

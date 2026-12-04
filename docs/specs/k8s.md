@@ -2,9 +2,9 @@
 
 - **Milestone:** M5.
 - **Status:** its row in [README.md](README.md) ("The specs").
-- **Code:** the chart `charts/factory/` and its example values `examples/values.yaml` (D35), the `deploy` stage of
-  `.gitlab-ci.yml` (the trigger of x500's deploy, D33), `tests/test_factory_k8s.py` and the chart's test values
-  `tests/fixtures/factory/chart-values.yaml`.
+- **Code:** the chart `charts/factory/` and its example values `examples/values.yaml` (D35), the workflow
+  `.github/workflows/ci.yml` (the image's push, the chart's publishing and the deploy's trigger, D37),
+  `tests/test_factory_k8s.py` and the chart's test values `tests/fixtures/factory/chart-values.yaml`.
   The parts other specs hold: the starter's k8s backend ([starter](starter.md) D8, D9, R12 to R17), the API's token
   ([api](api.md) D16, R24) and its clients' ([clients](clients.md) D14, R13; [linear](linear.md) D23, R48), Postgres's
   password ([store](store.md) D9, R23).
@@ -52,27 +52,24 @@ Proposed with this spec:
   also on the namespace's `default` ServiceAccount and in the workers' Job template). On a cluster whose authorization
   allows everything, a token is the whole cluster, every Secret included, and the image has `kubectl`. The starter's
   token is its means to start workers ([starter](starter.md) D1), and root over everything they run on.
-- **D9** The image is CI's build of a master commit, `registry.matheplus.ninja/stock2market/runtime:<commit hash>`,
-  deployed by that tag, as gamble and gamble2sql deploy on x500, and CI deploys every merge to master (Christian, Nov 10
-  2026; the deploy of every merge kept, Nov 11 2026; through `shibui-factory` since Nov 27 2026, D33):
-  - CI pushes the image only from master: branches build it, to show it builds, and push nothing, so the registry holds
-    only merged commits, the versions that are deployed;
-  - a master pipeline's `deploy-k8s`, after its `upload`, starts `shibui-factory`'s deploy pipeline (R5), always, a
-    merge that brings a migration included: the services apply it at their start ([store](store.md) R4), with no dump
-    taken first. That pipeline deploys runtime's master head at its run, one run at a time, so an older commit never
-    follows a newer one by itself. A deploy that fails, or whose pods don't become ready, fails that run, and so
-    `deploy-k8s` and its pipeline, which is how it shows (R5, R11);
-  - a run of `shibui-factory`'s pipeline by hand serves the first deploy's step 4 (R14) and a redeploy, and goes back
-    when it names an earlier commit; never across a migration: a component refuses to start when the record holds a
-    migration its code doesn't know ([store](store.md) R3), and no dump was taken before it, so past a migration the way
-    is forward, a new merge;
-  - accepted: a run that finds master at a later merge whose image isn't uploaded yet fails, and so does the earlier
-    merge's pipeline (R5); the later merge's own run then deploys it.
+- **D9** The image is CI's build of a master commit, `ghcr.io/christianrichter/shibui-runtime:<commit hash>`,
+  deployed by that tag, and CI triggers the deploy of every merge to master (Christian, Nov 10 2026; the deploy of every
+  merge kept, Nov 11 2026; the workflow and ghcr.io since Dec 4 2026, D37):
+  - the workflow pushes the image only from master: branches, tags, pull requests and forks build it, to show it
+    builds, and push nothing, so the registry holds only merged commits, the versions that are deployed;
+  - a master run's last step, after the image's push and the chart's publishing, triggers the deployment's deploy
+    pipeline (R5), always, a merge that brings a migration included: the services apply it at their start
+    ([store](store.md) R4), with no dump taken first. The workflow doesn't wait for the deploy: a deploy that fails, or
+    whose pods don't become ready, fails the deploy pipeline alone, which is where it shows (R5, R11). How that pipeline
+    deploys, and in which order its runs go, is the deployment's own;
+  - a redeploy by hand goes back when it names an earlier commit; never across a migration: a component refuses to
+    start when the record holds a migration its code doesn't know ([store](store.md) R3), and no dump was taken before
+    it, so past a migration the way is forward, a new merge.
 
   The control plane restarts on every merge, and running jobs finish on their image (R12). A merge that changes the
   pinned Claude Code version deploys too: a running task whose next job resumes a session the earlier version wrote may
-  fail to resume it (DESIGN.md, "Running Claude Code"), which the task shows as a failed job. A job can still push to a
-  tag, since the registry has no login: accepted with D25, which gives a job the same reach through CI (R17).
+  fail to resume it (DESIGN.md, "Running Claude Code"), which the task shows as a failed job. What a job reaches
+  through a branch's workflow: D37 (R17).
 - **D10** The workers run the starter's own image: the starter reads its pod's image at start and puts it into every Job
   it creates, so a deploy moves the control plane and the workers together.
 - **D11** A worker's Job carries no task or job ID. The starter creates it before its worker takes a message, and
@@ -175,8 +172,10 @@ Christian's, Nov 30 2026:
   and a chart is the form another deployment can install. Third-party parts, such as the Tailscale operator, are
   installed from their own charts.
   - The values, each commented in `charts/factory/values.yaml`, and `examples/values.yaml` a deployment's example:
-    the image (`image.repository`, `image.tag`, both required), the workspace (`workspace`), `awsRegion` (the
-    `AWS_REGION` of `api` and of the workers, default `eu-central-1`), `git.name` and `git.email` (the workers'
+    the image (`image.repository`, by default the published image `ghcr.io/christianrichter/shibui-runtime`, and
+    `image.tag`, by default the chart's `appVersion`, which only the published chart has, D37; both required), the
+    workspace (`workspace`), `awsRegion` (the `AWS_REGION` of `api` and of the workers, default `eu-central-1`),
+    `git.name` and `git.email` (the workers'
     `FACTORY_GIT_NAME` and `FACTORY_GIT_EMAIL`, left out when empty, the worker's defaults then applying,
     [worker](worker.md) D40), the Secrets' names (`secrets`, their keys fixed, R10), the Ingresses (`ingress.hooks`,
     `ingress.api`, R7), `postgres`'s and `rabbitmq`'s `nodeSelector` (D13), each
@@ -185,8 +184,9 @@ Christian's, Nov 30 2026:
     `starter.maxContainers` (`FACTORY_STARTER_MAX_CONTAINERS`, default 4), `linear.enabled` (the Linear adapter, off
     by default, D36) and `serviceAccount.enabled`, `serviceAccount.name` and `serviceAccount.annotations` (the
     ServiceAccount of `api` and the workers, off by default, below). What R2 to R6 fix besides is no value. The render
-    fails with a message naming the value without `workspace.repos` (or with it empty), `image.repository` or
-    `image.tag`, for an enabled Ingress without its `className` or `host`, for an enabled `ingress.hooks` without
+    fails with a message naming the value without `workspace.repos` (or with it empty), with `image.repository` set
+    empty, without `image.tag` in a chart without an `appVersion` (a chart rendered from a clone: `Chart.yaml` has
+    none), for an enabled Ingress without its `className` or `host`, for an enabled `ingress.hooks` without
     `linear.enabled`, naming both (D36), and for an enabled `serviceAccount` without its `name`.
   - The ServiceAccount of `api` and the workers (Christian, Dec 2 2026; [worker](worker.md) D41): with
     `serviceAccount.enabled` (default `false`), the chart renders one ServiceAccount named `serviceAccount.name`
@@ -234,6 +234,37 @@ Christian's, Dec 2 2026:
   both, and `ingress.hooks` stays where it is in the values. `orchestrator.linearKeys` doesn't depend on it. Why: a
   deployment that starts its tasks only from `srt`, the TUI or the API needs no Linear app, and its first install
   doesn't fail when an adapter without Linear's settings starts.
+
+Christian's, Dec 4 2026:
+
+- **D37** runtime's CI is the GitHub Actions workflow `.github/workflows/ci.yml` of
+  `github.com/christianrichter/shibui-runtime`, and it publishes the image and the chart to ghcr.io. Why: runtime moves
+  to that public repo, and another deployment installs what it publishes.
+  - The image is `ghcr.io/christianrichter/shibui-runtime:<commit hash>`, the Makefile's `COMMIT_HASH` (R5), pushed
+    from master only; no `latest` and no release tags.
+  - Every push (any branch or tag) and every pull request runs the job `test`, `make check` on `ubuntu-24.04` with a
+    `postgres:16` service and its CI-only login ([store](store.md) I2), helm and uv installed from their release
+    tarballs at the Dockerfile's versions, each checked against its SHA-256; then the job `build`, `make build`, without
+    `network=host`. Only a `push` to `refs/heads/master` in the repository `christianrichter/shibui-runtime`, after both
+    succeeded, pushes the image, then publishes the chart, then triggers the deploy; a pull request, another branch, a
+    tag or a fork's run only checks and builds.
+  - The chart is an OCI chart, `oci://ghcr.io/christianrichter/charts/shibui-runtime`, under `charts/` so that it
+    doesn't share the image's name, and each version is published once: the workflow asks the registry whether
+    `Chart.yaml`'s `version` exists. Only a clear "not found" counts as absent: the chart is then packaged with the
+    commit's `COMMIT_HASH` as its `appVersion` and pushed. An existing version pushes nothing, and any other failure of
+    the check fails the run, so a published version is never overwritten. Raising `version` in `Chart.yaml` by hand
+    publishes the next one. No `concurrency` group: two master runs that both find a raised version absent both push
+    it, accepted as rare. The published chart runs its own image by default (D35).
+  - The deploy's trigger is a master run's last step: a `POST` to the pipeline trigger URL in the repository secret
+    `DEPLOY_TRIGGER_URL`, with the form fields `token`, the secret `DEPLOY_TRIGGER_TOKEN`, and `ref=master`. It is
+    skipped when either secret is unset or empty, so the workflow names no deployment and a fork's run doesn't fail. A
+    failed post fails the run; the workflow doesn't wait for the deploy (D9).
+  - The token is the workflow's own `GITHUB_TOKEN`, `contents: read`, and `packages: write` only for the job that
+    pushes; `docker login` and `helm registry login` take it on stdin. The only action is `actions/checkout`, pinned by
+    its commit SHA, with its default shallow clone; the only secrets are the trigger's two.
+  - Accepted: a branch pushed to the repository, a job's included (R17), can change the workflow on that branch, and
+    its run can then push packages with the workflow's token and read the trigger's secrets, as the open registry on
+    the LAN let a job push a tag before. No GitHub environment guards the secrets.
 
 ## Requirements
 
@@ -311,26 +342,21 @@ Christian's, Dec 2 2026:
   ([worker](worker.md) D25: pods on a node share a bridge too); D7's memory and R6's CPU, and no `ephemeral-storage`
   (R6); a topology spread over the nodes (`maxSkew: 1`, `whenUnsatisfiable: ScheduleAnyway`); R1's labels,
   `app.kubernetes.io/name: factory-worker` and `app.kubernetes.io/part-of: factory`, on the Job and its pod.
-- **R5** Every container of the runtime image runs `registry.matheplus.ninja/stock2market/runtime:<commit hash>` (D9),
-  with `imagePullPolicy: IfNotPresent`: the chart runs `<image.repository>:<image.tag>`, both required values (D35);
-  x500's values file gives the repository, and `shibui-factory`'s make passes the tag (`--set image.tag=<tag>`, D33).
-  The tag is the one CI's `upload` pushes, the Makefile's `COMMIT_HASH` (`git describe --match=NeVeRmAtCh --always
-  --abbrev=8`, the commit's first 8 or more hex digits: more when 8 are ambiguous among the objects of the clone that
-  makes it). RabbitMQ and Postgres run `rabbitmq:4-management` and `postgres:16`. The image installs `tini` (D18), and
+- **R5** Every container of the runtime image runs `ghcr.io/christianrichter/shibui-runtime:<commit hash>` (D9, D37),
+  with `imagePullPolicy: IfNotPresent`: the chart runs `<image.repository>:<image.tag>` (D35), by default the published
+  image at the published chart's `appVersion`; a deployment's values may set both. The tag is the one the workflow
+  pushes, the Makefile's `COMMIT_HASH` (`git describe --match=NeVeRmAtCh --always --abbrev=8`, the commit's first 8 or
+  more hex digits: more when 8 are ambiguous among the objects of the clone that makes it; the workflow's shallow clone
+  gives 8). RabbitMQ and Postgres run `rabbitmq:4-management` and `postgres:16`. The image installs `tini` (D18), and
   its kubectl comes from the Kubernetes apt repository of v1.36, which fits clusters 1.35 to 1.37, since kubectl
-  supports one minor version of skew; a cluster outside that window needs an image built with another kubectl. CI
-  (D9):
-  - the stages `test`, `build`, `upload`, `release`, `deploy`, as gamble's and gamble2sql's;
-  - `upload` runs on master's pipelines only; `build` still runs on every branch;
-  - the job `deploy-k8s`, the only one of the stage `deploy`, so it runs after `upload`, only on master (`rules:` on the
-    branch alone), starts `stock2market/shibui-factory`'s pipeline on its master with GitLab's own trigger, without a
-    token and passing no variable, and takes that pipeline's result (`strategy: depend`): a failed deploy fails the
-    job, and so its pipeline (D9, D33). It has no `environment`, `resource_group`, `extends` or `script`;
-  - `K8S_CONFIG` is a kubeconfig that can do anything in the cluster; runtime's CI doesn't name it (D33). It is the
-    GitLab group `stock2market`'s variable, set for gamble2sql's k8s deploy (removed Nov 5 2026), neither protected nor
-    masked, so every pipeline of the group's projects has it, a branch's of runtime that a job pushed included (R17)
-    (Christian, Nov 11 2026: it stays). Christian manages it in GitLab's settings by hand, outside any Claude Code
-    session, never through `glab` or a command whose output a session would hold.
+  supports one minor version of skew; a cluster outside that window needs an image built with another kubectl. CI is
+  the workflow `.github/workflows/ci.yml` (D9, D37):
+  - every push and pull request runs the job `test`, then the job `build`, which builds the image;
+  - only a push to master in `christianrichter/shibui-runtime`, after both, pushes the image, then publishes the
+    chart, both in `build`, the job with `packages: write`; then the job `deploy`, after `build`, triggers the
+    deployment's deploy with the secrets `DEPLOY_TRIGGER_URL` and `DEPLOY_TRIGGER_TOKEN`, without waiting for it, and
+    skips its step when either is unset or empty;
+  - the workflow names no `K8S_CONFIG`, no kubeconfig and no cluster: the deploy is the deployment's own.
 - **R6** Resources (D7, D17):
 
   | Pod | CPU request | CPU limit | Memory request | Memory limit |
@@ -440,8 +466,8 @@ Christian's, Dec 2 2026:
   `helm upgrade`, unless it carries `helm.sh/resource-policy: keep`; a field the chart sets that was changed by hand
   (`kubectl set env`, `kubectl edit`) goes back to the chart's value at the next deploy, while a field the chart doesn't
   set, such as an environment variable added by hand, stays until it is removed by hand (`kubectl set env … NAME-`). A
-  commit whose image the registry's cleanup removed is built and pushed again by retrying its pipeline's `build` and
-  `upload` jobs. A deploy whose new API never becomes ready leaves the old one serving and fails at the rollout wait
+  commit whose image is missing from the registry is built and pushed again by re-running its master run of the
+  workflow (D37). A deploy whose new API never becomes ready leaves the old one serving and fails at the rollout wait
   (D28); the fix is deployed as usual, and nothing is deleted by hand. k8s replaces a singleton crashing at its start by
   itself once a deploy mends its template (O8, D23): nothing is deleted by hand. A singleton that runs but is still
   unready when the rollout wait fails, which `linear`, `orchestrator` and `starter` can, having a readiness probe (D24,
@@ -525,7 +551,7 @@ decision doesn't name. Without `helm` on `PATH` the chart's tests fail, naming i
 - **A2** `tests/test_factory_k8s.py`: R1, R3, R4, R6, R9, R10, D13, D17 to D19, D23, D24, D28, D29, D34, contracts R5a,
   starter R9a, orchestrator R23 and linear R45, offline.
 - **A3** `tests/test_factory_k8s.py`: R2, R4, R6, D34, [worker](worker.md) R24 and [starter](starter.md) D5, offline.
-- **A4** `tests/test_factory_k8s.py`: R5, D9 and D10, offline.
+- **A4** `tests/test_factory_k8s.py`: R5, D9, D10 and D37, offline.
 - **A5** `tests/test_factory_k8s.py`: R7 and R8, offline.
 - **A6** `tests/test_factory_k8s.py`: R9, R10 and [contracts](contracts.md) R5a, offline.
 - **A7** `tests/test_factory_k8s.py`: D13, offline.
@@ -562,10 +588,10 @@ Integration runs on a deployment, by its operator and a session:
   `FACTORY_S3_BUCKET` that doesn't exist, and the starter restarted, [starter](starter.md) R12) pausing launches for 60
   seconds, the job still queued; then the template put back and the starter restarted again.
 - **I8** O2: `srt follow` through R7's name during a job, and the host's network cut while it follows.
-- **I9** R12 and D9: a merge to master while a job runs; CI's `deploy-k8s` starts its deploy, that job ends on
-  its image, and the next job's pod runs the new tag; a branch's pipeline pushes no image and has no `deploy-k8s`; two
-  merges in quick succession deploy one at a time, never the older over the newer; a deploy whose pods don't become
-  ready fails its job; O6 measured on a node that hadn't pulled the image (see O6).
+- **I9** R12 and D9: a merge to master while a job runs; the workflow's trigger starts its deploy, that job ends on
+  its image, and the next job's pod runs the new tag; a branch's run pushes no image, publishes no chart and triggers
+  no deploy; a deploy whose pods don't become ready fails the deploy pipeline; O6 measured on a node that hadn't
+  pulled the image (see O6).
 - **I10** Removed (Dec 2026): a deployment's own.
 - **I11** Removed (Dec 2026): a deployment's own.
 - **I12** Removed (Dec 2026).

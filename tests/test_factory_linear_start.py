@@ -36,8 +36,8 @@ ISSUE = LinearIssue(
 )
 OLD = UUID('0badc0de-0000-4000-8000-000000000001')
 NEWER = UUID('5ca1ab1e-0000-4000-8000-000000000002')
-MR_1 = 'https://gitlab.com/stock2market/runtime/-/merge_requests/301'
-MR_2 = 'https://gitlab.com/stock2market/runtime/-/merge_requests/302'
+MR_1 = 'https://gitlab.com/example-org/runtime/-/merge_requests/301'
+MR_2 = 'https://gitlab.com/example-org/runtime/-/merge_requests/302'
 
 
 def task(task_id: UUID, state: str = 'done', spec: str | None = None, mrs: tuple[str, ...] = ()) -> TaskView:

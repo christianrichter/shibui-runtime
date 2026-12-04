@@ -59,7 +59,7 @@ from tests.factory_linear import too_many
 from tests.factory_samples import sample
 
 MR_1 = sample('implement')['mr_url']
-MR_2 = 'https://gitlab.com/stock2market/runtime/-/merge_requests/100'
+MR_2 = 'https://gitlab.com/example-org/runtime/-/merge_requests/100'
 DONE_END = f'response: {DONE}\n\n{DONE_LINE}'
 
 

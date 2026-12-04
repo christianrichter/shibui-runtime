@@ -14,20 +14,20 @@ delegated to the factory into a task.
 - [docs/specs/](docs/specs/README.md): what each part does, one spec per component; the README holds the rules and each
   spec's status.
 - [docs/RUNTIME.md](docs/RUNTIME.md): the image, the env files, the Linear adapter's setup, adding a target repo, the
-  MCP catalog, the Secrets, CI's registries.
+  MCP catalog, the Secrets, CI and the published image and chart.
 
 ## Working conventions
 
 - **Worktrees.** A worktree Claude Code creates gets the env files `.worktreeinclude` lists; run `make init` there
   first.
-- **Run `make check` before pushing:** a push runs it as CI's `test` job. Check the branch's pipeline is green before
-  asking for a merge (`glab api 'projects/stock2market%2Fruntime/pipelines?ref=<branch>'`); GitLab merges only on
-  a green pipeline.
+- **Run `make check` before pushing:** a push runs it as CI's `test` job (`.github/workflows/ci.yml`). Check the
+  branch's checks are green before asking for a merge (`gh pr checks <branch>`, or `gh run list --branch <branch>`);
+  merge only on green checks.
 - **The suite stays offline:** no RabbitMQ, S3 or network; the tests use the fakes in `tests/factory_fakes.py` (a stub
   `claude`, a broker, S3, git). The Postgres side runs against CI's service, or a database given by hand
   (`.claude/rules/tests.md`), through `tests/factory_pg.py`.
-- **MR titles.** GitLab squashes with the template `fix: %{title}`, so MR titles are plain imperatives without a
-  `fix:`/`feat:` prefix (a prefixed title gives `fix: feat: ...`, as in 8d71718).
+- **PR titles.** GitHub's squash commit takes the PR title, so PR titles are plain imperatives without a
+  `fix:`/`feat:` prefix.
 - **Specs.** `docs/specs/README.md` holds the rules: one home per fact, requirements cited by number in code, tests and
   commits ("worker R9"), and a change that deviates from a spec changes it in the same MR. A test's docstring cites
   the spec's number (for example "playbooks D22") instead of restating the rule, so that a later change to the spec
@@ -62,7 +62,8 @@ docs/                        DESIGN.md, OVERVIEW.md, specs/, RUNTIME.md ("Projec
 zensical.toml, website/      The docs site (Zensical): its config, and in website/overrides/ the landing page's
                              template, the theme overrides and the stylesheet
 Dockerfile, .dockerignore    The image
-Makefile, .gitlab-ci.yml     The commands (below) and CI
+Makefile                     The commands (below)
+.github/workflows/ci.yml     CI: the checks, and on master the image, the chart and the deploy's trigger (k8s D37)
 .claude/rules/               factory-package.md (the module map, the import rule), tests.md (the helpers, the Postgres
                              side), k8s.md (the chart), build-and-ci.md (CI, the image, uv's version)
 .worktreeinclude             The env files a worktree gets ("Working conventions")
@@ -85,7 +86,7 @@ make lock-check             # uv.lock up to date with pyproject.toml
 make check                  # what the CI test job runs: lock-check init lint format-check typecheck test
 make schemas                # docs/specs/schemas/ from factory/contracts.py (a test fails when they are stale)
 uv run srt conf check --values examples/values.yaml examples/  # a workspace checked as the factory reads it (R2)
-make build                  # the factory's image: shibui-runtime + stock2market/runtime:{latest,<commit>} (Docker)
+make build                  # the factory's image: shibui-runtime + christianrichter/shibui-runtime:<commit> (Docker)
 make docs                   # the docs site into site/ (zensical.toml; the docs group, not in make init or CI)
 make docs-serve             # the docs site's preview on localhost:8000
 ```

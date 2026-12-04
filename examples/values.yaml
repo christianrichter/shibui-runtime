@@ -1,9 +1,12 @@
-# An example values file for the factory's Helm chart, charts/factory/ (docs/specs/k8s.md D35). A deployment is
+# An example values file for the factory's Helm chart, charts/factory/ (docs/specs/k8s.md D35). A deployment installs
+# the published chart, at a version of it:
 #
-#   helm upgrade --install factory charts/factory -n factory -f values.yaml
+#   helm upgrade --install factory oci://ghcr.io/christianrichter/charts/shibui-runtime --version <version> \
+#     -n factory -f values.yaml
 #
-# into a namespace that holds the factory's three Secrets (k8s R9) and the playbooks' ConfigMaps (below). The repos, the
-# server, the rules and the playbook here are made up. Only `image` and `workspace` are set here: every other value
+# or the chart of a clone, `charts/factory` in place of the chart's address and without `--version`, into a namespace
+# that holds the factory's three Secrets (k8s R9) and the playbooks' ConfigMaps (below). The repos, the server, the
+# rules and the playbook here are made up. Only `image` and `workspace` are set here: every other value
 # (the Secrets' names, the Ingresses, node placement, resources, the workers' region, the starter's limit, the Linear
 # adapter) and its default is in charts/factory/values.yaml, with its comments. This deployment runs without Linear; to
 # turn it on, set `linear.enabled: true` and make the fourth Secret, factory-env-linear (docs/RUNTIME.md, "The Linear
@@ -12,8 +15,9 @@
 #
 #   uv run srt conf check --values examples/values.yaml examples/
 
-# The factory's image, required: its repository without the tag, and the tag, quoted (a tag of digits alone would be a
-# number). Every container of the factory and every worker runs it.
+# The factory's image: its repository without the tag, and the tag, quoted (a tag of digits alone would be a number).
+# Every container of the factory and every worker runs it. The published chart runs its own image without `image`; a
+# chart rendered from a clone needs both values.
 image:
   repository: registry.example.com/example-org/runtime
   tag: '0123abcd'

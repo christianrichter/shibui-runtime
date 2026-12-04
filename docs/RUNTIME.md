@@ -375,26 +375,38 @@ dependencies (worker D28).
 
 ## CI and releases
 
-CI's `test` job (`make check`) runs with a `postgres:16` service, its login CI-only and written in `.gitlab-ci.yml`, so
-the store's and the Linear record's suites run against Postgres on every pipeline ([specs/store.md](specs/store.md)
-I2).
+CI is the GitHub Actions workflow `.github/workflows/ci.yml` ([specs/k8s.md](specs/k8s.md) D37, R5). Every push and
+pull request runs its job `test`, `make check` with a `postgres:16` service, its login CI-only and written in the
+workflow, so the store's and the Linear record's suites run against Postgres on every run
+([specs/store.md](specs/store.md) I2); helm and uv come from their release tarballs, at the Dockerfile's versions, each
+checked against its SHA-256. Then the job `build` builds the image (`make build`), to show it builds.
 
-CI's `build` job (`make build`) builds the image on x500's Docker, the group runner, on every pipeline. Its RUN steps
-use the runner host's network (`make build network=host`): the host reaches Launchpad's PPA, where the image's Ruby
-comes from (worker D39), only over IPv6, and Docker's default bridge has only IPv4 (found Nov 30 2026). A branch builds
-the image, to show it builds, and pushes nothing. A master pipeline's `upload` pushes `stock2market/runtime:<commit>`
-to registry.matheplus.ninja, so that registry holds only merged commits, the ones x500 runs, and its `deploy-k8s`
-starts `shibui-factory`'s pipeline, which deploys that tag to x500's cluster ([specs/k8s.md](specs/k8s.md)
-D9, R5). That registry serves
-pulls without credentials and is reachable only on the local LAN. The image holds no clone of a target repo and no
-plugin (worker D26), but its images stay on that registry (Nov 6 2026). A release's tag pipeline pushes to ECR
-`stock2market/runtime`: `upload-prod` the `:<commit>`, `release` the `:<version>` and `:latest`. ECR keeps the newest
-10 images, like gamble's. The image goes nowhere else.
+Only a push to master in `christianrichter/shibui-runtime` publishes, after both jobs succeeded, in this order:
+
+- the image, `ghcr.io/christianrichter/shibui-runtime:<commit>` (`make upload`), its tag the Makefile's
+  `COMMIT_HASH`, so the registry holds only merged commits, with no `latest` and no release tags;
+- the chart, `oci://ghcr.io/christianrichter/charts/shibui-runtime`, once per `version` of `charts/factory/Chart.yaml`:
+  the workflow asks the registry for that version, and only its "not found" publishes it, packaged with the commit's
+  tag as its `appVersion`, which the chart runs by default. A published version is never overwritten, so a published
+  chart keeps running the image of the commit that published it unless the values set `image.tag`. To publish the
+  next one, raise `version` in `Chart.yaml` by hand; the merge's run publishes it;
+- the deploy: the job `deploy` posts to the pipeline trigger URL in the repository secret `DEPLOY_TRIGGER_URL`, with
+  the token in `DEPLOY_TRIGGER_TOKEN` and `ref=master`, and doesn't wait for it; without either secret it skips its
+  step.
+
+A pull request, another branch, a tag or a fork's run only checks and builds. The image goes nowhere but ghcr.io.
+
+`make build` runs its RUN steps on Docker's default bridge. A host whose bridge can't reach Launchpad's PPA, where the
+image's Ruby comes from (worker D39), builds with the host's network, `make build network=host`: one host reached the
+PPA only over IPv6, and Docker's default bridge has only IPv4 (found Nov 30 2026). `make upload` pushes
+`<registry>/<scope>/<name>:<commit>`, by default the published image, after `make build`, with the caller's login; a
+command line sets `registry`, `scope` and `name` for another registry.
 
 ## Run
 
-A deployment installs runtime's Helm chart, `charts/factory/`, with a values file, `helm upgrade --install -n
-<namespace>` ([specs/k8s.md](specs/k8s.md) D35; `examples/values.yaml` is an example). The starter runs one worker per
+A deployment installs runtime's published Helm chart, `oci://ghcr.io/christianrichter/charts/shibui-runtime`, or the
+chart of a clone, `charts/factory/`, with a values file, `helm upgrade --install -n <namespace>`
+([specs/k8s.md](specs/k8s.md) D35, D37; `examples/values.yaml` is an example). The starter runs one worker per
 waiting job, a Job named `factory-worker-<8 hex>` (starter R4, R14). A worker takes one message and exits with worker
 R22's code (0 on an empty queue).
 
@@ -415,7 +427,7 @@ docker run -it --rm --env-file .env.docker --entrypoint bash shibui-runtime   # 
   fingerprint in the Dockerfile. No gems: each job's `make init` installs its repo's own (worker D39)
 - kubectl, from the Kubernetes apt repository of v1.36, which fits clusters 1.35 to 1.37 (k8s R5); the starter's k8s
   backend runs it with its pod's ServiceAccount (starter R12)
-- helm, from its release tarball, its version (the CI builder image's) and SHA-256 pinned in the Dockerfile, for a
+- helm, from its release tarball, its version and SHA-256 pinned in the Dockerfile, the same as the workflow's, for a
   job's `make check` in runtime
 - tini, the first process of the long-running containers and the workers (`tini --`, k8s D18)
 - ripgrep, jq, bc, git, curl, sudo, build-essential; gh from GitHub's apt repo (pinned over Ubuntu's), glab from

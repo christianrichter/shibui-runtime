@@ -554,7 +554,7 @@ def test_the_context_gives_the_tasks_linear_issue(tmp_path: Path) -> None:
     assert History(book).render('one').spec.prompt == 'none'
 
 
-BITBUCKET = 'https://bitbucket.org/stock2market/runtime.git'  # a host that is no forge the factory knows
+BITBUCKET = 'https://bitbucket.org/example-org/runtime.git'  # a host that is no forge the factory knows
 
 
 def test_the_forge_follows_the_host_of_the_repos_url(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -675,9 +675,9 @@ def test_a_job_of_a_repo_without_servers_keeps_its_templates_tools(books: dict[s
     history.add('shape')
     history.add('plan')
     assert history.render('implement').spec.tools == books['software-change'].templates['implement'].tools
-    tools = {'allowed_tools': ['Read'], 'mcp_servers': ['shibui-finance']}
+    tools = {'allowed_tools': ['Read'], 'mcp_servers': ['example-mcp']}
     job = History(books['job'], repo=repo, template={**TEMPLATE, 'repo': repo, 'tools': tools})
-    assert job.render('job').spec.tools == c.ToolPolicy(allowed_tools=('Read',), mcp_servers=('shibui-finance',))
+    assert job.render('job').spec.tools == c.ToolPolicy(allowed_tools=('Read',), mcp_servers=('example-mcp',))
 
 
 def test_a_template_that_names_the_server_gets_it_once(books: dict[str, Playbook], tmp_path: Path) -> None:

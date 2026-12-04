@@ -65,8 +65,8 @@ RUN curl -fsSL -o /tmp/glab.deb \
       { echo "glab --version is not ${GLAB_VERSION}: $(glab --version)" >&2; exit 1; }; }
 
 # helm from its release tarball, for the factory's chart: a job's `make check` in runtime renders it with `helm
-# template`. The version is the CI builder image's (disco-builder), and it and the tarball's SHA-256, from get.helm.sh's
-# .sha256sum, are pinned: an upgrade changes both
+# template`. The version and the tarball's SHA-256, from get.helm.sh's .sha256sum, are pinned, the same as the
+# workflow's (.github/workflows/ci.yml): an upgrade changes both, in both files
 ARG HELM_VERSION=3.22.1
 ARG HELM_SHA256=896cf63684a42a723d61c980369d6e588330927deb13676ca0d85006dd6da0ea
 RUN curl -fsSL -o /tmp/helm.tar.gz "https://get.helm.sh/helm-v${HELM_VERSION}-linux-amd64.tar.gz" && \
@@ -76,7 +76,7 @@ RUN curl -fsSL -o /tmp/helm.tar.gz "https://get.helm.sh/helm-v${HELM_VERSION}-li
     { helm version --short | grep -q "^v${HELM_VERSION}+" || \
       { echo "helm version is not ${HELM_VERSION}: $(helm version --short)" >&2; exit 1; }; }
 
-# uv, the version of the CI builder image (disco-builder); it meets the target repos' required-version floors
+# uv, the version of the workflow's (.github/workflows/ci.yml); it meets the target repos' required-version floors
 COPY --from=ghcr.io/astral-sh/uv:0.12.21 /uv /uvx /usr/local/bin/
 
 # User setup

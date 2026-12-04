@@ -1,21 +1,14 @@
-TARGET_IMAGE_NAME = runtime
-PROJECT_SCOPE = stock2market
-
 COMMIT_HASH = $(shell git describe --match=NeVeRmAtCh --always --abbrev=8)
-version ?= $(COMMIT_HASH)
 
-registry ?= registry.matheplus.ninja
-TARGET_DOCKER_REGISTRY = $(registry)
+# the image `upload` pushes, <registry>/<scope>/<name>:<COMMIT_HASH>, by default the published one (docs/specs/k8s.md
+# D37); a command line can set each
+registry ?= ghcr.io
+scope ?= christianrichter
+name ?= shibui-runtime
 
-# the network of the build's RUN steps: Docker's default bridge unless set; CI's build job sets host (docs/RUNTIME.md,
-# "CI and releases")
+# the network of the build's RUN steps: Docker's default bridge unless set; host for a host whose bridge can't reach
+# Launchpad's PPA (docs/RUNTIME.md, "CI and releases")
 network ?=
-
-# AWS: AWS's default credentials, from outside; CI has the group's AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
-AWS = aws
-
-ACCOUNT_ID = $(shell $(AWS) sts get-caller-identity --query Account --output text)
-ECR_REGISTRY = $(ACCOUNT_ID).dkr.ecr.eu-central-1.amazonaws.com
 
 .PHONY: init
 init:
@@ -64,34 +57,26 @@ docs-serve:
 .PHONY: check
 check: lock-check init lint format-check typecheck test
 
-# shibui-runtime is the local name a shell in the image runs (docs/RUNTIME.md, "Run"); the other two tags are what
-# upload and release push
+# shibui-runtime is the local name a shell in the image runs (docs/RUNTIME.md, "Run"); the other tag is what upload
+# pushes
 .PHONY: build
 build:
 	docker build \
 	$(if $(network),--network=$(network)) \
 	-f Dockerfile \
 	-t shibui-runtime \
-	-t $(PROJECT_SCOPE)/$(TARGET_IMAGE_NAME):latest \
-	-t $(PROJECT_SCOPE)/$(TARGET_IMAGE_NAME):$(COMMIT_HASH) .
+	-t $(scope)/$(name):$(COMMIT_HASH) .
 
-.PHONY: login
-login:
-	$(AWS) ecr get-login-password --region eu-central-1 | docker login --username AWS --password-stdin $(ECR_REGISTRY)
-
-# only ECR needs the login: a push to registry.matheplus.ninja runs no `aws`
+# the registry's login is the caller's (CI's)
 .PHONY: upload
-upload: $(if $(findstring .dkr.ecr.,$(TARGET_DOCKER_REGISTRY)),login)
-	docker tag $(PROJECT_SCOPE)/$(TARGET_IMAGE_NAME):$(COMMIT_HASH) $(TARGET_DOCKER_REGISTRY)/$(PROJECT_SCOPE)/$(TARGET_IMAGE_NAME):$(COMMIT_HASH)
-	docker push $(TARGET_DOCKER_REGISTRY)/$(PROJECT_SCOPE)/$(TARGET_IMAGE_NAME):$(COMMIT_HASH)
+upload:
+	docker tag $(scope)/$(name):$(COMMIT_HASH) $(registry)/$(scope)/$(name):$(COMMIT_HASH)
+	docker push $(registry)/$(scope)/$(name):$(COMMIT_HASH)
 
-.PHONY: release
-release: login
-	docker pull $(TARGET_DOCKER_REGISTRY)/$(PROJECT_SCOPE)/$(TARGET_IMAGE_NAME):$(COMMIT_HASH)
-	docker tag $(TARGET_DOCKER_REGISTRY)/$(PROJECT_SCOPE)/$(TARGET_IMAGE_NAME):$(COMMIT_HASH) $(TARGET_DOCKER_REGISTRY)/$(PROJECT_SCOPE)/$(TARGET_IMAGE_NAME):latest
-	docker tag $(TARGET_DOCKER_REGISTRY)/$(PROJECT_SCOPE)/$(TARGET_IMAGE_NAME):$(COMMIT_HASH) $(TARGET_DOCKER_REGISTRY)/$(PROJECT_SCOPE)/$(TARGET_IMAGE_NAME):$(version)
-	docker push $(TARGET_DOCKER_REGISTRY)/$(PROJECT_SCOPE)/$(TARGET_IMAGE_NAME):latest
-	docker push $(TARGET_DOCKER_REGISTRY)/$(PROJECT_SCOPE)/$(TARGET_IMAGE_NAME):$(version)
+# the commit's tag, the published chart's appVersion (docs/specs/k8s.md D37)
+.PHONY: commit-hash
+commit-hash:
+	@echo $(COMMIT_HASH)
 
 .PHONY: clean
 clean:

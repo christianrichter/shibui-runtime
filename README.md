@@ -47,14 +47,19 @@ and "A software-change task".
 
 ### 1. The image
 
+Every merge to master publishes the image `ghcr.io/christianrichter/shibui-runtime:<commit>`, and the published chart
+(step 3) runs it by default: nothing to build.
+
+Or build your own and push it to a registry your cluster pulls from:
+
 ```bash
 make build                                               # the image, tagged shibui-runtime
 docker tag shibui-runtime <your registry>/<name>:<tag>
 docker push <your registry>/<name>:<tag>
 ```
 
-Push it to a registry your cluster pulls from. Its repository and its tag go into your values' `image.repository` and
-`image.tag` ([charts/factory/values.yaml](charts/factory/values.yaml)).
+Its repository and its tag then go into your values' `image.repository` and `image.tag`
+([charts/factory/values.yaml](charts/factory/values.yaml)).
 
 ### 2. The env files, the namespace and the Secrets
 
@@ -63,13 +68,21 @@ files: [docs/RUNTIME.md](docs/RUNTIME.md), "Environment variables" and "The Secr
 
 ### 3. The values and the install
 
-Write a values file like [examples/values.yaml](examples/values.yaml): the image, and the workspace (the repos jobs may
-target, the MCP servers they may use, your rules and your playbooks), each key explained in the file's comments. That
-file's header gives the two commands: the first checks the workspace as the factory reads it, the second installs the
-chart. Put your values file, and the folder that holds your `playbooks/`, in place of the example's:
+Write a values file like [examples/values.yaml](examples/values.yaml): the workspace (the repos jobs may target, the
+MCP servers they may use, your rules and your playbooks), and the image if you built your own, each key explained in
+the file's comments. That file's header gives the commands: the first checks the workspace as the factory reads it,
+the second installs the published chart at one of its versions. Put your values file, and the folder that holds your
+`playbooks/`, in place of the example's:
 
 ```bash
 uv run srt conf check --values examples/values.yaml examples/
+helm upgrade --install factory oci://ghcr.io/christianrichter/charts/shibui-runtime --version <version> -n factory -f values.yaml
+```
+
+Or install the chart from a clone, with `image.repository` and `image.tag` set in your values, since a chart from a
+clone has no image of its own:
+
+```bash
 helm upgrade --install factory charts/factory -n factory -f values.yaml
 ```
 

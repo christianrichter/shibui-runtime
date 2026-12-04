@@ -4,10 +4,12 @@
 # namespace nor its `default` ServiceAccount: a release goes into the namespace given to the install (`-n`), and the
 # deployment makes that namespace and sets its `default` ServiceAccount (k8s R9).
 
-# The factory's image, required: its repository without the tag, and the tag, quoted. Every runtime container runs
-# <repository>:<tag> with imagePullPolicy IfNotPresent, and every worker the starter's own (k8s R5, D10).
+# The factory's image: its repository without the tag, by default the published image, and the tag, quoted, by default
+# the chart's appVersion. Only the published chart has an appVersion, the commit whose run published it (k8s D37), so a
+# chart rendered from a clone needs `tag`. Every runtime container runs <repository>:<tag> with imagePullPolicy
+# IfNotPresent, and every worker the starter's own (k8s R5, D10).
 image:
-  repository: ''
+  repository: ghcr.io/christianrichter/shibui-runtime
   tag: ''
 
 # The workspace (worker D29), its keys as examples/values.yaml shows them: `repos` (required), rendered into

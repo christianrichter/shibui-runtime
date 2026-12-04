@@ -71,8 +71,8 @@ TASK = UUID('7a5c0e1f-0000-4000-8000-000000000001')
 JOB = UUID('0b1c2d3e-0000-4000-8000-000000000002')
 SESSION_URL = 'https://linear.app/acme/agent-session/session-1'
 TAIL = f'\n\nReply in the agent chat: {SESSION_URL}'
-MR_1 = 'https://gitlab.com/stock2market/runtime/-/merge_requests/99'
-MR_2 = 'https://gitlab.com/stock2market/runtime/-/merge_requests/100'
+MR_1 = 'https://gitlab.com/example-org/runtime/-/merge_requests/99'
+MR_2 = 'https://gitlab.com/example-org/runtime/-/merge_requests/100'
 HEAD = '**{template}** job 0b1c2d3e, task 7a5c0e1f'
 
 

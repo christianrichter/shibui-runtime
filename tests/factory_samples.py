@@ -80,7 +80,7 @@ SAMPLES: dict[str, dict[str, Any]] = {
     'implement': {
         'branch': 'factory/abcd1234',
         'head': 'c' * 40,
-        'mr_url': 'https://gitlab.com/stock2market/runtime/-/merge_requests/99',
+        'mr_url': 'https://gitlab.com/example-org/runtime/-/merge_requests/99',
         'mr_title': 'Make srt session pull fail cleanly',
         'mr_description': 'What and why.',
         'checks': [{'command': 'make check', 'exit_code': 0}],
