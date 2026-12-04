@@ -1,13 +1,15 @@
 """The factory on k8s (docs/specs/k8s.md A1 to A7 and A9): what `helm template` renders of the chart charts/factory/
-with the test values (D35), and with other values, checked directly; the Dockerfile and .gitlab-ci.yml. Nothing reaches
-a cluster."""
+with the test values (D35), and with other values, checked directly; the Dockerfile and the workflow
+.github/workflows/ci.yml (D37). Nothing reaches a cluster."""
 
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 import posixpath
 import re
+import shutil
 import subprocess
 import tomllib
 from collections.abc import Mapping
@@ -22,6 +24,8 @@ from shibui_runtime.factory.orchestrator import main as orchestrator_main
 from shibui_runtime.factory.starter import main as starter_main
 from shibui_runtime.factory.starter.k8s import load_template
 from shibui_runtime.factory.worker.command import select_mcp_servers
+from tests.factory_fakes import commit
+from tests.factory_fakes import git
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE_CONF = ROOT / 'tests' / 'fixtures' / 'factory' / 'conf'  # the fixture workspace, which the test values hold
@@ -32,7 +36,7 @@ CHART_VALUES = (
 EXAMPLE_VALUES = ROOT / 'examples' / 'values.yaml'
 NAME = 'app.kubernetes.io/name'
 PART_OF = 'app.kubernetes.io/part-of'
-RUNTIME_IMAGE = 'registry.matheplus.ninja/stock2market/runtime'
+RUNTIME_IMAGE = 'registry.example.com/example-org/runtime'
 DEPLOYED = f'{RUNTIME_IMAGE}:unset'  # the test values' tag (R5, D35)
 WORKER = 'factory-worker'
 WORKLOADS = ('rabbitmq', 'postgres', 'api', 'orchestrator', 'linear', 'starter')
@@ -115,23 +119,28 @@ SECRETS = {
 }
 
 
-def helm(*args: str) -> subprocess.CompletedProcess[str]:
-    """`helm` from PATH with the args; without it the test fails naming helm (A9)."""
-    try:
-        return subprocess.run(  # noqa: S603 (the args are the test's)
-            ['helm', *args],  # noqa: S607 (from PATH)
-            capture_output=True,
-            text=True,
-            timeout=120,
-            check=False,
-        )
-    except FileNotFoundError:
+def helm_path() -> str:
+    """`helm` on PATH; without it the test fails naming helm (A9)."""
+    path = shutil.which('helm')
+    if path is None:
         pytest.fail('helm is not on PATH: these tests render the chart charts/factory with `helm template` (k8s A9)')
+    return path
 
 
-def helm_template(values: Path) -> list[dict[str, Any]]:
-    """`helm template -n factory` of the chart with a values file (A9, D35)."""
-    done = helm('template', 'factory', str(CHART), '-n', 'factory', '-f', str(values))
+def helm(*args: str) -> subprocess.CompletedProcess[str]:
+    """`helm` from PATH with the args (A9)."""
+    return subprocess.run(  # noqa: S603 (the args are the test's)
+        [helm_path(), *args],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+
+
+def helm_template(values: Path, chart: Path = CHART) -> list[dict[str, Any]]:
+    """`helm template -n factory` of the chart, or of a packaged one, with a values file (A9, D35)."""
+    done = helm('template', 'factory', str(chart), '-n', 'factory', '-f', str(values))
     assert done.returncode == 0, f'`helm template` of the chart exited {done.returncode}: {done.stderr}'
     return [document for document in yaml.safe_load_all(done.stdout) if document is not None]
 
@@ -570,24 +579,261 @@ def test_every_runtime_container_runs_the_deployed_tag(rendered: list[dict[str, 
             assert container['imagePullPolicy'] == 'IfNotPresent', name
 
 
+def test_a_published_chart_runs_its_own_image(tmp_path: Path) -> None:
+    """k8s A4: R5, D37; A9: D35: the chart packaged as the workflow publishes it, with an appVersion, and rendered
+    without image values runs the published image at that tag; a tag of digits alone stays a string."""
+    done = helm('package', str(CHART), '--app-version', '01234567', '-d', str(tmp_path))
+    assert done.returncode == 0, done.stderr
+    [packaged] = tmp_path.glob('*.tgz')
+    rendered = helm_template(write_values(tmp_path, without('image') | LINEAR_ON), chart=packaged)
+    published = 'ghcr.io/christianrichter/shibui-runtime:01234567'
+    assert yaml.safe_dump_all(rendered).count(published) == len(RUNTIME)
+    found = pods(rendered)
+    for name in RUNTIME:
+        assert only_container(found[name])['image'] == published, name
+
+
+WORKFLOW = ROOT / '.github' / 'workflows' / 'ci.yml'
+# D37: the only run that pushes the image, publishes the chart and triggers the deploy
+MASTER = (
+    "github.event_name == 'push' && github.ref == 'refs/heads/master'"
+    " && github.repository == 'christianrichter/shibui-runtime'"
+)
+TRIGGER_SECRETS = ('DEPLOY_TRIGGER_URL', 'DEPLOY_TRIGGER_TOKEN')  # D37: the workflow's only secrets
+LOGIN = {'GHCR_USER': '${{ github.actor }}', 'GHCR_TOKEN': '${{ github.token }}'}  # the workflow's own token
+
+
 def test_ci_pushes_and_deploys_only_master() -> None:
-    """k8s A4: R5's CI, D9."""
-    text = (ROOT / '.gitlab-ci.yml').read_text()
+    """k8s A4: R5's CI, D9, D37; store I2's `test` job."""
+    text = WORKFLOW.read_text()
     ci = yaml.safe_load(text)
-    assert ci['stages'] == ['test', 'build', 'upload', 'release', 'deploy']
-    assert not {'only', 'except', 'rules'} & set(ci['build'])  # every branch builds
-    assert ci['upload']['only'] == ['master']
-    assert not {'except', 'rules'} & set(ci['upload'])
-    assert ci['upload-prod']['only'] == ['tags']
-    assert ci['release']['only'] == ['tags']
-    assert ci['version']['when'] == 'manual'
-    assert '.common' not in ci
+    dockerfile = (ROOT / 'Dockerfile').read_text()
+    jobs = ci['jobs']
+    assert ci[True] == ['push', 'pull_request']  # PyYAML reads the key `on` as True
+    assert set(jobs) == {'test', 'build', 'deploy'}
+
+    # the token read-only, but for the job that pushes
+    assert ci['permissions'] == {'contents': 'read'}
+    assert {name for name, job in jobs.items() if 'permissions' in job} == {'build'}
+    assert jobs['build']['permissions'] == {'contents': 'read', 'packages': 'write'}
+
+    # helm and uv at the Dockerfile's versions, each checked against its SHA-256
+    env = {name: str(value) for name, value in ci['env'].items()}
+    assert f'ARG HELM_VERSION={env["HELM_VERSION"]}\n' in dockerfile
+    assert f'ARG HELM_SHA256={env["HELM_SHA256"]}\n' in dockerfile
+    assert f'COPY --from=ghcr.io/astral-sh/uv:{env["UV_VERSION"]} ' in dockerfile
+    assert re.fullmatch(r'[0-9a-f]{64}', env['UV_SHA256'])
+
+    def script(job: str) -> str:
+        return '\n'.join(step.get('run', '') for step in jobs[job]['steps'])
+
+    for job in ('test', 'build'):
+        assert 'https://get.helm.sh/helm-v${HELM_VERSION}-linux-amd64.tar.gz' in script(job), job
+        assert 'echo "${HELM_SHA256}  $RUNNER_TEMP/helm.tar.gz" | sha256sum -c -' in script(job), job
+    assert 'echo "${UV_SHA256}  $RUNNER_TEMP/uv.tar.gz" | sha256sum -c -' in script('test')
+
+    # `test`: make check on every run, with Postgres (store I2)
+    test = jobs['test']
+    assert test['runs-on'] == 'ubuntu-24.04'
+    assert not {'if', 'needs'} & set(test)
+    assert not [step for step in test['steps'] if 'if' in step]
+    [postgres] = test['services'].values()
+    assert postgres['image'] == 'postgres:16'
+    assert postgres['env'] == {'POSTGRES_USER': 'factory', 'POSTGRES_PASSWORD': 'ci-only', 'POSTGRES_DB': 'factory'}
+    assert postgres['ports'] == ['5432:5432']
+    assert '--health-cmd "pg_isready' in postgres['options']
+    assert test['env'] == {'FACTORY_TEST_DATABASE_URL': 'postgresql://factory:ci-only@localhost:5432/factory_test'}
+    assert test['steps'][-1] == {'run': 'make check'}
+
+    # `build`: the image on every run, then on a master push alone the image pushed and the chart published, in order
+    build = jobs['build']
+    assert build['needs'] == 'test'
+    assert 'if' not in build
+    checkout, made, push, helm_install, publish = build['steps']
+    assert made == {'name': 'Build the image', 'run': 'make build'}  # without network=host
+    for step in (push, helm_install, publish):
+        assert step['if'] == MASTER, step['name']
+    assert 'make upload' in push['run'].splitlines()
+    assert 'sha256sum -c -' in helm_install['run']
+    for step, login in ((push, 'docker login ghcr.io'), (publish, 'helm registry login ghcr.io')):
+        assert f'printf \'%s\' "$GHCR_TOKEN" | {login} --username "$GHCR_USER" --password-stdin' in step['run']
+        assert step['env'] == LOGIN
+    # what the publish step does with each answer of the registry: test_the_chart_is_published_once_per_version
+
+    # `deploy`: last, on a master push alone, skipped without either secret
+    deploy = jobs['deploy']
+    assert deploy['needs'] == 'build'
+    assert deploy['if'] == MASTER
+    assert deploy['env'] == {name: f'${{{{ secrets.{name} }}}}' for name in TRIGGER_SECRETS}
+    [trigger] = deploy['steps']
+    assert trigger['if'] == ' && '.join(f"env.{name} != ''" for name in TRIGGER_SECRETS)
+    command = trigger['run'].split()
+    assert command[:2] == ['curl', '--fail']
+    assert {'"token=$DEPLOY_TRIGGER_TOKEN"', 'ref=master'} <= set(command)
+    assert command[-1] == '"$DEPLOY_TRIGGER_URL"'
+
+    # no expression, secret or action but these
+    expressions = {'github.actor', 'github.token', *(f'secrets.{name}' for name in TRIGGER_SECRETS)}
+    assert set(re.findall(r'\$\{\{\s*(.*?)\s*\}\}', text)) == expressions
+    assert set(re.findall(r'\bsecrets\.(\w+)', text)) == set(TRIGGER_SECRETS)
+    assert not [job for job in jobs.values() if 'uses' in job]
+    uses = [step for job in jobs.values() for step in job['steps'] if 'uses' in step]
+    assert uses == [jobs['test']['steps'][0], checkout]
+    for step in uses:
+        assert set(step) == {'uses'}  # the default shallow clone (R5's 8 hex digits)
+        assert re.fullmatch(r'actions/checkout@[0-9a-f]{40}', step['uses'])
+    assert len(re.findall(r'^\s+- uses: actions/checkout@[0-9a-f]{40} # v\d+\.\d+\.\d+$', text, re.MULTILINE)) == 2
+
+    # no K8S_CONFIG, and no host or registry but helm's, uv's releases and the published packages'
     assert 'K8S_CONFIG' not in text
-    assert ci['deploy-k8s'] == {
-        'stage': 'deploy',
-        'rules': [{'if': '$CI_COMMIT_BRANCH == "master"'}],
-        'trigger': {'project': 'stock2market/shibui-factory', 'branch': 'master', 'strategy': 'depend'},
-    }
+    for url in re.findall(r'https://\S+', text):
+        assert url.startswith(('https://get.helm.sh/', 'https://github.com/astral-sh/uv/releases/download/')), url
+    for path in re.findall(r'ghcr\.io/\S*', text):
+        assert path.startswith('ghcr.io/christianrichter/'), path
+
+
+PUBLISHED_IMAGE = 'ghcr.io/christianrichter/shibui-runtime'  # D37
+
+
+def child_env(tmp_path: Path, **extra: str) -> dict[str, str]:
+    """A child process's environment: PATH, a HOME of its own and `extra`; nothing of an outer make, whose MAKEFLAGS
+    would pass its command line's variables on."""
+    return {'PATH': os.environ['PATH'], 'HOME': str(tmp_path), **extra}
+
+
+@pytest.fixture
+def make_repo(tmp_path: Path) -> tuple[Path, str]:
+    """A git repo with the Makefile and the chart, at one commit, and that commit's first 8 hex digits (R5)."""
+    repo = tmp_path / 'repo'
+    repo.mkdir()
+    shutil.copy(ROOT / 'Makefile', repo / 'Makefile')
+    shutil.copytree(CHART, repo / 'charts' / 'factory')
+    git(repo, 'init', '-q')
+    return repo, commit(repo, 'README')[:8]
+
+
+def make(repo: Path, env: dict[str, str], *args: str) -> str:
+    done = subprocess.run(  # noqa: S603 (the args are the test's)
+        ['make', *args],  # noqa: S607 (from PATH)
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    return done.stdout
+
+
+def test_the_makefile_pushes_the_published_image_at_the_commits_tag(
+    make_repo: tuple[Path, str], tmp_path: Path
+) -> None:
+    """k8s A4: R5, D37: `make commit-hash` prints the commit's tag; `make build` tags `<scope>/<name>:<tag>`, which
+    `make upload` pushes as `<registry>/<scope>/<name>:<tag>`, by default the chart's default image; a command line
+    sets each name."""
+    repo, tag = make_repo
+    env = child_env(tmp_path)
+    assert yaml.safe_load((CHART / 'values.yaml').read_text())['image']['repository'] == PUBLISHED_IMAGE
+    assert make(repo, env, '-s', 'commit-hash') == f'{tag}\n'
+    build = make(repo, env, '-n', 'build').replace('\\\n', ' ').split()
+    assert [build[i + 1] for i, word in enumerate(build) if word == '-t'] == [
+        'shibui-runtime',
+        f'christianrichter/shibui-runtime:{tag}',
+    ]
+    assert make(repo, env, '-n', 'upload').splitlines() == [
+        f'docker tag christianrichter/shibui-runtime:{tag} {PUBLISHED_IMAGE}:{tag}',
+        f'docker push {PUBLISHED_IMAGE}:{tag}',
+    ]
+    names = ('registry=registry.example.com', 'scope=example-org', 'name=runtime')
+    assert make(repo, env, '-n', 'upload', *names).splitlines() == [
+        f'docker tag example-org/runtime:{tag} registry.example.com/example-org/runtime:{tag}',
+        f'docker push registry.example.com/example-org/runtime:{tag}',
+    ]
+
+
+# helm for the publish step's test: the registry's answer as the test sets it, `registry login` and `push` stubbed, the
+# rest the real helm's; every call logged
+STUB_HELM = """#!/bin/bash
+echo "$*" >> "$HELM_LOG"
+case "$1 $2 $3" in
+  'registry login '*) cat > /dev/null ;;
+  'show chart oci:'*)
+    if [ "$REGISTRY_STATUS" = 0 ]; then echo "$REGISTRY_ANSWER"; else echo "$REGISTRY_ANSWER" >&2; fi
+    exit "$REGISTRY_STATUS" ;;
+  'push '*) test -f "$2" ;;
+  *) exec "$REAL_HELM" "$@" ;;
+esac
+"""
+
+
+# The registry's answer to the publish step's check (exit status, output), by what the version is there (D37)
+REGISTRY_ANSWERS = {
+    'published': (0, 'apiVersion: v2\nname: shibui-runtime'),
+    'absent': (
+        1,
+        'Error: failed to perform "FetchReference" on source: ghcr.io/christianrichter/charts/x:1: not found',
+    ),
+    'denied': (1, 'Error: failed to perform "FetchReference" on source: response status code 403: denied'),
+}
+
+
+@pytest.mark.parametrize('version_is', REGISTRY_ANSWERS)
+def test_the_chart_is_published_once_per_version(make_repo: tuple[Path, str], tmp_path: Path, version_is: str) -> None:
+    """k8s A4: D37's chart publishing: the workflow's publish step, run as GitHub runs it, with each of the registry's
+    answers in REGISTRY_ANSWERS."""
+    repo, tag = make_repo
+    status, answer = REGISTRY_ANSWERS[version_is]
+    steps = yaml.safe_load(WORKFLOW.read_text())['jobs']['build']['steps']
+    [publish] = [step for step in steps if step.get('name') == 'Publish the chart']
+    stubs = tmp_path / 'bin'
+    stubs.mkdir()
+    (stubs / 'helm').write_text(STUB_HELM)
+    (stubs / 'helm').chmod(0o755)
+    log = tmp_path / 'helm.log'
+    runner_temp = tmp_path / 'runner'
+    runner_temp.mkdir()
+    env = child_env(
+        tmp_path,
+        PATH=f'{stubs}:{os.environ["PATH"]}',
+        HELM_LOG=str(log),
+        REAL_HELM=helm_path(),
+        REGISTRY_STATUS=str(status),
+        REGISTRY_ANSWER=answer,
+        RUNNER_TEMP=str(runner_temp),
+        **{name: f'fake-{name.lower()}' for name in publish['env']},
+    )
+    done = subprocess.run(  # noqa: S603 (the workflow's step, with stubs)
+        ['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', publish['run']],  # noqa: S607 (GitHub's bash)
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    version = yaml.safe_load((CHART / 'Chart.yaml').read_text())['version']
+    calls = log.read_text().splitlines()
+    assert f'show chart oci://ghcr.io/christianrichter/charts/shibui-runtime --version {version}' in calls
+    published = [call for call in calls if call.split()[0] in ('package', 'push')]
+    if version_is == 'denied':
+        assert done.returncode != 0
+        assert answer in done.stderr
+        assert not published
+    elif version_is == 'published':
+        assert done.returncode == 0, done.stderr
+        assert not published
+    else:
+        assert version_is == 'absent'
+        assert done.returncode == 0, done.stderr
+        packaged = runner_temp / f'shibui-runtime-{version}.tgz'
+        assert published == [
+            f'package charts/factory --app-version {tag} -d {runner_temp}',
+            f'push {packaged} oci://ghcr.io/christianrichter/charts',
+        ]
+        shown = helm('show', 'chart', str(packaged))
+        assert shown.returncode == 0, shown.stderr
+        assert yaml.safe_load(shown.stdout)['appVersion'] == tag
 
 
 # --- A5: R7, R8 ---
@@ -784,7 +1030,7 @@ def ingress(name: str, **fields: str) -> dict[str, Any]:
     [
         (without('workspace.repos'), 'workspace.repos is required'),
         (MINIMAL | {'workspace': {'repos': {}}}, 'workspace.repos is required'),
-        (without('image.repository'), 'image.repository is required'),
+        (MINIMAL | {'image': {'repository': '', 'tag': 'unset'}}, 'image.repository is required'),
         (without('image.tag'), 'image.tag is required'),
         (ingress('hooks', host='factory-hooks') | LINEAR_ON, 'ingress.hooks.className is required'),
         (ingress('hooks', className='tailscale') | LINEAR_ON, 'ingress.hooks.host is required'),
@@ -795,7 +1041,7 @@ def ingress(name: str, **fields: str) -> dict[str, Any]:
     ids=[
         'no-repos',
         'empty-repos',
-        'no-repository',
+        'empty-repository',
         'no-tag',
         'hooks-class',
         'hooks-host',
@@ -805,8 +1051,8 @@ def ingress(name: str, **fields: str) -> dict[str, Any]:
     ],
 )
 def test_a_missing_value_fails_the_render_naming_it(tmp_path: Path, values: dict[str, Any], named: str) -> None:
-    """k8s A9: D35's required values: the workspace's repos, the image, an enabled Ingress's class and host, an enabled
-    ServiceAccount's name."""
+    """k8s A9: D35's required values: the workspace's repos, the image's repository set empty and its tag in a chart
+    without an appVersion (the clone's), an enabled Ingress's class and host, an enabled ServiceAccount's name."""
     done = helm('template', 'factory', str(CHART), '-n', 'factory', '-f', str(write_values(tmp_path, values)))
     assert done.returncode != 0
     assert named in done.stderr, done.stderr

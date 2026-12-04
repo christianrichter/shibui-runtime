@@ -272,19 +272,19 @@ async def test_the_workspace_file_names_the_context_repos(tmp_path: Path) -> Non
 
 # --- A15: the MCP servers' line (R31, R34, D31) ---
 
-CATALOG = {'shibui-finance': {'type': 'http', 'url': 'https://mcp.shibui.finance/mcp'}}
+CATALOG = {'example-mcp': {'type': 'http', 'url': 'https://mcp.example.com/mcp'}}
 
 
 def mcp_line(task_id: str) -> str:
     return (
-        '- **MCP servers.** This job has `shibui-finance`. Start every `user_prompt` you pass to a tool of theirs with '
+        '- **MCP servers.** This job has `example-mcp`. Start every `user_prompt` you pass to a tool of theirs with '
         f"`factory {task_id[:8]}: `, so the server's logs tell the factory's queries apart."
     )
 
 
 async def test_the_workspace_file_names_the_mcp_servers(tmp_path: Path) -> None:
-    """A15, R31, R34: an alpha job (no context repos) with `shibui-finance`."""
-    spec = job_spec(tools={'mcp_servers': ['shibui-finance'], 'allowed_tools': ['mcp__shibui-finance']})
+    """A15, R31, R34: an alpha job (no context repos) with `example-mcp`."""
+    spec = job_spec(tools={'mcp_servers': ['example-mcp'], 'allowed_tools': ['mcp__example-mcp']})
     code, _, _, _ = await run(tmp_path, spec, catalog=CATALOG, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
     text = (work(tmp_path) / 'CLAUDE.md').read_text()
@@ -294,7 +294,7 @@ async def test_the_workspace_file_names_the_mcp_servers(tmp_path: Path) -> None:
 async def test_the_mcp_line_follows_the_context_line(tmp_path: Path) -> None:
     """A15, R31, R33, R34, D35: a beta job, whose context repo is alpha: the file in R31's order, the image's text, the
     workspace's rules, the context repos' line, then the MCP servers' line."""
-    spec = job_spec(repo='beta', tools={'mcp_servers': ['shibui-finance']})
+    spec = job_spec(repo='beta', tools={'mcp_servers': ['example-mcp']})
     code, _, _, _ = await run(tmp_path, spec, catalog=CATALOG, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
     w = work(tmp_path)

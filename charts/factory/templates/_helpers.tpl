@@ -4,10 +4,11 @@ app.kubernetes.io/name: {{ . }}
 app.kubernetes.io/part-of: factory
 {{- end }}
 
-{{/* The runtime image, <repository>:<tag>, both required (k8s R5, D35) */}}
+{{/* The runtime image, <repository>:<tag>, both required; the tag defaults to the chart's appVersion, which only a
+published chart has (k8s R5, D35, D37) */}}
 {{- define "factory.image" -}}
 {{- $repository := required "image.repository is required: the factory's image, without its tag" .Values.image.repository -}}
-{{- $tag := required "image.tag is required: the tag of the factory's image" .Values.image.tag -}}
+{{- $tag := required "image.tag is required: the tag of the factory's image" (.Values.image.tag | default .Chart.AppVersion) -}}
 {{- printf "%s:%v" $repository $tag -}}
 {{- end }}
 

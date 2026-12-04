@@ -364,10 +364,10 @@ def test_project_dir_name_matches_claude_code() -> None:
 
 def test_job_spec_options() -> None:
     spec = c.ClaudeJob.model_validate(
-        job(ref='3e1f2a9', effort='medium', tools={'permission_mode': 'auto', 'mcp_servers': ['shibui-finance']})
+        job(ref='3e1f2a9', effort='medium', tools={'permission_mode': 'auto', 'mcp_servers': ['example-mcp']})
     )
     assert spec.effort == 'medium'
-    assert spec.tools.mcp_servers == ('shibui-finance',)
+    assert spec.tools.mcp_servers == ('example-mcp',)
 
 
 def test_durable_queue_arguments() -> None:

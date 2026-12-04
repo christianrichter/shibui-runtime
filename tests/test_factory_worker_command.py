@@ -74,7 +74,7 @@ def test_tool_policy_limits_model_and_effort(tmp_path: Path) -> None:
             'permission_mode': 'acceptEdits',
             'allowed_tools': ['Read', 'Bash(git log:*)'],
             'disallowed_tools': ['Edit', 'Bash(git push:*)'],
-            'mcp_servers': ['shibui-finance'],
+            'mcp_servers': ['example-mcp'],
         },
         limits={'timeout_s': 600, 'max_turns': 40, 'max_budget_usd': 2.5},
         model='haiku',
@@ -167,15 +167,13 @@ def test_no_context_repos_leave_the_settings_as_they_were() -> None:
 def test_mcp_selection_takes_only_the_named_servers(tmp_path: Path) -> None:
     catalog = tmp_path / 'mcp-servers.json'
     servers = {
-        'shibui-finance': {'type': 'http', 'url': 'https://mcp.shibui.finance/mcp'},
+        'example-mcp': {'type': 'http', 'url': 'https://mcp.example.com/mcp'},
         'context7': {'type': 'stdio', 'command': 'context7-mcp'},
     }
     catalog.write_text(json.dumps({'mcpServers': servers}))
-    assert select_mcp_servers(('shibui-finance',), catalog) == {
-        'mcpServers': {'shibui-finance': servers['shibui-finance']}
-    }
+    assert select_mcp_servers(('example-mcp',), catalog) == {'mcpServers': {'example-mcp': servers['example-mcp']}}
     with pytest.raises(SetupError, match='not in the catalog: postgres'):
-        select_mcp_servers(('shibui-finance', 'postgres'), catalog)
+        select_mcp_servers(('example-mcp', 'postgres'), catalog)
     missing = repos.missing_workspace_file(tmp_path / 'missing.json')
     assert missing is not None
     with pytest.raises(SetupError) as raised:  # worker D29: a missing catalog is the line that names it

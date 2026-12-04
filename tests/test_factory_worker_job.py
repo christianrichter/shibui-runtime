@@ -1118,13 +1118,13 @@ async def test_context_json_records_the_run(tmp_path: Path) -> None:
 
 
 async def test_mcp_config_holds_only_the_named_servers(tmp_path: Path) -> None:
-    servers = {'shibui-finance': {'type': 'http', 'url': 'https://mcp.shibui.finance/mcp'}, 'other': {'type': 'http'}}
-    spec = job_spec(tools={'mcp_servers': ['shibui-finance']})
+    servers = {'example-mcp': {'type': 'http', 'url': 'https://mcp.example.com/mcp'}, 'other': {'type': 'http'}}
+    spec = job_spec(tools={'mcp_servers': ['example-mcp']})
     code, _, _, _ = await run(tmp_path, spec, catalog=servers, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
     argv = recorded(tmp_path)['argv']
     config_path = Path(argv[argv.index('--mcp-config') + 1])
-    assert json.loads(config_path.read_text()) == {'mcpServers': {'shibui-finance': servers['shibui-finance']}}
+    assert json.loads(config_path.read_text()) == {'mcpServers': {'example-mcp': servers['example-mcp']}}
 
 
 async def test_an_unknown_mcp_server_fails_with_setup(tmp_path: Path) -> None:

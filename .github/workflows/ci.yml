@@ -1,0 +1,126 @@
+# runtime's CI (docs/specs/k8s.md D37, R5): every push and pull request runs `test` (make check, with Postgres, store
+# I2) and `build` (the image). Only a push to master in christianrichter/shibui-runtime pushes the image, publishes the
+# chart and triggers the deploy, in that order; a pull request, another branch, a tag or a fork's run only checks and
+# builds.
+name: CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+# helm's version and SHA-256 are the Dockerfile's HELM_VERSION and HELM_SHA256, and uv's version the one of the
+# Dockerfile's uv image; uv's SHA-256 is its release's, of uv-x86_64-unknown-linux-gnu.tar.gz
+env:
+  HELM_VERSION: 3.22.1
+  HELM_SHA256: 896cf63684a42a723d61c980369d6e588330927deb13676ca0d85006dd6da0ea
+  UV_VERSION: 0.12.21
+  UV_SHA256: 23f02075b652bb1df64178cfae41b5caf160822e720e2663568f3f5d63bc52c0
+
+jobs:
+  # store I2: a postgres:16 service with a CI-only login; GitHub sets CI, so the Postgres side fails without its URL
+  test:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: factory
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: factory
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U factory -d factory"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      FACTORY_TEST_DATABASE_URL: postgresql://factory:ci-only@localhost:5432/factory_test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install uv
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/uv.tar.gz" \
+            "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${UV_SHA256}  $RUNNER_TEMP/uv.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar xzf "$RUNNER_TEMP/uv.tar.gz" -C "$RUNNER_TEMP/bin" --strip-components=1 \
+            uv-x86_64-unknown-linux-gnu/uv uv-x86_64-unknown-linux-gnu/uvx
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Install helm
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/helm.tar.gz" "https://get.helm.sh/helm-v${HELM_VERSION}-linux-amd64.tar.gz"
+          echo "${HELM_SHA256}  $RUNNER_TEMP/helm.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar xzf "$RUNNER_TEMP/helm.tar.gz" -C "$RUNNER_TEMP/bin" --strip-components=1 linux-amd64/helm
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - run: make check
+
+  # The image on every run; on master, the push of ghcr.io/christianrichter/shibui-runtime:<commit> and the chart's
+  # publishing, once per Chart.yaml's version (k8s D37)
+  build:
+    needs: test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build the image
+        run: make build
+      - name: Push the image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && github.repository == 'christianrichter/shibui-runtime'
+        env:
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GHCR_USER" --password-stdin
+          make upload
+      - name: Install helm
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && github.repository == 'christianrichter/shibui-runtime'
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/helm.tar.gz" "https://get.helm.sh/helm-v${HELM_VERSION}-linux-amd64.tar.gz"
+          echo "${HELM_SHA256}  $RUNNER_TEMP/helm.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar xzf "$RUNNER_TEMP/helm.tar.gz" -C "$RUNNER_TEMP/bin" --strip-components=1 linux-amd64/helm
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      # A version is published once: only the registry's clear "not found" publishes it, and any other failure of the
+      # check fails the run, so a published version is never overwritten (k8s D37)
+      - name: Publish the chart
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && github.repository == 'christianrichter/shibui-runtime'
+        env:
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | helm registry login ghcr.io --username "$GHCR_USER" --password-stdin
+          version=$(helm show chart charts/factory | sed -n 's/^version: //p')
+          test -n "$version" || { echo "charts/factory/Chart.yaml has no version" >&2; exit 1; }
+          if answer=$(helm show chart oci://ghcr.io/christianrichter/charts/shibui-runtime --version "$version" 2>&1); then
+            echo "shibui-runtime $version is published already: nothing pushed"
+          elif printf '%s\n' "$answer" | grep -q ': not found$'; then
+            helm package charts/factory --app-version "$(make -s commit-hash)" -d "$RUNNER_TEMP"
+            helm push "$RUNNER_TEMP/shibui-runtime-$version.tgz" oci://ghcr.io/christianrichter/charts
+          else
+            printf '%s\n' "$answer" >&2
+            exit 1
+          fi
+
+  # The deployment's deploy, last, without waiting for it: skipped without either secret (k8s D37)
+  deploy:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master' && github.repository == 'christianrichter/shibui-runtime'
+    runs-on: ubuntu-24.04
+    env:
+      DEPLOY_TRIGGER_URL: ${{ secrets.DEPLOY_TRIGGER_URL }}
+      DEPLOY_TRIGGER_TOKEN: ${{ secrets.DEPLOY_TRIGGER_TOKEN }}
+    steps:
+      - name: Trigger the deploy
+        if: env.DEPLOY_TRIGGER_URL != '' && env.DEPLOY_TRIGGER_TOKEN != ''
+        run: >-
+          curl --fail -sS -o /dev/null --form-string "token=$DEPLOY_TRIGGER_TOKEN" --form-string ref=master
+          "$DEPLOY_TRIGGER_URL"

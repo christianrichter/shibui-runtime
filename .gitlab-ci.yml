@@ -6,7 +6,6 @@ stages:
   - test
   - build
   - upload
-  - release
   - deploy
 
 # make check (Makefile), on every pipeline; as the first stage it gates the build, the uploads and the release. The
@@ -38,44 +37,18 @@ test:
 build:
   stage: build
   script:
-    - make build network=host
+    - make build network=host scope=stock2market name=runtime
 
 # Only master's image goes to registry.matheplus.ninja, `stock2market/runtime:<commit>`, the image x500's cluster runs
 # (docs/specs/k8s.md D9, R5): a branch builds its image, to show it builds, and pushes nothing, so the registry holds
 # only merged commits. The registry serves pulls without credentials and is reachable only on the local LAN, so
-# private code in its images is accepted (Nov 1 and Nov 2 2026; worker D26). Releases go to ECR only.
+# private code in its images is accepted (Nov 1 and Nov 2 2026; worker D26).
 upload:
   stage: upload
   script:
-    - make upload
+    - make upload registry=registry.matheplus.ninja scope=stock2market name=runtime
   only:
     - master
-
-upload-prod:
-  stage: upload
-  script:
-    - make upload registry=123456789012.dkr.ecr.eu-central-1.amazonaws.com
-  only:
-    - tags
-
-version:
-  stage: release
-  image: registry.gitlab.com/juhani/go-semrel-gitlab:v0.21.1
-  variables:
-    GIT_DEPTH: 0
-  only:
-    - master
-  script:
-    - release next-version
-    - release tag
-  when: manual
-
-release:
-  stage: release
-  only:
-    - tags
-  script:
-    - make release version=$(echo $CI_COMMIT_TAG | tr -d '[:alpha:]') registry=123456789012.dkr.ecr.eu-central-1.amazonaws.com
 
 # Every master pipeline hands its deploy to x500 to stock2market/shibui-factory's pipeline after its upload
 # (docs/specs/k8s.md D9, D33, R5): GitLab's own trigger, with no token and no variable; that pipeline deploys runtime's

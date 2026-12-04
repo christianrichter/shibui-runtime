@@ -1,5 +1,6 @@
 # The factory's Helm chart (docs/specs/k8s.md D35): `helm upgrade --install -n <namespace>` with a values file, one
-# release per namespace. No appVersion: the image's tag is a required value (values.yaml).
+# release per namespace. No appVersion here: the workflow publishes the chart with the commit's as its appVersion, the
+# image's tag by default (k8s D37), and a render from a clone needs `image.tag` (values.yaml).
 apiVersion: v2
 name: shibui-runtime
 description: 'Run Claude Code agents on your own Kubernetes: playbooks, review loops and approvals, from issue to merge request.'

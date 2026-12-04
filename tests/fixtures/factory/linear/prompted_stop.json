@@ -33,7 +33,7 @@
     "url": "https://linear.app/acme/agent-session/3aae48be-c0c0-4295-92fc-d34a3fbc0717",
     "externalUrls": [
       {
-        "url": "https://gitlab.com/stock2market/runtime/-/merge_requests",
+        "url": "https://gitlab.com/example-org/runtime/-/merge_requests",
         "label": "Merge request (spike stand-in)"
       }
     ],
