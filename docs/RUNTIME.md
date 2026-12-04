@@ -375,9 +375,9 @@ dependencies (worker D28).
 
 ## CI and releases
 
-CI is the GitHub Actions workflow `.github/workflows/ci.yml` ([specs/k8s.md](specs/k8s.md) D37, R5). Every push and
-pull request runs its job `test`, `make check` with a `postgres:16` service, its login CI-only and written in the
-workflow, so the store's and the Linear record's suites run against Postgres on every run
+CI is the GitHub Actions workflow `.github/workflows/ci.yml` ([specs/k8s.md](specs/k8s.md) D37, R5). A push to master
+and every pull request run its job `test`, `make check` with a `postgres:16` service, its login CI-only and written in
+the workflow, so the store's and the Linear record's suites run against Postgres on every run
 ([specs/store.md](specs/store.md) I2); helm and uv come from their release tarballs, at the Dockerfile's versions, each
 checked against its SHA-256. Then the job `build` builds the image (`make build`), to show it builds.
 
@@ -394,7 +394,8 @@ Only a push to master in `christianrichter/shibui-runtime` publishes, after both
   the token in `DEPLOY_TRIGGER_TOKEN` and `ref=master`, and doesn't wait for it; without either secret it skips its
   step.
 
-A pull request, another branch, a tag or a fork's run only checks and builds. The image goes nowhere but ghcr.io.
+A pull request's run, a fork's included, only checks and builds; a push to another branch, or a tag, runs nothing. The
+image goes nowhere but ghcr.io.
 
 `make build` runs its RUN steps on Docker's default bridge. A host whose bridge can't reach Launchpad's PPA, where the
 image's Ruby comes from (worker D39), builds with the host's network, `make build network=host`: one host reached the

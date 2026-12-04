@@ -609,7 +609,7 @@ def test_ci_pushes_and_deploys_only_master() -> None:
     ci = yaml.safe_load(text)
     dockerfile = (ROOT / 'Dockerfile').read_text()
     jobs = ci['jobs']
-    assert ci[True] == ['push', 'pull_request']  # PyYAML reads the key `on` as True
+    assert ci[True] == {'push': {'branches': ['master']}, 'pull_request': None}  # PyYAML reads the key `on` as True
     assert set(jobs) == {'test', 'build', 'deploy'}
 
     # the token read-only, but for the job that pushes

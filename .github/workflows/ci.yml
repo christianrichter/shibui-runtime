@@ -1,10 +1,13 @@
-# runtime's CI (docs/specs/k8s.md D37, R5): every push and pull request runs `test` (make check, with Postgres, store
-# I2) and `build` (the image). Only a push to master in christianrichter/shibui-runtime pushes the image, publishes the
-# chart and triggers the deploy, in that order; a pull request, another branch, a tag or a fork's run only checks and
-# builds.
+# runtime's CI (docs/specs/k8s.md D37, R5): a push to master and every pull request run `test` (make check, with
+# Postgres, store I2) and `build` (the image), and nothing else does. Only a push to master in
+# christianrichter/shibui-runtime pushes the image, publishes the chart and triggers the deploy, in that order; a pull
+# request's run, a fork's included, only checks and builds.
 name: CI
 
-on: [push, pull_request]
+on:
+  push:
+    branches: [master]
+  pull_request:
 
 permissions:
   contents: read
