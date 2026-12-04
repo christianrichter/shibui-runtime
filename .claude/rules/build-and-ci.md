@@ -1,6 +1,5 @@
 ---
 paths:
-  - ".gitlab-ci.yml"
   - ".github/workflows/ci.yml"
   - "Makefile"
   - "Dockerfile"
