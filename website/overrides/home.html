@@ -178,7 +178,7 @@
 <div class="rt-code"><pre class="rt-pre"><span class="rt-ps">$ </span>git clone https://github.com/christianrichter/shibui-runtime.git
 <span class="rt-ps">$ </span>cd shibui-runtime
 <span class="rt-ps">$ </span>uv tool install --editable .   <span class="rt-cmt"># srt</span></pre></div>
-<p class="rt-note">Then make the env files, the namespace and the Secrets: <a href="{{ 'RUNTIME/' | url }}#environment-variables">Running it, “Environment variables”</a> and <a href="{{ 'RUNTIME/' | url }}#the-secrets">“The Secrets”</a>.</p></div></li>
+<p class="rt-note">Then make the env files, the namespace and the Secrets: <a href="{{ 'RUNTIME/' | url }}#environment-variables">Running it, “Environment variables”</a> and <a href="{{ 'RUNTIME/' | url }}#the-secrets">“The Secrets”</a>. <code>srt</code> takes the API’s token from <code>FACTORY_API_TOKEN</code> when that is set, and otherwise from the clone’s <code>docker/.env</code>, so the install is editable.</p></div></li>
 <li><span class="rt-num" aria-hidden="true">2</span><div class="rt-howto__body"><h3 class="rt-h3 rt-h3--xs">Deploy it to your cluster</h3>
 <p class="rt-note">Write a values file like <code>examples/values.yaml</code>, then check it and install the published chart. In the check, put your values file, and the folder that holds your <code>playbooks/</code>, in place of the example’s.</p>
 <div class="rt-code"><pre class="rt-pre"><span class="rt-ps">$ </span>uv run srt conf check --values examples/values.yaml examples/
