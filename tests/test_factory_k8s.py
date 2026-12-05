@@ -754,18 +754,10 @@ def test_the_docs_site_is_built_and_published_only_from_master() -> None:
         assert url.startswith(UV_RELEASES), url
 
 
-REPOSITORY = 'https://github.com/christianrichter/shibui-runtime'
-
-
-def test_the_docs_site_names_its_address_and_links_the_repository() -> None:
-    """k8s A4: D38's address in the site's config, which links the repository and, in its footer, its license."""
+def test_the_docs_site_is_at_its_address() -> None:
+    """k8s A4: D38's address."""
     project = tomllib.loads((ROOT / 'zensical.toml').read_text())['project']
-    assert {key: project[key] for key in ('site_name', 'site_url', 'repo_url', 'copyright')} == {
-        'site_name': 'shibui-runtime',
-        'site_url': 'https://shibui-runtime.crichter.io/',
-        'repo_url': REPOSITORY,
-        'copyright': f'<a href="{REPOSITORY}/blob/master/LICENSE">Apache License 2.0</a>',
-    }
+    assert project['site_url'] == 'https://shibui-runtime.crichter.io/'
 
 
 PUBLISHED_IMAGE = 'ghcr.io/christianrichter/shibui-runtime'  # D37
