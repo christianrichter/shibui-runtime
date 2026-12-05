@@ -1,11 +1,11 @@
 ---
 template: home.html
-title: runtime
+title: shibui-runtime
 hide:
   - navigation
   - toc
 ---
 
-# runtime
+# shibui-runtime
 
 Describe a change. Get a reviewed merge request.

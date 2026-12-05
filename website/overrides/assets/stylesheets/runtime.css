@@ -1,4 +1,4 @@
-/* runtime: a process sheet. Orange marks only the places where the factory stops for you. */
+/* shibui-runtime: a process sheet. Orange marks only the places where the factory stops for you. */
 
 :root {
   --md-text-font: "Archivo";
@@ -198,5 +198,3 @@
 .rt-num { display: flex; align-items: center; justify-content: center; width: 36px; height: 36px; border: 1.5px solid var(--rt-ink); border-radius: 50%; font-family: var(--rt-mono); font-weight: 600; font-size: 14px; }
 .rt-howto__body { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .rt-howto__body .rt-h3 { padding-top: 5px; }
-.rt-placeholder { padding: 16px 18px; border: 1.5px dashed var(--rt-line); border-radius: 8px; font-size: 15px; color: var(--rt-muted); }
-.rt-placeholder code { color: var(--rt-ink); }
