@@ -1,6 +1,7 @@
 ---
 paths:
   - ".github/workflows/ci.yml"
+  - ".github/workflows/docs.yml"
   - "Makefile"
   - "Dockerfile"
   - ".dockerignore"
@@ -34,12 +35,21 @@ The workflow's `permissions` are `contents: read`, but for `build`'s `packages: 
 `actions/checkout`, pinned by its commit SHA with its version in a comment, and its only secrets are the trigger's two.
 `tests/test_factory_k8s.py` checks all of this (k8s A4).
 
+The docs site has a workflow of its own, `.github/workflows/docs.yml` (k8s D38), so that a failed site build never
+holds up `ci.yml`. Only a push to master runs it, never a pull request. Its job `build`, on `ubuntu-24.04`, checks out
+as `ci.yml` does, installs uv as `test` does, runs `make docs` and uploads `site/` with `actions/upload-pages-artifact`;
+then `publish`, in the environment `github-pages`, deploys it with `actions/deploy-pages`, only in
+`christianrichter/shibui-runtime`, so a fork's run only builds. Its `permissions` are `contents: read`, but for
+`publish`'s exactly `pages: write` and `id-token: write`; its only actions are `ci.yml`'s checkout and the two Pages
+actions, each pinned by its commit SHA with its version in a comment; one `concurrency` group never cancels a started
+run; it has no secret. `tests/test_factory_k8s.py` checks all of this (k8s A4: D38).
+
 `make upload` and `make commit-hash` are CI's. `make upload` pushes `<registry>/<scope>/<name>:<commit>`, by default
 the published image, and has no login of its own: the caller logs in.
 
-uv's version is set in three places, moved together: the workflow (`UV_VERSION` and `UV_SHA256`, the release tarball's),
-the `Dockerfile`'s `COPY --from=ghcr.io/astral-sh/uv:<version>`, and `[tool.uv] required-version` in `pyproject.toml`
-(a floor).
+uv's version is set in four places, moved together: `ci.yml` and `docs.yml` (each `UV_VERSION` and `UV_SHA256`, the
+release tarball's; a test checks that the two workflows' are equal), the `Dockerfile`'s
+`COPY --from=ghcr.io/astral-sh/uv:<version>`, and `[tool.uv] required-version` in `pyproject.toml` (a floor).
 
 helm's version is set in two places, moved together: the workflow's `HELM_VERSION` and `HELM_SHA256` and the
 `Dockerfile`'s `HELM_VERSION` and `HELM_SHA256`, so that CI and a job render the chart with the same helm.
