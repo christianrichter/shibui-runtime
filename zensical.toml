@@ -1,11 +1,13 @@
 # The docs site: docs/ as it is, plus the landing page (docs/index.md, website/overrides/home.html).
 # `make docs` builds it into site/, `make docs-serve` previews it on localhost:8000.
 [project]
-site_name = "runtime"
+site_name = "shibui-runtime"
 site_description = "Headless Claude Code jobs, one container per job, ending in reviewed merge requests."
+site_url = "https://shibui-runtime.crichter.io/"
+repo_url = "https://github.com/christianrichter/shibui-runtime"
 docs_dir = "docs"
 site_dir = "site"
-copyright = "[LICENSE]"
+copyright = '<a href="https://github.com/christianrichter/shibui-runtime/blob/master/LICENSE">Apache License 2.0</a>'
 extra_css = ["assets/stylesheets/runtime.css"]
 nav = [
   { "Home" = "index.md" },

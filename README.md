@@ -136,6 +136,7 @@ make check      # what CI runs: the lock, lint, format, mypy and the tests (helm
 make build      # the image, shibui-runtime
 ```
 
+- [shibui-runtime.crichter.io](https://shibui-runtime.crichter.io/): these docs as a site, with a landing page.
 - [docs/OVERVIEW.md](docs/OVERVIEW.md): how it works, in short.
 - [docs/DESIGN.md](docs/DESIGN.md): why, and how the parts fit.
 - [docs/specs/](docs/specs/README.md): what each part does, one spec per component.

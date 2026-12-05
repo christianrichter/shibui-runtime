@@ -1,6 +1,6 @@
 """The factory on k8s (docs/specs/k8s.md A1 to A7 and A9): what `helm template` renders of the chart charts/factory/
-with the test values (D35), and with other values, checked directly; the Dockerfile and the workflow
-.github/workflows/ci.yml (D37). Nothing reaches a cluster."""
+with the test values (D35), and with other values, checked directly; the Dockerfile and the workflows
+.github/workflows/ci.yml (D37) and .github/workflows/docs.yml (D38). Nothing reaches a cluster."""
 
 from __future__ import annotations
 
@@ -690,6 +690,67 @@ def test_ci_pushes_and_deploys_only_master() -> None:
         assert url.startswith(('https://get.helm.sh/', 'https://github.com/astral-sh/uv/releases/download/')), url
     for path in re.findall(r'ghcr\.io/\S*', text):
         assert path.startswith('ghcr.io/christianrichter/'), path
+
+
+DOCS_WORKFLOW = ROOT / '.github' / 'workflows' / 'docs.yml'
+PAGES_ACTIONS = ('actions/upload-pages-artifact', 'actions/deploy-pages')  # D38: GitHub's own, after ci.yml's checkout
+UV_RELEASES = 'https://github.com/astral-sh/uv/releases/download/'
+
+
+def test_the_docs_site_is_built_and_published_only_from_master() -> None:
+    """k8s A4: D38."""
+    text = DOCS_WORKFLOW.read_text()
+    docs = yaml.safe_load(text)
+    ci_text = WORKFLOW.read_text()
+    ci = yaml.safe_load(ci_text)
+    jobs = docs['jobs']
+    assert docs[True] == {'push': {'branches': ['master']}}  # PyYAML reads the key `on` as True
+    assert set(jobs) == {'build', 'publish'}
+    assert {job['runs-on'] for job in jobs.values()} == {'ubuntu-24.04'}
+
+    # the token read-only, but for the job that publishes; one publish at a time, a started one never cancelled
+    assert docs['permissions'] == {'contents': 'read'}
+    assert {name for name, job in jobs.items() if 'permissions' in job} == {'publish'}
+    assert jobs['publish']['permissions'] == {'pages': 'write', 'id-token': 'write'}
+    assert docs['concurrency'] == {'group': 'pages', 'cancel-in-progress': False}
+    assert not [name for name, job in jobs.items() if 'concurrency' in job]
+
+    # `build`: ci.yml's checkout and uv, at ci.yml's version and checksum, then make docs, and site/ uploaded
+    assert docs['env'] == {name: ci['env'][name] for name in ('UV_VERSION', 'UV_SHA256')}
+    build = jobs['build']
+    assert not {'if', 'needs'} & set(build)
+    checkout, install, made, upload = build['steps']
+    ci_steps = ci['jobs']['test']['steps']
+    assert checkout == ci_steps[0]  # the default shallow clone
+    assert install == next(step for step in ci_steps if step.get('name') == 'Install uv')
+    assert f'"{UV_RELEASES}${{UV_VERSION}}/uv-x86_64-unknown-linux-gnu.tar.gz"' in install['run']
+    assert 'echo "${UV_SHA256}  $RUNNER_TEMP/uv.tar.gz" | sha256sum -c -' in install['run']
+    assert made == {'run': 'make docs'}
+    assert set(upload) == {'uses', 'with'}
+    assert upload['with'] == {'path': 'site/'}
+
+    # `publish`: after `build`, in the environment github-pages, only in runtime's own repository
+    publish = jobs['publish']
+    assert publish['needs'] == 'build'
+    assert publish['if'] == "github.repository == 'christianrichter/shibui-runtime'"
+    assert publish['environment'] == 'github-pages'
+    [deploy] = publish['steps']
+    assert set(deploy) == {'uses'}
+
+    # the only actions: ci.yml's checkout and the two Pages actions, each pinned by its commit SHA with its version
+    pinned = re.findall(r'^\s+- uses: ((\S+)@[0-9a-f]{40}) # v\d+\.\d+\.\d+$', text, re.MULTILINE)
+    assert [action for _, action in pinned] == ['actions/checkout', *PAGES_ACTIONS]
+    assert [step['uses'] for step in (checkout, upload, deploy)] == [uses for uses, _ in pinned]
+    [checkout_line] = [line for line in text.splitlines() if line.lstrip().startswith('- uses: actions/checkout@')]
+    assert f'{checkout_line}\n' in ci_text  # its SHA and its version comment
+    assert text.count('uses:') == len(pinned)
+    assert not [job for job in jobs.values() if 'uses' in job]
+
+    # no expression, so no secret; no URL but uv's release
+    assert '${{' not in text
+    assert 'secrets.' not in text
+    for url in re.findall(r'https://\S+', text):
+        assert url.startswith(UV_RELEASES), url
 
 
 PUBLISHED_IMAGE = 'ghcr.io/christianrichter/shibui-runtime'  # D37

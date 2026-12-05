@@ -397,6 +397,18 @@ Only a push to master in `christianrichter/shibui-runtime` publishes, after both
 A pull request's run, a fork's included, only checks and builds; a push to another branch, or a tag, runs nothing. The
 image goes nowhere but ghcr.io.
 
+The docs site, `https://shibui-runtime.crichter.io/`, has a workflow of its own, `.github/workflows/docs.yml`
+([specs/k8s.md](specs/k8s.md) D38), so that a failed site build never holds up `ci.yml`. Only a push to master runs it:
+its job `build` installs uv as `test` does, runs `make docs` and uploads `site/`, then its job `publish` deploys it to
+GitHub Pages, only in `christianrichter/shibui-runtime`, so a fork's run only builds. Pull requests don't build the
+site. Made by hand, before its first run:
+
+- the DNS record `shibui-runtime.crichter.io CNAME christianrichter.github.io`;
+- the domain's verification in the account's GitHub Pages settings, with the TXT record GitHub names;
+- the repository's Pages settings: the source "GitHub Actions", the custom domain `shibui-runtime.crichter.io`, and
+  "Enforce HTTPS" once GitHub has issued the certificate;
+- the repository's homepage field, the site's address.
+
 `make build` runs its RUN steps on Docker's default bridge. A host whose bridge can't reach Launchpad's PPA, where the
 image's Ruby comes from (worker D39), builds with the host's network, `make build network=host`: one host reached the
 PPA only over IPv6, and Docker's default bridge has only IPv4 (found Nov 30 2026). `make upload` pushes

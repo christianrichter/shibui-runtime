@@ -40,7 +40,8 @@ dev = [
     "ruff==0.15.2",
     "mypy==1.19.1",
 ]
-# the docs site (zensical.toml): `make docs`, `make docs-serve`; not in `make init`, not in CI
+# the docs site (zensical.toml): `make docs`, `make docs-serve` and the docs workflow (.github/workflows/docs.yml);
+# not in `make init`
 docs = [
     "zensical==0.1.3",
 ]
