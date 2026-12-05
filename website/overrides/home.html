@@ -13,7 +13,7 @@
 <div class="rt-wrap rt-hero__grid">
 <div class="rt-hero__text">
 <h1 class="rt-h1">Describe a change. Get a reviewed merge request.</h1>
-<p class="rt-lede">runtime runs each step of a change as a headless Claude Code job in its own container: a spec, a plan, the code, then review and fix rounds. Between jobs, a small model picks the next step from the workflow’s written rules, and code checks every pick.</p>
+<p class="rt-lede">shibui-runtime runs each step of a change as a headless Claude Code job in its own container: a spec, a plan, the code, then review and fix rounds. Between jobs, a small model picks the next step from the workflow’s written rules, and code checks every pick.</p>
 <p class="rt-stop"><span class="rt-mark" aria-hidden="true"></span><span>It stops for you twice, at the spec and at the plan. It never merges.</span></p>
 <div class="rt-actions">
 <a class="rt-btn" href="#start">Get started</a>
@@ -162,25 +162,31 @@
 <div class="rt-wrap rt-start">
 <div class="rt-start__intro">
 <h2 class="rt-h2">Get started</h2>
-<p class="rt-sub">runtime runs on your own Kubernetes cluster. RabbitMQ, Postgres, the API, the orchestrator and the job launcher run in one namespace, and the job launcher starts each job in a pod of its own, a few at a time.</p>
+<p class="rt-sub">shibui-runtime runs on your own Kubernetes cluster. RabbitMQ, Postgres, the API, the orchestrator and the job launcher run in one namespace, and the job launcher starts each job in a pod of its own, a few at a time.</p>
 <h3 class="rt-h3 rt-h3--sm rt-needs__title">You need</h3>
 <ul class="rt-needs">
 <li>A Kubernetes cluster (developed on microk8s)</li>
 <li>An S3 bucket for transcripts, artifacts and attached files</li>
 <li>An Anthropic API key or a Claude Code OAuth token, for Claude Code</li>
 <li>A GitLab or GitHub token for the repos it works on</li>
+<li>Helm 3, kubectl and uv on your machine</li>
 <li class="rt-dim-ink">Optional: Linear, to delegate issues</li>
 </ul>
 </div>
 <ol class="rt-howto">
-<li><span class="rt-num" aria-hidden="true">1</span><div class="rt-howto__body"><h3 class="rt-h3 rt-h3--xs">Build the image</h3>
-<div class="rt-code"><pre class="rt-pre"><span class="rt-ps">$ </span>git clone [REPO URL] runtime &amp;&amp; cd runtime
-<span class="rt-ps">$ </span>make init    <span class="rt-cmt"># uv sync</span>
-<span class="rt-ps">$ </span>make build   <span class="rt-cmt"># the factory's image</span></pre></div></div></li>
+<li><span class="rt-num" aria-hidden="true">1</span><div class="rt-howto__body"><h3 class="rt-h3 rt-h3--xs">Install <code>srt</code> and make the Secrets</h3>
+<div class="rt-code"><pre class="rt-pre"><span class="rt-ps">$ </span>git clone https://github.com/christianrichter/shibui-runtime.git
+<span class="rt-ps">$ </span>cd shibui-runtime
+<span class="rt-ps">$ </span>uv tool install --editable .   <span class="rt-cmt"># srt</span></pre></div>
+<p class="rt-note">Then make the env files, the namespace and the Secrets: <a href="{{ 'RUNTIME/' | url }}#environment-variables">Running it, “Environment variables”</a> and <a href="{{ 'RUNTIME/' | url }}#the-secrets">“The Secrets”</a>. <code>srt</code> takes the API’s token from <code>FACTORY_API_TOKEN</code> when that is set, and otherwise from the clone’s <code>docker/.env</code>, so the install is editable.</p></div></li>
 <li><span class="rt-num" aria-hidden="true">2</span><div class="rt-howto__body"><h3 class="rt-h3 rt-h3--xs">Deploy it to your cluster</h3>
-<div class="rt-placeholder">[DEPLOY STEPS] The Helm chart in <code>charts/factory</code>, a values file like <code>examples/values.yaml</code>, and the Secrets from your env files.</div>
-<p class="rt-note"><a href="{{ 'RUNTIME/' | url }}">Running it</a> has the image, the env files and how to operate it.</p></div></li>
+<p class="rt-note">Write a values file like <code>examples/values.yaml</code>, then check it and install the published chart. In the check, put your values file, and the folder that holds your <code>playbooks/</code>, in place of the example’s.</p>
+<div class="rt-code"><pre class="rt-pre"><span class="rt-ps">$ </span>uv run srt conf check --values examples/values.yaml examples/
+<span class="rt-ps">$ </span>helm upgrade --install factory oci://ghcr.io/christianrichter/charts/shibui-runtime --version &lt;version&gt; -n factory -f values.yaml</pre></div>
+<p class="rt-note">The chart’s published versions, for <code>--version</code>, are listed on <a href="https://github.com/christianrichter/shibui-runtime/pkgs/container/charts%2Fshibui-runtime">its package page</a>. The published chart runs the published image, so nothing is built and your values file needs no <code>image</code>; building your own image is in the <a href="https://github.com/christianrichter/shibui-runtime#quick-start">README’s Quick start</a>. <a href="{{ 'RUNTIME/' | url }}">Running it</a> has the Linear adapter’s setup and how to operate it.</p></div></li>
 <li><span class="rt-num" aria-hidden="true">3</span><div class="rt-howto__body"><h3 class="rt-h3 rt-h3--xs">Start a task</h3>
+<div class="rt-code"><pre class="rt-pre"><span class="rt-ps">$ </span>kubectl -n factory port-forward svc/api 8000:8000</pre></div>
+<p class="rt-note">It makes the API reachable at <code>srt</code>’s default URL, <code>http://127.0.0.1:8000</code>, and keeps running: start the task in another terminal.</p>
 <div class="rt-code"><pre class="rt-pre"><span class="rt-ps">$ </span>srt submit myapp "Add a --json flag" \
     --playbook software-change
 <span class="rt-ps">$ </span>srt follow &lt;task id&gt;</pre></div>
