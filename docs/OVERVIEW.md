@@ -172,9 +172,11 @@ A task's text is a Linear issue's title and description, or the text you give `s
   those files in `local_state/inputs/` ([specs/inputs.md](specs/inputs.md)).
 - **The sections** of a `software-change` task: The task, Decisions, The changes, Not in scope, The bar and Stops,
   then Agent notes at the end. Shape turns The task, Decisions, Not in scope, The bar and Stops into the spec's
-  sections of the same names ([shape's prompt](../playbooks/software-change/shape.md), step 2). The spec has no
-  section for The changes: shape carries each of its items into the spec, under Decisions or as a list of their own,
-  so that each says what must change. Shape adds the spec's "Left to the plan" itself; the text has no such section.
+  sections of the same names
+  ([shape's prompt](https://github.com/christianrichter/shibui-runtime/blob/master/playbooks/software-change/shape.md),
+  step 2). The spec has no section for The changes: shape carries each of its items into the spec, under Decisions or
+  as a list of their own, so that each says what must change. Shape adds the spec's "Left to the plan" itself; the
+  text has no such section.
 - **What, not how.** Decisions and The changes say what must be true afterwards. How it is built belongs to the plan,
   unless you decided it; shape lists the open questions about how under "Left to the plan"
   ([specs/playbooks.md](specs/playbooks.md) D58).

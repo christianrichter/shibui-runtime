@@ -59,11 +59,12 @@ docker/                      claude.json (the onboarding state), settings.json (
 charts/factory/              The factory's Helm chart, what a deployment installs (docs/specs/k8s.md D35)
 docs/                        DESIGN.md, OVERVIEW.md, specs/, RUNTIME.md ("Project Overview"); index.md, the docs
                              site's landing page
-zensical.toml, website/      The docs site (Zensical): its config, and in website/overrides/ the landing page's
-                             template, the theme overrides and the stylesheet
+zensical.toml, website/      The docs site (Zensical), at https://shibui-runtime.crichter.io/: its config, and in
+                             website/overrides/ the landing page's template, the theme overrides and the stylesheet
 Dockerfile, .dockerignore    The image
 Makefile                     The commands (below)
-.github/workflows/ci.yml     CI: the checks, and on master the image, the chart and the deploy's trigger (k8s D37)
+.github/workflows/           ci.yml, CI: the checks, and on master the image, the chart and the deploy's trigger (k8s
+                             D37); docs.yml, on master the docs site's build and publishing (k8s D38)
 .claude/rules/               factory-package.md (the module map, the import rule), tests.md (the helpers, the Postgres
                              side), k8s.md (the chart), build-and-ci.md (CI, the image, uv's version)
 .worktreeinclude             The env files a worktree gets ("Working conventions")
@@ -87,7 +88,7 @@ make check                  # what the CI test job runs: lock-check init lint fo
 make schemas                # docs/specs/schemas/ from factory/contracts.py (a test fails when they are stale)
 uv run srt conf check --values examples/values.yaml examples/  # a workspace checked as the factory reads it (R2)
 make build                  # the factory's image: shibui-runtime + christianrichter/shibui-runtime:<commit> (Docker)
-make docs                   # the docs site into site/ (zensical.toml; the docs group, not in make init or CI)
+make docs                   # the docs site into site/ (zensical.toml; the docs group, not in make init; docs.yml)
 make docs-serve             # the docs site's preview on localhost:8000
 ```
 

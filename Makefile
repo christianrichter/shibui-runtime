@@ -44,7 +44,8 @@ lock-check:
 schemas:
 	uv run python -m shibui_runtime.factory.schemas docs/specs/schemas
 
-# the docs site (zensical.toml) into site/, and its preview on localhost:8000; the docs group isn't in `make init`
+# the docs site (zensical.toml) into site/, and its preview on localhost:8000; the docs group isn't in `make init`, and
+# the docs workflow (.github/workflows/docs.yml, docs/specs/k8s.md D38) builds the site on master
 .PHONY: docs
 docs:
 	uv run --group docs zensical build

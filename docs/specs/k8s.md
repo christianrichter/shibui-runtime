@@ -2,9 +2,10 @@
 
 - **Milestone:** M5.
 - **Status:** its row in [README.md](README.md) ("The specs").
-- **Code:** the chart `charts/factory/` and its example values `examples/values.yaml` (D35), the workflow
-  `.github/workflows/ci.yml` (the image's push, the chart's publishing and the deploy's trigger, D37),
-  `tests/test_factory_k8s.py` and the chart's test values `tests/fixtures/factory/chart-values.yaml`.
+- **Code:** the chart `charts/factory/` and its example values `examples/values.yaml` (D35), the workflows
+  `.github/workflows/ci.yml` (the image's push, the chart's publishing and the deploy's trigger, D37) and
+  `.github/workflows/docs.yml` (the docs site's publishing, D38), `tests/test_factory_k8s.py` and the chart's test
+  values `tests/fixtures/factory/chart-values.yaml`.
   The parts other specs hold: the starter's k8s backend ([starter](starter.md) D8, D9, R12 to R17), the API's token
   ([api](api.md) D16, R24) and its clients' ([clients](clients.md) D14, R13; [linear](linear.md) D23, R48), Postgres's
   password ([store](store.md) D9, R23).
@@ -266,6 +267,28 @@ Christian's, Dec 4 2026:
   - Accepted: a branch pushed to the repository, a job's included (R17), can change the workflow on that branch, and
     its run can then push packages with the workflow's token and read the trigger's secrets, as the open registry on
     the LAN let a job push a tag before. No GitHub environment guards the secrets.
+
+Christian's, Dec 5 2026:
+
+- **D38** runtime's docs site (`zensical.toml`, `make docs`) is public at `https://shibui-runtime.crichter.io/`, a
+  custom domain on the GitHub Pages site of `christianrichter/shibui-runtime`, published by its own workflow,
+  `.github/workflows/docs.yml`, not by `ci.yml`. Why: runtime is public, so its docs are too, and a failed site build
+  must never hold up `ci.yml`'s image, chart or deploy.
+  - The custom domain comes from the repository's Pages settings, made by hand with its DNS record
+    ([RUNTIME.md](../RUNTIME.md), "CI and releases"), so the repo has no `CNAME` file.
+  - Only a `push` to `master` runs it, with no pull request, manual trigger, tag or `paths` filter: pull requests and
+    other branches don't build the site.
+  - Its job `build`, on `ubuntu-24.04`, checks out with `ci.yml`'s `actions/checkout`, its SHA and version comment and
+    its default shallow clone; installs uv as `ci.yml`'s job `test` does, from its release tarball checked against its
+    SHA-256, with `ci.yml`'s `UV_VERSION` and `UV_SHA256`, moved together; runs `make docs`, with Zensical pinned in
+    `pyproject.toml`'s `docs` group; and uploads `site/` with `actions/upload-pages-artifact`. Its job `publish`, after
+    `build`, on `ubuntu-24.04` in the environment `github-pages`, deploys it with `actions/deploy-pages`, only in the
+    repository `christianrichter/shibui-runtime`: a fork's master push only builds the site.
+  - The workflow's `permissions` are `contents: read`, and only `publish` has its own, exactly `pages: write` and
+    `id-token: write`. Its only actions are `actions/checkout` and GitHub's two Pages actions, each pinned by the full
+    commit SHA of a release tag, with that version in a comment. It uses no secret and names no URL but uv's release's.
+  - One `concurrency` group, with `cancel-in-progress: false`: two runs never publish at once, a started run is never
+    cancelled, and GitHub keeps only the newest waiting run.
 
 ## Requirements
 
@@ -552,7 +575,7 @@ decision doesn't name. Without `helm` on `PATH` the chart's tests fail, naming i
 - **A2** `tests/test_factory_k8s.py`: R1, R3, R4, R6, R9, R10, D13, D17 to D19, D23, D24, D28, D29, D34, contracts R5a,
   starter R9a, orchestrator R23 and linear R45, offline.
 - **A3** `tests/test_factory_k8s.py`: R2, R4, R6, D34, [worker](worker.md) R24 and [starter](starter.md) D5, offline.
-- **A4** `tests/test_factory_k8s.py`: R5, D9, D10 and D37, offline.
+- **A4** `tests/test_factory_k8s.py`: R5, D9, D10, D37 and D38, offline.
 - **A5** `tests/test_factory_k8s.py`: R7 and R8, offline.
 - **A6** `tests/test_factory_k8s.py`: R9, R10 and [contracts](contracts.md) R5a, offline.
 - **A7** `tests/test_factory_k8s.py`: D13, offline.

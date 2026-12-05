@@ -1,0 +1,56 @@
+# runtime's docs site (docs/specs/k8s.md D38): only a push to master runs this workflow. `build` builds the site with
+# `make docs` and uploads site/, then `publish` deploys it to GitHub Pages, only in christianrichter/shibui-runtime, so a
+# fork's run only builds. A workflow of its own, so that a failed site build never holds up ci.yml.
+name: Docs
+
+on:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+# One publish at a time: a started run is never cancelled, and GitHub keeps only the newest waiting one
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+# ci.yml's UV_VERSION and UV_SHA256, moved together with it (k8s D38)
+env:
+  UV_VERSION: 0.12.21
+  UV_SHA256: 23f02075b652bb1df64178cfae41b5caf160822e720e2663568f3f5d63bc52c0
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install uv
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/uv.tar.gz" \
+            "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${UV_SHA256}  $RUNNER_TEMP/uv.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar xzf "$RUNNER_TEMP/uv.tar.gz" -C "$RUNNER_TEMP/bin" --strip-components=1 \
+            uv-x86_64-unknown-linux-gnu/uv uv-x86_64-unknown-linux-gnu/uvx
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - run: make docs
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: site/
+
+  # The only job with the Pages token, and only in runtime's own repository (k8s D38)
+  publish:
+    needs: build
+    if: github.repository == 'christianrichter/shibui-runtime'
+    runs-on: ubuntu-24.04
+    environment: github-pages
+    permissions:
+      pages: write
+      id-token: write
+    steps:
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
