@@ -717,6 +717,7 @@ def test_the_docs_site_is_built_and_published_only_from_master() -> None:
 
     # `build`: ci.yml's checkout and uv, at ci.yml's version and checksum, then make docs, and site/ uploaded
     assert docs['env'] == {name: ci['env'][name] for name in ('UV_VERSION', 'UV_SHA256')}
+    assert not [name for name, job in jobs.items() if 'env' in job]  # no job sets its own; every step is pinned below
     build = jobs['build']
     assert not {'if', 'needs'} & set(build)
     checkout, install, made, upload = build['steps']
@@ -751,6 +752,20 @@ def test_the_docs_site_is_built_and_published_only_from_master() -> None:
     assert 'secrets.' not in text
     for url in re.findall(r'https://\S+', text):
         assert url.startswith(UV_RELEASES), url
+
+
+REPOSITORY = 'https://github.com/christianrichter/shibui-runtime'
+
+
+def test_the_docs_site_names_its_address_and_links_the_repository() -> None:
+    """k8s A4: D38's address in the site's config, which links the repository and, in its footer, its license."""
+    project = tomllib.loads((ROOT / 'zensical.toml').read_text())['project']
+    assert {key: project[key] for key in ('site_name', 'site_url', 'repo_url', 'copyright')} == {
+        'site_name': 'shibui-runtime',
+        'site_url': 'https://shibui-runtime.crichter.io/',
+        'repo_url': REPOSITORY,
+        'copyright': f'<a href="{REPOSITORY}/blob/master/LICENSE">Apache License 2.0</a>',
+    }
 
 
 PUBLISHED_IMAGE = 'ghcr.io/christianrichter/shibui-runtime'  # D37
