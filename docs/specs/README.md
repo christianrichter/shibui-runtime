@@ -9,7 +9,8 @@ parts fit together; a spec adds precision and doesn't repeat the design.
 |---|---|
 | Why, and how the parts fit | [DESIGN.md](../DESIGN.md) |
 | What a component must do | Its spec here: numbered requirements and acceptance tests |
-| The fields of a message | The code, `src/shibui_runtime/factory/contracts.py`, with the JSON Schemas generated from it in [schemas/](schemas/) |
+| The fields of a message, and of the operator's sync call | The code, `src/shibui_runtime/factory/contracts.py`, with the JSON Schemas generated from it in [schemas/](schemas/) |
+| The fields of a custom resource | The operator's Java classes in `operator/`, with the definition generated from them in `charts/factory/crds/` ([operator.md](operator.md) R22) |
 | Scope and order | The Linear issue. It points to the spec and repeats none of it. |
 | A spec's status | Its row in the table below: the status; the spec's header points to the row |
 | How it was built: what was built when, the measurements, the runs, the costs | git and the MR descriptions |
@@ -75,6 +76,7 @@ paths of its Code line.
 | [linear.md](linear.md) | M4; M5 (the API's token, k8s) | implemented |
 | [k8s.md](k8s.md) | M5; with M5's parts of api.md, clients.md, linear.md, orchestrator.md, starter.md, store.md and worker.md, named in each one's Milestone line | implemented |
 | [inputs.md](inputs.md) | none | implemented |
+| [operator.md](operator.md) | M7; with M7's parts of api.md, contracts.md, k8s.md, orchestrator.md, store.md and worker.md, named in each one's Milestone line | draft |
 
 ## Implementing a spec
 

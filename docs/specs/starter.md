@@ -1,7 +1,9 @@
 # Starter
 
 - **Milestone:** M2; M5 (the k8s backend).
-- **Status:** its row in [README.md](README.md) ("The specs").
+- **Status:** its row in [README.md](README.md) ("The specs"). Replaced by [operator.md](operator.md) in M7: the
+  starter runs until a deployment switches to the operator, and this spec goes with M7's cleanup
+  ([orchestrator](orchestrator.md) D40).
 - **Code:** `src/shibui_runtime/factory/starter/` (`python -m shibui_runtime.factory.starter`), and the RabbitMQ
   management API client it shares with the [API](api.md), `src/shibui_runtime/factory/management.py`. The protocol its
   backend implements, `starter/backend.py`, and its one backend, k8s's, `starter/k8s.py`; the worker's Job template is

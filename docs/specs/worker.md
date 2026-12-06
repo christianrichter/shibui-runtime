@@ -1,6 +1,7 @@
 # Worker
 
-- **Milestone:** M1; M3 (a cancel stops a running job, the workspace rules); M5 (the worker as a k8s Job).
+- **Milestone:** M1; M3 (a cancel stops a running job, the workspace rules); M5 (the worker as a k8s Job); M7 (the job
+  from a file the operator mounts, exit 5).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/worker/`, and modules it shares in `src/shibui_runtime/factory/`: `topology.py`
   (contracts R1 to R3's declarations, shared with the API and the orchestrator), `repos.py` (the conf directory, and the
@@ -12,10 +13,10 @@
 
 ## The task
 
-The worker runs one job spec in one container and exits. It takes the spec from `factory.jobs.<pool>`, checks out the
-repo, restores the session it continues, runs Claude Code headless with the job's result schema, streams what happens,
-uploads the session and the job's files to S3, and reports the result. It keeps nothing: no mounts, no memory, no
-database. The orchestrator publishes the jobs (D10), and `srt` shows what they do.
+The worker runs one job spec in one container and exits. It reads the spec from its job file, checks out the repo,
+restores the session it continues, runs Claude Code headless with the job's result schema, streams what happens,
+uploads the session and the job's files to S3, and reports the result. It keeps nothing: no mounts but its job file, no
+memory, no database. The [operator](operator.md) starts it and delivers the job (D42), and `srt` shows what it does.
 
 ## Decisions
 
@@ -24,7 +25,7 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
 - **D3** The session ID is set from outside (Christian, Nov 1 2026).
 - **D4** Sessions and artifacts live in AWS S3, eu-central-1 (Christian, Nov 1 2026).
 - **D5** No mounts, no Claude Code memory, no database access (Christian, Nov 1 2026; DESIGN.md principle 6).
-- **D6** The job message is acknowledged at the start ([contracts](contracts.md) D2).
+- **D6** Replaced by D42 (M7, Dec 7 2026): the job comes as a file, and there is no message to acknowledge.
 - **D7** The repo sits under the factory's own root, `/home/factory/work/<repo>` (Christian, Nov 25 2026): the factory
   and the host are separate setups. It replaces the host's layout, chosen so that a pulled session would open on the
   host with `claude -r`; a job's paths needn't match the host's, as a target repo showed: its jobs ran at another path
@@ -39,8 +40,7 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   faster for all eight targets, 0.6 to 2.9 seconds against 1.0 to 4.0, each repo's median (Christian, Nov 15 2026).
   Its cache part, `make init` from a uv package cache built into the image, is replaced by D28 (Nov 13 2026).
   D30 adds the repo's context repos, cloned at master beside it, read-only (Nov 13 2026).
-- **D10** The orchestrator publishes the jobs, and the starter runs a worker container per waiting job
-  ([orchestrator](orchestrator.md), [starter](starter.md)) (proposed with this spec; Christian, Nov 2 2026).
+- **D10** Replaced by D42 (M7, Dec 7 2026): the operator starts a worker per `FactoryJob`.
 - **D11** The factory worker is the image's entrypoint, and nothing runs before it: no reset of other repos, no `make
   init` but the job's (R9), no shared `local_state`, no plugin install at the start (D26) (from the spec check;
   Christian, Nov 2 2026).
@@ -313,7 +313,7 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   - The default is `Claude` and `claude@localhost`: it works without a setting and names no real domain. A deployment
     sets its own, for example a bot account's address, so that its forge links the commits to that account.
   - The default lives in the worker's configuration (`Config.from_env` in `worker/config.py`): an unset or empty
-    variable takes it, as `FACTORY_POOL` and `AWS_REGION` do. The chart's `git.name` and `git.email` are empty by
+    variable takes it, as `AWS_REGION` does. The chart's `git.name` and `git.email` are empty by
     default, and the workers' Job template renders each variable only when its value is set ([k8s](k8s.md) R4, D35),
     so with the default values it renders neither.
 - **D41** The worker and the API reach S3 with the credentials of boto3's default chain: keys in the environment, EKS's
@@ -343,25 +343,33 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
     `CredentialResolver`) and the public methods of `botocore.session.Session` and `boto3.Session`, though boto3's
     documentation describes none of them; no name or attribute with a leading underscore, and no temporary AWS config
     file with a profile (confirmed in shaping, Dec 3 2026).
+- **D42** (M7) The worker reads its job from a file, `FACTORY_JOB_FILE`, which the operator mounts from the
+  `FactoryJob`'s ConfigMap ([operator](operator.md) R8, R9), instead of taking a message from `factory.jobs.<pool>`:
+  so it acknowledges and requeues nothing, and a worker that ends before `started` gets a new pod from the operator
+  ([operator](operator.md) D7) where the broker gave its message to the next worker (Christian, Dec 5 and 6 2026; it
+  replaces D6 and D10). Until M7's cleanup a worker whose `FACTORY_JOB_FILE` is unset takes a message as before M7
+  ([orchestrator](orchestrator.md) D40).
+- **D43** (M7) Exit 4 means only that the broker didn't confirm `started`, and a new exit 5 that it didn't confirm the
+  final message (Christian, Dec 7 2026). Why: the operator gives a worker that exits with 4 a new pod
+  ([operator](operator.md) R11), and a job that has run must never run again; before M7, 4 meant both.
 
 ## Requirements
 
 ### Start
 
 - **R1** The configuration comes from the environment: `AMQP_URL` (its account, [contracts](contracts.md) R5a),
-  `FACTORY_POOL` (default `default`),
+  `FACTORY_JOB_FILE` (R5, D42),
   `FACTORY_S3_BUCKET`, `AWS_REGION` (default `eu-central-1`), the AWS credentials as boto3's default chain finds them
   and `FACTORY_AWS_ROLE_ARN`, the role to assume with them, optional (D41), `GITHUB_TOKEN`, `GITLAB_TOKEN`, Claude Code's credential (exactly one of `CLAUDE_CODE_OAUTH_TOKEN` and
   `ANTHROPIC_API_KEY`, an empty value counting as unset), `FACTORY_HEARTBEAT_S` (default 60),
   `FACTORY_STOP_GRACE_S` (default 30), `FACTORY_WORKER_NAME` (default: the host name; on k8s the pod's name, which
   the record keeps as the job's `worker`, [k8s](k8s.md) D11), `FACTORY_GIT_NAME` (default `Claude`) and
   `FACTORY_GIT_EMAIL` (default `claude@localhost`), an empty value of these two counting as unset (D40).
-- **R2** Before it takes a message, the worker checks that every required variable is set, and exactly one of
+- **R2** Before it reads its job, the worker checks that every required variable is set, and exactly one of
   `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_API_KEY` (both or neither fail the check, the message naming both and never
   a value), and that the S3 bucket answers (a `HeadBucket`, which proves the AWS credentials however they are
   provided), then that `claude --version` answers, that R4's git config is written and that the broker answers and has
-  its jobs queue, `factory.results-in` and `factory.events` ([contracts](contracts.md) R3). A failure exits with 3 and
-  takes no message.
+  `factory.results-in` and `factory.events` ([contracts](contracts.md) R3). A failure exits with 3 and reads no job.
 - **R3** The environment Claude Code runs in holds the credential given (R1) and not the other variable, even one the
   worker's environment holds empty; the worker's own credentials are removed from it (D18).
 - **R4** Git gets credentials for github.com and gitlab.com from `GITHUB_TOKEN` and `GITLAB_TOKEN` in its environment,
@@ -378,12 +386,13 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   6. `user.email` = R1's `FACTORY_GIT_EMAIL` (D40).
 
   The global config holds no token. A failing command's output is redacted (R19), and the worker exits with 3 (R2).
-- **R5** The worker takes one message from `factory.jobs.<pool>`. An empty queue: it exits with 0.
-- **R6** A message that doesn't validate as a job spec is rejected without requeue ([contracts](contracts.md) R8); the
-  worker exits with 2.
+- **R5** (M7, D42) The worker reads its job from `FACTORY_JOB_FILE`, one JSON object. A file that is missing or can't
+  be read fails R2's check: exit 3.
+- **R6** A job file that doesn't validate as a job spec (the contracts' `ClaudeJob`, its `version` and its kind): the
+  worker logs the validation's errors and exits with 2, before `started`.
 - **R7** The worker publishes `started`, with its `heartbeat_s`, and waits up to 30 seconds for the broker's confirm.
-  Confirmed: it acknowledges the job message. Not confirmed: it rejects the job message with requeue and exits with 4
-  ([contracts](contracts.md) R11).
+  Confirmed: it goes on. Not confirmed: it exits with 4 without running the job ([contracts](contracts.md) R11,
+  D43).
 - **R8** Heartbeats run from right after the confirm, before the preparation, which can take minutes, until the final
   message is out, from a background task ([contracts](contracts.md) R12). A lost broker connection is re-established
   and the heartbeats resume; the run goes on meanwhile.
@@ -544,19 +553,21 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   uploaded, and `redacting <path>: <error>` becomes a warning on `finished`, or part of `detail` on `failed`, as a
   failed upload does; the rest of the session is uploaded.
 - **R21** `finished` or `failed` is published persistently with a confirm, retried for up to 5 minutes. Still not
-  confirmed: the worker exits with 4; the orchestrator finds the job by its lease, and the uploaded session lets a retry
-  resume.
+  confirmed: the worker exits with 5 (D43); the orchestrator finds the job by its lease, and the uploaded session lets
+  a retry resume.
 - **R22** Exit codes:
 
   | Code | Meaning |
   |---|---|
-  | 0 | `finished` sent, or the queue was empty |
+  | 0 | `finished` sent |
   | 1 | `failed` sent |
-  | 2 | the job spec didn't validate and was dead-lettered |
-  | 3 | the configuration check failed (R2); no message was taken |
-  | 4 | the broker didn't confirm `started` or the final message, or failed while the job message was taken or rejected |
+  | 2 | the job file didn't validate (R6); the job didn't run |
+  | 3 | the configuration check failed, or the job file is missing (R2, R5); no job was read |
+  | 4 | the broker didn't confirm `started` (R7); the job didn't run |
+  | 5 | the broker didn't confirm the final message (R21); the job ran |
 
-  Kubernetes never retries the Job; retrying is the orchestrator's.
+  Kubernetes never retries the Job. A new pod after 3 or 4 is the operator's ([operator](operator.md) R11), and a
+  retry of a job the orchestrator's.
 
 ### Image and deployment
 
@@ -576,10 +587,11 @@ database. The orchestrator publishes the jobs (D10), and `srt` shows what they d
   image's user `factory` has `/bin/bash` as login shell, so a job's Bash tool runs bash, and the image installs no zsh
   (Christian, Nov 16 2026): zsh's defaults broke commands the model writes as bash, with zsh errors in 31 of
   328 jobs (Nov 16 2026).
-- **R24** A worker is a Job from [k8s](k8s.md) R4's template, which the starter creates ([starter](starter.md) R14):
-  the runtime image with the entrypoint `python3 -m shibui_runtime.factory.worker` (D11) after `tini --`, and no
-  volumes. Its environment is `.env.docker` (the Secret `factory-env-docker`, [k8s](k8s.md) R9) plus the R1
-  variables `AMQP_URL=amqp://factory-worker:factory-worker@rabbitmq/`, `FACTORY_POOL=default` and
+- **R24** A worker is a Job from [k8s](k8s.md) R4's template, which the operator fills and creates
+  ([operator](operator.md) R9): the runtime image with the entrypoint `python3 -m shibui_runtime.factory.worker` (D11)
+  after `tini --`, and no volumes but the workspace's files ([k8s](k8s.md) D34) and the job file's ConfigMap. Its
+  environment is `.env.docker` (the Secret `factory-env-docker`, [k8s](k8s.md) R9) plus the R1 variables
+  `AMQP_URL=amqp://factory-worker:factory-worker@rabbitmq/`, `FACTORY_JOB_FILE` (the operator's) and
   `AWS_REGION=eu-central-1`, and `FACTORY_GIT_NAME` and `FACTORY_GIT_EMAIL` from the chart's `git.name` and
   `git.email`, each only when set (D40, [k8s](k8s.md) D35). It drops `NET_RAW` (D25).
 - **R25** The worker never connects to Postgres: its environment has no `DATABASE_URL`.
@@ -722,6 +734,8 @@ Offline, in CI:
 - **A20** `tests/test_factory_worker_repo.py`: R35 and D37, offline.
 - **A21** `tests/test_factory_worker_repo.py`: R35 and D38, offline.
 - **A22** `tests/test_factory_worker_s3.py`, `tests/test_factory_worker_start.py`: R2 and D41, offline.
+- **A23** `tests/test_factory_worker_start.py`, `tests/test_factory_worker_job.py`,
+  `tests/test_factory_worker_broker.py`: R5 to R7, R21, R22, D42 and D43, offline.
 
 Integration runs with Haiku, by hand:
 

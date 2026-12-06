@@ -2,7 +2,7 @@
 
 - **Milestone:** M2; M3 (migration 0002: the router's table, a task's playbook); M4 (a task's Linear issue, migration
   0004, [linear](linear.md) R39; the Linear adapter's record, migration 0005, [linear](linear.md) R38); M5 (Postgres's
-  password, k8s).
+  password, k8s); M7 (a job's publication is its `FactoryJob`'s creation, a `queued` job's lease).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/store/`: the migrations `migrations/NNNN_<name>.sql` (the tables'
   one home), the runner, the queries the API and the orchestrator share, and `database.py`, the Postgres base and the
@@ -106,11 +106,12 @@ M2's first migration creates them. Each holds at least:
   [playbooks](playbooks.md) R3; `job` for the jobs M2 wrote, R18), its state (contracts' `JobState`),
   its current attempt, its spec (the `ClaudeJob` as published, as JSON), the session it writes to and the job whose
   session it resumes, the session it reported (the `session_id` of its `finished`, or of its `failed`, which the worker
-  sends only when the transcript exists), when it was published, started and ended, its lease (`lease_until`) and last
-  heartbeat, the worker, its Claude Code version and `heartbeat_s`, its result (JSON), its failure's reason and detail,
-  its cost (its own, [orchestrator](orchestrator.md) R18) and from 0003 `session_cost_usd`, the running total its
-  final message reported (D8), its turns and duration, its artifact keys and warnings, and the second worker when it
-  was started twice (contracts R15, [orchestrator](orchestrator.md) R13).
+  sends only when the transcript exists), when it was published (from M7, when its `FactoryJob` was created,
+  [orchestrator](orchestrator.md) R20), started and ended, its lease (`lease_until`; from M7 a `queued` job's too,
+  [orchestrator](orchestrator.md) R44) and last heartbeat, the worker, its Claude Code version and `heartbeat_s`, its
+  result (JSON), its failure's reason and detail, its cost (its own, [orchestrator](orchestrator.md) R18) and from 0003
+  `session_cost_usd`, the running total its final message reported (D8), its turns and duration, its artifact keys and
+  warnings, and the second worker when it was started twice (contracts R15, [orchestrator](orchestrator.md) R13).
 - **R8** `messages`: its ID (the `user_message_id` of a command), its task, its kind (`prompt`, the task's first;
   `reply`; `approval`; `cancel`; `question`, which the factory asked), its text, whether an approval approves, where it
   came from (the command's `source`, or `factory` for a question), the job it started, whether the orchestrator
@@ -124,7 +125,8 @@ M2's first migration creates them. Each holds at least:
   it was written and when the broker confirmed it.
 - **R11** `jobs`, `messages` and `outbox` refer to their task by a foreign key; `inputs` its task and its message
   ([inputs](inputs.md) R8). Indexes serve the queries the specs
-  name: tasks by creation, jobs by task, running jobs by `lease_until` (the sweep), queued jobs not yet published, and
+  name: tasks by creation, jobs by task, running jobs by `lease_until` (the sweep), queued jobs not yet published (from
+  M7, without a `FactoryJob`), and
   outbox rows not yet published.
 - **R12** No component deletes a row.
 - **R12a** A NUL character, which Postgres refuses in `text` and as `\u0000` in `jsonb`, is replaced by U+FFFD in every
