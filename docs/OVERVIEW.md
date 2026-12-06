@@ -184,7 +184,8 @@ A task's text is a Linear issue's title and description, or the text you give `s
   the plan needs goes into The changes ([specs/playbooks.md](specs/playbooks.md) D58).
 - **Stops**, each as "condition: stop and say what", cover a precondition that may not hold, an assumption the text
   couldn't verify, scope beyond what's listed, data or access the job lacks, and a decision only you make. The last
-  is always "A change the spec doesn't describe: stop and ask."
+  is always "A change the spec doesn't describe: stop and ask. A line this change makes untrue, because it restates
+  or cites what changes, isn't such a change: update it and name it in the MR's description."
 - **No other issue's ID.** The text names no Linear issue but the task's own: the MR guard refuses to complete a task
   whose MR names another ([specs/orchestrator.md](specs/orchestrator.md) D16, R36). A task started with `srt` or the
   TUI has no issue of its own, so for it any Linear issue ID is refused.
