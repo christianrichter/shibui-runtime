@@ -183,8 +183,9 @@ can't express: how messages move, when they are acknowledged, how they may chang
   the lease; it is at least three of the job's `heartbeat_s`.
 - **R14** A message for an attempt that is no longer the job's current one (it arrived after the job was declared lost
   and retried) is recorded and changes nothing.
-- **R15** Two `started` for the same attempt mean that two workers ran the job: a worker whose `started` arrived
-  though its confirm was lost got a new pod (R11), which ran the job too. The orchestrator records the second worker
+- **R15** Two `started` for the same attempt mean that two workers started it: since M7, a worker whose `started`
+  arrived though its confirm was lost exited without running the job ([worker](worker.md) R7), and the new pod the
+  operator gave it (R11) ran it. The orchestrator records the second worker
   and, unless the task has ended, puts it into waiting with the question for Christian ([orchestrator](orchestrator.md)
   R13).
 
@@ -203,7 +204,8 @@ can't express: how messages move, when they are acknowledged, how they may chang
 
 - **R19** (M7, D17) The small sync call's request and answer ([orchestrator](orchestrator.md) R43):
   - `JobObserved`, which the operator sends: the `FactoryJob`'s `phase` (`Succeeded` or `Failed`), its `exit_code`
-    (none when the worker container left none), its `reason` (one word, [operator](operator.md) R11 to R15), its
+    (none when the worker container left none), its `reason`, one of a closed set ([operator](operator.md) R13 to
+    R15a): `Completed`, `Error`, `OOMKilled`, `DeadlineExceeded`, `InvalidJobFile`, `TooManyRestarts`, `JobGone`; its
     `message` and its `restarts`;
   - `JobObservedAnswer`, which the orchestrator gives: `recorded`, true once the report's unit has committed.
 

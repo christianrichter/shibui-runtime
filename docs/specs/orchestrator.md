@@ -225,10 +225,10 @@ M7's decisions:
   beside the topology it declares (contracts R3) (Christian, Dec 6 2026; it replaces [starter](starter.md) D7, since
   the starter goes). Accepted (Christian, Dec 7 2026): a broker whose volume is replaced while the orchestrator runs has
   no workers' account until the orchestrator restarts, which [RUNTIME.md](../RUNTIME.md) says to do.
-- **D39** Its Kubernetes access is the API server through httpx, with its pod's ServiceAccount token, and only
-  `factoryjobs` create ([k8s](k8s.md) R2), in one module behind a small protocol, so that the orchestrator's logic
-  stays free of Kubernetes and its tests use a fake (Christian, Dec 7 2026). Why httpx: no subprocess, and the image
-  needs no `kubectl` once the starter goes.
+- **D39** Its Kubernetes access is the API server through httpx, with its pod's ServiceAccount token, read from its
+  file for each call since the kubelet rotates it, and only `factoryjobs` create ([k8s](k8s.md) R2), in one module
+  behind a small protocol, so that the orchestrator's logic stays free of Kubernetes and its tests use a fake
+  (Christian, Dec 7 2026). Why httpx: no subprocess, and the image needs no `kubectl` once the starter goes.
 - **D40** The switch, until M7's cleanup (Christian, Dec 7 2026): `FACTORY_JOB_DELIVERY` chooses how a job reaches its
   worker. `queue`, the default, runs the factory as before M7, by the rules as they stood before M7's spec (git),
   [starter](starter.md)'s included: the orchestrator publishes the jobs and leaves the workers' account to the starter,
@@ -376,9 +376,9 @@ M7's decisions:
   and any other lost job is the trigger of a decision (R30), marked due in the same unit. Then the `FactoryJob`s not yet
   created are created (R21), then the decisions due (R38).
 - **R19a** When the broker connection is lost, or a unit hits a database failure (D9), the sweep stops, and it stays off
-  until a unit that gave every `running` job a fresh lease, as at start, has committed. That unit is the orchestrator's
-  own, tried every `FACTORY_SWEEP_S` seconds while the broker is up; or a message's unit, which then gives the fresh
-  lease first (D8). So the sweep comes back without waiting for a message, and never without a fresh lease.
+  until a unit that gave every `running` job, and every `queued` job with a lease (R44), a fresh lease, as at start,
+  has committed. That unit is the orchestrator's own, tried every `FACTORY_SWEEP_S` seconds while the broker is up; or
+  a message's unit, which then gives the fresh lease first (D8). So the sweep comes back without waiting for a message, and never without a fresh lease.
 - **R19b** Removed (Nov 16 2026): the factory no longer tracks a second run's end (R13).
 
 ### Creating the `FactoryJob`s
@@ -387,8 +387,11 @@ M7's decisions:
   ([operator](operator.md) R4) in the orchestrator's namespace: the name `<job id>-a<attempt>`; `spec.job` the job's
   stored spec; `taskId`, `jobId`, `attempt`, `repo` and `pool` from it. The creation is recorded as the job's
   publication (its `published_at`, [store](store.md) R7). A create answered with 409 (already exists) counts as
-  created. Any other failure, no answer within 30 seconds included, is logged and leaves the job not created for the
-  next sweep (D7).
+  created. A create answered with 422 (the cluster refuses the object, as when the definition the deployment applied
+  is older than the orchestrator's `FactoryJob`) fails the job as R21a does, with the API server's message as its
+  `failure_detail`, and the question names the job as R21a's does and goes on "couldn't be started: the cluster refused
+  its `FactoryJob`: `<the message>`.". Any other failure, no answer within 30 seconds, a 403 or a 404 included, is
+  logged as an error and leaves the job not created for the next sweep (D7).
 - **R21** At start and in each sweep the `queued` jobs whose `FactoryJob` isn't created yet are created, oldest first.
 - **R21a** Each of R21's jobs is validated as a `ClaudeJob` on its own. A stored spec that no longer validates (one an
   older image stored) gets no `FactoryJob`: in one unit (R2), the job becomes `failed`, with its end, the
@@ -467,7 +470,8 @@ M7's decisions:
   (R19a), and R38 takes the decision up again. Any other error (its playbook no longer loaded, an input that can't be
   built): the task waits with the question "The router's decision failed: `<error>`. Reply, or cancel the task." (a
   `question` message, R9), and the decision due is cleared. The transaction that applies or ends a decision extends
-  every running job's `lease_until` by the time the decision held the lock, the calls included (D13).
+  the `lease_until` of every running job, and of every `queued` job with a lease (R44), by the time the decision held
+  the lock, the calls included (D13).
 - **R31** The input (D14, D23), built from the store, as JSON:
   - the playbook: its name, version and prose, and each template it allows with its `description`, `params` and
     session mode (D27: `new`, `resume (plan)`, `fork`, [playbooks](playbooks.md) R3); its limits and approvals;
@@ -614,13 +618,14 @@ M7's decisions:
 - **R44** What a report changes (D37), by the `FactoryJob`'s name, `<job id>-a<attempt>`:
   - a name that doesn't parse, a job without a row, an attempt that isn't the job's current one, or a job that has
     ended: no change, logged, and `recorded`, so the operator stops asking;
-  - the `reason` `InvalidJobFile` ([operator](operator.md) R14): the job becomes `failed`, with its end, the
+  - the `reason` `InvalidJobFile` ([operator](operator.md) R14; the reasons are the contracts' closed set,
+    [contracts](contracts.md) R19): the job becomes `failed`, with its end, the
     `failure_reason` `invalid_spec` and as `failure_detail` the report's `message`, and a `JobStatus` (`failed`); then
     a decision due on R16's conditions;
   - the `reason` `TooManyRestarts` ([operator](operator.md) R13): the same, with the `failure_reason` `setup`;
   - any other end of a `queued` job without a lease: its `lease_until` becomes now plus 300 seconds, 5 × the default
-    `heartbeat_s` ([worker](worker.md) R1). R1, R19a and R30 renew and extend it as a running job's, R19 marks the job
-    lost when it runs out, and a `started` that comes first makes it `running` with R12's lease;
+    `heartbeat_s` ([worker](worker.md) R1). R1 and R19a renew it and R30 extends it, as they do a running job's; R19
+    marks the job lost when it runs out, and a `started` that comes first makes it `running` with R12's lease;
   - any other report (a `running` job, a `queued` one with a lease): no change.
 
   A report sent again after its answer was lost finds its job changed already, and changes nothing more.

@@ -21,7 +21,7 @@ starter (DESIGN.md "Operator"); it never touches RabbitMQ, Postgres or S3.
 ## Kubernetes, JOSDK and fabric8 as found
 
 Read in their documentation on Dec 6 2026, and measured in a deployment's bucket the same day; the facts D5, D11,
-D15 and D16 rest on.
+D15, D16 and R5's `message` rest on.
 
 - JOSDK never reconciles one resource twice at once, and it may reconcile different resources at the same time. With
   `JOSDK_WATCH_CURRENT` an operator watches only its own namespace. JOSDK's CI tests it on Java 17, 21 and 25.
@@ -29,6 +29,8 @@ D15 and D16 rest on.
   script, as fabric8's docs show.
 - Helm installs a chart's `crds/` with the chart's first install, and never upgrades or deletes them.
 - A ConfigMap holds at most 1 MiB.
+- A container with `terminationMessagePolicy: FallbackToLogsOnError` that fails without writing a termination message
+  gets the end of its log as its terminated `message`, at most 2,048 bytes or 80 lines (the Pod API reference).
 - 1,057 prompts in a deployment's bucket had a median of 15.6 KB and a maximum of 60 KB; the result schemas at most
   3.2 KB.
 
@@ -55,7 +57,9 @@ D15 and D16 rest on.
   ConfigMap's 1 MiB.
 - **D6** A job's spec has three copies, each with one role, each written once: Postgres's is the record, the
   `FactoryJob`'s the request to run it, the ConfigMap the delivery to the pod (Christian, Dec 6 2026). A retry is a new
-  attempt, so a new `FactoryJob` ([orchestrator](orchestrator.md) R29).
+  attempt, so a new `FactoryJob` ([orchestrator](orchestrator.md) R29). Why: each copy has its own reader, Postgres the
+  factory's history, the resource the operator and `kubectl`, the ConfigMap the worker, which has no token to read the
+  resource.
 - **D7** A worker that ends before it began the job gets a new pod after a pause of 60 seconds, at most 10 times; then
   the `FactoryJob` fails, and the orchestrator fails its job (Christian, Dec 6 2026; replaces [starter](starter.md) R6's
   and D9's "the message stays queued for the next worker", which had no cap). The operator tells such an end by the
@@ -77,8 +81,8 @@ D15 and D16 rest on.
 - **D11** The limit holds when JOSDK reconciles several `FactoryJob`s at the same time (Christian, Dec 7 2026). Why:
   two reconciles that each count the pool's `FactoryJob`s from the cache could both take the last slot.
 - **D12** The workers run the chart's image, `<image.repository>:<image.tag>`, given to the operator as a setting
-  (R1), so a deploy still moves the control plane and the workers together (it replaces [k8s](k8s.md) D10's "the
-  starter's own image": the operator runs a Java image of its own).
+  (R1), so a deploy still moves the control plane and the workers together (the design, Christian, Dec 6 2026; it
+  replaces [k8s](k8s.md) D10's "the starter's own image": the operator runs a Java image of its own).
 - **D13** One replica, a Deployment, with leader election through a Lease, so a second pod, at a rollout or by hand,
   is a standby that reconciles nothing (Christian, Dec 6 2026). Why: JOSDK has leader election, so the operator needs
   none of [k8s](k8s.md) D23's StatefulSet.
@@ -89,14 +93,16 @@ D15 and D16 rest on.
   for the orchestrator's lock, held by a decision for about two minutes at most ([orchestrator](orchestrator.md) D13),
   so its timeout allows for that (Christian, Dec 7 2026).
 - **D15** The definition is generated from the Java classes, committed in the chart's `crds/`, and checked for
-  staleness in CI; a changed definition is applied by hand, since Helm never upgrades `crds/` (Christian, Dec 6 2026).
+  staleness in CI; a new or changed definition is applied by hand, since Helm installs `crds/` only with a release's
+  first install and never upgrades it (Christian, Dec 6 2026).
   Installing it needs rights on the whole cluster, not only on the release's namespace; [k8s](k8s.md) D1 counts it as
   no change to the cluster's configuration.
 - **D16** Gradle and Java 25, with 21 as the fallback; fabric8's CRD generator runs from a task of the build script;
   the operator's checks run in a CI job of their own, not in `make check` (Christian, Dec 6 and 7 2026). Why: factory
   jobs run `make check` on runtime, and their image has no JDK.
 - **D17** Unit tests of the reconciler against fabric8's mock server, in its CRUD mode, in M7; an end-to-end test on a
-  kind cluster later (Christian, Dec 6 2026).
+  kind cluster later (Christian, Dec 6 2026). Why: the mock server runs in CI's job without a cluster, as the Python
+  suite runs offline; a kind cluster in CI is more than M7 needs.
 - **D18** A `FactoryJob` is deleted a day after its end was reported, with what it owns (proposed with the design;
   Christian, Dec 7 2026). The record stays in Postgres; `kubectl get fj` shows the last day's jobs.
 
@@ -115,9 +121,9 @@ D15 and D16 rest on.
   `automountServiceAccountToken: false` in its pod's spec ([k8s](k8s.md) D8) fails the start with a non-zero exit. A
   change to the template takes effect when the operator restarts, which the chart's checksum annotation brings
   ([k8s](k8s.md) D35).
-- **R3** Once its start has succeeded (R1, R2, its informers running), it answers `GET /ready` on port 8080 with 200,
-  the chart's readiness probe ([k8s](k8s.md) R3); before that nothing listens on the port. A standby (R19) is ready
-  too.
+- **R3** Once its start has succeeded (R1, R2), it answers `GET /ready` on port 8080 with 200, the chart's readiness
+  probe ([k8s](k8s.md) R3); before that nothing listens on the port. A standby (R19), which starts no informers until it
+  holds the Lease, is ready too.
 
 ### The resource
 
@@ -127,13 +133,15 @@ D15 and D16 rest on.
   - `taskId`, `jobId`, `attempt`, `repo` and `pool`: the job's `task_id`, `job_id`, `attempt`, `repo` and `pool`.
 - **R5** Its status, which only the operator writes: `phase`; `jobName` and `podName`, its current Job and pod;
   `startedAt` and `finishedAt`, when its worker container started and when the `FactoryJob` ended; `exitCode` and
-  `reason`, one word, and `message`, the text (R11 to R16); `restarts`, the pods made again (R11, R12);
+  `reason`, one word, and `message`, the text (R11 to R15a): the worker container's terminated `message`, which the
+  template's `FallbackToLogsOnError` fills with the end of its log when it fails ([k8s](k8s.md) R4), or the
+  operator's own where these requirements give one; `restarts`, the pods made again (R11, R12);
   `observedGeneration`; and `conditions`, among them `Reported` (R17). The phases:
   - `Pending`: no Job of its current pod exists, while it waits for a slot (R6) or for the pause (R7);
   - `Starting`: its Job exists and the worker container hasn't started;
   - `Running`: the worker container has started;
   - `Succeeded`: the worker exited with 0;
-  - `Failed`: any other end (R13 to R15).
+  - `Failed`: any other end (R13 to R15a).
 
 ### Admission
 
@@ -170,19 +178,32 @@ D15 and D16 rest on.
 
 - **R11** A pre-start end: the worker exits with 3 (its configuration check, [worker](worker.md) R2) or 4 (`started`
   not confirmed, [worker](worker.md) R7). The `FactoryJob` goes back to `Pending` with `restarts` one up, `reason`
-  `ConfigurationCheck` or `StartNotConfirmed`, an event, and the pause (R7); the ended Job stays for its log (D8). Its
-  next pod gets a Job of the new `restarts` (R9).
-- **R12** A Job whose worker container hasn't started 5 minutes after the Job's creation (its image can't be pulled, no
-  node takes the pod, or the Job made no pod) is deleted in the foreground, and it is a pre-start end as in R11, with
-  `reason` `NotStarted` and as `message` the worker container's waiting reason (such as `ImagePullBackOff`), the reason
-  of the pod's `PodScheduled` condition (such as `Unschedulable`), or "no pod".
+  `ConfigurationCheck` or `StartNotConfirmed`, the container's `message` (R5), an event, and the pause (R7); the ended
+  Job stays for its log (D8). Its next pod gets a Job of the new `restarts` (R9).
+- **R12** A Job whose worker container never started is a pre-start end as in R11, with `reason` `NotStarted`: one
+  that ended (its `Failed` condition set) while its pod shows the worker container waiting, never running or
+  terminated (a pod evicted or rejected before the container started), and one whose worker container hasn't started 5
+  minutes after the Job's creation (its image can't be pulled, no node takes the pod, or the Job made no pod), which the
+  operator deletes in the foreground first. Its `message` is the worker container's waiting reason (such as
+  `ImagePullBackOff`), the pod's reason (such as `Evicted`), the reason of the pod's `PodScheduled` condition (such as
+  `Unschedulable`), or "no pod".
 - **R13** A pre-start end (R11, R12) when `restarts` is 10 already fails the `FactoryJob`, with `reason`
-  `TooManyRestarts` and as `message` the last end's reason: at most 10 new pods after the first (D7).
+  `TooManyRestarts` and as `message` the last end's `reason` and `message`: at most 10 new pods after the first
+  (D7).
 - **R14** An exit with 2 (the job file doesn't validate, [worker](worker.md) R6) fails the `FactoryJob` with `reason`
-  `InvalidJobFile`, and no new pod.
-- **R15** Any other end: `Succeeded` for an exit with 0; otherwise `Failed` with the exit code when there is one and as
-  `reason` the container's terminated reason (`Error`, `OOMKilled`) or, for a Job that ended without one, its `Failed`
-  condition's (`DeadlineExceeded`, `BackoffLimitExceeded`). No new pod.
+  `InvalidJobFile` and the container's `message` (R5), which ends with the validation's errors the worker logged; no
+  new pod.
+- **R15** Any other end, no new pod:
+  - a Job whose `Failed` condition is `DeadlineExceeded`: `Failed`, `reason` `DeadlineExceeded`, whatever its container
+    left (its exit code kept when there is one);
+  - otherwise an exit with 0: `Succeeded`, `reason` `Completed`;
+  - otherwise `Failed`, with the exit code when there is one, and `reason` `OOMKilled` when the container's terminated
+    reason is that, else `Error`; a reason Kubernetes gives other than these (the container's, or the Job's `Failed`
+    condition's, such as `BackoffLimitExceeded`) goes first into `message`. So `reason` is always one of the contracts'
+    ([contracts](contracts.md) R19).
+- **R15a** A `Starting` or `Running` `FactoryJob` whose current Job is gone, or being deleted, before the operator saw
+  it end (deleted by hand or by another controller, or by its TTL while the operator was down; R12's own delete aside):
+  `Failed`, `reason` `JobGone`, no new pod, since its worker may have started (D7).
 - **R16** Every change of phase, every new pod and every end has an event on the `FactoryJob`. A Job or pod that the
   cluster's TTL or anyone else deleted after the `FactoryJob` ended changes nothing.
 
@@ -190,7 +211,8 @@ D15 and D16 rest on.
 
 - **R17** Once a `FactoryJob` has `Succeeded` or `Failed`, the operator sends its end to the orchestrator,
   `POST <FACTORY_ORCHESTRATOR_URL>/jobs/<name>/observed` with the header `Authorization: Bearer <token>` and the
-  contracts' `JobObserved` ([contracts](contracts.md) R19): its phase, exit code, `reason`, `message` and `restarts`.
+  contracts' `JobObserved` ([contracts](contracts.md) R19): its phase, exit code, `reason` (R13 to R15a), `message`
+  and `restarts`.
   A 200 whose `JobObservedAnswer` says `recorded` sets the condition `Reported` true. Anything else (no answer within
   300 seconds, a refusal, a 503) is logged with an event, and the call is tried again, at growing intervals of at most
   a minute, until it is recorded. A `FactoryJob` that is `Reported` is never reported again.
@@ -248,10 +270,11 @@ D15 and D16 rest on.
 
 Offline, in CI's job `operator` ([k8s](k8s.md) D37), with fabric8's mock server in CRUD mode:
 
-- **A1** `operator/src/test/`: R4 to R9, R11 to R16, D7, D8 and D11, offline.
+- **A1** `operator/src/test/`: R4 to R9, R11 to R16 (R15a included), D7, D8 and D11, offline.
 - **A2** `operator/src/test/`: R10, R17 and R18, with the sync call's server stubbed, offline.
 - **A3** `operator/src/test/`: R1, R2 and R3, offline.
-- **A4** `./gradlew check`: R22's check of the committed definition, offline.
+- **A4** `./gradlew check`: R22's check of the committed definition, and R21's wrapper checksum and Java 25, which the
+  build itself enforces, offline. R20 and R21's image: [k8s](k8s.md) A10.
 
 Integration runs on a deployment, by hand:
 

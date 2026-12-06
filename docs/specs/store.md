@@ -125,8 +125,9 @@ M2's first migration creates them. Each holds at least:
   it was written and when the broker confirmed it.
 - **R11** `jobs`, `messages` and `outbox` refer to their task by a foreign key; `inputs` its task and its message
   ([inputs](inputs.md) R8). Indexes serve the queries the specs
-  name: tasks by creation, jobs by task, running jobs by `lease_until` (the sweep), queued jobs not yet published (from
-  M7, without a `FactoryJob`), and
+  name: tasks by creation, jobs by task, running jobs by `lease_until` (the sweep, which from M7 also reads the few
+  `queued` jobs with a lease, [orchestrator](orchestrator.md) R44, without an index), queued jobs not yet published
+  (from M7, without a `FactoryJob`), and
   outbox rows not yet published.
 - **R12** No component deletes a row.
 - **R12a** A NUL character, which Postgres refuses in `text` and as `\u0000` in `jsonb`, is replaced by U+FFFD in every

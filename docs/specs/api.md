@@ -192,10 +192,10 @@ token.
 
 ### Queues
 
-- **R14** `GET /queues`: first, from M7 (D23), the entry `jobs.default`, whose messages ready are the jobs recorded
-  `queued` in Postgres, with none unacknowledged and no consumers; then, for `factory.commands`, `factory.results` and
-  `factory.dead-letters`, from RabbitMQ's management API: the messages ready and unacknowledged, and the consumers. 503
-  when the management API doesn't answer.
+- **R14** `GET /queues`: first, from M7 (D23), the entry `jobs.default`, which always exists and whose messages ready
+  are the jobs recorded `queued` in Postgres, with none unacknowledged and no consumers; then, for `factory.commands`,
+  `factory.results` and `factory.dead-letters`, from RabbitMQ's management API: the messages ready and unacknowledged,
+  and the consumers. 503 when the management API doesn't answer.
 
 ### Events
 

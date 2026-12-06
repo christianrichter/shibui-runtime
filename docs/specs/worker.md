@@ -15,8 +15,9 @@
 
 The worker runs one job spec in one container and exits. It reads the spec from its job file, checks out the repo,
 restores the session it continues, runs Claude Code headless with the job's result schema, streams what happens,
-uploads the session and the job's files to S3, and reports the result. It keeps nothing: no mounts but its job file, no
-memory, no database. The [operator](operator.md) starts it and delivers the job (D42), and `srt` shows what it does.
+uploads the session and the job's files to S3, and reports the result. It keeps nothing: no mounts but the workspace's
+files and its job file (R24), no memory, no database. The [operator](operator.md) starts it and delivers the job (D42),
+and `srt` shows what it does.
 
 ## Decisions
 

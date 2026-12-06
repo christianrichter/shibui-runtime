@@ -456,7 +456,8 @@ the path `/hooks/linear` only, to the service `linear`. The API stays off the in
   no NetworkPolicy and whose authorization allows everything ([specs/k8s.md](specs/k8s.md) D1). One replica of each: the
   API as a Deployment; the operator as a Deployment with leader election; the orchestrator and the `linear` service as
   StatefulSets, so that two of one never run at once; Postgres and RabbitMQ as StatefulSets with their volumes; the
-  operator creates a Job per `FactoryJob`, labelled with its task's and job's IDs; the definition of `FactoryJob` in the
+  operator creates a Job for each pod of a `FactoryJob`, labelled with its task's and job's IDs; the definition of
+  `FactoryJob` in the
   chart's `crds/`; the Tailscale Kubernetes operator for the Funnel Ingress of `/hooks/linear` and the API's name on
   the tailnet; Secrets made from the env files on the host. The factory's Python services and its workers run one
   image, the operator one of its own; S3 is AWS's. CI pushes the images only from master and deploys every merge to
