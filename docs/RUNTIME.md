@@ -365,9 +365,12 @@ The chart's `crds/` holds the definition of the operator's resource, `FactoryJob
 (operator D15, [specs/k8s.md](specs/k8s.md) D40). So a new or changed definition, and the first one for a release
 installed before M7, is applied by hand before the deploy that needs it: the definition of the commit that deploy
 runs. The definition is a cluster-wide object, so this needs rights on the whole cluster, not only on the release's
-namespace. The command takes the file from the repository at `REF`, fetched afresh, so neither the local checkout nor
-its state matters, and it applies nothing when the fetch fails or the file isn't there. `REF` is a commit, a branch
-such as `master`, or a pull request's head, `pull/<number>/head`:
+namespace. The command runs in a clone of runtime whose `origin` is the repository the deploy's commit comes from
+(for CI's deploy, `christianrichter/shibui-runtime` on GitHub). It takes the file from that repository at `REF`,
+fetched afresh, so the branch checked out in the clone and its uncommitted changes don't matter; the fetch changes no
+checked-out file, sets `FETCH_HEAD` and, for a branch, updates its remote-tracking branch. It applies nothing when the
+fetch fails or the file isn't there. `REF` is a full 40-character commit hash (a short one isn't fetched), a branch
+such as `master`, or a pull request's head on GitHub, `pull/<number>/head`:
 
 ```bash
 git fetch origin REF && \
