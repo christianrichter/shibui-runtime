@@ -178,11 +178,12 @@ class FactoryJobWatchingTest {
         try (MockCluster cluster = MockCluster.started(4)) {
             String name = cluster.create(1).getMetadata().getName();
             Job job = cluster.awaitJob("factory-worker-" + name + "-0");
+            cluster.awaitPhase(name, FactoryJobPhase.Starting);
+            // deleted while the operator is stopped: JOSDK reconciles only once its informers have listed the Job
+            cluster.stop();
             cluster.holdJob(job);
             cluster.deleteJob(job.getMetadata().getName());
-            // the pod after the delete: once the operator has seen it, it has seen the delete
-            cluster.pod(job, waiting("ImagePullBackOff"));
-            podSeen(cluster, name);
+            cluster.start();
             cluster.clock.advance(Duration.ofMinutes(5));
             afterARecheck();
             FactoryJobStatus starting = cluster.read(name).getStatus();
