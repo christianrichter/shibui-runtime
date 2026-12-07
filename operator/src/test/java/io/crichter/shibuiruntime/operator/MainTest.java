@@ -120,7 +120,7 @@ class MainTest {
 
     /**
      * Operator R3: nothing listens before the start has succeeded, then `GET /ready` answers 200 and anything else a
-     * 4xx; R6 and R17's 300 seconds: JOSDK's 50 reconcile threads (Main.RECONCILE_THREADS); R20: its CRD check off.
+     * 4xx; the reconcile threads Main.RECONCILE_THREADS sets for R17; R20: its CRD check off.
      */
     @Test
     void itIsReadyOnceStarted() throws Exception {
