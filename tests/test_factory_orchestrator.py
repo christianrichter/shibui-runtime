@@ -2837,6 +2837,8 @@ async def test_the_client_creates_with_strict_validation(tmp_path: Path) -> None
         (400, {'kind': 'Status', 'message': REFUSAL}, REFUSAL),
         (422, {'kind': 'Status', 'message': REFUSAL}, REFUSAL),
         (422, 'spec.attempt: Required value', 'spec.attempt: Required value'),
+        (400, '{"kind": "Status", "message": ""}', '{"kind": "Status", "message": ""}'),  # an empty message: none
+        (422, '{"kind": "Status", "reason": "Invalid"}', '{"kind": "Status", "reason": "Invalid"}'),  # no message
         (401, {'kind': 'Status'}, 'other'),
         (403, {'kind': 'Status', 'message': 'forbidden'}, 'other'),
         (404, {'kind': 'Status'}, 'other'),
@@ -2849,7 +2851,8 @@ async def test_each_answer_of_the_api_server(
     tmp_path: Path, status: int | None, body: Any, refused: str | None
 ) -> None:
     """R20, D35: 201, 200 and 409 are created; 400 and 422 refuse the object with the API server's message, the
-    `Status` object's or the body's text; anything else is a failure that isn't a refusal."""
+    `Status` object's, or the body's text when it has none (no `message`, or an empty one); anything else is a failure
+    that isn't a refusal."""
 
     def handler(request: httpx.Request) -> httpx.Response:
         if status is None:
@@ -3131,7 +3134,14 @@ async def test_reports_that_change_nothing(
         assert await world.orch.observe(name, report(reason, 'bad')) is False
     assert await world.job(job.id) == before
     assert world.publisher.events == []
-    assert f'the report of {name} ({reason}): no change: ' in caplog.text
+    why = {
+        'no parse': 'the name does not parse',
+        'no row': 'no such job',
+        'another attempt': 'its current attempt is 1',
+    }.get(case, f'the job is {case}')
+    assert [r.getMessage() for r in caplog.records if r.name == CORE_LOG] == [
+        f'the report of {name} ({reason}): no change: {why}'
+    ]
 
 
 @pytest.mark.parametrize(('reason', 'failure'), [('InvalidJobFile', 'invalid_spec'), ('TooManyRestarts', 'setup')])

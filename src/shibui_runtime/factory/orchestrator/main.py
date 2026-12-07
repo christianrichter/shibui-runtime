@@ -60,8 +60,9 @@ OPERATOR_VARIABLES = ('FACTORY_OPERATOR_TOKEN', 'RABBITMQ_MANAGEMENT_URL', 'FACT
 
 @dataclass(frozen=True)
 class Config:
-    """R1: the orchestrator's settings, from its environment. The token and the URLs that hold passwords stay out of
-    its repr."""
+    """R1: the orchestrator's settings, from its environment. The operator's token, the management URL and the
+    workers' credentials stay out of its repr; the database's and the broker's URLs, which hold passwords too, are in
+    it."""
 
     database_url: str
     amqp_url: str

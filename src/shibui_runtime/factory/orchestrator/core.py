@@ -409,18 +409,15 @@ class Orchestrator:
     async def _observed(self, tx: Tx, fx: Effects, name: str, report: c.JobObserved) -> bool:
         """R44's table, by the name `<job id>-a<attempt>`."""
         parsed = parse_job_name(name)
-        job = await tx.get_job(parsed[0]) if parsed is not None else None
-        if parsed is None or job is None or parsed[1] != job.attempt or job.state in ENDED:
-            if parsed is None:
-                why = 'the name does not parse'
-            elif job is None:
-                why = 'no such job'
-            elif parsed[1] != job.attempt:
-                why = f'its current attempt is {job.attempt}'
-            else:
-                why = f'the job is {job.state}'
-            log.warning('the report of %s (%s): no change: %s', name, report.reason, why)
-            return False
+        if parsed is None:
+            return _unchanged(name, report, 'the name does not parse')
+        job = await tx.get_job(parsed[0])
+        if job is None:
+            return _unchanged(name, report, 'no such job')
+        if parsed[1] != job.attempt:
+            return _unchanged(name, report, f'its current attempt is {job.attempt}')
+        if job.state in ENDED:
+            return _unchanged(name, report, f'the job is {job.state}')
         reason = FAILING_REASONS.get(report.reason)
         if reason is not None:  # D37: no lease would run out, since none starts before `started`
             log.error('job %s: its FactoryJob failed (%s), the job fails: %s', job.id, report.reason, report.message)
@@ -1140,6 +1137,12 @@ class Orchestrator:
 
 async def _nothing(tx: Tx, fx: Effects) -> None:
     """The unit of a fresh lease alone (R1, R19a)."""
+
+
+def _unchanged(name: str, report: c.JobObserved, why: str) -> bool:
+    """R44: a report that changes nothing, logged with why; it ended no job."""
+    log.warning('the report of %s (%s): no change: %s', name, report.reason, why)
+    return False
 
 
 async def _reject(delivery: Delivery, *, requeue: bool) -> None:
