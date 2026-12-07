@@ -363,19 +363,26 @@ The chart's `crds/` holds the definition of the operator's resource, `FactoryJob
 (`charts/factory/crds/factoryjobs.shibui-runtime.crichter.io-v1.yml`, generated from the operator's classes,
 [specs/operator.md](specs/operator.md) R22). Helm installs it with a release's first install and never upgrades it
 (operator D15, [specs/k8s.md](specs/k8s.md) D40). So a new or changed definition, and the first one for a release
-installed before M7, is applied by hand before the deploy that needs it: the file of the commit that deploy runs.
-Where a merge to master triggers the deploy (CI's job `deploy`, k8s D37), that commit is the merge's squash commit,
-which doesn't exist before the merge. So the file is applied right before the merge, from the head of the pull
-request that changes the definition, once the branch is up to date with master and its checks are green: CI's job
-`operator` shows that the file is the one the operator's classes generate (operator R22), and the squash commit of an
-up-to-date branch holds the same file. If the branch or master changes before the merge, the branch is brought up to
-date and its file applied again once its checks are green; if the pull request is closed unmerged, master's file is
-applied again. Operator D15 keeps a new definition valid for the deploy that still runs. The definition is a
-cluster-wide object, so this needs rights on the whole cluster, not only on the release's namespace:
+installed before M7, is applied by hand before the deploy that brings it. The definition is a cluster-wide object, so
+this needs rights on the whole cluster, not only on the release's namespace.
 
-```bash
-kubectl apply -f charts/factory/crds/
-```
+Where a merge to master triggers the deploy (CI's job `deploy`, k8s D37), each merge that changes the definition gets
+its own apply, before the merge:
+
+1. The pull request that changes the definition is up to date with master and its checks are green: CI's job
+    `operator` then shows that its file is the one the operator's classes generate (operator R22).
+2. Its file is applied from its head, right before the merge:
+
+    ```bash
+    gh pr checkout <number>
+    kubectl apply -f charts/factory/crds/
+    ```
+
+3. It is merged. If its branch or master changes before that, the steps start again at 1: a pull request merged in
+    between that changed the definition has replaced this one's in the cluster with its own.
+
+A pull request closed unmerged after its apply leaves its definition in the cluster: master's file is applied again,
+from a checkout of master.
 
 ## Build
 
