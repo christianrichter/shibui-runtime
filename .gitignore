@@ -1,6 +1,7 @@
 __pycache__/
 *.egg-info/
 build/
+.gradle/
 dist/
 .coverage
 .venv/
