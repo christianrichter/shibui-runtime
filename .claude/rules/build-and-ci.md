@@ -20,8 +20,12 @@ fork's included (nothing else runs it), its jobs on `ubuntu-24.04`:
   with a `postgres:16` service and its CI-only login, so the Postgres side runs, and fails instead of skipping without
   its URL (GitHub sets `CI`; store I2). uv and helm come from their release tarballs, each checked against its SHA256.
   A failing `test` stops the run, and a PR is merged only on green checks.
-- **`build`**, after `test`: `make build`, on every run, without `network=host` (why a host might need it:
-  [docs/RUNTIME.md](../../docs/RUNTIME.md), "CI and releases"). Only on a push to master in
+- **`operator`**, beside `test`: `make operator-check` (`./gradlew check` in `operator/`: the operator's tests,
+  Spotless, javac's lint, Error Prone and the check of the committed definition, operator D19). Its JDK comes from
+  Temurin's release tarball at the workflow's `JDK_VERSION`, checked against `JDK_SHA256`, and the step fails unless
+  `java -version` names that Temurin; no setup-java, Gradle action or cache.
+- **`build`**, after `test` and `operator`: `make build`, on every run, without `network=host` (why a host might need
+  it: [docs/RUNTIME.md](../../docs/RUNTIME.md), "CI and releases"). Only on a push to master in
   `christianrichter/shibui-runtime` it then pushes the image (`make upload`,
   `ghcr.io/christianrichter/shibui-runtime:<commit>`) and publishes the chart
   (`oci://ghcr.io/christianrichter/charts/shibui-runtime`, once per `Chart.yaml` `version`, with `make commit-hash` as
@@ -33,7 +37,7 @@ fork's included (nothing else runs it), its jobs on `ubuntu-24.04`:
 
 The workflow's `permissions` are `contents: read`, but for `build`'s `packages: write`; its only action is
 `actions/checkout`, pinned by its commit SHA with its version in a comment, and its only secrets are the trigger's two.
-`tests/test_factory_k8s.py` checks all of this (k8s A4).
+`tests/test_factory_k8s.py` checks all of this (k8s A4, A10).
 
 The docs site has a workflow of its own, `.github/workflows/docs.yml` (k8s D38), so that a failed site build never
 holds up `ci.yml`. Only a push to master runs it, never a pull request. Its job `build`, on `ubuntu-24.04`, checks out
@@ -53,6 +57,9 @@ release tarball's; a test checks that the two workflows' are equal), the `Docker
 
 helm's version is set in two places, moved together: the workflow's `HELM_VERSION` and `HELM_SHA256` and the
 `Dockerfile`'s `HELM_VERSION` and `HELM_SHA256`, so that CI and a job render the chart with the same helm.
+
+The JDK's version is set in two places, moved together: the `Dockerfile`'s `JDK_VERSION` and `JDK_SHA256`, and the
+workflow's, which CI's job `operator` uses (a test checks that they are equal).
 
 ## The image
 
