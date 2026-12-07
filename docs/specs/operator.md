@@ -96,7 +96,12 @@ D15, D16 and R5's `message` rest on.
   staleness in CI; a new or changed definition is applied by hand, since Helm installs `crds/` only with a release's
   first install and never upgrades it (Christian, Dec 6 2026).
   Installing it needs rights on the whole cluster, not only on the release's namespace; [k8s](k8s.md) D1 counts it as
-  no change to the cluster's configuration.
+  no change to the cluster's configuration. Since it is applied before the deploy that needs it, while the orchestrator
+  of the deploy before still creates `FactoryJob`s, a changed definition keeps that orchestrator's `FactoryJob` valid:
+  a field it adds is optional until the orchestrators send it (R4's "every field required" holds for M7's own
+  fields), and a field leaves the definition one deploy after the orchestrator stopped sending it (proposed in the spec
+  check's fourth round, Dec 7 2026). Why: [orchestrator](orchestrator.md) R20 fails a job whose `FactoryJob` the
+  cluster refuses.
 - **D16** Gradle and Java 25, with 21 as the fallback; fabric8's CRD generator runs from a task of the build script;
   the operator's checks run in a CI job of their own, not in `make check` (Christian, Dec 6 and 7 2026). Why: factory
   jobs run `make check` on runtime, and their image has no JDK.
@@ -169,8 +174,8 @@ D15, D16 and R5's `message` rest on.
   - the ConfigMap (R8) as a volume, mounted read-only at `/opt/factory/job/`, and the variable
     `FACTORY_JOB_FILE=/opt/factory/job/job.json` ([worker](worker.md) R5).
 
-  It records the Job's name in the status, clears `reason`, `message` and `exitCode` (R13 takes the last end's at that
-  end), and moves the `FactoryJob` to `Starting`.
+  It records the Job's name in the status, clears `podName`, `startedAt`, `reason`, `message` and `exitCode` (R13
+  takes the last end's at that end), and moves the `FactoryJob` to `Starting`.
 - **R10** A Job the cluster refuses to create leaves the `FactoryJob` `Pending`, with an event naming the refusal, and
   pauses the launches (R7).
 
@@ -209,7 +214,8 @@ D15, D16 and R5's `message` rest on.
   (D7). Gone means that the API server answers 404 for the Job's name, not that the informer's cache has no entry yet
   for a Job the operator has just created. An end that a Job being deleted still shows is taken as R11 to R15 say. R12's
   own delete, which `reason` `NotStarted` on a `Starting` `FactoryJob` marks (R9 clears it for every new Job), is set
-  aside: it ends as R12 says, whatever its Job shows meanwhile.
+  aside: it ends as R12 says, whatever its Job shows meanwhile, unless its pod shows the worker container started
+  (running or terminated), which R15 then takes (D7).
 - **R16** Every change of phase, every new pod and every end has an event on the `FactoryJob`. A Job or pod that the
   cluster's TTL or anyone else deleted after the `FactoryJob` ended changes nothing.
 
@@ -280,7 +286,7 @@ Offline, in CI's job `operator` ([k8s](k8s.md) D37), with fabric8's mock server 
 - **A2** `operator/src/test/`: R10, R17 and R18, with the sync call's server stubbed, offline.
 - **A3** `operator/src/test/`: R1, R2 and R3, offline.
 - **A4** `./gradlew check`: R22's check of the committed definition, offline. R20 and R21 (the wrapper's checksum,
-  Java 25, the image): [k8s](k8s.md) A10.
+  Java 25, fixed versions, the image): [k8s](k8s.md) A10.
 
 Integration runs on a deployment, by hand:
 

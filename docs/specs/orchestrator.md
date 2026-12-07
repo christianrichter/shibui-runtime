@@ -703,8 +703,9 @@ M7's, with a fake of the Kubernetes client (D39) and of the management API:
 - **A17** `tests/test_factory_orchestrator.py`: R43, R44, D36 and D37, offline.
 - **A18** `tests/test_factory_orchestrator.py`: R45 and D38, offline.
 - **A19** `tests/test_factory_k8s.py`: R20's `FactoryJob` validates against the committed definition in
-  `charts/factory/crds/` ([operator](operator.md) R22), and has no field outside `spec.job` that the definition
-  doesn't declare (a JSON Schema check alone allows them), offline.
+  `charts/factory/crds/` ([operator](operator.md) R22), and has no field that the definition neither declares nor
+  keeps under `x-kubernetes-preserve-unknown-fields` (`spec.job`'s, [operator](operator.md) D5), the object's
+  `apiVersion`, `kind` and `metadata` aside (a JSON Schema check alone allows such fields), offline.
 
 Integration runs with Haiku, with `srt` ([clients](clients.md)):
 
