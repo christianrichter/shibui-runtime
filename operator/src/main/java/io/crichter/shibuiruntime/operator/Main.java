@@ -43,7 +43,7 @@ public final class Main {
     }
 
     /**
-     * R19, decision 8 of the operator's third task: the Lease `factory-operator` in the client's namespace, the pod's,
+     * R19, D13: the Lease `factory-operator` in the client's namespace, the pod's,
      * with JOSDK's timings, the pod's name (`HOSTNAME`) as the identity, and an exit when the Lease is lost.
      */
     static LeaderElectionConfiguration election() {
@@ -70,7 +70,7 @@ public final class Main {
         Operator operator = new Operator(o -> o.withKubernetesClient(client)
                 .withLeaderElectionConfiguration(election)
                 .withConcurrentReconciliationThreads(RECONCILE_THREADS)
-                // decision 6 of the operator's third task: nothing reads the cluster-scoped definition
+                // R20: nothing reads the cluster-scoped definition, which k8s R2's Role doesn't allow
                 .checkingCRDAndValidateLocalModel(false));
         FactoryJobReconciler.register(
                 operator, new FactoryJobReconciler(configuration.settings(), configuration.syncCall()));

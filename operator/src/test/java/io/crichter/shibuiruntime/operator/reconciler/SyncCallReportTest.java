@@ -18,7 +18,7 @@ import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 
-/** Operator A2: the sync call's request and what each answer means (R17, decision 9 of the operator's third task). */
+/** Operator A2: the sync call's request and what each answer means (R17, D14). */
 class SyncCallReportTest {
     private static final KubernetesSerialization SERIALIZATION = new KubernetesSerialization();
     private static final String NAME = "00000000-0000-4000-8000-000000000001-a1";

@@ -13,6 +13,7 @@ import io.crichter.shibuiruntime.operator.resource.FactoryJob;
 import io.crichter.shibuiruntime.operator.resource.FactoryJobPhase;
 import io.crichter.shibuiruntime.operator.resource.FactoryJobStatus;
 import io.fabric8.kubernetes.api.model.Condition;
+import io.fabric8.kubernetes.api.model.ConditionBuilder;
 import io.fabric8.kubernetes.api.model.Event;
 import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.api.model.batch.v1.Job;
@@ -114,9 +115,8 @@ class FactoryJobReportTest {
     }
 
     /**
-     * Operator R17 and decisions 9 and 10 of the operator's third task: an answer other than `recorded` is logged with
-     * a Warning event naming it, and the call is tried again at growing intervals until it is recorded; neither the
-     * token nor its header is in a log line or an event.
+     * Operator R17: an answer other than `recorded`, logged with a Warning event naming it, and the call tried again at
+     * growing intervals until it is recorded; neither the token nor its header in a log line or an event.
      */
     @Test
     void anUnrecordedEndIsTriedAgainAtGrowingIntervals() {
@@ -175,7 +175,7 @@ class FactoryJobReportTest {
         }
     }
 
-    /** Operator R17 and decision 9 of the operator's third task: a report pending at a restart, sent once. */
+    /** Operator R17 and k8s R12: a report pending at a restart, sent once. */
     @Test
     void aRestartedOperatorSendsAPendingReportOnce() {
         try (MockCluster cluster = MockCluster.stopped(4)) {
@@ -196,7 +196,40 @@ class FactoryJobReportTest {
         }
     }
 
-    /** Operator R18 and decision 11 of the operator's third task: deleted 24 hours after it was reported. */
+    /**
+     * Operator R17: a FactoryJob that is Reported is never reported again, also by a reconcile whose cache doesn't
+     * show the condition yet.
+     */
+    @Test
+    void aFactoryJobReportedIsNotReportedAgainFromAStaleCache() {
+        try (MockCluster cluster = MockCluster.stopped(4)) {
+            String name = ended(cluster, 1);
+            FactoryJob stale = cluster.read(name);
+            FactoryJob fresh = cluster.read(name);
+            fresh.getStatus()
+                    .setConditions(List.of(new ConditionBuilder()
+                            .withType(FactoryJobReconciler.REPORTED)
+                            .withStatus("True")
+                            .withReason("Recorded")
+                            .withLastTransitionTime(Instant.now()
+                                    .truncatedTo(ChronoUnit.SECONDS)
+                                    .toString())
+                            .build()));
+            FactoryJob reported = cluster.client.resource(fresh).updateStatus();
+            FactoryJobReconciler reconciler = new FactoryJobReconciler(
+                    cluster.settings(),
+                    new SyncCall(cluster.orchestrator.url(), StubOrchestrator.TOKEN),
+                    cluster.clock);
+
+            reconciler.afterTheEnd(stale, cluster.client);
+            assertEquals(List.of(), cluster.orchestrator.requests());
+            assertEquals(
+                    reported.getMetadata().getResourceVersion(),
+                    cluster.read(name).getMetadata().getResourceVersion());
+        }
+    }
+
+    /** Operator R18 and D18: deleted 24 hours after it was reported. */
     @Test
     void aReportedFactoryJobIsDeletedADayLater() {
         try (MockCluster cluster = MockCluster.stopped(4)) {
@@ -243,9 +276,8 @@ class FactoryJobReportTest {
     }
 
     /**
-     * Operator R17, R18 and R1, decision 10 of the operator's third task: the reconciler is registered with a retry
-     * whose intervals grow to at most a minute and never run out, a maximum reconciliation interval of a minute, and
-     * its pod's namespace alone.
+     * Operator R17, R18 and R1: the reconciler is registered with a retry whose intervals grow to at most a minute and
+     * never run out, a maximum reconciliation interval of a minute, and its pod's namespace alone.
      */
     @Test
     void theReconcilerIsRetriedWithoutEndAtMostAMinuteApart() {

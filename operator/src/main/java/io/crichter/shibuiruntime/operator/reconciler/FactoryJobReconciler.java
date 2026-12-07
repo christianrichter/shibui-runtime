@@ -53,11 +53,11 @@ import org.slf4j.LoggerFactory;
  */
 public class FactoryJobReconciler implements Reconciler<FactoryJob> {
     static final Duration RECHECK = Duration.ofSeconds(2);
-    // R17 and decision 10 of the operator's third task (register): JOSDK's default retry gives up after 5 attempts,
-    // about 25 seconds, and its reconcile then waits for the maximum reconciliation interval, 10 hours by default. So a
-    // reconcile that keeps failing (an end the orchestrator didn't record, an outage of the API server) is retried at
-    // growing intervals of at most a minute, without end, and every FactoryJob is reconciled at least once a minute,
-    // which also deletes a reported one within about a minute of its day (R18)
+    // R17 (register): JOSDK's default retry gives up after 5 attempts, about 25 seconds, and its reconcile then waits
+    // for the maximum reconciliation interval, 10 hours by default. So a reconcile that keeps failing (an end the
+    // orchestrator didn't record, an outage of the API server) is retried at growing intervals of at most a minute,
+    // without end, and every FactoryJob is reconciled at least once a minute, which also deletes a reported one within
+    // about a minute of its day (R18)
     static final Duration RETRY_FIRST = Duration.ofSeconds(2);
     static final double RETRY_GROWTH = 2;
     static final Duration RETRY_LONGEST = Duration.ofMinutes(1);
@@ -143,9 +143,10 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
 
     /**
      * R17, R18: an ended FactoryJob is reported until the orchestrator has recorded its end, and a day after that it is
-     * deleted, its ConfigMap and remaining Jobs with it by their owner references. One not yet reported stays.
+     * deleted, its ConfigMap and remaining Jobs with it by their owner references. One not yet reported stays; one the
+     * API server shows reported, though the cache doesn't yet, isn't reported again.
      */
-    private UpdateControl<FactoryJob> afterTheEnd(FactoryJob cached, KubernetesClient client) {
+    UpdateControl<FactoryJob> afterTheEnd(FactoryJob cached, KubernetesClient client) {
         String name = cached.getMetadata().getName();
         Optional<Instant> reported = reported(cached);
         if (reported.isPresent()) {

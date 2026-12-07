@@ -120,7 +120,7 @@ class MainTest {
 
     /**
      * Operator R3: nothing listens before the start has succeeded, then `GET /ready` answers 200 and anything else a
-     * 4xx; decisions 6 and 7 of the operator's third task: JOSDK's 50 reconcile threads, its CRD check off.
+     * 4xx; R17: JOSDK's 50 reconcile threads; R20: its CRD check off.
      */
     @Test
     void itIsReadyOnceStarted() throws Exception {
@@ -179,9 +179,8 @@ class MainTest {
     }
 
     /**
-     * Operator R19, R3 and decision 8 of the operator's third task: while another pod holds the Lease, the operator is
-     * a standby, ready, that reconciles nothing; once the holder stops renewing it, the operator takes the Lease in its
-     * namespace and reconciles.
+     * Operator R19, R3 and D13: while another pod holds the Lease, the operator is a standby, ready, that reconciles
+     * nothing; once the holder stops renewing it, the operator takes the Lease in its namespace and reconciles.
      */
     @Test
     void aStandbyReconcilesNothingUntilItHoldsTheLease() throws Exception {
@@ -233,8 +232,8 @@ class MainTest {
     }
 
     /**
-     * Operator R19 and decision 8 of the operator's third task: the Lease `factory-operator`, in the client's namespace,
-     * JOSDK's timings, the pod's name as the identity, and an exit when the Lease is lost.
+     * Operator R19 and D13: the Lease `factory-operator`, in the client's namespace, JOSDK's timings, the pod's name as
+     * the identity, and an exit when the Lease is lost.
      */
     @Test
     void theElectionIsJosdksOnTheLeaseFactoryOperator() {
