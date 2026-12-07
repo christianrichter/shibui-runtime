@@ -38,6 +38,8 @@ val syncCallGenerator = configurations.create("syncCallGenerator")
 dependencies {
     implementation(libs.josdk)
     implementation(libs.fabric8.generator.annotations)
+    // the log lines' backend: INFO and above, to stderr, the pod's log
+    runtimeOnly(libs.slf4j.simple)
     crdGenerator(libs.crd.generator.cli)
     syncCallGenerator(libs.jsonschema2pojo.cli)
     errorprone(libs.errorprone.core)

@@ -14,6 +14,7 @@ import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
 import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.api.model.PodBuilder;
 import io.fabric8.kubernetes.api.model.StatusBuilder;
+import io.fabric8.kubernetes.api.model.authorization.v1.SelfSubjectRulesReviewBuilder;
 import io.fabric8.kubernetes.api.model.batch.v1.Job;
 import io.fabric8.kubernetes.api.model.batch.v1.JobBuilder;
 import io.fabric8.kubernetes.api.model.batch.v1.JobConditionBuilder;
@@ -29,6 +30,8 @@ import io.fabric8.mockwebserver.MockWebServer;
 import io.fabric8.mockwebserver.ServerRequest;
 import io.fabric8.mockwebserver.ServerResponse;
 import io.javaoperatorsdk.operator.Operator;
+import io.javaoperatorsdk.operator.RegisteredController;
+import io.javaoperatorsdk.operator.api.config.ControllerConfiguration;
 import java.io.File;
 import java.time.Duration;
 import java.time.Instant;
@@ -43,31 +46,53 @@ import java.util.function.Supplier;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * Operator A1's cluster: fabric8's mock server in CRUD mode, with the committed definition of FactoryJob applied, so its
- * `status` subresource behaves as on a cluster, and the operator on it, with JOSDK's default concurrency and no leader
- * election. Nothing runs Jobs or pods: the tests play the Job controller and the kubelet.
+ * Operator A1's and A2's cluster: fabric8's mock server in CRUD mode, with the committed definition of FactoryJob
+ * applied, so its `status` subresource behaves as on a cluster, the orchestrator's sync call stubbed, and the operator on
+ * it, registered as it runs (FactoryJobReconciler.register), with JOSDK's default concurrency and no leader election.
+ * Nothing runs Jobs or pods: the tests play the Job controller and the kubelet.
  */
-final class MockCluster implements AutoCloseable {
-    static final String NAMESPACE = "test";
+public final class MockCluster implements AutoCloseable {
+    public static final String NAMESPACE = "test";
     static final String CONTAINER = "factory-worker";
-    static final Duration WAIT = Duration.ofSeconds(10);
+    public static final Duration WAIT = Duration.ofSeconds(10);
     static final String TEMPLATE_LABEL = "app.kubernetes.io/name";
     private static final File DEFINITION =
             new File("../charts/factory/crds/factoryjobs.shibui-runtime.crichter.io-v1.yml");
     private static final KubernetesSerialization SERIALIZATION = new KubernetesSerialization();
+    private static final String RULES_REVIEWS = "/apis/authorization.k8s.io/v1/selfsubjectrulesreviews";
 
     final TestClock clock = new TestClock();
-    final KubernetesClient client;
+    public final KubernetesClient client;
+    final StubOrchestrator orchestrator = new StubOrchestrator();
     private final KubernetesMockServer server;
     private final Settings settings;
     private final AtomicInteger pods = new AtomicInteger();
     private Operator operator;
+    private RegisteredController<FactoryJob> registered;
 
     private MockCluster(int maxRunning) {
         Map<ServerRequest, Queue<ServerResponse>> responses = new HashMap<>();
         server = new KubernetesMockServer(
                 new Context(), new MockWebServer(), responses, new KubernetesMixedDispatcher(responses), false);
         server.init();
+        // JOSDK's check of the rights on the Lease at the start of leader election (operator R19, R20): k8s R2's Role
+        // gives `leases` get, create and update in the namespace
+        server.expect()
+                .post()
+                .withPath(RULES_REVIEWS)
+                .andReturn(
+                        201,
+                        new SelfSubjectRulesReviewBuilder()
+                                .withNewStatus()
+                                .addNewResourceRule()
+                                .withApiGroups("coordination.k8s.io")
+                                .withResources("leases")
+                                .withVerbs("get", "create", "update")
+                                .endResourceRule()
+                                .withIncomplete(false)
+                                .endStatus()
+                                .build())
+                .always();
         // no retries of the client's own, so that an error answer reaches the reconciler
         client = new KubernetesClientBuilder()
                 .withConfig(new ConfigBuilder(Config.empty())
@@ -88,8 +113,8 @@ final class MockCluster implements AutoCloseable {
         return cluster;
     }
 
-    /** The cluster without the operator, to set up what it finds when it starts. */
-    static MockCluster stopped(int maxRunning) {
+    /** The cluster without the operator, to set up what it finds when it starts, or to start one of its own. */
+    public static MockCluster stopped(int maxRunning) {
         return new MockCluster(maxRunning);
     }
 
@@ -100,13 +125,20 @@ final class MockCluster implements AutoCloseable {
     /** A new operator, with a new reconciler: what an operator's restart forgets is forgotten. */
     void start() {
         operator = new Operator(o -> o.withKubernetesClient(client).withCloseClientOnStop(false));
-        operator.register(new FactoryJobReconciler(settings, clock), c -> c.settingNamespace(NAMESPACE));
+        registered = FactoryJobReconciler.register(
+                operator,
+                new FactoryJobReconciler(settings, new SyncCall(orchestrator.url(), StubOrchestrator.TOKEN), clock));
         operator.start();
     }
 
     void stop() {
         operator.stop();
         operator = null;
+    }
+
+    /** The configuration the reconciler was registered with, the last time the operator started. */
+    ControllerConfiguration<FactoryJob> configuration() {
+        return registered.getConfiguration();
     }
 
     @Override
@@ -116,6 +148,7 @@ final class MockCluster implements AutoCloseable {
         }
         client.close();
         server.destroy();
+        orchestrator.close();
     }
 
     /** The worker's Job template as k8s R4 has it, in short: its first container is the worker's. */
@@ -212,6 +245,15 @@ final class MockCluster implements AutoCloseable {
                 WAIT,
                 () -> read(name),
                 fj -> fj != null && fj.getStatus() != null && fj.getStatus().getPhase() == phase);
+    }
+
+    /** R17: the FactoryJob once its condition `Reported` is true. */
+    FactoryJob awaitReported(String name) {
+        return await(
+                name + " " + FactoryJobReconciler.REPORTED,
+                WAIT,
+                () -> read(name),
+                fj -> fj != null && FactoryJobReconciler.reported(fj).isPresent());
     }
 
     Job job(String name) {
