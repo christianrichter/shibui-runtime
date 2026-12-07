@@ -169,7 +169,8 @@ D15, D16 and R5's `message` rest on.
   - the ConfigMap (R8) as a volume, mounted read-only at `/opt/factory/job/`, and the variable
     `FACTORY_JOB_FILE=/opt/factory/job/job.json` ([worker](worker.md) R5).
 
-  It records the Job's name in the status and moves the `FactoryJob` to `Starting`.
+  It records the Job's name in the status, clears `reason`, `message` and `exitCode` (R13 takes the last end's at that
+  end), and moves the `FactoryJob` to `Starting`.
 - **R10** A Job the cluster refuses to create leaves the `FactoryJob` `Pending`, with an event naming the refusal, and
   pauses the launches (R7).
 
@@ -183,8 +184,9 @@ D15, D16 and R5's `message` rest on.
   that ended (its `Failed` condition set) while its pod shows no status for the worker container, or one that is
   waiting, never running or terminated (a pod evicted or rejected before the container started), and one whose worker
   container hasn't started 5 minutes after the Job's creation (its image can't be pulled, no node takes the pod, or the
-  Job made no pod), which the operator deletes in the foreground after it has written `reason` `NotStarted` into the
-  status, so that an operator restarted during the delete finishes R12 and doesn't apply R15a. Its `message` is the
+  Job made no pod), which the operator deletes in the foreground after it has written `reason` `NotStarted` and the
+  `message` below into the status, so that an operator restarted during the delete finishes R12 and doesn't apply
+  R15a. Its `message` is the
   worker container's waiting reason (such as `ImagePullBackOff`), the pod's reason (such as `Evicted`), the reason of
   the pod's `PodScheduled` condition (such as `Unschedulable`), or "no pod".
 - **R13** A pre-start end (R11, R12) when `restarts` is 10 already fails the `FactoryJob`, with `reason`
@@ -202,11 +204,12 @@ D15, D16 and R5's `message` rest on.
     condition's, such as `BackoffLimitExceeded`) goes first into `message`. So `reason` is always one of the contracts'
     ([contracts](contracts.md) R19).
 - **R15a** A `Starting` or `Running` `FactoryJob` whose current Job is gone, or being deleted, before the operator saw
-  it end (deleted by hand or by another controller, or by its TTL while the operator was down; R12's own delete, which
-  the status's `NotStarted` marks, aside): `Failed`, `reason` `JobGone`, `message` "the Job was deleted before its end
-  was seen", no new pod, since its worker may have started (D7). Gone means that the API server answers 404 for the
-  Job's name, not that the informer's cache has no entry yet for a Job the operator has just created. An end that a
-  Job being deleted still shows is taken as R11 to R15 say.
+  it end (deleted by hand or by another controller, or by its TTL while the operator was down): `Failed`, `reason`
+  `JobGone`, `message` "the Job was deleted before its end was seen", no new pod, since its worker may have started
+  (D7). Gone means that the API server answers 404 for the Job's name, not that the informer's cache has no entry yet
+  for a Job the operator has just created. An end that a Job being deleted still shows is taken as R11 to R15 say. R12's
+  own delete, which `reason` `NotStarted` on a `Starting` `FactoryJob` marks (R9 clears it for every new Job), is set
+  aside: it ends as R12 says, whatever its Job shows meanwhile.
 - **R16** Every change of phase, every new pod and every end has an event on the `FactoryJob`. A Job or pod that the
   cluster's TTL or anyone else deleted after the `FactoryJob` ended changes nothing.
 
@@ -298,7 +301,7 @@ Integration runs on a deployment, by hand:
 - **I5** The operator's pod deleted while a worker runs: the worker goes on, the new pod takes the Lease (O3) and
   reports the end; with two replicas, only the Lease's holder reconciles.
 - **I6** The deadline: `FACTORY_OPERATOR_DEADLINE_S=60` for one run, on a node that has pulled the image (a node's first
-  pull of it took 70 seconds on Nov 11 2026, and a deadline that passes before the container starts is R12's): the
+  pull of it took 70 seconds on Nov 11 2026): the
   `FactoryJob` fails `DeadlineExceeded`, and the job ends by its worker's final message or its lease
   ([orchestrator](orchestrator.md) R16, R19); the variable removed afterwards.
 - **I7** A `FactoryJob` made by hand whose `job` doesn't validate: `Failed`, `InvalidJobFile`, no new pod.

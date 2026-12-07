@@ -399,12 +399,12 @@ M7's decisions:
   stored spec; `taskId`, `jobId`, `attempt`, `repo` and `pool` from it; created with `fieldValidation=Strict`, so a
   field the applied definition doesn't know is refused, not dropped. The creation is recorded as the job's
   publication (its `published_at`, [store](store.md) R7). A create answered with 409 (already exists) counts as
-  created. A create answered with 422 (the cluster refuses the object: a field the applied definition doesn't know or
-  requires, or a value it refuses, as when that definition is older than the orchestrator's `FactoryJob`) fails the
-  job as R21a does, with the API server's message as its
-  `failure_detail`, and the question names the job as R21a's does and goes on "couldn't be started: the cluster refused
-  its `FactoryJob`: `<the message>`.". Any other failure, no answer within 30 seconds, a 403 or a 404 included, is
-  logged as an error and leaves the job not created for the next sweep (D7).
+  created. A create answered with 400 or 422 (the cluster refuses the object: a field the applied definition doesn't
+  know, a 400 under `fieldValidation=Strict`; a field it requires that is missing, or a value it refuses, a 422; as when
+  that definition is older than the orchestrator's `FactoryJob`) fails the job as R21a does, with the API server's
+  message as its `failure_detail`, and the question names the job as R21a's does and goes on "couldn't be started: the
+  cluster refused its `FactoryJob`: `<the message>`.". Any other failure, no answer within 30 seconds, a 403 or a 404
+  included, is logged as an error and leaves the job not created for the next sweep (D7).
 - **R21** At start and in each sweep the `queued` jobs whose `FactoryJob` isn't created yet are created, oldest first.
 - **R21a** Each of R21's jobs is validated as a `ClaudeJob` on its own. A stored spec that no longer validates (one an
   older image stored) gets no `FactoryJob`: in one unit (R2), the job becomes `failed`, with its end, the
@@ -703,7 +703,8 @@ M7's, with a fake of the Kubernetes client (D39) and of the management API:
 - **A17** `tests/test_factory_orchestrator.py`: R43, R44, D36 and D37, offline.
 - **A18** `tests/test_factory_orchestrator.py`: R45 and D38, offline.
 - **A19** `tests/test_factory_k8s.py`: R20's `FactoryJob` validates against the committed definition in
-  `charts/factory/crds/` ([operator](operator.md) R22), offline.
+  `charts/factory/crds/` ([operator](operator.md) R22), and has no field outside `spec.job` that the definition
+  doesn't declare (a JSON Schema check alone allows them), offline.
 
 Integration runs with Haiku, with `srt` ([clients](clients.md)):
 

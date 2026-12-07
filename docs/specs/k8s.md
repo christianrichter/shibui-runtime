@@ -307,9 +307,11 @@ Christian's, Dec 7 2026, with M7's spec:
   starter lists, counts and stops every Job labelled `app.kubernetes.io/name: factory-worker` ([starter](starter.md)
   R15, R7, R17), the operator's included, so after the switch it must be gone; a deployment switches by hand, and back
   by setting the value again. While both run, the operator's Jobs are those of `FactoryJob`s made by hand and, after a
-  switch back, those still starting or running from before it: the starter may count them against its limit and stop
-  one, after 5 minutes without a start or at its deadline, which then ends `JobGone` ([operator](operator.md) R15a),
-  its job lost by its lease ([orchestrator](orchestrator.md) R44) and retried or given to the router. Accepted
+  switch back, those of the `FactoryJob`s created before it, the ones the operator starts after it included: the
+  starter may count them against its limit and stop one after 5 minutes without a start, which then ends `JobGone`
+  ([operator](operator.md) R15a), its job lost by its lease ([orchestrator](orchestrator.md) R44) and retried or given
+  to the router; or at its deadline, which equals the Job's own, its job then ending by its final message or its lease
+  ([orchestrator](orchestrator.md) D5). Accepted
   (Christian, Dec 7 2026, after the spec check's second round): a switch back is the fallback for an operator that
   misbehaves, so it doesn't wait for the operator's `FactoryJob`s. The cleanup removes the starter's objects and the
   value.
@@ -550,7 +552,7 @@ Christian's, Dec 7 2026, with M7's spec:
   unready when the rollout wait fails, which `linear` and `orchestrator` can, having a readiness probe (D24, D29),
   wasn't tried: its pod is deleted by hand (`kubectl delete pod linear-0` or `orchestrator-0`), so that it starts again
   on the current template. A deploy that brings a new or changed definition of `FactoryJob` needs it applied by hand
-  first (D40).
+  first, and the deploy that brings the operator needs `factory-env`'s `FACTORY_OPERATOR_TOKEN` first (D40).
 - **R12** A deploy while jobs run is safe: a worker's Job doesn't depend on the operator's pod, and a restarted
   operator reconciles the `FactoryJob`s as it finds them ([operator](operator.md) D2). Running workers keep their image
   to the end; the next ones take the new image ([operator](operator.md) D12). A restarted orchestrator gives every
@@ -648,7 +650,8 @@ decision doesn't name. Without `helm` on `PATH` the chart's tests fail, naming i
 - **A10** `tests/test_factory_k8s.py`: D39, D40, R2's Roles, R3's `operator` and the Service `orchestrator`, the
   definition in `charts/factory/crds/`, D37's job `operator` in `ci.yml`, the operator's rendered environment and
   image ([operator](operator.md) R20, R21), and R21's `distributionSha256Sum` in
-  `operator/gradle/wrapper/gradle-wrapper.properties` and Java 25 in its build script, offline.
+  `operator/gradle/wrapper/gradle-wrapper.properties`, and Java 25 and fixed versions of JOSDK and fabric8 (no `+`, no
+  `latest.*`) in its build script, offline.
 
 Integration runs on a deployment, by whoever runs it and a session:
 
