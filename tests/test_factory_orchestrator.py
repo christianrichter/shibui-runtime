@@ -2728,7 +2728,7 @@ async def test_every_status_event_carries_the_orchestrators_stamp() -> None:
     assert message.user_id == c.ORCHESTRATOR_USER
 
 
-# --- M7: the FactoryJobs (R1, R2, R7, R19 to R21a, R29, R34, D35, D39, D40; A16) ---
+# --- M7: the FactoryJobs (R1, R2, R7, R19 to R21a, R29, R34, D35, D39, D40, D41; A16) ---
 
 
 @pytest.fixture
@@ -3105,6 +3105,83 @@ async def test_the_outbox_at_start_oldest_first_and_the_others_go_on(tmp_path: P
     assert (await w.job(refused.id)).failure_detail == REFUSAL
     question = f"The job job {str(stale.id)[:8]} couldn't be started: its stored spec no longer validates: {STALE}."
     assert (await w.task(stale_task)).question == question
+
+
+@pytest.mark.parametrize('at', ['start', 'sweep'])
+async def test_a_create_that_fails_otherwise_ends_the_round(operator_world: World, at: str) -> None:
+    """Orchestrator R21, D41, at start (R1) and in the sweep (R19); the next sweep creates them all, oldest first."""
+    w = operator_world
+    w.cluster.down = True
+    jobs = [(await w.submit())[1] for _ in range(3)]
+    orch = w.orchestrator() if at == 'start' else w.orch
+    w.log.clear()
+    await (orch.start() if at == 'start' else orch.tick())
+    assert w.log.count('factoryjob not created') == 1
+    assert [(await w.job(j.id)).published_at for j in jobs] == [None, None, None]
+    w.cluster.down = False
+    await orch.tick()
+    assert w.cluster.creates == [fj(j) for j in jobs]
+
+
+async def test_a_refused_job_fails_and_the_round_ends_at_the_failing_create(operator_world: World) -> None:
+    """Orchestrator R21, D41, R20; the next sweep tries the failing job first."""
+    w = operator_world
+    w.cluster.down = True
+    _refused_task, refused = await w.submit()
+    _failing_task, failing = await w.submit()
+    _last_task, last = await w.submit()
+    w.cluster.down = False
+    w.cluster.refuse[refused.id] = REFUSAL
+    w.cluster.fail.add(failing.id)
+    w.log.clear()
+    await w.orch.tick()
+    assert [e for e in w.log if e.startswith('factoryjob')] == [
+        f'factoryjob refused {str(refused.id)[:8]}',
+        'factoryjob not created',
+    ]
+    row = await w.job(refused.id)
+    assert (row.state, row.failure_detail) == ('failed', REFUSAL)
+    rows = [await w.job(j.id) for j in (failing, last)]
+    assert [(r.state, r.published_at) for r in rows] == [('queued', None), ('queued', None)]
+    assert w.cluster.creates == []
+    w.cluster.fail.clear()
+    await w.orch.tick()
+    assert w.cluster.creates == [fj(failing), fj(last)]
+
+
+async def test_an_unconfirmed_publish_ends_the_round(world: World) -> None:
+    """Orchestrator R21, D41, with D40's `queue` (D7); the next sweep publishes them all, oldest first."""
+    jobs = [(await unpublished(world))[1] for _ in range(3)]
+    world.publisher.fail_jobs = True
+    world.log.clear()
+    await world.orch.tick()
+    assert world.log.count('unconfirmed job') == 1
+    world.publisher.fail_jobs = False
+    await world.orch.tick()
+    assert [j.job_id for j in world.publisher.jobs] == [j.id for j in jobs]
+
+
+async def test_the_round_logs_the_jobs_it_left(operator_world: World, caplog: pytest.LogCaptureFixture) -> None:
+    """Orchestrator R21, D41: the count of the jobs after the failing one, none when it is the last."""
+    w = operator_world
+    w.cluster.down = True
+    first, second, third = [(await w.submit())[1] for _ in range(3)]
+    with caplog.at_level(logging.WARNING, logger=CORE_LOG):
+        caplog.clear()
+        await w.orch.tick()
+        failure, left = [r for r in caplog.records if r.name == CORE_LOG]
+        assert failure.levelno == logging.ERROR
+        assert failure.getMessage().startswith(f'job {first.id}: its FactoryJob is not created')
+        assert (left.levelno, left.getMessage()) == (
+            logging.WARNING,
+            f'job {first.id}: the jobs after it wait for the next sweep: 2',
+        )
+        w.cluster.down = False
+        w.cluster.fail.add(third.id)
+        caplog.clear()
+        await w.orch.tick()
+        assert [r.getMessage() for r in caplog.records if 'the jobs after it' in r.getMessage()] == []
+    assert w.cluster.creates == [fj(first), fj(second)]
 
 
 # --- M7: a FactoryJob's end (R1, R19, R19a, R30, R43, R44, D36, D37; A17) ---
