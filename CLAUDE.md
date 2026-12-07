@@ -29,7 +29,7 @@ delegated to the factory into a task.
   while it is stale (operator R22).
 - **The suite stays offline:** no RabbitMQ, S3 or network; the tests use the fakes in `tests/factory_fakes.py` (a stub
   `claude`, a broker, S3, git). The Postgres side runs against CI's service, or a database given by hand
-  (`.claude/rules/tests.md`), through `tests/factory_pg.py`.
+  (`tests/CLAUDE.md`), through `tests/factory_pg.py`.
 - **PR titles.** GitHub's squash commit takes the PR title, so PR titles are plain imperatives without a
   `fix:`/`feat:` prefix.
 - **Specs.** `docs/specs/README.md` holds the rules: one home per fact, requirements cited by number in code, tests and
@@ -74,13 +74,17 @@ Dockerfile, .dockerignore    The image
 Makefile                     The commands (below)
 .github/workflows/           ci.yml, CI: the checks, and on master the image, the chart and the deploy's trigger (k8s
                              D37); docs.yml, on master the docs site's build and publishing (k8s D38)
-.claude/rules/               factory-package.md (the module map, the import rule), tests.md (the helpers, the Postgres
-                             side), k8s.md (the chart), build-and-ci.md (CI, the image, uv's version)
+src/CLAUDE.md, tests/CLAUDE.md, charts/CLAUDE.md
+                             The package's module map and import rule; the tests' helpers and the Postgres side; the
+                             chart
+.claude/rules/               build-and-ci.md (CI, the image, the tools' versions)
 .worktreeinclude             The env files a worktree gets ("Working conventions")
 ```
 
-Each package's spec names its modules in its **Code** line. A rule in `.claude/rules/` loads only when a session reads
-or edits a file its `paths:` names; read it by path when a task needs it before that.
+Each package's spec names its modules in its **Code** line. A folder's `CLAUDE.md` loads when a session reads or edits
+a file in that folder, and a rule in `.claude/rules/` when it reads or edits a file its `paths:` names; read either by
+path when a task needs it before that. Factory jobs may edit the folders' CLAUDE.md files, but not the rules: Claude
+Code refuses edits under `.claude/`, so a rule's change goes into the MR's description for Christian to push.
 
 ## Development Commands
 
@@ -109,8 +113,8 @@ make docs-serve             # the docs site's preview on localhost:8000
 On the docs site, a `<placeholder>` outside backticks in `docs/` is raw HTML: its text disappears, and `<template>`
 swallows the rest of the page. Write placeholders in backticks.
 
-The test suite needs `helm` on PATH (`test_factory_k8s.py` renders the chart with `helm template`). The chart's rule,
-with where a deployment's Secrets are made: `.claude/rules/k8s.md`.
+The test suite needs `helm` on PATH (`test_factory_k8s.py` renders the chart with `helm template`). The chart's notes,
+with where a deployment's Secrets are made: `charts/CLAUDE.md`.
 
 ## Running the factory
 

@@ -1,12 +1,7 @@
----
-paths:
-  - "src/shibui_runtime/factory/**"
----
-
 # The factory's package
 
-Each package's spec names its modules in its **Code** line, and each module's docstring cites the requirements it
-builds.
+The package `src/shibui_runtime/factory/`. Each package's spec names its modules in its **Code** line, and each
+module's docstring cites the requirements it builds.
 
 ```
 contracts.py               The messages, broker names, S3 keys (contracts.md), the shapes and limits the parts share;
