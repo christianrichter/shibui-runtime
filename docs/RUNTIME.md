@@ -363,26 +363,29 @@ The chart's `crds/` holds the definition of the operator's resource, `FactoryJob
 (`charts/factory/crds/factoryjobs.shibui-runtime.crichter.io-v1.yml`, generated from the operator's classes,
 [specs/operator.md](specs/operator.md) R22). Helm installs it with a release's first install and never upgrades it
 (operator D15, [specs/k8s.md](specs/k8s.md) D40). So a new or changed definition, and the first one for a release
-installed before M7, is applied by hand before the deploy that brings it. The definition is a cluster-wide object, so
-this needs rights on the whole cluster, not only on the release's namespace.
+installed before M7, is applied by hand before the deploy that needs it: the definition of the commit that deploy
+runs. The definition is a cluster-wide object, so this needs rights on the whole cluster, not only on the release's
+namespace. The command takes the file from the repository at `REF`, fetched afresh, so neither the local checkout nor
+its state matters, and it applies nothing when the fetch fails or the file isn't there. `REF` is a commit, a branch
+such as `master`, or a pull request's head, `pull/<number>/head`:
 
-Where a merge to master triggers the deploy (CI's job `deploy`, k8s D37), each merge that changes the definition gets
-its own apply, before the merge:
+```bash
+git fetch origin REF && \
+  git show FETCH_HEAD:charts/factory/crds/factoryjobs.shibui-runtime.crichter.io-v1.yml | kubectl apply -f -
+```
+
+Where a merge to master triggers the deploy (CI's job `deploy` posts `ref=master`, k8s D37), each merge that changes
+the definition gets its own apply, right before it:
 
 1. The pull request that changes the definition is up to date with master and its checks are green: CI's job
-    `operator` then shows that its file is the one the operator's classes generate (operator R22).
-2. Its file is applied from its head, right before the merge:
-
-    ```bash
-    gh pr checkout <number>
-    kubectl apply -f charts/factory/crds/
-    ```
-
+    `operator` then shows that its file is the one the operator's classes generate (operator R22), and master holds
+    the same file after the squash merge.
+2. Its file is applied with `REF` `pull/<number>/head`.
 3. It is merged. If its branch or master changes before that, the steps start again at 1: a pull request merged in
     between that changed the definition has replaced this one's in the cluster with its own.
 
 A pull request closed unmerged after its apply leaves its definition in the cluster: master's file is applied again,
-from a checkout of master.
+with `REF` `master`.
 
 ## Build
 
