@@ -14,7 +14,7 @@ delegated to the factory into a task.
 - [docs/specs/](docs/specs/README.md): what each part does, one spec per component; the README holds the rules and each
   spec's status.
 - [docs/RUNTIME.md](docs/RUNTIME.md): the image, the env files, the Linear adapter's setup, adding a target repo, the
-  MCP catalog, the Secrets, CI and the published image and chart.
+  MCP catalog, the Secrets, applying the definition of `FactoryJob`, CI and the published image and chart.
 
 ## Working conventions
 

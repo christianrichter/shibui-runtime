@@ -363,8 +363,11 @@ The chart's `crds/` holds the definition of the operator's resource, `FactoryJob
 (`charts/factory/crds/factoryjobs.shibui-runtime.crichter.io-v1.yml`, generated from the operator's classes,
 [specs/operator.md](specs/operator.md) R22). Helm installs it with a release's first install and never upgrades it
 (operator D15, [specs/k8s.md](specs/k8s.md) D40). So a new or changed definition, and the first one for a release
-installed before M7, is applied by hand from a checkout of the commit to deploy, before the deploy that needs it. The
-definition is a cluster-wide object, so this needs rights on the whole cluster, not only on the release's namespace:
+installed before M7, is applied by hand, from the commit to deploy, before the deploy that needs it. Where a merge to
+master triggers the deploy (CI's job `deploy`, k8s D37), that is before the merge, from the branch of the pull request
+that changes the definition, up to date with master; operator D15 keeps the new definition valid for the deploy that
+still runs. The definition is a cluster-wide object, so this needs rights on the whole cluster, not only on the
+release's namespace:
 
 ```bash
 kubectl apply -f charts/factory/crds/

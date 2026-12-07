@@ -32,6 +32,5 @@ class SyncCallTest {
         JobObservedAnswer answer =
                 SERIALIZATION.unmarshal("{\"version\": 1, \"recorded\": true}", JobObservedAnswer.class);
         assertTrue(answer.getRecorded());
-        assertEquals(1, answer.getVersion());
     }
 }

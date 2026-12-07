@@ -664,8 +664,10 @@ def test_ci_pushes_and_deploys_only_master() -> None:
         'tar xzf "$RUNNER_TEMP/jdk.tar.gz" -C "$RUNNER_TEMP/jdk" --strip-components=1',
         'echo "JAVA_HOME=$RUNNER_TEMP/jdk" >> "$GITHUB_ENV"',
         'echo "$RUNNER_TEMP/jdk/bin" >> "$GITHUB_PATH"',
-        '"$RUNNER_TEMP/jdk/bin/java" -version 2>&1 | grep -qF "Temurin-${JDK_VERSION} " ||',
-        '>&2; exit 1; }',  # the step fails unless java -version names that Temurin
+        # the step fails unless java -version names that Temurin: the exit is the check's own `||` branch
+        '"$RUNNER_TEMP/jdk/bin/java" -version 2>&1 | grep -qF "Temurin-${JDK_VERSION} " || \\\n'
+        '  { echo "java -version is not Temurin-${JDK_VERSION}: '
+        '$("$RUNNER_TEMP/jdk/bin/java" -version 2>&1)" >&2; exit 1; }',
     )
     positions = [install_jdk['run'].index(step) for step in jdk_steps]
     assert positions == sorted(positions)
