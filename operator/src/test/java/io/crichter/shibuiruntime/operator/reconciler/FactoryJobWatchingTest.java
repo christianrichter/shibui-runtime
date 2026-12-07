@@ -1,0 +1,476 @@
+package io.crichter.shibuiruntime.operator.reconciler;
+
+import static io.crichter.shibuiruntime.operator.reconciler.MockCluster.afterARecheck;
+import static io.crichter.shibuiruntime.operator.reconciler.MockCluster.running;
+import static io.crichter.shibuiruntime.operator.reconciler.MockCluster.terminated;
+import static io.crichter.shibuiruntime.operator.reconciler.MockCluster.waiting;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import io.crichter.shibuiruntime.operator.resource.FactoryJob;
+import io.crichter.shibuiruntime.operator.resource.FactoryJobPhase;
+import io.crichter.shibuiruntime.operator.resource.FactoryJobStatus;
+import io.fabric8.kubernetes.api.model.Pod;
+import io.fabric8.kubernetes.api.model.batch.v1.Job;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+/** Operator A1: following a FactoryJob's Job and pod to its end (R5, R11 to R16, D7, D8). */
+class FactoryJobWatchingTest {
+    private static final String ZERO_TIME = "1970-01-01T00:00:00Z";
+    private static final Duration AFTER_THE_PAUSE = Duration.ofSeconds(61);
+
+    /** A started worker: the FactoryJob's Job, its pod, the worker container running, the FactoryJob Running. */
+    private record Worker(String name, Job job, Pod pod, Instant startedAt) {}
+
+    private static Worker worker(MockCluster cluster, int number) {
+        String name = cluster.create(number).getMetadata().getName();
+        Job job = cluster.awaitJob("factory-worker-" + name + "-0");
+        Instant startedAt = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+        Pod pod = cluster.pod(job, running(startedAt));
+        cluster.awaitPhase(name, FactoryJobPhase.Running);
+        return new Worker(name, job, pod, startedAt);
+    }
+
+    /** The worker ends with `exitCode`, and its Job's condition `type` is set with `reason`. */
+    private static void ends(
+            MockCluster cluster, Worker worker, int exitCode, String reason, String message, String type, String why) {
+        cluster.state(
+                worker.pod(),
+                terminated(exitCode, reason, message, worker.startedAt().toString()));
+        cluster.condition(worker.job(), type, why);
+    }
+
+    /** Operator R5 and R16: the worker container's startedAt makes the FactoryJob Running, with its start and pod. */
+    @Test
+    void aStartMakesItRunning() {
+        try (MockCluster cluster = MockCluster.started(4)) {
+            Worker worker = worker(cluster, 1);
+            FactoryJobStatus status = cluster.read(worker.name()).getStatus();
+            assertEquals(worker.startedAt(), status.getStartedAt());
+            assertEquals(worker.pod().getMetadata().getName(), status.getPodName());
+            cluster.awaitEvents(worker.name(), "Queued", "JobCreated", "Started");
+        }
+    }
+
+    /**
+     * Operator R5: a container lost after its start was seen shows terminated, exit 137, `ContainerStatusUnknown`,
+     * without a startedAt; the recorded start keeps it started, so it ends Failed with Error, not NotStarted.
+     */
+    @Test
+    void aContainerLostAfterItsStartIsAnError() {
+        try (MockCluster cluster = MockCluster.started(4)) {
+            Worker worker = worker(cluster, 1);
+            cluster.state(worker.pod(), terminated(137, "ContainerStatusUnknown", "lost", null));
+            cluster.condition(worker.job(), "Failed", "BackoffLimitExceeded");
+            FactoryJobStatus status =
+                    cluster.awaitPhase(worker.name(), FactoryJobPhase.Failed).getStatus();
+            assertEquals("Error", status.getReason());
+            assertEquals(137, status.getExitCode());
+            assertEquals("ContainerStatusUnknown, BackoffLimitExceeded: lost", status.getMessage());
+            assertEquals(0, status.getRestarts());
+        }
+    }
+
+    /**
+     * Operator R11, D7, D8, R7 and R16: an exit with 3 puts the FactoryJob back to Pending with `restarts` one up, its
+     * reason and message, the events and the pause; the ended Job stays; after the pause, a Job of the new `restarts`.
+     */
+    @Test
+    void aConfigurationCheckGetsANewPodAfterThePause() {
+        try (MockCluster cluster = MockCluster.started(4)) {
+            Worker worker = worker(cluster, 1);
+            ends(cluster, worker, 3, "Error", "FACTORY_S3_BUCKET: no such bucket", "Failed", "BackoffLimitExceeded");
+            FactoryJob pending = cluster.awaitPhase(worker.name(), FactoryJobPhase.Pending);
+            FactoryJobStatus status = pending.getStatus();
+            assertEquals(1, status.getRestarts());
+            assertEquals("ConfigurationCheck", status.getReason());
+            assertEquals("FACTORY_S3_BUCKET: no such bucket", status.getMessage());
+            assertEquals(3, status.getExitCode());
+            cluster.awaitEvents(worker.name(), "Restarting", "Paused");
+
+            afterARecheck();
+            assertNotNull(cluster.job(worker.job().getMetadata().getName()));
+            assertEquals(1, cluster.jobs().size());
+            cluster.clock.advance(AFTER_THE_PAUSE);
+            cluster.awaitJob("factory-worker-" + worker.name() + "-1");
+            FactoryJobStatus restarted =
+                    cluster.awaitPhase(worker.name(), FactoryJobPhase.Starting).getStatus();
+            assertNull(restarted.getReason());
+            assertNull(restarted.getExitCode());
+            assertNull(restarted.getStartedAt());
+        }
+    }
+
+    /** Operator R11 and D7: an exit with 4 is a pre-start end, StartNotConfirmed. */
+    @Test
+    void anUnconfirmedStartGetsANewPod() {
+        try (MockCluster cluster = MockCluster.started(4)) {
+            Worker worker = worker(cluster, 1);
+            ends(cluster, worker, 4, "Error", "started not confirmed", "Failed", "BackoffLimitExceeded");
+            FactoryJobStatus status =
+                    cluster.awaitPhase(worker.name(), FactoryJobPhase.Pending).getStatus();
+            assertEquals(1, status.getRestarts());
+            assertEquals("StartNotConfirmed", status.getReason());
+            assertEquals(4, status.getExitCode());
+        }
+    }
+
+    /**
+     * Operator R12 and R5: a Failed Job whose worker container was stopped before it started (terminated, exit 137,
+     * `ContainerStatusUnknown`, the zero time of 1970 as its start) is a pre-start end, NotStarted.
+     */
+    @Test
+    void aJobThatEndedBeforeItsWorkerStartedIsNotStarted() {
+        try (MockCluster cluster = MockCluster.started(4)) {
+            String name = cluster.create(1).getMetadata().getName();
+            Job job = cluster.awaitJob("factory-worker-" + name + "-0");
+            cluster.pod(job, terminated(137, "ContainerStatusUnknown", "", ZERO_TIME));
+            afterARecheck();
+            assertEquals(
+                    FactoryJobPhase.Starting, cluster.read(name).getStatus().getPhase());
+            cluster.condition(job, "Failed", "BackoffLimitExceeded");
+            FactoryJobStatus status =
+                    cluster.awaitPhase(name, FactoryJobPhase.Pending).getStatus();
+            assertEquals(1, status.getRestarts());
+            assertEquals(FactoryJobReconciler.NOT_STARTED, status.getReason());
+            assertEquals("ContainerStatusUnknown", status.getMessage());
+            assertNull(status.getStartedAt());
+            cluster.awaitEvents(name, "Restarting", "Paused");
+        }
+    }
+
+    /** Operator R12: a Failed Job with no pod left is NotStarted, "no pod". */
+    @Test
+    void aJobThatEndedWithoutAPodIsNotStarted() {
+        try (MockCluster cluster = MockCluster.started(4)) {
+            String name = cluster.create(1).getMetadata().getName();
+            Job job = cluster.awaitJob("factory-worker-" + name + "-0");
+            cluster.condition(job, "Failed", "PodFailurePolicy");
+            FactoryJobStatus status =
+                    cluster.awaitPhase(name, FactoryJobPhase.Pending).getStatus();
+            assertEquals(FactoryJobReconciler.NOT_STARTED, status.getReason());
+            assertEquals("no pod", status.getMessage());
+        }
+    }
+
+    /**
+     * Operator R12, D8 and R7: a worker container still waiting 5 minutes after its Job's creation gets the mark, its
+     * Job deleted, and once the Job is gone, a pre-start end with the waiting reason, and the pause.
+     */
+    @Test
+    void aWorkerNotStartedAfterFiveMinutesIsDeleted() {
+        try (MockCluster cluster = MockCluster.started(4)) {
+            String name = cluster.create(1).getMetadata().getName();
+            Job job = cluster.awaitJob("factory-worker-" + name + "-0");
+            cluster.pod(job, waiting("ImagePullBackOff"));
+            podSeen(cluster, name);
+            cluster.clock.advance(Duration.ofMinutes(4));
+            afterARecheck();
+            assertEquals(
+                    FactoryJobPhase.Starting, cluster.read(name).getStatus().getPhase());
+            cluster.clock.advance(Duration.ofMinutes(1));
+            cluster.awaitGone(job.getMetadata().getName());
+            FactoryJobStatus status =
+                    cluster.awaitPhase(name, FactoryJobPhase.Pending).getStatus();
+            assertEquals(1, status.getRestarts());
+            assertEquals(FactoryJobReconciler.NOT_STARTED, status.getReason());
+            assertEquals("ImagePullBackOff", status.getMessage());
+            cluster.awaitEvents(name, "Restarting", "Paused");
+        }
+    }
+
+    /**
+     * Operator R12 and R15a: an operator restarted during R12's delete (the Job held being deleted) finishes R12 once
+     * the Job is gone, not JobGone.
+     */
+    @Test
+    void anOperatorRestartedDuringTheDeleteFinishesIt() {
+        try (MockCluster cluster = MockCluster.started(4)) {
+            String name = cluster.create(1).getMetadata().getName();
+            Job job = marked(cluster, name);
+            cluster.stop();
+            cluster.start();
+            afterARecheck();
+            assertEquals(
+                    FactoryJobPhase.Starting, cluster.read(name).getStatus().getPhase());
+            cluster.releaseJob(job.getMetadata().getName());
+            FactoryJobStatus status =
+                    cluster.awaitPhase(name, FactoryJobPhase.Pending).getStatus();
+            assertEquals(1, status.getRestarts());
+            assertEquals(FactoryJobReconciler.NOT_STARTED, status.getReason());
+            assertEquals("ErrImagePull", status.getMessage());
+        }
+    }
+
+    /**
+     * Operator R12, R15a and R5: a worker container that starts during R12's delete makes the FactoryJob Running, and
+     * the end the Job being deleted shows is taken as any other (an exit with 1: Error).
+     */
+    @Test
+    void aWorkerStartedDuringTheDeleteEndsAsAnyOther() {
+        try (MockCluster cluster = MockCluster.started(4)) {
+            String name = cluster.create(1).getMetadata().getName();
+            Job job = marked(cluster, name);
+            cluster.stop();
+            cluster.start();
+            Pod pod = cluster.client
+                    .pods()
+                    .inNamespace(MockCluster.NAMESPACE)
+                    .withLabel(WorkerJob.JOB_NAME_LABEL, job.getMetadata().getName())
+                    .list()
+                    .getItems()
+                    .get(0);
+            Instant startedAt = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+            cluster.state(pod, running(startedAt));
+            cluster.awaitPhase(name, FactoryJobPhase.Running);
+            cluster.state(pod, terminated(1, "Error", "killed", startedAt.toString()));
+            FactoryJobStatus status =
+                    cluster.awaitPhase(name, FactoryJobPhase.Failed).getStatus();
+            assertEquals("Error", status.getReason());
+            assertEquals(1, status.getExitCode());
+            assertEquals("killed", status.getMessage());
+            assertEquals(startedAt, status.getStartedAt());
+        }
+    }
+
+    /** Operator R5 (decision 11): the operator has seen the pod, which a Starting FactoryJob's status names. */
+    private static void podSeen(MockCluster cluster, String name) {
+        MockCluster.await(
+                "the pod of " + name,
+                MockCluster.WAIT,
+                () -> cluster.read(name).getStatus().getPodName(),
+                podName -> podName != null);
+    }
+
+    /** R12's mark on a Job that a finalizer of the test holds being deleted. */
+    private static Job marked(MockCluster cluster, String name) {
+        Job job = cluster.awaitJob("factory-worker-" + name + "-0");
+        cluster.holdJob(job);
+        cluster.pod(job, waiting("ErrImagePull"));
+        podSeen(cluster, name);
+        cluster.clock.advance(Duration.ofMinutes(5));
+        MockCluster.await(
+                "the Job being deleted",
+                MockCluster.WAIT,
+                () -> cluster.job(job.getMetadata().getName()),
+                j -> j.getMetadata().getDeletionTimestamp() != null);
+        FactoryJobStatus status = cluster.read(name).getStatus();
+        assertEquals(FactoryJobPhase.Starting, status.getPhase());
+        assertEquals(FactoryJobReconciler.NOT_STARTED, status.getReason());
+        assertEquals("ErrImagePull", status.getMessage());
+        return job;
+    }
+
+    /**
+     * Operator R13 and D7: with `restarts` at 9, a pre-start end gives the 10th new pod; the next fails the FactoryJob
+     * with TooManyRestarts and the last end's reason and message, and makes no 11th.
+     */
+    @Test
+    void theEleventhPreStartEndFails() {
+        try (MockCluster cluster = MockCluster.stopped(4)) {
+            String name = cluster.create(1).getMetadata().getName();
+            cluster.seed(name, FactoryJobPhase.Pending, 9);
+            cluster.start();
+            for (int restarts = 9; restarts <= 10; restarts++) {
+                Job job = cluster.awaitJob("factory-worker-" + name + "-" + restarts);
+                Instant startedAt = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+                Pod pod = cluster.pod(job, running(startedAt));
+                cluster.awaitPhase(name, FactoryJobPhase.Running);
+                cluster.state(pod, terminated(3, "Error", "no bucket", startedAt.toString()));
+                cluster.condition(job, "Failed", "BackoffLimitExceeded");
+                if (restarts == 9) {
+                    assertEquals(
+                            10,
+                            cluster.awaitPhase(name, FactoryJobPhase.Pending)
+                                    .getStatus()
+                                    .getRestarts());
+                    cluster.clock.advance(AFTER_THE_PAUSE);
+                }
+            }
+            FactoryJobStatus status =
+                    cluster.awaitPhase(name, FactoryJobPhase.Failed).getStatus();
+            assertEquals("TooManyRestarts", status.getReason());
+            assertEquals("ConfigurationCheck: no bucket", status.getMessage());
+            assertEquals(10, status.getRestarts());
+            assertNotNull(status.getFinishedAt());
+            cluster.clock.advance(AFTER_THE_PAUSE);
+            afterARecheck();
+            assertNull(cluster.job("factory-worker-" + name + "-11"));
+        }
+    }
+
+    /** Operator R14: an exit with 2 fails the FactoryJob, InvalidJobFile, with the container's message; no new pod. */
+    @Test
+    void anInvalidJobFileFails() {
+        try (MockCluster cluster = MockCluster.started(4)) {
+            Worker worker = worker(cluster, 1);
+            ends(cluster, worker, 2, "Error", "job.json: prompt: field required", "Failed", "BackoffLimitExceeded");
+            FactoryJobStatus status =
+                    cluster.awaitPhase(worker.name(), FactoryJobPhase.Failed).getStatus();
+            assertEquals("InvalidJobFile", status.getReason());
+            assertEquals("job.json: prompt: field required", status.getMessage());
+            assertEquals(2, status.getExitCode());
+            cluster.clock.advance(AFTER_THE_PAUSE);
+            afterARecheck();
+            assertEquals(1, cluster.jobs().size());
+        }
+    }
+
+    /** Operator R15 and R16: an exit with 0 and the Job Complete: Succeeded, Completed, its exit code and end. */
+    @Test
+    void anExitWithZeroSucceeds() {
+        try (MockCluster cluster = MockCluster.started(4)) {
+            Worker worker = worker(cluster, 1);
+            ends(cluster, worker, 0, "Completed", "", "Complete", "");
+            FactoryJobStatus status =
+                    cluster.awaitPhase(worker.name(), FactoryJobPhase.Succeeded).getStatus();
+            assertEquals("Completed", status.getReason());
+            assertEquals(0, status.getExitCode());
+            assertNotNull(status.getFinishedAt());
+            assertEquals(worker.pod().getMetadata().getName(), status.getPodName());
+            cluster.awaitEvents(worker.name(), "Succeeded");
+        }
+    }
+
+    /** Operator R15: the Job's Failed condition DeadlineExceeded fails it so, its exit code kept. */
+    @Test
+    void theDeadlineFails() {
+        try (MockCluster cluster = MockCluster.started(4)) {
+            Worker worker = worker(cluster, 1);
+            ends(cluster, worker, 137, "Error", "", "Failed", "DeadlineExceeded");
+            FactoryJobStatus status =
+                    cluster.awaitPhase(worker.name(), FactoryJobPhase.Failed).getStatus();
+            assertEquals("DeadlineExceeded", status.getReason());
+            assertEquals(137, status.getExitCode());
+        }
+    }
+
+    /** Operator R15: a container OOMKilled fails it with that reason, and the Job's own reason first in the message. */
+    @Test
+    void anOutOfMemoryKillFails() {
+        try (MockCluster cluster = MockCluster.started(4)) {
+            Worker worker = worker(cluster, 1);
+            ends(cluster, worker, 137, "OOMKilled", "", "Failed", "BackoffLimitExceeded");
+            FactoryJobStatus status =
+                    cluster.awaitPhase(worker.name(), FactoryJobPhase.Failed).getStatus();
+            assertEquals("OOMKilled", status.getReason());
+            assertEquals(137, status.getExitCode());
+            assertEquals("BackoffLimitExceeded", status.getMessage());
+            cluster.awaitEvents(worker.name(), "Failed");
+        }
+    }
+
+    /** Operator R15: any other exit fails it, Error, the Job's reason first in the message, then the container's. */
+    @Test
+    void anyOtherExitIsAnError() {
+        try (MockCluster cluster = MockCluster.started(4)) {
+            Worker worker = worker(cluster, 1);
+            ends(cluster, worker, 1, "Error", "Traceback: boom", "Failed", "BackoffLimitExceeded");
+            FactoryJobStatus status =
+                    cluster.awaitPhase(worker.name(), FactoryJobPhase.Failed).getStatus();
+            assertEquals("Error", status.getReason());
+            assertEquals(1, status.getExitCode());
+            assertEquals("BackoffLimitExceeded: Traceback: boom", status.getMessage());
+        }
+    }
+
+    /**
+     * Operator R15 (decision 8): a terminated container on a Job without either condition is no end yet, so a kill at
+     * the deadline isn't read as an Error before the Job's DeadlineExceeded.
+     */
+    @Test
+    void aTerminatedContainerIsNoEndBeforeTheJobsCondition() throws InterruptedException {
+        try (MockCluster cluster = MockCluster.started(4)) {
+            Worker worker = worker(cluster, 1);
+            cluster.state(
+                    worker.pod(),
+                    terminated(137, "Error", "", worker.startedAt().toString()));
+            Thread.sleep(1_000);
+            assertEquals(
+                    FactoryJobPhase.Running,
+                    cluster.read(worker.name()).getStatus().getPhase());
+            cluster.condition(worker.job(), "Failed", "DeadlineExceeded");
+            FactoryJobStatus status =
+                    cluster.awaitPhase(worker.name(), FactoryJobPhase.Failed).getStatus();
+            assertEquals("DeadlineExceeded", status.getReason());
+            assertEquals(137, status.getExitCode());
+        }
+    }
+
+    /** Operator R15a: a Running FactoryJob whose Job is deleted fails, JobGone, no new pod. */
+    @Test
+    void aJobDeletedBeforeItsEndIsGone() {
+        try (MockCluster cluster = MockCluster.started(4)) {
+            Worker worker = worker(cluster, 1);
+            cluster.deleteJob(worker.job().getMetadata().getName());
+            FactoryJobStatus status =
+                    cluster.awaitPhase(worker.name(), FactoryJobPhase.Failed).getStatus();
+            assertEquals("JobGone", status.getReason());
+            assertEquals(FactoryJobReconciler.JOB_GONE_MESSAGE, status.getMessage());
+            cluster.clock.advance(AFTER_THE_PAUSE);
+            afterARecheck();
+            assertTrue(cluster.jobs().isEmpty());
+        }
+    }
+
+    /** Operator R15a and R11: the end a Job being deleted still shows (an exit with 3) is taken as R11 says. */
+    @Test
+    void anEndAJobBeingDeletedShowsIsTaken() {
+        try (MockCluster cluster = MockCluster.started(4)) {
+            Worker worker = worker(cluster, 1);
+            cluster.holdJob(worker.job());
+            cluster.deleteJob(worker.job().getMetadata().getName());
+            cluster.state(
+                    worker.pod(),
+                    terminated(3, "Error", "no bucket", worker.startedAt().toString()));
+            FactoryJobStatus status =
+                    cluster.awaitPhase(worker.name(), FactoryJobPhase.Pending).getStatus();
+            assertEquals("ConfigurationCheck", status.getReason());
+            assertEquals(1, status.getRestarts());
+        }
+    }
+
+    /** Operator R15a: a Job being deleted without an end is gone once the API server answers 404: JobGone. */
+    @Test
+    void aJobBeingDeletedWithoutAnEndIsGoneOnceItIs() throws InterruptedException {
+        try (MockCluster cluster = MockCluster.started(4)) {
+            Worker worker = worker(cluster, 1);
+            String jobName = worker.job().getMetadata().getName();
+            cluster.holdJob(worker.job());
+            cluster.deleteJob(jobName);
+            Thread.sleep(1_000);
+            assertEquals(
+                    FactoryJobPhase.Running,
+                    cluster.read(worker.name()).getStatus().getPhase());
+            cluster.releaseJob(jobName);
+            FactoryJobStatus status =
+                    cluster.awaitPhase(worker.name(), FactoryJobPhase.Failed).getStatus();
+            assertEquals("JobGone", status.getReason());
+        }
+    }
+
+    /** Operator R16: a Job deleted after the FactoryJob ended changes nothing, neither its status nor its events. */
+    @Test
+    void aJobDeletedAfterTheEndChangesNothing() throws InterruptedException {
+        try (MockCluster cluster = MockCluster.started(4)) {
+            Worker worker = worker(cluster, 1);
+            ends(cluster, worker, 0, "Completed", "", "Complete", "");
+            FactoryJob ended = cluster.awaitPhase(worker.name(), FactoryJobPhase.Succeeded);
+            List<String> events = cluster.awaitEvents(worker.name(), "Succeeded");
+            cluster.deleteJob(worker.job().getMetadata().getName());
+            cluster.client.resource(worker.pod()).delete();
+            Thread.sleep(1_000);
+            FactoryJob after = cluster.read(worker.name());
+            assertEquals(
+                    ended.getMetadata().getResourceVersion(),
+                    after.getMetadata().getResourceVersion());
+            assertEquals(events.size(), cluster.events(worker.name()).size());
+        }
+    }
+}

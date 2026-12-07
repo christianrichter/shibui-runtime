@@ -1,0 +1,422 @@
+package io.crichter.shibuiruntime.operator.reconciler;
+
+import static org.junit.jupiter.api.Assertions.fail;
+
+import io.crichter.shibuiruntime.operator.resource.FactoryJob;
+import io.crichter.shibuiruntime.operator.resource.FactoryJobPhase;
+import io.crichter.shibuiruntime.operator.resource.FactoryJobSpec;
+import io.crichter.shibuiruntime.operator.resource.FactoryJobStatus;
+import io.fabric8.kubernetes.api.model.ContainerState;
+import io.fabric8.kubernetes.api.model.ContainerStateBuilder;
+import io.fabric8.kubernetes.api.model.ContainerStatusBuilder;
+import io.fabric8.kubernetes.api.model.Event;
+import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
+import io.fabric8.kubernetes.api.model.Pod;
+import io.fabric8.kubernetes.api.model.PodBuilder;
+import io.fabric8.kubernetes.api.model.StatusBuilder;
+import io.fabric8.kubernetes.api.model.batch.v1.Job;
+import io.fabric8.kubernetes.api.model.batch.v1.JobBuilder;
+import io.fabric8.kubernetes.api.model.batch.v1.JobConditionBuilder;
+import io.fabric8.kubernetes.client.Config;
+import io.fabric8.kubernetes.client.ConfigBuilder;
+import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.KubernetesClientBuilder;
+import io.fabric8.kubernetes.client.server.mock.KubernetesMixedDispatcher;
+import io.fabric8.kubernetes.client.server.mock.KubernetesMockServer;
+import io.fabric8.kubernetes.client.utils.KubernetesSerialization;
+import io.fabric8.mockwebserver.Context;
+import io.fabric8.mockwebserver.MockWebServer;
+import io.fabric8.mockwebserver.ServerRequest;
+import io.fabric8.mockwebserver.ServerResponse;
+import io.javaoperatorsdk.operator.Operator;
+import java.io.File;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Queue;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
+import tools.jackson.databind.node.ObjectNode;
+
+/**
+ * Operator A1's cluster: fabric8's mock server in CRUD mode, with the committed definition of FactoryJob applied, so its
+ * `status` subresource behaves as on a cluster, and the operator on it, with JOSDK's default concurrency and no leader
+ * election. Nothing runs Jobs or pods: the tests play the Job controller and the kubelet.
+ */
+final class MockCluster implements AutoCloseable {
+    static final String NAMESPACE = "test";
+    static final String CONTAINER = "factory-worker";
+    static final Duration WAIT = Duration.ofSeconds(10);
+    static final String TEMPLATE_LABEL = "app.kubernetes.io/name";
+    private static final File DEFINITION =
+            new File("../charts/factory/crds/factoryjobs.shibui-runtime.crichter.io-v1.yml");
+    private static final KubernetesSerialization SERIALIZATION = new KubernetesSerialization();
+
+    final TestClock clock = new TestClock();
+    final KubernetesClient client;
+    private final KubernetesMockServer server;
+    private final Settings settings;
+    private final AtomicInteger pods = new AtomicInteger();
+    private Operator operator;
+
+    private MockCluster(int maxRunning) {
+        Map<ServerRequest, Queue<ServerResponse>> responses = new HashMap<>();
+        server = new KubernetesMockServer(
+                new Context(), new MockWebServer(), responses, new KubernetesMixedDispatcher(responses), false);
+        server.init();
+        // no retries of the client's own, so that an error answer reaches the reconciler
+        client = new KubernetesClientBuilder()
+                .withConfig(new ConfigBuilder(Config.empty())
+                        .withMasterUrl(server.url("/"))
+                        .withNamespace(NAMESPACE)
+                        .withHttp2Disable(true)
+                        .withRequestRetryBackoffLimit(0)
+                        .build())
+                .build();
+        client.apiextensions().v1().customResourceDefinitions().load(DEFINITION).create();
+        settings = new Settings(maxRunning, 16_200, "ghcr.io/christianrichter/shibui-runtime:test", template());
+    }
+
+    /** The cluster with the operator started, `maxRunning` the limit per pool. */
+    static MockCluster started(int maxRunning) {
+        MockCluster cluster = new MockCluster(maxRunning);
+        cluster.start();
+        return cluster;
+    }
+
+    /** The cluster without the operator, to set up what it finds when it starts. */
+    static MockCluster stopped(int maxRunning) {
+        return new MockCluster(maxRunning);
+    }
+
+    Settings settings() {
+        return settings;
+    }
+
+    /** A new operator, with a new reconciler: what an operator's restart forgets is forgotten. */
+    void start() {
+        operator = new Operator(o -> o.withKubernetesClient(client).withCloseClientOnStop(false));
+        operator.register(new FactoryJobReconciler(settings, clock), c -> c.settingNamespace(NAMESPACE));
+        operator.start();
+    }
+
+    void stop() {
+        operator.stop();
+        operator = null;
+    }
+
+    @Override
+    public void close() {
+        if (operator != null) {
+            stop();
+        }
+        client.close();
+        server.destroy();
+    }
+
+    /** The worker's Job template as k8s R4 has it, in short: its first container is the worker's. */
+    static Job template() {
+        return new JobBuilder()
+                .withNewMetadata()
+                .addToLabels(TEMPLATE_LABEL, "factory-worker")
+                .addToLabels("app.kubernetes.io/part-of", "factory")
+                .endMetadata()
+                .withNewSpec()
+                .withBackoffLimit(0)
+                .withTtlSecondsAfterFinished(3600)
+                .withNewTemplate()
+                .withNewMetadata()
+                .addToLabels(TEMPLATE_LABEL, "factory-worker")
+                .addToLabels("app.kubernetes.io/part-of", "factory")
+                .endMetadata()
+                .withNewSpec()
+                .withRestartPolicy("Never")
+                .withAutomountServiceAccountToken(false)
+                .addNewContainer()
+                .withName(CONTAINER)
+                .withCommand("tini", "--", "python3", "-m", "shibui_runtime.factory.worker")
+                .withTerminationMessagePolicy("FallbackToLogsOnError")
+                .addNewEnv()
+                .withName("FACTORY_POOL")
+                .withValue("default")
+                .endEnv()
+                .addNewVolumeMount()
+                .withName("conf")
+                .withMountPath("/opt/factory/conf/repos.toml")
+                .withSubPath("repos.toml")
+                .withReadOnly(true)
+                .endVolumeMount()
+                .endContainer()
+                .addNewVolume()
+                .withName("conf")
+                .withNewConfigMap()
+                .withName("factory-conf")
+                .endConfigMap()
+                .endVolume()
+                .endSpec()
+                .endTemplate()
+                .endSpec()
+                .build();
+    }
+
+    /** A FactoryJob as the orchestrator creates it (operator R4), its name `<job id>-a1`. */
+    static FactoryJob factoryJob(int number) {
+        String jobId = String.format("00000000-0000-4000-8000-%012d", number);
+        FactoryJobSpec spec = new FactoryJobSpec();
+        spec.setJob(SERIALIZATION.unmarshal(
+                "{\"version\": 1, \"job_id\": \"%s\", \"prompt\": \"do it\", \"limits\": {\"timeout_s\": 3600}}"
+                        .formatted(jobId),
+                ObjectNode.class));
+        spec.setTaskId("00000000-0000-4000-8000-000000000000");
+        spec.setJobId(jobId);
+        spec.setAttempt(1);
+        spec.setRepo("runtime");
+        spec.setPool("default");
+        FactoryJob factoryJob = new FactoryJob();
+        factoryJob.setMetadata(new ObjectMetaBuilder()
+                .withName(jobId + "-a1")
+                .withNamespace(NAMESPACE)
+                .build());
+        factoryJob.setSpec(spec);
+        return factoryJob;
+    }
+
+    FactoryJob create(int number) {
+        return client.resource(factoryJob(number)).create();
+    }
+
+    /** A status the operator finds when it starts, as an earlier operator left it. */
+    FactoryJob seed(String name, FactoryJobPhase phase, int restarts) {
+        FactoryJob factoryJob = read(name);
+        FactoryJobStatus status = new FactoryJobStatus();
+        status.setPhase(phase);
+        status.setRestarts(restarts);
+        factoryJob.setStatus(status);
+        return client.resource(factoryJob).updateStatus();
+    }
+
+    FactoryJob read(String name) {
+        return client.resources(FactoryJob.class)
+                .inNamespace(NAMESPACE)
+                .withName(name)
+                .get();
+    }
+
+    FactoryJob awaitPhase(String name, FactoryJobPhase phase) {
+        return await(
+                name + " " + phase,
+                WAIT,
+                () -> read(name),
+                fj -> fj != null && fj.getStatus() != null && fj.getStatus().getPhase() == phase);
+    }
+
+    Job job(String name) {
+        return client.batch().v1().jobs().inNamespace(NAMESPACE).withName(name).get();
+    }
+
+    Job awaitJob(String name, Duration within) {
+        return await("the Job " + name, within, () -> job(name), job -> job != null);
+    }
+
+    Job awaitJob(String name) {
+        return awaitJob(name, WAIT);
+    }
+
+    void awaitGone(String jobName) {
+        await("the Job " + jobName + " gone", WAIT, () -> job(jobName), job -> job == null);
+    }
+
+    List<Job> jobs() {
+        return client.batch().v1().jobs().inNamespace(NAMESPACE).list().getItems();
+    }
+
+    /** The reasons of the events on a FactoryJob (R16), in no order. */
+    List<String> events(String name) {
+        List<String> reasons = new ArrayList<>();
+        for (Event event : client.v1().events().inNamespace(NAMESPACE).list().getItems()) {
+            if (name.equals(event.getInvolvedObject().getName())) {
+                reasons.add(event.getReason());
+            }
+        }
+        return reasons;
+    }
+
+    List<String> awaitEvents(String name, String... reasons) {
+        return await(
+                "the events " + List.of(reasons) + " on " + name,
+                WAIT,
+                () -> events(name),
+                seen -> seen.containsAll(List.of(reasons)));
+    }
+
+    // the Job controller and the kubelet
+
+    /** A pod of the Job, as the Job controller makes it, with the worker container in the given state. */
+    Pod pod(Job job, ContainerState state) {
+        String jobName = job.getMetadata().getName();
+        Pod pod = new PodBuilder()
+                .withNewMetadata()
+                .withName(jobName + "-" + String.format("p%04d", pods.incrementAndGet()))
+                .withNamespace(NAMESPACE)
+                .withLabels(
+                        new HashMap<>(job.getSpec().getTemplate().getMetadata().getLabels()))
+                .addToLabels(WorkerJob.JOB_NAME_LABEL, jobName)
+                .endMetadata()
+                .withSpec(job.getSpec().getTemplate().getSpec())
+                .withNewStatus()
+                .withPhase("Pending")
+                .addToContainerStatuses(new ContainerStatusBuilder()
+                        .withName(CONTAINER)
+                        .withState(state)
+                        .build())
+                .endStatus()
+                .build();
+        return client.resource(pod).create();
+    }
+
+    /** The worker container's state, as the kubelet reports it. */
+    void state(Pod pod, ContainerState state) {
+        client.pods()
+                .inNamespace(NAMESPACE)
+                .withName(pod.getMetadata().getName())
+                .editStatus(p -> new PodBuilder(p)
+                        .editStatus()
+                        .withContainerStatuses(new ContainerStatusBuilder()
+                                .withName(CONTAINER)
+                                .withState(state)
+                                .build())
+                        .endStatus()
+                        .build());
+    }
+
+    /** A condition of the Job set true, as the Job controller sets `Complete` or `Failed`. */
+    void condition(Job job, String type, String reason) {
+        client.batch()
+                .v1()
+                .jobs()
+                .inNamespace(NAMESPACE)
+                .withName(job.getMetadata().getName())
+                .editStatus(j -> new JobBuilder(j)
+                        .editOrNewStatus()
+                        .addToConditions(new JobConditionBuilder()
+                                .withType(type)
+                                .withStatus("True")
+                                .withReason(reason)
+                                .build())
+                        .endStatus()
+                        .build());
+    }
+
+    /** A finalizer of the test's on the Job, so that a delete leaves it being deleted until it is removed. */
+    void holdJob(Job job) {
+        client.batch()
+                .v1()
+                .jobs()
+                .inNamespace(NAMESPACE)
+                .withName(job.getMetadata().getName())
+                .edit(j -> new JobBuilder(j)
+                        .editMetadata()
+                        .addToFinalizers("test.shibui-runtime.crichter.io/hold")
+                        .endMetadata()
+                        .build());
+    }
+
+    void releaseJob(String jobName) {
+        client.batch()
+                .v1()
+                .jobs()
+                .inNamespace(NAMESPACE)
+                .withName(jobName)
+                .edit(j -> new JobBuilder(j)
+                        .editMetadata()
+                        .withFinalizers(List.of())
+                        .endMetadata()
+                        .build());
+    }
+
+    void deleteJob(String jobName) {
+        client.batch().v1().jobs().inNamespace(NAMESPACE).withName(jobName).delete();
+    }
+
+    static ContainerState waiting(String reason) {
+        return new ContainerStateBuilder()
+                .withNewWaiting()
+                .withReason(reason)
+                .endWaiting()
+                .build();
+    }
+
+    static ContainerState running(Instant startedAt) {
+        return new ContainerStateBuilder()
+                .withNewRunning()
+                .withStartedAt(startedAt.toString())
+                .endRunning()
+                .build();
+    }
+
+    /** A terminated state; `startedAt` null for a container stopped before it started. */
+    static ContainerState terminated(int exitCode, String reason, String message, String startedAt) {
+        return new ContainerStateBuilder()
+                .withNewTerminated()
+                .withExitCode(exitCode)
+                .withReason(reason)
+                .withMessage(message)
+                .withStartedAt(startedAt)
+                .withFinishedAt(Instant.now().toString())
+                .endTerminated()
+                .build();
+    }
+
+    // error answers to a create, before the CRUD mode takes the request
+
+    /** The next create under `path` answered with `code`, as the API server answers one it refuses or can't take. */
+    void answerNextCreate(String path, int code, String reason) {
+        server.expect()
+                .post()
+                .withPath(path)
+                .andReturn(
+                        code,
+                        new StatusBuilder()
+                                .withStatus("Failure")
+                                .withCode(code)
+                                .withReason(reason)
+                                .withMessage("the test answers " + code)
+                                .build())
+                .once();
+    }
+
+    static final String CONFIGMAPS = "/api/v1/namespaces/" + NAMESPACE + "/configmaps";
+    static final String JOBS = "/apis/batch/v1/namespaces/" + NAMESPACE + "/jobs";
+
+    static <T> T await(String what, Duration within, Supplier<T> read, Predicate<T> done) {
+        Instant end = Instant.now().plus(within);
+        T value = read.get();
+        while (!done.test(value)) {
+            if (Instant.now().isAfter(end)) {
+                fail("not within " + within.toSeconds() + " s: " + what + "; last seen: " + value);
+            }
+            try {
+                Thread.sleep(50);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(e);
+            }
+            value = read.get();
+        }
+        return value;
+    }
+
+    /** Waits longer than the reconciler's recheck, so that a Pending FactoryJob has been reconciled since. */
+    static void afterARecheck() {
+        try {
+            Thread.sleep(FactoryJobReconciler.RECHECK.plusMillis(700));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
+}

@@ -177,8 +177,10 @@ source on Dec 7 2026; the facts D5, D11, D15, D16 and R5's `message` and start r
   more `Starting` and `Running` `FactoryJob`s than the limit, also when more `Pending` ones than it allows are created
   at once. A slot that frees is taken within 5 seconds, and a new `FactoryJob` that finds a slot free is started
   within 5 seconds.
-- **R7** The pause: after a pre-start end (R11, R12) or a Job the cluster refused to create (R10), the operator
-  creates no Job, for any `FactoryJob`, for 60 seconds, logged and with an event naming the cause and the pause.
+- **R7** The pause: after a pre-start end (R11, R12) or a refused start (R10), of the ConfigMap's create or the Job's,
+  the operator creates no Job, for any `FactoryJob`, for 60 seconds, logged and with an event naming the cause and the
+  pause. The pause is held in the operator's memory, so a restart ends it: a restarted operator may start Jobs before
+  the 60 seconds are over.
 
 ### Starting a `FactoryJob`
 
@@ -198,8 +200,10 @@ source on Dec 7 2026; the facts D5, D11, D15, D16 and R5's `message` and start r
 
   It records the Job's name in the status, clears `podName`, `startedAt`, `reason`, `message` and `exitCode` (R13
   takes the last end's `reason` and `message` at that end), and moves the `FactoryJob` to `Starting`.
-- **R10** A Job the cluster refuses to create leaves the `FactoryJob` `Pending`, with an event naming the refusal, and
-  pauses the launches (R7).
+- **R10** A refused start: the cluster answers the ConfigMap's create (R8) or the Job's (R9) with a 4xx status other
+  than 409 (R8's or R9's "already exists") and 429. It leaves the `FactoryJob` `Pending`, with an event naming what was
+  refused and why, and pauses the launches (R7). A 429, a 5xx or no answer is no refusal: the reconcile fails and is
+  retried, without the pause or an event.
 
 ### Watching a `FactoryJob`
 
@@ -309,8 +313,8 @@ source on Dec 7 2026; the facts D5, D11, D15, D16 and R5's `message` and start r
 
 Offline, in CI's job `operator` ([k8s](k8s.md) D37), with fabric8's mock server in CRUD mode:
 
-- **A1** `operator/src/test/`: R4 to R9, R11 to R16 (R15a included), D7, D8 and D11, offline.
-- **A2** `operator/src/test/`: R10, R17 and R18, with the sync call's server stubbed, offline.
+- **A1** `operator/src/test/`: R4 to R16 (R15a included), D7, D8 and D11, offline.
+- **A2** `operator/src/test/`: R17 and R18, with the sync call's server stubbed, offline.
 - **A3** `operator/src/test/`: R1, R2 and R3, offline.
 - **A4** `./gradlew check`: R22's check of the committed definition and D19's static checks, offline. R20 and R21
   (the wrapper's checksum, Java 25, fixed versions, the image): [k8s](k8s.md) A10.
