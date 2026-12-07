@@ -28,9 +28,9 @@ playbooks/                 playbooks.md: loading, checking, rendering; template.
 starter/                   starter.md
 client/                    clients.md: srt and the TUI
 linear/                    linear.md: the Linear adapter, with its own record (record/)
-management.py, envfile.py  RabbitMQ's management API (api, starter); Claude Code's credential, the token or the API key,
-                           exactly one, from .env.docker or the worker's environment (orchestrator R40, worker R2,
-                           clients R12)
+management.py, envfile.py  RabbitMQ's management API (api, orchestrator, starter); Claude Code's credential, the token
+                           or the API key, exactly one, from .env.docker or the worker's environment (orchestrator R40,
+                           worker R2, clients R12)
 testing.py                 playbooks.md R19: what a workspace playbook's tests need (Story, the rows and the clock, the
                            checks, RESTATED); it imports only contracts, playbooks and store, and no pytest
 ```

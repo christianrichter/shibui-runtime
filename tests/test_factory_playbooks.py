@@ -700,9 +700,10 @@ def test_a_ref_that_renders_invalid_is_refused(tmp_path: Path) -> None:
         History(book).render('one')
 
 
-def test_a_spec_above_one_mib_is_refused(books: dict[str, Playbook]) -> None:
-    history = job_task(books, prompt='x' * (1024 * 1024))
-    with pytest.raises(RenderError, match='above 1048576'):
+def test_a_spec_above_256_kib_is_refused(books: dict[str, Playbook]) -> None:
+    """R8, api D22."""
+    history = job_task(books, prompt='x' * (256 * 1024))
+    with pytest.raises(RenderError, match=r'above 262144 \(256 KiB\)'):
         history.render('job')
 
 

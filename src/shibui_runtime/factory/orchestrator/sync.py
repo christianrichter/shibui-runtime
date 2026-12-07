@@ -1,0 +1,90 @@
+"""The small sync call (docs/specs/orchestrator.md R43, D36): the operator reports each `FactoryJob`'s end, `POST
+/jobs/{name}/observed`, and the orchestrator answers whether it has recorded it. FastAPI in the orchestrator's process,
+on its event loop, on all interfaces, on port 8020, with no other route (no docs pages, no health check). The
+`Authorization` header is compared in constant time with `Bearer <FACTORY_OPERATOR_TOKEN>`, before the body is read; no
+log line holds the token or the header, uvicorn's access log off. A valid report is a unit under the lock (R2, R44): its
+transaction, its events, then the answer; the decisions due it marked follow the answer (R30, R38)."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import hmac
+import logging
+import socket
+from collections.abc import AsyncIterator
+from typing import Any
+
+import uvicorn
+from fastapi import FastAPI
+from fastapi import Request
+from fastapi import Response
+from fastapi.responses import JSONResponse
+from pydantic import ValidationError
+from starlette.background import BackgroundTask
+
+from shibui_runtime.factory import contracts as c
+from shibui_runtime.factory.orchestrator.core import Orchestrator
+from shibui_runtime.factory.playbooks import validation_errors
+
+log = logging.getLogger(__name__)
+
+SYNC_PORT = 8020  # R43: a constant; no variable sets it
+SHUTDOWN_S = 3  # a stop waits this long for a call in flight
+
+
+def create_sync_app(orchestrator: Orchestrator, token: str) -> FastAPI:
+    """R43: the one route. A missing or wrong token: 401, nothing read or changed; a body that isn't a `JobObserved`
+    (contracts R19): 422; a database failure (D9): 503; any other error: 500, logged with its traceback; else 200 with
+    `recorded` true."""
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    expected = f'Bearer {token}'.encode()
+
+    @app.post('/jobs/{name}/observed')
+    async def observed(name: str, request: Request) -> Response:
+        header = request.headers.get('authorization', '')
+        if not hmac.compare_digest(header.encode('latin-1'), expected):
+            return Response(status_code=401)
+        try:
+            report = c.JobObserved.model_validate_json(await request.body())
+        except ValidationError as e:
+            return JSONResponse({'detail': validation_errors(e)}, status_code=422)
+        try:
+            ended = await orchestrator.observe(name, report)
+        except Exception as e:
+            if orchestrator.is_db_failure(e):
+                return JSONResponse({'detail': 'the database failed'}, status_code=503)
+            log.exception('the report of %s failed', name)
+            return JSONResponse({'detail': 'the report failed'}, status_code=500)
+        # R30, R38: the decisions it marked due, after the answer, so the operator's call doesn't wait for the router
+        after = BackgroundTask(orchestrator.take_due) if ended else None
+        return JSONResponse(c.JobObservedAnswer(recorded=True).model_dump(mode='json'), background=after)
+
+    return app
+
+
+@contextlib.asynccontextmanager
+async def serving(app: Any, port: int = SYNC_PORT) -> AsyncIterator[None]:
+    """R42: the server listens on all interfaces once this enters; a port it can't listen on stops the start. The
+    socket is bound here: uvicorn's own bind would call `sys.exit` inside its task."""
+    try:
+        sock = socket.create_server(('0.0.0.0', port))  # noqa: S104 (R43: the operator reaches it through its Service)
+    except OSError as e:
+        raise SystemExit(f'the sync call cannot listen on port {port}: {e}') from None
+    config = uvicorn.Config(
+        app, lifespan='off', access_log=False, log_config=None, timeout_graceful_shutdown=SHUTDOWN_S
+    )
+    server = uvicorn.Server(config)
+    task = asyncio.create_task(server.serve(sockets=[sock]))
+    try:
+        while not server.started:
+            if task.done():
+                task.result()
+                raise SystemExit(f'the sync call stopped before it served on port {port}')
+            await asyncio.sleep(0.01)
+        log.info('serving the sync call on port %d', port)
+        yield
+    finally:
+        server.should_exit = True
+        await task
+        sock.close()

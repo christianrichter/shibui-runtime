@@ -1,6 +1,6 @@
-"""The orchestrator's tests' world (orchestrator A1 to A13): the in-memory store, a fake publisher and fake
-deliveries, the stub `claude` behind the real router call (R32), the checkout's playbooks, and a clock the tests
-move."""
+"""The orchestrator's tests' world (orchestrator A1 to A17): the in-memory store, a fake publisher and fake
+deliveries, with D40's `operator` a fake Kubernetes client, the stub `claude` behind the real router call (R32), the
+checkout's playbooks, and a clock the tests move."""
 
 from __future__ import annotations
 
@@ -30,6 +30,7 @@ from shibui_runtime.factory.testing import TEMPLATE
 from shibui_runtime.factory.testing import Clock
 from shibui_runtime.factory.testing import message_row
 from shibui_runtime.factory.testing import task_row
+from tests.factory_fakes import FakeFactoryJobs
 from tests.factory_router import RouterStub
 from tests.factory_samples import sample
 
@@ -78,13 +79,16 @@ def db_failure(error: BaseException) -> bool:
 
 class World:
     """The in-memory store, a fake publisher, the stub `claude` behind the real call (orchestrator R32), the
-    checkout's playbooks. `call_takes` moves the test's clock during each call (the lock's hold, D13)."""
+    checkout's playbooks. `call_takes` moves the test's clock during each call (the lock's hold, D13). With `operator`,
+    D40's `operator`: the jobs go out as `FactoryJob`s to the fake cluster (`cluster`, D39); without, as before M7."""
 
-    def __init__(self, tmp_path: Path, **orchestrator: Any) -> None:
+    def __init__(self, tmp_path: Path, *, operator: bool = False, **orchestrator: Any) -> None:
         self.log: list[str] = []
         self.store = MemoryStore()
         self.store.log = self.log
         self.clock = Clock()
+        self.cluster = FakeFactoryJobs(self.log)
+        self.operator = operator
         self.publisher = FakePublisher(self.log)
         self.router = RouterStub(tmp_path)
         self.call_takes = 0.0
@@ -115,6 +119,7 @@ class World:
             'db_retry_s': 0,
             'is_db_failure': db_failure,
             'linear_keys': ('ENG',),  # the suite's Linear key (factory_linear.py), not the code's default (R36)
+            'factory_jobs': self.cluster if self.operator else None,
         }
         values.update(fields)
         return Orchestrator(self.store, self.publisher, **values)

@@ -343,6 +343,6 @@ def render_job(
     except ValidationError as e:
         raise RenderError(f'the job spec of {template_name} does not validate: {validation_errors(e)}') from None
     size = len(spec.model_dump_json().encode())
-    if size > c.MAX_SPEC_BYTES:  # R8: a job spec's JSON is at most 1 MiB (api D5)
-        raise RenderError(f'the job spec of {template_name} is {size} bytes, above {c.MAX_SPEC_BYTES} (1 MiB)')
+    if size > c.MAX_SPEC_BYTES:  # R8: a job spec's JSON is at most 256 KiB (api D22)
+        raise RenderError(f'the job spec of {template_name} is {size} bytes, above {c.MAX_SPEC_BYTES} (256 KiB)')
     return RenderedJob(spec, template_name, template.front.phase, params, session_id, resumes)
