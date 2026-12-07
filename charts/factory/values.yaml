@@ -7,7 +7,8 @@
 # The factory's image: its repository without the tag, by default the published image, and the tag, quoted, by default
 # the chart's appVersion. Only the published chart has an appVersion, the commit whose run published it (k8s D37), so a
 # chart rendered from a clone needs `tag`. Every runtime container runs <repository>:<tag> with imagePullPolicy
-# IfNotPresent, and every worker the starter's own (k8s R5, D10).
+# IfNotPresent, and so does every worker: the operator gets it as the workers' image, and the starter's workers run
+# the starter's own (k8s R5; operator D12). The operator runs its own image, `operator.image`.
 image:
   repository: ghcr.io/christianrichter/shibui-runtime
   tag: ''
@@ -91,6 +92,10 @@ api:
       memory: 512Mi
 
 # linearKeys: the orchestrator's FACTORY_LINEAR_KEYS; empty leaves it out, and the orchestrator then has no keys.
+# jobDelivery: the orchestrator's FACTORY_JOB_DELIVERY, until M7's cleanup (k8s D39, orchestrator D40): `queue`, the
+# default, publishes the jobs to factory.jobs.default for the starter, which the chart renders only then; `operator`
+# creates a FactoryJob per job for the operator, and renders no object of the starter's. The operator renders with
+# either. Switching: docs/RUNTIME.md, "The operator and the switch".
 orchestrator:
   resources:
     requests:
@@ -99,6 +104,7 @@ orchestrator:
     limits:
       memory: 1Gi
   linearKeys: ''
+  jobDelivery: queue
 
 # enabled: the Linear adapter (k8s D36), off by default. On, the chart renders the StatefulSet linear and its Services
 # linear and linear-pods, and `ingress.hooks` may render factory-hooks; the deployment then needs a Linear app and the
@@ -112,6 +118,23 @@ linear:
     limits:
       memory: 512Mi
 
+# The operator (k8s R3, D40), which starts a worker for each FactoryJob. image: its image, its repository without the
+# tag, by default the published operator image, and the tag, quoted, empty for the runtime image's tag (`image.tag`, else
+# the chart's appVersion), the same commit (k8s R5; operator R21). maxRunning: FACTORY_OPERATOR_MAX_RUNNING, the most
+# FactoryJobs starting or running at once (operator D10). Resources: k8s R6's.
+operator:
+  image:
+    repository: ghcr.io/christianrichter/shibui-runtime-operator
+    tag: ''
+  maxRunning: 4
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 512Mi
+
+# The starter, rendered only while `orchestrator.jobDelivery` is `queue` (k8s D39), and these values apply only then.
 # maxContainers: FACTORY_STARTER_MAX_CONTAINERS, the most workers at once (k8s D35).
 starter:
   resources:

@@ -12,6 +12,13 @@ published chart has (k8s R5, D35, D37) */}}
 {{- printf "%s:%v" $repository $tag -}}
 {{- end }}
 
+{{/* The operator's image, <operator.image.repository>:<tag>; the tag defaults to the runtime image's, `image.tag`, else
+the chart's appVersion, the same commit, and is required as that one is (k8s R5, D35; operator R21) */}}
+{{- define "factory.operatorImage" -}}
+{{- $tag := required "image.tag is required: the tag of the factory's image" (.Values.operator.image.tag | default .Values.image.tag | default .Chart.AppVersion) -}}
+{{- printf "%s:%v" .Values.operator.image.repository $tag -}}
+{{- end }}
+
 {{/* repos.toml: workspace.repos, required and not empty, as its `repos` table (k8s D35) */}}
 {{- define "factory.reposToml" -}}
 {{- if not .Values.workspace.repos -}}

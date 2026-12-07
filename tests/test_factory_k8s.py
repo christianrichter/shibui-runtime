@@ -6,6 +6,7 @@ definition in charts/factory/crds/ (operator R21, R22), which the orchestrator's
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import os
@@ -25,6 +26,7 @@ import yaml
 from shibui_runtime.factory import repos
 from shibui_runtime.factory.orchestrator import main as orchestrator_main
 from shibui_runtime.factory.orchestrator.k8s import factory_job
+from shibui_runtime.factory.orchestrator.sync import SYNC_PORT
 from shibui_runtime.factory.starter import main as starter_main
 from shibui_runtime.factory.starter.k8s import load_template
 from shibui_runtime.factory.worker.command import select_mcp_servers
@@ -44,20 +46,22 @@ PART_OF = 'app.kubernetes.io/part-of'
 RUNTIME_IMAGE = 'registry.example.com/example-org/runtime'
 DEPLOYED = f'{RUNTIME_IMAGE}:unset'  # the test values' tag (R5, D35)
 WORKER = 'factory-worker'
-WORKLOADS = ('rabbitmq', 'postgres', 'api', 'orchestrator', 'linear', 'starter')
+WORKLOADS = ('rabbitmq', 'postgres', 'api', 'orchestrator', 'linear', 'starter', 'operator')
 SINGLETONS = ('orchestrator', 'linear', 'starter')  # D23
 TINI = ['tini', '--']  # D18
 REF = re.compile(r'\$\(([A-Za-z_][A-Za-z0-9_]*)\)')  # k8s's $(X)
 ALL = '(all of it)'  # a Secret taken by envFrom
 MOUNTED = '(mounted)'  # a Secret mounted as files
 OPTIONAL = '(optional)'  # a key taken with `optional: true`, after its name
+# R2, D8: the pods that mount a ServiceAccount token, and their ServiceAccounts; the starter's only with `queue` (D39)
+TOKENS = {'operator': 'factory-operator', 'orchestrator': 'factory-orchestrator', 'starter': 'factory-starter'}
 
 # R3's table and A2
-KINDS = dict.fromkeys(WORKLOADS, 'StatefulSet') | {'api': 'Deployment'}
+KINDS = dict.fromkeys(WORKLOADS, 'StatefulSet') | {'api': 'Deployment', 'operator': 'Deployment'}
 RUNTIME = ('api', 'orchestrator', 'linear', 'starter')  # on the runtime image, each its module's entrypoint (R5)
 IMAGES = {'rabbitmq': 'rabbitmq:4-management', 'postgres': 'postgres:16'}  # R5
 CLAIMED = {'rabbitmq': '/var/lib/rabbitmq', 'postgres': '/var/lib/postgresql/data'}  # D13, R3's table: the data's path
-SERVED = ('rabbitmq', 'postgres', 'api', 'linear')  # a ClusterIP Service of the name
+SERVED = ('rabbitmq', 'postgres', 'api', 'orchestrator', 'linear')  # a ClusterIP Service of the name
 READY_ON_PORT = ('api', 'linear')  # D24
 READY_ON_FILE = {'orchestrator': orchestrator_main.READY_FILE, 'starter': starter_main.READY_FILE}  # D29
 CLAIM = {'accessModes': ['ReadWriteOnce'], 'resources': {'requests': {'storage': '5Gi'}}}  # D13
@@ -65,7 +69,6 @@ DATA_NODE = {'kubernetes.io/hostname': 'node-a'}
 # worker R24, k8s R4, in this order; the commit identity from the test values' `git` (worker D40)
 WORKER_ENV = {
     'AMQP_URL': 'amqp://factory-worker:factory-worker@rabbitmq/',
-    'FACTORY_POOL': 'default',
     'AWS_REGION': 'eu-central-1',
     'FACTORY_GIT_NAME': 'Factory Bot',
     'FACTORY_GIT_EMAIL': 'bot@example.com',
@@ -85,7 +88,15 @@ OBJECTS = {
     ('Service', 'linear'): 'linear',
     ('Service', 'linear-pods'): 'linear',
     ('StatefulSet', 'orchestrator'): 'orchestrator',
+    ('Service', 'orchestrator'): 'orchestrator',
     ('Service', 'orchestrator-pods'): 'orchestrator',
+    ('ServiceAccount', 'factory-orchestrator'): 'orchestrator',
+    ('Role', 'factory-orchestrator'): 'orchestrator',
+    ('RoleBinding', 'factory-orchestrator'): 'orchestrator',
+    ('Deployment', 'operator'): 'operator',
+    ('ServiceAccount', 'factory-operator'): 'operator',
+    ('Role', 'factory-operator'): 'operator',
+    ('RoleBinding', 'factory-operator'): 'operator',
     ('StatefulSet', 'postgres'): 'postgres',
     ('Service', 'postgres'): 'postgres',
     ('Service', 'postgres-pods'): 'postgres',
@@ -97,7 +108,7 @@ OBJECTS = {
     ('ServiceAccount', 'factory-starter'): 'starter',
     ('Role', 'factory-starter'): 'starter',
     ('RoleBinding', 'factory-starter'): 'starter',
-    ('ConfigMap', 'factory-worker-job'): 'starter',
+    ('ConfigMap', 'factory-worker-job'): 'operator',
     ('ConfigMap', 'factory-conf'): 'factory',
     ('Ingress', 'factory-hooks'): 'linear',
     ('Ingress', 'factory-api'): 'api',
@@ -107,6 +118,7 @@ OBJECTS = {
 RABBITMQ_PASSWORD = ('factory-env', 'FACTORY_RABBITMQ_PASSWORD')
 POSTGRES_PASSWORD = ('factory-env', 'FACTORY_POSTGRES_PASSWORD')
 API_TOKEN = ('factory-env', 'FACTORY_API_TOKEN')
+OPERATOR_TOKEN = ('factory-env', 'FACTORY_OPERATOR_TOKEN')  # the sync call's (D40)
 # inputs R2, D3, worker D41: the bucket by key, the workers' keys and their role by key when the Secret holds them, and
 # nothing else of the workers' Secret
 API_S3 = {('factory-env-docker', 'FACTORY_S3_BUCKET')} | {
@@ -117,9 +129,10 @@ SECRETS = {
     'rabbitmq': {RABBITMQ_PASSWORD},
     'postgres': {POSTGRES_PASSWORD},
     'api': {RABBITMQ_PASSWORD, POSTGRES_PASSWORD, API_TOKEN, *API_S3},
-    'orchestrator': {RABBITMQ_PASSWORD, POSTGRES_PASSWORD, ('factory-env-docker-file', MOUNTED)},
+    'orchestrator': {RABBITMQ_PASSWORD, POSTGRES_PASSWORD, OPERATOR_TOKEN, ('factory-env-docker-file', MOUNTED)},
     'linear': {POSTGRES_PASSWORD, API_TOKEN, ('factory-env-linear', ALL)},
     'starter': {RABBITMQ_PASSWORD},
+    'operator': {OPERATOR_TOKEN},
     WORKER: {('factory-env-docker', ALL)},
 }
 
@@ -152,8 +165,24 @@ def helm_template(values: Path, chart: Path = CHART) -> list[dict[str, Any]]:
 
 @pytest.fixture(scope='module')
 def rendered() -> list[dict[str, Any]]:
-    """The chart rendered with the test values, once (A9, D35)."""
+    """The chart rendered with the test values, once (A9, D35); `orchestrator.jobDelivery` its default, `queue`."""
     return helm_template(CHART_VALUES)
+
+
+@pytest.fixture(scope='module')
+def rendered_operator(tmp_path_factory: pytest.TempPathFactory) -> list[dict[str, Any]]:
+    """The chart rendered with the test values and `orchestrator.jobDelivery: operator`, once (A10, D39)."""
+    values = yaml.safe_load(CHART_VALUES.read_text())
+    values['orchestrator']['jobDelivery'] = 'operator'
+    return helm_template(write_values(tmp_path_factory.mktemp('operator'), values))
+
+
+@pytest.fixture(params=['queue', 'operator'])
+def each_delivery(
+    request: pytest.FixtureRequest, rendered: list[dict[str, Any]], rendered_operator: list[dict[str, Any]]
+) -> tuple[str, list[dict[str, Any]]]:
+    """Each value of `orchestrator.jobDelivery` and the chart rendered with it (D39)."""
+    return request.param, rendered if request.param == 'queue' else rendered_operator
 
 
 def by_kind(rendered: list[dict[str, Any]], kind: str) -> dict[str, dict[str, Any]]:
@@ -232,18 +261,21 @@ def assert_resources(container: dict[str, Any]) -> None:
 # --- A1: R2 ---
 
 
-def test_no_pod_but_the_starters_mounts_a_token(rendered: list[dict[str, Any]]) -> None:
-    """k8s A1: R2, D8."""
+def test_no_pod_but_the_operators_the_orchestrators_and_the_starters_mounts_a_token(
+    each_delivery: tuple[str, list[dict[str, Any]]],
+) -> None:
+    """k8s A1: R2, D8; A10: D39, the starter's pod only with `queue`."""
+    delivery, rendered = each_delivery
     found = pods(rendered)
-    assert set(found) == {*WORKLOADS, WORKER}
+    assert set(found) == {*WORKLOADS, WORKER} - ({'starter'} if delivery == 'operator' else set())
     for name, pod in found.items():
         spec = pod['spec']
         assert spec['enableServiceLinks'] is False, name
         assert spec['securityContext'] == {'seccompProfile': {'type': 'RuntimeDefault'}}, name
         assert spec['terminationGracePeriodSeconds'] == 10, name
-        if name == 'starter':
-            assert spec['serviceAccountName'] == 'factory-starter'
-            assert spec['automountServiceAccountToken'] is True
+        if name in TOKENS:
+            assert spec['serviceAccountName'] == TOKENS[name], name
+            assert spec['automountServiceAccountToken'] is True, name
         else:
             assert spec['automountServiceAccountToken'] is False, name
             assert 'serviceAccountName' not in spec, name
@@ -269,7 +301,7 @@ def test_with_the_service_account_api_and_the_workers_run_as_it(
         write_values(tmp_path, yaml.safe_load(CHART_VALUES.read_text()) | {'serviceAccount': account})
     )
     accounts = by_kind(rendered, 'ServiceAccount')
-    assert set(accounts) == {'factory-starter', name}
+    assert set(accounts) == {*TOKENS.values(), name}
     metadata = {'name': name, 'namespace': 'factory', 'labels': {NAME: 'factory', PART_OF: 'factory'}}
     if annotations:
         metadata['annotations'] = account['annotations']
@@ -283,8 +315,8 @@ def test_with_the_service_account_api_and_the_workers_run_as_it(
     assert set(found) == {*WORKLOADS, WORKER}
     for pod_name, pod in found.items():
         spec = pod['spec']
-        assert spec['automountServiceAccountToken'] is (pod_name == 'starter'), pod_name
-        assert spec.get('serviceAccountName') == {'starter': 'factory-starter', 'api': name, WORKER: name}.get(pod_name)
+        assert spec['automountServiceAccountToken'] is (pod_name in TOKENS), pod_name
+        assert spec.get('serviceAccountName') == (TOKENS | {'api': name, WORKER: name}).get(pod_name)
         assert 'serviceAccount' not in spec, pod_name
         for volume in spec.get('volumes', []):
             for source in volume.get('projected', {}).get('sources', []):
@@ -321,7 +353,8 @@ def test_pods_claims_and_selectors_carry_only_their_workloads_name(rendered: lis
 
 @pytest.mark.parametrize('name', WORKLOADS)
 def test_each_workload_as_r3_says(rendered: list[dict[str, Any]], name: str) -> None:
-    """k8s A2: R3, read from the rendered objects alone; D13, D18, D23, D24, D28, D29; R6."""
+    """k8s A2: R3, read from the rendered objects alone; D13, D18, D23, D24, D28, D29; R6; A10: R3's `operator` and the
+    Service `orchestrator` (operator R3, D13; orchestrator R43)."""
     workload = workloads(rendered)[name]
     pod = workload['spec']['template']
     spec = pod['spec']
@@ -332,8 +365,8 @@ def test_each_workload_as_r3_says(rendered: list[dict[str, Any]], name: str) -> 
     assert workload['kind'] == KINDS[name]
     assert workload['spec']['replicas'] == 1
 
-    # the entrypoint: the module of the workload's name, `tini --` first on the long-running ones (D18); RabbitMQ and
-    # Postgres run their image's own command
+    # the entrypoint: the module of the workload's name, `tini --` first on the long-running ones (D18); RabbitMQ,
+    # Postgres and the operator run their image's own command
     if name in RUNTIME:
         module = ['python3', '-m', f'shibui_runtime.factory.{name}']
         assert container['command'] == (TINI if name in SINGLETONS else []) + module
@@ -342,7 +375,8 @@ def test_each_workload_as_r3_says(rendered: list[dict[str, Any]], name: str) -> 
     assert 'args' not in container
 
     # readiness: a port of the workload's own Service for api and linear (D24), the ready file for the orchestrator and
-    # the starter (D29), the image's check for RabbitMQ and Postgres; no liveness or startup probe
+    # the starter (D29), `GET /ready` on 8080 for the operator (operator R3), the image's check for RabbitMQ and
+    # Postgres; no liveness or startup probe
     assert 'livenessProbe' not in container
     assert 'startupProbe' not in container
     probe = container['readinessProbe']
@@ -352,10 +386,13 @@ def test_each_workload_as_r3_says(rendered: list[dict[str, Any]], name: str) -> 
     elif name in READY_ON_FILE:
         assert str(READY_ON_FILE[name]) == '/tmp/ready'  # the file the process writes (orchestrator R42, starter R19)
         assert probe == {'exec': {'command': ['test', '-f', '/tmp/ready']}}
+    elif name == 'operator':
+        assert probe == {'httpGet': {'path': '/ready', 'port': 8080}}  # k8s's default timing
     else:
         assert probe['exec']['command']
 
-    # the claims, on the test values' node (D13), the orchestrator's .env.docker, the starter's template (R4); the
+    # the claims, on the test values' node (D13), the orchestrator's .env.docker, the operator's and the starter's
+    # template (R4); the
     # mounts under the conf directory are D34's files and the playbooks of `workspace.playbooks` (D35), which
     # test_the_workspaces_files_are_mounted_at_their_paths checks; every volume mounted
     every = container.get('volumeMounts', [])
@@ -382,7 +419,7 @@ def test_each_workload_as_r3_says(rendered: list[dict[str, Any]], name: str) -> 
             'readOnly': True,
         }
         assert volumes[mount['name']] == {'name': mount['name'], 'secret': {'secretName': 'factory-env-docker-file'}}
-    if name == 'starter':
+    if name in ('operator', 'starter'):
         [mount] = mounts.values()
         assert mount['readOnly'] is True
         assert volumes == {mount['name']: {'name': mount['name'], 'configMap': {'name': 'factory-worker-job'}}}
@@ -407,11 +444,21 @@ def test_each_workload_as_r3_says(rendered: list[dict[str, Any]], name: str) -> 
         assert workload['spec']['serviceName'] == f'{name}-pods'
         assert workload['spec'].get('podManagementPolicy') == ('Parallel' if name in SINGLETONS else None)
     else:
-        assert workload['spec']['strategy'] == {
-            'type': 'RollingUpdate',
-            'rollingUpdate': {'maxSurge': 1, 'maxUnavailable': 0},
-        }
+        if name == 'api':
+            assert workload['spec']['strategy'] == {
+                'type': 'RollingUpdate',
+                'rollingUpdate': {'maxSurge': 1, 'maxUnavailable': 0},
+            }
+        else:  # Kubernetes' default: a rollout's second operator is a standby (operator D13)
+            assert 'strategy' not in workload['spec']
         assert f'{name}-pods' not in services
+
+    # the sync call's port, the orchestrator's one, behind its Service (orchestrator R43); the operator has none
+    if name == 'orchestrator':
+        assert container['ports'] == [{'containerPort': SYNC_PORT}]
+        assert services[name]['spec']['ports'] == [{'port': SYNC_PORT, 'targetPort': SYNC_PORT}]
+    if name == 'operator':
+        assert 'ports' not in container
 
     # RabbitMQ's node is rabbit@rabbitmq-0, the pod's name (R3); nothing published on a node (R8)
     assert 'hostname' not in spec
@@ -439,14 +486,47 @@ def test_the_variables_a_requirement_names(rendered: list[dict[str, Any]]) -> No
     assert set(env['orchestrator']) == {  # orchestrator R23, R10's table: these and no other
         'FACTORY_RABBITMQ_PASSWORD',
         'FACTORY_POSTGRES_PASSWORD',
+        'FACTORY_OPERATOR_TOKEN',
         'DATABASE_URL',
         'AMQP_URL',
+        'RABBITMQ_MANAGEMENT_URL',
+        'FACTORY_WORKER_AMQP_URL',
         'FACTORY_ENV_FILE',
+        'FACTORY_JOB_DELIVERY',
         'FACTORY_LINEAR_KEYS',
     }
+    # orchestrator R23, R45: the management API's URL and the workers' as the starter has them
+    assert env['orchestrator']['RABBITMQ_MANAGEMENT_URL'] == env['starter']['RABBITMQ_MANAGEMENT_URL']
+    assert env['orchestrator']['FACTORY_WORKER_AMQP_URL'] == env[WORKER]['AMQP_URL']
+    assert env['orchestrator']['FACTORY_JOB_DELIVERY'] == 'queue'  # D39: the default
     assert 'AMQP_URL' not in env['linear']
     assert not any('amqp' in value for value in env['linear'].values())  # it never connects to the broker
     assert env['api']['AWS_REGION'] == 'eu-central-1'  # inputs R2
+
+
+def test_the_operators_environment(each_delivery: tuple[str, list[dict[str, Any]]]) -> None:
+    """k8s A10: operator R1's variables and no other, R20's absences, D12's image for the workers; k8s D12: the sync
+    call at the Service orchestrator's port (the token's Secret: test_each_pod_gets_r10s_secrets_and_no_other)."""
+    _, rendered = each_delivery
+    container = only_container(workloads(rendered)['operator']['spec']['template'])
+    assert 'envFrom' not in container
+    env = k8s_env(container)
+    assert set(env) == {
+        'FACTORY_OPERATOR_TOKEN',
+        'FACTORY_WORKER_IMAGE',
+        'FACTORY_K8S_JOB_TEMPLATE',
+        'FACTORY_ORCHESTRATOR_URL',
+        'FACTORY_OPERATOR_MAX_RUNNING',
+    }
+    assert env['FACTORY_WORKER_IMAGE'] == DEPLOYED  # operator D12: the workers run the runtime image
+    assert env['FACTORY_ORCHESTRATOR_URL'] == f'http://orchestrator:{SYNC_PORT}'
+    assert env['FACTORY_OPERATOR_MAX_RUNNING'] == '4'  # D35's default
+    assert 'FACTORY_OPERATOR_DEADLINE_S' not in env  # the operator's default
+    for variable in ('AMQP_URL', 'DATABASE_URL', 'FACTORY_S3_BUCKET'):  # operator R20
+        assert variable not in env, variable
+    assert not [variable for variable in env if variable.startswith('AWS_')]
+    [port] = by_kind(rendered, 'Service')['orchestrator']['spec']['ports']
+    assert port['port'] == SYNC_PORT
 
 
 def test_every_reference_names_a_variable_above_it(rendered: list[dict[str, Any]]) -> None:
@@ -468,17 +548,18 @@ def test_every_reference_names_a_variable_above_it(rendered: list[dict[str, Any]
 
 
 def test_the_worker_job_template(rendered: list[dict[str, Any]], tmp_path: Path) -> None:
-    """k8s A3: R4; worker R24, R25, D25, D40; starter R12's check of the template."""
+    """k8s A3: R4; worker R24, R25, D25, D40; operator R5's terminated message; starter R12's check of the
+    template."""
     configmap = by_kind(rendered, 'ConfigMap')['factory-worker-job']
     assert list(configmap['data']) == ['worker-job.yaml']
     text = template_text(rendered)
     job = yaml.safe_load(text)
     assert (job['apiVersion'], job['kind']) == ('batch/v1', 'Job')
-    assert job['metadata'] == {'labels': {NAME: WORKER, PART_OF: 'factory'}}  # the starter names it (starter R14)
+    assert job['metadata'] == {'labels': {NAME: WORKER, PART_OF: 'factory'}}  # the operator names it (operator R9)
     assert job['spec']['template']['metadata'] == {'labels': {NAME: WORKER, PART_OF: 'factory'}}
     assert job['spec']['backoffLimit'] == 0
-    assert job['spec']['ttlSecondsAfterFinished'] == 3600  # k8s deletes a finished Job after an hour (starter D5)
-    assert 'activeDeadlineSeconds' not in job['spec']  # the starter's (starter R14, D8)
+    assert job['spec']['ttlSecondsAfterFinished'] == 3600  # k8s deletes a finished Job after an hour (operator D8)
+    assert 'activeDeadlineSeconds' not in job['spec']  # the operator's (operator R9, D9)
     spec = job['spec']['template']['spec']
     assert spec['restartPolicy'] == 'Never'
     assert spec['topologySpreadConstraints'] == [
@@ -491,10 +572,12 @@ def test_the_worker_job_template(rendered: list[dict[str, Any]], tmp_path: Path)
     ]
     container = only_container(job['spec']['template'])
     assert container['name'] == WORKER
-    assert 'image' not in container  # the starter's own (starter R13, D10)
+    assert 'image' not in container  # the operator's setting (operator R9, D12)
     assert container['command'] == [*TINI, 'python3', '-m', 'shibui_runtime.factory.worker']
+    assert container['terminationMessagePolicy'] == 'FallbackToLogsOnError'
     assert container['envFrom'] == [{'secretRef': {'name': 'factory-env-docker'}}]
     assert list(k8s_env(container).items()) == list(WORKER_ENV.items())
+    assert 'FACTORY_POOL' not in text  # k8s R4: the worker's own default pool holds without a job file (worker D42)
     for name, pod in pods(rendered).items():
         if name != WORKER:
             assert not set(GIT_IDENTITY) & set(k8s_env(only_container(pod))), name
@@ -569,16 +652,20 @@ def test_the_image_has_tini_and_kubectl_from_v1_36() -> None:
 
 
 def test_every_runtime_container_runs_the_deployed_tag(rendered: list[dict[str, Any]]) -> None:
-    """k8s A4: R5, D9, D10; A9: D35: the four runtime workloads and the worker on the runtime image, RabbitMQ and
-    Postgres on theirs; the test values' tag `unset` nowhere but as the four runtime workloads' image."""
-    assert yaml.safe_dump_all(rendered).count(DEPLOYED) == len(RUNTIME)
+    """k8s A4: R5, D9; A9: D35: the four runtime workloads and the worker on the runtime image, RabbitMQ and Postgres
+    on theirs; the runtime image nowhere but as the four runtime workloads' image and the operator's workers' image
+    (operator D12); A10: the operator on its own image, by default the published one at the runtime image's tag."""
+    assert yaml.safe_dump_all(rendered).count(DEPLOYED) == len(RUNTIME) + 1
     found = pods(rendered)
-    assert set(found) == {*RUNTIME, *IMAGES, WORKER}
+    assert set(found) == {*RUNTIME, *IMAGES, 'operator', WORKER}
     for name, pod in found.items():
         container = only_container(pod)
         if name in IMAGES:
             assert container['image'] == IMAGES[name], name
             assert 'imagePullPolicy' not in container, name
+        elif name == 'operator':
+            assert container['image'] == f'{PUBLISHED_OPERATOR_IMAGE}:unset'
+            assert container['imagePullPolicy'] == 'IfNotPresent'
         else:
             assert container.get('image') == (None if name == WORKER else DEPLOYED), name
             assert container['imagePullPolicy'] == 'IfNotPresent', name
@@ -586,16 +673,27 @@ def test_every_runtime_container_runs_the_deployed_tag(rendered: list[dict[str, 
 
 def test_a_published_chart_runs_its_own_image(tmp_path: Path) -> None:
     """k8s A4: R5, D37; A9: D35: the chart packaged as the workflow publishes it, with an appVersion, and rendered
-    without image values runs the published image at that tag; a tag of digits alone stays a string."""
+    without image values runs the published image at that tag, and the operator the published operator image at that
+    tag (A10); a tag of digits alone stays a string."""
     done = helm('package', str(CHART), '--app-version', '01234567', '-d', str(tmp_path))
     assert done.returncode == 0, done.stderr
     [packaged] = tmp_path.glob('*.tgz')
     rendered = helm_template(write_values(tmp_path, without('image') | LINEAR_ON), chart=packaged)
     published = 'ghcr.io/christianrichter/shibui-runtime:01234567'
-    assert yaml.safe_dump_all(rendered).count(published) == len(RUNTIME)
+    assert yaml.safe_dump_all(rendered).count(published) == len(RUNTIME) + 1  # and the operator's workers' image
     found = pods(rendered)
     for name in RUNTIME:
         assert only_container(found[name])['image'] == published, name
+    assert only_container(found['operator'])['image'] == f'{PUBLISHED_OPERATOR_IMAGE}:01234567'
+
+
+def test_the_operators_image_is_its_values(tmp_path: Path) -> None:
+    """k8s A10: R5, D35: `operator.image.repository` and `operator.image.tag`, each set, over the defaults."""
+    image = {'repository': 'registry.example.com/example-org/operator', 'tag': '0123abcd'}
+    rendered = helm_template(write_values(tmp_path, MINIMAL | {'operator': {'image': image}}))
+    container = only_container(workloads(rendered)['operator']['spec']['template'])
+    assert container['image'] == 'registry.example.com/example-org/operator:0123abcd'
+    assert k8s_env(container)['FACTORY_WORKER_IMAGE'] == DEPLOYED  # the runtime image's tag, not the operator's
 
 
 WORKFLOW = ROOT / '.github' / 'workflows' / 'ci.yml'
@@ -994,9 +1092,10 @@ def test_the_two_ingresses_and_nothing_published(rendered: list[dict[str, Any]])
 # --- A6: R9, R10 ---
 
 
-def test_each_pod_gets_r10s_secrets_and_no_other(rendered: list[dict[str, Any]]) -> None:
-    """k8s A6: R10, and no Secret in the chart (R9, D35); docker/.env, the admin password's file, stays out of the
-    image (contracts R5a)."""
+def test_each_pod_gets_r10s_secrets_and_no_other(each_delivery: tuple[str, list[dict[str, Any]]]) -> None:
+    """k8s A6: R10, the sync call's token by key and not optional (D40), with either delivery (D39), and no Secret in
+    the chart (R9, D35); docker/.env, the admin password's file, stays out of the image (contracts R5a)."""
+    _, rendered = each_delivery
     for name, pod in pods(rendered).items():
         assert secret_refs(pod['spec']) == SECRETS[name], name
     for path in CHART.rglob('*'):
@@ -1080,10 +1179,11 @@ def claims(name: str) -> list[dict[str, Any]]:
 def test_the_chart_keeps_the_running_objects_selectors_and_claims(rendered: list[dict[str, Any]]) -> None:
     """k8s A9: D35's takeover: the chart's objects, and each workload's selector, serviceName and claim templates,
     which Kubernetes doesn't let change, as a deployment's running objects have them, written out; R2: the starter's
-    Role and RoleBinding."""
+    Role and RoleBinding; A10: the operator's and the orchestrator's (R2; orchestrator D39)."""
     assert {(item['kind'], item['metadata']['name']) for item in rendered} == set(OBJECTS)
     immutable = {
         'api': {'selector': {'matchLabels': {NAME: 'api'}}},
+        'operator': {'selector': {'matchLabels': {NAME: 'operator'}}},
         'linear': {'selector': {'matchLabels': {NAME: 'linear'}}, 'serviceName': 'linear-pods'},
         'orchestrator': {'selector': {'matchLabels': {NAME: 'orchestrator'}}, 'serviceName': 'orchestrator-pods'},
         'starter': {'selector': {'matchLabels': {NAME: 'starter'}}, 'serviceName': 'starter-pods'},
@@ -1104,18 +1204,39 @@ def test_the_chart_keeps_the_running_objects_selectors_and_claims(rendered: list
         for name, workload in workloads(rendered).items()
     }
     assert found == immutable
-    assert by_kind(rendered, 'Role')['factory-starter']['rules'] == [
-        {'apiGroups': ['batch'], 'resources': ['jobs'], 'verbs': ['create', 'get', 'list', 'delete']},
-        {'apiGroups': [''], 'resources': ['pods', 'pods/log'], 'verbs': ['get', 'list']},
-    ]
-    binding = by_kind(rendered, 'RoleBinding')['factory-starter']
-    assert binding['roleRef'] == {'apiGroup': 'rbac.authorization.k8s.io', 'kind': 'Role', 'name': 'factory-starter'}
-    assert binding['subjects'] == [{'kind': 'ServiceAccount', 'name': 'factory-starter', 'namespace': 'factory'}]
+    roles = {
+        'factory-starter': [
+            {'apiGroups': ['batch'], 'resources': ['jobs'], 'verbs': ['create', 'get', 'list', 'delete']},
+            {'apiGroups': [''], 'resources': ['pods', 'pods/log'], 'verbs': ['get', 'list']},
+        ],
+        'factory-operator': [
+            {
+                'apiGroups': ['shibui-runtime.crichter.io'],
+                'resources': ['factoryjobs', 'factoryjobs/status'],
+                'verbs': ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete'],
+            },
+            {'apiGroups': ['batch'], 'resources': ['jobs'], 'verbs': ['get', 'list', 'watch', 'create', 'delete']},
+            {'apiGroups': [''], 'resources': ['configmaps'], 'verbs': ['get', 'list', 'watch', 'create', 'delete']},
+            {'apiGroups': [''], 'resources': ['pods'], 'verbs': ['get', 'list', 'watch']},
+            {'apiGroups': ['coordination.k8s.io'], 'resources': ['leases'], 'verbs': ['get', 'create', 'update']},
+            {'apiGroups': ['', 'events.k8s.io'], 'resources': ['events'], 'verbs': ['create', 'patch']},
+        ],
+        'factory-orchestrator': [
+            {'apiGroups': ['shibui-runtime.crichter.io'], 'resources': ['factoryjobs'], 'verbs': ['create']},
+        ],
+    }
+    assert {name: role['rules'] for name, role in by_kind(rendered, 'Role').items()} == roles
+    for name in roles:
+        binding = by_kind(rendered, 'RoleBinding')[name]
+        assert binding['roleRef'] == {'apiGroup': 'rbac.authorization.k8s.io', 'kind': 'Role', 'name': name}
+        assert binding['subjects'] == [{'kind': 'ServiceAccount', 'name': name, 'namespace': 'factory'}]
 
 
-def test_the_checksum_annotations(rendered: list[dict[str, Any]]) -> None:
+def test_the_checksum_annotations(each_delivery: tuple[str, list[dict[str, Any]]]) -> None:
     """k8s A9: D35: api, orchestrator and linear carry the checksum of the rendered repos.toml, api and orchestrator
-    the playbooks' checksum, the starter the checksum of the rendered workers' template; no other pod an annotation."""
+    the playbooks' checksum, the operator and, with `queue`, the starter the checksum of the rendered workers' template
+    (D39); no other pod an annotation."""
+    _, rendered = each_delivery
     configmaps = by_kind(rendered, 'ConfigMap')
 
     def sha256(text: str) -> str:
@@ -1127,6 +1248,7 @@ def test_the_checksum_annotations(rendered: list[dict[str, Any]]) -> None:
         'api': workspace | playbooks,
         'orchestrator': workspace | playbooks,
         'linear': workspace,
+        'operator': {'checksum/worker-job.yaml': sha256(template_text(rendered))},
         'starter': {'checksum/worker-job.yaml': sha256(template_text(rendered))},
     }
     for name, workload in workloads(rendered).items():
@@ -1197,6 +1319,35 @@ def test_without_linear_the_chart_renders_no_adapter(rendered: list[dict[str, An
     assert set(found) == set(on) - ADAPTER
     for key, item in found.items():
         assert item == on[key], key
+
+
+# The starter's objects, which the chart renders only while `orchestrator.jobDelivery` is `queue` (D39)
+STARTER = {
+    ('StatefulSet', 'starter'),
+    ('Service', 'starter-pods'),
+    ('ServiceAccount', 'factory-starter'),
+    ('Role', 'factory-starter'),
+    ('RoleBinding', 'factory-starter'),
+}
+
+
+def test_with_operator_the_chart_renders_no_starter(
+    rendered: list[dict[str, Any]], rendered_operator: list[dict[str, Any]]
+) -> None:
+    """k8s A9, A10: D39: the test values with `orchestrator.jobDelivery: operator` render no object labelled
+    `starter`, and every other object as with `queue`, but the orchestrator's FACTORY_JOB_DELIVERY (orchestrator D40)."""
+    queue = {(item['kind'], item['metadata']['name']): item for item in rendered}
+    found = {(item['kind'], item['metadata']['name']): item for item in rendered_operator}
+    assert {key for key, item in queue.items() if item['metadata']['labels'][NAME] == 'starter'} == STARTER
+    assert not [key for key, item in found.items() if item['metadata']['labels'][NAME] == 'starter']
+    assert set(found) == set(queue) - STARTER
+    orchestrator = found[('StatefulSet', 'orchestrator')] = copy.deepcopy(found[('StatefulSet', 'orchestrator')])
+    env = only_container(orchestrator['spec']['template'])['env']
+    [delivery] = [item for item in env if item['name'] == 'FACTORY_JOB_DELIVERY']
+    assert delivery == {'name': 'FACTORY_JOB_DELIVERY', 'value': 'operator'}
+    delivery['value'] = 'queue'  # in the copy: the rest as with `queue`
+    for key, item in found.items():
+        assert item == queue[key], key
 
 
 def test_the_hooks_ingress_without_linear_fails_the_render(tmp_path: Path) -> None:

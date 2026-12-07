@@ -16,8 +16,9 @@
 #   uv run srt conf check --values examples/values.yaml examples/
 
 # The factory's image: its repository without the tag, and the tag, quoted (a tag of digits alone would be a number).
-# Every container of the factory and every worker runs it. The published chart runs its own image without `image`; a
-# chart rendered from a clone needs both values.
+# Every container of the factory and every worker runs it, but the operator's, which runs the operator's image at the
+# same tag (`operator.image`). The published chart runs its own image without `image`; a chart rendered from a clone
+# needs both values.
 image:
   repository: registry.example.com/example-org/runtime
   tag: '0123abcd'
