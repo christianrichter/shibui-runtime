@@ -3184,6 +3184,45 @@ async def test_the_round_logs_the_jobs_it_left(operator_world: World, caplog: py
     assert w.cluster.creates == [fj(first), fj(second)]
 
 
+async def test_a_units_own_failing_create_ends_nothing_for_its_other_jobs(operator_world: World) -> None:
+    """Orchestrator R21, D41, R20: a sweep that retries two lost jobs (R29) creates the second after the first fails;
+    its round then ends at the first again."""
+    w = operator_world
+    first, second = [(await w.submit('test-flow'))[1] for _ in range(2)]
+    for job in (first, second):
+        await w.result(w.started(job))
+    w.clock.advance(LEASE.total_seconds() + 1)
+    w.cluster.fail.add(first.id)
+    w.cluster.creates.clear()
+    w.log.clear()
+    await w.orch.tick()
+    assert w.log.count('factoryjob not created') == 2  # in the unit's creates, then in the round
+    assert w.cluster.creates == [fj(second, 2)]
+    rows = [await w.job(j.id) for j in (first, second)]
+    assert [(r.attempt, r.published_at is not None) for r in rows] == [(2, False), (2, True)]
+
+
+async def test_a_stale_spec_after_the_failing_create_waits_for_the_next_sweep(operator_world: World) -> None:
+    """Orchestrator R21, D41, R21a: it fails when a later round reaches it."""
+    w = operator_world
+    w.cluster.down = True
+    _failing_task, failing = await w.submit()
+    stale_task, stale = await w.submit()
+    await stored_by_an_older_image(w, stale)
+    w.cluster.down = False
+    w.cluster.fail.add(failing.id)
+    await w.orch.tick()
+    row = await w.job(stale.id)
+    assert (row.state, row.failure_reason) == ('queued', None)
+    task = await w.task(stale_task)
+    assert (task.state, task.question) == ('running', None)
+    w.cluster.fail.clear()
+    await w.orch.tick()
+    assert w.cluster.creates == [fj(failing)]
+    row = await w.job(stale.id)
+    assert (row.state, row.failure_reason, row.failure_detail) == ('failed', 'invalid_spec', STALE)
+
+
 # --- M7: a FactoryJob's end (R1, R19, R19a, R30, R43, R44, D36, D37; A17) ---
 
 
