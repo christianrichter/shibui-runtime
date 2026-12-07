@@ -240,8 +240,13 @@ M7's decisions:
     ([worker](worker.md) D42);
   - the workers' account keeps its read permission on the jobs queues ([contracts](contracts.md) R5a as before M7),
     whether the starter or the orchestrator makes it, so that the two agree;
-  - the chart renders the starter beside the operator ([k8s](k8s.md) D39);
+  - the chart renders the operator, and the starter only with `queue` ([k8s](k8s.md) D39);
   - the API counts the queued jobs from Postgres ([api](api.md) R14).
+
+  A deployment switches to `operator` only when `factory.jobs.default` is empty: a job published there before the
+  switch would wait for good, since the starter is gone after it. Switching back needs no wait: the operator stays and
+  runs the `FactoryJob`s already created. M7's cleanup merges once every deployment has switched, and the empty queue is
+  then deleted by hand ([RUNTIME.md](../RUNTIME.md)) (Christian, Dec 7 2026, after the spec check's first round).
 
   Why: the orchestrator and the API merge before the switch on a deployment, which keeps the starter as its fallback.
   M7's cleanup removes the setting, the queue's path, the starter and [starter.md](starter.md), and makes this
@@ -378,7 +383,8 @@ M7's decisions:
 - **R19a** When the broker connection is lost, or a unit hits a database failure (D9), the sweep stops, and it stays off
   until a unit that gave every `running` job, and every `queued` job with a lease (R44), a fresh lease, as at start,
   has committed. That unit is the orchestrator's own, tried every `FACTORY_SWEEP_S` seconds while the broker is up; or
-  a message's unit, which then gives the fresh lease first (D8). So the sweep comes back without waiting for a message, and never without a fresh lease.
+  a message's unit, which then gives the fresh lease first (D8). So the sweep comes back without waiting for a message,
+  and never without a fresh lease.
 - **R19b** Removed (Nov 16 2026): the factory no longer tracks a second run's end (R13).
 
 ### Creating the `FactoryJob`s

@@ -300,11 +300,14 @@ Christian's, Dec 5 2026:
 
 Christian's, Dec 7 2026, with M7's spec:
 
-- **D39** Until M7's cleanup ([orchestrator](orchestrator.md) D40) the chart renders the starter as before M7 (its
-  StatefulSet, ServiceAccount, Role and RoleBinding, and its value `starter.maxContainers`) beside the operator, and
-  the value `orchestrator.jobDelivery` (`queue` by default) sets the orchestrator's `FACTORY_JOB_DELIVERY`. The
-  cleanup removes the starter's objects and the value. Why: a deployment switches by hand, with the starter as its
-  fallback.
+- **D39** Until M7's cleanup ([orchestrator](orchestrator.md) D40) the value `orchestrator.jobDelivery` (`queue` by
+  default) sets the orchestrator's `FACTORY_JOB_DELIVERY`, and the chart renders the starter as before M7 (its
+  StatefulSet, ServiceAccount, Role and RoleBinding, and its value `starter.maxContainers`) only while that value is
+  `queue`; the operator it renders with either (Christian, Dec 7 2026, after the spec check's first round). Why: the
+  starter lists, counts and stops every Job labelled `app.kubernetes.io/name: factory-worker` ([starter](starter.md)
+  R15, R7, R17), the operator's included, so after the switch it must be gone; a deployment switches by hand, and back
+  by setting the value again. While both run, only `FactoryJob`s made by hand have Jobs of the operator's, which the
+  starter may count and stop: accepted. The cleanup removes the starter's objects and the value.
 - **D40** The operator's objects (Christian, Dec 6 and 7 2026; [operator](operator.md) D13, D15,
   [orchestrator](orchestrator.md) D36, D39):
   - the definition of `FactoryJob` in the chart's `crds/`, which Helm installs with a release's first install and
