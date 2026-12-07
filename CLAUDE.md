@@ -14,7 +14,7 @@ delegated to the factory into a task.
 - [docs/specs/](docs/specs/README.md): what each part does, one spec per component; the README holds the rules and each
   spec's status.
 - [docs/RUNTIME.md](docs/RUNTIME.md): the image, the env files, the Linear adapter's setup, adding a target repo, the
-  MCP catalog, the Secrets, CI and the published image and chart.
+  MCP catalog, the Secrets, applying the definition of `FactoryJob`, CI and the published image and chart.
 
 ## Working conventions
 
@@ -23,6 +23,10 @@ delegated to the factory into a task.
 - **Run `make check` before pushing:** a branch's pull request runs it as CI's `test` job (`.github/workflows/ci.yml`);
   a push alone doesn't. Check the branch's checks are green before asking for a merge (`gh pr checks <branch>`, or
   `gh run list --branch <branch>`); merge only on green checks.
+- **A change under `operator/` runs `make operator-check` before pushing:** CI's `operator` job runs it (operator D16,
+  D19), with the JDK 25 on `PATH` (the image's, worker D44). A change to the `FactoryJob` resource's classes runs
+  `make operator-crd` and commits the definition it writes into `charts/factory/crds/`; `make operator-check` fails
+  while it is stale (operator R22).
 - **The suite stays offline:** no RabbitMQ, S3 or network; the tests use the fakes in `tests/factory_fakes.py` (a stub
   `claude`, a broker, S3, git). The Postgres side runs against CI's service, or a database given by hand
   (`.claude/rules/tests.md`), through `tests/factory_pg.py`.
@@ -56,7 +60,11 @@ examples/                    values.yaml, an example values file for the chart w
                              image doesn't copy them
 docker/                      claude.json (the onboarding state), settings.json (worker D16), workspace.md (the
                              factory's, above every job's repo, R31)
-charts/factory/              The factory's Helm chart, what a deployment installs (docs/specs/k8s.md D35)
+operator/                    The operator (Java 25, Gradle, JOSDK on fabric8; docs/specs/operator.md): the FactoryJob
+                             resource's classes, the sync call's classes generated from docs/specs/schemas/, the
+                             versions in gradle/libs.versions.toml, the locks and gradle/verification-metadata.xml
+charts/factory/              The factory's Helm chart, what a deployment installs (docs/specs/k8s.md D35); crds/, the
+                             definition of FactoryJob, generated from the operator's classes (`make operator-crd`)
 docs/                        DESIGN.md, OVERVIEW.md, specs/, RUNTIME.md ("Project Overview"); index.md, the docs
                              site's landing page
 zensical.toml, website/      The docs site (Zensical), at https://shibui-runtime.crichter.io/: its config, and in
@@ -86,6 +94,9 @@ make format-check           # ruff format --check src tests
 make lock-check             # uv.lock up to date with pyproject.toml
 make check                  # what the CI test job runs: lock-check init lint format-check typecheck test
 make schemas                # docs/specs/schemas/ from factory/contracts.py (a test fails when they are stale)
+make operator-check         # the CI operator job: ./gradlew check in operator/ (tests, static checks, the CRD)
+make operator-format        # the operator's Java formatted (Spotless, palantir-java-format)
+make operator-crd           # charts/factory/crds/ from the operator's classes (make operator-check fails when stale)
 uv run srt conf check --values examples/values.yaml examples/  # a workspace checked as the factory reads it (R2)
 make build                  # the factory's image: shibui-runtime + christianrichter/shibui-runtime:<commit> (Docker)
 make docs                   # the docs site into site/ (zensical.toml; the docs group, not in make init; docs.yml)
@@ -138,3 +149,6 @@ every job of the factory in `docker/workspace.md`; one for every job of one depl
 ## Code Style
 
 Single quotes, 120 char lines, ruff lint+format (force-single-line imports), mypy with `disallow_untyped_defs`.
+
+The operator's Java: palantir-java-format at 120 columns (Spotless, `make operator-format`), javac's `-Xlint:all
+-Werror` and Error Prone with its default checks (operator D19).

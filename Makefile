@@ -44,6 +44,24 @@ lock-check:
 schemas:
 	uv run python -m shibui_runtime.factory.schemas docs/specs/schemas
 
+# the operator's checks (docs/specs/operator.md R21, R22, D19): `./gradlew check` in operator/, its tests, Spotless,
+# javac's lint and Error Prone, and the check of the committed definition; CI's job `operator`, not part of `check`
+# (operator D16)
+.PHONY: operator-check
+operator-check:
+	cd operator && ./gradlew check
+
+# formats the operator's Java with Spotless (palantir-java-format), which `operator-check` checks
+.PHONY: operator-format
+operator-format:
+	cd operator && ./gradlew spotlessApply
+
+# the definition of FactoryJob (charts/factory/crds/factoryjobs.shibui-runtime.crichter.io-v1.yml), generated from the
+# operator's Java classes; `make operator-check` fails when it is stale (operator R22)
+.PHONY: operator-crd
+operator-crd:
+	cd operator && ./gradlew writeCrd
+
 # the docs site (zensical.toml) into site/, and its preview on localhost:8000; the docs group isn't in `make init`, and
 # the docs workflow (.github/workflows/docs.yml, docs/specs/k8s.md D38) builds the site on master
 .PHONY: docs

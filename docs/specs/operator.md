@@ -117,6 +117,14 @@ source on Dec 7 2026; the facts D5, D11, D15, D16 and R5's `message` and start r
   suite runs offline; a kind cluster in CI is more than M7 needs.
 - **D18** A `FactoryJob` is deleted a day after its end was reported, with what it owns (proposed with the design;
   Christian, Dec 7 2026). The record stays in Postgres; `kubectl get fj` shows the last day's jobs.
+- **D19** `./gradlew check` runs the operator's static checks beside its tests, each tool at a fixed version: Spotless
+  with palantir-java-format at 120 columns, javac's `-Xlint:all -Werror`, Error Prone with its default checks, a JaCoCo
+  report without a threshold, Gradle's dependency locking and its dependency verification by SHA-256
+  (`operator/gradle/verification-metadata.xml`); the sync call's generated classes (R22) are left out of Spotless,
+  Error Prone and `-Werror`. The root `Makefile` runs the operator's commands: `make operator-check` (`./gradlew
+  check`), `make operator-format` (`./gradlew spotlessApply`) and `make operator-crd` (R22), none of them in
+  `make check` or `make init` (Christian, Dec 7 2026). Why: the Java gets the same gates as the Python, and the root
+  Makefile stays the one place commands run from.
 
 ## Requirements
 
@@ -140,7 +148,8 @@ source on Dec 7 2026; the facts D5, D11, D15, D16 and R5's `message` and start r
 
 - **R4** A `FactoryJob` (D4) has the `status` subresource and the printer columns Task, Job, Attempt, Repo, Phase and
   Age. Its name is `<job id>-a<attempt>`. Its spec, every field required:
-  - `job`: the job spec, an object kept whole (D5);
+  - `job`: the job spec, an object kept whole (D5), which the definition keeps under
+    `x-kubernetes-preserve-unknown-fields`;
   - `taskId`, `jobId`, `attempt`, `repo` and `pool`: the job's `task_id`, `job_id`, `attempt`, `repo` and `pool`.
 - **R5** Its status, which only the operator writes: `phase`; `jobName` and `podName`, its current Job and pod;
   `startedAt` and `finishedAt`, when its worker container started and when the `FactoryJob` ended; `exitCode` and
@@ -262,13 +271,15 @@ source on Dec 7 2026; the facts D5, D11, D15, D16 and R5's `message` and start r
 
 - **R21** `operator/` is a Gradle project with the Gradle wrapper, whose distribution is pinned by its SHA-256
   (`distributionSha256Sum`), on Java 25 (D16), and JOSDK and fabric8 at fixed versions. `./gradlew check` runs its
-  tests (D17) and R22's check. Its image, built from `operator/Dockerfile`, is
-  `ghcr.io/christianrichter/shibui-runtime-operator:<commit hash>`, built and pushed by CI as the runtime image is
-  ([k8s](k8s.md) R5, D37).
+  tests (D17), its static checks (D19: Spotless, javac's lint, Error Prone) and R22's check; `make operator-check`
+  runs it, `make operator-format` formats the Java and `make operator-crd` writes the definition (R22). Its image,
+  built from `operator/Dockerfile`, is `ghcr.io/christianrichter/shibui-runtime-operator:<commit hash>`, built and
+  pushed by CI as the runtime image is ([k8s](k8s.md) R5, D37).
 - **R22** fabric8's CRD generator writes the definition of `FactoryJob` from its Java classes to
-  `charts/factory/crds/` (D15), and the file is committed; `./gradlew check` fails when the generated file differs from
-  the committed one. The classes of the sync call's shapes are generated from their JSON Schemas in
-  [schemas/](schemas/) ([contracts](contracts.md) R19), so those shapes keep one home.
+  `charts/factory/crds/` (D15) when `make operator-crd` runs, and the file is committed; `./gradlew check` fails,
+  naming `make operator-crd`, when the generated file differs from the committed one. The classes of the sync call's
+  shapes are generated from their JSON Schemas in [schemas/](schemas/) ([contracts](contracts.md) R19), so those
+  shapes keep one home.
 
 ## Not in scope
 
@@ -290,8 +301,7 @@ source on Dec 7 2026; the facts D5, D11, D15, D16 and R5's `message` and start r
 
 - **O1** The operator's resources on a deployment (its JVM's memory and CPU, reconciling a handful of `FactoryJob`s):
   measured during I2, to set [k8s](k8s.md) R6's row.
-- **O2** Whether fabric8's generator writes `x-kubernetes-preserve-unknown-fields: true` for `spec.job` from an
-  annotation of the Java class: read the generated file (R22); it decides how R4's `job` is declared.
+- **O2** Answered: see R4.
 - **O3** How long a rollout's new pod waits for the Lease: whether JOSDK releases it when its holder stops, or the new
   one waits for the Lease to expire; measured during I5, it can change R19.
 
@@ -302,8 +312,8 @@ Offline, in CI's job `operator` ([k8s](k8s.md) D37), with fabric8's mock server 
 - **A1** `operator/src/test/`: R4 to R9, R11 to R16 (R15a included), D7, D8 and D11, offline.
 - **A2** `operator/src/test/`: R10, R17 and R18, with the sync call's server stubbed, offline.
 - **A3** `operator/src/test/`: R1, R2 and R3, offline.
-- **A4** `./gradlew check`: R22's check of the committed definition, offline. R20 and R21 (the wrapper's checksum,
-  Java 25, fixed versions, the image): [k8s](k8s.md) A10.
+- **A4** `./gradlew check`: R22's check of the committed definition and D19's static checks, offline. R20 and R21
+  (the wrapper's checksum, Java 25, fixed versions, the image): [k8s](k8s.md) A10.
 
 Integration runs on a deployment, by hand:
 

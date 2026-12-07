@@ -357,6 +357,39 @@ kubectl -n factory rollout restart statefulset/rabbitmq statefulset/postgres dep
 
 A new `FACTORY_API_TOKEN` needs only the last two; `srt` and the TUI read it from `docker/.env`.
 
+## The definition of `FactoryJob`
+
+The chart's `crds/` holds the definition of the operator's resource, `FactoryJob`
+(`charts/factory/crds/factoryjobs.shibui-runtime.crichter.io-v1.yml`, generated from the operator's classes,
+[specs/operator.md](specs/operator.md) R22). Helm installs it with a release's first install and never upgrades it
+(operator D15, [specs/k8s.md](specs/k8s.md) D40). So a new or changed definition, and the first one for a release
+installed before M7, is applied by hand before the deploy that needs it: the definition of the commit that deploy
+runs. The definition is a cluster-wide object, so this needs rights on the whole cluster, not only on the release's
+namespace. The command runs in a clone of runtime whose `origin` is the repository the deploy's commit comes from
+(for CI's deploy, `christianrichter/shibui-runtime` on GitHub). It takes the file from that repository at `REF`,
+fetched afresh, so the branch checked out in the clone and its uncommitted changes don't matter; the fetch changes no
+checked-out file, sets `FETCH_HEAD` and, for a branch, updates its remote-tracking branch. It applies nothing when the
+fetch fails or the file isn't there. `REF` is a full 40-character commit hash (a short one isn't fetched), a branch
+such as `master`, or a pull request's head on GitHub, `pull/<number>/head`:
+
+```bash
+git fetch origin REF && \
+  git show FETCH_HEAD:charts/factory/crds/factoryjobs.shibui-runtime.crichter.io-v1.yml | kubectl apply -f -
+```
+
+Where a merge to master triggers the deploy (CI's job `deploy` posts `ref=master`, k8s D37), each merge that changes
+the definition gets its own apply, right before it:
+
+1. The pull request that changes the definition is up to date with master and its checks are green: CI's job
+    `operator` then shows that its file is the one the operator's classes generate (operator R22), and master holds
+    the same file after the squash merge.
+2. Its file is applied with `REF` `pull/<number>/head`.
+3. It is merged. If its branch or master changes before that, the steps start again at 1: a pull request merged in
+    between that changed the definition has replaced this one's in the cluster with its own.
+
+A pull request closed unmerged after its apply leaves its definition in the cluster: master's file is applied again,
+with `REF` `master`.
+
 ## Build
 
 ```bash
@@ -379,9 +412,11 @@ CI is the GitHub Actions workflow `.github/workflows/ci.yml` ([specs/k8s.md](spe
 and every pull request run its job `test`, `make check` with a `postgres:16` service, its login CI-only and written in
 the workflow, so the store's and the Linear record's suites run against Postgres on every run
 ([specs/store.md](specs/store.md) I2); helm and uv come from their release tarballs, at the Dockerfile's versions, each
-checked against its SHA-256. Then the job `build` builds the image (`make build`), to show it builds.
+checked against its SHA-256. Beside it the job `operator` runs `make operator-check`, the operator's Gradle checks,
+with the JDK from Temurin's release tarball at the Dockerfile's version, checked against its SHA-256. After both, the
+job `build` builds the image (`make build`), to show it builds.
 
-Only a push to master in `christianrichter/shibui-runtime` publishes, after both jobs succeeded, in this order:
+Only a push to master in `christianrichter/shibui-runtime` publishes, after these jobs succeeded, in this order:
 
 - the image, `ghcr.io/christianrichter/shibui-runtime:<commit>` (`make upload`), its tag the Makefile's
   `COMMIT_HASH`, so the registry holds only merged commits, with no `latest` and no release tags;
@@ -442,9 +477,9 @@ docker run -it --rm --env-file .env.docker --entrypoint bash shibui-runtime   # 
   backend runs it with its pod's ServiceAccount (starter R12)
 - helm, from its release tarball, its version and SHA-256 pinned in the Dockerfile, the same as the workflow's, for a
   job's `make check` in runtime
-- A JDK 25 (Eclipse Temurin), from its release tarball, its version and SHA-256 pinned in the Dockerfile, at
-  `/opt/java/openjdk` with `JAVA_HOME` set, for jobs that build and test the operator; no Gradle: the operator's
-  wrapper downloads it (worker D44)
+- A JDK 25 (Eclipse Temurin), from its release tarball, its version and SHA-256 pinned in the Dockerfile, the same as
+  the workflow's job `operator`, at `/opt/java/openjdk` with `JAVA_HOME` set, for jobs that build and test the
+  operator; no Gradle: the operator's wrapper downloads it (worker D44)
 - tini, the first process of the long-running containers and the workers (`tini --`, k8s D18)
 - ripgrep, jq, bc, git, curl, sudo, build-essential; gh from GitHub's apt repo (pinned over Ubuntu's), glab from
   GitLab's release `.deb`, its version and SHA-256 pinned in the Dockerfile (Ubuntu's 1.36.0 can't create an MR)

@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "The orchestrator's answer to a `JobObserved` (orchestrator R43).",
+  "properties": {
+    "recorded": {
+      "description": "True once the report's unit has committed.",
+      "title": "Recorded",
+      "type": "boolean"
+    },
+    "version": {
+      "const": 1,
+      "default": 1,
+      "description": "Contract version; a breaking change raises it.",
+      "title": "Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "recorded"
+  ],
+  "title": "JobObservedAnswer",
+  "type": "object"
+}

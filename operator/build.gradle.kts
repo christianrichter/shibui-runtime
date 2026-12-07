@@ -1,0 +1,171 @@
+// The operator (docs/specs/operator.md): `./gradlew check` runs its tests, its static checks (Spotless with
+// palantir-java-format, javac's -Xlint:all -Werror, Error Prone) and the check of the committed definition (R21, R22,
+// D19). Every version is in gradle/libs.versions.toml; the locks and gradle/verification-metadata.xml pin what resolves.
+import net.ltgt.gradle.errorprone.errorprone
+
+buildscript {
+    // the plugins' classpath, locked in buildscript-gradle.lockfile
+    configurations.classpath {
+        resolutionStrategy.activateDependencyLocking()
+    }
+}
+
+plugins {
+    java
+    jacoco
+    alias(libs.plugins.spotless)
+    alias(libs.plugins.errorprone)
+}
+
+repositories {
+    mavenCentral()
+}
+
+// every configuration, locked in gradle.lockfile
+dependencyLocking {
+    lockAllConfigurations()
+}
+
+// fabric8's CRD generator (operator D16, R22), run from its CLI on the operator's own classpath, so the definition is
+// generated with the fabric8 the operator runs on
+val crdGenerator = configurations.create("crdGenerator") {
+    extendsFrom(configurations.runtimeClasspath.get())
+}
+
+// jsonschema2pojo, which writes the sync call's classes from their JSON Schemas (operator R22)
+val syncCallGenerator = configurations.create("syncCallGenerator")
+
+dependencies {
+    implementation(libs.josdk)
+    implementation(libs.fabric8.generator.annotations)
+    crdGenerator(libs.crd.generator.cli)
+    syncCallGenerator(libs.jsonschema2pojo.cli)
+    errorprone(libs.errorprone.core)
+    testImplementation(libs.junit.jupiter)
+    testRuntimeOnly(libs.junit.platform.launcher)
+}
+
+// The sync call's classes (operator R22, contracts R19): generated at build time from the JSON Schemas `make schemas`
+// writes, never committed, and compiled in a source set of their own, outside Spotless, Error Prone and -Werror
+val syncCallSchemas = layout.projectDirectory.dir("../docs/specs/schemas")
+val syncCallDir = layout.buildDirectory.dir("generated/sources/syncCall/java")
+
+val generateSyncCall = tasks.register<JavaExec>("generateSyncCall") {
+    description = "Generates the sync call's classes from docs/specs/schemas/ (operator R22)."
+    classpath = syncCallGenerator
+    mainClass = "org.jsonschema2pojo.cli.Jsonschema2PojoCLI"
+    maxHeapSize = "256m"
+    val schemas = listOf("job-observed.schema.json", "job-observed-answer.schema.json").map { syncCallSchemas.file(it) }
+    inputs.files(schemas)
+    outputs.dir(syncCallDir)
+    argumentProviders.add(
+        CommandLineArgumentProvider {
+            schemas.flatMap { listOf("--source", it.asFile.path) } +
+                listOf(
+                    "--target",
+                    syncCallDir.get().asFile.path,
+                    "--remove-old-output",
+                    "--package",
+                    "io.crichter.shibuiruntime.operator.sync",
+                    "--use-title-as-classname",
+                    "--annotation-style",
+                    "JACKSON3",
+                    "--target-version",
+                    "25",
+                )
+        },
+    )
+}
+
+val syncCall = sourceSets.create("syncCall") {
+    java.srcDir(generateSyncCall)
+}
+
+configurations[syncCall.implementationConfigurationName].extendsFrom(configurations.implementation.get())
+
+// main compiles against them, and its output holds their classes, so its tests, the CRD generator and anything built
+// from main's output have them
+sourceSets.main {
+    compileClasspath += syncCall.output
+    output.dir(mapOf("builtBy" to tasks.named(syncCall.compileJavaTaskName)), syncCall.java.destinationDirectory)
+}
+
+// Java 25 (operator D16, R21), from the JDK of JAVA_HOME/PATH; javac forks for Error Prone, with a heap that keeps the
+// build within a job's 2 GiB (gradle.properties)
+tasks.withType<JavaCompile>().configureEach {
+    options.release = 25
+    options.encoding = "UTF-8"
+    options.forkOptions.memoryMaximumSize = "384m"
+}
+
+tasks.compileJava { options.compilerArgs.addAll(listOf("-Xlint:all", "-Werror")) }
+
+tasks.compileTestJava { options.compilerArgs.addAll(listOf("-Xlint:all", "-Werror")) }
+
+tasks.named<JavaCompile>("compileSyncCallJava") { options.errorprone.enabled = false }
+
+spotless {
+    java {
+        target("src/**/*.java")
+        palantirJavaFormat(libs.versions.palantir.java.format.get())
+    }
+}
+
+tasks.test {
+    useJUnitPlatform()
+    maxHeapSize = "256m"
+}
+
+// a coverage report, build/reports/jacoco/, with no threshold
+jacoco {
+    toolVersion = libs.versions.jacoco.get()
+}
+
+tasks.jacocoTestReport { dependsOn(tasks.test) }
+
+tasks.check { dependsOn(tasks.jacocoTestReport) }
+
+// The definition of FactoryJob (operator R22): generated into build/crd/, written into the chart by `make operator-crd`
+// (writeCrd), and checked against the committed file by `./gradlew check` (checkCrd)
+val crdFile = "factoryjobs.shibui-runtime.crichter.io-v1.yml"
+val crdDir = layout.buildDirectory.dir("crd")
+val chartCrds = layout.projectDirectory.dir("../charts/factory/crds")
+
+val generateCrd = tasks.register<JavaExec>("generateCrd") {
+    description = "Generates the definition of FactoryJob into build/crd/ (operator R22)."
+    classpath = crdGenerator + sourceSets.main.get().output
+    mainClass = "io.fabric8.crd.generator.cli.CRDGeneratorCLI"
+    maxHeapSize = "256m"
+    outputs.dir(crdDir)
+    doFirst { delete(crdDir) }
+    argumentProviders.add(
+        CommandLineArgumentProvider {
+            listOf(
+                "--output-dir",
+                crdDir.get().asFile.path,
+                "io.crichter.shibuiruntime.operator.resource.FactoryJob",
+            )
+        },
+    )
+}
+
+val checkCrd = tasks.register("checkCrd") {
+    description = "Fails when the committed definition of FactoryJob isn't the generated one (operator R22)."
+    group = LifecycleBasePlugin.VERIFICATION_GROUP
+    val generated = crdDir.map { it.file(crdFile).asFile }
+    val committed = chartCrds.file(crdFile).asFile
+    inputs.files(generateCrd)
+    doLast {
+        if (!committed.isFile || !generated.get().readBytes().contentEquals(committed.readBytes())) {
+            throw GradleException("charts/factory/crds/$crdFile is stale or missing: run `make operator-crd` (operator R22)")
+        }
+    }
+}
+
+tasks.check { dependsOn(checkCrd) }
+
+tasks.register<Copy>("writeCrd") {
+    description = "Writes the definition of FactoryJob into charts/factory/crds/ (operator R22, `make operator-crd`)."
+    from(generateCrd)
+    into(chartCrds)
+}

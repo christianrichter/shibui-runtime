@@ -1,7 +1,8 @@
 # runtime's CI (docs/specs/k8s.md D37, R5): a push to master and every pull request run `test` (make check, with
-# Postgres, store I2) and `build` (the image), and nothing else does. Only a push to master in
-# christianrichter/shibui-runtime pushes the image, publishes the chart and triggers the deploy, in that order; a pull
-# request's run, a fork's included, only checks and builds.
+# Postgres, store I2), `operator` (make operator-check, the operator's Gradle checks, operator R21, R22) and, after
+# both, `build` (the image), and nothing else does. Only a push to master in christianrichter/shibui-runtime pushes the
+# image, publishes the chart and triggers the deploy, in that order; a pull request's run, a fork's included, only
+# checks and builds.
 name: CI
 
 on:
@@ -17,12 +18,16 @@ defaults:
     shell: bash
 
 # helm's version and SHA-256 are the Dockerfile's HELM_VERSION and HELM_SHA256, and uv's version the one of the
-# Dockerfile's uv image; uv's SHA-256 is its release's, of uv-x86_64-unknown-linux-gnu.tar.gz
+# Dockerfile's uv image; uv's SHA-256 is its release's, of uv-x86_64-unknown-linux-gnu.tar.gz. The JDK's version and
+# SHA-256, which the job `operator` uses, are the Dockerfile's JDK_VERSION and JDK_SHA256: an upgrade changes both, in
+# both files (worker D44)
 env:
   HELM_VERSION: 3.22.1
   HELM_SHA256: 896cf63684a42a723d61c980369d6e588330927deb13676ca0d85006dd6da0ea
   UV_VERSION: 0.12.21
   UV_SHA256: 23f02075b652bb1df64178cfae41b5caf160822e720e2663568f3f5d63bc52c0
+  JDK_VERSION: 25.0.5.1+2
+  JDK_SHA256: 760f91b22c3efc9bd1b64ff950598231be82928cc807e30691a0e7a2995a62c0
 
 jobs:
   # store I2: a postgres:16 service with a CI-only login; GitHub sets CI, so the Postgres side fails without its URL
@@ -64,10 +69,29 @@ jobs:
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - run: make check
 
+  # The operator's checks (k8s D37, operator R21, R22, D16), with Temurin's JDK from its release tarball, checked
+  # against its SHA-256, as the Dockerfile installs it
+  operator:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the JDK
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/jdk.tar.gz" \
+            "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-${JDK_VERSION%+*}%2B${JDK_VERSION#*+}/OpenJDK25U-jdk_x64_linux_hotspot_${JDK_VERSION%+*}_${JDK_VERSION#*+}.tar.gz"
+          echo "${JDK_SHA256}  $RUNNER_TEMP/jdk.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/jdk"
+          tar xzf "$RUNNER_TEMP/jdk.tar.gz" -C "$RUNNER_TEMP/jdk" --strip-components=1
+          echo "JAVA_HOME=$RUNNER_TEMP/jdk" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/jdk/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/jdk/bin/java" -version 2>&1 | grep -qF "Temurin-${JDK_VERSION} " || \
+            { echo "java -version is not Temurin-${JDK_VERSION}: $("$RUNNER_TEMP/jdk/bin/java" -version 2>&1)" >&2; exit 1; }
+      - run: make operator-check
+
   # The image on every run; on master, the push of ghcr.io/christianrichter/shibui-runtime:<commit> and the chart's
   # publishing, once per Chart.yaml's version (k8s D37)
   build:
-    needs: test
+    needs: [test, operator]
     runs-on: ubuntu-24.04
     permissions:
       contents: read

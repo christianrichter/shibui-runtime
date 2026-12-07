@@ -271,7 +271,7 @@ Christian's, Dec 4 2026:
     the LAN let a job push a tag before. No GitHub environment guards the secrets.
   - (M7, Christian, Dec 6 and 7 2026) The operator's checks are the job `operator`, on `ubuntu-24.04`, beside `test`:
     a JDK 25 installed from its release tarball, checked against its SHA-256, as helm and uv are, then
-    `./gradlew check` in `operator/` ([operator](operator.md) R21, R22), not part of `make check`
+    `make operator-check` ([operator](operator.md) R21, R22, D19), not part of `make check`
     ([operator](operator.md) D16). `build` needs it too, builds the operator's image from `operator/Dockerfile` beside
     the runtime image, and on master pushes it as
     `ghcr.io/christianrichter/shibui-runtime-operator:<commit hash>`, under the same tag, before the chart.
@@ -318,9 +318,9 @@ Christian's, Dec 7 2026, with M7's spec:
 - **D40** The operator's objects (Christian, Dec 6 and 7 2026; [operator](operator.md) D13, D15,
   [orchestrator](orchestrator.md) D36, D39):
   - the definition of `FactoryJob` in the chart's `crds/`, which Helm installs with a release's first install and
-    never upgrades: a new or changed definition is applied by hand ([RUNTIME.md](../RUNTIME.md)) before the deploy
-    that needs it. A release installed before M7 gets even the first definition that way, before the deploy that
-    brings the operator;
+    never upgrades: a new or changed definition is applied by hand ([RUNTIME.md](../RUNTIME.md), "The definition of
+    `FactoryJob`") before the deploy that needs it. A release installed before M7 gets even the first definition that
+    way, before the deploy that brings the operator;
   - the Deployment `operator`, one replica, its ServiceAccount `factory-operator` and its Role (R2), the worker's Job
     template mounted (R4);
   - the orchestrator's ServiceAccount `factory-orchestrator` and its Role (R2), and the Service `orchestrator` for the

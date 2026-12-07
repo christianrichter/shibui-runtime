@@ -131,9 +131,10 @@ team's keys: [docs/RUNTIME.md](docs/RUNTIME.md), "The Linear adapter's setup" an
 ## Development
 
 ```bash
-make init       # uv sync: the runtime's dependencies and the dev tools
-make check      # what CI runs: the lock, lint, format, mypy and the tests (helm on PATH)
-make build      # the image, shibui-runtime
+make init            # uv sync: the runtime's dependencies and the dev tools
+make check           # what CI's job test runs: the lock, lint, format, mypy and the tests (helm on PATH)
+make operator-check  # what CI's job operator runs: the operator's Gradle checks (a JDK 25 on PATH)
+make build           # the image, shibui-runtime
 ```
 
 - [shibui-runtime.crichter.io](https://shibui-runtime.crichter.io/): these docs as a site, with a landing page.
