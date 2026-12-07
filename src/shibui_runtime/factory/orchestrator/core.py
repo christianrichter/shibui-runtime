@@ -226,18 +226,19 @@ class Orchestrator:
         each in a unit of its own, so the status events keep their `seq` order (D1, contracts R16)."""
         refused = []
         for job in effects.jobs:
-            message = await self._send_job(job)
-            if message is not None:
-                refused.append((job.job_id, message))
+            failure = await self._send_job(job)
+            if isinstance(failure, JobRefusedError):
+                refused.append((job.job_id, str(failure)))
         for event, key in effects.events:
             await self.publisher.publish_event(event, key)
         for job_id, message in refused:
             await self._fail_refused(job_id, message)
 
-    async def _send_job(self, job: c.ClaudeJob) -> str | None:
+    async def _send_job(self, job: c.ClaudeJob) -> Exception | None:
         """D40: with `operator` the job's `FactoryJob` is created (D35, R20), with `queue` the job is published to its
-        queue with a confirm; either is recorded as its publication. Returns the cluster's message when it refused the
-        `FactoryJob`; any other failure leaves the job for the next sweep (R21, D7)."""
+        queue with a confirm; either is recorded as its publication. Returns None once the job is out, whether or not
+        its record worked; the `JobRefusedError` when the cluster refused the `FactoryJob`; and any other failure,
+        which leaves the job for the next sweep (R21, D7) and ends R21's round (D41)."""
         try:
             if self.factory_jobs is None:
                 await self.publisher.publish_job(job)
@@ -245,13 +246,13 @@ class Orchestrator:
                 await self.factory_jobs.create(job)
         except JobRefusedError as e:
             log.error('job %s: the cluster refused its FactoryJob, the job fails: %s', job.job_id, e)
-            return str(e)
+            return e
         except Exception as e:
             if self.factory_jobs is None:
                 log.warning('job %s not confirmed, it goes out in the next sweep: %r', job.job_id, e)  # D7
             else:
                 log.error('job %s: its FactoryJob is not created, the next sweep tries again: %r', job.job_id, e)
-            return None
+            return e
         try:
             async with self.store.transaction() as tx:
                 await tx.update_job(job.job_id, published_at=self.now())
@@ -266,11 +267,12 @@ class Orchestrator:
     async def publish_unpublished(self) -> None:
         """R21: the queued jobs not yet published (with D40's `operator`, those whose `FactoryJob` isn't created yet),
         oldest first; R21a: a stored spec that no longer validates fails its job, and the others go out. R20: a job
-        whose `FactoryJob` the cluster refuses fails, and the others go on."""
+        whose `FactoryJob` the cluster refuses fails, and the others go on. D41: any other failure ends the round, and
+        the jobs after it wait for the next sweep."""
         async with self.store.transaction() as tx:
             rows = await tx.unpublished_jobs()
         verb = 'published' if self.factory_jobs is None else 'started'
-        for row in rows:
+        for i, row in enumerate(rows):
             try:
                 spec = c.ClaudeJob.model_validate(row.spec)
             except ValidationError as e:
@@ -278,9 +280,14 @@ class Orchestrator:
                 log.error('job %s: its stored spec no longer validates, it fails: %s', row.id, error)
                 await self._fail_unstarted(row.id, error, lambda job, detail: invalid_spec_question(job, detail, verb))
                 continue
-            message = await self._send_job(spec)
-            if message is not None:
-                await self._fail_refused(spec.job_id, message)
+            failure = await self._send_job(spec)
+            if isinstance(failure, JobRefusedError):
+                await self._fail_refused(spec.job_id, str(failure))
+            elif failure is not None:
+                left = len(rows) - i - 1
+                if left:
+                    log.warning('job %s: the jobs after it wait for the next sweep: %d', spec.job_id, left)
+                return
 
     async def _fail_refused(self, job_id: UUID, message: str) -> None:
         """R20: a job whose `FactoryJob` the cluster refused fails as R21a fails it, with the API server's message. A

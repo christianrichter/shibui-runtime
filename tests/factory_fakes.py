@@ -615,7 +615,7 @@ class FakeFactoryJobs:
     """The orchestrator's Kubernetes client (orchestrator D39): each `FactoryJob` as `factory_job` builds it, by name;
     a name created again counts as created, as the API server's 409 does (D35). `refuse` makes the cluster refuse a
     job's `FactoryJob` with a message (a 400 or 422, R20), `refusal` every job's; `down` fails every create
-    otherwise."""
+    otherwise, `fail` the creates of the jobs it holds."""
 
     def __init__(self, log: list[str] | None = None) -> None:
         self.log = log if log is not None else []
@@ -624,9 +624,10 @@ class FakeFactoryJobs:
         self.refuse: dict[UUID, str] = {}
         self.refusal: str | None = None
         self.down = False
+        self.fail: set[UUID] = set()
 
     async def create(self, job: c.ClaudeJob) -> None:
-        if self.down:
+        if self.down or job.job_id in self.fail:
             self.log.append('factoryjob not created')
             raise httpx.ConnectTimeout('no answer')
         refusal = self.refuse.get(job.job_id, self.refusal)
