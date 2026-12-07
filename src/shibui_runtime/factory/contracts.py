@@ -1,4 +1,5 @@
-"""The factory's contracts: the messages between the API, the orchestrator and the workers, and the names they use.
+"""The factory's contracts: the messages between the API, the orchestrator and the workers, the shapes of the
+operator's small sync call with the orchestrator (contracts R19, D17), and the names they use.
 
 docs/specs/contracts.md holds the rules (acknowledgements, ordering, versions, dead letters); the fields are defined
 here, and docs/specs/schemas/ holds the JSON Schemas generated from these models (`make schemas`, checked by the tests).
@@ -458,6 +459,31 @@ class Cancel(_Command):
 
 
 Command = Annotated[TaskCreated | UserMessage | Approval | Cancel, Field(discriminator='type')]
+
+
+# --- the sync call: a FactoryJob's end (operator -> orchestrator, POST /jobs/<name>/observed; contracts R19, D17). The
+# operator's Java classes are generated from these shapes' JSON Schemas (operator R22). ---
+
+# operator R13 to R15a's reasons, a closed set
+ObservedReason = Literal[
+    'Completed', 'Error', 'OOMKilled', 'DeadlineExceeded', 'InvalidJobFile', 'TooManyRestarts', 'JobGone'
+]
+
+
+class JobObserved(_Message):
+    """What the operator reports of a FactoryJob that has ended (operator R17)."""
+
+    phase: Literal['Succeeded', 'Failed']
+    exit_code: int | None = Field(default=None, description='None when the worker container left none.')
+    reason: ObservedReason
+    message: str = ''
+    restarts: int = Field(ge=0, description='The pods made again (operator R11, R12).')
+
+
+class JobObservedAnswer(_Message):
+    """The orchestrator's answer to a `JobObserved` (orchestrator R43)."""
+
+    recorded: bool = Field(description="True once the report's unit has committed.")
 
 
 # --- AMQP properties (contracts.md R6) ---

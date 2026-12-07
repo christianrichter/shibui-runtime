@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "What the operator reports of a FactoryJob that has ended (operator R17).",
+  "properties": {
+    "exit_code": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "None when the worker container left none.",
+      "title": "Exit Code"
+    },
+    "message": {
+      "default": "",
+      "title": "Message",
+      "type": "string"
+    },
+    "phase": {
+      "enum": [
+        "Succeeded",
+        "Failed"
+      ],
+      "title": "Phase",
+      "type": "string"
+    },
+    "reason": {
+      "enum": [
+        "Completed",
+        "Error",
+        "OOMKilled",
+        "DeadlineExceeded",
+        "InvalidJobFile",
+        "TooManyRestarts",
+        "JobGone"
+      ],
+      "title": "Reason",
+      "type": "string"
+    },
+    "restarts": {
+      "description": "The pods made again (operator R11, R12).",
+      "minimum": 0,
+      "title": "Restarts",
+      "type": "integer"
+    },
+    "version": {
+      "const": 1,
+      "default": 1,
+      "description": "Contract version; a breaking change raises it.",
+      "title": "Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "phase",
+    "reason",
+    "restarts"
+  ],
+  "title": "JobObserved",
+  "type": "object"
+}

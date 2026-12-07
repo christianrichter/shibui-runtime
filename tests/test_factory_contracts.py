@@ -228,6 +228,60 @@ def test_commands_by_type() -> None:
         assert adapter.validate_json(command.model_dump_json()) == command
 
 
+OBSERVED_REASONS = (
+    'Completed',
+    'Error',
+    'OOMKilled',
+    'DeadlineExceeded',
+    'InvalidJobFile',
+    'TooManyRestarts',
+    'JobGone',
+)
+
+
+def observed(**overrides: object) -> dict:
+    return {'phase': 'Failed', 'exit_code': 1, 'reason': 'Error', 'message': 'exit 1', 'restarts': 0} | overrides
+
+
+def test_the_sync_calls_shapes_round_trip() -> None:
+    """contracts R19, D17."""
+    report = c.JobObserved.model_validate(observed())
+    answer = c.JobObservedAnswer(recorded=True)
+    assert c.JobObserved.model_validate_json(report.model_dump_json()) == report
+    assert c.JobObservedAnswer.model_validate_json(answer.model_dump_json()) == answer
+    assert (report.version, answer.version) == (1, 1)
+
+
+@pytest.mark.parametrize('reason', OBSERVED_REASONS)
+def test_a_report_takes_each_reason_of_the_set(reason: str) -> None:
+    """contracts R19."""
+    assert c.JobObserved.model_validate(observed(reason=reason)).reason == reason
+
+
+@pytest.mark.parametrize(
+    'field', [{'reason': 'NotStarted'}, {'reason': 'Oops'}, {'phase': 'Running'}, {'restarts': -1}]
+)
+def test_a_report_refuses_what_is_outside_its_shape(field: dict) -> None:
+    """contracts R19: the closed set of reasons, the two phases."""
+    with pytest.raises(ValidationError):
+        c.JobObserved.model_validate(observed(**field))
+
+
+def test_a_reports_exit_code_is_optional() -> None:
+    """contracts R19: none when the worker container left none."""
+    without = observed(phase='Failed', reason='JobGone')
+    del without['exit_code']
+    assert c.JobObserved.model_validate(without).exit_code is None
+    assert c.JobObserved.model_validate(observed(exit_code=None)).exit_code is None
+    assert c.JobObserved.model_validate(observed(exit_code=137, reason='OOMKilled')).exit_code == 137
+
+
+def test_the_sync_calls_shapes_ignore_unknown_fields() -> None:
+    """contracts R19 (R9)."""
+    assert c.JobObserved.model_validate(observed(added_later='x')).reason == 'Error'
+    assert c.JobObservedAnswer.model_validate({'recorded': False, 'added_later': 'x'}).recorded is False
+
+
 def test_broker_names() -> None:
     """A1, R1: the names of contracts.md's table, as literals, and the functions that build the others."""
     assert (c.COMMANDS_QUEUE, c.RESULTS_QUEUE, c.RESULTS_EXCHANGE, c.EVENTS_EXCHANGE) == (

@@ -11,6 +11,8 @@ from pydantic import TypeAdapter
 
 from shibui_runtime.factory.contracts import Command
 from shibui_runtime.factory.contracts import Event
+from shibui_runtime.factory.contracts import JobObserved
+from shibui_runtime.factory.contracts import JobObservedAnswer
 from shibui_runtime.factory.contracts import JobSpec
 from shibui_runtime.factory.contracts import ResultMessage
 
@@ -19,6 +21,8 @@ ADAPTERS: dict[str, TypeAdapter[Any]] = {
     'result-message': TypeAdapter(ResultMessage),
     'event': TypeAdapter(Event),
     'command': TypeAdapter(Command),
+    'job-observed': TypeAdapter(JobObserved),
+    'job-observed-answer': TypeAdapter(JobObservedAnswer),
 }
 
 
