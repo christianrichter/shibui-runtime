@@ -1,4 +1,4 @@
-"""The factory's own questions (docs/specs/orchestrator.md R7, R13, R21a, R30, R35), and what code writes into the
+"""The factory's own questions (docs/specs/orchestrator.md R7, R13, R20, R21a, R30, R35), and what code writes into the
 router's (R34, D23, D26). The state machine (`core.py`) asks them."""
 
 from __future__ import annotations
@@ -24,10 +24,20 @@ def first_job_question(playbook: str, error: str) -> str:
     return f"The first job of playbook {playbook} couldn't be rendered: {error}."
 
 
-def invalid_spec_question(job: JobRow, error: str) -> str:
-    """R21a's question."""
+def _the_job(job: JobRow) -> str:
     what = f'The {job.template} job' if job.template else 'The job'
-    return f"{what} {short(job.id)} couldn't be published: its stored spec no longer validates: {error}."
+    return f'{what} {short(job.id)}'
+
+
+def invalid_spec_question(job: JobRow, error: str, verb: str = 'published') -> str:
+    """R21a's question: with D40's `operator` the job couldn't be `started`; with `queue` it couldn't be `published`,
+    as before M7."""
+    return f"{_the_job(job)} couldn't be {verb}: its stored spec no longer validates: {error}."
+
+
+def refused_question(job: JobRow, message: str) -> str:
+    """R20's question: the cluster refused the job's `FactoryJob`."""
+    return f"{_the_job(job)} couldn't be started: the cluster refused its FactoryJob: {message}."
 
 
 def decision_failed_question(error: str) -> str:

@@ -1,7 +1,8 @@
 """The factory on k8s (docs/specs/k8s.md A1 to A7, A9 and A10): what `helm template` renders of the chart
 charts/factory/ with the test values (D35), and with other values, checked directly; the Dockerfile and the workflows
 .github/workflows/ci.yml (D37) and .github/workflows/docs.yml (D38); the operator's build in operator/ and its
-definition in charts/factory/crds/ (operator R21, R22). Nothing reaches a cluster."""
+definition in charts/factory/crds/ (operator R21, R22), which the orchestrator's `FactoryJob` validates against
+(orchestrator A19). Nothing reaches a cluster."""
 
 from __future__ import annotations
 
@@ -17,16 +18,19 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+import jsonschema
 import pytest
 import yaml
 
 from shibui_runtime.factory import repos
 from shibui_runtime.factory.orchestrator import main as orchestrator_main
+from shibui_runtime.factory.orchestrator.k8s import factory_job
 from shibui_runtime.factory.starter import main as starter_main
 from shibui_runtime.factory.starter.k8s import load_template
 from shibui_runtime.factory.worker.command import select_mcp_servers
 from tests.factory_fakes import commit
 from tests.factory_fakes import git
+from tests.factory_fakes import make_job
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE_CONF = ROOT / 'tests' / 'fixtures' / 'factory' / 'conf'  # the fixture workspace, which the test values hold
@@ -1264,3 +1268,39 @@ def test_the_factoryjob_definition(rendered: list[dict[str, Any]]) -> None:
     job = version['schema']['openAPIV3Schema']['properties']['spec']['properties']['job']
     assert job == {'type': 'object', 'x-kubernetes-preserve-unknown-fields': True}
     assert not by_kind(rendered, 'CustomResourceDefinition')
+
+
+def undeclared(value: Any, schema: dict[str, Any], path: str) -> list[str]:
+    """The fields of `value` its structural schema neither declares nor keeps under `x-kubernetes-preserve-unknown-fields`
+    (the API server's pruning), which a JSON Schema check alone allows."""
+    if schema.get('x-kubernetes-preserve-unknown-fields'):
+        return []
+    if isinstance(value, dict):
+        properties = schema.get('properties', {})
+        found = []
+        for key, item in value.items():
+            if key in properties:
+                found += undeclared(item, properties[key], f'{path}.{key}')
+            else:
+                found.append(f'{path}.{key}')
+        return found
+    if isinstance(value, list):
+        return [field for item in value for field in undeclared(item, schema.get('items', {}), f'{path}[]')]
+    return []
+
+
+def test_the_orchestrators_factoryjob_validates_against_the_definition() -> None:
+    """orchestrator A19, R20, operator R4, R22, D5: the orchestrator's `FactoryJob` validates against the committed
+    definition, and holds no field the definition neither declares nor keeps under
+    `x-kubernetes-preserve-unknown-fields` (`spec.job`'s), its `apiVersion`, `kind` and `metadata` aside."""
+    [crd] = [document for document in yaml.safe_load_all((CRDS / f'{CRD}-v1.yml').read_text()) if document]
+    [version] = crd['spec']['versions']
+    schema = version['schema']['openAPIV3Schema']
+    job = make_job(attempt=2)
+    obj = factory_job(job)
+    assert obj['apiVersion'] == f'{crd["spec"]["group"]}/{version["name"]}'
+    assert obj['kind'] == crd['spec']['names']['kind']
+    jsonschema.validate(obj, schema)
+    body = {k: v for k, v in obj.items() if k not in ('apiVersion', 'kind', 'metadata')}
+    assert undeclared(body, schema, '') == []
+    assert undeclared({**body, 'spec': {**body['spec'], 'extra': 1}}, schema, '') == ['.spec.extra']

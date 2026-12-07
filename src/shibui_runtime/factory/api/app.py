@@ -88,7 +88,7 @@ from shibui_runtime.factory.template import job_spec
 log = logging.getLogger(__name__)
 
 MAX_TEXT_BYTES = 64 * 1024  # R5 (M3), R9, R10, R11
-QUEUES = (c.jobs_queue(), c.COMMANDS_QUEUE, c.RESULTS_QUEUE, c.DEAD_LETTER_QUEUE)  # R14
+QUEUES = (c.COMMANDS_QUEUE, c.RESULTS_QUEUE, c.DEAD_LETTER_QUEUE)  # R14: from the management API
 MAX_TASK_FILES = 50  # inputs D7: a task's files, refused messages' included, at most 50 ...
 MAX_TASK_FILE_BYTES = 100 * 1024 * 1024  # ... and at most 100 MiB in all
 
@@ -136,8 +136,8 @@ def check_template(template: JobTemplate, prompt: str | None = None) -> None:
     except ValidationError as e:
         raise HTTPException(422, f'the job spec does not validate: {e.errors()[0]["msg"]}') from e
     size = len(job.model_dump_json().encode())
-    if size > c.MAX_SPEC_BYTES:  # D5, D7, R5
-        raise HTTPException(422, f'the job spec is {size} bytes, above 1 MiB (prompts in S3 come later, api D5)')
+    if size > c.MAX_SPEC_BYTES:  # D7, D22, R5
+        raise HTTPException(422, f'the job spec is {size} bytes, above 256 KiB')
 
 
 @contextlib.contextmanager
@@ -574,8 +574,13 @@ def create_app(deps: Deps, *, token: str, start_outbox: bool = True) -> FastAPI:
 
     @app.get('/queues')
     async def queues() -> Queues:
-        """R14."""
-        views = []
+        """R14: first the jobs waiting to start, the jobs recorded `queued` in Postgres (D23); then the broker's
+        queues, from the management API."""
+        async with deps.store.transaction(read_only=True) as tx:
+            queued = await tx.count_queued_jobs()
+        views = [
+            QueueView(name=c.jobs_queue(), exists=True, messages_ready=queued, messages_unacknowledged=0, consumers=0)
+        ]
         try:
             for name in QUEUES:
                 info = await deps.management.queue(name)

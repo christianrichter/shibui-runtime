@@ -1,7 +1,10 @@
-"""The orchestrator's start (R1) and its broker: the jobs with confirms (R20), the events without (R22), the commands
-and the results consumed with a prefetch of 1 each, and the connection's loss and return (R19a). From M3: the
-playbooks first, the router's credential from `FACTORY_ENV_FILE` (R40) and the router's call (R32). Once the consumers
-run, it writes `READY_FILE`, which k8s's readiness probe looks for (R42, k8s D29)."""
+"""The orchestrator's start (R1) and its broker: with D40's `queue`, the jobs with confirms; the events without
+(R22), the commands and the results consumed with a prefetch of 1 each, and the connection's loss and return (R19a).
+From M3: the playbooks first, the router's credential from `FACTORY_ENV_FILE` (R40) and the router's call (R32). From
+M7, by `FACTORY_JOB_DELIVERY` (D40): with `operator`, the workers' broker account after the declarations (R45, D38),
+the `FactoryJob`s through the Kubernetes client (D35, D39) and the sync call always (R43); with `queue`, the sync call
+only when `FACTORY_OPERATOR_TOKEN` is set. Once the consumers run and the sync call's server listens, it writes
+`READY_FILE`, which k8s's readiness probe looks for (R42, k8s D29)."""
 
 from __future__ import annotations
 
@@ -11,8 +14,10 @@ import logging
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
+from dataclasses import field
 from pathlib import Path
 from typing import Any
+from typing import Literal
 
 import aio_pika
 import aiormq
@@ -23,8 +28,14 @@ from shibui_runtime.factory.envfile import CLAUDE_CREDENTIALS
 from shibui_runtime.factory.envfile import EnvFileError
 from shibui_runtime.factory.envfile import claude_credential
 from shibui_runtime.factory.envfile import read_env_file
+from shibui_runtime.factory.management import ManagementClient
+from shibui_runtime.factory.management import ManagementUnavailableError
 from shibui_runtime.factory.management import split_credentials
 from shibui_runtime.factory.orchestrator.core import Orchestrator
+from shibui_runtime.factory.orchestrator.k8s import K8sFactoryJobs
+from shibui_runtime.factory.orchestrator.sync import SYNC_PORT
+from shibui_runtime.factory.orchestrator.sync import create_sync_app
+from shibui_runtime.factory.orchestrator.sync import serving
 from shibui_runtime.factory.playbooks import PLAYBOOKS_DIR
 from shibui_runtime.factory.playbooks import WORKSPACE_PLAYBOOKS_DIR
 from shibui_runtime.factory.playbooks import PlaybookError
@@ -42,10 +53,15 @@ JOB_CONFIRM_TIMEOUT_S = 30.0
 
 READY_FILE = Path('/tmp/ready')  # noqa: S108 (R42, k8s D29: the readiness probe's file, written once)
 
+Delivery = Literal['queue', 'operator']  # D40
+DELIVERIES: tuple[Delivery, ...] = ('queue', 'operator')
+OPERATOR_VARIABLES = ('FACTORY_OPERATOR_TOKEN', 'RABBITMQ_MANAGEMENT_URL', 'FACTORY_WORKER_AMQP_URL')  # R1, D40
+
 
 @dataclass(frozen=True)
 class Config:
-    """R1: the orchestrator's settings, from its environment."""
+    """R1: the orchestrator's settings, from its environment. The token and the URLs that hold passwords stay out of
+    its repr."""
 
     database_url: str
     amqp_url: str
@@ -54,10 +70,19 @@ class Config:
     playbooks_dir: Path = PLAYBOOKS_DIR
     linear_keys: tuple[str, ...] = ()  # R36, D34: no default
     router_timeout_s: float = TIMEOUT_S  # R32
+    delivery: Delivery = 'queue'  # D40: FACTORY_JOB_DELIVERY
+    operator_token: str | None = field(default=None, repr=False)  # R43: set and not empty, or None
+    management_url: str | None = field(default=None, repr=False)  # R45: with `operator` only
+    worker_credentials: tuple[str, str] | None = field(default=None, repr=False)  # R45: with `operator` only
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> Config:
-        missing = [name for name in ('DATABASE_URL', 'AMQP_URL', 'FACTORY_ENV_FILE') if not env.get(name)]
+        delivery = env.get('FACTORY_JOB_DELIVERY') or 'queue'
+        if delivery not in DELIVERIES:
+            raise SystemExit('FACTORY_JOB_DELIVERY must be queue or operator')
+        operator = delivery == 'operator'
+        required = ('DATABASE_URL', 'AMQP_URL', 'FACTORY_ENV_FILE', *(OPERATOR_VARIABLES if operator else ()))
+        missing = [name for name in required if not env.get(name)]
         if missing:
             raise SystemExit(f'missing configuration: {", ".join(missing)}')
         _, broker_login = split_credentials(env['AMQP_URL'])
@@ -73,7 +98,24 @@ class Config:
             playbooks_dir=Path(env.get('FACTORY_PLAYBOOKS_DIR') or PLAYBOOKS_DIR),
             linear_keys=keys,
             router_timeout_s=float(env.get('FACTORY_ROUTER_TIMEOUT_S') or TIMEOUT_S),
+            delivery='operator' if operator else 'queue',
+            operator_token=env.get('FACTORY_OPERATOR_TOKEN') or None,
+            management_url=env['RABBITMQ_MANAGEMENT_URL'] if operator else None,
+            worker_credentials=worker_credentials(env) if operator else None,
         )
+
+
+def worker_credentials(env: Mapping[str, str]) -> tuple[str, str]:
+    """R45: `FACTORY_WORKER_AMQP_URL` names a user and a password, and a user other than the orchestrator's and the
+    management API's, whose rights the `PUT`s would overwrite. A message names no password."""
+    _, credentials = split_credentials(env['FACTORY_WORKER_AMQP_URL'])
+    if credentials is None or not credentials[1]:
+        raise SystemExit('FACTORY_WORKER_AMQP_URL names no user and password')
+    _, management = split_credentials(env['RABBITMQ_MANAGEMENT_URL'])
+    privileged = {c.ORCHESTRATOR_USER, *(management[:1] if management else ())}
+    if credentials[0] in privileged:
+        raise SystemExit(f'FACTORY_WORKER_AMQP_URL names the privileged user {credentials[0]}')
+    return credentials
 
 
 def credentials(config: Config) -> tuple[str, str]:
@@ -119,6 +161,7 @@ class AmqpPublisher:
             self._consumers.append(await consume(self.connection, queue_name, orchestrator))
 
     async def publish_job(self, job: c.ClaudeJob) -> None:
+        """D40's `queue`: the job to its pool's queue, persistent, with the broker's confirm."""
         assert self._jobs is not None
         confirmation = await self._jobs.default_exchange.publish(
             c.amqp_message(job, persistent=True), routing_key=c.jobs_queue(job.pool), timeout=JOB_CONFIRM_TIMEOUT_S
@@ -214,10 +257,13 @@ async def run(env: Mapping[str, str] | None = None) -> None:
         version,
     )
     store = await PgStore.connect(config.database_url)  # store R4: the migrations first
-    try:
+    async with contextlib.AsyncExitStack() as stack:  # closed in reverse: the sync call's server, then the clients
+        stack.push_async_callback(store.close)
         connection = await aio_pika.connect_robust(config.amqp_url, timeout=30)
         publisher = AmqpPublisher(connection)
         await publisher.setup()
+        if config.delivery == 'operator':
+            await workers_account(config, stack)  # R45: after the declarations, before the fresh leases
         orchestrator = Orchestrator(
             store,
             publisher,
@@ -225,18 +271,39 @@ async def run(env: Mapping[str, str] | None = None) -> None:
             call=call,
             claude_version=version,
             linear_keys=config.linear_keys,
+            factory_jobs=K8sFactoryJobs(environ=environ) if config.delivery == 'operator' else None,  # D39, D40
         )
         watch_connection(connection, publisher, orchestrator)
         await orchestrator.start()
+        if config.operator_token is not None:  # R43; D40: with `queue` only when the token is set
+            await stack.enter_async_context(serving(create_sync_app(orchestrator, config.operator_token), SYNC_PORT))
         await publisher.consume(orchestrator)
         READY_FILE.touch()  # R42: the start has succeeded; the decisions due may take minutes
-        log.info('consuming %s and %s, a sweep every %.0f s', c.COMMANDS_QUEUE, c.RESULTS_QUEUE, config.sweep_s)
-        await orchestrator.take_due()  # R1, R38: after the unpublished jobs, the decisions due
+        log.info(
+            'consuming %s and %s, a sweep every %.0f s; the jobs go out by %s',
+            c.COMMANDS_QUEUE,
+            c.RESULTS_QUEUE,
+            config.sweep_s,
+            config.delivery,
+        )
+        await orchestrator.take_due()  # R1, R38: after the jobs not yet sent, the decisions due
         while True:
             await asyncio.sleep(config.sweep_s)
             await orchestrator.tick()
-    finally:
-        await store.close()
+
+
+async def workers_account(config: Config, stack: contextlib.AsyncExitStack) -> None:
+    """R45, D38: the workers' broker account (contracts R5a), with its read permission on the jobs queues (D40), through
+    the management client the API shares, closed when the orchestrator stops. A call that fails stops the start."""
+    assert config.management_url is not None
+    assert config.worker_credentials is not None
+    management = ManagementClient(config.management_url)
+    stack.push_async_callback(management.close)
+    try:
+        await management.ensure_worker_user(*config.worker_credentials)
+    except ManagementUnavailableError as e:
+        raise SystemExit(f"the workers' broker account (R45) could not be made: {e}") from None
+    log.info("the workers' broker account %s is made", config.worker_credentials[0])
 
 
 def main() -> int:

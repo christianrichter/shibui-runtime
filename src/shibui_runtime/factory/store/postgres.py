@@ -133,11 +133,18 @@ class PgTx:
     async def running_jobs(self) -> list[JobRow]:
         return await self._jobs("state = 'running'")
 
+    async def leased_queued_jobs(self) -> list[JobRow]:
+        return await self._jobs("state = 'queued' AND lease_until IS NOT NULL")
+
     async def expired_jobs(self, now: datetime) -> list[JobRow]:
-        return await self._jobs("state = 'running' AND lease_until < $1", now)
+        # a queued row's lease is NULL unless orchestrator R44 set it, and NULL never compares true
+        return await self._jobs("state IN ('running', 'queued') AND lease_until < $1", now)
 
     async def unpublished_jobs(self) -> list[JobRow]:
         return await self._jobs("state = 'queued' AND published_at IS NULL")
+
+    async def count_queued_jobs(self) -> int:
+        return int(await self.conn.fetchval("SELECT count(*) FROM jobs WHERE state = 'queued'"))
 
     # --- messages ---
 

@@ -505,6 +505,44 @@ async def test_the_sweep_selects_running_jobs_whose_lease_passed(store: Store) -
         assert await tx.expired_jobs(later(5)) == []
 
 
+async def test_the_sweep_selects_queued_jobs_whose_lease_passed(store: Store) -> None:
+    """R11, orchestrator R19, R44: a queued job with a lease the sweep reads too; one without a lease never."""
+    task = await add_task(store)
+    expired = job_row(task, state='queued', lease_until=later(10))
+    alive = job_row(task, later(1), state='queued', lease_until=later(60))
+    unleased = job_row(task, later(2))
+    ended = job_row(task, later(3), state='lost', lease_until=later(5))
+    running = job_row(task, later(4), state='running', lease_until=later(20))
+    async with store.transaction() as tx:
+        for job in (expired, alive, unleased, ended, running):
+            await tx.insert_job(job)
+    async with store.transaction() as tx:
+        assert [j.id for j in await tx.expired_jobs(later(30))] == [expired.id, running.id]
+        assert [j.id for j in await tx.expired_jobs(later(15))] == [expired.id]
+        assert await tx.expired_jobs(later(5)) == []
+
+
+async def test_the_leased_queued_jobs_and_the_queued_count(store: Store) -> None:
+    """R11, orchestrator R1, R30, R44: the queued jobs with a lease, oldest first; api R14, D23: the queued count."""
+    task = await add_task(store)
+    newer = job_row(task, later(5), lease_until=later(60))
+    older = job_row(task, later(1), lease_until=later(30))
+    unleased = job_row(task, later(2))
+    running = job_row(task, later(3), state='running', lease_until=later(60))
+    finished = job_row(task, later(4), state='finished')
+    async with store.transaction() as tx:
+        assert await tx.count_queued_jobs() == 0
+        for job in (newer, older, unleased, running, finished):
+            await tx.insert_job(job)
+    async with store.transaction() as tx:
+        assert [j.id for j in await tx.leased_queued_jobs()] == [older.id, newer.id]
+        assert await tx.count_queued_jobs() == 3
+        await tx.update_job(older.id, state='running')
+    async with store.transaction(read_only=True) as tx:
+        assert [j.id for j in await tx.leased_queued_jobs()] == [newer.id]
+        assert await tx.count_queued_jobs() == 2
+
+
 async def test_the_unpublished_jobs_oldest_first(store: Store) -> None:
     task = await add_task(store)
     newer = job_row(task, later(5))

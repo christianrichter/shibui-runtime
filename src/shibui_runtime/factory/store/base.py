@@ -47,9 +47,9 @@ TriggerKind = Literal['reply', 'approval', 'rejection', 'result', 'lost']
 
 
 class Trigger(BaseModel):
-    """R18 (orchestrator R8, R9, R15, R16, R19, R30): a decision's trigger: a reply, an approval or a rejection names
-    the received command and its message; a result the received message, its job and the attempt; a loss the job and
-    its attempt."""
+    """R18 (orchestrator R8, R9, R15, R16, R19, R30, R44): a decision's trigger: a reply, an approval or a rejection
+    names the received command and its message; a result the received message, its job and the attempt, or, when a
+    `FactoryJob`'s report ended the job, its job and the attempt alone; a loss the job and its attempt."""
 
     model_config = ConfigDict(extra='ignore', frozen=True)
 
@@ -295,12 +295,23 @@ class Tx(Protocol):
         ...
 
     async def running_jobs(self) -> list[JobRow]: ...
+    async def leased_queued_jobs(self) -> list[JobRow]:
+        """Queued jobs with a lease (orchestrator R44), oldest first: R1, R19a and R30 renew and extend it (R11: the
+        few rows, without an index)."""
+        ...
+
     async def expired_jobs(self, now: datetime) -> list[JobRow]:
-        """The sweep's selection (orchestrator R19): running jobs whose lease has passed."""
+        """The sweep's selection (orchestrator R19): running jobs, and queued jobs with a lease (R44), whose lease has
+        passed."""
         ...
 
     async def unpublished_jobs(self) -> list[JobRow]:
-        """Queued jobs not yet published, oldest first (orchestrator R21)."""
+        """Queued jobs not yet published, oldest first (orchestrator R21): with the operator, those whose `FactoryJob`
+        isn't created yet (orchestrator D35)."""
+        ...
+
+    async def count_queued_jobs(self) -> int:
+        """The jobs recorded `queued` (api R14, D23)."""
         ...
 
     # messages
