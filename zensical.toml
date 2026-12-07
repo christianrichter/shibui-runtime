@@ -21,6 +21,7 @@ nav = [
     "specs/orchestrator.md",
     "specs/playbooks.md",
     "specs/starter.md",
+    "specs/operator.md",
     "specs/clients.md",
     "specs/contracts.md",
     "specs/inputs.md",

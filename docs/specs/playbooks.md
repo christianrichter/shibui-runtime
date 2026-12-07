@@ -726,7 +726,7 @@ directory's `playbooks/` (R1), each with its own spec.
   (D43; the same for a task's job template, R4) and `limits.max_budget_usd` the smaller of the template's and what is
   left of the stint's `max_cost_usd` ([orchestrator](orchestrator.md) R37, R41); `pool` `default`; `inputs` the task's
   inputs of R7's `messages`, for every playbook ([inputs](inputs.md) R10). It must validate as a `ClaudeJob`, and its
-  JSON is at most 1 MiB ([api](api.md) D5).
+  JSON is at most 256 KiB ([api](api.md) D22).
 - **R9** The session: for `new`, a new session ID. For `{resume: [...]}`, the session the newest job of those templates
   reported (orchestrator R8's "reported", passing over a session a later job found missing), resumed, on every
   decision (D18); with none, a new session. A resume restores the session's newest upload in S3, whichever template's

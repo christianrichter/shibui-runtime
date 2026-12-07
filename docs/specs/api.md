@@ -2,13 +2,13 @@
 
 - **Milestone:** M2; M3 (a task's playbook, the decisions). M4 adds a task's optional Linear
   issue ([linear](linear.md) D13, R40); the webhook is the Linear adapter's, not the API's ([linear](linear.md) D1). M5
-  (the token, k8s).
+  (the token, k8s). M7 (a job spec's limit, the queued jobs from Postgres).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/api/` (`python -m shibui_runtime.factory.api`), with its request and response
   models in `src/shibui_runtime/factory/api_models.py` (FastAPI serves them at `/openapi.json`; the Linear adapter
   reads the API's answers with them), and the RabbitMQ management API client it shares with the
-  [starter](starter.md), `src/shibui_runtime/factory/management.py`. The store: [store.md](store.md); the contracts:
-  [contracts.md](contracts.md); its clients: [clients.md](clients.md).
+  [orchestrator](orchestrator.md), `src/shibui_runtime/factory/management.py`. The store: [store.md](store.md); the
+  contracts: [contracts.md](contracts.md); its clients: [clients.md](clients.md).
 
 ## The task
 
@@ -30,13 +30,14 @@ token.
   broker has them. A command can go out twice; the orchestrator's contracts R10 makes it take effect once (proposed
   with this spec; Christian, Nov 2 2026).
 - **D5** The API refuses a job spec above 1 MiB instead of storing its prompt in S3 (`prompt_key`) (Christian, Nov 2
-  2026). Its "no S3 for the API" is replaced by [inputs](inputs.md) D3 for a task's inputs, which the API puts into S3
-  with the workers' identity, and by D21 for sessions, which it reads with the same identity.
+  2026); the limit is 256 KiB since M7 (D22). Its "no S3 for the API" is replaced by [inputs](inputs.md) D3 for a task's
+  inputs, which the API puts into S3 with the workers' identity, and by D21 for sessions, which it reads with the same
+  identity.
 - **D6** SSE: one queue per API instance, bound per task while the task has a follower; a stream opens with the task's
   state; no replay (proposed with this spec; Christian, Nov 2 2026).
 - **D7** The API refuses a template the factory can't run: a repo the worker doesn't know, a pool other than
-  `default`, a time limit above 3 hours (the starter's deadline is 4.5, [starter](starter.md) D2), a job spec above
-  1 MiB (proposed with this spec; Christian, Nov 2 2026).
+  `default`, a time limit above 3 hours (a worker's deadline is 4.5, [operator](operator.md) D9), a job spec above
+  its limit (D5, D22) (proposed with this spec; Christian, Nov 2 2026).
 - **D8** When the API's broker connection comes back, every open stream gets a fresh `state`, since events were missed
   meanwhile (proposed with this spec; Christian, Nov 2 2026).
 - **D9** The API gets no `.env.docker`: it needs none of its secrets (proposed with this spec, for the orchestrator
@@ -90,7 +91,8 @@ token.
   connection after 5 seconds, and httpx keeps an idle one for 5 seconds too (its default `keepalive_expiry`, httpx
   0.28.1), so the first call of the TUI's poll of `/queues` every 5 seconds ([clients](clients.md) D4, R5) raced the
   server's close, and R14 answered 503 to 8 polls of 1216 on the cluster. The cost: a TCP connection per call inside
-  the cluster, four per `/queues` poll. The [starter](starter.md) shares the client, and so the rule (starter R2).
+  the cluster, four per `/queues` poll. The [orchestrator](orchestrator.md) shares the client for the workers'
+  account, and so the rule ([orchestrator](orchestrator.md) R45).
 - **D21** (Christian, Dec 2 2026) `srt session pull` downloads through the API, so `srt` needs only the API's URL and
   token ([clients](clients.md) D19). The API serves a session file by file, a listing and one file per request, not one
   archive, so that a later web viewer can open single files (a transcript, a tool result, a subagent's transcript).
@@ -100,6 +102,13 @@ token.
   `s3:GetObject` on its objects (RUNTIME.md), so no IAM user, policy or Secret changes; it hands out no presigned links,
   as [inputs](inputs.md) D2 has it. Replaces D5's "no S3 for the API" for sessions: AWS credentials on the host were
   the one thing `srt` needed beyond the API.
+- **D22** (M7) A job spec is at most 256 KiB, not 1 MiB (`MAX_SPEC_BYTES` in `contracts.py`) (Christian, Dec 6 2026).
+  Why: a job's spec is also its `FactoryJob`'s `spec.job` and its ConfigMap's file ([operator](operator.md) D5, D6),
+  and 256 KiB, four times the largest real one (a prompt of 60 KB, Dec 6 2026), keeps a wide margin below a
+  ConfigMap's 1 MiB. It replaces D5's and D7's 1 MiB.
+- **D23** (M7) `GET /queues` counts the jobs waiting to start from Postgres, the jobs recorded `queued`, in place of
+  the jobs queue's depth (Christian, Dec 6 2026). Why: the waiting jobs are `FactoryJob`s, and the API needs no
+  Kubernetes token to count them; `srt queues` and the TUI's footer keep working unchanged.
 
 ## Requirements
 
@@ -133,9 +142,9 @@ token.
 - **R5** The checks of D7, each a 422 with its reason: the playbook is one the API loaded (R2; the reason names them);
   the repo is in the factory's map (`REPO_URLS`, worker R9). For a playbook with `task_template`: the pool is `default`,
   the only one before M6; `limits.timeout_s` is at most 10,800; a `ClaudeJob` rendered from the template validates, and
-  its JSON is at most 1 MiB. For the other playbooks: the prompt is at most 64 KiB of UTF-8. M4: a `linear_issue`
-  matches `^[A-Z][A-Z0-9]*-[0-9]+$`; any other string, the empty string included, is refused (absent or `null` means
-  none). It isn't checked against `FACTORY_LINEAR_KEYS`, which are the orchestrator's.
+  its JSON is at most 256 KiB (D22). For the other playbooks: the prompt is at most 64 KiB of UTF-8. M4: a
+  `linear_issue` matches `^[A-Z][A-Z0-9]*-[0-9]+$`; any other string, the empty string included, is refused (absent or
+  `null` means none). It isn't checked against `FACTORY_LINEAR_KEYS`, which are the orchestrator's.
 - **R6** In one transaction ([store](store.md) R13): the task, in state `running`, with its playbook and, for a playbook
   with `task_template`, its template; its first message (`prompt`, the prompt's text); a `TaskCreated` in the outbox.
   With `files`, the files are put into S3 before it, and it writes their rows too ([inputs](inputs.md) R6). The answer:
@@ -183,9 +192,10 @@ token.
 
 ### Queues
 
-- **R14** `GET /queues`: for `factory.jobs.default`, `factory.commands`, `factory.results` and `factory.dead-letters`,
-  from RabbitMQ's management API: the messages ready and unacknowledged, and the consumers. 503 when the management API
-  doesn't answer.
+- **R14** `GET /queues`: first, from M7 (D23), the entry `jobs.default`, which always exists and whose messages ready
+  are the jobs recorded `queued` in Postgres, with none unacknowledged and no consumers; then, for `factory.commands`,
+  `factory.results` and `factory.dead-letters`, from RabbitMQ's management API: the messages ready and unacknowledged,
+  and the consumers. 503 when the management API doesn't answer.
 
 ### Events
 
@@ -296,7 +306,7 @@ on Postgres in CI, as [store](store.md) I2:
 - **A2** `tests/test_factory_api.py`: R9 to R12, offline and on Postgres in CI.
 - **A3** `tests/test_factory_api.py`: R13, offline.
 - **A4** `tests/test_factory_api.py`: R15 to R20, offline.
-- **A5** `tests/test_factory_api.py`: R3, R14 and D20, offline.
+- **A5** `tests/test_factory_api.py`: R3, R14, D20 and D23, offline.
 - **A6** Removed (Nov 15 2026).
 - **A7** `tests/test_factory_api.py`: R4 to R6, R8, R10 and R23, offline and on Postgres in CI.
 - **A8** `tests/test_factory_api.py`: R4, R5, R7, R8 and [linear](linear.md) R40, offline.

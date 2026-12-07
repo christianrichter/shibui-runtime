@@ -1,12 +1,13 @@
 # The factory on k8s
 
-- **Milestone:** M5.
+- **Milestone:** M5; M7 (the operator in place of the starter).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** the chart `charts/factory/` and its example values `examples/values.yaml` (D35), the workflows
   `.github/workflows/ci.yml` (the image's push, the chart's publishing and the deploy's trigger, D37) and
   `.github/workflows/docs.yml` (the docs site's publishing, D38), `tests/test_factory_k8s.py` and the chart's test
-  values `tests/fixtures/factory/chart-values.yaml`.
-  The parts other specs hold: the starter's k8s backend ([starter](starter.md) D8, D9, R12 to R17), the API's token
+  values `tests/fixtures/factory/chart-values.yaml`; from M7 the definition of `FactoryJob` in `charts/factory/crds/`,
+  which the operator's build generates ([operator](operator.md) R22).
+  The parts other specs hold: the operator's rules ([operator](operator.md)), the API's token
   ([api](api.md) D16, R24) and its clients' ([clients](clients.md) D14, R13; [linear](linear.md) D23, R48), Postgres's
   password ([store](store.md) D9, R23).
 
@@ -17,10 +18,10 @@ credentials, from the env files on the host, with the deployment's own S3 bucket
 cluster's NetworkPolicies nor its authorization: it needs no change to the cluster's configuration, and also runs on a
 cluster whose network plugin enforces no NetworkPolicy and whose authorization allows everything (D1). So the factory
 keeps jobs away from what they mustn't use with credentials, not with networks: a token for the API, a password for
-Postgres, the broker's accounts as they are, and no ServiceAccount token in any of its pods but the starter's.
-The starter starts the workers as Jobs. The Tailscale Kubernetes operator publishes `/hooks/linear` through Funnel and
-puts the API on the tailnet, where `srt` and the TUI on the host reach it with the token. Linear's webhook points at the
-deployment.
+Postgres, the broker's accounts as they are, and no ServiceAccount token in any of its pods but the operator's and the
+orchestrator's. The [operator](operator.md) starts the workers as Jobs, one at a time for each `FactoryJob`. The
+Tailscale Kubernetes operator publishes `/hooks/linear` through Funnel and puts the API on the tailnet, where `srt` and
+the TUI on the host reach it with the token. Linear's webhook points at the deployment.
 
 ## Decisions
 
@@ -29,19 +30,16 @@ Christian's, Nov 9 2026, final:
 - **D1** The factory relies on neither the cluster's NetworkPolicies nor its authorization: it needs no change to the
   cluster's configuration, and also runs on a cluster whose network plugin enforces no NetworkPolicy and whose
   authorization allows everything. Jobs are kept from the factory by tokens, users and passwords, not by networks.
-  Installing Helm charts, such as the Tailscale operator, is no such change.
+  Installing Helm charts, such as the Tailscale operator, is no such change, and neither is installing the factory's
+  own definition, `FactoryJob`, a cluster-wide object (M7, [operator](operator.md) D15).
 - **D2** Replaced by D30 (Nov 15 2026).
 - **D3** The API is on the tailnet, with a bearer token, which `srt`, the TUI and the Linear adapter send. The adapter
   answers Linear's webhook, whose deliveries carry Linear's signature, and it also calls the API, as `srt` does, to
   start tasks and pass replies, approvals and stops. A call from inside the cluster proves nothing, since a job's pod
   is inside too (D1).
 - **D4** Removed (Dec 2026): a deployment's own.
-- **D5** The starter starts the workers on k8s, with a backend for k8s; not KEDA, which DESIGN.md had planned. The
-  starter's rules (the limit, the 60 seconds, the pause after an exit with 3, the deadline, the workers' broker
-  account) stay, behind the starter's protocol, tested offline, with nothing more to install. KEDA would have been a
-  second mechanism with rules of its own: an extra pod now and then for a message another pod is about to take, no
-  pause after a broken configuration, the workers' account made elsewhere, and a ScaledJob update that stops running
-  Jobs unless its rollout is `gradual`.
+- **D5** Replaced by [operator](operator.md) D2 (M7, Dec 7 2026): the operator starts the workers, a Job at a time for
+  each `FactoryJob`; KEDA stays out.
 - **D6** Removed (Dec 2026): a deployment's own.
 - **D7** A worker's memory: 1 GiB requested, a 2 GiB limit, so that a repo's parallel test suite has room: a worker
   peaked at 654 MiB (implement with `make check`; fix 541, review 402) and about 1.3 cores, with every target repo's
@@ -49,10 +47,12 @@ Christian's, Nov 9 2026, final:
 
 Proposed with this spec:
 
-- **D8** No ServiceAccount token in any pod of the factory but the starter's (`automountServiceAccountToken: false`,
-  also on the namespace's `default` ServiceAccount and in the workers' Job template). On a cluster whose authorization
-  allows everything, a token is the whole cluster, every Secret included, and the image has `kubectl`. The starter's
-  token is its means to start workers ([starter](starter.md) D1), and root over everything they run on.
+- **D8** No ServiceAccount token in any pod of the factory but the operator's and the orchestrator's
+  (`automountServiceAccountToken: false`, also on the namespace's `default` ServiceAccount and in the workers' Job
+  template). On a cluster whose authorization allows everything, a token is the whole cluster, every Secret included.
+  The operator's token is its means to start workers ([operator](operator.md) D3), the orchestrator's its means to
+  create the `FactoryJob`s ([orchestrator](orchestrator.md) D39), and each is root over everything they run on (M7,
+  Christian, Dec 6 2026: they replace the starter's token, the only one before). The workers still get none.
 - **D9** The image is CI's build of a master commit, `ghcr.io/christianrichter/shibui-runtime:<commit hash>`,
   deployed by that tag, and CI triggers the deploy of every merge to master (Christian, Nov 10 2026; the deploy of every
   merge kept, Nov 11 2026; the workflow and ghcr.io since Dec 4 2026, D37):
@@ -71,14 +71,13 @@ Proposed with this spec:
   pinned Claude Code version deploys too: a running task whose next job resumes a session the earlier version wrote may
   fail to resume it (DESIGN.md, "Running Claude Code"), which the task shows as a failed job. What a job reaches
   through a branch's workflow: D37 (R17).
-- **D10** The workers run the starter's own image: the starter reads its pod's image at start and puts it into every Job
-  it creates, so a deploy moves the control plane and the workers together.
-- **D11** A worker's Job carries no task or job ID. The starter creates it before its worker takes a message, and
-  labelling it afterwards needs the k8s API, which D8 keeps from jobs. The record's `worker`, which is the pod's name
-  ([worker](worker.md) R1's `FACTORY_WORKER_NAME`, the host name), says which pod ran which job (`srt show`). This
-  changes DESIGN.md's "Deployment", which had planned the labels.
-- **D12** The names: the Services `rabbitmq`, `postgres`, `api` and `linear`, the names every URL in the environment
-  uses (`amqp://…@rabbitmq/`, `http://api:8000`).
+- **D10** Replaced by [operator](operator.md) D12 (M7, Dec 7 2026): the workers run the chart's image, which the
+  operator gets as a setting, so a deploy still moves the control plane and the workers together.
+- **D11** Replaced by [operator](operator.md) R9 (M7, Dec 7 2026): the operator creates each Job for a known
+  `FactoryJob`, so the Job and its pod carry the task's and the job's IDs as labels. The record's `worker` is still the
+  pod's name ([worker](worker.md) R1's `FACTORY_WORKER_NAME`, the host name).
+- **D12** The names: the Services `rabbitmq`, `postgres`, `api` and `linear`, and from M7 `orchestrator`, the names
+  every URL in the environment uses (`amqp://…@rabbitmq/`, `http://api:8000`, `http://orchestrator:8020`).
 - **D13** Postgres and RabbitMQ on hostpath claims, placed by the values' `nodeSelector` (`postgres.nodeSelector`,
   `rabbitmq.nodeSelector`); the chart's defaults name no node. On a cluster whose storage is hostpath, a volume can't
   move, so its node is named rather than left to the first scheduling.
@@ -86,18 +85,19 @@ Proposed with this spec:
 - **D15** Removed (Dec 1 2026): a deployment's own.
 - **D16** Removed (Dec 2026): a deployment's own.
 - **D17** Every pod requests CPU and memory and has a memory limit (R6).
-- **D18** The long-running containers `linear`, `orchestrator` and `starter`, and the workers, run `tini --` first (the
-  image's `tini` package): the orchestrator as PID 1 ignored SIGTERM ([orchestrator](orchestrator.md) D19), and a
-  `claude` can outlive its parent (DESIGN.md "Running Claude Code").
+- **D18** The long-running containers `linear` and `orchestrator` of the runtime image, and the workers, run `tini --`
+  first (the image's `tini` package): the orchestrator as PID 1 ignored SIGTERM ([orchestrator](orchestrator.md) D19),
+  and a `claude` can outlive its parent (DESIGN.md "Running Claude Code").
 - **D19** No third-party queue UI: an unpinned third-party image would hold the admin password. RabbitMQ's own UI
   through `kubectl port-forward` serves instead.
 - **D20** Removed (Dec 2026): a deployment's own.
 - **D21** Removed (Dec 2026): a deployment's own.
 - **D22** Removed (Dec 2026): a deployment's own.
-- **D23** The singletons (`orchestrator`, `linear`, `starter`) are StatefulSets of one replica, not Deployments: a
+- **D23** The singletons (`orchestrator`, `linear`) are StatefulSets of one replica, not Deployments: a
   Deployment's ReplicaSet starts a replacement as soon as a pod is deleted or evicted, while the old one is still
-  stopping, whatever its strategy, and two orchestrators, adapters or starters must never run at once
-  ([orchestrator](orchestrator.md) D1, [linear](linear.md) D18, [starter](starter.md) R3's count). A StatefulSet starts
+  stopping, whatever its strategy, and two orchestrators or adapters must never run at once
+  ([orchestrator](orchestrator.md) D1, [linear](linear.md) D18). The operator needs none of it: it is a Deployment
+  whose second pod is a standby, through leader election ([operator](operator.md) D13). A StatefulSet starts
   the replacement once the old pod is gone. They use `podManagementPolicy: Parallel`: with the default, `OrderedReady`,
   a rollout waits for the old pod to be ready before replacing it, so a deploy that leaves a singleton crashing can't be
   mended by deploying the fix (Kubernetes documents this "forced rollback" for `OrderedReady`); one replica still means
@@ -131,13 +131,13 @@ Christian's, Nov 13 2026:
 
 Christian's, Nov 15 2026:
 
-- **D29** The orchestrator and the starter, which listen on no port, are ready once `/tmp/ready` exists: each writes
-  that empty file once its start has succeeded ([orchestrator](orchestrator.md) R42, [starter](starter.md) R19), and
-  each has an exec readiness probe, `test -f /tmp/ready`, with k8s's default timing, and no liveness or startup probe.
-  Until then neither had a probe, so a deploy passed while a new orchestrator or starter crash-looped at its start;
-  now its rollout wait fails (R11). On k8s a restarted container starts from a fresh writable layer, and neither pod
-  mounts anything at `/tmp`, so the file of a previous run is never there. The probe catches a failure during the start,
-  not a crash minutes later: neither process removes the file, and that is accepted.
+- **D29** The orchestrator, which listened on no port until M7, is ready once `/tmp/ready` exists: it writes that
+  empty file once its start has succeeded ([orchestrator](orchestrator.md) R42, its sync call's server included), and
+  has an exec readiness probe, `test -f /tmp/ready`, with k8s's default timing, and no liveness or startup probe.
+  Until then it had no probe, so a deploy passed while a new orchestrator crash-looped at its start; now its rollout
+  wait fails (R11). On k8s a restarted container starts from a fresh writable layer, and the pod mounts nothing at
+  `/tmp`, so the file of a previous run is never there. The probe catches a failure during the start, not a crash
+  minutes later: the process never removes the file, and that is accepted. The starter had the same probe.
 
 Christian's, Nov 15 2026:
 
@@ -182,11 +182,13 @@ Christian's, Nov 30 2026:
     `ingress.api`, R7), `postgres`'s and `rabbitmq`'s `nodeSelector` (D13), each
     workload's and the workers' `resources` (R6's by default), `orchestrator.linearKeys` (its `FACTORY_LINEAR_KEYS`,
     left out when empty, and the orchestrator then has no keys, [orchestrator](orchestrator.md) D34),
-    `starter.maxContainers` (`FACTORY_STARTER_MAX_CONTAINERS`, default 4), `linear.enabled` (the Linear adapter, off
-    by default, D36) and `serviceAccount.enabled`, `serviceAccount.name` and `serviceAccount.annotations` (the
-    ServiceAccount of `api` and the workers, off by default, below). What R2 to R6 fix besides is no value. The render
-    fails with a message naming the value without `workspace.repos` (or with it empty), with `image.repository` set
-    empty, without `image.tag` in a chart without an `appVersion` (a chart rendered from a clone: `Chart.yaml` has
+    `operator.maxRunning` (the operator's `FACTORY_OPERATOR_MAX_RUNNING`, default 4, [operator](operator.md) D10),
+    `operator.image.repository` and `operator.image.tag` (the operator's image, by default
+    `ghcr.io/christianrichter/shibui-runtime-operator` and `image.tag`'s value, R5), `linear.enabled` (the Linear
+    adapter, off by default, D36) and `serviceAccount.enabled`, `serviceAccount.name` and `serviceAccount.annotations`
+    (the ServiceAccount of `api` and the workers, off by default, below). What R2 to R6 fix besides is no value. The
+    render fails with a message naming the value without `workspace.repos` (or with it empty), with `image.repository`
+    set empty, without `image.tag` in a chart without an `appVersion` (a chart rendered from a clone: `Chart.yaml` has
     none), for an enabled Ingress without its `className` or `host`, for an enabled `ingress.hooks` without
     `linear.enabled`, naming both (D36), and for an enabled `serviceAccount` without its `name`.
   - The ServiceAccount of `api` and the workers (Christian, Dec 2 2026; [worker](worker.md) D41): with
@@ -209,8 +211,8 @@ Christian's, Nov 30 2026:
     keeps both from starting, and the release's rollout fails.
   - A workspace change restarts what reads it by checksum annotations on the pod templates, so the chart's ConfigMaps
     keep fixed names: `api`, `orchestrator` and `linear` carry `checksum/repos.toml`, of the rendered `repos.toml`; the
-    starter `checksum/worker-job.yaml`, of the rendered workers' template, which it reads once, at its start
-    ([starter](starter.md) R12); `api` and `orchestrator` also `checksum/playbooks`, the value
+    operator `checksum/worker-job.yaml`, of the rendered workers' template, which it reads once, at its start
+    ([operator](operator.md) R2); `api` and `orchestrator` also `checksum/playbooks`, the value
     `workspace.playbooksChecksum`, a checksum of the playbooks' files that the deployment passes, since Helm doesn't see
     their ConfigMaps. The workers need none: every job's pod is new.
   - Every object keeps the name, R1's labels, the selector (only `app.kubernetes.io/name`) and, for the StatefulSets,
@@ -222,7 +224,7 @@ Christian's, Nov 30 2026:
   - The chart holds neither the namespace nor its `default` ServiceAccount: Helm 3 refuses to install an object that
     exists without its release's labels and annotations, k8s makes `default` with every namespace, and `helm
     uninstall` would delete the namespace with Postgres's and RabbitMQ's volumes. A release goes into the namespace
-    given to the install, which its objects and the starter's RoleBinding's subject name; the deployment makes the
+    given to the install, which its objects and its RoleBindings' subjects name; the deployment makes the
     namespace and sets its `default` ServiceAccount before the first install (R9), so D8 holds.
 
 Christian's, Dec 2 2026:
@@ -267,6 +269,12 @@ Christian's, Dec 4 2026:
   - Accepted: a branch pushed to the repository, a job's included (R17), can change the workflow on that branch, and
     its run can then push packages with the workflow's token and read the trigger's secrets, as the open registry on
     the LAN let a job push a tag before. No GitHub environment guards the secrets.
+  - (M7, Christian, Dec 6 and 7 2026) The operator's checks are the job `operator`, on `ubuntu-24.04`, beside `test`:
+    a JDK 25 installed from its release tarball, checked against its SHA-256, as helm and uv are, then
+    `./gradlew check` in `operator/` ([operator](operator.md) R21, R22), not part of `make check`, since factory jobs
+    run `make check` without a JDK ([operator](operator.md) D16). `build` needs it too, builds the operator's image
+    from `operator/Dockerfile` beside the runtime image, and on master pushes it as
+    `ghcr.io/christianrichter/shibui-runtime-operator:<commit hash>`, under the same tag, before the chart.
 
 Christian's, Dec 5 2026:
 
@@ -290,6 +298,39 @@ Christian's, Dec 5 2026:
   - One `concurrency` group, with `cancel-in-progress: false`: two runs never publish at once, a started run is never
     cancelled, and GitHub keeps only the newest waiting run.
 
+Christian's, Dec 7 2026, with M7's spec:
+
+- **D39** Until M7's cleanup ([orchestrator](orchestrator.md) D40) the value `orchestrator.jobDelivery` (`queue` by
+  default) sets the orchestrator's `FACTORY_JOB_DELIVERY`, and the chart renders the starter as before M7 (its
+  StatefulSet, ServiceAccount, Role and RoleBinding, and its value `starter.maxContainers`) only while that value is
+  `queue`; the operator it renders with either (Christian, Dec 7 2026). Why: the
+  starter lists, counts and stops every Job labelled `app.kubernetes.io/name: factory-worker` ([starter](starter.md)
+  R15, R7, R17), the operator's included, so after the switch it must be gone; a deployment switches by hand, and back
+  by setting the value again. While both run, the operator's Jobs are those of `FactoryJob`s made by hand and, after a
+  switch back, those of the `FactoryJob`s created before it, the ones the operator starts after it included: the
+  starter may count them against its limit and stop one after 5 minutes without a start, counted from the same
+  creation as the operator's own 5 minutes, so that it ends as [operator](operator.md) R12 or R15a says: a new pod
+  when the operator's mark, or the Job's `Failed` condition, comes first, or else `JobGone`, its job then lost by its
+  lease ([orchestrator](orchestrator.md) R44) and retried or given to the router; or at its deadline, which equals the
+  Job's own, its job then ending by its final message or its lease ([orchestrator](orchestrator.md) D5). Accepted
+  (Christian, Dec 7 2026): a switch back is the fallback for an operator that misbehaves, so it doesn't wait for the
+  operator's `FactoryJob`s. The cleanup removes the starter's objects and the value.
+- **D40** The operator's objects (Christian, Dec 6 and 7 2026; [operator](operator.md) D13, D15,
+  [orchestrator](orchestrator.md) D36, D39):
+  - the definition of `FactoryJob` in the chart's `crds/`, which Helm installs with a release's first install and
+    never upgrades: a new or changed definition is applied by hand ([RUNTIME.md](../RUNTIME.md)) before the deploy
+    that needs it. A release installed before M7 gets even the first definition that way, before the deploy that
+    brings the operator;
+  - the Deployment `operator`, one replica, its ServiceAccount `factory-operator` and its Role (R2), the worker's Job
+    template mounted (R4);
+  - the orchestrator's ServiceAccount `factory-orchestrator` and its Role (R2), and the Service `orchestrator` for the
+    sync call (R3);
+  - the sync call's token, `FACTORY_OPERATOR_TOKEN`, a fourth key of `factory-env` (R9), which the operator and the
+    orchestrator take by key and no worker gets. Why `factory-env`: it is the Secret of `docker/.env`, which no worker
+    mounts, and a deployment makes it already. The operator requires it ([operator](operator.md) R1) and arrives in
+    either mode (D39), so the key is in the Secret before the deploy that brings the operator, as the definition
+    is.
+
 ## Requirements
 
 ### The manifests
@@ -301,20 +342,24 @@ Christian's, Dec 5 2026:
   (`factory-worker` for R4's Jobs); on `factory-conf` and on the ServiceAccount of `api` and the workers (D35), which
   they share, `factory`. The release's namespace and its `default`
   ServiceAccount aren't the chart's: the deployment makes them (R9), and they are asked no labels. The playbooks'
-  ConfigMaps a deployment makes for the chart are asked no labels.
-- **R2** Every pod of the factory sets `automountServiceAccountToken: false` (but the starter's, which mounts its token,
-  D8), `enableServiceLinks: false`, the seccomp profile `RuntimeDefault` (a pod runs without one unless it asks, and the
-  kubelets don't set one by default) and `terminationGracePeriodSeconds: 10` (which [api](api.md) R20 is timed
-  against; k8s's default is 30). The namespace's `default` ServiceAccount sets `automountServiceAccountToken: false`
-  too. With `serviceAccount.enabled` (D35), `api`'s pod and the workers' Job template run as that ServiceAccount,
-  still with `automountServiceAccountToken: false`, which the ServiceAccount sets too; no other pod names it. The
-  starter's pod runs as the ServiceAccount `factory-starter`, with a Role in the release's namespace for Jobs
-  (create, get, list, delete) and pods and their logs (get, list), bound to it: on a cluster with RBAC off it binds
-  nothing, and it says what the starter needs. `enableServiceLinks: false` keeps k8s from adding a variable per Service
-  (`RABBITMQ_PORT=tcp://…`, `POSTGRES_PORT=…`) to every container, which RabbitMQ's image could read as its own
-  setting.
+  ConfigMaps a deployment makes for the chart are asked no labels, and neither is the definition in `crds/`, which
+  Helm installs as the operator's build wrote it ([operator](operator.md) R22).
+- **R2** Every pod of the factory sets `automountServiceAccountToken: false` (but the operator's and the orchestrator's,
+  which mount their tokens, D8), `enableServiceLinks: false`, the seccomp profile `RuntimeDefault` (a pod runs without
+  one unless it asks, and the kubelets don't set one by default) and `terminationGracePeriodSeconds: 10` (which
+  [api](api.md) R20 is timed against; k8s's default is 30). The namespace's `default` ServiceAccount sets
+  `automountServiceAccountToken: false` too. With `serviceAccount.enabled` (D35), `api`'s pod and the workers' Job
+  template run as that ServiceAccount, still with `automountServiceAccountToken: false`, which the ServiceAccount sets
+  too; no other pod names it. The operator's pod runs as the ServiceAccount `factory-operator`, with a Role in the
+  release's namespace bound to it: `factoryjobs` and `factoryjobs/status` (get, list, watch, create, update, patch,
+  delete), `jobs` and `configmaps` (get, list, watch, create, delete), `pods` (get, list, watch), `leases` (get, create,
+  update) and `events`, in the core group and in `events.k8s.io` (create, patch). The orchestrator's pod runs as the
+  ServiceAccount `factory-orchestrator`, with a Role for `factoryjobs` (create) alone ([orchestrator](orchestrator.md)
+  D39). On a cluster with RBAC off they bind nothing, and they say what each needs. `enableServiceLinks: false` keeps
+  k8s from adding a variable per Service (`RABBITMQ_PORT=tcp://…`, `POSTGRES_PORT=…`) to every container, which
+  RabbitMQ's image could read as its own setting.
 - **R3** The workloads, one replica each, each its component's deployment ([api](api.md) R21, [store](store.md) R16,
-  [orchestrator](orchestrator.md) R23, [linear](linear.md) R45, [starter](starter.md) R10): its entrypoint (through
+  [orchestrator](orchestrator.md) R23, [linear](linear.md) R45, [operator](operator.md) R1): its entrypoint (through
   `tini --` where D18 says) and the environment variables its component reads, a password or the token taken from a
   Secret by key (R10).
 
@@ -323,9 +368,9 @@ Christian's, Dec 5 2026:
   | `rabbitmq` | StatefulSet, a 5 Gi claim at `/var/lib/rabbitmq`, placed by its `nodeSelector` (D13) | 5672, 15672 | `rabbitmq-diagnostics -q ping` succeeds, every 10 s, 10 s timeout, 6 failures, after 30 s |
   | `postgres` | StatefulSet, a 5 Gi claim at `/var/lib/postgresql/data`, placed by its `nodeSelector` | 5432 | `pg_isready -U factory -d factory` succeeds, every 5 s, 5 s timeout, 12 failures |
   | `api` | Deployment, `RollingUpdate` (D28) | 8000 | port 8000 listens |
-  | `orchestrator` | StatefulSet, `Parallel` (D23) | none | `/tmp/ready` exists (D29) |
+  | `orchestrator` | StatefulSet, `Parallel` (D23) | 8020, the sync call ([orchestrator](orchestrator.md) R43) | `/tmp/ready` exists (D29) |
   | `linear`, only with `linear.enabled` (D36) | StatefulSet, `Parallel` (D23) | 8010 | port 8010 listens |
-  | `starter` | StatefulSet, `Parallel` (D23) | none | `/tmp/ready` exists (D29) |
+  | `operator` | Deployment, leader election ([operator](operator.md) D13) | none | `GET /ready` on port 8080 answers 200 ([operator](operator.md) R3) |
 
   Each StatefulSet also has a headless Service, `<name>-pods`, as the one it is governed by. `linear` and its Services
   `linear` and `linear-pods` exist only with `linear.enabled` (D36). Each workload has one
@@ -338,45 +383,54 @@ Christian's, Dec 5 2026:
   `workspace.playbooks` names into `api` and `orchestrator` (D35), and nothing else into these three; no pod mounts a
   directory at `/opt/factory/conf/` or `/opt/factory/conf/playbooks/` (D34). The checks are readiness probes; nothing
   has a liveness or startup probe. A worker's pod reaches every pod and Service (D1, R17). k8s adds the `KUBERNETES_*`
-  variables to every container, which `enableServiceLinks: false` doesn't remove (the starter's kubectl uses them).
+  variables to every container, which `enableServiceLinks: false` doesn't remove (the operator's and the
+  orchestrator's Kubernetes clients use them).
   RabbitMQ's node is `rabbit@rabbitmq-0`, the StatefulSet's pod's name. There is no start order: a service that can't
   reach Postgres or the broker at its start exits non-zero ([store](store.md) R4, [api](api.md) R2,
-  [orchestrator](orchestrator.md) R1) and k8s restarts it, or it waits and asks again (the starter,
-  [starter](starter.md) R2). A worker's name in the record is its pod's name, `factory-worker-<8 hex>-<5 characters>`
-  (D11). A worker's Job has an `activeDeadlineSeconds` 5 minutes after the starter's deadline, which holds while the
-  starter is down ([starter](starter.md) D8). The workers take a new image with the starter's own, at a deploy (D10).
+  [orchestrator](orchestrator.md) R1) and k8s restarts it; the operator asks the orchestrator again until it answers
+  ([operator](operator.md) R17). A worker's name in the record is its pod's name,
+  `factory-worker-<job id>-a<attempt>-<restarts>-<5 characters>` ([operator](operator.md) R9). A worker's Job has the
+  deadline as its `activeDeadlineSeconds` ([operator](operator.md) D9). The workers take the chart's image, which a
+  deploy changes with the control plane's ([operator](operator.md) D12).
 
 - **R4** The worker's Job template, `charts/factory/templates/_worker-job.tpl`, rendered from the values `awsRegion`,
   `worker.resources` and `secrets.envDocker`, whose defaults are the region, the resources and the Secret's name below,
   `git.name` and `git.email`, empty by default, and `serviceAccount`, off by default (D35), in the ConfigMap `factory-worker-job` mounted read-only into
-  the starter's pod as the directory `/opt/factory/k8s/`, with
+  the operator's pod as the directory `/opt/factory/k8s/`, with
   `FACTORY_K8S_JOB_TEMPLATE=/opt/factory/k8s/worker-job.yaml`, and never applied as an object itself: a Job with
   `backoffLimit: 0` and `restartPolicy: Never` ([worker](worker.md) R22: k8s never retries it);
   `ttlSecondsAfterFinished: 3600`, so that k8s deletes a finished Job, with its pod and its log, an hour after it ended
-  ([starter](starter.md) D5); R2's pod settings, `automountServiceAccountToken: false` among them (the starter refuses a
-  template without it, [starter](starter.md) R12), and with `serviceAccount.enabled` the `serviceAccountName` of D35's
-  ServiceAccount; no image (the starter sets it, D10); the command `tini -- python3 -m
+  ([operator](operator.md) D8); R2's pod settings, `automountServiceAccountToken: false` among them (the operator
+  refuses a template without it, [operator](operator.md) R2), and with `serviceAccount.enabled` the
+  `serviceAccountName` of D35's ServiceAccount; no image (the operator sets it, [operator](operator.md) R9);
+  `terminationMessagePolicy: FallbackToLogsOnError` on the worker's container, so a worker that fails leaves the end of
+  its log as its terminated message ([operator](operator.md) R5); the command `tini -- python3 -m
   shibui_runtime.factory.worker`; `envFrom` the Secret `factory-env-docker` and nothing else of R9's, plus
-  [worker](worker.md) R24's `AMQP_URL=amqp://factory-worker:factory-worker@rabbitmq/`, `FACTORY_POOL=default` and
+  [worker](worker.md) R24's `AMQP_URL=amqp://factory-worker:factory-worker@rabbitmq/` and
   `AWS_REGION=eu-central-1`, then `FACTORY_GIT_NAME` from `git.name` and `FACTORY_GIT_EMAIL` from `git.email`, each only
   when its value is set ([worker](worker.md) D40), an `env` entry that wins over the same variable in
   `factory-env-docker` (Kubernetes takes `env` over `envFrom`); no `DATABASE_URL`; `factory-conf`'s three files,
   `repos.toml`, `mcp-servers.json` and `workspace.md`, each mounted read-only by `subPath` at `/opt/factory/conf/<key>`
-  from one `configMap` volume of `factory-conf`, and no other volume (D34); the capability `NET_RAW` dropped
+  from one `configMap` volume of `factory-conf`, and no other volume but the job file's, which the operator adds
+  ([operator](operator.md) R9) (D34); the capability `NET_RAW` dropped
   ([worker](worker.md) D25: pods on a node share a bridge too); D7's memory and R6's CPU, and no `ephemeral-storage`
   (R6); a topology spread over the nodes (`maxSkew: 1`, `whenUnsatisfiable: ScheduleAnyway`); R1's labels,
-  `app.kubernetes.io/name: factory-worker` and `app.kubernetes.io/part-of: factory`, on the Job and its pod.
+  `app.kubernetes.io/name: factory-worker` and `app.kubernetes.io/part-of: factory`, on the Job and its pod, beside
+  which the operator adds its own ([operator](operator.md) R9).
 - **R5** Every container of the runtime image runs `ghcr.io/christianrichter/shibui-runtime:<commit hash>` (D9, D37),
   with `imagePullPolicy: IfNotPresent`: the chart runs `<image.repository>:<image.tag>` (D35), by default the published
   image at the published chart's `appVersion`; a deployment's values may set both. The tag is the one the workflow
   pushes, the Makefile's `COMMIT_HASH` (`git describe --match=NeVeRmAtCh --always --abbrev=8`, the commit's first 8 or
   more hex digits: more when 8 are ambiguous among the objects of the clone that makes it; the workflow's shallow clone
-  gives 8). RabbitMQ and Postgres run `rabbitmq:4-management` and `postgres:16`. The image installs `tini` (D18), and
-  its kubectl comes from the Kubernetes apt repository of v1.36, which fits clusters 1.35 to 1.37, since kubectl
-  supports one minor version of skew; a cluster outside that window needs an image built with another kubectl. CI is
-  the workflow `.github/workflows/ci.yml` (D9, D37):
-  - a push to master and every pull request run the job `test`, then the job `build`, which builds the image;
-  - only a push to master in `christianrichter/shibui-runtime`, after both, pushes the image, then publishes the
+  gives 8). The operator's container runs `<operator.image.repository>:<operator.image.tag>`, by default
+  `ghcr.io/christianrichter/shibui-runtime-operator` at `image.tag`'s value, the same commit ([operator](operator.md)
+  R21). RabbitMQ and Postgres run `rabbitmq:4-management` and `postgres:16`. The image installs `tini` (D18), and
+  its kubectl, which only the starter used, comes from the Kubernetes apt repository of v1.36, which fits clusters
+  1.35 to 1.37, since kubectl supports one minor version of skew; it goes with M7's cleanup. CI is the workflow
+  `.github/workflows/ci.yml` (D9, D37):
+  - a push to master and every pull request run the jobs `test` and `operator`, then the job `build`, which builds
+    the two images;
+  - only a push to master in `christianrichter/shibui-runtime`, after them, pushes the two images, then publishes the
     chart, both in `build`, the job with `packages: write`; then the job `deploy`, after `build`, triggers the
     deployment's deploy with the secrets `DEPLOY_TRIGGER_URL` and `DEPLOY_TRIGGER_TOKEN`, without waiting for it, and
     skips its step when either is unset or empty;
@@ -391,7 +445,7 @@ Christian's, Dec 5 2026:
   | `api` | 100m | | 128 Mi | 512 Mi |
   | `orchestrator` | 100m | | 256 Mi | 1 Gi (the router's `claude -p` takes about 300 MB for seconds) |
   | `linear` | 50m | | 128 Mi | 512 Mi |
-  | `starter` | 50m | | 128 Mi | 512 Mi (a `kubectl logs -f` per worker it follows, and its poll's two listings every 2 seconds, [starter](starter.md) R14, R15) |
+  | `operator` | 100m | | 256 Mi | 512 Mi (a JVM, to be measured, [operator](operator.md) O1) |
 
   No pod requests or limits `ephemeral-storage`: a worker on the largest target repo writes far less than a node's free
   disk (O3: that repo's clone with its `.venv` took 739 MiB and a job on it about 0.8 GiB, an estimate, against 55 GiB
@@ -418,11 +472,12 @@ Christian's, Dec 5 2026:
   the release's namespace, under the names the chart's `secrets` values give (D35), by default `factory-env`,
   `factory-env-docker`, `factory-env-docker-file` and `factory-env-linear`. The deployment makes them, with
   `docs/RUNTIME.md`'s commands ("The Secrets") or a secret manager; neither the chart nor this repo holds one:
-  - `factory-env` holds exactly `FACTORY_RABBITMQ_PASSWORD`, `FACTORY_POSTGRES_PASSWORD` ([store](store.md) R23) and
-    `FACTORY_API_TOKEN` ([api](api.md) R24), the three variables of `docker/.env`;
+  - `factory-env` holds exactly `FACTORY_RABBITMQ_PASSWORD`, `FACTORY_POSTGRES_PASSWORD` ([store](store.md) R23),
+    `FACTORY_API_TOKEN` ([api](api.md) R24) and from M7 `FACTORY_OPERATOR_TOKEN` (the sync call's, D40), the four
+    variables of `docker/.env`;
   - `factory-env-docker` holds a key per variable of the deployment's `.env.docker`, for the workers' `envFrom`, of
     whose keys `api` reads the bucket's and, when the Secret holds them, the workers' AWS keys and their role
-    ([inputs](inputs.md) R2). Every job gets all of it, so it never holds any of `factory-env`'s three;
+    ([inputs](inputs.md) R2). Every job gets all of it, so it never holds any of `factory-env`'s four;
   - `factory-env-docker-file` holds the same content as one file under the key `.env.docker`, for the orchestrator's
     mount ([orchestrator](orchestrator.md) R40 reads a file);
   - `factory-env-linear`, only with `linear.enabled`, holds a key per variable of `.env.linear` ([linear](linear.md)
@@ -447,15 +502,15 @@ Christian's, Dec 5 2026:
   describe secret` shows only the keys and their sizes, and is the check to use.
 
   A pod reads a Secret only when it is recreated, so after a change the deployment restarts what reads the Secrets:
-  `deployment/api statefulset/orchestrator statefulset/starter`, and `statefulset/linear` with `linear.enabled`. The
+  `deployment/api statefulset/orchestrator deployment/operator`, and `statefulset/linear` with `linear.enabled`. The
   workers need no restart: the
   next ones take the Secret, and running ones keep theirs. `rabbitmq` and `postgres` are left out of that restart,
   which would cost the broker and the database for a moment. A new `FACTORY_RABBITMQ_PASSWORD` or
   `FACTORY_POSTGRES_PASSWORD` takes effect in the broker or the database only on an empty volume
   (`RABBITMQ_DEFAULT_PASS`, `POSTGRES_PASSWORD`), so it is set in the running one first (`rabbitmqctl
   change_password`, `ALTER USER`, through `kubectl exec`, the value from `docker/.env` by the shell, never typed or
-  printed), then the Secrets are made, then the restarts, these two included. A new `FACTORY_API_TOKEN` needs only the
-  Secrets and the restarts. `docs/RUNTIME.md` holds the commands.
+  printed), then the Secrets are made, then the restarts, these two included. A new `FACTORY_API_TOKEN` or
+  `FACTORY_OPERATOR_TOKEN` needs only the Secrets and the restarts. `docs/RUNTIME.md` holds the commands.
 
   A deployment may make the namespace, its `default` ServiceAccount and the Secrets with a tool of its own, whose rules
   are the deployment's.
@@ -465,10 +520,10 @@ Christian's, Dec 5 2026:
   |---|---|
   | `rabbitmq` | `factory-env`: `FACTORY_RABBITMQ_PASSWORD` (also the Erlang cookie, [contracts](contracts.md) R5a) |
   | `postgres` | `factory-env`: `FACTORY_POSTGRES_PASSWORD` |
-  | `api` | `factory-env`: all three; `factory-env-docker`: `FACTORY_S3_BUCKET`, and, optional, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `FACTORY_AWS_ROLE_ARN` ([inputs](inputs.md) R2) |
-  | `orchestrator` | `factory-env`: the broker's and Postgres's passwords; `factory-env-docker-file`, mounted read-only by `subPath` at its `FACTORY_ENV_FILE` |
+  | `api` | `factory-env`: the broker's and Postgres's passwords and the API's token; `factory-env-docker`: `FACTORY_S3_BUCKET`, and, optional, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `FACTORY_AWS_ROLE_ARN` ([inputs](inputs.md) R2) |
+  | `orchestrator` | `factory-env`: the broker's and Postgres's passwords and the sync call's token; `factory-env-docker-file`, mounted read-only by `subPath` at its `FACTORY_ENV_FILE` |
   | `linear`, with `linear.enabled` (D36) | `factory-env`: Postgres's password and the API's token; `factory-env-linear` |
-  | `starter` | `factory-env`: the broker's password |
+  | `operator` | `factory-env`: the sync call's token |
   | a worker | `factory-env-docker` only |
 
   A pod takes `factory-env`'s variables by key (`secretKeyRef`), only those named; a worker takes all of
@@ -494,13 +549,14 @@ Christian's, Dec 5 2026:
   workflow (D37). A deploy whose new API never becomes ready leaves the old one serving and fails at the rollout wait
   (D28); the fix is deployed as usual, and nothing is deleted by hand. k8s replaces a singleton crashing at its start by
   itself once a deploy mends its template (O8, D23): nothing is deleted by hand. A singleton that runs but is still
-  unready when the rollout wait fails, which `linear`, `orchestrator` and `starter` can, having a readiness probe (D24,
-  D29), wasn't tried: its pod is deleted by hand (`kubectl delete pod linear-0`, `orchestrator-0` or `starter-0`), so
-  that it starts again on the current template.
-- **R12** A deploy while jobs run is safe: a worker's Job doesn't depend on the starter's pod, and a restarted starter
-  takes over the running workers ([starter](starter.md) R8). Running workers keep their image to the end; the next ones
-  take the new starter's (D10). A restarted orchestrator gives every running job a fresh lease
-  ([orchestrator](orchestrator.md) R1).
+  unready when the rollout wait fails, which `linear` and `orchestrator` can, having a readiness probe (D24, D29),
+  wasn't tried: its pod is deleted by hand (`kubectl delete pod linear-0` or `orchestrator-0`), so that it starts again
+  on the current template. A deploy that brings a new or changed definition of `FactoryJob` needs it applied by hand
+  first, and the deploy that brings the operator needs `factory-env`'s `FACTORY_OPERATOR_TOKEN` first (D40).
+- **R12** A deploy while jobs run is safe: a worker's Job doesn't depend on the operator's pod, and a restarted
+  operator reconciles the `FactoryJob`s as it finds them ([operator](operator.md) D2). Running workers keep their image
+  to the end; the next ones take the new image ([operator](operator.md) D12). A restarted orchestrator gives every
+  running job, and every `queued` job with a lease, a fresh lease ([orchestrator](orchestrator.md) R1, R44).
 
 ### The Tailscale operator
 
@@ -525,13 +581,15 @@ Christian's, Dec 5 2026:
   - RabbitMQ: the workers' account and its permissions ([contracts](contracts.md) R5a); the admin password is in no
     job's environment;
   - `linear`: Linear's signature on every delivery ([linear](linear.md) R4);
-  - the operator's proxies: their tailnet keys are in Secrets of the operator's namespace, which nothing in a job can
-    read without a token.
+  - the orchestrator's sync call: its token ([orchestrator](orchestrator.md) R43), which no job gets; the operator
+    serves nothing but its readiness ([operator](operator.md) R3);
+  - the Tailscale operator's proxies: their tailnet keys are in Secrets of the Tailscale operator's namespace, which
+    nothing in a job can read without a token.
 
   Accepted as well (proposed with this spec):
   - on a cluster whose authorization allows everything, every other pod of the cluster holds a token that can do
-    anything (the add-ons, the operator and its proxies), so a job that runs code in one of them holds the cluster, the
-    factory's Secrets included; what stands in the way is each add-on's own surface;
+    anything (the add-ons, the Tailscale operator and its proxies), so a job that runs code in one of them holds the
+    cluster, the factory's Secrets included; what stands in the way is each add-on's own surface;
   - RabbitMQ's metrics on 15692 ([contracts](contracts.md) R5a); another running job's open ports.
 
 ## Not in scope
@@ -545,10 +603,10 @@ Christian's, Dec 5 2026:
 - TLS between the factory's pods.
 - `.env.docker`'s X API keys and email password, which reach every job ([worker](worker.md) D22): Christian may
   remove them from the file, since nothing in the factory reads them.
-- Temporary S3 credentials per job (deferred by Christian, Nov 10 2026): the starter, not the workers, would hold the
-  long-lived key of the workers' IAM user and give each Job credentials from an `AssumeRole` of a role with the same
-  policy, valid until the Job's deadline. A job that reads its credentials ([worker](worker.md) D18) would then hold
-  hours of access to the bucket, not access until the key is rotated. It needs code in the starter.
+- Temporary S3 credentials per job (deferred by Christian, Nov 10 2026): a part of the factory other than the workers
+  would hold the long-lived key of the workers' IAM user and give each Job credentials from an `AssumeRole` of a role
+  with the same policy, valid until the Job's deadline. A job that reads its credentials ([worker](worker.md) D18)
+  would then hold hours of access to the bucket, not access until the key is rotated. It needs code in that part.
 
 ## Open checks
 
@@ -573,8 +631,8 @@ decision doesn't name. Without `helm` on `PATH` the chart's tests fail, naming i
 
 - **A1** `tests/test_factory_k8s.py`: R2 and D8, with D35's ServiceAccount off and on, offline.
 - **A2** `tests/test_factory_k8s.py`: R1, R3, R4, R6, R9, R10, D13, D17 to D19, D23, D24, D28, D29, D34, contracts R5a,
-  starter R9a, orchestrator R23 and linear R45, offline.
-- **A3** `tests/test_factory_k8s.py`: R2, R4, R6, D34, [worker](worker.md) R24 and [starter](starter.md) D5, offline.
+  orchestrator R23, orchestrator R45 and linear R45, offline.
+- **A3** `tests/test_factory_k8s.py`: R2, R4, R6, D34, [worker](worker.md) R24 and [operator](operator.md) D8, offline.
 - **A4** `tests/test_factory_k8s.py`: R5, D9, D10, D37 and D38, offline.
 - **A5** `tests/test_factory_k8s.py`: R7 and R8, offline.
 - **A6** `tests/test_factory_k8s.py`: R9, R10 and [contracts](contracts.md) R5a, offline.
@@ -583,13 +641,19 @@ decision doesn't name. Without `helm` on `PATH` the chart's tests fail, naming i
 - **A9** `tests/test_factory_k8s.py`: D35 and R2: the test values are the fixture workspace's files; the rendered
   `repos.toml` and `mcp-servers.json`, read back by `repos.load_repos` and as `select_mcp_servers` reads them, equal the
   values; the defaults without `mcpServers`, `rules` and `playbooks`; the set of the objects (kind and name), each
-  workload's selector, `serviceName` and claim templates, and the starter's Role and RoleBinding equal the values the
+  workload's selector, `serviceName` and claim templates, and the operator's and the orchestrator's Roles and
+  RoleBindings equal the values the
   test writes out, a deployment's running objects'; `factory-conf`'s mounts and the checksum annotations; the required
   values; D36: the render with `linear.enabled` off (none of the adapter's objects, no `factory-env-linear`, every other
   object as with it on) and the failure of an enabled `ingress.hooks` without it; `helm lint`; `examples/values.yaml`'s
   render; offline.
+- **A10** `tests/test_factory_k8s.py`: D39, D40, R2's Roles, R3's `operator` and the Service `orchestrator`, the
+  definition in `charts/factory/crds/`, D37's job `operator` in `ci.yml`, the operator's rendered environment and
+  image ([operator](operator.md) R20, R21), and R21's `distributionSha256Sum` in
+  `operator/gradle/wrapper/gradle-wrapper.properties`, and Java 25 and fixed versions of JOSDK and fabric8 (no `+`, no
+  `latest.*`, no range, no `-SNAPSHOT`) in its build script or its version catalog, offline.
 
-Integration runs on a deployment, by its operator and a session:
+Integration runs on a deployment, by whoever runs it and a session:
 
 - **I1** Removed (Dec 2026): a deployment's own.
 - **I2** Removed (Dec 2026): a deployment's own.
@@ -603,7 +667,8 @@ Integration runs on a deployment, by its operator and a session:
   says, and the task goes on.
 - **I5** Removed (Dec 2026): a deployment's own.
 - **I6** Removed (Dec 2026): a deployment's own.
-- **I7** The starter on k8s ([starter](starter.md) I5): five tasks at once and never more than 4 workers (`kubectl get
+- **I7** Replaced by [operator](operator.md) I3 to I6 (M7, Dec 7 2026). Until then, the starter on k8s
+  ([starter](starter.md) I5): five tasks at once and never more than 4 workers (`kubectl get
   pods` every 2 seconds); the starter's pod deleted while a worker runs, the worker going on, the new starter starting
   only once the old one is gone (D23) and counting the worker; the deadline with `FACTORY_STARTER_DEADLINE_S=60` for
   one run (`kubectl set env statefulset/starter`), the starter's stop logged before k8s's backstop, and the variable

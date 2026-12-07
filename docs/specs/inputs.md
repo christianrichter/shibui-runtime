@@ -210,8 +210,9 @@ R18, R20 and R22 rest on, which a job can't look up.
   the messages the render's `messages` holds ([playbooks](playbooks.md) R7; for a task's first job its prompt alone,
   [orchestrator](orchestrator.md) D29), by message oldest first and by name within a message (D6). A retry
   ([orchestrator](orchestrator.md) R29) keeps its first attempt's. The rendered prompts don't change.
-  [api](api.md) R5's 1 MiB check of a `job` task's spec counts no inputs, which add a few hundred bytes a file, at most
-  50 files: a template that close to 1 MiB passes the API, and its job then fails to render; accepted.
+  [api](api.md) R5's 256 KiB check of a `job` task's spec ([api](api.md) D22) counts no inputs, which add a few
+  hundred bytes a file, at most 50 files: a template that close to 256 KiB passes the API, and its job then fails to
+  render; accepted.
 - **R11** The router's input ([orchestrator](orchestrator.md) R31): each message carries `inputs`, each its name and
   bytes, `[]` without, and so does the trigger when it is a reply; an earlier decision's trigger carries none.
   [orchestrator](orchestrator.md) R31's cutting steps leave them as they are.
