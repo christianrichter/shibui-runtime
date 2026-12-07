@@ -76,6 +76,24 @@ RUN curl -fsSL -o /tmp/helm.tar.gz "https://get.helm.sh/helm-v${HELM_VERSION}-li
     { helm version --short | grep -q "^v${HELM_VERSION}+" || \
       { echo "helm version is not ${HELM_VERSION}: $(helm version --short)" >&2; exit 1; }; }
 
+# A JDK 25 for the jobs that build the operator (operator D16, R21): they compile it and run `./gradlew check`, whose
+# wrapper downloads Gradle. Eclipse Temurin's release tarball from GitHub, not a package from apt, its URL made from
+# JDK_VERSION, Temurin's version with its build. The version and the tarball's SHA-256, from the release's .sha256.txt,
+# are pinned: an upgrade changes both. JAVA_HOME's path holds no version, so an upgrade keeps it (worker D44)
+ARG JDK_VERSION=25.0.5.1+2
+ARG JDK_SHA256=760f91b22c3efc9bd1b64ff950598231be82928cc807e30691a0e7a2995a62c0
+ENV JAVA_HOME=/opt/java/openjdk
+ENV PATH="$JAVA_HOME/bin:$PATH"
+RUN curl -fsSL -o /tmp/jdk.tar.gz \
+        "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-${JDK_VERSION%+*}%2B${JDK_VERSION#*+}/OpenJDK25U-jdk_x64_linux_hotspot_${JDK_VERSION%+*}_${JDK_VERSION#*+}.tar.gz" && \
+    echo "${JDK_SHA256}  /tmp/jdk.tar.gz" | sha256sum -c - && \
+    mkdir -p "$JAVA_HOME" && \
+    tar xzf /tmp/jdk.tar.gz -C "$JAVA_HOME" --strip-components=1 --no-same-owner && \
+    rm /tmp/jdk.tar.gz && \
+    { java -version 2>&1 | grep -qF "Temurin-${JDK_VERSION} " || \
+      { echo "java -version is not Temurin-${JDK_VERSION}: $(java -version 2>&1)" >&2; exit 1; }; } && \
+    { javac -version || { echo "javac -version failed" >&2; exit 1; }; }
+
 # uv, the version of the workflow's (.github/workflows/ci.yml); it meets the target repos' required-version floors
 COPY --from=ghcr.io/astral-sh/uv:0.12.21 /uv /uvx /usr/local/bin/
 

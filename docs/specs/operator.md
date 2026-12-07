@@ -109,8 +109,9 @@ source on Dec 7 2026; the facts D5, D11, D15, D16 and R5's `message` and start r
   deploy after they stopped sending it (proposed, Dec 7 2026). Why: [orchestrator](orchestrator.md) R20 fails a job
   whose `FactoryJob` the cluster refuses, and a refused status write stalls the operator's view of its `FactoryJob`s.
 - **D16** Gradle and Java 25, with 21 as the fallback; fabric8's CRD generator runs from a task of the build script;
-  the operator's checks run in a CI job of their own, not in `make check` (Christian, Dec 6 and 7 2026). Why: factory
-  jobs run `make check` on runtime, and their image has no JDK.
+  the operator's checks run in a CI job of their own, not in `make check` (Christian, Dec 6 and 7 2026). Why: a change
+  to the Python parts then doesn't build the Java, and the reverse; a job that changes `operator/` runs
+  `./gradlew check` itself, with the image's JDK ([worker](worker.md) D44).
 - **D17** Unit tests of the reconciler against fabric8's mock server, in its CRUD mode, in M7; an end-to-end test on a
   kind cluster later (Christian, Dec 6 2026). Why: the mock server runs in CI's job without a cluster, as the Python
   suite runs offline; a kind cluster in CI is more than M7 needs.

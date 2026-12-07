@@ -1,5 +1,5 @@
 """Worker A7: the configuration check exits with 3 before a message is taken (R1, R2); R3's environment. A13 and R23:
-the image's files, no plugin (D26, D27), the locked dependencies (D28), Ruby 3.4 (D39)."""
+the image's files, no plugin (D26, D27), the locked dependencies (D28), Ruby 3.4 (D39), the JDK 25 (D44)."""
 
 from __future__ import annotations
 
@@ -403,3 +403,30 @@ def test_the_image_has_ruby_3_4_from_its_ppa() -> None:
     assert runs[2] == check
     assert 'add-apt-repository' not in dockerfile
     assert 'gem install' not in dockerfile
+
+
+def test_the_image_has_a_jdk_25_from_temurins_tarball() -> None:
+    """R23, D44."""
+    dockerfile = (ROOT / 'Dockerfile').read_text()
+    [version] = re.findall(r'^ARG JDK_VERSION=(.*)$', dockerfile, re.MULTILINE)
+    assert re.fullmatch(r'25\.[\d.]+\+[\d.]+', version)
+    [sha256] = re.findall(r'^ARG JDK_SHA256=(.*)$', dockerfile, re.MULTILINE)
+    assert re.fullmatch(r'[0-9a-f]{64}', sha256)
+    # the RUN instructions with their continuation lines; D44's is the only one with the tarball
+    [run] = [run for run in re.findall(r'^RUN (?:.*\\\n)*.*$', dockerfile, re.MULTILINE) if 'jdk.tar.gz' in run]
+    steps = (
+        'curl -fsSL -o /tmp/jdk.tar.gz',
+        '"https://github.com/adoptium/temurin25-binaries/releases/download/jdk-${JDK_VERSION%+*}%2B${JDK_VERSION#*+}/'
+        'OpenJDK25U-jdk_x64_linux_hotspot_${JDK_VERSION%+*}_${JDK_VERSION#*+}.tar.gz"',
+        'echo "${JDK_SHA256}  /tmp/jdk.tar.gz" | sha256sum -c -',
+        'tar xzf /tmp/jdk.tar.gz -C "$JAVA_HOME" --strip-components=1',
+        'rm /tmp/jdk.tar.gz',
+        'java -version 2>&1 | grep -qF "Temurin-${JDK_VERSION} "',
+        'javac -version ||',
+    )
+    positions = [run.index(step) for step in steps]
+    assert positions == sorted(positions)
+    lines = ('\nENV JAVA_HOME=/opt/java/openjdk\n', '\nENV PATH="$JAVA_HOME/bin:$PATH"\n', '\nUSER factory\n')
+    order = [dockerfile.index(line) for line in lines]
+    assert order == sorted(order)
+    assert 'openjdk-' not in dockerfile  # no JDK from apt

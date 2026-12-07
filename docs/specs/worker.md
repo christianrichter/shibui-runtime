@@ -353,6 +353,24 @@ and `srt` shows what it does.
 - **D43** (M7) Exit 4 means only that the broker didn't confirm `started`, and a new exit 5 that it didn't confirm the
   final message (Christian, Dec 7 2026). Why: the operator gives a worker that exits with 4 a new pod
   ([operator](operator.md) R11), and a job that has run must never run again; before M7, 4 meant both.
+- **D44** The image holds a JDK 25, Eclipse Temurin's (R23; Christian, Dec 7 2026). Why: the factory builds the
+  operator ([operator](operator.md) D16, R21), and its jobs compile it and run `./gradlew check`.
+  - The JDK is Temurin's Linux x64 tarball, `OpenJDK25U-jdk_x64_linux_hotspot_<version>_<build>.tar.gz`, from the
+    GitHub releases of `adoptium/temurin25-binaries`, x64 only as helm's and glab's downloads are. Its SHA-256 is the
+    one the release's `.sha256.txt` for that tarball gives.
+  - Two build arguments pin it: `JDK_VERSION`, Temurin's version with its build (for example `25.0.5.1+2`), and
+    `JDK_SHA256`; an upgrade changes both. The download URL is made from `JDK_VERSION` (`jdk-<version>%2B<build>` in
+    the tag, `<version>_<build>` in the file name), so the version is set in one place. The download is checked with
+    `sha256sum -c` before it is unpacked, and the tarball is removed in the same `RUN`.
+  - After the unpack, the build fails with a message unless `java -version` names exactly `Temurin-<JDK_VERSION>` and
+    `javac -version` runs, as it checks helm's and glab's versions.
+  - It is unpacked to `/opt/java/openjdk`, a path without the version, so an upgrade keeps `JAVA_HOME`. `JAVA_HOME` is
+    that path and `$JAVA_HOME/bin` is put at the front of `PATH`, both set before `USER factory`, so they hold for the
+    image's user; the later `ENV PATH` puts only `/home/factory/.local/bin` before it. A job gets both, since D18
+    removes neither from its environment.
+  - No Gradle in the image: the operator's Gradle wrapper downloads its pinned distribution in each job
+    ([operator](operator.md) R21).
+  - Not from apt: no apt repository and no signing key.
 
 ## Requirements
 
@@ -581,9 +599,10 @@ and `srt` shows what it does.
   allowlist; Christian, Nov 15 2026). It
   holds no uv cache, every `uv` call with `--no-cache`, and the build clones no repo and reads no secret (D28). It
   holds Ruby 3.4 from `ppa:mubiinc/ruby`, the package `ruby3.4` with bundler and Ruby's headers in it, and no gems
-  (D39). The image's entrypoint is the factory
-  worker (D11); it holds no clone of a target repo. M3: it also holds the built-in playbooks at
-  `/opt/factory/playbooks/` ([playbooks](playbooks.md) R1) and the factory's workspace file
+  (D39). It holds a JDK 25, Eclipse Temurin's release tarball, pinned by its version and SHA-256 in build arguments and
+  checked against the SHA-256, at `/opt/java/openjdk` with `JAVA_HOME` set and `java` on `PATH` (D44). The image's
+  entrypoint is the factory worker (D11); it holds no clone of a target repo. M3: it also holds the built-in playbooks
+  at `/opt/factory/playbooks/` ([playbooks](playbooks.md) R1) and the factory's workspace file
   (`docker/workspace.md`) at `/opt/factory/workspace.md` (R31); both are in `.dockerignore`'s allowlist. The
   image's user `factory` has `/bin/bash` as login shell, so a job's Bash tool runs bash, and the image installs no zsh
   (Christian, Nov 16 2026): zsh's defaults broke commands the model writes as bash, with zsh errors in 31 of
@@ -722,7 +741,7 @@ Offline, in CI:
 - **A11** `tests/test_factory_worker_context.py`, `tests/test_factory_worker_repo.py`: R10, R31 and D29, offline.
 - **A12** `tests/test_factory_worker_job.py`, `tests/test_factory_worker_context.py`,
   `tests/test_factory_worker_repo.py`: R9, R32, R33 and D18, offline.
-- **A13** `tests/test_factory_worker_start.py`: R23, D26 and D28, offline.
+- **A13** `tests/test_factory_worker_start.py`: R23, D26, D28 and D44, offline.
 - **A14** `test_factory_worker_context.py`, `test_factory_worker_command.py`, `test_factory_worker_repo.py` and
   `test_factory_worker_start.py` in `tests/`: R9, R13, R14, R31, R33, D29 and D30, offline.
 - **A15** `tests/test_factory_worker_repo.py`, `tests/test_factory_worker_context.py`: R31, R34, D29 and D31, offline.
