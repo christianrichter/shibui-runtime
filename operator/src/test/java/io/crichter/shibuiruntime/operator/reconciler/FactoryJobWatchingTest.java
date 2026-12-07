@@ -172,14 +172,19 @@ class FactoryJobWatchingTest {
         }
     }
 
-    /** Operator R15a and R12: a Starting FactoryJob's Job deleted by hand, held 5 minutes after its creation. */
+    /**
+     * Operator R15a and R12: a Starting FactoryJob without a pod, its Job deleted by hand while the operator is stopped
+     * and held past 5 minutes after its creation.
+     */
     @Test
     void aJobDeletedByHandGetsNoMark() {
         try (MockCluster cluster = MockCluster.started(4)) {
             String name = cluster.create(1).getMetadata().getName();
             Job job = cluster.awaitJob("factory-worker-" + name + "-0");
             cluster.awaitPhase(name, FactoryJobPhase.Starting);
-            // deleted while the operator is stopped: JOSDK reconciles only once its informers have listed the Job
+            // deleted while the operator is stopped: a running operator's Job cache can lag the delete, and its
+            // 5-minute recheck could then write R12's mark; a started one reconciles only once its informers have
+            // listed the Job, being deleted
             cluster.stop();
             cluster.holdJob(job);
             cluster.deleteJob(job.getMetadata().getName());
