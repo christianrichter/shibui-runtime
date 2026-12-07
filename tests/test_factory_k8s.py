@@ -1350,12 +1350,13 @@ def test_with_operator_the_chart_renders_no_starter(
         assert item == queue[key], key
 
 
-def test_only_queue_renders_the_starter(tmp_path: Path) -> None:
+@pytest.mark.parametrize('delivery', ['', 'Queue'])
+def test_only_queue_renders_the_starter(tmp_path: Path, delivery: str) -> None:
     """k8s A10: D39; orchestrator D40."""
-    rendered = helm_template(write_values(tmp_path, MINIMAL | {'orchestrator': {'jobDelivery': ''}}))
+    rendered = helm_template(write_values(tmp_path, MINIMAL | {'orchestrator': {'jobDelivery': delivery}}))
     assert not [item for item in rendered if item['metadata']['labels'][NAME] == 'starter']
     env = k8s_env(only_container(workloads(rendered)['orchestrator']['spec']['template']))
-    assert env['FACTORY_JOB_DELIVERY'] == ''
+    assert env['FACTORY_JOB_DELIVERY'] == delivery
 
 
 def test_the_hooks_ingress_without_linear_fails_the_render(tmp_path: Path) -> None:
