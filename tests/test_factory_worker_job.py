@@ -1,5 +1,5 @@
-"""The worker end to end, with a stubbed broker, S3, git and `claude` (worker A2 to A7, A17), the cancel (A10, R30)
-and a job without credentials (A12, R32)."""
+"""The worker end to end, with a stubbed broker, S3, git and `claude` (worker A2 to A7, A17), the cancel (A10, R30),
+a job without credentials (A12, R32) and the job file (A23, D42)."""
 
 from __future__ import annotations
 
@@ -24,6 +24,7 @@ from shibui_runtime.factory.worker import stream as stream_module
 from shibui_runtime.factory.worker.job import ARTIFACTS
 from shibui_runtime.factory.worker.job import EXIT_BROKER
 from shibui_runtime.factory.worker.job import EXIT_FAILED
+from shibui_runtime.factory.worker.job import EXIT_FINAL
 from shibui_runtime.factory.worker.job import EXIT_FINISHED
 from shibui_runtime.factory.worker.job import EXIT_INVALID
 from shibui_runtime.factory.worker.job import Worker
@@ -160,12 +161,18 @@ async def test_heartbeats_start_before_the_preparation(tmp_path: Path) -> None:
     assert broker.results[0].heartbeat_s == 1
 
 
-async def test_an_unconfirmed_final_message_exits_4(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize('job_file', [False, True], ids=['message', 'job-file'])
+async def test_an_unconfirmed_final_message_exits_5(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, job_file: bool
+) -> None:
+    """R21, R22, D43, with a job file and without one (D42)."""
     monkeypatch.setattr(job_module, 'FINAL_PUBLISH_S', 0.2)
     spec = job_spec()
     broker = FakeBroker(fail=lambda m: m.type == 'finished')
-    code, broker, _, _ = await run(tmp_path, spec, broker=broker, lines=success(spec['session']['session_id']))
-    assert code == EXIT_BROKER
+    code, broker, _, _ = await run(
+        tmp_path, spec, broker=broker, lines=success(spec['session']['session_id']), job_file=job_file
+    )
+    assert code == EXIT_FINAL
     assert broker.log.count('unconfirmed finished') > 1  # R21: retried until the deadline
 
 
@@ -253,6 +260,53 @@ async def test_a_broker_failure_before_the_start_exits_4(tmp_path: Path, fail_on
     code, broker, _, _ = await run(tmp_path, b'not json', broker=BrokenBroker(fail_on=fail_on))
     assert code == EXIT_BROKER
     assert broker.results == []
+
+
+# --- A23: the job file (R5 to R7, D42) ---
+
+
+@pytest.mark.parametrize('ends', ['finished', 'failed'])
+async def test_a_job_file_runs_without_a_message(tmp_path: Path, ends: str, caplog: pytest.LogCaptureFixture) -> None:
+    """Worker A23: R5, R7, R22, D42."""
+    spec = job_spec()
+    sid = spec['session']['session_id']
+    lines = success(sid) if ends == 'finished' else [init_event(sid)]
+    code, broker, _, _ = await run(tmp_path, spec, lines=lines, job_file=True)
+    assert code == (EXIT_FINISHED if ends == 'finished' else EXIT_FAILED)
+    assert broker.log[:2] == ['watch', 'confirmed started']  # R30: the status queue first
+    assert broker.log[-1] == f'confirmed {ends}'
+    assert not [action for action in broker.log if action == 'get' or action == 'ack' or action.startswith('reject')]
+    assert final(broker).job_id == UUID(spec['job_id'])
+    assert [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR] == []
+
+
+@pytest.mark.parametrize(
+    'body',
+    [
+        b'not json',
+        json.dumps(job_spec(version=2)).encode(),
+        json.dumps(job_spec(kind='command')).encode(),
+        json.dumps({**job_spec(), 'result_schema': {'type': 'array'}}).encode(),
+    ],
+)
+async def test_an_invalid_job_file_exits_2(tmp_path: Path, body: bytes, caplog: pytest.LogCaptureFixture) -> None:
+    """Worker A23: R6, D42."""
+    code, broker, _, runner = await run(tmp_path, body, job_file=True)
+    assert code == EXIT_INVALID
+    assert broker.log == []
+    assert broker.results == []
+    assert runner.calls == []
+    assert 'the job file does not validate' in caplog.text
+
+
+async def test_an_unconfirmed_started_with_a_job_file_exits_4(tmp_path: Path) -> None:
+    """Worker A23: R7, D42, D43."""
+    broker = FakeBroker(fail=lambda m: m.type == 'started')
+    runner = FakeRunner()
+    code, broker, _, _ = await run(tmp_path, job_spec(), broker=broker, runner=runner, job_file=True)
+    assert code == EXIT_BROKER
+    assert broker.log == ['watch', 'unconfirmed started']
+    assert runner.calls == []  # contracts R11: the job doesn't run
 
 
 async def test_no_scratch_dir_still_sends_one_failed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

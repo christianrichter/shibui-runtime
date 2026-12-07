@@ -1,0 +1,38 @@
+# The orchestrator's ServiceAccount, whose token its pod mounts, to create the FactoryJobs (k8s R2, D8, D40;
+# orchestrator D39). The Role binds nothing while the cluster's RBAC is off (k8s D1); it says what the orchestrator
+# needs: `factoryjobs` create, and nothing else.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: factory-orchestrator
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "factory.labels" "orchestrator" | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: factory-orchestrator
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "factory.labels" "orchestrator" | nindent 4 }}
+rules:
+  - apiGroups: [shibui-runtime.crichter.io]
+    resources: [factoryjobs]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: factory-orchestrator
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "factory.labels" "orchestrator" | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: factory-orchestrator
+subjects:
+  - kind: ServiceAccount
+    name: factory-orchestrator
+    namespace: {{ .Release.Namespace }}

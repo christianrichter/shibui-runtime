@@ -1,6 +1,6 @@
 """Worker A4 at the broker: heartbeats at the interval and after a reconnect (R8), the AMQP properties of results and
 events (contracts R6, R7), and the event stream's seq (contracts R16); A18's sink (D34); the status queue after a
-reconnect (R30, D23)."""
+reconnect (R30, D23); A23: the broker check with a job file (R2, D42)."""
 
 from __future__ import annotations
 
@@ -31,6 +31,9 @@ from shibui_runtime.factory.worker.broker import Heartbeats
 from shibui_runtime.factory.worker.broker import PublishFailedError
 from shibui_runtime.factory.worker.broker import heartbeat_factory
 from shibui_runtime.factory.worker.broker import job_ids
+from shibui_runtime.factory.worker.config import Config
+from shibui_runtime.factory.worker.main import default_broker
+from tests.factory_fakes import ENV
 from tests.factory_fakes import LONG_TOKEN
 from tests.factory_fakes import NO_SECRETS
 from tests.factory_fakes import NOW
@@ -164,6 +167,23 @@ async def test_a_failed_setup_closes_the_connection(monkeypatch: pytest.MonkeyPa
     with pytest.raises(aiormq.exceptions.ChannelNotFoundEntity):
         await AmqpBroker.connect('amqp://broker/', 'default')
     connection.close.assert_awaited_once()
+
+
+async def test_with_a_job_file_the_broker_check_needs_no_jobs_queue(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Worker A23: R2, D42: the results and the events exchange looked up, and no jobs queue."""
+    channel = MagicMock()
+    channel.get_queue = AsyncMock(side_effect=aiormq.exceptions.ChannelNotFoundEntity())
+    channel.get_exchange = AsyncMock(return_value='an exchange')
+    connection = MagicMock()
+    connection.channel = AsyncMock(return_value=channel)
+    connection.close = AsyncMock()
+    monkeypatch.setattr(aio_pika, 'connect_robust', AsyncMock(return_value=connection))
+    config = Config.from_env({**ENV, 'FACTORY_JOB_FILE': '/opt/factory/job/job.json'})
+    broker = await default_broker(config)
+    assert isinstance(broker, AmqpBroker)
+    channel.get_queue.assert_not_awaited()
+    assert [call.args[0] for call in channel.get_exchange.await_args_list] == [c.RESULTS_EXCHANGE, c.EVENTS_EXCHANGE]
+    connection.close.assert_not_awaited()
 
 
 async def test_the_status_queue_takes_only_the_orchestrators_events(caplog: pytest.LogCaptureFixture) -> None:

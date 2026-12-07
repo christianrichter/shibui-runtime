@@ -43,10 +43,8 @@ EXIT_MEANINGS = {
     1: '`failed` sent',
     2: 'the job spec did not validate and was dead-lettered',
     3: 'the configuration check failed; no message was taken',
-    4: (
-        'the broker did not confirm `started` or the final message, '
-        'or failed while the job message was taken or rejected'
-    ),
+    4: 'the broker did not confirm `started`, or failed while the job message was taken or rejected',
+    5: 'the broker did not confirm the final message',
     137: 'killed (SIGKILL)',
     143: 'stopped (SIGTERM)',
 }

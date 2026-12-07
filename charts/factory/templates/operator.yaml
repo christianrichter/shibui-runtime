@@ -1,0 +1,67 @@
+# The operator (k8s R3, D40; operator R1 to R3, R20): a Deployment of one, with the default strategy, so a rollout's
+# second pod is a standby until it holds the Lease (operator D13, R19); its image's own entrypoint, without `tini`
+# (D18). Its pod runs as factory-operator and mounts its token, to start the workers (R2, D8). The worker's Job
+# template from the ConfigMap factory-worker-job, mounted as a directory (R4), read once at its start (operator R2), so
+# the checksum of the template restarts it when the template changes. The sync call's token comes from `secrets.env`
+# by key, and nothing else of the factory's Secrets (R10); no variable of RabbitMQ, Postgres, S3 or AWS (operator
+# R20). The workers run the runtime image (operator D12); FACTORY_OPERATOR_DEADLINE_S is left to its default, and its
+# namespace and Lease identity are its pod's. Ready once `GET /ready` on port 8080 answers (operator R3); no liveness
+# or startup probe.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: operator
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "factory.labels" "operator" | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: operator
+  template:
+    metadata:
+      labels:
+        {{- include "factory.labels" "operator" | nindent 8 }}
+      annotations:
+        checksum/worker-job.yaml: {{ include "factory.workerJob" . | sha256sum | quote }}
+    spec:
+      serviceAccountName: factory-operator
+      automountServiceAccountToken: true
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 10
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: operator
+          image: {{ include "factory.operatorImage" . | quote }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: FACTORY_OPERATOR_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.env }}
+                  key: FACTORY_OPERATOR_TOKEN
+            - name: FACTORY_WORKER_IMAGE
+              value: {{ include "factory.image" . | quote }}
+            - name: FACTORY_K8S_JOB_TEMPLATE
+              value: /opt/factory/k8s/worker-job.yaml
+            - name: FACTORY_ORCHESTRATOR_URL
+              value: http://orchestrator:8020
+            - name: FACTORY_OPERATOR_MAX_RUNNING
+              value: {{ .Values.operator.maxRunning | quote }}
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: 8080
+          resources:
+            {{- toYaml .Values.operator.resources | nindent 12 }}
+          volumeMounts:
+            - name: worker-job
+              mountPath: /opt/factory/k8s
+              readOnly: true
+      volumes:
+        - name: worker-job
+          configMap:
+            name: factory-worker-job

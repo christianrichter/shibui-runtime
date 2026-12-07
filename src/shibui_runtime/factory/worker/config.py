@@ -28,13 +28,14 @@ GIT_TOKENS = ('GITHUB_TOKEN', 'GITLAB_TOKEN')
 
 
 class ConfigError(Exception):
-    """The configuration check failed (R2): the worker exits with 3 and takes no message."""
+    """The configuration check failed (R2): the worker exits with 3 and reads no job."""
 
 
 @dataclass(frozen=True)
 class Config:
     amqp_url: str
-    pool: str
+    job_file: str | None  # R5, D42: the job's file; None (unset or empty) takes a message from the pool's queue
+    pool: str  # read and checked in both modes, used only without a job file (D42)
     bucket: str
     region: str
     github_token: str
@@ -71,6 +72,7 @@ class Config:
             raise ConfigError(f'FACTORY_POOL: {e}') from e
         return cls(
             amqp_url=env['AMQP_URL'],
+            job_file=env.get('FACTORY_JOB_FILE') or None,
             pool=pool,
             bucket=env['FACTORY_S3_BUCKET'],
             region=env.get('AWS_REGION') or 'eu-central-1',

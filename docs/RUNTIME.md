@@ -1,17 +1,20 @@
 # The factory's image
 
-The Docker image `shibui-runtime` runs every part of the software factory. Its entrypoint is the worker's, `python3 -m
-shibui_runtime.factory.worker` ([specs/worker.md](specs/worker.md)): one job spec per container, from
-`factory.jobs.<pool>`, then it exits. The workloads `api`, `linear`, `orchestrator` and `starter` on a deployment's
-cluster run the same image with their own entrypoints ([specs/k8s.md](specs/k8s.md) R3; [specs/api.md](specs/api.md)
-R21, [specs/linear.md](specs/linear.md) R45, [specs/orchestrator.md](specs/orchestrator.md) R23,
-[specs/starter.md](specs/starter.md) R10; "Run", below). How to run it day to day: [OVERVIEW.md](OVERVIEW.md)'s "What
+The Docker image `shibui-runtime` runs every part of the software factory but the operator, which has an image of its
+own, `shibui-runtime-operator` ([specs/operator.md](specs/operator.md) R21). Its entrypoint is the worker's, `python3
+-m shibui_runtime.factory.worker` ([specs/worker.md](specs/worker.md)): one job spec per container, from its job file,
+which the operator mounts, or without one from `factory.jobs.<pool>` (worker D42), then it exits. The workloads `api`,
+`linear`, `orchestrator` and, while the chart's `orchestrator.jobDelivery` is `queue`, `starter` on a deployment's
+cluster run the same image with their own entrypoints, and the workload `operator` runs its own
+([specs/k8s.md](specs/k8s.md) R3; [specs/api.md](specs/api.md) R21, [specs/linear.md](specs/linear.md) R45,
+[specs/orchestrator.md](specs/orchestrator.md) R23, [specs/starter.md](specs/starter.md) R10,
+[specs/operator.md](specs/operator.md) R1; "Run", below). How to run it day to day: [OVERVIEW.md](OVERVIEW.md)'s "What
 you type".
 
 ## Environment variables
 
-Stored in `.env.docker` (not committed). Every worker gets it as its environment, plus `AMQP_URL`, `FACTORY_POOL` and
-`AWS_REGION` (worker R1, R24); the API gets `FACTORY_S3_BUCKET`, and `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and
+Stored in `.env.docker` (not committed). Every worker gets it as its environment, plus `AMQP_URL` and `AWS_REGION`,
+and from the operator `FACTORY_JOB_FILE` (worker R1, R24); the API gets `FACTORY_S3_BUCKET`, and `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and
 `FACTORY_AWS_ROLE_ARN` when the file has them, to put a task's files and read the sessions
 ([specs/inputs.md](specs/inputs.md) R2, [specs/api.md](specs/api.md) R26); the orchestrator gets it mounted (it reads Claude Code's credential,
 `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`, from it for the router, [specs/orchestrator.md](specs/orchestrator.md)
@@ -43,7 +46,7 @@ this repo reads them. The worker keeps its own credentials (the AWS keys, `AMQP_
 the environment of a job's commands; that is no boundary, since a job's tool can read them from the worker's process
 (worker D18, an accepted risk).
 
-`docker/.env` (not committed, mode 600) holds three variables. The deployment makes the Secret `factory-env` from
+`docker/.env` (not committed, mode 600) holds four variables. The deployment makes the Secret `factory-env` from
 them ("The Secrets", below), and each workload the table names takes its own by key ([specs/k8s.md](specs/k8s.md)
 R9, R10); the worker gets none of them. They must stay out of `.env.docker`, which every job gets, and `.dockerignore`
 keeps the file out of the build. Each is made with `openssl rand -hex 32`: a value that goes into a URL has to be
@@ -56,23 +59,42 @@ the token and needs no AWS credentials ([specs/clients.md](specs/clients.md) D19
 
 | Variable | What it is | Who gets it |
 |---|---|---|
-| `FACTORY_RABBITMQ_PASSWORD` | The broker's admin password and Erlang cookie ([specs/contracts.md](specs/contracts.md) R5a) | `rabbitmq`, `api`, `orchestrator`, `starter` |
+| `FACTORY_RABBITMQ_PASSWORD` | The broker's admin password and Erlang cookie ([specs/contracts.md](specs/contracts.md) R5a) | `rabbitmq`, `api`, `orchestrator`, and `starter` while `orchestrator.jobDelivery` is `queue` |
 | `FACTORY_POSTGRES_PASSWORD` | Postgres's password for the user `factory` ([specs/store.md](specs/store.md) R23) | `postgres`, and the `DATABASE_URL` of `api`, `linear` and `orchestrator` |
 | `FACTORY_API_TOKEN` | The API's bearer token, which every client sends ([specs/api.md](specs/api.md) R24) | `api` and `linear`; `srt` and the TUI on the host read it from this file ([specs/clients.md](specs/clients.md) D14), so nothing exports it |
+| `FACTORY_OPERATOR_TOKEN` | The token of the orchestrator's sync call, which the operator sends ([specs/orchestrator.md](specs/orchestrator.md) R43, [specs/k8s.md](specs/k8s.md) D40) | `operator` and `orchestrator` |
 
-To make the file, when there is none: the command makes the three values first and writes nothing when one fails
+To make the file, when there is none: the command makes the four values first and writes nothing when one fails
 (`set -e`, so a missing `openssl` leaves no file of empty values behind), and `noclobber` makes it refuse an existing
 file, whose broker's password the broker's volume already holds:
 
 ```bash
-(set -e; umask 077; r=$(openssl rand -hex 32); p=$(openssl rand -hex 32); t=$(openssl rand -hex 32); set -o noclobber; printf 'FACTORY_RABBITMQ_PASSWORD=%s\nFACTORY_POSTGRES_PASSWORD=%s\nFACTORY_API_TOKEN=%s\n' "$r" "$p" "$t" > docker/.env)
+(set -e; umask 077; r=$(openssl rand -hex 32); p=$(openssl rand -hex 32); t=$(openssl rand -hex 32); o=$(openssl rand -hex 32); set -o noclobber; printf 'FACTORY_RABBITMQ_PASSWORD=%s\nFACTORY_POSTGRES_PASSWORD=%s\nFACTORY_API_TOKEN=%s\nFACTORY_OPERATOR_TOKEN=%s\n' "$r" "$p" "$t" "$o" > docker/.env)
+```
+
+A deployment from before M7 has a file of three: this command adds `FACTORY_OPERATOR_TOKEN` alone to it. It refuses a
+file that holds the key already, and writes nothing when `openssl` fails; the blank line it writes first keeps a last
+line without a line break whole:
+
+```bash
+(set -e; test -f docker/.env || { echo 'there is no docker/.env' >&2; exit 1; }; if grep -q '^FACTORY_OPERATOR_TOKEN=' docker/.env; then echo 'docker/.env holds FACTORY_OPERATOR_TOKEN already' >&2; exit 1; fi; o=$(openssl rand -hex 32); printf '\nFACTORY_OPERATOR_TOKEN=%s\n' "$o" >> docker/.env)
 ```
 
 No command here prints a value or reads one back to check it.
 
 RabbitMQ keeps its queues on its claim ([specs/k8s.md](specs/k8s.md) R3, D13). So `admin` is the user of its first
-start (`RABBITMQ_DEFAULT_USER` and `_PASS` apply only then), and the workers' account `factory-worker` is the
-starter's ([specs/starter.md](specs/starter.md) R9a). Removing the volume loses the queued jobs
+start (`RABBITMQ_DEFAULT_USER` and `_PASS` apply only then). The workers' account `factory-worker` is the starter's
+while `orchestrator.jobDelivery` is `queue` ([specs/starter.md](specs/starter.md) R9a), which makes it before every
+worker it starts, and the orchestrator's with `operator`, which makes it at its start
+([specs/orchestrator.md](specs/orchestrator.md) R45). So after RabbitMQ's volume is replaced, restart the orchestrator
+(orchestrator D38):
+
+```bash
+kubectl -n factory rollout restart statefulset/orchestrator
+```
+
+Removing the volume loses the commands and results waiting in its queues, and with `queue` the jobs waiting in
+`factory.jobs.default`; with `operator` the jobs waiting to start are `FactoryJob`s, which the broker doesn't hold
 ([specs/orchestrator.md](specs/orchestrator.md) "Not in scope").
 
 ## The S3 bucket and the workers' identity
@@ -281,7 +303,7 @@ defaults:
 
 | Secret (its value) | Keys | Who reads it |
 |---|---|---|
-| `factory-env` (`secrets.env`) | `FACTORY_RABBITMQ_PASSWORD`, `FACTORY_POSTGRES_PASSWORD`, `FACTORY_API_TOKEN`: `docker/.env`'s three | each workload its own keys ("Environment variables", above) |
+| `factory-env` (`secrets.env`) | `FACTORY_RABBITMQ_PASSWORD`, `FACTORY_POSTGRES_PASSWORD`, `FACTORY_API_TOKEN`, `FACTORY_OPERATOR_TOKEN`: `docker/.env`'s four | each workload its own keys ("Environment variables", above) |
 | `factory-env-docker` (`secrets.envDocker`) | a key per variable of `.env.docker` | the workers, all of it; `api`, `FACTORY_S3_BUCKET`, and `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `FACTORY_AWS_ROLE_ARN` when it holds them |
 | `factory-env-docker-file` (`secrets.envDockerFile`) | `.env.docker`, the whole file | `orchestrator`, mounted as its `FACTORY_ENV_FILE` |
 | `factory-env-linear` (`secrets.envLinear`), only with `linear.enabled` | a key per variable of `.env.linear` | `linear`, all of it |
@@ -337,10 +359,11 @@ A pod reads a Secret only when it is recreated (k8s R9), so after a change resta
 no restart, since the next ones take the Secret and running ones keep theirs:
 
 ```bash
-kubectl -n factory rollout restart deployment/api statefulset/orchestrator statefulset/starter
+kubectl -n factory rollout restart deployment/api statefulset/orchestrator deployment/operator
 ```
 
-With `linear.enabled` on, add `statefulset/linear` to this restart and to the one below.
+While `orchestrator.jobDelivery` is `queue`, add `statefulset/starter` to this restart and to the one below, and with
+`linear.enabled` on, `statefulset/linear` (k8s R9).
 
 A new `FACTORY_RABBITMQ_PASSWORD` or `FACTORY_POSTGRES_PASSWORD` takes effect in the broker or the database only on an
 empty volume (k8s R9). So, with the new value in `docker/.env`, set it in the running broker and database first, then
@@ -352,10 +375,16 @@ on no command line:
 (. docker/.env; kubectl -n factory exec rabbitmq-0 -- rabbitmqctl change_password admin "$FACTORY_RABBITMQ_PASSWORD")
 (. docker/.env; printf "ALTER USER factory PASSWORD '%s';\n" "$FACTORY_POSTGRES_PASSWORD" | kubectl -n factory exec -i postgres-0 -- psql -U factory -d factory -q -v ON_ERROR_STOP=1)
 kubectl -n factory create secret generic factory-env --from-env-file=docker/.env --dry-run=client -o yaml | kubectl apply --server-side -f -
-kubectl -n factory rollout restart statefulset/rabbitmq statefulset/postgres deployment/api statefulset/orchestrator statefulset/starter
+kubectl -n factory rollout restart statefulset/rabbitmq statefulset/postgres deployment/api statefulset/orchestrator deployment/operator
 ```
 
-A new `FACTORY_API_TOKEN` needs only the last two; `srt` and the TUI read it from `docker/.env`.
+A new `FACTORY_API_TOKEN` or `FACTORY_OPERATOR_TOKEN` needs only the last two; `srt` and the TUI read the API's token
+from `docker/.env`.
+
+Before the deploy that brings the operator, which a deployment from before M7 hasn't run yet, `FACTORY_OPERATOR_TOKEN`
+is in `docker/.env` ("Environment variables", above, adds it) and `factory-env` is made again with its line above. No
+restart is needed then: that deploy starts the operator and replaces the orchestrator's pod, and both take the key
+(k8s R11, D40). Without it neither of them starts.
 
 ## The definition of `FactoryJob`
 
@@ -389,6 +418,45 @@ the definition gets its own apply, right before it:
 
 A pull request closed unmerged after its apply leaves its definition in the cluster: master's file is applied again,
 with `REF` `master`.
+
+## The operator and the switch
+
+The operator ([specs/operator.md](specs/operator.md)) starts a worker for each `FactoryJob`, which the orchestrator
+creates for a job once it runs with `FACTORY_JOB_DELIVERY=operator`. The chart sets that variable from the value
+`orchestrator.jobDelivery`, `queue` by default, and renders the operator with either value, the starter only with
+`queue` ([specs/k8s.md](specs/k8s.md) D39, [specs/orchestrator.md](specs/orchestrator.md) D40). With `queue` the
+jobs go through `factory.jobs.default` and the starter, as before M7, and the operator runs only the `FactoryJob`s
+made by hand.
+
+Before the deploy that brings the operator (k8s R11, D40):
+
+- the definition of `FactoryJob` is applied, the one of the commit that deploy runs ("The definition of
+  `FactoryJob`", above);
+- `factory-env` holds `FACTORY_OPERATOR_TOKEN` ("The Secrets", above).
+
+After it, the operator's pod is ready:
+
+```bash
+kubectl -n factory rollout status deployment/operator
+```
+
+The switch to the operator, by hand, once it runs:
+
+1. `factory.jobs.default` is empty by RabbitMQ's own count, which counts the messages taken and not yet acknowledged
+   too: its `messages` is 0 in
+
+   ```bash
+   kubectl -n factory exec rabbitmq-0 -- rabbitmqctl list_queues name messages
+   ```
+
+   A job waiting there after the switch would wait for good, since the starter is gone.
+2. Set `orchestrator.jobDelivery: operator` in the deployment's values, and deploy. The deploy replaces the
+   orchestrator and removes the starter's objects.
+3. Once its rollout is done, check the queue again, as in step 1: the old orchestrator could publish to it until the
+   deploy replaced it.
+4. If a message is there, switch back: set `orchestrator.jobDelivery: queue` and deploy, which needs no wait, since the
+   operator stays and runs the `FactoryJob`s created meanwhile. Let the starter drain the queue, then start again at
+   step 1.
 
 ## Build
 
@@ -458,9 +526,11 @@ command line sets `registry`, `scope` and `name` for another registry. `make ope
 
 A deployment installs runtime's published Helm chart, `oci://ghcr.io/christianrichter/charts/shibui-runtime`, or the
 chart of a clone, `charts/factory/`, with a values file, `helm upgrade --install -n <namespace>`
-([specs/k8s.md](specs/k8s.md) D35, D37; `examples/values.yaml` is an example). The starter runs one worker per
-waiting job, a Job named `factory-worker-<8 hex>` (starter R4, R14). A worker takes one message and exits with worker
-R22's code (0 on an empty queue).
+([specs/k8s.md](specs/k8s.md) D35, D37; `examples/values.yaml` is an example). The operator runs a worker for each
+`FactoryJob`, a Job named `factory-worker-<job id>-a<attempt>-<restarts>` (operator R9), and while
+`orchestrator.jobDelivery` is `queue` the starter one per waiting message, a Job named `factory-worker-<8 hex>`
+(starter R4, R14; "The operator and the switch", above). A worker reads its job file, or without one takes one
+message, and exits with worker R22's code (0 on an empty queue, which only a worker without a job file meets).
 
 ```bash
 docker run -it --rm --env-file .env.docker --entrypoint bash shibui-runtime   # a shell in the image
