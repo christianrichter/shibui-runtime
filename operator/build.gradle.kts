@@ -41,6 +41,7 @@ dependencies {
     crdGenerator(libs.crd.generator.cli)
     syncCallGenerator(libs.jsonschema2pojo.cli)
     errorprone(libs.errorprone.core)
+    testImplementation(libs.kubernetes.server.mock)
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
 }

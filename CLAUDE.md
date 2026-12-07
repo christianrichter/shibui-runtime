@@ -61,8 +61,9 @@ examples/                    values.yaml, an example values file for the chart w
 docker/                      claude.json (the onboarding state), settings.json (worker D16), workspace.md (the
                              factory's, above every job's repo, R31)
 operator/                    The operator (Java 25, Gradle, JOSDK on fabric8; docs/specs/operator.md): the FactoryJob
-                             resource's classes, the sync call's classes generated from docs/specs/schemas/, the
-                             versions in gradle/libs.versions.toml, the locks and gradle/verification-metadata.xml
+                             resource's classes, its reconciler, the sync call's classes generated from
+                             docs/specs/schemas/, the versions in gradle/libs.versions.toml, the locks and
+                             gradle/verification-metadata.xml
 charts/factory/              The factory's Helm chart, what a deployment installs (docs/specs/k8s.md D35); crds/, the
                              definition of FactoryJob, generated from the operator's classes (`make operator-crd`)
 docs/                        DESIGN.md, OVERVIEW.md, specs/, RUNTIME.md ("Project Overview"); index.md, the docs

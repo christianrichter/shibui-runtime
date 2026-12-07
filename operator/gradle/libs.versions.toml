@@ -21,6 +21,7 @@ fabric8-generator-annotations = { module = "io.fabric8:generator-annotations", v
 crd-generator-cli = { module = "io.fabric8:crd-generator-cli", version.ref = "fabric8" }
 jsonschema2pojo-cli = { module = "org.jsonschema2pojo:jsonschema2pojo-cli", version.ref = "jsonschema2pojo" }
 errorprone-core = { module = "com.google.errorprone:error_prone_core", version.ref = "errorprone" }
+kubernetes-server-mock = { module = "io.fabric8:kubernetes-server-mock", version.ref = "fabric8" }
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter", version.ref = "junit" }
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher", version.ref = "junit" }
 
