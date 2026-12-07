@@ -43,11 +43,12 @@ yours, but for one exception, a workspace's playbook that leaves the merge to it
 - **Where it runs:** on a k8s cluster, in a namespace of its own ([specs/k8s.md](specs/k8s.md)). Every merge to master
   publishes the image, and a deployment whose deploy the workflow triggers deploys it. RabbitMQ and Postgres are
   StatefulSets with their volumes on one node, the API and the factory's operator Deployments, the orchestrator, the
-  Linear adapter and the starter StatefulSets of one. Each worker is a Job, at most 4 at once by default: the starter,
-  which the chart renders only while its `orchestrator.jobDelivery` is `queue`, its default, creates one per waiting
-  job; the operator creates one per `FactoryJob`, which the orchestrator creates with `operator`
-  ([specs/k8s.md](specs/k8s.md) D39). The Tailscale operator publishes `/hooks/linear` through Funnel and puts the API
-  on the tailnet, under one of the tailnet's names, where `srt` and the TUI reach it with the API's token
+  Linear adapter and the starter StatefulSets of one. Each worker is a Job. The starter, which the chart renders only
+  while its `orchestrator.jobDelivery` is `queue`, its default, creates one per waiting job, at most 4 at once by
+  default; the operator creates one per `FactoryJob`, which the orchestrator creates with `operator`, with a limit of
+  its own, at most 4 `FactoryJob`s starting or running at once by default ([specs/k8s.md](specs/k8s.md) D39,
+  [specs/operator.md](specs/operator.md) D10). The Tailscale operator publishes `/hooks/linear` through Funnel and
+  puts the API on the tailnet, under one of the tailnet's names, where `srt` and the TUI reach it with the API's token
   (`FACTORY_API_URL`). Everything runs one image, CI's build of a master commit, but the factory's operator, which runs
   its own image of the same commit, and S3 is AWS's (docs/RUNTIME.md).
 

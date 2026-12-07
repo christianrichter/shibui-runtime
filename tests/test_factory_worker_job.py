@@ -267,7 +267,7 @@ async def test_a_broker_failure_before_the_start_exits_4(tmp_path: Path, fail_on
 
 @pytest.mark.parametrize('ends', ['finished', 'failed'])
 async def test_a_job_file_runs_without_a_message(tmp_path: Path, ends: str, caplog: pytest.LogCaptureFixture) -> None:
-    """Worker A23: R5, R7, R22, D42: no acknowledgement made or tried."""
+    """Worker A23: R5, R7, R22, D42."""
     spec = job_spec()
     sid = spec['session']['session_id']
     lines = success(sid) if ends == 'finished' else [init_event(sid)]
