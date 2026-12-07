@@ -197,8 +197,7 @@ class FactoryJobReportTest {
     }
 
     /**
-     * Operator R17: a FactoryJob that is Reported is never reported again, also by a reconcile whose cache doesn't
-     * show the condition yet.
+     * Operator R17: a reconcile whose cache doesn't show the condition `Reported` yet, which the API server shows.
      */
     @Test
     void aFactoryJobReportedIsNotReportedAgainFromAStaleCache() {
