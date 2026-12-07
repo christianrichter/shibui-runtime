@@ -1,6 +1,7 @@
-"""The factory on k8s (docs/specs/k8s.md A1 to A7 and A9): what `helm template` renders of the chart charts/factory/
-with the test values (D35), and with other values, checked directly; the Dockerfile and the workflows
-.github/workflows/ci.yml (D37) and .github/workflows/docs.yml (D38). Nothing reaches a cluster."""
+"""The factory on k8s (docs/specs/k8s.md A1 to A7, A9 and A10): what `helm template` renders of the chart
+charts/factory/ with the test values (D35), and with other values, checked directly; the Dockerfile and the workflows
+.github/workflows/ci.yml (D37) and .github/workflows/docs.yml (D38); the operator's build in operator/ and its
+definition in charts/factory/crds/ (operator R21, R22). Nothing reaches a cluster."""
 
 from __future__ import annotations
 
@@ -601,28 +602,31 @@ MASTER = (
 )
 TRIGGER_SECRETS = ('DEPLOY_TRIGGER_URL', 'DEPLOY_TRIGGER_TOKEN')  # D37: the workflow's only secrets
 LOGIN = {'GHCR_USER': '${{ github.actor }}', 'GHCR_TOKEN': '${{ github.token }}'}  # the workflow's own token
+TEMURIN_RELEASES = 'https://github.com/adoptium/temurin25-binaries/releases/download/'  # the JDK's (worker D44)
 
 
 def test_ci_pushes_and_deploys_only_master() -> None:
-    """k8s A4: R5's CI, D9, D37; store I2's `test` job."""
+    """k8s A4: R5's CI, D9, D37; store I2's `test` job; k8s A10: D37's job `operator`."""
     text = WORKFLOW.read_text()
     ci = yaml.safe_load(text)
     dockerfile = (ROOT / 'Dockerfile').read_text()
     jobs = ci['jobs']
     assert ci[True] == {'push': {'branches': ['master']}, 'pull_request': None}  # PyYAML reads the key `on` as True
-    assert set(jobs) == {'test', 'build', 'deploy'}
+    assert set(jobs) == {'test', 'operator', 'build', 'deploy'}
 
     # the token read-only, but for the job that pushes
     assert ci['permissions'] == {'contents': 'read'}
     assert {name for name, job in jobs.items() if 'permissions' in job} == {'build'}
     assert jobs['build']['permissions'] == {'contents': 'read', 'packages': 'write'}
 
-    # helm and uv at the Dockerfile's versions, each checked against its SHA-256
+    # helm, uv and the JDK at the Dockerfile's versions, each checked against its SHA-256
     env = {name: str(value) for name, value in ci['env'].items()}
     assert f'ARG HELM_VERSION={env["HELM_VERSION"]}\n' in dockerfile
     assert f'ARG HELM_SHA256={env["HELM_SHA256"]}\n' in dockerfile
     assert f'COPY --from=ghcr.io/astral-sh/uv:{env["UV_VERSION"]} ' in dockerfile
     assert re.fullmatch(r'[0-9a-f]{64}', env['UV_SHA256'])
+    assert f'ARG JDK_VERSION={env["JDK_VERSION"]}\n' in dockerfile
+    assert f'ARG JDK_SHA256={env["JDK_SHA256"]}\n' in dockerfile
 
     def script(job: str) -> str:
         return '\n'.join(step.get('run', '') for step in jobs[job]['steps'])
@@ -645,9 +649,29 @@ def test_ci_pushes_and_deploys_only_master() -> None:
     assert test['env'] == {'FACTORY_TEST_DATABASE_URL': 'postgresql://factory:ci-only@localhost:5432/factory_test'}
     assert test['steps'][-1] == {'run': 'make check'}
 
+    # `operator`: make operator-check on every run, beside `test`, with Temurin's JDK as the Dockerfile installs it
+    operator = jobs['operator']
+    assert operator['runs-on'] == 'ubuntu-24.04'
+    assert not {'if', 'needs'} & set(operator)
+    operator_checkout, install_jdk, operator_check = operator['steps']
+    assert install_jdk['name'] == 'Install the JDK'
+    assert set(install_jdk) == {'name', 'run'}
+    jdk_steps = (
+        f'"{TEMURIN_RELEASES}jdk-${{JDK_VERSION%+*}}%2B${{JDK_VERSION#*+}}/'
+        'OpenJDK25U-jdk_x64_linux_hotspot_${JDK_VERSION%+*}_${JDK_VERSION#*+}.tar.gz"',
+        'echo "${JDK_SHA256}  $RUNNER_TEMP/jdk.tar.gz" | sha256sum -c -',
+        'tar xzf "$RUNNER_TEMP/jdk.tar.gz" -C "$RUNNER_TEMP/jdk" --strip-components=1',
+        'echo "JAVA_HOME=$RUNNER_TEMP/jdk" >> "$GITHUB_ENV"',
+        'echo "$RUNNER_TEMP/jdk/bin" >> "$GITHUB_PATH"',
+        '"$RUNNER_TEMP/jdk/bin/java" -version 2>&1 | grep -qF "Temurin-${JDK_VERSION} " ||',
+    )
+    positions = [install_jdk['run'].index(step) for step in jdk_steps]
+    assert positions == sorted(positions)
+    assert operator_check == {'run': 'make operator-check'}
+
     # `build`: the image on every run, then on a master push alone the image pushed and the chart published, in order
     build = jobs['build']
-    assert build['needs'] == 'test'
+    assert build['needs'] == ['test', 'operator']
     assert 'if' not in build
     checkout, made, push, helm_install, publish = build['steps']
     assert made == {'name': 'Build the image', 'run': 'make build'}  # without network=host
@@ -678,16 +702,16 @@ def test_ci_pushes_and_deploys_only_master() -> None:
     assert set(re.findall(r'\bsecrets\.(\w+)', text)) == set(TRIGGER_SECRETS)
     assert not [job for job in jobs.values() if 'uses' in job]
     uses = [step for job in jobs.values() for step in job['steps'] if 'uses' in step]
-    assert uses == [jobs['test']['steps'][0], checkout]
+    assert uses == [jobs['test']['steps'][0], operator_checkout, checkout]
     for step in uses:
         assert set(step) == {'uses'}  # the default shallow clone (R5's 8 hex digits)
         assert re.fullmatch(r'actions/checkout@[0-9a-f]{40}', step['uses'])
-    assert len(re.findall(r'^\s+- uses: actions/checkout@[0-9a-f]{40} # v\d+\.\d+\.\d+$', text, re.MULTILINE)) == 2
+    assert len(re.findall(r'^\s+- uses: actions/checkout@[0-9a-f]{40} # v\d+\.\d+\.\d+$', text, re.MULTILINE)) == 3
 
-    # no K8S_CONFIG, and no host or registry but helm's, uv's releases and the published packages'
+    # no K8S_CONFIG, and no host or registry but helm's, uv's and Temurin's releases and the published packages'
     assert 'K8S_CONFIG' not in text
     for url in re.findall(r'https://\S+', text):
-        assert url.startswith(('https://get.helm.sh/', 'https://github.com/astral-sh/uv/releases/download/')), url
+        assert url.startswith(('https://get.helm.sh/', UV_RELEASES, TEMURIN_RELEASES)), url
     for path in re.findall(r'ghcr\.io/\S*', text):
         assert path.startswith('ghcr.io/christianrichter/'), path
 
@@ -1175,3 +1199,55 @@ def test_without_helm_the_charts_tests_fail_naming_it(monkeypatch: pytest.Monkey
     monkeypatch.setenv('PATH', str(tmp_path / 'nothing'))
     with pytest.raises(pytest.fail.Exception, match='helm is not on PATH'):
         helm('version')
+
+
+# --- A10: the operator's build (operator R21) and its definition (operator R22) ---
+
+OPERATOR = ROOT / 'operator'
+CRDS = CHART / 'crds'
+CRD = 'factoryjobs.shibui-runtime.crichter.io'
+
+
+def test_the_operators_build_is_pinned() -> None:
+    """k8s A10: operator R21's wrapper checksum, Java 25, and fixed versions, every one in the version catalog."""
+    properties = (OPERATOR / 'gradle' / 'wrapper' / 'gradle-wrapper.properties').read_text().splitlines()
+    wrapper = dict(line.split('=', 1) for line in properties if '=' in line and not line.startswith('#'))
+    assert re.fullmatch(r'[0-9a-f]{64}', wrapper['distributionSha256Sum'])
+    script = (OPERATOR / 'build.gradle.kts').read_text()
+    assert '    options.release = 25\n' in script
+    assert not re.search(r'"[\w.-]+:[\w.-]+:[^"]*"| version "', script)  # no version but the catalog's
+    catalog = tomllib.loads((OPERATOR / 'gradle' / 'libs.versions.toml').read_text())
+    for name, version in catalog['versions'].items():
+        assert isinstance(version, str), name
+        assert re.fullmatch(r'\d+(\.\d+)*', version), (name, version)  # no `+`, `latest.*`, range or `-SNAPSHOT`
+    for name, entry in {**catalog['libraries'], **catalog['plugins']}.items():
+        assert entry['version'].keys() == {'ref'}, name
+        assert entry['version']['ref'] in catalog['versions'], name
+    modules = {entry['module'] for entry in catalog['libraries'].values()}
+    assert 'io.javaoperatorsdk:operator-framework' in modules
+    assert [module for module in modules if module.startswith('io.fabric8:')]
+
+
+def test_the_factoryjob_definition(rendered: list[dict[str, Any]]) -> None:
+    """k8s A10, D40; operator D4, R4's `job` (D5), R22: the one committed definition, which `helm template` doesn't
+    render."""
+    assert [path.name for path in CRDS.iterdir()] == [f'{CRD}-v1.yml']
+    [crd] = [document for document in yaml.safe_load_all((CRDS / f'{CRD}-v1.yml').read_text()) if document]
+    assert (crd['apiVersion'], crd['kind'], crd['metadata']['name']) == (
+        'apiextensions.k8s.io/v1',
+        'CustomResourceDefinition',
+        CRD,
+    )
+    spec = crd['spec']
+    assert (spec['group'], spec['scope']) == ('shibui-runtime.crichter.io', 'Namespaced')
+    assert (spec['names']['kind'], spec['names']['plural'], spec['names']['shortNames']) == (
+        'FactoryJob',
+        'factoryjobs',
+        ['fj'],
+    )
+    [version] = spec['versions']
+    assert (version['name'], version['served'], version['storage']) == ('v1alpha1', True, True)
+    assert version['subresources'] == {'status': {}}
+    job = version['schema']['openAPIV3Schema']['properties']['spec']['properties']['job']
+    assert job == {'type': 'object', 'x-kubernetes-preserve-unknown-fields': True}
+    assert not by_kind(rendered, 'CustomResourceDefinition')
