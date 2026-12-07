@@ -306,8 +306,13 @@ Christian's, Dec 7 2026, with M7's spec:
   `queue`; the operator it renders with either (Christian, Dec 7 2026, after the spec check's first round). Why: the
   starter lists, counts and stops every Job labelled `app.kubernetes.io/name: factory-worker` ([starter](starter.md)
   R15, R7, R17), the operator's included, so after the switch it must be gone; a deployment switches by hand, and back
-  by setting the value again. While both run, only `FactoryJob`s made by hand have Jobs of the operator's, which the
-  starter may count and stop: accepted. The cleanup removes the starter's objects and the value.
+  by setting the value again. While both run, the operator's Jobs are those of `FactoryJob`s made by hand and, after a
+  switch back, those still starting or running from before it: the starter may count them against its limit and stop
+  one, after 5 minutes without a start or at its deadline, which then ends `JobGone` ([operator](operator.md) R15a),
+  its job lost by its lease ([orchestrator](orchestrator.md) R44) and retried or given to the router. Accepted
+  (Christian, Dec 7 2026, after the spec check's second round): a switch back is the fallback for an operator that
+  misbehaves, so it doesn't wait for the operator's `FactoryJob`s. The cleanup removes the starter's objects and the
+  value.
 - **D40** The operator's objects (Christian, Dec 6 and 7 2026; [operator](operator.md) D13, D15,
   [orchestrator](orchestrator.md) D36, D39):
   - the definition of `FactoryJob` in the chart's `crds/`, which Helm installs with a release's first install and
