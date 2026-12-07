@@ -1350,6 +1350,16 @@ def test_with_operator_the_chart_renders_no_starter(
         assert item == queue[key], key
 
 
+@pytest.mark.parametrize('delivery', ['Queue', 'queue ', 'starter'])
+def test_only_queue_renders_the_starter(tmp_path: Path, delivery: str) -> None:
+    """k8s A10: D39: only a value of exactly `queue` renders the starter; the chart checks no other value, which the
+    orchestrator gets as it is and refuses at its start (orchestrator D40)."""
+    rendered = helm_template(write_values(tmp_path, MINIMAL | {'orchestrator': {'jobDelivery': delivery}}))
+    assert not [item for item in rendered if item['metadata']['labels'][NAME] == 'starter']
+    env = k8s_env(only_container(workloads(rendered)['orchestrator']['spec']['template']))
+    assert env['FACTORY_JOB_DELIVERY'] == delivery
+
+
 def test_the_hooks_ingress_without_linear_fails_the_render(tmp_path: Path) -> None:
     """k8s A9: D36: an enabled `ingress.hooks` without `linear.enabled` fails the render, naming both."""
     values = ingress('hooks', className='tailscale', host='factory-hooks')
@@ -1368,8 +1378,13 @@ def test_helm_lint_passes_with_the_test_values() -> None:
 def test_the_example_values_render() -> None:
     """k8s A9: D35: examples/values.yaml renders; without `orchestrator.linearKeys` FACTORY_LINEAR_KEYS is left out,
     without `git` neither of worker D40's variables is anywhere, and without the Ingresses enabled there is none;
-    D36."""
+    D36; R5: its operator's image is where `make operator-upload` pushes it beside its runtime image, at the same tag
+    (operator R21)."""
     rendered = helm_template(EXAMPLE_VALUES)
+    runtime = only_container(workloads(rendered)['api']['spec']['template'])['image']
+    operator = only_container(workloads(rendered)['operator']['spec']['template'])['image']
+    registry_and_scope, tag = runtime.rsplit('/', 1)[0], runtime.rsplit(':', 1)[1]
+    assert operator == f'{registry_and_scope}/shibui-runtime-operator:{tag}'
     assert 'FACTORY_LINEAR_KEYS' not in k8s_env(only_container(workloads(rendered)['orchestrator']['spec']['template']))
     for variable in GIT_IDENTITY:
         assert variable not in yaml.safe_dump_all(rendered), variable

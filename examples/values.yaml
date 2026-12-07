@@ -6,12 +6,12 @@
 #
 # or the chart of a clone, `charts/factory` in place of the chart's address and without `--version`, into a namespace
 # that holds the factory's three Secrets (k8s R9) and the playbooks' ConfigMaps (below). The repos, the server, the
-# rules and the playbook here are made up. Only `image` and `workspace` are set here: every other value
-# (the Secrets' names, the Ingresses, node placement, resources, the workers' region, the starter's limit, the Linear
-# adapter) and its default is in charts/factory/values.yaml, with its comments. This deployment runs without Linear; to
-# turn it on, set `linear.enabled: true` and make the fourth Secret, factory-env-linear (docs/RUNTIME.md, "The Linear
-# adapter's setup", k8s D36). The workspace is checked as the factory reads it, with the playbooks' folders under
-# examples/playbooks/ (docs/specs/clients.md R2):
+# rules and the playbook here are made up. Only `image`, `operator.image` and `workspace` are set here: every other
+# value (the Secrets' names, the Ingresses, node placement, resources, the workers' region, the starter's limit, the
+# Linear adapter) and its default is in charts/factory/values.yaml, with its comments. This deployment runs without
+# Linear; to turn it on, set `linear.enabled: true` and make the fourth Secret, factory-env-linear (docs/RUNTIME.md,
+# "The Linear adapter's setup", k8s D36). The workspace is checked as the factory reads it, with the playbooks' folders
+# under examples/playbooks/ (docs/specs/clients.md R2):
 #
 #   uv run srt conf check --values examples/values.yaml examples/
 
@@ -22,6 +22,13 @@
 image:
   repository: registry.example.com/example-org/runtime
   tag: '0123abcd'
+
+# The operator's image (k8s R5): its repository, where `make operator-upload` with the runtime image's registry and
+# scope pushes it (operator R21); its tag is `image.tag` by default, the same commit. A deployment that sets
+# `image.repository` sets this too: by default it is the published operator image, which holds only master's commits.
+operator:
+  image:
+    repository: registry.example.com/example-org/shibui-runtime-operator
 
 # The workspace (worker D29): the chart renders `repos`, `mcpServers` and `rules` into repos.toml, mcp-servers.json and
 # workspace.md, in the ConfigMap factory-conf, mounted file by file under /opt/factory/conf/, where the factory reads

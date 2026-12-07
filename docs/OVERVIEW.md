@@ -42,11 +42,14 @@ yours, but for one exception, a workspace's playbook that leaves the merge to it
   (`inputs/<task>/<message>/`, which the API puts, [specs/inputs.md](specs/inputs.md)).
 - **Where it runs:** on a k8s cluster, in a namespace of its own ([specs/k8s.md](specs/k8s.md)). Every merge to master
   publishes the image, and a deployment whose deploy the workflow triggers deploys it. RabbitMQ and Postgres are
-  StatefulSets with their volumes on one node, the API a Deployment, the orchestrator, the Linear adapter and the
-  starter StatefulSets of one; the starter creates a Job per worker, at most 4 at once by default. The Tailscale
-  operator publishes `/hooks/linear` through Funnel and puts the API on the tailnet, under one of the tailnet's names,
-  where `srt` and the TUI reach it with the API's token (`FACTORY_API_URL`). Everything runs one image, CI's build of a
-  master commit, but the operator, which runs its own image of the same commit, and S3 is AWS's (docs/RUNTIME.md).
+  StatefulSets with their volumes on one node, the API and the factory's operator Deployments, the orchestrator, the
+  Linear adapter and the starter StatefulSets of one. Each worker is a Job, at most 4 at once by default: the starter,
+  which the chart renders only while its `orchestrator.jobDelivery` is `queue`, its default, creates one per waiting
+  job; the operator creates one per `FactoryJob`, which the orchestrator creates with `operator`
+  ([specs/k8s.md](specs/k8s.md) D39). The Tailscale operator publishes `/hooks/linear` through Funnel and puts the API
+  on the tailnet, under one of the tailnet's names, where `srt` and the TUI reach it with the API's token
+  (`FACTORY_API_URL`). Everything runs one image, CI's build of a master commit, but the factory's operator, which runs
+  its own image of the same commit, and S3 is AWS's (docs/RUNTIME.md).
 
 ## The words
 
@@ -234,9 +237,9 @@ kind of work (a backfill, a QA run) is a new folder, not new code.
 ## Constraints
 
 - **A change reaches the factory with a build.** Every merge to master publishes the image, and a deployment whose
-  deploy the workflow triggers deploys it: the orchestrator, the API, the Linear adapter and the starter restart on
-  the merged commit's image, the operator on its own image of that commit, and the next workers run the merged
-  commit's image, while running ones finish on theirs. Then
+  deploy the workflow triggers deploys it: the orchestrator, the API, the Linear adapter and, with `queue`, the
+  starter restart on the merged commit's image, the operator on its own image of that commit, and the next workers run
+  the merged commit's image, while running ones finish on theirs. Then
   every task's next decisions and jobs follow the new playbooks. A task's own MR changes nothing for it until the
   factory runs a build of that MR.
 - **Jobs start with nothing from the host:** a fresh clone, no memory, not the host's `local_state/`. The clone keeps

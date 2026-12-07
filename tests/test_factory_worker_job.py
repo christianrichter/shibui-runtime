@@ -266,8 +266,8 @@ async def test_a_broker_failure_before_the_start_exits_4(tmp_path: Path, fail_on
 
 
 @pytest.mark.parametrize('ends', ['finished', 'failed'])
-async def test_a_job_file_runs_without_a_message(tmp_path: Path, ends: str) -> None:
-    """Worker A23: R5, R7, R22, D42."""
+async def test_a_job_file_runs_without_a_message(tmp_path: Path, ends: str, caplog: pytest.LogCaptureFixture) -> None:
+    """Worker A23: R5, R7, R22, D42: no acknowledgement made or tried."""
     spec = job_spec()
     sid = spec['session']['session_id']
     lines = success(sid) if ends == 'finished' else [init_event(sid)]
@@ -277,6 +277,7 @@ async def test_a_job_file_runs_without_a_message(tmp_path: Path, ends: str) -> N
     assert broker.log[-1] == f'confirmed {ends}'
     assert not [action for action in broker.log if action == 'get' or action == 'ack' or action.startswith('reject')]
     assert final(broker).job_id == UUID(spec['job_id'])
+    assert [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR] == []
 
 
 @pytest.mark.parametrize(
