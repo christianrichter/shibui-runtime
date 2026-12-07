@@ -37,11 +37,7 @@ class WorkerJobTest {
         return factoryJob;
     }
 
-    /**
-     * Operator R9 (decision 6): the template with the name, the labels on the Job and its pod beside the template's,
-     * the controlling owner, the image and the job file on the first container, and the deadline; the rest of the
-     * template kept, and the template itself unchanged.
-     */
+    /** Operator R9 (decision 6): the Job made from the template. */
     @Test
     void theJobIsTheTemplateWithItsEdits() {
         String before = SERIALIZATION.asJson(SETTINGS.template());
@@ -97,7 +93,7 @@ class WorkerJobTest {
         assertEquals(before, SERIALIZATION.asJson(SETTINGS.template()));
     }
 
-    /** Operator R8: a ConfigMap named after the FactoryJob, owned by it, with `spec.job` as JSON under `job.json`. */
+    /** Operator R8: the ConfigMap made for a FactoryJob. */
     @Test
     void theConfigMapHoldsTheJobAsJson() {
         FactoryJob factoryJob = factoryJob();
@@ -118,10 +114,7 @@ class WorkerJobTest {
                 .build();
     }
 
-    /**
-     * Operator R5 (decision 7): a container has started with a startedAt, running or terminated; one that is missing,
-     * empty, unreadable or the zero time of 1970 is no start.
-     */
+    /** Operator R5 (decision 7): container states with and without a startedAt, the zero time of 1970 among them. */
     @Test
     void aStartIsAStartedAtAfter1970() {
         Instant start = Instant.parse("2026-12-07T10:00:00Z");
@@ -157,10 +150,7 @@ class WorkerJobTest {
         return pod.build();
     }
 
-    /**
-     * Operator R12: the message of a worker that never started: the waiting reason, the terminated reason, the pod's
-     * reason, the PodScheduled condition's reason while it isn't true, or "no pod".
-     */
+    /** Operator R12: a worker that never started, in each of its pod's states, and without a pod. */
     @Test
     void theNotStartedMessage() {
         assertEquals(
@@ -177,7 +167,7 @@ class WorkerJobTest {
         assertEquals("no pod", WORKER_JOB.notStartedMessage(Optional.empty()));
     }
 
-    /** The newest of a Job's pods, by creation time and then name; another Job's pods don't count. */
+    /** Operator R5: the pods of two Jobs. */
     @Test
     void theNewestPodOfTheJob() {
         Pod older = new PodBuilder()

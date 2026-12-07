@@ -25,10 +25,7 @@ class LaunchesTest {
         return factoryJob;
     }
 
-    /**
-     * Operator R6 and D10: the oldest Pending ones of a pool, by creation time and then by name, take its free slots;
-     * one without a status yet counts as Pending.
-     */
+    /** Operator R6 and D10: Pending FactoryJobs of a pool, two created in the same second, one without a status. */
     @Test
     void theOldestPendingTakeTheFreeSlots() {
         FactoryJob running = factoryJob(1, "2026-12-07T09:00:00Z", FactoryJobPhase.Running, "default");
@@ -43,7 +40,7 @@ class LaunchesTest {
         assertFalse(Launches.admits(oldest, all, 1));
     }
 
-    /** Operator R6 and D10: Starting counts against the limit as Running does, and another pool's don't count. */
+    /** Operator R6 and D10: a Starting FactoryJob, a Running one of another pool, and a Pending one. */
     @Test
     void theLimitIsPerPool() {
         FactoryJob starting = factoryJob(1, "2026-12-07T09:00:00Z", FactoryJobPhase.Starting, "default");
@@ -54,7 +51,7 @@ class LaunchesTest {
         assertFalse(Launches.admits(starting, List.of(starting, elsewhere, pending), 2));
     }
 
-    /** Operator R7: the pause lasts 60 seconds on the clock, and a later one ends later. */
+    /** Operator R7: a pause, and a second one before the first ends. */
     @Test
     void thePauseLastsSixtySeconds() {
         TestClock clock = new TestClock();

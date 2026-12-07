@@ -46,7 +46,7 @@ class FactoryJobWatchingTest {
         cluster.condition(worker.job(), type, why);
     }
 
-    /** Operator R5 and R16: the worker container's startedAt makes the FactoryJob Running, with its start and pod. */
+    /** Operator R5 and R16: a worker container's start. */
     @Test
     void aStartMakesItRunning() {
         try (MockCluster cluster = MockCluster.started(4)) {
@@ -58,10 +58,7 @@ class FactoryJobWatchingTest {
         }
     }
 
-    /**
-     * Operator R5: a container lost after its start was seen shows terminated, exit 137, `ContainerStatusUnknown`,
-     * without a startedAt; the recorded start keeps it started, so it ends Failed with Error, not NotStarted.
-     */
+    /** Operator R5: a container lost after its start was seen (exit 137, `ContainerStatusUnknown`, no startedAt). */
     @Test
     void aContainerLostAfterItsStartIsAnError() {
         try (MockCluster cluster = MockCluster.started(4)) {
@@ -77,10 +74,7 @@ class FactoryJobWatchingTest {
         }
     }
 
-    /**
-     * Operator R11, D7, D8, R7 and R16: an exit with 3 puts the FactoryJob back to Pending with `restarts` one up, its
-     * reason and message, the events and the pause; the ended Job stays; after the pause, a Job of the new `restarts`.
-     */
+    /** Operator R11, D7, D8, R7 and R16: an exit with 3. */
     @Test
     void aConfigurationCheckGetsANewPodAfterThePause() {
         try (MockCluster cluster = MockCluster.started(4)) {
@@ -107,7 +101,7 @@ class FactoryJobWatchingTest {
         }
     }
 
-    /** Operator R11 and D7: an exit with 4 is a pre-start end, StartNotConfirmed. */
+    /** Operator R11 and D7: an exit with 4. */
     @Test
     void anUnconfirmedStartGetsANewPod() {
         try (MockCluster cluster = MockCluster.started(4)) {
@@ -121,10 +115,7 @@ class FactoryJobWatchingTest {
         }
     }
 
-    /**
-     * Operator R12 and R5: a Failed Job whose worker container was stopped before it started (terminated, exit 137,
-     * `ContainerStatusUnknown`, the zero time of 1970 as its start) is a pre-start end, NotStarted.
-     */
+    /** Operator R12 and R5: a Failed Job whose worker container was stopped before it started. */
     @Test
     void aJobThatEndedBeforeItsWorkerStartedIsNotStarted() {
         try (MockCluster cluster = MockCluster.started(4)) {
@@ -145,7 +136,7 @@ class FactoryJobWatchingTest {
         }
     }
 
-    /** Operator R12: a Failed Job with no pod left is NotStarted, "no pod". */
+    /** Operator R12: a Failed Job without a pod. */
     @Test
     void aJobThatEndedWithoutAPodIsNotStarted() {
         try (MockCluster cluster = MockCluster.started(4)) {
@@ -160,10 +151,7 @@ class FactoryJobWatchingTest {
         }
     }
 
-    /**
-     * Operator R12 and R15: a Complete Job is no pre-start end, also when the operator never saw its worker's start
-     * and no pod is left: its worker exited with 0, so Succeeded, Completed, without an exit code, and no new pod.
-     */
+    /** Operator R12 and R15: a Complete Job without a pod, whose worker's start the operator never saw. */
     @Test
     void aCompleteJobWithoutASeenStartSucceeds() {
         try (MockCluster cluster = MockCluster.started(4)) {
@@ -184,19 +172,17 @@ class FactoryJobWatchingTest {
         }
     }
 
-    /**
-     * Operator R15a and R12: a Starting FactoryJob whose Job is deleted by hand, and still being deleted 5 minutes
-     * after its creation, gets no mark, since the delete isn't R12's own; once the Job is gone it fails, JobGone.
-     */
+    /** Operator R15a and R12: a Starting FactoryJob's Job deleted by hand, held 5 minutes after its creation. */
     @Test
     void aJobDeletedByHandGetsNoMark() {
         try (MockCluster cluster = MockCluster.started(4)) {
             String name = cluster.create(1).getMetadata().getName();
             Job job = cluster.awaitJob("factory-worker-" + name + "-0");
-            cluster.pod(job, waiting("ImagePullBackOff"));
-            podSeen(cluster, name);
             cluster.holdJob(job);
             cluster.deleteJob(job.getMetadata().getName());
+            // the pod after the delete: once the operator has seen it, it has seen the delete
+            cluster.pod(job, waiting("ImagePullBackOff"));
+            podSeen(cluster, name);
             cluster.clock.advance(Duration.ofMinutes(5));
             afterARecheck();
             FactoryJobStatus starting = cluster.read(name).getStatus();
@@ -210,10 +196,7 @@ class FactoryJobWatchingTest {
         }
     }
 
-    /**
-     * Operator R12: an operator restarted after it wrote R12's mark and before its delete deletes the Job, and
-     * finishes R12 once the Job is gone.
-     */
+    /** Operator R12: an operator restarted between R12's mark and its delete. */
     @Test
     void anOperatorRestartedBeforeTheDeleteDeletesTheJob() {
         try (MockCluster cluster = MockCluster.started(4)) {
@@ -236,10 +219,7 @@ class FactoryJobWatchingTest {
         }
     }
 
-    /**
-     * Operator R12, D8 and R7: a worker container still waiting 5 minutes after its Job's creation gets the mark, its
-     * Job deleted, and once the Job is gone, a pre-start end with the waiting reason, and the pause.
-     */
+    /** Operator R12, D8 and R7: a worker container still waiting 5 minutes after its Job's creation. */
     @Test
     void aWorkerNotStartedAfterFiveMinutesIsDeleted() {
         try (MockCluster cluster = MockCluster.started(4)) {
@@ -262,10 +242,7 @@ class FactoryJobWatchingTest {
         }
     }
 
-    /**
-     * Operator R12 and R15a: an operator restarted during R12's delete (the Job held being deleted) finishes R12 once
-     * the Job is gone, not JobGone.
-     */
+    /** Operator R12 and R15a: an operator restarted during R12's delete. */
     @Test
     void anOperatorRestartedDuringTheDeleteFinishesIt() {
         try (MockCluster cluster = MockCluster.started(4)) {
@@ -285,10 +262,7 @@ class FactoryJobWatchingTest {
         }
     }
 
-    /**
-     * Operator R12, R15a and R5: a worker container that starts during R12's delete makes the FactoryJob Running, and
-     * the end the Job being deleted shows is taken as any other (an exit with 1: Error).
-     */
+    /** Operator R12, R15a and R5: a worker container that starts during R12's delete, then exits with 1. */
     @Test
     void aWorkerStartedDuringTheDeleteEndsAsAnyOther() {
         try (MockCluster cluster = MockCluster.started(4)) {
@@ -344,11 +318,7 @@ class FactoryJobWatchingTest {
         return job;
     }
 
-    /**
-     * Operator R13, D7 and R7: with `restarts` at 9, a pre-start end gives the 10th new pod; the next fails the
-     * FactoryJob with TooManyRestarts and the last end's reason and message, and makes no 11th. That end pauses the
-     * launches too: with a limit of 1, the FactoryJob waiting for the slot it frees gets its Job only after 60 seconds.
-     */
+    /** Operator R13, D7 and R7: the 10th and 11th pre-start ends, a second FactoryJob waiting for the one slot. */
     @Test
     void theEleventhPreStartEndFails() {
         try (MockCluster cluster = MockCluster.stopped(1)) {
@@ -388,7 +358,7 @@ class FactoryJobWatchingTest {
         }
     }
 
-    /** Operator R14: an exit with 2 fails the FactoryJob, InvalidJobFile, with the container's message; no new pod. */
+    /** Operator R14: an exit with 2. */
     @Test
     void anInvalidJobFileFails() {
         try (MockCluster cluster = MockCluster.started(4)) {
@@ -405,7 +375,7 @@ class FactoryJobWatchingTest {
         }
     }
 
-    /** Operator R15 and R16: an exit with 0 and the Job Complete: Succeeded, Completed, its exit code and end. */
+    /** Operator R15 and R16: an exit with 0, the Job Complete. */
     @Test
     void anExitWithZeroSucceeds() {
         try (MockCluster cluster = MockCluster.started(4)) {
@@ -421,7 +391,7 @@ class FactoryJobWatchingTest {
         }
     }
 
-    /** Operator R15: the Job's Failed condition DeadlineExceeded fails it so, its exit code kept. */
+    /** Operator R15: a kill, the Job Failed with DeadlineExceeded. */
     @Test
     void theDeadlineFails() {
         try (MockCluster cluster = MockCluster.started(4)) {
@@ -434,7 +404,7 @@ class FactoryJobWatchingTest {
         }
     }
 
-    /** Operator R15: a container OOMKilled fails it with that reason, and the Job's own reason first in the message. */
+    /** Operator R15: a container OOMKilled, the Job Failed with BackoffLimitExceeded. */
     @Test
     void anOutOfMemoryKillFails() {
         try (MockCluster cluster = MockCluster.started(4)) {
@@ -449,7 +419,7 @@ class FactoryJobWatchingTest {
         }
     }
 
-    /** Operator R15: any other exit fails it, Error, the Job's reason first in the message, then the container's. */
+    /** Operator R15: an exit with 1, the Job Failed with BackoffLimitExceeded. */
     @Test
     void anyOtherExitIsAnError() {
         try (MockCluster cluster = MockCluster.started(4)) {
@@ -463,10 +433,7 @@ class FactoryJobWatchingTest {
         }
     }
 
-    /**
-     * Operator R15 (decision 8): a terminated container on a Job without either condition is no end yet, so a kill at
-     * the deadline isn't read as an Error before the Job's DeadlineExceeded.
-     */
+    /** Operator R15 (decision 8): a terminated container on a Job without a condition, then DeadlineExceeded. */
     @Test
     void aTerminatedContainerIsNoEndBeforeTheJobsCondition() throws InterruptedException {
         try (MockCluster cluster = MockCluster.started(4)) {
@@ -486,7 +453,7 @@ class FactoryJobWatchingTest {
         }
     }
 
-    /** Operator R15a: a Running FactoryJob whose Job is deleted fails, JobGone, no new pod. */
+    /** Operator R15a: a Running FactoryJob's Job deleted. */
     @Test
     void aJobDeletedBeforeItsEndIsGone() {
         try (MockCluster cluster = MockCluster.started(4)) {
@@ -502,7 +469,7 @@ class FactoryJobWatchingTest {
         }
     }
 
-    /** Operator R15a and R11: the end a Job being deleted still shows (an exit with 3) is taken as R11 says. */
+    /** Operator R15a and R11: a Job being deleted whose container shows an exit with 3. */
     @Test
     void anEndAJobBeingDeletedShowsIsTaken() {
         try (MockCluster cluster = MockCluster.started(4)) {
@@ -519,7 +486,7 @@ class FactoryJobWatchingTest {
         }
     }
 
-    /** Operator R15a: a Job being deleted without an end is gone once the API server answers 404: JobGone. */
+    /** Operator R15a: a Job being deleted without an end, until it is gone. */
     @Test
     void aJobBeingDeletedWithoutAnEndIsGoneOnceItIs() throws InterruptedException {
         try (MockCluster cluster = MockCluster.started(4)) {
@@ -538,7 +505,7 @@ class FactoryJobWatchingTest {
         }
     }
 
-    /** Operator R16: a Job deleted after the FactoryJob ended changes nothing, neither its status nor its events. */
+    /** Operator R16: a Job and its pod deleted after the FactoryJob's end. */
     @Test
     void aJobDeletedAfterTheEndChangesNothing() throws InterruptedException {
         try (MockCluster cluster = MockCluster.started(4)) {

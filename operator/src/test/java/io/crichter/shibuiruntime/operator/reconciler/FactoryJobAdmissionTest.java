@@ -33,7 +33,7 @@ class FactoryJobAdmissionTest {
     private static final Duration FIVE_SECONDS = Duration.ofSeconds(5);
     private static final KubernetesSerialization SERIALIZATION = new KubernetesSerialization();
 
-    /** Operator R6, R5 and R16: a new FactoryJob gets Pending and its event, then finds a slot and starts within 5 s. */
+    /** Operator R6, R5 and R16: a new FactoryJob with a slot free. */
     @Test
     void aNewFactoryJobWithASlotFreeStartsWithinFiveSeconds() {
         try (MockCluster cluster = MockCluster.started(4)) {
@@ -47,10 +47,7 @@ class FactoryJobAdmissionTest {
         }
     }
 
-    /**
-     * Operator R6 and D10: with a limit of 1, the slot a FactoryJob frees is taken within 5 s by the oldest Pending
-     * one, by creation time before name.
-     */
+    /** Operator R6 and D10: a slot freed, with a limit of 1 and two Pending FactoryJobs created a second apart. */
     @Test
     void aFreedSlotGoesToTheOldestPendingWithinFiveSeconds() throws InterruptedException {
         try (MockCluster cluster = MockCluster.started(1)) {
@@ -72,10 +69,7 @@ class FactoryJobAdmissionTest {
         }
     }
 
-    /**
-     * Operator D11 and R6: eight FactoryJobs created at once with a limit of 2; their pool never has more than 2
-     * Starting or Running, as a watch on them sees each change, and only 2 Jobs are made.
-     */
+    /** Operator D11 and R6: eight FactoryJobs created at once, with a limit of 2. */
     @Test
     void theLimitHoldsWhenMoreThanItAllowsAreCreatedAtOnce() throws InterruptedException {
         try (MockCluster cluster = MockCluster.started(2)) {
@@ -123,7 +117,7 @@ class FactoryJobAdmissionTest {
         }
     }
 
-    /** Operator R8: the ConfigMap holds `spec.job` as `job.json`, owned by the FactoryJob. */
+    /** Operator R8: a FactoryJob's ConfigMap. */
     @Test
     void theConfigMapHoldsTheJob() {
         try (MockCluster cluster = MockCluster.started(4)) {
@@ -144,7 +138,7 @@ class FactoryJobAdmissionTest {
         }
     }
 
-    /** Operator R8: a ConfigMap that exists already (409) is used as it is. */
+    /** Operator R8: a ConfigMap of the FactoryJob's name that exists already (409). */
     @Test
     void anExistingConfigMapIsUsedAsItIs() {
         try (MockCluster cluster = MockCluster.started(4)) {
@@ -170,10 +164,7 @@ class FactoryJobAdmissionTest {
         }
     }
 
-    /**
-     * Operator R9 and R16: the Job created, and the status Starting with its name and the cleared fields; a Job of
-     * that name that exists already (409) is taken as this pod's, and no second Job is made.
-     */
+    /** Operator R9 and R16: a Job of the FactoryJob's first Job name that exists already (409). */
     @Test
     void anExistingJobOfTheNameIsTaken() {
         try (MockCluster cluster = MockCluster.started(4)) {
@@ -201,10 +192,7 @@ class FactoryJobAdmissionTest {
         }
     }
 
-    /**
-     * Operator R10 and R7: a refused create of the ConfigMap leaves the FactoryJob Pending with an event naming the
-     * refusal and the pause; no Job is created for any FactoryJob for 60 seconds, and after them its Job is.
-     */
+    /** Operator R10 and R7: the ConfigMap's create answered 403, and a second FactoryJob after it. */
     @Test
     void aRefusedConfigMapLeavesItPendingAndPauses() {
         try (MockCluster cluster = MockCluster.started(4)) {
@@ -228,7 +216,7 @@ class FactoryJobAdmissionTest {
         }
     }
 
-    /** Operator R10 and R7: a refused create of the Job leaves the FactoryJob Pending, with the events and the pause. */
+    /** Operator R10 and R7: the Job's create answered 422. */
     @Test
     void aRefusedJobLeavesItPendingAndPauses() {
         try (MockCluster cluster = MockCluster.started(4)) {
@@ -244,7 +232,7 @@ class FactoryJobAdmissionTest {
         }
     }
 
-    /** Operator R10: a 429 and a 503 to the Job's create are no refusal: retried, without the pause or an event. */
+    /** Operator R10: the Job's create answered 429, and then 503. */
     @Test
     void aTooManyRequestsOrAServerErrorIsRetried() {
         try (MockCluster cluster = MockCluster.started(4)) {

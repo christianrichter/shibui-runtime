@@ -294,7 +294,9 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
         }
         if (status.getPhase() == FactoryJobPhase.Starting) {
             Instant created = Instant.parse(job.get().getMetadata().getCreationTimestamp());
-            if (!clock.instant().isBefore(created.plus(NOT_STARTED_AFTER)) && notDeleted(client, namespace, jobName)) {
+            // a Job someone else is deleting gets no mark: its end is R15a's, not R12's own delete
+            if (job.get().getMetadata().getDeletionTimestamp() == null
+                    && !clock.instant().isBefore(created.plus(NOT_STARTED_AFTER))) {
                 // R12: not started 5 minutes after the Job's creation: the mark first, then the delete
                 status.setReason(NOT_STARTED);
                 status.setMessage(workerJob.notStartedMessage(pod));
@@ -304,20 +306,6 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
             return recheck(RECHECK);
         }
         return UpdateControl.noUpdate();
-    }
-
-    /**
-     * R12, R15a: whether the Job, read from the API server rather than the cache, exists and isn't being deleted. One
-     * that someone else deletes gets no mark: its end is R15a's, not R12's own delete.
-     */
-    private static boolean notDeleted(KubernetesClient client, String namespace, String jobName) {
-        Job current = client.batch()
-                .v1()
-                .jobs()
-                .inNamespace(namespace)
-                .withName(jobName)
-                .get();
-        return current != null && current.getMetadata().getDeletionTimestamp() == null;
     }
 
     // R5: the worker container's start, recorded the first time it is seen, and the newest pod
@@ -371,6 +359,7 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
         boolean started = status.getStartedAt() != null
                 || container.flatMap(WorkerJob::startedAt).isPresent();
         String failed = condition(job, "Failed").map(JobCondition::getReason).orElse("");
+        boolean complete = condition(job, "Complete").isPresent();
         if (code == 3) {
             return End.preStart("ConfigurationCheck", message, exitCode);
         }
@@ -379,7 +368,7 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
         }
         // R12: a Job that ended, its Failed condition set (or, being deleted, its container terminated, R15a),
         // without a start; a Complete Job's worker exited with 0
-        if (!started && condition(job, "Complete").isEmpty()) {
+        if (!started && !complete) {
             return End.preStart(NOT_STARTED, workerJob.notStartedMessage(pod), exitCode);
         }
         if (code == 2) {
@@ -388,7 +377,7 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
         if ("DeadlineExceeded".equals(failed)) {
             return End.failed("DeadlineExceeded", message, exitCode);
         }
-        if (code == 0 || (exitCode == null && condition(job, "Complete").isPresent())) {
+        if (code == 0 || (exitCode == null && complete)) {
             return new End(false, FactoryJobPhase.Succeeded, "Completed", message, exitCode);
         }
         String reason = terminated.map(ContainerStateTerminated::getReason).orElse("");
