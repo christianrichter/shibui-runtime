@@ -217,8 +217,10 @@ Since M7 nothing waits on an acknowledgement: the job waits as a `Pending` `Fact
 pod for, gives the job a lease too, so that no job waits for good ([specs/orchestrator.md](specs/orchestrator.md)
 D37).
 
-A duplicate is left only if `started` reaches the orchestrator while its confirm is lost: the operator gives the
-`FactoryJob` a new pod, the orchestrator sees two `started` for one attempt and flags the job.
+A duplicate is left when `started` reaches the orchestrator while its confirm is lost, so that the operator gives the
+`FactoryJob` a new pod, or when the operator missed a start it can no longer see (restarted during its own delete of a
+pod it took for not started, or down for a whole run whose container record the runtime then lost): the orchestrator
+sees two `started` for one attempt and flags the job.
 
 ### Checking the state
 

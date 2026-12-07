@@ -31,9 +31,12 @@ source on Dec 7 2026; the facts D5, D11, D15, D16 and R5's `message` and start r
 - A ConfigMap holds at most 1 MiB.
 - A container with `terminationMessagePolicy: FallbackToLogsOnError` that fails without writing a termination message
   gets the end of its log as its terminated `message`, at most 2,048 bytes or 80 lines (the Pod API reference).
-- The kubelet, stopping a pod, reports every container of it not yet terminated as terminated, exit 137, without a
-  `startedAt`, one that never started included (`TerminatePod` in `pkg/kubelet/status/status_manager.go`, release
-  1.36).
+- The kubelet, once it has stopped a pod's containers, reports each container whose status isn't terminated by then
+  as terminated, exit 137, reason `ContainerStatusUnknown`, without a `startedAt`: one that never started, or one the
+  container runtime lost or reports as unknown after it ran. A container it stopped after a start keeps its own
+  terminated state and its `startedAt` (`TerminatePod` in `pkg/kubelet/status/status_manager.go` and
+  `convertToAPIContainerStatuses` in `pkg/kubelet/kubelet_pods.go`, release 1.36, for a pod without init containers,
+  as the worker's is).
 - 1,057 prompts in a deployment's bucket had a median of 15.6 KB and a maximum of 60 KB; the result schemas at most
   3.2 KB.
 
@@ -101,10 +104,10 @@ source on Dec 7 2026; the facts D5, D11, D15, D16 and R5's `message` and start r
   Installing it needs rights on the whole cluster, not only on the release's namespace; [k8s](k8s.md) D1 counts it as
   no change to the cluster's configuration. Since it is applied before the deploy that needs it, while the
   orchestrator and the operator of the deploy before still run, a changed definition keeps that orchestrator's
-  `FactoryJob` and that operator's status writes valid: a field it adds is optional until they send it (R4's "every
-  field required" holds for M7's own fields), and a field leaves the definition one deploy after they stopped sending
-  it (proposed, Dec 7 2026). Why: [orchestrator](orchestrator.md) R20 fails a job whose `FactoryJob` the cluster
-  refuses, and a refused status write stalls the operator's view of its `FactoryJob`s.
+  `FactoryJob` and that operator's status writes valid: a field it adds stays optional until the running orchestrator
+  and operator send it (R4's "every field required" holds for M7's own fields), and a field leaves the definition one
+  deploy after they stopped sending it (proposed, Dec 7 2026). Why: [orchestrator](orchestrator.md) R20 fails a job
+  whose `FactoryJob` the cluster refuses, and a refused status write stalls the operator's view of its `FactoryJob`s.
 - **D16** Gradle and Java 25, with 21 as the fallback; fabric8's CRD generator runs from a task of the build script;
   the operator's checks run in a CI job of their own, not in `make check` (Christian, Dec 6 and 7 2026). Why: factory
   jobs run `make check` on runtime, and their image has no JDK.
@@ -150,9 +153,11 @@ source on Dec 7 2026; the facts D5, D11, D15, D16 and R5's `message` and start r
   - `Succeeded`: the worker exited with 0, and its Job didn't pass its deadline (R15);
   - `Failed`: any other end (R13 to R15a).
 
-  A worker container has started when its status has a `startedAt`: running, or terminated after a start. A container
-  the kubelet stopped before it started shows terminated without one (as found), which isn't a start; the starter told
-  them apart the same way.
+  A worker container has started when its status has a `startedAt` (running, or terminated after a start), or once
+  the `FactoryJob`'s status has a `startedAt`, which the operator writes when it first sees one and R9 clears for each
+  new Job. A container the kubelet stopped before it started shows terminated without one (as found), which isn't a
+  start, as the starter told them apart; one the container runtime lost after it ran shows the same, and the recorded
+  `startedAt` keeps it started.
 
 ### Admission
 
@@ -194,13 +199,14 @@ source on Dec 7 2026; the facts D5, D11, D15, D16 and R5's `message` and start r
   Job stays for its log (D8). Its next pod gets a Job of the new `restarts` (R9).
 - **R12** A Job whose worker container never started (R5) is a pre-start end as in R11, with `reason` `NotStarted`:
   one that ended (its `Failed` condition set) while its pod shows the worker container not started (no status,
-  waiting, or terminated without a start: a pod evicted or rejected before the container started), and one whose
-  worker container hasn't started 5 minutes after the Job's creation (its image can't be pulled, no node takes the
-  pod, or the Job made no pod), which the operator deletes in the foreground after it has written `reason`
-  `NotStarted` and the `message` below into the status, so that an operator restarted during the delete finishes R12
-  rather than apply R15a, unless R15a's exception for a started container holds. Its `message` is the
-  worker container's waiting reason (such as `ImagePullBackOff`), the pod's reason (such as `Evicted`), the reason of
-  the pod's `PodScheduled` condition (such as `Unschedulable`), or "no pod".
+  waiting, or terminated without a start) or no pod is left (a pod evicted or rejected before the container started,
+  or one no node took), and one whose worker container hasn't started 5 minutes after the Job's creation (its image
+  can't be pulled, no node takes the pod, or the Job made no pod), which the operator deletes in the foreground after
+  it has written `reason` `NotStarted` and the `message` below into the status, its end taken once the Job is gone, so
+  that an operator restarted during the delete finishes R12 rather than apply R15a, unless R15a's exception for a
+  started container holds. Its `message` is the worker container's waiting reason (such as `ImagePullBackOff`), its
+  terminated reason (such as `ContainerStatusUnknown`), the pod's reason (such as `Evicted`), the reason of the pod's
+  `PodScheduled` condition (such as `Unschedulable`), or "no pod".
 - **R13** A pre-start end (R11, R12) when `restarts` is 10 already fails the `FactoryJob`, with `reason`
   `TooManyRestarts` and as `message` the last end's `reason` and `message`: at most 10 new pods after the first
   (D7).
@@ -221,8 +227,8 @@ source on Dec 7 2026; the facts D5, D11, D15, D16 and R5's `message` and start r
   (D7). Gone means that the API server answers 404 for the Job's name, not that the informer's cache has no entry yet
   for a Job the operator has just created. An end that a Job being deleted still shows is taken as R11 to R15 say. R12's
   own delete, which `reason` `NotStarted` on a `Starting` `FactoryJob` marks (R9 clears it for every new Job), is set
-  aside: it ends as R12 says, whatever its Job shows meanwhile, unless its pod shows the worker container started
-  (R5); its end is then taken as R11 to R15 say, or as `JobGone` once its Job is gone before that end is seen (D7).
+  aside: it ends as R12 says, whatever its Job shows meanwhile, unless its worker container has started (R5): the
+  `FactoryJob` is then `Running`, and its end is taken as for any Job being deleted (above).
 - **R16** Every change of phase, every new pod and every end has an event on the `FactoryJob`. A Job or pod that the
   cluster's TTL or anyone else deleted after the `FactoryJob` ended changes nothing.
 
