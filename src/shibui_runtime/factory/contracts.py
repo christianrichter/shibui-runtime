@@ -61,7 +61,7 @@ NAME_PATTERN = re.compile(r'^[a-z0-9][a-z0-9-]*$')  # a repo's or a pool's name
 REF_PATTERN = re.compile(r'^[^-\s]\S*$')  # a branch, tag or commit; never starts with "-" (git would read an option)
 Source = Literal['tui', 'web', 'linear', 'api']  # where a command came from (api R4, linear R40)
 Effort = Literal['low', 'medium', 'high', 'xhigh', 'max']  # Claude Code's --effort
-MAX_SPEC_BYTES = 1024 * 1024  # a job spec's JSON is at most 1 MiB (api D5, D7; playbooks R8)
+MAX_SPEC_BYTES = 256 * 1024  # a job spec's JSON is at most 256 KiB (api D22, D7; playbooks R8)
 MAX_TIMEOUT_S = 10_800  # a job's time limit, at most 3 hours (api D7); the starter's deadline is 4.5 (starter D2)
 INPUT_NAME_PATTERN = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$')  # an input's name (inputs R4), in full
 # refused as an input's name, in any case (inputs D10)

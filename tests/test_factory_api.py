@@ -111,7 +111,6 @@ class Management:
     def __init__(self) -> None:
         self.down = False
         self.queues: dict[str, dict[str, int]] = {
-            c.jobs_queue(): {'messages_ready': 2, 'messages_unacknowledged': 0, 'consumers': 0},
             c.COMMANDS_QUEUE: {'messages_ready': 0, 'messages_unacknowledged': 1, 'consumers': 1},
             c.RESULTS_QUEUE: {'messages_ready': 0, 'messages_unacknowledged': 0, 'consumers': 1},
         }
@@ -234,7 +233,7 @@ async def test_m1s_job_spec_serves_as_a_template(api: Api) -> None:
         ({'repo': 'elsewhere'}, 'is not one the worker knows'),
         ({'pool': 'remote'}, "only 'default'"),
         ({'limits': {'timeout_s': 10_801}}, 'limits.timeout_s: Input should be less than or equal to 10800'),
-        ({'prompt': 'x' * (1024 * 1024)}, 'above 1 MiB'),
+        ({'prompt': 'x' * (256 * 1024)}, 'above 256 KiB'),
         ({'result_schema': {'type': 'string'}}, 'does not validate'),
     ],
 )
@@ -299,11 +298,12 @@ async def test_a_reply_for_each_task_and_job_state(
     assert (message.kind, message.text) == ('reply', 'go on')
 
 
-async def test_a_reply_that_makes_a_spec_above_1_mib_gives_422(api: Api) -> None:
+async def test_a_reply_that_makes_a_spec_above_256_kib_gives_422(api: Api) -> None:
+    """R5, R9, D22."""
     task_id = await api.task(state='done')
-    response = await api.client.post(f'/tasks/{task_id}/messages', json={'text': 'x' * (1024 * 1024)})
+    response = await api.client.post(f'/tasks/{task_id}/messages', json={'text': 'x' * (256 * 1024)})
     assert response.status_code == 422
-    assert 'above 1 MiB' in response.json()['detail']
+    assert 'above 256 KiB' in response.json()['detail']
 
 
 @pytest.mark.parametrize(
@@ -719,11 +719,22 @@ async def test_health(api: Api) -> None:
 
 
 async def test_queues(api: Api) -> None:
+    """R14, D23: the jobs waiting to start counted from Postgres; the broker's queues from the management API."""
+    task_id = await api.task()
+    for state in ('queued', 'queued', 'running', 'finished'):
+        await api.job(task_id, state=state)
     response = await api.client.get('/queues')
     assert response.status_code == 200
     queues = {q['name']: q for q in response.json()['queues']}
     assert list(queues) == [c.jobs_queue(), c.COMMANDS_QUEUE, c.RESULTS_QUEUE, c.DEAD_LETTER_QUEUE]
-    assert queues[c.jobs_queue()]['messages_ready'] == 2
+    assert queues[c.jobs_queue()] == {
+        'name': 'factory.jobs.default',
+        'exists': True,
+        'messages_ready': 2,
+        'messages_unacknowledged': 0,
+        'consumers': 0,
+    }
+    assert c.jobs_queue() not in {r.url.raw_path.decode().removeprefix('/api/queues/%2F/') for r in api.stub.requests}
     assert queues[c.COMMANDS_QUEUE]['messages_unacknowledged'] == 1
     assert queues[c.DEAD_LETTER_QUEUE]['exists'] is False
     assert api.stub.requests[0].headers['authorization'].startswith('Basic ')

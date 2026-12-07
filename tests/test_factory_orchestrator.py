@@ -1,13 +1,18 @@
-"""The orchestrator (docs/specs/orchestrator.md A1 to A15): every unit with the in-memory store, a fake publisher and
+"""The orchestrator (docs/specs/orchestrator.md A1 to A18): every unit with the in-memory store, a fake publisher and
 fake deliveries, and the router's call through a stub `claude` (tests/factory_router.py) that records its command line,
 environment and stdin and answers what a test sets, or else by the `job` and `question` playbooks' prose; the
-broker's wiring with aio-pika's robust channel over a mocked one."""
+broker's wiring with aio-pika's robust channel over a mocked one. From M7 the Kubernetes client against httpx's mock
+transport, its fake beside the other fakes (tests/factory_fakes.py), the sync call through httpx's ASGI transport or
+served by uvicorn, and the management API's fake."""
 
 from __future__ import annotations
 
+import asyncio
 import gc
 import json
 import logging
+import re
+import socket
 import weakref
 from datetime import UTC
 from datetime import datetime
@@ -22,6 +27,7 @@ from uuid import uuid4
 import aio_pika
 import aiormq
 import asyncpg
+import httpx
 import pytest
 from aio_pika.robust_channel import RobustChannel
 from aio_pika.tools import CallbackCollection
@@ -29,8 +35,15 @@ from asyncpg.exceptions._base import DataError as ClientDataError
 
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.orchestrator import main as orchestrator_main
+from shibui_runtime.factory.orchestrator.core import QUEUED_LEASE
+from shibui_runtime.factory.orchestrator.core import JobRefusedError
 from shibui_runtime.factory.orchestrator.core import Orchestrator
 from shibui_runtime.factory.orchestrator.core import default_db_failure
+from shibui_runtime.factory.orchestrator.core import job_name
+from shibui_runtime.factory.orchestrator.core import parse_job_name
+from shibui_runtime.factory.orchestrator.k8s import K8sFactoryJobs
+from shibui_runtime.factory.orchestrator.k8s import factory_job
+from shibui_runtime.factory.orchestrator.main import OPERATOR_VARIABLES
 from shibui_runtime.factory.orchestrator.main import AmqpPublisher
 from shibui_runtime.factory.orchestrator.main import Config
 from shibui_runtime.factory.orchestrator.main import consume
@@ -39,6 +52,8 @@ from shibui_runtime.factory.orchestrator.main import run
 from shibui_runtime.factory.orchestrator.main import watch_connection
 from shibui_runtime.factory.orchestrator.questions import invalid_spec_question
 from shibui_runtime.factory.orchestrator.questions import user_words
+from shibui_runtime.factory.orchestrator.sync import create_sync_app
+from shibui_runtime.factory.orchestrator.sync import serving
 from shibui_runtime.factory.router.decision import DECISION_SCHEMA_JSON
 from shibui_runtime.factory.store import DecisionRow
 from shibui_runtime.factory.store import InputRow
@@ -52,6 +67,11 @@ from shibui_runtime.factory.testing import TEMPLATE
 from shibui_runtime.factory.testing import job_row
 from shibui_runtime.factory.testing import message_row
 from shibui_runtime.factory.testing import task_row
+from tests.factory_fakes import FakeFactoryJobs
+from tests.factory_fakes import FakeManagement
+from tests.factory_fakes import job_spec
+from tests.factory_fakes import make_job
+from tests.factory_http import serve
 from tests.factory_samples import sample
 from tests.factory_world import HB
 from tests.factory_world import LEASE
@@ -2075,18 +2095,18 @@ async def test_the_limit_guard(world: World) -> None:
 
 
 async def test_the_render_guard(world: World) -> None:
-    """R33.5: a job above 1 MiB doesn't render; the decision goes back to the router."""
+    """R33.5: a job above 256 KiB doesn't render; the decision goes back to the router."""
     task_id, job = await world.submit('question', 'What does the starter do?')
     world.router.decide(COMPLETE)
     await world.run_job(job, {'answer': 'It starts workers.'})
-    big = message_row(task_id, world.clock(), kind='reply', text='x' * (1024 * 1024 + 10))  # past the API's check
+    big = message_row(task_id, world.clock(), kind='reply', text='x' * (256 * 1024 + 10))  # past the API's check
     async with world.store.transaction() as tx:
         await tx.insert_message(big)
     world.router.decide(begin('answer'), {'action': 'fail', 'reason': 'too big'})
     await world.command(c.UserMessage(**world.cmd(task_id), user_message_id=big.id))
     rows = await decisions(world, task_id)
     assert rows[-2].verdict.startswith('render: the job spec of answer is ')
-    assert rows[-2].verdict.endswith('above 1048576 (1 MiB)')
+    assert rows[-2].verdict.endswith('above 262144 (256 KiB)')
     assert (await world.task(task_id)).state == 'failed'
 
 
@@ -2706,3 +2726,955 @@ async def test_every_status_event_carries_the_orchestrators_stamp() -> None:
     await publisher.publish_event(event, c.task_status_key(event.task_id))
     message = publisher._events.publish.call_args.args[0]
     assert message.user_id == c.ORCHESTRATOR_USER
+
+
+# --- M7: the FactoryJobs (R1, R2, R7, R19 to R21a, R29, R34, D35, D39, D40; A16) ---
+
+
+@pytest.fixture
+async def operator_world(tmp_path: Path) -> World:
+    """D40's `operator`: the jobs go out as `FactoryJob`s to the fake cluster."""
+    w = World(tmp_path, operator=True)
+    await w.start()
+    return w
+
+
+def fj(job: JobRow, attempt: int = 1) -> str:
+    """A job's `FactoryJob` name (R20)."""
+    return f'{job.id}-a{attempt}'
+
+
+K8S_ENV = {'KUBERNETES_SERVICE_HOST': '10.152.183.1', 'KUBERNETES_SERVICE_PORT': '16443'}
+REFUSAL = 'FactoryJob.shibui-runtime.crichter.io "x-a1" is invalid: spec.extra: Invalid value: field not declared'
+
+
+def service_account(tmp_path: Path) -> Path:
+    """The pod's ServiceAccount files, without the CA (a test that needs no transport of its own has none)."""
+    path = tmp_path / 'serviceaccount'
+    path.mkdir()
+    (path / 'token').write_text('sa-token-1\n')
+    (path / 'namespace').write_text('factory\n')
+    return path
+
+
+def test_a_jobs_factoryjob() -> None:
+    """R20, operator R4, D35: the name `<job id>-a<attempt>` and no other metadata; `spec.job` the job's spec, its
+    IDs, attempt, repo and pool beside it."""
+    job = make_job()
+    assert factory_job(job) == {
+        'apiVersion': 'shibui-runtime.crichter.io/v1alpha1',
+        'kind': 'FactoryJob',
+        'metadata': {'name': f'{job.job_id}-a1'},
+        'spec': {
+            'job': json.loads(job.model_dump_json()),
+            'taskId': str(job.task_id),
+            'jobId': str(job.job_id),
+            'attempt': 1,
+            'repo': 'alpha',
+            'pool': 'default',
+        },
+    }
+    retried = make_job(attempt=2)
+    assert factory_job(retried)['metadata'] == {'name': f'{retried.job_id}-a2'}
+    assert factory_job(retried)['spec']['attempt'] == 2
+
+
+def test_a_factoryjob_name_parses_only_as_r44_names_it() -> None:
+    """R44: a UUID as the job's ID gives it, `-a` and a positive integer."""
+    job_id = uuid4()
+    assert job_name(job_id, 1) == f'{job_id}-a1'
+    assert parse_job_name(job_name(job_id, 1)) == (job_id, 1)
+    assert parse_job_name(f'{job_id}-a12') == (job_id, 12)
+    for bad in (
+        str(job_id),
+        f'{job_id}-a',
+        f'{job_id}-a0',
+        f'{job_id}-a01',
+        f'{job_id}-a1x',
+        f'{job_id}-b1',
+        f'{str(job_id).upper()}-a1',
+        f'{str(job_id)[:-1]}-a1',
+        f' {job_id}-a1',
+        f'{job_id}-a1\n',
+        'x-a1',
+        '',
+    ):
+        assert parse_job_name(bad) is None, bad
+
+
+async def test_the_client_creates_with_strict_validation(tmp_path: Path) -> None:
+    """D39, R20, k8s R2: one `POST` of the `FactoryJob` to the namespace's `factoryjobs`, with `fieldValidation=Strict`,
+    the pod's token, read again for each call, and a timeout of 30 seconds."""
+    account = service_account(tmp_path)
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(201, json={'kind': 'FactoryJob'})
+
+    client = K8sFactoryJobs(environ=K8S_ENV, service_account=account, transport=httpx.MockTransport(handler))
+    job = make_job()
+    await client.create(job)
+    (account / 'token').write_text('sa-token-2\n')  # the kubelet rotated it
+    await client.create(make_job(attempt=2))
+    first, _second = requests
+    assert (first.method, str(first.url)) == (
+        'POST',
+        'https://10.152.183.1:16443/apis/shibui-runtime.crichter.io/v1alpha1/namespaces/factory/factoryjobs'
+        '?fieldValidation=Strict',
+    )
+    assert json.loads(first.content) == factory_job(job)
+    assert [r.headers['authorization'] for r in requests] == ['Bearer sa-token-1', 'Bearer sa-token-2']
+    assert first.extensions['timeout'] == {'connect': 30.0, 'read': 30.0, 'write': 30.0, 'pool': 30.0}
+
+
+@pytest.mark.parametrize(
+    ('status', 'body', 'refused'),
+    [
+        (201, {'kind': 'FactoryJob'}, None),
+        (200, {'kind': 'FactoryJob'}, None),
+        (409, {'kind': 'Status', 'reason': 'AlreadyExists'}, None),
+        (400, {'kind': 'Status', 'message': REFUSAL}, REFUSAL),
+        (422, {'kind': 'Status', 'message': REFUSAL}, REFUSAL),
+        (422, 'spec.attempt: Required value', 'spec.attempt: Required value'),
+        (400, '{"kind": "Status", "message": ""}', '{"kind": "Status", "message": ""}'),  # an empty message: none
+        (422, '{"kind": "Status", "reason": "Invalid"}', '{"kind": "Status", "reason": "Invalid"}'),  # no message
+        (401, {'kind': 'Status'}, 'other'),
+        (403, {'kind': 'Status', 'message': 'forbidden'}, 'other'),
+        (404, {'kind': 'Status'}, 'other'),
+        (500, 'internal', 'other'),
+        (503, 'unavailable', 'other'),
+        (None, None, 'other'),  # no answer within the timeout
+    ],
+)
+async def test_each_answer_of_the_api_server(
+    tmp_path: Path, status: int | None, body: Any, refused: str | None
+) -> None:
+    """R20, D35: 201, 200 and 409 are created; 400 and 422 refuse the object with the API server's message, the
+    `Status` object's, or the body's text when it has none (no `message`, or an empty one); anything else is a failure
+    that isn't a refusal."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if status is None:
+            raise httpx.ReadTimeout('no answer', request=request)
+        if isinstance(body, str):
+            return httpx.Response(status, text=body)
+        return httpx.Response(status, json=body)
+
+    client = K8sFactoryJobs(
+        environ=K8S_ENV, service_account=service_account(tmp_path), transport=httpx.MockTransport(handler)
+    )
+    if refused is None:
+        await client.create(make_job())
+        return
+    with pytest.raises(Exception) as raised:  # noqa: PT011 (any failure but a refusal)
+        await client.create(make_job())
+    if refused == 'other':
+        assert not isinstance(raised.value, JobRefusedError)
+    else:
+        assert isinstance(raised.value, JobRefusedError)
+        assert str(raised.value) == refused
+
+
+@pytest.mark.parametrize(
+    'missing', ['token', 'namespace', 'ca.crt', 'KUBERNETES_SERVICE_HOST', 'KUBERNETES_SERVICE_PORT']
+)
+async def test_a_missing_file_or_variable_creates_nothing(tmp_path: Path, missing: str) -> None:
+    """D39, R20: without its token, CA or namespace file, or the in-cluster variables, no call goes out, and the create
+    fails, not as a refusal."""
+    account = service_account(tmp_path)
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(201)
+
+    if missing in ('token', 'namespace'):
+        (account / missing).unlink()
+    environ = {k: v for k, v in K8S_ENV.items() if k != missing}
+    transport = None if missing == 'ca.crt' else httpx.MockTransport(handler)  # the CA is read without a transport
+    client = K8sFactoryJobs(environ=environ, service_account=account, transport=transport)
+    with pytest.raises((OSError, LookupError)):
+        await client.create(make_job())
+    assert requests == []
+
+
+async def test_with_the_setting_unset_the_job_is_published(world: World) -> None:
+    """D40: `queue`, the default, publishes the job to its queue as before M7, and creates no `FactoryJob`."""
+    _task_id, job = await world.submit()
+    assert [j.job_id for j in world.publisher.jobs] == [job.id]
+    assert (await world.job(job.id)).published_at is not None
+    assert world.cluster.creates == []
+
+
+async def test_a_new_job_gets_its_factoryjob_before_the_events(operator_world: World) -> None:
+    """D35, R2, R7, R20: the unit's commit, the job's `FactoryJob`, its record as the job's publication, the events,
+    the acknowledgement; nothing goes to the jobs queue."""
+    w = operator_world
+    task_id = await w.new_task()
+    log = await w.created(task_id)
+    [job] = await w.jobs(task_id)
+    assert log[: log.index('ack') + 1] == [
+        'commit',
+        f'factoryjob {str(job.id)[:8]}',
+        'commit',
+        'event task_status 0',
+        'event job_status 1',
+        'ack',
+    ]
+    assert job.published_at is not None
+    assert w.publisher.jobs == []
+    assert list(w.cluster.objects) == [fj(job)]
+    assert w.cluster.objects[fj(job)]['spec']['job'] == job.spec
+
+
+async def test_a_routers_start_job_gets_its_factoryjob(operator_world: World) -> None:
+    """R34, R20: the job a decision starts gets its `FactoryJob` after the commit."""
+    w = operator_world
+    task_id, job = await w.submit('question', 'What does the starter do?')
+    w.router.decide(COMPLETE)
+    await w.run_job(job, {'answer': 'It starts workers.'})
+    w.router.decide(begin('answer'))
+    await w.reply(task_id, 'And the worker?')
+    new = (await w.jobs(task_id))[-1]
+    assert (new.id != job.id, new.state, new.published_at is not None) == (True, 'queued', True)
+    assert list(w.cluster.objects) == [fj(job), fj(new)]
+
+
+async def test_a_retry_gets_the_factoryjob_of_attempt_2(operator_world: World) -> None:
+    """R29, R20, operator D6: attempt 2 is a new `FactoryJob`, `<job id>-a2`, with attempt 2's spec."""
+    w = operator_world
+    _task_id, count = await w.submit('test-flow')
+    await lose(w, count)
+    row = await w.job(count.id)
+    assert (row.attempt, row.state, row.published_at is not None) == (2, 'queued', True)
+    assert list(w.cluster.objects) == [fj(count), fj(count, 2)]
+    spec = w.cluster.objects[fj(count, 2)]['spec']
+    assert (spec['attempt'], spec['job']) == (2, row.spec)
+
+
+async def test_a_create_answered_already_exists_runs_no_job_twice(
+    operator_world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D35, D7, R19a, R21: the `FactoryJob` is created but its record fails; once the fresh lease brings the sweep back,
+    the create goes out again, the cluster answers that it exists, and that counts as created: one `FactoryJob`."""
+    w = operator_world
+    task_id = await w.new_task()
+    create = w.cluster.create
+
+    async def then_the_database_fails(job: c.ClaudeJob) -> None:
+        await create(job)
+        w.store.unavailable = StoreUnavailableError('down')
+
+    monkeypatch.setattr(w.cluster, 'create', then_the_database_fails)
+    await w.created(task_id)
+    monkeypatch.setattr(w.cluster, 'create', create)
+    w.store.unavailable = None
+    [job] = await w.jobs(task_id)
+    assert job.published_at is None
+    await w.orch.tick()  # the fresh lease (R19a)
+    await w.orch.tick()  # the sweep's creates (R21)
+    assert w.cluster.creates == [fj(job), fj(job)]
+    assert list(w.cluster.objects) == [fj(job)]
+    assert (await w.job(job.id)).published_at is not None
+
+
+async def test_a_refused_factoryjob_fails_its_job_after_the_events(operator_world: World) -> None:
+    """R20, D1, contracts R16: a `FactoryJob` the cluster refuses fails its job as R21a does, with the API server's
+    message, in a unit of its own after the creating unit's events; a running task waits with R20's question, which
+    names no job."""
+    w = operator_world
+    w.cluster.refusal = REFUSAL
+    task_id = await w.new_task()
+    log = await w.created(task_id)
+    [job] = await w.jobs(task_id)
+    assert log[: log.index('ack') + 1] == [
+        'commit',
+        f'factoryjob refused {str(job.id)[:8]}',
+        'event task_status 0',
+        'event job_status 1',
+        'commit',
+        'event job_status 2',
+        'event task_status 3',
+        'ack',
+    ]
+    assert (job.state, job.failure_reason, job.failure_detail, job.published_at) == (
+        'failed',
+        'invalid_spec',
+        REFUSAL,
+        None,
+    )
+    assert job.ended_at is not None
+    question = f"The job job {str(job.id)[:8]} couldn't be started: the cluster refused its FactoryJob: {REFUSAL}."
+    task = await w.task(task_id)
+    assert (task.state, task.question) == ('waiting', question)
+    message = (await w.messages(task_id))[-1]
+    assert (message.kind, message.source, message.text, message.approves_job_id) == (
+        'question',
+        'factory',
+        question,
+        None,
+    )
+    assert w.cluster.objects == {}
+
+
+async def test_a_refused_job_whose_failing_hits_a_database_failure_waits_for_the_sweep(
+    operator_world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R20, D9, R19a: failing a refused job is a unit of its own; a database failure there counts as an outage, the
+    message is still acknowledged, and the job stays not created, so the sweep tries again and fails it then."""
+    w = operator_world
+    w.cluster.refusal = REFUSAL
+    fail = w.orch._fail_unstarted
+
+    async def down(*args: Any) -> None:
+        raise StoreUnavailableError('down')
+
+    monkeypatch.setattr(w.orch, '_fail_unstarted', down)
+    task_id = await w.new_task()
+    log = await w.created(task_id)
+    assert 'ack' in log
+    [job] = await w.jobs(task_id)
+    assert (job.state, job.published_at) == ('queued', None)
+    assert w.orch.needs_fresh_lease
+    monkeypatch.setattr(w.orch, '_fail_unstarted', fail)
+    await w.orch.tick()  # the fresh lease (R19a)
+    await w.orch.tick()  # the sweep's creates (R21): refused again
+    assert (await w.job(job.id)).state == 'failed'
+
+
+async def test_a_refused_factoryjob_of_a_task_that_isnt_running_asks_nothing(operator_world: World) -> None:
+    """R20, R21a: the job fails; a cancelled task is left as it is, without a question."""
+    w = operator_world
+    w.cluster.down = True
+    task_id, job = await w.submit()
+    await w.command(c.Cancel(**w.cmd(task_id)))
+    w.cluster.down = False
+    w.cluster.refuse[job.id] = 'refused'
+    messages = await w.messages(task_id)
+    w.publisher.events.clear()
+    await w.orch.tick()
+    row = await w.job(job.id)
+    assert (row.state, row.failure_reason, row.failure_detail) == ('failed', 'invalid_spec', 'refused')
+    task = await w.task(task_id)
+    assert (task.state, task.question) == ('cancelled', None)
+    assert await w.messages(task_id) == messages
+    assert [(e[0], e[2]) for e in w.status_events(task_id)] == [('job_status', 'failed')]
+
+
+async def test_a_create_that_fails_otherwise_waits_for_the_sweep(
+    operator_world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R20, R21, D7: a create that gets no answer is logged as an error, and the job stays not created until the next
+    sweep creates it."""
+    w = operator_world
+    w.cluster.down = True
+    with caplog.at_level(logging.ERROR, logger=CORE_LOG):
+        _task_id, job = await w.submit()
+    assert (await w.job(job.id)).published_at is None
+    [record] = [r for r in caplog.records if r.name == CORE_LOG]
+    assert record.levelno == logging.ERROR
+    assert record.getMessage().startswith(f'job {job.id}: its FactoryJob is not created, the next sweep tries again')
+    w.cluster.down = False
+    await w.orch.tick()
+    assert (await w.job(job.id)).published_at is not None
+    assert w.cluster.creates == [fj(job)]
+
+
+async def test_the_outbox_at_start_oldest_first_and_the_others_go_on(tmp_path: Path) -> None:
+    """R1, R21, R21a, R20: at start the jobs whose `FactoryJob` isn't created yet, oldest first; a stored spec that no
+    longer validates fails its job with R21a's question, which says it couldn't be started; a refused one fails; the
+    others are created."""
+    w = World(tmp_path, operator=True)
+    w.cluster.down = True
+    _first, first = await w.submit()
+    _refused, refused = await w.submit()
+    stale_task, stale = await w.submit()
+    _last, last = await w.submit()
+    await stored_by_an_older_image(w, stale)
+    w.cluster.down = False
+    w.cluster.refuse[refused.id] = REFUSAL
+    await w.orchestrator(factory_jobs=w.cluster).start()
+    assert w.cluster.creates == [fj(first), fj(last)]
+    assert [(await w.job(j.id)).state for j in (first, refused, stale, last)] == [
+        'queued',
+        'failed',
+        'failed',
+        'queued',
+    ]
+    assert (await w.job(refused.id)).failure_detail == REFUSAL
+    question = f"The job job {str(stale.id)[:8]} couldn't be started: its stored spec no longer validates: {STALE}."
+    assert (await w.task(stale_task)).question == question
+
+
+# --- M7: a FactoryJob's end (R1, R19, R19a, R30, R43, R44, D36, D37; A17) ---
+
+
+def report(reason: str = 'Error', message: str = '', **fields: Any) -> c.JobObserved:
+    """What the operator reports of a `FactoryJob` that ended (contracts R19)."""
+    values: dict[str, Any] = {'phase': 'Failed', 'exit_code': 1, 'reason': reason, 'message': message, 'restarts': 0}
+    return c.JobObserved.model_validate(values | fields)
+
+
+@pytest.mark.parametrize('reason', ['InvalidJobFile', 'Error'])
+@pytest.mark.parametrize(
+    'case', ['no parse', 'no row', 'a later attempt', 'an earlier attempt', 'finished', 'failed', 'lost']
+)
+async def test_reports_that_change_nothing(
+    world: World, caplog: pytest.LogCaptureFixture, case: str, reason: str
+) -> None:
+    """R44's first case: no change, logged."""
+    _task_id, job = await world.submit()
+    name = {'no parse': str(job.id), 'no row': f'{uuid4()}-a1', 'a later attempt': fj(job, 2)}.get(case, fj(job))
+    if case in ('finished', 'failed', 'lost'):
+        async with world.store.transaction() as tx:
+            await tx.update_job(job.id, state=case, ended_at=world.clock())
+    if case == 'an earlier attempt':
+        async with world.store.transaction() as tx:
+            await tx.update_job(job.id, attempt=2)
+    before = await world.job(job.id)
+    world.publisher.events.clear()
+    with caplog.at_level(logging.WARNING, logger=CORE_LOG):
+        assert await world.orch.observe(name, report(reason, 'bad')) is False
+    assert await world.job(job.id) == before
+    assert world.publisher.events == []
+    why = {
+        'no parse': 'the name does not parse',
+        'no row': 'no such job',
+        'a later attempt': 'its current attempt is 1',
+        'an earlier attempt': 'its current attempt is 2',
+    }.get(case, f'the job is {case}')
+    assert [r.getMessage() for r in caplog.records if r.name == CORE_LOG] == [
+        f'the report of {name} ({reason}): no change: {why}'
+    ]
+
+
+@pytest.mark.parametrize(('reason', 'failure'), [('InvalidJobFile', 'invalid_spec'), ('TooManyRestarts', 'setup')])
+async def test_a_failed_factoryjob_fails_its_job_and_marks_a_decision_due(
+    world: World, reason: str, failure: str
+) -> None:
+    """R44, D37: `InvalidJobFile` and `TooManyRestarts` fail the job at once, with the report's message, then a decision
+    due on R16's conditions; store R18: its `result` trigger names the job and its attempt, and no received message.
+    The caller takes the decision (R30, R38)."""
+    task_id, job = await world.submit()
+    world.publisher.events.clear()
+    calls = len(world.router.calls())
+    assert await world.orch.observe(fj(job), report(reason, 'the end of its log')) is True
+    row = await world.job(job.id)
+    assert (row.state, row.failure_reason, row.failure_detail) == ('failed', failure, 'the end of its log')
+    assert row.ended_at is not None
+    task = await world.task(task_id)
+    assert task.decision_due_at is not None
+    assert task.decision_trigger is not None
+    assert task.decision_trigger.model_dump() == {'kind': 'result', 'job_id': str(job.id), 'attempt': 1}
+    assert [(e[0], e[2]) for e in world.status_events(task_id)] == [('job_status', 'failed')]
+    assert len(world.router.calls()) == calls
+    world.router.decide({'action': 'fail', 'reason': 'its job file'})
+    await world.orch.take_due()
+    assert (await world.task(task_id)).state == 'failed'
+    trigger = world.router.inputs()[-1]['trigger']
+    assert (trigger['kind'], trigger['job_id']) == ('failed', str(job.id))  # R31: the result's job, failed
+
+
+@pytest.mark.parametrize('reason', ['Completed', 'Error', 'OOMKilled', 'DeadlineExceeded', 'JobGone'])
+async def test_another_end_of_a_queued_job_gives_it_a_lease(world: World, reason: str) -> None:
+    """R44, D37: any other end of a `queued` job without a lease gives it one of 300 seconds; a report of a job with a
+    lease, or of a running one, changes nothing; a `started` then runs the job with R12's lease."""
+    _task_id, job = await world.submit()
+    world.publisher.events.clear()
+    before = world.clock.at
+    assert await world.orch.observe(fj(job), report(reason)) is False
+    row = await world.job(job.id)
+    assert row.state == 'queued'
+    assert row.lease_until is not None
+    assert before < row.lease_until - QUEUED_LEASE <= world.clock.at
+    assert QUEUED_LEASE == timedelta(seconds=300)
+    world.clock.advance(60)
+    assert await world.orch.observe(fj(job), report(reason)) is False  # sent again: nothing more
+    assert await world.job(job.id) == row
+    assert world.publisher.events == []
+    await world.result(world.started(job))
+    running = await world.job(job.id)
+    assert running.state == 'running'
+    assert running.started_at is not None
+    assert running.lease_until == running.started_at + LEASE  # R12
+    await world.orch.observe(fj(job), report(reason))
+    assert await world.job(job.id) == running
+
+
+async def test_a_report_sent_again_changes_nothing_more(world: World) -> None:
+    """R44: a report sent again after its answer was lost finds its job changed already."""
+    task_id, job = await world.submit()
+    assert await world.orch.observe(fj(job), report('InvalidJobFile', 'bad')) is True
+    row = await world.job(job.id)
+    events = list(world.publisher.events)
+    assert await world.orch.observe(fj(job), report('InvalidJobFile', 'bad')) is False
+    assert await world.job(job.id) == row
+    assert world.publisher.events == events
+    assert (await world.task(task_id)).decision_due_at is not None
+
+
+async def test_a_queued_jobs_lease_is_renewed_at_start_and_after_an_outage(tmp_path: Path) -> None:
+    """R1, R19a, D8, R44: the fresh lease gives a `queued` job with a lease 300 seconds from now, so a restart or an
+    outage loses none of them; a `queued` job without a lease keeps none."""
+    w = World(tmp_path)
+    await w.start()
+    _task_id, job = await w.submit()
+    _other, unleased = await w.submit()
+    await w.orch.observe(fj(job), report())
+    w.clock.advance(3600)  # the orchestrator was down for an hour
+    restarted = w.orchestrator()
+    await restarted.start()
+    lease = (await w.job(job.id)).lease_until
+    assert lease is not None
+    assert lease > w.clock.at + QUEUED_LEASE - timedelta(seconds=1)
+    assert (await w.job(unleased.id)).lease_until is None
+    await restarted.tick()
+    assert (await w.job(job.id)).state == 'queued'
+    restarted.outage('the broker connection was lost')
+    w.clock.advance(3600)
+    await restarted.tick()  # the fresh lease (R19a)
+    lease = (await w.job(job.id)).lease_until
+    assert lease is not None
+    assert lease > w.clock.at + QUEUED_LEASE - timedelta(seconds=1)
+    await restarted.tick()
+    assert (await w.job(job.id)).state == 'queued'
+
+
+async def test_a_decision_extends_a_queued_jobs_lease(world: World) -> None:
+    """R30, D13, R44: a decision moves a `queued` job's lease by the time it held the lock, as a running job's."""
+    _waiting, queued = await world.submit('question')
+    await world.orch.observe(fj(queued), report())
+    lease = (await world.job(queued.id)).lease_until
+    deciding, job = await world.submit('question')
+    world.call_takes = 90
+    await world.run_job(job, {'answer': 'a'})
+    assert lease is not None
+    moved = (await world.job(queued.id)).lease_until
+    assert moved is not None
+    assert timedelta(seconds=90) <= moved - lease < timedelta(seconds=91)
+    assert (await world.task(deciding)).state == 'done'
+
+
+async def test_a_queued_job_whose_lease_ran_out_is_lost_then_retried_or_decided(world: World) -> None:
+    """R19, R29, D37, R44: a `queued` job whose lease ran out is lost; a template that retries starts attempt 2 without
+    a lease, and any other goes to the router."""
+    job_task, job = await world.submit()  # `job`'s template: no retry
+    flow_task, count = await world.submit('test-flow')  # `count`: a fresh retry
+    for row in (job, count):
+        await world.orch.observe(fj(row), report())
+    world.clock.advance(QUEUED_LEASE.total_seconds() + 1)
+    world.publisher.events.clear()
+    await world.orch.tick()
+    assert ((await world.job(job.id)).state, (await world.task(job_task)).state) == ('lost', 'failed')
+    retried = await world.job(count.id)
+    assert (retried.state, retried.attempt, retried.lease_until) == ('queued', 2, None)
+    assert (await world.task(flow_task)).state == 'running'
+    assert [(e[0], e[2]) for e in world.status_events(flow_task)] == [('job_status', 'lost'), ('job_status', 'queued')]
+
+
+async def test_a_database_failure_in_a_reports_unit_is_an_outage(world: World) -> None:
+    """D9, R19a: a report's unit that hits a database failure raises it and stops the sweep; a report's unit gives the
+    fresh lease first, as a message's does."""
+    _task_id, job = await world.submit()
+    world.store.unavailable = StoreUnavailableError('down')
+    with pytest.raises(StoreUnavailableError):
+        await world.orch.observe(fj(job), report())
+    assert world.orch.needs_fresh_lease
+    world.store.unavailable = None
+    await world.orch.observe(fj(job), report())
+    assert not world.orch.needs_fresh_lease
+    assert (await world.job(job.id)).lease_until is not None
+
+
+# --- M7: the sync call (R43, D36; A17) ---
+
+OPERATOR_TOKEN = 'operator-token-' + 'y' * 24  # the tests' own, never a real one
+BEARER = {'Authorization': f'Bearer {OPERATOR_TOKEN}'}
+
+
+def observed(reason: str = 'Error', **fields: Any) -> dict[str, Any]:
+    """A `JobObserved` as the operator's Java client sends it."""
+    return {'phase': 'Failed', 'exit_code': 1, 'reason': reason, 'message': '', 'restarts': 0} | fields
+
+
+def sync_client(world: World) -> httpx.AsyncClient:
+    app = create_sync_app(world.orch, OPERATOR_TOKEN)
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://orchestrator')
+
+
+@pytest.mark.parametrize(
+    'headers',
+    [
+        {},
+        {'Authorization': 'Bearer wrong'},
+        {'Authorization': f'bearer {OPERATOR_TOKEN}'},
+        {'Authorization': OPERATOR_TOKEN},
+        {'Authorization': f'Bearer {OPERATOR_TOKEN}x'},
+        {'Authorization': f'Basic {OPERATOR_TOKEN}'},
+    ],
+    ids=['none', 'wrong', 'lower-case scheme', 'no scheme', 'longer', 'basic'],
+)
+async def test_the_sync_call_asks_for_its_token(world: World, headers: dict[str, str]) -> None:
+    """R43: a request without `Bearer <FACTORY_OPERATOR_TOKEN>` gets 401, before its body is read (one that isn't a
+    report too), and changes nothing."""
+    _task_id, job = await world.submit()
+    before = await world.job(job.id)
+    async with sync_client(world) as client:
+        for content in (json.dumps(observed()), 'not json'):
+            response = await client.post(f'/jobs/{fj(job)}/observed', content=content, headers=headers)
+            assert response.status_code == 401
+    assert await world.job(job.id) == before
+
+
+@pytest.mark.parametrize(
+    'content',
+    [
+        'not json',
+        '{}',
+        json.dumps(observed('Evicted')),
+        json.dumps(observed(phase='Running')),
+        json.dumps(observed(restarts=-1)),
+        json.dumps({k: v for k, v in observed().items() if k != 'reason'}),
+    ],
+)
+async def test_a_body_that_isnt_job_observed_gets_422(world: World, content: str) -> None:
+    """R43, contracts R19: a body that doesn't validate as a `JobObserved` gets 422 and changes nothing."""
+    _task_id, job = await world.submit()
+    before = await world.job(job.id)
+    async with sync_client(world) as client:
+        response = await client.post(f'/jobs/{fj(job)}/observed', content=content, headers=BEARER)
+    assert response.status_code == 422
+    assert await world.job(job.id) == before
+
+
+async def test_a_report_is_answered_200_recorded(world: World) -> None:
+    """R43, R2, contracts R19: a valid report is a unit under the lock, answered 200 with `recorded` true once it has
+    committed; one without `exit_code`, which the operator's client leaves out, is taken."""
+    _task_id, job = await world.submit()
+    world.log.clear()
+    body = {k: v for k, v in observed('Completed', phase='Succeeded').items() if k != 'exit_code'}
+    async with sync_client(world) as client:
+        response = await client.post(f'/jobs/{fj(job)}/observed', json=body, headers=BEARER)
+    assert (response.status_code, response.json()) == (200, {'version': 1, 'recorded': True})
+    assert world.log == ['commit']
+    assert (await world.job(job.id)).lease_until is not None
+
+
+async def test_a_database_failure_is_answered_503(world: World) -> None:
+    """R43, D9, R19a: a database failure is answered 503, and counts as an outage."""
+    _task_id, job = await world.submit()
+    world.store.unavailable = StoreUnavailableError('down')
+    async with sync_client(world) as client:
+        response = await client.post(f'/jobs/{fj(job)}/observed', json=observed(), headers=BEARER)
+    assert response.status_code == 503
+    assert world.orch.needs_fresh_lease
+
+
+async def test_any_other_error_is_answered_500_with_its_traceback(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R43, operator R17: any other error is answered 500 and logged with its traceback; the operator asks again."""
+    _task_id, job = await world.submit()
+
+    async def broken(*args: Any) -> bool:
+        raise RuntimeError('a bug')
+
+    monkeypatch.setattr(world.orch, '_observed', broken)
+    with caplog.at_level(logging.ERROR):
+        async with sync_client(world) as client:
+            response = await client.post(f'/jobs/{fj(job)}/observed', json=observed(), headers=BEARER)
+    assert response.status_code == 500
+    [record] = [r for r in caplog.records if r.getMessage() == f'the report of {fj(job)} failed']
+    assert record.exc_info is not None
+    assert 'a bug' in caplog.text
+
+
+async def test_the_sync_call_has_no_other_route(world: World) -> None:
+    """R43: no other route, FastAPI's docs pages and a health check included."""
+    async with sync_client(world) as client:
+        for path in ('/docs', '/redoc', '/openapi.json', '/health', '/'):
+            assert (await client.get(path, headers=BEARER)).status_code == 404, path
+        assert (await client.post('/jobs/observed', json=observed(), headers=BEARER)).status_code == 404
+
+
+async def test_the_decisions_due_follow_the_answer(world: World) -> None:
+    """R30, R38, D36: a report that marks a decision due is answered first; the decision runs after the answer, so the
+    operator's call doesn't wait for the router."""
+    task_id, job = await world.submit()
+    answered = asyncio.Event()
+    seen: list[bool] = []
+
+    async def during_call() -> None:
+        try:
+            await asyncio.wait_for(answered.wait(), 5)
+        except TimeoutError:
+            pass
+        seen.append(answered.is_set())
+
+    world.during_call = during_call
+    world.router.decide({'action': 'fail', 'reason': 'its job file'})
+    app = create_sync_app(world.orch, OPERATOR_TOKEN)
+    async with serve(app) as base, httpx.AsyncClient(base_url=base, headers=BEARER, timeout=10) as client:
+        response = await client.post(f'/jobs/{fj(job)}/observed', json=observed('InvalidJobFile'))
+        assert response.status_code == 200
+        answered.set()
+        for _ in range(500):
+            if (await world.task(task_id)).state == 'failed':
+                break
+            await asyncio.sleep(0.01)
+    assert seen == [True]
+    assert (await world.task(task_id)).state == 'failed'
+
+
+def free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(('127.0.0.1', 0))
+        return int(sock.getsockname()[1])
+
+
+def listening(port: int) -> bool:
+    try:
+        socket.create_connection(('127.0.0.1', port), timeout=1).close()
+    except OSError:
+        return False
+    return True
+
+
+async def test_no_log_line_holds_the_token(world: World, caplog: pytest.LogCaptureFixture) -> None:
+    """R43: no log line holds the token or the header, uvicorn's included, for a right and a wrong one."""
+    _task_id, job = await world.submit()
+    port = free_port()
+    caplog.set_level(logging.DEBUG)
+    async with serving(create_sync_app(world.orch, OPERATOR_TOKEN), port):
+        async with httpx.AsyncClient(base_url=f'http://127.0.0.1:{port}') as client:
+            for headers in (BEARER, {'Authorization': f'Bearer {OPERATOR_TOKEN}x'}):
+                await client.post(f'/jobs/{fj(job)}/observed', json=observed(), headers=headers)
+    assert caplog.records
+    assert OPERATOR_TOKEN not in caplog.text
+    assert 'Bearer' not in caplog.text
+
+
+# --- M7: the start (R1, R42, R45, D38, D40; A16, A18) ---
+
+BASE_ENV = {'DATABASE_URL': 'postgresql://x', 'AMQP_URL': 'amqp://admin:x@x/', 'FACTORY_ENV_FILE': '/x'}
+OPERATOR_ENV = BASE_ENV | {
+    'FACTORY_JOB_DELIVERY': 'operator',
+    'FACTORY_OPERATOR_TOKEN': OPERATOR_TOKEN,
+    'RABBITMQ_MANAGEMENT_URL': 'http://admin:mgmt-pw@rabbitmq:15672',
+    'FACTORY_WORKER_AMQP_URL': 'amqp://factory-worker:worker-pw@rabbitmq/',
+}
+
+
+def test_the_job_delivery_setting() -> None:
+    """D40: unset, empty or `queue` runs as before M7, without the operator's variables; `operator` takes them, out of
+    the repr; any other value stops the start, naming the variable and its two values."""
+    for env in (BASE_ENV, BASE_ENV | {'FACTORY_JOB_DELIVERY': ''}, BASE_ENV | {'FACTORY_JOB_DELIVERY': 'queue'}):
+        config = Config.from_env(env)
+        assert (config.delivery, config.operator_token, config.management_url, config.worker_credentials) == (
+            'queue',
+            None,
+            None,
+            None,
+        )
+    config = Config.from_env(OPERATOR_ENV)
+    assert (config.delivery, config.operator_token) == ('operator', OPERATOR_TOKEN)
+    assert config.management_url == 'http://admin:mgmt-pw@rabbitmq:15672'
+    assert config.worker_credentials == ('factory-worker', 'worker-pw')
+    for secret in (OPERATOR_TOKEN, 'mgmt-pw', 'worker-pw'):
+        assert secret not in repr(config)
+    for other in ('Operator', 'starter', 'queue ', 'k8s'):
+        with pytest.raises(SystemExit, match=r'^FACTORY_JOB_DELIVERY must be queue or operator$'):
+            Config.from_env(BASE_ENV | {'FACTORY_JOB_DELIVERY': other})
+
+
+@pytest.mark.parametrize('value', [None, ''], ids=['missing', 'empty'])
+@pytest.mark.parametrize('name', OPERATOR_VARIABLES)
+def test_the_operator_requires_its_three_variables(name: str, value: str | None) -> None:
+    """R1, D40: with `operator` each of the three is required, a missing or empty one named; with `queue` none is."""
+    env = {k: v for k, v in OPERATOR_ENV.items() if k != name} | ({} if value is None else {name: value})
+    with pytest.raises(SystemExit, match=f'^missing configuration: {name}$'):
+        Config.from_env(env)
+    queue = Config.from_env({k: v for k, v in env.items() if k != 'FACTORY_JOB_DELIVERY'})
+    assert queue.delivery == 'queue'
+
+
+@pytest.mark.parametrize(
+    ('management', 'worker', 'message'),
+    [
+        (None, 'amqp://rabbitmq/', 'FACTORY_WORKER_AMQP_URL names no user and password'),
+        (None, 'amqp://factory-worker@rabbitmq/', 'FACTORY_WORKER_AMQP_URL names no user and password'),
+        (None, 'amqp://factory-worker:@rabbitmq/', 'FACTORY_WORKER_AMQP_URL names no user and password'),
+        (None, 'amqp://admin:secret-pw@rabbitmq/', 'FACTORY_WORKER_AMQP_URL names the privileged user admin'),
+        (
+            'http://ops:mgmt-pw@rabbitmq:15672',
+            'amqp://ops:secret-pw@rabbitmq/',
+            'FACTORY_WORKER_AMQP_URL names the privileged user ops',
+        ),
+    ],
+)
+def test_the_workers_url_is_checked(management: str | None, worker: str, message: str) -> None:
+    """R45: the workers' URL names a user and a password, and a user other than the orchestrator's and the management
+    API's; the message names no password."""
+    env = OPERATOR_ENV | {'FACTORY_WORKER_AMQP_URL': worker}
+    if management is not None:
+        env['RABBITMQ_MANAGEMENT_URL'] = management
+    with pytest.raises(SystemExit) as raised:
+        Config.from_env(env)
+    assert str(raised.value) == message
+    assert 'secret-pw' not in message
+    assert 'mgmt-pw' not in message
+
+
+class Start:
+    """`run()` up to the decisions due (R1, R42): the in-memory store, a broker connection that answers, the fake
+    management API and cluster, the sync call on a free port; `steps` records the start's order."""
+
+    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.steps: list[str] = []
+        self.ready = tmp_path / 'ready'
+        self.port = free_port()
+        self.store = MemoryStore()
+        self.management = FakeManagement(self.steps)
+        self.cluster = FakeFactoryJobs(self.steps)
+        self.orchestrator: Orchestrator | None = None
+        env_file = tmp_path / '.env.docker'
+        env_file.write_text('CLAUDE_CODE_OAUTH_TOKEN=oa-1\n')
+        no_claude = tmp_path / 'bin'  # `claude --version` can't run: the version is `unknown` (R26)
+        no_claude.mkdir()
+        self.env = {'FACTORY_ENV_FILE': str(env_file), 'FACTORY_PLAYBOOKS_DIR': str(PLAYBOOKS), 'PATH': str(no_claude)}
+        start = self
+
+        async def connect(url: str) -> MemoryStore:
+            return start.store
+
+        async def connect_robust(url: str, **_: Any) -> MagicMock:
+            return MagicMock(is_closed=False)
+
+        async def setup(self: AmqpPublisher) -> None:
+            start.steps.append('declarations')
+
+        async def consume(self: AmqpPublisher, orchestrator: Orchestrator) -> None:
+            start.steps.append(f'consume: listening {listening(start.port)}, ready {start.ready.exists()}')
+
+        async def take_due(self: Orchestrator) -> None:
+            start.orchestrator = self
+            async with httpx.AsyncClient(base_url=f'http://127.0.0.1:{start.port}', headers=BEARER) as client:
+                try:
+                    status = (await client.post(f'/jobs/{uuid4()}-a1/observed', json=observed())).status_code
+                except httpx.ConnectError:
+                    status = None
+            start.steps.append(f'take_due: ready {start.ready.exists()}, a report answered {status}')
+            raise RuntimeError('the test ends the run here')
+
+        monkeypatch.setattr(orchestrator_main, 'READY_FILE', self.ready)
+        monkeypatch.setattr(orchestrator_main, 'SYNC_PORT', self.port)
+        monkeypatch.setattr(orchestrator_main, 'ManagementClient', self.management.client)
+        monkeypatch.setattr(orchestrator_main, 'K8sFactoryJobs', lambda **_: self.cluster)
+        monkeypatch.setattr(PgStore, 'connect', connect)
+        monkeypatch.setattr(aio_pika, 'connect_robust', connect_robust)
+        monkeypatch.setattr(AmqpPublisher, 'setup', setup)
+        monkeypatch.setattr(AmqpPublisher, 'consume', consume)
+        monkeypatch.setattr(Orchestrator, 'take_due', take_due)
+
+    async def run(self, env: dict[str, str]) -> None:
+        with pytest.raises(RuntimeError, match='ends the run here'):
+            await run(env | self.env)
+
+    async def unsent_job(self) -> JobRow:
+        """A queued job whose `FactoryJob` isn't created yet (R21)."""
+        task = task_row()
+        job_id = uuid4()
+        spec = job_spec(job_id=str(job_id), task_id=str(task.id))
+        job = job_row(task.id, id=job_id, spec=spec)
+        async with self.store.transaction() as tx:
+            await tx.insert_task(task)
+            await tx.insert_job(job)
+        return job
+
+
+@pytest.fixture
+def start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Start:
+    return Start(tmp_path, monkeypatch)
+
+
+async def test_the_operators_start_in_order(start: Start) -> None:
+    """R1, R42, R45, D38, D40: the declarations, the workers' account with its three `PUT`s (contracts R5a, with the
+    read permission on the jobs queues), the fresh lease and the `FactoryJob`s not yet created, the sync call's server
+    listening with the consumers, the ready file, then the decisions due, a report answered meanwhile; at the stop the
+    server and the management client are closed."""
+    job = await start.unsent_job()
+    await start.run(OPERATOR_ENV)
+    assert start.steps == [
+        'declarations',
+        'PUT /api/users/factory-worker',
+        'PUT /api/topic-permissions/%2F/factory-worker',
+        'PUT /api/permissions/%2F/factory-worker',
+        f'factoryjob {str(job.id)[:8]}',
+        'consume: listening True, ready False',
+        'take_due: ready True, a report answered 200',
+    ]
+    bodies = [body for _, _, body in start.management.requests]
+    assert bodies == [
+        {'password': 'worker-pw', 'tags': ''},
+        {'exchange': c.EVENTS_EXCHANGE, 'write': c.WORKER_TOPIC_WRITE, 'read': c.WORKER_TOPIC_READ},
+        {'configure': c.WORKER_CONFIGURE, 'write': c.WORKER_WRITE, 'read': c.WORKER_READ},
+    ]
+    assert re.match(c.WORKER_READ, c.jobs_queue())  # D40: the read permission on the jobs queues stays
+    assert start.orchestrator is not None
+    assert start.orchestrator.factory_jobs is start.cluster
+    [management] = start.management.clients
+    assert management.client.is_closed
+    assert not listening(start.port)
+
+
+@pytest.mark.parametrize('token', [None, OPERATOR_TOKEN], ids=['without a token', 'with a token'])
+async def test_the_queue_modes_start(start: Start, token: str | None) -> None:
+    """D40, R43, A18: with `queue` no account calls and no `FactoryJob`s, the job published; the sync call served
+    only when the token is set."""
+    job = await start.unsent_job()
+    env = BASE_ENV | ({} if token is None else {'FACTORY_OPERATOR_TOKEN': token})
+    publish = AsyncMock()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(AmqpPublisher, 'publish_job', publish)
+        await start.run(env)
+    served = token is not None
+    assert start.steps == [
+        'declarations',
+        f'consume: listening {served}, ready False',
+        f'take_due: ready True, a report answered {200 if served else None}',
+    ]
+    assert start.management.requests == []
+    assert start.cluster.creates == []
+    assert start.orchestrator is not None
+    assert start.orchestrator.factory_jobs is None
+    assert [call.args[0].job_id for call in publish.call_args_list] == [job.id]
+
+
+@pytest.mark.parametrize('failure', ['down', 'refused'])
+async def test_a_failing_account_call_fails_the_start(start: Start, failure: str) -> None:
+    """R45, R42: a management API that doesn't answer, or refuses a `PUT`, stops the start before the fresh leases,
+    with no ready file and no password in the message."""
+    start.management.down = failure == 'down'
+    start.management.status = 500
+    await start.unsent_job()
+    with pytest.raises(SystemExit, match=r"^the workers' broker account \(R45\) could not be made: ") as raised:
+        await run(OPERATOR_ENV | start.env)
+    for secret in ('worker-pw', 'mgmt-pw', OPERATOR_TOKEN):
+        assert secret not in str(raised.value)
+    assert start.steps[0] == 'declarations'
+    assert start.cluster.creates == []
+    assert not start.ready.exists()
+    assert start.management.clients[0].client.is_closed
+
+
+async def test_a_taken_port_fails_the_start(start: Start) -> None:
+    """R42, R43: a port the sync call can't listen on stops the start, naming the port, before the consumers and with
+    no ready file."""
+    with socket.socket() as taken:
+        taken.bind(('0.0.0.0', start.port))  # noqa: S104
+        taken.listen()
+        with pytest.raises(SystemExit, match=f'^the sync call cannot listen on port {start.port}: '):
+            await run(OPERATOR_ENV | start.env)
+    assert not any(step.startswith('consume') for step in start.steps)
+    assert not start.ready.exists()

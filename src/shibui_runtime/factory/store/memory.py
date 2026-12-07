@@ -134,11 +134,19 @@ class MemoryTx:
     async def running_jobs(self) -> list[JobRow]:
         return self._jobs(lambda r: r.state == 'running')
 
+    async def leased_queued_jobs(self) -> list[JobRow]:
+        return self._jobs(lambda r: r.state == 'queued' and r.lease_until is not None)
+
     async def expired_jobs(self, now: datetime) -> list[JobRow]:
-        return self._jobs(lambda r: r.state == 'running' and r.lease_until is not None and r.lease_until < now)
+        return self._jobs(
+            lambda r: r.state in ('running', 'queued') and r.lease_until is not None and r.lease_until < now
+        )
 
     async def unpublished_jobs(self) -> list[JobRow]:
         return self._jobs(lambda r: r.state == 'queued' and r.published_at is None)
+
+    async def count_queued_jobs(self) -> int:
+        return sum(1 for r in self.t.jobs.values() if r.state == 'queued')
 
     # --- messages ---
 
