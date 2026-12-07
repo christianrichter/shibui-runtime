@@ -46,7 +46,7 @@ yours, but for one exception, a workspace's playbook that leaves the merge to it
   starter StatefulSets of one; the starter creates a Job per worker, at most 4 at once by default. The Tailscale
   operator publishes `/hooks/linear` through Funnel and puts the API on the tailnet, under one of the tailnet's names,
   where `srt` and the TUI reach it with the API's token (`FACTORY_API_URL`). Everything runs one image, CI's build of a
-  master commit, and S3 is AWS's (docs/RUNTIME.md).
+  master commit, but the operator, which runs its own image of the same commit, and S3 is AWS's (docs/RUNTIME.md).
 
 ## The words
 
@@ -235,7 +235,8 @@ kind of work (a backfill, a QA run) is a new folder, not new code.
 
 - **A change reaches the factory with a build.** Every merge to master publishes the image, and a deployment whose
   deploy the workflow triggers deploys it: the orchestrator, the API, the Linear adapter and the starter restart on
-  the merged commit's image, and the next workers run the starter's image, while running ones finish on theirs. Then
+  the merged commit's image, the operator on its own image of that commit, and the next workers run the merged
+  commit's image, while running ones finish on theirs. Then
   every task's next decisions and jobs follow the new playbooks. A task's own MR changes nothing for it until the
   factory runs a build of that MR.
 - **Jobs start with nothing from the host:** a fresh clone, no memory, not the host's `local_state/`. The clone keeps
