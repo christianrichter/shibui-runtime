@@ -244,7 +244,8 @@ M7's decisions:
   - the chart renders the operator, and the starter only with `queue` ([k8s](k8s.md) D39);
   - the API counts the queued jobs from Postgres ([api](api.md) R14);
   - R44's lease for a `queued` job, and how R1, R19, R19a and R30 treat a `queued` job with a lease, hold: with `queue`
-    nothing gives such a lease until a `FactoryJob` reports an end, as one left from before a switch back does.
+    nothing gives such a lease until a `FactoryJob` reports an end, as one left from before a switch back does;
+  - the round of R21 ends at the first job that doesn't go out, other than by a refusal (D41).
 
   A deployment switches to `operator` only when `factory.jobs.default` is empty: a job published there before the
   switch would wait for good, since the starter is gone after it. The old orchestrator can still publish until the
@@ -256,6 +257,16 @@ M7's decisions:
   Why: the orchestrator and the API merge before the switch on a deployment, which keeps the starter as its fallback.
   M7's cleanup removes the setting, the queue's path, the starter and [starter.md](starter.md), and makes this
   decision a stub.
+- **D41** The round of R21 ends at its first failure (Christian, Dec 7 2026): at start and in each sweep, the first job
+  whose `FactoryJob` create fails other than by a refusal (R20's any other failure: no answer within 30 seconds, a 403,
+  a 404, a connection error, any other exception) ends the round, and the jobs after it stay not created for the next
+  sweep, which tries that job first. A refusal (R20) and a stored spec that no longer validates (R21a) fail their job,
+  and the round goes on. It holds in both of D40's modes, with one code path: with `queue` the first publish that isn't
+  confirmed ends the round the same way. R20's 30 seconds per create stay, and a unit's own creates after its commit
+  (R20) end nothing for its other jobs. Why: the creates run one after another under the one lock (D1), so an API
+  server that didn't answer held it for 30 s per job not yet created in every sweep (360 s with 12 such jobs, measured
+  in PR #9's review), while heartbeats, results, replies and the sync call (R43) waited; the API's outbox ends a task's
+  commands for its round the same way ([api](api.md) R13).
 
 ## Requirements
 
@@ -406,6 +417,8 @@ M7's decisions:
   cluster refused its `FactoryJob`: `<the message>`.". Any other failure, no answer within 30 seconds, a 403 or a 404
   included, is logged as an error and leaves the job not created for the next sweep (D7).
 - **R21** At start and in each sweep the `queued` jobs whose `FactoryJob` isn't created yet are created, oldest first.
+  The round ends at the first job whose create fails other than by a refusal (R20), and the jobs after it wait for the
+  next sweep, which tries that job first (D41).
 - **R21a** Each of R21's jobs is validated as a `ClaudeJob` on its own. A stored spec that no longer validates (one an
   older image stored) gets no `FactoryJob`: in one unit (R2), the job becomes `failed`, with its end, the
   `failure_reason` `invalid_spec` and as `failure_detail` the validation's errors, each one's dotted location and its
@@ -699,7 +712,7 @@ returns a decision a test sets, as the worker's tests stub Claude Code):
 
 M7's, with a fake of the Kubernetes client (D39) and of the management API:
 
-- **A16** `tests/test_factory_orchestrator.py`: R1, R2, R19 to R21a, R29, R34, D35 and D40, offline.
+- **A16** `tests/test_factory_orchestrator.py`: R1, R2, R19 to R21a, R29, R34, D35, D40 and D41, offline.
 - **A17** `tests/test_factory_orchestrator.py`: R43, R44, D36 and D37, offline.
 - **A18** `tests/test_factory_orchestrator.py`: R45 and D38, offline.
 - **A19** `tests/test_factory_k8s.py`: R20's `FactoryJob` validates against the committed definition in
