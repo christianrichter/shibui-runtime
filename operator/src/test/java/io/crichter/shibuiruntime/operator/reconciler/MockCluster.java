@@ -69,6 +69,7 @@ public final class MockCluster implements AutoCloseable {
     private final AtomicInteger pods = new AtomicInteger();
     private Operator operator;
     private RegisteredController<FactoryJob> registered;
+    private volatile boolean leaseRights = true;
 
     private MockCluster(int maxRunning) {
         Map<ServerRequest, Queue<ServerResponse>> responses = new HashMap<>();
@@ -76,18 +77,18 @@ public final class MockCluster implements AutoCloseable {
                 new Context(), new MockWebServer(), responses, new KubernetesMixedDispatcher(responses), false);
         server.init();
         // JOSDK's check of the rights on the Lease at the start of leader election (operator R19, R20): k8s R2's Role
-        // gives `leases` get, create and update in the namespace
+        // gives `leases` get, create and update in the namespace, unless a test takes them away
         server.expect()
                 .post()
                 .withPath(RULES_REVIEWS)
-                .andReturn(
+                .andReply(
                         201,
-                        new SelfSubjectRulesReviewBuilder()
+                        request -> new SelfSubjectRulesReviewBuilder()
                                 .withNewStatus()
                                 .addNewResourceRule()
                                 .withApiGroups("coordination.k8s.io")
                                 .withResources("leases")
-                                .withVerbs("get", "create", "update")
+                                .withVerbs(leaseRights ? List.of("get", "create", "update") : List.of("get"))
                                 .endResourceRule()
                                 .withIncomplete(false)
                                 .endStatus()
@@ -136,6 +137,11 @@ public final class MockCluster implements AutoCloseable {
         operator = null;
     }
 
+    /** JOSDK's check of the rights on the Lease finds only `get`, so leader election can't start. */
+    public void withoutLeaseRights() {
+        leaseRights = false;
+    }
+
     /** The configuration the reconciler was registered with, the last time the operator started. */
     ControllerConfiguration<FactoryJob> configuration() {
         return registered.getConfiguration();
@@ -152,7 +158,7 @@ public final class MockCluster implements AutoCloseable {
     }
 
     /** The worker's Job template as k8s R4 has it, in short: its first container is the worker's. */
-    static Job template() {
+    public static Job template() {
         return new JobBuilder()
                 .withNewMetadata()
                 .addToLabels(TEMPLATE_LABEL, "factory-worker")
@@ -197,7 +203,7 @@ public final class MockCluster implements AutoCloseable {
     }
 
     /** A FactoryJob as the orchestrator creates it (operator R4), its name `<job id>-a1`. */
-    static FactoryJob factoryJob(int number) {
+    public static FactoryJob factoryJob(int number) {
         String jobId = String.format("00000000-0000-4000-8000-%012d", number);
         FactoryJobSpec spec = new FactoryJobSpec();
         spec.setJob(SERIALIZATION.unmarshal(
@@ -218,7 +224,7 @@ public final class MockCluster implements AutoCloseable {
         return factoryJob;
     }
 
-    FactoryJob create(int number) {
+    public FactoryJob create(int number) {
         return client.resource(factoryJob(number)).create();
     }
 
@@ -232,7 +238,7 @@ public final class MockCluster implements AutoCloseable {
         return client.resource(factoryJob).updateStatus();
     }
 
-    FactoryJob read(String name) {
+    public FactoryJob read(String name) {
         return client.resources(FactoryJob.class)
                 .inNamespace(NAMESPACE)
                 .withName(name)
@@ -256,7 +262,7 @@ public final class MockCluster implements AutoCloseable {
                 fj -> fj != null && FactoryJobReconciler.reported(fj).isPresent());
     }
 
-    Job job(String name) {
+    public Job job(String name) {
         return client.batch().v1().jobs().inNamespace(NAMESPACE).withName(name).get();
     }
 
@@ -264,7 +270,7 @@ public final class MockCluster implements AutoCloseable {
         return await("the Job " + name, within, () -> job(name), job -> job != null);
     }
 
-    Job awaitJob(String name) {
+    public Job awaitJob(String name) {
         return awaitJob(name, WAIT);
     }
 
@@ -434,7 +440,7 @@ public final class MockCluster implements AutoCloseable {
     static final String CONFIGMAPS = "/api/v1/namespaces/" + NAMESPACE + "/configmaps";
     static final String JOBS = "/apis/batch/v1/namespaces/" + NAMESPACE + "/jobs";
 
-    static <T> T await(String what, Duration within, Supplier<T> read, Predicate<T> done) {
+    public static <T> T await(String what, Duration within, Supplier<T> read, Predicate<T> done) {
         Instant end = Instant.now().plus(within);
         T value = read.get();
         while (!done.test(value)) {
