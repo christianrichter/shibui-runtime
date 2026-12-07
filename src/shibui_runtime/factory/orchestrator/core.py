@@ -410,14 +410,18 @@ class Orchestrator:
         """R44's table, by the name `<job id>-a<attempt>`."""
         parsed = parse_job_name(name)
         if parsed is None:
-            return _unchanged(name, report, 'the name does not parse')
+            log.warning('the report of %s (%s): no change: the name does not parse', name, report.reason)
+            return False
         job = await tx.get_job(parsed[0])
         if job is None:
-            return _unchanged(name, report, 'no such job')
+            log.warning('the report of %s (%s): no change: no such job', name, report.reason)
+            return False
         if parsed[1] != job.attempt:
-            return _unchanged(name, report, f'its current attempt is {job.attempt}')
+            log.warning('the report of %s (%s): no change: its current attempt is %d', name, report.reason, job.attempt)
+            return False
         if job.state in ENDED:
-            return _unchanged(name, report, f'the job is {job.state}')
+            log.warning('the report of %s (%s): no change: the job is %s', name, report.reason, job.state)
+            return False
         reason = FAILING_REASONS.get(report.reason)
         if reason is not None:  # D37: no lease would run out, since none starts before `started`
             log.error('job %s: its FactoryJob failed (%s), the job fails: %s', job.id, report.reason, report.message)
@@ -1137,12 +1141,6 @@ class Orchestrator:
 
 async def _nothing(tx: Tx, fx: Effects) -> None:
     """The unit of a fresh lease alone (R1, R19a)."""
-
-
-def _unchanged(name: str, report: c.JobObserved, why: str) -> bool:
-    """R44: a report that changes nothing, logged with why; it ended no job."""
-    log.warning('the report of %s (%s): no change: %s', name, report.reason, why)
-    return False
 
 
 async def _reject(delivery: Delivery, *, requeue: bool) -> None:

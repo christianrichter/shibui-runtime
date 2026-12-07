@@ -3117,17 +3117,22 @@ def report(reason: str = 'Error', message: str = '', **fields: Any) -> c.JobObse
 
 
 @pytest.mark.parametrize('reason', ['InvalidJobFile', 'Error'])
-@pytest.mark.parametrize('case', ['no parse', 'no row', 'another attempt', 'finished', 'failed', 'lost'])
+@pytest.mark.parametrize(
+    'case', ['no parse', 'no row', 'a later attempt', 'an earlier attempt', 'finished', 'failed', 'lost']
+)
 async def test_reports_that_change_nothing(
     world: World, caplog: pytest.LogCaptureFixture, case: str, reason: str
 ) -> None:
-    """R44: a name that doesn't parse, a job without a row, an attempt that isn't the job's current one, or a job that
-    has ended: no change, logged."""
+    """R44: a name that doesn't parse, a job without a row, an attempt that isn't the job's current one (a later one,
+    or attempt 1's after R29's retry made the job attempt 2), or a job that has ended: no change, logged."""
     _task_id, job = await world.submit()
-    name = {'no parse': str(job.id), 'no row': f'{uuid4()}-a1', 'another attempt': fj(job, 2)}.get(case, fj(job))
+    name = {'no parse': str(job.id), 'no row': f'{uuid4()}-a1', 'a later attempt': fj(job, 2)}.get(case, fj(job))
     if case in ('finished', 'failed', 'lost'):
         async with world.store.transaction() as tx:
             await tx.update_job(job.id, state=case, ended_at=world.clock())
+    if case == 'an earlier attempt':
+        async with world.store.transaction() as tx:
+            await tx.update_job(job.id, attempt=2)
     before = await world.job(job.id)
     world.publisher.events.clear()
     with caplog.at_level(logging.WARNING, logger=CORE_LOG):
@@ -3137,7 +3142,8 @@ async def test_reports_that_change_nothing(
     why = {
         'no parse': 'the name does not parse',
         'no row': 'no such job',
-        'another attempt': 'its current attempt is 1',
+        'a later attempt': 'its current attempt is 1',
+        'an earlier attempt': 'its current attempt is 2',
     }.get(case, f'the job is {case}')
     assert [r.getMessage() for r in caplog.records if r.name == CORE_LOG] == [
         f'the report of {name} ({reason}): no change: {why}'
