@@ -41,7 +41,7 @@ and `srt` shows what it does.
   faster for all eight targets, 0.6 to 2.9 seconds against 1.0 to 4.0, each repo's median (Christian, Nov 15 2026).
   Its cache part, `make init` from a uv package cache built into the image, is replaced by D28 (Nov 13 2026).
   D30 adds the repo's context repos, cloned at master beside it, read-only (Nov 13 2026).
-- **D10** Replaced by D42 (M7, Dec 7 2026): the operator starts a worker per `FactoryJob`.
+- **D10** Replaced by D42 (M7, Dec 7 2026): the operator starts a worker at a time for each `FactoryJob`.
 - **D11** The factory worker is the image's entrypoint, and nothing runs before it: no reset of other repos, no `make
   init` but the job's (R9), no shared `local_state`, no plugin install at the start (D26) (from the spec check;
   Christian, Nov 2 2026).

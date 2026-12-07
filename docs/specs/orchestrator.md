@@ -48,7 +48,8 @@ a lost job is retried as its template allows, and a cancel stops a running job. 
 - **D8** At start the orchestrator gives every running job a fresh lease: it took no heartbeats while it was down, and
   its first sweep would otherwise mark those jobs lost (proposed with this spec; Christian, Nov 2 2026). The same holds
   for an outage of its broker or its database while it runs: no sweep while either is unreachable, and every running
-  job gets a fresh lease once both are back (after the spec check; Christian, Nov 2 2026).
+  job gets a fresh lease once both are back (after the spec check; Christian, Nov 2 2026). M7: so does every `queued`
+  job with a lease (R44).
 - **D9** A database failure requeues the message after 5 seconds; any other error with a valid message dead-letters it,
   so that one message can't block its queue (proposed with this spec; Christian, Nov 2 2026). A database failure means
   the database is unreachable, going away or out of resources: a lost connection, a timeout, SQLSTATE class 08
@@ -74,7 +75,7 @@ M3's decisions:
   (Christian, Nov 3 2026; R38 for a message's too, Nov 16 2026). With two calls of 60 seconds
   (R32, D22) a heartbeat waits about two minutes at most, inside the 5-minute lease. Several decisions in a row could
   still keep heartbeats out past a lease, so every decision, which holds the lock, extends every running job's lease
-  by the time it held it (R30) (from the spec check, Nov 3 2026).
+  by the time it held it (R30) (from the spec check, Nov 3 2026); from M7 every `queued` job's with a lease too (R44).
 - **D14** The router sees each earlier job's template, state and failure reason, and of its result only the fields its
   template's front matter marks for the router (`router_fields`); the newest job's result whole; the messages; the
   earlier decisions' actions and reasons; within a size cap. What a result contains stays in the playbook (Christian,
@@ -241,10 +242,14 @@ M7's decisions:
   - the workers' account keeps its read permission on the jobs queues ([contracts](contracts.md) R5a as before M7),
     whether the starter or the orchestrator makes it, so that the two agree;
   - the chart renders the operator, and the starter only with `queue` ([k8s](k8s.md) D39);
-  - the API counts the queued jobs from Postgres ([api](api.md) R14).
+  - the API counts the queued jobs from Postgres ([api](api.md) R14);
+  - R44's lease for a `queued` job, and how R1, R19, R19a and R30 treat a `queued` job with a lease, hold: with `queue`
+    nothing gives such a lease until a `FactoryJob` reports an end, as one left from before a switch back does.
 
   A deployment switches to `operator` only when `factory.jobs.default` is empty: a job published there before the
-  switch would wait for good, since the starter is gone after it. Switching back needs no wait: the operator stays and
+  switch would wait for good, since the starter is gone after it. The old orchestrator can still publish until the
+  switch's deploy replaces it, so the queue is checked again once that deploy has rolled out, and a message there is
+  drained by switching back. Switching back needs no wait: the operator stays and
   runs the `FactoryJob`s already created. M7's cleanup merges once every deployment has switched, and the empty queue is
   then deleted by hand ([RUNTIME.md](../RUNTIME.md)) (Christian, Dec 7 2026, after the spec check's first round).
 
@@ -391,10 +396,12 @@ M7's decisions:
 
 - **R20** (M7, D35) After its unit's commit, each job the unit recorded `queued` gets its `FactoryJob`
   ([operator](operator.md) R4) in the orchestrator's namespace: the name `<job id>-a<attempt>`; `spec.job` the job's
-  stored spec; `taskId`, `jobId`, `attempt`, `repo` and `pool` from it. The creation is recorded as the job's
+  stored spec; `taskId`, `jobId`, `attempt`, `repo` and `pool` from it; created with `fieldValidation=Strict`, so a
+  field the applied definition doesn't know is refused, not dropped. The creation is recorded as the job's
   publication (its `published_at`, [store](store.md) R7). A create answered with 409 (already exists) counts as
-  created. A create answered with 422 (the cluster refuses the object, as when the definition the deployment applied
-  is older than the orchestrator's `FactoryJob`) fails the job as R21a does, with the API server's message as its
+  created. A create answered with 422 (the cluster refuses the object: a field the applied definition doesn't know or
+  requires, or a value it refuses, as when that definition is older than the orchestrator's `FactoryJob`) fails the
+  job as R21a does, with the API server's message as its
   `failure_detail`, and the question names the job as R21a's does and goes on "couldn't be started: the cluster refused
   its `FactoryJob`: `<the message>`.". Any other failure, no answer within 30 seconds, a 403 or a 404 included, is
   logged as an error and leaves the job not created for the next sweep (D7).

@@ -320,9 +320,9 @@ Christian's, Dec 7 2026, with M7's spec:
     sync call (R3);
   - the sync call's token, `FACTORY_OPERATOR_TOKEN`, a fourth key of `factory-env` (R9), which the operator and the
     orchestrator take by key and no worker gets. Why `factory-env`: it is the Secret of `docker/.env`, which no worker
-    mounts, and a deployment makes it already. Until M7's cleanup the orchestrator takes it with `optional: true`, as
-    `queue` needs none ([orchestrator](orchestrator.md) D40), so a deploy before the key exists still starts it; the
-    operator takes it without, and the key is in the Secret before the switch.
+    mounts, and a deployment makes it already. The operator requires it ([operator](operator.md) R1) and arrives in
+    either mode (D39), so the key is in the Secret before the deploy that brings the operator, as the definition
+    is.
 
 ## Requirements
 
@@ -514,7 +514,7 @@ Christian's, Dec 7 2026, with M7's spec:
   | `rabbitmq` | `factory-env`: `FACTORY_RABBITMQ_PASSWORD` (also the Erlang cookie, [contracts](contracts.md) R5a) |
   | `postgres` | `factory-env`: `FACTORY_POSTGRES_PASSWORD` |
   | `api` | `factory-env`: the broker's and Postgres's passwords and the API's token; `factory-env-docker`: `FACTORY_S3_BUCKET`, and, optional, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `FACTORY_AWS_ROLE_ARN` ([inputs](inputs.md) R2) |
-  | `orchestrator` | `factory-env`: the broker's and Postgres's passwords and the sync call's token (optional until M7's cleanup, D40); `factory-env-docker-file`, mounted read-only by `subPath` at its `FACTORY_ENV_FILE` |
+  | `orchestrator` | `factory-env`: the broker's and Postgres's passwords and the sync call's token; `factory-env-docker-file`, mounted read-only by `subPath` at its `FACTORY_ENV_FILE` |
   | `linear`, with `linear.enabled` (D36) | `factory-env`: Postgres's password and the API's token; `factory-env-linear` |
   | `operator` | `factory-env`: the sync call's token |
   | a worker | `factory-env-docker` only |
@@ -549,7 +549,7 @@ Christian's, Dec 7 2026, with M7's spec:
 - **R12** A deploy while jobs run is safe: a worker's Job doesn't depend on the operator's pod, and a restarted
   operator reconciles the `FactoryJob`s as it finds them ([operator](operator.md) D2). Running workers keep their image
   to the end; the next ones take the new image ([operator](operator.md) D12). A restarted orchestrator gives every
-  running job a fresh lease ([orchestrator](orchestrator.md) R1).
+  running job, and every `queued` job with a lease, a fresh lease ([orchestrator](orchestrator.md) R1, R44).
 
 ### The Tailscale operator
 
@@ -641,8 +641,9 @@ decision doesn't name. Without `helm` on `PATH` the chart's tests fail, naming i
   object as with it on) and the failure of an enabled `ingress.hooks` without it; `helm lint`; `examples/values.yaml`'s
   render; offline.
 - **A10** `tests/test_factory_k8s.py`: D39, D40, R2's Roles, R3's `operator` and the Service `orchestrator`, the
-  definition in `charts/factory/crds/`, D37's job `operator` in `ci.yml`, and the operator's rendered environment and
-  image ([operator](operator.md) R20, R21), offline.
+  definition in `charts/factory/crds/`, D37's job `operator` in `ci.yml`, the operator's rendered environment and
+  image ([operator](operator.md) R20, R21), and R21's `distributionSha256Sum` in
+  `operator/gradle/wrapper/gradle-wrapper.properties` and Java 25 in its build script, offline.
 
 Integration runs on a deployment, by whoever runs it and a session:
 

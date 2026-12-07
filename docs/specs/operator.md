@@ -122,8 +122,7 @@ D15, D16 and R5's `message` rest on.
   change to the template takes effect when the operator restarts, which the chart's checksum annotation brings
   ([k8s](k8s.md) D35).
 - **R3** Once its start has succeeded (R1, R2), it answers `GET /ready` on port 8080 with 200, the chart's readiness
-  probe ([k8s](k8s.md) R3); before that nothing listens on the port. A standby (R19), which starts no informers until it
-  holds the Lease, is ready too.
+  probe ([k8s](k8s.md) R3); before that nothing listens on the port. A standby (R19) is ready too.
 
 ### The resource
 
@@ -140,7 +139,7 @@ D15, D16 and R5's `message` rest on.
   - `Pending`: no Job of its current pod exists, while it waits for a slot (R6) or for the pause (R7);
   - `Starting`: its Job exists and the worker container hasn't started;
   - `Running`: the worker container has started;
-  - `Succeeded`: the worker exited with 0;
+  - `Succeeded`: the worker exited with 0, and its Job didn't pass its deadline (R15);
   - `Failed`: any other end (R13 to R15a).
 
 ### Admission
@@ -181,12 +180,13 @@ D15, D16 and R5's `message` rest on.
   `ConfigurationCheck` or `StartNotConfirmed`, the container's `message` (R5), an event, and the pause (R7); the ended
   Job stays for its log (D8). Its next pod gets a Job of the new `restarts` (R9).
 - **R12** A Job whose worker container never started is a pre-start end as in R11, with `reason` `NotStarted`: one
-  that ended (its `Failed` condition set) while its pod shows the worker container waiting, never running or
-  terminated (a pod evicted or rejected before the container started), and one whose worker container hasn't started 5
-  minutes after the Job's creation (its image can't be pulled, no node takes the pod, or the Job made no pod), which the
-  operator deletes in the foreground first. Its `message` is the worker container's waiting reason (such as
-  `ImagePullBackOff`), the pod's reason (such as `Evicted`), the reason of the pod's `PodScheduled` condition (such as
-  `Unschedulable`), or "no pod".
+  that ended (its `Failed` condition set) while its pod shows no status for the worker container, or one that is
+  waiting, never running or terminated (a pod evicted or rejected before the container started), and one whose worker
+  container hasn't started 5 minutes after the Job's creation (its image can't be pulled, no node takes the pod, or the
+  Job made no pod), which the operator deletes in the foreground after it has written `reason` `NotStarted` into the
+  status, so that an operator restarted during the delete finishes R12 and doesn't apply R15a. Its `message` is the
+  worker container's waiting reason (such as `ImagePullBackOff`), the pod's reason (such as `Evicted`), the reason of
+  the pod's `PodScheduled` condition (such as `Unschedulable`), or "no pod".
 - **R13** A pre-start end (R11, R12) when `restarts` is 10 already fails the `FactoryJob`, with `reason`
   `TooManyRestarts` and as `message` the last end's `reason` and `message`: at most 10 new pods after the first
   (D7).
@@ -202,8 +202,11 @@ D15, D16 and R5's `message` rest on.
     condition's, such as `BackoffLimitExceeded`) goes first into `message`. So `reason` is always one of the contracts'
     ([contracts](contracts.md) R19).
 - **R15a** A `Starting` or `Running` `FactoryJob` whose current Job is gone, or being deleted, before the operator saw
-  it end (deleted by hand or by another controller, or by its TTL while the operator was down; R12's own delete aside):
-  `Failed`, `reason` `JobGone`, no new pod, since its worker may have started (D7).
+  it end (deleted by hand or by another controller, or by its TTL while the operator was down; R12's own delete, which
+  the status's `NotStarted` marks, aside): `Failed`, `reason` `JobGone`, `message` "the Job was deleted before its end
+  was seen", no new pod, since its worker may have started (D7). Gone means that the API server answers 404 for the
+  Job's name, not that the informer's cache has no entry yet for a Job the operator has just created. An end that a
+  Job being deleted still shows is taken as R11 to R15 say.
 - **R16** Every change of phase, every new pod and every end has an event on the `FactoryJob`. A Job or pod that the
   cluster's TTL or anyone else deleted after the `FactoryJob` ended changes nothing.
 
@@ -273,8 +276,8 @@ Offline, in CI's job `operator` ([k8s](k8s.md) D37), with fabric8's mock server 
 - **A1** `operator/src/test/`: R4 to R9, R11 to R16 (R15a included), D7, D8 and D11, offline.
 - **A2** `operator/src/test/`: R10, R17 and R18, with the sync call's server stubbed, offline.
 - **A3** `operator/src/test/`: R1, R2 and R3, offline.
-- **A4** `./gradlew check`: R22's check of the committed definition, and R21's wrapper checksum and Java 25, which the
-  build itself enforces, offline. R20 and R21's image: [k8s](k8s.md) A10.
+- **A4** `./gradlew check`: R22's check of the committed definition, offline. R20 and R21 (the wrapper's checksum,
+  Java 25, the image): [k8s](k8s.md) A10.
 
 Integration runs on a deployment, by hand:
 
@@ -283,8 +286,9 @@ Integration runs on a deployment, by hand:
   spec with a made-up job ID: the operator starts its worker, the `FactoryJob` goes `Pending`, `Starting`, `Running`,
   `Succeeded`, and is `Reported`; the orchestrator records the job's messages as `unknown`.
 - **I2** M7's first acceptance line: a `software-change` task delegated in Linear runs end to end with every job
-  started by the operator: one `FactoryJob` per attempt in the record, each `Reported`; never two runs of one attempt
-  (no job with a second `started`, [contracts](contracts.md) R15). O1 measured.
+  started by the operator: one `FactoryJob` per attempt in the record, each `Reported`; never two runs of one attempt;
+  no job with a second `started`, which would show a start not confirmed ([contracts](contracts.md) R15). O1
+  measured.
 - **I3** M7's second: a worker that fails its configuration check (the template given a `FACTORY_S3_BUCKET` that
   doesn't exist, and the operator restarted, R2) gets a new pod after each 60-second pause, `restarts` counting up,
   each ended Job's log readable; after 10 new pods the `FactoryJob` fails `TooManyRestarts` and its job `setup`; then
@@ -293,9 +297,10 @@ Integration runs on a deployment, by hand:
   `Pending` started first.
 - **I5** The operator's pod deleted while a worker runs: the worker goes on, the new pod takes the Lease (O3) and
   reports the end; with two replicas, only the Lease's holder reconciles.
-- **I6** The deadline: `FACTORY_OPERATOR_DEADLINE_S=60` for one run: the `FactoryJob` fails `DeadlineExceeded`, and
-  the job ends by its worker's final message or its lease ([orchestrator](orchestrator.md) R16, R19); the variable
-  removed afterwards.
+- **I6** The deadline: `FACTORY_OPERATOR_DEADLINE_S=60` for one run, on a node that has pulled the image (a node's first
+  pull of it took 70 seconds on Nov 11 2026, and a deadline that passes before the container starts is R12's): the
+  `FactoryJob` fails `DeadlineExceeded`, and the job ends by its worker's final message or its lease
+  ([orchestrator](orchestrator.md) R16, R19); the variable removed afterwards.
 - **I7** A `FactoryJob` made by hand whose `job` doesn't validate: `Failed`, `InvalidJobFile`, no new pod.
 
 ## Stops
