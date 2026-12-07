@@ -100,6 +100,12 @@ sourceSets.main {
     output.dir(mapOf("builtBy" to tasks.named(syncCall.compileJavaTaskName)), syncCall.java.destinationDirectory)
 }
 
+// the tests compile against them too: Gradle gives them main's output already, but the IDE makes each source set a
+// module and doesn't read main's extra output dir, so the test module needs its own dependency on them
+sourceSets.test {
+    compileClasspath += syncCall.output
+}
+
 // Java 25 (operator D16, R21), from the JDK of JAVA_HOME/PATH; javac forks for Error Prone, with a heap that keeps the
 // build within a job's 2 GiB (gradle.properties)
 tasks.withType<JavaCompile>().configureEach {
