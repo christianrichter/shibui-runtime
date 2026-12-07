@@ -3186,7 +3186,7 @@ async def test_the_round_logs_the_jobs_it_left(operator_world: World, caplog: py
 
 async def test_a_units_own_failing_create_ends_nothing_for_its_other_jobs(operator_world: World) -> None:
     """Orchestrator R21, D41, R20: a sweep that retries two lost jobs (R29) creates the second after the first fails;
-    its round then ends at the first again."""
+    its round then tries the first again."""
     w = operator_world
     first, second = [(await w.submit('test-flow'))[1] for _ in range(2)]
     for job in (first, second):
