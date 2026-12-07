@@ -379,9 +379,11 @@ CI is the GitHub Actions workflow `.github/workflows/ci.yml` ([specs/k8s.md](spe
 and every pull request run its job `test`, `make check` with a `postgres:16` service, its login CI-only and written in
 the workflow, so the store's and the Linear record's suites run against Postgres on every run
 ([specs/store.md](specs/store.md) I2); helm and uv come from their release tarballs, at the Dockerfile's versions, each
-checked against its SHA-256. Then the job `build` builds the image (`make build`), to show it builds.
+checked against its SHA-256. Beside it the job `operator` runs `make operator-check`, the operator's Gradle checks,
+with the JDK from Temurin's release tarball at the Dockerfile's version, checked against its SHA-256. After both, the
+job `build` builds the image (`make build`), to show it builds.
 
-Only a push to master in `christianrichter/shibui-runtime` publishes, after both jobs succeeded, in this order:
+Only a push to master in `christianrichter/shibui-runtime` publishes, after these jobs succeeded, in this order:
 
 - the image, `ghcr.io/christianrichter/shibui-runtime:<commit>` (`make upload`), its tag the Makefile's
   `COMMIT_HASH`, so the registry holds only merged commits, with no `latest` and no release tags;
@@ -442,9 +444,9 @@ docker run -it --rm --env-file .env.docker --entrypoint bash shibui-runtime   # 
   backend runs it with its pod's ServiceAccount (starter R12)
 - helm, from its release tarball, its version and SHA-256 pinned in the Dockerfile, the same as the workflow's, for a
   job's `make check` in runtime
-- A JDK 25 (Eclipse Temurin), from its release tarball, its version and SHA-256 pinned in the Dockerfile, at
-  `/opt/java/openjdk` with `JAVA_HOME` set, for jobs that build and test the operator; no Gradle: the operator's
-  wrapper downloads it (worker D44)
+- A JDK 25 (Eclipse Temurin), from its release tarball, its version and SHA-256 pinned in the Dockerfile, the same as
+  the workflow's job `operator`, at `/opt/java/openjdk` with `JAVA_HOME` set, for jobs that build and test the
+  operator; no Gradle: the operator's wrapper downloads it (worker D44)
 - tini, the first process of the long-running containers and the workers (`tini --`, k8s D18)
 - ripgrep, jq, bc, git, curl, sudo, build-essential; gh from GitHub's apt repo (pinned over Ubuntu's), glab from
   GitLab's release `.deb`, its version and SHA-256 pinned in the Dockerfile (Ubuntu's 1.36.0 can't create an MR)

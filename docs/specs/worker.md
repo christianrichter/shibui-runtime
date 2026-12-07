@@ -359,7 +359,8 @@ and `srt` shows what it does.
     GitHub releases of `adoptium/temurin25-binaries`, x64 only as helm's and glab's downloads are. Its SHA-256 is the
     one the release's `.sha256.txt` for that tarball gives.
   - Two build arguments pin it: `JDK_VERSION`, Temurin's version with its build (for example `25.0.5.1+2`), and
-    `JDK_SHA256`; an upgrade changes both. The download URL is made from `JDK_VERSION` (`jdk-<version>%2B<build>` in
+    `JDK_SHA256`; an upgrade changes both, and CI's job `operator`'s `JDK_VERSION` and `JDK_SHA256` with them, which
+    are the same ([k8s](k8s.md) D37). The download URL is made from `JDK_VERSION` (`jdk-<version>%2B<build>` in
     the tag, `<version>_<build>` in the file name), so the version is set in one place. The download is checked with
     `sha256sum -c` before it is unpacked, and the tarball is removed in the same `RUN`.
   - After the unpack, the build fails with a message unless `java -version` names exactly `Temurin-<JDK_VERSION>` and

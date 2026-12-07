@@ -271,7 +271,7 @@ Christian's, Dec 4 2026:
     the LAN let a job push a tag before. No GitHub environment guards the secrets.
   - (M7, Christian, Dec 6 and 7 2026) The operator's checks are the job `operator`, on `ubuntu-24.04`, beside `test`:
     a JDK 25 installed from its release tarball, checked against its SHA-256, as helm and uv are, then
-    `./gradlew check` in `operator/` ([operator](operator.md) R21, R22), not part of `make check`
+    `make operator-check` ([operator](operator.md) R21, R22, D19), not part of `make check`
     ([operator](operator.md) D16). `build` needs it too, builds the operator's image from `operator/Dockerfile` beside
     the runtime image, and on master pushes it as
     `ghcr.io/christianrichter/shibui-runtime-operator:<commit hash>`, under the same tag, before the chart.

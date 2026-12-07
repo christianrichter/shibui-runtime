@@ -79,7 +79,8 @@ RUN curl -fsSL -o /tmp/helm.tar.gz "https://get.helm.sh/helm-v${HELM_VERSION}-li
 # A JDK 25 for the jobs that build the operator (operator D16, R21): they compile it and run `./gradlew check`, whose
 # wrapper downloads Gradle. Eclipse Temurin's release tarball from GitHub, not a package from apt, its URL made from
 # JDK_VERSION, Temurin's version with its build. The version and the tarball's SHA-256, from the release's .sha256.txt,
-# are pinned: an upgrade changes both. JAVA_HOME's path holds no version, so an upgrade keeps it (worker D44)
+# are pinned, the same as the workflow's job `operator` (.github/workflows/ci.yml): an upgrade changes both, in both
+# files. JAVA_HOME's path holds no version, so an upgrade keeps it (worker D44)
 ARG JDK_VERSION=25.0.5.1+2
 ARG JDK_SHA256=760f91b22c3efc9bd1b64ff950598231be82928cc807e30691a0e7a2995a62c0
 ENV JAVA_HOME=/opt/java/openjdk
