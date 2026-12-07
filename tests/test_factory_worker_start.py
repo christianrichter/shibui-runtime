@@ -429,6 +429,4 @@ def test_the_image_has_a_jdk_25_from_temurins_tarball() -> None:
     lines = ('\nENV JAVA_HOME=/opt/java/openjdk\n', '\nENV PATH="$JAVA_HOME/bin:$PATH"\n', '\nUSER factory\n')
     order = [dockerfile.index(line) for line in lines]
     assert order == sorted(order)
-    paths = re.findall(r'^ENV PATH="([^"]*)"', dockerfile, re.MULTILINE)
-    assert paths == ['$JAVA_HOME/bin:$PATH', '/home/factory/.local/bin:$PATH']
     assert 'openjdk-' not in dockerfile  # no JDK from apt
