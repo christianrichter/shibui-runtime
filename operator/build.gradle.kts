@@ -18,7 +18,9 @@ plugins {
     alias(libs.plugins.errorprone)
 }
 
+// Google's mirror of Maven Central first, then Maven Central for what the mirror doesn't have yet (D20)
 repositories {
+    maven("https://maven-central.storage-download.googleapis.com/maven2/")
     mavenCentral()
 }
 

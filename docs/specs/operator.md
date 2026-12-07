@@ -125,6 +125,17 @@ source on Dec 7 2026; the facts D5, D11, D15, D16 and R5's `message` and start r
   check`), `make operator-format` (`./gradlew spotlessApply`) and `make operator-crd` (R22), none of them in
   `make check` or `make init` (Christian, Dec 7 2026). Why: the Java gets the same gates as the Python, and the root
   Makefile stays the one place commands run from.
+- **D20** The build resolves from Google's mirror of Maven Central,
+  `https://maven-central.storage-download.googleapis.com/maven2/`, before Maven Central, and the plugins' markers
+  (`*.gradle.plugin`) only from the Gradle Plugin Portal, which also serves the plugins the mirror doesn't have
+  (Christian, Dec 7 2026). Why: every build of the operator starts with an empty Gradle cache (CI's job `operator`,
+  the image's build in CI's job `build`, a factory job), and on Dec 7 2026 Maven Central answered two of CI's
+  `operator` jobs on GitHub's shared runners with 429 Too Many Requests, after Gradle's own retries. The mirror serves
+  Maven Central's files, which `gradle/verification-metadata.xml` checks by SHA-256 (D19), so it can't change what
+  resolves. The Portal writes its own markers, and Maven Central's copy of Spotless's differs from the one the
+  metadata pins, so a marker never comes from the mirror. Maven Central serves only what the mirror answers "not
+  found"; an error of the mirror fails the build, as Maven Central's 429 did, and Gradle doesn't fall through to the
+  next repository (checked Dec 7 2026), accepted.
 
 ## Requirements
 
@@ -277,9 +288,10 @@ source on Dec 7 2026; the facts D5, D11, D15, D16 and R5's `message` and start r
 ### Build and image
 
 - **R21** `operator/` is a Gradle project with the Gradle wrapper, whose distribution is pinned by its SHA-256
-  (`distributionSha256Sum`), on Java 25 (D16), and JOSDK and fabric8 at fixed versions. `./gradlew check` runs its
-  tests (D17), its static checks (D19: Spotless, javac's lint, Error Prone) and R22's check; `make operator-check`
-  runs it, `make operator-format` formats the Java and `make operator-crd` writes the definition (R22). Its image,
+  (`distributionSha256Sum`), on Java 25 (D16), and JOSDK and fabric8 at fixed versions, resolved from D20's
+  repositories. `./gradlew check` runs its tests (D17), its static checks (D19: Spotless, javac's lint, Error Prone)
+  and R22's check; `make operator-check` runs it, `make operator-format` formats the Java and `make operator-crd`
+  writes the definition (R22). Its image,
   built from `operator/Dockerfile` by `make operator-build`, is
   `ghcr.io/christianrichter/shibui-runtime-operator:<commit hash>`, the Makefile's `COMMIT_HASH`, which
   `make operator-upload` pushes; CI builds and pushes it as it does the runtime image ([k8s](k8s.md) R5, D37). The
