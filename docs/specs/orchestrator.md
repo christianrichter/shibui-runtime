@@ -251,7 +251,7 @@ M7's decisions:
   switch's deploy replaces it, so the queue is checked again once that deploy has rolled out, and a message there is
   drained by switching back. Switching back needs no wait: the operator stays and
   runs the `FactoryJob`s already created. M7's cleanup merges once every deployment has switched, and the empty queue is
-  then deleted by hand ([RUNTIME.md](../RUNTIME.md)) (Christian, Dec 7 2026, after the spec check's first round).
+  then deleted by hand ([RUNTIME.md](../RUNTIME.md)) (Christian, Dec 7 2026).
 
   Why: the orchestrator and the API merge before the switch on a deployment, which keeps the starter as its fallback.
   M7's cleanup removes the setting, the queue's path, the starter and [starter.md](starter.md), and makes this

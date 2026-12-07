@@ -303,18 +303,18 @@ Christian's, Dec 7 2026, with M7's spec:
 - **D39** Until M7's cleanup ([orchestrator](orchestrator.md) D40) the value `orchestrator.jobDelivery` (`queue` by
   default) sets the orchestrator's `FACTORY_JOB_DELIVERY`, and the chart renders the starter as before M7 (its
   StatefulSet, ServiceAccount, Role and RoleBinding, and its value `starter.maxContainers`) only while that value is
-  `queue`; the operator it renders with either (Christian, Dec 7 2026, after the spec check's first round). Why: the
+  `queue`; the operator it renders with either (Christian, Dec 7 2026). Why: the
   starter lists, counts and stops every Job labelled `app.kubernetes.io/name: factory-worker` ([starter](starter.md)
   R15, R7, R17), the operator's included, so after the switch it must be gone; a deployment switches by hand, and back
   by setting the value again. While both run, the operator's Jobs are those of `FactoryJob`s made by hand and, after a
   switch back, those of the `FactoryJob`s created before it, the ones the operator starts after it included: the
   starter may count them against its limit and stop one after 5 minutes without a start, counted from the same
-  creation as the operator's own 5 minutes, so that it ends as [operator](operator.md) R12 says (a new pod) when the
-  operator's mark comes first, or else `JobGone` ([operator](operator.md) R15a), its job then lost by its lease
-  ([orchestrator](orchestrator.md) R44) and retried or given to the router; or at its deadline, which equals the Job's
-  own, its job then ending by its final message or its lease ([orchestrator](orchestrator.md) D5). Accepted (Christian,
-  Dec 7 2026, after the spec check's second round): a switch back is the fallback for an operator that misbehaves, so it
-  doesn't wait for the operator's `FactoryJob`s. The cleanup removes the starter's objects and the value.
+  creation as the operator's own 5 minutes, so that it ends as [operator](operator.md) R12 or R15a says: a new pod
+  when the operator's mark, or the Job's `Failed` condition, comes first, or else `JobGone`, its job then lost by its
+  lease ([orchestrator](orchestrator.md) R44) and retried or given to the router; or at its deadline, which equals the
+  Job's own, its job then ending by its final message or its lease ([orchestrator](orchestrator.md) D5). Accepted
+  (Christian, Dec 7 2026): a switch back is the fallback for an operator that misbehaves, so it doesn't wait for the
+  operator's `FactoryJob`s. The cleanup removes the starter's objects and the value.
 - **D40** The operator's objects (Christian, Dec 6 and 7 2026; [operator](operator.md) D13, D15,
   [orchestrator](orchestrator.md) D36, D39):
   - the definition of `FactoryJob` in the chart's `crds/`, which Helm installs with a release's first install and
@@ -651,7 +651,7 @@ decision doesn't name. Without `helm` on `PATH` the chart's tests fail, naming i
   definition in `charts/factory/crds/`, D37's job `operator` in `ci.yml`, the operator's rendered environment and
   image ([operator](operator.md) R20, R21), and R21's `distributionSha256Sum` in
   `operator/gradle/wrapper/gradle-wrapper.properties`, and Java 25 and fixed versions of JOSDK and fabric8 (no `+`, no
-  `latest.*`, no range) in its build script or its version catalog, offline.
+  `latest.*`, no range, no `-SNAPSHOT`) in its build script or its version catalog, offline.
 
 Integration runs on a deployment, by whoever runs it and a session:
 

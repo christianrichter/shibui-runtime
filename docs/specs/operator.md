@@ -20,8 +20,8 @@ starter (DESIGN.md "Operator"); it never touches RabbitMQ, Postgres or S3.
 
 ## Kubernetes, JOSDK and fabric8 as found
 
-Read in their documentation on Dec 6 2026, and measured in a deployment's bucket the same day; the facts D5, D11,
-D15, D16 and R5's `message` rest on.
+Read in their documentation on Dec 6 2026, measured in a deployment's bucket the same day, and read in the kubelet's
+source on Dec 7 2026; the facts D5, D11, D15, D16 and R5's `message` and start rest on.
 
 - JOSDK never reconciles one resource twice at once, and it may reconcile different resources at the same time. With
   `JOSDK_WATCH_CURRENT` an operator watches only its own namespace. JOSDK's CI tests it on Java 17, 21 and 25.
@@ -31,6 +31,9 @@ D15, D16 and R5's `message` rest on.
 - A ConfigMap holds at most 1 MiB.
 - A container with `terminationMessagePolicy: FallbackToLogsOnError` that fails without writing a termination message
   gets the end of its log as its terminated `message`, at most 2,048 bytes or 80 lines (the Pod API reference).
+- The kubelet, stopping a pod, reports every container of it not yet terminated as terminated, exit 137, without a
+  `startedAt`, one that never started included (`TerminatePod` in `pkg/kubelet/status/status_manager.go`, release
+  1.36).
 - 1,057 prompts in a deployment's bucket had a median of 15.6 KB and a maximum of 60 KB; the result schemas at most
   3.2 KB.
 
@@ -96,12 +99,12 @@ D15, D16 and R5's `message` rest on.
   staleness in CI; a new or changed definition is applied by hand, since Helm installs `crds/` only with a release's
   first install and never upgrades it (Christian, Dec 6 2026).
   Installing it needs rights on the whole cluster, not only on the release's namespace; [k8s](k8s.md) D1 counts it as
-  no change to the cluster's configuration. Since it is applied before the deploy that needs it, while the orchestrator
-  of the deploy before still creates `FactoryJob`s, a changed definition keeps that orchestrator's `FactoryJob` valid:
-  a field it adds is optional until the orchestrators send it (R4's "every field required" holds for M7's own
-  fields), and a field leaves the definition one deploy after the orchestrator stopped sending it (proposed in the spec
-  check's fourth round, Dec 7 2026). Why: [orchestrator](orchestrator.md) R20 fails a job whose `FactoryJob` the
-  cluster refuses.
+  no change to the cluster's configuration. Since it is applied before the deploy that needs it, while the
+  orchestrator and the operator of the deploy before still run, a changed definition keeps that orchestrator's
+  `FactoryJob` and that operator's status writes valid: a field it adds is optional until they send it (R4's "every
+  field required" holds for M7's own fields), and a field leaves the definition one deploy after they stopped sending
+  it (proposed, Dec 7 2026). Why: [orchestrator](orchestrator.md) R20 fails a job whose `FactoryJob` the cluster
+  refuses, and a refused status write stalls the operator's view of its `FactoryJob`s.
 - **D16** Gradle and Java 25, with 21 as the fallback; fabric8's CRD generator runs from a task of the build script;
   the operator's checks run in a CI job of their own, not in `make check` (Christian, Dec 6 and 7 2026). Why: factory
   jobs run `make check` on runtime, and their image has no JDK.
@@ -147,6 +150,10 @@ D15, D16 and R5's `message` rest on.
   - `Succeeded`: the worker exited with 0, and its Job didn't pass its deadline (R15);
   - `Failed`: any other end (R13 to R15a).
 
+  A worker container has started when its status has a `startedAt`: running, or terminated after a start. A container
+  the kubelet stopped before it started shows terminated without one (as found), which isn't a start; the starter told
+  them apart the same way.
+
 ### Admission
 
 - **R6** For each pool, while fewer than `FACTORY_OPERATOR_MAX_RUNNING` of its `FactoryJob`s are `Starting` or
@@ -175,7 +182,7 @@ D15, D16 and R5's `message` rest on.
     `FACTORY_JOB_FILE=/opt/factory/job/job.json` ([worker](worker.md) R5).
 
   It records the Job's name in the status, clears `podName`, `startedAt`, `reason`, `message` and `exitCode` (R13
-  takes the last end's at that end), and moves the `FactoryJob` to `Starting`.
+  takes the last end's `reason` and `message` at that end), and moves the `FactoryJob` to `Starting`.
 - **R10** A Job the cluster refuses to create leaves the `FactoryJob` `Pending`, with an event naming the refusal, and
   pauses the launches (R7).
 
@@ -185,13 +192,13 @@ D15, D16 and R5's `message` rest on.
   not confirmed, [worker](worker.md) R7). The `FactoryJob` goes back to `Pending` with `restarts` one up, `reason`
   `ConfigurationCheck` or `StartNotConfirmed`, the container's `message` (R5), an event, and the pause (R7); the ended
   Job stays for its log (D8). Its next pod gets a Job of the new `restarts` (R9).
-- **R12** A Job whose worker container never started is a pre-start end as in R11, with `reason` `NotStarted`: one
-  that ended (its `Failed` condition set) while its pod shows no status for the worker container, or one that is
-  waiting, never running or terminated (a pod evicted or rejected before the container started), and one whose worker
-  container hasn't started 5 minutes after the Job's creation (its image can't be pulled, no node takes the pod, or the
-  Job made no pod), which the operator deletes in the foreground after it has written `reason` `NotStarted` and the
-  `message` below into the status, so that an operator restarted during the delete finishes R12 and doesn't apply
-  R15a. Its `message` is the
+- **R12** A Job whose worker container never started (R5) is a pre-start end as in R11, with `reason` `NotStarted`:
+  one that ended (its `Failed` condition set) while its pod shows the worker container not started (no status,
+  waiting, or terminated without a start: a pod evicted or rejected before the container started), and one whose
+  worker container hasn't started 5 minutes after the Job's creation (its image can't be pulled, no node takes the
+  pod, or the Job made no pod), which the operator deletes in the foreground after it has written `reason`
+  `NotStarted` and the `message` below into the status, so that an operator restarted during the delete finishes R12
+  rather than apply R15a, unless R15a's exception for a started container holds. Its `message` is the
   worker container's waiting reason (such as `ImagePullBackOff`), the pod's reason (such as `Evicted`), the reason of
   the pod's `PodScheduled` condition (such as `Unschedulable`), or "no pod".
 - **R13** A pre-start end (R11, R12) when `restarts` is 10 already fails the `FactoryJob`, with `reason`
@@ -215,7 +222,7 @@ D15, D16 and R5's `message` rest on.
   for a Job the operator has just created. An end that a Job being deleted still shows is taken as R11 to R15 say. R12's
   own delete, which `reason` `NotStarted` on a `Starting` `FactoryJob` marks (R9 clears it for every new Job), is set
   aside: it ends as R12 says, whatever its Job shows meanwhile, unless its pod shows the worker container started
-  (running or terminated), which R15 then takes (D7).
+  (R5); its end is then taken as R11 to R15 say, or as `JobGone` once its Job is gone before that end is seen (D7).
 - **R16** Every change of phase, every new pod and every end has an event on the `FactoryJob`. A Job or pod that the
   cluster's TTL or anyone else deleted after the `FactoryJob` ended changes nothing.
 
@@ -265,6 +272,9 @@ D15, D16 and R5's `message` rest on.
   it.
 - A `FactoryJob` whose spec is changed after its creation: nothing refuses it, and the operator reads the spec as it
   finds it.
+- Two releases at different commits on one cluster: they share the definition ([k8s](k8s.md) D1), and D15's
+  compatibility holds only between one release's consecutive deploys.
+- A test of D15's compatibility against the previous deploy's `FactoryJob`.
 - An end-to-end test on a kind cluster (D17); a definition that Helm upgrades (D15); pools other than `default`
   (M6); a NetworkPolicy for the sync call; rotating the sync call's token without restarting the operator and the
   orchestrator.
@@ -302,6 +312,9 @@ Integration runs on a deployment, by hand:
   doesn't exist, and the operator restarted, R2) gets a new pod after each 60-second pause, `restarts` counting up,
   each ended Job's log readable; after 10 new pods the `FactoryJob` fails `TooManyRestarts` and its job `setup`; then
   the template put back and the operator restarted.
+- **I3a** R12's 5 minutes: for one run, `FACTORY_WORKER_IMAGE` set to a tag missing from the registry (and the
+  operator restarted, R1): the `FactoryJob` gets `NotStarted` 5 minutes after its Job's creation and a new pod after
+  the 60-second pause, `restarts` counting, never `Failed` with exit 137; then the image put back.
 - **I4** Five tasks at once, and never more than the limit `Starting` or `Running` (`kubectl get fj -w`), the oldest
   `Pending` started first.
 - **I5** The operator's pod deleted while a worker runs: the worker goes on, the new pod takes the Lease (O3) and
