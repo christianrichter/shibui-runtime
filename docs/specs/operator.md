@@ -270,6 +270,9 @@ source on Dec 7 2026; the facts D5, D11, D15, D16 and R5's `message` and start r
 
 - **R20** The operator's environment holds none of `AMQP_URL`, `DATABASE_URL`, `FACTORY_S3_BUCKET` or an AWS
   credential, and it reaches only the Kubernetes API, with the Role [k8s](k8s.md) R2 gives it, and the sync call (D3).
+  The start of its leader election (R19) creates a `SelfSubjectRulesReview`, JOSDK's check of its rights on the Lease,
+  which reads no object and which Kubernetes' default ClusterRole `system:basic-user` allows every authenticated
+  identity, outside that Role (the user's decision, Dec 7 2026).
 
 ### Build and image
 
@@ -277,8 +280,12 @@ source on Dec 7 2026; the facts D5, D11, D15, D16 and R5's `message` and start r
   (`distributionSha256Sum`), on Java 25 (D16), and JOSDK and fabric8 at fixed versions. `./gradlew check` runs its
   tests (D17), its static checks (D19: Spotless, javac's lint, Error Prone) and R22's check; `make operator-check`
   runs it, `make operator-format` formats the Java and `make operator-crd` writes the definition (R22). Its image,
-  built from `operator/Dockerfile`, is `ghcr.io/christianrichter/shibui-runtime-operator:<commit hash>`, built and
-  pushed by CI as the runtime image is ([k8s](k8s.md) R5, D37).
+  built from `operator/Dockerfile` by `make operator-build`, is
+  `ghcr.io/christianrichter/shibui-runtime-operator:<commit hash>`, the Makefile's `COMMIT_HASH`, which
+  `make operator-upload` pushes; CI builds and pushes it as it does the runtime image ([k8s](k8s.md) R5, D37). The
+  image runs as a non-root user whose uid and gid, 10001, its `USER` gives as numbers, so that a cluster that requires
+  `runAsNonRoot` (Pod Security's restricted level) runs it without a change to the chart (the user's decision, Dec 7
+  2026).
 - **R22** fabric8's CRD generator writes the definition of `FactoryJob` from its Java classes to
   `charts/factory/crds/` (D15) when `make operator-crd` runs, and the file is committed; `./gradlew check` fails,
   naming `make operator-crd`, when the generated file differs from the committed one. The classes of the sync call's

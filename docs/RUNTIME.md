@@ -414,12 +414,15 @@ the workflow, so the store's and the Linear record's suites run against Postgres
 ([specs/store.md](specs/store.md) I2); helm and uv come from their release tarballs, at the Dockerfile's versions, each
 checked against its SHA-256. Beside it the job `operator` runs `make operator-check`, the operator's Gradle checks,
 with the JDK from Temurin's release tarball at the Dockerfile's version, checked against its SHA-256. After both, the
-job `build` builds the image (`make build`), to show it builds.
+job `build` builds the two images, the runtime's (`make build`) and the operator's (`make operator-build`, from
+`operator/Dockerfile`), to show they build.
 
 Only a push to master in `christianrichter/shibui-runtime` publishes, after these jobs succeeded, in this order:
 
 - the image, `ghcr.io/christianrichter/shibui-runtime:<commit>` (`make upload`), its tag the Makefile's
   `COMMIT_HASH`, so the registry holds only merged commits, with no `latest` and no release tags;
+- the operator's image, `ghcr.io/christianrichter/shibui-runtime-operator:<commit>` (`make operator-upload`), under
+  the same tag;
 - the chart, `oci://ghcr.io/christianrichter/charts/shibui-runtime`, once per `version` of `charts/factory/Chart.yaml`:
   the workflow asks the registry for that version, and only its "not found" publishes it, packaged with the commit's
   tag as its `appVersion`, which the chart runs by default. A published version is never overwritten, so a published
@@ -430,7 +433,7 @@ Only a push to master in `christianrichter/shibui-runtime` publishes, after thes
   step.
 
 A pull request's run, a fork's included, only checks and builds; a push to another branch, or a tag, runs nothing. The
-image goes nowhere but ghcr.io.
+images go nowhere but ghcr.io.
 
 The docs site, `https://shibui-runtime.crichter.io/`, has a workflow of its own, `.github/workflows/docs.yml`
 ([specs/k8s.md](specs/k8s.md) D38), so that a failed site build never holds up `ci.yml`. Only a push to master runs it:
@@ -448,7 +451,8 @@ site. Made by hand, before its first run:
 image's Ruby comes from (worker D39), builds with the host's network, `make build network=host`: one host reached the
 PPA only over IPv6, and Docker's default bridge has only IPv4 (found Nov 30 2026). `make upload` pushes
 `<registry>/<scope>/<name>:<commit>`, by default the published image, after `make build`, with the caller's login; a
-command line sets `registry`, `scope` and `name` for another registry.
+command line sets `registry`, `scope` and `name` for another registry. `make operator-build` and
+`make operator-upload` do the same for the operator's image, `<registry>/<scope>/shibui-runtime-operator:<commit>`.
 
 ## Run
 
