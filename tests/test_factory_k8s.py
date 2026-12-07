@@ -610,7 +610,8 @@ TEMURIN_RELEASES = 'https://github.com/adoptium/temurin25-binaries/releases/down
 
 
 def test_ci_pushes_and_deploys_only_master() -> None:
-    """k8s A4: R5's CI, D9, D37; store I2's `test` job; k8s A10: D37's job `operator`."""
+    """k8s A4: R5's CI, D9, D37 (its M7 bullet: the operator's image); store I2's `test` job; k8s A10: D37's job
+    `operator`."""
     text = WORKFLOW.read_text()
     ci = yaml.safe_load(text)
     dockerfile = (ROOT / 'Dockerfile').read_text()
@@ -677,15 +678,18 @@ def test_ci_pushes_and_deploys_only_master() -> None:
     assert positions == sorted(positions)
     assert operator_check == {'run': 'make operator-check'}
 
-    # `build`: the image on every run, then on a master push alone the image pushed and the chart published, in order
+    # `build`: the two images on every run, then on a master push alone the runtime image pushed, then the operator's,
+    # and the chart published, in order
     build = jobs['build']
     assert build['needs'] == ['test', 'operator']
     assert 'if' not in build
-    checkout, made, push, helm_install, publish = build['steps']
+    checkout, made, operator_made, push, helm_install, publish = build['steps']
     assert made == {'name': 'Build the image', 'run': 'make build'}  # without network=host
+    assert operator_made == {'name': "Build the operator's image", 'run': 'make operator-build'}
     for step in (push, helm_install, publish):
         assert step['if'] == MASTER, step['name']
-    assert 'make upload' in push['run'].splitlines()
+    pushed = push['run'].splitlines()
+    assert pushed.index('make upload') < pushed.index('make operator-upload')
     assert 'sha256sum -c -' in helm_install['run']
     for step, login in ((push, 'docker login ghcr.io'), (publish, 'helm registry login ghcr.io')):
         assert f'printf \'%s\' "$GHCR_TOKEN" | {login} --username "$GHCR_USER" --password-stdin' in step['run']
@@ -793,6 +797,7 @@ def test_the_docs_site_is_at_its_address() -> None:
 
 
 PUBLISHED_IMAGE = 'ghcr.io/christianrichter/shibui-runtime'  # D37
+PUBLISHED_OPERATOR_IMAGE = 'ghcr.io/christianrichter/shibui-runtime-operator'  # operator R21
 
 
 def child_env(tmp_path: Path, **extra: str) -> dict[str, str]:
@@ -831,7 +836,8 @@ def test_the_makefile_pushes_the_published_image_at_the_commits_tag(
 ) -> None:
     """k8s A4: R5, D37: `make commit-hash` prints the commit's tag; `make build` tags `<scope>/<name>:<tag>`, which
     `make upload` pushes as `<registry>/<scope>/<name>:<tag>`, by default the chart's default image; a command line
-    sets each name."""
+    sets each name. Operator R21: `make operator-build` and `make operator-upload` do the same for the operator's
+    image, built from operator/Dockerfile, under the same tag, registry and scope."""
     repo, tag = make_repo
     env = child_env(tmp_path)
     assert yaml.safe_load((CHART / 'values.yaml').read_text())['image']['repository'] == PUBLISHED_IMAGE
@@ -849,6 +855,24 @@ def test_the_makefile_pushes_the_published_image_at_the_commits_tag(
     assert make(repo, env, '-n', 'upload', *names).splitlines() == [
         f'docker tag example-org/runtime:{tag} registry.example.com/example-org/runtime:{tag}',
         f'docker push registry.example.com/example-org/runtime:{tag}',
+    ]
+
+    operator_build = make(repo, env, '-n', 'operator-build').replace('\\\n', ' ').split()
+    assert operator_build[:2] == ['docker', 'build']
+    assert operator_build[operator_build.index('-f') + 1] == 'operator/Dockerfile'
+    assert [operator_build[i + 1] for i, word in enumerate(operator_build) if word == '-t'] == [
+        'shibui-runtime-operator',
+        f'christianrichter/shibui-runtime-operator:{tag}',
+    ]
+    assert operator_build[-1] == '.'
+    assert make(repo, env, '-n', 'operator-upload').splitlines() == [
+        f'docker tag christianrichter/shibui-runtime-operator:{tag} {PUBLISHED_OPERATOR_IMAGE}:{tag}',
+        f'docker push {PUBLISHED_OPERATOR_IMAGE}:{tag}',
+    ]
+    assert make(repo, env, '-n', 'operator-upload', *names).splitlines() == [
+        f'docker tag example-org/shibui-runtime-operator:{tag} '
+        f'registry.example.com/example-org/shibui-runtime-operator:{tag}',
+        f'docker push registry.example.com/example-org/shibui-runtime-operator:{tag}',
     ]
 
 
@@ -1234,6 +1258,26 @@ def test_the_operators_build_is_pinned() -> None:
     modules = {entry['module'] for entry in catalog['libraries'].values()}
     assert 'io.javaoperatorsdk:operator-framework' in modules
     assert [module for module in modules if module.startswith('io.fabric8:')]
+
+
+def test_the_operators_image() -> None:
+    """k8s A10; operator R21's image, which runs as a non-root user with a numeric uid (Dec 7 2026), at worker D44's
+    JDK, the root Dockerfile's JDK_VERSION, with its `+` written `_`; operator R20: no variable of RabbitMQ, Postgres, S3
+    or AWS."""
+    dockerfile = (OPERATOR / 'Dockerfile').read_text()
+    [jdk] = re.findall(r'^ARG JDK_VERSION=(\S+)$', (ROOT / 'Dockerfile').read_text(), re.MULTILINE)
+    assert re.findall(r'^ARG TEMURIN_VERSION=(\S+)$', dockerfile, re.MULTILINE) == [jdk.replace('+', '_')]
+    assert re.findall(r'^FROM (\S+)', dockerfile, re.MULTILINE) == [
+        'eclipse-temurin:${TEMURIN_VERSION}-jdk-noble',
+        'eclipse-temurin:${TEMURIN_VERSION}-jre-noble',
+    ]
+    for variable in ('AMQP_URL', 'DATABASE_URL', 'FACTORY_S3_BUCKET', 'AWS_'):
+        assert variable not in dockerfile, variable
+    assert not re.findall(r'^ENV\b', dockerfile, re.MULTILINE)
+    run_stage = dockerfile.split('\nFROM ')[-1]
+    *_, user = re.findall(r'^USER (\S+)$', run_stage, re.MULTILINE)
+    assert re.fullmatch(r'\d+:\d+', user), user
+    assert int(user.split(':')[0]) != 0
 
 
 def test_the_operators_check_runs_its_gates() -> None:

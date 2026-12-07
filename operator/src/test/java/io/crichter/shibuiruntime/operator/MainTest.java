@@ -1,0 +1,252 @@
+package io.crichter.shibuiruntime.operator;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import io.crichter.shibuiruntime.operator.reconciler.MockCluster;
+import io.crichter.shibuiruntime.operator.resource.FactoryJob;
+import io.fabric8.kubernetes.api.model.batch.v1.Job;
+import io.fabric8.kubernetes.api.model.batch.v1.JobBuilder;
+import io.fabric8.kubernetes.api.model.coordination.v1.Lease;
+import io.fabric8.kubernetes.api.model.coordination.v1.LeaseBuilder;
+import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.KubernetesClientBuilder;
+import io.javaoperatorsdk.operator.OperatorException;
+import io.javaoperatorsdk.operator.api.config.ConfigurationService;
+import io.javaoperatorsdk.operator.api.config.LeaderElectionConfiguration;
+import io.javaoperatorsdk.operator.api.config.LeaderElectionConfigurationBuilder;
+import java.io.IOException;
+import java.net.ConnectException;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/** Operator A3: the operator's start (R1, R2), its readiness (R3) and its leader election (R19). */
+class MainTest {
+    private static final String IDENTITY = "factory-operator-test";
+    private static final HttpClient HTTP = HttpClient.newHttpClient();
+
+    @TempDir
+    Path directory;
+
+    /** The election of Main.election, but for its identity, and without the exit when the Lease is lost. */
+    private static LeaderElectionConfiguration election() {
+        return LeaderElectionConfigurationBuilder.aLeaderElectionConfiguration(Main.LEASE)
+                .withIdentity(IDENTITY)
+                .buildForTest(false);
+    }
+
+    private static int freePort() throws IOException {
+        try (ServerSocket socket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            return socket.getLocalPort();
+        }
+    }
+
+    private static int status(String method, int port, String path) throws IOException, InterruptedException {
+        HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .method(method, HttpRequest.BodyPublishers.noBody())
+                .build();
+        return HTTP.send(request, HttpResponse.BodyHandlers.discarding()).statusCode();
+    }
+
+    /** A client of its own for the operator, which closes it when it stops. */
+    private static KubernetesClient client(MockCluster cluster) {
+        return new KubernetesClientBuilder()
+                .withConfig(cluster.client.getConfiguration())
+                .build();
+    }
+
+    private Configuration configuration() throws Exception {
+        return Configuration.read(
+                ConfigurationTest.environment(ConfigurationTest.templateFile(directory, MockCluster.template())));
+    }
+
+    /** Runs Main in a JVM of its own with `environment` alone, and returns its exit code and its output. */
+    private static Map.Entry<Integer, String> run(Map<String, String> environment) throws Exception {
+        ProcessBuilder builder = new ProcessBuilder(
+                        Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                        "-cp",
+                        System.getProperty("java.class.path"),
+                        Main.class.getName())
+                .redirectErrorStream(true);
+        builder.environment().clear();
+        builder.environment().putAll(environment);
+        Process process = builder.start();
+        String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertTrue(process.waitFor(60, TimeUnit.SECONDS), output);
+        return Map.entry(process.exitValue(), output);
+    }
+
+    /**
+     * Operator R1 and R2: a start without a required variable, or with a template that isn't one Job, exits non-zero,
+     * naming the variable or the file, never the token's value.
+     */
+    @Test
+    void aStartThatFailsExitsNonZero() throws Exception {
+        Map<String, String> environment =
+                ConfigurationTest.environment(ConfigurationTest.templateFile(directory, MockCluster.template()));
+        environment.remove(Configuration.WORKER_IMAGE);
+        Map.Entry<Integer, String> missing = run(environment);
+        assertNotEquals(0, missing.getKey());
+        assertTrue(missing.getValue().contains("FACTORY_WORKER_IMAGE is missing or empty"), missing.getValue());
+        assertFalse(missing.getValue().contains(ConfigurationTest.TOKEN), missing.getValue());
+
+        environment.put(Configuration.WORKER_IMAGE, "ghcr.io/christianrichter/shibui-runtime:0123abcd");
+        Path notAJob = directory.resolve("not-a-job.yaml");
+        Files.writeString(notAJob, "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: x\n");
+        environment.put(Configuration.JOB_TEMPLATE, notAJob.toString());
+        Map.Entry<Integer, String> template = run(environment);
+        assertNotEquals(0, template.getKey());
+        assertTrue(template.getValue().contains("FACTORY_K8S_JOB_TEMPLATE: " + notAJob + " isn't one Job"));
+        assertFalse(template.getValue().contains(ConfigurationTest.TOKEN), template.getValue());
+    }
+
+    /**
+     * Operator R3: nothing listens before the start has succeeded, then `GET /ready` answers 200 and anything else a
+     * 4xx; the reconcile threads Main.RECONCILE_THREADS sets for R17; R20: its CRD check off.
+     */
+    @Test
+    void itIsReadyOnceStarted() throws Exception {
+        int port = freePort();
+        try (MockCluster cluster = MockCluster.stopped(4)) {
+            Configuration configuration = configuration();
+            // a start that fails, here at JOSDK's check of the rights on the Lease, leaves the port closed
+            cluster.withoutLeaseRights();
+            assertThrows(OperatorException.class, () -> Main.start(configuration, client(cluster), port, election()));
+            assertThrows(ConnectException.class, () -> status("GET", port, "/ready"));
+        }
+        try (MockCluster cluster = MockCluster.stopped(4);
+                Main.Running running = Main.start(configuration(), client(cluster), port, election())) {
+            assertEquals(200, status("GET", port, "/ready"));
+            assertEquals(404, status("GET", port, "/"));
+            assertEquals(404, status("GET", port, "/ready/x"));
+            assertEquals(404, status("POST", port, "/ready"));
+            ConfigurationService service = running.operator().getConfigurationService();
+            assertEquals(50, service.concurrentReconciliationThreads());
+            assertFalse(service.checkCRDAndValidateLocalModel());
+            assertTrue(service.getLeaderElectionConfiguration().isPresent());
+        }
+    }
+
+    /**
+     * Operator R2: the template is read once, at the start, and a change to its file takes effect only at the next
+     * start; R1: the operator watches its own namespace alone.
+     */
+    @Test
+    void theTemplateIsReadOnceAndItsNamespaceAloneWatched() throws Exception {
+        try (MockCluster cluster = MockCluster.stopped(4)) {
+            Main.Running running = Main.start(configuration(), client(cluster), freePort(), election());
+            ConfigurationTest.templateFile(
+                    directory,
+                    new JobBuilder(MockCluster.template())
+                            .editMetadata()
+                            .addToLabels("changed", "after the start")
+                            .endMetadata()
+                            .build());
+            FactoryJob elsewhere = MockCluster.factoryJob(2);
+            elsewhere.getMetadata().setNamespace("elsewhere");
+            cluster.client.resource(elsewhere).create();
+
+            String name = cluster.create(1).getMetadata().getName();
+            Job job = cluster.awaitJob("factory-worker-" + name + "-0");
+            assertFalse(job.getMetadata().getLabels().containsKey("changed"));
+
+            FactoryJob untouched = cluster.client
+                    .resources(FactoryJob.class)
+                    .inNamespace("elsewhere")
+                    .withName(elsewhere.getMetadata().getName())
+                    .get();
+            assertNull(untouched.getStatus());
+            running.close();
+        }
+    }
+
+    /**
+     * Operator R19, R3 and D13: while another pod holds the Lease, the operator is a standby, ready, that reconciles
+     * nothing; once the holder stops renewing it, the operator takes the Lease in its namespace and reconciles.
+     */
+    @Test
+    void aStandbyReconcilesNothingUntilItHoldsTheLease() throws Exception {
+        int port = freePort();
+        try (MockCluster cluster = MockCluster.stopped(4)) {
+            ZonedDateTime now = ZonedDateTime.now(ZoneOffset.UTC);
+            cluster.client
+                    .resource(new LeaseBuilder()
+                            .withNewMetadata()
+                            .withName(Main.LEASE)
+                            .withNamespace(MockCluster.NAMESPACE)
+                            .endMetadata()
+                            .withNewSpec()
+                            .withHolderIdentity("the-other-pod")
+                            .withLeaseDurationSeconds(3600)
+                            .withAcquireTime(now)
+                            .withRenewTime(now)
+                            .withLeaseTransitions(0)
+                            .endSpec()
+                            .build())
+                    .create();
+            Main.Running running = Main.start(configuration(), client(cluster), port, election());
+            try {
+                assertEquals(200, status("GET", port, "/ready"));
+                String name = cluster.create(1).getMetadata().getName();
+                Thread.sleep(3_000);
+                assertNull(cluster.read(name).getStatus());
+
+                cluster.client
+                        .resources(Lease.class)
+                        .inNamespace(MockCluster.NAMESPACE)
+                        .withName(Main.LEASE)
+                        .edit(lease -> new LeaseBuilder(lease)
+                                .editSpec()
+                                .withRenewTime(now.minusHours(2))
+                                .endSpec()
+                                .build());
+                cluster.awaitJob("factory-worker-" + name + "-0");
+                Lease lease = cluster.client
+                        .resources(Lease.class)
+                        .inNamespace(MockCluster.NAMESPACE)
+                        .withName(Main.LEASE)
+                        .get();
+                assertEquals(IDENTITY, lease.getSpec().getHolderIdentity());
+            } finally {
+                running.close();
+            }
+        }
+    }
+
+    /**
+     * Operator R19 and D13: the Lease `factory-operator`, in the client's namespace, JOSDK's timings, the pod's name as
+     * the identity, and an exit when the Lease is lost.
+     */
+    @Test
+    void theElectionIsJosdksOnTheLeaseFactoryOperator() {
+        LeaderElectionConfiguration election = Main.election();
+        assertEquals("factory-operator", election.getLeaseName());
+        assertTrue(election.getLeaseNamespace().isEmpty());
+        assertTrue(election.getIdentity().isEmpty());
+        assertEquals(
+                List.of(
+                        LeaderElectionConfiguration.LEASE_DURATION_DEFAULT_VALUE,
+                        LeaderElectionConfiguration.RENEW_DEADLINE_DEFAULT_VALUE,
+                        LeaderElectionConfiguration.RETRY_PERIOD_DEFAULT_VALUE),
+                List.of(election.getLeaseDuration(), election.getRenewDeadline(), election.getRetryPeriod()));
+        assertTrue(election.isExitOnStopLeading());
+    }
+}

@@ -1,0 +1,8 @@
+# Allowlist: only what operator/Dockerfile reads, in place of the root .dockerignore (BuildKit reads this file for that
+# Dockerfile): the operator's Gradle project without its build output, and the sync call's schemas (operator R22). A
+# new file the build reads must be added here.
+*
+!operator
+operator/build
+operator/.gradle
+!docs/specs/schemas

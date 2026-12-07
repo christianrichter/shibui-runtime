@@ -3,6 +3,8 @@ package io.crichter.shibuiruntime.operator.reconciler;
 import io.crichter.shibuiruntime.operator.resource.FactoryJob;
 import io.crichter.shibuiruntime.operator.resource.FactoryJobPhase;
 import io.crichter.shibuiruntime.operator.resource.FactoryJobStatus;
+import io.fabric8.kubernetes.api.model.Condition;
+import io.fabric8.kubernetes.api.model.ConditionBuilder;
 import io.fabric8.kubernetes.api.model.ContainerStateTerminated;
 import io.fabric8.kubernetes.api.model.ContainerStatus;
 import io.fabric8.kubernetes.api.model.DeletionPropagation;
@@ -15,6 +17,8 @@ import io.fabric8.kubernetes.api.model.batch.v1.Job;
 import io.fabric8.kubernetes.api.model.batch.v1.JobCondition;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
+import io.javaoperatorsdk.operator.Operator;
+import io.javaoperatorsdk.operator.RegisteredController;
 import io.javaoperatorsdk.operator.api.config.informer.InformerEventSourceConfiguration;
 import io.javaoperatorsdk.operator.api.reconciler.Context;
 import io.javaoperatorsdk.operator.api.reconciler.EventSourceContext;
@@ -23,11 +27,13 @@ import io.javaoperatorsdk.operator.api.reconciler.UpdateControl;
 import io.javaoperatorsdk.operator.processing.event.ResourceID;
 import io.javaoperatorsdk.operator.processing.event.source.EventSource;
 import io.javaoperatorsdk.operator.processing.event.source.informer.InformerEventSource;
+import io.javaoperatorsdk.operator.processing.retry.GenericRetry;
 import java.net.HttpURLConnection;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -39,14 +45,25 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Reconciles a FactoryJob (operator R5 to R16, D7, D8, D11): admits it within its pool's limit, starts its worker's Job,
- * follows the Job and its pod, gives a worker that ended before it began a new pod after the pause, and writes the
- * status and the events. Its status is written from a fresh read with its resourceVersion, so a write on a stale read
- * fails (409) and the reconcile is retried; what follows a write (the pause, an event, a delete) runs only once it has
- * succeeded.
+ * Reconciles a FactoryJob (operator R5 to R18, D7, D8, D11): admits it within its pool's limit, starts its worker's Job,
+ * follows the Job and its pod, gives a worker that ended before it began a new pod after the pause, writes the status
+ * and the events, reports the end to the orchestrator and deletes the FactoryJob a day later. Its status is written
+ * from a fresh read with its resourceVersion, so a write on a stale read fails (409) and the reconcile is retried; what
+ * follows a write (the pause, an event, a delete) runs only once it has succeeded.
  */
 public class FactoryJobReconciler implements Reconciler<FactoryJob> {
     static final Duration RECHECK = Duration.ofSeconds(2);
+    // R17 (register): JOSDK's default retry gives up after 5 attempts, about 25 seconds, and its reconcile then waits
+    // for the maximum reconciliation interval, 10 hours by default. So a reconcile that keeps failing (an end the
+    // orchestrator didn't record, an outage of the API server) is retried at growing intervals of at most a minute,
+    // without end, and every FactoryJob is reconciled at least once a minute, which also deletes a reported one within
+    // about a minute of its day (R18)
+    static final Duration RETRY_FIRST = Duration.ofSeconds(2);
+    static final double RETRY_GROWTH = 2;
+    static final Duration RETRY_LONGEST = Duration.ofMinutes(1);
+    static final Duration MAX_INTERVAL = Duration.ofMinutes(1);
+    static final String REPORTED = "Reported";
+    static final Duration KEPT = Duration.ofDays(1);
     static final Duration NOT_STARTED_AFTER = Duration.ofMinutes(5);
     static final int MAX_RESTARTS = 10;
     static final String NOT_STARTED = "NotStarted";
@@ -63,17 +80,36 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
     private final WorkerJob workerJob;
     private final Launches launches;
     private final int maxRunning;
+    private final SyncCall syncCall;
 
-    public FactoryJobReconciler(Settings settings) {
-        this(settings, Clock.systemUTC());
+    public FactoryJobReconciler(Settings settings, SyncCall syncCall) {
+        this(settings, syncCall, Clock.systemUTC());
     }
 
-    /** With a clock of its own, which only the tests give (R7's, R12's durations). */
-    FactoryJobReconciler(Settings settings, Clock clock) {
+    /** With a clock of its own, which only the tests give (R7's, R12's and R18's durations). */
+    FactoryJobReconciler(Settings settings, SyncCall syncCall, Clock clock) {
         this.clock = clock;
         this.workerJob = new WorkerJob(settings);
         this.launches = new Launches(clock);
         this.maxRunning = settings.maxRunning();
+        this.syncCall = syncCall;
+    }
+
+    /**
+     * Registers the reconciler with the operator: it watches its pod's namespace alone (R1), the client's, and is
+     * retried as R17 asks (the comment on RETRY_FIRST).
+     */
+    public static RegisteredController<FactoryJob> register(Operator operator, FactoryJobReconciler reconciler) {
+        return operator.register(
+                reconciler,
+                config -> config.watchingOnlyCurrentNamespace()
+                        .withRetry(GenericRetry.builder()
+                                .withInitialInterval(RETRY_FIRST)
+                                .withIntervalMultiplier(RETRY_GROWTH)
+                                .withMaxInterval(RETRY_LONGEST)
+                                .withoutMaxAttempts()
+                                .build())
+                        .withReconciliationMaxInterval(MAX_INTERVAL));
     }
 
     /** The Jobs and pods of the FactoryJobs, each mapped to its FactoryJob by the label R9 gives it. */
@@ -101,8 +137,68 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
             case Pending -> admit(factoryJob, context);
             case Starting, Running -> watch(factoryJob, context);
             // R16: a Job or pod deleted after the end changes nothing
-            case Succeeded, Failed -> UpdateControl.noUpdate();
+            case Succeeded, Failed -> afterTheEnd(factoryJob, context.getClient());
         };
+    }
+
+    /**
+     * R17, R18: an ended FactoryJob is reported until the orchestrator has recorded its end, and a day after that it is
+     * deleted, its ConfigMap and remaining Jobs with it by their owner references. One not yet reported stays; one the
+     * API server shows reported, though the cache doesn't yet, isn't reported again.
+     */
+    UpdateControl<FactoryJob> afterTheEnd(FactoryJob cached, KubernetesClient client) {
+        String name = cached.getMetadata().getName();
+        Optional<Instant> reported = reported(cached);
+        if (reported.isPresent()) {
+            if (!clock.instant().isBefore(reported.get().plus(KEPT))) {
+                client.resource(cached).delete();
+                log.info("{}: deleted, a day after its end was reported", name);
+            }
+            return UpdateControl.noUpdate();
+        }
+        FactoryJob factoryJob = client.resource(cached).get();
+        if (factoryJob == null || reported(factoryJob).isPresent()) {
+            return UpdateControl.noUpdate();
+        }
+        Optional<String> failure = syncCall.report(name, factoryJob.getStatus());
+        if (failure.isPresent()) {
+            String message = "the orchestrator didn't record the end: " + failure.get();
+            event(client, factoryJob, WARNING, "ReportFailed", message);
+            // the reconcile fails, and JOSDK's retry (register) sends it again
+            throw new IllegalStateException(name + ": " + message);
+        }
+        markReported(factoryJob);
+        write(client, factoryJob);
+        log.info("{}: {}: the orchestrator recorded the end", name, REPORTED);
+        return UpdateControl.noUpdate();
+    }
+
+    /** R17: when the condition `Reported` became true, if it is. */
+    static Optional<Instant> reported(FactoryJob factoryJob) {
+        if (factoryJob.getStatus() == null || factoryJob.getStatus().getConditions() == null) {
+            return Optional.empty();
+        }
+        return factoryJob.getStatus().getConditions().stream()
+                .filter(condition -> REPORTED.equals(condition.getType()) && "True".equals(condition.getStatus()))
+                .findFirst()
+                .map(condition -> Instant.parse(condition.getLastTransitionTime()));
+    }
+
+    // R17: the condition Reported, true from now, in place of any earlier one
+    private void markReported(FactoryJob factoryJob) {
+        FactoryJobStatus status = factoryJob.getStatus();
+        List<Condition> conditions = new ArrayList<>(Objects.requireNonNullElse(status.getConditions(), List.of()));
+        conditions.removeIf(condition -> REPORTED.equals(condition.getType()));
+        conditions.add(new ConditionBuilder()
+                .withType(REPORTED)
+                .withStatus("True")
+                .withReason("Recorded")
+                .withMessage("the orchestrator recorded the end")
+                .withLastTransitionTime(
+                        clock.instant().truncatedTo(ChronoUnit.SECONDS).toString())
+                .withObservedGeneration(factoryJob.getMetadata().getGeneration())
+                .build());
+        status.setConditions(conditions);
     }
 
     private static UpdateControl<FactoryJob> recheck(Duration delay) {
@@ -241,10 +337,8 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
             return UpdateControl.noUpdate();
         }
         FactoryJobPhase phase = Launches.phase(factoryJob);
-        if (phase == FactoryJobPhase.Succeeded || phase == FactoryJobPhase.Failed) {
-            return UpdateControl.noUpdate();
-        }
-        if (phase == FactoryJobPhase.Pending) {
+        // ended, or back to Pending, since the cache was read: reconciled again, from the cache then (R17)
+        if (phase != FactoryJobPhase.Starting && phase != FactoryJobPhase.Running) {
             return recheck(RECHECK);
         }
         String namespace = factoryJob.getMetadata().getNamespace();
@@ -398,7 +492,8 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
     /**
      * R11 to R15a: an end written. A pre-start end puts the FactoryJob back to Pending with `restarts` one up, or
      * fails it once `restarts` is 10 (R13), and pauses the launches (R7); the ended Job stays for its log (D8). A
-     * FactoryJob back to Pending is reconciled again, since its status write wakes nothing.
+     * FactoryJob back to Pending, or ended, is reconciled again (to start it, or to report its end, R17), since its
+     * status write wakes nothing.
      */
     private UpdateControl<FactoryJob> ended(
             KubernetesClient client,
@@ -425,7 +520,7 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
                     end.phase() == FactoryJobPhase.Succeeded ? NORMAL : WARNING,
                     end.phase().name(),
                     end.reason() + exit);
-            return UpdateControl.noUpdate();
+            return recheck(RECHECK);
         }
         int restarts = restarts(factoryJob);
         if (restarts >= MAX_RESTARTS) {
@@ -439,7 +534,7 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
         }
         // operator R7: the end's status write is inside the launches' lock, with the pause, so that no start lands
         // between the end's write and the pause
-        FactoryJob written = launches.locked(() -> {
+        launches.locked(() -> {
             FactoryJob recorded = write(client, factoryJob);
             Instant until = launches.pause();
             if (recorded.getStatus().getPhase() == FactoryJobPhase.Failed) {
@@ -455,7 +550,7 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
             paused(client, recorded, until, "the end " + end.reason() + " of " + jobName(recorded));
             return recorded;
         });
-        return written.getStatus().getPhase() == FactoryJobPhase.Pending ? recheck(RECHECK) : UpdateControl.noUpdate();
+        return recheck(RECHECK);
     }
 
     private static String jobName(FactoryJob factoryJob) {

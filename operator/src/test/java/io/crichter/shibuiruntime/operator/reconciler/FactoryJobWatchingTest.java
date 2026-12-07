@@ -517,7 +517,8 @@ class FactoryJobWatchingTest {
         try (MockCluster cluster = MockCluster.started(4)) {
             Worker worker = worker(cluster, 1);
             ends(cluster, worker, 0, "Completed", "", "Complete", "");
-            FactoryJob ended = cluster.awaitPhase(worker.name(), FactoryJobPhase.Succeeded);
+            cluster.awaitPhase(worker.name(), FactoryJobPhase.Succeeded);
+            FactoryJob ended = cluster.awaitReported(worker.name()); // R17's write, after the end's
             List<String> events = cluster.awaitEvents(worker.name(), "Succeeded");
             cluster.deleteJob(worker.job().getMetadata().getName());
             cluster.client.resource(worker.pod()).delete();

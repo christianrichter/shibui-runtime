@@ -272,9 +272,10 @@ Christian's, Dec 4 2026:
   - (M7, Christian, Dec 6 and 7 2026) The operator's checks are the job `operator`, on `ubuntu-24.04`, beside `test`:
     a JDK 25 installed from its release tarball, checked against its SHA-256, as helm and uv are, then
     `make operator-check` ([operator](operator.md) R21, R22, D19), not part of `make check`
-    ([operator](operator.md) D16). `build` needs it too, builds the operator's image from `operator/Dockerfile` beside
-    the runtime image, and on master pushes it as
-    `ghcr.io/christianrichter/shibui-runtime-operator:<commit hash>`, under the same tag, before the chart.
+    ([operator](operator.md) D16). `build` needs it too, builds the operator's image from `operator/Dockerfile` with
+    `make operator-build` beside `make build`, and on master pushes it with `make operator-upload`, after the runtime
+    image and before the chart, as `ghcr.io/christianrichter/shibui-runtime-operator:<commit hash>`, under the same
+    tag.
 
 Christian's, Dec 5 2026:
 

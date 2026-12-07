@@ -140,6 +140,7 @@ org.ow2.asm:asm:9.11.1=jacocoAnt
 org.pcollections:pcollections:5.0.0=annotationProcessor,syncCallAnnotationProcessor,testAnnotationProcessor
 org.safere:safere:1.1.0=annotationProcessor,syncCallAnnotationProcessor,testAnnotationProcessor
 org.slf4j:slf4j-api:2.0.20=compileClasspath,crdGenerator,runtimeClasspath,syncCallCompileClasspath,syncCallRuntimeClasspath,testCompileClasspath,testRuntimeClasspath
+org.slf4j:slf4j-simple:2.0.20=crdGenerator,runtimeClasspath,testRuntimeClasspath
 org.snakeyaml:snakeyaml-engine:3.1.1=compileClasspath,crdGenerator,runtimeClasspath,syncCallCompileClasspath,syncCallRuntimeClasspath,testCompileClasspath,testRuntimeClasspath
 org.yaml:snakeyaml:2.4=syncCallGenerator
 org.yaml:snakeyaml:2.7=annotationProcessor,syncCallAnnotationProcessor,testAnnotationProcessor
