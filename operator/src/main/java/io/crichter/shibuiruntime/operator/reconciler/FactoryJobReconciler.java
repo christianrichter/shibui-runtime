@@ -294,7 +294,7 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
         }
         if (status.getPhase() == FactoryJobPhase.Starting) {
             Instant created = Instant.parse(job.get().getMetadata().getCreationTimestamp());
-            if (!clock.instant().isBefore(created.plus(NOT_STARTED_AFTER))) {
+            if (!clock.instant().isBefore(created.plus(NOT_STARTED_AFTER)) && notDeleted(client, namespace, jobName)) {
                 // R12: not started 5 minutes after the Job's creation: the mark first, then the delete
                 status.setReason(NOT_STARTED);
                 status.setMessage(workerJob.notStartedMessage(pod));
@@ -304,6 +304,20 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
             return recheck(RECHECK);
         }
         return UpdateControl.noUpdate();
+    }
+
+    /**
+     * R12, R15a: whether the Job, read from the API server rather than the cache, exists and isn't being deleted. One
+     * that someone else deletes gets no mark: its end is R15a's, not R12's own delete.
+     */
+    private static boolean notDeleted(KubernetesClient client, String namespace, String jobName) {
+        Job current = client.batch()
+                .v1()
+                .jobs()
+                .inNamespace(namespace)
+                .withName(jobName)
+                .get();
+        return current != null && current.getMetadata().getDeletionTimestamp() == null;
     }
 
     // R5: the worker container's start, recorded the first time it is seen, and the newest pod
@@ -363,7 +377,9 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
         if (code == 4) {
             return End.preStart("StartNotConfirmed", message, exitCode);
         }
-        if (!started) {
+        // R12: a Job that ended, its Failed condition set (or, being deleted, its container terminated, R15a),
+        // without a start; a Complete Job's worker exited with 0
+        if (!started && condition(job, "Complete").isEmpty()) {
             return End.preStart(NOT_STARTED, workerJob.notStartedMessage(pod), exitCode);
         }
         if (code == 2) {
@@ -432,21 +448,22 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
             status.setPhase(FactoryJobPhase.Pending);
             status.setRestarts(restarts + 1);
         }
-        FactoryJob written = write(client, factoryJob);
-        launches.locked(() -> {
+        // the end's write and the pause under the launches' lock, so that no start comes between them (R7)
+        FactoryJob written = launches.locked(() -> {
+            FactoryJob recorded = write(client, factoryJob);
             Instant until = launches.pause();
-            if (written.getStatus().getPhase() == FactoryJobPhase.Failed) {
-                event(client, written, WARNING, "Failed", "TooManyRestarts after " + end.reason() + exit);
+            if (recorded.getStatus().getPhase() == FactoryJobPhase.Failed) {
+                event(client, recorded, WARNING, "Failed", "TooManyRestarts after " + end.reason() + exit);
             } else {
                 event(
                         client,
-                        written,
+                        recorded,
                         WARNING,
                         "Restarting",
                         end.reason() + exit + ": a new pod after the pause, restarts " + (restarts + 1));
             }
-            paused(client, written, until, "the end " + end.reason() + " of " + jobName(written));
-            return until;
+            paused(client, recorded, until, "the end " + end.reason() + " of " + jobName(recorded));
+            return recorded;
         });
         return written.getStatus().getPhase() == FactoryJobPhase.Pending ? recheck(RECHECK) : UpdateControl.noUpdate();
     }

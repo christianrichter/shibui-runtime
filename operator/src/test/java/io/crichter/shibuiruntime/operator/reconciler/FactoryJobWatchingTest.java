@@ -151,9 +151,86 @@ class FactoryJobWatchingTest {
         try (MockCluster cluster = MockCluster.started(4)) {
             String name = cluster.create(1).getMetadata().getName();
             Job job = cluster.awaitJob("factory-worker-" + name + "-0");
+            cluster.awaitPhase(name, FactoryJobPhase.Starting);
             cluster.condition(job, "Failed", "PodFailurePolicy");
             FactoryJobStatus status =
                     cluster.awaitPhase(name, FactoryJobPhase.Pending).getStatus();
+            assertEquals(FactoryJobReconciler.NOT_STARTED, status.getReason());
+            assertEquals("no pod", status.getMessage());
+        }
+    }
+
+    /**
+     * Operator R12 and R15: a Complete Job is no pre-start end, also when the operator never saw its worker's start
+     * and no pod is left: its worker exited with 0, so Succeeded, Completed, without an exit code, and no new pod.
+     */
+    @Test
+    void aCompleteJobWithoutASeenStartSucceeds() {
+        try (MockCluster cluster = MockCluster.started(4)) {
+            String name = cluster.create(1).getMetadata().getName();
+            Job job = cluster.awaitJob("factory-worker-" + name + "-0");
+            cluster.awaitPhase(name, FactoryJobPhase.Starting);
+            cluster.condition(job, "Complete", "");
+            FactoryJobStatus status = MockCluster.await(
+                            "the end of " + name,
+                            MockCluster.WAIT,
+                            () -> cluster.read(name),
+                            fj -> fj.getStatus().getPhase() != FactoryJobPhase.Starting)
+                    .getStatus();
+            assertEquals(FactoryJobPhase.Succeeded, status.getPhase());
+            assertEquals("Completed", status.getReason());
+            assertNull(status.getExitCode());
+            assertEquals(0, status.getRestarts());
+        }
+    }
+
+    /**
+     * Operator R15a and R12: a Starting FactoryJob whose Job is deleted by hand, and still being deleted 5 minutes
+     * after its creation, gets no mark, since the delete isn't R12's own; once the Job is gone it fails, JobGone.
+     */
+    @Test
+    void aJobDeletedByHandGetsNoMark() {
+        try (MockCluster cluster = MockCluster.started(4)) {
+            String name = cluster.create(1).getMetadata().getName();
+            Job job = cluster.awaitJob("factory-worker-" + name + "-0");
+            cluster.pod(job, waiting("ImagePullBackOff"));
+            podSeen(cluster, name);
+            cluster.holdJob(job);
+            cluster.deleteJob(job.getMetadata().getName());
+            cluster.clock.advance(Duration.ofMinutes(5));
+            afterARecheck();
+            FactoryJobStatus starting = cluster.read(name).getStatus();
+            assertEquals(FactoryJobPhase.Starting, starting.getPhase());
+            assertNull(starting.getReason());
+            cluster.releaseJob(job.getMetadata().getName());
+            FactoryJobStatus status =
+                    cluster.awaitPhase(name, FactoryJobPhase.Failed).getStatus();
+            assertEquals("JobGone", status.getReason());
+            assertEquals(0, status.getRestarts());
+        }
+    }
+
+    /**
+     * Operator R12: an operator restarted after it wrote R12's mark and before its delete deletes the Job, and
+     * finishes R12 once the Job is gone.
+     */
+    @Test
+    void anOperatorRestartedBeforeTheDeleteDeletesTheJob() {
+        try (MockCluster cluster = MockCluster.started(4)) {
+            String name = cluster.create(1).getMetadata().getName();
+            Job job = cluster.awaitJob("factory-worker-" + name + "-0");
+            cluster.awaitPhase(name, FactoryJobPhase.Starting);
+            cluster.stop();
+            // the mark as the operator writes it before its delete
+            FactoryJob marked = cluster.read(name);
+            marked.getStatus().setReason(FactoryJobReconciler.NOT_STARTED);
+            marked.getStatus().setMessage("no pod");
+            cluster.client.resource(marked).updateStatus();
+            cluster.start();
+            cluster.awaitGone(job.getMetadata().getName());
+            FactoryJobStatus status =
+                    cluster.awaitPhase(name, FactoryJobPhase.Pending).getStatus();
+            assertEquals(1, status.getRestarts());
             assertEquals(FactoryJobReconciler.NOT_STARTED, status.getReason());
             assertEquals("no pod", status.getMessage());
         }
@@ -268,14 +345,16 @@ class FactoryJobWatchingTest {
     }
 
     /**
-     * Operator R13 and D7: with `restarts` at 9, a pre-start end gives the 10th new pod; the next fails the FactoryJob
-     * with TooManyRestarts and the last end's reason and message, and makes no 11th.
+     * Operator R13, D7 and R7: with `restarts` at 9, a pre-start end gives the 10th new pod; the next fails the
+     * FactoryJob with TooManyRestarts and the last end's reason and message, and makes no 11th. That end pauses the
+     * launches too: with a limit of 1, the FactoryJob waiting for the slot it frees gets its Job only after 60 seconds.
      */
     @Test
     void theEleventhPreStartEndFails() {
-        try (MockCluster cluster = MockCluster.stopped(4)) {
+        try (MockCluster cluster = MockCluster.stopped(1)) {
             String name = cluster.create(1).getMetadata().getName();
             cluster.seed(name, FactoryJobPhase.Pending, 9);
+            String waiting = cluster.create(2).getMetadata().getName();
             cluster.start();
             for (int restarts = 9; restarts <= 10; restarts++) {
                 Job job = cluster.awaitJob("factory-worker-" + name + "-" + restarts);
@@ -299,8 +378,12 @@ class FactoryJobWatchingTest {
             assertEquals("ConfigurationCheck: no bucket", status.getMessage());
             assertEquals(10, status.getRestarts());
             assertNotNull(status.getFinishedAt());
-            cluster.clock.advance(AFTER_THE_PAUSE);
             afterARecheck();
+            assertEquals(
+                    FactoryJobPhase.Pending, cluster.read(waiting).getStatus().getPhase());
+            assertNull(cluster.job("factory-worker-" + waiting + "-0"));
+            cluster.clock.advance(AFTER_THE_PAUSE);
+            cluster.awaitJob("factory-worker-" + waiting + "-0");
             assertNull(cluster.job("factory-worker-" + name + "-11"));
         }
     }
