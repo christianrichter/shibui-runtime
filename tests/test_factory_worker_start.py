@@ -1,5 +1,5 @@
 """Worker A7: the configuration check exits with 3 before a message is taken (R1, R2); R3's environment. A13 and R23:
-the image's files, no plugin (D26, D27), the locked dependencies (D28), Ruby 3.4 (D39)."""
+the image's files, no plugin (D26, D27), the locked dependencies (D28), Ruby 3.4 (D39), the JDK 25 (D44)."""
 
 from __future__ import annotations
 
@@ -403,3 +403,24 @@ def test_the_image_has_ruby_3_4_from_its_ppa() -> None:
     assert runs[2] == check
     assert 'add-apt-repository' not in dockerfile
     assert 'gem install' not in dockerfile
+
+
+def test_the_image_has_a_jdk_25_from_temurins_tarball() -> None:
+    """R23, D44."""
+    dockerfile = (ROOT / 'Dockerfile').read_text()
+    [version] = re.findall(r'^ARG JDK_VERSION=(.*)$', dockerfile, re.MULTILINE)
+    assert re.fullmatch(r'25\.[\d.]+\+[\d.]+', version)
+    [sha256] = re.findall(r'^ARG JDK_SHA256=(.*)$', dockerfile, re.MULTILINE)
+    assert re.fullmatch(r'[0-9a-f]{64}', sha256)
+    steps = (
+        'curl -fsSL -o /tmp/jdk.tar.gz',
+        'echo "${JDK_SHA256}  /tmp/jdk.tar.gz" | sha256sum -c -',
+        'tar xzf /tmp/jdk.tar.gz',
+        'java -version 2>&1 | grep -qF "Temurin-${JDK_VERSION} "',
+    )
+    positions = [dockerfile.index(step) for step in steps]
+    assert positions == sorted(positions)
+    user = dockerfile.index('\nUSER factory\n')
+    assert dockerfile.index('\nENV JAVA_HOME=/opt/java/openjdk\n') < user
+    assert dockerfile.index('\nENV PATH="$JAVA_HOME/bin:$PATH"\n') < user
+    assert 'openjdk-' not in dockerfile  # no JDK from apt

@@ -442,6 +442,9 @@ docker run -it --rm --env-file .env.docker --entrypoint bash shibui-runtime   # 
   backend runs it with its pod's ServiceAccount (starter R12)
 - helm, from its release tarball, its version and SHA-256 pinned in the Dockerfile, the same as the workflow's, for a
   job's `make check` in runtime
+- A JDK 25 (Eclipse Temurin), from its release tarball, its version and SHA-256 pinned in the Dockerfile, at
+  `/opt/java/openjdk` with `JAVA_HOME` set, for jobs that build and test the operator; no Gradle: the operator's
+  wrapper downloads it (worker D44)
 - tini, the first process of the long-running containers and the workers (`tini --`, k8s D18)
 - ripgrep, jq, bc, git, curl, sudo, build-essential; gh from GitHub's apt repo (pinned over Ubuntu's), glab from
   GitLab's release `.deb`, its version and SHA-256 pinned in the Dockerfile (Ubuntu's 1.36.0 can't create an MR)
