@@ -365,8 +365,9 @@ and `srt` shows what it does.
   - After the unpack, the build fails with a message unless `java -version` names exactly `Temurin-<JDK_VERSION>` and
     `javac -version` runs, as it checks helm's and glab's versions.
   - It is unpacked to `/opt/java/openjdk`, a path without the version, so an upgrade keeps `JAVA_HOME`. `JAVA_HOME` is
-    that path and `$JAVA_HOME/bin` comes first on `PATH`, both set before `USER factory`, so they hold for the image's
-    user; a job gets both, since D18 removes neither from its environment.
+    that path and `$JAVA_HOME/bin` is put at the front of `PATH`, both set before `USER factory`, so they hold for the
+    image's user; the later `ENV PATH` puts only `/home/factory/.local/bin` before it. A job gets both, since D18
+    removes neither from its environment.
   - No Gradle in the image: the operator's Gradle wrapper downloads its pinned distribution in each job
     ([operator](operator.md) R21).
   - Not from apt: no apt repository and no signing key.

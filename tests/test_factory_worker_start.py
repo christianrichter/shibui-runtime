@@ -412,13 +412,20 @@ def test_the_image_has_a_jdk_25_from_temurins_tarball() -> None:
     assert re.fullmatch(r'25\.[\d.]+\+[\d.]+', version)
     [sha256] = re.findall(r'^ARG JDK_SHA256=(.*)$', dockerfile, re.MULTILINE)
     assert re.fullmatch(r'[0-9a-f]{64}', sha256)
+    # one RUN, with its continuation lines, downloads, checks, unpacks and removes the tarball, then checks the JDK
+    [run] = [run for run in re.findall(r'^RUN (?:.*\\\n)*.*$', dockerfile, re.MULTILINE) if 'jdk.tar.gz' in run]
     steps = (
         'curl -fsSL -o /tmp/jdk.tar.gz',
+        # the URL made from JDK_VERSION alone: `%2B` in the tag, `_` in the file name
+        '"https://github.com/adoptium/temurin25-binaries/releases/download/jdk-${JDK_VERSION%+*}%2B${JDK_VERSION#*+}/'
+        'OpenJDK25U-jdk_x64_linux_hotspot_${JDK_VERSION%+*}_${JDK_VERSION#*+}.tar.gz"',
         'echo "${JDK_SHA256}  /tmp/jdk.tar.gz" | sha256sum -c -',
-        'tar xzf /tmp/jdk.tar.gz',
+        'tar xzf /tmp/jdk.tar.gz -C "$JAVA_HOME" --strip-components=1',
+        'rm /tmp/jdk.tar.gz',
         'java -version 2>&1 | grep -qF "Temurin-${JDK_VERSION} "',
+        'javac -version ||',
     )
-    positions = [dockerfile.index(step) for step in steps]
+    positions = [run.index(step) for step in steps]
     assert positions == sorted(positions)
     user = dockerfile.index('\nUSER factory\n')
     assert dockerfile.index('\nENV JAVA_HOME=/opt/java/openjdk\n') < user
