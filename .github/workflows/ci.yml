@@ -1,8 +1,8 @@
 # runtime's CI (docs/specs/k8s.md D37, R5): a push to master and every pull request run `test` (make check, with
 # Postgres, store I2), `operator` (make operator-check, the operator's Gradle checks, operator R21, R22) and, after
-# both, `build` (the image), and nothing else does. Only a push to master in christianrichter/shibui-runtime pushes the
-# image, publishes the chart and triggers the deploy, in that order; a pull request's run, a fork's included, only
-# checks and builds.
+# both, `build` (the two images, the runtime's and the operator's), and nothing else does. Only a push to master in
+# christianrichter/shibui-runtime pushes the two images, publishes the chart and triggers the deploy, in that order; a
+# pull request's run, a fork's included, only checks and builds.
 name: CI
 
 on:
@@ -20,7 +20,7 @@ defaults:
 # helm's version and SHA-256 are the Dockerfile's HELM_VERSION and HELM_SHA256, and uv's version the one of the
 # Dockerfile's uv image; uv's SHA-256 is its release's, of uv-x86_64-unknown-linux-gnu.tar.gz. The JDK's version and
 # SHA-256, which the job `operator` uses, are the Dockerfile's JDK_VERSION and JDK_SHA256: an upgrade changes both, in
-# both files (worker D44)
+# both files, and operator/Dockerfile's TEMURIN_VERSION, the version with its `+` written `_` (worker D44)
 env:
   HELM_VERSION: 3.22.1
   HELM_SHA256: 896cf63684a42a723d61c980369d6e588330927deb13676ca0d85006dd6da0ea
@@ -88,8 +88,9 @@ jobs:
             { echo "java -version is not Temurin-${JDK_VERSION}: $("$RUNNER_TEMP/jdk/bin/java" -version 2>&1)" >&2; exit 1; }
       - run: make operator-check
 
-  # The image on every run; on master, the push of ghcr.io/christianrichter/shibui-runtime:<commit> and the chart's
-  # publishing, once per Chart.yaml's version (k8s D37)
+  # The two images on every run; on master, the push of ghcr.io/christianrichter/shibui-runtime:<commit>, then of
+  # ghcr.io/christianrichter/shibui-runtime-operator:<commit>, and the chart's publishing, once per Chart.yaml's version
+  # (k8s D37)
   build:
     needs: [test, operator]
     runs-on: ubuntu-24.04
@@ -100,7 +101,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build the image
         run: make build
-      - name: Push the image
+      - name: Build the operator's image
+        run: make operator-build
+      - name: Push the images
         if: github.event_name == 'push' && github.ref == 'refs/heads/master' && github.repository == 'christianrichter/shibui-runtime'
         env:
           GHCR_USER: ${{ github.actor }}
@@ -108,6 +111,7 @@ jobs:
         run: |
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GHCR_USER" --password-stdin
           make upload
+          make operator-upload
       - name: Install helm
         if: github.event_name == 'push' && github.ref == 'refs/heads/master' && github.repository == 'christianrichter/shibui-runtime'
         run: |
