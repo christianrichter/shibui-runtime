@@ -3123,8 +3123,7 @@ def report(reason: str = 'Error', message: str = '', **fields: Any) -> c.JobObse
 async def test_reports_that_change_nothing(
     world: World, caplog: pytest.LogCaptureFixture, case: str, reason: str
 ) -> None:
-    """R44: a name that doesn't parse, a job without a row, an attempt that isn't the job's current one (a later one,
-    or attempt 1's after R29's retry made the job attempt 2), or a job that has ended: no change, logged."""
+    """R44: each report it leaves unchanged, logged."""
     _task_id, job = await world.submit()
     name = {'no parse': str(job.id), 'no row': f'{uuid4()}-a1', 'a later attempt': fj(job, 2)}.get(case, fj(job))
     if case in ('finished', 'failed', 'lost'):
