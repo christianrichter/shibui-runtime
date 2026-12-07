@@ -437,7 +437,8 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
             status.setPhase(FactoryJobPhase.Pending);
             status.setRestarts(restarts + 1);
         }
-        // the end's write and the pause under the launches' lock, so that no start comes between them (R7)
+        // operator R7: the end's status write is inside the launches' lock, with the pause, so that no start lands
+        // between the end's write and the pause
         FactoryJob written = launches.locked(() -> {
             FactoryJob recorded = write(client, factoryJob);
             Instant until = launches.pause();
