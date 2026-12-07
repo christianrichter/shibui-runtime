@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import io
 import json
 import os
@@ -103,6 +104,7 @@ def make_job(**overrides: Any) -> c.ClaudeJob:
 def config(**overrides: Any) -> Config:
     values: dict[str, Any] = {
         'amqp_url': 'amqp://test/',
+        'job_file': None,
         'pool': 'default',
         'bucket': 'factory-test',
         'region': 'eu-central-1',
@@ -517,12 +519,18 @@ async def run(
     workspace_rules: bool = True,
     write_transcript: bool = True,
     cfg: Any = None,
+    job_file: bool = False,
     **scenario: Any,
 ) -> tuple[int, FakeBroker, FakeS3, FakeRunner]:
-    """One worker run on `spec`; the stub claude prints `lines` and does what `scenario` says (STUB)."""
+    """One worker run on `spec`; the stub claude prints `lines` and does what `scenario` says (STUB). With `job_file`,
+    the spec is the worker's job file and the broker holds no message (worker R5, D42); without it, the message."""
     body = spec if isinstance(spec, bytes) else json.dumps(spec).encode()
-    if broker is None:
-        broker = FakeBroker(body)
+    cfg = cfg or config()
+    broker = broker or FakeBroker()
+    if job_file:
+        path = tmp_path / 'job.json'
+        path.write_bytes(body)
+        cfg = dataclasses.replace(cfg, job_file=str(path))
     else:
         broker.bodies.append(body)
     s3 = s3 or FakeS3()
@@ -534,7 +542,7 @@ async def run(
         scenario.setdefault('write_files', {str(project_dir(p, spec['repo']) / f'{own}.jsonl'): '{"type":"user"}\n'})
     env = scenario_env(tmp_path, lines=lines or [], **scenario)
     worker = Worker(
-        cfg or config(),
+        cfg,
         broker,
         Storage(s3, 'factory-test', retry_pause_s=0),
         claude_version='2.1.316',

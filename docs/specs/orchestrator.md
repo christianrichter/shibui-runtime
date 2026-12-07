@@ -734,7 +734,7 @@ Integration runs with Haiku, with `srt` ([clients](clients.md)):
 - **I10** An outage longer than a lease: RabbitMQ stopped for about 6 minutes after the `started` of a job that streams
   for at least 10 minutes ([clients](clients.md) I1's); no job becomes `lost` (R19a); once the broker is back, the
   heartbeats and the `finished` arrive and the task is `done`. I10b: a short job that ends during an outage of about
-  8 minutes; its worker gives up its final message after 5 minutes (worker R21, exit 4); once the broker is back the
+  8 minutes; its worker gives up its final message after 5 minutes (worker R21, exit 5); once the broker is back the
   job gets a fresh lease without any message arriving, is `lost` 5 minutes later, and its task `failed`.
 
 M3's, on the image, with the test playbooks on Haiku ([playbooks](playbooks.md) R13, R14):

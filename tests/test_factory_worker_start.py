@@ -1,5 +1,6 @@
-"""Worker A7: the configuration check exits with 3 before a message is taken (R1, R2); R3's environment. A13 and R23:
-the image's files, no plugin (D26, D27), the locked dependencies (D28), Ruby 3.4 (D39), the JDK 25 (D44)."""
+"""Worker A7: the configuration check exits with 3 before a message is taken (R1, R2); R3's environment. A23: the job
+file's variable, and a job file that can't be read (R5, D42). A13 and R23: the image's files, no plugin (D26, D27),
+the locked dependencies (D28), Ruby 3.4 (D39), the JDK 25 (D44)."""
 
 from __future__ import annotations
 
@@ -174,6 +175,39 @@ async def test_all_checks_pass_then_one_message_is_taken(tmp_path: Path) -> None
     assert start.broker.closed
     assert ['git', 'config', '--global', '--replace-all', 'user.name', 'Claude'] in start.runner.commands()
     assert ['git', 'config', '--global', '--replace-all', 'user.email', 'claude@localhost'] in start.runner.commands()
+
+
+async def test_an_empty_job_file_variable_takes_a_message(tmp_path: Path) -> None:
+    """Worker A23: D42, an empty FACTORY_JOB_FILE counting as unset."""
+    start = Start(tmp_path)
+    assert await start({**ENV, 'FACTORY_JOB_FILE': ''}) == EXIT_FINISHED  # the queue is empty
+    assert start.broker.log == ['get']
+
+
+@pytest.mark.parametrize('where', ['missing', 'directory'])
+async def test_a_job_file_that_cannot_be_read_exits_3(
+    tmp_path: Path, where: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Worker A23: R2, R5; a directory can't be read even by root."""
+    path = tmp_path / 'job.json'
+    if where == 'directory':
+        path.mkdir()
+    start = Start(tmp_path)
+    assert await start({**ENV, 'FACTORY_JOB_FILE': str(path)}) == EXIT_CONFIG
+    assert start.broker_connected  # after R2's other checks
+    assert start.broker.log == []
+    assert start.broker.results == []
+    assert start.broker.closed
+    assert 'configuration check failed: the job file' in caplog.text
+
+
+def test_the_job_file() -> None:
+    """Worker A23: R1, D42: FACTORY_JOB_FILE, unset or empty counting as unset."""
+    assert Config.from_env(ENV).job_file is None
+    assert Config.from_env({**ENV, 'FACTORY_JOB_FILE': ''}).job_file is None
+    assert Config.from_env({**ENV, 'FACTORY_JOB_FILE': '/opt/factory/job/job.json'}).job_file == (
+        '/opt/factory/job/job.json'
+    )
 
 
 def test_the_redactor_is_built_once_from_the_three_tokens() -> None:

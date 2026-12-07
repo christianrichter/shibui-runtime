@@ -1,6 +1,6 @@
-"""The worker's side of RabbitMQ: one job message (worker R5), result messages with confirms (R7, R21), heartbeats
-from a background task (R8), the events, redacted and cut (R16, D34; contracts R6, R7, R16, R18) and its task's status
-events, for a cancel (R30)."""
+"""The worker's side of RabbitMQ: one job message without a job file (worker D42), result messages with confirms (R7,
+R21), heartbeats from a background task (R8), the events, redacted and cut (R16, D34; contracts R6, R7, R16, R18) and
+its task's status events, for a cancel (R30)."""
 
 from __future__ import annotations
 
@@ -47,7 +47,8 @@ class Delivery(Protocol):
 
 class Broker(Protocol):
     async def get_job(self) -> Delivery | None:
-        """One message from the pool's jobs queue, unacknowledged; None when the queue is empty."""
+        """One message from the pool's jobs queue, unacknowledged; None when the queue is empty. Only without a job
+        file (D42)."""
         ...
 
     async def publish_result(self, message: BaseModel, *, timeout_s: float, retry: bool) -> None:
@@ -87,9 +88,10 @@ class _AmqpDelivery:
 
 
 class AmqpBroker:
-    """aio-pika with a robust connection: it reconnects by itself, and a publish meanwhile fails and is retried."""
+    """aio-pika with a robust connection: it reconnects by itself, and a publish meanwhile fails and is retried. `pool`
+    is None for a worker with a job file, which takes no message (D42)."""
 
-    def __init__(self, connection: aio_pika.abc.AbstractRobustConnection, pool: str) -> None:
+    def __init__(self, connection: aio_pika.abc.AbstractRobustConnection, pool: str | None) -> None:
         self.connection = connection
         self.pool = pool
         # kept here, as the orchestrator keeps its channels: a robust connection holds them weakly (orchestrator R19a)
@@ -101,7 +103,7 @@ class AmqpBroker:
         self._status_queue: aio_pika.abc.AbstractQueue | None = None  # R30
 
     @classmethod
-    async def connect(cls, url: str, pool: str) -> AmqpBroker:
+    async def connect(cls, url: str, pool: str | None) -> AmqpBroker:
         connection = await aio_pika.connect_robust(url, timeout=30)
         broker = cls(connection, pool)
         try:

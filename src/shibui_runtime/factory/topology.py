@@ -36,11 +36,12 @@ async def declare_events_exchange(channel: aio_pika.abc.AbstractChannel) -> aio_
 
 
 async def find_worker_topology(
-    channel: aio_pika.abc.AbstractChannel, pool: str
-) -> tuple[aio_pika.abc.AbstractQueue, aio_pika.abc.AbstractExchange]:
+    channel: aio_pika.abc.AbstractChannel, pool: str | None
+) -> tuple[aio_pika.abc.AbstractQueue | None, aio_pika.abc.AbstractExchange]:
     """A worker's jobs queue and the results exchange, looked up and never declared: declaring takes `configure`, which
-    also allows deleting (contracts R3, R5a). A missing one raises."""
-    queue = await channel.get_queue(jobs_queue(pool), ensure=True)
+    also allows deleting (contracts R3, R5a). A missing one raises. Without a pool, a worker with a job file, no jobs
+    queue is looked up (worker R2, D42)."""
+    queue = await channel.get_queue(jobs_queue(pool), ensure=True) if pool is not None else None
     return queue, await channel.get_exchange(RESULTS_EXCHANGE, ensure=True)
 
 
