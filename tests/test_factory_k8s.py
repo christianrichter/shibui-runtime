@@ -660,10 +660,12 @@ def test_ci_pushes_and_deploys_only_master() -> None:
         f'"{TEMURIN_RELEASES}jdk-${{JDK_VERSION%+*}}%2B${{JDK_VERSION#*+}}/'
         'OpenJDK25U-jdk_x64_linux_hotspot_${JDK_VERSION%+*}_${JDK_VERSION#*+}.tar.gz"',
         'echo "${JDK_SHA256}  $RUNNER_TEMP/jdk.tar.gz" | sha256sum -c -',
+        'mkdir -p "$RUNNER_TEMP/jdk"',
         'tar xzf "$RUNNER_TEMP/jdk.tar.gz" -C "$RUNNER_TEMP/jdk" --strip-components=1',
         'echo "JAVA_HOME=$RUNNER_TEMP/jdk" >> "$GITHUB_ENV"',
         'echo "$RUNNER_TEMP/jdk/bin" >> "$GITHUB_PATH"',
         '"$RUNNER_TEMP/jdk/bin/java" -version 2>&1 | grep -qF "Temurin-${JDK_VERSION} " ||',
+        '>&2; exit 1; }',  # the step fails unless java -version names that Temurin
     )
     positions = [install_jdk['run'].index(step) for step in jdk_steps]
     assert positions == sorted(positions)
@@ -1226,6 +1228,15 @@ def test_the_operators_build_is_pinned() -> None:
     modules = {entry['module'] for entry in catalog['libraries'].values()}
     assert 'io.javaoperatorsdk:operator-framework' in modules
     assert [module for module in modules if module.startswith('io.fabric8:')]
+
+
+def test_the_operators_check_runs_its_gates() -> None:
+    """operator A4: `./gradlew check` runs R22's check of the committed definition, and D19's lint fails the build on
+    a warning of the operator's own code."""
+    script = (OPERATOR / 'build.gradle.kts').read_text().splitlines()
+    assert 'tasks.check { dependsOn(checkCrd) }' in script
+    for task in ('compileJava', 'compileTestJava'):
+        assert f'tasks.{task} {{ options.compilerArgs.addAll(listOf("-Xlint:all", "-Werror")) }}' in script, task
 
 
 def test_the_factoryjob_definition(rendered: list[dict[str, Any]]) -> None:

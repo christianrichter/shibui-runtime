@@ -357,6 +357,19 @@ kubectl -n factory rollout restart statefulset/rabbitmq statefulset/postgres dep
 
 A new `FACTORY_API_TOKEN` needs only the last two; `srt` and the TUI read it from `docker/.env`.
 
+## The definition of `FactoryJob`
+
+The chart's `crds/` holds the definition of the operator's resource, `FactoryJob`
+(`charts/factory/crds/factoryjobs.shibui-runtime.crichter.io-v1.yml`, generated from the operator's classes,
+[specs/operator.md](specs/operator.md) R22). Helm installs it with a release's first install and never upgrades it
+(operator D15, [specs/k8s.md](specs/k8s.md) D40). So a new or changed definition, and the first one for a release
+installed before M7, is applied by hand from a checkout of the commit to deploy, before the deploy that needs it. The
+definition is a cluster-wide object, so this needs rights on the whole cluster, not only on the release's namespace:
+
+```bash
+kubectl apply -f charts/factory/crds/
+```
+
 ## Build
 
 ```bash

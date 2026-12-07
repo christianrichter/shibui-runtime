@@ -83,9 +83,11 @@ val syncCall = sourceSets.create("syncCall") {
 
 configurations[syncCall.implementationConfigurationName].extendsFrom(configurations.implementation.get())
 
+// main compiles against them, and its output holds their classes, so its tests, the CRD generator and anything built
+// from main's output have them
 sourceSets.main {
     compileClasspath += syncCall.output
-    runtimeClasspath += syncCall.output
+    output.dir(mapOf("builtBy" to tasks.named(syncCall.compileJavaTaskName)), syncCall.java.destinationDirectory)
 }
 
 // Java 25 (operator D16, R21), from the JDK of JAVA_HOME/PATH; javac forks for Error Prone, with a heap that keeps the
