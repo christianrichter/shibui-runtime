@@ -13,6 +13,7 @@ buildscript {
 plugins {
     java
     jacoco
+    application
     alias(libs.plugins.spotless)
     alias(libs.plugins.errorprone)
 }
@@ -24,6 +25,12 @@ repositories {
 // every configuration, locked in gradle.lockfile
 dependencyLocking {
     lockAllConfigurations()
+}
+
+// the runnable distribution (operator R21): `installDist` writes build/install/operator/lib/, the operator's jar and its
+// libraries, which operator/Dockerfile copies into the image and starts with `java -cp`, not with the plugin's script
+application {
+    mainClass = "io.crichter.shibuiruntime.operator.Main"
 }
 
 // fabric8's CRD generator (operator D16, R22), run from its CLI on the operator's own classpath, so the definition is

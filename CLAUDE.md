@@ -100,6 +100,8 @@ make operator-format        # the operator's Java formatted (Spotless, palantir-
 make operator-crd           # charts/factory/crds/ from the operator's classes (make operator-check fails when stale)
 uv run srt conf check --values examples/values.yaml examples/  # a workspace checked as the factory reads it (R2)
 make build                  # the factory's image: shibui-runtime + christianrichter/shibui-runtime:<commit> (Docker)
+make operator-build         # the operator's image (operator/Dockerfile), tagged as make build tags its own (Docker)
+make operator-upload        # pushes it to ghcr.io/christianrichter/shibui-runtime-operator:<commit> (CI's login)
 make docs                   # the docs site into site/ (zensical.toml; the docs group, not in make init; docs.yml)
 make docs-serve             # the docs site's preview on localhost:8000
 ```

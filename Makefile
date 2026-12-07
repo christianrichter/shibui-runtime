@@ -62,6 +62,23 @@ operator-format:
 operator-crd:
 	cd operator && ./gradlew writeCrd
 
+# the operator's image (operator/Dockerfile, operator R21), from the repository's root as `build` builds the runtime
+# image: shibui-runtime-operator is the local name, the other tag what `operator-upload` pushes
+.PHONY: operator-build
+operator-build:
+	docker build \
+	$(if $(network),--network=$(network)) \
+	-f operator/Dockerfile \
+	-t shibui-runtime-operator \
+	-t $(scope)/shibui-runtime-operator:$(COMMIT_HASH) .
+
+# pushes it as <registry>/<scope>/shibui-runtime-operator:<COMMIT_HASH>, beside the runtime image (k8s R5, D37); the
+# registry's login is the caller's (CI's)
+.PHONY: operator-upload
+operator-upload:
+	docker tag $(scope)/shibui-runtime-operator:$(COMMIT_HASH) $(registry)/$(scope)/shibui-runtime-operator:$(COMMIT_HASH)
+	docker push $(registry)/$(scope)/shibui-runtime-operator:$(COMMIT_HASH)
+
 # the docs site (zensical.toml) into site/, and its preview on localhost:8000; the docs group isn't in `make init`, and
 # the docs workflow (.github/workflows/docs.yml, docs/specs/k8s.md D38) builds the site on master
 .PHONY: docs
