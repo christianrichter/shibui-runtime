@@ -412,8 +412,8 @@ M7's decisions:
   shibui_runtime.factory.orchestrator`, `DATABASE_URL` and `AMQP_URL`, and from M7 the port 8020 (R43) behind the
   Service `orchestrator`; its pod runs as the ServiceAccount `factory-orchestrator` and mounts its token
   ([k8s](k8s.md) D8, R2); `FACTORY_OPERATOR_TOKEN` from `factory-env` ([k8s](k8s.md) R10), `RABBITMQ_MANAGEMENT_URL`
-  and `FACTORY_WORKER_AMQP_URL` as the starter had them (R45). With
-  D19, which changes [api](api.md) D9 for the orchestrator: `tini --` first ([k8s](k8s.md) D18); the Secret
+  as the API has it ([api](api.md) R21) and `FACTORY_WORKER_AMQP_URL` as the workers' `AMQP_URL` ([k8s](k8s.md) R4)
+  (R45). With D19, which changes [api](api.md) D9 for the orchestrator: `tini --` first ([k8s](k8s.md) D18); the Secret
   `factory-env-docker-file`, which holds the whole `.env.docker` ([k8s](k8s.md) R9), mounted read-only at
   `/opt/factory/env/.env.docker`, which `FACTORY_ENV_FILE` names; the orchestrator reads only `CLAUDE_CODE_OAUTH_TOKEN`
   and `ANTHROPIC_API_KEY` from it (R40), and none of `.env.docker`'s other variables is in its environment;

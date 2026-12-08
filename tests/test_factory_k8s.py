@@ -462,8 +462,8 @@ def test_the_variables_a_requirement_names(rendered: list[dict[str, Any]]) -> No
         'FACTORY_ENV_FILE',
         'FACTORY_LINEAR_KEYS',
     }
-    # orchestrator R45: the management API on RabbitMQ's management port (R3) as admin, the workers' login theirs
-    assert env['orchestrator']['RABBITMQ_MANAGEMENT_URL'] == 'http://admin:$(FACTORY_RABBITMQ_PASSWORD)@rabbitmq:15672'
+    # orchestrator R23, R45: the management API's URL as the API has it, and the workers' login as theirs
+    assert env['orchestrator']['RABBITMQ_MANAGEMENT_URL'] == env['api']['RABBITMQ_MANAGEMENT_URL']
     assert env['orchestrator']['FACTORY_WORKER_AMQP_URL'] == env[WORKER]['AMQP_URL']
     assert 'AMQP_URL' not in env['linear']
     assert not any('amqp' in value for value in env['linear'].values())  # it never connects to the broker

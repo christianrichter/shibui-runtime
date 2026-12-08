@@ -382,7 +382,7 @@ def test_the_worker_account_can_do_its_job() -> None:
     assert re.search(c.WORKER_READ, status_queue)
     for name in (c.RESULTS_EXCHANGE, c.EVENTS_EXCHANGE):
         assert not re.search(c.WORKER_CONFIGURE, name), name
-    assert not re.search(c.WORKER_READ, 'factory.other.default')  # D16: no read but the events and its own queues
+    assert c.WORKER_READ == r'^(factory\.events|factory\.worker\..*)$'  # R5a, D16: the events and its own queues
     assert re.search(c.WORKER_WRITE, c.RESULTS_EXCHANGE)
     assert not re.search(c.WORKER_READ, c.RESULTS_EXCHANGE)
     assert re.search(c.WORKER_WRITE, c.EVENTS_EXCHANGE)

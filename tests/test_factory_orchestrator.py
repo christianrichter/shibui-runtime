@@ -43,7 +43,6 @@ from shibui_runtime.factory.orchestrator.core import job_name
 from shibui_runtime.factory.orchestrator.core import parse_job_name
 from shibui_runtime.factory.orchestrator.k8s import K8sFactoryJobs
 from shibui_runtime.factory.orchestrator.k8s import factory_job
-from shibui_runtime.factory.orchestrator.main import REQUIRED
 from shibui_runtime.factory.orchestrator.main import AmqpPublisher
 from shibui_runtime.factory.orchestrator.main import Config
 from shibui_runtime.factory.orchestrator.main import consume
@@ -3576,7 +3575,17 @@ def test_the_operators_variables() -> None:
 
 
 @pytest.mark.parametrize('value', [None, ''], ids=['missing', 'empty'])
-@pytest.mark.parametrize('name', REQUIRED)
+@pytest.mark.parametrize(
+    'name',
+    [
+        'DATABASE_URL',
+        'AMQP_URL',
+        'FACTORY_ENV_FILE',
+        'FACTORY_OPERATOR_TOKEN',
+        'RABBITMQ_MANAGEMENT_URL',
+        'FACTORY_WORKER_AMQP_URL',
+    ],
+)
 def test_each_required_variable_stops_the_start(name: str, value: str | None) -> None:
     """R1: each required variable, the operator's three among them, missing or empty stops the start, named."""
     env = {k: v for k, v in OPERATOR_ENV.items() if k != name} | ({} if value is None else {name: value})
