@@ -305,9 +305,12 @@ M2's first migration creates them. Each holds at least:
   records a job (`insert_job` writes every column of `JobRow`) or reads or writes a lease: a `task_created`, a
   `started` or a heartbeat is dead-lettered (an undefined column is no database failure,
   [orchestrator](orchestrator.md) D9), so a task created in that window stays `running` without a job and is
-  cancelled by hand; a reply or an approval is taken, but the decision it makes due fails, whatever its action, since
-  [orchestrator](orchestrator.md) R30's transaction extends the leases first, and so does R30's error path, so the
-  decision stays due and the cleanup's orchestrator takes it at its start ([orchestrator](orchestrator.md) R1, R38).
+  cancelled by hand; a reply or an approval is taken, unless the sweep is off ([orchestrator](orchestrator.md) R19a:
+  its unit gives the fresh leases first, and is dead-lettered); every decision due in that window, a reply's, an
+  approval's, a final message's or a report's, or one due already, fails whatever its action, its router call's
+  cost unrecorded, since [orchestrator](orchestrator.md) R30's transaction extends the leases first, and so does
+  [orchestrator](orchestrator.md) R30's error path, so the decision stays due and the cleanup's orchestrator takes
+  it at its start ([orchestrator](orchestrator.md) R1, R38).
   An `api` pod of the old image reads jobs with `SELECT *` and is unaffected. The cleanup is merged while no job runs
   ([contracts](contracts.md) D20).
 

@@ -380,14 +380,14 @@ starts it and delivers the job (D42), and `srt` shows what it does.
   - No Gradle in the image: the operator's Gradle wrapper downloads its pinned distribution in each job
     ([operator](operator.md) R21).
   - Not from apt: no apt repository and no signing key.
-- **D45** (M8) The worker writes its outcome, a `JobOutcome` ([contracts](contracts.md) D18, D19), as its
-  container's termination message, after its uploads, and the structured result stays only in its `result.json` in
-  S3 (R36; Christian, Dec 8 2026). Why: the operator reads it from the pod's status, which no other job can write,
-  and a message keeps 4,096 bytes, less than a result needs (`result.json` had a median of 18 KB and a maximum of
-  84 KB in a deployment's bucket, Dec 6 2026). A job runs as the worker's user and can write the file too; the
-  worker's write at its end replaces what the file holds, so only a worker that dies before it leaves a job's own
-  text there. Accepted: such a text, when it validates, is the job's own outcome, made up by the job, while the
-  workers' broker account can send a result for any job whose IDs it knows ([contracts](contracts.md) R5a).
+- **D45** (M8) The worker writes its outcome, a `JobOutcome` ([contracts](contracts.md) D18, D19), as its container's
+  termination message, after its uploads, and the structured result stays only in its `result.json` in S3 (R36;
+  Christian, Dec 8 2026). Why: the operator reads it from the pod's status, which no other job can write, and a message
+  keeps 4,096 bytes, less than a result needs (`result.json` had a median of 18 KB and a maximum of 84 KB in a
+  deployment's bucket, Dec 6 2026). A job runs as the worker's user and can write the file too; the worker's write at
+  its end replaces what the file holds, so only a worker that dies before it leaves a job's own text there. Accepted:
+  such a text, when it is an outcome ([contracts](contracts.md) D19), is the job's own outcome, made up by the job,
+  while the workers' broker account can send a result for any job whose IDs it knows ([contracts](contracts.md) R5a).
 - **D46** (M8) Two files, which the probes of the chart's worker template check ([k8s](k8s.md) R4, D41): the alive
   file, which the worker touches from its start every `heartbeat_s` from a task of its event loop, so that a
   worker whose loop is blocked stops touching it and the liveness probe ends it (R37); and the ready file, written

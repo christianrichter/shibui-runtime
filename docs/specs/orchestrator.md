@@ -260,7 +260,8 @@ M7's decisions:
   router decides. Why: a job's end has one source; from the cleanup a job at its deadline or ended by its liveness
   probe is lost at once instead of after its lease (5 × `heartbeat_s`, D5: 5 minutes by default), and a normal end
   logs no WARNING.
-- **D43** (M8) The orchestrator reads S3, a job's `result.json` only (R46), with the bucket and the credentials the API
+- **D43** (M8) The orchestrator reads S3: a job's `result.json` (R46), and its bucket with a `HeadBucket` at start
+  (R1), with the bucket and the credentials the API
   gets, the workers' identity ([k8s](k8s.md) R10; [api](api.md) D21): its keys from `factory-env-docker`, or on EKS the
   role through its own ServiceAccount, which carries the same annotations ([k8s](k8s.md) D35, R2), and `AWS_REGION` from
   the chart's `awsRegion`; none of its own (Christian, Dec 8 2026). Why: each deployment has one identity for its bucket
@@ -285,10 +286,13 @@ M7's decisions:
   non-zero; after the `FactoryJob`s, once the consumers run, the decisions due (R38, D29). Between the consumers and the
   decisions due it writes its ready file (R42). From M8 also `FACTORY_S3_BUCKET`, required, `AWS_REGION` and the AWS
   credentials as boto3's default chain finds them, with `FACTORY_AWS_ROLE_ARN`, the role to assume with them, optional,
-  as the worker reads them ([worker](worker.md) R1, D41; D43); and from M8, before its consumers, it checks that the
-  bucket answers (a `HeadBucket`, as [worker](worker.md) R2 does) and exits non-zero when it doesn't, so that a
-  deploy whose orchestrator can't reach S3 fails at its rollout wait ([k8s](k8s.md) R11), not when the cleanup makes
-  every report read S3 (R46).
+  as the worker reads them ([worker](worker.md) R1, D41; D43); and from M8, after the playbooks and the credentials and
+  before the migrations, it checks its bucket with a `HeadBucket`, with connect and read timeouts of 10 seconds and
+  one attempt, as R46 reads: a refusal (an access denied, a bucket that doesn't exist, missing or partial
+  credentials, a role that can't be assumed) exits non-zero, so that a deploy whose orchestrator has a wrong S3
+  credential fails at its rollout wait ([k8s](k8s.md) R11), not when the cleanup makes every `finished` job's end
+  report read S3 (R46); no answer within the timeouts, or a 5xx, is logged as an error and the start goes on, so
+  that an S3 outage doesn't keep the orchestrator down.
 - **R2** One change at a time (D1). Handling a command, a result message, a sync call (R43) or a sweep is one unit: its
   transaction, then the `FactoryJob`s it creates (R20), then its events, then the message's acknowledgement or the
   call's answer. The next unit starts after it.
@@ -635,13 +639,13 @@ M7's decisions:
 
 ### Readiness
 
-- **R42** Once its start has succeeded (R1: the playbooks, the credentials, the migrations, the declarations, the
-  workers' account, until M8's cleanup the fresh leases, the `FactoryJob`s not yet created, the consumers and the sync
-  call's server), and before the decisions due (R38), the orchestrator writes `/tmp/ready`, an empty file, which k8s's
-  readiness probe looks for ([k8s](k8s.md) D29). A start that fails writes none. Not after the decisions due: they catch
-  their own errors and can take minutes in router calls, which would eat into a deploy's rollout wait ([k8s](k8s.md)
-  R11). The orchestrator never removes the file or writes it again, so a crash later on isn't caught (Christian, Nov 15
-  2026).
+- **R42** Once its start has succeeded (R1: the playbooks, the credentials, from M8 the bucket check, the migrations,
+  the declarations, the workers' account, until M8's cleanup the fresh leases, the `FactoryJob`s not yet created, the
+  consumers and the sync call's server), and before the decisions due (R38), the orchestrator writes `/tmp/ready`, an
+  empty file, which k8s's readiness probe looks for ([k8s](k8s.md) D29). A start that fails writes none. Not after the
+  decisions due: they catch their own errors and can take minutes in router calls, which would eat into a deploy's
+  rollout wait ([k8s](k8s.md) R11). The orchestrator never removes the file or writes it again, so a crash later on
+  isn't caught (Christian, Nov 15 2026).
 
 ### M7: the sync call and the workers' account
 
@@ -668,11 +672,11 @@ M7's decisions:
     unit also publishes the task's `TaskStatus` (`cancelled`) once more, with the next `seq` and nothing else
     changed, so that the job's worker, subscribed by then ([worker](worker.md) R38), stops the job (D17). Of any
     other job: no change;
-  - an end with an `outcome` ([contracts](contracts.md) D19), of a job that hasn't ended or is `lost`: R46's check,
-    then R15 for a `finished` outcome and R16 for a `failed` one, with the outcome's fields and its Claude Code
-    version; a `queued` job ends as a `running` one does. An outcome without a field its state's message requires
-    (`reason` and `detail` for a `failed`; `session_id`, `num_turns` and `duration_s` for a `finished`), which the
-    operator doesn't send either ([contracts](contracts.md) D19), counts as no outcome (the last case);
+  - an end with an `outcome` ([contracts](contracts.md) D19), of a job that hasn't ended or is `lost`: R46's check, then
+    R15 for a `finished` outcome and R16 for a `failed` one, with the outcome's fields and its Claude Code version; a
+    `queued` job ends as a `running` one does. A report whose outcome isn't one by [contracts](contracts.md) D19 (a
+    field its state's message requires is missing), which the operator doesn't send either, counts as one without an
+    outcome (the last case);
   - the `reason` `InvalidJobFile` ([operator](operator.md) R14; the reasons are the contracts' closed set,
     [contracts](contracts.md) R19): the job becomes `failed`, with its end, the `failure_reason` `invalid_spec` and
     as `failure_detail` the report's `message`, and a `JobStatus` (`failed`); then a decision due on R16's

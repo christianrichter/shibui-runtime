@@ -196,11 +196,12 @@ bucket in one of three ways:
   Dec 3 2026. The trust policies follow AWS's EKS user guide as read on Dec 3 2026.
 
 Leave a key's line out of `.env.docker` rather than set it empty: boto3 (botocore 1.43.123) takes an empty
-`AWS_ACCESS_KEY_ID` as unset, but a key beside an empty `AWS_SECRET_ACCESS_KEY` stops the start of the worker (exit 3)
-and of the API (`PartialCredentialsError`). A wrong or missing credential, or a role that can't be assumed, fails the
-worker's bucket check (worker R2: it exits with 3 and takes no job), and the API's first put or read, answered 503
-([specs/inputs.md](specs/inputs.md) R2), and from M8 the orchestrator's start (it checks the bucket and exits) and its
-read of a `result.json`, answered 503 to the operator ([specs/orchestrator.md](specs/orchestrator.md) R1, R46).
+`AWS_ACCESS_KEY_ID` as unset, but a key beside an empty `AWS_SECRET_ACCESS_KEY` stops the start of the worker (exit 3),
+of the API (`PartialCredentialsError`) and, from M8, of the orchestrator ([specs/orchestrator.md](specs/orchestrator.md)
+R1). A wrong or missing credential, or a role that can't be assumed, fails the worker's bucket check (worker R2: it
+exits with 3 and takes no job), and the API's first put or read, answered 503 ([specs/inputs.md](specs/inputs.md) R2),
+and from M8 the orchestrator's start (it checks the bucket, and exits on a refusal) and its read of a `result.json`,
+answered 503 to the operator ([specs/orchestrator.md](specs/orchestrator.md) R1, R46).
 
 ## The Linear adapter's setup
 
