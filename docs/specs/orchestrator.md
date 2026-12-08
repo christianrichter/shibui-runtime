@@ -285,7 +285,10 @@ M7's decisions:
   non-zero; after the `FactoryJob`s, once the consumers run, the decisions due (R38, D29). Between the consumers and the
   decisions due it writes its ready file (R42). From M8 also `FACTORY_S3_BUCKET`, required, `AWS_REGION` and the AWS
   credentials as boto3's default chain finds them, with `FACTORY_AWS_ROLE_ARN`, the role to assume with them, optional,
-  as the worker reads them ([worker](worker.md) R1, D41; D43).
+  as the worker reads them ([worker](worker.md) R1, D41; D43); and from M8, before its consumers, it checks that the
+  bucket answers (a `HeadBucket`, as [worker](worker.md) R2 does) and exits non-zero when it doesn't, so that a
+  deploy whose orchestrator can't reach S3 fails at its rollout wait ([k8s](k8s.md) R11), not when the cleanup makes
+  every report read S3 (R46).
 - **R2** One change at a time (D1). Handling a command, a result message, a sync call (R43) or a sweep is one unit: its
   transaction, then the `FactoryJob`s it creates (R20), then its events, then the message's acknowledgement or the
   call's answer. The next unit starts after it.
@@ -652,7 +655,8 @@ M7's decisions:
   holds the token.
 - **R44** What a report changes (D42), by the `FactoryJob`'s name, `<job id>-a<attempt>`; from M8's cleanup
   ([contracts](contracts.md) D20), every report that changes its job also records the report's `pod` and `started_at`
-  as the job's worker and start when the job has none (until then `started` records both, R12, and a start recorded
+  as the job's worker and start when the job has none, before anything else the report changes, so before R29's
+  retry (until then `started` records both, R12, and a start recorded
   from a report would make the attempt's first `started` look like a second one, R13):
   - a name that doesn't parse, a job without a row, or an attempt that isn't the job's current one: no change,
     logged, and `recorded`, so the operator stops asking;
@@ -667,8 +671,8 @@ M7's decisions:
   - an end with an `outcome` ([contracts](contracts.md) D19), of a job that hasn't ended or is `lost`: R46's check,
     then R15 for a `finished` outcome and R16 for a `failed` one, with the outcome's fields and its Claude Code
     version; a `queued` job ends as a `running` one does. An outcome without a field its state's message requires
-    (`reason` and `detail` for a `failed`; `session_id`, `num_turns` and `duration_s` for a `finished`) counts as no
-    outcome (the last case);
+    (`reason` and `detail` for a `failed`; `session_id`, `num_turns` and `duration_s` for a `finished`), which the
+    operator doesn't send either ([contracts](contracts.md) D19), counts as no outcome (the last case);
   - the `reason` `InvalidJobFile` ([operator](operator.md) R14; the reasons are the contracts' closed set,
     [contracts](contracts.md) R19): the job becomes `failed`, with its end, the `failure_reason` `invalid_spec` and
     as `failure_detail` the report's `message`, and a `JobStatus` (`failed`); then a decision due on R16's
@@ -769,8 +773,8 @@ M7's, with a fake of the Kubernetes client (D39) and of the management API:
   `charts/factory/crds/` ([operator](operator.md) R22), and has no field that the definition neither declares nor
   keeps under `x-kubernetes-preserve-unknown-fields` (`spec.job`'s, [operator](operator.md) D5), the object's
   `apiVersion`, `kind` and `metadata` aside (a JSON Schema check alone allows such fields), offline.
-- **A20** (M8) `tests/test_factory_orchestrator.py`: R1's S3 settings, R44's start report, outcomes, `Deleted` and
-  ends without an outcome, R46 and D43, with S3 faked, offline.
+- **A20** (M8) `tests/test_factory_orchestrator.py`: R1's S3 settings and bucket check, R44's start report, outcomes,
+  `Deleted` and ends without an outcome, R46 and D43, with S3 faked, offline.
 
 Integration runs with Haiku, with `srt` ([clients](clients.md)):
 

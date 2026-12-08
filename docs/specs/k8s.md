@@ -536,22 +536,22 @@ Christian's, Dec 7 2026, with M7's spec:
 
 ### Deploying
 
-- **R11** A deploy runs `helm upgrade --install` of the chart (D35) with the deployment's values,
-  and its `--wait`, the rollout wait, fails the deploy when the workloads don't become ready. As helm v3.22.1's
-  `pkg/kube/client.go` does it (`update`, `createPatch`): an object a commit drops from the chart is deleted by the next
-  `helm upgrade`, unless it carries `helm.sh/resource-policy: keep`; a field the chart sets that was changed by hand
-  (`kubectl set env`, `kubectl edit`) goes back to the chart's value at the next deploy, while a field the chart doesn't
-  set, such as an environment variable added by hand, stays until it is removed by hand (`kubectl set env … NAME-`). A
-  commit whose image is missing from the registry is built and pushed again by re-running its master run of the
-  workflow (D37). A deploy whose new API never becomes ready leaves the old one serving and fails at the rollout wait
-  (D28); the fix is deployed as usual, and nothing is deleted by hand. k8s replaces a singleton crashing at its start by
-  itself once a deploy mends its template (O8, D23): nothing is deleted by hand. A singleton that runs but is still
-  unready when the rollout wait fails, which `linear` and `orchestrator` can, having a readiness probe (D24, D29),
-  wasn't tried: its pod is deleted by hand (`kubectl delete pod linear-0` or `orchestrator-0`), so that it starts again
-  on the current template. A deploy that brings a new or changed definition of `FactoryJob` needs it applied by hand
-  first, and the deploy that brings the operator needs `factory-env`'s `FACTORY_OPERATOR_TOKEN` first (D40). M8's
-  cleanup is merged only when no `FactoryJob` is `Pending`, `Starting` or `Running` and no job in the record is
-  `queued` or `running` ([contracts](contracts.md) D20, which accepts the window up to the end of its deploy).
+- **R11** A deploy runs `helm upgrade --install` of the chart (D35) with the deployment's values, and its `--wait`, the
+  rollout wait, fails the deploy when the workloads don't become ready. As helm v3.22.1's `pkg/kube/client.go` does it
+  (`update`, `createPatch`): an object a commit drops from the chart is deleted by the next `helm upgrade`, unless it
+  carries `helm.sh/resource-policy: keep`; a field the chart sets that was changed by hand (`kubectl set env`,
+  `kubectl edit`) goes back to the chart's value at the next deploy, while a field the chart doesn't set, such as an
+  environment variable added by hand, stays until it is removed by hand (`kubectl set env … NAME-`). A commit whose
+  image is missing from the registry is built and pushed again by re-running its master run of the workflow (D37). A
+  deploy whose new API never becomes ready leaves the old one serving and fails at the rollout wait (D28); the fix is
+  deployed as usual, and nothing is deleted by hand. k8s replaces a singleton crashing at its start by itself once a
+  deploy mends its template (O8, D23): nothing is deleted by hand. A singleton that runs but is still unready when the
+  rollout wait fails, which `linear` and `orchestrator` can, having a readiness probe (D24, D29), wasn't tried: its pod
+  is deleted by hand (`kubectl delete pod linear-0` or `orchestrator-0`), so that it starts again on the current
+  template. A deploy that brings a new or changed definition of `FactoryJob` needs it applied by hand first, and the
+  deploy that brings the operator needs `factory-env`'s `FACTORY_OPERATOR_TOKEN` first (D40). M8's cleanup is merged
+  only when no `FactoryJob` is `Pending`, `Starting` or `Running` and no job in the record is `running` or `queued` with
+  a lease ([contracts](contracts.md) D20, which accepts the window up to the end of its deploy).
 - **R12** A deploy while jobs run is safe, but M8's cleanup's (R11): a worker's Job doesn't depend on the operator's
   pod, and a restarted operator reconciles the `FactoryJob`s as it finds them ([operator](operator.md) D2). Running
   workers keep their image to the end; the next ones take the new image ([operator](operator.md) D12). Until M8's

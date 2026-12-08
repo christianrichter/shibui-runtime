@@ -149,8 +149,9 @@ the facts D5, D11, D15, D16, D21 to D23 and R5's `message` and start rest on.
   found"; an error of the mirror fails the build, as Maven Central's 429 did, and Gradle doesn't fall through to the
   next repository (checked Dec 7 2026), accepted.
 - **D21** (M8) The operator reads the worker container's terminated `message` as a `JobOutcome`
-  ([contracts](contracts.md) D19), and puts one that validates into the status and the report; anything else, the
-  end of a log or a cut message, is no outcome, and stays the `message`. It validates with the classes generated
+  ([contracts](contracts.md) D19), and puts one that is an outcome, one that validates and has its state's fields
+  ([contracts](contracts.md) D19), into the status and the report; anything else, the end of a log, a cut message or
+  a partial outcome, is no outcome, and stays the `message`. It validates with the classes generated
   from `JobOutcome`'s schema (R22), so a value it doesn't know, a new `FailureReason`, makes it no outcome: a new
   value reaches the operator before a worker sends it ([contracts](contracts.md) D19). The liveness probe's marker,
   `{"reason":"Hung"}` ([k8s](k8s.md) R4), gives the reason `Hung` (Christian, Dec 8 2026). Why: the orchestrator

@@ -302,12 +302,14 @@ M2's first migration creates them. Each holds at least:
   lease or heartbeats from then on ([orchestrator](orchestrator.md) D42). `jobs.second_worker` stays, the record of
   the jobs started twice before it. Accepted, as R32's window for 0011: until the pods of the image before it have
   stopped, a new pod may apply 0012 under them. An `orchestrator` pod of the old image then fails every unit that
-  records a job (`insert_job` writes every column of `JobRow`) or writes a lease: a `task_created` or a reply is
-  dead-lettered (an undefined column is no database failure, [orchestrator](orchestrator.md) D9), so a task created
-  in that window stays `running` without a job and is cancelled by hand, and a reply is never taken; a decision's
-  `start_job` goes to [orchestrator](orchestrator.md) R30's error path, its task waiting with the question; a
-  `started` is dead-lettered. An `api` pod of the old image reads jobs with `SELECT *` and is unaffected. The cleanup
-  is merged while no job runs ([contracts](contracts.md) D20).
+  records a job (`insert_job` writes every column of `JobRow`) or reads or writes a lease: a `task_created`, a
+  `started` or a heartbeat is dead-lettered (an undefined column is no database failure,
+  [orchestrator](orchestrator.md) D9), so a task created in that window stays `running` without a job and is
+  cancelled by hand; a reply or an approval is taken, but the decision it makes due fails, whatever its action, since
+  [orchestrator](orchestrator.md) R30's transaction extends the leases first, and so does R30's error path, so the
+  decision stays due and the cleanup's orchestrator takes it at its start ([orchestrator](orchestrator.md) R1, R38).
+  An `api` pod of the old image reads jobs with `SELECT *` and is unaffected. The cleanup is merged while no job runs
+  ([contracts](contracts.md) D20).
 
 ## Not in scope
 

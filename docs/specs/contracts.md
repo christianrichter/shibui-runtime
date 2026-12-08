@@ -103,14 +103,15 @@ can't express: how messages move, when they are acknowledged, how they may chang
   `result_sha256`, the SHA-256 of `result.json` as uploaded: `version` 1, `state` (`finished` or `failed`), `reason` (a
   `failed`'s `FailureReason`), `detail`, `session_id`, `cost_usd`, `own_cost_usd`, `num_turns`, `duration_s`,
   `artifact_keys`, `warnings`, `claude_version` and `result_sha256`. Its JSON is at most 3,072 bytes in UTF-8, which the
-  worker keeps by cutting `detail` and the warnings ([worker](worker.md) R36). It is one model: `version` and `state`
-  required, every other field optional ([orchestrator](orchestrator.md) R46 fails a `finished` without `result_sha256`).
-  The orchestrator takes one that lacks a field its state's message requires for no outcome
-  ([orchestrator](orchestrator.md) R44). Its consumers are the operator, which takes one that doesn't validate, a value
-  it doesn't know included, for no outcome ([operator](operator.md) D21), and the orchestrator; R9 holds for both
-  (Christian, Dec 8 2026). Why: the kubelet keeps a termination message's last 4,096 bytes ([operator](operator.md),
-  "Kubernetes, JOSDK and fabric8 as found"), so a longer message loses its start and is no JSON; the cap leaves a
-  quarter of that free.
+  worker keeps by cutting `detail` and the warnings ([worker](worker.md) R36) (Christian, Dec 8 2026). It is one
+  model, `version` and `state` required and every other field optional, and a termination message is an outcome only
+  when it validates and has the fields its state's message requires: `reason` and `detail` for a `failed`,
+  `session_id`, `num_turns` and `duration_s` for a `finished` ([orchestrator](orchestrator.md) R46 fails a `finished`
+  without `result_sha256`). Its consumers, the operator and the orchestrator, both take anything else, a value they
+  don't know included, for no outcome ([operator](operator.md) D21, [orchestrator](orchestrator.md) R44), and R9 holds
+  for both (from the spec check, Dec 8 2026). Why: the kubelet keeps a termination message's last 4,096 bytes
+  ([operator](operator.md), "Kubernetes, JOSDK and fabric8 as found"), so a longer message loses its start and is no
+  JSON; the cap leaves a quarter of that free.
 - **D20** (M8) M8 is deployed in four steps, each a factory task and its own MR, each consumer before what it
   consumes (R9) (Christian, Dec 8 2026):
   1. the worker writes its outcome (D19) and its ready and alive files, and the chart's worker template gets the
@@ -131,14 +132,17 @@ can't express: how messages move, when they are acknowledged, how they may chang
 
   Until the cleanup, the worker still publishes `started`, its heartbeats and its final message, and the orchestrator
   still keeps the lease, as the items marked so say. Steps 1 to 3 deploy while jobs run: each takes what the step before
-  it sends, and sends nothing that step can't take. The cleanup is merged only when no `FactoryJob` is `Pending`,
-  `Starting` or `Running` (`kubectl get fj`) and no job in the record is `queued` or `running`, so that no job is left
-  to a lease the cleanup removes ([orchestrator](orchestrator.md) D37) and no worker of the image before it starts
-  during its deploy and publishes `started` with a write the cleanup takes from the workers' account (R5a) (Christian,
-  Dec 8 2026). Accepted: a task that arrives between the merge and the end of its deploy (CI's build and the deploy) can
-  start a worker of the image before it, whose `started` the cleanup's orchestrator no longer takes; that job may end
-  lost, retried or decided as its template says ([orchestrator](orchestrator.md) R44), or, when its worker ended without
-  an outcome before the deploy, stay `queued` or `running`, its task then cancelled by hand.
+  it sends, and sends nothing that step can't take. The cleanup is merged only when no `FactoryJob` is `Starting` or
+  `Running` (Christian, Dec 8 2026), nor `Pending` (`kubectl get fj`), and no job in the record is `running` or `queued`
+  with a lease (from the spec check, Dec 8 2026), so that no job is left to a lease the cleanup removes
+  ([orchestrator](orchestrator.md) D37) and no worker of the image before it starts during its deploy and publishes
+  `started` with a write the cleanup takes from the workers' account (R5a); a job stuck `queued` without a lease (its
+  `FactoryJob` deleted before the operator saw it, [operator](operator.md) "Not in scope") doesn't hold it up. Accepted:
+  a job that starts between the merge and the end of its deploy (CI's build and the deploy), a new task's or one that a
+  reply, an approval or a decision already due starts, can run a worker of the image before it, whose `started` the
+  cleanup's orchestrator no longer takes; that job may end lost, retried or decided as its template says
+  ([orchestrator](orchestrator.md) R44), or, when its worker ended without an outcome before the deploy, stay `queued`
+  or `running`, its task then cancelled by hand.
 - **D21** (M8) `FailureReason` gains `upload` (the worker couldn't upload `result.json`, [worker](worker.md) D47),
   `result_mismatch` (`result.json` missing or not matching the outcome's hash, [orchestrator](orchestrator.md)
   R46) and `deleted` (the job's `FactoryJob` was deleted before its end, [orchestrator](orchestrator.md) R44). As
