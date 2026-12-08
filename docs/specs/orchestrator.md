@@ -267,9 +267,9 @@ M7's decisions:
   2026). Why: each deployment has one identity for its bucket ([worker](worker.md) R28), which the API uses too; a
   read-only identity for the orchestrator can come later. From M8 it checks its bucket once after its start and only
   logs the result (R1), which the cleanup's merge looks for ([contracts](contracts.md) D20) (Christian, Dec 8 2026,
-  after the spec check's rounds 3 to 6 found edges in a check that stopped the start). Why: until the cleanup the
-  orchestrator seldom reads S3 (R46), so a wrong S3 credential would otherwise show only once the cleanup makes every
-  `finished` job's end report read S3.
+  after the spec check's rounds 4 to 6 found edges in a check that stopped the start, added in round 3). Why: until the
+  cleanup the orchestrator seldom reads S3 (R46), so a wrong S3 credential would otherwise show only once the cleanup
+  makes every `finished` job's end report read S3.
 
 ## Requirements
 
@@ -292,9 +292,11 @@ M7's decisions:
   boto3's default chain finds them, with `FACTORY_AWS_ROLE_ARN`, the role to assume with them, optional, as the worker
   reads them ([worker](worker.md) R1, D41; D43); and from M8, once its ready file is written (R42), it checks its
   bucket once with a `HeadBucket`, in the background, and logs the result: the INFO line `S3 bucket check passed`
-  when the bucket answers, an ERROR line `S3 bucket check failed: <error>` with any error, which covers building
-  the client and its credentials; nothing waits for the check or depends on it (D43). The cleanup's merge looks for
-  the INFO line ([contracts](contracts.md) D20).
+  when the `HeadBucket` succeeds, an ERROR line `S3 bucket check failed: <error>` with any error, which covers
+  building the client and its credentials; nothing waits for the check or depends on it (D43). Nothing of S3 is
+  built before the ready file: the check builds its own client, and R46 builds the one it reads with at its first
+  read, and again at the next read after a build that failed, that read answered 503 (R43). The cleanup's merge
+  looks for the INFO line since the orchestrator's last start ([contracts](contracts.md) D20).
 - **R2** One change at a time (D1). Handling a command, a result message, a sync call (R43) or a sweep is one unit: its
   transaction, then the `FactoryJob`s it creates (R20), then its events, then the message's acknowledgement or the
   call's answer. The next unit starts after it.
@@ -711,12 +713,13 @@ M7's decisions:
 - **R46** (D42, D43) For a report's `finished` outcome (R44), before the report's unit and outside the lock (R43), the
   orchestrator reads the job's row, and only when the row has the report's attempt as its current one and the job hasn't
   ended or is `lost` does it read the job's `result.json` from S3, with connect and read timeouts of 10 seconds and one
-  attempt for S3's client, so that a report's call doesn't wait long on S3; the read is outside the lock, so other units
-  go on meanwhile, and the STS call behind a role keeps botocore's defaults, so a call that waits past the operator's
-  timeout is made again ([operator](operator.md) R17); under `artifact_key(<task id>, <job id>, 'result.json')` from the
-  row's IDs ([contracts](contracts.md) R5), not a key the outcome names. Otherwise it reads nothing, and R44 decides; a
-  job that changes between the read and the unit is taken as the unit finds it. It compares its SHA-256 with the
-  outcome's `result_sha256`; the job's result is its `structured_output`. An object that is missing, a hash that
+  attempt, set as the default client configuration of the orchestrator's boto3 session, so that they hold for every
+  client the session makes, S3's and the STS client behind a role or IRSA's (botocore 1.43.123), while the worker's and
+  the API's clients don't change ([worker](worker.md) D41); so a report's call doesn't wait long on S3 or STS, and the
+  read is outside the lock, so other units go on meanwhile; under `artifact_key(<task id>, <job id>, 'result.json')`
+  from the row's IDs ([contracts](contracts.md) R5), not a key the outcome names. Otherwise it reads nothing, and R44
+  decides; a job that changes between the read and the unit is taken as the unit finds it. It compares its SHA-256 with
+  the outcome's `result_sha256`; the job's result is its `structured_output`. An object that is missing, a hash that
   differs, an outcome without `result_sha256`, or a `structured_output` that isn't a JSON object: the job is `failed`
   instead, with the `failure_reason` `result_mismatch` ([contracts](contracts.md) D21), a `failure_detail` naming which,
   and the outcome's session ID and costs; R16 follows. No second read: S3 returns an object to every read after its
