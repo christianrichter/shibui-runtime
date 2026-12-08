@@ -1,4 +1,5 @@
-"""The worker's configuration, from the environment (worker R1), and the environment Claude Code runs in (R3, R15)."""
+"""The worker's configuration, from the environment (worker R1), with from M8 R2's cap on `FACTORY_HEARTBEAT_S`, and
+the environment Claude Code runs in (R3, R15)."""
 
 from __future__ import annotations
 
@@ -23,6 +24,8 @@ WORKER_ONLY = ('ANTHROPIC_API_KEY', 'AMQP_URL', 'CLAUDE_CODE_OAUTH_TOKEN')
 WORKER_ONLY_PREFIXES = ('AWS_', 'FACTORY_')
 # What a job without credentials (R32, D22) doesn't get either: its setup after the clone, and Claude Code
 GIT_TOKENS = ('GITHUB_TOKEN', 'GITLAB_TOKEN')
+# R2: the alive file (R37) is touched well inside the liveness probe's 300 seconds (k8s R4)
+MAX_HEARTBEAT_S = 120
 
 
 class ConfigError(Exception):
@@ -70,7 +73,7 @@ class Config:
             github_token=env['GITHUB_TOKEN'],
             gitlab_token=env['GITLAB_TOKEN'],
             credential=credential,
-            heartbeat_s=_positive_int(env, 'FACTORY_HEARTBEAT_S', 60),
+            heartbeat_s=_positive_int(env, 'FACTORY_HEARTBEAT_S', 60, maximum=MAX_HEARTBEAT_S),
             stop_grace_s=_positive_int(env, 'FACTORY_STOP_GRACE_S', 30),
             worker_name=env.get('FACTORY_WORKER_NAME') or socket.gethostname(),
             # R1, D40: the defaults' one home; unset or empty takes them
@@ -79,7 +82,7 @@ class Config:
         )
 
 
-def _positive_int(env: Mapping[str, str], name: str, default: int) -> int:
+def _positive_int(env: Mapping[str, str], name: str, default: int, *, maximum: int | None = None) -> int:
     raw = env.get(name)
     if not raw:
         return default
@@ -89,6 +92,8 @@ def _positive_int(env: Mapping[str, str], name: str, default: int) -> int:
         raise ConfigError(f'{name} is not an integer: {raw!r}') from None
     if value <= 0:
         raise ConfigError(f'{name} must be positive: {value}')
+    if maximum is not None and value > maximum:
+        raise ConfigError(f'{name} must be at most {maximum}: {value}')
     return value
 
 

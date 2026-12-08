@@ -1,11 +1,13 @@
 """One job, from its job file to the exit code (worker R5 to R22, D42, D43), and from M3 its task's
 cancel (R30), the workspace file (R31), a job without credentials (R32), its context repos (R33) and its MCP servers'
-line (R34); the task's inputs and their manifest, the preparation's last step (inputs R13, R14)."""
+line (R34); the task's inputs and their manifest, the preparation's last step (inputs R13, R14); from M8 the ready file
+(R38, D46), the outcome as the termination message (R36, D45), and `upload` for a `result.json` not in S3 (D47)."""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import logging
 import os
@@ -46,6 +48,8 @@ from shibui_runtime.factory.worker.config import claude_env
 from shibui_runtime.factory.worker.config import job_env
 from shibui_runtime.factory.worker.outcome import Outcome
 from shibui_runtime.factory.worker.outcome import decide
+from shibui_runtime.factory.worker.outcome import job_outcome
+from shibui_runtime.factory.worker.outcome import outcome_json
 from shibui_runtime.factory.worker.process import Control
 from shibui_runtime.factory.worker.process import run_claude
 from shibui_runtime.factory.worker.repo import LOCAL_STATE
@@ -65,8 +69,8 @@ from shibui_runtime.factory.worker.stream import StreamParser
 log = logging.getLogger(__name__)
 
 # R22
-EXIT_FINISHED = 0  # `finished` sent
-EXIT_FAILED = 1  # `failed` sent
+EXIT_FINISHED = 0  # the outcome is `finished` (R36); until M8's cleanup `finished` sent
+EXIT_FAILED = 1  # the outcome is `failed` (R36); until M8's cleanup `failed` sent
 EXIT_INVALID = 2  # the job file didn't validate (R6); the job didn't run
 EXIT_CONFIG = 3  # the configuration check failed, or the job file is missing (R2, R5); no job was read
 EXIT_BROKER = 4  # the broker didn't confirm `started` (R7); the job didn't run
@@ -78,6 +82,10 @@ FINAL_PUBLISH_S = 300.0  # R21
 ARTIFACTS = ('prompt.md', 'context.json', 'result.json', 'stderr.log', 'stream.jsonl')  # R20
 INPUTS_DIR = 'inputs'  # inputs R13: `local_state/inputs/<name>`
 MANIFEST = 'manifest.json'  # inputs R14: `local_state/manifest.json`
+
+TERMINATION_LOG = Path('/dev/termination-log')  # R36: Kubernetes' default terminationMessagePath
+ALIVE_FILE = Path('/tmp/factory-alive')  # noqa: S108 (R37, k8s R4: the liveness probe's file)
+READY_FILE = Path('/tmp/factory-ready')  # noqa: S108 (R38, k8s R4: the readiness probe's file)
 
 EVENTS: TypeAdapter[Any] = TypeAdapter(c.Event)
 
@@ -92,6 +100,9 @@ class Paths:
     scratch: Path | None = None  # the job's own files (artifacts, the MCP config); a new temp dir when None
     workspace_file: Path = WORKSPACE_FILE  # R31: the image's factory workspace file
     workspace_rules: Path = WORKSPACE_RULES  # R31, D35: the workspace's rules, conf's file
+    termination_log: Path = TERMINATION_LOG  # R36
+    alive_file: Path = ALIVE_FILE  # R37
+    ready_file: Path = READY_FILE  # R38
 
 
 def cancel_watcher(job: c.ClaudeJob, cancelled: asyncio.Event) -> Callable[[bytes], None]:
@@ -171,6 +182,8 @@ class JobRun:
         )
         self.stream_log = StreamLog(self.redactor)
         self.stderr: bytes | None = None  # None: claude never ran
+        self.result_sha256: str | None = None  # R36: of `result.json` as uploaded; None while it isn't in S3
+        self.result_problem: str | None = None  # D47: what kept `result.json` out of S3
         self.scratch = paths.scratch or Path(tempfile.mkdtemp(prefix=f'factory-{job.job_id}-'))
 
     # --- the job's own session: R17, R20 ---
@@ -358,20 +371,25 @@ class JobRun:
 
     async def upload(self) -> tuple[list[str], list[str]]:
         """R20: the artifacts and the job's own session, its files redacted (D33), never the source of a fork. Returns
-        (keys, problems)."""
+        (keys, problems); `result.json`'s SHA-256 once it is uploaded (R36), or what kept it out of S3 (D47)."""
         keys, problems = [], []
         try:
             files = self.write_artifacts()
         except OSError as e:
             files = []
             problems.append(f'writing the artifacts: {e}')
+            self.result_problem = problems[-1]
         for path in files:
             key = c.artifact_key(self.job.task_id, self.job.job_id, path.name)
             problem = await self.storage.upload(path, key)
             if problem:
                 problems.append(problem)
+                if path.name == 'result.json':
+                    self.result_problem = problem
             else:
                 keys.append(key)
+                if path.name == 'result.json':
+                    self.result_sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
         session_id = self.own_session_id()
         if session_id is not None:
             problems += await self.storage.upload_session(session_id, self.project_dir, self.redactor)
@@ -411,6 +429,10 @@ class JobRun:
         await self.events.close()
 
         keys, problems = await self.upload()
+        if outcome.finished and self.result_sha256 is None:  # D47: a `finished` needs its `result.json` in S3
+            assert self.result_problem is not None
+            problems.remove(self.result_problem)
+            outcome = Outcome('upload', None, self.result_problem)
         warnings = [self.redactor.text(w) for w in self.parser.state.warnings + problems]
         result_event = self.parser.state.result or {}
         cost = result_event.get('total_cost_usd')
@@ -451,7 +473,8 @@ class JobRun:
 
 
 class Worker:
-    """Reads its job file and runs the job (R5 to R8, R21, R22, D42)."""
+    """Reads its job file and runs the job (R5 to R8, R21, R22, D42), with its ready file (R38) and its outcome
+    (R36)."""
 
     def __init__(
         self,
@@ -503,6 +526,23 @@ class Worker:
             return False
         return True
 
+    def write_ready(self) -> None:
+        """R38: an empty file, never removed; a write that fails is logged, and the job runs on."""
+        try:
+            self.paths.ready_file.write_bytes(b'')
+        except OSError as e:
+            log.warning('writing the ready file %s failed; the job runs on: %s', self.paths.ready_file, e)
+
+    def write_outcome(self, final: c.JobFinished | c.JobFailed, run: JobRun | None) -> None:
+        """R36: the final message's outcome replaces what the termination file holds; a write that fails is logged, and
+        the exit code stays R22's."""
+        sha256 = run.result_sha256 if run is not None else None
+        body = outcome_json(job_outcome(final, claude_version=self.claude_version, result_sha256=sha256))
+        try:
+            self.paths.termination_log.write_bytes(body)
+        except OSError as e:
+            log.error('writing the outcome to %s failed; the operator finds none: %s', self.paths.termination_log, e)
+
     async def run(self) -> int:
         job = self.read_job(self.config.job_file)  # R5, D42
         if isinstance(job, int):
@@ -517,6 +557,7 @@ class Worker:
             return EXIT_BROKER
         self.heartbeats = Heartbeats(self.broker, heartbeat_factory(job), self.config.heartbeat_s)
         self.heartbeats.start()  # R8: before the preparation
+        self.write_ready()  # R38: after the watch (R30) and the confirm (R7), before the preparation
         run: JobRun | None = None
         try:
             try:
@@ -539,6 +580,7 @@ class Worker:
                 reason: c.FailureReason = 'claude_error' if run is not None else 'setup'
                 final = c.JobFailed(**job_ids(job), reason=reason, detail=f'the worker crashed: {e!r}')
             log.info('job %s: %s', job.job_id, final.type if isinstance(final, c.JobFinished) else final.reason)
+            self.write_outcome(final, run)  # R36: after the uploads (R20), before the final message (R21)
             try:
                 await self.broker.publish_result(final, timeout_s=FINAL_PUBLISH_S, retry=True)  # R21
             except PublishFailedError as e:

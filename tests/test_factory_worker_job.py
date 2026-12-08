@@ -1,10 +1,12 @@
 """The worker end to end, with a stubbed broker, S3, git and `claude` (worker A2 to A7, A17), the cancel (A10, R30),
-a job without credentials (A12, R32) and the job file (A23, D42)."""
+a job without credentials (A12, R32), the job file (A23, D42), and the outcome and the ready file (A24, R36, R38,
+D45 to D47)."""
 
 from __future__ import annotations
 
 import asyncio
 import dataclasses
+import hashlib
 import json
 import logging
 import signal
@@ -28,6 +30,8 @@ from shibui_runtime.factory.worker.job import EXIT_FINAL
 from shibui_runtime.factory.worker.job import EXIT_FINISHED
 from shibui_runtime.factory.worker.job import EXIT_INVALID
 from shibui_runtime.factory.worker.job import Worker
+from shibui_runtime.factory.worker.outcome import CUT
+from shibui_runtime.factory.worker.outcome import OUTCOME_MAX_BYTES
 from shibui_runtime.factory.worker.process import Control
 from tests.factory_fakes import ENV
 from tests.factory_fakes import FIXTURES
@@ -1281,3 +1285,239 @@ async def test_by_default_the_tokens_stay(tmp_path: Path) -> None:
     assert code == EXIT_FINISHED
     claude_env = json.loads((tmp_path / 'record.json').read_text())['env']
     assert (claude_env['GITHUB_TOKEN'], claude_env['GITLAB_TOKEN']) == (ENV['GITHUB_TOKEN'], ENV['GITLAB_TOKEN'])
+
+
+# --- A24: the outcome and the ready file (R36, R38, D45 to D47) ---
+
+
+def outcome_of(tmp_path: Path) -> tuple[bytes, c.JobOutcome]:
+    """The termination file's bytes, and what they validate as (R36, contracts D19)."""
+    body = paths(tmp_path).termination_log.read_bytes()
+    return body, c.JobOutcome.model_validate_json(body)
+
+
+def result_key(spec: dict[str, Any]) -> str:
+    return c.artifact_key(UUID(spec['task_id']), UUID(spec['job_id']), 'result.json')
+
+
+async def test_a_finished_writes_its_outcome(tmp_path: Path) -> None:
+    """A24, R36, D45: its hash is of the bytes S3 received for result.json."""
+    spec = job_spec()
+    code, broker, s3, _ = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
+    assert code == EXIT_FINISHED
+    _, outcome = outcome_of(tmp_path)
+    finished = final(broker)
+    assert (outcome.state, outcome.claude_version) == ('finished', '2.1.316')
+    assert outcome.result_sha256 == hashlib.sha256(s3.objects[result_key(spec)]).hexdigest()
+    assert (outcome.session_id, outcome.num_turns, outcome.duration_s, outcome.cost_usd) == (
+        finished.session_id,
+        finished.num_turns,
+        finished.duration_s,
+        finished.cost_usd,
+    )
+    assert (outcome.artifact_keys, outcome.warnings) == (finished.artifact_keys, finished.warnings)
+    assert (outcome.reason, outcome.detail) == (None, None)
+
+
+async def test_a_failed_writes_its_outcome(tmp_path: Path) -> None:
+    """A24, R36."""
+    spec = job_spec()
+    sid = spec['session']['session_id']
+    lines = [init_event(sid), result_event(sid, 'error_max_turns')]
+    code, broker, _, _ = await run(tmp_path, spec, lines=lines, exit_code=1, stderr='boom')
+    assert code == EXIT_FAILED
+    _, outcome = outcome_of(tmp_path)
+    failed = final(broker)
+    assert (outcome.state, outcome.reason, outcome.detail) == ('failed', 'max_turns', failed.detail)
+    assert (outcome.session_id, outcome.cost_usd, outcome.claude_version, outcome.result_sha256) == (
+        UUID(sid),
+        0.0062,
+        '2.1.316',
+        None,
+    )
+
+
+async def test_the_outcome_replaces_what_the_file_holds(tmp_path: Path) -> None:
+    """A24, R36, D45: a job's own text in the file is replaced, not appended to."""
+    paths(tmp_path).termination_log.write_text('{"version":1,"state":"failed"}' + 'x' * 5000)
+    spec = job_spec()
+    code, _, _, _ = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
+    assert code == EXIT_FINISHED
+    body, outcome = outcome_of(tmp_path)
+    assert len(body) <= OUTCOME_MAX_BYTES
+    assert outcome.state == 'finished'
+
+
+NOT_JSON = 'é' * 300  # a stdout line that isn't JSON: its warning holds 200 of its characters, 400 bytes (R16)
+
+
+async def test_a_long_detail_is_cut_and_the_final_message_keeps_it(tmp_path: Path) -> None:
+    """A24, R36: a `failed` whose detail (R19's, then the warnings) passes the cap; the final message keeps all of it."""
+    spec = job_spec()
+    sid = spec['session']['session_id']
+    code, broker, _, _ = await run(tmp_path, spec, lines=[init_event(sid), *[NOT_JSON] * 12], exit_code=1)
+    assert code == EXIT_FAILED
+    failed = final(broker)
+    assert len(failed.detail.encode()) > OUTCOME_MAX_BYTES
+    assert CUT not in failed.detail
+    body, outcome = outcome_of(tmp_path)
+    assert len(body) <= OUTCOME_MAX_BYTES
+    assert outcome.detail is not None
+    head, tail = outcome.detail.split(CUT)
+    assert head.startswith('no result event; exit code 1')
+    assert failed.detail.startswith(head)
+    assert failed.detail.endswith(tail)
+    assert tail
+
+
+async def test_many_warnings_are_dropped_from_the_last(tmp_path: Path) -> None:
+    """A24, R36: a `finished` whose warnings pass the cap; the final message keeps every one."""
+    spec = job_spec()
+    sid = spec['session']['session_id']
+    code, broker, s3, _ = await run(tmp_path, spec, lines=[init_event(sid), *[NOT_JSON] * 12, result_event(sid)])
+    assert code == EXIT_FINISHED
+    finished = final(broker)
+    assert len(finished.warnings) == 12
+    body, outcome = outcome_of(tmp_path)
+    assert len(body) <= OUTCOME_MAX_BYTES
+    assert 0 < len(outcome.warnings) < 12
+    assert outcome.warnings == finished.warnings[: len(outcome.warnings)]
+    assert outcome.result_sha256 == hashlib.sha256(s3.objects[result_key(spec)]).hexdigest()
+
+
+@pytest.mark.parametrize('where', ['upload', 'write'])
+async def test_a_result_json_that_does_not_reach_s3_fails_with_upload(
+    tmp_path: Path, where: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A24, D47: result.json's upload failing three times, or the artifacts not written: `failed` with `upload`, its
+    detail the error, in the outcome and in the final message alike, the costs and the session as any `failed`; exit
+    1."""
+    spec = job_spec()
+    sid = spec['session']['session_id']
+    s3 = FakeS3()
+    key = result_key(spec)
+    if where == 'upload':
+        s3.failing_uploads.add(key)
+        error = f'upload of {key} failed 3 times: An error occurred (500)'
+    else:
+
+        def full(self: Any) -> list[Path]:
+            raise OSError(28, 'No space left on device')
+
+        monkeypatch.setattr(job_module.JobRun, 'write_artifacts', full)
+        error = 'writing the artifacts: [Errno 28] No space left on device'
+    code, broker, s3, _ = await run(tmp_path, spec, s3=s3, lines=success(sid))
+    assert code == EXIT_FAILED
+    failed = final(broker)
+    assert isinstance(failed, c.JobFailed)
+    assert (failed.reason, failed.detail, failed.session_id, failed.cost_usd) == ('upload', error, UUID(sid), 0.0062)
+    assert key not in failed.artifact_keys
+    assert c.session_key(UUID(sid)) in s3.objects
+    _, outcome = outcome_of(tmp_path)
+    assert (outcome.state, outcome.reason, outcome.detail, outcome.result_sha256) == ('failed', 'upload', error, None)
+    if where == 'upload':
+        assert s3.uploaded().count(key) == 3
+        assert len(failed.artifact_keys) == len(ARTIFACTS) - 1
+
+
+async def test_the_outcome_is_written_after_the_uploads_and_before_the_final_message(tmp_path: Path) -> None:
+    """A24, R36, R20, R21: at `started` no outcome; at the final message's publish, the outcome and the uploads."""
+    spec = job_spec()
+    sid = spec['session']['session_id']
+    s3 = FakeS3()
+    termination = paths(tmp_path).termination_log
+    seen: list[tuple[str, bool, bool]] = []
+
+    def at_publish(message: Any) -> bool:
+        uploaded = result_key(spec) in s3.objects and c.session_key(UUID(sid)) in s3.objects
+        seen.append((message.type, termination.exists(), uploaded))
+        return False
+
+    code, _, _, _ = await run(tmp_path, spec, s3=s3, broker=FakeBroker(fail=at_publish), lines=success(sid))
+    assert code == EXIT_FINISHED
+    assert seen == [('started', False, False), ('finished', True, True)]
+
+
+async def test_an_unconfirmed_final_message_keeps_its_outcome(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A24, R36, R22: the outcome comes before the final message, so an exit with 5 has one."""
+    monkeypatch.setattr(job_module, 'FINAL_PUBLISH_S', 0.2)
+    spec = job_spec()
+    broker = FakeBroker(fail=lambda m: m.type == 'finished')
+    code, _, _, _ = await run(tmp_path, spec, broker=broker, lines=success(spec['session']['session_id']))
+    assert code == EXIT_FINAL
+    assert outcome_of(tmp_path)[1].state == 'finished'
+
+
+async def test_a_failed_outcome_write_is_logged(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """A24, R36: the exit code stays R22's, and the final message goes out."""
+    termination = paths(tmp_path).termination_log
+    termination.mkdir()
+    spec = job_spec()
+    code, broker, _, _ = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
+    assert code == EXIT_FINISHED
+    assert broker.log[-1] == 'confirmed finished'
+    [line] = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
+    assert line.startswith(f'writing the outcome to {termination} failed; the operator finds none: ')
+
+
+async def test_the_ready_file_comes_after_started_and_before_the_preparation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A24, R38, R30, R7: after the watch and the confirm, there when the preparation starts; empty, and kept."""
+    ready = paths(tmp_path).ready_file
+    seen: list[tuple[str, bool]] = []
+    prepare = job_module.JobRun.prepare
+
+    async def preparing(self: Any) -> Any:
+        seen.append(('prepare', ready.exists()))
+        return await prepare(self)
+
+    def at_publish(message: Any) -> bool:
+        seen.append((message.type, ready.exists()))
+        return False
+
+    monkeypatch.setattr(job_module.JobRun, 'prepare', preparing)
+    spec = job_spec()
+    broker = FakeBroker(fail=at_publish)
+    code, _, _, _ = await run(tmp_path, spec, broker=broker, lines=success(spec['session']['session_id']))
+    assert code == EXIT_FINISHED
+    assert broker.log[0] == 'watch'
+    assert seen == [('started', False), ('prepare', True), ('finished', True)]
+    assert ready.read_bytes() == b''
+
+
+async def test_a_failed_ready_write_is_logged_and_the_job_runs(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A24, R38."""
+    ready = paths(tmp_path).ready_file
+    ready.mkdir()
+    spec = job_spec()
+    code, _, _, _ = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
+    assert code == EXIT_FINISHED
+    assert f'writing the ready file {ready} failed; the job runs on: ' in caplog.text
+
+
+async def test_a_failing_watch_still_writes_the_ready_file(tmp_path: Path) -> None:
+    """A24, R38, R30."""
+    spec = job_spec()
+    broker = FakeBroker()
+    broker.watch_fails = True
+    code, broker, _, _ = await run(tmp_path, spec, broker=broker, lines=success(spec['session']['session_id']))
+    assert code == EXIT_FINISHED
+    assert broker.log[0] == 'watch failed'
+    assert paths(tmp_path).ready_file.exists()
+
+
+@pytest.mark.parametrize('ends', ['invalid', 'unconfirmed'])
+async def test_exits_2_and_4_write_neither_file(tmp_path: Path, ends: str) -> None:
+    """A24, R36, R38, R22: a job file that doesn't validate (2), a `started` not confirmed (4)."""
+    if ends == 'invalid':
+        code, _, _, _ = await run(tmp_path, b'not json')
+        assert code == EXIT_INVALID
+    else:
+        code, _, _, _ = await run(tmp_path, job_spec(), broker=FakeBroker(fail=lambda m: m.type == 'started'))
+        assert code == EXIT_BROKER
+    p = paths(tmp_path)
+    assert not p.termination_log.exists()
+    assert not p.ready_file.exists()
