@@ -113,7 +113,7 @@ POSTGRES_PASSWORD = ('factory-env', 'FACTORY_POSTGRES_PASSWORD')
 API_TOKEN = ('factory-env', 'FACTORY_API_TOKEN')
 OPERATOR_TOKEN = ('factory-env', 'FACTORY_OPERATOR_TOKEN')  # the sync call's (D40)
 # inputs R2, D3, worker D41: the bucket by key, the workers' keys and their role by key when the Secret holds them, and
-# nothing else of the workers' Secret
+# nothing else of the workers' Secret; from M8 the orchestrator's too (R10, orchestrator D43)
 API_S3 = {('factory-env-docker', 'FACTORY_S3_BUCKET')} | {
     ('factory-env-docker', f'{key} {OPTIONAL}')
     for key in ('AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'FACTORY_AWS_ROLE_ARN')
@@ -122,7 +122,13 @@ SECRETS = {
     'rabbitmq': {RABBITMQ_PASSWORD},
     'postgres': {POSTGRES_PASSWORD},
     'api': {RABBITMQ_PASSWORD, POSTGRES_PASSWORD, API_TOKEN, *API_S3},
-    'orchestrator': {RABBITMQ_PASSWORD, POSTGRES_PASSWORD, OPERATOR_TOKEN, ('factory-env-docker-file', MOUNTED)},
+    'orchestrator': {
+        RABBITMQ_PASSWORD,
+        POSTGRES_PASSWORD,
+        OPERATOR_TOKEN,
+        ('factory-env-docker-file', MOUNTED),
+        *API_S3,
+    },
     'linear': {POSTGRES_PASSWORD, API_TOKEN, ('factory-env-linear', ALL)},
     'operator': {OPERATOR_TOKEN},
     WORKER: {('factory-env-docker', ALL)},
@@ -296,6 +302,31 @@ def test_with_the_service_account_api_and_the_workers_run_as_it(
                 assert 'serviceAccountToken' not in source, pod_name
 
 
+ROLE = {IRSA: 'arn:aws:iam::123456789012:role/factory'}
+
+
+@pytest.mark.parametrize(
+    ('account', 'annotations'),
+    [
+        ({'enabled': True, 'annotations': ROLE}, ROLE),
+        ({'enabled': True}, None),
+        ({'enabled': False, 'annotations': ROLE}, None),
+    ],
+    ids=['irsa', 'pod-identity', 'off'],
+)
+def test_the_orchestrators_service_account_carries_the_annotations(
+    tmp_path: Path, account: dict[str, Any], annotations: dict[str, str] | None
+) -> None:
+    """k8s A11: D35, R2: from M8, with `serviceAccount.enabled`, factory-orchestrator carries
+    `serviceAccount.annotations` (orchestrator D43); without it, none."""
+    rendered = helm_template(
+        write_values(tmp_path, yaml.safe_load(CHART_VALUES.read_text()) | {'serviceAccount': account})
+    )
+    metadata = by_kind(rendered, 'ServiceAccount')['factory-orchestrator']['metadata']
+    assert metadata.get('annotations') == annotations
+    assert set(metadata) == {'name', 'namespace', 'labels', *(['annotations'] if annotations else [])}
+
+
 # --- A2: R3, R1, R6, R10 ---
 
 
@@ -462,6 +493,11 @@ def test_the_variables_a_requirement_names(rendered: list[dict[str, Any]]) -> No
         'FACTORY_WORKER_AMQP_URL',
         'FACTORY_ENV_FILE',
         'FACTORY_LINEAR_KEYS',
+        'FACTORY_S3_BUCKET',  # from M8 (R10, orchestrator D43)
+        'AWS_ACCESS_KEY_ID',
+        'AWS_SECRET_ACCESS_KEY',
+        'FACTORY_AWS_ROLE_ARN',
+        'AWS_REGION',
     }
     # orchestrator R23, R45: the management API's URL as the API has it, and the workers' login as theirs
     assert env['orchestrator']['RABBITMQ_MANAGEMENT_URL'] == env['api']['RABBITMQ_MANAGEMENT_URL']
@@ -469,6 +505,7 @@ def test_the_variables_a_requirement_names(rendered: list[dict[str, Any]]) -> No
     assert 'AMQP_URL' not in env['linear']
     assert not any('amqp' in value for value in env['linear'].values())  # it never connects to the broker
     assert env['api']['AWS_REGION'] == 'eu-central-1'  # inputs R2
+    assert env['orchestrator']['AWS_REGION'] == env['api']['AWS_REGION']  # D35: `awsRegion`, orchestrator R1
 
 
 def test_the_operators_environment(rendered: list[dict[str, Any]]) -> None:

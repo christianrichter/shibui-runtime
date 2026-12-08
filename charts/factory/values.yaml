@@ -20,7 +20,7 @@ image:
 # orchestrator when it changes. `srt conf check --values` checks it (clients R2).
 workspace: {}
 
-# AWS_REGION of api and of the workers (inputs R2, worker R24).
+# AWS_REGION of api, of the orchestrator and of the workers (inputs R2, orchestrator R1, worker R24).
 awsRegion: eu-central-1
 
 # The name and e-mail every job's commits are authored with, the workers' FACTORY_GIT_NAME and FACTORY_GIT_EMAIL
@@ -34,7 +34,8 @@ git:
 # `eks.amazonaws.com/role-arn: <the role's ARN>` in `annotations`, or no annotation and an EKS Pod Identity association
 # of the role with the release's namespace and `name` (docs/RUNTIME.md, "The S3 bucket and the workers' identity";
 # worker D41). On, the chart renders it with the annotations and without a token, and api and the workers run as it;
-# `name` is then required. The chart names no ServiceAccount made outside it.
+# `name` is then required. The orchestrator's own ServiceAccount, factory-orchestrator, then carries the same
+# annotations (orchestrator D43). The chart names no ServiceAccount made outside it.
 serviceAccount:
   enabled: false
   name: factory
