@@ -16,6 +16,7 @@ import pytest
 from shibui_runtime.factory.playbooks import PLAYBOOKS_DIR
 from shibui_runtime.factory.proc import CmdResult
 from shibui_runtime.factory.storage import Storage
+from shibui_runtime.factory.storage import StorageError
 from shibui_runtime.factory.worker.config import Config
 from shibui_runtime.factory.worker.config import ConfigError
 from shibui_runtime.factory.worker.config import claude_env
@@ -240,22 +241,20 @@ async def test_the_alive_file_is_there_when_the_check_fails(tmp_path: Path) -> N
     assert not p.ready_file.exists()
 
 
-async def test_the_alive_file_is_touched_during_the_checks(tmp_path: Path) -> None:
-    """A24, R37: every `heartbeat_s` from right after the configuration is read, through R2's checks that take time;
-    the touches stop when the worker exits, with 3 here."""
+async def test_the_alive_file_is_touched_during_the_checks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A24, R37, R2."""
     start = Start(tmp_path)
     alive = paths(tmp_path).alive_file
-    touched: list[bool] = []
 
-    async def slow_claude(args: list[str], **_: Any) -> CmdResult:
+    async def slow_check(self: Storage) -> None:
+        # the S3 check, R2's first that takes time, holds until the alive file is touched again (`until` fails after
+        # 10 s), then fails: exit 3
         os.utime(alive, (0, 0))
-        await asyncio.sleep(1.5)
-        touched.append(alive.stat().st_mtime > 0)
-        return CmdResult(127, '', 'claude: not found')
+        await until(lambda: alive.stat().st_mtime > 0)
+        raise StorageError('the bucket does not answer')
 
-    start.runner = slow_claude  # type: ignore[assignment]
+    monkeypatch.setattr(Storage, 'check', slow_check)
     assert await start({**ENV, 'FACTORY_HEARTBEAT_S': '1'}) == EXIT_CONFIG
-    assert touched == [True]
     assert not [task for task in asyncio.all_tasks() if task.get_name() == 'alive-file']
 
 
