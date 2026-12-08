@@ -153,7 +153,7 @@ async def test_a_bucket_that_does_not_answer_exits_3(tmp_path: Path) -> None:
     assert await start(dict(ENV)) == EXIT_CONFIG
     assert start.s3.calls == [('head_bucket', 'factory-test')]
     assert not start.broker_connected
-    assert not alive_task_pending()  # R37: stopped at an exit 3 after it started
+    assert not alive_task_pending()  # R37: no alive task is left once run_worker returns
 
 
 async def test_a_broker_that_does_not_answer_exits_3(tmp_path: Path) -> None:
@@ -170,7 +170,7 @@ async def test_a_broker_that_does_not_answer_exits_3(tmp_path: Path) -> None:
         )
         == EXIT_CONFIG
     )  # type: ignore[arg-type]
-    assert not alive_task_pending()  # R37: stopped at an exit 3 after it started
+    assert not alive_task_pending()  # R37: no alive task is left once run_worker returns
 
 
 async def test_a_missing_claude_exits_3(tmp_path: Path) -> None:
@@ -244,8 +244,8 @@ async def test_the_alive_file_is_there_when_the_check_fails(tmp_path: Path) -> N
 
 
 def alive_task_pending() -> bool:
-    """Whether AliveFile's task, which touches the alive file (R37), is pending: created and not yet done, whether or not
-    it has run yet."""
+    """Whether AliveFile's task, which touches the alive file (R37), is pending: created and not yet done, whether or
+    not it has run yet."""
     return any(task.get_name() == 'alive-file' for task in asyncio.all_tasks())
 
 

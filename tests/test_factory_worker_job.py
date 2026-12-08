@@ -1352,7 +1352,8 @@ NOT_JSON = 'é' * 300  # a stdout line that isn't JSON: its warning holds 200 of
 
 
 async def test_a_long_detail_is_cut_and_the_final_message_keeps_it(tmp_path: Path) -> None:
-    """A24, R36: a `failed` whose detail (R19's, then the warnings) passes the cap; the final message keeps all of it."""
+    """A24, R36: a `failed` whose detail (R19's, then the warnings) passes the cap; the final message keeps all of
+    it."""
     spec = job_spec()
     sid = spec['session']['session_id']
     code, broker, _, _ = await run(tmp_path, spec, lines=[init_event(sid), *[NOT_JSON] * 12], exit_code=1)
