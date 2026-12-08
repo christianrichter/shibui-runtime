@@ -77,8 +77,8 @@ can't express: how messages move, when they are acknowledged, how they may chang
 - **D16** (M7) No jobs queue: a job reaches its worker as a `FactoryJob` and the file the operator mounts from it
   ([operator](operator.md) D2, [worker](worker.md) D42), so `factory.jobs.<pool>` goes, and the workers' account loses
   its read on the jobs queues: a job holding the account can no longer take or purge another job (Christian, Dec 6
-  2026; it replaces D2). Until M7's cleanup the queue and that read stay ([orchestrator](orchestrator.md) D40). The
-  `ClaudeJob` keeps its fields and `version` 1: it is the content of the file and of the `FactoryJob`'s `spec.job`.
+  2026; it replaces D2). The `ClaudeJob` keeps its fields and `version` 1: it is the content of the file and of the
+  `FactoryJob`'s `spec.job`.
 - **D17** (M7) The small sync call's shapes are contracts like the messages: models in `contracts.py`, their JSON
   Schemas generated with `make schemas`, and the operator's Java classes generated from those schemas
   ([operator](operator.md) R22), so the shapes keep one home in two languages (Christian, Dec 6 2026). They come into
@@ -98,8 +98,8 @@ can't express: how messages move, when they are acknowledged, how they may chang
   | `factory.events` | durable topic exchange | events, workers and orchestrator to each API instance's own queue |
   | `factory.dlx`, `factory.dead-letters` | durable fanout exchange, durable classic queue | messages no consumer could take |
 
-  The functions in `contracts.py` build the names (`job_event_key`, `task_status_key`, `events_key`). The jobs queues,
-  `factory.jobs.<pool>`, go with M7 (D16).
+  The functions in `contracts.py` build the names (`job_event_key`, `task_status_key`, `events_key`). There are no jobs
+  queues (D16).
 - **R2** Every durable queue but `factory.dead-letters` is declared with `DURABLE_QUEUE_ARGUMENTS`: classic, dead-lettering
   to `factory.dlx`, with no TTL and no length limit.
 - **R3** The orchestrator and the API declare, at start, the queues and exchanges they use, and also `factory.dlx` and

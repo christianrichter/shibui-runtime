@@ -48,7 +48,7 @@ source on Dec 7 2026; the facts D5, D11, D15, D16 and R5's `message` and start r
   and not taken.
 - **D2** A `FactoryJob` per job attempt replaces the starter, and the pending ones are the job queue (Christian, Dec 5
   2026). Why: one resource per job counts nothing twice, which the starter's count of a queue's depth had to guard
-  against ([starter](starter.md) D3), and the queue is visible where the rest of the cluster is.
+  against (the starter's D3, before M7), and the queue is visible where the rest of the cluster is.
 - **D3** The operator reads and writes Kubernetes objects and calls the orchestrator's small sync call, and nothing
   else: no RabbitMQ, Postgres or S3. The orchestrator creates the `FactoryJob`s ([orchestrator](orchestrator.md) D35)
   (Christian, Dec 6 2026; replaces Dec 5 2026's operator that read the jobs queue). Why: one job per component, and
@@ -67,20 +67,20 @@ source on Dec 7 2026; the facts D5, D11, D15, D16 and R5's `message` and start r
   factory's history, the resource the operator and `kubectl`, the ConfigMap the worker, which has no token to read the
   resource.
 - **D7** A worker that ends before it began the job gets a new pod after a pause of 60 seconds, at most 10 times; then
-  the `FactoryJob` fails, and the orchestrator fails its job (Christian, Dec 6 2026; replaces [starter](starter.md) R6's
-  and D9's "the message stays queued for the next worker", which had no cap). The operator tells such an end by the
+  the `FactoryJob` fails, and the orchestrator fails its job (Christian, Dec 6 2026; replaces the starter's R6 and D9,
+  before M7: "the message stays queued for the next worker", which had no cap). The operator tells such an end by the
   worker's exit code, 3 or 4 ([worker](worker.md) R22, whose 4 means only an unconfirmed `started`), or by a container
   that never started; any other end, an exit 1 or a kill included, may come after `started`, and a new pod would run
   the job twice.
 - **D8** A finished Job is kept for its log until the template's TTL deletes it, an hour after it ended
   ([k8s](k8s.md) R4), also one that ended before `started`, whose log says why its configuration check failed; only a
-  Job whose pod never started is deleted (Christian, Dec 7 2026; [starter](starter.md) D5's rule kept). Nothing
-  follows a worker's log into the operator's (it replaces [starter](starter.md) R5 and R14): `kubectl logs` reads it.
+  Job whose pod never started is deleted (Christian, Dec 7 2026; the rule of the starter's D5, before M7, kept). Nothing
+  follows a worker's log into the operator's (it replaces the starter's R5 and R14, before M7): `kubectl logs` reads it.
 - **D9** A job's deadline is its Job's `activeDeadlineSeconds`, 4.5 hours by default, which Kubernetes enforces
-  (Christian, Dec 6 2026; replaces [starter](starter.md) D8's stop of its own with a backstop 5 minutes later). Why 4.5:
-  the API refuses a job longer than 3 hours ([api](api.md) R5), so a job fits even at every limit: five setup commands
-  at [worker](worker.md) D19's 15 minutes, 3 hours of run, two stop grace periods, the uploads' retries and 5 minutes
-  for the final message ([worker](worker.md) R21) come to about 4 hours 22 minutes.
+  (Christian, Dec 6 2026; replaces the starter's D8, before M7: its stop of its own with a backstop 5 minutes later).
+  Why 4.5: the API refuses a job longer than 3 hours ([api](api.md) R5), so a job fits even at every limit: five setup
+  commands at [worker](worker.md) D19's 15 minutes, 3 hours of run, two stop grace periods, the uploads' retries and 5
+  minutes for the final message ([worker](worker.md) R21) come to about 4 hours 22 minutes.
 - **D10** At most `operator.maxRunning` `FactoryJob`s of a pool are `Starting` or `Running`, 4 by default, the
   starter's limit before it ([k8s](k8s.md) D35); the oldest `Pending` one takes the next slot (Christian, Dec 6 2026).
   Only the pool `default` exists until M6.
@@ -275,7 +275,9 @@ source on Dec 7 2026; the facts D5, D11, D15, D16 and R5's `message` and start r
 ### Leader election
 
 - **R19** Only the holder of the Lease `factory-operator` in its namespace reconciles; another pod waits as a standby
-  and takes the Lease when its holder stops renewing it (D13).
+  and takes the Lease when its holder stops renewing it (D13). A holder that stops doesn't release the Lease, so the
+  next pod, a rollout's or a standby, takes it once it expires: 15 to 18 seconds later in five handovers. Meanwhile no
+  `FactoryJob` is reconciled, and a running worker goes on.
 
 ### Boundaries
 
@@ -322,11 +324,9 @@ source on Dec 7 2026; the facts D5, D11, D15, D16 and R5's `message` and start r
 
 ## Open checks
 
-- **O1** The operator's resources on a deployment (its JVM's memory and CPU, reconciling a handful of `FactoryJob`s):
-  measured during I2, to set [k8s](k8s.md) R6's row.
+- **O1** Answered: see [k8s](k8s.md) R6.
 - **O2** Answered: see R4.
-- **O3** How long a rollout's new pod waits for the Lease: whether JOSDK releases it when its holder stops, or the new
-  one waits for the Lease to expire; measured during I5, it can change R19.
+- **O3** Answered: see R19.
 
 ## Acceptance
 

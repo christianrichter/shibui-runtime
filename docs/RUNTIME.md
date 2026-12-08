@@ -3,13 +3,11 @@
 The Docker image `shibui-runtime` runs every part of the software factory but the operator, which has an image of its
 own, `shibui-runtime-operator` ([specs/operator.md](specs/operator.md) R21). Its entrypoint is the worker's, `python3
 -m shibui_runtime.factory.worker` ([specs/worker.md](specs/worker.md)): one job spec per container, from its job file,
-which the operator mounts, or without one from `factory.jobs.<pool>` (worker D42), then it exits. The workloads `api`,
-`linear`, `orchestrator` and, while the chart's `orchestrator.jobDelivery` is `queue`, `starter` on a deployment's
-cluster run the same image with their own entrypoints, and the workload `operator` runs its own
+which the operator mounts (worker D42), then it exits. The workloads `api`, `linear` and `orchestrator` on a
+deployment's cluster run the same image with their own entrypoints, and the workload `operator` runs its own
 ([specs/k8s.md](specs/k8s.md) R3; [specs/api.md](specs/api.md) R21, [specs/linear.md](specs/linear.md) R45,
-[specs/orchestrator.md](specs/orchestrator.md) R23, [specs/starter.md](specs/starter.md) R10,
-[specs/operator.md](specs/operator.md) R1; "Run", below). How to run it day to day: [OVERVIEW.md](OVERVIEW.md)'s "What
-you type".
+[specs/orchestrator.md](specs/orchestrator.md) R23, [specs/operator.md](specs/operator.md) R1; "Run", below). How to
+run it day to day: [OVERVIEW.md](OVERVIEW.md)'s "What you type".
 
 ## Environment variables
 
@@ -59,7 +57,7 @@ the token and needs no AWS credentials ([specs/clients.md](specs/clients.md) D19
 
 | Variable | What it is | Who gets it |
 |---|---|---|
-| `FACTORY_RABBITMQ_PASSWORD` | The broker's admin password and Erlang cookie ([specs/contracts.md](specs/contracts.md) R5a) | `rabbitmq`, `api`, `orchestrator`, and `starter` while `orchestrator.jobDelivery` is `queue` |
+| `FACTORY_RABBITMQ_PASSWORD` | The broker's admin password and Erlang cookie ([specs/contracts.md](specs/contracts.md) R5a) | `rabbitmq`, `api` and `orchestrator` |
 | `FACTORY_POSTGRES_PASSWORD` | Postgres's password for the user `factory` ([specs/store.md](specs/store.md) R23) | `postgres`, and the `DATABASE_URL` of `api`, `linear` and `orchestrator` |
 | `FACTORY_API_TOKEN` | The API's bearer token, which every client sends ([specs/api.md](specs/api.md) R24) | `api` and `linear`; `srt` and the TUI on the host read it from this file ([specs/clients.md](specs/clients.md) D14), so nothing exports it |
 | `FACTORY_OPERATOR_TOKEN` | The token of the orchestrator's sync call, which the operator sends ([specs/orchestrator.md](specs/orchestrator.md) R43, [specs/k8s.md](specs/k8s.md) D40) | `operator` and `orchestrator` |
@@ -83,19 +81,16 @@ line without a line break whole:
 No command here prints a value or reads one back to check it.
 
 RabbitMQ keeps its queues on its claim ([specs/k8s.md](specs/k8s.md) R3, D13). So `admin` is the user of its first
-start (`RABBITMQ_DEFAULT_USER` and `_PASS` apply only then). The workers' account `factory-worker` is the starter's
-while `orchestrator.jobDelivery` is `queue` ([specs/starter.md](specs/starter.md) R9a), which makes it before every
-worker it starts, and the orchestrator's with `operator`, which makes it at its start
-([specs/orchestrator.md](specs/orchestrator.md) R45). So after RabbitMQ's volume is replaced, restart the orchestrator
-(orchestrator D38):
+start (`RABBITMQ_DEFAULT_USER` and `_PASS` apply only then). The workers' account `factory-worker` is the
+orchestrator's, which makes it at its start ([specs/orchestrator.md](specs/orchestrator.md) R45). So after RabbitMQ's
+volume is replaced, restart the orchestrator (orchestrator D38):
 
 ```bash
 kubectl -n factory rollout restart statefulset/orchestrator
 ```
 
-Removing the volume loses the commands and results waiting in its queues, and with `queue` the jobs waiting in
-`factory.jobs.default`; with `operator` the jobs waiting to start are `FactoryJob`s, which the broker doesn't hold
-([specs/orchestrator.md](specs/orchestrator.md) "Not in scope").
+Removing the volume loses the commands and results waiting in its queues; the jobs waiting to start are `FactoryJob`s,
+which the broker doesn't hold ([specs/orchestrator.md](specs/orchestrator.md) "Not in scope").
 
 ## The S3 bucket and the workers' identity
 
@@ -362,8 +357,7 @@ no restart, since the next ones take the Secret and running ones keep theirs:
 kubectl -n factory rollout restart deployment/api statefulset/orchestrator deployment/operator
 ```
 
-While `orchestrator.jobDelivery` is `queue`, add `statefulset/starter` to this restart and to the one below, and with
-`linear.enabled` on, `statefulset/linear` (k8s R9).
+With `linear.enabled` on, add `statefulset/linear` to this restart and to the one below (k8s R9).
 
 A new `FACTORY_RABBITMQ_PASSWORD` or `FACTORY_POSTGRES_PASSWORD` takes effect in the broker or the database only on an
 empty volume (k8s R9). So, with the new value in `docker/.env`, set it in the running broker and database first, then
@@ -419,14 +413,10 @@ the definition gets its own apply, right before it:
 A pull request closed unmerged after its apply leaves its definition in the cluster: master's file is applied again,
 with `REF` `master`.
 
-## The operator and the switch
+## The operator
 
 The operator ([specs/operator.md](specs/operator.md)) starts a worker for each `FactoryJob`, which the orchestrator
-creates for a job once it runs with `FACTORY_JOB_DELIVERY=operator`. The chart sets that variable from the value
-`orchestrator.jobDelivery`, `queue` by default, and renders the operator with either value, the starter only with
-`queue` ([specs/k8s.md](specs/k8s.md) D39, [specs/orchestrator.md](specs/orchestrator.md) D40). With `queue` the
-jobs go through `factory.jobs.default` and the starter, as before M7, and the operator runs only the `FactoryJob`s
-made by hand.
+creates for each job ([specs/orchestrator.md](specs/orchestrator.md) D35).
 
 Before the deploy that brings the operator (k8s R11, D40):
 
@@ -440,23 +430,15 @@ After it, the operator's pod is ready:
 kubectl -n factory rollout status deployment/operator
 ```
 
-The switch to the operator, by hand, once it runs:
+Once, after the deploy of M7's cleanup, which removes the starter and the jobs queue: delete the queue
+`factory.jobs.default`, which nothing uses any more. `--if-empty` deletes it only if it is empty (checked on the
+deployment's RabbitMQ 4):
 
-1. `factory.jobs.default` is empty by RabbitMQ's own count, which counts the messages taken and not yet acknowledged
-   too: its `messages` is 0 in
+```bash
+kubectl -n factory exec rabbitmq-0 -- rabbitmqctl delete_queue factory.jobs.default --if-empty
+```
 
-   ```bash
-   kubectl -n factory exec rabbitmq-0 -- rabbitmqctl list_queues name messages
-   ```
-
-   A job waiting there after the switch would wait for good, since the starter is gone.
-2. Set `orchestrator.jobDelivery: operator` in the deployment's values, and deploy. The deploy replaces the
-   orchestrator and removes the starter's objects.
-3. Once its rollout is done, check the queue again, as in step 1: the old orchestrator could publish to it until the
-   deploy replaced it.
-4. If a message is there, switch back: set `orchestrator.jobDelivery: queue` and deploy, which needs no wait, since the
-   operator stays and runs the `FactoryJob`s created meanwhile. Let the starter drain the queue, then start again at
-   step 1.
+and remove `orchestrator.jobDelivery` and `starter` from the deployment's values, which the chart no longer reads.
 
 ## Build
 
@@ -527,10 +509,8 @@ command line sets `registry`, `scope` and `name` for another registry. `make ope
 A deployment installs runtime's published Helm chart, `oci://ghcr.io/christianrichter/charts/shibui-runtime`, or the
 chart of a clone, `charts/factory/`, with a values file, `helm upgrade --install -n <namespace>`
 ([specs/k8s.md](specs/k8s.md) D35, D37; `examples/values.yaml` is an example). The operator runs a worker for each
-`FactoryJob`, a Job named `factory-worker-<job id>-a<attempt>-<restarts>` (operator R9), and while
-`orchestrator.jobDelivery` is `queue` the starter one per waiting message, a Job named `factory-worker-<8 hex>`
-(starter R4, R14; "The operator and the switch", above). A worker reads its job file, or without one takes one
-message, and exits with worker R22's code (0 on an empty queue, which only a worker without a job file meets).
+`FactoryJob`, a Job named `factory-worker-<job id>-a<attempt>-<restarts>` (operator R9; "The operator", above). A
+worker reads its job file and exits with worker R22's code.
 
 ```bash
 docker run -it --rm --env-file .env.docker --entrypoint bash shibui-runtime   # a shell in the image
@@ -541,14 +521,12 @@ docker run -it --rm --env-file .env.docker --entrypoint bash shibui-runtime   # 
 - Claude Code (native installer, ~/.local/bin/claude), the version of `CLAUDE_CODE_VERSION`, auto-update off
 - Under `/opt/factory/` the built-in playbooks and the factory's workspace file `workspace.md`; no workspace's files
   (`/opt/factory/conf/` holds only what a deployment mounts)
-- The shibui-runtime package (system-wide: the factory worker, the API, the orchestrator, the starter and `srt`)
+- The shibui-runtime package (system-wide: the factory worker, the API, the orchestrator and `srt`)
 - Python 3.12+ with pip, venv, dev headers
 - uv (Astral)
 - Node.js 22
 - Ruby 3.4 with bundler and Ruby's headers, all in the package `ruby3.4` from `ppa:mubiinc/ruby`, its key pinned by
   fingerprint in the Dockerfile. No gems: each job's `make init` installs its repo's own (worker D39)
-- kubectl, from the Kubernetes apt repository of v1.36, which fits clusters 1.35 to 1.37 (k8s R5); the starter's k8s
-  backend runs it with its pod's ServiceAccount (starter R12)
 - helm, from its release tarball, its version and SHA-256 pinned in the Dockerfile, the same as the workflow's, for a
   job's `make check` in runtime
 - A JDK 25 (Eclipse Temurin), from its release tarball, its version and SHA-256 pinned in the Dockerfile, the same as

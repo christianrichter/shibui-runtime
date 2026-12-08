@@ -304,7 +304,7 @@ and `srt` shows what it does.
     extensions compile against them, with the image's `build-essential`.
   - After the install, the build fails with a message unless `ruby -v` starts with `ruby 3.4.`, `bundle -v` runs and
     `ruby.h` exists under `RbConfig::CONFIG["rubyhdrdir"]`, as it checks glab's version.
-  - The PPA is added as the Kubernetes and GitHub CLI repos are, in the Dockerfile's first `RUN`. Its signing key comes
+  - The PPA is added as the GitHub CLI repo is, in the Dockerfile's first `RUN`. Its signing key comes
     with `curl -fsSL` from `https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x<fingerprint>`, and the build fails
     unless `gpg --show-keys --with-colons` finds exactly one primary key in it, with that fingerprint; `gpg --dearmor`
     writes it to `/etc/apt/keyrings/mubiinc-ruby.gpg`, made readable with `chmod go+r`, which the source line `deb
@@ -354,8 +354,7 @@ and `srt` shows what it does.
   `FactoryJob`'s ConfigMap ([operator](operator.md) R8, R9), instead of taking a message from `factory.jobs.<pool>`:
   so it acknowledges and requeues nothing, and a worker that ends before `started` gets a new pod from the operator
   ([operator](operator.md) D7) where the broker gave its message to the next worker (Christian, Dec 5 and 6 2026; it
-  replaces D6 and D10). Until M7's cleanup a worker whose `FACTORY_JOB_FILE` is unset takes a message as before M7
-  ([orchestrator](orchestrator.md) D40).
+  replaces D6 and D10).
 - **D43** (M7) Exit 4 means only that the broker didn't confirm `started`, and a new exit 5 that it didn't confirm the
   final message (Christian, Dec 7 2026). Why: the operator gives a worker that exits with 4 a new pod
   ([operator](operator.md) R11), and a job that has run must never run again; before M7, 4 meant both.

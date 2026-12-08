@@ -301,21 +301,7 @@ Christian's, Dec 5 2026:
 
 Christian's, Dec 7 2026, with M7's spec:
 
-- **D39** Until M7's cleanup ([orchestrator](orchestrator.md) D40) the value `orchestrator.jobDelivery` (`queue` by
-  default) sets the orchestrator's `FACTORY_JOB_DELIVERY`, and the chart renders the starter as before M7 (its
-  StatefulSet, ServiceAccount, Role and RoleBinding, and its value `starter.maxContainers`) only while that value is
-  `queue`; the operator it renders with either (Christian, Dec 7 2026). Why: the
-  starter lists, counts and stops every Job labelled `app.kubernetes.io/name: factory-worker` ([starter](starter.md)
-  R15, R7, R17), the operator's included, so after the switch it must be gone; a deployment switches by hand, and back
-  by setting the value again. While both run, the operator's Jobs are those of `FactoryJob`s made by hand and, after a
-  switch back, those of the `FactoryJob`s created before it, the ones the operator starts after it included: the
-  starter may count them against its limit and stop one after 5 minutes without a start, counted from the same
-  creation as the operator's own 5 minutes, so that it ends as [operator](operator.md) R12 or R15a says: a new pod
-  when the operator's mark, or the Job's `Failed` condition, comes first, or else `JobGone`, its job then lost by its
-  lease ([orchestrator](orchestrator.md) R44) and retried or given to the router; or at its deadline, which equals the
-  Job's own, its job then ending by its final message or its lease ([orchestrator](orchestrator.md) D5). Accepted
-  (Christian, Dec 7 2026): a switch back is the fallback for an operator that misbehaves, so it doesn't wait for the
-  operator's `FactoryJob`s. The cleanup removes the starter's objects and the value.
+- **D39** Removed (M7's cleanup): the chart renders no starter and has no value `orchestrator.jobDelivery`.
 - **D40** The operator's objects (Christian, Dec 6 and 7 2026; [operator](operator.md) D13, D15,
   [orchestrator](orchestrator.md) D36, D39):
   - the definition of `FactoryJob` in the chart's `crds/`, which Helm installs with a release's first install and
@@ -328,9 +314,8 @@ Christian's, Dec 7 2026, with M7's spec:
     sync call (R3);
   - the sync call's token, `FACTORY_OPERATOR_TOKEN`, a fourth key of `factory-env` (R9), which the operator and the
     orchestrator take by key and no worker gets. Why `factory-env`: it is the Secret of `docker/.env`, which no worker
-    mounts, and a deployment makes it already. The operator requires it ([operator](operator.md) R1) and arrives in
-    either mode (D39), so the key is in the Secret before the deploy that brings the operator, as the definition
-    is.
+    mounts, and a deployment makes it already. The operator requires it ([operator](operator.md) R1), so the key is in
+    the Secret before the deploy that brings the operator, as the definition is.
 
 ## Requirements
 
@@ -425,10 +410,8 @@ Christian's, Dec 7 2026, with M7's spec:
   more hex digits: more when 8 are ambiguous among the objects of the clone that makes it; the workflow's shallow clone
   gives 8). The operator's container runs `<operator.image.repository>:<operator.image.tag>`, by default
   `ghcr.io/christianrichter/shibui-runtime-operator` at `image.tag`'s value, the same commit ([operator](operator.md)
-  R21). RabbitMQ and Postgres run `rabbitmq:4-management` and `postgres:16`. The image installs `tini` (D18), and
-  its kubectl, which only the starter used, comes from the Kubernetes apt repository of v1.36, which fits clusters
-  1.35 to 1.37, since kubectl supports one minor version of skew; it goes with M7's cleanup. CI is the workflow
-  `.github/workflows/ci.yml` (D9, D37):
+  R21). RabbitMQ and Postgres run `rabbitmq:4-management` and `postgres:16`. The image installs `tini` (D18). CI is
+  the workflow `.github/workflows/ci.yml` (D9, D37):
   - a push to master and every pull request run the jobs `test` and `operator`, then the job `build`, which builds
     the two images;
   - only a push to master in `christianrichter/shibui-runtime`, after them, pushes the two images, then publishes the
@@ -446,7 +429,7 @@ Christian's, Dec 7 2026, with M7's spec:
   | `api` | 100m | | 128 Mi | 512 Mi |
   | `orchestrator` | 100m | | 256 Mi | 1 Gi (the router's `claude -p` takes about 300 MB for seconds) |
   | `linear` | 50m | | 128 Mi | 512 Mi |
-  | `operator` | 100m | | 256 Mi | 512 Mi (a JVM, to be measured, [operator](operator.md) O1) |
+  | `operator` | 100m | | 256 Mi | 512 Mi (a JVM: 150 to 232 MiB and 3m to 52m CPU while reconciling up to five `FactoryJob`s, about 450m for a new pod's first half minute while the JVM starts; its heap at most a quarter of the limit, no `-Xmx`) |
 
   No pod requests or limits `ephemeral-storage`: a worker on the largest target repo writes far less than a node's free
   disk (O3: that repo's clone with its `.venv` took 739 MiB and a job on it about 0.8 GiB, an estimate, against 55 GiB
@@ -618,7 +601,7 @@ Christian's, Dec 7 2026, with M7's spec:
 - **O3** Answered: see R6.
 - **O4** Answered: see R17.
 - **O5** Answered (Dec 2026): a deployment's own.
-- **O6** Answered: see [starter](starter.md) D9 and R17.
+- **O6** Answered: its rule, the starter's D9 and R17, is gone with the starter (M7's cleanup).
 
 ## Acceptance
 
@@ -648,7 +631,7 @@ decision doesn't name. Without `helm` on `PATH` the chart's tests fail, naming i
   values; D36: the render with `linear.enabled` off (none of the adapter's objects, no `factory-env-linear`, every other
   object as with it on) and the failure of an enabled `ingress.hooks` without it; `helm lint`; `examples/values.yaml`'s
   render; offline.
-- **A10** `tests/test_factory_k8s.py`: D39, D40, R2's Roles, R3's `operator` and the Service `orchestrator`, the
+- **A10** `tests/test_factory_k8s.py`: D40, R2's Roles, R3's `operator` and the Service `orchestrator`, the
   definition in `charts/factory/crds/`, D37's job `operator` in `ci.yml`, the operator's rendered environment and
   image ([operator](operator.md) R20, R21), and R21's `distributionSha256Sum` in
   `operator/gradle/wrapper/gradle-wrapper.properties`, and Java 25 and fixed versions of JOSDK and fabric8 (no `+`, no
@@ -660,23 +643,15 @@ Integration runs on a deployment, by whoever runs it and a session:
 - **I2** Removed (Dec 2026): a deployment's own.
 - **I3** The milestone's first acceptance line: a `software-change` task on runtime, delegated in Linear, goes from
   shape to its MR, its review loop and its report. One Job per job run (the starter's log of its launches against the
-  record's jobs; finished Jobs stay listed for an hour, [starter](starter.md) D5), never two runs
+  record's jobs; finished Jobs stay listed for an hour, the starter's D5, before M7), never two runs
   of one attempt (no job with a second `started`); the workers' account in `rabbitmqctl list_users` after the first
-  launch ([starter](starter.md) R9a); O3 measured on its implement job.
+  launch (the starter's R9a, before M7); O3 measured on its implement job.
 - **I4** The milestone's second acceptance line: a worker's pod deleted in the middle of a `review` job (`kubectl
   delete pod --force --grace-period=0`): the job is lost when its lease runs out, retried `fresh` as review's template
   says, and the task goes on.
 - **I5** Removed (Dec 2026): a deployment's own.
 - **I6** Removed (Dec 2026): a deployment's own.
-- **I7** Replaced by [operator](operator.md) I3 to I6 (M7, Dec 7 2026). Until then, the starter on k8s
-  ([starter](starter.md) I5): five tasks at once and never more than 4 workers (`kubectl get
-  pods` every 2 seconds); the starter's pod deleted while a worker runs, the worker going on, the new starter starting
-  only once the old one is gone (D23) and counting the worker; the deadline with `FACTORY_STARTER_DEADLINE_S=60` for
-  one run (`kubectl set env statefulset/starter`), the starter's stop logged before k8s's backstop, and the variable
-  removed afterwards (`kubectl set env statefulset/starter FACTORY_STARTER_DEADLINE_S-`), since the chart doesn't
-  set it and a deploy wouldn't (R11); an exit with 3 (the ConfigMap's template given a
-  `FACTORY_S3_BUCKET` that doesn't exist, and the starter restarted, [starter](starter.md) R12) pausing launches for 60
-  seconds, the job still queued; then the template put back and the starter restarted again.
+- **I7** Replaced by [operator](operator.md) I3 to I6 (M7, Dec 7 2026).
 - **I8** O2: `srt follow` through R7's name during a job, and the host's network cut while it follows.
 - **I9** R12 and D9: a merge to master while a job runs; the workflow's trigger starts its deploy, that job ends on
   its image, and the next job's pod runs the new tag; a branch's run pushes no image, publishes no chart and triggers
