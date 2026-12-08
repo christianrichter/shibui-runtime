@@ -442,7 +442,7 @@ starts it and delivers the job (D42), and `srt` shows what it does.
   worker logs the validation's errors and exits with 2, before `started`.
 - **R7** (until M8's cleanup, [contracts](contracts.md) D20) The worker publishes `started`, with its `heartbeat_s`, and
   waits up to 30 seconds for the broker's confirm. Confirmed: it goes on. Not confirmed: it exits with 4 without running
-  the job ([contracts](contracts.md) R11, D43).
+  the job ([contracts](contracts.md) R11; D43).
 - **R8** (until M8's cleanup, [contracts](contracts.md) D20) Heartbeats run from right after the confirm, before the
   preparation, which can take minutes, until the final message is out, from a background task ([contracts](contracts.md)
   R12). A lost broker connection is re-established and the heartbeats resume; the run goes on meanwhile.

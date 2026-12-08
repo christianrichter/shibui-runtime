@@ -253,20 +253,20 @@ M7's decisions:
 
 - **R1** `python -m shibui_runtime.factory.orchestrator`, configured by `DATABASE_URL`, `AMQP_URL` (its user is
   `ORCHESTRATOR_USER`, contracts R4a) and `FACTORY_SWEEP_S` (default 30). At start: the store's migrations
-  ([store](store.md) R4); it declares `factory.commands`, `factory.results` with `factory.results-in` bound to it
-  (until M8's cleanup), `factory.events` and the dead letters (contracts R3); it makes the workers' broker account (R45); until M8's cleanup
-  ([contracts](contracts.md) D20) it gives every `running` job a fresh lease, now plus 5 × its `heartbeat_s` (D8), and
-  every `queued` job with a lease (given before M8) one of 300 seconds; it creates the `FactoryJob`s not yet created
-  (R21); then it consumes `factory.commands` and, until M8's cleanup, `factory.results`, each with a prefetch of 1, and
-  serves the sync call (R43). Also `FACTORY_PLAYBOOKS_DIR` (the built-in playbooks, loaded and checked with the
-  workspace's before anything else, [playbooks](playbooks.md) R1, R5), `FACTORY_ENV_FILE` (R40), `FACTORY_LINEAR_KEYS`
-  (R36, no default, D34), `FACTORY_ROUTER_TIMEOUT_S` (R32, default 60), `FACTORY_OPERATOR_TOKEN` (R43),
-  `RABBITMQ_MANAGEMENT_URL` and `FACTORY_WORKER_AMQP_URL` (R45), these three required; a playbook that fails its checks,
-  a credential missing or doubled (R40), or a required variable missing or empty exits non-zero; after the
-  `FactoryJob`s, once the consumers run, the decisions due (R38, D29). Between the consumers and the decisions due it
-  writes its ready file (R42). From M8 also `FACTORY_S3_BUCKET`, required, `AWS_REGION` and the AWS credentials as
-  boto3's default chain finds them, with `FACTORY_AWS_ROLE_ARN`, the role to assume with them, optional, as the worker
-  reads them ([worker](worker.md) R1, D41; D43).
+  ([store](store.md) R4); it declares `factory.commands`, `factory.results` with `factory.results-in` bound to it (until
+  M8's cleanup), `factory.events` and the dead letters (contracts R3); it makes the workers' broker account (R45); until
+  M8's cleanup ([contracts](contracts.md) D20) it gives every `running` job a fresh lease, now plus 5 × its
+  `heartbeat_s` (D8), and every `queued` job with a lease (given before M8) one of 300 seconds; it creates the
+  `FactoryJob`s not yet created (R21); then it consumes `factory.commands` and, until M8's cleanup, `factory.results`,
+  each with a prefetch of 1, and serves the sync call (R43). Also `FACTORY_PLAYBOOKS_DIR` (the built-in playbooks,
+  loaded and checked with the workspace's before anything else, [playbooks](playbooks.md) R1, R5), `FACTORY_ENV_FILE`
+  (R40), `FACTORY_LINEAR_KEYS` (R36, no default, D34), `FACTORY_ROUTER_TIMEOUT_S` (R32, default 60),
+  `FACTORY_OPERATOR_TOKEN` (R43), `RABBITMQ_MANAGEMENT_URL` and `FACTORY_WORKER_AMQP_URL` (R45), these three required; a
+  playbook that fails its checks, a credential missing or doubled (R40), or a required variable missing or empty exits
+  non-zero; after the `FactoryJob`s, once the consumers run, the decisions due (R38, D29). Between the consumers and the
+  decisions due it writes its ready file (R42). From M8 also `FACTORY_S3_BUCKET`, required, `AWS_REGION` and the AWS
+  credentials as boto3's default chain finds them, with `FACTORY_AWS_ROLE_ARN`, the role to assume with them, optional,
+  as the worker reads them ([worker](worker.md) R1, D41; D43).
 - **R2** One change at a time (D1). Handling a command, a result message, a sync call (R43) or a sweep is one unit: its
   transaction, then the `FactoryJob`s it creates (R20), then its events, then the message's acknowledgement or the
   call's answer. The next unit starts after it.
@@ -381,9 +381,10 @@ M7's decisions:
   (R38).
 - **R19a** (until M8's cleanup, [contracts](contracts.md) D20) When the broker connection is lost, or a unit hits a
   database failure (D9), the sweep stops, and it stays off until a unit that gave every `running` job, and every
-  `queued` job with a lease (given before M8), a fresh lease, as at start, has committed. That unit is the orchestrator's own, tried
-  every `FACTORY_SWEEP_S` seconds while the broker is up; or a message's unit, which then gives the fresh lease first
-  (D8). So the sweep comes back without waiting for a message, and never without a fresh lease.
+  `queued` job with a lease (given before M8), a fresh lease, as at start, has committed. That unit is the
+  orchestrator's own, tried every `FACTORY_SWEEP_S` seconds while the broker is up; or a message's unit, which then
+  gives the fresh lease first (D8). So the sweep comes back without waiting for a message, and never without a fresh
+  lease.
 - **R19b** Removed (Nov 16 2026): the factory no longer tracks a second run's end (R13).
 
 ### Creating the `FactoryJob`s
@@ -469,18 +470,18 @@ M7's decisions:
 
 ### M3: a decision, step by step
 
-- **R30** A change that calls for a decision (R8, R9, R15, R16, R19, R44) marks it due on the task in its own transaction:
-  `decision_due_at` and the trigger ([store](store.md) R18, D15): a `reply` (R8), an `approval` or a `rejection` (R9, by
-  the message's `approved`), a `result` (R15, R16) or `lost` (R19, R44). After that unit's jobs, events and
-  acknowledgement (R2), the orchestrator takes the decisions due, as R38 takes them (D13), each one: R31's input from a
-  read of the store, R32's call, R33's guards, then R34 or R35. While a decision is due its task is `running` with no
-  job queued or running, so a reply or an approval is refused (R8, R9; [api](api.md) R9, R10). The decisions due of the
-  start and of a sweep follow R38 too. A database failure during a decision (D9) leaves its decision due set, counts as
-  an outage (R19a), and R38 takes the decision up again. Any other error (its playbook no longer loaded, an input that
-  can't be built): the task waits with the question "The router's decision failed: `<error>`. Reply, or cancel the
-  task." (a `question` message, R9), and the decision due is cleared. Until M8's cleanup ([contracts](contracts.md)
-  D20), the transaction that applies or ends a decision extends the `lease_until` of every running job, and of every
-  `queued` job with a lease, by the time the decision held the lock, the calls included (D13).
+- **R30** A change that calls for a decision (R8, R9, R15, R16, R19, R44) marks it due on the task in its own
+  transaction: `decision_due_at` and the trigger ([store](store.md) R18, D15): a `reply` (R8), an `approval` or a
+  `rejection` (R9, by the message's `approved`), a `result` (R15, R16) or `lost` (R19, R44). After that unit's jobs,
+  events and acknowledgement (R2), the orchestrator takes the decisions due, as R38 takes them (D13), each one: R31's
+  input from a read of the store, R32's call, R33's guards, then R34 or R35. While a decision is due its task is
+  `running` with no job queued or running, so a reply or an approval is refused (R8, R9; [api](api.md) R9, R10). The
+  decisions due of the start and of a sweep follow R38 too. A database failure during a decision (D9) leaves its
+  decision due set, counts as an outage (R19a), and R38 takes the decision up again. Any other error (its playbook no
+  longer loaded, an input that can't be built): the task waits with the question "The router's decision failed:
+  `<error>`. Reply, or cancel the task." (a `question` message, R9), and the decision due is cleared. Until M8's cleanup
+  ([contracts](contracts.md) D20), the transaction that applies or ends a decision extends the `lease_until` of every
+  running job, and of every `queued` job with a lease, by the time the decision held the lock, the calls included (D13).
 - **R31** The input (D14, D23), built from the store, as JSON:
   - the playbook: its name, version and prose, and each template it allows with its `description`, `params` and
     session mode (D27: `new`, `resume (plan)`, `fork`, [playbooks](playbooks.md) R3); its limits and approvals;

@@ -159,12 +159,12 @@ the facts D5, D11, D15, D16, D21 to D23 and R5's `message` and start rest on.
   (Christian, Dec 8 2026). Why: the orchestrator repeats a cancelled task's `cancelled` at the start
   ([orchestrator](orchestrator.md) R44), and the worker hears it only once it has subscribed, after its
   configuration check; and a ready container has passed the check, so no pre-start end follows it (R11).
-- **D23** (M8) A finalizer holds each `FactoryJob` until its end is reported; a `FactoryJob` deleted before its end
-  has its Job deleted and is reported `Deleted`, and its job fails without a retry ([orchestrator](orchestrator.md)
-  R44). No finalizer holds a worker's pod (Christian, Dec 8 2026). Why: a `FactoryJob` deleted by hand, by its
-  cleanup or, from M9, with its run, still reaches the record; a finalizer on the pod would keep the message a
-  worker writes at its deadline (as found), at the price of a second finalizer to remove on every path, and the
-  Job's `DeadlineExceeded` says enough.
+- **D23** (M8) A finalizer holds each `FactoryJob` until its end is reported; a `FactoryJob` deleted before its end has
+  its Job deleted and is reported `Deleted`, and its job fails without a retry ([orchestrator](orchestrator.md) R44). No
+  finalizer holds a worker's pod (Christian, Dec 8 2026). Why: a `FactoryJob` deleted by hand, by its cleanup or, from
+  M9, with its run, still reaches the record; a finalizer on the pod would keep the message a worker writes at its
+  deadline (as found), at the price of a second finalizer to remove on every path, and the Job's `DeadlineExceeded` says
+  enough.
 
 ## Requirements
 
