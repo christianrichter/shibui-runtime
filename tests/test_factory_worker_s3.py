@@ -1,5 +1,6 @@
-"""Worker A22: `storage.s3_client` (D41), offline, with a fake STS client. S3 answers from a handler on the client,
-before a request is sent, and nothing reaches the network."""
+"""Worker A22: `storage.s3_client` (D41), and from M8 the orchestrator's `storage.limited_s3_client` (orchestrator R46,
+A20), offline, with a fake STS client. S3 answers from a handler on the client, before a request is sent, and nothing
+reaches the network."""
 
 from __future__ import annotations
 
@@ -37,6 +38,7 @@ class Aws:
         self.expiries: list[timedelta] = []  # how long each AssumeRole's credentials last, in turn; then an hour
         self.refuse = False  # AssumeRole answers AccessDenied
         self.sts_clients: list[dict[str, Any]] = []  # each STS client made: its region and the keys it signs with
+        self.sts_configs: list[Any] = []  # each STS client's session's default client configuration (R46)
         self.assumed: list[dict[str, Any]] = []  # each AssumeRole's parameters
         self.signed: list[tuple[str, str | None]] = []  # each S3 request's access key and session token
         self.regions: list[str] = []  # the region each S3 request is signed for
@@ -89,6 +91,7 @@ def aws(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Aws:
                     'token': kwargs.get('aws_session_token'),
                 }
             )
+            fake.sts_configs.append(self._session.get_default_client_config())
             return fake
 
     def send(session: URLLib3Session, request: Any) -> Any:
@@ -176,6 +179,45 @@ def test_with_a_role_and_no_credentials_the_first_request_fails(aws: Aws, monkey
         client.head_bucket(Bucket=BUCKET)
     assert isinstance(raised.value, storage._s3_errors())
     assert (aws.sts_clients, aws.signed, aws.network) == ([], [], [])
+
+
+def limits(config: Any) -> tuple[Any, ...]:
+    return config.connect_timeout, config.read_timeout, config.retries['total_max_attempts']
+
+
+@pytest.mark.parametrize('role', ['', ROLE], ids=['without a role', 'with a role'])
+def test_the_orchestrators_client_has_its_limits(aws: Aws, role: str) -> None:
+    """orchestrator R46, D43: S3's client, and with a role its STS client, have connect and read timeouts of 10 seconds
+    and one attempt; the build calls nothing, and a request signs as `s3_client`'s would (worker D41)."""
+    client = answered(storage.limited_s3_client('eu-central-1', role), aws)
+    assert limits(client.meta.config) == (10, 10, 1)
+    assert (aws.sts_clients, aws.signed) == ([], [])
+    client.head_bucket(Bucket=BUCKET)
+    if role:
+        assert [limits(config) for config in aws.sts_configs] == [(10, 10, 1)]
+        assert aws.assumed == [{'RoleArn': ROLE, 'RoleSessionName': 'factory'}]
+        assert aws.signed == [('ASIAROLE1', 'role-token-1')]
+    else:
+        assert aws.sts_clients == []
+        assert aws.signed == [(SOURCE_KEY, None)]
+    assert aws.regions == ['eu-central-1']
+    assert aws.network == []
+
+
+def test_the_orchestrators_client_tries_once(aws: Aws) -> None:
+    """orchestrator R46: one attempt, so a 503 is not tried again."""
+    client = storage.limited_s3_client('eu-central-1', '')
+    sent: list[str] = []
+
+    def unavailable(request: Any, **_: Any) -> AWSResponse:
+        sent.append(request.url)
+        return AWSResponse(request.url, 503, {}, Raw())
+
+    client.meta.events.register('before-send.s3', unavailable)
+    with pytest.raises(ClientError):
+        client.head_bucket(Bucket=BUCKET)
+    assert len(sent) == 1
+    assert aws.network == []
 
 
 async def test_a_role_that_cannot_be_assumed_fails_the_bucket_check(aws: Aws, monkeypatch: pytest.MonkeyPatch) -> None:

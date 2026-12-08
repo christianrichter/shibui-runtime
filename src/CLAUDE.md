@@ -12,7 +12,8 @@ repos.py, repos.toml       The repos a job can target, their context repos and t
                            clone path, git's credential helper
 proc.py, redact.py         A command in its own process group (the worker's setup, the router's call); the secrets'
                            redaction (worker R19)
-storage.py                 S3 (worker R2, R11, R12, R20; inputs R6, R13; api R26), shared with the API
+storage.py                 S3 (worker R2, R11, R12, R20; inputs R6, R13; api R26; orchestrator R1, R46), shared with the
+                           API and the orchestrator
 api_models.py              The API's request and response models; the Linear adapter reads its answers with them
 api_client.py              The API's HTTP and SSE client: srt, the TUI, the Linear adapter
 worker/                    worker.md: one job per container, the image's entrypoint
