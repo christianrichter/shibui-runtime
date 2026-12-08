@@ -726,15 +726,16 @@ async def test_queues(api: Api) -> None:
     response = await api.client.get('/queues')
     assert response.status_code == 200
     queues = {q['name']: q for q in response.json()['queues']}
-    assert list(queues) == [c.jobs_queue(), c.COMMANDS_QUEUE, c.RESULTS_QUEUE, c.DEAD_LETTER_QUEUE]
-    assert queues[c.jobs_queue()] == {
-        'name': 'factory.jobs.default',
+    assert list(queues) == ['jobs.default', c.COMMANDS_QUEUE, c.RESULTS_QUEUE, c.DEAD_LETTER_QUEUE]
+    assert queues['jobs.default'] == {
+        'name': 'jobs.default',
         'exists': True,
         'messages_ready': 2,
         'messages_unacknowledged': 0,
         'consumers': 0,
     }
-    assert c.jobs_queue() not in {r.url.raw_path.decode().removeprefix('/api/queues/%2F/') for r in api.stub.requests}
+    asked = [r.url.raw_path.decode().removeprefix('/api/queues/%2F/') for r in api.stub.requests]
+    assert asked == [c.COMMANDS_QUEUE, c.RESULTS_QUEUE, c.DEAD_LETTER_QUEUE]  # never `jobs.default`
     assert queues[c.COMMANDS_QUEUE]['messages_unacknowledged'] == 1
     assert queues[c.DEAD_LETTER_QUEUE]['exists'] is False
     assert api.stub.requests[0].headers['authorization'].startswith('Basic ')
@@ -758,7 +759,7 @@ async def test_the_management_client_opens_a_connection_per_call() -> None:
     async with serve(app) as base:
         management = ManagementClient(base)
         try:
-            await management.queue(c.jobs_queue())
+            await management.queue(c.RESULTS_QUEUE)
             await management.queue(c.COMMANDS_QUEUE)
         finally:
             await management.close()
@@ -772,7 +773,7 @@ async def test_the_management_client_opens_a_connection_per_call() -> None:
 async def test_a_question_task_with_a_repo_and_a_prompt_and_as_the_default(api: Api) -> None:
     """R4 to R6: the task, its first message and its TaskCreated in one transaction, as for `job`."""
     for body in (
-        {'repo': 'alpha', 'prompt': 'What does the starter do?'},
+        {'repo': 'alpha', 'prompt': 'What does the operator do?'},
         {'playbook': 'question', 'repo': 'alpha', 'prompt': 'Why?'},
     ):
         response = await api.client.post('/tasks', json=body | {'ref': 'm3', 'source': 'tui'})

@@ -1,8 +1,7 @@
 """The orchestrator's Kubernetes client (docs/specs/orchestrator.md D39, R20; k8s R2): it only ever creates a job's
 `FactoryJob` (operator R4), through httpx, with the pod's ServiceAccount, in the standard in-cluster
 configuration: the API server from `KUBERNETES_SERVICE_HOST` and `KUBERNETES_SERVICE_PORT`, and the token, the CA and
-the namespace read for each call, since the kubelet rotates the token. Built only with `FACTORY_JOB_DELIVERY=operator`
-(D40); `core.py` sees it as `FactoryJobs`."""
+the namespace read for each call, since the kubelet rotates the token. `core.py` sees it as `FactoryJobs`."""
 
 from __future__ import annotations
 

@@ -83,7 +83,7 @@ JOB = UUID('dddddddd-0000-4000-8000-000000000004')
 QUEUES = {
     'queues': [
         {
-            'name': 'factory.jobs.default',
+            'name': 'jobs.default',
             'exists': True,
             'messages_ready': 2,
             'messages_unacknowledged': 1,

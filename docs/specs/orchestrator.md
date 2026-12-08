@@ -223,46 +223,19 @@ M7's decisions:
   Accepted: when such a job's template retries with `resume` (R29), attempt 2 resumes a session attempt 1 may never
   have written, fails with `session_restore` (R8a) and goes to the router.
 - **D38** The orchestrator makes the workers' broker account at its start (R45), with the admin account it holds,
-  beside the topology it declares (contracts R3) (Christian, Dec 6 2026; it replaces [starter](starter.md) D7, since
+  beside the topology it declares (contracts R3) (Christian, Dec 6 2026; it replaces the starter's D7, before M7, since
   the starter goes). Accepted (Christian, Dec 7 2026): a broker whose volume is replaced while the orchestrator runs has
   no workers' account until the orchestrator restarts, which [RUNTIME.md](../RUNTIME.md) says to do.
 - **D39** Its Kubernetes access is the API server through httpx, with its pod's ServiceAccount token, read from its
   file for each call since the kubelet rotates it, and only `factoryjobs` create ([k8s](k8s.md) R2), in one module
   behind a small protocol, so that the orchestrator's logic stays free of Kubernetes and its tests use a fake
   (Christian, Dec 7 2026). Why httpx: no subprocess, and the image needs no `kubectl` once the starter goes.
-- **D40** The switch, until M7's cleanup (Christian, Dec 7 2026): `FACTORY_JOB_DELIVERY` chooses how a job reaches its
-  worker. `queue`, the default, runs the factory as before M7, by the rules as they stood before M7's spec (git),
-  [starter](starter.md)'s included: the orchestrator publishes the jobs and leaves the workers' account to the starter,
-  needs none of `FACTORY_OPERATOR_TOKEN`, `RABBITMQ_MANAGEMENT_URL` and `FACTORY_WORKER_AMQP_URL`, and serves the sync
-  call (R43, R44) only when `FACTORY_OPERATOR_TOKEN` is set: so it can merge and deploy before the chart gives it
-  those variables, and a `FactoryJob` made by hand beside the starter can report its end. `operator` runs it by M7's
-  rules (D35 to D39, [operator](operator.md)), and requires them. With either:
-  - the worker reads its job file when `FACTORY_JOB_FILE` is set, and otherwise takes a message, as before M7
-    ([worker](worker.md) D42);
-  - the workers' account keeps its read permission on the jobs queues ([contracts](contracts.md) R5a as before M7),
-    whether the starter or the orchestrator makes it, so that the two agree;
-  - the chart renders the operator, and the starter only with `queue` ([k8s](k8s.md) D39);
-  - the API counts the queued jobs from Postgres ([api](api.md) R14);
-  - R44's lease for a `queued` job, and how R1, R19, R19a and R30 treat a `queued` job with a lease, hold: with `queue`
-    nothing gives such a lease until a `FactoryJob` reports an end, as one left from before a switch back does;
-  - the round of R21 ends at the first job that doesn't go out, other than by a refusal (D41).
-
-  A deployment switches to `operator` only when `factory.jobs.default` is empty: a job published there before the
-  switch would wait for good, since the starter is gone after it. The old orchestrator can still publish until the
-  switch's deploy replaces it, so the queue is checked again once that deploy has rolled out, and a message there is
-  drained by switching back. Switching back needs no wait: the operator stays and
-  runs the `FactoryJob`s already created. M7's cleanup merges once every deployment has switched, and the empty queue is
-  then deleted by hand ([RUNTIME.md](../RUNTIME.md)) (Christian, Dec 7 2026).
-
-  Why: the orchestrator and the API merge before the switch on a deployment, which keeps the starter as its fallback.
-  M7's cleanup removes the setting, the queue's path, the starter and [starter.md](starter.md), and makes this
-  decision a stub.
+- **D40** Removed (M7's cleanup): a job reaches its worker only as a `FactoryJob` (D35).
 - **D41** The round of R21 ends at its first failure (Christian, Dec 7 2026): at start and in each sweep, the first job
   whose `FactoryJob` create fails other than by a refusal (R20's any other failure: no answer within 30 seconds, a 403,
   a 404, a connection error, any other exception) ends the round, and the jobs after it stay not created for the next
   sweep, which tries that job first. A refusal (R20) and a stored spec that no longer validates (R21a) fail their job,
-  and the round goes on. It holds in both of D40's modes, with one code path: with `queue` the first publish that isn't
-  confirmed ends the round the same way. R20's 30 seconds per create stay, and a unit's own creates after its commit
+  and the round goes on. R20's 30 seconds per create stay, and a unit's own creates after its commit
   (R20) end nothing for its other jobs. Why: the creates run one after another under the one lock (D1), so an API
   server that didn't answer held it for 30 s per job not yet created in every sweep (360 s with 12 such jobs, measured
   in PR #9's review), while heartbeats, results, replies and the sync call (R43) waited; the API's outbox ends a task's
@@ -283,10 +256,9 @@ M7's decisions:
   [playbooks](playbooks.md) R1, R5),
   `FACTORY_ENV_FILE` (R40), `FACTORY_LINEAR_KEYS` (R36, no default, D34), `FACTORY_ROUTER_TIMEOUT_S` (R32, default
   60), `FACTORY_OPERATOR_TOKEN` (R43), `RABBITMQ_MANAGEMENT_URL` and `FACTORY_WORKER_AMQP_URL` (R45), these three
-  required (D40 has the switch's exception), and `FACTORY_JOB_DELIVERY` (D40, until M7's cleanup); a playbook that fails
-  its checks, a credential missing or doubled (R40), or a required variable missing or empty exits non-zero; after the
-  `FactoryJob`s, once the consumers run, the decisions due (R38, D29). Between the consumers and the decisions due it
-  writes its ready file (R42).
+  required; a playbook that fails its checks, a credential missing or doubled (R40), or a required variable missing or
+  empty exits non-zero; after the `FactoryJob`s, once the consumers run, the decisions due (R38, D29). Between the
+  consumers and the decisions due it writes its ready file (R42).
 - **R2** One change at a time (D1). Handling a command, a result message, a sync call (R43) or a sweep is one unit: its
   transaction, then the `FactoryJob`s it creates (R20), then its events, then the message's acknowledgement or the
   call's answer. The next unit starts after it.
@@ -440,8 +412,8 @@ M7's decisions:
   shibui_runtime.factory.orchestrator`, `DATABASE_URL` and `AMQP_URL`, and from M7 the port 8020 (R43) behind the
   Service `orchestrator`; its pod runs as the ServiceAccount `factory-orchestrator` and mounts its token
   ([k8s](k8s.md) D8, R2); `FACTORY_OPERATOR_TOKEN` from `factory-env` ([k8s](k8s.md) R10), `RABBITMQ_MANAGEMENT_URL`
-  and `FACTORY_WORKER_AMQP_URL` as the starter had them (R45), and `FACTORY_JOB_DELIVERY` from the values (D40). With
-  D19, which changes [api](api.md) D9 for the orchestrator: `tini --` first ([k8s](k8s.md) D18); the Secret
+  as the API has it ([api](api.md) R21) and `FACTORY_WORKER_AMQP_URL` as the workers' `AMQP_URL` ([k8s](k8s.md) R4)
+  (R45). With D19, which changes [api](api.md) D9 for the orchestrator: `tini --` first ([k8s](k8s.md) D18); the Secret
   `factory-env-docker-file`, which holds the whole `.env.docker` ([k8s](k8s.md) R9), mounted read-only at
   `/opt/factory/env/.env.docker`, which `FACTORY_ENV_FILE` names; the orchestrator reads only `CLAUDE_CODE_OAUTH_TOKEN`
   and `ANTHROPIC_API_KEY` from it (R40), and none of `.env.docker`'s other variables is in its environment;
@@ -712,7 +684,7 @@ returns a decision a test sets, as the worker's tests stub Claude Code):
 
 M7's, with a fake of the Kubernetes client (D39) and of the management API:
 
-- **A16** `tests/test_factory_orchestrator.py`: R1, R2, R19 to R21a, R29, R34, D35, D40 and D41, offline.
+- **A16** `tests/test_factory_orchestrator.py`: R1, R2, R19 to R21a, R29, R34, D35 and D41, offline.
 - **A17** `tests/test_factory_orchestrator.py`: R43, R44, D36 and D37, offline.
 - **A18** `tests/test_factory_orchestrator.py`: R45 and D38, offline.
 - **A19** `tests/test_factory_k8s.py`: R20's `FactoryJob` validates against the committed definition in

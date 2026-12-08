@@ -1,5 +1,4 @@
-"""The worker's start: the configuration check (worker R1 to R4), then one job, from its job file or the jobs queue
-(R5 to R22, D42)."""
+"""The worker's start: the configuration check (worker R1 to R4), then one job, from its job file (R5 to R22, D42)."""
 
 from __future__ import annotations
 
@@ -40,8 +39,8 @@ def default_storage(config: Config) -> Storage:
 
 
 async def default_broker(config: Config) -> Broker:
-    """R2: with a job file, no jobs queue is looked up (D42)."""
-    return await AmqpBroker.connect(config.amqp_url, None if config.job_file else config.pool)
+    """R2: the broker answers and has `factory.results-in` and `factory.events`."""
+    return await AmqpBroker.connect(config.amqp_url)
 
 
 async def claude_version(run: Runner, claude_bin: str = 'claude') -> str:
@@ -62,7 +61,7 @@ async def run_worker(
     paths: Paths | None = None,
     claude_bin: str = 'claude',
 ) -> int:
-    """R2: every check passes before the job is read (R5, D42) or a message taken; a failure exits with 3."""
+    """R2: every check passes before the job is read (R5, D42); a failure exits with 3."""
     env = os.environ if env is None else env
     runner = runner or Runner()
     try:

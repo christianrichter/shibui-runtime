@@ -293,12 +293,8 @@ def test_broker_names() -> None:
     assert (c.DEAD_LETTER_EXCHANGE, c.DEAD_LETTER_QUEUE) == ('factory.dlx', 'factory.dead-letters')
     task = UUID('00000000-0000-4000-8000-000000000001')
     job_id = UUID('00000000-0000-4000-8000-000000000002')
-    assert c.jobs_queue() == 'factory.jobs.default'
-    assert c.jobs_queue('remote') == 'factory.jobs.remote'
     assert c.job_event_key(task, job_id, 'text') == f'task.{task}.job.{job_id}.text'
     assert c.task_status_key(task) == f'task.{task}.status'
-    with pytest.raises(ValueError, match='pool'):
-        c.jobs_queue('Bad Pool')
 
 
 def test_s3_keys() -> None:
@@ -384,10 +380,9 @@ def test_the_worker_account_can_do_its_job() -> None:
     assert re.search(c.WORKER_CONFIGURE, status_queue)
     assert re.search(c.WORKER_WRITE, status_queue)  # binding it
     assert re.search(c.WORKER_READ, status_queue)
-    for name in (c.jobs_queue(), c.jobs_queue('remote'), c.RESULTS_EXCHANGE, c.EVENTS_EXCHANGE):
+    for name in (c.RESULTS_EXCHANGE, c.EVENTS_EXCHANGE):
         assert not re.search(c.WORKER_CONFIGURE, name), name
-    assert re.search(c.WORKER_READ, c.jobs_queue())
-    assert not re.search(c.WORKER_WRITE, c.jobs_queue())
+    assert c.WORKER_READ == r'^(factory\.events|factory\.worker\..*)$'  # R5a, D16: the events and its own queues
     assert re.search(c.WORKER_WRITE, c.RESULTS_EXCHANGE)
     assert not re.search(c.WORKER_READ, c.RESULTS_EXCHANGE)
     assert re.search(c.WORKER_WRITE, c.EVENTS_EXCHANGE)

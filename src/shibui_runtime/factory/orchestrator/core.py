@@ -2,10 +2,9 @@
 the jobs it sends, then its events, then the message's acknowledgement or the sync call's answer; and from M3, after
 each message's unit, the decisions due, each under the lock on its own (D12, D13, R30 to R35, R38).
 
-A job goes out as D40's switch says: with `queue` it is published to `factory.jobs.<pool>`; with `operator` its
-`FactoryJob` is created (D35, R20, R21), and a create the cluster refuses fails the job after the unit's events. From
-M7 a `FactoryJob`'s end, which the operator reports (R43), gives a job still `queued` a lease, or fails it (R44, D37);
-R1, R19, R19a and R30 treat a `queued` job with a lease as a running one.
+A job goes out as its `FactoryJob` (D35, R20, R21), and a create the cluster refuses fails the job after the unit's
+events. From M7 a `FactoryJob`'s end, which the operator reports (R43), gives a job still `queued` a lease, or fails
+it (R44, D37); R1, R19, R19a and R30 treat a `queued` job with a lease as a running one.
 
 The broker is behind `Publisher` and `Delivery`, Kubernetes behind `FactoryJobs` (D39) and the router's call behind
 `Call`, so the tests run every unit with fakes and a stub `claude` (orchestrator A1 to A17). The code names no playbook,
@@ -133,10 +132,6 @@ class Publisher(Protocol):
         """Whether the broker connection is up (R19a)."""
         ...
 
-    async def publish_job(self, job: c.ClaudeJob) -> None:
-        """D40's `queue`: persistent, to `factory.jobs.<pool>`, waiting for the confirm; raises without it."""
-        ...
-
     async def publish_event(self, event: BaseModel, routing_key: str) -> None:
         """R22: transient, without a confirm; never raises."""
         ...
@@ -152,8 +147,7 @@ class Delivery(Protocol):
 
 @dataclass
 class Effects:
-    """What a unit does after its commit: the jobs it sends (their `FactoryJob`s, or with D40's `queue` their
-    publication), then its events (R2)."""
+    """What a unit does after its commit: the jobs it sends (their `FactoryJob`s), then its events (R2)."""
 
     jobs: list[c.ClaudeJob] = field(default_factory=list)
     events: list[tuple[BaseModel, str]] = field(default_factory=list)
@@ -175,9 +169,9 @@ class Orchestrator:
         now: Callable[[], datetime] = utcnow,
         db_retry_s: float = DB_RETRY_S,
         is_db_failure: Callable[[BaseException], bool] | None = None,
-        factory_jobs: FactoryJobs | None = None,
+        factory_jobs: FactoryJobs,
     ) -> None:
-        """`factory_jobs`: D40's `operator`, a job's `FactoryJob` created where it was published; None is `queue`."""
+        """`factory_jobs`: where a job's `FactoryJob` is created (D35, D39)."""
         self.store = store
         self.publisher = publisher
         self.factory_jobs = factory_jobs
@@ -235,50 +229,41 @@ class Orchestrator:
             await self._fail_refused(job_id, message)
 
     async def _send_job(self, job: c.ClaudeJob) -> Exception | None:
-        """D40: with `operator` the job's `FactoryJob` is created (D35, R20), with `queue` the job is published to its
-        queue with a confirm; either is recorded as its publication. Returns None once the job is out, whether or not
-        its record worked; the `JobRefusedError` when the cluster refused the `FactoryJob`; and any other failure,
-        which leaves the job for the next sweep (R21, D7) and ends R21's round (D41)."""
+        """D35, R20: the job's `FactoryJob` is created, and recorded as its publication. Returns None once it is
+        created, whether or not its record worked; the `JobRefusedError` when the cluster refused it; and any other
+        failure, which leaves the job for the next sweep (R21, D7) and ends R21's round (D41)."""
         try:
-            if self.factory_jobs is None:
-                await self.publisher.publish_job(job)
-            else:
-                await self.factory_jobs.create(job)
+            await self.factory_jobs.create(job)
         except JobRefusedError as e:
             log.error('job %s: the cluster refused its FactoryJob, the job fails: %s', job.job_id, e)
             return e
         except Exception as e:
-            if self.factory_jobs is None:
-                log.warning('job %s not confirmed, it goes out in the next sweep: %r', job.job_id, e)  # D7
-            else:
-                log.error('job %s: its FactoryJob is not created, the next sweep tries again: %r', job.job_id, e)
+            log.error('job %s: its FactoryJob is not created, the next sweep tries again: %r', job.job_id, e)
             return e
         try:
             async with self.store.transaction() as tx:
                 await tx.update_job(job.job_id, published_at=self.now())
         except Exception as e:
-            # the job is out; unrecorded, it goes out again: contracts R15 catches a second run, and a `FactoryJob`
-            # that exists already counts as created (D7, D35)
+            # the `FactoryJob` is created; unrecorded, it is created again, and one that exists already counts as
+            # created (D7, D35)
             log.error('recording the publish of job %s failed: %r', job.job_id, e)
             if self.is_db_failure(e):
                 self.outage('the database failed')
         return None
 
     async def publish_unpublished(self) -> None:
-        """R21: the queued jobs not yet published (with D40's `operator`, those whose `FactoryJob` isn't created yet),
-        oldest first; R21a: a stored spec that no longer validates fails its job, and the others go out. R20: a job
-        whose `FactoryJob` the cluster refuses fails, and the others go on. D41: any other failure ends the round, and
-        the jobs after it wait for the next sweep."""
+        """R21: the queued jobs whose `FactoryJob` isn't created yet, oldest first; R21a: a stored spec that no longer
+        validates fails its job, and the others go out. R20: a job whose `FactoryJob` the cluster refuses fails, and the
+        others go on. D41: any other failure ends the round, and the jobs after it wait for the next sweep."""
         async with self.store.transaction() as tx:
             rows = await tx.unpublished_jobs()
-        verb = 'published' if self.factory_jobs is None else 'started'
         for i, row in enumerate(rows):
             try:
                 spec = c.ClaudeJob.model_validate(row.spec)
             except ValidationError as e:
                 error = validation_errors(e)
                 log.error('job %s: its stored spec no longer validates, it fails: %s', row.id, error)
-                await self._fail_unstarted(row.id, error, lambda job, detail: invalid_spec_question(job, detail, verb))
+                await self._fail_unstarted(row.id, error, invalid_spec_question)
                 continue
             failure = await self._send_job(spec)
             if isinstance(failure, JobRefusedError):
@@ -300,7 +285,7 @@ class Orchestrator:
                 self.outage('the database failed')
 
     async def _fail_unstarted(self, job_id: UUID, detail: str, question: Callable[[JobRow, str], str]) -> None:
-        """R20, R21a, as one unit: a queued job that gets no `FactoryJob` (with `queue`: isn't published) becomes
+        """R20, R21a, as one unit: a queued job that gets no `FactoryJob` becomes
         `failed` (`invalid_spec`), with `detail`; a `running` task waits with the question about it, which names no
         job."""
 
@@ -581,7 +566,7 @@ class Orchestrator:
         self, tx: Tx, fx: Effects, task: TaskRow, rendered: RenderedJob, **task_fields: Any
     ) -> tuple[TaskRow, JobRow]:
         """R7, R34: the job `queued`, the task `running` with the template's phase (playbooks R10) and no question;
-        the job's `FactoryJob` created after the commit (R20), or with D40's `queue` the job published."""
+        the job's `FactoryJob` created after the commit (R20)."""
         job = await self._insert_rendered(tx, task, rendered)
         task = await self._set_task(
             tx, fx, task, state='running', phase=rendered.phase, question=None, ended_at=None, **task_fields

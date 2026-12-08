@@ -1,8 +1,8 @@
 # Software factory design
 
-The rebuild of runtime, written Nov 1 2026. What exists: the worker; the API, Postgres, the starter and the clients; the
-orchestrator with the router, the guards and the playbooks; the Linear adapter; the factory on a k8s cluster. M7's
-operator replaces the starter ("Operator"), and "Where it heads" says what follows.
+The rebuild of runtime, written Nov 1 2026. What exists: the worker; the API, Postgres and the clients; the orchestrator
+with the router, the guards and the playbooks; the Linear adapter; the factory on a k8s cluster, whose workers M7's
+operator starts ("Operator"). "Where it heads" says what follows.
 "Milestones" has each milestone's state and what is planned, [specs/README.md](specs/README.md) each spec's status.
 [OVERVIEW.md](OVERVIEW.md) is a shorter map of what is built.
 
@@ -105,8 +105,7 @@ Starts one worker per job, as Kubernetes runs any workload (M7, [specs/operator.
   ServiceAccount token.
 - It replaces the starter (Christian, Dec 5 and 6 2026), a process that counted the jobs queue's depth and started a
   worker per message, which took its message itself; the starter had replaced KEDA, the plan until M5's spec
-  ([specs/k8s.md](specs/k8s.md) D5). Until a deployment switches, the starter still runs
-  ([specs/orchestrator.md](specs/orchestrator.md) D40).
+  ([specs/k8s.md](specs/k8s.md) D5).
 
 ### Worker
 

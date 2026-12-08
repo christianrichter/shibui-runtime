@@ -7,8 +7,8 @@
 # The factory's image: its repository without the tag, by default the published image, and the tag, quoted, by default
 # the chart's appVersion. Only the published chart has an appVersion, the commit whose run published it (k8s D37), so a
 # chart rendered from a clone needs `tag`. Every runtime container runs <repository>:<tag> with imagePullPolicy
-# IfNotPresent, and so does every worker: the operator gets it as the workers' image, and the starter's workers run
-# the starter's own (k8s R5; operator D12). The operator runs its own image, `operator.image`.
+# IfNotPresent, and so does every worker: the operator gets it as the workers' image (k8s R5; operator D12). The
+# operator runs its own image, `operator.image`.
 image:
   repository: ghcr.io/christianrichter/shibui-runtime
   tag: ''
@@ -92,10 +92,6 @@ api:
       memory: 512Mi
 
 # linearKeys: the orchestrator's FACTORY_LINEAR_KEYS; empty leaves it out, and the orchestrator then has no keys.
-# jobDelivery: the orchestrator's FACTORY_JOB_DELIVERY, until M7's cleanup (k8s D39, orchestrator D40): `queue`, the
-# default, publishes the jobs to factory.jobs.default for the starter, which the chart renders only then; `operator`
-# creates a FactoryJob per job for the operator, and renders no object of the starter's. The operator renders with
-# either. Switching: docs/RUNTIME.md, "The operator and the switch".
 orchestrator:
   resources:
     requests:
@@ -104,7 +100,6 @@ orchestrator:
     limits:
       memory: 1Gi
   linearKeys: ''
-  jobDelivery: queue
 
 # enabled: the Linear adapter (k8s D36), off by default. On, the chart renders the StatefulSet linear and its Services
 # linear and linear-pods, and `ingress.hooks` may render factory-hooks; the deployment then needs a Linear app and the
@@ -133,17 +128,6 @@ operator:
       memory: 256Mi
     limits:
       memory: 512Mi
-
-# The starter, rendered only while `orchestrator.jobDelivery` is `queue` (k8s D39), and these values apply only then.
-# maxContainers: FACTORY_STARTER_MAX_CONTAINERS, the most workers at once (k8s D35).
-starter:
-  resources:
-    requests:
-      cpu: 50m
-      memory: 128Mi
-    limits:
-      memory: 512Mi
-  maxContainers: 4
 
 # A worker's resources, in the workers' Job template (k8s R4, D7).
 worker:

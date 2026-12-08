@@ -1,4 +1,4 @@
-"""One job, from its job file or its message to the exit code (worker R5 to R22, D42, D43), and from M3 its task's
+"""One job, from its job file to the exit code (worker R5 to R22, D42, D43), and from M3 its task's
 cancel (R30), the workspace file (R31), a job without credentials (R32), its context repos (R33) and its MCP servers'
 line (R34); the task's inputs and their manifest, the preparation's last step (inputs R13, R14)."""
 
@@ -32,7 +32,6 @@ from shibui_runtime.factory.storage import MissingObjectError
 from shibui_runtime.factory.storage import Storage
 from shibui_runtime.factory.storage import StorageError
 from shibui_runtime.factory.worker.broker import Broker
-from shibui_runtime.factory.worker.broker import Delivery
 from shibui_runtime.factory.worker.broker import EventSink
 from shibui_runtime.factory.worker.broker import Heartbeats
 from shibui_runtime.factory.worker.broker import PublishFailedError
@@ -65,13 +64,12 @@ from shibui_runtime.factory.worker.stream import StreamParser
 
 log = logging.getLogger(__name__)
 
-# R22; without a job file, as before M7 (D42)
-EXIT_FINISHED = 0  # `finished` sent, or, without a job file, the queue was empty
+# R22
+EXIT_FINISHED = 0  # `finished` sent
 EXIT_FAILED = 1  # `failed` sent
-EXIT_INVALID = 2  # the job file didn't validate, or the job message didn't and was dead-lettered
-EXIT_CONFIG = 3  # the configuration check failed, or the job file is missing (R5); no job was read
-# the broker didn't confirm `started` (R7), or, without a job file, failed while the message was taken or rejected
-EXIT_BROKER = 4
+EXIT_INVALID = 2  # the job file didn't validate (R6); the job didn't run
+EXIT_CONFIG = 3  # the configuration check failed, or the job file is missing (R2, R5); no job was read
+EXIT_BROKER = 4  # the broker didn't confirm `started` (R7); the job didn't run
 EXIT_FINAL = 5  # the broker didn't confirm the final message (R21, D43)
 
 STARTED_CONFIRM_S = 30.0  # R7
@@ -453,7 +451,7 @@ class JobRun:
 
 
 class Worker:
-    """Reads its job file, or without one takes one message, and runs the job (R5 to R8, R21, R22, D42)."""
+    """Reads its job file and runs the job (R5 to R8, R21, R22, D42)."""
 
     def __init__(
         self,
@@ -478,7 +476,7 @@ class Worker:
         self.heartbeats: Heartbeats | None = None
 
     def read_job(self, path: str) -> c.ClaudeJob | int:
-        """R5, R6, D42: the job from its file, or the exit code; nothing is published, acknowledged or rejected."""
+        """R5, R6, D42: the job from its file, or the exit code; nothing is published."""
         try:
             body = Path(path).read_bytes()
         except OSError as e:
@@ -490,32 +488,8 @@ class Worker:
             log.error('the job file does not validate: %s', e)
             return EXIT_INVALID
 
-    async def take(self) -> tuple[Delivery, c.ClaudeJob] | int:
-        """Without a job file (D42), as before M7: the message and its job, or the exit code."""
-        try:
-            delivery = await self.broker.get_job()
-        except Exception as e:
-            log.error('taking a job message failed: %r', e)  # R22: a broker failure, no message taken
-            return EXIT_BROKER
-        if delivery is None:
-            log.info('%s is empty', c.jobs_queue(self.config.pool))
-            return EXIT_FINISHED
-        try:
-            return delivery, c.ClaudeJob.model_validate_json(delivery.body)
-        except ValidationError as e:
-            # contracts R8: rejected without requeue, so it lands in factory.dead-letters; never retried
-            log.error('the job message does not validate, dead-lettering it: %s', e)
-            try:
-                await delivery.reject(requeue=False)
-            except Exception as reject_error:
-                # R22: the broker redelivers the unacknowledged message, and the next worker dead-letters it
-                log.error('the reject failed: %r', reject_error)
-                return EXIT_BROKER
-            return EXIT_INVALID
-
-    async def start(self, delivery: Delivery | None, job: c.ClaudeJob) -> bool:
-        """R7, contracts R11: `started` confirmed. With a message (D42), then its acknowledgement, and without the
-        confirm its requeue; with a job file, nothing to acknowledge or requeue."""
+    async def start(self, job: c.ClaudeJob) -> bool:
+        """R7, contracts R11: `started` confirmed; there is nothing to acknowledge or requeue (D42)."""
         started = c.JobStarted(
             **job_ids(job),
             worker=self.config.worker_name,
@@ -525,43 +499,21 @@ class Worker:
         try:
             await self.broker.publish_result(started, timeout_s=STARTED_CONFIRM_S, retry=False)
         except PublishFailedError as e:
-            if delivery is None:
-                log.error('%s: the job does not run', e)
-                return False
-            log.error('%s: requeueing the job', e)
-            try:
-                await delivery.reject(requeue=True)
-            except Exception as reject_error:
-                log.warning('the reject failed too (the broker requeues an unacknowledged message): %r', reject_error)
+            log.error('%s: the job does not run', e)
             return False
-        if delivery is None:
-            return True
-        try:
-            await delivery.ack()
-        except Exception as e:
-            # the broker requeues it and another worker may run it too: the orchestrator sees two `started` (R15)
-            log.error('acknowledging the job message failed after a confirmed started: %r', e)
         return True
 
     async def run(self) -> int:
-        delivery: Delivery | None = None
-        if self.config.job_file is not None:  # R5, D42
-            read = self.read_job(self.config.job_file)
-            if isinstance(read, int):
-                return read
-            job = read
-        else:
-            taken = await self.take()
-            if isinstance(taken, int):
-                return taken
-            delivery, job = taken
+        job = self.read_job(self.config.job_file)  # R5, D42
+        if isinstance(job, int):
+            return job
         log.info('job %s (task %s, attempt %d) in %s at %s', job.job_id, job.task_id, job.attempt, job.repo, job.ref)
         cancelled = asyncio.Event()
         try:  # R30: before `started`, so the orchestrator's repeat of a cancel (orchestrator R12) reaches it
             await self.broker.watch_task(job.task_id, job.job_id, cancel_watcher(job, cancelled))
         except Exception as e:
             log.warning("watching the task's status failed; the job runs without its cancel: %r", e)
-        if not await self.start(delivery, job):
+        if not await self.start(job):
             return EXIT_BROKER
         self.heartbeats = Heartbeats(self.broker, heartbeat_factory(job), self.config.heartbeat_s)
         self.heartbeats.start()  # R8: before the preparation

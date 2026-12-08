@@ -1,6 +1,6 @@
 """Worker A4 at the broker: heartbeats at the interval and after a reconnect (R8), the AMQP properties of results and
 events (contracts R6, R7), and the event stream's seq (contracts R16); A18's sink (D34); the status queue after a
-reconnect (R30, D23); A23: the broker check with a job file (R2, D42)."""
+reconnect (R30, D23); A23: the broker check, which looks up no queue (R2, D42)."""
 
 from __future__ import annotations
 
@@ -119,7 +119,7 @@ def test_results_are_persistent_and_events_transient() -> None:
 
 
 def amqp_broker(publish: Any) -> AmqpBroker:
-    broker = AmqpBroker(MagicMock(), 'default')
+    broker = AmqpBroker(MagicMock())
     broker._results = MagicMock()
     broker._results.publish = publish
     broker._events = MagicMock()
@@ -143,13 +143,11 @@ async def test_publish_result_goes_to_the_results_exchange_with_a_confirm() -> N
 
 async def test_setup_looks_the_results_exchange_up() -> None:
     channel = MagicMock()
-    channel.get_queue = AsyncMock(return_value='the jobs queue')
     channel.get_exchange = AsyncMock(return_value='the results exchange')
     connection = MagicMock()
     connection.channel = AsyncMock(return_value=channel)
-    broker = AmqpBroker(connection, 'default')
+    broker = AmqpBroker(connection)
     await broker._setup()
-    assert broker._jobs == 'the jobs queue'
     assert broker._results == 'the results exchange'
     # worker R2: the events exchange is looked up too, or a job would run on without its cancel
     assert [call.args[0] for call in channel.get_exchange.await_args_list] == [c.RESULTS_EXCHANGE, c.EVENTS_EXCHANGE]
@@ -157,20 +155,20 @@ async def test_setup_looks_the_results_exchange_up() -> None:
 
 
 async def test_a_failed_setup_closes_the_connection(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Worker R2: a missing queue or exchange is a failed start, and the robust connection must not live on."""
+    """Worker R2: a missing exchange is a failed start, and the robust connection must not live on."""
     channel = MagicMock()
-    channel.get_queue = AsyncMock(side_effect=aiormq.exceptions.ChannelNotFoundEntity())
+    channel.get_exchange = AsyncMock(side_effect=aiormq.exceptions.ChannelNotFoundEntity())
     connection = MagicMock()
     connection.channel = AsyncMock(return_value=channel)
     connection.close = AsyncMock()
     monkeypatch.setattr(aio_pika, 'connect_robust', AsyncMock(return_value=connection))
     with pytest.raises(aiormq.exceptions.ChannelNotFoundEntity):
-        await AmqpBroker.connect('amqp://broker/', 'default')
+        await AmqpBroker.connect('amqp://broker/')
     connection.close.assert_awaited_once()
 
 
-async def test_with_a_job_file_the_broker_check_needs_no_jobs_queue(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Worker A23: R2, D42: the results and the events exchange looked up, and no jobs queue."""
+async def test_the_broker_check_looks_up_no_queue(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Worker A23: R2, D42: the results and the events exchange looked up, and no queue."""
     channel = MagicMock()
     channel.get_queue = AsyncMock(side_effect=aiormq.exceptions.ChannelNotFoundEntity())
     channel.get_exchange = AsyncMock(return_value='an exchange')
@@ -178,8 +176,7 @@ async def test_with_a_job_file_the_broker_check_needs_no_jobs_queue(monkeypatch:
     connection.channel = AsyncMock(return_value=channel)
     connection.close = AsyncMock()
     monkeypatch.setattr(aio_pika, 'connect_robust', AsyncMock(return_value=connection))
-    config = Config.from_env({**ENV, 'FACTORY_JOB_FILE': '/opt/factory/job/job.json'})
-    broker = await default_broker(config)
+    broker = await default_broker(Config.from_env(ENV))
     assert isinstance(broker, AmqpBroker)
     channel.get_queue.assert_not_awaited()
     assert [call.args[0] for call in channel.get_exchange.await_args_list] == [c.RESULTS_EXCHANGE, c.EVENTS_EXCHANGE]
@@ -192,7 +189,7 @@ async def test_the_status_queue_takes_only_the_orchestrators_events(caplog: pyte
     caplog.set_level(logging.WARNING, logger='shibui_runtime.factory.worker.broker')
     queue = MagicMock(bind=AsyncMock(), consume=AsyncMock())
     channel = MagicMock(declare_queue=AsyncMock(return_value=queue))
-    broker = AmqpBroker(MagicMock(), 'default')
+    broker = AmqpBroker(MagicMock())
     broker._event_channel = channel
     bodies: list[bytes] = []
     job = make_job()
@@ -243,32 +240,15 @@ async def test_a_lost_event_does_not_raise() -> None:
     await broker.publish_event(event, c.job_event_key(job.task_id, job.job_id, 'text'))
 
 
-async def test_get_job_takes_one_unacknowledged_message() -> None:
-    broker = AmqpBroker(MagicMock(), 'default')
-    message = MagicMock(body=b'{}')
-    message.ack = AsyncMock()
-    queue = MagicMock()
-    queue.get = AsyncMock(return_value=message)
-    broker._jobs = queue
-    delivery = await broker.get_job()
-    assert delivery is not None
-    assert delivery.body == b'{}'
-    assert queue.get.call_args.kwargs['no_ack'] is False
-    await delivery.ack()
-    message.ack.assert_awaited_once()
-    queue.get = AsyncMock(return_value=None)
-    assert await broker.get_job() is None
-
-
 async def test_the_worker_declares_nothing() -> None:
-    """Contracts R3, R5a: it looks up its jobs queue and the results exchange; declaring would take `configure`."""
+    """Contracts R3, R5a: it looks up the results exchange and no queue; declaring would take `configure`."""
     channel = MagicMock()
     channel.declare_queue = AsyncMock()
     channel.declare_exchange = AsyncMock()
-    channel.get_queue = AsyncMock(return_value='the jobs queue')
+    channel.get_queue = AsyncMock()
     channel.get_exchange = AsyncMock(return_value='the results exchange')
-    assert await find_worker_topology(channel, 'default') == ('the jobs queue', 'the results exchange')
-    channel.get_queue.assert_awaited_once_with(c.jobs_queue(), ensure=True)
+    assert await find_worker_topology(channel) == 'the results exchange'
+    channel.get_queue.assert_not_awaited()
     channel.get_exchange.assert_awaited_once_with(c.RESULTS_EXCHANGE, ensure=True)
     channel.declare_queue.assert_not_awaited()
     channel.declare_exchange.assert_not_awaited()
@@ -288,7 +268,8 @@ async def test_the_orchestrator_declares_what_the_workers_look_up() -> None:
     channel.declare_exchange = AsyncMock(side_effect=lambda name, kind, **kwargs: (name, kind))
     await declare_orchestrator_topology(channel)
     durable = {'durable': True, 'arguments': c.DURABLE_QUEUE_ARGUMENTS}
-    for name in (c.jobs_queue(), c.RESULTS_QUEUE, c.COMMANDS_QUEUE):
+    assert set(declared) == {c.RESULTS_QUEUE, c.COMMANDS_QUEUE, c.DEAD_LETTER_QUEUE}  # no jobs queue (contracts D16)
+    for name in (c.RESULTS_QUEUE, c.COMMANDS_QUEUE):
         assert declared[name].kwargs == durable
     assert declared[c.DEAD_LETTER_QUEUE].kwargs == {'durable': True, 'arguments': {'x-queue-type': 'classic'}}
     assert {call.args[0]: call.args[1] for call in channel.declare_exchange.call_args_list} == {
@@ -298,8 +279,7 @@ async def test_the_orchestrator_declares_what_the_workers_look_up() -> None:
     }
     results = (c.RESULTS_EXCHANGE, aio_pika.ExchangeType.FANOUT)
     declared[c.RESULTS_QUEUE].bind.assert_awaited_once_with(results)
-    for name in (c.jobs_queue(), c.COMMANDS_QUEUE):
-        declared[name].bind.assert_not_awaited()
+    declared[c.COMMANDS_QUEUE].bind.assert_not_awaited()
 
 
 def test_job_ids_are_new_each_time() -> None:
@@ -415,7 +395,7 @@ async def test_the_status_queue_is_declared_bound_and_consumed_again_after_a_rec
     channel = RobustChannel(MagicMock(spec=[]))
     channel.ready = AsyncMock()  # type: ignore[method-assign]
     channel.get_underlay_channel = AsyncMock(return_value=underlay)  # type: ignore[method-assign]
-    broker = AmqpBroker(MagicMock(), 'default')
+    broker = AmqpBroker(MagicMock())
     broker._event_channel = channel
     task_id, job_id = uuid4(), uuid4()
     bodies: list[bytes] = []

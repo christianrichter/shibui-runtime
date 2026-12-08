@@ -17,7 +17,7 @@ from shibui_runtime.factory.worker.config import Config
 from shibui_runtime.factory.worker.config import ConfigError
 from shibui_runtime.factory.worker.config import claude_env
 from shibui_runtime.factory.worker.job import EXIT_CONFIG
-from shibui_runtime.factory.worker.job import EXIT_FINISHED
+from shibui_runtime.factory.worker.job import EXIT_INVALID
 from shibui_runtime.factory.worker.main import claude_version
 from shibui_runtime.factory.worker.main import run_worker
 from shibui_runtime.factory.worker.repo import WORKSPACE_FILE
@@ -75,15 +75,22 @@ async def test_an_s3_client_that_cannot_be_made_exits_3(tmp_path: Path, monkeypa
     assert not connected
 
 
+@pytest.mark.parametrize('value', [None, ''], ids=['missing', 'empty'])
 @pytest.mark.parametrize(
-    'missing', ['AMQP_URL', 'FACTORY_S3_BUCKET', 'GITHUB_TOKEN', 'GITLAB_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN']
+    'name',
+    ['AMQP_URL', 'FACTORY_JOB_FILE', 'FACTORY_S3_BUCKET', 'GITHUB_TOKEN', 'GITLAB_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN'],
 )
-async def test_a_missing_variable_exits_3_before_a_message_is_taken(tmp_path: Path, missing: str) -> None:
+async def test_a_missing_variable_exits_3_before_the_job_is_read(
+    tmp_path: Path, name: str, value: str | None, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R1, R2, R5, D42: a required variable missing or empty, FACTORY_JOB_FILE among them."""
     start = Start(tmp_path)
-    env = {k: v for k, v in ENV.items() if k != missing}
+    env = {k: v for k, v in ENV.items() if k != name} | ({} if value is None else {name: value})
     assert await start(env) == EXIT_CONFIG
     assert not start.broker_connected
     assert start.s3.calls == []
+    if name != 'CLAUDE_CODE_OAUTH_TOKEN':  # the credential has its own message (R2)
+        assert f'missing environment variables: {name}' in caplog.text
 
 
 KEY = 'sk-ant-secret'  # a fake API key
@@ -119,7 +126,7 @@ def test_the_credential_is_the_one_variable_set(given: dict[str, str], credentia
         {'ANTHROPIC_API_KEY': ''},
     ],
 )
-async def test_both_credentials_or_neither_exit_3_before_a_message_is_taken(
+async def test_both_credentials_or_neither_exit_3_before_the_job_is_read(
     tmp_path: Path, given: dict[str, str], caplog: pytest.LogCaptureFixture
 ) -> None:
     """R1, R2: both, neither, both empty, and each alone set empty."""
@@ -168,20 +175,17 @@ async def test_a_missing_claude_exits_3(tmp_path: Path) -> None:
     assert not start.broker_connected
 
 
-async def test_all_checks_pass_then_one_message_is_taken(tmp_path: Path) -> None:
+async def test_all_checks_pass_then_the_job_file_is_read(tmp_path: Path) -> None:
+    """R2, R5, R6: every check first, then the job file, here one that doesn't validate: exit 2, nothing published."""
+    path = tmp_path / 'job.json'
+    path.write_text('not json')
     start = Start(tmp_path)
-    assert await start(dict(ENV)) == EXIT_FINISHED  # the queue is empty
-    assert start.broker.log == ['get']
+    assert await start({**ENV, 'FACTORY_JOB_FILE': str(path)}) == EXIT_INVALID
+    assert start.broker_connected
+    assert start.broker.log == []
     assert start.broker.closed
     assert ['git', 'config', '--global', '--replace-all', 'user.name', 'Claude'] in start.runner.commands()
     assert ['git', 'config', '--global', '--replace-all', 'user.email', 'claude@localhost'] in start.runner.commands()
-
-
-async def test_an_empty_job_file_variable_takes_a_message(tmp_path: Path) -> None:
-    """Worker A23: D42, an empty FACTORY_JOB_FILE counting as unset."""
-    start = Start(tmp_path)
-    assert await start({**ENV, 'FACTORY_JOB_FILE': ''}) == EXIT_FINISHED  # the queue is empty
-    assert start.broker.log == ['get']
 
 
 @pytest.mark.parametrize('where', ['missing', 'directory'])
@@ -202,11 +206,9 @@ async def test_a_job_file_that_cannot_be_read_exits_3(
 
 
 def test_the_job_file() -> None:
-    """Worker A23: R1, D42: FACTORY_JOB_FILE, unset or empty counting as unset."""
-    assert Config.from_env(ENV).job_file is None
-    assert Config.from_env({**ENV, 'FACTORY_JOB_FILE': ''}).job_file is None
-    assert Config.from_env({**ENV, 'FACTORY_JOB_FILE': '/opt/factory/job/job.json'}).job_file == (
-        '/opt/factory/job/job.json'
+    """Worker A23: R1, D42: FACTORY_JOB_FILE, as given."""
+    assert Config.from_env({**ENV, 'FACTORY_JOB_FILE': '/opt/factory/job/other.json'}).job_file == (
+        '/opt/factory/job/other.json'
     )
 
 
@@ -219,10 +221,10 @@ def test_the_redactor_is_built_once_from_the_three_tokens() -> None:
 
 def test_defaults() -> None:
     cfg = Config.from_env(ENV)
-    assert (cfg.pool, cfg.region, cfg.heartbeat_s, cfg.stop_grace_s) == ('default', 'eu-central-1', 60, 30)
+    assert (cfg.region, cfg.heartbeat_s, cfg.stop_grace_s) == ('eu-central-1', 60, 30)
     assert cfg.worker_name
-    cfg = Config.from_env({**ENV, 'FACTORY_POOL': 'remote', 'FACTORY_HEARTBEAT_S': '15', 'FACTORY_WORKER_NAME': 'w1'})
-    assert (cfg.pool, cfg.heartbeat_s, cfg.worker_name) == ('remote', 15, 'w1')
+    cfg = Config.from_env({**ENV, 'FACTORY_HEARTBEAT_S': '15', 'FACTORY_WORKER_NAME': 'w1'})
+    assert (cfg.heartbeat_s, cfg.worker_name) == (15, 'w1')
 
 
 @pytest.mark.parametrize(
@@ -246,7 +248,7 @@ def test_the_commit_identity(given: dict[str, str], identity: tuple[str, str]) -
 
 @pytest.mark.parametrize(
     'override',
-    [{'FACTORY_HEARTBEAT_S': 'often'}, {'FACTORY_STOP_GRACE_S': '0'}, {'FACTORY_POOL': 'Bad Pool'}],
+    [{'FACTORY_HEARTBEAT_S': 'often'}, {'FACTORY_STOP_GRACE_S': '0'}],
 )
 def test_invalid_values(override: dict[str, str]) -> None:
     with pytest.raises(ConfigError):

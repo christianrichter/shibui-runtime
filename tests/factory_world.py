@@ -1,6 +1,6 @@
 """The orchestrator's tests' world (orchestrator A1 to A17): the in-memory store, a fake publisher and fake
-deliveries, with D40's `operator` a fake Kubernetes client, the stub `claude` behind the real router call (R32), the
-checkout's playbooks, and a clock the tests move."""
+deliveries, a fake Kubernetes client, the stub `claude` behind the real router call (R32), the checkout's playbooks,
+and a clock the tests move."""
 
 from __future__ import annotations
 
@@ -45,16 +45,7 @@ class FakePublisher:
     def __init__(self, log: list[str]) -> None:
         self.log = log
         self.connected = True
-        self.fail_jobs = False
-        self.jobs: list[c.ClaudeJob] = []
         self.events: list[tuple[BaseModel, str]] = []
-
-    async def publish_job(self, job: c.ClaudeJob) -> None:
-        if self.fail_jobs:
-            self.log.append('unconfirmed job')
-            raise RuntimeError('no confirm')
-        self.log.append(f'job {str(job.job_id)[:8]}')
-        self.jobs.append(job)
 
     async def publish_event(self, event: BaseModel, routing_key: str) -> None:
         self.log.append(f'event {event.kind} {event.seq}')  # type: ignore[attr-defined]
@@ -79,16 +70,15 @@ def db_failure(error: BaseException) -> bool:
 
 class World:
     """The in-memory store, a fake publisher, the stub `claude` behind the real call (orchestrator R32), the
-    checkout's playbooks. `call_takes` moves the test's clock during each call (the lock's hold, D13). With `operator`,
-    D40's `operator`: the jobs go out as `FactoryJob`s to the fake cluster (`cluster`, D39); without, as before M7."""
+    checkout's playbooks. `call_takes` moves the test's clock during each call (the lock's hold, D13). The jobs go out
+    as `FactoryJob`s to the fake cluster (`cluster`, D39)."""
 
-    def __init__(self, tmp_path: Path, *, operator: bool = False, **orchestrator: Any) -> None:
+    def __init__(self, tmp_path: Path, **orchestrator: Any) -> None:
         self.log: list[str] = []
         self.store = MemoryStore()
         self.store.log = self.log
         self.clock = Clock()
         self.cluster = FakeFactoryJobs(self.log)
-        self.operator = operator
         self.publisher = FakePublisher(self.log)
         self.router = RouterStub(tmp_path)
         self.call_takes = 0.0
@@ -119,7 +109,7 @@ class World:
             'db_retry_s': 0,
             'is_db_failure': db_failure,
             'linear_keys': ('ENG',),  # the suite's Linear key (factory_linear.py), not the code's default (R36)
-            'factory_jobs': self.cluster if self.operator else None,
+            'factory_jobs': self.cluster,
         }
         values.update(fields)
         return Orchestrator(self.store, self.publisher, **values)

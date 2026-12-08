@@ -1,6 +1,6 @@
-"""The worker's side of RabbitMQ: one job message without a job file (worker D42), result messages with confirms (R7,
-R21), heartbeats from a background task (R8), the events, redacted and cut (R16, D34; contracts R6, R7, R16, R18) and
-its task's status events, for a cancel (R30)."""
+"""The worker's side of RabbitMQ: result messages with confirms (R7, R21), heartbeats from a background task (R8), the
+events, redacted and cut (R16, D34; contracts R6, R7, R16, R18) and its task's status events, for a cancel (R30). The
+job comes from its file, not the broker (D42)."""
 
 from __future__ import annotations
 
@@ -37,20 +37,7 @@ class PublishFailedError(Exception):
     """The broker didn't confirm a result message in time."""
 
 
-class Delivery(Protocol):
-    body: bytes
-
-    async def ack(self) -> None: ...
-
-    async def reject(self, requeue: bool) -> None: ...
-
-
 class Broker(Protocol):
-    async def get_job(self) -> Delivery | None:
-        """One message from the pool's jobs queue, unacknowledged; None when the queue is empty. Only without a job
-        file (D42)."""
-        ...
-
     async def publish_result(self, message: BaseModel, *, timeout_s: float, retry: bool) -> None:
         """Persistent, to `factory.results-in`, waiting for the broker's confirm; raises PublishFailedError.
 
@@ -75,37 +62,22 @@ def now() -> datetime:
     return datetime.now(UTC)
 
 
-class _AmqpDelivery:
-    def __init__(self, message: aio_pika.abc.AbstractIncomingMessage) -> None:
-        self._message = message
-        self.body = message.body
-
-    async def ack(self) -> None:
-        await self._message.ack()
-
-    async def reject(self, requeue: bool) -> None:
-        await self._message.reject(requeue=requeue)
-
-
 class AmqpBroker:
-    """aio-pika with a robust connection: it reconnects by itself, and a publish meanwhile fails and is retried. `pool`
-    is None for a worker with a job file, which takes no message (D42)."""
+    """aio-pika with a robust connection: it reconnects by itself, and a publish meanwhile fails and is retried."""
 
-    def __init__(self, connection: aio_pika.abc.AbstractRobustConnection, pool: str | None) -> None:
+    def __init__(self, connection: aio_pika.abc.AbstractRobustConnection) -> None:
         self.connection = connection
-        self.pool = pool
         # kept here, as the orchestrator keeps its channels: a robust connection holds them weakly (orchestrator R19a)
         self._confirm_channel: aio_pika.abc.AbstractChannel | None = None
         self._event_channel: aio_pika.abc.AbstractChannel | None = None
-        self._jobs: aio_pika.abc.AbstractQueue | None = None
         self._results: aio_pika.abc.AbstractExchange | None = None
         self._events: aio_pika.abc.AbstractExchange | None = None
         self._status_queue: aio_pika.abc.AbstractQueue | None = None  # R30
 
     @classmethod
-    async def connect(cls, url: str, pool: str | None) -> AmqpBroker:
+    async def connect(cls, url: str) -> AmqpBroker:
         connection = await aio_pika.connect_robust(url, timeout=30)
-        broker = cls(connection, pool)
+        broker = cls(connection)
         try:
             await broker._setup()
         except Exception:
@@ -116,15 +88,10 @@ class AmqpBroker:
     async def _setup(self) -> None:
         # results with confirms (contracts R7); a returned message counts as unconfirmed
         self._confirm_channel = await self.connection.channel(publisher_confirms=True, on_return_raises=True)
-        self._jobs, self._results = await find_worker_topology(self._confirm_channel, self.pool)
+        self._results = await find_worker_topology(self._confirm_channel)
         # events without confirms, on their own channel
         self._event_channel = await self.connection.channel(publisher_confirms=False)
         self._events = await self._event_channel.get_exchange(c.EVENTS_EXCHANGE, ensure=True)
-
-    async def get_job(self) -> Delivery | None:
-        assert self._jobs is not None
-        message = await self._jobs.get(no_ack=False, fail=False, timeout=30)
-        return _AmqpDelivery(message) if message is not None else None
 
     async def _publish_once(self, message: BaseModel, timeout_s: float) -> None:
         assert self._results is not None
