@@ -187,8 +187,7 @@ def limits(config: Any) -> tuple[Any, ...]:
 
 @pytest.mark.parametrize('role', ['', ROLE], ids=['without a role', 'with a role'])
 def test_the_orchestrators_client_has_its_limits(aws: Aws, role: str) -> None:
-    """orchestrator R46, D43: S3's client, and with a role its STS client, have connect and read timeouts of 10 seconds
-    and one attempt; the build calls nothing, and a request signs as `s3_client`'s would (worker D41)."""
+    """orchestrator A20: R46, D43 (worker D41)."""
     client = answered(storage.limited_s3_client('eu-central-1', role), aws)
     assert limits(client.meta.config) == (10, 10, 1)
     assert (aws.sts_clients, aws.signed) == ([], [])
@@ -205,7 +204,7 @@ def test_the_orchestrators_client_has_its_limits(aws: Aws, role: str) -> None:
 
 
 def test_the_orchestrators_client_tries_once(aws: Aws) -> None:
-    """orchestrator R46: one attempt, so a 503 is not tried again."""
+    """orchestrator A20: R46."""
     client = storage.limited_s3_client('eu-central-1', '')
     sent: list[str] = []
 

@@ -340,14 +340,13 @@ def test_a_report_takes_each_reason_of_the_set(reason: str) -> None:
     ],
 )
 def test_a_report_refuses_what_is_outside_its_shape(field: dict) -> None:
-    """contracts R19: the closed set of reasons, the three phases; D22: `started_at` a time, `outcome` a `JobOutcome`."""
+    """contracts R19, D22."""
     with pytest.raises(ValidationError):
         c.JobObserved.model_validate(observed(**field))
 
 
 def test_a_start_report_with_pod_started_at_and_outcome_round_trips() -> None:
-    """contracts A4, D22: the phase `Running`, the reason `Started`, and `pod`, `started_at` and `outcome`, through
-    JSON; a report without them still validates, each None."""
+    """contracts A4: R19, D22, R9."""
     start = c.JobObserved.model_validate(
         observed(phase='Running', reason='Started', exit_code=None, pod='factory-worker-x', started_at=NOW.isoformat())
     )
@@ -382,8 +381,7 @@ def test_a_start_report_with_pod_started_at_and_outcome_round_trips() -> None:
     ],
 )
 def test_an_outcome_has_its_states_fields(given: dict, complete: bool) -> None:
-    """contracts A4, D19: `reason` and `detail` for a `failed`; `session_id`, `num_turns` and `duration_s` for a
-    `finished`."""
+    """contracts A4, D19."""
     assert c.has_state_fields(c.JobOutcome.model_validate(given)) is complete
 
 

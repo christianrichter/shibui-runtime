@@ -2497,8 +2497,8 @@ def test_exactly_one_credential_is_read_and_never_logged(
 
 
 def test_the_configuration(tmp_path: Path) -> None:
-    """R1, R40: FACTORY_ENV_FILE is required, the defaults as R1 names; D34: no Linear keys by default. From M8 the
-    bucket, `AWS_REGION` (eu-central-1 when unset or empty) and the role, none by default (D43)."""
+    """R1, R40: FACTORY_ENV_FILE is required, the defaults as R1 names; D34: no Linear keys by default. A20: R1's S3
+    settings, D43."""
     base = OPERATOR_ENV | {'FACTORY_ENV_FILE': str(tmp_path / 'env')}
     config = Config.from_env(base)
     assert (config.linear_keys, config.router_timeout_s, config.sweep_s) == ((), 60.0, 30.0)
@@ -3238,9 +3238,7 @@ NO_CHANGE = ['no parse', 'no row', 'a later attempt', 'an earlier attempt', 'fin
 async def test_reports_that_change_nothing(
     world: World, caplog: pytest.LogCaptureFixture, case: str, with_outcome: bool, reason: str
 ) -> None:
-    """R44's first two cases: no change, logged at WARNING, or at INFO for a job that is `finished` or `failed`, or
-    `lost` without an outcome (D42); with a `finished` outcome too, which reads no S3 (R46). A `lost` job's outcome
-    ends it (test_a_lost_jobs_outcome_ends_it)."""
+    """A17, A20: R44's first two cases, D42, R46."""
     _task_id, job = await world.submit()
     name = {'no parse': str(job.id), 'no row': f'{uuid4()}-a1', 'a later attempt': fj(job, 2)}.get(case, fj(job))
     if case in ('finished', 'failed', 'lost'):
@@ -3276,9 +3274,7 @@ async def test_reports_that_change_nothing(
 async def test_a_failed_factoryjob_fails_its_job_and_marks_a_decision_due(
     world: World, reason: str, failure: str, started: bool
 ) -> None:
-    """R44, D37, D42: `InvalidJobFile`, `TooManyRestarts` and from M8 `Deleted` fail the job at once, `queued` or
-    `running`, with the report's message, then a decision due on R16's conditions; store R18: its `result` trigger
-    names the job and its attempt, and no received message. The caller takes the decision (R30, R38)."""
+    """A17, A20: R44, D37, D42, R16, R30, R38; store R18."""
     task_id, job = await world.submit()
     if started:
         await world.result(world.started(job))
@@ -3303,9 +3299,7 @@ async def test_a_failed_factoryjob_fails_its_job_and_marks_a_decision_due(
 
 @pytest.mark.parametrize('reason', ['Completed', 'Error', 'OOMKilled', 'DeadlineExceeded', 'JobGone', 'Hung'])
 async def test_another_end_of_a_queued_job_gives_it_a_lease(world: World, reason: str) -> None:
-    """R44, D37: any other end without an outcome (from M8 `Hung` too) of a `queued` job without a lease gives it one
-    of 300 seconds; a report of a job with a lease, or of a running one, changes nothing; a `started` then runs the job
-    with R12's lease."""
+    """A17, A20: R44's last case (until M8's cleanup), D37, R12."""
     _task_id, job = await world.submit()
     world.publisher.events.clear()
     before = world.clock.at
@@ -3425,10 +3419,7 @@ def ended(outcome: c.JobOutcome) -> c.JobObserved:
 
 @pytest.mark.parametrize('started', [False, True], ids=['queued', 'running'])
 async def test_a_finished_outcome_ends_the_job_with_its_result(world: World, started: bool) -> None:
-    """A20: R44, R46, R15, R18, D42: a `finished` outcome whose hash matches ends a `queued` or `running` job as
-    `finished`, its result `result.json`'s `structured_output`, with the outcome's fields, its Claude Code version and
-    its own cost, added to the task's; a decision due, its `result` trigger without a received message. A `queued`
-    job ends as a `running` one does, with no start recorded."""
+    """A20: R44, R46, R15, R18, R30, D42; store R18."""
     task_id, job = await world.submit()
     if started:
         await world.result(world.started(job))
@@ -3456,8 +3447,7 @@ async def test_a_finished_outcome_ends_the_job_with_its_result(world: World, sta
 
 
 async def test_a_failed_outcome_ends_the_job_without_reading_s3(world: World) -> None:
-    """A20: R44, R16, R18, R46, D42: a `failed` outcome ends the job as R16 says, with its reason, detail, session ID,
-    costs, artifact keys and Claude Code version, and a decision due; S3 is neither read nor its client built."""
+    """A20: R44, R16, R18, R46, D42."""
     task_id, job = await world.submit()
     await world.result(world.started(job))
     outcome = world.outcome(job, 'failed', reason='max_turns', detail='error_max_turns')
@@ -3482,7 +3472,7 @@ async def test_a_failed_outcome_ends_the_job_without_reading_s3(world: World) ->
 
 @pytest.mark.parametrize('state', ['finished', 'failed'])
 async def test_a_lost_jobs_outcome_ends_it(world: World, state: str) -> None:
-    """A20: R44, R15, R16, D5: a `lost` job's outcome ends it as the outcome says."""
+    """A20: R44, R15, R16, D5."""
     _task_id, job = await world.submit()
     await lose(world, job)  # `job` doesn't retry: the router has the loss
     assert (await world.job(job.id)).state == 'lost'
@@ -3508,9 +3498,7 @@ async def test_a_lost_jobs_outcome_ends_it(world: World, state: str) -> None:
     ],
 )
 async def test_a_result_that_fails_r46s_check_fails_the_job(world: World, case: str, detail: str) -> None:
-    """A20: R46, R16, D42: a hash that differs, a missing object, an outcome without `result_sha256` (S3 not read), a
-    file that isn't JSON or whose `structured_output` isn't a JSON object: the job `failed` with `result_mismatch`, a
-    detail naming which, and the outcome's session ID, costs and artifact keys; a decision due."""
+    """A20: R46, R16, D42; contracts D21."""
     task_id, job = await world.submit()
     await world.result(world.started(job))
     key = c.artifact_key(task_id, job.id, 'result.json')
@@ -3542,8 +3530,7 @@ async def test_a_result_that_fails_r46s_check_fails_the_job(world: World, case: 
 
 
 async def test_the_result_is_read_by_the_rows_key_outside_the_lock(world: World) -> None:
-    """A20: R46, R43: the read takes its key from the row's IDs, not from the outcome's artifact keys, and happens
-    before the unit, outside the lock: another unit runs while the held `get_object` waits."""
+    """A20: R46, R43; contracts R5."""
     task_id, job = await world.submit()
     sha = world.result_file(job)
     forged = c.artifact_key(uuid4(), uuid4(), 'result.json')
@@ -3566,7 +3553,7 @@ async def test_the_result_is_read_by_the_rows_key_outside_the_lock(world: World)
 
 @pytest.mark.parametrize('started', [False, True], ids=['queued', 'running'])
 async def test_a_running_report_changes_nothing(world: World, caplog: pytest.LogCaptureFixture, started: bool) -> None:
-    """A20: R44, D42: until M8's cleanup the start report changes nothing, with an outcome too, and reads no S3."""
+    """A20: R44's start report (until M8's cleanup), D42, R46."""
     _task_id, job = await world.submit()
     if started:
         await world.result(world.started(job))
@@ -3587,7 +3574,7 @@ async def test_a_running_report_changes_nothing(world: World, caplog: pytest.Log
 
 
 async def test_a_deleted_factoryjob_is_not_retried(world: World) -> None:
-    """A20: R44, D42: `Deleted` fails the job with `deleted`, without a retry, a template's that retries too (R29)."""
+    """A20: R44, D42, R29."""
     task_id, count = await world.submit('test-flow')  # `count`: a fresh retry
     await world.result(world.started(count))
     creates = list(world.cluster.creates)
@@ -3695,9 +3682,7 @@ SYNC_LOG = 'shibui_runtime.factory.orchestrator.sync'
 async def test_a_failed_read_is_answered_503_and_the_next_report_is_recorded(
     world: World, caplog: pytest.LogCaptureFixture, failure: str
 ) -> None:
-    """A20: R43, R46, R1, decision 11 of the task: a read of S3 that fails other than by a missing object, a client
-    whose build fails, or the database in the row's read: 503, logged, nothing changed and no outage; the operator's
-    next report builds the client again after a failed build, and is recorded."""
+    """A20: R43, R46, R1, R19a."""
     task_id, job = await world.submit()
     await world.result(world.started(job))
     key = c.artifact_key(task_id, job.id, 'result.json')
@@ -3742,9 +3727,7 @@ async def test_a_failed_read_is_answered_503_and_the_next_report_is_recorded(
 async def test_an_outcome_that_is_none_by_d19_is_taken_without_it(
     world: World, caplog: pytest.LogCaptureFixture, outcome: Any
 ) -> None:
-    """A20: R44, contracts D19: a report whose outcome doesn't validate while the rest does, or lacks its state's
-    fields, is taken without it and logged at WARNING; as one without an outcome, it gives a `queued` job D37's
-    lease, and reads no S3."""
+    """A20: R44, D37, R46; contracts D19."""
     _task_id, job = await world.submit()
     with caplog.at_level(logging.WARNING, logger=SYNC_LOG):
         async with sync_client(world) as client:
@@ -3870,8 +3853,8 @@ def test_the_operators_variables() -> None:
 @pytest.mark.parametrize('value', [None, ''], ids=['missing', 'empty'])
 @pytest.mark.parametrize('name', list(OPERATOR_ENV))
 def test_each_required_variable_stops_the_start(name: str, value: str | None) -> None:
-    """R1: each required variable, the operator's three and from M8 the bucket among them, missing or empty stops the
-    start, named."""
+    """R1: each required variable, the operator's three among them, missing or empty stops the start, named. A20: R1's
+    S3 settings, D43."""
     env = {k: v for k, v in OPERATOR_ENV.items() if k != name} | ({} if value is None else {name: value})
     with pytest.raises(SystemExit, match=f'^missing configuration: {name}$'):
         Config.from_env(env)
@@ -4063,9 +4046,7 @@ ROLE_ARN = 'arn:aws:iam::123456789012:role/factory-s3'
 async def test_the_bucket_check_after_the_ready_file(
     start: Start, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, check: str
 ) -> None:
-    """A20: R1, D43: one `HeadBucket` in the background once the ready file is written, with a client of its own built
-    then, in the start's region and role; the decisions due and the sweep run while it waits; its result only logged,
-    the INFO line when it passes, else an ERROR line with the error, a failed build of the client included."""
+    """A20: R1's bucket check, R42, R46, D43."""
     start.s3.head_fails = check == 'refused'
     start.build_fails = check == 'no client'
     start.held = threading.Event()

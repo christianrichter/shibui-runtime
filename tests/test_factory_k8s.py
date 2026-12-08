@@ -317,8 +317,7 @@ ROLE = {IRSA: 'arn:aws:iam::123456789012:role/factory'}
 def test_the_orchestrators_service_account_carries_the_annotations(
     tmp_path: Path, account: dict[str, Any], annotations: dict[str, str] | None
 ) -> None:
-    """k8s A11: D35, R2: from M8, with `serviceAccount.enabled`, factory-orchestrator carries
-    `serviceAccount.annotations` (orchestrator D43); without it, none."""
+    """k8s A11: D35, R2 (orchestrator D43)."""
     rendered = helm_template(
         write_values(tmp_path, yaml.safe_load(CHART_VALUES.read_text()) | {'serviceAccount': account})
     )
