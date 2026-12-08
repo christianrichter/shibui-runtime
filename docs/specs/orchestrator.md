@@ -260,12 +260,16 @@ M7's decisions:
   router decides. Why: a job's end has one source; from the cleanup a job at its deadline or ended by its liveness
   probe is lost at once instead of after its lease (5 × `heartbeat_s`, D5: 5 minutes by default), and a normal end
   logs no WARNING.
-- **D43** (M8) The orchestrator reads S3: a job's `result.json` (R46), and its bucket with a `HeadBucket` at start
-  (R1), with the bucket and the credentials the API
-  gets, the workers' identity ([k8s](k8s.md) R10; [api](api.md) D21): its keys from `factory-env-docker`, or on EKS the
-  role through its own ServiceAccount, which carries the same annotations ([k8s](k8s.md) D35, R2), and `AWS_REGION` from
-  the chart's `awsRegion`; none of its own (Christian, Dec 8 2026). Why: each deployment has one identity for its bucket
-  ([worker](worker.md) R28), which the API uses too; a read-only identity for the orchestrator can come later.
+- **D43** (M8) The orchestrator reads S3: a job's `result.json` (R46), and its bucket with a `HeadBucket` once after its
+  start (R1), with the bucket and the credentials the API gets, the workers' identity ([k8s](k8s.md) R10; [api](api.md)
+  D21): its keys from `factory-env-docker`, or on EKS the role through its own ServiceAccount, which carries the same
+  annotations ([k8s](k8s.md) D35, R2), and `AWS_REGION` from the chart's `awsRegion`; none of its own (Christian, Dec 8
+  2026). Why: each deployment has one identity for its bucket ([worker](worker.md) R28), which the API uses too; a
+  read-only identity for the orchestrator can come later. From M8 it checks its bucket once after its start and only
+  logs the result (R1), which the cleanup's merge looks for ([contracts](contracts.md) D20) (Christian, Dec 8 2026,
+  after the spec check's rounds 3 to 6 found edges in a check that stopped the start). Why: until the cleanup the
+  orchestrator seldom reads S3 (R46), so a wrong S3 credential would otherwise show only once the cleanup makes every
+  `finished` job's end report read S3.
 
 ## Requirements
 
@@ -286,16 +290,11 @@ M7's decisions:
   `FactoryJob`s, once the consumers run, the decisions due (R38, D29). Between the consumers and the decisions due it
   writes its ready file (R42). From M8 also `FACTORY_S3_BUCKET`, required, `AWS_REGION` and the AWS credentials as
   boto3's default chain finds them, with `FACTORY_AWS_ROLE_ARN`, the role to assume with them, optional, as the worker
-  reads them ([worker](worker.md) R1, D41; D43); and from M8, after the playbooks and the credentials and before the
-  migrations, it checks its bucket with a `HeadBucket`, with connect and read timeouts of 10 seconds and one attempt, as
-  R46 reads, for the `AssumeRole` of `FACTORY_AWS_ROLE_ARN` too (EKS's own credential providers keep botocore's
-  defaults, accepted). A refusal, an answer of S3 or of STS with the status 401, 403 or 404 (an access denied, a bucket
-  that doesn't exist, a key or a role that isn't valid or can't be assumed) or credentials boto3 can't find or load
-  (`NoCredentialsError`, `PartialCredentialsError`), exits non-zero, so that a deploy whose orchestrator has a wrong S3
-  credential fails at its rollout wait ([k8s](k8s.md) R11), not when the cleanup makes every `finished` job's end report
-  read S3 (R46); any other failure (no answer within the timeouts, a connection that fails, a 5xx, any other 4xx, such
-  as STS's throttling, a 400 by STS's common errors, checked Dec 8 2026, a credential provider that doesn't answer) is
-  logged as an error and the start goes on, so that an S3 outage doesn't keep the orchestrator down.
+  reads them ([worker](worker.md) R1, D41; D43); and from M8, once its ready file is written (R42), it checks its
+  bucket once with a `HeadBucket`, in the background, and logs the result: the INFO line `S3 bucket check passed`
+  when the bucket answers, an ERROR line `S3 bucket check failed: <error>` with any error, which covers building
+  the client and its credentials; nothing waits for the check or depends on it (D43). The cleanup's merge looks for
+  the INFO line ([contracts](contracts.md) D20).
 - **R2** One change at a time (D1). Handling a command, a result message, a sync call (R43) or a sweep is one unit: its
   transaction, then the `FactoryJob`s it creates (R20), then its events, then the message's acknowledgement or the
   call's answer. The next unit starts after it.
@@ -642,7 +641,7 @@ M7's decisions:
 
 ### Readiness
 
-- **R42** Once its start has succeeded (R1: the playbooks, the credentials, from M8 the bucket check, the migrations,
+- **R42** Once its start has succeeded (R1: the playbooks, the credentials, the migrations,
   the declarations, the workers' account, until M8's cleanup the fresh leases, the `FactoryJob`s not yet created, the
   consumers and the sync call's server), and before the decisions due (R38), the orchestrator writes `/tmp/ready`, an
   empty file, which k8s's readiness probe looks for ([k8s](k8s.md) D29). A start that fails writes none. Not after the
@@ -712,17 +711,18 @@ M7's decisions:
 - **R46** (D42, D43) For a report's `finished` outcome (R44), before the report's unit and outside the lock (R43), the
   orchestrator reads the job's row, and only when the row has the report's attempt as its current one and the job hasn't
   ended or is `lost` does it read the job's `result.json` from S3, with connect and read timeouts of 10 seconds and one
-  attempt, for the `AssumeRole` of `FACTORY_AWS_ROLE_ARN` too (R1), so that S3 can't hold the lock as D41 keeps the
-  Kubernetes API from holding it; under `artifact_key(<task id>, <job id>, 'result.json')` from the row's IDs
-  ([contracts](contracts.md) R5), not a key the outcome names. Otherwise it reads nothing, and R44 decides; a job that
-  changes between the read and the unit is taken as the unit finds it. It compares its SHA-256 with the outcome's
-  `result_sha256`; the job's result is its `structured_output`. An object that is missing, a hash that differs, an
-  outcome without `result_sha256`, or a `structured_output` that isn't a JSON object: the job is `failed` instead, with
-  the `failure_reason` `result_mismatch` ([contracts](contracts.md) D21), a `failure_detail` naming which, and the
-  outcome's session ID and costs; R16 follows. No second read: S3 returns an object to every read after its write has
-  succeeded (AWS's strong read-after-write consistency, since Dec 2020). A read that fails otherwise (no answer within
-  the timeouts, a 5xx, a refused access) changes nothing, and the call is answered 503 (R43). A `failed` outcome reads
-  nothing.
+  attempt for S3's client, so that a report's call doesn't wait long on S3; the read is outside the lock, so other units
+  go on meanwhile, and the STS call behind a role keeps botocore's defaults, so a call that waits past the operator's
+  timeout is made again ([operator](operator.md) R17); under `artifact_key(<task id>, <job id>, 'result.json')` from the
+  row's IDs ([contracts](contracts.md) R5), not a key the outcome names. Otherwise it reads nothing, and R44 decides; a
+  job that changes between the read and the unit is taken as the unit finds it. It compares its SHA-256 with the
+  outcome's `result_sha256`; the job's result is its `structured_output`. An object that is missing, a hash that
+  differs, an outcome without `result_sha256`, or a `structured_output` that isn't a JSON object: the job is `failed`
+  instead, with the `failure_reason` `result_mismatch` ([contracts](contracts.md) D21), a `failure_detail` naming which,
+  and the outcome's session ID and costs; R16 follows. No second read: S3 returns an object to every read after its
+  write has succeeded (AWS's strong read-after-write consistency, since Dec 2020). A read that fails otherwise (no
+  answer within the timeouts, a 5xx, a refused access) changes nothing, and the call is answered 503 (R43). A `failed`
+  outcome reads nothing.
 
 ## Not in scope
 

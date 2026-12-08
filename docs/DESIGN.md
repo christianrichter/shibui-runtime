@@ -168,7 +168,7 @@ AWS S3 (decided Nov 1 2026), in eu-central-1: one bucket per environment.
   days after they were written ([RUNTIME.md](RUNTIME.md), "The S3 bucket and the workers' identity"). The workers get
   an IAM identity that reaches this bucket only (since M1), and the API uses the same identity, with none of its own,
   to put a task's files and to read the sessions that `srt session pull` downloads through it, and from M8 the
-  orchestrator, to read a job's `result.json` and check the bucket at its start
+  orchestrator, to read a job's `result.json` and check the bucket once after its start
   ([specs/inputs.md](specs/inputs.md) D3, [specs/api.md](specs/api.md) D21), so `srt` needs only the API's URL and
   token. Each deployment has a bucket and an identity of its own: an IAM user, or a role that a minimal key assumes
   or EKS gives the pods ([specs/worker.md](specs/worker.md) D41).

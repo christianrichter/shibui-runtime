@@ -124,7 +124,8 @@ can't express: how messages move, when they are acknowledged, how they may chang
      hand before its deploy ([operator](operator.md) D15);
   4. the cleanup: the worker no longer publishes `started`, `heartbeat`, `finished` or `failed`, the orchestrator
      takes a job's start from the operator's start report and no longer consumes `factory.results`, and every
-     item marked "until M8's cleanup" goes, in these specs, DESIGN.md and OVERVIEW.md; the orchestrator creates each
+     item marked "until M8's cleanup" goes, in these specs, DESIGN.md and OVERVIEW.md, and RUNTIME.md gets the
+     commands that check the merge condition below; the orchestrator creates each
      `FactoryJob` with its finalizer ([orchestrator](orchestrator.md) R20), and an end without an outcome makes a job
      lost at once ([orchestrator](orchestrator.md) R44); after its deploy
      `factory.results` and `factory.results-in` are deleted by hand, as M7's empty jobs queue was, with the commands
@@ -134,8 +135,9 @@ can't express: how messages move, when they are acknowledged, how they may chang
   still keeps the lease, as the items marked so say. Steps 1 to 3 deploy while jobs run: each takes what the step before
   it sends, and sends nothing that step can't take. The cleanup is merged only when no `FactoryJob` is `Starting` or
   `Running` (Christian, Dec 8 2026), nor `Pending` or without a phase yet (`kubectl get fj`), and no job in the record
-  is `running`, or `queued` with a lease or with its `FactoryJob` not yet created ([orchestrator](orchestrator.md)
-  R21) (from the spec check, Dec 8 2026), so that no job is left to a lease the cleanup removes
+  is `running`, or `queued` with a lease or with its `FactoryJob` not yet created ([orchestrator](orchestrator.md) R21)
+  (from the spec check, Dec 8 2026), and the orchestrator's log shows its bucket check passed since its last start
+  ([orchestrator](orchestrator.md) R1; Christian, Dec 8 2026), so that no job is left to a lease the cleanup removes
   ([orchestrator](orchestrator.md) D37) and no worker of the image before it starts during its deploy and publishes
   `started` with a write the cleanup takes from the workers' account (R5a); a job stuck `queued` without a lease (its
   `FactoryJob` deleted before the operator saw it, [operator](operator.md) "Not in scope") doesn't hold it up. Accepted:
