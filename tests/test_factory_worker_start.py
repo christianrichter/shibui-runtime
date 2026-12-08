@@ -153,6 +153,7 @@ async def test_a_bucket_that_does_not_answer_exits_3(tmp_path: Path) -> None:
     assert await start(dict(ENV)) == EXIT_CONFIG
     assert start.s3.calls == [('head_bucket', 'factory-test')]
     assert not start.broker_connected
+    assert not alive_task_pending()  # R37: stopped at an exit 3 after it started
 
 
 async def test_a_broker_that_does_not_answer_exits_3(tmp_path: Path) -> None:
@@ -169,6 +170,7 @@ async def test_a_broker_that_does_not_answer_exits_3(tmp_path: Path) -> None:
         )
         == EXIT_CONFIG
     )  # type: ignore[arg-type]
+    assert not alive_task_pending()  # R37: stopped at an exit 3 after it started
 
 
 async def test_a_missing_claude_exits_3(tmp_path: Path) -> None:
@@ -241,8 +243,9 @@ async def test_the_alive_file_is_there_when_the_check_fails(tmp_path: Path) -> N
     assert not p.ready_file.exists()
 
 
-def alive_task_runs() -> bool:
-    """Whether AliveFile's task, which touches the alive file (R37), is running."""
+def alive_task_pending() -> bool:
+    """Whether AliveFile's task, which touches the alive file (R37), is pending: created and not yet done, whether or not
+    it has run yet."""
     return any(task.get_name() == 'alive-file' for task in asyncio.all_tasks())
 
 
@@ -253,23 +256,23 @@ async def test_the_alive_file_is_touched_during_the_checks(tmp_path: Path, monke
     check, read_job = Storage.check, Worker.read_job
 
     def storage(cfg: Config) -> Storage:
-        seen.append(('the S3 client', alive_task_runs()))
+        seen.append(('the S3 client', alive_task_pending()))
         return Storage(s3, cfg.bucket)
 
     async def checked(self: Storage) -> None:
-        seen.append(('the bucket check', alive_task_runs()))
+        seen.append(('the bucket check', alive_task_pending()))
         await check(self)
 
     async def run(args: list[str], **kwargs: Any) -> CmdResult:
-        seen.append((' '.join(args[:2]), alive_task_runs()))  # `claude --version`, then git's config
+        seen.append((' '.join(args[:2]), alive_task_pending()))  # `claude --version`, then git's config
         return await runner(args, **kwargs)
 
     async def connect(_: Config) -> FakeBroker:
-        seen.append(('the broker', alive_task_runs()))
+        seen.append(('the broker', alive_task_pending()))
         return FakeBroker()
 
     def reading(self: Worker, path: str) -> Any:
-        seen.append(('the job file', alive_task_runs()))
+        seen.append(('the job file', alive_task_pending()))
         return read_job(self, path)
 
     monkeypatch.setattr(Storage, 'check', checked)
@@ -281,8 +284,8 @@ async def test_the_alive_file_is_touched_during_the_checks(tmp_path: Path, monke
     assert code == EXIT_INVALID
     steps = ['the S3 client', 'the bucket check', 'claude --version', 'git config', 'the broker', 'the job file']
     assert list(dict.fromkeys(step for step, _ in seen)) == steps
-    assert all(running for _, running in seen), seen
-    assert not alive_task_runs()
+    assert all(pending for _, pending in seen), seen
+    assert not alive_task_pending()
 
 
 async def test_the_alive_file_is_touched_again_within_an_interval(tmp_path: Path) -> None:
