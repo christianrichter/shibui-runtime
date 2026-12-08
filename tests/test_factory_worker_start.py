@@ -247,8 +247,8 @@ async def test_the_alive_file_is_touched_during_the_checks(tmp_path: Path, monke
     alive = paths(tmp_path).alive_file
 
     async def slow_check(self: Storage) -> None:
-        # the S3 check, R2's first that takes time, holds until the alive file is touched again (`until` fails after
-        # 10 s), then fails: exit 3
+        # the bucket's check (HeadBucket, R2) holds until the alive file is touched again (`until` fails after 10 s),
+        # then fails: exit 3
         os.utime(alive, (0, 0))
         await until(lambda: alive.stat().st_mtime > 0)
         raise StorageError('the bucket does not answer')
