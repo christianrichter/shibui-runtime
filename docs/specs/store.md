@@ -2,7 +2,8 @@
 
 - **Milestone:** M2; M3 (migration 0002: the router's table, a task's playbook); M4 (a task's Linear issue, migration
   0004, [linear](linear.md) R39; the Linear adapter's record, migration 0005, [linear](linear.md) R38); M5 (Postgres's
-  password, k8s); M7 (a job's publication is its `FactoryJob`'s creation, a `queued` job's lease).
+  password, k8s); M7 (a job's publication is its `FactoryJob`'s creation, a `queued` job's lease); M8 (migration
+  0012, the lease's columns go at M8's cleanup).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/store/`: the migrations `migrations/NNNN_<name>.sql` (the tables'
   one home), the runner, the queries the API and the orchestrator share, and `database.py`, the Postgres base and the
@@ -103,32 +104,32 @@ M2's first migration creates them. Each holds at least:
   R18, the total across its stints), where it came from (the command's `source`), and when it was created, last
   changed and ended; from 0006 its stint's start and cost base (R24).
 - **R7** `jobs`: its ID and task, its kind (`claude`), its template (the name of its playbook's template,
-  [playbooks](playbooks.md) R3; `job` for the jobs M2 wrote, R18), its state (contracts' `JobState`),
-  its current attempt, its spec (the `ClaudeJob` as published, as JSON), the session it writes to and the job whose
-  session it resumes, the session it reported (the `session_id` of its `finished`, or of its `failed`, which the worker
-  sends only when the transcript exists), when it was published (from M7, when its `FactoryJob` was created,
-  [orchestrator](orchestrator.md) R20), started and ended, its lease (`lease_until`; from M7 a `queued` job's too,
-  [orchestrator](orchestrator.md) R44) and last heartbeat, the worker, its Claude Code version and `heartbeat_s`, its
-  result (JSON), its failure's reason and detail, its cost (its own, [orchestrator](orchestrator.md) R18) and from 0003
+  [playbooks](playbooks.md) R3; `job` for the jobs M2 wrote, R18), its state (contracts' `JobState`), its current
+  attempt, its spec (the `ClaudeJob` as published, as JSON), the session it writes to and the job whose session it
+  resumes, the session it reported (the `session_id` of its `finished`, or of its `failed`, which the worker sends only
+  when the transcript exists), when it was published (from M7, when its `FactoryJob` was created,
+  [orchestrator](orchestrator.md) R20), started and ended, until M8's cleanup its lease (`lease_until`; from M7 a
+  `queued` job's too), last heartbeat and `heartbeat_s` (R33), the worker, its Claude Code version, its result (JSON),
+  its failure's reason and detail, its cost (its own, [orchestrator](orchestrator.md) R18) and from 0003
   `session_cost_usd`, the running total its final message reported (D8), its turns and duration, its artifact keys and
-  warnings, and the second worker when it was started twice (contracts R15, [orchestrator](orchestrator.md) R13).
+  warnings, and the second worker when it was started twice (contracts R15, [orchestrator](orchestrator.md) R13),
+  written until M8's cleanup and kept for the jobs before it.
 - **R8** `messages`: its ID (the `user_message_id` of a command), its task, its kind (`prompt`, the task's first;
   `reply`; `approval`; `cancel`; `question`, which the factory asked), its text, whether an approval approves, where it
   came from (the command's `source`, or `factory` for a question), the job it started, whether the orchestrator
   refused its command ([orchestrator](orchestrator.md) R6a), and when it was written.
-- **R9** `received`: every command and result message the orchestrator took, keyed by its ID (`command_id` or
-  `message_id`): the queue, the type, the task, job and attempt it names, its body (JSON), its effect, and when it
-  arrived. The effect is `applied`, or why it changed nothing: `stale_attempt` (contracts R14), `after_end`,
-  `unknown` (no such task or job) or `refused` (a command the task's state doesn't allow). It is contracts R10's
-  record and the evidence for R14 and R15.
+- **R9** `received`: every command and, until M8's cleanup, result message the orchestrator took, keyed by its ID
+  (`command_id` or `message_id`): the queue, the type, the task, job and attempt it names, its body (JSON), its effect,
+  and when it arrived. The effect is `applied`, or why it changed nothing: `stale_attempt` (contracts R14), `after_end`,
+  `unknown` (no such task or job) or `refused` (a command the task's state doesn't allow). It is contracts R10's record
+  and the evidence for R14 and R15.
 - **R10** `outbox`: each command the API accepted: its `command_id`, task and type, its body (the command's JSON), when
   it was written and when the broker confirmed it.
 - **R11** `jobs`, `messages` and `outbox` refer to their task by a foreign key; `inputs` its task and its message
-  ([inputs](inputs.md) R8). Indexes serve the queries the specs
-  name: tasks by creation, jobs by task, running jobs by `lease_until` (the sweep, which from M7 also reads the few
-  `queued` jobs with a lease, [orchestrator](orchestrator.md) R44, without an index), queued jobs not yet published
-  (from M7, without a `FactoryJob`), and
-  outbox rows not yet published.
+  ([inputs](inputs.md) R8). Indexes serve the queries the specs name: tasks by creation, jobs by task, until M8's
+  cleanup (R33) running jobs by `lease_until` (the sweep, which from M7 also reads the few `queued` jobs with a lease,
+  [orchestrator](orchestrator.md) R44, without an index), queued jobs not yet published (from M7, without a
+  `FactoryJob`), and outbox rows not yet published.
 - **R12** No component deletes a row.
 - **R12a** A NUL character, which Postgres refuses in `text` and as `\u0000` in `jsonb`, is replaced by U+FFFD in every
   text, JSON value and JSON key before it is written: a worker's failure detail can carry one from Claude Code's stderr
@@ -296,6 +297,22 @@ M2's first migration creates them. Each holds at least:
   message it writes: a new task's prompt, a reply, an approval and a cancel, which the Linear adapter retries
   ([linear](linear.md) R8, R10). No other task runs while the task that brings this change runs, and none during its
   deploy: Christian merges after that task has ended.
+- **R33** (M8's cleanup, [contracts](contracts.md) D20) `0012_no_lease.sql` drops `jobs.lease_until`, and with it the
+  index `jobs_running_by_lease`, `jobs.last_heartbeat_at` and `jobs.heartbeat_s`, in one `ALTER TABLE`: no job has a
+  lease or heartbeats from then on ([orchestrator](orchestrator.md) D42). `jobs.second_worker` stays, the record of the
+  jobs started twice before it. Accepted, as R32's window for 0011: until the pods of the image before it have stopped,
+  a new pod may apply 0012 under them. An `orchestrator` pod of the old image then fails every unit that records a job
+  (`insert_job` writes every column of `JobRow`) or reads or writes a lease: a `task_created`, a `started` or a
+  heartbeat is dead-lettered (an undefined column is no database failure, [orchestrator](orchestrator.md) D9), so a task
+  created in that window stays `running` without a job and is cancelled by hand; a reply or an approval is taken; while
+  the sweep is off ([orchestrator](orchestrator.md) R19a) every message's unit gives the fresh leases first and is
+  dead-lettered, a reply's, an approval's and a cancel's included, so such a task is replied to, approved or cancelled
+  again by hand; every decision due in that window, a reply's, an approval's, a final message's or a report's, or one
+  due already, fails whatever its action, its router call's cost unrecorded, since [orchestrator](orchestrator.md) R30's
+  transaction extends the leases first, and so does [orchestrator](orchestrator.md) R30's error path, so the decision
+  stays due and the cleanup's orchestrator takes it at its start ([orchestrator](orchestrator.md) R1, R38). An `api` pod
+  of the old image reads jobs with `SELECT *` and is unaffected. The cleanup is merged while no job runs
+  ([contracts](contracts.md) D20).
 
 ## Not in scope
 
@@ -326,6 +343,7 @@ against Postgres in CI; the others on the migrations' texts, the manifests and t
 - **A12** `tests/test_factory_store.py`: R26 and R30, offline and on Postgres in CI.
 - **A13** `tests/test_factory_store.py`: R31 and [inputs](inputs.md) A2, offline and on Postgres in CI.
 - **A14** `tests/test_factory_store.py`: R26 and R32, offline and on Postgres in CI.
+- **A15** (M8's cleanup) `tests/test_factory_store.py`: R26 and R33, offline and on Postgres in CI.
 
 Integration runs:
 

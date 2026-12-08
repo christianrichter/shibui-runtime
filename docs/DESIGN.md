@@ -65,7 +65,7 @@ FastAPI: REST for tasks, replies, approvals and cancels; server-sent events (SSE
 | Name | Type | From | To | Carries |
 |---|---|---|---|---|
 | `commands` | durable queue | API | orchestrator | a new task, a reply, an approval, a cancel |
-| `results` | durable queue, fed by an exchange of its own | worker | orchestrator | a job's lifecycle: `started`, `heartbeat`, `finished` with the structured result, `failed` |
+| `results` | durable queue, fed by an exchange of its own | worker | orchestrator | a job's lifecycle: `started`, `heartbeat`, `finished` with the structured result, `failed`; until M8's cleanup ([specs/contracts.md](specs/contracts.md) D20) |
 | `events` | topic exchange | worker, orchestrator | each API instance's own queue | thinking and text deltas, tool calls, status changes |
 
 - On the broker the names carry a `factory.` prefix ([specs/contracts.md](specs/contracts.md) D4). Until M7 a `jobs`
@@ -80,12 +80,14 @@ FastAPI: REST for tasks, replies, approvals and cancels; server-sent events (SSE
 
 ### Orchestrator
 
-One process: code plus the router. It consumes `commands` and `results`, owns every state change in Postgres, creates
-a `FactoryJob` for each job it records, and publishes status events. The operator reports each `FactoryJob`'s end to
-it through a small HTTP call, the sync call ([specs/orchestrator.md](specs/orchestrator.md) D35, D36).
+One process: code plus the router. It consumes `commands` and, until M8's cleanup, `results`, owns every state change
+in Postgres, creates a `FactoryJob` for each job it records, and publishes status events. The operator reports each
+`FactoryJob`'s start and end to it through a small HTTP call, the sync call, the end with the worker's outcome, and
+the orchestrator reads the job's structured result from S3 ([specs/orchestrator.md](specs/orchestrator.md) D35,
+D36, D42).
 
-- **Deterministic paths in code,** kept few: a new task starts its playbook's first job; a job whose lease ran out is
-  retried once, if its template allows it ("Acknowledgements and leases"); a cancel ends the task. When something
+- **Deterministic paths in code,** kept few: a new task starts its playbook's first job; a lost job is
+  retried once, if its template allows it ("A job's start, liveness and end"); a cancel ends the task. When something
   underneath fails, the factory asks Christian itself, without the router
   ([specs/orchestrator.md](specs/orchestrator.md) R7, R13, R21a, R30, R35).
 - **Everything else goes through the router** (below).
@@ -100,7 +102,8 @@ Starts one worker per job, as Kubernetes runs any workload (M7, [specs/operator.
   `FactoryJob`s waiting for a slot are the job queue: `kubectl get fj`.
 - A controller in Java, on the Java Operator SDK, reconciles each one: it starts a worker's Job within a limit per
   pool, delivers the job to the worker as a file, gives a worker that ends before it began a new pod, writes the
-  `FactoryJob`'s status and events, and reports its end to the orchestrator.
+  `FactoryJob`'s status and events, and reports its start and its end, the end with the worker's outcome, to the
+  orchestrator; from M8 a finalizer keeps each `FactoryJob` until its end is reported.
 - It touches no RabbitMQ, Postgres or S3. Its pod and the orchestrator's are the only ones of the factory with a
   ServiceAccount token.
 - It replaces the starter (Christian, Dec 5 and 6 2026), a process that counted the jobs queue's depth and started a
@@ -111,8 +114,9 @@ Starts one worker per job, as Kubernetes runs any workload (M7, [specs/operator.
 
 The wrapper around `claude -p`: one job per container, then it exits.
 
-1. Reads its job from the file the operator mounts, publishes `started` to `results`, and goes on only once RabbitMQ
-   has confirmed `started` ("Acknowledgements and leases").
+1. Reads its job from the file the operator mounts, subscribes to its task's status events and writes its ready
+   file, the job's start ("A job's start, liveness and end"); until M8's cleanup it also publishes `started` to
+   `results` and goes on only once RabbitMQ has confirmed it.
 2. Makes a full clone of the target repo at the job's ref, at `/home/factory/work/<repo>`. Its `make init` installs
    its dependencies from PyPI ([worker](specs/worker.md) D28). Beside it, the repo's context repos (the workspace's
    `repos.toml`), at master and read-only: Claude Code reads them through its settings' `additionalDirectories`, edits
@@ -120,18 +124,19 @@ The wrapper around `claude -p`: one job per container, then it exits.
 3. For a resumed job, downloads the session from S3 to `~/.claude/projects/<encoded cwd>/<session id>.jsonl`.
 4. For a task with files attached, downloads them from S3 to `local_state/inputs/` and lists them in
    `local_state/manifest.json` ([specs/inputs.md](specs/inputs.md) R13, R14).
-5. Runs Claude Code ("Running Claude Code" below), publishes its stream to `events`, and a `heartbeat` to `results`
-   about every minute.
+5. Runs Claude Code ("Running Claude Code" below), publishes its stream to `events`, and touches its alive file about
+   every minute (until M8's cleanup it also sends a `heartbeat` to `results`).
 6. Uploads the session and the job's artifacts to S3, also when the run failed.
-7. Publishes `finished` with the result, or `failed`, to `results`.
+7. Writes its outcome, `finished` or `failed`, as its container's termination message; until M8's cleanup it also
+   publishes it to `results`, `finished` with the result.
 
-It also listens for its task's status events, from before `started`, and stops the run on a cancel as at its limit
+It also listens for its task's status events, from before its ready file, and stops the run on a cancel as at its limit
 (decided Nov 3 2026, [specs/worker.md](specs/worker.md) R30): workers take no commands, and the event reaches the
 worker wherever its pod runs. A cancel published while the worker's connection is down doesn't reach
 it, and that job runs to its end.
 
 The worker has no database access: everything it needs is in the job spec, and everything it reports goes through
-`results` and `events`.
+its pod's status, S3 and `events`.
 
 ### Postgres
 
@@ -139,8 +144,8 @@ The tables are in [specs/store.md](specs/store.md); none of them is specific to 
 
 - `tasks`: the repo, the playbook, the spec, the phase (a name from the playbook), the state (`running`, `waiting`,
   `done`, `failed`, `cancelled`), the totals.
-- `jobs`: the template, the session, the job it resumes or forks, the state, the lease, the attempt, the result (JSONB,
-  in the template's schema), its own cost and its session's running total, the times.
+- `jobs`: the template, the session, the job it resumes or forks, the state, until M8's cleanup the lease, the attempt,
+  the result (JSONB, in the template's schema), its own cost and its session's running total, the times.
 - `messages`: what Christian said, and the questions the factory asked.
 - `decisions`: every router call: its input, the action, the reason, the guards' verdict, the cost.
 - `outbox` and `received`: the API's commands until the broker confirms them, and the messages already taken.
@@ -162,7 +167,8 @@ AWS S3 (decided Nov 1 2026), in eu-central-1: one bucket per environment.
 - A transcript holds everything its session saw. The bucket blocks public access, is encrypted, and expires objects 90
   days after they were written ([RUNTIME.md](RUNTIME.md), "The S3 bucket and the workers' identity"). The workers get
   an IAM identity that reaches this bucket only (since M1), and the API uses the same identity, with none of its own,
-  to put a task's files and to read the sessions that `srt session pull` downloads through it
+  to put a task's files and to read the sessions that `srt session pull` downloads through it, and from M8 the
+  orchestrator, to read a job's `result.json` and check the bucket once after its start
   ([specs/inputs.md](specs/inputs.md) D3, [specs/api.md](specs/api.md) D21), so `srt` needs only the API's URL and
   token. Each deployment has a bucket and an identity of its own: an IAM user, or a role that a minimal key assumes
   or EKS gives the pods ([specs/worker.md](specs/worker.md) D41).
@@ -189,43 +195,56 @@ round, and it would hand every job everything earlier jobs produced.
   prompt in S3 (the spec's `prompt_key`, which the worker reads) comes later ([specs/api.md](specs/api.md) D5, D22). The
   files attached to the task travel through S3, and the spec lists them (`inputs`, [specs/inputs.md](specs/inputs.md)
   R9, R10).
-- **`results`:** the job ID and attempt, and one of `started` (the container or pod), `heartbeat`, `finished` (the
-  structured result, the cost, the session ID) or `failed` (the error, and the session ID if there is one).
+- **The outcome** (M8): the worker's termination message, finished or failed, the reason, the cost, the session ID
+  and the SHA-256 of `result.json`, which holds the structured result ([specs/contracts.md](specs/contracts.md)
+  D19).
+- **`results`** (until M8's cleanup): the job ID and attempt, and one of `started` (the container or pod),
+  `heartbeat`, `finished` (the structured result, the cost, the session ID) or `failed` (the error, and the session
+  ID if there is one).
 - **`commands`:** the type, the task ID and the payload, such as a reply's text.
 - **`events`:** deltas and status changes, keyed by task and job ID.
 
-### Acknowledgements and leases
+### A job's start, liveness and end
 
-A job runs only once its `started` is confirmed, and a lease watches it from then on:
+From M8 a job's start, liveness and end come back through Kubernetes and S3 ([specs/contracts.md](specs/contracts.md)
+D18):
 
-1. The worker reads its job file and publishes `started` to `results`, with publisher confirms.
-2. Once RabbitMQ has confirmed `started`, the worker runs the job. Without the confirm it exits and runs nothing, and
-   the operator gives the `FactoryJob` a new pod ([specs/operator.md](specs/operator.md) D7).
-3. While the job runs, the worker publishes a `heartbeat` about every minute; at the end, `finished` or `failed`.
+1. The worker reads its job file, subscribes to its task's status events and writes its ready file. A readiness probe
+   sees it and the operator reports the job's start, on which the orchestrator marks the job running from M8's
+   cleanup (until then on `started`, below).
+2. While the job runs, the worker touches its alive file about every minute. A liveness probe kills a worker whose file
+   is five minutes old; with `restartPolicy: Never` its pod fails, and nothing restarts it.
+3. At its end the worker uploads its session and `result.json`, then writes its outcome as its container's termination
+   message: finished or failed, the reason, the cost, the session ID and the SHA-256 of `result.json`, in at most
+   3,072 bytes. The operator copies it into the `FactoryJob`'s status and reports the end, and the orchestrator reads
+   `result.json` and checks it against the hash ([specs/orchestrator.md](specs/orchestrator.md) R44, R46).
 
-The orchestrator marks the job running on `started`, with a lease of five heartbeat intervals
-([specs/orchestrator.md](specs/orchestrator.md) D5), extends the lease on every heartbeat, and records the end. A sweep
-finds running jobs whose lease ran out: such a job is lost. It is retried once if its template allows a retry, resuming
-its session or starting fresh as the template declares (an `implement` job may already have pushed); otherwise it goes
-to the router as failed.
+From M8's cleanup an end without an outcome (a crash, the liveness probe, the OOM killer, the deadline, a Job deleted)
+makes a job that may have run lost; until then its final message or its lease decides, below. It is retried once if its
+template allows a retry, resuming its session or starting fresh as the template declares (an `implement` job may already
+have pushed); otherwise it goes to the router as failed. A `FactoryJob` keeps a finalizer until its end is reported, so
+that one deleted by hand still reaches the record; its job fails, without a retry
+([specs/operator.md](specs/operator.md) D23).
+
+Until M8's cleanup the worker also publishes `started`, a `heartbeat` about every minute and `finished` or `failed` to
+`results`, and the orchestrator keeps a lease of five heartbeat intervals from `started`
+([specs/orchestrator.md](specs/orchestrator.md) D5): a sweep marks a running job whose lease ran out lost, and two
+`started` of one attempt flag the job. The cleanup removes them, merged while no job runs
+([specs/contracts.md](specs/contracts.md) D20).
 
 Until M7 the job was a message, acknowledged once `started` was confirmed: a message held unacknowledged for a whole
 run is requeued once RabbitMQ's delivery acknowledgement timeout passes, and a second worker would run the same job.
 Since M7 nothing waits on an acknowledgement: the job waits as a `Pending` `FactoryJob`, and a worker that ends before
-`started` gets a new pod. A `FactoryJob` that ends while its job is still `queued`, in a way the operator gives no new
-pod for, gives the job a lease too, so that no job waits for good ([specs/orchestrator.md](specs/orchestrator.md)
-D37).
-
-A duplicate is left when `started` reaches the orchestrator while its confirm is lost, so that the operator gives the
-`FactoryJob` a new pod, or when the operator missed a start it can no longer see (restarted during its own delete of a
-pod it took for not started, or down for a whole run whose container record the runtime then lost): the orchestrator
-sees two `started` for one attempt and flags the job.
+its start gets a new pod. One that ends after it never does, and a lost job's retry is a new attempt. An attempt
+runs twice only when the operator missed a start (restarted during its own delete of a pod it took for not started,
+or down for a whole run whose container record the runtime then lost; [specs/operator.md](specs/operator.md) R5,
+R12): until M8's cleanup two `started` flag it, and from the cleanup nothing does.
 
 ### Checking the state
 
 - `GET /tasks`: each task's status and phase, and the question when it waits for Christian.
-- `GET /tasks/{id}`: the task's timeline: its jobs (status, lease, result, cost), the router's decisions with their
-  reasons, and the messages.
+- `GET /tasks/{id}`: the task's timeline: its jobs (status, result, cost, and until M8's cleanup the lease), the
+  router's decisions with their reasons, and the messages.
 - `GET /tasks/{id}/events`: the live stream.
 - `srt tasks`, `srt show <id>` and the TUI read these endpoints.
 - The jobs waiting to start: the jobs recorded `queued`, through the API (`GET /queues`), and `kubectl get fj` on the
@@ -332,7 +351,7 @@ Markdown in this repo (`playbooks/<name>/`), versioned and built into the factor
 - `playbook.md`: the phases, the templates each phase uses, when to stop and when to ask, in prose for the router. Its
   front matter holds what the guards enforce: the templates the playbook allows and the limits per template.
 - Per template: the prompt, the result schema, and front matter with its session mode (new, resume or fork), tools,
-  model and retry (none, fresh or resume, for a job whose lease ran out). A template is rendered with the task (spec,
+  model and retry (none, fresh or resume, for a lost job). A template is rendered with the task (spec,
   phase, messages) and its earlier jobs' results, so it derives what it needs from them: the `review` template writes
   "Not findings" from the earlier `fix` results.
 
@@ -499,12 +518,12 @@ the path `/hooks/linear` only, to the service `linear`. The API stays off the in
 | M5 | The factory on k8s beside Compose, the API's token, Postgres's password | A software-change task runs on the cluster as on Compose, a pod killed in a job is found by its lease, and from the internet only `/hooks/linear` answers ([specs/k8s.md](specs/k8s.md)) | built, Nov 11 2026 |
 | M6 | A data project: the data as services, the lock, a pool on a node outside the cluster, its `.factory/` | One MR of the data project goes through the factory with every approval step on; its pool is a `FactoryJob` pool | planned, after M7 |
 | M7 | Step 1: an operator in Java replaces the starter, with a `FactoryJob` per job ([specs/operator.md](specs/operator.md)) | A software-change task runs end to end on a deployment with every job started by the operator, a worker that fails before `started` gets a new pod, and the starter is gone | built, Dec 8 2026 |
-| M8 | Step 2: a job's outcome comes back through the pod's termination message and the operator, its liveness through a probe | A hung worker is stopped by its probe and its job fails, and no result or heartbeat goes through RabbitMQ | planned |
+| M8 | Step 2: a job's start and outcome come back through its pod and the operator, its result from S3, its liveness through a probe, deployed in four steps ([specs/contracts.md](specs/contracts.md) D18, D20) | A job's outcome reaches Postgres through its termination message and the operator, a hung worker is stopped by its liveness probe and its job is lost, and no `started`, heartbeat or result goes through RabbitMQ ([specs/operator.md](specs/operator.md) I8 to I13) | planned |
 | M9 | Step 3: runs and messages: a task is a `PlaybookRun` and each reply or approval a `RunMessage`, reconciled by the operator through the full sync call | A task from Linear and one made with `kubectl apply` both run as `PlaybookRun`s, `factory.commands` and the outbox are gone, and the orchestrator holds no Kubernetes token and no broker connection | planned |
 | M10 | `Playbook` and `ClaudeAgent` as resources | A playbook and an agent profile applied with `kubectl` are used by the next task, and a broken playbook shows `Ready` false while the factory keeps running | planned |
 | M11 | `Workspace` as a resource | Two workspaces run in one factory, each task with its own workspace's repos, rules and playbooks | planned |
 
-M8's to M11's lines are proposed; each is settled by its milestone's spec.
+M9's to M11's lines are proposed; each is settled by its milestone's spec.
 
 ## Where it heads
 

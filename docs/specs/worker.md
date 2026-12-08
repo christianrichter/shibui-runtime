@@ -1,7 +1,7 @@
 # Worker
 
 - **Milestone:** M1; M3 (a cancel stops a running job, the workspace rules); M5 (the worker as a k8s Job); M7 (the job
-  from a file the operator mounts, exit 5).
+  from a file the operator mounts, exit 5); M8 (the outcome as the termination message, the ready and alive files).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/worker/`, and modules it shares in `src/shibui_runtime/factory/`: `topology.py`
   (contracts R1 to R3's declarations, shared with the API and the orchestrator), `repos.py` (the conf directory, and the
@@ -14,10 +14,10 @@
 ## The task
 
 The worker runs one job spec in one container and exits. It reads the spec from its job file, checks out the repo,
-restores the session it continues, runs Claude Code headless with the job's result schema, streams what happens,
-uploads the session and the job's files to S3, and reports the result. It keeps nothing: no mounts but the workspace's
-files and its job file (R24), no memory, no database. The [operator](operator.md) starts it and delivers the job (D42),
-and `srt` shows what it does.
+restores the session it continues, runs Claude Code headless with the job's result schema, streams what happens, uploads
+the session and the job's files to S3, and writes its outcome as its container's termination message (M8). It keeps
+nothing: no mounts but the workspace's files and its job file (R24), no memory, no database. The [operator](operator.md)
+starts it and delivers the job (D42), and `srt` shows what it does.
 
 ## Decisions
 
@@ -355,9 +355,10 @@ and `srt` shows what it does.
   so it acknowledges and requeues nothing, and a worker that ends before `started` gets a new pod from the operator
   ([operator](operator.md) D7) where the broker gave its message to the next worker (Christian, Dec 5 and 6 2026; it
   replaces D6 and D10).
-- **D43** (M7) Exit 4 means only that the broker didn't confirm `started`, and a new exit 5 that it didn't confirm the
-  final message (Christian, Dec 7 2026). Why: the operator gives a worker that exits with 4 a new pod
-  ([operator](operator.md) R11), and a job that has run must never run again; before M7, 4 meant both.
+- **D43** (M7; until M8's cleanup, [contracts](contracts.md) D20) Exit 4 means only that the broker didn't confirm
+  `started`, and a new exit 5 that it didn't confirm the final message (Christian, Dec 7 2026). Why: the operator gives
+  a worker that exits with 4 a new pod ([operator](operator.md) R11), and a job that has run must never run again;
+  before M7, 4 meant both.
 - **D44** The image holds a JDK 25, Eclipse Temurin's (R23; Christian, Dec 7 2026). Why: the factory builds the
   operator ([operator](operator.md) D16, R21), and its jobs compile it and run `./gradlew check`.
   - The JDK is Temurin's Linux x64 tarball, `OpenJDK25U-jdk_x64_linux_hotspot_<version>_<build>.tar.gz`, from the
@@ -379,6 +380,26 @@ and `srt` shows what it does.
   - No Gradle in the image: the operator's Gradle wrapper downloads its pinned distribution in each job
     ([operator](operator.md) R21).
   - Not from apt: no apt repository and no signing key.
+- **D45** (M8) The worker writes its outcome, a `JobOutcome` ([contracts](contracts.md) D18, D19), as its container's
+  termination message, after its uploads, and the structured result stays only in its `result.json` in S3 (R36;
+  Christian, Dec 8 2026). Why: the operator reads it from the pod's status, which no other job can write, and a message
+  keeps 4,096 bytes, less than a result needs (`result.json` had a median of 18 KB and a maximum of 84 KB in a
+  deployment's bucket, Dec 6 2026). A job runs as the worker's user and can write the file too; the worker's write at
+  its end replaces what the file holds, so only a worker that dies before it leaves a job's own text there. Accepted:
+  such a text, when it is an outcome ([contracts](contracts.md) D19), is the job's own outcome, made up by the job,
+  while the workers' broker account can send a result for any job whose IDs it knows ([contracts](contracts.md) R5a).
+- **D46** (M8) Two files, which the probes of the chart's worker template check ([k8s](k8s.md) R4, D41): the alive
+  file, which the worker touches from its start every `heartbeat_s` from a task of its event loop, so that a
+  worker whose loop is blocked stops touching it and the liveness probe ends it (R37); and the ready file, written
+  once the worker has read its job and subscribed to its task's status events, the job's start for the operator
+  (R38) (Christian, Dec 8 2026). Why: the probe replaces the heartbeats and the lease; the ready file keeps what
+  `started` meant, so that the `cancelled` the orchestrator repeats at a job's start reaches a worker that listens
+  ([orchestrator](orchestrator.md) R44), which a start at the container's start wouldn't: the worker's
+  configuration check comes first (R2).
+- **D47** (M8) A `finished` needs its `result.json` in S3: when that upload still fails after its three tries
+  (R20), the job is `failed` with the reason `upload` ([contracts](contracts.md) D21), its `detail` naming the
+  upload's error (Christian, Dec 8 2026; for `result.json` it replaces R20's warning). Why: the structured result
+  reaches the record only from there ([orchestrator](orchestrator.md) R46).
 
 ## Requirements
 
@@ -388,15 +409,19 @@ and `srt` shows what it does.
   `FACTORY_JOB_FILE` (R5, D42),
   `FACTORY_S3_BUCKET`, `AWS_REGION` (default `eu-central-1`), the AWS credentials as boto3's default chain finds them
   and `FACTORY_AWS_ROLE_ARN`, the role to assume with them, optional (D41), `GITHUB_TOKEN`, `GITLAB_TOKEN`, Claude Code's credential (exactly one of `CLAUDE_CODE_OAUTH_TOKEN` and
-  `ANTHROPIC_API_KEY`, an empty value counting as unset), `FACTORY_HEARTBEAT_S` (default 60),
+  `ANTHROPIC_API_KEY`, an empty value counting as unset), `FACTORY_HEARTBEAT_S` (default 60, at most 120, R2; from M8
+  also the alive file's interval, R37),
   `FACTORY_STOP_GRACE_S` (default 30), `FACTORY_WORKER_NAME` (default: the host name; on k8s the pod's name, which
   the record keeps as the job's `worker`, [k8s](k8s.md) D11), `FACTORY_GIT_NAME` (default `Claude`) and
   `FACTORY_GIT_EMAIL` (default `claude@localhost`), an empty value of these two counting as unset (D40).
 - **R2** Before it reads its job, the worker checks that every required variable is set, and exactly one of
-  `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_API_KEY` (both or neither fail the check, the message naming both and never
-  a value), and that the S3 bucket answers (a `HeadBucket`, which proves the AWS credentials however they are
-  provided), then that `claude --version` answers, that R4's git config is written and that the broker answers and has
-  `factory.results-in` and `factory.events` ([contracts](contracts.md) R3). A failure exits with 3 and reads no job.
+  `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_API_KEY` (both or neither fail the check, the message naming both and never a
+  value), and that the S3 bucket answers (a `HeadBucket`, which proves the AWS credentials however they are provided),
+  then that `claude --version` answers, that R4's git config is written and that the broker answers and has
+  `factory.results-in` (until M8's cleanup, [contracts](contracts.md) D20) and `factory.events`
+  ([contracts](contracts.md) R3). From M8 it also checks that `FACTORY_HEARTBEAT_S` is at most 120, so that the
+  alive file (R37) is touched well inside the liveness probe's 300 seconds ([k8s](k8s.md) R4). A failure exits with 3
+  and reads no job.
 - **R3** The environment Claude Code runs in holds the credential given (R1) and not the other variable, even one the
   worker's environment holds empty; the worker's own credentials are removed from it (D18).
 - **R4** Git gets credentials for github.com and gitlab.com from `GITHUB_TOKEN` and `GITLAB_TOKEN` in its environment,
@@ -416,13 +441,13 @@ and `srt` shows what it does.
 - **R5** (M7, D42) The worker reads its job from `FACTORY_JOB_FILE`, one JSON object. A file that is missing or can't
   be read fails R2's check: exit 3.
 - **R6** A job file that doesn't validate as a job spec (the contracts' `ClaudeJob`, its `version` and its kind): the
-  worker logs the validation's errors and exits with 2, before `started`.
-- **R7** The worker publishes `started`, with its `heartbeat_s`, and waits up to 30 seconds for the broker's confirm.
-  Confirmed: it goes on. Not confirmed: it exits with 4 without running the job ([contracts](contracts.md) R11,
-  D43).
-- **R8** Heartbeats run from right after the confirm, before the preparation, which can take minutes, until the final
-  message is out, from a background task ([contracts](contracts.md) R12). A lost broker connection is re-established
-  and the heartbeats resume; the run goes on meanwhile.
+  worker logs the validation's errors and exits with 2, and runs nothing.
+- **R7** (until M8's cleanup, [contracts](contracts.md) D20) The worker publishes `started`, with its `heartbeat_s`, and
+  waits up to 30 seconds for the broker's confirm. Confirmed: it goes on. Not confirmed: it exits with 4 without running
+  the job ([contracts](contracts.md) R11; D43).
+- **R8** (until M8's cleanup, [contracts](contracts.md) D20) Heartbeats run from right after the confirm, before the
+  preparation, which can take minutes, until the final message is out, from a background task ([contracts](contracts.md)
+  R12). A lost broker connection is re-established and the heartbeats resume; the run goes on meanwhile.
 
 ### Prepare
 
@@ -506,8 +531,8 @@ and `srt` shows what it does.
 - **R15** Claude Code runs in the repo's directory with `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, `DISABLE_AUTOUPDATER=1`
   and the credential given (R1, R3).
 - **R16** Each line on stdout is one JSON event. A line that isn't JSON, or is longer than 10 MB, is skipped, logged,
-  and named in the final message's warnings or detail. The worker publishes, each with the job's `attempt`
-  ([contracts](contracts.md) R16 to R18):
+  and named in the outcome's warnings or detail (R36; until M8's cleanup the final message's too). The worker publishes,
+  each with the job's `attempt` ([contracts](contracts.md) R16 to R18):
   - `thinking_delta` as `thinking`, `text_delta` as `text`;
   - the `input_json_delta` of the `StructuredOutput` tool as `result_delta`;
   - each other `tool_use` block of an assistant message as `tool_use`, once per tool use ID, with its whole input as
@@ -564,37 +589,37 @@ and `srt` shows what it does.
   `stderr.log`, `stream.jsonl`, R20) and every job event (D34), before a text is cut, and in the uploaded session (R20,
   D33).
 - **R20** Uploads, after a failure too: the job's own session (`session_id`, or for a `fork` the init event's ID),
-  meaning its transcript and its directory when they exist, and never the source session; and the artifacts
-  `prompt.md`, `context.json`, `result.json` (the `result` event), `stderr.log` and `stream.jsonl`, each redacted
-  (R19, D33): `prompt.md`, `context.json` and `result.json` as they are written. `stream.jsonl` is
-  Claude Code's stdout as the worker read it, line by line, each line redacted (R19), its newest whole lines within
-  5 MB; a line R16 skips as too long isn't in it. `stderr.log` keeps at least the last 5 MB of stderr: each time it
-  passes 6 MB it is cut back to the last 5 MB, and it is never cut at the end (`process.py`, `STDERR_KEEP`,
-  `STDERR_SLACK`). A token that a content block's deltas carry in pieces, one per line, is redacted too: its piece in
-  the first line becomes `***`, the others are emptied, before the oldest lines are cut. The transcript isn't the stream (it has no partial deltas and
-  no `result` event), so this is what a stream fixture or a debugging session needs. Each upload is tried three times.
-  One that still fails becomes a warning on `finished`, or part of `detail` on `failed`; it doesn't turn a finished job
-  into a failed one. Just before each file of the session is uploaded (the transcript, then each file under its
-  directory), the worker redacts it in place (D33): R19's secrets become `***`, through a UTF-8 round trip with
-  `surrogateescape`, and the file is written back only when it changed. A file whose read or write fails isn't
-  uploaded, and `redacting <path>: <error>` becomes a warning on `finished`, or part of `detail` on `failed`, as a
+  meaning its transcript and its directory when they exist, and never the source session; and the artifacts `prompt.md`,
+  `context.json`, `result.json` (the `result` event), `stderr.log` and `stream.jsonl`, each redacted (R19, D33):
+  `prompt.md`, `context.json` and `result.json` as they are written. `stream.jsonl` is Claude Code's stdout as the
+  worker read it, line by line, each line redacted (R19), its newest whole lines within 5 MB; a line R16 skips as too
+  long isn't in it. `stderr.log` keeps at least the last 5 MB of stderr: each time it passes 6 MB it is cut back to the
+  last 5 MB, and it is never cut at the end (`process.py`, `STDERR_KEEP`, `STDERR_SLACK`). A token that a content
+  block's deltas carry in pieces, one per line, is redacted too: its piece in the first line becomes `***`, the others
+  are emptied, before the oldest lines are cut. The transcript isn't the stream (it has no partial deltas and no
+  `result` event), so this is what a stream fixture or a debugging session needs. Each upload is tried three times. One
+  that still fails becomes a warning on `finished`, or part of `detail` on `failed`; it doesn't turn a finished job into
+  a failed one, but for `result.json`'s from M8 (D47). Just before each file of the session is uploaded (the transcript,
+  then each file under its directory), the worker redacts it in place (D33): R19's secrets become `***`, through a UTF-8
+  round trip with `surrogateescape`, and the file is written back only when it changed. A file whose read or write fails
+  isn't uploaded, and `redacting <path>: <error>` becomes a warning on `finished`, or part of `detail` on `failed`, as a
   failed upload does; the rest of the session is uploaded.
-- **R21** `finished` or `failed` is published persistently with a confirm, retried for up to 5 minutes. Still not
-  confirmed: the worker exits with 5 (D43); the orchestrator finds the job by its lease, and the uploaded session lets
-  a retry resume.
+- **R21** (until M8's cleanup, [contracts](contracts.md) D20) After R36's termination message, `finished` or `failed` is
+  published persistently with a confirm, retried for up to 5 minutes. Still not confirmed: the worker exits with 5
+  (D43); the orchestrator finds the job by its lease, and the uploaded session lets a retry resume.
 - **R22** Exit codes:
 
   | Code | Meaning |
   |---|---|
-  | 0 | `finished` sent |
-  | 1 | `failed` sent |
+  | 0 | the outcome is `finished` (R36), and until M8's cleanup `finished` was sent |
+  | 1 | the outcome is `failed` (R36), and until M8's cleanup `failed` was sent |
   | 2 | the job file didn't validate (R6); the job didn't run |
   | 3 | the configuration check failed, or the job file is missing (R2, R5); no job was read |
-  | 4 | the broker didn't confirm `started` (R7); the job didn't run |
-  | 5 | the broker didn't confirm the final message (R21); the job ran |
+  | 4 | until M8's cleanup: the broker didn't confirm `started` (R7); the job didn't run |
+  | 5 | until M8's cleanup: the broker didn't confirm the final message (R21); the job ran |
 
-  Kubernetes never retries the Job. A new pod after 3 or 4 is the operator's ([operator](operator.md) R11), and a
-  retry of a job the orchestrator's.
+  Kubernetes never retries the Job. A new pod after 3, or after 4 until M8's cleanup, is the operator's
+  ([operator](operator.md) R11), and a retry of a job the orchestrator's.
 
 ### Image and deployment
 
@@ -621,7 +646,8 @@ and `srt` shows what it does.
   environment is `.env.docker` (the Secret `factory-env-docker`, [k8s](k8s.md) R9) plus the R1 variables
   `AMQP_URL=amqp://factory-worker:factory-worker@rabbitmq/`, `FACTORY_JOB_FILE` (the operator's) and
   `AWS_REGION=eu-central-1`, and `FACTORY_GIT_NAME` and `FACTORY_GIT_EMAIL` from the chart's `git.name` and
-  `git.email`, each only when set (D40, [k8s](k8s.md) D35). It drops `NET_RAW` (D25).
+  `git.email`, each only when set (D40, [k8s](k8s.md) D35). It drops `NET_RAW` (D25). From M8 its container has the
+  template's liveness and readiness probes (D46).
 - **R25** The worker never connects to Postgres: its environment has no `DATABASE_URL`.
 
 ### The S3 bucket and the workers' identity
@@ -637,7 +663,8 @@ and `srt` shows what it does.
 
 ### M3: the cancel and the workspace file
 
-- **R30** The cancel (D20): before it publishes `started` (R7), the worker declares on its connection an exclusive,
+- **R30** The cancel (D20): before it writes its ready file (R38), and until M8's cleanup before it publishes
+  `started` (R7), the worker declares on its connection an exclusive,
   auto-delete queue of its own name (D23), binds it to `factory.events` with `task.<task id>.status` (contracts R4), and
   consumes it, taking only the orchestrator's events ([contracts](contracts.md) R4a); a reconnect declares and binds it
   again. A failure to declare or bind is logged, and the job runs
@@ -649,8 +676,9 @@ and `srt` shows what it does.
     unless a `success` with a valid `structured_output` came first, which stays `finished`;
   - after the run: nothing.
 
-  The uploads (R20) and the final message (R21) follow as after any run. A cancel published while the worker's
-  connection was down doesn't reach it, and the job runs to its end ([orchestrator](orchestrator.md) D17).
+  The uploads (R20), the outcome (R36) and, until M8's cleanup, the final message (R21) follow as after any run. A
+  cancel published while the worker's connection was down doesn't reach it, and the job runs to its end
+  ([orchestrator](orchestrator.md) D17).
 - **R31** The workspace file (D21, D35): for every job, as step 4 of R9's order, the worker writes
   `/home/factory/work/CLAUDE.md`: the image's `/opt/factory/workspace.md` (`docker/workspace.md`, what
   holds for every job of the factory, [playbooks](playbooks.md) D47: a fresh clone at its path (D7), worked in
@@ -712,6 +740,23 @@ and `srt` shows what it does.
 
 - **R26** Removed (Nov 15 2026); `srt session pull` is [clients](clients.md) R2's.
 
+### M8: the outcome and the probes
+
+- **R36** The outcome (D45): after the uploads (R20), and until M8's cleanup before R21's final message, the worker
+  writes R19's outcome to `/dev/termination-log` as a `JobOutcome` ([contracts](contracts.md) D19), replacing what
+  the file holds, with its Claude Code version (R13's) and, for a `finished`, `result_sha256`, the SHA-256 of
+  `result.json`'s bytes as uploaded. When its JSON in UTF-8 is longer than 3,072 bytes, the worker cuts `detail` in
+  its middle, keeping its start and its end and marking the cut with ` […] `, and then, if it still doesn't fit,
+  drops warnings from the last, until it fits. A write that fails is logged, and the exit code stays R22's; the
+  operator then finds no outcome ([operator](operator.md) R17). A worker that exits with 2 or 3 (R22) writes none.
+- **R37** The alive file (D46): from its start, before R2's check, until it exits, the worker touches
+  `/tmp/factory-alive` every `heartbeat_s` (R1), from a task of its event loop. A touch that fails is logged, and
+  the next one is tried at the next interval.
+- **R38** The ready file (D46): once it has read and validated its job (R5, R6), subscribed to its task's status
+  events (R30) and, until M8's cleanup, had `started` confirmed (R7), and before the preparation (R9), the worker
+  creates `/tmp/factory-ready`, an empty file. It never removes it. A subscription that failed (R30) doesn't keep
+  it from writing the file.
+
 ## Not in scope
 
 - `command` jobs and pools other than `default` (M6); KEDA ([k8s](k8s.md) D5).
@@ -764,6 +809,8 @@ Offline, in CI:
 - **A22** `tests/test_factory_worker_s3.py`, `tests/test_factory_worker_start.py`: R2 and D41, offline.
 - **A23** `tests/test_factory_worker_start.py`, `tests/test_factory_worker_job.py`,
   `tests/test_factory_worker_broker.py`: R5 to R7, R21, R22, D42 and D43, offline.
+- **A24** (M8) `tests/test_factory_worker_job.py`, `tests/test_factory_worker_outcome.py`,
+  `tests/test_factory_worker_start.py`: R20, R22, R36 to R38 and D45 to D47, offline.
 
 Integration runs with Haiku, by hand:
 
@@ -819,6 +866,13 @@ D37's check:
 - **I14** After the deploy, a job on a scratch branch of runtime whose `sub/.claude/skills/` holds a skill and whose
   `.claude/output-styles/` holds a file, where the job reads a file in `sub/` (R35, D37): neither file is in its clone,
   the skill isn't among the job's skills, and `.claude/rules/` is there.
+
+M8's check, after the deploy of its first step ([contracts](contracts.md) D20); the runs end to end are
+[operator](operator.md) I8 to I13:
+
+- **I15** A `job` probe: while it runs, `/tmp/factory-alive` is younger than `heartbeat_s` and `/tmp/factory-ready`
+  exists (`kubectl exec`); after it, its pod's terminated `message` is a `JobOutcome` whose `result_sha256` is the
+  SHA-256 of its `result.json` in S3.
 
 ## Stops
 
