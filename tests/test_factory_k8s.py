@@ -1,4 +1,4 @@
-"""The factory on k8s (docs/specs/k8s.md A1 to A7, A9 and A10): what `helm template` renders of the chart
+"""The factory on k8s (docs/specs/k8s.md A1 to A7, A9 and A10, A11's probes): what `helm template` renders of the chart
 charts/factory/ with the test values (D35), and with other values, checked directly; the Dockerfile and the workflows
 .github/workflows/ci.yml (D37) and .github/workflows/docs.yml (D38); the operator's build in operator/ and its
 definition in charts/factory/crds/ (operator R21, R22), which the orchestrator's `FactoryJob` validates against
@@ -26,6 +26,7 @@ from shibui_runtime.factory import repos
 from shibui_runtime.factory.orchestrator import main as orchestrator_main
 from shibui_runtime.factory.orchestrator.k8s import factory_job
 from shibui_runtime.factory.orchestrator.sync import SYNC_PORT
+from shibui_runtime.factory.worker import job as worker_job
 from shibui_runtime.factory.worker.command import select_mcp_servers
 from tests.factory_fakes import commit
 from tests.factory_fakes import git
@@ -553,6 +554,37 @@ def test_the_worker_job_template(rendered: list[dict[str, Any]]) -> None:
     # its only mounts are D34's, under the conf directory (test_the_workspaces_files_are_mounted_at_their_paths)
     assert all(under_conf(mount['mountPath']) for mount in container['volumeMounts'])
     assert {volume['name'] for volume in spec['volumes']} == {mount['name'] for mount in container['volumeMounts']}
+
+
+# --- A11: R4's probes, D41 ---
+
+LIVENESS = (  # R4, D41: the alive file older than 300 seconds or missing writes the marker (operator D21)
+    '[ $(( $(date +%s) - $(stat -c %Y /tmp/factory-alive 2>/dev/null || echo 0) )) -lt 300 ] '
+    '|| { printf %s \'{"reason":"Hung"}\' > /dev/termination-log; exit 1; }'
+)
+
+
+def test_the_workers_probes(rendered: list[dict[str, Any]]) -> None:
+    """k8s A11: R4's probes and D41, on the paths the worker writes (worker R36 to R38)."""
+    container = only_container(pods(rendered)[WORKER])
+    assert container['livenessProbe'] == {
+        'exec': {'command': ['sh', '-c', LIVENESS]},
+        'initialDelaySeconds': 30,
+        'periodSeconds': 30,
+        'timeoutSeconds': 10,
+        'failureThreshold': 1,
+    }
+    assert container['readinessProbe'] == {
+        'exec': {'command': ['test', '-e', '/tmp/factory-ready']},
+        'periodSeconds': 5,
+        'timeoutSeconds': 5,
+    }
+    assert 'startupProbe' not in container
+    assert (str(worker_job.ALIVE_FILE), str(worker_job.READY_FILE), str(worker_job.TERMINATION_LOG)) == (
+        '/tmp/factory-alive',
+        '/tmp/factory-ready',
+        '/dev/termination-log',
+    )
 
 
 # --- A2, A3: R3, R4, D34; A9: D35 ---
