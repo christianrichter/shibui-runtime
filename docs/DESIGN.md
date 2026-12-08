@@ -210,7 +210,8 @@ From M8 a job's start, liveness and end come back through Kubernetes and S3 ([sp
 D18):
 
 1. The worker reads its job file, subscribes to its task's status events and writes its ready file. A readiness probe
-   sees it, the operator reports the job's start, and the orchestrator marks the job running.
+   sees it and the operator reports the job's start, on which the orchestrator marks the job running from M8's
+   cleanup (until then on `started`, below).
 2. While the job runs, the worker touches its alive file about every minute. A liveness probe kills a worker whose file
    is five minutes old; with `restartPolicy: Never` its pod fails, and nothing restarts it.
 3. At its end the worker uploads its session and `result.json`, then writes its outcome as its container's termination
@@ -218,11 +219,12 @@ D18):
    3,072 bytes. The operator copies it into the `FactoryJob`'s status and reports the end, and the orchestrator reads
    `result.json` and checks it against the hash ([specs/orchestrator.md](specs/orchestrator.md) R44, R46).
 
-An end without an outcome (a crash, the liveness probe, the OOM killer, the deadline, a Job deleted) makes a job that
-may have run lost. It is retried once if its template allows a retry, resuming its session or starting fresh as the
-template declares (an `implement` job may already have pushed); otherwise it goes to the router as failed. A
-`FactoryJob` keeps a finalizer until its end is reported, so that one deleted by hand still reaches the record; its
-job fails, without a retry ([specs/operator.md](specs/operator.md) D23).
+From M8's cleanup an end without an outcome (a crash, the liveness probe, the OOM killer, the deadline, a Job deleted)
+makes a job that may have run lost; until then its final message or its lease decides, below. It is retried once if its
+template allows a retry, resuming its session or starting fresh as the template declares (an `implement` job may already
+have pushed); otherwise it goes to the router as failed. A `FactoryJob` keeps a finalizer until its end is reported, so
+that one deleted by hand still reaches the record; its job fails, without a retry
+([specs/operator.md](specs/operator.md) D23).
 
 Until M8's cleanup the worker also publishes `started`, a `heartbeat` about every minute and `finished` or `failed` to
 `results`, and the orchestrator keeps a lease of five heartbeat intervals from `started`
@@ -233,8 +235,10 @@ Until M8's cleanup the worker also publishes `started`, a `heartbeat` about ever
 Until M7 the job was a message, acknowledged once `started` was confirmed: a message held unacknowledged for a whole
 run is requeued once RabbitMQ's delivery acknowledgement timeout passes, and a second worker would run the same job.
 Since M7 nothing waits on an acknowledgement: the job waits as a `Pending` `FactoryJob`, and a worker that ends before
-its start gets a new pod. One that ends after it never does, so an attempt runs once; a lost job's retry is a new
-attempt.
+its start gets a new pod. One that ends after it never does, and a lost job's retry is a new attempt. An attempt
+runs twice only when the operator missed a start (restarted during its own delete of a pod it took for not started,
+or down for a whole run whose container record the runtime then lost; [specs/operator.md](specs/operator.md) R5,
+R12): until M8's cleanup two `started` flag it, and from the cleanup nothing does.
 
 ### Checking the state
 
@@ -347,7 +351,7 @@ Markdown in this repo (`playbooks/<name>/`), versioned and built into the factor
 - `playbook.md`: the phases, the templates each phase uses, when to stop and when to ask, in prose for the router. Its
   front matter holds what the guards enforce: the templates the playbook allows and the limits per template.
 - Per template: the prompt, the result schema, and front matter with its session mode (new, resume or fork), tools,
-  model and retry (none, fresh or resume, for a job whose lease ran out). A template is rendered with the task (spec,
+  model and retry (none, fresh or resume, for a lost job). A template is rendered with the task (spec,
   phase, messages) and its earlier jobs' results, so it derives what it needs from them: the `review` template writes
   "Not findings" from the earlier `fix` results.
 

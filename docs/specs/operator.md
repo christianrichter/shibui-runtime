@@ -150,7 +150,9 @@ the facts D5, D11, D15, D16, D21 to D23 and R5's `message` and start rest on.
   next repository (checked Dec 7 2026), accepted.
 - **D21** (M8) The operator reads the worker container's terminated `message` as a `JobOutcome`
   ([contracts](contracts.md) D19), and puts one that validates into the status and the report; anything else, the
-  end of a log or a cut message, is no outcome, and stays the `message`. The liveness probe's marker,
+  end of a log or a cut message, is no outcome, and stays the `message`. It validates with the classes generated
+  from `JobOutcome`'s schema (R22), so a value it doesn't know, a new `FailureReason`, makes it no outcome: a new
+  value reaches the operator before a worker sends it ([contracts](contracts.md) D19). The liveness probe's marker,
   `{"reason":"Hung"}` ([k8s](k8s.md) R4), gives the reason `Hung` (Christian, Dec 8 2026). Why: the orchestrator
   takes a job's end from the outcome ([orchestrator](orchestrator.md) R44), and without the marker a probe's kill
   shows in the status only as an exit code and `Error` (as found).
@@ -291,7 +293,9 @@ the facts D5, D11, D15, D16, D21 to D23 and R5's `message` and start rest on.
 - **R15b** (M8, D23) A `FactoryJob` being deleted (its `deletionTimestamp` set) before it ended is never started
   (R6): the operator deletes its current Job, when there is one, in the foreground, and once the Job is gone the
   `FactoryJob` is `Failed`, `reason` `Deleted`, `message` "the FactoryJob was deleted before its end", no new pod.
-  An end its Job shows before it is gone is taken as R13 to R15 say, and a pre-start end (R11, R12) as `Deleted`.
+  While it is being deleted, only an end that carries the worker's outcome (D21) is taken as R13 to R15 say; any
+  other end, a pre-start end included, is `Deleted`: the delete itself stops the worker with SIGTERM, and it ends
+  with exit 143 and no outcome.
   A `FactoryJob` deleted after it ended keeps its end. Either way its end is reported (R17), then its finalizer
   removed (R17b).
 - **R16** Every change of phase, every new pod and every end has an event on the `FactoryJob`. A Job or pod that the
@@ -313,9 +317,10 @@ the facts D5, D11, D15, D16, D21 to D23 and R5's `message` and start rest on.
   outcome. A 200 whose answer says `recorded` sets the condition `StartReported` true; anything else is tried
   again as R17 says. It is sent once per `FactoryJob`, and not once the `FactoryJob` has ended: its end report
   (R17), which names the pod and its start too, takes its place.
-- **R17b** (M8, D23) The finalizer `shibui-runtime.crichter.io/report`: the operator adds it to a `FactoryJob`
-  before its ConfigMap (R8), and to one found without it that isn't `Reported` (made before M8's operator), and
-  removes it once the `FactoryJob` is `Reported` (R17).
+- **R17b** (M8, D23) The finalizer `shibui-runtime.crichter.io/report`: from M8's cleanup the orchestrator creates
+  each `FactoryJob` with it ([orchestrator](orchestrator.md) R20); the operator adds it to one without it that isn't
+  `Reported` (made before), before its ConfigMap (R8) when it has none yet, and removes it once the `FactoryJob` is
+  `Reported` (R17).
 
 ### Cleanup
 
@@ -360,6 +365,8 @@ the facts D5, D11, D15, D16, D21 to D23 and R5's `message` and start rest on.
 
 - M9's `PlaybookRun` and `RunMessage`; `Playbook`, `ClaudeAgent` and `Workspace`.
 - A finalizer on a worker's pod (D23): the message a worker writes at its deadline is lost.
+- Until M8's cleanup, a `FactoryJob` deleted before the operator first reconciled it, so without the finalizer: no
+  report, its job stays `queued`, and its task is cancelled by hand ([orchestrator](orchestrator.md) R20).
 - A `FactoryJob` whose spec is changed after its creation: nothing refuses it, and the operator reads the spec as it
   finds it.
 - Two releases at different commits on one cluster: they share the definition ([k8s](k8s.md) D1), and D15's
@@ -414,14 +421,15 @@ Integration runs on a deployment, by hand:
   ([orchestrator](orchestrator.md) R16, R19); the variable removed afterwards.
 - **I7** A `FactoryJob` made by hand whose `job` doesn't validate: `Failed`, `InvalidJobFile`, no new pod.
 
-M8's, after the deploy of its third step ([contracts](contracts.md) D20), I13 after its cleanup:
+M8's, after its cleanup ([contracts](contracts.md) D20), when a job's start and end come from the reports alone;
+I11 can run after its third step:
 
 - **I8** A `job` task: its `FactoryJob` gets `StartReported`, then `Reported`, with `status.outcome` the worker's
   `JobOutcome`; the job's result in the record is its `result.json`'s `structured_output`, and the orchestrator logs
   no WARNING for its end.
-- **I9** A hung worker: in a job whose run waits (as M7's 170-second probe), the worker's Python stopped with `kill
-  -STOP` through `kubectl exec`: within about 7 minutes the container is killed, the `FactoryJob` `Failed` with
-  `Hung`, and the job `lost`, then retried or decided as its template's `retry` says.
+- **I9** A hung worker: in a `job` task whose run waits about 3 minutes in a foreground command, the worker's Python
+  stopped with `kill -STOP` through `kubectl exec` during that wait: within about 7 minutes the container is killed, the
+  `FactoryJob` `Failed` with `Hung`, and the job `lost`, then retried or decided as its template's `retry` says.
 - **I10** The deadline, as I6: the `FactoryJob` fails `DeadlineExceeded`, and the job is `lost` once that is
   reported, without waiting for a lease.
 - **I11** A `FactoryJob` deleted by hand while its worker runs: its Job is deleted, it ends `Failed` with `Deleted`,

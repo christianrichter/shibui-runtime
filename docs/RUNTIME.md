@@ -148,12 +148,14 @@ that role with them ([specs/worker.md](specs/worker.md) D41). So a deployment re
   ```
 
 - **EKS:** the role holds the policy above and reaches the pods of `api` and the workers through the chart's
-  ServiceAccount: `serviceAccount.enabled: true` in the deployment's values, its name `serviceAccount.name` (default
-  `factory`), in the release's namespace (k8s D35). `.env.docker` holds no AWS key and no `FACTORY_AWS_ROLE_ARN`.
-  Either:
+  ServiceAccount, and from M8 the orchestrator's through its own, `factory-orchestrator`, which carries the same
+  `serviceAccount.annotations` (k8s D35): `serviceAccount.enabled: true` in the deployment's values, its name
+  `serviceAccount.name` (default `factory`), in the release's namespace (k8s D35). `.env.docker` holds no AWS key and no
+  `FACTORY_AWS_ROLE_ARN`. Either:
   - IRSA: the role's ARN in `serviceAccount.annotations` as `eks.amazonaws.com/role-arn`, and the role's trust policy
     naming the cluster's OIDC provider (`OIDC_PROVIDER`, the cluster's issuer without `https://`, registered in IAM)
-    and the ServiceAccount, `NAMESPACE` and `NAME`:
+    and the ServiceAccount, `NAMESPACE` and `NAME` (from M8 both ServiceAccounts: the `sub` condition a list of
+    `system:serviceaccount:NAMESPACE:NAME` and `system:serviceaccount:NAMESPACE:factory-orchestrator`):
 
     ```json
     {
@@ -172,7 +174,8 @@ that role with them ([specs/worker.md](specs/worker.md) D41). So a deployment re
 
   - or EKS Pod Identity: no annotation, the cluster's EKS Pod Identity Agent, an association of the role with the
     release's namespace and the ServiceAccount's name (`aws eks create-pod-identity-association --cluster-name CLUSTER
-    --role-arn ROLE_ARN --namespace NAMESPACE --service-account NAME`), and the role's trust policy:
+    --role-arn ROLE_ARN --namespace NAMESPACE --service-account NAME`, and from M8 a second one with
+    `--service-account factory-orchestrator`), and the role's trust policy:
 
     ```json
     {

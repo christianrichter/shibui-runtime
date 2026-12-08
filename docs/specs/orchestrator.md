@@ -20,12 +20,12 @@
 The orchestrator consumes `factory.commands` and, until M8's cleanup, `factory.results`, owns every state change in
 Postgres, creates a `FactoryJob` for each job, which the [operator](operator.md) runs, takes each job's start and end
 from the operator's reports and its result from S3 (M8), and publishes the status events (DESIGN.md "Orchestrator"). It
-keeps the results, and marks a job lost whose pod ended without an outcome; until M8's cleanup it keeps the leases too,
-and marks a job whose lease ran out lost. After every result of a task's newest job, every lost job that isn't retried,
-and every reply and approval, the router, a Haiku call, picks the next step from a closed set of actions, and code
-checks the pick against the guards before it carries it out (DESIGN.md principle 3). A new task starts its playbook's
-first template, a lost job is retried as its template allows, and a cancel stops a running job. The playbooks themselves
-are [playbooks.md](playbooks.md)'s.
+keeps the results and, from M8's cleanup, marks a job lost whose pod ended without an outcome; until then it keeps the
+leases, and marks a job whose lease ran out lost. After every result of a task's newest job, every lost job that isn't
+retried, and every reply and approval, the router, a Haiku call, picks the next step from a closed set of actions, and
+code checks the pick against the guards before it carries it out (DESIGN.md principle 3). A new task starts its
+playbook's first template, a lost job is retried as its template allows, and a cancel stops a running job. The playbooks
+themselves are [playbooks.md](playbooks.md)'s.
 
 ## Decisions
 
@@ -52,7 +52,7 @@ are [playbooks.md](playbooks.md)'s.
   lease: it took no heartbeats while it was down, and its first sweep would otherwise mark those jobs lost (proposed
   with this spec; Christian, Nov 2 2026). The same holds for an outage of its broker or its database while it runs: no
   sweep while either is unreachable, and every running job gets a fresh lease once both are back (after the spec check;
-  Christian, Nov 2 2026). M7: so does every `queued` job with a lease (given before M8).
+  Christian, Nov 2 2026). M7: so does every `queued` job with a lease (R44).
 - **D9** A database failure requeues the message after 5 seconds; any other error with a valid message dead-letters it,
   so that one message can't block its queue (proposed with this spec; Christian, Nov 2 2026). A database failure means
   the database is unreachable, going away or out of resources: a lost connection, a timeout, SQLSTATE class 08
@@ -78,7 +78,8 @@ M3's decisions:
   (Christian, Nov 3 2026; R38 for a message's too, Nov 16 2026). With two calls of 60 seconds
   (R32, D22) a heartbeat waits about two minutes at most, inside the 5-minute lease. Several decisions in a row could
   still keep heartbeats out past a lease, so every decision, which holds the lock, extends every running job's lease
-  by the time it held it (R30) (from the spec check, Nov 3 2026); from M7 every `queued` job's with a lease too (R44).
+  by the time it held it (R30) (from the spec check, Nov 3 2026); from M7 every `queued` job's with a lease too (R44);
+  both until M8's cleanup ([contracts](contracts.md) D20), with the lease.
 - **D14** The router sees each earlier job's template, state and failure reason, and of its result only the fields its
   template's front matter marks for the router (`router_fields`); the newest job's result whole; the messages; the
   earlier decisions' actions and reasons; within a size cap. What a result contains stays in the playbook (Christian,
@@ -142,11 +143,11 @@ M3's decisions:
   it is cut, carries `cut` too (D31).
 - **D28** Removed (Nov 18 2026) with the workspace pin (D20); git's credential helpers are [worker](worker.md) D32's.
 - **D29** The decisions due at start are taken once the consumers run (R1, R38), so a message waiting meanwhile goes in
-  between, as in a sweep, and none while the sweep is off (R38), since its leases aren't fresh yet (taken while
-  implementing, Nov 3 2026). A task's first job renders from its prompt alone (R7): the cancels the API stored before
-  `task_created` was taken ([api](api.md) R11) are the task's only other messages then, and they aren't the task's
-  text (taken while implementing, Nov 3 2026, for the replies to a failed workspace pin, which went with the pin; kept
-  for the cancels while implementing, Nov 18 2026).
+  between, as in a sweep, and, until M8's cleanup, none while the sweep is off (R38), since its leases aren't fresh yet
+  (taken while implementing, Nov 3 2026). A task's first job renders from its prompt alone (R7): the cancels the API
+  stored before `task_created` was taken ([api](api.md) R11) are the task's only other messages then, and they aren't
+  the task's text (taken while implementing, Nov 3 2026, for the replies to a failed workspace pin, which went with the
+  pin; kept for the cancels while implementing, Nov 18 2026).
 - **D30** A job's cost is its own cost, which the worker reads from Claude Code's stream ([worker](worker.md) R19,
   [contracts](contracts.md) D14): the `costUSD` of each model in each `result` event's `model_usage_since_last_result`,
   summed over every `result` event of the run, since a run can have more than one (a background command that ends after
@@ -208,13 +209,25 @@ M7's decisions:
   sweep (R20, R21). A create the cluster answers with "already exists" counts as created, so a crash between the create
   and its record runs no job twice, as D7's publish could (Christian, Dec 6 2026: the operator never touches RabbitMQ,
   [operator](operator.md) D3; it replaces Nov 11 2026's "the orchestrator needs no Kubernetes token").
-- **D36** The small sync call: the operator reports each `FactoryJob`'s end over HTTP, and the orchestrator answers
-  whether it has recorded it (R43, R44). The orchestrator serves it with FastAPI, behind a bearer token no worker gets
-  ([k8s](k8s.md) R9, R10), its shapes the contracts' ([contracts](contracts.md) R19) (Christian, Dec 6 2026). A call is
-  a unit under the orchestrator's lock (D1), so it can wait for a decision, about two minutes at most (D13), which the
-  operator's timeout allows for ([operator](operator.md) D14) (Christian, Dec 7 2026).
-- **D37** Replaced by D42 (M8, Dec 8 2026): until then a `FactoryJob`'s end changed a job only before `started`, and
-  gave a `queued` job a lease.
+- **D36** The small sync call: the operator reports each `FactoryJob`'s end, and from M8 its start (R44), over HTTP, and
+  the orchestrator answers whether it has recorded it (R43, R44). The orchestrator serves it with FastAPI, behind a
+  bearer token no worker gets ([k8s](k8s.md) R9, R10), its shapes the contracts' ([contracts](contracts.md) R19)
+  (Christian, Dec 6 2026). A call is a unit under the orchestrator's lock (D1), so it can wait for a decision, about two
+  minutes at most (D13), which the operator's timeout allows for ([operator](operator.md) D14) (Christian, Dec 7 2026).
+- **D37** (until M8's cleanup, [contracts](contracts.md) D20; from it D42) What a `FactoryJob`'s end without the
+  worker's outcome changes (Christian, Dec 6 and 7 2026):
+  - after the worker's `started`, nothing: its final message and its lease decide, as before (D5);
+  - a `FactoryJob` the operator failed because its job file doesn't validate, or after 10 new pods
+    ([operator](operator.md) R13, R14), fails its job at once, with `invalid_spec` or `setup`: a lease starts with
+    `started`, so none would run out;
+  - any other end of a job still `queued` gives the job a lease, as `started` does. Its pod may have published
+    `started` before it ended, still on its way in `factory.results`, so the job isn't failed at once; if no `started`
+    comes before the lease runs out, the sweep marks the job lost (R19). Without it, a pod that ended before `started`
+    in a way the operator gives no new pod for (a crash, an eviction, a lost node) would leave its job `queued` for
+    good; before M7 the broker gave its unacknowledged message to the next worker.
+
+  Accepted: when such a job's template retries with `resume` (R29), attempt 2 resumes a session attempt 1 may never
+  have written, fails with `session_restore` (R8a) and goes to the router.
 - **D38** The orchestrator makes the workers' broker account at its start (R45), with the admin account it holds,
   beside the topology it declares (contracts R3) (Christian, Dec 6 2026; it replaces the starter's D7, before M7, since
   the starter goes). Accepted (Christian, Dec 7 2026): a broker whose volume is replaced while the orchestrator runs has
@@ -233,19 +246,24 @@ M7's decisions:
   server that didn't answer held it for 30 s per job not yet created in every sweep (360 s with 12 such jobs, measured
   in PR #9's review), while heartbeats, results, replies and the sync call (R43) waited; the API's outbox ends a task's
   commands for its round the same way ([api](api.md) R13).
-- **D42** (M8) The operator's reports are a job's start and end (Christian, Dec 8 2026; it replaces D37). An end
-  with the worker's outcome ends the job as the outcome says, its structured result read from S3 and checked
-  against the outcome's hash (R46). An end without one makes a job that may have run lost, retried or decided as a
-  job lost by its lease is (D18); but a `FactoryJob` deleted before its end fails its job with `deleted`, without a
+- **D42** (M8) The operator's reports are a job's start and end (Christian, Dec 8 2026). An end with the worker's
+  outcome ends the job as the outcome says, its structured result read from S3 and checked against the outcome's hash
+  (R46). An end without one: until M8's cleanup ([contracts](contracts.md) D20), D37's rules hold, since the
+  worker's final message may still wait in `factory.results`, and a report that took the lock before it would make a
+  finished job lost; from the cleanup, which replaces D37, a job that may have run is lost, and retried or decided as a
+  job lost by its lease was (D18). A `FactoryJob` deleted before its end fails its job with `deleted`, without a
   retry, and the pre-start ends fail it as in M7 (`invalid_spec`, `setup`). The start report makes a `queued` job
-  `running` from M8's cleanup ([contracts](contracts.md) D20); until then `started` does, and the start report
-  changes nothing. A report that finds its job ended changes nothing and is logged at INFO (R44). Why: a job's end
-  has one source, a job at its deadline or ended by its liveness probe is lost at once instead of after its lease
-  (5 minutes on a deployment, [operator](operator.md) I6, Dec 8 2026), and a normal end logs no WARNING.
-- **D43** (M8) The orchestrator reads S3, a job's `result.json` only (R46), with the bucket and the credentials the
-  API gets, the workers' identity ([k8s](k8s.md) R10; [api](api.md) D21), and none of its own (Christian, Dec 8
-  2026). Why: each deployment has one identity for its bucket ([worker](worker.md) R28), which the API uses too;
-  a read-only identity for the orchestrator can come later.
+  `running` from the cleanup; until then `started` does, and the start report changes nothing. A report that finds
+  its job ended changes nothing and is logged at INFO (R44). Accepted, as D37 accepted it: a job lost before it wrote
+  its session, whose template retries with `resume` (R29), fails attempt 2 with `session_restore` (R8a), and the
+  router decides. Why: a job's end has one source; from the cleanup a job at its deadline or ended by its liveness
+  probe is lost at once instead of after its lease (5 × `heartbeat_s`, D5: 5 minutes by default), and a normal end
+  logs no WARNING.
+- **D43** (M8) The orchestrator reads S3, a job's `result.json` only (R46), with the bucket and the credentials the API
+  gets, the workers' identity ([k8s](k8s.md) R10; [api](api.md) D21): its keys from `factory-env-docker`, or on EKS the
+  role through its own ServiceAccount, which carries the same annotations ([k8s](k8s.md) D35, R2), and `AWS_REGION` from
+  the chart's `awsRegion`; none of its own (Christian, Dec 8 2026). Why: each deployment has one identity for its bucket
+  ([worker](worker.md) R28), which the API uses too; a read-only identity for the orchestrator can come later.
 
 ## Requirements
 
@@ -256,7 +274,7 @@ M7's decisions:
   ([store](store.md) R4); it declares `factory.commands`, `factory.results` with `factory.results-in` bound to it (until
   M8's cleanup), `factory.events` and the dead letters (contracts R3); it makes the workers' broker account (R45); until
   M8's cleanup ([contracts](contracts.md) D20) it gives every `running` job a fresh lease, now plus 5 × its
-  `heartbeat_s` (D8), and every `queued` job with a lease (given before M8) one of 300 seconds; it creates the
+  `heartbeat_s` (D8), and every `queued` job with a lease one of 300 seconds (R44); it creates the
   `FactoryJob`s not yet created (R21); then it consumes `factory.commands` and, until M8's cleanup, `factory.results`,
   each with a prefetch of 1, and serves the sync call (R43). Also `FACTORY_PLAYBOOKS_DIR` (the built-in playbooks,
   loaded and checked with the workspace's before anything else, [playbooks](playbooks.md) R1, R5), `FACTORY_ENV_FILE`
@@ -319,7 +337,8 @@ M7's decisions:
   when it names a job (R34's `approve_job`, R35's), so the task's newest `question` message is the one it waits on.
 - **R10** (M3) `cancel` (D17): a task not yet cancelled becomes `cancelled` and ends, its decision due cleared, with a
   `TaskStatus` (`cancelled`), the event the worker of a queued or running job of the task listens for
-  ([worker](worker.md) R30). The jobs' rows stay as they are until their final messages arrive (R15, R16). A cancelled
+  ([worker](worker.md) R30). The jobs' rows stay as they are until their ends arrive: the operator's report (R44) or,
+  until M8's cleanup, a final message (R15, R16). A cancelled
   task: `refused`.
 - **R10a** A command's check reads the task as it is when the command arrives, not as the API saw it.
 
@@ -361,27 +380,28 @@ M7's decisions:
   keys, and its end; `JobStatus` (`failed`). Then as R15, a decision due on the same conditions. A failure with the
   reason `cancelled` ([contracts](contracts.md) D7) is recorded like any other; its task is cancelled, so nothing
   follows.
-- **R17** `finished` or `failed` of a job that is `finished` or `failed` already: `after_end`, no change; so is a second
-  run's final message (R13), and its cost goes unrecorded.
-- **R18** A job's cost is its own (D30). A `finished` or `failed` that carries `own_cost_usd` ([contracts](contracts.md)
-  D14) sets the job's cost to it and adds it to the task's; its `cost_usd` (Claude Code's `total_cost_usd`, for a resume
-  or a fork the session's running total, [worker](worker.md) R19) sets the job's `session_cost_usd`. A final message
-  without `own_cost_usd`, an older worker's during a deploy, leaves the job's cost unset and the task's unchanged, with
-  no fallback. A task's cost is the sum of its jobs' own costs, each added with the final message that carries it, and
-  of its router calls' costs (R32), each added when its call ends. It is the total across the task's stints (R41, D32):
-  a new stint changes nothing of it.
+- **R17** (until M8's cleanup, [contracts](contracts.md) D20; a report's: R44) `finished` or `failed` of a job that is
+  `finished` or `failed` already: `after_end`, no change; so is a second run's final message (R13), and its cost goes
+  unrecorded.
+- **R18** A job's cost is its own (D30). A `finished` or `failed`, a final message or an outcome (R44), that carries
+  `own_cost_usd` ([contracts](contracts.md) D14) sets the job's cost to it and adds it to the task's; its `cost_usd`
+  (Claude Code's `total_cost_usd`, for a resume or a fork the session's running total, [worker](worker.md) R19) sets the
+  job's `session_cost_usd`. A final message without `own_cost_usd`, an older worker's during a deploy, leaves the job's
+  cost unset and the task's unchanged, with no fallback. A task's cost is the sum of its jobs' own costs, each added
+  with the final message or the outcome that carries it, and of its router calls' costs (R32), each added when its call
+  ends. It is the total across the task's stints (R41, D32): a new stint changes nothing of it.
 
 ### The sweep
 
 - **R19** (M3) Every `FACTORY_SWEEP_S` seconds, as one unit (R2): until M8's cleanup ([contracts](contracts.md) D20),
-  each `running` job, and from M7 each `queued` job with a lease (given before M8), whose `lease_until` has passed
+  each `running` job, and from M7 each `queued` job with a lease (R44), whose `lease_until` has passed
   becomes `lost` and ends, with a `JobStatus` (`lost`); then, unless its task is `cancelled` or `waiting`: attempt 1 of
   a template whose `retry` is `fresh` or `resume` is retried (R29), and any other lost job is the trigger of a decision
   (R30), marked due in the same unit. Then the `FactoryJob`s not yet created are created (R21), then the decisions due
   (R38).
 - **R19a** (until M8's cleanup, [contracts](contracts.md) D20) When the broker connection is lost, or a unit hits a
   database failure (D9), the sweep stops, and it stays off until a unit that gave every `running` job, and every
-  `queued` job with a lease (given before M8), a fresh lease, as at start, has committed. That unit is the
+  `queued` job with a lease (R44), a fresh lease, as at start, has committed. That unit is the
   orchestrator's own, tried every `FACTORY_SWEEP_S` seconds while the broker is up; or a message's unit, which then
   gives the fresh lease first (D8). So the sweep comes back without waiting for a message, and never without a fresh
   lease.
@@ -399,7 +419,10 @@ M7's decisions:
   that definition is older than the orchestrator's `FactoryJob`) fails the job as R21a does, with the API server's
   message as its `failure_detail`, and the question names the job as R21a's does and goes on "couldn't be started: the
   cluster refused its `FactoryJob`: `<the message>`.". Any other failure, no answer within 30 seconds, a 403 or a 404
-  included, is logged as an error and leaves the job not created for the next sweep (D7).
+  included, is logged as an error and leaves the job not created for the next sweep (D7). From M8's cleanup
+  ([contracts](contracts.md) D20) the `FactoryJob` is created with the finalizer `shibui-runtime.crichter.io/report`
+  in its `metadata.finalizers` ([operator](operator.md) R17b), so that one deleted before the operator first saw it
+  still reports its end.
 - **R21** At start and in each sweep the `queued` jobs whose `FactoryJob` isn't created yet are created, oldest first.
   The round ends at the first job whose create fails other than by a refusal (R20), and the jobs after it wait for the
   next sweep, which tries that job first (D41).
@@ -463,10 +486,10 @@ M7's decisions:
   `resume` becomes attempt 2 of the same job, in the unit that lost it: its spec is attempt 1's with `attempt` 2,
   `created_at` now, and the session `new` with a new ID (`fresh`), or `resume` of the session attempt 1 wrote to
   (`resume`: the session the job writes to: its row's `session_id`, the copy's for a fork); its row takes attempt 2,
-  `queued`, the new spec and session, and loses attempt 1's publication, start, end, lease, heartbeat, worker and second
-  worker; `JobStatus` (`queued`, attempt 2); its `FactoryJob`, `<job id>-a2`, is created after the commit (R20); the
-  task stays as it was. A message of attempt 1 that arrives afterwards is `stale_attempt` (R11). Attempt 2 lost, or a
-  template whose `retry` is `none`: the loss is the trigger of a decision (R19, R44).
+  `queued`, the new spec and session, and loses attempt 1's publication, start, end, lease and heartbeat (until M8's
+  cleanup), worker and second worker; `JobStatus` (`queued`, attempt 2); its `FactoryJob`, `<job id>-a2`, is created
+  after the commit (R20); the task stays as it was. A message of attempt 1 that arrives afterwards is `stale_attempt`
+  (R11). Attempt 2 lost, or a template whose `retry` is `none`: the loss is the trigger of a decision (R19, R44).
 
 ### M3: a decision, step by step
 
@@ -576,11 +599,11 @@ M7's decisions:
 - **R38** At start, after the `FactoryJob`s not yet created (R1), in each sweep, after its unit (R19), and after each
   message's unit, its jobs, its events and its acknowledgement (R2, R30; not after a message that is dead-lettered or
   requeued): every task with a decision due, oldest first, gets its decision (R30), each under the lock on its own, so a
-  message waiting meanwhile goes in between, and none while the sweep is off (R19a, D29). Each is taken only if, when
-  its turn comes, the task is still `running` with its decision due and no job queued or running (a message in between
-  may have changed it: R10 and R13 clear a decision due). After a message, that costs one read of the tasks due
-  (Christian, Nov 16 2026: one way to take a decision instead of two). A decision cut short by a crash or a stop (its
-  decision due still set) is taken again from its first call; a first call it had recorded stays recorded.
+  message waiting meanwhile goes in between, and, until M8's cleanup, none while the sweep is off (R19a, D29). Each is
+  taken only if, when its turn comes, the task is still `running` with its decision due and no job queued or running (a
+  message in between may have changed it: R10 and R13 clear a decision due). After a message, that costs one read of the
+  tasks due (Christian, Nov 16 2026: one way to take a decision instead of two). A decision cut short by a crash or a
+  stop (its decision due still set) is taken again from its first call; a first call it had recorded stays recorded.
 
 ### M3: the credential
 
@@ -621,11 +644,13 @@ M7's decisions:
 - **R43** The sync call (D36): `POST /jobs/{name}/observed` on port 8020, served by FastAPI in the orchestrator's
   process. A request whose `Authorization` header isn't `Bearer <FACTORY_OPERATOR_TOKEN>`, compared in constant time, is
   answered 401 and changes nothing; a body that doesn't validate as the contracts' `JobObserved`
-  ([contracts](contracts.md) R19), 422. A valid one is a unit (R2) under the lock: R44's transaction, then its events,
-  then the answer, 200 with the contracts' `JobObservedAnswer`, `recorded` true. A database failure (D9), and from M8 a
-  read of S3 that fails other than by a missing object (R46), is answered 503, and the operator asks again
-  ([operator](operator.md) R17, R17a). The server has no other route, and no log line holds the token.
-- **R44** What a report changes (D42), by the `FactoryJob`'s name, `<job id>-a<attempt>`:
+  ([contracts](contracts.md) R19), 422. A valid one is a unit (R2) under the lock, after R46's read for a `finished`
+  outcome: R44's transaction, then its events, then the answer, 200 with the contracts' `JobObservedAnswer`, `recorded`
+  true. A database failure (D9), and from M8 a read of S3 that fails other than by a missing object (R46), is answered
+  503, and the operator asks again ([operator](operator.md) R17, R17a). The server has no other route, and no log line
+  holds the token.
+- **R44** What a report changes (D42), by the `FactoryJob`'s name, `<job id>-a<attempt>`; every report that changes
+  its job also records the report's `pod` and `started_at` as the job's worker and start when the job has none:
   - a name that doesn't parse, a job without a row, or an attempt that isn't the job's current one: no change,
     logged, and `recorded`, so the operator stops asking;
   - a job that is `finished` or `failed`, or one that is `lost` and the report brings no outcome for: no change,
@@ -638,7 +663,7 @@ M7's decisions:
     other job: no change;
   - an end with an `outcome` ([contracts](contracts.md) D19), of a job that hasn't ended or is `lost`: R46's check,
     then R15 for a `finished` outcome and R16 for a `failed` one, with the outcome's fields and its Claude Code
-    version, and the report's `pod` as the worker when the job has none; a `queued` job ends as a `running` one does;
+    version; a `queued` job ends as a `running` one does;
   - the `reason` `InvalidJobFile` ([operator](operator.md) R14; the reasons are the contracts' closed set,
     [contracts](contracts.md) R19): the job becomes `failed`, with its end, the `failure_reason` `invalid_spec` and
     as `failure_detail` the report's `message`, and a `JobStatus` (`failed`); then a decision due on R16's
@@ -647,7 +672,11 @@ M7's decisions:
   - the `reason` `Deleted` ([operator](operator.md) R15b): the same, with the `failure_reason` `deleted`
     ([contracts](contracts.md) D21), and no retry;
   - any other end without an outcome (the worker crashed, or was ended by its liveness probe, the OOM killer or its
-    deadline, or its Job went), of a `queued` or `running` job: the job becomes `lost` and ends, with
+    deadline, or its Job went): until M8's cleanup, D37's rules: a `queued` job without a lease gets `lease_until`
+    now plus 300 seconds, 5 × the default `heartbeat_s` ([worker](worker.md) R1), which R1 and R19a renew and R30
+    extends as they do a running job's, R19 marks the job lost when it runs out, and a `started` that comes first
+    makes it `running` with R12's lease; a `running` job, or a `queued` one with a lease: no change, its final
+    message or its lease decides. From the cleanup, the job, `queued` or `running`, becomes `lost` and ends, with
     `<reason>, exit <code>: <message>` from the report as its `failure_detail` (without the exit code when there is
     none), and a `JobStatus` (`lost`); then, unless its task is `cancelled` or `waiting`, attempt 1 of a template
     whose `retry` is `fresh` or `resume` is retried (R29), and any other lost job is the trigger of a decision
@@ -665,14 +694,16 @@ M7's decisions:
 ### M8: the outcome's result
 
 - **R46** (D42, D43) For a report's `finished` outcome (R44), the orchestrator reads the job's `result.json` from S3,
-  under `artifact_key(<task id>, <job id>, 'result.json')` ([contracts](contracts.md) R5), not a key the outcome
-  names, and compares its SHA-256 with the outcome's `result_sha256`; the job's result is its `structured_output`.
-  An object that is missing, a hash that differs, an outcome without `result_sha256`, or a `structured_output` that
-  isn't a JSON object: the job is `failed` instead, with the `failure_reason` `result_mismatch`
-  ([contracts](contracts.md) D21), a `failure_detail` naming which, and the outcome's session ID and costs; R16
-  follows. No second read: S3 returns an object to every read after its write has succeeded (AWS's strong
-  read-after-write consistency, since Dec 2020). A read that fails otherwise (no answer, a 5xx, a refused access)
-  changes nothing, and the call is answered 503 (R43). A `failed` outcome reads nothing.
+  before the report's unit and outside the lock (R43), with connect and read timeouts of 10 seconds and one attempt, so
+  that S3 can't hold the lock as D41 keeps the Kubernetes API from holding it; under
+  `artifact_key(<task id>, <job id>, 'result.json')` ([contracts](contracts.md) R5), not a key the outcome names, and
+  compares its SHA-256 with the outcome's `result_sha256`; the job's result is its `structured_output`. An object that
+  is missing, a hash that differs, an outcome without `result_sha256`, or a `structured_output` that isn't a JSON
+  object: the job is `failed` instead, with the `failure_reason` `result_mismatch` ([contracts](contracts.md) D21), a
+  `failure_detail` naming which, and the outcome's session ID and costs; R16 follows. No second read: S3 returns an
+  object to every read after its write has succeeded (AWS's strong read-after-write consistency, since Dec 2020). A read
+  that fails otherwise (no answer within the timeouts, a 5xx, a refused access) changes nothing, and the call is
+  answered 503 (R43). A `failed` outcome reads nothing.
 
 ## Not in scope
 
@@ -765,8 +796,8 @@ Integration runs with Haiku, with `srt` ([clients](clients.md)):
   job gets a fresh lease without any message arriving, is `lost` 5 minutes later, and its task `failed`.
 
 I1's lease, I4's and I15's five heartbeats, I5, I6's `started` and heartbeat, and I10 hold until M8's cleanup
-([contracts](contracts.md) D20); from M8 a killed worker's job is lost at the operator's report
-([operator](operator.md) I9 to I11), and M8's runs are [operator](operator.md) I8 to I13.
+([contracts](contracts.md) D20); from it a killed worker's job is lost at the operator's report
+([operator](operator.md) I9, I10), and M8's runs are [operator](operator.md) I8 to I13.
 
 M3's, on the image, with the test playbooks on Haiku ([playbooks](playbooks.md) R13, R14):
 

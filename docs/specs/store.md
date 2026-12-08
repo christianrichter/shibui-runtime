@@ -297,13 +297,15 @@ M2's first migration creates them. Each holds at least:
   message it writes: a new task's prompt, a reply, an approval and a cancel, which the Linear adapter retries
   ([linear](linear.md) R8, R10). No other task runs while the task that brings this change runs, and none during its
   deploy: Christian merges after that task has ended.
-- **R33** (M8's cleanup, [contracts](contracts.md) D20) `0012_no_lease.sql` drops the index `jobs_running_by_lease`
-  and `jobs.lease_until`, `jobs.last_heartbeat_at` and `jobs.heartbeat_s`, in one statement: no job has a lease or
-  heartbeats from then on ([orchestrator](orchestrator.md) D42). `jobs.second_worker` stays, the record of the jobs
-  started twice before it. Accepted, as R32's window for 0011: until the pods of the image before it have stopped,
-  a new pod may apply 0012 under them, so an `api` pod of the old image answers 500 to a task's timeline, and an
-  `orchestrator` pod of the old image fails a unit that writes a lease; the cleanup is deployed while no job runs
-  ([contracts](contracts.md) D20).
+- **R33** (M8's cleanup, [contracts](contracts.md) D20) `0012_no_lease.sql` drops `jobs.lease_until`, and with it the
+  index `jobs_running_by_lease`, `jobs.last_heartbeat_at` and `jobs.heartbeat_s`, in one `ALTER TABLE`: no job has a
+  lease or heartbeats from then on ([orchestrator](orchestrator.md) D42). `jobs.second_worker` stays, the record of
+  the jobs started twice before it. Accepted, as R32's window for 0011: until the pods of the image before it have
+  stopped, a new pod may apply 0012 under them. An `orchestrator` pod of the old image then fails every unit that
+  records a job (`insert_job` writes every column of `JobRow`) or writes a lease, and the command of such a unit is
+  dead-lettered (an undefined column is no database failure, [orchestrator](orchestrator.md) D9), so a task created
+  in that window stays `running` without a job and is cancelled by hand; an `api` pod of the old image reads jobs
+  with `SELECT *` and is unaffected. The cleanup is deployed while no job runs ([contracts](contracts.md) D20).
 
 ## Not in scope
 

@@ -409,8 +409,8 @@ starts it and delivers the job (D42), and `srt` shows what it does.
   `FACTORY_JOB_FILE` (R5, D42),
   `FACTORY_S3_BUCKET`, `AWS_REGION` (default `eu-central-1`), the AWS credentials as boto3's default chain finds them
   and `FACTORY_AWS_ROLE_ARN`, the role to assume with them, optional (D41), `GITHUB_TOKEN`, `GITLAB_TOKEN`, Claude Code's credential (exactly one of `CLAUDE_CODE_OAUTH_TOKEN` and
-  `ANTHROPIC_API_KEY`, an empty value counting as unset), `FACTORY_HEARTBEAT_S` (default 60; from M8 also the alive
-  file's interval, R37, which stays below the liveness probe's 300 seconds, [k8s](k8s.md) R4),
+  `ANTHROPIC_API_KEY`, an empty value counting as unset), `FACTORY_HEARTBEAT_S` (default 60, at most 120, R2; from M8
+  also the alive file's interval, R37),
   `FACTORY_STOP_GRACE_S` (default 30), `FACTORY_WORKER_NAME` (default: the host name; on k8s the pod's name, which
   the record keeps as the job's `worker`, [k8s](k8s.md) D11), `FACTORY_GIT_NAME` (default `Claude`) and
   `FACTORY_GIT_EMAIL` (default `claude@localhost`), an empty value of these two counting as unset (D40).
@@ -419,7 +419,9 @@ starts it and delivers the job (D42), and `srt` shows what it does.
   value), and that the S3 bucket answers (a `HeadBucket`, which proves the AWS credentials however they are provided),
   then that `claude --version` answers, that R4's git config is written and that the broker answers and has
   `factory.results-in` (until M8's cleanup, [contracts](contracts.md) D20) and `factory.events`
-  ([contracts](contracts.md) R3). A failure exits with 3 and reads no job.
+  ([contracts](contracts.md) R3). From M8 it also checks that `FACTORY_HEARTBEAT_S` is at most 120, so that the
+  alive file (R37) is touched well inside the liveness probe's 300 seconds ([k8s](k8s.md) R4). A failure exits with 3
+  and reads no job.
 - **R3** The environment Claude Code runs in holds the credential given (R1) and not the other variable, even one the
   worker's environment holds empty; the worker's own credentials are removed from it (D18).
 - **R4** Git gets credentials for github.com and gitlab.com from `GITHUB_TOKEN` and `GITLAB_TOKEN` in its environment,
@@ -439,7 +441,7 @@ starts it and delivers the job (D42), and `srt` shows what it does.
 - **R5** (M7, D42) The worker reads its job from `FACTORY_JOB_FILE`, one JSON object. A file that is missing or can't
   be read fails R2's check: exit 3.
 - **R6** A job file that doesn't validate as a job spec (the contracts' `ClaudeJob`, its `version` and its kind): the
-  worker logs the validation's errors and exits with 2, before `started`.
+  worker logs the validation's errors and exits with 2, and runs nothing.
 - **R7** (until M8's cleanup, [contracts](contracts.md) D20) The worker publishes `started`, with its `heartbeat_s`, and
   waits up to 30 seconds for the broker's confirm. Confirmed: it goes on. Not confirmed: it exits with 4 without running
   the job ([contracts](contracts.md) R11; D43).
@@ -529,8 +531,8 @@ starts it and delivers the job (D42), and `srt` shows what it does.
 - **R15** Claude Code runs in the repo's directory with `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, `DISABLE_AUTOUPDATER=1`
   and the credential given (R1, R3).
 - **R16** Each line on stdout is one JSON event. A line that isn't JSON, or is longer than 10 MB, is skipped, logged,
-  and named in the final message's warnings or detail. The worker publishes, each with the job's `attempt`
-  ([contracts](contracts.md) R16 to R18):
+  and named in the outcome's warnings or detail (R36; until M8's cleanup the final message's too). The worker publishes,
+  each with the job's `attempt` ([contracts](contracts.md) R16 to R18):
   - `thinking_delta` as `thinking`, `text_delta` as `text`;
   - the `input_json_delta` of the `StructuredOutput` tool as `result_delta`;
   - each other `tool_use` block of an assistant message as `tool_use`, once per tool use ID, with its whole input as
@@ -609,8 +611,8 @@ starts it and delivers the job (D42), and `srt` shows what it does.
 
   | Code | Meaning |
   |---|---|
-  | 0 | `finished` written as the termination message (R36), and until M8's cleanup sent |
-  | 1 | `failed` written as the termination message (R36), and until M8's cleanup sent |
+  | 0 | the outcome is `finished` (R36), and until M8's cleanup `finished` was sent |
+  | 1 | the outcome is `failed` (R36), and until M8's cleanup `failed` was sent |
   | 2 | the job file didn't validate (R6); the job didn't run |
   | 3 | the configuration check failed, or the job file is missing (R2, R5); no job was read |
   | 4 | until M8's cleanup: the broker didn't confirm `started` (R7); the job didn't run |
@@ -674,8 +676,9 @@ starts it and delivers the job (D42), and `srt` shows what it does.
     unless a `success` with a valid `structured_output` came first, which stays `finished`;
   - after the run: nothing.
 
-  The uploads (R20) and the final message (R21) follow as after any run. A cancel published while the worker's
-  connection was down doesn't reach it, and the job runs to its end ([orchestrator](orchestrator.md) D17).
+  The uploads (R20), the outcome (R36) and, until M8's cleanup, the final message (R21) follow as after any run. A
+  cancel published while the worker's connection was down doesn't reach it, and the job runs to its end
+  ([orchestrator](orchestrator.md) D17).
 - **R31** The workspace file (D21, D35): for every job, as step 4 of R9's order, the worker writes
   `/home/factory/work/CLAUDE.md`: the image's `/opt/factory/workspace.md` (`docker/workspace.md`, what
   holds for every job of the factory, [playbooks](playbooks.md) D47: a fresh clone at its path (D7), worked in

@@ -156,14 +156,14 @@ token.
   `linear_issue`, `null` without one ([linear](linear.md) R40).
 - **R8** `GET /tasks/{id}`, the task's timeline: R7's fields (M4: `linear_issue` among them) and its template; its jobs
   in order, each with its state, attempt, the session its spec writes to and the session it reported (a job that failed
-  in its setup reports none), the job it resumes, worker, times, until M8's cleanup its lease, result, failure, cost,
-  turns, duration, artifact keys and warnings, its second worker ([orchestrator](orchestrator.md) R13); its messages in
-  order, each with the job it started and whether it was refused ([orchestrator](orchestrator.md) R6a), and its inputs
-  ([inputs](inputs.md) R7). M3: also the task's playbook and spec; each job's template and `params`; each message's
-  `taken_at` and `approves_job_id`; and the decisions in order, each with its trigger, call, action, template, reason,
-  verdict, the job or question it led to, model, cost, duration and time, without its input and output (R23). An unknown
-  task: 404. The task and its timeline are read in one read-only transaction, one snapshot ([store](store.md) R27), here
-  and for R15's `state`.
+  in its setup reports none), the job it resumes, worker, times, its lease, last heartbeat and `heartbeat_s` (until M8's
+  cleanup), result, failure, cost, turns, duration, artifact keys and warnings, its second worker
+  ([orchestrator](orchestrator.md) R13); its messages in order, each with the job it started and whether it was refused
+  ([orchestrator](orchestrator.md) R6a), and its inputs ([inputs](inputs.md) R7). M3: also the task's playbook and spec;
+  each job's template and `params`; each message's `taken_at` and `approves_job_id`; and the decisions in order, each
+  with its trigger, call, action, template, reason, verdict, the job or question it led to, model, cost, duration and
+  time, without its input and output (R23). An unknown task: 404. The task and its timeline are read in one read-only
+  transaction, one snapshot ([store](store.md) R27), here and for R15's `state`.
 
 ### Commands
 
@@ -320,9 +320,9 @@ Integration runs with Haiku (M3's through `srt`, [orchestrator](orchestrator.md)
 
 - **I1** The outbox: with RabbitMQ stopped, `POST /tasks` answers 201; once the broker is back, the command goes out and
   the task runs.
-- **I2** A client reconnects (M2's second acceptance line): a follower stopped during a job and started again gets
-  a `state` with the job's state and lease, then the live events; after the job, `GET /tasks/{id}` shows the timeline,
-  the job with its result and cost, and the messages.
+- **I2** A client reconnects (M2's second acceptance line): a follower stopped during a job and started again gets a
+  `state` with the job's state and lease (the lease until M8's cleanup), then the live events; after the job,
+  `GET /tasks/{id}` shows the timeline, the job with its result and cost, and the messages.
 - **I3** Removed (Nov 15 2026).
 - **I4** (O1) A follower killed: the binding `task.<id>.#` is gone from the API's queue within 15 seconds (the
   management API's bindings).
