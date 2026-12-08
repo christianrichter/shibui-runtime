@@ -3575,17 +3575,7 @@ def test_the_operators_variables() -> None:
 
 
 @pytest.mark.parametrize('value', [None, ''], ids=['missing', 'empty'])
-@pytest.mark.parametrize(
-    'name',
-    [
-        'DATABASE_URL',
-        'AMQP_URL',
-        'FACTORY_ENV_FILE',
-        'FACTORY_OPERATOR_TOKEN',
-        'RABBITMQ_MANAGEMENT_URL',
-        'FACTORY_WORKER_AMQP_URL',
-    ],
-)
+@pytest.mark.parametrize('name', list(OPERATOR_ENV))
 def test_each_required_variable_stops_the_start(name: str, value: str | None) -> None:
     """R1: each required variable, the operator's three among them, missing or empty stops the start, named."""
     env = {k: v for k, v in OPERATOR_ENV.items() if k != name} | ({} if value is None else {name: value})
