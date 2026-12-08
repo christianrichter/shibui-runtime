@@ -276,8 +276,14 @@ and `srt` shows what it does.
     dropped whole, with any rules behind it.
   - No check runs after the checkout, and nothing fails the job: the clone drops these paths and the job continues, as
     with D36.
-  - A job can still edit rules: `git add -A` stages changes and new files under `.claude/rules/` and `CLAUDE.md` files,
-    nested ones included. Anything else written under a `.claude/` folder behaves as D36 describes.
+  - Claude Code's Edit and Write tools refuse a job's edits under `.claude/` as a "sensitive file"; allow rules for
+    those paths in `--allowedTools` don't lift the refusal, only `--permission-mode auto` does (checked on a file under
+    `.claude/rules/` in three `job` tasks, Dec 7 2026, Claude Code 2.1.316, `acceptEdits`). The factory doesn't lift the
+    guard, and a job doesn't edit files under `.claude/`: a change to a rule, or to a `.claude/CLAUDE.md`, goes into the
+    MR's description, for Christian or a host session to push onto its branch (Christian, Dec 6 2026). A job edits a
+    `CLAUDE.md` file outside `.claude/` like any other file. `git add -A` stages changes and new files under
+    `.claude/rules/` and `CLAUDE.md` files, nested ones included. Anything else written under a `.claude/` folder
+    behaves as D36 describes.
 - **D38** Every `.claude/` folder nested anywhere below a `.claude/<folder>/` stays out of the job's clone, its `rules/`
   and `CLAUDE.md` included: D37's patterns get two more at their end, `!**/.claude/*/**/.claude/rules` and
   `!**/.claude/*/**/.claude/CLAUDE.md` (R35; Christian, Nov 19 2026). D37's add-backs match at any depth, so
