@@ -3,14 +3,17 @@ consumed with a prefetch of 1 each, and the connection's loss and return (R19a).
 router's credential from `FACTORY_ENV_FILE` (R40) and the router's call (R32). From M7: the workers' broker account
 after the declarations (R45, D38), the `FactoryJob`s through the Kubernetes client (D35, D39) and the sync call (R43).
 Once the consumers run and the sync call's server listens, it writes `READY_FILE`, which k8s's readiness probe looks
-for (R42, k8s D29)."""
+for (R42, k8s D29). From M8 its bucket, region and AWS role (R1, D43): nothing of S3 is built before the ready file;
+then one `HeadBucket` in the background, its result only logged, and R46's client built at its first read."""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import logging
 import os
+from collections.abc import Callable
 from collections.abc import Mapping
 from dataclasses import dataclass
 from dataclasses import field
@@ -40,6 +43,10 @@ from shibui_runtime.factory.playbooks import load_playbooks
 from shibui_runtime.factory.router.call import TIMEOUT_S
 from shibui_runtime.factory.router.call import RouterCall
 from shibui_runtime.factory.router.call import claude_version
+from shibui_runtime.factory.storage import ROLE_VARIABLE
+from shibui_runtime.factory.storage import LazyStorage
+from shibui_runtime.factory.storage import Storage
+from shibui_runtime.factory.storage import limited_s3_client
 from shibui_runtime.factory.topology import declare_durable_queue
 from shibui_runtime.factory.topology import declare_orchestrator_topology
 
@@ -48,6 +55,7 @@ log = logging.getLogger(__name__)
 EVENT_PUBLISH_TIMEOUT_S = 2.0
 
 READY_FILE = Path('/tmp/ready')  # noqa: S108 (R42, k8s D29: the readiness probe's file, written once)
+DEFAULT_REGION = 'eu-central-1'  # R1: AWS_REGION's, as the worker's and the API's
 
 # R1: each one missing or empty stops the start
 REQUIRED = (
@@ -57,6 +65,7 @@ REQUIRED = (
     'FACTORY_OPERATOR_TOKEN',
     'RABBITMQ_MANAGEMENT_URL',
     'FACTORY_WORKER_AMQP_URL',
+    'FACTORY_S3_BUCKET',
 )
 
 
@@ -72,6 +81,9 @@ class Config:
     operator_token: str = field(repr=False)  # R43
     management_url: str = field(repr=False)  # R45
     worker_credentials: tuple[str, str] = field(repr=False)  # R45
+    bucket: str  # R1, R46, D43
+    region: str = DEFAULT_REGION  # R1: AWS_REGION
+    role_arn: str = ''  # R1: FACTORY_AWS_ROLE_ARN, the role assumed with the default chain's credentials (worker D41)
     sweep_s: float = 30.0
     playbooks_dir: Path = PLAYBOOKS_DIR
     linear_keys: tuple[str, ...] = ()  # R36, D34: no default
@@ -94,6 +106,9 @@ class Config:
             operator_token=env['FACTORY_OPERATOR_TOKEN'],
             management_url=env['RABBITMQ_MANAGEMENT_URL'],
             worker_credentials=worker_credentials(env),
+            bucket=env['FACTORY_S3_BUCKET'],
+            region=env.get('AWS_REGION') or DEFAULT_REGION,
+            role_arn=env.get(ROLE_VARIABLE, ''),
             sweep_s=float(env.get('FACTORY_SWEEP_S') or 30),
             playbooks_dir=Path(env.get('FACTORY_PLAYBOOKS_DIR') or PLAYBOOKS_DIR),
             linear_keys=keys,
@@ -250,6 +265,7 @@ async def run(env: Mapping[str, str] | None = None) -> None:
         publisher = AmqpPublisher(connection)
         await publisher.setup()
         await workers_account(config, stack)  # R45: after the declarations, before the fresh leases
+        build = functools.partial(limited_s3_client, config.region, config.role_arn)  # R1: nothing of S3 built yet
         orchestrator = Orchestrator(
             store,
             publisher,
@@ -258,17 +274,33 @@ async def run(env: Mapping[str, str] | None = None) -> None:
             claude_version=version,
             linear_keys=config.linear_keys,
             factory_jobs=K8sFactoryJobs(environ=environ),  # D39
+            s3=LazyStorage(build, config.bucket),  # R46: its client built at its first read
         )
         watch_connection(connection, publisher, orchestrator)
         await orchestrator.start()
         await stack.enter_async_context(serving(create_sync_app(orchestrator, config.operator_token), SYNC_PORT))  # R43
         await publisher.consume(orchestrator)
         READY_FILE.touch()  # R42: the start has succeeded; the decisions due may take minutes
+        check = asyncio.create_task(check_bucket(build, config.bucket))  # R1, D43: nothing waits for it
+        stack.callback(check.cancel)  # kept referenced until the orchestrator stops
         log.info('consuming %s and %s, a sweep every %.0f s', c.COMMANDS_QUEUE, c.RESULTS_QUEUE, config.sweep_s)
         await orchestrator.take_due()  # R1, R38: after the jobs not yet sent, the decisions due
         while True:
             await asyncio.sleep(config.sweep_s)
             await orchestrator.tick()
+
+
+async def check_bucket(build: Callable[[], Any], bucket: str) -> None:
+    """R1, D43: once the ready file is written, one `HeadBucket` with a client of its own, built here in a thread; its
+    result only logged, a failure to build the client or its credentials as one of the `HeadBucket`. It never raises:
+    nothing depends on it."""
+    try:
+        client = await asyncio.to_thread(build)
+        await Storage(client, bucket).check()
+    except Exception as e:
+        log.error('S3 bucket check failed: %s', e)
+        return
+    log.info('S3 bucket check passed')
 
 
 async def workers_account(config: Config, stack: contextlib.AsyncExitStack) -> None:

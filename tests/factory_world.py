@@ -1,9 +1,11 @@
-"""The orchestrator's tests' world (orchestrator A1 to A17): the in-memory store, a fake publisher and fake
-deliveries, a fake Kubernetes client, the stub `claude` behind the real router call (R32), the checkout's playbooks,
-and a clock the tests move."""
+"""The orchestrator's tests' world (orchestrator A1 to A20): the in-memory store, a fake publisher and fake
+deliveries, a fake Kubernetes client, the fake S3 behind R46's lazy client, the stub `claude` behind the real router
+call (R32), the checkout's playbooks, and a clock the tests move."""
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Awaitable
 from collections.abc import Callable
 from collections.abc import Mapping
@@ -20,6 +22,7 @@ from shibui_runtime.factory.orchestrator.core import Orchestrator
 from shibui_runtime.factory.playbooks import load_playbooks
 from shibui_runtime.factory.router.call import CallResult
 from shibui_runtime.factory.router.call import RouterCall
+from shibui_runtime.factory.storage import LazyStorage
 from shibui_runtime.factory.store import JobRow
 from shibui_runtime.factory.store import MemoryStore
 from shibui_runtime.factory.store import MessageRow
@@ -31,6 +34,7 @@ from shibui_runtime.factory.testing import Clock
 from shibui_runtime.factory.testing import message_row
 from shibui_runtime.factory.testing import task_row
 from tests.factory_fakes import FakeFactoryJobs
+from tests.factory_fakes import FakeS3
 from tests.factory_router import RouterStub
 from tests.factory_samples import sample
 
@@ -71,7 +75,8 @@ def db_failure(error: BaseException) -> bool:
 class World:
     """The in-memory store, a fake publisher, the stub `claude` behind the real call (orchestrator R32), the
     checkout's playbooks. `call_takes` moves the test's clock during each call (the lock's hold, D13). The jobs go out
-    as `FactoryJob`s to the fake cluster (`cluster`, D39)."""
+    as `FactoryJob`s to the fake cluster (`cluster`, D39). R46 reads `s3` through the client `build_s3` gives, which
+    counts its builds and fails while `s3_build_fails` is set."""
 
     def __init__(self, tmp_path: Path, **orchestrator: Any) -> None:
         self.log: list[str] = []
@@ -79,6 +84,9 @@ class World:
         self.store.log = self.log
         self.clock = Clock()
         self.cluster = FakeFactoryJobs(self.log)
+        self.s3 = FakeS3()
+        self.s3_builds = 0
+        self.s3_build_fails = False
         self.publisher = FakePublisher(self.log)
         self.router = RouterStub(tmp_path)
         self.call_takes = 0.0
@@ -110,9 +118,16 @@ class World:
             'is_db_failure': db_failure,
             'linear_keys': ('ENG',),  # the suite's Linear key (factory_linear.py), not the code's default (R36)
             'factory_jobs': self.cluster,
+            's3': LazyStorage(self.build_s3, 'factory-test'),
         }
         values.update(fields)
         return Orchestrator(self.store, self.publisher, **values)
+
+    def build_s3(self) -> FakeS3:
+        self.s3_builds += 1
+        if self.s3_build_fails:
+            raise RuntimeError('no credentials')
+        return self.s3
 
     async def start(self) -> None:
         await self.orch.start()
@@ -206,6 +221,32 @@ class World:
             session_id=job.session_id if session else None,
             **kw,
         )
+
+    def result_file(self, job: JobRow, result: Mapping[str, Any] | None = None, raw: bytes | None = None) -> str:
+        """R46: the job's `result.json` in the fake S3, the `result` event with `result` (`{'answer': 'heron'}` by
+        default) as its `structured_output` (worker R20), or `raw`; returns the SHA-256 of its bytes."""
+        output = dict(result) if result is not None else {'answer': 'heron'}
+        data = raw if raw is not None else json.dumps({'type': 'result', 'structured_output': output}).encode()
+        self.s3.objects[c.artifact_key(job.task_id, job.id, 'result.json')] = data
+        return hashlib.sha256(data).hexdigest()
+
+    def outcome(self, job: JobRow, state: str = 'finished', **fields: Any) -> c.JobOutcome:
+        """The worker's outcome (contracts D19) with its state's fields, its costs (0.02 its own, 0.03 the session's)
+        and the Claude Code version 2.1.400, another than `started`'s; a `failed` one's reason `claude_error`."""
+        values: dict[str, Any] = {
+            'version': 1,
+            'state': state,
+            'session_id': job.session_id,
+            'cost_usd': 0.03,
+            'own_cost_usd': 0.02,
+            'artifact_keys': ('artifacts/x/y/result.json',),
+            'claude_version': '2.1.400',
+        }
+        if state == 'finished':
+            values |= {'num_turns': 3, 'duration_s': 4.2, 'warnings': ('w',)}
+        else:
+            values |= {'reason': 'claude_error', 'detail': 'it broke'}
+        return c.JobOutcome.model_validate(values | fields)
 
     async def task(self, task_id: UUID) -> TaskRow:
         async with self.store.transaction() as tx:
