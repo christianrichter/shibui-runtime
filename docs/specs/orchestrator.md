@@ -288,11 +288,14 @@ M7's decisions:
   credentials as boto3's default chain finds them, with `FACTORY_AWS_ROLE_ARN`, the role to assume with them, optional,
   as the worker reads them ([worker](worker.md) R1, D41; D43); and from M8, after the playbooks and the credentials and
   before the migrations, it checks its bucket with a `HeadBucket`, with connect and read timeouts of 10 seconds and
-  one attempt, as R46 reads: a refusal (an access denied, a bucket that doesn't exist, missing or partial
-  credentials, a role that can't be assumed) exits non-zero, so that a deploy whose orchestrator has a wrong S3
+  one attempt, as R46 reads, for the `AssumeRole` of `FACTORY_AWS_ROLE_ARN` too (EKS's own credential providers keep
+  botocore's defaults, accepted). A refusal, an answer of S3 or of STS with a 4xx status (an access denied, a bucket
+  that doesn't exist, a role that can't be assumed) or credentials boto3 can't find or load (`NoCredentialsError`,
+  `PartialCredentialsError`), exits non-zero, so that a deploy whose orchestrator has a wrong S3
   credential fails at its rollout wait ([k8s](k8s.md) R11), not when the cleanup makes every `finished` job's end
-  report read S3 (R46); no answer within the timeouts, or a 5xx, is logged as an error and the start goes on, so
-  that an S3 outage doesn't keep the orchestrator down.
+  report read S3 (R46); any other failure (no answer within the timeouts, a connection that fails, a 5xx, a
+  credential provider that doesn't answer) is logged as an error and the start goes on, so that an S3 outage doesn't
+  keep the orchestrator down.
 - **R2** One change at a time (D1). Handling a command, a result message, a sync call (R43) or a sweep is one unit: its
   transaction, then the `FactoryJob`s it creates (R20), then its events, then the message's acknowledgement or the
   call's answer. The next unit starts after it.
@@ -709,16 +712,17 @@ M7's decisions:
 - **R46** (D42, D43) For a report's `finished` outcome (R44), before the report's unit and outside the lock (R43), the
   orchestrator reads the job's row, and only when the row has the report's attempt as its current one and the job hasn't
   ended or is `lost` does it read the job's `result.json` from S3, with connect and read timeouts of 10 seconds and one
-  attempt, so that S3 can't hold the lock as D41 keeps the Kubernetes API from holding it; under
-  `artifact_key(<task id>, <job id>, 'result.json')` from the row's IDs ([contracts](contracts.md) R5), not a key the
-  outcome names. Otherwise it reads nothing, and R44 decides; a job that changes between the read and the unit is taken
-  as the unit finds it. It compares its SHA-256 with the outcome's `result_sha256`; the job's result is its
-  `structured_output`. An object that is missing, a hash that differs, an outcome without `result_sha256`, or a
-  `structured_output` that isn't a JSON object: the job is `failed` instead, with the `failure_reason` `result_mismatch`
-  ([contracts](contracts.md) D21), a `failure_detail` naming which, and the outcome's session ID and costs; R16 follows.
-  No second read: S3 returns an object to every read after its write has succeeded (AWS's strong read-after-write
-  consistency, since Dec 2020). A read that fails otherwise (no answer within the timeouts, a 5xx, a refused access)
-  changes nothing, and the call is answered 503 (R43). A `failed` outcome reads nothing.
+  attempt, for the `AssumeRole` of `FACTORY_AWS_ROLE_ARN` too (R1), so that S3 can't hold the lock as D41 keeps the
+  Kubernetes API from holding it; under `artifact_key(<task id>, <job id>, 'result.json')` from the row's IDs
+  ([contracts](contracts.md) R5), not a key the outcome names. Otherwise it reads nothing, and R44 decides; a job that
+  changes between the read and the unit is taken as the unit finds it. It compares its SHA-256 with the outcome's
+  `result_sha256`; the job's result is its `structured_output`. An object that is missing, a hash that differs, an
+  outcome without `result_sha256`, or a `structured_output` that isn't a JSON object: the job is `failed` instead, with
+  the `failure_reason` `result_mismatch` ([contracts](contracts.md) D21), a `failure_detail` naming which, and the
+  outcome's session ID and costs; R16 follows. No second read: S3 returns an object to every read after its write has
+  succeeded (AWS's strong read-after-write consistency, since Dec 2020). A read that fails otherwise (no answer within
+  the timeouts, a 5xx, a refused access) changes nothing, and the call is answered 503 (R43). A `failed` outcome reads
+  nothing.
 
 ## Not in scope
 
