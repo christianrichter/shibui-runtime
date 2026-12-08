@@ -276,26 +276,26 @@ M7's decisions:
   ([store](store.md) R4); it declares `factory.commands`, `factory.results` with `factory.results-in` bound to it (until
   M8's cleanup), `factory.events` and the dead letters (contracts R3); it makes the workers' broker account (R45); until
   M8's cleanup ([contracts](contracts.md) D20) it gives every `running` job a fresh lease, now plus 5 × its
-  `heartbeat_s` (D8), and every `queued` job with a lease one of 300 seconds (R44); it creates the
-  `FactoryJob`s not yet created (R21); then it consumes `factory.commands` and, until M8's cleanup, `factory.results`,
-  each with a prefetch of 1, and serves the sync call (R43). Also `FACTORY_PLAYBOOKS_DIR` (the built-in playbooks,
-  loaded and checked with the workspace's before anything else, [playbooks](playbooks.md) R1, R5), `FACTORY_ENV_FILE`
-  (R40), `FACTORY_LINEAR_KEYS` (R36, no default, D34), `FACTORY_ROUTER_TIMEOUT_S` (R32, default 60),
-  `FACTORY_OPERATOR_TOKEN` (R43), `RABBITMQ_MANAGEMENT_URL` and `FACTORY_WORKER_AMQP_URL` (R45), these three required; a
-  playbook that fails its checks, a credential missing or doubled (R40), or a required variable missing or empty exits
-  non-zero; after the `FactoryJob`s, once the consumers run, the decisions due (R38, D29). Between the consumers and the
-  decisions due it writes its ready file (R42). From M8 also `FACTORY_S3_BUCKET`, required, `AWS_REGION` and the AWS
-  credentials as boto3's default chain finds them, with `FACTORY_AWS_ROLE_ARN`, the role to assume with them, optional,
-  as the worker reads them ([worker](worker.md) R1, D41; D43); and from M8, after the playbooks and the credentials and
-  before the migrations, it checks its bucket with a `HeadBucket`, with connect and read timeouts of 10 seconds and
-  one attempt, as R46 reads, for the `AssumeRole` of `FACTORY_AWS_ROLE_ARN` too (EKS's own credential providers keep
-  botocore's defaults, accepted). A refusal, an answer of S3 or of STS with a 4xx status (an access denied, a bucket
-  that doesn't exist, a role that can't be assumed) or credentials boto3 can't find or load (`NoCredentialsError`,
-  `PartialCredentialsError`), exits non-zero, so that a deploy whose orchestrator has a wrong S3
-  credential fails at its rollout wait ([k8s](k8s.md) R11), not when the cleanup makes every `finished` job's end
-  report read S3 (R46); any other failure (no answer within the timeouts, a connection that fails, a 5xx, a
-  credential provider that doesn't answer) is logged as an error and the start goes on, so that an S3 outage doesn't
-  keep the orchestrator down.
+  `heartbeat_s` (D8), and every `queued` job with a lease one of 300 seconds (R44); it creates the `FactoryJob`s not yet
+  created (R21); then it consumes `factory.commands` and, until M8's cleanup, `factory.results`, each with a prefetch of
+  1, and serves the sync call (R43). Also `FACTORY_PLAYBOOKS_DIR` (the built-in playbooks, loaded and checked with the
+  workspace's before anything else, [playbooks](playbooks.md) R1, R5), `FACTORY_ENV_FILE` (R40), `FACTORY_LINEAR_KEYS`
+  (R36, no default, D34), `FACTORY_ROUTER_TIMEOUT_S` (R32, default 60), `FACTORY_OPERATOR_TOKEN` (R43),
+  `RABBITMQ_MANAGEMENT_URL` and `FACTORY_WORKER_AMQP_URL` (R45), these three required; a playbook that fails its checks,
+  a credential missing or doubled (R40), or a required variable missing or empty exits non-zero; after the
+  `FactoryJob`s, once the consumers run, the decisions due (R38, D29). Between the consumers and the decisions due it
+  writes its ready file (R42). From M8 also `FACTORY_S3_BUCKET`, required, `AWS_REGION` and the AWS credentials as
+  boto3's default chain finds them, with `FACTORY_AWS_ROLE_ARN`, the role to assume with them, optional, as the worker
+  reads them ([worker](worker.md) R1, D41; D43); and from M8, after the playbooks and the credentials and before the
+  migrations, it checks its bucket with a `HeadBucket`, with connect and read timeouts of 10 seconds and one attempt, as
+  R46 reads, for the `AssumeRole` of `FACTORY_AWS_ROLE_ARN` too (EKS's own credential providers keep botocore's
+  defaults, accepted). A refusal, an answer of S3 or of STS with the status 401, 403 or 404 (an access denied, a bucket
+  that doesn't exist, a key or a role that isn't valid or can't be assumed) or credentials boto3 can't find or load
+  (`NoCredentialsError`, `PartialCredentialsError`), exits non-zero, so that a deploy whose orchestrator has a wrong S3
+  credential fails at its rollout wait ([k8s](k8s.md) R11), not when the cleanup makes every `finished` job's end report
+  read S3 (R46); any other failure (no answer within the timeouts, a connection that fails, a 5xx, any other 4xx, such
+  as STS's throttling, a 400 by STS's common errors, checked Dec 8 2026, a credential provider that doesn't answer) is
+  logged as an error and the start goes on, so that an S3 outage doesn't keep the orchestrator down.
 - **R2** One change at a time (D1). Handling a command, a result message, a sync call (R43) or a sweep is one unit: its
   transaction, then the `FactoryJob`s it creates (R20), then its events, then the message's acknowledgement or the
   call's answer. The next unit starts after it.
