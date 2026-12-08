@@ -475,6 +475,10 @@ def paths(
         scratch=scratch,
         workspace_file=workspace_file,
         workspace_rules=rules,
+        # worker R36 to R38: never the real /dev/termination-log, /tmp/factory-alive or /tmp/factory-ready
+        termination_log=tmp_path / 'termination-log',
+        alive_file=tmp_path / 'factory-alive',
+        ready_file=tmp_path / 'factory-ready',
     )
 
 

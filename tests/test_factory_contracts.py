@@ -165,6 +165,73 @@ def test_a_cancelled_job_fails_with_its_own_reason() -> None:
     assert failed.version == 1
 
 
+@pytest.mark.parametrize('reason', ['upload', 'result_mismatch', 'deleted'])
+def test_a_failed_takes_each_reason_m8_adds(reason: str) -> None:
+    """contracts A4, D21: values added to the closed list; version 1."""
+    failed = c.JobFailed(**ids(), reason=reason, detail='')  # type: ignore[arg-type]
+    assert TypeAdapter(c.ResultMessage).validate_json(failed.model_dump_json()) == failed
+    assert failed.version == 1
+
+
+SHA256 = 'ab' * 32
+
+
+def outcome(**overrides: object) -> dict:
+    return {
+        'version': 1,
+        'state': 'finished',
+        'session_id': str(uuid4()),
+        'cost_usd': 0.02,
+        'own_cost_usd': 0.01,
+        'num_turns': 3,
+        'duration_s': 4.2,
+        'artifact_keys': ['artifacts/t/j/result.json'],
+        'warnings': ['a warning'],
+        'claude_version': '2.1.316',
+        'result_sha256': SHA256,
+    } | overrides
+
+
+def test_a_job_outcome_round_trips() -> None:
+    """contracts A4, D19: a `finished`'s and a `failed`'s outcome through JSON; an unknown field is ignored."""
+    given = outcome()
+    finished = c.JobOutcome.model_validate(given)
+    failed = c.JobOutcome.model_validate(
+        {'version': 1, 'state': 'failed', 'reason': 'upload', 'detail': 'upload of x failed 3 times'}
+    )
+    for each in (finished, failed):
+        assert c.JobOutcome.model_validate_json(each.model_dump_json()) == each
+    assert (failed.session_id, failed.warnings, failed.result_sha256) == (None, (), None)
+    assert c.JobOutcome.model_validate({**given, 'added_later': 'x'}) == finished
+
+
+@pytest.mark.parametrize(
+    'field',
+    [
+        {'version': None},
+        {'state': None},
+        {'state': 'lost'},
+        {'version': 2},
+        {'reason': 'oops'},
+        {'result_sha256': SHA256.upper()},
+        {'result_sha256': SHA256[:-1]},
+        {'result_sha256': 'g' * 64},
+        {'num_turns': -1},
+    ],
+)
+def test_a_job_outcome_refuses_what_is_outside_its_shape(field: dict) -> None:
+    """contracts A4, D19: `version` and `state` required, `version` 1, the closed reasons, the hash's pattern."""
+    given = {key: value for key, value in outcome(**field).items() if value is not None}
+    with pytest.raises(ValidationError):
+        c.JobOutcome.model_validate(given)
+
+
+def test_the_outcomes_schema_requires_version_and_state() -> None:
+    """contracts A4, D19."""
+    schema = json.loads(schemas.render()['job-outcome.schema.json'])
+    assert schema['required'] == ['version', 'state']
+
+
 def test_a_spec_queued_with_the_removed_workspace_still_validates() -> None:
     """contracts D15, R9: a spec queued or stored before `workspace` was removed validates as version 1, the field
     ignored: the worker validates a queued spec this way, and the orchestrator a stored one (orchestrator R21a, R29)."""

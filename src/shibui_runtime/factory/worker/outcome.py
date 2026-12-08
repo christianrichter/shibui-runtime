@@ -1,4 +1,5 @@
-"""A run's outcome, from its last `result` event (worker R19)."""
+"""A run's outcome, from its last `result` event (worker R19), and from M8 the `JobOutcome` the worker writes as its
+termination message, cut to fit (R36, contracts D19)."""
 
 from __future__ import annotations
 
@@ -9,10 +10,18 @@ from jsonschema import exceptions as schema_errors
 from jsonschema import validators
 
 from shibui_runtime.factory.contracts import FailureReason
+from shibui_runtime.factory.contracts import JobFailed
+from shibui_runtime.factory.contracts import JobFinished
+from shibui_runtime.factory.contracts import JobOutcome
 from shibui_runtime.factory.redact import Redactor
 
 DETAIL_STDERR = 2000
 DETAIL_TEXT = 500
+
+OUTCOME_MAX_BYTES = 3072  # R36, contracts D19: the termination message's JSON in UTF-8
+CUT = ' […] '  # R36: where `detail` was cut
+# contracts D19: the final message's fields an outcome doesn't carry (the pod names the IDs; `result` is result.json's)
+NOT_IN_OUTCOME = {'type', 'message_id', 'sent_at', 'job_id', 'task_id', 'attempt', 'result'}
 
 FAILED_SUBTYPES: dict[str, FailureReason] = {
     'error_max_structured_output_retries': 'no_structured_output',
@@ -99,3 +108,40 @@ def decide(
     if subtype in FAILED_SUBTYPES:
         return failed(FAILED_SUBTYPES[str(subtype)])
     return failed('claude_error')
+
+
+def job_outcome(final: JobFinished | JobFailed, *, claude_version: str, result_sha256: str | None) -> JobOutcome:
+    """R36, contracts D19: the final message's fields but its own and `result`, with its state, the worker's Claude
+    Code version and, for a `finished`, the SHA-256 of `result.json` as uploaded."""
+    fields = final.model_dump(exclude=NOT_IN_OUTCOME) | {'state': final.type, 'claude_version': claude_version}
+    if isinstance(final, JobFinished):
+        fields['result_sha256'] = result_sha256
+    return JobOutcome.model_validate(fields)
+
+
+def outcome_json(outcome: JobOutcome) -> bytes:
+    """R36: the outcome's JSON in UTF-8, at most OUTCOME_MAX_BYTES: when it is longer, `detail` cut in its middle,
+    keeping as much of its start and its end as fits around CUT, then warnings dropped from the last until it fits. The
+    cut counts characters and measures the JSON's bytes, so multi-byte characters and escapes are counted as written."""
+
+    def size(each: JobOutcome) -> int:
+        return len(each.model_dump_json().encode())
+
+    if size(outcome) > OUTCOME_MAX_BYTES and outcome.detail:
+        detail = outcome.detail
+
+        def cut(kept: int) -> JobOutcome:
+            start, end = detail[: kept - kept // 2], detail[len(detail) - kept // 2 :]
+            return outcome.model_copy(update={'detail': start + CUT + end})
+
+        low, high = 0, len(detail) - 1  # the most characters kept that fit; each more one adds bytes
+        while low < high:
+            middle = (low + high + 1) // 2
+            if size(cut(middle)) <= OUTCOME_MAX_BYTES:
+                low = middle
+            else:
+                high = middle - 1
+        outcome = cut(low)
+    while size(outcome) > OUTCOME_MAX_BYTES and outcome.warnings:
+        outcome = outcome.model_copy(update={'warnings': outcome.warnings[:-1]})
+    return outcome.model_dump_json().encode()

@@ -1,5 +1,6 @@
 """The factory's contracts: the messages between the API, the orchestrator and the workers, the shapes of the
-operator's small sync call with the orchestrator (contracts R19, D17), and the names they use.
+operator's small sync call with the orchestrator (contracts R19, D17), a job's outcome, its worker's termination
+message (D19), and the names they use.
 
 docs/specs/contracts.md holds the rules (acknowledgements, ordering, versions, dead letters); the fields are defined
 here, and docs/specs/schemas/ holds the JSON Schemas generated from these models (`make schemas`, checked by the tests).
@@ -316,6 +317,9 @@ FailureReason = Literal[
     'invalid_result',  # structured_output that doesn't match the result_schema
     'claude_error',  # error_during_execution, no result event, or a crash
     'cancelled',  # the task was cancelled and the worker stopped the job (contracts D7, worker R30)
+    'upload',  # result.json couldn't be uploaded (contracts D21, worker D47)
+    'result_mismatch',  # result.json missing or not matching the outcome's hash (contracts D21, orchestrator R46)
+    'deleted',  # the job's FactoryJob was deleted before its end (contracts D21, orchestrator R44)
 ]
 
 
@@ -330,6 +334,32 @@ class JobFailed(_JobMessage):
 
 
 ResultMessage = Annotated[JobStarted | JobHeartbeat | JobFinished | JobFailed, Field(discriminator='type')]
+
+
+# --- the outcome: a job's end as its worker's termination message (contracts D18, D19; worker R36) ---
+
+
+class JobOutcome(_Model):
+    """`finished`'s and `failed`'s fields but the message's own and `result`, which stays in `result.json`; a consumer
+    checks that it has its state's fields (contracts D19). Its JSON is at most 3,072 bytes (worker R36)."""
+
+    version: Literal[1] = Field(description='Contract version; a breaking change raises it.')
+    state: Literal['finished', 'failed']
+    reason: FailureReason | None = Field(default=None, description="A `failed`'s reason.")
+    detail: str | None = Field(default=None, description="A `failed`'s detail, cut in its middle to fit.")
+    session_id: UUID | None = None
+    cost_usd: float | None = Field(default=None, ge=0, description=_COST_DESCRIPTION)
+    own_cost_usd: float | None = Field(default=None, ge=0, description=_OWN_COST_DESCRIPTION)
+    num_turns: int | None = Field(default=None, ge=0)
+    duration_s: float | None = Field(default=None, ge=0)
+    artifact_keys: tuple[str, ...] = ()
+    warnings: tuple[str, ...] = Field(default=(), description="A `finished`'s warnings, the last dropped to fit.")
+    claude_version: str | None = Field(default=None, description="The worker's Claude Code version.")
+    result_sha256: str | None = Field(
+        default=None,
+        pattern=r'^[0-9a-f]{64}$',
+        description="A `finished`'s: the SHA-256 of `result.json`'s bytes as uploaded.",
+    )
 
 
 # --- events: the live stream (workers and orchestrator -> exchange factory.events), never stored ---

@@ -1,0 +1,177 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "`finished`'s and `failed`'s fields but the message's own and `result`, which stays in `result.json`; a consumer\nchecks that it has its state's fields (contracts D19). Its JSON is at most 3,072 bytes (worker R36).",
+  "properties": {
+    "artifact_keys": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Artifact Keys",
+      "type": "array"
+    },
+    "claude_version": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The worker's Claude Code version.",
+      "title": "Claude Version"
+    },
+    "cost_usd": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Claude Code's `total_cost_usd`: for a resumed or forked session, the session's running total, earlier runs included.",
+      "title": "Cost Usd"
+    },
+    "detail": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "A `failed`'s detail, cut in its middle to fit.",
+      "title": "Detail"
+    },
+    "duration_s": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Duration S"
+    },
+    "num_turns": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Num Turns"
+    },
+    "own_cost_usd": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "This run's own cost: the `costUSD` of every model in each `result` event's `model_usage_since_last_result`, summed over the run; none when no `result` event carried that field.",
+      "title": "Own Cost Usd"
+    },
+    "reason": {
+      "anyOf": [
+        {
+          "enum": [
+            "setup",
+            "session_restore",
+            "timeout",
+            "max_turns",
+            "max_budget",
+            "no_structured_output",
+            "invalid_result",
+            "claude_error",
+            "cancelled",
+            "upload",
+            "result_mismatch",
+            "deleted"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "A `failed`'s reason.",
+      "title": "Reason"
+    },
+    "result_sha256": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "A `finished`'s: the SHA-256 of `result.json`'s bytes as uploaded.",
+      "title": "Result Sha256"
+    },
+    "session_id": {
+      "anyOf": [
+        {
+          "format": "uuid",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Session Id"
+    },
+    "state": {
+      "enum": [
+        "finished",
+        "failed"
+      ],
+      "title": "State",
+      "type": "string"
+    },
+    "version": {
+      "const": 1,
+      "description": "Contract version; a breaking change raises it.",
+      "title": "Version",
+      "type": "integer"
+    },
+    "warnings": {
+      "default": [],
+      "description": "A `finished`'s warnings, the last dropped to fit.",
+      "items": {
+        "type": "string"
+      },
+      "title": "Warnings",
+      "type": "array"
+    }
+  },
+  "required": [
+    "version",
+    "state"
+  ],
+  "title": "JobOutcome",
+  "type": "object"
+}

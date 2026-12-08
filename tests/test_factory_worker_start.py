@@ -1,9 +1,12 @@
 """Worker A7: the configuration check exits with 3 before a message is taken (R1, R2); R3's environment. A23: the job
 file's variable, and a job file that can't be read (R5, D42). A13 and R23: the image's files, no plugin (D26, D27),
-the locked dependencies (D28), Ruby 3.4 (D39), the JDK 25 (D44)."""
+the locked dependencies (D28), Ruby 3.4 (D39), the JDK 25 (D44). A24: the alive file from the start (R37, D46), and
+R2's cap on the heartbeat."""
 
 from __future__ import annotations
 
+import asyncio
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -18,6 +21,8 @@ from shibui_runtime.factory.worker.config import ConfigError
 from shibui_runtime.factory.worker.config import claude_env
 from shibui_runtime.factory.worker.job import EXIT_CONFIG
 from shibui_runtime.factory.worker.job import EXIT_INVALID
+from shibui_runtime.factory.worker.job import Worker
+from shibui_runtime.factory.worker.main import AliveFile
 from shibui_runtime.factory.worker.main import claude_version
 from shibui_runtime.factory.worker.main import run_worker
 from shibui_runtime.factory.worker.repo import WORKSPACE_FILE
@@ -28,6 +33,7 @@ from tests.factory_fakes import FakeRunner
 from tests.factory_fakes import FakeS3
 from tests.factory_fakes import config
 from tests.factory_fakes import paths
+from tests.factory_fakes import until
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -147,6 +153,7 @@ async def test_a_bucket_that_does_not_answer_exits_3(tmp_path: Path) -> None:
     assert await start(dict(ENV)) == EXIT_CONFIG
     assert start.s3.calls == [('head_bucket', 'factory-test')]
     assert not start.broker_connected
+    assert not alive_task_pending()  # R37: no alive task is left once run_worker returns
 
 
 async def test_a_broker_that_does_not_answer_exits_3(tmp_path: Path) -> None:
@@ -159,9 +166,11 @@ async def test_a_broker_that_does_not_answer_exits_3(tmp_path: Path) -> None:
             storage_factory=lambda cfg: Storage(FakeS3(), cfg.bucket),
             broker_factory=refuse,
             runner=FakeRunner(),
+            paths=paths(tmp_path),
         )
         == EXIT_CONFIG
     )  # type: ignore[arg-type]
+    assert not alive_task_pending()  # R37: no alive task is left once run_worker returns
 
 
 async def test_a_missing_claude_exits_3(tmp_path: Path) -> None:
@@ -203,6 +212,106 @@ async def test_a_job_file_that_cannot_be_read_exits_3(
     assert start.broker.results == []
     assert start.broker.closed
     assert 'configuration check failed: the job file' in caplog.text
+
+
+@pytest.mark.parametrize(('value', 'code'), [('121', EXIT_CONFIG), ('120', EXIT_INVALID)])
+async def test_the_heartbeat_is_at_most_120(
+    tmp_path: Path, value: str, code: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A24, R1, R2: above 120 the check fails, and no job is read; 120 passes every check, and the job file is read,
+    here one that doesn't validate."""
+    path = tmp_path / 'job.json'
+    path.write_text('not json')
+    start = Start(tmp_path)
+    assert await start({**ENV, 'FACTORY_JOB_FILE': str(path), 'FACTORY_HEARTBEAT_S': value}) == code
+    if code == EXIT_CONFIG:
+        assert not start.broker_connected
+        assert start.s3.calls == []
+        assert 'configuration check failed: FACTORY_HEARTBEAT_S must be at most 120: 121' in caplog.text
+    else:
+        assert start.broker_connected
+
+
+async def test_the_alive_file_is_there_when_the_check_fails(tmp_path: Path) -> None:
+    """A24, R37, R36, R38: touched before the configuration check; an exit with 3 writes no outcome and no ready
+    file."""
+    start = Start(tmp_path)
+    assert await start({k: v for k, v in ENV.items() if k != 'AMQP_URL'}) == EXIT_CONFIG
+    p = paths(tmp_path)
+    assert p.alive_file.is_file()
+    assert not p.termination_log.exists()
+    assert not p.ready_file.exists()
+
+
+def alive_task_pending() -> bool:
+    """Whether AliveFile's task, which touches the alive file (R37), is pending: created and not yet done, whether or
+    not it has run yet."""
+    return any(task.get_name() == 'alive-file' for task in asyncio.all_tasks())
+
+
+async def test_the_alive_file_is_touched_during_the_checks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A24, R37, R2, R5: at each step of the start, through the job file's read (here one that doesn't validate)."""
+    seen: list[tuple[str, bool]] = []
+    s3, runner = FakeS3(), FakeRunner()
+    check, read_job = Storage.check, Worker.read_job
+
+    def storage(cfg: Config) -> Storage:
+        seen.append(('the S3 client', alive_task_pending()))
+        return Storage(s3, cfg.bucket)
+
+    async def checked(self: Storage) -> None:
+        seen.append(('the bucket check', alive_task_pending()))
+        await check(self)
+
+    async def run(args: list[str], **kwargs: Any) -> CmdResult:
+        seen.append((' '.join(args[:2]), alive_task_pending()))  # `claude --version`, then git's config
+        return await runner(args, **kwargs)
+
+    async def connect(_: Config) -> FakeBroker:
+        seen.append(('the broker', alive_task_pending()))
+        return FakeBroker()
+
+    def reading(self: Worker, path: str) -> Any:
+        seen.append(('the job file', alive_task_pending()))
+        return read_job(self, path)
+
+    monkeypatch.setattr(Storage, 'check', checked)
+    monkeypatch.setattr(Worker, 'read_job', reading)
+    job_file = tmp_path / 'job.json'
+    job_file.write_text('not json')
+    env = {**ENV, 'FACTORY_JOB_FILE': str(job_file)}
+    code = await run_worker(env, storage_factory=storage, broker_factory=connect, runner=run, paths=paths(tmp_path))  # type: ignore[arg-type]
+    assert code == EXIT_INVALID
+    steps = ['the S3 client', 'the bucket check', 'claude --version', 'git config', 'the broker', 'the job file']
+    assert list(dict.fromkeys(step for step, _ in seen)) == steps
+    assert all(pending for _, pending in seen), seen
+    assert not alive_task_pending()
+
+
+async def test_the_alive_file_is_touched_again_within_an_interval(tmp_path: Path) -> None:
+    """A24, R37."""
+    path = tmp_path / 'factory-alive'
+    alive = AliveFile(path)
+    alive.touch()
+    os.utime(path, (0, 0))
+    alive.start(0.05)
+    try:
+        await until(lambda: path.stat().st_mtime > 0, within_s=2)
+    finally:
+        await alive.stop()
+
+
+async def test_a_failed_touch_is_logged_and_retried(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """A24, R37: the next touch is tried at the next interval."""
+    path = tmp_path / 'missing' / 'factory-alive'
+    alive = AliveFile(path)
+    alive.start(0.05)
+    try:
+        await until(lambda: f'touching the alive file {path} failed: ' in caplog.text, within_s=2)
+        path.parent.mkdir()
+        await until(path.is_file, within_s=2)
+    finally:
+        await alive.stop()
 
 
 def test_the_job_file() -> None:

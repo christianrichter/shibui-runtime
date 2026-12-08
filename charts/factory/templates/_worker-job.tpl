@@ -7,7 +7,9 @@ log as its terminated message (operator R5). No ServiceAccount token, which the 
 The Secret `secrets.envDocker`, and nothing else of the factory's Secrets; no raw sockets on the bridge it shares with
 other pods (worker D25); spread over the nodes (R4). FACTORY_GIT_NAME and FACTORY_GIT_EMAIL only when `git.name` and
 `git.email` are set (worker D40). The workspace's three files come from the ConfigMap factory-conf, mounted by subPath
-at the paths the code reads (D34). */}}
+at the paths the code reads (D34). From M8 two probes (R4, D41; worker R37, R38): the liveness probe fails once the
+alive file the worker touches is 300 seconds old or missing, and then writes the marker the operator reads to the
+termination file (operator D21); the readiness probe waits for the ready file, the job's start (operator D22). */}}
 {{- define "factory.workerJob" -}}
 apiVersion: batch/v1
 kind: Job
@@ -44,6 +46,23 @@ spec:
           imagePullPolicy: IfNotPresent
           command: [tini, --, python3, -m, shibui_runtime.factory.worker]
           terminationMessagePolicy: FallbackToLogsOnError
+          livenessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - >-
+                  [ $(( $(date +%s) - $(stat -c %Y /tmp/factory-alive 2>/dev/null || echo 0) )) -lt 300 ]
+                  || { printf %s '{"reason":"Hung"}' > /dev/termination-log; exit 1; }
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 1
+          readinessProbe:
+            exec:
+              command: [test, -e, /tmp/factory-ready]
+            periodSeconds: 5
+            timeoutSeconds: 5
           envFrom:
             - secretRef:
                 name: {{ .Values.secrets.envDocker }}

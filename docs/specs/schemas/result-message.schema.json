@@ -69,7 +69,10 @@
             "no_structured_output",
             "invalid_result",
             "claude_error",
-            "cancelled"
+            "cancelled",
+            "upload",
+            "result_mismatch",
+            "deleted"
           ],
           "title": "Reason",
           "type": "string"
