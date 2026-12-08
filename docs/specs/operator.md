@@ -289,7 +289,8 @@ the facts D5, D11, D15, D16, D21 to D23 and R5's `message` and start rest on.
   for a Job the operator has just created. An end that a Job being deleted still shows is taken as R11 to R15 say. R12's
   own delete, which `reason` `NotStarted` on a `Starting` `FactoryJob` marks (R9 clears it for every new Job), is set
   aside: it ends as R12 says, whatever its Job shows meanwhile, unless its worker container has started (R5): the
-  `FactoryJob` is then `Running`, and its end is taken as for any Job being deleted (above).
+  `FactoryJob` is then `Running`, and its end is taken as for any Job being deleted (above). From M8, a `FactoryJob`
+  that is being deleted itself is set aside too: its Job's delete is its own, and it ends as R15b says.
 - **R15b** (M8, D23) A `FactoryJob` being deleted (its `deletionTimestamp` set) before it ended is never started
   (R6): the operator deletes its current Job, when there is one, in the foreground, and once the Job is gone the
   `FactoryJob` is `Failed`, `reason` `Deleted`, `message` "the FactoryJob was deleted before its end", no new pod.
@@ -317,10 +318,10 @@ the facts D5, D11, D15, D16, D21 to D23 and R5's `message` and start rest on.
   outcome. A 200 whose answer says `recorded` sets the condition `StartReported` true; anything else is tried
   again as R17 says. It is sent once per `FactoryJob`, and not once the `FactoryJob` has ended: its end report
   (R17), which names the pod and its start too, takes its place.
-- **R17b** (M8, D23) The finalizer `shibui-runtime.crichter.io/report`: from M8's cleanup the orchestrator creates
-  each `FactoryJob` with it ([orchestrator](orchestrator.md) R20); the operator adds it to one without it that isn't
-  `Reported` (made before), before its ConfigMap (R8) when it has none yet, and removes it once the `FactoryJob` is
-  `Reported` (R17).
+- **R17b** (M8, D23) The finalizer `shibui-runtime.crichter.io/report`: from M8's cleanup the orchestrator creates each
+  `FactoryJob` with it ([orchestrator](orchestrator.md) R20); the operator adds it to one without it that isn't
+  `Reported` (one made before M8's cleanup, or by hand), before its ConfigMap (R8) when it has none yet, and removes it
+  once the `FactoryJob` is `Reported` (R17).
 
 ### Cleanup
 

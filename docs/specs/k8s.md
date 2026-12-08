@@ -550,7 +550,8 @@ Christian's, Dec 7 2026, with M7's spec:
   wasn't tried: its pod is deleted by hand (`kubectl delete pod linear-0` or `orchestrator-0`), so that it starts again
   on the current template. A deploy that brings a new or changed definition of `FactoryJob` needs it applied by hand
   first, and the deploy that brings the operator needs `factory-env`'s `FACTORY_OPERATOR_TOKEN` first (D40). M8's
-  cleanup is deployed only when no `FactoryJob` is `Pending`, `Starting` or `Running` ([contracts](contracts.md) D20).
+  cleanup is merged only when no `FactoryJob` is `Pending`, `Starting` or `Running` and no job in the record is
+  `queued` or `running` ([contracts](contracts.md) D20, which accepts the window up to the end of its deploy).
 - **R12** A deploy while jobs run is safe, but M8's cleanup's (R11): a worker's Job doesn't depend on the operator's
   pod, and a restarted operator reconciles the `FactoryJob`s as it finds them ([operator](operator.md) D2). Running
   workers keep their image to the end; the next ones take the new image ([operator](operator.md) D12). Until M8's

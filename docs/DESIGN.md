@@ -229,7 +229,7 @@ that one deleted by hand still reaches the record; its job fails, without a retr
 Until M8's cleanup the worker also publishes `started`, a `heartbeat` about every minute and `finished` or `failed` to
 `results`, and the orchestrator keeps a lease of five heartbeat intervals from `started`
 ([specs/orchestrator.md](specs/orchestrator.md) D5): a sweep marks a running job whose lease ran out lost, and two
-`started` of one attempt flag the job. The cleanup removes them, deployed while no job runs
+`started` of one attempt flag the job. The cleanup removes them, merged while no job runs
 ([specs/contracts.md](specs/contracts.md) D20).
 
 Until M7 the job was a message, acknowledged once `started` was confirmed: a message held unacknowledged for a whole

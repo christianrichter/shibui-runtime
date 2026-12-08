@@ -105,17 +105,19 @@ can't express: how messages move, when they are acknowledged, how they may chang
   `artifact_keys`, `warnings`, `claude_version` and `result_sha256`. Its JSON is at most 3,072 bytes in UTF-8, which the
   worker keeps by cutting `detail` and the warnings ([worker](worker.md) R36). It is one model: `version` and `state`
   required, every other field optional ([orchestrator](orchestrator.md) R46 fails a `finished` without `result_sha256`).
-  Its consumers are the operator, which takes one that doesn't validate, a value it doesn't know included, for no
-  outcome ([operator](operator.md) D21), and the orchestrator; R9 holds for both (Christian, Dec 8 2026). Why: the
-  kubelet keeps a termination message's last 4,096 bytes ([operator](operator.md), "Kubernetes, JOSDK and fabric8 as
-  found"), so a longer message loses its start and is no JSON; the cap leaves a quarter of that free.
+  The orchestrator takes one that lacks a field its state's message requires for no outcome
+  ([orchestrator](orchestrator.md) R44). Its consumers are the operator, which takes one that doesn't validate, a value
+  it doesn't know included, for no outcome ([operator](operator.md) D21), and the orchestrator; R9 holds for both
+  (Christian, Dec 8 2026). Why: the kubelet keeps a termination message's last 4,096 bytes ([operator](operator.md),
+  "Kubernetes, JOSDK and fabric8 as found"), so a longer message loses its start and is no JSON; the cap leaves a
+  quarter of that free.
 - **D20** (M8) M8 is deployed in four steps, each a factory task and its own MR, each consumer before what it
   consumes (R9) (Christian, Dec 8 2026):
   1. the worker writes its outcome (D19) and its ready and alive files, and the chart's worker template gets the
      probes that read them ([worker](worker.md) R36 to R38, D45 to D47; [k8s](k8s.md) R4, D41); `FailureReason`
      gains its values (D21);
   2. the orchestrator takes `JobObserved`'s added fields (D22), and a job's end from a report's outcome, with
-     its access to S3 ([orchestrator](orchestrator.md) D42, D43, R44, R46; [k8s](k8s.md) R10);
+     its access to S3 ([orchestrator](orchestrator.md) D42, D43, R44, R46; [k8s](k8s.md) D35, R2, R10);
   3. the operator sends them, and holds each `FactoryJob` with a finalizer until its end is reported
      ([operator](operator.md) D21 to D23, R5, R15, R15b, R17 to R17b), with the changed definition applied by
      hand before its deploy ([operator](operator.md) D15);
@@ -127,14 +129,16 @@ can't express: how messages move, when they are acknowledged, how they may chang
      `factory.results` and `factory.results-in` are deleted by hand, as M7's empty jobs queue was, with the commands
      the cleanup writes into RUNTIME.md.
 
-  Until the cleanup, the worker still publishes `started`, its heartbeats and its final message, and the
-  orchestrator still keeps the lease, as the items marked so say. Steps 1 to 3 deploy while jobs run: each takes
-  what the step before it sends, and sends nothing that step can't take. The cleanup is merged only when no
-  `FactoryJob` is `Pending`, `Starting` or `Running` (`kubectl get fj`), so that no worker of the image before it
-  starts during its deploy and publishes `started` with a write the cleanup takes from the workers' account (R5a)
-  (Christian, Dec 8 2026). Accepted: a task that arrives between the merge and the end of its deploy (CI's build and
-  the deploy) can start a worker of the image before it, whose `started` the cleanup's orchestrator no longer takes;
-  that job may end lost, retried or decided as its template says ([orchestrator](orchestrator.md) R44).
+  Until the cleanup, the worker still publishes `started`, its heartbeats and its final message, and the orchestrator
+  still keeps the lease, as the items marked so say. Steps 1 to 3 deploy while jobs run: each takes what the step before
+  it sends, and sends nothing that step can't take. The cleanup is merged only when no `FactoryJob` is `Pending`,
+  `Starting` or `Running` (`kubectl get fj`) and no job in the record is `queued` or `running`, so that no job is left
+  to a lease the cleanup removes ([orchestrator](orchestrator.md) D37) and no worker of the image before it starts
+  during its deploy and publishes `started` with a write the cleanup takes from the workers' account (R5a) (Christian,
+  Dec 8 2026). Accepted: a task that arrives between the merge and the end of its deploy (CI's build and the deploy) can
+  start a worker of the image before it, whose `started` the cleanup's orchestrator no longer takes; that job may end
+  lost, retried or decided as its template says ([orchestrator](orchestrator.md) R44), or, when its worker ended without
+  an outcome before the deploy, stay `queued` or `running`, its task then cancelled by hand.
 - **D21** (M8) `FailureReason` gains `upload` (the worker couldn't upload `result.json`, [worker](worker.md) D47),
   `result_mismatch` (`result.json` missing or not matching the outcome's hash, [orchestrator](orchestrator.md)
   R46) and `deleted` (the job's `FactoryJob` was deleted before its end, [orchestrator](orchestrator.md) R44). As
@@ -260,9 +264,9 @@ can't express: how messages move, when they are acknowledged, how they may chang
   alive file every `heartbeat_s`, and at its end, after its uploads, it writes exactly one `JobOutcome` as its
   termination message ([worker](worker.md) R36, R37).
 - **R21** (M8, D18) The operator reports each `FactoryJob`'s end, with the worker's `JobOutcome` when its termination
-  message is one ([operator](operator.md) R17). An end with an outcome is the job's end; one without, of a job
-  that may have run, makes the job lost from M8's cleanup, and until then leaves it to its final message or its lease
-  ([orchestrator](orchestrator.md) R44, D37).
+  message is one ([operator](operator.md) R17). An end with an outcome is the job's end; one without, other than
+  `Deleted` (which fails the job), of a job that may have run, makes the job lost from M8's cleanup, and until then
+  leaves it to its final message or its lease ([orchestrator](orchestrator.md) R44, D37).
 
 ### Events
 

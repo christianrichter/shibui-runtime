@@ -215,7 +215,7 @@ M7's decisions:
   (Christian, Dec 6 2026). A call is a unit under the orchestrator's lock (D1), so it can wait for a decision, about two
   minutes at most (D13), which the operator's timeout allows for ([operator](operator.md) D14) (Christian, Dec 7 2026).
 - **D37** (until M8's cleanup, [contracts](contracts.md) D20; from it D42) What a `FactoryJob`'s end without the
-  worker's outcome changes (Christian, Dec 6 and 7 2026):
+  worker's outcome, other than `Deleted` (D42), changes (Christian, Dec 6 and 7 2026):
   - after the worker's `started`, nothing: its final message and its lease decide, as before (D5);
   - a `FactoryJob` the operator failed because its job file doesn't validate, or after 10 new pods
     ([operator](operator.md) R13, R14), fails its job at once, with `invalid_spec` or `setup`: a lease starts with
@@ -248,7 +248,8 @@ M7's decisions:
   commands for its round the same way ([api](api.md) R13).
 - **D42** (M8) The operator's reports are a job's start and end (Christian, Dec 8 2026). An end with the worker's
   outcome ends the job as the outcome says, its structured result read from S3 and checked against the outcome's hash
-  (R46). An end without one: until M8's cleanup ([contracts](contracts.md) D20), D37's rules hold, since the
+  (R46). An end without one: until M8's cleanup ([contracts](contracts.md) D20), D37's rules hold (from the spec check,
+  Dec 8 2026), since the
   worker's final message may still wait in `factory.results`, and a report that took the lock before it would make a
   finished job lost; from the cleanup, which replaces D37, a job that may have run is lost, and retried or decided as a
   job lost by its lease was (D18). A `FactoryJob` deleted before its end fails its job with `deleted`, without a
@@ -649,8 +650,10 @@ M7's decisions:
   true. A database failure (D9), and from M8 a read of S3 that fails other than by a missing object (R46), is answered
   503, and the operator asks again ([operator](operator.md) R17, R17a). The server has no other route, and no log line
   holds the token.
-- **R44** What a report changes (D42), by the `FactoryJob`'s name, `<job id>-a<attempt>`; every report that changes
-  its job also records the report's `pod` and `started_at` as the job's worker and start when the job has none:
+- **R44** What a report changes (D42), by the `FactoryJob`'s name, `<job id>-a<attempt>`; from M8's cleanup
+  ([contracts](contracts.md) D20), every report that changes its job also records the report's `pod` and `started_at`
+  as the job's worker and start when the job has none (until then `started` records both, R12, and a start recorded
+  from a report would make the attempt's first `started` look like a second one, R13):
   - a name that doesn't parse, a job without a row, or an attempt that isn't the job's current one: no change,
     logged, and `recorded`, so the operator stops asking;
   - a job that is `finished` or `failed`, or one that is `lost` and the report brings no outcome for: no change,
@@ -663,7 +666,9 @@ M7's decisions:
     other job: no change;
   - an end with an `outcome` ([contracts](contracts.md) D19), of a job that hasn't ended or is `lost`: R46's check,
     then R15 for a `finished` outcome and R16 for a `failed` one, with the outcome's fields and its Claude Code
-    version; a `queued` job ends as a `running` one does;
+    version; a `queued` job ends as a `running` one does. An outcome without a field its state's message requires
+    (`reason` and `detail` for a `failed`; `session_id`, `num_turns` and `duration_s` for a `finished`) counts as no
+    outcome (the last case);
   - the `reason` `InvalidJobFile` ([operator](operator.md) R14; the reasons are the contracts' closed set,
     [contracts](contracts.md) R19): the job becomes `failed`, with its end, the `failure_reason` `invalid_spec` and
     as `failure_detail` the report's `message`, and a `JobStatus` (`failed`); then a decision due on R16's
@@ -693,17 +698,19 @@ M7's decisions:
 
 ### M8: the outcome's result
 
-- **R46** (D42, D43) For a report's `finished` outcome (R44), the orchestrator reads the job's `result.json` from S3,
-  before the report's unit and outside the lock (R43), with connect and read timeouts of 10 seconds and one attempt, so
-  that S3 can't hold the lock as D41 keeps the Kubernetes API from holding it; under
-  `artifact_key(<task id>, <job id>, 'result.json')` ([contracts](contracts.md) R5), not a key the outcome names, and
-  compares its SHA-256 with the outcome's `result_sha256`; the job's result is its `structured_output`. An object that
-  is missing, a hash that differs, an outcome without `result_sha256`, or a `structured_output` that isn't a JSON
-  object: the job is `failed` instead, with the `failure_reason` `result_mismatch` ([contracts](contracts.md) D21), a
-  `failure_detail` naming which, and the outcome's session ID and costs; R16 follows. No second read: S3 returns an
-  object to every read after its write has succeeded (AWS's strong read-after-write consistency, since Dec 2020). A read
-  that fails otherwise (no answer within the timeouts, a 5xx, a refused access) changes nothing, and the call is
-  answered 503 (R43). A `failed` outcome reads nothing.
+- **R46** (D42, D43) For a report's `finished` outcome (R44), before the report's unit and outside the lock (R43), the
+  orchestrator reads the job's row, and only when the row has the report's attempt as its current one and the job hasn't
+  ended or is `lost` does it read the job's `result.json` from S3, with connect and read timeouts of 10 seconds and one
+  attempt, so that S3 can't hold the lock as D41 keeps the Kubernetes API from holding it; under
+  `artifact_key(<task id>, <job id>, 'result.json')` from the row's IDs ([contracts](contracts.md) R5), not a key the
+  outcome names. Otherwise it reads nothing, and R44 decides; a job that changes between the read and the unit is taken
+  as the unit finds it. It compares its SHA-256 with the outcome's `result_sha256`; the job's result is its
+  `structured_output`. An object that is missing, a hash that differs, an outcome without `result_sha256`, or a
+  `structured_output` that isn't a JSON object: the job is `failed` instead, with the `failure_reason` `result_mismatch`
+  ([contracts](contracts.md) D21), a `failure_detail` naming which, and the outcome's session ID and costs; R16 follows.
+  No second read: S3 returns an object to every read after its write has succeeded (AWS's strong read-after-write
+  consistency, since Dec 2020). A read that fails otherwise (no answer within the timeouts, a 5xx, a refused access)
+  changes nothing, and the call is answered 503 (R43). A `failed` outcome reads nothing.
 
 ## Not in scope
 
@@ -756,7 +763,7 @@ returns a decision a test sets, as the worker's tests stub Claude Code):
 M7's, with a fake of the Kubernetes client (D39) and of the management API:
 
 - **A16** `tests/test_factory_orchestrator.py`: R1, R2, R19 to R21a, R29, R34, D35 and D41, offline.
-- **A17** `tests/test_factory_orchestrator.py`: R43, R44, D36 and D42, offline.
+- **A17** `tests/test_factory_orchestrator.py`: R43, R44, D36, D37 and D42, offline.
 - **A18** `tests/test_factory_orchestrator.py`: R45 and D38, offline.
 - **A19** `tests/test_factory_k8s.py`: R20's `FactoryJob` validates against the committed definition in
   `charts/factory/crds/` ([operator](operator.md) R22), and has no field that the definition neither declares nor

@@ -121,15 +121,16 @@ have these settings and this policy:
   }
   ```
 
-The worker and the API take their AWS credentials from boto3's default chain, and with `FACTORY_AWS_ROLE_ARN` assume
-that role with them ([specs/worker.md](specs/worker.md) D41). So a deployment reaches the bucket in one of three ways:
+The worker, the API and from M8 the orchestrator take their AWS credentials from boto3's default chain, and with
+`FACTORY_AWS_ROLE_ARN` assume that role with them ([specs/worker.md](specs/worker.md) D41). So a deployment reaches the
+bucket in one of three ways:
 
 - **Plain keys:** an IAM user with the policy above; its access keys go into `.env.docker` as `AWS_ACCESS_KEY_ID` and
   `AWS_SECRET_ACCESS_KEY`.
 - **A minimal key and a role:** the role holds the policy above, and an IAM user may do nothing but assume it. Its keys
-  go into `.env.docker` as above, and the role's ARN as `FACTORY_AWS_ROLE_ARN`. The worker and the API assume the role
-  on their first request to S3, as the session `factory`, for the role's default hour, and again before its credentials
-  expire. The user's only policy, with the role's ARN in place of `ROLE_ARN`:
+  go into `.env.docker` as above, and the role's ARN as `FACTORY_AWS_ROLE_ARN`. The worker, the API and from M8 the
+  orchestrator assume the role on their first request to S3, as the session `factory`, for the role's default hour, and
+  again before its credentials expire. The user's only policy, with the role's ARN in place of `ROLE_ARN`:
 
   ```json
   {
@@ -166,7 +167,8 @@ that role with them ([specs/worker.md](specs/worker.md) D41). So a deployment re
         "Action": "sts:AssumeRoleWithWebIdentity",
         "Condition": {"StringEquals": {
           "OIDC_PROVIDER:aud": "sts.amazonaws.com",
-          "OIDC_PROVIDER:sub": "system:serviceaccount:NAMESPACE:NAME"
+          "OIDC_PROVIDER:sub": ["system:serviceaccount:NAMESPACE:NAME",
+                                "system:serviceaccount:NAMESPACE:factory-orchestrator"]
         }}
       }]
     }
@@ -197,7 +199,8 @@ Leave a key's line out of `.env.docker` rather than set it empty: boto3 (botocor
 `AWS_ACCESS_KEY_ID` as unset, but a key beside an empty `AWS_SECRET_ACCESS_KEY` stops the start of the worker (exit 3)
 and of the API (`PartialCredentialsError`). A wrong or missing credential, or a role that can't be assumed, fails the
 worker's bucket check (worker R2: it exits with 3 and takes no job), and the API's first put or read, answered 503
-([specs/inputs.md](specs/inputs.md) R2).
+([specs/inputs.md](specs/inputs.md) R2), and from M8 the orchestrator's read of a `result.json`, answered 503 to the
+operator ([specs/orchestrator.md](specs/orchestrator.md) R46).
 
 ## The Linear adapter's setup
 
