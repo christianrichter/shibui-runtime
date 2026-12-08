@@ -16,12 +16,12 @@ import pytest
 from shibui_runtime.factory.playbooks import PLAYBOOKS_DIR
 from shibui_runtime.factory.proc import CmdResult
 from shibui_runtime.factory.storage import Storage
-from shibui_runtime.factory.storage import StorageError
 from shibui_runtime.factory.worker.config import Config
 from shibui_runtime.factory.worker.config import ConfigError
 from shibui_runtime.factory.worker.config import claude_env
 from shibui_runtime.factory.worker.job import EXIT_CONFIG
 from shibui_runtime.factory.worker.job import EXIT_INVALID
+from shibui_runtime.factory.worker.job import Worker
 from shibui_runtime.factory.worker.main import AliveFile
 from shibui_runtime.factory.worker.main import claude_version
 from shibui_runtime.factory.worker.main import run_worker
@@ -241,21 +241,48 @@ async def test_the_alive_file_is_there_when_the_check_fails(tmp_path: Path) -> N
     assert not p.ready_file.exists()
 
 
+def alive_task_runs() -> bool:
+    """Whether AliveFile's task, which touches the alive file (R37), is running."""
+    return any(task.get_name() == 'alive-file' for task in asyncio.all_tasks())
+
+
 async def test_the_alive_file_is_touched_during_the_checks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A24, R37, R2."""
-    start = Start(tmp_path)
-    alive = paths(tmp_path).alive_file
+    """A24, R37, R2, R5: at each step of the start, through the job file's read (here one that doesn't validate)."""
+    seen: list[tuple[str, bool]] = []
+    s3, runner = FakeS3(), FakeRunner()
+    check, read_job = Storage.check, Worker.read_job
 
-    async def slow_check(self: Storage) -> None:
-        # the bucket's check (HeadBucket, R2) holds until the alive file is touched again (`until` fails after 10 s),
-        # then fails: exit 3
-        os.utime(alive, (0, 0))
-        await until(lambda: alive.stat().st_mtime > 0)
-        raise StorageError('the bucket does not answer')
+    def storage(cfg: Config) -> Storage:
+        seen.append(('the S3 client', alive_task_runs()))
+        return Storage(s3, cfg.bucket)
 
-    monkeypatch.setattr(Storage, 'check', slow_check)
-    assert await start({**ENV, 'FACTORY_HEARTBEAT_S': '1'}) == EXIT_CONFIG
-    assert not [task for task in asyncio.all_tasks() if task.get_name() == 'alive-file']
+    async def checked(self: Storage) -> None:
+        seen.append(('the bucket check', alive_task_runs()))
+        await check(self)
+
+    async def run(args: list[str], **kwargs: Any) -> CmdResult:
+        seen.append((' '.join(args[:2]), alive_task_runs()))  # `claude --version`, then git's config
+        return await runner(args, **kwargs)
+
+    async def connect(_: Config) -> FakeBroker:
+        seen.append(('the broker', alive_task_runs()))
+        return FakeBroker()
+
+    def reading(self: Worker, path: str) -> Any:
+        seen.append(('the job file', alive_task_runs()))
+        return read_job(self, path)
+
+    monkeypatch.setattr(Storage, 'check', checked)
+    monkeypatch.setattr(Worker, 'read_job', reading)
+    job_file = tmp_path / 'job.json'
+    job_file.write_text('not json')
+    env = {**ENV, 'FACTORY_JOB_FILE': str(job_file)}
+    code = await run_worker(env, storage_factory=storage, broker_factory=connect, runner=run, paths=paths(tmp_path))  # type: ignore[arg-type]
+    assert code == EXIT_INVALID
+    steps = ['the S3 client', 'the bucket check', 'claude --version', 'git config', 'the broker', 'the job file']
+    assert list(dict.fromkeys(step for step, _ in seen)) == steps
+    assert all(running for _, running in seen), seen
+    assert not alive_task_runs()
 
 
 async def test_the_alive_file_is_touched_again_within_an_interval(tmp_path: Path) -> None:
