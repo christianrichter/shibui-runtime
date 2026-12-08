@@ -36,7 +36,6 @@ ALLOWED: dict[str, frozenset[str]] = {
     'orchestrator': frozenset({'router', 'playbooks', 'store', 'topology', 'management', 'envfile', 'repos'}),
     'api': frozenset({'api_models', 'store', 'playbooks', 'template', 'topology', 'management', 'repos', 'storage'}),
     'worker': frozenset({'topology', 'repos', 'proc', 'redact', 'storage', 'envfile'}),
-    'starter': frozenset({'management'}),
     'client': frozenset({'api_client', 'api_models', 'router', 'playbooks', 'envfile', 'repos'}),
     'linear': frozenset({'api_client', 'api_models', 'store', 'repos'}),
     # the tools

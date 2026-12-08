@@ -1,5 +1,4 @@
-"""RabbitMQ's management API, shared by the API (api R14), the orchestrator (orchestrator R45) and the starter (starter
-R2, R9a)."""
+"""RabbitMQ's management API, shared by the API (api R14) and the orchestrator (orchestrator R45)."""
 
 from __future__ import annotations
 
@@ -70,10 +69,9 @@ class ManagementClient:
             raise ManagementUnavailableError(f'the management API answered {response.status_code} to PUT {path}')
 
     async def ensure_worker_user(self, user: str, password: str) -> None:
-        """Orchestrator R45 (with `FACTORY_JOB_DELIVERY=operator`, orchestrator D40), starter R9a, contracts R5a: the
-        worker's account on the default vhost, as it should be, whatever was there. No tags, so it can't log in to the
-        management API. The topic permissions come first: without any, RabbitMQ allows every routing key, while an
-        account without vhost permissions can do nothing."""
+        """Orchestrator R45, contracts R5a: the worker's account on the default vhost, as it should be, whatever was
+        there. No tags, so it can't log in to the management API. The topic permissions come first: without any,
+        RabbitMQ allows every routing key, while an account without vhost permissions can do nothing."""
         name = quote(user, safe='')
         await self._put(f'/api/users/{name}', {'password': password, 'tags': ''})
         await self._put(

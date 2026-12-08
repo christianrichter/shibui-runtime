@@ -20,17 +20,16 @@ store/                     store.md: migrations/NNNN_<name>.sql (the tables' one
 api/                       api.md
 orchestrator/, router/     orchestrator.md; router/: the router's call, its frame, the guards, the attempt
 playbooks/                 playbooks.md: loading, checking, rendering; template.py: a task's job template
-starter/                   starter.md
 client/                    clients.md: srt and the TUI
 linear/                    linear.md: the Linear adapter, with its own record (record/)
-management.py, envfile.py  RabbitMQ's management API (api, orchestrator, starter); Claude Code's credential, the token
+management.py, envfile.py  RabbitMQ's management API (api, orchestrator); Claude Code's credential, the token
                            or the API key, exactly one, from .env.docker or the worker's environment (orchestrator R40,
                            worker R2, clients R12)
 testing.py                 playbooks.md R19: what a workspace playbook's tests need (Story, the rows and the clock, the
                            checks, RESTATED); it imports only contracts, playbooks and store, and no pytest
 ```
 
-The packages `api/`, `orchestrator/`, `starter/`, `worker/`, `linear/` and `client/` are leaves that nothing imports;
+The packages `api/`, `orchestrator/`, `worker/`, `linear/` and `client/` are leaves that nothing imports;
 what two parts share lives in a flat module of `factory/`, and `contracts.py` may be imported everywhere. The table of
 which module may import which has its one home in `tests/test_factory_imports.py`, which checks it. Nothing in the
 package imports `testing.py`: it is for the tests of a playbook, runtime's and a workspace's (no row of the table lists

@@ -3,11 +3,11 @@
 # mounted at the path FACTORY_ENV_FILE names; a changed Secret takes effect at its restart (R9). The passwords and the
 # sync call's token come from `secrets.env` by key, before the URLs (R10). Its pod runs as factory-orchestrator and
 # mounts its token, to create the FactoryJobs (R2, D8; orchestrator D39); the sync call listens on 8020, behind the
-# Service orchestrator (R3; orchestrator R43). FACTORY_JOB_DELIVERY from `orchestrator.jobDelivery` (k8s D39;
-# orchestrator D40). FACTORY_LINEAR_KEYS only when `orchestrator.linearKeys` is set. Ready once /tmp/ready exists,
-# which it writes when its start has succeeded (D29; orchestrator R42); no liveness or startup probe. The workspace's
-# repos.toml comes from factory-conf, mounted by subPath at the path the code reads, and each playbook of
-# `workspace.playbooks` from its ConfigMap as its folder (D35); the checksums restart it when either changes.
+# Service orchestrator (R3; orchestrator R43). FACTORY_LINEAR_KEYS only when `orchestrator.linearKeys` is set. Ready
+# once /tmp/ready exists, which it writes when its start has succeeded (D29; orchestrator R42); no liveness or startup
+# probe. The workspace's repos.toml comes from factory-conf, mounted by subPath at the path the code reads, and each
+# playbook of `workspace.playbooks` from its ConfigMap as its folder (D35); the checksums restart it when either
+# changes.
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -70,8 +70,6 @@ spec:
               value: amqp://factory-worker:factory-worker@rabbitmq/
             - name: FACTORY_ENV_FILE
               value: /opt/factory/env/.env.docker
-            - name: FACTORY_JOB_DELIVERY
-              value: {{ .Values.orchestrator.jobDelivery | quote }}
             {{- with .Values.orchestrator.linearKeys }}
             - name: FACTORY_LINEAR_KEYS
               value: {{ . | quote }}

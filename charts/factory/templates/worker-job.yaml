@@ -1,6 +1,6 @@
 # The worker's Job template (k8s R4, D35), `factory.workerJob`, in the ConfigMap the operator mounts as the directory
-# /opt/factory/k8s/, and the starter too while `orchestrator.jobDelivery` is `queue` (k8s D39); each one's checksum of it
-# restarts it when it changes, since it reads it once, at its start (operator R2, starter R12).
+# /opt/factory/k8s/; the operator's checksum of it restarts it when it changes, since it reads it once, at its start
+# (operator R2).
 apiVersion: v1
 kind: ConfigMap
 metadata:

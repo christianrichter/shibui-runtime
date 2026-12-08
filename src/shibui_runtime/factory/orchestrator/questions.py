@@ -29,10 +29,9 @@ def _the_job(job: JobRow) -> str:
     return f'{what} {short(job.id)}'
 
 
-def invalid_spec_question(job: JobRow, error: str, verb: str = 'published') -> str:
-    """R21a's question: with D40's `operator` the job couldn't be `started`; with `queue` it couldn't be `published`,
-    as before M7."""
-    return f"{_the_job(job)} couldn't be {verb}: its stored spec no longer validates: {error}."
+def invalid_spec_question(job: JobRow, error: str) -> str:
+    """R21a's question."""
+    return f"{_the_job(job)} couldn't be started: its stored spec no longer validates: {error}."
 
 
 def refused_question(job: JobRow, message: str) -> str:

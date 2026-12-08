@@ -56,7 +56,7 @@ COMMAND_TIMEOUT_S = 10.0
 ROOT = Path(__file__).resolve().parents[1]  # the checkout, whose playbooks/ `srt replay` reads by default (R12)
 QUEUES = {
     'queues': [
-        {'name': c.jobs_queue(), 'exists': True, 'messages_ready': 2, 'messages_unacknowledged': 0, 'consumers': 0},
+        {'name': 'jobs.default', 'exists': True, 'messages_ready': 2, 'messages_unacknowledged': 0, 'consumers': 0},
         {
             'name': c.DEAD_LETTER_QUEUE,
             'exists': False,
@@ -492,7 +492,7 @@ async def test_show_lists_each_messages_inputs(fake: FakeApi) -> None:
 async def test_queues(fake: FakeApi) -> None:
     code, out, _ = await srt(fake, 'queues')
     assert code == 0
-    assert out == f'{c.jobs_queue()}: 2 ready, 0 unacknowledged, 0 consumer(s)\n{c.DEAD_LETTER_QUEUE}: does not exist\n'
+    assert out == f'jobs.default: 2 ready, 0 unacknowledged, 0 consumer(s)\n{c.DEAD_LETTER_QUEUE}: does not exist\n'
 
 
 async def test_an_api_that_does_not_answer_exits_3(fake: FakeApi) -> None:

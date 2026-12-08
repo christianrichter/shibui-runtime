@@ -51,7 +51,7 @@ ORCHESTRATOR_USER = 'admin'
 # checks, matches none of them, since a write there reaches every queue.
 WORKER_CONFIGURE = r'^factory\.worker\.'
 WORKER_WRITE = r'^(factory\.results-in|factory\.events|factory\.worker\..*)$'
-WORKER_READ = r'^(factory\.jobs\..*|factory\.events|factory\.worker\..*)$'
+WORKER_READ = r'^(factory\.events|factory\.worker\..*)$'
 WORKER_TOPIC_WRITE = r'^task\.[0-9a-f-]+\.job\.[0-9a-f-]+\.[a-z_]+$'
 WORKER_TOPIC_READ = r'^task\.[0-9a-f-]+\.status$'
 
@@ -62,7 +62,7 @@ REF_PATTERN = re.compile(r'^[^-\s]\S*$')  # a branch, tag or commit; never start
 Source = Literal['tui', 'web', 'linear', 'api']  # where a command came from (api R4, linear R40)
 Effort = Literal['low', 'medium', 'high', 'xhigh', 'max']  # Claude Code's --effort
 MAX_SPEC_BYTES = 256 * 1024  # a job spec's JSON is at most 256 KiB (api D22, D7; playbooks R8)
-MAX_TIMEOUT_S = 10_800  # a job's time limit, at most 3 hours (api D7); the starter's deadline is 4.5 (starter D2)
+MAX_TIMEOUT_S = 10_800  # a job's time limit, at most 3 hours (api D7); a Job's deadline is 4.5 (operator D9)
 INPUT_NAME_PATTERN = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$')  # an input's name (inputs R4), in full
 # refused as an input's name, in any case (inputs D10)
 INSTRUCTION_NAMES = ('claude.md', 'claude.local.md', 'agents.md')
@@ -80,13 +80,6 @@ def check_input_name(name: str) -> str:
 
 
 InputName = Annotated[str, Field(pattern=INPUT_NAME_PATTERN.pattern), AfterValidator(check_input_name)]
-
-
-def jobs_queue(pool: str = DEFAULT_POOL) -> str:
-    """The queue a pool's workers take their jobs from."""
-    if not NAME_PATTERN.match(pool):
-        raise ValueError(f'invalid pool name: {pool!r}')
-    return f'factory.jobs.{pool}'
 
 
 def job_event_key(task_id: UUID, job_id: UUID, kind: str) -> str:
@@ -156,7 +149,7 @@ class _Message(_Model):
     version: Literal[1] = Field(default=1, description='Contract version; a breaking change raises it.')
 
 
-# --- jobs: the job spec (orchestrator -> worker, queue factory.jobs.<pool>) ---
+# --- jobs: the job spec (orchestrator -> worker, as a FactoryJob's job file) ---
 
 
 class SessionSpec(_Model):

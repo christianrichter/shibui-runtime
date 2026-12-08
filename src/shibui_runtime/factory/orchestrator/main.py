@@ -1,10 +1,9 @@
-"""The orchestrator's start (R1) and its broker: with D40's `queue`, the jobs with confirms; the events without
-(R22), the commands and the results consumed with a prefetch of 1 each, and the connection's loss and return (R19a).
-From M3: the playbooks first, the router's credential from `FACTORY_ENV_FILE` (R40) and the router's call (R32). From
-M7, by `FACTORY_JOB_DELIVERY` (D40): with `operator`, the workers' broker account after the declarations (R45, D38),
-the `FactoryJob`s through the Kubernetes client (D35, D39) and the sync call always (R43); with `queue`, the sync call
-only when `FACTORY_OPERATOR_TOKEN` is set. Once the consumers run and the sync call's server listens, it writes
-`READY_FILE`, which k8s's readiness probe looks for (R42, k8s D29)."""
+"""The orchestrator's start (R1) and its broker: the events without confirms (R22), the commands and the results
+consumed with a prefetch of 1 each, and the connection's loss and return (R19a). From M3: the playbooks first, the
+router's credential from `FACTORY_ENV_FILE` (R40) and the router's call (R32). From M7: the workers' broker account
+after the declarations (R45, D38), the `FactoryJob`s through the Kubernetes client (D35, D39) and the sync call (R43).
+Once the consumers run and the sync call's server listens, it writes `READY_FILE`, which k8s's readiness probe looks
+for (R42, k8s D29)."""
 
 from __future__ import annotations
 
@@ -17,10 +16,8 @@ from dataclasses import dataclass
 from dataclasses import field
 from pathlib import Path
 from typing import Any
-from typing import Literal
 
 import aio_pika
-import aiormq
 from pydantic import BaseModel
 
 from shibui_runtime.factory import contracts as c
@@ -49,13 +46,18 @@ from shibui_runtime.factory.topology import declare_orchestrator_topology
 log = logging.getLogger(__name__)
 
 EVENT_PUBLISH_TIMEOUT_S = 2.0
-JOB_CONFIRM_TIMEOUT_S = 30.0
 
 READY_FILE = Path('/tmp/ready')  # noqa: S108 (R42, k8s D29: the readiness probe's file, written once)
 
-Delivery = Literal['queue', 'operator']  # D40
-DELIVERIES: tuple[Delivery, ...] = ('queue', 'operator')
-OPERATOR_VARIABLES = ('FACTORY_OPERATOR_TOKEN', 'RABBITMQ_MANAGEMENT_URL', 'FACTORY_WORKER_AMQP_URL')  # R1, D40
+# R1: each one missing or empty stops the start
+REQUIRED = (
+    'DATABASE_URL',
+    'AMQP_URL',
+    'FACTORY_ENV_FILE',
+    'FACTORY_OPERATOR_TOKEN',
+    'RABBITMQ_MANAGEMENT_URL',
+    'FACTORY_WORKER_AMQP_URL',
+)
 
 
 @dataclass(frozen=True)
@@ -67,23 +69,17 @@ class Config:
     database_url: str
     amqp_url: str
     env_file: Path
+    operator_token: str = field(repr=False)  # R43
+    management_url: str = field(repr=False)  # R45
+    worker_credentials: tuple[str, str] = field(repr=False)  # R45
     sweep_s: float = 30.0
     playbooks_dir: Path = PLAYBOOKS_DIR
     linear_keys: tuple[str, ...] = ()  # R36, D34: no default
     router_timeout_s: float = TIMEOUT_S  # R32
-    delivery: Delivery = 'queue'  # D40: FACTORY_JOB_DELIVERY
-    operator_token: str | None = field(default=None, repr=False)  # R43: set and not empty, or None
-    management_url: str | None = field(default=None, repr=False)  # R45: with `operator` only
-    worker_credentials: tuple[str, str] | None = field(default=None, repr=False)  # R45: with `operator` only
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> Config:
-        delivery = env.get('FACTORY_JOB_DELIVERY') or 'queue'
-        if delivery not in DELIVERIES:
-            raise SystemExit('FACTORY_JOB_DELIVERY must be queue or operator')
-        operator = delivery == 'operator'
-        required = ('DATABASE_URL', 'AMQP_URL', 'FACTORY_ENV_FILE', *(OPERATOR_VARIABLES if operator else ()))
-        missing = [name for name in required if not env.get(name)]
+        missing = [name for name in REQUIRED if not env.get(name)]
         if missing:
             raise SystemExit(f'missing configuration: {", ".join(missing)}')
         _, broker_login = split_credentials(env['AMQP_URL'])
@@ -95,14 +91,13 @@ class Config:
             database_url=env['DATABASE_URL'],
             amqp_url=env['AMQP_URL'],
             env_file=Path(env['FACTORY_ENV_FILE']),
+            operator_token=env['FACTORY_OPERATOR_TOKEN'],
+            management_url=env['RABBITMQ_MANAGEMENT_URL'],
+            worker_credentials=worker_credentials(env),
             sweep_s=float(env.get('FACTORY_SWEEP_S') or 30),
             playbooks_dir=Path(env.get('FACTORY_PLAYBOOKS_DIR') or PLAYBOOKS_DIR),
             linear_keys=keys,
             router_timeout_s=float(env.get('FACTORY_ROUTER_TIMEOUT_S') or TIMEOUT_S),
-            delivery='operator' if operator else 'queue',
-            operator_token=env.get('FACTORY_OPERATOR_TOKEN') or None,
-            management_url=env['RABBITMQ_MANAGEMENT_URL'] if operator else None,
-            worker_credentials=worker_credentials(env) if operator else None,
         )
 
 
@@ -139,7 +134,7 @@ class AmqpPublisher:
     def __init__(self, connection: aio_pika.abc.AbstractRobustConnection) -> None:
         self.connection = connection
         self.up = True
-        self._jobs: aio_pika.abc.AbstractChannel | None = None
+        self._topology: aio_pika.abc.AbstractChannel | None = None
         self._events_channel: aio_pika.abc.AbstractChannel | None = None
         self._events: aio_pika.abc.AbstractExchange | None = None
         self._consumers: list[aio_pika.abc.AbstractChannel] = []
@@ -150,8 +145,8 @@ class AmqpPublisher:
 
     async def setup(self) -> tuple[aio_pika.abc.AbstractQueue, aio_pika.abc.AbstractQueue]:
         """R1: the declarations (contracts R3). Returns the commands and the results queue."""
-        self._jobs = await self.connection.channel(publisher_confirms=True, on_return_raises=True)
-        queues = await declare_orchestrator_topology(self._jobs)
+        self._topology = await self.connection.channel(publisher_confirms=False)
+        queues = await declare_orchestrator_topology(self._topology)
         self._events_channel = await self.connection.channel(publisher_confirms=False)
         self._events = await self._events_channel.get_exchange(c.EVENTS_EXCHANGE, ensure=False)
         return queues
@@ -160,15 +155,6 @@ class AmqpPublisher:
         """R1: `factory.commands` and `factory.results`, each on a channel of its own, kept (above)."""
         for queue_name in (c.COMMANDS_QUEUE, c.RESULTS_QUEUE):
             self._consumers.append(await consume(self.connection, queue_name, orchestrator))
-
-    async def publish_job(self, job: c.ClaudeJob) -> None:
-        """D40's `queue`: the job to its pool's queue, persistent, with the broker's confirm."""
-        assert self._jobs is not None
-        confirmation = await self._jobs.default_exchange.publish(
-            c.amqp_message(job, persistent=True), routing_key=c.jobs_queue(job.pool), timeout=JOB_CONFIRM_TIMEOUT_S
-        )
-        if not isinstance(confirmation, aiormq.spec.Basic.Ack):
-            raise RuntimeError(f'the broker answered {confirmation!r}')
 
     async def publish_event(self, event: BaseModel, routing_key: str) -> None:
         assert self._events is not None
@@ -263,8 +249,7 @@ async def run(env: Mapping[str, str] | None = None) -> None:
         connection = await aio_pika.connect_robust(config.amqp_url, timeout=30)
         publisher = AmqpPublisher(connection)
         await publisher.setup()
-        if config.delivery == 'operator':
-            await workers_account(config, stack)  # R45: after the declarations, before the fresh leases
+        await workers_account(config, stack)  # R45: after the declarations, before the fresh leases
         orchestrator = Orchestrator(
             store,
             publisher,
@@ -272,21 +257,14 @@ async def run(env: Mapping[str, str] | None = None) -> None:
             call=call,
             claude_version=version,
             linear_keys=config.linear_keys,
-            factory_jobs=K8sFactoryJobs(environ=environ) if config.delivery == 'operator' else None,  # D39, D40
+            factory_jobs=K8sFactoryJobs(environ=environ),  # D39
         )
         watch_connection(connection, publisher, orchestrator)
         await orchestrator.start()
-        if config.operator_token is not None:  # R43; D40: with `queue` only when the token is set
-            await stack.enter_async_context(serving(create_sync_app(orchestrator, config.operator_token), SYNC_PORT))
+        await stack.enter_async_context(serving(create_sync_app(orchestrator, config.operator_token), SYNC_PORT))  # R43
         await publisher.consume(orchestrator)
         READY_FILE.touch()  # R42: the start has succeeded; the decisions due may take minutes
-        log.info(
-            'consuming %s and %s, a sweep every %.0f s; the jobs go out by %s',
-            c.COMMANDS_QUEUE,
-            c.RESULTS_QUEUE,
-            config.sweep_s,
-            config.delivery,
-        )
+        log.info('consuming %s and %s, a sweep every %.0f s', c.COMMANDS_QUEUE, c.RESULTS_QUEUE, config.sweep_s)
         await orchestrator.take_due()  # R1, R38: after the jobs not yet sent, the decisions due
         while True:
             await asyncio.sleep(config.sweep_s)
@@ -294,10 +272,8 @@ async def run(env: Mapping[str, str] | None = None) -> None:
 
 
 async def workers_account(config: Config, stack: contextlib.AsyncExitStack) -> None:
-    """R45, D38: the workers' broker account (contracts R5a), with its read permission on the jobs queues (D40), through
-    the management client the API shares, closed when the orchestrator stops. A call that fails stops the start."""
-    assert config.management_url is not None
-    assert config.worker_credentials is not None
+    """R45, D38: the workers' broker account (contracts R5a), through the management client the API shares, closed
+    when the orchestrator stops. A call that fails stops the start."""
     management = ManagementClient(config.management_url)
     stack.push_async_callback(management.close)
     try:

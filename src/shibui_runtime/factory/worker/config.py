@@ -8,14 +8,12 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cached_property
 
-from shibui_runtime.factory.contracts import DEFAULT_POOL
-from shibui_runtime.factory.contracts import jobs_queue
 from shibui_runtime.factory.envfile import EnvFileError
 from shibui_runtime.factory.envfile import claude_credential
 from shibui_runtime.factory.redact import Redactor
 
 # and exactly one of Claude Code's credentials, CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY (R1, R2)
-REQUIRED = ('AMQP_URL', 'FACTORY_S3_BUCKET', 'GITHUB_TOKEN', 'GITLAB_TOKEN')
+REQUIRED = ('AMQP_URL', 'FACTORY_JOB_FILE', 'FACTORY_S3_BUCKET', 'GITHUB_TOKEN', 'GITLAB_TOKEN')
 
 # Variables the worker needs and the job's commands don't (worker D18): kept out of their environment, so nothing in a
 # job picks them up by itself; a tool that reads the worker's /proc/<pid>/environ still gets them (D18's accepted
@@ -34,8 +32,7 @@ class ConfigError(Exception):
 @dataclass(frozen=True)
 class Config:
     amqp_url: str
-    job_file: str | None  # R5, D42: the job's file; None (unset or empty) takes a message from the pool's queue
-    pool: str  # read and checked in both modes, used only without a job file (D42)
+    job_file: str  # R5, D42: the job's file, which the operator mounts
     bucket: str
     region: str
     github_token: str
@@ -65,15 +62,9 @@ class Config:
             credential = claude_credential(env, 'the environment')
         except EnvFileError as e:
             raise ConfigError(str(e)) from None
-        pool = env.get('FACTORY_POOL') or DEFAULT_POOL
-        try:
-            jobs_queue(pool)
-        except ValueError as e:
-            raise ConfigError(f'FACTORY_POOL: {e}') from e
         return cls(
             amqp_url=env['AMQP_URL'],
-            job_file=env.get('FACTORY_JOB_FILE') or None,
-            pool=pool,
+            job_file=env['FACTORY_JOB_FILE'],
             bucket=env['FACTORY_S3_BUCKET'],
             region=env.get('AWS_REGION') or 'eu-central-1',
             github_token=env['GITHUB_TOKEN'],

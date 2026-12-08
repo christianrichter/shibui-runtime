@@ -1,17 +1,13 @@
 # Build: make build (docker build -t shibui-runtime .)
 FROM ubuntu:24.04
 
-# Add external repos (Node.js, Kubernetes, GitHub CLI, ppa:mubiinc/ruby). kubectl from the Kubernetes apt repository of
-# v1.36, which fits clusters 1.35 to 1.37 (factory k8s R5): kubectl supports one minor version of skew, and the
-# starter's k8s backend runs it against the cluster (starter R12). ppa:mubiinc/ruby's signing key comes from Ubuntu's
+# Add external repos (Node.js, GitHub CLI, ppa:mubiinc/ruby). ppa:mubiinc/ruby's signing key comes from Ubuntu's
 # keyserver by its fingerprint, pinned here as Launchpad's API gives it (`signing_key_fingerprint` of
 # ~mubiinc/+archive/ubuntu/ruby); the build fails unless the download holds exactly that one primary key (worker D39)
 ARG RUBY_PPA_FINGERPRINT=AC06977C32894BE3E1938A0CEEC3C05259928381
 RUN apt-get update && \
     apt-get install -y --no-install-recommends curl ca-certificates gnupg && \
     curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && \
-    curl -fsSL https://pkgs.k8s.io/core:/stable:/v1.36/deb/Release.key | gpg --dearmor -o /etc/apt/keyrings/kubernetes-apt-keyring.gpg && \
-    echo "deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.k8s.io/core:/stable:/v1.36/deb/ /" > /etc/apt/sources.list.d/kubernetes.list && \
     curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | tee /etc/apt/keyrings/githubcli-archive-keyring.gpg > /dev/null && \
     chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg && \
     echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" > /etc/apt/sources.list.d/github-cli.list && \
@@ -33,7 +29,6 @@ RUN apt-get update && \
         git jq ripgrep bc sudo openssh-client unzip zip less \
         gh \
         nodejs \
-        kubectl \
         tini \
         ruby3.4 \
         python3-pip python3-dev python3-venv && \
@@ -139,5 +134,5 @@ COPY --chown=factory:factory docker/workspace.md /opt/factory/workspace.md
 
 WORKDIR /home/factory
 
-# The factory worker (worker R23, R24): one job from factory.jobs.<pool>, then it exits
+# The factory worker (worker R23, R24): one job from its job file, then it exits
 ENTRYPOINT ["python3", "-m", "shibui_runtime.factory.worker"]

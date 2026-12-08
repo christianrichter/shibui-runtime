@@ -101,11 +101,13 @@ def make_job(**overrides: Any) -> c.ClaudeJob:
     return c.ClaudeJob.model_validate(job_spec(**overrides))
 
 
+JOB_FILE = '/opt/factory/job/job.json'  # where the operator mounts a worker's job file (operator R9)
+
+
 def config(**overrides: Any) -> Config:
     values: dict[str, Any] = {
         'amqp_url': 'amqp://test/',
-        'job_file': None,
-        'pool': 'default',
+        'job_file': JOB_FILE,
         'bucket': 'factory-test',
         'region': 'eu-central-1',
         'github_token': 'gh-secret',
@@ -123,6 +125,7 @@ def config(**overrides: Any) -> Config:
 
 ENV = {
     'AMQP_URL': 'amqp://test/',
+    'FACTORY_JOB_FILE': JOB_FILE,
     'FACTORY_S3_BUCKET': 'factory-test',
     'GITHUB_TOKEN': 'gh-secret',
     'GITLAB_TOKEN': 'gl-secret',
@@ -133,23 +136,10 @@ ENV = {
 # --- RabbitMQ ---
 
 
-class FakeDelivery:
-    def __init__(self, body: bytes, log: list[str]) -> None:
-        self.body = body
-        self.log = log
-
-    async def ack(self) -> None:
-        self.log.append('ack')
-
-    async def reject(self, requeue: bool) -> None:
-        self.log.append(f'reject requeue={requeue}')
-
-
 class FakeBroker:
     """Records every action in `log`, in order; `fail` decides which result publishes go unconfirmed."""
 
-    def __init__(self, *bodies: bytes, fail: Callable[[BaseModel], bool] | None = None) -> None:
-        self.bodies = list(bodies)
+    def __init__(self, *, fail: Callable[[BaseModel], bool] | None = None) -> None:
         self.fail = fail or (lambda message: False)
         self.log: list[str] = []
         self.results: list[BaseModel] = []
@@ -158,10 +148,6 @@ class FakeBroker:
         self.closed = False
         self.watchers: list[tuple[UUID, Callable[[bytes], None]]] = []  # R30: the task's status events
         self.watch_fails = False
-
-    async def get_job(self) -> FakeDelivery | None:
-        self.log.append('get')
-        return FakeDelivery(self.bodies.pop(0), self.log) if self.bodies else None
 
     async def publish_result(self, message: BaseModel, *, timeout_s: float, retry: bool) -> None:
         kind = message.type  # type: ignore[attr-defined]
@@ -519,20 +505,15 @@ async def run(
     workspace_rules: bool = True,
     write_transcript: bool = True,
     cfg: Any = None,
-    job_file: bool = False,
     **scenario: Any,
 ) -> tuple[int, FakeBroker, FakeS3, FakeRunner]:
-    """One worker run on `spec`; the stub claude prints `lines` and does what `scenario` says (STUB). With `job_file`,
-    the spec is the worker's job file and the broker holds no message (worker R5, D42); without it, the message."""
+    """One worker run on `spec`, its job file (worker R5, D42); the stub claude prints `lines` and does what `scenario`
+    says (STUB)."""
     body = spec if isinstance(spec, bytes) else json.dumps(spec).encode()
-    cfg = cfg or config()
+    path = tmp_path / 'job.json'
+    path.write_bytes(body)
+    cfg = dataclasses.replace(cfg or config(), job_file=str(path))
     broker = broker or FakeBroker()
-    if job_file:
-        path = tmp_path / 'job.json'
-        path.write_bytes(body)
-        cfg = dataclasses.replace(cfg, job_file=str(path))
-    else:
-        broker.bodies.append(body)
     s3 = s3 or FakeS3()
     runner = runner or FakeRunner()
     p = paths(tmp_path, catalog, workspace, workspace_rules)
@@ -621,14 +602,15 @@ class GlobalGit(Runner):
 
 class FakeFactoryJobs:
     """The orchestrator's Kubernetes client (orchestrator D39): each `FactoryJob` as `factory_job` builds it, by name;
-    a name created again counts as created, as the API server's 409 does (D35). `refuse` makes the cluster refuse a
-    job's `FactoryJob` with a message (a 400 or 422, R20), `refusal` every job's; `down` fails every create
-    otherwise, `fail` the creates of the jobs it holds."""
+    a name created again counts as created, as the API server's 409 does (D35). `jobs` holds the job of each create
+    that answered, in order. `refuse` makes the cluster refuse a job's `FactoryJob` with a message (a 400 or 422,
+    R20), `refusal` every job's; `down` fails every create otherwise, `fail` the creates of the jobs it holds."""
 
     def __init__(self, log: list[str] | None = None) -> None:
         self.log = log if log is not None else []
         self.objects: dict[str, dict[str, Any]] = {}
         self.creates: list[str] = []  # the names, one per create that answered
+        self.jobs: list[c.ClaudeJob] = []  # the jobs, one per create that answered
         self.refuse: dict[UUID, str] = {}
         self.refusal: str | None = None
         self.down = False
@@ -645,6 +627,7 @@ class FakeFactoryJobs:
         obj = factory_job(job)
         name = obj['metadata']['name']
         self.creates.append(name)
+        self.jobs.append(job)
         self.objects.setdefault(name, obj)
         self.log.append(f'factoryjob {str(job.job_id)[:8]}')
 

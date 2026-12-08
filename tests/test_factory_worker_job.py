@@ -36,7 +36,6 @@ from tests.factory_fakes import NOW
 from tests.factory_fakes import WORKSPACE_RULES_TEXT
 from tests.factory_fakes import WORKSPACE_TEXT
 from tests.factory_fakes import FakeBroker
-from tests.factory_fakes import FakeDelivery
 from tests.factory_fakes import FakeRunner
 from tests.factory_fakes import FakeS3
 from tests.factory_fakes import config
@@ -110,28 +109,19 @@ async def test_recorded_stream_gives_events_and_result(tmp_path: Path) -> None:
     assert c.session_key(FIXTURE_SESSION) in s3.objects
 
 
-# --- A4: started, the acknowledgement, heartbeats, one final message ---
+# --- A4: started, heartbeats, one final message ---
 
 
-async def test_started_is_confirmed_before_the_ack(tmp_path: Path) -> None:
+async def test_started_is_confirmed_first(tmp_path: Path) -> None:
+    """R7, R30: the status queue, then `started`, confirmed, then the job; the final message last."""
     spec = job_spec()
     code, broker, _, _ = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
-    assert broker.log[:4] == ['get', 'watch', 'confirmed started', 'ack']  # R30: the status queue first
+    assert broker.log[:2] == ['watch', 'confirmed started']  # R30: the status queue first
     started = broker.results[0]
     assert isinstance(started, c.JobStarted)
     assert (started.worker, started.claude_version, started.heartbeat_s) == ('factory-worker-test', '2.1.316', 60)
     assert broker.log[-1] == 'confirmed finished'
-
-
-async def test_no_confirm_of_started_requeues_and_exits_4(tmp_path: Path) -> None:
-    broker = FakeBroker(fail=lambda m: m.type == 'started')
-    runner = FakeRunner()
-    code, broker, _, _ = await run(tmp_path, job_spec(), broker=broker, runner=runner)
-    assert code == EXIT_BROKER
-    assert 'ack' not in broker.log
-    assert broker.log[-1] == 'reject requeue=True'
-    assert runner.calls == []  # contracts R11: the job doesn't run
 
 
 async def test_heartbeats_start_before_the_preparation(tmp_path: Path) -> None:
@@ -161,17 +151,12 @@ async def test_heartbeats_start_before_the_preparation(tmp_path: Path) -> None:
     assert broker.results[0].heartbeat_s == 1
 
 
-@pytest.mark.parametrize('job_file', [False, True], ids=['message', 'job-file'])
-async def test_an_unconfirmed_final_message_exits_5(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, job_file: bool
-) -> None:
-    """R21, R22, D43, with a job file and without one (D42)."""
+async def test_an_unconfirmed_final_message_exits_5(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """R21, R22, D43."""
     monkeypatch.setattr(job_module, 'FINAL_PUBLISH_S', 0.2)
     spec = job_spec()
     broker = FakeBroker(fail=lambda m: m.type == 'finished')
-    code, broker, _, _ = await run(
-        tmp_path, spec, broker=broker, lines=success(spec['session']['session_id']), job_file=job_file
-    )
+    code, broker, _, _ = await run(tmp_path, spec, broker=broker, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINAL
     assert broker.log.count('unconfirmed finished') > 1  # R21: retried until the deadline
 
@@ -210,72 +195,19 @@ async def test_heartbeats_go_on_until_the_final_message_is_confirmed(
     assert 'confirmed heartbeat' not in broker.log[confirmed:]
 
 
-async def test_empty_queue_exits_0(tmp_path: Path) -> None:
-    broker = FakeBroker()
-    worker = Worker(config(), broker, Storage(FakeS3(), 'b'), claude_version='2.1.316', paths=paths(tmp_path))
-    assert await worker.run() == EXIT_FINISHED
-    assert broker.results == []
-
-
-@pytest.mark.parametrize(
-    'body',
-    [
-        b'not json',
-        json.dumps(job_spec(version=2)).encode(),
-        json.dumps(job_spec(kind='command')).encode(),
-        json.dumps({**job_spec(), 'result_schema': {'type': 'array'}}).encode(),
-    ],
-)
-async def test_an_invalid_job_spec_is_dead_lettered(tmp_path: Path, body: bytes) -> None:
-    """R6, contracts R8: rejected without requeue, exit 2, nothing published."""
-    code, broker, _, _ = await run(tmp_path, body)
-    assert code == EXIT_INVALID
-    assert broker.log == ['get', 'reject requeue=False']
-    assert broker.results == []
-
-
-class BrokenBroker(FakeBroker):
-    """The connection drops when the job message is taken, or when an invalid one is rejected."""
-
-    def __init__(self, *bodies: bytes, fail_on: str) -> None:
-        super().__init__(*bodies)
-        self.fail_on = fail_on
-
-    async def get_job(self) -> FakeDelivery | None:
-        if self.fail_on == 'get':
-            raise ConnectionError('connection lost')
-        delivery = await super().get_job()
-        if delivery is not None and self.fail_on == 'reject':
-
-            async def reject(requeue: bool) -> None:
-                raise ConnectionError('connection lost')
-
-            delivery.reject = reject  # type: ignore[method-assign]
-        return delivery
-
-
-@pytest.mark.parametrize('fail_on', ['get', 'reject'])
-async def test_a_broker_failure_before_the_start_exits_4(tmp_path: Path, fail_on: str) -> None:
-    """R22: taking the message, or dead-lettering an invalid one, fails on the broker; nothing is published."""
-    code, broker, _, _ = await run(tmp_path, b'not json', broker=BrokenBroker(fail_on=fail_on))
-    assert code == EXIT_BROKER
-    assert broker.results == []
-
-
 # --- A23: the job file (R5 to R7, D42) ---
 
 
 @pytest.mark.parametrize('ends', ['finished', 'failed'])
-async def test_a_job_file_runs_without_a_message(tmp_path: Path, ends: str, caplog: pytest.LogCaptureFixture) -> None:
+async def test_a_job_file_runs(tmp_path: Path, ends: str, caplog: pytest.LogCaptureFixture) -> None:
     """Worker A23: R5, R7, R22, D42."""
     spec = job_spec()
     sid = spec['session']['session_id']
     lines = success(sid) if ends == 'finished' else [init_event(sid)]
-    code, broker, _, _ = await run(tmp_path, spec, lines=lines, job_file=True)
+    code, broker, _, _ = await run(tmp_path, spec, lines=lines)
     assert code == (EXIT_FINISHED if ends == 'finished' else EXIT_FAILED)
     assert broker.log[:2] == ['watch', 'confirmed started']  # R30: the status queue first
     assert broker.log[-1] == f'confirmed {ends}'
-    assert not [action for action in broker.log if action == 'get' or action == 'ack' or action.startswith('reject')]
     assert final(broker).job_id == UUID(spec['job_id'])
     assert [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR] == []
 
@@ -291,7 +223,7 @@ async def test_a_job_file_runs_without_a_message(tmp_path: Path, ends: str, capl
 )
 async def test_an_invalid_job_file_exits_2(tmp_path: Path, body: bytes, caplog: pytest.LogCaptureFixture) -> None:
     """Worker A23: R6, D42."""
-    code, broker, _, runner = await run(tmp_path, body, job_file=True)
+    code, broker, _, runner = await run(tmp_path, body)
     assert code == EXIT_INVALID
     assert broker.log == []
     assert broker.results == []
@@ -303,7 +235,7 @@ async def test_an_unconfirmed_started_with_a_job_file_exits_4(tmp_path: Path) ->
     """Worker A23: R7, D42, D43."""
     broker = FakeBroker(fail=lambda m: m.type == 'started')
     runner = FakeRunner()
-    code, broker, _, _ = await run(tmp_path, job_spec(), broker=broker, runner=runner, job_file=True)
+    code, broker, _, _ = await run(tmp_path, job_spec(), broker=broker, runner=runner)
     assert code == EXIT_BROKER
     assert broker.log == ['watch', 'unconfirmed started']
     assert runner.calls == []  # contracts R11: the job doesn't run
@@ -316,9 +248,11 @@ async def test_no_scratch_dir_still_sends_one_failed(tmp_path: Path, monkeypatch
         raise OSError(28, 'No space left on device')
 
     monkeypatch.setattr(job_module.tempfile, 'mkdtemp', full)
-    broker = FakeBroker(json.dumps(job_spec()).encode())
+    broker = FakeBroker()
+    job_file = tmp_path / 'job.json'
+    job_file.write_text(json.dumps(job_spec()))
     worker = Worker(
-        config(),
+        config(job_file=str(job_file)),
         broker,
         Storage(FakeS3(), 'b'),
         claude_version='2.1.316',
@@ -1230,7 +1164,7 @@ async def test_a_watch_that_fails_leaves_the_job_running(tmp_path: Path) -> None
     broker.watch_fails = True
     code, broker, _, _ = await run(tmp_path, spec, broker=broker, lines=success(spec['session']['session_id']))
     assert code == EXIT_FINISHED
-    assert broker.log[:3] == ['get', 'watch failed', 'confirmed started']
+    assert broker.log[:2] == ['watch failed', 'confirmed started']
 
 
 async def test_a_cancel_during_the_setup_kills_it_and_claude_never_starts(tmp_path: Path) -> None:

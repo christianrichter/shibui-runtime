@@ -8,8 +8,7 @@
   `factory_http.py` and `factory_api_server.py` (the API served), `factory_client_api.py` (the clients' fake API,
   `FakeApi`, used by the `srt` and TUI suites), `factory_samples.py` (software-change's results), `factory_prompts.py`
   (every built-in playbook's rendered case), `factory_linear.py` and `factory_linear_server.py` (a fake Linear, the service
-  served), `factory_pg.py` (the record suites' Postgres), `factory_starter.py` (the starter's stub kubectl and
-  harness), `fixtures/factory/`.
+  served), `factory_pg.py` (the record suites' Postgres), `fixtures/factory/`.
 - `test_factory_k8s.py` renders the chart `charts/factory/` with `helm template`, so the suite needs `helm` on PATH.
 - The Postgres side by hand, against a deployment's Postgres: `kubectl -n <namespace> port-forward svc/postgres
   5433:5432`, then, with the URL built from `docker/.env` by the shell (store I2):

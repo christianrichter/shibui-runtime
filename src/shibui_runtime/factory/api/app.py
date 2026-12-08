@@ -578,8 +578,8 @@ def create_app(deps: Deps, *, token: str, start_outbox: bool = True) -> FastAPI:
         queues, from the management API."""
         async with deps.store.transaction(read_only=True) as tx:
             queued = await tx.count_queued_jobs()
-        views = [
-            QueueView(name=c.jobs_queue(), exists=True, messages_ready=queued, messages_unacknowledged=0, consumers=0)
+        views = [  # R14: the name `jobs.default`
+            QueueView(name='jobs.default', exists=True, messages_ready=queued, messages_unacknowledged=0, consumers=0)
         ]
         try:
             for name in QUEUES:
