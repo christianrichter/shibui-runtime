@@ -1,6 +1,6 @@
 # Operator
 
-- **Milestone:** M7.
+- **Milestone:** M7; M8 (the worker's outcome from its termination message, the start report, the finalizer).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `operator/` (a Gradle project in Java, `./gradlew check`), its image `operator/Dockerfile`, and the
   definition of `FactoryJob` that fabric8's generator writes from its Java classes into
@@ -14,14 +14,16 @@
 The operator starts the factory's workers. Each job attempt is a custom resource, a `FactoryJob`, which the
 orchestrator creates after it records the job ([orchestrator](orchestrator.md) D35). The operator reconciles each one:
 it starts a worker's Job for it within a limit per pool, delivers the job to the worker as a file, makes a new pod for
-a worker that ends before it began, writes the `FactoryJob`'s status and events, reports its end to the orchestrator,
-and deletes it a day later. The `FactoryJob`s waiting for a slot are the job queue (`kubectl get fj`). It replaces the
+a worker that ends before it began, writes the `FactoryJob`'s status and events, reports its start and its end to the
+orchestrator, the end with the worker's outcome (M8), holds it with a finalizer until its end is reported (M8), and
+deletes it a day later. The `FactoryJob`s waiting for a slot are the job queue (`kubectl get fj`). It replaces the
 starter (DESIGN.md "Operator"); it never touches RabbitMQ, Postgres or S3.
 
 ## Kubernetes, JOSDK and fabric8 as found
 
-Read in their documentation on Dec 6 2026, measured in a deployment's bucket the same day, and read in the kubelet's
-source on Dec 7 2026; the facts D5, D11, D15, D16 and R5's `message` and start rest on.
+Read in their documentation on Dec 6 2026, measured in a deployment's bucket the same day, read in the kubelet's
+source on Dec 7 2026, and tried with Jobs made from a deployment's worker template on microk8s 1.36.2 on Dec 8 2026;
+the facts D5, D11, D15, D16, D21 to D23 and R5's `message` and start rest on.
 
 - JOSDK never reconciles one resource twice at once, and it may reconcile different resources at the same time. With
   `JOSDK_WATCH_CURRENT` an operator watches only its own namespace. JOSDK's CI tests it on Java 17, 21 and 25.
@@ -39,6 +41,16 @@ source on Dec 7 2026; the facts D5, D11, D15, D16 and R5's `message` and start r
   as the worker's is).
 - 1,057 prompts in a deployment's bucket had a median of 15.6 KB and a maximum of 60 KB; the result schemas at most
   3.2 KB.
+- A container's terminated `message` is what it wrote to `/dev/termination-log`, which the worker image's user, uid
+  1000, can write, and a message it wrote is kept also when it fails with `FallbackToLogsOnError`. The kubelet keeps
+  a message's last 4,096 bytes, so a longer one loses its start (Dec 8 2026).
+- A liveness probe that fails kills a container whose pod has `restartPolicy: Never` and doesn't restart it: the pod
+  is `Failed`, its Job `Failed` with `BackoffLimitExceeded`, and the container's status shows only its exit code
+  (143 after SIGTERM, 137 after the grace period's SIGKILL) and the reason `Error`; only the events say it was the
+  probe. What an exec probe writes to `/dev/termination-log` is the container's message (Dec 8 2026).
+- At a Job's `activeDeadlineSeconds` the Job controller deletes its pod at once: the pod's last status, with the
+  message its container wrote on SIGTERM, is seen only in watch events, never in a pod that can be read afterwards
+  (Dec 8 2026).
 
 ## Decisions
 
@@ -136,6 +148,23 @@ source on Dec 7 2026; the facts D5, D11, D15, D16 and R5's `message` and start r
   metadata pins, so a marker never comes from the mirror. Maven Central serves only what the mirror answers "not
   found"; an error of the mirror fails the build, as Maven Central's 429 did, and Gradle doesn't fall through to the
   next repository (checked Dec 7 2026), accepted.
+- **D21** (M8) The operator reads the worker container's terminated `message` as a `JobOutcome`
+  ([contracts](contracts.md) D19), and puts one that validates into the status and the report; anything else, the
+  end of a log or a cut message, is no outcome, and stays the `message`. The liveness probe's marker,
+  `{"reason":"Hung"}` ([k8s](k8s.md) R4), gives the reason `Hung` (Christian, Dec 8 2026). Why: the orchestrator
+  takes a job's end from the outcome ([orchestrator](orchestrator.md) R44), and without the marker a probe's kill
+  shows in the status only as an exit code and `Error` (as found).
+- **D22** (M8) The operator reports a job's start once its worker container is ready, which the worker's ready file
+  and the template's readiness probe give ([worker](worker.md) D46), not once the container has started
+  (Christian, Dec 8 2026). Why: the orchestrator repeats a cancelled task's `cancelled` at the start
+  ([orchestrator](orchestrator.md) R44), and the worker hears it only once it has subscribed, after its
+  configuration check; and a ready container has passed the check, so no pre-start end follows it (R11).
+- **D23** (M8) A finalizer holds each `FactoryJob` until its end is reported; a `FactoryJob` deleted before its end
+  has its Job deleted and is reported `Deleted`, and its job fails without a retry ([orchestrator](orchestrator.md)
+  R44). No finalizer holds a worker's pod (Christian, Dec 8 2026). Why: a `FactoryJob` deleted by hand, by its
+  cleanup or, from M9, with its run, still reaches the record; a finalizer on the pod would keep the message a
+  worker writes at its deadline (as found), at the price of a second finalizer to remove on every path, and the
+  Job's `DeadlineExceeded` says enough.
 
 ## Requirements
 
@@ -164,10 +193,12 @@ source on Dec 7 2026; the facts D5, D11, D15, D16 and R5's `message` and start r
   - `taskId`, `jobId`, `attempt`, `repo` and `pool`: the job's `task_id`, `job_id`, `attempt`, `repo` and `pool`.
 - **R5** Its status, which only the operator writes: `phase`; `jobName` and `podName`, its current Job and pod;
   `startedAt` and `finishedAt`, when its worker container started and when the `FactoryJob` ended; `exitCode` and
-  `reason`, one word, and `message`, the text (R11 to R15a): the worker container's terminated `message`, which the
+  `reason`, one word, and `message`, the text (R11 to R15b): the worker container's terminated `message`, which the
   template's `FallbackToLogsOnError` fills with the end of its log when it fails ([k8s](k8s.md) R4), or the
-  operator's own where these requirements give one; `restarts`, the pods made again (R11, R12);
-  `observedGeneration`; and `conditions`, among them `Reported` (R17). The phases:
+  operator's own where these requirements give one, and from M8 only when it isn't the worker's outcome (D21);
+  `restarts`, the pods made again (R11, R12); from M8 `outcome`, the worker's `JobOutcome` (D21), an object the
+  definition keeps under `x-kubernetes-preserve-unknown-fields`; `observedGeneration`; and `conditions`, among them
+  `Reported` (R17) and from M8 `StartReported` (R17a). The phases:
   - `Pending`: no Job of its current pod exists, while it waits for a slot (R6) or for the pause (R7);
   - `Starting`: its Job exists and the worker container hasn't started;
   - `Running`: the worker container has started;
@@ -218,10 +249,11 @@ source on Dec 7 2026; the facts D5, D11, D15, D16 and R5's `message` and start r
 
 ### Watching a `FactoryJob`
 
-- **R11** A pre-start end: the worker exits with 3 (its configuration check, [worker](worker.md) R2) or 4 (`started`
-  not confirmed, [worker](worker.md) R7). The `FactoryJob` goes back to `Pending` with `restarts` one up, `reason`
-  `ConfigurationCheck` or `StartNotConfirmed`, the container's `message` (R5), an event, and the pause (R7); the ended
-  Job stays for its log (D8). Its next pod gets a Job of the new `restarts` (R9).
+- **R11** A pre-start end: the worker exits with 3 (its configuration check, [worker](worker.md) R2) or, until M8's
+  cleanup ([contracts](contracts.md) D20), 4 (`started` not confirmed, [worker](worker.md) R7). The `FactoryJob` goes
+  back to `Pending` with `restarts` one up, `reason` `ConfigurationCheck` or `StartNotConfirmed`, the container's
+  `message` (R5), an event, and the pause (R7); the ended Job stays for its log (D8). Its next pod gets a Job of the new
+  `restarts` (R9).
 - **R12** A Job whose worker container never started (R5) is a pre-start end as in R11, with `reason` `NotStarted`:
   one that ended (its `Failed` condition set) while its pod shows the worker container not started (no status,
   waiting, or terminated without a start) or no pod is left (a pod evicted or rejected before the container started,
@@ -242,6 +274,8 @@ source on Dec 7 2026; the facts D5, D11, D15, D16 and R5's `message` and start r
   - a Job whose `Failed` condition is `DeadlineExceeded`: `Failed`, `reason` `DeadlineExceeded`, whatever its container
     left (its exit code kept when there is one);
   - otherwise an exit with 0: `Succeeded`, `reason` `Completed`;
+  - otherwise, from M8, a terminated `message` that is the liveness probe's marker (D21): `Failed`, `reason` `Hung`,
+    with the exit code;
   - otherwise `Failed`, with the exit code when there is one, and `reason` `OOMKilled` when the container's terminated
     reason is that, else `Error`; a reason Kubernetes gives other than these (the container's, or the Job's `Failed`
     condition's, such as `BackoffLimitExceeded`) goes first into `message`. So `reason` is always one of the contracts'
@@ -254,6 +288,12 @@ source on Dec 7 2026; the facts D5, D11, D15, D16 and R5's `message` and start r
   own delete, which `reason` `NotStarted` on a `Starting` `FactoryJob` marks (R9 clears it for every new Job), is set
   aside: it ends as R12 says, whatever its Job shows meanwhile, unless its worker container has started (R5): the
   `FactoryJob` is then `Running`, and its end is taken as for any Job being deleted (above).
+- **R15b** (M8, D23) A `FactoryJob` being deleted (its `deletionTimestamp` set) before it ended is never started
+  (R6): the operator deletes its current Job, when there is one, in the foreground, and once the Job is gone the
+  `FactoryJob` is `Failed`, `reason` `Deleted`, `message` "the FactoryJob was deleted before its end", no new pod.
+  An end its Job shows before it is gone is taken as R13 to R15 say, and a pre-start end (R11, R12) as `Deleted`.
+  A `FactoryJob` deleted after it ended keeps its end. Either way its end is reported (R17), then its finalizer
+  removed (R17b).
 - **R16** Every change of phase, every new pod and every end has an event on the `FactoryJob`. A Job or pod that the
   cluster's TTL or anyone else deleted after the `FactoryJob` ended changes nothing.
 
@@ -261,11 +301,21 @@ source on Dec 7 2026; the facts D5, D11, D15, D16 and R5's `message` and start r
 
 - **R17** Once a `FactoryJob` has `Succeeded` or `Failed`, the operator sends its end to the orchestrator,
   `POST <FACTORY_ORCHESTRATOR_URL>/jobs/<name>/observed` with the header `Authorization: Bearer <token>` and the
-  contracts' `JobObserved` ([contracts](contracts.md) R19): its phase, exit code, `reason` (R13 to R15a), `message`
-  and `restarts`.
+  contracts' `JobObserved` ([contracts](contracts.md) R19): its phase, exit code, `reason` (R13 to R15b), `message`
+  and `restarts`, and from M8, each when there is one, `outcome` (D21), `pod`, its last pod's name, and `started_at`,
+  that pod's worker container's `startedAt`.
   A 200 whose `JobObservedAnswer` says `recorded` sets the condition `Reported` true. Anything else (no answer within
   300 seconds, a refusal, a 503) is logged with an event, and the call is tried again, at growing intervals of at most
   a minute, until it is recorded. A `FactoryJob` that is `Reported` is never reported again.
+- **R17a** (M8, D22) The start report: once the worker container of a `Running` `FactoryJob` is ready (its status's
+  `ready` true, which the template's readiness probe gives, [k8s](k8s.md) R4), the operator sends `JobObserved` as
+  R17 does, with the phase `Running`, `reason` `Started`, `restarts`, `pod` and `started_at`, and no exit code or
+  outcome. A 200 whose answer says `recorded` sets the condition `StartReported` true; anything else is tried
+  again as R17 says. It is sent once per `FactoryJob`, and not once the `FactoryJob` has ended: its end report
+  (R17), which names the pod and its start too, takes its place.
+- **R17b** (M8, D23) The finalizer `shibui-runtime.crichter.io/report`: the operator adds it to a `FactoryJob`
+  before its ConfigMap (R8), and to one found without it that isn't `Reported` (made before M8's operator), and
+  removes it once the `FactoryJob` is `Reported` (R17).
 
 ### Cleanup
 
@@ -303,16 +353,13 @@ source on Dec 7 2026; the facts D5, D11, D15, D16 and R5's `message` and start r
 - **R22** fabric8's CRD generator writes the definition of `FactoryJob` from its Java classes to
   `charts/factory/crds/` (D15) when `make operator-crd` runs, and the file is committed; `./gradlew check` fails,
   naming `make operator-crd`, when the generated file differs from the committed one. The classes of the sync call's
-  shapes are generated from their JSON Schemas in [schemas/](schemas/) ([contracts](contracts.md) R19), so those
-  shapes keep one home.
+  shapes, and from M8 `JobOutcome`'s ([contracts](contracts.md) D19), are generated from their JSON Schemas in
+  [schemas/](schemas/) ([contracts](contracts.md) R19), so those shapes keep one home.
 
 ## Not in scope
 
-- M8's return path (a job's outcome in the pod's termination message, liveness through a probe) and its finalizer on
-  a `FactoryJob`; M9's `PlaybookRun` and `RunMessage`; `Playbook`, `ClaudeAgent` and `Workspace`.
-- A `FactoryJob` deleted by hand before its end was reported: its job stays as the record has it (lost by its lease
-  once `started`; a job that never started stays `queued`, and its task is cancelled by hand). M8's finalizer closes
-  it.
+- M9's `PlaybookRun` and `RunMessage`; `Playbook`, `ClaudeAgent` and `Workspace`.
+- A finalizer on a worker's pod (D23): the message a worker writes at its deadline is lost.
 - A `FactoryJob` whose spec is changed after its creation: nothing refuses it, and the operator reads the spec as it
   finds it.
 - Two releases at different commits on one cluster: they share the definition ([k8s](k8s.md) D1), and D15's
@@ -337,6 +384,8 @@ Offline, in CI's job `operator` ([k8s](k8s.md) D37), with fabric8's mock server 
 - **A3** `operator/src/test/`: R1, R2 and R3, offline.
 - **A4** `./gradlew check`: R22's check of the committed definition and D19's static checks, offline. R20 and R21
   (the wrapper's checksum, Java 25, fixed versions, the image): [k8s](k8s.md) A10.
+- **A5** (M8) `operator/src/test/`: R5's `outcome` and `StartReported`, R15's `Hung`, R15b, R17 to R17b and D21 to
+  D23, with the sync call's server stubbed, offline.
 
 Integration runs on a deployment, by hand:
 
@@ -365,8 +414,27 @@ Integration runs on a deployment, by hand:
   ([orchestrator](orchestrator.md) R16, R19); the variable removed afterwards.
 - **I7** A `FactoryJob` made by hand whose `job` doesn't validate: `Failed`, `InvalidJobFile`, no new pod.
 
+M8's, after the deploy of its third step ([contracts](contracts.md) D20), I13 after its cleanup:
+
+- **I8** A `job` task: its `FactoryJob` gets `StartReported`, then `Reported`, with `status.outcome` the worker's
+  `JobOutcome`; the job's result in the record is its `result.json`'s `structured_output`, and the orchestrator logs
+  no WARNING for its end.
+- **I9** A hung worker: in a job whose run waits (as M7's 170-second probe), the worker's Python stopped with `kill
+  -STOP` through `kubectl exec`: within about 7 minutes the container is killed, the `FactoryJob` `Failed` with
+  `Hung`, and the job `lost`, then retried or decided as its template's `retry` says.
+- **I10** The deadline, as I6: the `FactoryJob` fails `DeadlineExceeded`, and the job is `lost` once that is
+  reported, without waiting for a lease.
+- **I11** A `FactoryJob` deleted by hand while its worker runs: its Job is deleted, it ends `Failed` with `Deleted`,
+  is reported, then goes; its job is `failed` with `deleted`.
+- **I12** A cancel before the start: a `job` task cancelled while its `FactoryJob` is `Pending` or `Starting`: its
+  worker, once ready, gets the repeated `cancelled` and stops, and the job ends `failed` with `cancelled`.
+- **I13** After the cleanup: neither `factory.results` nor `factory.results-in` is on the broker once they were
+  deleted by hand, a `job` task's job goes `running` at its start report and ends from its outcome, and its pod
+  published no `started`.
+
 ## Stops
 
-- An operator that would need RabbitMQ, Postgres, S3 or a contract other than the sync call's shapes.
+- An operator that would need RabbitMQ, Postgres, S3 or a contract other than the sync call's shapes and, from M8,
+  the worker's outcome.
 - A worker's pod with a ServiceAccount token, or anything that needs a job to reach the Kubernetes API.
 - A change to the cluster's configuration ([k8s](k8s.md) D1), or a version of the definition other than `v1alpha1`.

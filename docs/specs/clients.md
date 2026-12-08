@@ -1,7 +1,8 @@
 # Clients
 
 - **Milestone:** M2; M3 (playbooks, decisions, `srt replay`); M4 (a task's Linear issue in `srt show`,
-  [linear](linear.md) R40); M5 (the API's token).
+  [linear](linear.md) R40); M5 (the API's token); M8 (a job's lease times go at M8's cleanup,
+  [contracts](contracts.md) D20).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/client/`: `cli.py` (`srt`, the console script in `pyproject.toml`),
   `follow.py` (a task's stream), `show.py` (`srt show`'s timeline and the helpers both clients share: `short`,
@@ -139,7 +140,7 @@ both are HTTP and SSE clients of the API and run on the host.
     the cost. M4: the task's Linear issue, `linear issue <ID>` right after the playbook line, only when it has one
     ([linear](linear.md) R40); a task without one shows as before. Each only when there is one: a job's `params <JSON>`,
     `resumes job <id>`, `worker <name>, Claude Code <version>`, `started twice: second worker <name>`, its started,
-    ended and lease times on one line, and a `warning: <text>` line per warning; a message's inputs
+    ended and, until M8's cleanup, lease times on one line, and a `warning: <text>` line per warning; a message's inputs
     ([inputs](inputs.md) R17).
   - (M3) `srt submit [<repo> <prompt>] [--playbook <name>] [--template <file>] [--ref <ref>] [--attach <file>]...
     [--follow]` (`--attach`: [inputs](inputs.md) R16): with
@@ -296,7 +297,8 @@ both are HTTP and SSE clients of the API and run on the host.
 
 ### Who reads the results queue
 
-- **R9** Nothing but the orchestrator consumes `factory.results`; `srt` reads a task's events only through the API.
+- **R9** Nothing but the orchestrator consumes `factory.results` (until M8's cleanup, [contracts](contracts.md) D20);
+  `srt` reads a task's events only through the API.
 
 ## Not in scope
 

@@ -14,7 +14,9 @@ run it day to day: [OVERVIEW.md](OVERVIEW.md)'s "What you type".
 Stored in `.env.docker` (not committed). Every worker gets it as its environment, plus `AMQP_URL` and `AWS_REGION`,
 and from the operator `FACTORY_JOB_FILE` (worker R1, R24); the API gets `FACTORY_S3_BUCKET`, and `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and
 `FACTORY_AWS_ROLE_ARN` when the file has them, to put a task's files and read the sessions
-([specs/inputs.md](specs/inputs.md) R2, [specs/api.md](specs/api.md) R26); the orchestrator gets it mounted (it reads Claude Code's credential,
+([specs/inputs.md](specs/inputs.md) R2, [specs/api.md](specs/api.md) R26), and from M8 the orchestrator the same
+keys, to read a job's `result.json` ([specs/orchestrator.md](specs/orchestrator.md) D43); the orchestrator gets it
+mounted too (it reads Claude Code's credential,
 `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`, from it for the router, [specs/orchestrator.md](specs/orchestrator.md)
 R40), and `srt replay` reads the checkout's copy on the host (or `FACTORY_ENV_FILE`'s) for the router's credential:
 
@@ -299,7 +301,7 @@ defaults:
 | Secret (its value) | Keys | Who reads it |
 |---|---|---|
 | `factory-env` (`secrets.env`) | `FACTORY_RABBITMQ_PASSWORD`, `FACTORY_POSTGRES_PASSWORD`, `FACTORY_API_TOKEN`, `FACTORY_OPERATOR_TOKEN`: `docker/.env`'s four | each workload its own keys ("Environment variables", above) |
-| `factory-env-docker` (`secrets.envDocker`) | a key per variable of `.env.docker` | the workers, all of it; `api`, `FACTORY_S3_BUCKET`, and `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `FACTORY_AWS_ROLE_ARN` when it holds them |
+| `factory-env-docker` (`secrets.envDocker`) | a key per variable of `.env.docker` | the workers, all of it; `api`, and from M8 `orchestrator`, `FACTORY_S3_BUCKET`, and `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `FACTORY_AWS_ROLE_ARN` when it holds them |
 | `factory-env-docker-file` (`secrets.envDockerFile`) | `.env.docker`, the whole file | `orchestrator`, mounted as its `FACTORY_ENV_FILE` |
 | `factory-env-linear` (`secrets.envLinear`), only with `linear.enabled` | a key per variable of `.env.linear` | `linear`, all of it |
 
