@@ -1232,7 +1232,11 @@ def test_the_chart_keeps_the_running_objects_selectors_and_claims(rendered: list
             {'apiGroups': ['batch'], 'resources': ['jobs'], 'verbs': ['get', 'list', 'watch', 'create', 'delete']},
             {'apiGroups': [''], 'resources': ['configmaps'], 'verbs': ['get', 'list', 'watch', 'create', 'delete']},
             {'apiGroups': [''], 'resources': ['pods'], 'verbs': ['get', 'list', 'watch']},
-            {'apiGroups': ['coordination.k8s.io'], 'resources': ['leases'], 'verbs': ['get', 'create', 'update']},
+            {
+                'apiGroups': ['coordination.k8s.io'],
+                'resources': ['leases'],
+                'verbs': ['get', 'create', 'update', 'patch'],
+            },
             {'apiGroups': ['', 'events.k8s.io'], 'resources': ['events'], 'verbs': ['create', 'patch']},
         ],
         'factory-orchestrator': [

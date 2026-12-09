@@ -348,8 +348,9 @@ Christian's, Dec 7 2026, with M7's spec:
   too; no other pod names it. From M8, with it, the orchestrator's ServiceAccount carries its annotations (D35). The
   operator's pod runs as the ServiceAccount `factory-operator`, with a Role in the release's namespace bound to it:
   `factoryjobs` and `factoryjobs/status` (get, list, watch, create, update, patch, delete), `jobs` and `configmaps`
-  (get, list, watch, create, delete), `pods` (get, list, watch), `leases` (get, create, update) and `events`, in the
-  core group and in `events.k8s.io` (create, patch). The orchestrator's pod runs as the ServiceAccount
+  (get, list, watch, create, delete), `pods` (get, list, watch), `leases` (get, create, update, patch: fabric8's
+  leader election renews and takes the Lease with PATCH) and `events`, in the core group and in `events.k8s.io`
+  (create, patch). The orchestrator's pod runs as the ServiceAccount
   `factory-orchestrator`, with a Role for `factoryjobs` (create) alone ([orchestrator](orchestrator.md) D39). On a
   cluster with RBAC off they bind nothing, and they say what each needs. `enableServiceLinks: false` keeps k8s from
   adding a variable per Service (`RABBITMQ_PORT=tcp://…`, `POSTGRES_PORT=…`) to every container, which RabbitMQ's image

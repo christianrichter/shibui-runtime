@@ -80,8 +80,9 @@ public final class MockCluster implements AutoCloseable {
         server = new KubernetesMockServer(
                 new Context(), new MockWebServer(), responses, new KubernetesMixedDispatcher(responses), false);
         server.init();
-        // JOSDK's check of the rights on the Lease at the start of leader election (operator R19, R20): k8s R2's Role
-        // gives `leases` get, create and update in the namespace, unless a test takes them away
+        // JOSDK's check of the rights on the Lease at the start of leader election (operator R19, R20), which asks for
+        // get, create and update: k8s R2's Role gives `leases` those and patch in the namespace, unless a test takes
+        // them away
         server.expect()
                 .post()
                 .withPath(RULES_REVIEWS)
@@ -92,7 +93,7 @@ public final class MockCluster implements AutoCloseable {
                                 .addNewResourceRule()
                                 .withApiGroups("coordination.k8s.io")
                                 .withResources("leases")
-                                .withVerbs(leaseRights ? List.of("get", "create", "update") : List.of("get"))
+                                .withVerbs(leaseRights ? List.of("get", "create", "update", "patch") : List.of("get"))
                                 .endResourceRule()
                                 .withIncomplete(false)
                                 .endStatus()
