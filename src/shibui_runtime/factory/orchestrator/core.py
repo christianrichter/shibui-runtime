@@ -21,7 +21,6 @@ import hashlib
 import json
 import logging
 import re
-from collections.abc import Awaitable
 from collections.abc import Callable
 from collections.abc import Mapping
 from collections.abc import Sequence
@@ -153,9 +152,6 @@ class Effects:
     events: list[tuple[BaseModel, str]] = field(default_factory=list)
 
 
-Work = Callable[[Tx, Effects], Awaitable[None]]
-
-
 class Orchestrator:
     def __init__(
         self,
@@ -188,13 +184,7 @@ class Orchestrator:
         self.is_db_failure = is_db_failure or default_db_failure
         self.lock = asyncio.Lock()
 
-    # --- units ---
-
-    async def _unit(self, work: Work) -> Effects:
-        effects = Effects()
-        async with self.store.transaction() as tx:
-            await work(tx, effects)
-        return effects
+    # --- units: a transaction, then its jobs and events (`_after`, R2) ---
 
     async def _after(self, effects: Effects) -> None:
         """R2, R20, R22: the unit's jobs, then its events; then each job whose `FactoryJob` the cluster refused fails,
@@ -265,8 +255,8 @@ class Orchestrator:
         """R20, R21a, as one unit: a queued job that gets no `FactoryJob` becomes
         `failed` (`invalid_spec`), with `detail`; a `running` task waits with the question about it, which names no
         job."""
-
-        async def work(tx: Tx, fx: Effects) -> None:
+        fx = Effects()
+        async with self.store.transaction() as tx:
             job = await tx.get_job(job_id)
             assert job is not None
             await tx.update_job(
@@ -276,8 +266,7 @@ class Orchestrator:
             task = await tx.get_task(job.task_id)
             if task is not None and task.state == 'running':
                 await self._ask(tx, fx, task, question(job, detail))
-
-        await self._after(await self._unit(work))
+        await self._after(fx)
 
     async def start(self) -> None:
         """R1, after the migrations, the declarations and the workers' account: the jobs not yet sent (R21). The
@@ -321,8 +310,10 @@ class Orchestrator:
                 log.error('%s: a message that does not validate is dead-lettered: %s', queue, e)  # R3
                 await _reject(delivery, requeue=False)
                 return
+            effects = Effects()
             try:
-                effects = await self._unit(lambda tx, fx: self._apply(queue, message, delivery.body, tx, fx))
+                async with self.store.transaction() as tx:
+                    await self._apply(queue, message, delivery.body, tx, effects)
             except Exception as e:
                 if self.is_db_failure(e):
                     log.error('%s: a database failure, requeued in %.0f s: %r', queue, self.db_retry_s, e)  # D9
@@ -354,15 +345,11 @@ class Orchestrator:
             if self.is_db_failure(e):
                 log.error('the report of %s: its job could not be read, no change: %r', name, e)
             raise
-        ended = False
-
-        async def work(tx: Tx, fx: Effects) -> None:
-            nonlocal ended
-            ended = await self._observed(tx, fx, name, report, read)
-
         async with self.lock:
+            effects = Effects()
             try:
-                effects = await self._unit(work)
+                async with self.store.transaction() as tx:
+                    ended = await self._observed(tx, effects, name, report, read)
             except Exception as e:
                 if self.is_db_failure(e):
                     log.error('the report of %s hit a database failure: %r', name, e)

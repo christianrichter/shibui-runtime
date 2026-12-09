@@ -3256,6 +3256,25 @@ async def test_a_report_records_its_pod_and_start_before_the_retry(world: World)
     assert (kept.state, kept.worker, kept.started_at, kept.failure_detail) == ('lost', 'w9', at, 'Hung, exit 137: ')
 
 
+@pytest.mark.parametrize('end', ['lost', 'failed'])
+async def test_an_end_report_keeps_the_worker_and_start_the_job_has(world: World, end: str) -> None:
+    """A20: R44 records a report's `pod` and `started_at` only when the job has none: an end report that names another
+    pod and start, with or without an outcome, leaves the start report's worker and start."""
+    _task_id, job = await world.submit()  # `job`: no retry, so the lost job keeps them
+    await world.started(job, pod='w1')
+    first = await world.job(job.id)
+    world.clock.advance(60)
+    fields = {'pod': 'w2', 'started_at': world.clock()}
+    if end == 'lost':
+        await world.lost(job, 'Hung', exit_code=137, **fields)
+    else:
+        await world.observe(job, ended(world.outcome(job, 'failed'), **fields))
+    row = await world.job(job.id)
+    assert (row.state, row.worker, row.started_at) == (end, 'w1', first.started_at)
+    assert first.started_at is not None
+    assert first.started_at < fields['started_at']
+
+
 async def test_a_deleted_factoryjob_is_not_retried(world: World) -> None:
     """A20: R44, D42, R29."""
     task_id, count = await world.submit('test-flow')  # `count`: a fresh retry

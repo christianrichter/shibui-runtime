@@ -70,8 +70,6 @@ select = [
     "PT",   # flake8-pytest-style
     "RUF",  # ruff-specific rules
 ]
-# the spec's own sign: the lease is 5 × heartbeat_s, and so says the question of orchestrator R13
-allowed-confusables = ["×"]
 ignore = [
     "E501",    # line too long
     "ANN401",  # dynamically typed expressions (Any)

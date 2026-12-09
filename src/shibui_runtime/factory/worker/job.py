@@ -412,19 +412,19 @@ class JobRun:
             stage = 'run'
             outcome = await self.run(mcp_config)
         except JobError as e:
-            outcome = Outcome(e.reason, None, e.detail)
+            outcome = Outcome(e.reason, e.detail)
         except SetupError as e:
-            outcome = Outcome('setup', None, str(e))
+            outcome = Outcome('setup', str(e))
         except Exception as e:
             log.exception('the job crashed in %s', stage)
-            outcome = Outcome('setup' if stage == 'setup' else 'claude_error', None, f'{stage} crashed: {e!r}')
+            outcome = Outcome('setup' if stage == 'setup' else 'claude_error', f'{stage} crashed: {e!r}')
         await self.events.close()
 
         keys, problems = await self.upload()
         if outcome.finished and self.result_sha256 is None:  # D47: a `finished` needs its `result.json` in S3
             assert self.result_problem is not None
             problems.remove(self.result_problem)
-            outcome = Outcome('upload', None, self.result_problem)
+            outcome = Outcome('upload', self.result_problem)
         warnings = [self.redactor.text(w) for w in self.parser.state.warnings + problems]
         result_event = self.parser.state.result or {}
         cost = result_event.get('total_cost_usd')

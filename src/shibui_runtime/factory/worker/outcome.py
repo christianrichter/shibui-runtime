@@ -28,8 +28,9 @@ FAILED_SUBTYPES: dict[str, FailureReason] = {
 
 @dataclass(frozen=True)
 class Outcome:
+    """R19's outcome; the structured result stays in `result.json` (R20, D45)."""
+
     reason: FailureReason | None  # None: finished
-    result: dict[str, Any] | None  # the structured_output, when finished
     detail: str
 
     @property
@@ -83,14 +84,13 @@ def decide(
     def failed(reason: FailureReason, first: str | None = None) -> Outcome:
         detail = '; '.join(([first] if first else []) + context + failure_text)
         tail = redactor.text(stderr.strip())[-DETAIL_STDERR:]
-        return Outcome(reason, None, f'{detail}\nstderr: {tail}' if tail else detail)
+        return Outcome(reason, f'{detail}\nstderr: {tail}' if tail else detail)
 
     if session_mismatch:
         return failed('claude_error', session_mismatch)
     problems = schema_errors_of(structured, result_schema) if subtype == 'success' and structured is not None else None
     if problems == []:
-        assert isinstance(structured, dict)
-        return Outcome(None, structured, '; '.join(context))
+        return Outcome(None, '; '.join(context))
     if stopped_on_cancel:
         return failed('cancelled')
     if stopped_at_limit:

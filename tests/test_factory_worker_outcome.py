@@ -20,7 +20,8 @@ from tests.factory_fakes import result_event
 SID = uuid4()
 
 
-def outcome(result: dict | None, *, stopped: bool = False, exit_code: int | None = 0, stderr: str = '') -> tuple:
+def outcome(result: dict | None, *, stopped: bool = False, exit_code: int | None = 0, stderr: str = '') -> str | None:
+    """R19's reason, None for a `finished`."""
     o = decide(
         result,
         result_schema=RESULT_SCHEMA,
@@ -29,19 +30,19 @@ def outcome(result: dict | None, *, stopped: bool = False, exit_code: int | None
         stderr=stderr,
         redactor=NO_SECRETS,
     )
-    return o.reason, o.result
+    return o.reason
 
 
 def test_success_with_a_valid_result_finishes() -> None:
-    assert outcome(result_event(SID)) == (None, {'code_word': 'heron'})
+    assert outcome(result_event(SID)) is None
 
 
 def test_success_after_the_stop_still_finishes() -> None:
-    assert outcome(result_event(SID), stopped=True, exit_code=130) == (None, {'code_word': 'heron'})
+    assert outcome(result_event(SID), stopped=True, exit_code=130) is None
 
 
 def test_non_zero_exit_after_a_success_finishes() -> None:
-    assert outcome(result_event(SID), exit_code=1) == (None, {'code_word': 'heron'})
+    assert outcome(result_event(SID), exit_code=1) is None
 
 
 @pytest.mark.parametrize(
@@ -60,7 +61,7 @@ def test_non_zero_exit_after_a_success_finishes() -> None:
     ],
 )
 def test_failure_reasons(result: dict | None, reason: str) -> None:
-    assert outcome(result) == (reason, None)
+    assert outcome(result) == reason
 
 
 @pytest.mark.parametrize(
@@ -74,7 +75,7 @@ def test_failure_reasons(result: dict | None, reason: str) -> None:
     ],
 )
 def test_stopped_at_the_limit_is_a_timeout(result: dict | None) -> None:
-    assert outcome(result, stopped=True, exit_code=-9) == ('timeout', None)
+    assert outcome(result, stopped=True, exit_code=-9) == 'timeout'
 
 
 def test_session_mismatch_fails_even_a_success() -> None:
