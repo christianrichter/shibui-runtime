@@ -15,8 +15,6 @@ from shibui_runtime.factory.contracts import DEAD_LETTER_EXCHANGE
 from shibui_runtime.factory.contracts import DEAD_LETTER_QUEUE
 from shibui_runtime.factory.contracts import DURABLE_QUEUE_ARGUMENTS
 from shibui_runtime.factory.contracts import EVENTS_EXCHANGE
-from shibui_runtime.factory.contracts import RESULTS_EXCHANGE
-from shibui_runtime.factory.contracts import RESULTS_QUEUE
 
 
 async def declare_dead_letters(channel: aio_pika.abc.AbstractChannel) -> None:
@@ -35,17 +33,11 @@ async def declare_events_exchange(channel: aio_pika.abc.AbstractChannel) -> aio_
     return await channel.declare_exchange(EVENTS_EXCHANGE, aio_pika.ExchangeType.TOPIC, durable=True)
 
 
-async def declare_orchestrator_topology(
-    channel: aio_pika.abc.AbstractChannel,
-) -> tuple[aio_pika.abc.AbstractQueue, aio_pika.abc.AbstractQueue]:
-    """orchestrator R1: `factory.commands`, `factory.results` with the exchange bound to it, `factory.events`, and the
-    dead letters. Returns the commands and the results queue."""
+async def declare_orchestrator_topology(channel: aio_pika.abc.AbstractChannel) -> None:
+    """orchestrator R1: `factory.commands`, `factory.events` and the dead letters, as the API declares them."""
     await declare_dead_letters(channel)
-    commands = await declare_durable_queue(channel, COMMANDS_QUEUE)
-    results = await declare_durable_queue(channel, RESULTS_QUEUE)
-    await results.bind(await channel.declare_exchange(RESULTS_EXCHANGE, aio_pika.ExchangeType.FANOUT, durable=True))
+    await declare_durable_queue(channel, COMMANDS_QUEUE)
     await declare_events_exchange(channel)
-    return commands, results
 
 
 async def declare_api_topology(channel: aio_pika.abc.AbstractChannel) -> None:

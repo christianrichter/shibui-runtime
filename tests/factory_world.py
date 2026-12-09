@@ -1,6 +1,6 @@
 """The orchestrator's tests' world (orchestrator A1 to A20): the in-memory store, a fake publisher and fake
-deliveries, a fake Kubernetes client, the fake S3 behind R46's lazy client, the stub `claude` behind the real router
-call (R32), the checkout's playbooks, and a clock the tests move."""
+deliveries, a fake Kubernetes client, the operator's reports (R43, R44), the fake S3 behind R46's lazy client, the stub
+`claude` behind the real router call (R32), the checkout's playbooks, and a clock the tests move."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ import json
 from collections.abc import Awaitable
 from collections.abc import Callable
 from collections.abc import Mapping
-from datetime import timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -19,6 +18,7 @@ from pydantic import BaseModel
 
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.orchestrator.core import Orchestrator
+from shibui_runtime.factory.orchestrator.core import job_name
 from shibui_runtime.factory.playbooks import load_playbooks
 from shibui_runtime.factory.router.call import CallResult
 from shibui_runtime.factory.router.call import RouterCall
@@ -38,8 +38,6 @@ from tests.factory_fakes import FakeS3
 from tests.factory_router import RouterStub
 from tests.factory_samples import sample
 
-HB = 60
-LEASE = timedelta(seconds=5 * HB)
 ROUTER = 0.0009  # the stub's cost of a router call, which counts toward the task's (R18)
 PLAYBOOKS = Path(__file__).resolve().parents[1] / 'playbooks'
 BOOKS = load_playbooks(PLAYBOOKS)
@@ -48,7 +46,6 @@ BOOKS = load_playbooks(PLAYBOOKS)
 class FakePublisher:
     def __init__(self, log: list[str]) -> None:
         self.log = log
-        self.connected = True
         self.events: list[tuple[BaseModel, str]] = []
 
     async def publish_event(self, event: BaseModel, routing_key: str) -> None:
@@ -70,6 +67,20 @@ class FakeDelivery:
 
 def db_failure(error: BaseException) -> bool:
     return isinstance(error, StoreUnavailableError | ConnectionError)
+
+
+def report(reason: str = 'Error', message: str = '', **fields: Any) -> c.JobObserved:
+    """What the operator reports of a `FactoryJob` (contracts R19): an end, `Failed` with exit 1, unless `fields` say
+    otherwise."""
+    values: dict[str, Any] = {'phase': 'Failed', 'exit_code': 1, 'reason': reason, 'message': message, 'restarts': 0}
+    return c.JobObserved.model_validate(values | fields)
+
+
+def ended(outcome: c.JobOutcome, **fields: Any) -> c.JobObserved:
+    """An end report with the worker's outcome (contracts D22): `Succeeded` for a `finished` one, else `Failed`."""
+    if outcome.state == 'finished':
+        return report('Completed', phase='Succeeded', exit_code=0, outcome=outcome, **fields)
+    return report('Error', outcome=outcome, **fields)
 
 
 class World:
@@ -172,56 +183,6 @@ class World:
     async def command(self, command: BaseModel) -> list[str]:
         return await self.deliver(c.COMMANDS_QUEUE, command.model_dump_json().encode())
 
-    async def result(self, message: BaseModel) -> list[str]:
-        return await self.deliver(c.RESULTS_QUEUE, message.model_dump_json().encode())
-
-    def ids(self, job: JobRow, attempt: int | None = None) -> dict[str, Any]:
-        return {
-            'message_id': uuid4(),
-            'job_id': job.id,
-            'task_id': job.task_id,
-            'attempt': attempt or job.attempt,
-            'sent_at': self.clock(),
-        }
-
-    def started(self, job: JobRow, worker: str = 'w1', **kw: Any) -> c.JobStarted:
-        return c.JobStarted(**self.ids(job, **kw), worker=worker, claude_version='2.1.316', heartbeat_s=HB)
-
-    def heartbeat(self, job: JobRow) -> c.JobHeartbeat:
-        return c.JobHeartbeat(**self.ids(job))
-
-    def finished(
-        self,
-        job: JobRow,
-        cost: float | None = 0.01,
-        result: dict[str, Any] | None = None,
-        own_cost_usd: float | None = None,
-        **kw: Any,
-    ) -> c.JobFinished:
-        """`cost` is the run's own cost and its total too (worker R19), unless `own_cost_usd` says otherwise."""
-        return c.JobFinished(
-            **self.ids(job, **kw),
-            result={'answer': 'heron'} if result is None else result,
-            session_id=job.session_id,
-            cost_usd=cost,
-            own_cost_usd=cost if own_cost_usd is None else own_cost_usd,
-            num_turns=3,
-            duration_s=4.2,
-            artifact_keys=('artifacts/x/y/result.json',),
-            warnings=('w',),
-        )
-
-    def failed(self, job: JobRow, reason: str = 'claude_error', session: bool = True, **kw: Any) -> c.JobFailed:
-        """A `cost_usd` given is the run's own cost too (worker R19), unless `own_cost_usd` says otherwise."""
-        kw.setdefault('own_cost_usd', kw.get('cost_usd'))
-        return c.JobFailed(
-            **self.ids(job),
-            reason=reason,  # type: ignore[arg-type]
-            detail='it broke',
-            session_id=job.session_id if session else None,
-            **kw,
-        )
-
     def result_file(self, job: JobRow, result: Mapping[str, Any] | None = None, raw: bytes | None = None) -> str:
         """R46: the job's `result.json` in the fake S3, the `result` event with `result` (`{'answer': 'heron'}` by
         default) as its `structured_output` (worker R20), or `raw`; returns the SHA-256 of its bytes."""
@@ -232,7 +193,7 @@ class World:
 
     def outcome(self, job: JobRow, state: str = 'finished', **fields: Any) -> c.JobOutcome:
         """The worker's outcome (contracts D19) with its state's fields, its costs (0.02 its own, 0.03 the session's)
-        and the Claude Code version 2.1.400, another than `started`'s; a `failed` one's reason `claude_error`."""
+        and the Claude Code version 2.1.400; a `failed` one's reason `claude_error`."""
         values: dict[str, Any] = {
             'version': 1,
             'state': state,
@@ -274,10 +235,8 @@ class World:
         assert row is not None
         return row
 
-    async def effect(self, message: Any) -> str:
-        return (
-            await self.received(message.command_id if hasattr(message, 'command_id') else message.message_id)
-        ).effect
+    async def effect(self, command: Any) -> str:
+        return (await self.received(command.command_id)).effect
 
     def task_statuses(self, task_id: UUID) -> list[tuple[str, str | None]]:
         """(state, question) of each of the task's `TaskStatus` events, in the order they were published (R22)."""
@@ -295,13 +254,70 @@ class World:
             if key == c.task_status_key(task_id)
         ]
 
+    # --- the operator's reports (R43, R44) ---
+
+    async def observe(self, job: JobRow, observed: c.JobObserved, attempt: int | None = None) -> list[str]:
+        """The operator's report of `job`'s `FactoryJob`, of its current attempt unless `attempt` names another, and
+        the decisions due after its answer, as the sync call takes them (R30, R38); returns what the unit logged."""
+        self.log.clear()
+        if await self.orch.observe(job_name(job.id, attempt or job.attempt), observed):
+            await self.orch.take_due()
+        return list(self.log)
+
+    async def started(self, job: JobRow, pod: str = 'w1', attempt: int | None = None) -> list[str]:
+        """The start report (R44, operator R17a): its pod, and its container's start now."""
+        start = report('Started', phase='Running', exit_code=None, pod=pod, started_at=self.clock())
+        return await self.observe(job, start, attempt)
+
+    async def finished(
+        self,
+        job: JobRow,
+        cost: float | None = 0.01,
+        result: Mapping[str, Any] | None = None,
+        own_cost_usd: float | None = None,
+        attempt: int | None = None,
+        **fields: Any,
+    ) -> list[str]:
+        """The end report with a `finished` outcome, its `result.json` (`{'answer': 'heron'}` by default) in the fake
+        S3 (R46); `cost` is the run's own cost and its total too (worker R19), unless `own_cost_usd` says otherwise."""
+        sha = self.result_file(job, result)
+        own = cost if own_cost_usd is None else own_cost_usd
+        outcome = self.outcome(job, cost_usd=cost, own_cost_usd=own, result_sha256=sha, **fields)
+        return await self.observe(job, ended(outcome), attempt)
+
+    async def failed(
+        self,
+        job: JobRow,
+        reason: str = 'claude_error',
+        session: bool = True,
+        cost_usd: float | None = None,
+        own_cost_usd: float | None = None,
+        attempt: int | None = None,
+    ) -> list[str]:
+        """The end report with a `failed` outcome, its detail `it broke`; a `cost_usd` given is the run's own cost
+        too (worker R19), unless `own_cost_usd` says otherwise."""
+        own = cost_usd if own_cost_usd is None else own_cost_usd
+        outcome = self.outcome(
+            job,
+            'failed',
+            reason=reason,
+            session_id=job.session_id if session else None,
+            cost_usd=cost_usd,
+            own_cost_usd=own,
+        )
+        return await self.observe(job, ended(outcome), attempt)
+
+    async def lost(self, job: JobRow, reason: str = 'Error', message: str = '', **fields: Any) -> list[str]:
+        """An end report without an outcome (R44's last case): the job is lost at once."""
+        return await self.observe(job, report(reason, message, **fields))
+
     async def run_job(
         self, job: JobRow, result: Mapping[str, Any] | None = None, cost: float = 0.01, *, end: str = 'finished'
     ) -> None:
-        """The job's `started`, then its `finished` with `result` (a sample of its template's by default) and `cost`,
-        or its `failed`."""
-        await self.result(self.started(job))
+        """The job's start report, then its end with a `finished` outcome of `result` (a sample of its template's by
+        default) and `cost`, or with a `failed` one."""
+        await self.started(job)
         if end == 'finished':
-            await self.result(self.finished(job, cost=cost, result=dict(result or sample(job.template or ''))))
+            await self.finished(job, cost=cost, result=dict(result or sample(job.template or '')))
         else:
-            await self.result(self.failed(job, cost_usd=cost))
+            await self.failed(job, cost_usd=cost)

@@ -162,8 +162,9 @@ async def test_a_lost_event_does_not_raise() -> None:
 
 
 async def test_the_orchestrator_declares_what_the_workers_look_up() -> None:
-    """Contracts R2, R3, orchestrator R1: the queues with the durable arguments, the exchanges, and the binding that
-    takes results from the exchange to `factory.results`, and to no other queue."""
+    """Contracts R1 to R3, orchestrator R1: `factory.commands` with the durable arguments, the dead letters and the
+    events exchange, which the workers look up; no results queue or exchange (contracts D20), and no jobs queue
+    (contracts D16)."""
     channel = MagicMock()
     declared: dict[str, MagicMock] = {}
 
@@ -174,18 +175,14 @@ async def test_the_orchestrator_declares_what_the_workers_look_up() -> None:
     channel.declare_queue = declare_queue
     channel.declare_exchange = AsyncMock(side_effect=lambda name, kind, **kwargs: (name, kind))
     await declare_orchestrator_topology(channel)
-    durable = {'durable': True, 'arguments': c.DURABLE_QUEUE_ARGUMENTS}
-    assert set(declared) == {c.RESULTS_QUEUE, c.COMMANDS_QUEUE, c.DEAD_LETTER_QUEUE}  # no jobs queue (contracts D16)
-    for name in (c.RESULTS_QUEUE, c.COMMANDS_QUEUE):
-        assert declared[name].kwargs == durable
+    assert set(declared) == {c.COMMANDS_QUEUE, c.DEAD_LETTER_QUEUE}
+    assert declared[c.COMMANDS_QUEUE].kwargs == {'durable': True, 'arguments': c.DURABLE_QUEUE_ARGUMENTS}
     assert declared[c.DEAD_LETTER_QUEUE].kwargs == {'durable': True, 'arguments': {'x-queue-type': 'classic'}}
     assert {call.args[0]: call.args[1] for call in channel.declare_exchange.call_args_list} == {
         c.DEAD_LETTER_EXCHANGE: aio_pika.ExchangeType.FANOUT,
-        c.RESULTS_EXCHANGE: aio_pika.ExchangeType.FANOUT,
         c.EVENTS_EXCHANGE: aio_pika.ExchangeType.TOPIC,
     }
-    results = (c.RESULTS_EXCHANGE, aio_pika.ExchangeType.FANOUT)
-    declared[c.RESULTS_QUEUE].bind.assert_awaited_once_with(results)
+    declared[c.DEAD_LETTER_QUEUE].bind.assert_awaited_once_with((c.DEAD_LETTER_EXCHANGE, aio_pika.ExchangeType.FANOUT))
     declared[c.COMMANDS_QUEUE].bind.assert_not_awaited()
 
 

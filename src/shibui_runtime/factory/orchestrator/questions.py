@@ -1,4 +1,4 @@
-"""The factory's own questions (docs/specs/orchestrator.md R7, R13, R20, R21a, R30, R35), and what code writes into the
+"""The factory's own questions (docs/specs/orchestrator.md R7, R20, R21a, R30, R35), and what code writes into the
 router's (R34, D23, D26). The state machine (`core.py`) asks them."""
 
 from __future__ import annotations
@@ -8,15 +8,6 @@ from typing import Any
 
 from shibui_runtime.factory.playbooks.render import short
 from shibui_runtime.factory.store import JobRow
-
-
-def started_twice_question(job: JobRow, second_worker: str) -> str:
-    """R13's question."""
-    return (
-        f'Job {short(job.id)} attempt {job.attempt} was started twice, by {job.worker} and {second_worker}, and both '
-        'runs write its session. `kubectl --context microk8s -n factory get pod <worker>` shows whether a run still '
-        "goes (a worker's name is its pod's name, k8s D11); once both have ended, reply, or cancel the task."
-    )
 
 
 def first_job_question(playbook: str, error: str) -> str:
