@@ -24,8 +24,8 @@ from tests.factory_fakes import WORKSPACE_TEXT
 from tests.factory_fakes import FakeRunner
 from tests.factory_fakes import FakeS3
 from tests.factory_fakes import config
-from tests.factory_fakes import final
 from tests.factory_fakes import job_spec
+from tests.factory_fakes import outcome_of
 from tests.factory_fakes import recorded
 from tests.factory_fakes import run
 from tests.factory_fakes import success
@@ -66,8 +66,8 @@ async def test_r10_accepts_only_the_factorys_file(tmp_path: Path) -> None:
     spec = job_spec()
     (tmp_path / 'work').mkdir(parents=True)
     (tmp_path / 'work' / 'CLAUDE.local.md').write_text('a rule above the repo')
-    code, broker, _, _ = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
-    failed = final(broker)
+    code, _, _, _ = await run(tmp_path, spec, lines=success(spec['session']['session_id']))
+    failed = outcome_of(tmp_path)
     assert (code, failed.reason) == (EXIT_FAILED, 'setup')
     assert 'CLAUDE.local.md exists' in failed.detail
 
@@ -75,8 +75,8 @@ async def test_r10_accepts_only_the_factorys_file(tmp_path: Path) -> None:
 async def test_a_workspace_file_that_cant_be_written_fails_the_setup(tmp_path: Path) -> None:
     """A11, R31: a directory where the file goes fails the job with `setup`, before `make init`."""
     (tmp_path / 'work' / 'shibui' / 'CLAUDE.md').mkdir(parents=True)
-    code, broker, _, runner = await run(tmp_path, job_spec(), lines=success('x'))
-    failed = final(broker)
+    code, _, _, runner = await run(tmp_path, job_spec(), lines=success('x'))
+    failed = outcome_of(tmp_path)
     assert (code, failed.reason) == (EXIT_FAILED, 'setup')
     assert "the factory's workspace file" in failed.detail
     assert ['make', 'init'] not in runner.commands()
@@ -84,8 +84,8 @@ async def test_a_workspace_file_that_cant_be_written_fails_the_setup(tmp_path: P
 
 async def test_a_missing_image_file_fails_the_setup(tmp_path: Path) -> None:
     """A11, R31: without the image's file the job fails with `setup` before `make init`, and nothing is written."""
-    code, broker, _, runner = await run(tmp_path, job_spec(), workspace=False, lines=success('x'))
-    failed = final(broker)
+    code, _, _, runner = await run(tmp_path, job_spec(), workspace=False, lines=success('x'))
+    failed = outcome_of(tmp_path)
     assert (code, failed.reason) == (EXIT_FAILED, 'setup')
     assert "the factory's workspace file" in failed.detail
     assert ['make', 'init'] not in runner.commands()
@@ -95,8 +95,8 @@ async def test_a_missing_image_file_fails_the_setup(tmp_path: Path) -> None:
 async def test_a_missing_workspace_rules_file_fails_the_setup(tmp_path: Path) -> None:
     """A11, R31, D35: without conf's workspace.md the job fails with `setup` before `make init`, the detail naming the
     file, and nothing is written."""
-    code, broker, _, runner = await run(tmp_path, job_spec(), workspace_rules=False, lines=success('x'))
-    failed = final(broker)
+    code, _, _, runner = await run(tmp_path, job_spec(), workspace_rules=False, lines=success('x'))
+    failed = outcome_of(tmp_path)
     assert (code, failed.reason) == (EXIT_FAILED, 'setup')
     assert failed.detail == repos.missing_workspace_file(tmp_path / 'conf' / 'workspace.md')
     assert ['make', 'init'] not in runner.commands()
@@ -106,8 +106,8 @@ async def test_a_missing_workspace_rules_file_fails_the_setup(tmp_path: Path) ->
 async def test_a_missing_repos_toml_fails_the_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """D29: without repos.toml in the conf directory."""
     monkeypatch.setattr(repos, 'CONF_DIR', tmp_path / 'empty')
-    code, broker, _, runner = await run(tmp_path, job_spec(), lines=success('x'))
-    failed = final(broker)
+    code, _, _, runner = await run(tmp_path, job_spec(), lines=success('x'))
+    failed = outcome_of(tmp_path)
     line = repos.missing_workspace_file(tmp_path / 'empty' / 'repos.toml')
     assert line is not None
     assert (code, failed.reason, failed.detail) == (EXIT_FAILED, 'setup', line)
@@ -196,8 +196,8 @@ async def test_the_jobs_local_state_comes_before_the_context_clones(tmp_path: Pa
     outside.mkdir()
     runner = context_runner()
     runner.checkout_links = {'local_state': str(outside)}
-    code, broker, _, runner = await run(tmp_path, job_spec(repo='delta'), runner=runner, lines=success('x'))
-    failed = final(broker)
+    code, _, _, runner = await run(tmp_path, job_spec(repo='delta'), runner=runner, lines=success('x'))
+    failed = outcome_of(tmp_path)
     assert (code, failed.reason) == (EXIT_FAILED, 'setup')
     assert '`local_state` in the clone is a symlink' in failed.detail
     assert [args[-1] for args in runner.commands() if args[:2] == ['git', 'clone']] == [str(work(tmp_path) / 'delta')]
@@ -223,8 +223,8 @@ async def test_a_failing_context_setup_fails_the_job(tmp_path: Path, failure: st
         runner.repo_refs[repo] = {}
     else:
         runner.failing.add('remote')
-    code, broker, _, runner = await run(tmp_path, job_spec(repo='delta'), runner=runner, lines=success('x'))
-    failed = final(broker)
+    code, _, _, runner = await run(tmp_path, job_spec(repo='delta'), runner=runner, lines=success('x'))
+    failed = outcome_of(tmp_path)
     assert (code, failed.reason) == (EXIT_FAILED, 'setup')
     assert f'context repo {repo}: ' in failed.detail
     assert 'gl-secret' not in failed.detail

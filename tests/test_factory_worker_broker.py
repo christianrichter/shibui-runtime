@@ -1,6 +1,6 @@
-"""Worker A4 at the broker: heartbeats at the interval and after a reconnect (R8), the AMQP properties of results and
-events (contracts R6, R7), and the event stream's seq (contracts R16); A18's sink (D34); the status queue after a
-reconnect (R30, D23); A23: the broker check, which looks up no queue (R2, D42)."""
+"""Worker A2 at the broker: the AMQP properties of the events (contracts R6, R7), and the event stream's seq (contracts
+R16); A18's sink (D34); the status queue after a reconnect (R30, D23); A23: the broker check, which looks up the events
+exchange and no queue (R2, D42)."""
 
 from __future__ import annotations
 
@@ -24,13 +24,8 @@ from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.contracts import amqp_message
 from shibui_runtime.factory.redact import Redactor
 from shibui_runtime.factory.topology import declare_orchestrator_topology
-from shibui_runtime.factory.topology import find_worker_topology
 from shibui_runtime.factory.worker.broker import AmqpBroker
 from shibui_runtime.factory.worker.broker import EventSink
-from shibui_runtime.factory.worker.broker import Heartbeats
-from shibui_runtime.factory.worker.broker import PublishFailedError
-from shibui_runtime.factory.worker.broker import heartbeat_factory
-from shibui_runtime.factory.worker.broker import job_ids
 from shibui_runtime.factory.worker.config import Config
 from shibui_runtime.factory.worker.main import default_broker
 from tests.factory_fakes import ENV
@@ -39,47 +34,6 @@ from tests.factory_fakes import NO_SECRETS
 from tests.factory_fakes import NOW
 from tests.factory_fakes import FakeBroker
 from tests.factory_fakes import make_job
-
-
-async def test_heartbeats_come_at_the_interval() -> None:
-    broker = FakeBroker()
-    beats = Heartbeats(broker, heartbeat_factory(make_job()), interval_s=0.1)
-    start = time.monotonic()
-    beats.start()
-    await asyncio.sleep(0.55)
-    await beats.stop()
-    times = [t - start for t, _ in broker.result_times]
-    assert len(times) == 5
-    for i, t in enumerate(times, start=1):
-        assert t == pytest.approx(0.1 * i, abs=0.04)
-    assert len({m.message_id for m in broker.results}) == 5  # each heartbeat its own message_id
-
-
-async def test_heartbeats_resume_after_a_reconnect() -> None:
-    """R8: publishes fail while the connection is down; the heartbeats resume once it is back."""
-    down = {'until': 0.0}
-    broker = FakeBroker(fail=lambda m: time.monotonic() < down['until'])
-    beats = Heartbeats(broker, heartbeat_factory(make_job()), interval_s=0.1)
-    beats.start()
-    await asyncio.sleep(0.15)
-    down['until'] = time.monotonic() + 0.35  # the connection drops for 0.35 s
-    await asyncio.sleep(0.75)
-    await beats.stop()
-    times = [t for t, _ in broker.result_times]
-    assert any(t > down['until'] for t in times), 'heartbeats after the reconnect'
-    assert not any(down['until'] - 0.34 < t < down['until'] for t in times), 'none confirmed while down'
-    assert len(times) >= 4
-
-
-async def test_heartbeats_stop() -> None:
-    broker = FakeBroker()
-    beats = Heartbeats(broker, heartbeat_factory(make_job()), interval_s=0.05)
-    beats.start()
-    await asyncio.sleep(0.12)
-    await beats.stop()
-    count = len(broker.results)
-    await asyncio.sleep(0.15)
-    assert len(broker.results) == count
 
 
 async def test_events_count_seq_from_zero_and_carry_the_attempt() -> None:
@@ -98,19 +52,19 @@ async def test_events_count_seq_from_zero_and_carry_the_attempt() -> None:
     assert broker.events[1][0] == f'task.{job.task_id}.job.{job.job_id}.tool_use'
 
 
-def test_results_are_persistent_and_events_transient() -> None:
+def test_commands_are_persistent_and_events_transient() -> None:
     """Contracts R6, R7."""
     job = make_job()
-    started = c.JobStarted(**job_ids(job), worker='w', claude_version='2.1.316', heartbeat_s=60)
-    message = amqp_message(started, persistent=True)
+    cancel = c.Cancel(command_id=uuid4(), task_id=job.task_id, sent_at=NOW, source='api')
+    message = amqp_message(cancel, persistent=True)
     assert message.delivery_mode == aio_pika.DeliveryMode.PERSISTENT
     assert (message.content_type, message.type, message.message_id) == (
         'application/json',
-        'started',
-        str(started.message_id),
+        'cancel',
+        str(cancel.command_id),
     )
-    assert c.JobStarted.model_validate_json(message.body) == started
-    event = c.TextDelta(task_id=job.task_id, job_id=job.job_id, attempt=1, seq=0, sent_at=started.sent_at, text='x')
+    assert c.Cancel.model_validate_json(message.body) == cancel
+    event = c.TextDelta(task_id=job.task_id, job_id=job.job_id, attempt=1, seq=0, sent_at=NOW, text='x')
     message = amqp_message(event, persistent=False)
     assert message.delivery_mode == aio_pika.DeliveryMode.NOT_PERSISTENT
     assert (message.type, message.message_id) == ('text', None)
@@ -118,40 +72,24 @@ def test_results_are_persistent_and_events_transient() -> None:
     assert spec.message_id == f'{job.job_id}:{job.attempt}'
 
 
-def amqp_broker(publish: Any) -> AmqpBroker:
-    broker = AmqpBroker(MagicMock())
-    broker._results = MagicMock()
-    broker._results.publish = publish
-    broker._events = MagicMock()
-    broker._events.publish = AsyncMock(side_effect=ConnectionError('down'))
-    return broker
-
-
-def heartbeat() -> BaseModel:
-    return c.JobHeartbeat(**job_ids(make_job()))
-
-
-async def test_publish_result_goes_to_the_results_exchange_with_a_confirm() -> None:
-    """Contracts R5a: the fanout exchange, which `amqp_broker` stands in for, and never the default exchange."""
-    publish = AsyncMock(return_value=aiormq.spec.Basic.Ack())
-    broker = amqp_broker(publish)
-    await broker.publish_result(heartbeat(), timeout_s=5, retry=False)
-    args, kwargs = publish.call_args
-    assert kwargs['routing_key'] == ''
-    assert args[0].delivery_mode == aio_pika.DeliveryMode.PERSISTENT
-
-
-async def test_setup_looks_the_results_exchange_up() -> None:
+async def test_setup_looks_the_events_exchange_up_and_declares_nothing() -> None:
+    """Worker R2, contracts R3, R5a: `factory.events` looked up, or a job would run on without its cancel; nothing
+    declared, which would take `configure`."""
     channel = MagicMock()
-    channel.get_exchange = AsyncMock(return_value='the results exchange')
+    channel.declare_queue = AsyncMock()
+    channel.declare_exchange = AsyncMock()
+    channel.get_queue = AsyncMock()
+    channel.get_exchange = AsyncMock(return_value='the events exchange')
     connection = MagicMock()
     connection.channel = AsyncMock(return_value=channel)
     broker = AmqpBroker(connection)
     await broker._setup()
-    assert broker._results == 'the results exchange'
-    # worker R2: the events exchange is looked up too, or a job would run on without its cancel
-    assert [call.args[0] for call in channel.get_exchange.await_args_list] == [c.RESULTS_EXCHANGE, c.EVENTS_EXCHANGE]
+    assert broker._events == 'the events exchange'
+    assert [call.args[0] for call in channel.get_exchange.await_args_list] == [c.EVENTS_EXCHANGE]
     assert all(call.kwargs == {'ensure': True} for call in channel.get_exchange.await_args_list)
+    channel.get_queue.assert_not_awaited()
+    channel.declare_queue.assert_not_awaited()
+    channel.declare_exchange.assert_not_awaited()
 
 
 async def test_a_failed_setup_closes_the_connection(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -168,7 +106,7 @@ async def test_a_failed_setup_closes_the_connection(monkeypatch: pytest.MonkeyPa
 
 
 async def test_the_broker_check_looks_up_no_queue(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Worker A23: R2, D42: the results and the events exchange looked up, and no queue."""
+    """Worker A23: R2, D42: the events exchange looked up, and no queue."""
     channel = MagicMock()
     channel.get_queue = AsyncMock(side_effect=aiormq.exceptions.ChannelNotFoundEntity())
     channel.get_exchange = AsyncMock(return_value='an exchange')
@@ -179,7 +117,7 @@ async def test_the_broker_check_looks_up_no_queue(monkeypatch: pytest.MonkeyPatc
     broker = await default_broker(Config.from_env(ENV))
     assert isinstance(broker, AmqpBroker)
     channel.get_queue.assert_not_awaited()
-    assert [call.args[0] for call in channel.get_exchange.await_args_list] == [c.RESULTS_EXCHANGE, c.EVENTS_EXCHANGE]
+    assert [call.args[0] for call in channel.get_exchange.await_args_list] == [c.EVENTS_EXCHANGE]
     connection.close.assert_not_awaited()
 
 
@@ -214,44 +152,13 @@ def test_the_orchestrators_stamp_is_a_message_property() -> None:
     assert amqp_message(event, persistent=False).user_id is None
 
 
-async def test_a_nack_or_a_return_is_not_a_confirm() -> None:
-    broker = amqp_broker(AsyncMock(return_value=MagicMock()))  # a returned message
-    with pytest.raises(PublishFailedError):
-        await broker.publish_result(heartbeat(), timeout_s=5, retry=False)
-    broker = amqp_broker(AsyncMock(side_effect=aiormq.exceptions.DeliveryError(None, None)))
-    with pytest.raises(PublishFailedError):
-        await broker.publish_result(heartbeat(), timeout_s=5, retry=False)
-
-
-async def test_publish_result_retries_until_confirmed(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr('shibui_runtime.factory.worker.broker.RETRY_PAUSE_S', 0.01)
-    publish = AsyncMock(
-        side_effect=[aiormq.exceptions.ChannelInvalidStateError('reconnecting'), aiormq.spec.Basic.Ack()]
-    )
-    broker = amqp_broker(publish)
-    await broker.publish_result(heartbeat(), timeout_s=5, retry=True)
-    assert publish.call_count == 2
-
-
 async def test_a_lost_event_does_not_raise() -> None:
-    broker = amqp_broker(AsyncMock())
+    broker = AmqpBroker(MagicMock())
+    broker._events = MagicMock()
+    broker._events.publish = AsyncMock(side_effect=ConnectionError('down'))
     job = make_job()
     event = c.TextDelta(task_id=job.task_id, job_id=job.job_id, attempt=1, seq=0, sent_at=NOW, text='x')
     await broker.publish_event(event, c.job_event_key(job.task_id, job.job_id, 'text'))
-
-
-async def test_the_worker_declares_nothing() -> None:
-    """Contracts R3, R5a: it looks up the results exchange and no queue; declaring would take `configure`."""
-    channel = MagicMock()
-    channel.declare_queue = AsyncMock()
-    channel.declare_exchange = AsyncMock()
-    channel.get_queue = AsyncMock()
-    channel.get_exchange = AsyncMock(return_value='the results exchange')
-    assert await find_worker_topology(channel) == 'the results exchange'
-    channel.get_queue.assert_not_awaited()
-    channel.get_exchange.assert_awaited_once_with(c.RESULTS_EXCHANGE, ensure=True)
-    channel.declare_queue.assert_not_awaited()
-    channel.declare_exchange.assert_not_awaited()
 
 
 async def test_the_orchestrator_declares_what_the_workers_look_up() -> None:
@@ -280,12 +187,6 @@ async def test_the_orchestrator_declares_what_the_workers_look_up() -> None:
     results = (c.RESULTS_EXCHANGE, aio_pika.ExchangeType.FANOUT)
     declared[c.RESULTS_QUEUE].bind.assert_awaited_once_with(results)
     declared[c.COMMANDS_QUEUE].bind.assert_not_awaited()
-
-
-def test_job_ids_are_new_each_time() -> None:
-    job = make_job()
-    assert job_ids(job)['message_id'] != job_ids(job)['message_id']
-    assert job_ids(job)['job_id'] == job.job_id
 
 
 async def test_a_slow_broker_does_not_hold_up_the_stream() -> None:

@@ -2,7 +2,8 @@
 
 The orchestrator and the API declare, at start, what they use, plus the dead-letter exchange and queue. Declaring is
 idempotent; a queue that exists with other arguments fails the declaration, and that failure is wanted (contracts R3).
-A worker declares only its own status queue: it looks up what the orchestrator declared (contracts R3, R5a).
+A worker declares only its own status queue: it looks up `factory.events`, which the orchestrator declared (contracts
+R3, R5a; worker/broker.py).
 """
 
 from __future__ import annotations
@@ -32,12 +33,6 @@ async def declare_durable_queue(channel: aio_pika.abc.AbstractChannel, name: str
 
 async def declare_events_exchange(channel: aio_pika.abc.AbstractChannel) -> aio_pika.abc.AbstractExchange:
     return await channel.declare_exchange(EVENTS_EXCHANGE, aio_pika.ExchangeType.TOPIC, durable=True)
-
-
-async def find_worker_topology(channel: aio_pika.abc.AbstractChannel) -> aio_pika.abc.AbstractExchange:
-    """A worker's results exchange, looked up and never declared: declaring takes `configure`, which also allows
-    deleting (contracts R3, R5a). A missing one raises (worker R2)."""
-    return await channel.get_exchange(RESULTS_EXCHANGE, ensure=True)
 
 
 async def declare_orchestrator_topology(

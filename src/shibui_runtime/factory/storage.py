@@ -3,7 +3,7 @@ session's files redacted before they go (D33); a task's inputs, put by the API (
 (inputs R13); a session's files, listed and read for the API (api R26); from M8 the orchestrator's bucket check (R1)
 and a job's `result.json` (orchestrator R46), through a client with its own limits, built when it is first needed.
 
-boto3 is synchronous; every call runs in a thread, so the heartbeats, the stream, the API's other requests and the
+boto3 is synchronous; every call runs in a thread, so the alive file, the stream, the API's other requests and the
 orchestrator's other units go on meanwhile.
 """
 

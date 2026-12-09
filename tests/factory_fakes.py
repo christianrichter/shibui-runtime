@@ -40,7 +40,6 @@ from shibui_runtime.factory.proc import CmdResult
 from shibui_runtime.factory.proc import Runner
 from shibui_runtime.factory.redact import Redactor
 from shibui_runtime.factory.storage import Storage
-from shibui_runtime.factory.worker.broker import PublishFailedError
 from shibui_runtime.factory.worker.config import Config
 from shibui_runtime.factory.worker.job import Paths
 from shibui_runtime.factory.worker.job import Worker
@@ -137,29 +136,14 @@ ENV = {
 
 
 class FakeBroker:
-    """Records every action in `log`, in order; `fail` decides which result publishes go unconfirmed."""
+    """Records the watch of the task's status events in `log`, and the job's events in `events`, in order."""
 
-    def __init__(self, *, fail: Callable[[BaseModel], bool] | None = None) -> None:
-        self.fail = fail or (lambda message: False)
+    def __init__(self) -> None:
         self.log: list[str] = []
-        self.results: list[BaseModel] = []
         self.events: list[tuple[str, BaseModel]] = []
-        self.result_times: list[tuple[float, str]] = []
         self.closed = False
         self.watchers: list[tuple[UUID, Callable[[bytes], None]]] = []  # R30: the task's status events
         self.watch_fails = False
-
-    async def publish_result(self, message: BaseModel, *, timeout_s: float, retry: bool) -> None:
-        kind = message.type  # type: ignore[attr-defined]
-        deadline = time.monotonic() + timeout_s
-        while self.fail(message):
-            self.log.append(f'unconfirmed {kind}')
-            if not retry or time.monotonic() + 0.01 > deadline:
-                raise PublishFailedError(f'{kind} not confirmed')
-            await asyncio.sleep(0.01)
-        self.log.append(f'confirmed {kind}')
-        self.results.append(message)
-        self.result_times.append((time.monotonic(), kind))
 
     async def publish_event(self, event: BaseModel, routing_key: str) -> None:
         self.events.append((routing_key, event))
@@ -454,6 +438,9 @@ def result_event(session_id: object, subtype: str = 'success', **fields: Any) ->
     return event
 
 
+TERMINATION_LOG = 'termination-log'  # the worker's termination file in a test's `tmp_path` (`paths`)
+
+
 def paths(
     tmp_path: Path, catalog: Mapping[str, Any] | None = None, workspace: bool = True, workspace_rules: bool = True
 ) -> Paths:
@@ -476,7 +463,7 @@ def paths(
         workspace_file=workspace_file,
         workspace_rules=rules,
         # worker R36 to R38: never the real /dev/termination-log, /tmp/factory-alive or /tmp/factory-ready
-        termination_log=tmp_path / 'termination-log',
+        termination_log=tmp_path / TERMINATION_LOG,
         alive_file=tmp_path / 'factory-alive',
         ready_file=tmp_path / 'factory-ready',
     )
@@ -544,10 +531,17 @@ def success(session_id: object) -> list[Any]:
     return [init_event(session_id), result_event(session_id)]
 
 
-def final(broker: FakeBroker) -> Any:
-    finals = [m for m in broker.results if m.type in ('finished', 'failed')]
-    assert len(finals) == 1, 'exactly one final message (contracts R12)'
-    return finals[0]
+def outcome_of(tmp_path: Path) -> c.JobOutcome:
+    """The outcome `run` left in the termination file, as the operator reads it (worker R36, contracts D19); read
+    without `paths`, which would write the workspace's files a test may have left out."""
+    return c.JobOutcome.model_validate_json((tmp_path / TERMINATION_LOG).read_bytes())
+
+
+def result_of(s3: FakeS3, spec: dict[str, Any]) -> Any:
+    """The structured result of `spec`'s job: its `result.json`'s `structured_output` in S3, as the orchestrator reads
+    it (worker R20, orchestrator R46)."""
+    key = c.artifact_key(UUID(spec['task_id']), UUID(spec['job_id']), 'result.json')
+    return json.loads(s3.objects[key])['structured_output']
 
 
 # --- real git, and the fixture's repos.toml ---

@@ -18,7 +18,7 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
-# A setup command that hangs would keep its job alive on heartbeats forever (D19).
+# A setup command that hangs would keep its job alive on its alive file forever (D19, R37).
 SETUP_TIMEOUT_S = 900.0
 KILL_WAIT_S = 10.0  # for the exit, or the pipes' end, after a SIGKILL to the group
 PIPE_WAIT_S = 10.0  # for the pipes' end after the exit, before the group is killed

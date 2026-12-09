@@ -10,8 +10,6 @@ from jsonschema import exceptions as schema_errors
 from jsonschema import validators
 
 from shibui_runtime.factory.contracts import FailureReason
-from shibui_runtime.factory.contracts import JobFailed
-from shibui_runtime.factory.contracts import JobFinished
 from shibui_runtime.factory.contracts import JobOutcome
 from shibui_runtime.factory.redact import Redactor
 
@@ -20,8 +18,6 @@ DETAIL_TEXT = 500
 
 OUTCOME_MAX_BYTES = 3072  # R36, contracts D19: the termination message's JSON in UTF-8
 CUT = ' […] '  # R36: where `detail` was cut
-# contracts D19: the final message's fields an outcome doesn't carry (the pod names the IDs; `result` is result.json's)
-NOT_IN_OUTCOME = {'type', 'message_id', 'sent_at', 'job_id', 'task_id', 'attempt', 'result'}
 
 FAILED_SUBTYPES: dict[str, FailureReason] = {
     'error_max_structured_output_retries': 'no_structured_output',
@@ -108,15 +104,6 @@ def decide(
     if subtype in FAILED_SUBTYPES:
         return failed(FAILED_SUBTYPES[str(subtype)])
     return failed('claude_error')
-
-
-def job_outcome(final: JobFinished | JobFailed, *, claude_version: str, result_sha256: str | None) -> JobOutcome:
-    """R36, contracts D19: the final message's fields but its own and `result`, with its state, the worker's Claude
-    Code version and, for a `finished`, the SHA-256 of `result.json` as uploaded."""
-    fields = final.model_dump(exclude=NOT_IN_OUTCOME) | {'state': final.type, 'claude_version': claude_version}
-    if isinstance(final, JobFinished):
-        fields['result_sha256'] = result_sha256
-    return JobOutcome.model_validate(fields)
 
 
 def outcome_json(outcome: JobOutcome) -> bytes:
