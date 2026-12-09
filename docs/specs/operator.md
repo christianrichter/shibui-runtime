@@ -152,9 +152,10 @@ the facts D5, D11, D15, D16, D21 to D23 and R5's `message` and start rest on.
   ([contracts](contracts.md) D19), and puts one that is an outcome into the status and the report; anything else, the
   end of a log, a cut message or a partial outcome, is no outcome, and stays the `message`. A message is an outcome
   when it reads as the class generated from `JobOutcome`'s schema (R22), has `version` 1, a JSON number equal to 1 in
-  the message itself (the generated class alone would also read `1.7` or `"1"` as 1), and a `state`, and has its
-  state's fields, not null: `reason` and `detail` for a `failed`, `session_id`, `num_turns` and `duration_s` for a
-  `finished` ([contracts](contracts.md) D19). The schema's other rules (a `FailureReason` it doesn't know, the hash's
+  the message itself (the generated class alone would also read `1.7` or `"1"` as 1; `true`, which the orchestrator's
+  model takes as 1, is no number, and the worker writes `1`), and a `state`, and has its state's fields, not null:
+  `reason` and `detail` for a `failed`, `session_id`, `num_turns` and `duration_s` for a `finished`
+  ([contracts](contracts.md) D19). The schema's other rules (a `FailureReason` it doesn't know, the hash's
   pattern, a negative cost) only the orchestrator checks, which takes a report whose outcome breaks one without the
   outcome ([orchestrator](orchestrator.md) R44), so a `reason` the operator doesn't know is still an outcome
   (Christian, Dec 9 2026; it replaces Dec 8 2026's validation with the generated classes, which took a value it
