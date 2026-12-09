@@ -464,8 +464,9 @@ Applied in this order; the first that fits decides, but for R15, which adds a po
 - **R24** Calls go to `https://api.linear.app/graphql`, with `Authorization: Bearer <token>`. The token comes from `POST
   https://api.linear.app/oauth/token` with `grant_type=client_credentials`,
   `scope=read,write,app:assignable,app:mentionable` and the client ID and secret as HTTP Basic auth, at the first call
-  and again on a 401, one retry; it is kept in memory only (D11). Tokens side by side stay valid, so a restart doesn't
-  disturb anything.
+  and again on a 401, one retry; it is kept in memory only (D11). A new token revokes the app's earlier ones (seen Dec
+  9 2026): another client of the app's credentials, such as a script on a host, costs the adapter one 401 and a new
+  token. A restart disturbs nothing: the adapter's one pod is gone before the new one fetches its token.
 - **R25** An activity is `agentActivityCreate` with `agentSessionId`, `content` `{"type": <type>, "body": <text>}` and,
   as a requirement says, `ephemeral`, `signal` and `signalMetadata`; a comment is `commentCreate` (R28). A post with a
   key (D16): when the record holds the key, nothing. Otherwise the call is made, and on success, or on Linear's answer

@@ -2956,6 +2956,25 @@ async def test_reports_that_change_nothing(
     ]
 
 
+@pytest.mark.parametrize(
+    ('reason', 'level'),
+    [('InvalidJobFile', logging.ERROR), ('TooManyRestarts', logging.ERROR), ('Deleted', logging.WARNING)],
+)
+async def test_a_failed_factoryjobs_end_is_logged_at_its_level(
+    world: World, caplog: pytest.LogCaptureFixture, reason: str, level: int
+) -> None:
+    """D42."""
+    _, job = await world.submit()
+    with caplog.at_level(logging.INFO, logger=CORE_LOG):
+        assert await world.orch.observe(fj(job), report(reason, 'the end of its log')) is True
+    message = f'job {job.id}: its FactoryJob failed ({reason}), the job fails: the end of its log'
+    assert [
+        (r.levelno, r.getMessage())
+        for r in caplog.records
+        if r.name == CORE_LOG and 'FactoryJob failed' in r.getMessage()
+    ] == [(level, message)]
+
+
 @pytest.mark.parametrize('started', [False, True], ids=['queued', 'running'])
 @pytest.mark.parametrize(
     ('reason', 'failure'), [('InvalidJobFile', 'invalid_spec'), ('TooManyRestarts', 'setup'), ('Deleted', 'deleted')]
