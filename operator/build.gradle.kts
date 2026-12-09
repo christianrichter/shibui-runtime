@@ -67,7 +67,11 @@ val generateSyncCall = tasks.register<JavaExec>("generateSyncCall") {
     classpath = syncCallGenerator
     mainClass = "org.jsonschema2pojo.cli.Jsonschema2PojoCLI"
     maxHeapSize = "256m"
-    val schemas = listOf("job-observed.schema.json", "job-observed-answer.schema.json").map { syncCallSchemas.file(it) }
+    // job-outcome's class reads the worker's termination message (operator D21, R22)
+    val schemas =
+        listOf("job-observed.schema.json", "job-observed-answer.schema.json", "job-outcome.schema.json").map {
+            syncCallSchemas.file(it)
+        }
     inputs.files(schemas)
     outputs.dir(syncCallDir)
     argumentProviders.add(
