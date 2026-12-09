@@ -430,7 +430,11 @@ class Orchestrator:
             return True
         reason = FAILING_REASONS.get(report.reason)
         if reason is not None:  # D42: its job file, its restarts or its delete; no retry
-            log.error('job %s: its FactoryJob failed (%s), the job fails: %s', job.id, report.reason, report.message)
+            # D42: a delete is someone's deliberate act, a warning; a bad job file or too many restarts, an error
+            level = logging.WARNING if report.reason == 'Deleted' else logging.ERROR
+            log.log(
+                level, 'job %s: its FactoryJob failed (%s), the job fails: %s', job.id, report.reason, report.message
+            )
             fields = {'failure_reason': reason, 'failure_detail': report.message}
             await self._end(tx, fx, task, job, 'failed', fields, None, None)
             return True

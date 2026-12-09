@@ -225,7 +225,8 @@ M7's decisions:
   outcome ends the job as the outcome says, its structured result read from S3 and checked against the outcome's hash
   (R46). An end without one, from M8's cleanup ([contracts](contracts.md) D20), which replaces D37: a job that may have
   run is lost, and retried or decided as D18 says. A `FactoryJob` deleted before its end fails its job with `deleted`,
-  without a retry, and the pre-start ends fail it as in M7 (`invalid_spec`, `setup`). The start report makes a `queued`
+  without a retry, logged as a WARNING, since a delete is someone's deliberate act, and the pre-start ends fail it as
+  in M7 (`invalid_spec`, `setup`), logged as an ERROR. The start report makes a `queued`
   job `running`. A report that finds its job ended changes nothing and is logged at INFO (R44). Accepted, as D37
   accepted it: a job lost before it wrote its session, whose template retries with `resume` (R29), fails attempt 2
   with `session_restore` (R8a), and the router decides. Why: a job's end has one source; a job at its deadline or ended

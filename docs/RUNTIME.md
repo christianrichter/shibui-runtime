@@ -452,9 +452,9 @@ and remove `orchestrator.jobDelivery` and `starter` from the deployment's values
 
 Once, after the deploy of M8's cleanup, which removes the workers' results (`started`, heartbeats, `finished` and
 `failed`; [specs/contracts.md](specs/contracts.md) D20): delete the queue `factory.results` and the exchange
-`factory.results-in`, which nothing uses any more. The deployment's image is RabbitMQ 4.4.0, with `rabbitmqctl` and
-`rabbitmqadmin` 2.35.0, the CLI on the HTTP API, and no curl or wget; the pod's environment has
-`RABBITMQ_DEFAULT_USER` and `RABBITMQ_DEFAULT_PASS`. The queue, deleted only if it is empty:
+`factory.results-in`, which nothing uses any more. The chart's tag `rabbitmq:4-management` floats; on Dec 9 2026 it
+was RabbitMQ 4.4.0, with `rabbitmqctl` and `rabbitmqadmin` 2.35.0, the CLI on the HTTP API, and no curl or wget; the
+pod's environment has `RABBITMQ_DEFAULT_USER` and `RABBITMQ_DEFAULT_PASS`. The queue, deleted only if it is empty:
 
 ```bash
 kubectl -n factory exec rabbitmq-0 -- rabbitmqctl delete_queue factory.results --if-empty
