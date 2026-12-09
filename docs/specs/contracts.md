@@ -109,9 +109,11 @@ can't express: how messages move, when they are acknowledged, how they may chang
   model, `version` and `state` required and every other field optional, and a termination message is an outcome only
   when it validates and has the fields its state's message requires: `reason` and `detail` for a `failed`,
   `session_id`, `num_turns` and `duration_s` for a `finished` ([orchestrator](orchestrator.md) R46 fails a `finished`
-  without `result_sha256`). Its consumers, the operator and the orchestrator, both take anything else, a value they
-  don't know included, for no outcome ([operator](operator.md) D21, [orchestrator](orchestrator.md) R44), and R9 holds
-  for both (from the spec check, Dec 8 2026).
+  without `result_sha256`). Its consumers, the operator and the orchestrator, both take anything else for no outcome
+  ([operator](operator.md) D21, [orchestrator](orchestrator.md) R44), and R9 holds for both (from the spec check, Dec 8
+  2026). Only the orchestrator also checks the schema's other rules, a value it doesn't know included, and takes a
+  report whose outcome breaks one without the outcome; the operator checks `version`, `state` and the state's fields,
+  so a value it doesn't know, a new `FailureReason`, is still an outcome to it (Christian, Dec 9 2026).
 - **D20** (M8) M8 is deployed in four steps, each a factory task and its own MR, each consumer before what it
   consumes (R9) (Christian, Dec 8 2026):
   1. the worker writes its outcome (D19) and its ready and alive files, and the chart's worker template gets the

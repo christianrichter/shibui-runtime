@@ -149,14 +149,21 @@ the facts D5, D11, D15, D16, D21 to D23 and R5's `message` and start rest on.
   found"; an error of the mirror fails the build, as Maven Central's 429 did, and Gradle doesn't fall through to the
   next repository (checked Dec 7 2026), accepted.
 - **D21** (M8) The operator reads the worker container's terminated `message` as a `JobOutcome`
-  ([contracts](contracts.md) D19), and puts one that is an outcome, one that validates and has its state's fields
-  ([contracts](contracts.md) D19), into the status and the report; anything else, the end of a log, a cut message or
-  a partial outcome, is no outcome, and stays the `message`. It validates with the classes generated
-  from `JobOutcome`'s schema (R22), so a value it doesn't know, a new `FailureReason`, makes it no outcome: a new
-  value reaches the operator before a worker sends it ([contracts](contracts.md) D19). The liveness probe's marker,
-  `{"reason":"Hung"}` ([k8s](k8s.md) R4), gives the reason `Hung` (Christian, Dec 8 2026). Why: the orchestrator
-  takes a job's end from the outcome ([orchestrator](orchestrator.md) R44), and without the marker a probe's kill
-  shows in the status only as an exit code and `Error` (as found).
+  ([contracts](contracts.md) D19), and puts one that is an outcome into the status and the report; anything else, the
+  end of a log, a cut message or a partial outcome, is no outcome, and stays the `message`. A message is an outcome
+  when it reads as the class generated from `JobOutcome`'s schema (R22), has `version` 1 and a `state`, and has its
+  state's fields, not null: `reason` and `detail` for a `failed`, `session_id`, `num_turns` and `duration_s` for a
+  `finished` ([contracts](contracts.md) D19). The schema's other rules (a `FailureReason` it doesn't know, the hash's
+  pattern, a negative cost) only the orchestrator checks, which takes a report whose outcome breaks one without the
+  outcome ([orchestrator](orchestrator.md) R44), so a `reason` the operator doesn't know is still an outcome
+  (Christian, Dec 9 2026; it replaces Dec 8 2026's validation with the generated classes, which took a value it
+  doesn't know for no outcome). The liveness probe's marker, `{"reason":"Hung"}` ([k8s](k8s.md) R4), gives the reason
+  `Hung` (Christian, Dec 8 2026). Why: the orchestrator takes a job's end from the outcome
+  ([orchestrator](orchestrator.md) R44), and without the marker a probe's kill shows in the status only as an exit
+  code and `Error` (as found). Pydantic writes every optional field, `reason` included, as `anyOf` with null, which
+  the generated class types as an untyped object, so it can't refuse a value it doesn't know; the orchestrator ships
+  in the worker's image and knows every value a worker sends; and an operator older than the worker during a rollout
+  no longer drops a valid outcome.
 - **D22** (M8) The operator reports a job's start once its worker container is ready, which the worker's ready file
   and the template's readiness probe give ([worker](worker.md) D46), not once the container has started
   (Christian, Dec 8 2026). Why: the orchestrator repeats a cancelled task's `cancelled` at the start
@@ -243,8 +250,9 @@ the facts D5, D11, D15, D16, D21 to D23 and R5's `message` and start rest on.
   - the ConfigMap (R8) as a volume, mounted read-only at `/opt/factory/job/`, and the variable
     `FACTORY_JOB_FILE=/opt/factory/job/job.json` ([worker](worker.md) R5).
 
-  It records the Job's name in the status, clears `podName`, `startedAt`, `reason`, `message` and `exitCode` (R13
-  takes the last end's `reason` and `message` at that end), and moves the `FactoryJob` to `Starting`.
+  It records the Job's name in the status, clears `podName`, `startedAt`, `reason`, `message`, `exitCode` and, from
+  M8, `outcome`, so that a new pod's status never carries an earlier pod's outcome (R13 takes the last end's `reason`
+  and `message` at that end), and moves the `FactoryJob` to `Starting`.
 - **R10** A refused start: the cluster answers the ConfigMap's create (R8) or the Job's (R9) with a 4xx status other
   than 409 (R8's or R9's "already exists") and 429. It leaves the `FactoryJob` `Pending`, with an event naming what was
   refused and why, and pauses the launches (R7). A 429, a 5xx or no answer is no refusal: the reconcile fails and is
