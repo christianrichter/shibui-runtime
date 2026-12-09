@@ -1,8 +1,9 @@
 # The operator's ServiceAccount, whose token its pod mounts, to start the workers (k8s R2, D8, D40; operator D3). The
 # Role binds nothing while the cluster's RBAC is off (k8s D1); it says what the operator needs: the FactoryJobs and their
-# status, the workers' Jobs and their ConfigMaps, their pods, its Lease (operator R19) and its events. Not the
-# definition, and not the SelfSubjectRulesReview of its leader election, which `system:basic-user` allows (operator
-# R20).
+# status, the workers' Jobs and their ConfigMaps, their pods, its Lease (operator R19) and its events. The Lease needs
+# `patch` too: fabric8's leader election renews and takes it with PATCH, though JOSDK's check at the start asks only get,
+# create and update. Not the definition, and not the SelfSubjectRulesReview of its leader election, which
+# `system:basic-user` allows (operator R20).
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -33,7 +34,7 @@ rules:
     verbs: [get, list, watch]
   - apiGroups: [coordination.k8s.io]
     resources: [leases]
-    verbs: [get, create, update]
+    verbs: [get, create, update, patch]
   - apiGroups: ['', events.k8s.io]
     resources: [events]
     verbs: [create, patch]

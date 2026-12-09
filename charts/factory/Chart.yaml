@@ -5,7 +5,7 @@ apiVersion: v2
 name: shibui-runtime
 description: 'Run Claude Code agents on your own Kubernetes: playbooks, review loops and approvals, from issue to merge request.'
 type: application
-version: 0.4.0
+version: 0.4.1
 home: https://github.com/christianrichter/shibui-runtime
 sources:
   - https://github.com/christianrichter/shibui-runtime
