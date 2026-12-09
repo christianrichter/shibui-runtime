@@ -1428,8 +1428,8 @@ def test_the_operators_check_runs_its_gates() -> None:
 
 
 def test_the_factoryjob_definition(rendered: list[dict[str, Any]]) -> None:
-    """k8s A10, D40; operator D4, R4's `job` (D5), R22: the one committed definition, which `helm template` doesn't
-    render."""
+    """k8s A10, D40; operator D4, R4's `job` (D5), R5's `outcome` (D21), R22: the one committed definition, which
+    `helm template` doesn't render."""
     assert [path.name for path in CRDS.iterdir()] == [f'{CRD}-v1.yml']
     [crd] = [document for document in yaml.safe_load_all((CRDS / f'{CRD}-v1.yml').read_text()) if document]
     assert (crd['apiVersion'], crd['kind'], crd['metadata']['name']) == (
@@ -1447,8 +1447,11 @@ def test_the_factoryjob_definition(rendered: list[dict[str, Any]]) -> None:
     [version] = spec['versions']
     assert (version['name'], version['served'], version['storage']) == ('v1alpha1', True, True)
     assert version['subresources'] == {'status': {}}
-    job = version['schema']['openAPIV3Schema']['properties']['spec']['properties']['job']
-    assert job == {'type': 'object', 'x-kubernetes-preserve-unknown-fields': True}
+    properties = version['schema']['openAPIV3Schema']['properties']
+    any_object = {'type': 'object', 'x-kubernetes-preserve-unknown-fields': True}
+    assert properties['spec']['properties']['job'] == any_object
+    assert properties['status']['properties']['outcome'] == any_object
+    assert 'outcome' not in properties['status'].get('required', [])
     assert not by_kind(rendered, 'CustomResourceDefinition')
 
 
