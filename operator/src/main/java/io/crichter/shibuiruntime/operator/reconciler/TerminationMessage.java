@@ -50,8 +50,9 @@ final class TerminationMessage {
         return Optional.of((ObjectNode) tree);
     }
 
-    // D21: `version` 1 as the message has it, a number equal to 1, as the orchestrator's model takes it; the generated
-    // class's Integer would take 1.7 or "1" for 1
+    // D21: `version` 1 as the message has it, a JSON number equal to 1 (1, 1.0, 1e0), which the orchestrator's model
+    // takes too; that model also takes `true`, which this refuses. The generated class's Integer would take 1.7 or "1"
+    // for 1, which that model refuses
     private static boolean isOne(JsonNode version) {
         return version != null && version.isNumber() && version.decimalValue().compareTo(BigDecimal.ONE) == 0;
     }

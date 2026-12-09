@@ -52,6 +52,13 @@ class FactoryJobFinalizerTest {
                 .toList();
     }
 
+    /** The DELETEs of Jobs the API server has received, by path. */
+    private static List<String> jobDeletes(MockCluster cluster) {
+        return cluster.received("DELETE").stream()
+                .filter(path -> path.startsWith(MockCluster.JOBS))
+                .toList();
+    }
+
     /** A FactoryJob created with the given finalizers and status, as an earlier operator left it. */
     private static String found(MockCluster cluster, int number, FactoryJobStatus status, String... finalizers) {
         FactoryJob factoryJob = MockCluster.factoryJob(number);
@@ -165,12 +172,12 @@ class FactoryJobFinalizerTest {
             assertEquals(
                     FactoryJobPhase.Running,
                     cluster.read(worker.name()).getStatus().getPhase());
-            // deleted once: a Job already being deleted isn't deleted again
-            assertEquals(
-                    List.of(MockCluster.JOBS + "/" + jobName),
-                    cluster.received("DELETE").stream()
-                            .filter(path -> path.startsWith(MockCluster.JOBS))
-                            .toList());
+            // a Job already being deleted isn't deleted again: once the operator's cache can show the delete, a recheck
+            // sends no other
+            List<String> deleted = jobDeletes(cluster);
+            assertFalse(deleted.isEmpty());
+            afterARecheck();
+            assertEquals(deleted, jobDeletes(cluster));
 
             // the delete stops the worker with SIGTERM
             cluster.state(
