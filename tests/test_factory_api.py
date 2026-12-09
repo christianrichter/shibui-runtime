@@ -532,13 +532,13 @@ async def test_two_streams_of_one_task(api: Api, caplog: pytest.LogCaptureFixtur
 
 async def test_a_state_shows_the_timeline(api: Api) -> None:
     task_id = await api.task(state='running')
-    await api.job(task_id, state='running', lease_until=api.clock(), worker='w1')
+    await api.job(task_id, state='running', started_at=api.clock(), worker='w1')
     async with serve(api.app) as base, httpx.AsyncClient(base_url=base, timeout=5, headers=AUTH) as client:
         async with client.stream('GET', f'/tasks/{task_id}/events') as response:
             _event, data = await Events(response.aiter_lines()).next()
     state = json.loads(data)
-    assert state['jobs'][0]['state'] == 'running'
-    assert state['jobs'][0]['lease_until'] is not None
+    assert (state['jobs'][0]['state'], state['jobs'][0]['worker']) == ('running', 'w1')
+    assert not {'lease_until', 'last_heartbeat_at', 'heartbeat_s'} & set(state['jobs'][0])  # api R8 (store R33)
 
 
 async def test_no_replay_no_ids_and_last_event_id_ignored(api: Api) -> None:

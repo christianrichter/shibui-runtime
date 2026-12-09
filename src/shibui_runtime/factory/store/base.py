@@ -117,11 +117,8 @@ class JobRow(_Row):
     published_at: datetime | None = None
     started_at: datetime | None = None
     ended_at: datetime | None = None
-    lease_until: datetime | None = None
-    last_heartbeat_at: datetime | None = None
     worker: str | None = None
     claude_version: str | None = None
-    heartbeat_s: int | None = None
     result: dict[str, Any] | None = None
     failure_reason: str | None = None
     failure_detail: str | None = None
@@ -131,7 +128,7 @@ class JobRow(_Row):
     duration_s: float | None = None
     artifact_keys: list[str] = []
     warnings: list[str] = []
-    second_worker: str | None = None  # orchestrator R13: the worker of a second `started` of the attempt
+    second_worker: str | None = None  # R33: the worker of a second `started` of the attempt, before M8's cleanup
     params: dict[str, Any] = {}  # R19: the decision's parameters
 
 
@@ -292,17 +289,6 @@ class Tx(Protocol):
 
     async def latest_jobs(self, task_ids: Sequence[UUID]) -> dict[UUID, JobRow]:
         """Each task's newest job, by creation (api R7)."""
-        ...
-
-    async def running_jobs(self) -> list[JobRow]: ...
-    async def leased_queued_jobs(self) -> list[JobRow]:
-        """Queued jobs with a lease (orchestrator R44), oldest first: R1, R19a and R30 renew and extend it (R11: the
-        few rows, without an index)."""
-        ...
-
-    async def expired_jobs(self, now: datetime) -> list[JobRow]:
-        """The sweep's selection (orchestrator R19): running jobs, and queued jobs with a lease (R44), whose lease has
-        passed."""
         ...
 
     async def unpublished_jobs(self) -> list[JobRow]:

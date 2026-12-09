@@ -185,10 +185,9 @@ COLUMNS = {
     ],
     'jobs': [
         'id', 'task_id', 'kind', 'template', 'state', 'attempt', 'spec', 'session_id', 'resumes_job_id',
-        'reported_session_id', 'created_at', 'published_at', 'started_at', 'ended_at', 'lease_until',
-        'last_heartbeat_at', 'last_message_at', 'worker', 'claude_version', 'heartbeat_s', 'result', 'failure_reason',
-        'failure_detail', 'cost_usd', 'num_turns', 'duration_s', 'artifact_keys', 'warnings', 'second_worker',
-        'second_run_ended',
+        'reported_session_id', 'created_at', 'published_at', 'started_at', 'ended_at', 'last_message_at', 'worker',
+        'claude_version', 'result', 'failure_reason', 'failure_detail', 'cost_usd', 'num_turns', 'duration_s',
+        'artifact_keys', 'warnings', 'second_worker', 'second_run_ended',
     ],
     'messages': ['id', 'task_id', 'kind', 'text', 'approved', 'source', 'job_id', 'refused', 'created_at'],
     'received': ['id', 'queue', 'type', 'task_id', 'job_id', 'attempt', 'body', 'effect', 'received_at'],
@@ -212,7 +211,7 @@ def test_the_first_migration_creates_the_tables_with_their_columns() -> None:
         assert set(columns) <= set(tables[table]), table
     for child in ('jobs', 'messages', 'outbox'):  # R11
         assert re.search(rf'CREATE TABLE {child} \(.*?task_id\s+uuid NOT NULL REFERENCES tasks \(id\)', sql, re.S)
-    for index in ('ON tasks (created_at', 'ON jobs (task_id', "WHERE state = 'running'", "WHERE state = 'queued'"):
+    for index in ('ON tasks (created_at', 'ON jobs (task_id', "WHERE state = 'queued'"):
         assert index in sql
     assert 'ON outbox (created_at) WHERE published_at IS NULL' in sql
 
@@ -253,8 +252,8 @@ def test_migration_0002_adds_the_decisions_and_a_tasks_playbook() -> None:
 
 
 def test_the_rows_hold_the_migrations_columns() -> None:
-    """The rows (store/base.py) hold the columns every migration creates or adds, so both stores read and write
-    them."""
+    """R26: the rows (store/base.py) hold the columns every migration creates or adds, less those they drop, so both
+    stores read and write them, and the memory store's rows hold no dropped column (A15: 0012's three)."""
     from shibui_runtime.factory.store.base import DECISION_COLUMNS
     from shibui_runtime.factory.store.base import JOB_COLUMNS
     from shibui_runtime.factory.store.base import MESSAGE_COLUMNS
@@ -265,7 +264,12 @@ def test_the_rows_hold_the_migrations_columns() -> None:
     for sql in texts:
         tables |= table_columns(sql)
     added = [found for sql in texts for found in re.findall(r'ALTER TABLE (\w+) ADD COLUMN (\w+) ', sql)]
-    dropped = [found for sql in texts for found in re.findall(r'ALTER TABLE (\w+) DROP COLUMN (\w+);', sql)]
+    dropped = [
+        (table, column)
+        for sql in texts
+        for table, drops in re.findall(r'ALTER TABLE (\w+) ((?:DROP COLUMN \w+(?:, )?)+);', sql)
+        for column in re.findall(r'DROP COLUMN (\w+)', drops)
+    ]
     for table, rows in (('tasks', TASK_COLUMNS), ('jobs', JOB_COLUMNS), ('messages', MESSAGE_COLUMNS)):
         columns = set(tables[table]) | {column for t, column in added if t == table}
         assert columns - {column for t, column in dropped if t == table} == set(rows), table
@@ -375,6 +379,44 @@ def test_migration_0011_drops_the_questions_limit_flag() -> None:
     assert 'store.md R32' in header
     statements = [line for line in sql.splitlines() if line.strip() and not line.startswith('--')]
     assert statements == ['ALTER TABLE messages DROP COLUMN at_limit;']
+
+
+# --- A15: migration 0012's text (R33), and on Postgres ---
+
+LEASE_COLUMNS = ('lease_until', 'last_heartbeat_at', 'heartbeat_s')
+
+
+def test_migration_0012_drops_the_lease() -> None:
+    """store A15, R33 (orchestrator D42): one `ALTER TABLE` that drops the lease's three columns, its index with
+    `lease_until`; the rows hold none of them (R26)."""
+    from shibui_runtime.factory.store.base import JOB_COLUMNS
+
+    migration = package_migrations()[11]
+    assert migration.filename == '0012_no_lease.sql'
+    sql = migration.sql
+    header = ' '.join(line for line in sql.splitlines() if line.startswith('--'))
+    assert 'store.md R33' in header
+    statements = [line for line in sql.splitlines() if line.strip() and not line.startswith('--')]
+    assert statements == [
+        'ALTER TABLE jobs DROP COLUMN lease_until, DROP COLUMN last_heartbeat_at, DROP COLUMN heartbeat_s;'
+    ]
+    assert not set(LEASE_COLUMNS) & JOB_COLUMNS
+    assert 'second_worker' in JOB_COLUMNS  # R33: it stays
+
+
+async def test_migration_0012_on_postgres() -> None:
+    """store A15, R33, I2: after the migrations `jobs` has the row's columns, so none of the lease's, and no index
+    `jobs_running_by_lease`."""
+    from shibui_runtime.factory.store.base import JOB_COLUMNS
+
+    async with postgres_connection() as conn:
+        columns = await conn.fetch(
+            'SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema()'
+            " AND table_name = 'jobs'"
+        )
+        indexes = await conn.fetch("SELECT indexname FROM pg_indexes WHERE tablename = 'jobs'")
+    assert {r['column_name'] for r in columns} == JOB_COLUMNS
+    assert 'jobs_running_by_lease' not in {r['indexname'] for r in indexes}
 
 
 async def test_migration_0008_on_the_rows_0007_left() -> None:
@@ -490,56 +532,20 @@ async def add_task(store: Store, at: datetime = T0, **fields: Any) -> UUID:
     return row.id
 
 
-async def test_the_sweep_selects_running_jobs_whose_lease_passed(store: Store) -> None:
+async def test_the_queued_count(store: Store) -> None:
+    """api R14, D23: the jobs recorded `queued`."""
     task = await add_task(store)
-    expired = job_row(task, state='running', lease_until=later(10))
-    alive = job_row(task, later(1), state='running', lease_until=later(60))
-    queued = job_row(task, later(2))
-    ended = job_row(task, later(3), state='finished', lease_until=later(5))
-    async with store.transaction() as tx:
-        for job in (expired, alive, queued, ended):
-            await tx.insert_job(job)
-    async with store.transaction() as tx:
-        assert [j.id for j in await tx.expired_jobs(later(30))] == [expired.id]
-        assert [j.id for j in await tx.running_jobs()] == [expired.id, alive.id]
-        assert await tx.expired_jobs(later(5)) == []
-
-
-async def test_the_sweep_selects_queued_jobs_whose_lease_passed(store: Store) -> None:
-    """R11, orchestrator R19, R44: a queued job with a lease the sweep reads too; one without a lease never."""
-    task = await add_task(store)
-    expired = job_row(task, state='queued', lease_until=later(10))
-    alive = job_row(task, later(1), state='queued', lease_until=later(60))
-    unleased = job_row(task, later(2))
-    ended = job_row(task, later(3), state='lost', lease_until=later(5))
-    running = job_row(task, later(4), state='running', lease_until=later(20))
-    async with store.transaction() as tx:
-        for job in (expired, alive, unleased, ended, running):
-            await tx.insert_job(job)
-    async with store.transaction() as tx:
-        assert [j.id for j in await tx.expired_jobs(later(30))] == [expired.id, running.id]
-        assert [j.id for j in await tx.expired_jobs(later(15))] == [expired.id]
-        assert await tx.expired_jobs(later(5)) == []
-
-
-async def test_the_leased_queued_jobs_and_the_queued_count(store: Store) -> None:
-    """R11, orchestrator R1, R30, R44: the queued jobs with a lease, oldest first; api R14, D23: the queued count."""
-    task = await add_task(store)
-    newer = job_row(task, later(5), lease_until=later(60))
-    older = job_row(task, later(1), lease_until=later(30))
-    unleased = job_row(task, later(2))
-    running = job_row(task, later(3), state='running', lease_until=later(60))
+    queued = [job_row(task, later(i)) for i in range(3)]
+    running = job_row(task, later(3), state='running')
     finished = job_row(task, later(4), state='finished')
     async with store.transaction() as tx:
         assert await tx.count_queued_jobs() == 0
-        for job in (newer, older, unleased, running, finished):
+        for job in (*queued, running, finished):
             await tx.insert_job(job)
     async with store.transaction() as tx:
-        assert [j.id for j in await tx.leased_queued_jobs()] == [older.id, newer.id]
         assert await tx.count_queued_jobs() == 3
-        await tx.update_job(older.id, state='running')
+        await tx.update_job(queued[0].id, state='running')
     async with store.transaction(read_only=True) as tx:
-        assert [j.id for j in await tx.leased_queued_jobs()] == [newer.id]
         assert await tx.count_queued_jobs() == 2
 
 

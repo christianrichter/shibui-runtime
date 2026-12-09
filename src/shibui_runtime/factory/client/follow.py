@@ -27,7 +27,6 @@ from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.api_client import ApiClient
 from shibui_runtime.factory.api_client import ApiTokenError
 from shibui_runtime.factory.api_client import ApiUnavailableError
-from shibui_runtime.factory.client.show import clock
 from shibui_runtime.factory.client.show import short
 
 EVENTS: TypeAdapter[Any] = TypeAdapter(c.Event)
@@ -94,8 +93,6 @@ def state_lines(state: dict[str, Any]) -> list[str]:
         line = f'  job {short(job["id"])} attempt {job["attempt"]} {job["state"]}'
         if job.get('worker'):
             line += f', worker {job["worker"]}'
-        if job['state'] == 'running':
-            line += f', lease until {clock(job.get("lease_until"))}'
         if job.get('failure_reason'):
             line += f', {job["failure_reason"]}'
         lines.append(line)

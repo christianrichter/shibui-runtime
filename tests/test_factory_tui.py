@@ -40,7 +40,6 @@ from shibui_runtime.factory.api_models import MessageView
 from shibui_runtime.factory.api_models import TaskDetail
 from shibui_runtime.factory.api_models import TaskSummary
 from shibui_runtime.factory.client.show import age_str
-from shibui_runtime.factory.client.show import clock
 from shibui_runtime.factory.client.show import show_entries
 from shibui_runtime.factory.client.tui import app as tui_app
 from shibui_runtime.factory.client.tui.app import HELP_LINES
@@ -73,7 +72,6 @@ from tests.test_factory_srt import SPEC
 from tests.test_factory_srt import every_item
 from tests.test_factory_srt import full_detail
 from tests.test_factory_srt import full_message
-from tests.test_factory_srt import job as every_item_job
 
 NOW = datetime.now(UTC)
 A = UUID('aaaaaaaa-0000-4000-8000-000000000001')
@@ -146,13 +144,10 @@ def job_view(state: str = 'finished', result: dict[str, Any] | None = None) -> d
             'resumes_job_id': None,
             'worker': 'worker-1',
             'claude_version': '2.1.0',
-            'heartbeat_s': 30,
             'created_at': NOW,
             'published_at': NOW,
             'started_at': NOW,
             'ended_at': None,
-            'lease_until': None,
-            'last_heartbeat_at': None,
             'result': result,
             'failure_reason': None,
             'failure_detail': None,
@@ -696,7 +691,7 @@ def test_stream_writer_state_is_the_summary() -> None:
     assert log.text().splitlines()[:3] == [
         '[text] unfinished',
         '[state] task aaaaaaaa running (runtime@master), $0.0123, next status #3',
-        '  job dddddddd attempt 1 running, worker worker-1, lease until -',
+        '  job dddddddd attempt 1 running, worker worker-1',
     ]
 
 
@@ -952,7 +947,7 @@ async def test_the_stream_of_the_selected_task(tmp_path: Path, fake: FakeApi) ->
         await until(pilot, lambda: '[the stream ended]' in log_text(app, '#stream'))
         assert log_text(app, '#stream').splitlines() == [
             '[state] task aaaaaaaa running (runtime@master), $0.0123, next status #3',
-            '  job dddddddd attempt 1 running, worker worker-1, lease until -',
+            '  job dddddddd attempt 1 running, worker worker-1',
             '[thinking] Let me look.',
             '[text] Hello world.',
             'Second line',
@@ -985,10 +980,9 @@ async def test_the_stream_pane_writes_every_kind_of_item(
     async with running(app) as pilot:
         app.select_task(A)
         await until(pilot, lambda: any(text.startswith('[task_status #4]') for text, _ in written))
-    lease = clock(every_item_job()['lease_until'])
     assert written == [
         ('[state] task aaaaaaaa running (runtime@master), $0.0123, next status #2', 'bold'),
-        (f'  job 1234abcd attempt 1 running, worker w1, lease until {lease}', 'bold'),
+        ('  job 1234abcd attempt 1 running, worker w1', 'bold'),
         ('[thinking] Let me look.', 'dim'),
         ('[text] Found it', ''),
         ('[tool_use #3] Read {"file": "a"}', 'magenta'),
