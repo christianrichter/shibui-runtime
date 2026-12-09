@@ -5,6 +5,7 @@ import static io.crichter.shibuiruntime.operator.reconciler.MockCluster.running;
 import static io.crichter.shibuiruntime.operator.reconciler.MockCluster.terminated;
 import static io.crichter.shibuiruntime.operator.reconciler.MockCluster.waiting;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -14,14 +15,22 @@ import io.crichter.shibuiruntime.operator.resource.FactoryJobPhase;
 import io.crichter.shibuiruntime.operator.resource.FactoryJobStatus;
 import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.api.model.batch.v1.Job;
+import io.fabric8.kubernetes.client.utils.KubernetesSerialization;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ObjectNode;
 
-/** Operator A1: following a FactoryJob's Job and pod to its end (R5, R11 to R16, D7, D8). */
+/**
+ * Operator A1 and A5: following a FactoryJob's Job and pod to its end (R5, R11 to R16, D7, D8), and the worker's
+ * outcome and the liveness probe's marker in its terminated message (D21).
+ */
 class FactoryJobWatchingTest {
+    private static final KubernetesSerialization SERIALIZATION = new KubernetesSerialization();
     private static final String ZERO_TIME = "1970-01-01T00:00:00Z";
     private static final Duration AFTER_THE_PAUSE = Duration.ofSeconds(61);
 
@@ -395,6 +404,138 @@ class FactoryJobWatchingTest {
             assertEquals(worker.pod().getMetadata().getName(), status.getPodName());
             cluster.awaitEvents(worker.name(), "Succeeded");
         }
+    }
+
+    /** The body of the end report of the FactoryJob `name` (R17), once it is recorded. */
+    private static JsonNode endReport(MockCluster cluster, String name) {
+        cluster.awaitReported(name);
+        StubOrchestrator.Request request = cluster.orchestrator.requests().stream()
+                .filter(each -> each.path().equals("/jobs/" + name + "/observed"))
+                .reduce((first, second) -> second)
+                .orElseThrow();
+        return SERIALIZATION.unmarshal(request.body(), JsonNode.class);
+    }
+
+    /**
+     * Operator R5, R15, R17 and D21: an outcome in the terminated message is the status's `outcome` and the end
+     * report's, and the container's message isn't the `message`; one whose `reason` the operator doesn't know too.
+     */
+    @Test
+    void anOutcomeIsKeptAndTheContainersMessageIsNotTheMessage() {
+        String unknown = TerminationMessageTest.FAILED.replace("claude_error", "a_reason_added_later");
+        try (MockCluster cluster = MockCluster.started(4)) {
+            Worker failed = worker(cluster, 1);
+            Worker finished = worker(cluster, 2);
+            Worker later = worker(cluster, 3);
+            ends(cluster, failed, 1, "Error", TerminationMessageTest.FAILED, "Failed", "BackoffLimitExceeded");
+            ends(cluster, finished, 0, "Completed", TerminationMessageTest.FINISHED, "Complete", "");
+            ends(cluster, later, 1, "Error", unknown, "Failed", "BackoffLimitExceeded");
+
+            FactoryJobStatus status =
+                    cluster.awaitPhase(failed.name(), FactoryJobPhase.Failed).getStatus();
+            assertEquals("Error", status.getReason());
+            assertEquals(1, status.getExitCode());
+            assertEquals("BackoffLimitExceeded", status.getMessage());
+            assertEquals(json(TerminationMessageTest.FAILED), status.getOutcome());
+
+            status = cluster.awaitPhase(finished.name(), FactoryJobPhase.Succeeded)
+                    .getStatus();
+            assertEquals("Completed", status.getReason());
+            assertEquals("", status.getMessage());
+            assertEquals(json(TerminationMessageTest.FINISHED), status.getOutcome());
+
+            status = cluster.awaitPhase(later.name(), FactoryJobPhase.Failed).getStatus();
+            assertEquals("Error", status.getReason());
+            assertEquals(json(unknown), status.getOutcome());
+
+            for (Worker worker : List.of(failed, finished, later)) {
+                JsonNode report = endReport(cluster, worker.name());
+                assertEquals(
+                        cluster.read(worker.name()).getStatus().getOutcome(), report.get("outcome"), worker.name());
+                assertEquals(
+                        worker.pod().getMetadata().getName(), report.get("pod").asString());
+                assertEquals(
+                        worker.startedAt(),
+                        Instant.parse(report.get("started_at").asString()));
+            }
+            assertEquals(
+                    "BackoffLimitExceeded",
+                    endReport(cluster, failed.name()).get("message").asString());
+        }
+    }
+
+    /**
+     * Operator R5 and D21: a log's end, a partial outcome, one without `version` 1 and one without a `state` are no
+     * outcome, and stay the message.
+     */
+    @Test
+    void aMessageThatIsNoOutcomeStaysTheMessage() {
+        String failed = TerminationMessageTest.FAILED;
+        List<String> messages = List.of(
+                "Traceback (most recent call last):\nRuntimeError: boom",
+                failed.replace("\"detail\":\"exit 1\"", "\"detail\":null"),
+                failed.replace("\"version\":1", "\"version\":2"),
+                failed.replace("\"state\":\"failed\",", ""));
+        try (MockCluster cluster = MockCluster.started(4)) {
+            List<Worker> workers = new ArrayList<>();
+            for (int i = 0; i < messages.size(); i++) {
+                workers.add(worker(cluster, i + 1));
+            }
+            for (int i = 0; i < messages.size(); i++) {
+                ends(cluster, workers.get(i), 1, "Error", messages.get(i), "Failed", "BackoffLimitExceeded");
+            }
+            for (int i = 0; i < messages.size(); i++) {
+                String name = workers.get(i).name();
+                FactoryJobStatus status =
+                        cluster.awaitPhase(name, FactoryJobPhase.Failed).getStatus();
+                assertEquals("Error", status.getReason(), name);
+                assertEquals("BackoffLimitExceeded: " + messages.get(i), status.getMessage(), name);
+                assertNull(status.getOutcome(), name);
+                assertFalse(endReport(cluster, name).has("outcome"), name);
+            }
+        }
+    }
+
+    /** Operator R15 and D21: the liveness probe's marker, a kill with SIGTERM. */
+    @Test
+    void theLivenessProbesMarkerIsHung() {
+        try (MockCluster cluster = MockCluster.started(4)) {
+            Worker worker = worker(cluster, 1);
+            ends(cluster, worker, 143, "Error", "{\"reason\":\"Hung\"}", "Failed", "BackoffLimitExceeded");
+            FactoryJobStatus status =
+                    cluster.awaitPhase(worker.name(), FactoryJobPhase.Failed).getStatus();
+            assertEquals("Hung", status.getReason());
+            assertEquals(143, status.getExitCode());
+            assertEquals("", status.getMessage());
+            assertNull(status.getOutcome());
+            JsonNode report = endReport(cluster, worker.name());
+            assertEquals("Hung", report.get("reason").asString());
+            assertEquals(143, report.get("exit_code").asInt());
+            cluster.awaitEvents(worker.name(), "Failed");
+        }
+    }
+
+    /** Operator R9: a new pod's status carries no outcome of an earlier pod. */
+    @Test
+    void aNewPodsStatusHasNoEarlierOutcome() {
+        try (MockCluster cluster = MockCluster.started(4)) {
+            Worker worker = worker(cluster, 1);
+            ends(cluster, worker, 3, "Error", TerminationMessageTest.FAILED, "Failed", "BackoffLimitExceeded");
+            FactoryJobStatus pending =
+                    cluster.awaitPhase(worker.name(), FactoryJobPhase.Pending).getStatus();
+            assertEquals("ConfigurationCheck", pending.getReason());
+            assertEquals(json(TerminationMessageTest.FAILED), pending.getOutcome());
+            cluster.clock.advance(AFTER_THE_PAUSE);
+            cluster.awaitJob("factory-worker-" + worker.name() + "-1");
+            FactoryJobStatus starting =
+                    cluster.awaitPhase(worker.name(), FactoryJobPhase.Starting).getStatus();
+            assertNull(starting.getOutcome());
+            assertNull(starting.getReason());
+        }
+    }
+
+    private static ObjectNode json(String text) {
+        return SERIALIZATION.unmarshal(text, ObjectNode.class);
     }
 
     /** Operator R15: a kill, the Job Failed with DeadlineExceeded. */

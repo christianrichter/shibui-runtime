@@ -66,7 +66,8 @@ final class Launches {
 
     /**
      * R6, D10: whether a slot of the FactoryJob's pool is free for it: it is among the oldest `Pending` ones of its pool,
-     * as many as the pool has fewer `Starting` and `Running` ones than the limit.
+     * as many as the pool has fewer `Starting` and `Running` ones than the limit. One being deleted is never started
+     * (R15b).
      */
     static boolean admits(FactoryJob factoryJob, Collection<FactoryJob> all, int limit) {
         String pool = factoryJob.getSpec().getPool();
@@ -77,7 +78,7 @@ final class Launches {
                 .filter(other -> phase(other) == FactoryJobPhase.Starting || phase(other) == FactoryJobPhase.Running)
                 .count();
         List<String> pending = ofPool.stream()
-                .filter(other -> phase(other) == FactoryJobPhase.Pending)
+                .filter(other -> phase(other) == FactoryJobPhase.Pending && !other.isMarkedForDeletion())
                 .sorted(OLDEST_FIRST)
                 .map(other -> other.getMetadata().getName())
                 .toList();

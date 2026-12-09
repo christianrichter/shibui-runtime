@@ -1,5 +1,6 @@
 package io.crichter.shibuiruntime.operator.reconciler;
 
+import io.crichter.shibuiruntime.operator.resource.FactoryJobPhase;
 import io.crichter.shibuiruntime.operator.resource.FactoryJobStatus;
 import io.crichter.shibuiruntime.operator.sync.JobObserved;
 import io.crichter.shibuiruntime.operator.sync.JobObservedAnswer;
@@ -15,9 +16,9 @@ import java.util.Objects;
 import java.util.Optional;
 
 /**
- * The small sync call (operator R17, D14; orchestrator R43): a FactoryJob's end, sent to the orchestrator as the
- * contracts' `JobObserved` with the sync call's token. The token is only ever in the request's header, never in what a
- * call returns, which the reconciler logs and puts into an event.
+ * The small sync call (operator R17, R17a, D14; orchestrator R43): a FactoryJob's start or end, sent to the orchestrator
+ * as the contracts' `JobObserved` with the sync call's token. The token is only ever in the request's header, never in
+ * what a call returns, which the reconciler logs and puts into an event.
  */
 public final class SyncCall {
     /** D14: the call may wait for the orchestrator's lock, which a decision holds for about two minutes at most. */
@@ -49,8 +50,9 @@ public final class SyncCall {
     }
 
     /**
-     * R17: sends the end of the FactoryJob `name`, its status as `JobObserved`. Empty once the orchestrator has
-     * recorded it (a 200 whose `JobObservedAnswer` says `recorded`), otherwise what came back instead.
+     * R17, R17a: sends the end of the FactoryJob `name`, or its start while it is `Running`, its status as
+     * `JobObserved`. Empty once the orchestrator has recorded it (a 200 whose `JobObservedAnswer` says `recorded`),
+     * otherwise what came back instead.
      */
     Optional<String> report(String name, FactoryJobStatus status) {
         HttpResponse<String> response;
@@ -89,14 +91,27 @@ public final class SyncCall {
         return Optional.empty();
     }
 
-    /** Contracts R19: the end as the status holds it (R5), `message` empty when there is none. */
+    /**
+     * Contracts R19: the end as the status holds it (R5, R17), `message` empty when there is none, or for a `Running`
+     * FactoryJob its start (R17a), without an exit code or an outcome; each with its pod and its worker container's
+     * start when the status has them.
+     */
     static JobObserved observed(FactoryJobStatus status) {
         JobObserved observed = new JobObserved();
         observed.setPhase(JobObserved.Phase.fromValue(status.getPhase().name()));
+        observed.setRestarts(Objects.requireNonNullElse(status.getRestarts(), 0));
+        observed.setPod(status.getPodName());
+        observed.setStartedAt(
+                status.getStartedAt() == null ? null : status.getStartedAt().toString());
+        if (status.getPhase() == FactoryJobPhase.Running) {
+            observed.setReason(JobObserved.Reason.STARTED);
+            observed.setMessage("");
+            return observed;
+        }
         observed.setExitCode(status.getExitCode());
         observed.setReason(JobObserved.Reason.fromValue(status.getReason()));
         observed.setMessage(Objects.requireNonNullElse(status.getMessage(), ""));
-        observed.setRestarts(Objects.requireNonNullElse(status.getRestarts(), 0));
+        observed.setOutcome(status.getOutcome());
         return observed;
     }
 
