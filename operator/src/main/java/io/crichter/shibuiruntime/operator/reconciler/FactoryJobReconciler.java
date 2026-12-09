@@ -199,10 +199,7 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
         if (reported.isPresent()) {
             // R17b: a Reported FactoryJob found with the finalizer, which an earlier reconcile didn't remove
             if (cached.hasFinalizer(FINALIZER)) {
-                FactoryJob fresh = client.resource(cached).get();
-                if (fresh != null && fresh.hasFinalizer(FINALIZER)) {
-                    release(client, fresh);
-                }
+                release(client, cached);
             }
             if (!clock.instant().isBefore(reported.get().plus(KEPT))) {
                 client.resource(cached).delete();

@@ -30,6 +30,7 @@ import io.fabric8.mockwebserver.Context;
 import io.fabric8.mockwebserver.MockWebServer;
 import io.fabric8.mockwebserver.ServerRequest;
 import io.fabric8.mockwebserver.ServerResponse;
+import io.fabric8.mockwebserver.http.RecordedRequest;
 import io.javaoperatorsdk.operator.Operator;
 import io.javaoperatorsdk.operator.RegisteredController;
 import io.javaoperatorsdk.operator.api.config.ControllerConfiguration;
@@ -41,6 +42,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -68,6 +70,7 @@ public final class MockCluster implements AutoCloseable {
     private final KubernetesMockServer server;
     private final Settings settings;
     private final AtomicInteger pods = new AtomicInteger();
+    private final List<RecordedRequest> received = new ArrayList<>();
     private Operator operator;
     private RegisteredController<FactoryJob> registered;
     private volatile boolean leaseRights = true;
@@ -440,6 +443,24 @@ public final class MockCluster implements AutoCloseable {
                 .withFinishedAt(Instant.now().toString())
                 .endTerminated()
                 .build();
+    }
+
+    /** The paths, without their query, of the requests with `method` that the API server has received, in order. */
+    synchronized List<String> received(String method) {
+        try {
+            for (RecordedRequest next = server.takeRequest(0, TimeUnit.MILLISECONDS);
+                    next != null;
+                    next = server.takeRequest(0, TimeUnit.MILLISECONDS)) {
+                received.add(next);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+        return received.stream()
+                .filter(request -> method.equals(request.getMethod()))
+                .map(request -> request.getPath().split("\\?", 2)[0])
+                .toList();
     }
 
     // error answers to a create, before the CRUD mode takes the request

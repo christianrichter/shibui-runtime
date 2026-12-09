@@ -417,8 +417,8 @@ class FactoryJobWatchingTest {
     }
 
     /**
-     * Operator R5, R15, R17 and D21: an outcome in the terminated message is the status's `outcome` and the end
-     * report's, and the container's message isn't the `message`; one whose `reason` the operator doesn't know too.
+     * Operator R5, R15, R17 and D21: three workers whose message is an outcome: a `failed` one with exit 1, a `finished`
+     * one with exit 0, and a `failed` one with exit 1 whose `reason` the operator doesn't know.
      */
     @Test
     void anOutcomeIsKeptAndTheContainersMessageIsNotTheMessage() {
@@ -465,8 +465,8 @@ class FactoryJobWatchingTest {
     }
 
     /**
-     * Operator R5 and D21: a log's end, a partial outcome, one without `version` 1 and one without a `state` are no
-     * outcome, and stay the message.
+     * Operator R5 and D21: four workers that exit with 1, their messages a log's end, a `failed` outcome without
+     * `detail`, one with `version` 2 and one without a `state`.
      */
     @Test
     void aMessageThatIsNoOutcomeStaysTheMessage() {
@@ -515,7 +515,7 @@ class FactoryJobWatchingTest {
         }
     }
 
-    /** Operator R9: a new pod's status carries no outcome of an earlier pod. */
+    /** Operator R9: an exit with 3 whose message is an outcome, then the next pod's Job. */
     @Test
     void aNewPodsStatusHasNoEarlierOutcome() {
         try (MockCluster cluster = MockCluster.started(4)) {

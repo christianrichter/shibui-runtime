@@ -85,7 +85,7 @@ class FactoryJobFinalizerTest {
         return status;
     }
 
-    /** Operator R17b and R8: a new FactoryJob has the finalizer before its ConfigMap exists, while it waits. */
+    /** Operator R17b and R8: a new FactoryJob that waits for the one slot. */
     @Test
     void theFinalizerIsOnAWaitingFactoryJobBeforeItsConfigMap() {
         try (MockCluster cluster = MockCluster.started(1)) {
@@ -102,8 +102,8 @@ class FactoryJobFinalizerTest {
     }
 
     /**
-     * Operator R17b: the finalizer added to a FactoryJob found without it that isn't Reported, never to a Reported one,
-     * and removed, alone, from a Reported one found with it.
+     * Operator R17b: FactoryJobs an earlier operator left: one without a status, one ended and not Reported, one
+     * Reported with the finalizer and another one, and one Reported without it.
      */
     @Test
     void theFinalizerIsAddedToOneFoundWithoutItAndRemovedFromOneReported() {
@@ -145,9 +145,8 @@ class FactoryJobFinalizerTest {
     }
 
     /**
-     * Operator R15b, R17, R17b and D23: a FactoryJob deleted while its worker runs has its Job deleted in the
-     * foreground and ends Deleted, though its container exits with 143 and no outcome; it is held until its end is
-     * reported, then goes, with no new pod.
+     * Operator R15b, R17, R17b and D23: a FactoryJob deleted while its worker runs, its Job held being deleted for
+     * longer than a recheck, whose container then exits with 143 and no outcome; its first report isn't recorded.
      */
     @Test
     void aFactoryJobDeletedWhileItsWorkerRunsEndsDeleted() {
@@ -162,9 +161,16 @@ class FactoryJobFinalizerTest {
                     MockCluster.WAIT,
                     () -> cluster.job(jobName),
                     job -> job.getMetadata().getDeletionTimestamp() != null);
+            afterARecheck();
             assertEquals(
                     FactoryJobPhase.Running,
                     cluster.read(worker.name()).getStatus().getPhase());
+            // deleted once: a Job already being deleted isn't deleted again
+            assertEquals(
+                    List.of(MockCluster.JOBS + "/" + jobName),
+                    cluster.received("DELETE").stream()
+                            .filter(path -> path.startsWith(MockCluster.JOBS))
+                            .toList());
 
             // the delete stops the worker with SIGTERM
             cluster.state(
@@ -227,7 +233,51 @@ class FactoryJobFinalizerTest {
         }
     }
 
-    /** Operator R15b: a FactoryJob being deleted whose Job goes before it shows an end: Deleted, no exit code. */
+    /**
+     * Operator R15b, R11 and R7: a FactoryJob deleted while its worker runs, whose container then exits with 3, its
+     * message an outcome.
+     */
+    @Test
+    void aFactoryJobDeletedWhoseWorkerExitsWith3EndsDeleted() {
+        try (MockCluster cluster = MockCluster.started(4)) {
+            Worker worker = worker(cluster, 1);
+            String jobName = worker.job().getMetadata().getName();
+            cluster.holdJob(worker.job());
+            cluster.deleteFactoryJob(worker.name());
+            MockCluster.await(
+                    "the Job " + jobName + " being deleted",
+                    MockCluster.WAIT,
+                    () -> cluster.job(jobName),
+                    job -> job.getMetadata().getDeletionTimestamp() != null);
+            cluster.state(
+                    worker.pod(),
+                    terminated(
+                            3,
+                            "Error",
+                            TerminationMessageTest.FAILED,
+                            worker.startedAt().toString()));
+
+            cluster.awaitFactoryJobGone(worker.name());
+            assertEquals(
+                    SERIALIZATION.unmarshal(
+                            """
+                            {"version": 1, "phase": "Failed", "exit_code": 3, "reason": "Deleted",
+                             "message": "the FactoryJob was deleted before its end", "restarts": 0,
+                             "pod": "%s", "started_at": "%s", "outcome": %s}
+                            """.formatted(
+                                            worker.pod().getMetadata().getName(),
+                                            worker.startedAt(),
+                                            TerminationMessageTest.FAILED),
+                            JsonNode.class),
+                    reports(cluster, worker.name()).getLast());
+            List<String> events = cluster.events(worker.name());
+            assertFalse(events.contains("Restarting"), events.toString());
+            assertFalse(events.contains("Paused"), events.toString());
+            assertNull(cluster.job("factory-worker-" + worker.name() + "-1"));
+        }
+    }
+
+    /** Operator R15b: a FactoryJob deleted while its worker runs, whose Job goes before it shows an end. */
     @Test
     void aFactoryJobDeletedWhoseJobGoesBeforeAnEndEndsDeleted() {
         try (MockCluster cluster = MockCluster.started(4)) {
@@ -246,7 +296,7 @@ class FactoryJobFinalizerTest {
         }
     }
 
-    /** Operator R15b and R6: a Pending FactoryJob deleted is never started, ends Deleted, is reported, then goes. */
+    /** Operator R15b and R6: a Pending FactoryJob, waiting for the one slot, deleted. */
     @Test
     void aFactoryJobDeletedBeforeItsStartIsNeverStarted() {
         try (MockCluster cluster = MockCluster.started(1)) {
@@ -266,7 +316,7 @@ class FactoryJobFinalizerTest {
         }
     }
 
-    /** Operator R15b: a FactoryJob deleted after its end keeps it, and goes once it is reported. */
+    /** Operator R15b: a Succeeded FactoryJob deleted before its end is recorded. */
     @Test
     void aFactoryJobDeletedAfterItsEndKeepsIt() {
         try (MockCluster cluster = MockCluster.started(4)) {

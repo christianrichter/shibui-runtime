@@ -1,7 +1,7 @@
 package io.crichter.shibuiruntime.operator.reconciler;
 
 import io.crichter.shibuiruntime.operator.sync.JobOutcome;
-import java.util.Objects;
+import java.math.BigDecimal;
 import java.util.Optional;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.DeserializationFeature;
@@ -44,10 +44,16 @@ final class TerminationMessage {
         } catch (JacksonException | IllegalArgumentException e) {
             return Optional.empty();
         }
-        if (!Objects.equals(outcome.getVersion(), 1) || outcome.getState() == null || !hasStateFields(outcome)) {
+        if (!isOne(tree.get("version")) || outcome.getState() == null || !hasStateFields(outcome)) {
             return Optional.empty();
         }
         return Optional.of((ObjectNode) tree);
+    }
+
+    // D21: `version` 1 as the message has it, a number equal to 1, as the orchestrator's model takes it; the generated
+    // class's Integer would take 1.7 or "1" for 1
+    private static boolean isOne(JsonNode version) {
+        return version != null && version.isNumber() && version.decimalValue().compareTo(BigDecimal.ONE) == 0;
     }
 
     // contracts D19: `reason` and `detail` for a `failed`, `session_id`, `num_turns` and `duration_s` for a `finished`

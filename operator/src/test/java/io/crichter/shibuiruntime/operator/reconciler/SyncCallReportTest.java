@@ -76,7 +76,7 @@ class SyncCallReportTest {
         }
     }
 
-    /** Operator R17, D21 and contracts R19: the end with the worker's outcome, its pod and its worker's start. */
+    /** Operator R17, D21 and contracts R19: a Failed status with an outcome, a pod and a start. */
     @Test
     void sendsTheEndWithItsOutcomePodAndStart() {
         try (StubOrchestrator orchestrator = new StubOrchestrator()) {
@@ -97,8 +97,8 @@ class SyncCallReportTest {
     }
 
     /**
-     * Operator R17a and contracts R19: a Running FactoryJob's start, `Started`, without an exit code, a message or an
-     * outcome, whatever else its status holds (here R12's mark, before its worker started during R12's delete).
+     * Operator R17a and contracts R19: a Running status that still holds R12's mark, its worker started during R12's
+     * delete.
      */
     @Test
     void sendsTheStartAsRunningStarted() {

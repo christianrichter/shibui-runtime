@@ -1,11 +1,13 @@
 package io.crichter.shibuiruntime.operator.reconciler;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.fabric8.kubernetes.client.utils.KubernetesSerialization;
 import java.util.Optional;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -26,7 +28,7 @@ class TerminationMessageTest {
         return SERIALIZATION.unmarshal(text, ObjectNode.class);
     }
 
-    /** Operator D21 and contracts D19: an outcome with its state's fields, kept as the worker wrote it. */
+    /** Operator D21 and contracts D19: a `failed` and a `finished` outcome as the worker writes them, and padded. */
     @Test
     void anOutcomeWithItsStatesFieldsIsOne() {
         assertEquals(Optional.of(json(FAILED)), TerminationMessage.outcome(FAILED));
@@ -34,7 +36,7 @@ class TerminationMessageTest {
         assertEquals(Optional.of(json(FAILED)), TerminationMessage.outcome(" " + FAILED + "\n"));
     }
 
-    /** Operator D21: a value the schema's other rules refuse is still an outcome; the orchestrator checks them. */
+    /** Operator D21: an outcome whose `reason` the operator doesn't know, and one whose cost is negative. */
     @Test
     void aReasonTheOperatorDoesNotKnowIsStillAnOutcome() {
         String unknown = FAILED.replace("claude_error", "a_reason_added_later");
@@ -43,7 +45,10 @@ class TerminationMessageTest {
         assertEquals(Optional.of(json(negative)), TerminationMessage.outcome(negative));
     }
 
-    /** Operator D21 and R5: anything else is no outcome, and stays the message. */
+    /**
+     * Operator D21 and R5: a log's end, YAML, a cut message, outcomes without a state's field, other versions, no state
+     * or another, trailing text, an array, and the marker.
+     */
     @Test
     void anythingElseIsNoOutcome() {
         for (String message : new String[] {
@@ -57,6 +62,8 @@ class TerminationMessageTest {
             FAILED.replace("\"reason\":\"claude_error\",", ""),
             FINISHED.replace("\"num_turns\":3", "\"num_turns\":null"),
             FINISHED.replace("\"session_id\":\"5f0c1c3e-9a4b-4c1e-8d2f-0a1b2c3d4e5f\",", ""),
+            FINISHED.replace("\"duration_s\":12.5", "\"duration_s\":null"),
+            FINISHED.replace("\"duration_s\":12.5,", ""),
             FAILED.replace("\"version\":1", "\"version\":2"),
             FAILED.replace("\"version\":1,", ""),
             FAILED.replace("\"state\":\"failed\",", ""),
@@ -69,7 +76,17 @@ class TerminationMessageTest {
         }
     }
 
-    /** Operator R15 and D21: the liveness probe's marker, surrounding whitespace aside, and nothing else. */
+    /** Operator D21: `version` as 1.0, and as values the generated class would read as 1 (1.7, "1"), true and [1]. */
+    @Test
+    void aVersionThatIsNotTheNumber1IsNoOutcome() {
+        String asFloat = FAILED.replace("\"version\":1", "\"version\":1.0");
+        assertEquals(Optional.of(json(asFloat)), TerminationMessage.outcome(asFloat));
+        assertAll(Stream.of("1.7", "\"1\"", "true", "[1]")
+                .map(version -> FAILED.replace("\"version\":1", "\"version\":" + version))
+                .map(message -> () -> assertEquals(Optional.empty(), TerminationMessage.outcome(message), message)));
+    }
+
+    /** Operator R15 and D21: the marker, with a newline after it, with a space inside, and other messages. */
     @Test
     void theMarkerIsHung() {
         assertTrue(TerminationMessage.hung("{\"reason\":\"Hung\"}"));

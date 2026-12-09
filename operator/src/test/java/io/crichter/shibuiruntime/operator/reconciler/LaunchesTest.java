@@ -51,7 +51,7 @@ class LaunchesTest {
         assertFalse(Launches.admits(starting, List.of(starting, elsewhere, pending), 2));
     }
 
-    /** Operator R6 and R15b: a Pending FactoryJob being deleted is never started, and takes no slot. */
+    /** Operator R6 and R15b: the oldest Pending FactoryJob of a pool being deleted, and a newer one. */
     @Test
     void oneBeingDeletedIsNeverStarted() {
         FactoryJob deleted = factoryJob(1, "2026-12-07T09:00:00Z", FactoryJobPhase.Pending, "default");

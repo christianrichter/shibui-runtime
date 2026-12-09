@@ -83,10 +83,7 @@ class FactoryJobReportTest {
                 .orElseThrow();
     }
 
-    /**
-     * Operator R17, R17b, R5 and R16: a worker's end, reported once with its pod and its start, the condition
-     * `Reported` set true, then the finalizer removed.
-     */
+    /** Operator R17, R17b, R5 and R16: a worker that exits with 1, its Job Failed with BackoffLimitExceeded. */
     @Test
     void anEndIsReportedOnceAndMarkedReported() {
         try (MockCluster cluster = MockCluster.started(4)) {
@@ -136,8 +133,8 @@ class FactoryJobReportTest {
     }
 
     /**
-     * Operator R17a, D22 and R16: the start, reported once the worker container is ready, not once it has started,
-     * tried again when it isn't recorded, and sent once; the end then takes its place.
+     * Operator R17a, D22 and R16: a worker container that starts, is ready later, its first start report not recorded,
+     * then ends with 0.
      */
     @Test
     void theStartIsReportedOnceTheContainerIsReady() {
@@ -191,10 +188,7 @@ class FactoryJobReportTest {
         }
     }
 
-    /**
-     * Operator R17a: a start report that isn't recorded holds up no end, and once the FactoryJob has ended no start
-     * report is sent.
-     */
+    /** Operator R17a: a worker container that is ready and then ends with 0, while the orchestrator records nothing. */
     @Test
     void aStartThatIsNotRecordedHoldsUpNoEnd() {
         try (MockCluster cluster = MockCluster.started(4)) {
