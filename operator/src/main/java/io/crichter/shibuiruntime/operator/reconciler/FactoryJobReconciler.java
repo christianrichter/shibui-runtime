@@ -43,13 +43,16 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
- * Reconciles a FactoryJob (operator R5 to R18, D7, D8, D11): admits it within its pool's limit, starts its worker's Job,
- * follows the Job and its pod, gives a worker that ended before it began a new pod after the pause, writes the status
- * and the events, reports the end to the orchestrator and deletes the FactoryJob a day later. Its status is written
- * from a fresh read with its resourceVersion, so a write on a stale read fails (409) and the reconcile is retried; what
- * follows a write (the pause, an event, a delete) runs only once it has succeeded.
+ * Reconciles a FactoryJob (operator R5 to R18, D7, D8, D11, D21 to D23): holds it with its finalizer until its end is
+ * reported, admits it within its pool's limit, starts its worker's Job, follows the Job and its pod, gives a worker
+ * that ended before it began a new pod after the pause, writes the status and the events, reports the worker's start
+ * and its end, the end with the worker's outcome, to the orchestrator, ends one deleted before its end as `Deleted`,
+ * and deletes the FactoryJob a day after its end was reported. Its status is written from a fresh read with its
+ * resourceVersion, so a write on a stale read fails (409) and the reconcile is retried; what follows a write (the pause,
+ * an event, a delete, the finalizer's removal) runs only once it has succeeded.
  */
 public class FactoryJobReconciler implements Reconciler<FactoryJob> {
     static final Duration RECHECK = Duration.ofSeconds(2);
@@ -63,11 +66,15 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
     static final Duration RETRY_LONGEST = Duration.ofMinutes(1);
     static final Duration MAX_INTERVAL = Duration.ofMinutes(1);
     static final String REPORTED = "Reported";
+    static final String START_REPORTED = "StartReported";
+    static final String FINALIZER = "shibui-runtime.crichter.io/report";
     static final Duration KEPT = Duration.ofDays(1);
     static final Duration NOT_STARTED_AFTER = Duration.ofMinutes(5);
     static final int MAX_RESTARTS = 10;
     static final String NOT_STARTED = "NotStarted";
     static final String JOB_GONE_MESSAGE = "the Job was deleted before its end was seen";
+    static final String DELETED = "Deleted";
+    static final String DELETED_MESSAGE = "the FactoryJob was deleted before its end";
     static final String COMPONENT = "factory-operator";
     static final String NORMAL = "Normal";
     static final String WARNING = "Warning";
@@ -96,13 +103,17 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
     }
 
     /**
-     * Registers the reconciler with the operator: it watches its pod's namespace alone (R1), the client's, and is
-     * retried as R17 asks (the comment on RETRY_FIRST).
+     * Registers the reconciler with the operator: it watches its pod's namespace alone (R1), is retried as R17 asks (the
+     * comment on RETRY_FIRST), and is called on every event of a FactoryJob, also while it is being deleted and once it
+     * is gone, so that it manages its finalizer itself (R15b, R17b, D23): JOSDK otherwise sends a FactoryJob being
+     * deleted only to a Cleaner, whose finalizer it adds to every FactoryJob, a Reported one too, and removes only at
+     * the delete.
      */
     public static RegisteredController<FactoryJob> register(Operator operator, FactoryJobReconciler reconciler) {
         return operator.register(
                 reconciler,
                 config -> config.watchingOnlyCurrentNamespace()
+                        .withTriggerReconcilerOnAllEvents(true)
                         .withRetry(GenericRetry.builder()
                                 .withInitialInterval(RETRY_FIRST)
                                 .withIntervalMultiplier(RETRY_GROWTH)
@@ -129,27 +140,67 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
     }
 
     @Override
-    public UpdateControl<FactoryJob> reconcile(FactoryJob factoryJob, Context<FactoryJob> context) {
+    public UpdateControl<FactoryJob> reconcile(FactoryJob cached, Context<FactoryJob> context) {
+        // gone, once its finalizer was removed (R17b) or by a delete before the operator held it: nothing is left to do
+        if (context.isPrimaryResourceDeleted()) {
+            return UpdateControl.noUpdate();
+        }
+        KubernetesClient client = context.getClient();
+        FactoryJob factoryJob = needsHold(cached) ? hold(client, cached) : cached;
+        if (factoryJob.isMarkedForDeletion() && Launches.phase(factoryJob) == FactoryJobPhase.Pending) {
+            return deletedBeforeItsStart(client, factoryJob);
+        }
         if (factoryJob.getStatus() == null || factoryJob.getStatus().getPhase() == null) {
-            return admit(queue(context.getClient(), factoryJob), context);
+            return admit(queue(client, factoryJob), context);
         }
         return switch (factoryJob.getStatus().getPhase()) {
             case Pending -> admit(factoryJob, context);
             case Starting, Running -> watch(factoryJob, context);
-            // R16: a Job or pod deleted after the end changes nothing
-            case Succeeded, Failed -> afterTheEnd(factoryJob, context.getClient());
+            // R16: a Job or pod deleted after the end changes nothing; R15b: a FactoryJob deleted after it keeps it
+            case Succeeded, Failed -> afterTheEnd(factoryJob, client);
         };
     }
 
+    // R17b: the finalizer goes to every FactoryJob that lacks it, isn't Reported and isn't being deleted, which the API
+    // server refuses
+    private static boolean needsHold(FactoryJob factoryJob) {
+        return !factoryJob.hasFinalizer(FINALIZER)
+                && !factoryJob.isMarkedForDeletion()
+                && reported(factoryJob).isEmpty();
+    }
+
     /**
-     * R17, R18: an ended FactoryJob is reported until the orchestrator has recorded its end, and a day after that it is
-     * deleted, its ConfigMap and remaining Jobs with it by their owner references. One not yet reported stays; one the
-     * API server shows reported, though the cache doesn't yet, isn't reported again.
+     * R17b, D23: the finalizer added before anything else, so before the ConfigMap of a new FactoryJob (R8), on the
+     * resourceVersion read, so a write on a stale read fails (409) and the reconcile is retried.
+     */
+    private static FactoryJob hold(KubernetesClient client, FactoryJob factoryJob) {
+        factoryJob.addFinalizer(FINALIZER);
+        FactoryJob written = client.resource(factoryJob).update();
+        log.info("{}: the finalizer {} added", factoryJob.getMetadata().getName(), FINALIZER);
+        return written;
+    }
+
+    // R17b: only the report's finalizer removed, on the resourceVersion read; any other is left as it is
+    private static void release(KubernetesClient client, FactoryJob factoryJob) {
+        factoryJob.removeFinalizer(FINALIZER);
+        client.resource(factoryJob).update();
+        log.info("{}: the finalizer {} removed", factoryJob.getMetadata().getName(), FINALIZER);
+    }
+
+    /**
+     * R17, R17b, R18: an ended FactoryJob is reported until the orchestrator has recorded its end, then its finalizer is
+     * removed, and a day after that it is deleted, its ConfigMap and remaining Jobs with it by their owner references.
+     * One not yet reported stays; one the API server shows reported, though the cache doesn't yet, isn't reported
+     * again.
      */
     UpdateControl<FactoryJob> afterTheEnd(FactoryJob cached, KubernetesClient client) {
         String name = cached.getMetadata().getName();
         Optional<Instant> reported = reported(cached);
         if (reported.isPresent()) {
+            // R17b: a Reported FactoryJob found with the finalizer, which an earlier reconcile didn't remove
+            if (cached.hasFinalizer(FINALIZER)) {
+                release(client, cached);
+            }
             if (!clock.instant().isBefore(reported.get().plus(KEPT))) {
                 client.resource(cached).delete();
                 log.info("{}: deleted, a day after its end was reported", name);
@@ -167,33 +218,40 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
             // the reconcile fails, and JOSDK's retry (register) sends it again
             throw new IllegalStateException(name + ": " + message);
         }
-        markReported(factoryJob);
-        write(client, factoryJob);
+        mark(factoryJob, REPORTED, "the orchestrator recorded the end");
+        FactoryJob written = write(client, factoryJob);
         log.info("{}: {}: the orchestrator recorded the end", name, REPORTED);
+        // R15b, R17b: the end reported, then the finalizer removed
+        release(client, written);
         return UpdateControl.noUpdate();
     }
 
     /** R17: when the condition `Reported` became true, if it is. */
     static Optional<Instant> reported(FactoryJob factoryJob) {
+        return trueSince(factoryJob, REPORTED);
+    }
+
+    /** R17, R17a: when the FactoryJob's condition `type` became true, if it is. */
+    static Optional<Instant> trueSince(FactoryJob factoryJob, String type) {
         if (factoryJob.getStatus() == null || factoryJob.getStatus().getConditions() == null) {
             return Optional.empty();
         }
         return factoryJob.getStatus().getConditions().stream()
-                .filter(condition -> REPORTED.equals(condition.getType()) && "True".equals(condition.getStatus()))
+                .filter(condition -> type.equals(condition.getType()) && "True".equals(condition.getStatus()))
                 .findFirst()
                 .map(condition -> Instant.parse(condition.getLastTransitionTime()));
     }
 
-    // R17: the condition Reported, true from now, in place of any earlier one
-    private void markReported(FactoryJob factoryJob) {
+    // R17, R17a: the condition `type`, true from now, in place of any earlier one
+    private void mark(FactoryJob factoryJob, String type, String message) {
         FactoryJobStatus status = factoryJob.getStatus();
         List<Condition> conditions = new ArrayList<>(Objects.requireNonNullElse(status.getConditions(), List.of()));
-        conditions.removeIf(condition -> REPORTED.equals(condition.getType()));
+        conditions.removeIf(condition -> type.equals(condition.getType()));
         conditions.add(new ConditionBuilder()
-                .withType(REPORTED)
+                .withType(type)
                 .withStatus("True")
                 .withReason("Recorded")
-                .withMessage("the orchestrator recorded the end")
+                .withMessage(message)
                 .withLastTransitionTime(
                         clock.instant().truncatedTo(ChronoUnit.SECONDS).toString())
                 .withObservedGeneration(factoryJob.getMetadata().getGeneration())
@@ -214,6 +272,28 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
         FactoryJob written = write(client, factoryJob);
         event(client, written, NORMAL, "Queued", "waits for a slot of the pool " + pool(written));
         return written;
+    }
+
+    /**
+     * R15b, D23: a FactoryJob deleted before its start, read afresh, is never started (R6) and ends `Deleted` at once,
+     * without an exit code, a pause or a new pod. A Job kept for its log after a pre-start end (D8) goes with the
+     * FactoryJob, by its owner reference.
+     */
+    private UpdateControl<FactoryJob> deletedBeforeItsStart(KubernetesClient client, FactoryJob cached) {
+        FactoryJob factoryJob = client.resource(cached).get();
+        if (factoryJob == null) {
+            return UpdateControl.noUpdate();
+        }
+        // started or ended since the cache was read: reconciled again, from the cache then
+        if (Launches.phase(factoryJob) != FactoryJobPhase.Pending) {
+            return recheck(RECHECK);
+        }
+        if (factoryJob.getStatus() == null) {
+            FactoryJobStatus status = new FactoryJobStatus();
+            status.setRestarts(0);
+            factoryJob.setStatus(status);
+        }
+        return ended(client, factoryJob, End.deleted(null, null), Optional.empty(), Optional.empty());
     }
 
     /**
@@ -287,6 +367,7 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
         status.setReason(null);
         status.setMessage(null);
         status.setExitCode(null);
+        status.setOutcome(null);
         status.setRestarts(restarts);
         factoryJob.setStatus(status);
         FactoryJob written = write(client, factoryJob);
@@ -327,8 +408,8 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
     }
 
     /**
-     * R5, R11 to R16, D7, D8: a Starting or Running FactoryJob, read afresh: its start, its Job's end, R12's 5 minutes
-     * and R15a's Job gone.
+     * R5, R11 to R17a, D7, D8, D22, D23: a Starting or Running FactoryJob, read afresh: its start, its Job's end, R12's
+     * 5 minutes, R15a's Job gone, R15b's delete of its Job while the FactoryJob is being deleted, and the start report.
      */
     private UpdateControl<FactoryJob> watch(FactoryJob cached, Context<FactoryJob> context) {
         KubernetesClient client = context.getClient();
@@ -357,12 +438,20 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
 
         factoryJob = seen(client, factoryJob, pod, container);
         FactoryJobStatus status = factoryJob.getStatus();
+        // R15b: a FactoryJob being deleted is set aside from R12's own delete and R15a: its Job's delete is its own
+        boolean deleting = factoryJob.isMarkedForDeletion();
         // R12's mark, which R9 clears for every new Job: its own delete, ended as R12 says unless the worker started
-        boolean marked = status.getPhase() == FactoryJobPhase.Starting && NOT_STARTED.equals(status.getReason());
+        boolean marked =
+                !deleting && status.getPhase() == FactoryJobPhase.Starting && NOT_STARTED.equals(status.getReason());
         if (job.isEmpty()) {
-            End end = marked
-                    ? End.preStart(NOT_STARTED, status.getMessage(), null)
-                    : End.failed("JobGone", JOB_GONE_MESSAGE, null);
+            End end;
+            if (deleting) {
+                end = End.deleted(null, null);
+            } else if (marked) {
+                end = End.preStart(NOT_STARTED, status.getMessage(), null, null);
+            } else {
+                end = End.failed("JobGone", JOB_GONE_MESSAGE, null, null);
+            }
             return ended(client, factoryJob, end, Optional.empty(), Optional.empty());
         }
         if (marked) {
@@ -382,11 +471,25 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
                     jobName);
             Optional<ContainerStatus> freshContainer = fresh.flatMap(workerJob::status);
             if (hasEnded(job.get(), freshContainer)) {
-                return ended(
-                        client, factoryJob, classify(job.get(), status, fresh, freshContainer), fresh, freshContainer);
+                End end = classify(job.get(), status, fresh, freshContainer);
+                // R15b: while the FactoryJob is being deleted, only an end with the worker's outcome is taken as R13 to
+                // R15 say; any other, a pre-start end included, is Deleted
+                if (deleting && (end.preStart() || end.outcome() == null)) {
+                    end = End.deleted(end.exitCode(), end.outcome());
+                }
+                return ended(client, factoryJob, end, fresh, freshContainer);
             }
         }
-        if (status.getPhase() == FactoryJobPhase.Starting) {
+        if (deleting) {
+            // R15b: its Job deleted in the foreground; its end is taken once the Job shows one, or is gone
+            if (job.get().getMetadata().getDeletionTimestamp() == null) {
+                delete(client, job.get());
+                log.info(
+                        "{}: being deleted: its Job {} deleted in the foreground",
+                        factoryJob.getMetadata().getName(),
+                        jobName);
+            }
+        } else if (status.getPhase() == FactoryJobPhase.Starting) {
             Instant created = Instant.parse(job.get().getMetadata().getCreationTimestamp());
             // a Job someone else is deleting gets no mark: its end is R15a's, not R12's own delete
             if (job.get().getMetadata().getDeletionTimestamp() == null
@@ -399,7 +502,8 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
             }
             return recheck(RECHECK);
         }
-        return UpdateControl.noUpdate();
+        reportStart(client, factoryJob, container);
+        return deleting ? recheck(RECHECK) : UpdateControl.noUpdate();
     }
 
     // R5: the worker container's start, recorded the first time it is seen, and the newest pod
@@ -425,8 +529,32 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
     }
 
     /**
+     * R17a, D22: the start, reported once the worker container of a Running FactoryJob is ready, which the template's
+     * readiness probe gives (k8s R4), and once only; never after the end, which each reconcile checks for first.
+     */
+    private void reportStart(KubernetesClient client, FactoryJob factoryJob, Optional<ContainerStatus> container) {
+        FactoryJobStatus status = factoryJob.getStatus();
+        if (status.getPhase() != FactoryJobPhase.Running
+                || trueSince(factoryJob, START_REPORTED).isPresent()
+                || !container.map(ContainerStatus::getReady).orElse(false)) {
+            return;
+        }
+        String name = factoryJob.getMetadata().getName();
+        Optional<String> failure = syncCall.report(name, status);
+        if (failure.isPresent()) {
+            String message = "the orchestrator didn't record the start: " + failure.get();
+            event(client, factoryJob, WARNING, "StartReportFailed", message);
+            // the reconcile fails, and JOSDK's retry (register) sends it again
+            throw new IllegalStateException(name + ": " + message);
+        }
+        mark(factoryJob, START_REPORTED, "the orchestrator recorded the start");
+        write(client, factoryJob);
+        log.info("{}: {}: the orchestrator recorded the start", name, START_REPORTED);
+    }
+
+    /**
      * Decision 8: a Job has ended once its Complete or Failed condition is true; a Job being deleted without either,
-     * once its worker container shows terminated (R15a).
+     * once its worker container shows terminated (R15a, R15b).
      */
     private static boolean hasEnded(Job job, Optional<ContainerStatus> container) {
         return condition(job, "Complete").isPresent()
@@ -444,42 +572,52 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
                 .findFirst();
     }
 
-    /** R11 to R15: what an end is, from the worker container's exit code, its start and the Job's conditions. */
+    /**
+     * R11 to R15, D21: what an end is, from the worker container's exit code, its terminated message, its start and
+     * the Job's conditions. A message that is the worker's outcome is the end's outcome, and not its message (R5).
+     */
     private End classify(Job job, FactoryJobStatus status, Optional<Pod> pod, Optional<ContainerStatus> container) {
         Optional<ContainerStateTerminated> terminated = container.flatMap(WorkerJob::terminated);
         Integer exitCode = terminated.map(ContainerStateTerminated::getExitCode).orElse(null);
         int code = exitCode == null ? -1 : exitCode;
-        String message = terminated.map(ContainerStateTerminated::getMessage).orElse("");
+        String text = terminated.map(ContainerStateTerminated::getMessage).orElse("");
+        ObjectNode outcome = TerminationMessage.outcome(text).orElse(null);
+        String message = outcome == null ? text : "";
         boolean started = status.getStartedAt() != null
                 || container.flatMap(WorkerJob::startedAt).isPresent();
         String failed = condition(job, "Failed").map(JobCondition::getReason).orElse("");
         boolean complete = condition(job, "Complete").isPresent();
         if (code == 3) {
-            return End.preStart("ConfigurationCheck", message, exitCode);
+            return End.preStart("ConfigurationCheck", message, exitCode, outcome);
         }
         if (code == 4) {
-            return End.preStart("StartNotConfirmed", message, exitCode);
+            return End.preStart("StartNotConfirmed", message, exitCode, outcome);
         }
         // R12: a Job that ended, its Failed condition set (or, being deleted, its container terminated, R15a),
         // without a start; a Complete Job's worker exited with 0
         if (!started && !complete) {
-            return End.preStart(NOT_STARTED, workerJob.notStartedMessage(pod), exitCode);
+            return End.preStart(NOT_STARTED, workerJob.notStartedMessage(pod), exitCode, outcome);
         }
         if (code == 2) {
-            return End.failed("InvalidJobFile", message, exitCode);
+            return End.failed("InvalidJobFile", message, exitCode, outcome);
         }
         if ("DeadlineExceeded".equals(failed)) {
-            return End.failed("DeadlineExceeded", message, exitCode);
+            return End.failed("DeadlineExceeded", message, exitCode, outcome);
         }
         if (code == 0 || (exitCode == null && complete)) {
-            return new End(false, FactoryJobPhase.Succeeded, "Completed", message, exitCode);
+            return new End(false, FactoryJobPhase.Succeeded, "Completed", message, exitCode, outcome);
+        }
+        // R15, D21: the liveness probe's kill, which its marker tells
+        if (TerminationMessage.hung(text)) {
+            return End.failed("Hung", "", exitCode, null);
         }
         String reason = terminated.map(ContainerStateTerminated::getReason).orElse("");
         // R15: a reason Kubernetes gives other than these goes first into the message
         String others = Stream.of(reason, failed)
                 .filter(other -> other != null && !other.isEmpty() && !OWN_REASONS.contains(other))
                 .collect(Collectors.joining(", "));
-        return End.failed("OOMKilled".equals(reason) ? "OOMKilled" : "Error", joined(others, message), exitCode);
+        return End.failed(
+                "OOMKilled".equals(reason) ? "OOMKilled" : "Error", joined(others, message), exitCode, outcome);
     }
 
     private static String joined(String first, String then) {
@@ -490,10 +628,10 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
     }
 
     /**
-     * R11 to R15a: an end written. A pre-start end puts the FactoryJob back to Pending with `restarts` one up, or
-     * fails it once `restarts` is 10 (R13), and pauses the launches (R7); the ended Job stays for its log (D8). A
-     * FactoryJob back to Pending, or ended, is reconciled again (to start it, or to report its end, R17), since its
-     * status write wakes nothing.
+     * R11 to R15b: an end written. A pre-start end puts the FactoryJob back to Pending with `restarts` one up, or fails
+     * it once `restarts` is 10 (R13), and pauses the launches (R7); the ended Job stays for its log (D8). A FactoryJob
+     * back to Pending, or ended, is reconciled again (to start it, or to report its end, R17), since its status write
+     * wakes nothing.
      */
     private UpdateControl<FactoryJob> ended(
             KubernetesClient client,
@@ -509,6 +647,7 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
         status.setExitCode(end.exitCode());
         status.setReason(end.reason());
         status.setMessage(end.message());
+        status.setOutcome(end.outcome());
         String exit = end.exitCode() == null ? "" : ", exit " + end.exitCode();
         if (!end.preStart()) {
             status.setPhase(end.phase());
@@ -557,7 +696,7 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
         return Objects.requireNonNullElse(factoryJob.getStatus().getJobName(), "");
     }
 
-    // R12: a Job whose worker never started, deleted in the foreground
+    // R12, R15b: a Job deleted in the foreground, one whose worker never started or one of a FactoryJob being deleted
     private static void delete(KubernetesClient client, Job job) {
         client.batch()
                 .v1()
@@ -628,14 +767,28 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
         }
     }
 
-    /** An end (R11 to R15a): a pre-start one gives a new pod (R11, R12), any other is the FactoryJob's. */
-    private record End(boolean preStart, FactoryJobPhase phase, String reason, String message, Integer exitCode) {
-        static End preStart(String reason, String message, Integer exitCode) {
-            return new End(true, FactoryJobPhase.Pending, reason, message, exitCode);
+    /**
+     * An end (R11 to R15b): a pre-start one gives a new pod (R11, R12), any other is the FactoryJob's; `outcome` is the
+     * worker's, when its terminated message is one (D21).
+     */
+    private record End(
+            boolean preStart,
+            FactoryJobPhase phase,
+            String reason,
+            String message,
+            Integer exitCode,
+            ObjectNode outcome) {
+        static End preStart(String reason, String message, Integer exitCode, ObjectNode outcome) {
+            return new End(true, FactoryJobPhase.Pending, reason, message, exitCode, outcome);
         }
 
-        static End failed(String reason, String message, Integer exitCode) {
-            return new End(false, FactoryJobPhase.Failed, reason, message, exitCode);
+        static End failed(String reason, String message, Integer exitCode, ObjectNode outcome) {
+            return new End(false, FactoryJobPhase.Failed, reason, message, exitCode, outcome);
+        }
+
+        // R15b: the end of a FactoryJob deleted before it ended
+        static End deleted(Integer exitCode, ObjectNode outcome) {
+            return failed(DELETED, DELETED_MESSAGE, exitCode, outcome);
         }
     }
 }

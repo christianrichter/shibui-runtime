@@ -6,6 +6,7 @@ import io.crichter.shibuiruntime.operator.resource.FactoryJob;
 import io.crichter.shibuiruntime.operator.resource.FactoryJobPhase;
 import io.crichter.shibuiruntime.operator.resource.FactoryJobSpec;
 import io.crichter.shibuiruntime.operator.resource.FactoryJobStatus;
+import io.fabric8.kubernetes.api.model.ConfigMap;
 import io.fabric8.kubernetes.api.model.ContainerState;
 import io.fabric8.kubernetes.api.model.ContainerStateBuilder;
 import io.fabric8.kubernetes.api.model.ContainerStatusBuilder;
@@ -29,6 +30,7 @@ import io.fabric8.mockwebserver.Context;
 import io.fabric8.mockwebserver.MockWebServer;
 import io.fabric8.mockwebserver.ServerRequest;
 import io.fabric8.mockwebserver.ServerResponse;
+import io.fabric8.mockwebserver.http.RecordedRequest;
 import io.javaoperatorsdk.operator.Operator;
 import io.javaoperatorsdk.operator.RegisteredController;
 import io.javaoperatorsdk.operator.api.config.ControllerConfiguration;
@@ -40,13 +42,14 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * Operator A1's and A2's cluster: fabric8's mock server in CRUD mode, with the committed definition of FactoryJob
+ * Operator A1's, A2's and A5's cluster: fabric8's mock server in CRUD mode, with the committed definition of FactoryJob
  * applied, so its `status` subresource behaves as on a cluster, the orchestrator's sync call stubbed, and the operator on
  * it, registered as it runs (FactoryJobReconciler.register), with JOSDK's default concurrency and no leader election.
  * Nothing runs Jobs or pods: the tests play the Job controller and the kubelet.
@@ -67,6 +70,7 @@ public final class MockCluster implements AutoCloseable {
     private final KubernetesMockServer server;
     private final Settings settings;
     private final AtomicInteger pods = new AtomicInteger();
+    private final List<RecordedRequest> received = new ArrayList<>();
     private Operator operator;
     private RegisteredController<FactoryJob> registered;
     private volatile boolean leaseRights = true;
@@ -253,13 +257,29 @@ public final class MockCluster implements AutoCloseable {
                 fj -> fj != null && fj.getStatus() != null && fj.getStatus().getPhase() == phase);
     }
 
-    /** R17: the FactoryJob once its condition `Reported` is true. */
+    /** R17, R17b: the FactoryJob once its condition `Reported` is true and its finalizer is removed. */
     FactoryJob awaitReported(String name) {
         return await(
-                name + " " + FactoryJobReconciler.REPORTED,
+                name + " " + FactoryJobReconciler.REPORTED + " without the finalizer",
                 WAIT,
                 () -> read(name),
-                fj -> fj != null && FactoryJobReconciler.reported(fj).isPresent());
+                fj -> fj != null
+                        && FactoryJobReconciler.reported(fj).isPresent()
+                        && !fj.hasFinalizer(FactoryJobReconciler.FINALIZER));
+    }
+
+    /** R15b: the FactoryJob deleted, as by hand or by its cleanup. */
+    void deleteFactoryJob(String name) {
+        client.resources(FactoryJob.class).inNamespace(NAMESPACE).withName(name).delete();
+    }
+
+    void awaitFactoryJobGone(String name) {
+        await(name + " gone", WAIT, () -> read(name), fj -> fj == null);
+    }
+
+    /** R8: the FactoryJob's ConfigMap, null before it exists. */
+    ConfigMap configMap(String name) {
+        return client.configMaps().inNamespace(NAMESPACE).withName(name).get();
     }
 
     public Job job(String name) {
@@ -326,8 +346,13 @@ public final class MockCluster implements AutoCloseable {
         return client.resource(pod).create();
     }
 
-    /** The worker container's state, as the kubelet reports it. */
+    /** The worker container's state, as the kubelet reports it, not ready. */
     void state(Pod pod, ContainerState state) {
+        state(pod, state, false);
+    }
+
+    /** The worker container's state and its `ready`, which the readiness probe gives (k8s R4). */
+    void state(Pod pod, ContainerState state, boolean ready) {
         client.pods()
                 .inNamespace(NAMESPACE)
                 .withName(pod.getMetadata().getName())
@@ -336,6 +361,7 @@ public final class MockCluster implements AutoCloseable {
                         .withContainerStatuses(new ContainerStatusBuilder()
                                 .withName(CONTAINER)
                                 .withState(state)
+                                .withReady(ready)
                                 .build())
                         .endStatus()
                         .build());
@@ -417,6 +443,24 @@ public final class MockCluster implements AutoCloseable {
                 .withFinishedAt(Instant.now().toString())
                 .endTerminated()
                 .build();
+    }
+
+    /** The paths, without their query, of the requests with `method` that the API server has received, in order. */
+    synchronized List<String> received(String method) {
+        try {
+            for (RecordedRequest next = server.takeRequest(0, TimeUnit.MILLISECONDS);
+                    next != null;
+                    next = server.takeRequest(0, TimeUnit.MILLISECONDS)) {
+                received.add(next);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+        return received.stream()
+                .filter(request -> method.equals(request.getMethod()))
+                .map(request -> request.getPath().split("\\?", 2)[0])
+                .toList();
     }
 
     // error answers to a create, before the CRUD mode takes the request

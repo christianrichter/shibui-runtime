@@ -11,7 +11,7 @@ import java.time.Duration;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
-/** Operator R6, R7 and D10: which FactoryJob takes a free slot of its pool, and the pause. */
+/** Operator R6, R7, R15b and D10: which FactoryJob takes a free slot of its pool, and the pause. */
 class LaunchesTest {
     private static FactoryJob factoryJob(int number, String created, FactoryJobPhase phase, String pool) {
         FactoryJob factoryJob = MockCluster.factoryJob(number);
@@ -49,6 +49,17 @@ class LaunchesTest {
         assertFalse(Launches.admits(pending, List.of(starting, elsewhere, pending), 1));
         assertTrue(Launches.admits(pending, List.of(starting, elsewhere, pending), 2));
         assertFalse(Launches.admits(starting, List.of(starting, elsewhere, pending), 2));
+    }
+
+    /** Operator R6 and R15b: the oldest Pending FactoryJob of a pool being deleted, and a newer one. */
+    @Test
+    void oneBeingDeletedIsNeverStarted() {
+        FactoryJob deleted = factoryJob(1, "2026-12-07T09:00:00Z", FactoryJobPhase.Pending, "default");
+        deleted.getMetadata().setDeletionTimestamp("2026-12-07T11:00:00Z");
+        FactoryJob next = factoryJob(2, "2026-12-07T10:00:00Z", null, "default");
+        List<FactoryJob> all = List.of(deleted, next);
+        assertFalse(Launches.admits(deleted, all, 1));
+        assertTrue(Launches.admits(next, all, 1));
     }
 
     /** Operator R7: a pause, and a second one before the first ends. */

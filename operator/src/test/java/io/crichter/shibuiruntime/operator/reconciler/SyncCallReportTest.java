@@ -12,13 +12,15 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ObjectNode;
 
-/** Operator A2: the sync call's request and what each answer means (R17, D14). */
+/** Operator A2 and A5: the sync call's request and what each answer means (R17, R17a, D14). */
 class SyncCallReportTest {
     private static final KubernetesSerialization SERIALIZATION = new KubernetesSerialization();
     private static final String NAME = "00000000-0000-4000-8000-000000000001-a1";
@@ -71,6 +73,45 @@ class SyncCallReportTest {
             assertJson("""
                     {"version": 1, "phase": "Failed", "reason": "JobGone", "message": "", "restarts": 0}
                     """, orchestrator.requests().getFirst().body());
+        }
+    }
+
+    /** Operator R17, D21 and contracts R19: a Failed status with an outcome, a pod and a start. */
+    @Test
+    void sendsTheEndWithItsOutcomePodAndStart() {
+        try (StubOrchestrator orchestrator = new StubOrchestrator()) {
+            FactoryJobStatus status = status(FactoryJobPhase.Failed, 1, "Error", "BackoffLimitExceeded", 0);
+            status.setPodName("factory-worker-" + NAME + "-0-abcde");
+            status.setStartedAt(Instant.parse("2026-12-09T10:00:00Z"));
+            status.setOutcome(SERIALIZATION.unmarshal(TerminationMessageTest.FAILED, ObjectNode.class));
+            SyncCall call = new SyncCall(orchestrator.url(), StubOrchestrator.TOKEN);
+            assertEquals(Optional.empty(), call.report(NAME, status));
+            assertJson(
+                    """
+                    {"version": 1, "phase": "Failed", "exit_code": 1, "reason": "Error",
+                     "message": "BackoffLimitExceeded", "restarts": 0, "pod": "factory-worker-%s-0-abcde",
+                     "started_at": "2026-12-09T10:00:00Z", "outcome": %s}
+                    """.formatted(NAME, TerminationMessageTest.FAILED),
+                    orchestrator.requests().getFirst().body());
+        }
+    }
+
+    /**
+     * Operator R17a and contracts R19: a Running status that still holds R12's mark, its worker started during R12's
+     * delete.
+     */
+    @Test
+    void sendsTheStartAsRunningStarted() {
+        try (StubOrchestrator orchestrator = new StubOrchestrator()) {
+            FactoryJobStatus status = status(FactoryJobPhase.Running, null, "NotStarted", "ErrImagePull", 1);
+            status.setPodName("factory-worker-" + NAME + "-1-abcde");
+            status.setStartedAt(Instant.parse("2026-12-09T10:00:00Z"));
+            SyncCall call = new SyncCall(orchestrator.url(), StubOrchestrator.TOKEN);
+            assertEquals(Optional.empty(), call.report(NAME, status));
+            assertJson("""
+                    {"version": 1, "phase": "Running", "reason": "Started", "message": "", "restarts": 1,
+                     "pod": "factory-worker-%s-1-abcde", "started_at": "2026-12-09T10:00:00Z"}
+                    """.formatted(NAME), orchestrator.requests().getFirst().body());
         }
     }
 

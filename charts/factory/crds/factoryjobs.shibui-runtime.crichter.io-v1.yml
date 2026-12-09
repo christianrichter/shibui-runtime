@@ -99,6 +99,9 @@ spec:
               observedGeneration:
                 format: "int64"
                 type: "integer"
+              outcome:
+                type: "object"
+                x-kubernetes-preserve-unknown-fields: true
               phase:
                 enum:
                 - "Failed"

@@ -1,8 +1,10 @@
 package io.crichter.shibuiruntime.operator.resource;
 
+import io.fabric8.crd.generator.annotation.PreserveUnknownFields;
 import io.fabric8.kubernetes.api.model.Condition;
 import java.time.Instant;
 import java.util.List;
+import tools.jackson.databind.node.ObjectNode;
 
 /** A FactoryJob's status, which only the operator writes (operator R5); no field is required. */
 public class FactoryJobStatus {
@@ -14,6 +16,11 @@ public class FactoryJobStatus {
     private Integer exitCode;
     private String reason;
     private String message;
+    // the worker's JobOutcome as its termination message held it (R5, D21), which the definition keeps as an object of
+    // any fields, x-kubernetes-preserve-unknown-fields: its shape's one home is contracts.py
+    @PreserveUnknownFields
+    private ObjectNode outcome;
+
     private Integer restarts;
     private Long observedGeneration;
     private List<Condition> conditions;
@@ -80,6 +87,14 @@ public class FactoryJobStatus {
 
     public void setMessage(String message) {
         this.message = message;
+    }
+
+    public ObjectNode getOutcome() {
+        return outcome;
+    }
+
+    public void setOutcome(ObjectNode outcome) {
+        this.outcome = outcome;
     }
 
     public Integer getRestarts() {

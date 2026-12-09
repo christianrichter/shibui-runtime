@@ -31,14 +31,22 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 
-/** Operator A2: the report of a FactoryJob's end (R17) and its deletion a day later (R18), the sync call stubbed. */
+/**
+ * Operator A2 and A5: the report of a FactoryJob's start (R17a) and its end (R17), and its deletion a day later (R18),
+ * the sync call stubbed.
+ */
 class FactoryJobReportTest {
     private static final KubernetesSerialization SERIALIZATION = new KubernetesSerialization();
     private static final Duration A_DAY = Duration.ofDays(1);
 
-    /** A FactoryJob that an earlier operator ended, which the operator finds when it starts. */
+    /**
+     * A FactoryJob that an earlier operator held (R17b) and ended, which the operator finds when it starts; held, so
+     * that adding the finalizer doesn't wake a retry before its time.
+     */
     private static String ended(MockCluster cluster, int number) {
-        String name = cluster.create(number).getMetadata().getName();
+        FactoryJob created = MockCluster.factoryJob(number);
+        created.addFinalizer(FactoryJobReconciler.FINALIZER);
+        String name = cluster.client.resource(created).create().getMetadata().getName();
         FactoryJob factoryJob = cluster.read(name);
         FactoryJobStatus status = new FactoryJobStatus();
         status.setPhase(FactoryJobPhase.Failed);
@@ -75,7 +83,7 @@ class FactoryJobReportTest {
                 .orElseThrow();
     }
 
-    /** Operator R17, R5 and R16: a worker's end, reported once, and the condition `Reported` set true. */
+    /** Operator R17, R17b, R5 and R16: a worker that exits with 1, its Job Failed with BackoffLimitExceeded. */
     @Test
     void anEndIsReportedOnceAndMarkedReported() {
         try (MockCluster cluster = MockCluster.started(4)) {
@@ -99,8 +107,9 @@ class FactoryJobReportTest {
             assertEquals(
                     SERIALIZATION.unmarshal("""
                             {"version": 1, "phase": "Failed", "exit_code": 1, "reason": "Error",
-                             "message": "BackoffLimitExceeded: Traceback: boom", "restarts": 0}
-                            """, JsonNode.class),
+                             "message": "BackoffLimitExceeded: Traceback: boom", "restarts": 0,
+                             "pod": "%s", "started_at": "%s"}
+                            """.formatted(pod.getMetadata().getName(), startedAt), JsonNode.class),
                     SERIALIZATION.unmarshal(request.body(), JsonNode.class));
             Condition condition = reportedCondition(reported);
             assertEquals("True", condition.getStatus());
@@ -111,6 +120,113 @@ class FactoryJobReportTest {
 
             afterARecheck();
             assertEquals(1, cluster.orchestrator.requests().size());
+        }
+    }
+
+    private static final String UNAVAILABLE = "{\"detail\": \"database unavailable\"}";
+
+    private static Condition startReportedCondition(FactoryJob factoryJob) {
+        return factoryJob.getStatus().getConditions().stream()
+                .filter(condition -> FactoryJobReconciler.START_REPORTED.equals(condition.getType()))
+                .findFirst()
+                .orElseThrow();
+    }
+
+    /**
+     * Operator R17a, D22 and R16: a worker container that starts, is ready later, its first start report not recorded,
+     * then ends with 0.
+     */
+    @Test
+    void theStartIsReportedOnceTheContainerIsReady() {
+        try (MockCluster cluster = MockCluster.started(4)) {
+            String name = cluster.create(1).getMetadata().getName();
+            Job job = cluster.awaitJob("factory-worker-" + name + "-0");
+            Instant startedAt = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+            Pod pod = cluster.pod(job, running(startedAt));
+            cluster.awaitPhase(name, FactoryJobPhase.Running);
+            afterARecheck();
+            assertEquals(List.of(), cluster.orchestrator.requests());
+
+            cluster.orchestrator.answer(Answer.of(503, UNAVAILABLE));
+            cluster.state(pod, running(startedAt), true);
+            FactoryJob started = MockCluster.await(
+                    name + " " + FactoryJobReconciler.START_REPORTED,
+                    MockCluster.WAIT,
+                    () -> cluster.read(name),
+                    fj -> FactoryJobReconciler.trueSince(fj, FactoryJobReconciler.START_REPORTED)
+                            .isPresent());
+            List<StubOrchestrator.Request> requests = cluster.orchestrator.requests();
+            assertEquals(2, requests.size());
+            assertEquals(
+                    SERIALIZATION.unmarshal("""
+                            {"version": 1, "phase": "Running", "reason": "Started", "message": "", "restarts": 0,
+                             "pod": "%s", "started_at": "%s"}
+                            """.formatted(pod.getMetadata().getName(), startedAt), JsonNode.class),
+                    SERIALIZATION.unmarshal(requests.get(1).body(), JsonNode.class));
+            assertEquals(requests.get(0).body(), requests.get(1).body());
+            cluster.awaitEvents(name, "StartReportFailed");
+            Condition condition = startReportedCondition(started);
+            assertEquals("True", condition.getStatus());
+            assertEquals("Recorded", condition.getReason());
+            assertEquals(started.getMetadata().getGeneration(), condition.getObservedGeneration());
+            assertTrue(FactoryJobReconciler.reported(started).isEmpty());
+
+            afterARecheck();
+            assertEquals(2, cluster.orchestrator.requests().size());
+            cluster.state(
+                    pod, terminated(0, "Completed", TerminationMessageTest.FINISHED, startedAt.toString()), false);
+            cluster.condition(job, "Complete", "");
+            cluster.awaitReported(name);
+            requests = cluster.orchestrator.requests();
+            assertEquals(3, requests.size());
+            assertEquals(
+                    "Succeeded",
+                    SERIALIZATION
+                            .unmarshal(requests.get(2).body(), JsonNode.class)
+                            .get("phase")
+                            .asString());
+        }
+    }
+
+    /** Operator R17a: a worker container that is ready and then ends with 0, while the orchestrator records nothing. */
+    @Test
+    void aStartThatIsNotRecordedHoldsUpNoEnd() {
+        try (MockCluster cluster = MockCluster.started(4)) {
+            for (int i = 0; i < 100; i++) {
+                cluster.orchestrator.answer(Answer.of(503, UNAVAILABLE));
+            }
+            String name = cluster.create(1).getMetadata().getName();
+            Job job = cluster.awaitJob("factory-worker-" + name + "-0");
+            Instant startedAt = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+            Pod pod = cluster.pod(job, running(startedAt));
+            cluster.state(pod, running(startedAt), true);
+            cluster.awaitEvents(name, "StartReportFailed");
+
+            cluster.state(pod, terminated(0, "Completed", TerminationMessageTest.FINISHED, startedAt.toString()));
+            cluster.condition(job, "Complete", "");
+            cluster.awaitPhase(name, FactoryJobPhase.Succeeded);
+            MockCluster.await(
+                    "a ReportFailed event on " + name,
+                    MockCluster.WAIT,
+                    () -> reportsFailed(cluster, name),
+                    seen -> !seen.isEmpty());
+            afterARecheck();
+            List<String> phases = cluster.orchestrator.requests().stream()
+                    .map(request -> SERIALIZATION
+                            .unmarshal(request.body(), JsonNode.class)
+                            .get("phase")
+                            .asString())
+                    .toList();
+            int firstEnd = phases.indexOf("Succeeded");
+            assertTrue(firstEnd > 0, phases.toString());
+            assertEquals(
+                    List.of("Running"),
+                    phases.subList(0, firstEnd).stream().distinct().toList());
+            assertEquals(
+                    List.of("Succeeded"),
+                    phases.subList(firstEnd, phases.size()).stream().distinct().toList());
+            assertTrue(FactoryJobReconciler.trueSince(cluster.read(name), FactoryJobReconciler.START_REPORTED)
+                    .isEmpty());
         }
     }
 
