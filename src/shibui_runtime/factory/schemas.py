@@ -1,4 +1,5 @@
-"""Generate the JSON Schemas of the factory's contracts into docs/specs/schemas/ (`make schemas`)."""
+"""Generate the JSON Schemas of the factory's contracts into docs/specs/schemas/ (`make schemas`), and remove the
+schema files of the contracts that went (contracts D3)."""
 
 from __future__ import annotations
 
@@ -15,11 +16,9 @@ from shibui_runtime.factory.contracts import JobObserved
 from shibui_runtime.factory.contracts import JobObservedAnswer
 from shibui_runtime.factory.contracts import JobOutcome
 from shibui_runtime.factory.contracts import JobSpec
-from shibui_runtime.factory.contracts import ResultMessage
 
 ADAPTERS: dict[str, TypeAdapter[Any]] = {
     'job': TypeAdapter(JobSpec),
-    'result-message': TypeAdapter(ResultMessage),
     'event': TypeAdapter(Event),
     'command': TypeAdapter(Command),
     'job-observed': TypeAdapter(JobObserved),
@@ -37,12 +36,20 @@ def render() -> dict[str, str]:
     return files
 
 
-def main() -> None:
-    out = Path(sys.argv[1]) if len(sys.argv) > 1 else Path('docs/specs/schemas')
+def write(out: Path) -> None:
+    """Every schema file into `out`, and a schema file there that `render` no longer gives removed."""
     out.mkdir(parents=True, exist_ok=True)
-    for name, content in render().items():
+    files = render()
+    for name, content in files.items():
         (out / name).write_text(content)
         print(out / name)
+    for stale in sorted({p.name for p in out.glob('*.schema.json')} - set(files)):
+        (out / stale).unlink()
+        print(f'{out / stale} removed')
+
+
+def main() -> None:
+    write(Path(sys.argv[1]) if len(sys.argv) > 1 else Path('docs/specs/schemas'))
 
 
 if __name__ == '__main__':

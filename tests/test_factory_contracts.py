@@ -43,6 +43,16 @@ def test_schema_files_are_current() -> None:
     assert committed == rendered, 'docs/specs/schemas/ is stale: run `make schemas`'
 
 
+def test_make_schemas_removes_a_schema_it_no_longer_renders(tmp_path: Path) -> None:
+    """contracts A3, D3: `make schemas` writes every schema, and removes the schema file of a contract that went (the
+    result messages', M8's cleanup) and nothing else."""
+    (tmp_path / 'result-message.schema.json').write_text('{}')
+    (tmp_path / 'notes.md').write_text('kept')
+    schemas.write(tmp_path)
+    assert {p.name: p.read_text() for p in tmp_path.glob('*.schema.json')} == schemas.render()
+    assert (tmp_path / 'notes.md').read_text() == 'kept'
+
+
 def test_job_spec_round_trip() -> None:
     spec = c.ClaudeJob.model_validate(job())
     assert c.ClaudeJob.model_validate_json(spec.model_dump_json()) == spec
@@ -115,62 +125,28 @@ def test_unknown_fields_are_ignored() -> None:
     assert c.ClaudeJob.model_validate(job(added_later='x')).repo == 'runtime'
 
 
-def ids() -> dict:
-    return {'message_id': uuid4(), 'job_id': uuid4(), 'task_id': uuid4(), 'attempt': 1, 'sent_at': NOW}
-
-
-def test_result_messages_by_type() -> None:
-    adapter: TypeAdapter = TypeAdapter(c.ResultMessage)
-    messages = [
-        c.JobStarted(**ids(), worker='factory-worker-1', claude_version='2.1.316', heartbeat_s=60),
-        c.JobHeartbeat(**ids()),
-        c.JobFinished(**ids(), result={'verdict': 'ok'}, session_id=uuid4(), cost_usd=0.01, num_turns=2, duration_s=9),
-        c.JobFailed(**ids(), reason='timeout', detail='stopped after 3600 s'),
-    ]
-    for message in messages:
-        assert adapter.validate_json(message.model_dump_json()) == message
-
-
-def test_a_finished_without_a_cost_keeps_version_1() -> None:
-    """contracts D10: `finished`'s `cost_usd` is optional, default none, as `failed`'s is; `version` 1."""
-    finished = c.JobFinished(**ids(), result={'verdict': 'ok'}, session_id=uuid4(), num_turns=2, duration_s=9)
-    assert (finished.cost_usd, finished.version) == (None, 1)
-    assert TypeAdapter(c.ResultMessage).validate_json(finished.model_dump_json()) == finished
-
-
-def test_a_final_messages_own_cost_is_optional() -> None:
-    """contracts D14: `own_cost_usd`, optional, default none, never negative, on `finished` and `failed`; `version`
-    1, and a message without it, as an older worker sends it, still validates."""
-    finished = c.JobFinished(**ids(), result={}, session_id=uuid4(), num_turns=2, duration_s=9, own_cost_usd=0.5)
-    failed = c.JobFailed(**ids(), reason='timeout', detail='')
-    assert (finished.own_cost_usd, failed.own_cost_usd, finished.version, failed.version) == (0.5, None, 1, 1)
-    older = json.loads(finished.model_dump_json())
-    del older['own_cost_usd']
-    assert TypeAdapter(c.ResultMessage).validate_python(older).own_cost_usd is None
-    with pytest.raises(ValidationError, match='own_cost_usd'):
-        c.JobFinished.model_validate({**older, 'own_cost_usd': -0.1})
-    with pytest.raises(ValidationError, match='own_cost_usd'):
-        c.JobFailed.model_validate({**failed.model_dump(), 'own_cost_usd': -0.1})
+def failed(reason: str, detail: str = '') -> c.JobOutcome:
+    return c.JobOutcome.model_validate({'version': 1, 'state': 'failed', 'reason': reason, 'detail': detail})
 
 
 def test_failure_reason_is_closed() -> None:
     with pytest.raises(ValidationError):
-        c.JobFailed(**ids(), reason='oops', detail='')  # type: ignore[arg-type]
+        failed('oops')
 
 
 def test_a_cancelled_job_fails_with_its_own_reason() -> None:
     """contracts D7: `cancelled`, a value added to the closed list; version 1."""
-    failed = c.JobFailed(**ids(), reason='cancelled', detail='the task was cancelled')
-    assert TypeAdapter(c.ResultMessage).validate_json(failed.model_dump_json()) == failed
-    assert failed.version == 1
+    outcome = failed('cancelled', 'the task was cancelled')
+    assert c.JobOutcome.model_validate_json(outcome.model_dump_json()) == outcome
+    assert outcome.version == 1
 
 
 @pytest.mark.parametrize('reason', ['upload', 'result_mismatch', 'deleted'])
 def test_a_failed_takes_each_reason_m8_adds(reason: str) -> None:
     """contracts A4, D21: values added to the closed list; version 1."""
-    failed = c.JobFailed(**ids(), reason=reason, detail='')  # type: ignore[arg-type]
-    assert TypeAdapter(c.ResultMessage).validate_json(failed.model_dump_json()) == failed
-    assert failed.version == 1
+    outcome = failed(reason)
+    assert c.JobOutcome.model_validate_json(outcome.model_dump_json()) == outcome
+    assert outcome.version == 1
 
 
 SHA256 = 'ab' * 32
@@ -402,12 +378,7 @@ def test_the_sync_calls_shapes_ignore_unknown_fields() -> None:
 
 def test_broker_names() -> None:
     """A1, R1: the names of contracts.md's table, as literals, and the functions that build the others."""
-    assert (c.COMMANDS_QUEUE, c.RESULTS_QUEUE, c.RESULTS_EXCHANGE, c.EVENTS_EXCHANGE) == (
-        'factory.commands',
-        'factory.results',
-        'factory.results-in',
-        'factory.events',
-    )
+    assert (c.COMMANDS_QUEUE, c.EVENTS_EXCHANGE) == ('factory.commands', 'factory.events')
     assert (c.DEAD_LETTER_EXCHANGE, c.DEAD_LETTER_QUEUE) == ('factory.dlx', 'factory.dead-letters')
     task = UUID('00000000-0000-4000-8000-000000000001')
     job_id = UUID('00000000-0000-4000-8000-000000000002')
@@ -479,7 +450,8 @@ def test_a_spec_without_inputs_keeps_version_1() -> None:
     'name',
     [
         c.COMMANDS_QUEUE,
-        c.RESULTS_QUEUE,
+        'factory.results',  # gone at M8's cleanup (contracts D20), deleted by hand
+        'factory.results-in',
         c.DEAD_LETTER_QUEUE,
         c.DEAD_LETTER_EXCHANGE,
         'amq.default',  # RabbitMQ's name for the default exchange: a write there reaches every queue
@@ -493,16 +465,15 @@ def test_the_worker_account_can_not_touch(name: str) -> None:
 
 
 def test_the_worker_account_can_do_its_job() -> None:
-    """Contracts R5a, worker R30: what `AmqpBroker` does, and no more."""
+    """Contracts R5a, worker R30, orchestrator R45: what `AmqpBroker` does, and no more; no write on
+    `factory.results-in` since M8's cleanup."""
     status_queue = 'factory.worker.0a1b2c3d.0a1b2c3d'  # worker D23
     assert re.search(c.WORKER_CONFIGURE, status_queue)
     assert re.search(c.WORKER_WRITE, status_queue)  # binding it
     assert re.search(c.WORKER_READ, status_queue)
-    for name in (c.RESULTS_EXCHANGE, c.EVENTS_EXCHANGE):
-        assert not re.search(c.WORKER_CONFIGURE, name), name
+    assert not re.search(c.WORKER_CONFIGURE, c.EVENTS_EXCHANGE)
     assert c.WORKER_READ == r'^(factory\.events|factory\.worker\..*)$'  # R5a, D16: the events and its own queues
-    assert re.search(c.WORKER_WRITE, c.RESULTS_EXCHANGE)
-    assert not re.search(c.WORKER_READ, c.RESULTS_EXCHANGE)
+    assert c.WORKER_WRITE == r'^(factory\.events|factory\.worker\..*)$'  # R5a: the events and binding its queue
     assert re.search(c.WORKER_WRITE, c.EVENTS_EXCHANGE)
     assert re.search(c.WORKER_READ, c.EVENTS_EXCHANGE)
 
@@ -548,9 +519,6 @@ def test_amqp_properties() -> None:
         'type': 'claude',
         'message_id': f'{spec.job_id}:1',
     }
-    started = c.JobStarted(**ids(), worker='w', claude_version='2.1.316', heartbeat_s=60)
-    assert c.amqp_properties(started)['message_id'] == str(started.message_id)
-    assert c.amqp_properties(started)['type'] == 'started'
     cancel = c.Cancel(command_id=uuid4(), task_id=uuid4(), sent_at=NOW, source='api')
     assert c.amqp_properties(cancel) == {
         'content_type': 'application/json',

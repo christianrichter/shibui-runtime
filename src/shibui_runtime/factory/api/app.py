@@ -88,7 +88,7 @@ from shibui_runtime.factory.template import job_spec
 log = logging.getLogger(__name__)
 
 MAX_TEXT_BYTES = 64 * 1024  # R5 (M3), R9, R10, R11
-QUEUES = (c.COMMANDS_QUEUE, c.RESULTS_QUEUE, c.DEAD_LETTER_QUEUE)  # R14: from the management API
+QUEUES = (c.COMMANDS_QUEUE, c.DEAD_LETTER_QUEUE)  # R14: from the management API
 MAX_TASK_FILES = 50  # inputs D7: a task's files, refused messages' included, at most 50 ...
 MAX_TASK_FILE_BYTES = 100 * 1024 * 1024  # ... and at most 100 MiB in all
 

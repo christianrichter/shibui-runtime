@@ -3681,6 +3681,7 @@ async def test_the_operators_start_in_order(start: Start) -> None:
         {'exchange': c.EVENTS_EXCHANGE, 'write': c.WORKER_TOPIC_WRITE, 'read': c.WORKER_TOPIC_READ},
         {'configure': c.WORKER_CONFIGURE, 'write': c.WORKER_WRITE, 'read': c.WORKER_READ},
     ]
+    assert not re.match(bodies[-1]['write'], 'factory.results-in')  # R45: no write on it since M8's cleanup
     read = bodies[-1]['read']  # contracts R5a, D16: the events and the workers' own queues, nothing else
     assert re.match(read, c.EVENTS_EXCHANGE)
     assert re.match(read, 'factory.worker.0a1b2c3d.0a1b2c3d')  # worker D23

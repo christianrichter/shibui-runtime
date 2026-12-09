@@ -303,7 +303,7 @@ async def test_show_labels_both_sessions(fake: FakeApi) -> None:
 
 
 async def test_show_a_failed_job_without_turns_and_duration(fake: FakeApi) -> None:
-    """R2: a `failed` carries a cost but no turns and no duration (contracts' JobFailed); they aren't shown as 0
+    """R2: a `failed` carries a cost but no turns and no duration (contracts' JobOutcome); they aren't shown as 0
     (found by orchestrator I8's run, where `srt show` said "0 turns, 0 s")."""
     fake.details[TASK] = [
         task('failed', jobs=[job('failed', failure_reason='no_structured_output', failure_detail='x', cost_usd=0.0081)])

@@ -383,12 +383,10 @@ def test_migration_0011_drops_the_questions_limit_flag() -> None:
 
 # --- A15: migration 0012's text (R33), and on Postgres ---
 
-LEASE_COLUMNS = ('lease_until', 'last_heartbeat_at', 'heartbeat_s')
-
 
 def test_migration_0012_drops_the_lease() -> None:
-    """store A15, R33 (orchestrator D42): one `ALTER TABLE` that drops the lease's three columns, its index with
-    `lease_until`; the rows hold none of them (R26)."""
+    """store A15, R33 (orchestrator D42): one `ALTER TABLE` that drops the lease's three columns, its index with its
+    column; the rows hold none of them (R26)."""
     from shibui_runtime.factory.store.base import JOB_COLUMNS
 
     migration = package_migrations()[11]
@@ -400,7 +398,9 @@ def test_migration_0012_drops_the_lease() -> None:
     assert statements == [
         'ALTER TABLE jobs DROP COLUMN lease_until, DROP COLUMN last_heartbeat_at, DROP COLUMN heartbeat_s;'
     ]
-    assert not set(LEASE_COLUMNS) & JOB_COLUMNS
+    dropped = re.findall(r'DROP COLUMN (\w+)', statements[0])
+    assert len(dropped) == 3
+    assert not set(dropped) & JOB_COLUMNS
     assert 'second_worker' in JOB_COLUMNS  # R33: it stays
 
 

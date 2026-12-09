@@ -1,6 +1,6 @@
-"""The factory's contracts: the messages between the API, the orchestrator and the workers, the shapes of the
-operator's small sync call with the orchestrator (contracts R19, D17), a job's outcome, its worker's termination
-message (D19), and the names they use.
+"""The factory's contracts: the messages between the API, the orchestrator and the workers (commands and events), the
+job spec, the shapes of the operator's small sync call with the orchestrator (contracts R19, D17), a job's outcome, its
+worker's termination message (D19), and the names they use.
 
 docs/specs/contracts.md holds the rules (acknowledgements, ordering, versions, dead letters); the fields are defined
 here, and docs/specs/schemas/ holds the JSON Schemas generated from these models (`make schemas`, checked by the tests).
@@ -29,8 +29,6 @@ CONTRACT_VERSION = 1
 # --- Broker names. The `factory.` prefix (contracts D4) kept the factory apart from the old pipeline's names. ---
 
 COMMANDS_QUEUE = 'factory.commands'
-RESULTS_QUEUE = 'factory.results'
-RESULTS_EXCHANGE = 'factory.results-in'
 EVENTS_EXCHANGE = 'factory.events'
 DEAD_LETTER_EXCHANGE = 'factory.dlx'
 DEAD_LETTER_QUEUE = 'factory.dead-letters'
@@ -51,7 +49,7 @@ ORCHESTRATOR_USER = 'admin'
 # the events exchange against a routing or binding key. `amq.default`, RabbitMQ's name for the default exchange in its
 # checks, matches none of them, since a write there reaches every queue.
 WORKER_CONFIGURE = r'^factory\.worker\.'
-WORKER_WRITE = r'^(factory\.results-in|factory\.events|factory\.worker\..*)$'
+WORKER_WRITE = r'^(factory\.events|factory\.worker\..*)$'
 WORKER_READ = r'^(factory\.events|factory\.worker\..*)$'
 WORKER_TOPIC_WRITE = r'^task\.[0-9a-f-]+\.job\.[0-9a-f-]+\.[a-z_]+$'
 WORKER_TOPIC_READ = r'^task\.[0-9a-f-]+\.status$'
@@ -258,31 +256,7 @@ class ClaudeJob(_Message):
 JobSpec = ClaudeJob
 
 
-# --- results: a job's lifecycle (worker -> orchestrator, exchange factory.results-in, queue factory.results) ---
-
-
-class _JobMessage(_Message):
-    message_id: UUID = Field(description='Unique per message; a message seen twice is ignored.')
-    job_id: UUID
-    task_id: UUID
-    attempt: int = Field(ge=1)
-    sent_at: datetime
-
-
-class JobStarted(_JobMessage):
-    """Published, and confirmed by the broker, before the worker acknowledges the job message."""
-
-    type: Literal['started'] = 'started'
-    worker: str = Field(description='The container or pod running the job.')
-    claude_version: str
-    heartbeat_s: int = Field(gt=0, description="The worker's heartbeat interval; the lease is at least three of them.")
-
-
-class JobHeartbeat(_JobMessage):
-    """Extends the job's lease; sent until the final message is confirmed; one that follows it changes no state."""
-
-    type: Literal['heartbeat'] = 'heartbeat'
-
+# --- the outcome: a job's end as its worker's termination message (contracts D18, D19; worker R36) ---
 
 # orchestrator R18, D30: the job's cost is its own cost; the session's running total is kept beside it
 _COST_DESCRIPTION = (
@@ -293,19 +267,6 @@ _OWN_COST_DESCRIPTION = (  # contracts D14, worker R19
     "This run's own cost: the `costUSD` of every model in each `result` event's `model_usage_since_last_result`, "
     'summed over the run; none when no `result` event carried that field.'
 )
-
-
-class JobFinished(_JobMessage):
-    type: Literal['finished'] = 'finished'
-    result: dict[str, Any] = Field(description="The run's structured_output, valid against the job's result_schema.")
-    session_id: UUID
-    cost_usd: float | None = Field(default=None, ge=0, description=_COST_DESCRIPTION)  # contracts D10
-    own_cost_usd: float | None = Field(default=None, ge=0, description=_OWN_COST_DESCRIPTION)  # contracts D14
-    num_turns: int = Field(ge=0)
-    duration_s: float = Field(ge=0)
-    artifact_keys: tuple[str, ...] = ()
-    warnings: tuple[str, ...] = Field(default=(), description='Problems that did not fail the job, e.g. an upload.')
-
 
 FailureReason = Literal[
     'setup',  # the repo, the prompt or the environment couldn't be prepared
@@ -321,22 +282,6 @@ FailureReason = Literal[
     'result_mismatch',  # result.json missing or not matching the outcome's hash (contracts D21, orchestrator R46)
     'deleted',  # the job's FactoryJob was deleted before its end (contracts D21, orchestrator R44)
 ]
-
-
-class JobFailed(_JobMessage):
-    type: Literal['failed'] = 'failed'
-    reason: FailureReason
-    detail: str = Field(description='What happened, e.g. the result subtype and the end of stderr.')
-    session_id: UUID | None = None
-    cost_usd: float | None = Field(default=None, ge=0, description=_COST_DESCRIPTION)
-    own_cost_usd: float | None = Field(default=None, ge=0, description=_OWN_COST_DESCRIPTION)  # contracts D14
-    artifact_keys: tuple[str, ...] = ()
-
-
-ResultMessage = Annotated[JobStarted | JobHeartbeat | JobFinished | JobFailed, Field(discriminator='type')]
-
-
-# --- the outcome: a job's end as its worker's termination message (contracts D18, D19; worker R36) ---
 
 
 class JobOutcome(_Model):
@@ -540,8 +485,6 @@ def amqp_properties(message: BaseModel) -> dict[str, str]:
     props = {'content_type': 'application/json'}
     if isinstance(message, ClaudeJob):
         props |= {'type': message.kind, 'message_id': f'{message.job_id}:{message.attempt}'}
-    elif isinstance(message, _JobMessage):
-        props |= {'type': message.type, 'message_id': str(message.message_id)}  # type: ignore[attr-defined]
     elif isinstance(message, _Command):
         props |= {'type': message.type, 'message_id': str(message.command_id)}  # type: ignore[attr-defined]
     elif isinstance(message, _Event):
