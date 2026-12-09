@@ -110,17 +110,19 @@ class FactoryJobWatchingTest {
         }
     }
 
-    /** Operator R11 and D7: an exit with 4. */
+    /** Operator R11, R15 and D7: an exit with 4 is no pre-start end since M8's cleanup, but an error, no new pod. */
     @Test
-    void anUnconfirmedStartGetsANewPod() {
+    void anExitWith4IsAnError() {
         try (MockCluster cluster = MockCluster.started(4)) {
             Worker worker = worker(cluster, 1);
-            ends(cluster, worker, 4, "Error", "started not confirmed", "Failed", "BackoffLimitExceeded");
+            ends(cluster, worker, 4, "Error", "an old worker's exit", "Failed", "BackoffLimitExceeded");
             FactoryJobStatus status =
-                    cluster.awaitPhase(worker.name(), FactoryJobPhase.Pending).getStatus();
-            assertEquals(1, status.getRestarts());
-            assertEquals("StartNotConfirmed", status.getReason());
+                    cluster.awaitPhase(worker.name(), FactoryJobPhase.Failed).getStatus();
+            assertEquals("Error", status.getReason());
             assertEquals(4, status.getExitCode());
+            assertEquals(0, status.getRestarts());
+            afterARecheck();
+            assertEquals(1, cluster.jobs().size());
         }
     }
 

@@ -590,9 +590,6 @@ public class FactoryJobReconciler implements Reconciler<FactoryJob> {
         if (code == 3) {
             return End.preStart("ConfigurationCheck", message, exitCode, outcome);
         }
-        if (code == 4) {
-            return End.preStart("StartNotConfirmed", message, exitCode, outcome);
-        }
         // R12: a Job that ended, its Failed condition set (or, being deleted, its container terminated, R15a),
         // without a start; a Complete Job's worker exited with 0
         if (!started && !complete) {
