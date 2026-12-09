@@ -303,6 +303,9 @@ OBSERVED_REASONS = (
     'InvalidJobFile',
     'TooManyRestarts',
     'JobGone',
+    'Started',  # D22, from M8
+    'Hung',
+    'Deleted',
 )
 
 
@@ -321,17 +324,65 @@ def test_the_sync_calls_shapes_round_trip() -> None:
 
 @pytest.mark.parametrize('reason', OBSERVED_REASONS)
 def test_a_report_takes_each_reason_of_the_set(reason: str) -> None:
-    """contracts R19."""
+    """contracts R19, A4: D22's reasons among them."""
     assert c.JobObserved.model_validate(observed(reason=reason)).reason == reason
 
 
 @pytest.mark.parametrize(
-    'field', [{'reason': 'NotStarted'}, {'reason': 'Oops'}, {'phase': 'Running'}, {'restarts': -1}]
+    'field',
+    [
+        {'reason': 'NotStarted'},
+        {'reason': 'Oops'},
+        {'phase': 'Pending'},
+        {'restarts': -1},
+        {'started_at': 'yesterday'},
+        {'outcome': {'state': 'finished'}},
+    ],
 )
 def test_a_report_refuses_what_is_outside_its_shape(field: dict) -> None:
-    """contracts R19: the closed set of reasons, the two phases."""
+    """contracts R19, D22."""
     with pytest.raises(ValidationError):
         c.JobObserved.model_validate(observed(**field))
+
+
+def test_a_start_report_with_pod_started_at_and_outcome_round_trips() -> None:
+    """contracts A4: R19, D22, R9."""
+    start = c.JobObserved.model_validate(
+        observed(phase='Running', reason='Started', exit_code=None, pod='factory-worker-x', started_at=NOW.isoformat())
+    )
+    assert (start.phase, start.reason, start.pod, start.started_at, start.outcome) == (
+        'Running',
+        'Started',
+        'factory-worker-x',
+        NOW,
+        None,
+    )
+    given = outcome()
+    end = c.JobObserved.model_validate(observed(phase='Succeeded', reason='Completed', exit_code=0, outcome=given))
+    assert end.outcome == c.JobOutcome.model_validate(given)
+    for each in (start, end):
+        assert c.JobObserved.model_validate_json(each.model_dump_json()) == each
+    bare = c.JobObserved.model_validate(observed())
+    assert (bare.pod, bare.started_at, bare.outcome, bare.version) == (None, None, None, 1)
+
+
+@pytest.mark.parametrize(
+    ('given', 'complete'),
+    [
+        (outcome(), True),
+        (outcome(result_sha256=None), True),  # orchestrator R46 fails it, D19 doesn't
+        (outcome(session_id=None), False),
+        (outcome(num_turns=None), False),
+        (outcome(duration_s=None), False),
+        ({'version': 1, 'state': 'failed', 'reason': 'upload', 'detail': 'it broke'}, True),
+        ({'version': 1, 'state': 'failed', 'reason': 'upload', 'detail': ''}, True),
+        ({'version': 1, 'state': 'failed', 'reason': 'upload'}, False),
+        ({'version': 1, 'state': 'failed', 'detail': 'it broke'}, False),
+    ],
+)
+def test_an_outcome_has_its_states_fields(given: dict, complete: bool) -> None:
+    """contracts A4, D19."""
+    assert c.has_state_fields(c.JobOutcome.model_validate(given)) is complete
 
 
 def test_a_reports_exit_code_is_optional() -> None:

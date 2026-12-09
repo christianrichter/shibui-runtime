@@ -1,9 +1,10 @@
 """S3: the bucket check (worker R2), the prompt (R11), the session restore (R12) and the uploads (R20), with the
 session's files redacted before they go (D33); a task's inputs, put by the API (inputs R6) and downloaded by the worker
-(inputs R13); a session's files, listed and read for the API (api R26).
+(inputs R13); a session's files, listed and read for the API (api R26); from M8 the orchestrator's bucket check (R1)
+and a job's `result.json` (orchestrator R46), through a client with its own limits, built when it is first needed.
 
-boto3 is synchronous; every call runs in a thread, so the heartbeats, the stream and the API's other requests go on
-meanwhile.
+boto3 is synchronous; every call runs in a thread, so the heartbeats, the stream, the API's other requests and the
+orchestrator's other units go on meanwhile.
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ DOWNLOAD_CHUNK = 1024 * 1024  # inputs R13: an input is read in parts, so a canc
 ROLE_VARIABLE = 'FACTORY_AWS_ROLE_ARN'
 ROLE_SESSION_NAME = 'factory'
 ROLE_METHOD = 'factory-assume-role'  # the credentials' source, as botocore names one
+LIMIT_S = 10  # orchestrator R46: the connect and the read timeout of every client its session makes, with one attempt
 
 
 class StorageError(Exception):
@@ -91,10 +93,36 @@ def s3_client(region: str) -> Any:
     return session.client('s3', config=Config(retries={'mode': 'standard'}))
 
 
-def _role_session(source: Any, credentials: Any, role_arn: str) -> Any:
+def limited_s3_client(region: str, role_arn: str) -> Any:
+    """The orchestrator's client (orchestrator R1, R46, D43): the workers' identity as `s3_client` finds it, the role
+    `role_arn` names when it isn't empty, from a boto3 session whose default client configuration is connect and read
+    timeouts of 10 seconds and one attempt, so that they hold for every client the session makes: S3's, and the STS
+    client behind the role or IRSA's. No call to S3 or STS here."""
+    import boto3  # a slow import, only where S3 is used
+    import botocore.session
+
+    limits = _limits()
+    core = botocore.session.get_session()
+    core.set_default_client_config(limits)
+    session = boto3.Session(region_name=region, botocore_session=core)
+    if role_arn:
+        source = session.get_credentials()
+        if source is not None:  # none: the first request raises NoCredentialsError, as without a role
+            session = _role_session(session, source, role_arn, limits)
+    return session.client('s3')
+
+
+def _limits() -> Any:
+    from botocore.config import Config
+
+    return Config(connect_timeout=LIMIT_S, read_timeout=LIMIT_S, retries={'total_max_attempts': 1})
+
+
+def _role_session(source: Any, credentials: Any, role_arn: str, limits: Any = None) -> Any:
     """worker D41: a boto3 session in `source`'s region whose credentials are `role_arn`'s, assumed through `source`'s
     STS client with `credentials`, as `factory`, when a request first needs them and again before they expire: botocore's
-    fetcher and refreshing credentials, the ones its own assume-role provider uses, behind a resolver of their own."""
+    fetcher and refreshing credentials, the ones its own assume-role provider uses, behind a resolver of their own. With
+    `limits`, the orchestrator's (R46), they are the new session's default client configuration too."""
     import boto3
     import botocore.session
     from botocore.credentials import AssumeRoleCredentialFetcher
@@ -115,6 +143,8 @@ def _role_session(source: Any, credentials: Any, role_arn: str) -> Any:
 
     session = botocore.session.get_session()
     session.register_component('credential_provider', CredentialResolver([Role()]))
+    if limits is not None:
+        session.set_default_client_config(limits)
     return boto3.Session(region_name=source.region_name, botocore_session=session)
 
 
@@ -125,7 +155,8 @@ def _is_missing(error: Exception) -> bool:
 
 
 class Storage:
-    """The worker's view of the bucket, over a boto3 S3 client (a stub in the tests)."""
+    """The worker's, the API's and the orchestrator's view of the bucket, over a boto3 S3 client (a stub in the
+    tests)."""
 
     def __init__(self, client: Any, bucket: str, *, retry_pause_s: float = 1.0) -> None:
         self.client = client
@@ -141,6 +172,11 @@ class Storage:
 
     async def read_text(self, key: str) -> str:
         """R11: the prompt at `prompt_key`."""
+        return (await self.read_bytes(key)).decode()
+
+    async def read_bytes(self, key: str) -> bytes:
+        """One object (R11's prompt, orchestrator R46's `result.json`). A missing one raises MissingObjectError, any
+        other failure StorageError."""
         try:
             response = await asyncio.to_thread(self.client.get_object, Bucket=self.bucket, Key=key)
             body = await asyncio.to_thread(response['Body'].read)
@@ -148,7 +184,7 @@ class Storage:
             if _is_missing(e):
                 raise MissingObjectError(f's3://{self.bucket}/{key} does not exist') from e
             raise StorageError(f'reading s3://{self.bucket}/{key}: {e}') from e
-        return bytes(body).decode()
+        return bytes(body)
 
     async def _objects(self, prefix: str) -> list[tuple[str, int]]:
         """Each object under `prefix`, its key and its size, in the listing's order, page after page."""
@@ -334,3 +370,24 @@ class Storage:
             if problem:
                 problems.append(problem)
         return problems
+
+
+class LazyStorage:
+    """The orchestrator's view of the bucket (R46): its client built by `build` at the first read, in a thread off the
+    event loop, and kept once built; a build that fails raises StorageError for that read, and the next read builds
+    again (R1: nothing of S3 is built before the ready file)."""
+
+    def __init__(self, build: Callable[[], Any], bucket: str) -> None:
+        self.build = build
+        self.bucket = bucket
+        self._storage: Storage | None = None
+
+    async def read_bytes(self, key: str) -> bytes:
+        """As `Storage.read_bytes`, after the build when the client isn't built yet."""
+        if self._storage is None:
+            try:
+                client = await asyncio.to_thread(self.build)
+            except Exception as e:
+                raise StorageError(f'building the S3 client: {e}') from e
+            self._storage = Storage(client, self.bucket)
+        return await self._storage.read_bytes(key)

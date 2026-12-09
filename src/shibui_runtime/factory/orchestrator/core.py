@@ -4,16 +4,20 @@ each message's unit, the decisions due, each under the lock on its own (D12, D13
 
 A job goes out as its `FactoryJob` (D35, R20, R21), and a create the cluster refuses fails the job after the unit's
 events. From M7 a `FactoryJob`'s end, which the operator reports (R43), gives a job still `queued` a lease, or fails
-it (R44, D37); R1, R19, R19a and R30 treat a `queued` job with a lease as a running one.
+it (R44, D37); R1, R19, R19a and R30 treat a `queued` job with a lease as a running one. From M8 an end with the
+worker's outcome ends the job as the outcome says, a `finished` one's result read from S3 first, outside the lock, and
+checked against the outcome's hash (R44, R46, D42); until M8's cleanup a start report changes nothing.
 
-The broker is behind `Publisher` and `Delivery`, Kubernetes behind `FactoryJobs` (D39) and the router's call behind
-`Call`, so the tests run every unit with fakes and a stub `claude` (orchestrator A1 to A17). The code names no playbook,
-template or result field (DESIGN.md principle 7): what a workflow needs comes from the playbooks' front matter.
+The broker is behind `Publisher` and `Delivery`, Kubernetes behind `FactoryJobs` (D39), S3 behind `LazyStorage` and
+the router's call behind `Call`, so the tests run every unit with fakes and a stub `claude` (orchestrator A1 to A20).
+The code names no playbook, template or result field (DESIGN.md principle 7): what a workflow needs comes from the
+playbooks' front matter.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
@@ -70,6 +74,9 @@ from shibui_runtime.factory.router.input import build_input
 from shibui_runtime.factory.router.input import frame_version
 from shibui_runtime.factory.router.input import stint_jobs
 from shibui_runtime.factory.router.input import with_broken
+from shibui_runtime.factory.storage import LazyStorage
+from shibui_runtime.factory.storage import MissingObjectError
+from shibui_runtime.factory.storage import StorageError
 from shibui_runtime.factory.store import DecisionRow
 from shibui_runtime.factory.store import Effect
 from shibui_runtime.factory.store import InputRow
@@ -91,9 +98,13 @@ DB_RETRY_S = 5.0  # D9: a database failure requeues the message after 5 seconds
 RETRIED = ('fresh', 'resume')  # R29: the retries a template may declare (playbooks D4)
 # R44: the lease a `queued` job gets when its FactoryJob ended before `started`: 5 × worker R1's default heartbeat_s
 QUEUED_LEASE = timedelta(seconds=LEASE_HEARTBEATS * 60)
-# R44, D37: the reasons that fail the job at once (operator R13, R14), and the failure reason each gives
-FAILING_REASONS = {'InvalidJobFile': 'invalid_spec', 'TooManyRestarts': 'setup'}
+# R44, D37, D42: the reasons that fail the job at once, without a retry (operator R13, R14, R15b), and the failure
+# reason each gives
+FAILING_REASONS = {'InvalidJobFile': 'invalid_spec', 'TooManyRestarts': 'setup', 'Deleted': 'deleted'}
 ENDED: tuple[c.JobState, ...] = ('finished', 'failed', 'lost')
+RESULT_FILE = 'result.json'  # R46: the job's artifact that holds its structured result (worker R20)
+# R46: the structured result read from `result.json`, a `result_mismatch`'s detail, or None when nothing was read
+ResultRead = dict[str, Any] | str | None
 _JOB_NAME = re.compile(r'([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-a([1-9][0-9]*)')
 
 COMMANDS: TypeAdapter[Any] = TypeAdapter(c.Command)
@@ -170,11 +181,14 @@ class Orchestrator:
         db_retry_s: float = DB_RETRY_S,
         is_db_failure: Callable[[BaseException], bool] | None = None,
         factory_jobs: FactoryJobs,
+        s3: LazyStorage,
     ) -> None:
-        """`factory_jobs`: where a job's `FactoryJob` is created (D35, D39)."""
+        """`factory_jobs`: where a job's `FactoryJob` is created (D35, D39); `s3`: where R46 reads a job's
+        `result.json`."""
         self.store = store
         self.publisher = publisher
         self.factory_jobs = factory_jobs
+        self.s3 = s3
         self.playbooks = dict(playbooks)
         self.call = call
         self.claude_version = claude_version
@@ -378,14 +392,25 @@ class Orchestrator:
         await self.take_due()
 
     async def observe(self, name: str, report: c.JobObserved) -> bool:
-        """R43, R44 (D36, D37): the end of the `FactoryJob` `name`, as one unit (R2): its transaction, then its events;
-        the caller answers. Returns whether it ended the job, so that the caller takes the decisions due after its
-        answer (R30, R38). A database failure (D9) counts as an outage (R19a), and is raised."""
+        """R43, R44 (D36, D37, D42): the start or the end of the `FactoryJob` `name`: for a `finished` outcome R46's
+        read first, outside the lock; then one unit (R2): its transaction, then its events; the caller answers. Returns
+        whether it ended the job, so that the caller takes the decisions due after its answer (R30, R38). A read that
+        fails, of S3 (StorageError) or of the job's row, changes nothing, is logged and raised; a database failure in
+        the unit (D9) counts as an outage (R19a), and is raised."""
+        try:
+            read = await self._read_result(name, report)
+        except StorageError as e:
+            log.error('the report of %s: its result could not be read, no change: %s', name, e)
+            raise
+        except Exception as e:
+            if self.is_db_failure(e):  # not an outage: R19a speaks of units
+                log.error('the report of %s: its job could not be read, no change: %r', name, e)
+            raise
         ended = False
 
         async def work(tx: Tx, fx: Effects) -> None:
             nonlocal ended
-            ended = await self._observed(tx, fx, name, report)
+            ended = await self._observed(tx, fx, name, report, read)
 
         async with self.lock:
             try:
@@ -398,8 +423,44 @@ class Orchestrator:
             await self._after(effects)
         return ended
 
-    async def _observed(self, tx: Tx, fx: Effects, name: str, report: c.JobObserved) -> bool:
-        """R44's table, by the name `<job id>-a<attempt>`."""
+    async def _read_result(self, name: str, report: c.JobObserved) -> ResultRead:
+        """R46, before the unit and outside the lock: for a `finished` outcome of the job's current attempt, whose job
+        hasn't ended or is `lost`, its `result.json` under the key the row's IDs give, never one the outcome names, read
+        once. Returns its `structured_output`, a `result_mismatch`'s detail, or None when it reads nothing and R44
+        decides. A read of S3 that fails other than by a missing object raises StorageError (R43: 503)."""
+        outcome = report.outcome
+        if report.phase == 'Running' or outcome is None or outcome.state != 'finished':
+            return None
+        parsed = parse_job_name(name)
+        if parsed is None:
+            return None
+        async with self.store.transaction() as tx:
+            job = await tx.get_job(parsed[0])
+        if job is None or job.attempt != parsed[1] or job.state not in ('queued', 'running', 'lost'):
+            return None
+        if outcome.result_sha256 is None:
+            return 'the outcome has no result_sha256'
+        key = c.artifact_key(job.task_id, job.id, RESULT_FILE)
+        try:
+            data = await self.s3.read_bytes(key)
+        except MissingObjectError:
+            return f'{key} is missing'
+        digest = hashlib.sha256(data).hexdigest()
+        if digest != outcome.result_sha256:
+            return f"the SHA-256 of {key} is {digest}, not the outcome's {outcome.result_sha256}"
+        try:
+            document = json.loads(data)
+        except ValueError:  # a JSONDecodeError, or a UnicodeDecodeError
+            return f'{key} is not JSON'
+        result = document.get('structured_output') if isinstance(document, dict) else None
+        if not isinstance(result, dict):
+            return f"{key}'s structured_output is not a JSON object"
+        return result
+
+    async def _observed(self, tx: Tx, fx: Effects, name: str, report: c.JobObserved, read: ResultRead) -> bool:
+        """R44's cases in order, by the name `<job id>-a<attempt>`; `read` is R46's, for a `finished` outcome. Until
+        M8's cleanup a start report changes nothing, and an end without an outcome, other than `Deleted`, keeps D37's
+        rules."""
         parsed = parse_job_name(name)
         if parsed is None:
             log.warning('the report of %s (%s): no change: the name does not parse', name, report.reason)
@@ -411,11 +472,21 @@ class Orchestrator:
         if parsed[1] != job.attempt:
             log.warning('the report of %s (%s): no change: its current attempt is %d', name, report.reason, job.attempt)
             return False
-        if job.state in ENDED:
-            log.warning('the report of %s (%s): no change: the job is %s', name, report.reason, job.state)
+        outcome = report.outcome
+        if job.state in ENDED and (job.state != 'lost' or outcome is None):  # D42: a normal end logs no WARNING
+            log.info('the report of %s (%s): no change: the job is %s', name, report.reason, job.state)
             return False
+        if report.phase == 'Running':  # until M8's cleanup `started` makes the job running (R12)
+            log.info('the report of %s (%s): no change: its phase is Running', name, report.reason)
+            return False
+        if outcome is not None:
+            task = await tx.get_task(job.task_id)
+            assert task is not None
+            state = await self._outcome_end(tx, fx, task, job, outcome, read)
+            log.info('the report of %s (%s): the job is %s by its outcome', name, report.reason, state)
+            return True
         reason = FAILING_REASONS.get(report.reason)
-        if reason is not None:  # D37: no lease would run out, since none starts before `started`
+        if reason is not None:  # D37: no lease would run out, since none starts before `started`; D42: `Deleted` too
             log.error('job %s: its FactoryJob failed (%s), the job fails: %s', job.id, report.reason, report.message)
             task = await tx.get_task(job.task_id)
             assert task is not None
@@ -430,6 +501,38 @@ class Orchestrator:
             return False
         log.info('the report of %s (%s): no change: the job is %s', name, report.reason, job.state)
         return False
+
+    async def _outcome_end(
+        self, tx: Tx, fx: Effects, task: TaskRow, job: JobRow, outcome: c.JobOutcome, read: ResultRead
+    ) -> c.JobState:
+        """R44's end with an outcome (D42): R15 for a `finished` one, its result R46's; R16 for a `failed` one, and for
+        a `finished` one whose `result.json` fails R46's check, as `result_mismatch`; each with the outcome's session
+        ID, costs (R18), artifact keys and Claude Code version. A `queued` job ends as a `running` one does. Returns the
+        job's state."""
+        fields = self._end_fields(outcome)
+        if outcome.claude_version is not None:
+            fields['claude_version'] = outcome.claude_version
+        result = None
+        if outcome.state == 'failed':
+            state: c.JobState = 'failed'
+            fields |= {'failure_reason': outcome.reason, 'failure_detail': outcome.detail}
+        elif isinstance(read, str):
+            log.error("job %s: its result.json fails R46's check, the job fails: %s", job.id, read)
+            state = 'failed'
+            fields |= {'failure_reason': 'result_mismatch', 'failure_detail': read}
+        else:
+            # R46 read it before the unit: a job it found ended, or on another attempt, can't be in case 4 now (R44)
+            assert read is not None
+            state = 'finished'
+            result = read
+            fields |= {
+                'result': read,
+                'num_turns': outcome.num_turns,
+                'duration_s': outcome.duration_s,
+                'warnings': list(outcome.warnings),
+            }
+        await self._end(tx, fx, task, job, state, fields, outcome.own_cost_usd, None, result)
+        return state
 
     # --- every message (R4, R6) ---
 
@@ -734,30 +837,32 @@ class Orchestrator:
         self, tx: Tx, fx: Effects, task: TaskRow, job: JobRow, message: c.JobFinished | c.JobFailed
     ) -> Effect:
         """R15, R16: the job's end, with its own cost from its stream (R18, D30), as `_end` records it."""
+        fields = self._end_fields(message)
         if isinstance(message, c.JobFinished):
             state: c.JobState = 'finished'
-            fields: dict[str, Any] = {
+            fields |= {
                 'result': message.result,
-                'reported_session_id': message.session_id,
                 'num_turns': message.num_turns,
                 'duration_s': message.duration_s,
                 'warnings': list(message.warnings),
             }
         else:
             state = 'failed'
-            fields = {
-                'failure_reason': message.reason,
-                'failure_detail': message.detail,
-                'reported_session_id': message.session_id,
-            }
-        fields['artifact_keys'] = list(message.artifact_keys)
-        if message.cost_usd is not None:
-            fields['session_cost_usd'] = message.cost_usd  # R18: the session's running total
-        if message.own_cost_usd is not None:  # R18: an older worker's message without it records no cost
-            fields['cost_usd'] = message.own_cost_usd
+            fields |= {'failure_reason': message.reason, 'failure_detail': message.detail}
         result = message.result if isinstance(message, c.JobFinished) else None
         await self._end(tx, fx, task, job, state, fields, message.own_cost_usd, message.message_id, result)
         return 'applied'
+
+    @staticmethod
+    def _end_fields(end: c.JobFinished | c.JobFailed | c.JobOutcome) -> dict[str, Any]:
+        """R15, R16, R18: what every end records from its final message or its outcome (R44): the session ID, the
+        artifact keys, and the costs it carries."""
+        fields: dict[str, Any] = {'reported_session_id': end.session_id, 'artifact_keys': list(end.artifact_keys)}
+        if end.cost_usd is not None:
+            fields['session_cost_usd'] = end.cost_usd  # R18: the session's running total
+        if end.own_cost_usd is not None:  # R18: an older worker's message without it records no cost
+            fields['cost_usd'] = end.own_cost_usd
+        return fields
 
     async def _end(
         self,
@@ -771,11 +876,11 @@ class Orchestrator:
         received_id: UUID | None,
         result: dict[str, Any] | None,
     ) -> None:
-        """R15, R16, and R44's failed `FactoryJob`: the job's end with `fields`, and its own cost (R18); from a finished
-        job's `result`, the task's spec by a `spec_field`, unless a newer job of the task gave one already (playbooks
-        D5, R10: the newest value, so a lost job's late result never puts back an older spec); a decision due when the
-        job is the task's newest and the task is running, or waiting for another reason than this job's second
-        `started` (R13). Its trigger names the received message, when one ended the job (store R18)."""
+        """R15, R16, and R44's outcome and failed `FactoryJob`: the job's end with `fields`, and its own cost (R18);
+        from a finished job's `result`, the task's spec by a `spec_field`, unless a newer job of the task gave one
+        already (playbooks D5, R10: the newest value, so a lost job's late result never puts back an older spec); a
+        decision due when the job is the task's newest and the task is running, or waiting for another reason than this
+        job's second `started` (R13). Its trigger names the received message, when one ended the job (store R18)."""
         now = self.now()
         jobs = await tx.jobs_of_task(task.id)  # read for their order and the newer jobs, which the update doesn't write
         await tx.update_job(job.id, state=state, ended_at=now, **fields)

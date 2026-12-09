@@ -362,6 +362,14 @@ class JobOutcome(_Model):
     )
 
 
+def has_state_fields(outcome: JobOutcome) -> bool:
+    """D19: an outcome is one only with the fields its state's message requires: `reason` and `detail` for a `failed`,
+    `session_id`, `num_turns` and `duration_s` for a `finished` (orchestrator R44)."""
+    if outcome.state == 'failed':
+        return outcome.reason is not None and outcome.detail is not None
+    return outcome.session_id is not None and outcome.num_turns is not None and outcome.duration_s is not None
+
+
 # --- events: the live stream (workers and orchestrator -> exchange factory.events), never stored ---
 
 
@@ -484,23 +492,38 @@ class Cancel(_Command):
 Command = Annotated[TaskCreated | UserMessage | Approval | Cancel, Field(discriminator='type')]
 
 
-# --- the sync call: a FactoryJob's end (operator -> orchestrator, POST /jobs/<name>/observed; contracts R19, D17). The
-# operator's Java classes are generated from these shapes' JSON Schemas (operator R22). ---
+# --- the sync call: a FactoryJob's start and end (operator -> orchestrator, POST /jobs/<name>/observed; contracts R19,
+# D17, D22). The operator's Java classes are generated from these shapes' JSON Schemas (operator R22). ---
 
-# operator R13 to R15a's reasons, a closed set
+# operator R13 to R15b's and R17a's reasons, a closed set (D22: `Started`, `Hung` and `Deleted` from M8)
 ObservedReason = Literal[
-    'Completed', 'Error', 'OOMKilled', 'DeadlineExceeded', 'InvalidJobFile', 'TooManyRestarts', 'JobGone'
+    'Completed',
+    'Error',
+    'OOMKilled',
+    'DeadlineExceeded',
+    'InvalidJobFile',
+    'TooManyRestarts',
+    'JobGone',
+    'Started',
+    'Hung',
+    'Deleted',
 ]
 
 
 class JobObserved(_Message):
-    """What the operator reports of a FactoryJob that has ended (operator R17)."""
+    """What the operator reports of a FactoryJob that has ended (operator R17), and from M8 of one whose worker has
+    started (`Running`, operator R17a; D22)."""
 
-    phase: Literal['Succeeded', 'Failed']
+    phase: Literal['Succeeded', 'Failed', 'Running']
     exit_code: int | None = Field(default=None, description='None when the worker container left none.')
     reason: ObservedReason
     message: str = ''
     restarts: int = Field(ge=0, description='The pods made again (operator R11, R12).')
+    pod: str | None = Field(default=None, description="The worker's pod (D22).")
+    started_at: datetime | None = Field(default=None, description='When its worker container started (D22).')
+    outcome: JobOutcome | None = Field(
+        default=None, description="The worker's outcome, when its termination message is one (D19, D22)."
+    )
 
 
 class JobObservedAnswer(_Message):
