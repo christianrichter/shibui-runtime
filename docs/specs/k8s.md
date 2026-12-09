@@ -556,9 +556,7 @@ Christian's, Dec 7 2026, with M7's spec:
   accepts the window up to the end of its deploy).
 - **R12** A deploy while jobs run is safe, but M8's cleanup's (R11): a worker's Job doesn't depend on the operator's
   pod, and a restarted operator reconciles the `FactoryJob`s as it finds them ([operator](operator.md) D2). Running
-  workers keep their image to the end; the next ones take the new image ([operator](operator.md) D12). Until M8's
-  cleanup ([contracts](contracts.md) D20), a restarted orchestrator gives every running job, and every `queued` job with
-  a lease, a fresh lease ([orchestrator](orchestrator.md) R1).
+  workers keep their image to the end; the next ones take the new image ([operator](operator.md) D12).
 
 ### The Tailscale operator
 
@@ -666,8 +664,8 @@ Integration runs on a deployment, by whoever runs it and a session:
   of one attempt (no job with a second `started`); the workers' account in `rabbitmqctl list_users` after the first
   launch (the starter's R9a, before M7); O3 measured on its implement job.
 - **I4** The milestone's second acceptance line: a worker's pod deleted in the middle of a `review` job (`kubectl
-  delete pod --force --grace-period=0`): the job is lost when its lease runs out (until M8's cleanup; from it at the
-  operator's report, [operator](operator.md) I9, I10), retried `fresh` as review's template
+  delete pod --force --grace-period=0`): the job is lost at the operator's report ([operator](operator.md) I9, I10),
+  retried `fresh` as review's template
   says, and the task goes on.
 - **I5** Removed (Dec 2026): a deployment's own.
 - **I6** Removed (Dec 2026): a deployment's own.

@@ -81,18 +81,18 @@ the facts D5, D11, D15, D16, D21 to D23 and R5's `message` and start rest on.
 - **D7** A worker that ends before it began the job gets a new pod after a pause of 60 seconds, at most 10 times; then
   the `FactoryJob` fails, and the orchestrator fails its job (Christian, Dec 6 2026; replaces the starter's R6 and D9,
   before M7: "the message stays queued for the next worker", which had no cap). The operator tells such an end by the
-  worker's exit code, 3 or 4 ([worker](worker.md) R22, whose 4 means only an unconfirmed `started`), or by a container
-  that never started; any other end, an exit 1 or a kill included, may come after `started`, and a new pod would run
-  the job twice.
+  worker's exit code, 3 ([worker](worker.md) R22), or by a container that never started; any other end, an exit 1 or a
+  kill included, may come after the worker began the job, and a new pod would run the job twice.
 - **D8** A finished Job is kept for its log until the template's TTL deletes it, an hour after it ended
-  ([k8s](k8s.md) R4), also one that ended before `started`, whose log says why its configuration check failed; only a
-  Job whose pod never started is deleted (Christian, Dec 7 2026; the rule of the starter's D5, before M7, kept). Nothing
-  follows a worker's log into the operator's (it replaces the starter's R5 and R14, before M7): `kubectl logs` reads it.
+  ([k8s](k8s.md) R4), also one that ended before it began the job, whose log says why its configuration check failed;
+  only a Job whose pod never started is deleted (Christian, Dec 7 2026; the rule of the starter's D5, before M7, kept).
+  Nothing follows a worker's log into the operator's (it replaces the starter's R5 and R14, before M7): `kubectl logs`
+  reads it.
 - **D9** A job's deadline is its Job's `activeDeadlineSeconds`, 4.5 hours by default, which Kubernetes enforces
   (Christian, Dec 6 2026; replaces the starter's D8, before M7: its stop of its own with a backstop 5 minutes later).
   Why 4.5: the API refuses a job longer than 3 hours ([api](api.md) R5), so a job fits even at every limit: five setup
-  commands at [worker](worker.md) D19's 15 minutes, 3 hours of run, two stop grace periods, the uploads' retries and 5
-  minutes for the final message ([worker](worker.md) R21) come to about 4 hours 22 minutes.
+  commands at [worker](worker.md) D19's 15 minutes, 3 hours of run, two stop grace periods and the uploads' retries
+  come to about 4 hours 17 minutes.
 - **D10** At most `operator.maxRunning` `FactoryJob`s of a pool are `Starting` or `Running`, 4 by default, the
   starter's limit before it ([k8s](k8s.md) D35); the oldest `Pending` one takes the next slot (Christian, Dec 6 2026).
   Only the pool `default` exists until M6.
@@ -262,9 +262,8 @@ the facts D5, D11, D15, D16, D21 to D23 and R5's `message` and start rest on.
 
 ### Watching a `FactoryJob`
 
-- **R11** A pre-start end: the worker exits with 3 (its configuration check, [worker](worker.md) R2) or, until M8's
-  cleanup ([contracts](contracts.md) D20), 4 (`started` not confirmed, [worker](worker.md) R7). The `FactoryJob` goes
-  back to `Pending` with `restarts` one up, `reason` `ConfigurationCheck` or `StartNotConfirmed`, the container's
+- **R11** A pre-start end: the worker exits with 3 (its configuration check, [worker](worker.md) R2). The
+  `FactoryJob` goes back to `Pending` with `restarts` one up, `reason` `ConfigurationCheck`, the container's
   `message` (R5), an event, and the pause (R7); the ended Job stays for its log (D8). Its next pod gets a Job of the new
   `restarts` (R9).
 - **R12** A Job whose worker container never started (R5) is a pre-start end as in R11, with `reason` `NotStarted`:
@@ -377,8 +376,6 @@ the facts D5, D11, D15, D16, D21 to D23 and R5's `message` and start rest on.
 
 - M9's `PlaybookRun` and `RunMessage`; `Playbook`, `ClaudeAgent` and `Workspace`.
 - A finalizer on a worker's pod (D23): the message a worker writes at its deadline is lost.
-- Until M8's cleanup, a `FactoryJob` deleted before the operator first reconciled it, so without the finalizer: no
-  report, its job stays `queued`, and its task is cancelled by hand ([orchestrator](orchestrator.md) R20).
 - A `FactoryJob` whose spec is changed after its creation: nothing refuses it, and the operator reads the spec as it
   finds it.
 - Two releases at different commits on one cluster: they share the definition ([k8s](k8s.md) D1), and D15's

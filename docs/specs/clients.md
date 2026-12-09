@@ -139,8 +139,8 @@ both are HTTP and SSE clients of the API and run on the host.
     messages, each right before the job or question it led to: the action, the template, the reason, the verdict and
     the cost. M4: the task's Linear issue, `linear issue <ID>` right after the playbook line, only when it has one
     ([linear](linear.md) R40); a task without one shows as before. Each only when there is one: a job's `params <JSON>`,
-    `resumes job <id>`, `worker <name>, Claude Code <version>`, `started twice: second worker <name>`, its started,
-    ended and, until M8's cleanup, lease times on one line, and a `warning: <text>` line per warning; a message's inputs
+    `resumes job <id>`, `worker <name>, Claude Code <version>`, `started twice: second worker <name>`, its started
+    and ended times on one line, and a `warning: <text>` line per warning; a message's inputs
     ([inputs](inputs.md) R17).
   - (M3) `srt submit [<repo> <prompt>] [--playbook <name>] [--template <file>] [--ref <ref>] [--attach <file>]...
     [--follow]` (`--attach`: [inputs](inputs.md) R16): with
@@ -295,10 +295,9 @@ both are HTTP and SSE clients of the API and run on the host.
   refused the token (FACTORY_API_TOKEN)", exit code 1 (R4), and the TUI shows it in its status line and goes on. The
   token is never printed or logged.
 
-### Who reads the results queue
+### Where `srt` reads the events
 
-- **R9** Nothing but the orchestrator consumes `factory.results` (until M8's cleanup, [contracts](contracts.md) D20);
-  `srt` reads a task's events only through the API.
+- **R9** `srt` reads a task's events only through the API.
 
 ## Not in scope
 

@@ -156,14 +156,18 @@ token.
   `linear_issue`, `null` without one ([linear](linear.md) R40).
 - **R8** `GET /tasks/{id}`, the task's timeline: R7's fields (M4: `linear_issue` among them) and its template; its jobs
   in order, each with its state, attempt, the session its spec writes to and the session it reported (a job that failed
-  in its setup reports none), the job it resumes, worker, times, its lease, last heartbeat and `heartbeat_s` (until M8's
-  cleanup), result, failure, cost, turns, duration, artifact keys and warnings, its second worker
+  in its setup reports none), the job it resumes, worker, times, result, failure, cost, turns, duration, artifact keys
+  and warnings, its second worker
   ([orchestrator](orchestrator.md) R13); its messages in order, each with the job it started and whether it was refused
   ([orchestrator](orchestrator.md) R6a), and its inputs ([inputs](inputs.md) R7). M3: also the task's playbook and spec;
   each job's template and `params`; each message's `taken_at` and `approves_job_id`; and the decisions in order, each
   with its trigger, call, action, template, reason, verdict, the job or question it led to, model, cost, duration and
   time, without its input and output (R23). An unknown task: 404. The task and its timeline are read in one read-only
-  transaction, one snapshot ([store](store.md) R27), here and for R15's `state`.
+  transaction, one snapshot ([store](store.md) R27), here and for R15's `state`. Accepted (Christian, Dec 9 2026), as
+  [store](store.md) R30 recorded the same window for 0009: until the same rollout replaces it, a `linear` pod of the
+  image before M8's cleanup, whose job model requires `lease_until`, `last_heartbeat_at` and `heartbeat_s`, can't read
+  a new `api` pod's timeline, which no longer carries them ([store](store.md) R33): its reads of a timeline fail for
+  now, and its prompts wait for its next sweep ([linear](linear.md) R8, R10).
 
 ### Commands
 
@@ -194,8 +198,8 @@ token.
 ### Queues
 
 - **R14** `GET /queues`: first, from M7 (D23), the entry `jobs.default`, which always exists and whose messages ready
-  are the jobs recorded `queued` in Postgres, with none unacknowledged and no consumers; then, for `factory.commands`,
-  until M8's cleanup `factory.results`, and `factory.dead-letters`, from RabbitMQ's management API: the messages ready
+  are the jobs recorded `queued` in Postgres, with none unacknowledged and no consumers; then, for `factory.commands`
+  and `factory.dead-letters`, from RabbitMQ's management API: the messages ready
   and unacknowledged, and the consumers. 503 when the management API doesn't answer.
 
 ### Events
@@ -321,7 +325,7 @@ Integration runs with Haiku (M3's through `srt`, [orchestrator](orchestrator.md)
 - **I1** The outbox: with RabbitMQ stopped, `POST /tasks` answers 201; once the broker is back, the command goes out and
   the task runs.
 - **I2** A client reconnects (M2's second acceptance line): a follower stopped during a job and started again gets a
-  `state` with the job's state and lease (the lease until M8's cleanup), then the live events; after the job,
+  `state` with the job's state, then the live events; after the job,
   `GET /tasks/{id}` shows the timeline, the job with its result and cost, and the messages.
 - **I3** Removed (Nov 15 2026).
 - **I4** (O1) A follower killed: the binding `task.<id>.#` is gone from the API's queue within 15 seconds (the
