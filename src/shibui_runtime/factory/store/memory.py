@@ -131,17 +131,6 @@ class MemoryTx:
     def _jobs(self, keep: Any) -> list[JobRow]:
         return [r.model_copy(deep=True) for r in sorted(self.t.jobs.values(), key=_order) if keep(r)]
 
-    async def running_jobs(self) -> list[JobRow]:
-        return self._jobs(lambda r: r.state == 'running')
-
-    async def leased_queued_jobs(self) -> list[JobRow]:
-        return self._jobs(lambda r: r.state == 'queued' and r.lease_until is not None)
-
-    async def expired_jobs(self, now: datetime) -> list[JobRow]:
-        return self._jobs(
-            lambda r: r.state in ('running', 'queued') and r.lease_until is not None and r.lease_until < now
-        )
-
     async def unpublished_jobs(self) -> list[JobRow]:
         return self._jobs(lambda r: r.state == 'queued' and r.published_at is None)
 

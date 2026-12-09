@@ -42,12 +42,12 @@ def default_storage(config: Config) -> Storage:
 
 
 async def default_broker(config: Config) -> Broker:
-    """R2: the broker answers and has `factory.results-in` and `factory.events`."""
+    """R2: the broker answers and has `factory.events`."""
     return await AmqpBroker.connect(config.amqp_url)
 
 
 async def claude_version(run: Runner, claude_bin: str = 'claude') -> str:
-    """`claude --version` prints e.g. `2.1.316 (Claude Code)`; `started` carries the first word."""
+    """`claude --version` prints e.g. `2.1.316 (Claude Code)`; the outcome carries the first word (R36)."""
     result = await run([claude_bin, '--version'], timeout_s=60)
     words = result.stdout.split()
     if result.returncode != 0 or not words:

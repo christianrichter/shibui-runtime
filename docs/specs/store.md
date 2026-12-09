@@ -108,28 +108,24 @@ M2's first migration creates them. Each holds at least:
   attempt, its spec (the `ClaudeJob` as published, as JSON), the session it writes to and the job whose session it
   resumes, the session it reported (the `session_id` of its `finished`, or of its `failed`, which the worker sends only
   when the transcript exists), when it was published (from M7, when its `FactoryJob` was created,
-  [orchestrator](orchestrator.md) R20), started and ended, until M8's cleanup its lease (`lease_until`; from M7 a
-  `queued` job's too), last heartbeat and `heartbeat_s` (R33), the worker, its Claude Code version, its result (JSON),
-  its failure's reason and detail, its cost (its own, [orchestrator](orchestrator.md) R18) and from 0003
-  `session_cost_usd`, the running total its final message reported (D8), its turns and duration, its artifact keys and
-  warnings, and the second worker when it was started twice (contracts R15, [orchestrator](orchestrator.md) R13),
-  written until M8's cleanup and kept for the jobs before it.
+  [orchestrator](orchestrator.md) R20), started and ended, the worker, its Claude Code version, its result (JSON), its
+  failure's reason and detail, its cost (its own, [orchestrator](orchestrator.md) R18) and from 0003
+  `session_cost_usd`, the running total it reported (D8), its turns and duration, its artifact keys and warnings, and
+  the second worker of a job started twice before M8's cleanup (R33).
 - **R8** `messages`: its ID (the `user_message_id` of a command), its task, its kind (`prompt`, the task's first;
   `reply`; `approval`; `cancel`; `question`, which the factory asked), its text, whether an approval approves, where it
   came from (the command's `source`, or `factory` for a question), the job it started, whether the orchestrator
   refused its command ([orchestrator](orchestrator.md) R6a), and when it was written.
-- **R9** `received`: every command and, until M8's cleanup, result message the orchestrator took, keyed by its ID
-  (`command_id` or `message_id`): the queue, the type, the task, job and attempt it names, its body (JSON), its effect,
-  and when it arrived. The effect is `applied`, or why it changed nothing: `stale_attempt` (contracts R14), `after_end`,
-  `unknown` (no such task or job) or `refused` (a command the task's state doesn't allow). It is contracts R10's record
-  and the evidence for R14 and R15.
+- **R9** `received`: every command the orchestrator took, keyed by its ID (`command_id`; before M8's cleanup also
+  every result message, by its `message_id`): the queue, the type, the task, job and attempt it names, its body
+  (JSON), its effect, and when it arrived. The effect is `applied`, or why it changed nothing: `stale_attempt`
+  (contracts R14), `after_end`, `unknown` (no such task or job) or `refused` (a command the task's state doesn't
+  allow). It is contracts R10's record.
 - **R10** `outbox`: each command the API accepted: its `command_id`, task and type, its body (the command's JSON), when
   it was written and when the broker confirmed it.
 - **R11** `jobs`, `messages` and `outbox` refer to their task by a foreign key; `inputs` its task and its message
-  ([inputs](inputs.md) R8). Indexes serve the queries the specs name: tasks by creation, jobs by task, until M8's
-  cleanup (R33) running jobs by `lease_until` (the sweep, which from M7 also reads the few `queued` jobs with a lease,
-  [orchestrator](orchestrator.md) R44, without an index), queued jobs not yet published (from M7, without a
-  `FactoryJob`), and outbox rows not yet published.
+  ([inputs](inputs.md) R8). Indexes serve the queries the specs name: tasks by creation, jobs by task, queued jobs not
+  yet published (from M7, without a `FactoryJob`), and outbox rows not yet published.
 - **R12** No component deletes a row.
 - **R12a** A NUL character, which Postgres refuses in `text` and as `\u0000` in `jsonb`, is replaced by U+FFFD in every
   text, JSON value and JSON key before it is written: a worker's failure detail can carry one from Claude Code's stderr

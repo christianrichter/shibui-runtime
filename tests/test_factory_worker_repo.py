@@ -44,10 +44,10 @@ from tests.factory_fakes import GlobalGit
 from tests.factory_fakes import commit
 from tests.factory_fakes import config
 from tests.factory_fakes import ended
-from tests.factory_fakes import final
 from tests.factory_fakes import git
 from tests.factory_fakes import job_spec
 from tests.factory_fakes import kill_if_alive
+from tests.factory_fakes import outcome_of
 from tests.factory_fakes import repo_tables
 from tests.factory_fakes import run
 from tests.factory_fakes import success
@@ -227,8 +227,8 @@ def test_the_image_build_clones_no_repo_and_reads_no_secret() -> None:
 
 async def test_an_unknown_repo_fails_before_any_command(tmp_path: Path) -> None:
     """A9, R9."""
-    code, broker, _, runner = await run(tmp_path, job_spec(repo='other'), lines=success('x'))
-    failed = final(broker)
+    code, _, _, runner = await run(tmp_path, job_spec(repo='other'), lines=success('x'))
+    failed = outcome_of(tmp_path)
     assert (code, failed.reason) == (EXIT_FAILED, 'setup')
     assert "unknown repo 'other'" in failed.detail
     assert runner.calls == []
@@ -270,8 +270,8 @@ async def test_a_failing_step_is_a_setup_failure(tmp_path: Path, step: str) -> N
     """R9."""
     runner = FakeRunner()
     runner.failing.add(step)
-    code, broker, _, _ = await run(tmp_path, job_spec(), runner=runner, lines=success('x'))
-    failed = final(broker)
+    code, _, _, _ = await run(tmp_path, job_spec(), runner=runner, lines=success('x'))
+    failed = outcome_of(tmp_path)
     assert (code, failed.reason) == (EXIT_FAILED, 'setup')
     assert 'exited 1' in failed.detail
     assert not (tmp_path / 'record.json').exists()  # claude never started
@@ -281,8 +281,8 @@ async def test_a_failing_sparse_checkout_is_a_setup_failure(tmp_path: Path) -> N
     """A19, R35, R19: no checkout follows, and the output is redacted."""
     runner = FakeRunner()
     runner.failing.add('sparse-checkout')
-    code, broker, _, runner = await run(tmp_path, job_spec(), runner=runner, lines=success('x'))
-    failed = final(broker)
+    code, _, _, runner = await run(tmp_path, job_spec(), runner=runner, lines=success('x'))
+    failed = outcome_of(tmp_path)
     assert (code, failed.reason) == (EXIT_FAILED, 'setup')
     assert f'`{" ".join(SPARSE_CHECKOUT)}` exited 1: sparse-checkout failed with *** in the output' in failed.detail
     assert 'gl-secret' not in failed.detail
@@ -770,8 +770,8 @@ async def test_a_local_state_that_is_no_directory_fails_the_job(tmp_path: Path, 
         runner.checkout_files = {'local_state': 'a file'}
     else:
         runner.checkout_links = {'local_state': str(outside if found == 'symlink' else tmp_path / 'gone')}
-    code, broker, _, runner = await run(tmp_path, job_spec(), runner=runner, lines=success('x'))
-    failed = final(broker)
+    code, _, _, runner = await run(tmp_path, job_spec(), runner=runner, lines=success('x'))
+    failed = outcome_of(tmp_path)
     assert (code, failed.reason) == (EXIT_FAILED, 'setup')
     assert f'`local_state` in the clone {error}: the worker creates it as a directory' in failed.detail
     assert ['make', 'init'] not in runner.commands()

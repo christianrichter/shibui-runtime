@@ -450,6 +450,35 @@ kubectl -n factory exec rabbitmq-0 -- rabbitmqctl delete_queue factory.jobs.defa
 
 and remove `orchestrator.jobDelivery` and `starter` from the deployment's values, which the chart no longer reads.
 
+Once, after the deploy of M8's cleanup, which removes the workers' results (`started`, heartbeats, `finished` and
+`failed`; [specs/contracts.md](specs/contracts.md) D20): delete the queue `factory.results` and the exchange
+`factory.results-in`, which nothing uses any more. The deployment's image is RabbitMQ 4.4.0, with `rabbitmqctl` and
+`rabbitmqadmin` 2.35.0, the CLI on the HTTP API, and no curl or wget; the pod's environment has
+`RABBITMQ_DEFAULT_USER` and `RABBITMQ_DEFAULT_PASS`. The queue, deleted only if it is empty:
+
+```bash
+kubectl -n factory exec rabbitmq-0 -- rabbitmqctl delete_queue factory.results --if-empty
+```
+
+The exchange, its login read from the pod's environment so that no password is on a command line:
+
+```bash
+kubectl -n factory exec rabbitmq-0 -- sh -c 'RABBITMQADMIN_USERNAME="$RABBITMQ_DEFAULT_USER" RABBITMQADMIN_PASSWORD="$RABBITMQ_DEFAULT_PASS" rabbitmqadmin --non-interactive delete exchange --name factory.results-in'
+```
+
+When `--if-empty` refuses, look at the queue first:
+
+```bash
+kubectl -n factory exec rabbitmq-0 -- rabbitmqctl list_queues name messages consumers
+```
+
+What is left are results from workers of the image before the cleanup, which nothing consumes. Then delete the queue
+with the same `delete_queue` command without `--if-empty`:
+
+```bash
+kubectl -n factory exec rabbitmq-0 -- rabbitmqctl delete_queue factory.results
+```
+
 ## Build
 
 ```bash

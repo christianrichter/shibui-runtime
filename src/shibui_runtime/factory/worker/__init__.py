@@ -2,5 +2,6 @@
 
 `python3 -m shibui_runtime.factory.worker` reads its job from its job file (`FACTORY_JOB_FILE`), clones the job's repo,
 restores the session it continues, runs `claude -p` with the job's result schema, streams the run to
-`factory.events`, uploads the session and the artifacts to S3, and reports the result through `factory.results-in`.
+`factory.events`, uploads the session and the artifacts to S3, and writes its outcome as its container's
+termination message (worker R36).
 """

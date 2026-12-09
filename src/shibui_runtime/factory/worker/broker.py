@@ -1,13 +1,12 @@
-"""The worker's side of RabbitMQ: result messages with confirms (R7, R21), heartbeats from a background task (R8), the
-events, redacted and cut (R16, D34; contracts R6, R7, R16, R18) and its task's status events, for a cancel (R30). The
-job comes from its file, not the broker (D42)."""
+"""The worker's side of RabbitMQ: the events, redacted and cut (R16, D34; contracts R6, R7, R16, R18), and its task's
+status events, for a cancel (R30). The job comes from its file (D42), and its end goes out as its outcome (R36), not
+through the broker."""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
 import logging
-import time
 from collections.abc import Callable
 from datetime import UTC
 from datetime import datetime
@@ -18,33 +17,19 @@ from uuid import UUID
 from uuid import uuid4
 
 import aio_pika
-import aiormq
 from pydantic import BaseModel
 
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.redact import Redactor
-from shibui_runtime.factory.topology import find_worker_topology
 
 log = logging.getLogger(__name__)
 
 EVENT_PUBLISH_TIMEOUT_S = 2.0
-RETRY_PAUSE_S = 2.0
 PREVIEW_CHARS = 2000  # contracts R18, worker D34: `tool_use`'s input and `tool_result`'s text, cut after the redaction
 PREVIEW_FIELDS = ('input_preview', 'preview')
 
 
-class PublishFailedError(Exception):
-    """The broker didn't confirm a result message in time."""
-
-
 class Broker(Protocol):
-    async def publish_result(self, message: BaseModel, *, timeout_s: float, retry: bool) -> None:
-        """Persistent, to `factory.results-in`, waiting for the broker's confirm; raises PublishFailedError.
-
-        With `retry`, failed attempts are repeated (a lost connection is re-established meanwhile) until `timeout_s`.
-        """
-        ...
-
     async def publish_event(self, event: BaseModel, routing_key: str) -> None:
         """Transient, to `factory.events`, without a confirm; never raises: an event lost is a gap in `seq`."""
         ...
@@ -63,14 +48,12 @@ def now() -> datetime:
 
 
 class AmqpBroker:
-    """aio-pika with a robust connection: it reconnects by itself, and a publish meanwhile fails and is retried."""
+    """aio-pika with a robust connection: it reconnects by itself, and an event published meanwhile is lost."""
 
     def __init__(self, connection: aio_pika.abc.AbstractRobustConnection) -> None:
         self.connection = connection
-        # kept here, as the orchestrator keeps its channels: a robust connection holds them weakly (orchestrator R19a)
-        self._confirm_channel: aio_pika.abc.AbstractChannel | None = None
+        # kept here, as the orchestrator keeps its channels: a robust connection holds them weakly
         self._event_channel: aio_pika.abc.AbstractChannel | None = None
-        self._results: aio_pika.abc.AbstractExchange | None = None
         self._events: aio_pika.abc.AbstractExchange | None = None
         self._status_queue: aio_pika.abc.AbstractQueue | None = None  # R30
 
@@ -86,36 +69,10 @@ class AmqpBroker:
         return broker
 
     async def _setup(self) -> None:
-        # results with confirms (contracts R7); a returned message counts as unconfirmed
-        self._confirm_channel = await self.connection.channel(publisher_confirms=True, on_return_raises=True)
-        self._results = await find_worker_topology(self._confirm_channel)
-        # events without confirms, on their own channel
+        """R2: `factory.events` looked up, never declared (contracts R3, R5a); a missing one raises. The events go
+        without confirms (contracts R7)."""
         self._event_channel = await self.connection.channel(publisher_confirms=False)
         self._events = await self._event_channel.get_exchange(c.EVENTS_EXCHANGE, ensure=True)
-
-    async def _publish_once(self, message: BaseModel, timeout_s: float) -> None:
-        assert self._results is not None
-        confirmation = await self._results.publish(
-            c.amqp_message(message, persistent=True), routing_key='', timeout=timeout_s
-        )
-        if not isinstance(confirmation, aiormq.spec.Basic.Ack):
-            raise PublishFailedError(f'the broker answered {confirmation!r}')
-
-    async def publish_result(self, message: BaseModel, *, timeout_s: float, retry: bool) -> None:
-        deadline = time.monotonic() + timeout_s
-        attempt = 0
-        while True:
-            attempt += 1
-            remaining = deadline - time.monotonic()
-            try:
-                await self._publish_once(message, max(1.0, min(remaining, 30.0)))
-                return
-            except Exception as e:
-                remaining = deadline - time.monotonic()
-                log.warning('publishing %s failed (attempt %d): %r', type(message).__name__, attempt, e)
-                if not retry or remaining <= RETRY_PAUSE_S:
-                    raise PublishFailedError(f'{type(message).__name__} not confirmed: {e!r}') from e
-                await asyncio.sleep(RETRY_PAUSE_S)
 
     async def publish_event(self, event: BaseModel, routing_key: str) -> None:
         assert self._events is not None
@@ -220,60 +177,3 @@ class EventSink:
         self._task = None
         if self.dropped:
             log.warning('%d events dropped: the broker was too slow', self.dropped)
-
-
-def job_ids(job: c.ClaudeJob) -> dict[str, Any]:
-    """The fields every result message of a job attempt carries, a new message_id each time."""
-    return {
-        'message_id': uuid4(),
-        'job_id': job.job_id,
-        'task_id': job.task_id,
-        'attempt': job.attempt,
-        'sent_at': now(),
-    }
-
-
-class Heartbeats:
-    """R8: a `heartbeat` every `interval_s` from start() until stop(), from a background task.
-
-    A heartbeat that fails is retried until the next one is due; a lost connection is re-established by the
-    broker meanwhile, and the heartbeats resume. The run goes on regardless.
-    """
-
-    def __init__(self, broker: Broker, make: Callable[[], BaseModel], interval_s: float) -> None:
-        self.broker = broker
-        self.make = make
-        self.interval_s = interval_s
-        self.sent = 0
-        self.failed = 0
-        self._task: asyncio.Task[None] | None = None
-
-    def start(self) -> None:
-        self._task = asyncio.create_task(self._loop())
-
-    async def _loop(self) -> None:
-        next_at = time.monotonic() + self.interval_s
-        while True:
-            await asyncio.sleep(max(0.0, next_at - time.monotonic()))
-            next_at += self.interval_s
-            try:
-                await self.broker.publish_result(
-                    self.make(), timeout_s=max(1.0, next_at - time.monotonic()), retry=True
-                )
-                self.sent += 1
-            except PublishFailedError as e:
-                self.failed += 1
-                log.warning('heartbeat not confirmed: %s', e)
-            # a heartbeat that took longer than the interval: the next one goes out right away
-            next_at = max(next_at, time.monotonic())
-
-    async def stop(self) -> None:
-        if self._task is not None:
-            self._task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await self._task
-            self._task = None
-
-
-def heartbeat_factory(job: c.ClaudeJob) -> Callable[[], c.JobHeartbeat]:
-    return lambda: c.JobHeartbeat(**job_ids(job))

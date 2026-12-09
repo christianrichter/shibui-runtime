@@ -20,8 +20,7 @@ can't express: how messages move, when they are acknowledged, how they may chang
 - **D1** A message carries IDs and what one step needs, never a task's accumulated state; Postgres is the only record
   (Christian, Nov 1 2026; DESIGN.md "Messages and state").
 - **D2** Replaced by D16 (M7, Dec 7 2026): a job reaches its worker as a file, and there is no job message to
-  acknowledge; until M8's cleanup (D20) the worker still runs a job only once the broker has confirmed `started`
-  (R11).
+  acknowledge.
 - **D3** The fields are defined in code; the JSON Schemas are generated from it and a test keeps them current
   (Christian, Nov 1 2026, with the spec approach).
 - **D4** The names on the broker carry a `factory.` prefix, which kept them apart from the old pipeline's while both
@@ -126,7 +125,7 @@ can't express: how messages move, when they are acknowledged, how they may chang
      hand before its deploy ([operator](operator.md) D15);
   4. the cleanup: the worker no longer publishes `started`, `heartbeat`, `finished` or `failed`, the orchestrator
      takes a job's start from the operator's start report and no longer consumes `factory.results`, and every
-     item marked "until M8's cleanup" goes, in these specs, DESIGN.md and OVERVIEW.md, and the cleanup's MR
+     item these specs, DESIGN.md and OVERVIEW.md mark as holding until the cleanup goes, and the cleanup's MR
      description gives the commands that check the merge condition below; the orchestrator creates each
      `FactoryJob` with its finalizer ([orchestrator](orchestrator.md) R20), and an end without an outcome makes a job
      lost at once ([orchestrator](orchestrator.md) R44); after its deploy
@@ -176,8 +175,6 @@ can't express: how messages move, when they are acknowledged, how they may chang
   | Name | Kind | Carries |
   |---|---|---|
   | `factory.commands` | durable classic queue | commands, API to orchestrator |
-  | `factory.results` | durable classic queue | `started`, `heartbeat`, `finished`, `failed`, workers to orchestrator, through `factory.results-in` (until M8's cleanup, D20) |
-  | `factory.results-in` | durable fanout exchange, bound to `factory.results` and nothing else | what a worker publishes its results to (D11; until M8's cleanup, D20) |
   | `factory.events` | durable topic exchange | events, workers and orchestrator to each API instance's own queue |
   | `factory.dlx`, `factory.dead-letters` | durable fanout exchange, durable classic queue | messages no consumer could take |
 
@@ -187,8 +184,8 @@ can't express: how messages move, when they are acknowledged, how they may chang
   to `factory.dlx`, with no TTL and no length limit.
 - **R3** The orchestrator and the API declare, at start, the queues and exchanges they use, and also `factory.dlx` and
   `factory.dead-letters` bound to it. Declaring is idempotent; different arguments fail loudly, and that failure is
-  wanted. A worker declares only its own status queue ([worker](worker.md) R30): it looks up `factory.results-in`
-  (until M8's cleanup, D20) and `factory.events`, and a missing one fails its start ([worker](worker.md) R2).
+  wanted. A worker declares only its own status queue ([worker](worker.md) R30): it looks up `factory.events`, and a
+  missing one fails its start ([worker](worker.md) R2).
 - **R4** Routing keys on `factory.events`: a worker publishes a job's events under `task.<task id>.job.<job id>.<kind>`;
   the orchestrator publishes a task's status events, `task_status` and `job_status`, under `task.<task id>.status`. A
   client that follows a task binds `task.<task id>.#`; from M3 a worker binds its own task's `task.<task id>.status`,
@@ -211,22 +208,19 @@ can't express: how messages move, when they are acknowledged, how they may chang
   can read it, and the permissions are what limit it. Those are
   `WORKER_*` in `contracts.py`:
   - configure: queues and exchanges named `factory.worker.*`, for its status queue ([worker](worker.md) D23);
-  - write: `factory.results-in` (until M8's cleanup, D20), `factory.events` and `factory.worker.*`, for results, events
-    and binding that queue;
+  - write: `factory.events` and `factory.worker.*`, for events and binding that queue;
   - read: `factory.events` and `factory.worker.*` (D16);
   - topic permissions on `factory.events`: publishing R4's job event keys, and binding R4's status keys, so that
     `task.<task id>.#` is the API's alone. The binding limit holds; the publishing limit only stops the direct way (D12),
     and R4a is what stops a forged status.
 
   What that leaves a job holding the login:
-  - it can send a result (until M8's cleanup, D20) or a job event for a task or job whose IDs it knows, which a
-    stream shows;
+  - it can send a job event for a task or job whose IDs it knows, which a stream shows;
   - it can follow the status of a task whose ID it knows, questions included;
   - it can replay such a status later, unchanged and still stamped, by dead-lettering it back onto `factory.events`, so
     followers can see an old state; a `cancelled` exists only for a task that is over, so this can't stop a job;
   - it can leave behind what nothing removes: queues and exchanges named `factory.worker.*`, durable ones too, which could
-    fill the broker's disk, and bindings between the factory's exchanges (`factory.events` into `factory.results-in`
-    fills `factory.dead-letters`);
+    fill the broker's disk;
   - it can read RabbitMQ's metrics on port 15692, which has no login: queue names and depths;
   - it can load the factory: the account has no limit on connections or messages, and each forged status the API drops
     writes a log line. The account limits what a job may do, not how much of it.
@@ -237,8 +231,8 @@ can't express: how messages move, when they are acknowledged, how they may chang
 ### Messages
 
 - **R6** A message is one JSON object in UTF-8. Its AMQP properties come from `amqp_properties()`: `content_type`
-  `application/json`; `type` from the message's discriminator (a result's or command's `type`, an event's `kind`);
-  `message_id` as the `message_id` of a result message, the `command_id` of a command, and none for an event.
+  `application/json`; `type` from the message's discriminator (a command's `type`, an event's `kind`); `message_id` as
+  the `command_id` of a command, and none for an event.
 - **R7** Messages on durable queues are persistent and published with publisher confirms. Events are transient and
   published without confirms.
 - **R8** A consumer validates every message against its model. A message that doesn't validate, has a `version` it
@@ -256,22 +250,14 @@ can't express: how messages move, when they are acknowledged, how they may chang
 
 ### A job's lifecycle
 
-- **R11** (until M8's cleanup, D20) A worker reads one job spec from its file ([worker](worker.md) R5), publishes
-  `started` and waits for the broker's confirm. Without the confirm it exits without running the job
-  ([worker](worker.md) R7), and the operator gives it a new pod ([operator](operator.md) R11).
-- **R12** (until M8's cleanup, D20) From the confirm of `started` until its final message is out, the worker publishes
-  `heartbeat` at the interval it reported in `started` (`heartbeat_s`, 60 seconds by default), and at the end exactly
-  one of `finished` and `failed`. A heartbeat can arrive after the attempt's final message: the worker sends them until
-  the final message is confirmed, and a confirm can be lost after the message arrived. It changes no state
-  ([orchestrator](orchestrator.md) R14) (Christian, Nov 2 2026).
-- **R13** (until M8's cleanup, D20) A job whose lease runs out before its `finished` or `failed` arrives is lost. The
-  orchestrator's spec (M2) sets the lease; it is at least three of the job's `heartbeat_s`.
-- **R14** A message or a report for an attempt that is no longer the job's current one (it arrived after the job was
-  declared lost and retried) is recorded and changes nothing.
-- **R15** (until M8's cleanup, D20) Two `started` for the same attempt mean that two workers started it: since M7, a
-  worker whose `started` arrived though its confirm was lost exited without running the job ([worker](worker.md) R7),
-  and the new pod the operator gave it (R11) ran it. The orchestrator records the second worker and, unless the task has
-  ended, puts it into waiting with the question for Christian ([orchestrator](orchestrator.md) R13).
+- **R11** Removed (M8's cleanup): no `started`; a job's start is the operator's start report (R20;
+  [orchestrator](orchestrator.md) R44).
+- **R12** Removed (M8's cleanup): no heartbeats and no final message; the alive file and the outcome (R20).
+- **R13** Removed (M8's cleanup): no lease; an end without an outcome makes a job that may have run lost (R21).
+- **R14** A report for an attempt that is no longer the job's current one (it arrived after the job was declared lost
+  and retried) is recorded and changes nothing.
+- **R15** Removed (M8's cleanup): no `started`, so nothing flags an attempt started twice; `jobs.second_worker` keeps
+  the earlier ones' ([store](store.md) R33).
 - **R20** (M8, D18) A worker reads one job spec from its file ([worker](worker.md) R5) and, once it has subscribed to
   its task's status events, writes its ready file; the operator reports the job's start once the worker's
   container is ready ([worker](worker.md) R38, [operator](operator.md) R17a). From its start the worker touches its
@@ -279,8 +265,8 @@ can't express: how messages move, when they are acknowledged, how they may chang
   termination message ([worker](worker.md) R36, R37).
 - **R21** (M8, D18) The operator reports each `FactoryJob`'s end, with the worker's `JobOutcome` when its termination
   message is one ([operator](operator.md) R17). An end with an outcome is the job's end; one without, other than
-  `Deleted` (which fails the job), of a job that may have run, makes the job lost from M8's cleanup, and until then
-  leaves it to its final message or its lease ([orchestrator](orchestrator.md) R44, D37).
+  `Deleted` (which fails the job), of a job that may have run, makes the job lost from M8's cleanup
+  ([orchestrator](orchestrator.md) R44, D42).
 
 ### Events
 
@@ -320,8 +306,7 @@ can't express: how messages move, when they are acknowledged, how they may chang
 
 - **A1** `tests/test_factory_contracts.py`, `tests/test_factory_api.py`, `tests/test_factory_worker_broker.py`,
   `tests/test_factory_orchestrator.py`: R1, R4a, R5a, R18, D3 and D13, offline.
-- **A2** `tests/test_factory_worker_job.py`, `tests/test_factory_worker_broker.py`,
-  `tests/test_factory_worker_start.py`: R11 and R12 on the worker's side, offline.
+- **A2** Removed (M8's cleanup): R11 and R12 went; A5 tests R20 on the worker's side.
 - **A3** `tests/test_factory_contracts.py`: R19 and D17, the schemas in [schemas/](schemas/) current, offline.
 - **A4** (M8) `tests/test_factory_contracts.py`: R19, D19, D21 and D22, the schemas current, offline.
 - **A5** (M8) `tests/test_factory_worker_job.py`, `tests/test_factory_worker_outcome.py`: R20 on the worker's side,

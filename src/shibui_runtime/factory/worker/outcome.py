@@ -10,8 +10,6 @@ from jsonschema import exceptions as schema_errors
 from jsonschema import validators
 
 from shibui_runtime.factory.contracts import FailureReason
-from shibui_runtime.factory.contracts import JobFailed
-from shibui_runtime.factory.contracts import JobFinished
 from shibui_runtime.factory.contracts import JobOutcome
 from shibui_runtime.factory.redact import Redactor
 
@@ -20,8 +18,6 @@ DETAIL_TEXT = 500
 
 OUTCOME_MAX_BYTES = 3072  # R36, contracts D19: the termination message's JSON in UTF-8
 CUT = ' […] '  # R36: where `detail` was cut
-# contracts D19: the final message's fields an outcome doesn't carry (the pod names the IDs; `result` is result.json's)
-NOT_IN_OUTCOME = {'type', 'message_id', 'sent_at', 'job_id', 'task_id', 'attempt', 'result'}
 
 FAILED_SUBTYPES: dict[str, FailureReason] = {
     'error_max_structured_output_retries': 'no_structured_output',
@@ -32,8 +28,9 @@ FAILED_SUBTYPES: dict[str, FailureReason] = {
 
 @dataclass(frozen=True)
 class Outcome:
+    """R19's outcome; the structured result stays in `result.json` (R20, D45)."""
+
     reason: FailureReason | None  # None: finished
-    result: dict[str, Any] | None  # the structured_output, when finished
     detail: str
 
     @property
@@ -87,14 +84,13 @@ def decide(
     def failed(reason: FailureReason, first: str | None = None) -> Outcome:
         detail = '; '.join(([first] if first else []) + context + failure_text)
         tail = redactor.text(stderr.strip())[-DETAIL_STDERR:]
-        return Outcome(reason, None, f'{detail}\nstderr: {tail}' if tail else detail)
+        return Outcome(reason, f'{detail}\nstderr: {tail}' if tail else detail)
 
     if session_mismatch:
         return failed('claude_error', session_mismatch)
     problems = schema_errors_of(structured, result_schema) if subtype == 'success' and structured is not None else None
     if problems == []:
-        assert isinstance(structured, dict)
-        return Outcome(None, structured, '; '.join(context))
+        return Outcome(None, '; '.join(context))
     if stopped_on_cancel:
         return failed('cancelled')
     if stopped_at_limit:
@@ -108,15 +104,6 @@ def decide(
     if subtype in FAILED_SUBTYPES:
         return failed(FAILED_SUBTYPES[str(subtype)])
     return failed('claude_error')
-
-
-def job_outcome(final: JobFinished | JobFailed, *, claude_version: str, result_sha256: str | None) -> JobOutcome:
-    """R36, contracts D19: the final message's fields but its own and `result`, with its state, the worker's Claude
-    Code version and, for a `finished`, the SHA-256 of `result.json` as uploaded."""
-    fields = final.model_dump(exclude=NOT_IN_OUTCOME) | {'state': final.type, 'claude_version': claude_version}
-    if isinstance(final, JobFinished):
-        fields['result_sha256'] = result_sha256
-    return JobOutcome.model_validate(fields)
 
 
 def outcome_json(outcome: JobOutcome) -> bytes:

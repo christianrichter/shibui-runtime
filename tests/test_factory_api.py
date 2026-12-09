@@ -112,7 +112,6 @@ class Management:
         self.down = False
         self.queues: dict[str, dict[str, int]] = {
             c.COMMANDS_QUEUE: {'messages_ready': 0, 'messages_unacknowledged': 1, 'consumers': 1},
-            c.RESULTS_QUEUE: {'messages_ready': 0, 'messages_unacknowledged': 0, 'consumers': 1},
         }
         self.requests: list[httpx.Request] = []
 
@@ -532,13 +531,13 @@ async def test_two_streams_of_one_task(api: Api, caplog: pytest.LogCaptureFixtur
 
 async def test_a_state_shows_the_timeline(api: Api) -> None:
     task_id = await api.task(state='running')
-    await api.job(task_id, state='running', lease_until=api.clock(), worker='w1')
+    await api.job(task_id, state='running', started_at=api.clock(), worker='w1')
     async with serve(api.app) as base, httpx.AsyncClient(base_url=base, timeout=5, headers=AUTH) as client:
         async with client.stream('GET', f'/tasks/{task_id}/events') as response:
             _event, data = await Events(response.aiter_lines()).next()
     state = json.loads(data)
-    assert state['jobs'][0]['state'] == 'running'
-    assert state['jobs'][0]['lease_until'] is not None
+    assert (state['jobs'][0]['state'], state['jobs'][0]['worker']) == ('running', 'w1')
+    assert not [key for key in state['jobs'][0] if 'lease' in key or 'heartbeat' in key]  # api R8 (store R33)
 
 
 async def test_no_replay_no_ids_and_last_event_id_ignored(api: Api) -> None:
@@ -726,7 +725,7 @@ async def test_queues(api: Api) -> None:
     response = await api.client.get('/queues')
     assert response.status_code == 200
     queues = {q['name']: q for q in response.json()['queues']}
-    assert list(queues) == ['jobs.default', c.COMMANDS_QUEUE, c.RESULTS_QUEUE, c.DEAD_LETTER_QUEUE]
+    assert list(queues) == ['jobs.default', c.COMMANDS_QUEUE, c.DEAD_LETTER_QUEUE]
     assert queues['jobs.default'] == {
         'name': 'jobs.default',
         'exists': True,
@@ -735,7 +734,7 @@ async def test_queues(api: Api) -> None:
         'consumers': 0,
     }
     asked = [r.url.raw_path.decode().removeprefix('/api/queues/%2F/') for r in api.stub.requests]
-    assert asked == [c.COMMANDS_QUEUE, c.RESULTS_QUEUE, c.DEAD_LETTER_QUEUE]  # never `jobs.default`
+    assert asked == [c.COMMANDS_QUEUE, c.DEAD_LETTER_QUEUE]  # never `jobs.default`
     assert queues[c.COMMANDS_QUEUE]['messages_unacknowledged'] == 1
     assert queues[c.DEAD_LETTER_QUEUE]['exists'] is False
     assert api.stub.requests[0].headers['authorization'].startswith('Basic ')
@@ -759,7 +758,7 @@ async def test_the_management_client_opens_a_connection_per_call() -> None:
     async with serve(app) as base:
         management = ManagementClient(base)
         try:
-            await management.queue(c.RESULTS_QUEUE)
+            await management.queue(c.DEAD_LETTER_QUEUE)
             await management.queue(c.COMMANDS_QUEUE)
         finally:
             await management.close()

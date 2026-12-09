@@ -1,5 +1,5 @@
 """Worker A3: each case of R19 gives its outcome and reason (the end-to-end cases are in test_factory_worker_job).
-A24: the `JobOutcome` built from the final message, and its cut (R36, contracts D19)."""
+A24: the `JobOutcome`'s cut (R36, contracts D19); the outcome a run writes is in test_factory_worker_job."""
 
 from uuid import uuid4
 
@@ -10,19 +10,18 @@ from shibui_runtime.factory.redact import Redactor
 from shibui_runtime.factory.worker.outcome import CUT
 from shibui_runtime.factory.worker.outcome import OUTCOME_MAX_BYTES
 from shibui_runtime.factory.worker.outcome import decide
-from shibui_runtime.factory.worker.outcome import job_outcome
 from shibui_runtime.factory.worker.outcome import outcome_json
 from shibui_runtime.factory.worker.outcome import schema_errors_of
 from tests.factory_fakes import LONG_TOKEN
 from tests.factory_fakes import NO_SECRETS
-from tests.factory_fakes import NOW
 from tests.factory_fakes import RESULT_SCHEMA
 from tests.factory_fakes import result_event
 
 SID = uuid4()
 
 
-def outcome(result: dict | None, *, stopped: bool = False, exit_code: int | None = 0, stderr: str = '') -> tuple:
+def outcome(result: dict | None, *, stopped: bool = False, exit_code: int | None = 0, stderr: str = '') -> str | None:
+    """R19's reason, None for a `finished`."""
     o = decide(
         result,
         result_schema=RESULT_SCHEMA,
@@ -31,19 +30,19 @@ def outcome(result: dict | None, *, stopped: bool = False, exit_code: int | None
         stderr=stderr,
         redactor=NO_SECRETS,
     )
-    return o.reason, o.result
+    return o.reason
 
 
 def test_success_with_a_valid_result_finishes() -> None:
-    assert outcome(result_event(SID)) == (None, {'code_word': 'heron'})
+    assert outcome(result_event(SID)) is None
 
 
 def test_success_after_the_stop_still_finishes() -> None:
-    assert outcome(result_event(SID), stopped=True, exit_code=130) == (None, {'code_word': 'heron'})
+    assert outcome(result_event(SID), stopped=True, exit_code=130) is None
 
 
 def test_non_zero_exit_after_a_success_finishes() -> None:
-    assert outcome(result_event(SID), exit_code=1) == (None, {'code_word': 'heron'})
+    assert outcome(result_event(SID), exit_code=1) is None
 
 
 @pytest.mark.parametrize(
@@ -62,7 +61,7 @@ def test_non_zero_exit_after_a_success_finishes() -> None:
     ],
 )
 def test_failure_reasons(result: dict | None, reason: str) -> None:
-    assert outcome(result) == (reason, None)
+    assert outcome(result) == reason
 
 
 @pytest.mark.parametrize(
@@ -76,7 +75,7 @@ def test_failure_reasons(result: dict | None, reason: str) -> None:
     ],
 )
 def test_stopped_at_the_limit_is_a_timeout(result: dict | None) -> None:
-    assert outcome(result, stopped=True, exit_code=-9) == ('timeout', None)
+    assert outcome(result, stopped=True, exit_code=-9) == 'timeout'
 
 
 def test_session_mismatch_fails_even_a_success() -> None:
@@ -179,50 +178,15 @@ def test_secrets_are_redacted_before_the_texts_are_cut() -> None:
     assert 'r' * 490 + '***' in o.detail
 
 
-# --- A24: the outcome (R36, contracts D19) ---
+# --- A24: the outcome's cut (R36, contracts D19) ---
 
 SHA256 = 'ab' * 32
 
 
-def ids() -> dict:
-    return {'message_id': uuid4(), 'job_id': uuid4(), 'task_id': uuid4(), 'attempt': 1, 'sent_at': NOW}
-
-
-def finished(**overrides: object) -> c.JobFinished:
-    fields = {
-        'result': {'code_word': 'heron'},
-        'session_id': SID,
-        'cost_usd': 0.02,
-        'own_cost_usd': 0.01,
-        'num_turns': 3,
-        'duration_s': 4.2,
-        'artifact_keys': ('artifacts/t/j/result.json',),
-        'warnings': ('a warning',),
-    }
-    return c.JobFinished(**ids(), **(fields | overrides))  # type: ignore[arg-type]
-
-
-def failed(**overrides: object) -> c.JobFailed:
-    fields = {'reason': 'max_turns', 'detail': 'subtype error_max_turns', 'session_id': SID, 'cost_usd': 0.02}
-    return c.JobFailed(**ids(), **(fields | overrides))  # type: ignore[arg-type]
-
-
-def written(outcome: c.JobOutcome) -> tuple[bytes, c.JobOutcome]:
-    """What the worker writes, and that it validates as an outcome."""
-    body = outcome_json(outcome)
-    return body, c.JobOutcome.model_validate_json(body)
-
-
-def test_the_outcome_of_a_finished() -> None:
-    """A24, R36, contracts D19: the fields but the message's own and `result`, its state, the Claude Code version and
-    the hash."""
-    message = finished()
-    outcome = job_outcome(message, claude_version='2.1.316', result_sha256=SHA256)
-    assert outcome.model_dump() == {
+def finished(**overrides: object) -> c.JobOutcome:
+    fields: dict = {
         'version': 1,
         'state': 'finished',
-        'reason': None,
-        'detail': None,
         'session_id': SID,
         'cost_usd': 0.02,
         'own_cost_usd': 0.01,
@@ -233,19 +197,31 @@ def test_the_outcome_of_a_finished() -> None:
         'claude_version': '2.1.316',
         'result_sha256': SHA256,
     }
+    return c.JobOutcome.model_validate(fields | overrides)
 
 
-def test_the_outcome_of_a_failed() -> None:
-    """A24, R36: a `failed` carries no hash, even when one is given."""
-    outcome = job_outcome(failed(), claude_version='2.1.316', result_sha256=SHA256)
-    assert (outcome.state, outcome.reason, outcome.detail) == ('failed', 'max_turns', 'subtype error_max_turns')
-    assert (outcome.session_id, outcome.claude_version, outcome.result_sha256) == (SID, '2.1.316', None)
-    assert (outcome.num_turns, outcome.duration_s, outcome.warnings) == (None, None, ())
+def failed(**overrides: object) -> c.JobOutcome:
+    fields: dict = {
+        'version': 1,
+        'state': 'failed',
+        'reason': 'max_turns',
+        'detail': 'subtype error_max_turns',
+        'session_id': SID,
+        'cost_usd': 0.02,
+        'claude_version': '2.1.316',
+    }
+    return c.JobOutcome.model_validate(fields | overrides)
+
+
+def written(outcome: c.JobOutcome) -> tuple[bytes, c.JobOutcome]:
+    """What the worker writes, and that it validates as an outcome."""
+    body = outcome_json(outcome)
+    return body, c.JobOutcome.model_validate_json(body)
 
 
 def test_an_outcome_that_fits_is_written_whole() -> None:
     """A24, R36."""
-    outcome = job_outcome(finished(), claude_version='2.1.316', result_sha256=SHA256)
+    outcome = finished()
     body, read = written(outcome)
     assert body == outcome.model_dump_json().encode()
     assert read == outcome
@@ -255,7 +231,7 @@ def test_a_long_detail_is_cut_in_its_middle() -> None:
     """A24, R36: the bytes written count multi-byte characters and JSON's escapes; the start and the end kept around
     the mark, as much of them as fits."""
     detail = 'start: ' + 'é…🦆"\\\n\x01' * 600 + ' :end'
-    outcome = job_outcome(failed(detail=detail), claude_version='2.1.316', result_sha256=None)
+    outcome = failed(detail=detail)
     body, read = written(outcome)
     assert OUTCOME_MAX_BYTES - 10 < len(body) <= OUTCOME_MAX_BYTES
     assert read.detail is not None
@@ -271,7 +247,7 @@ def test_a_long_detail_is_cut_in_its_middle() -> None:
 def test_warnings_go_from_the_last() -> None:
     """A24, R36: a `finished` has no `detail`, so its warnings go, from the last, until it fits."""
     warnings = tuple(f'warning {i}: ' + 'ü' * 200 for i in range(20))
-    outcome = job_outcome(finished(warnings=warnings), claude_version='2.1.316', result_sha256=SHA256)
+    outcome = finished(warnings=warnings)
     body, read = written(outcome)
     assert len(body) <= OUTCOME_MAX_BYTES
     assert 0 < len(read.warnings) < len(warnings)

@@ -17,7 +17,6 @@ import threading
 import weakref
 from datetime import UTC
 from datetime import datetime
-from datetime import timedelta
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
@@ -31,12 +30,10 @@ import asyncpg
 import httpx
 import pytest
 from aio_pika.robust_channel import RobustChannel
-from aio_pika.tools import CallbackCollection
 from asyncpg.exceptions._base import DataError as ClientDataError
 
 from shibui_runtime.factory import contracts as c
 from shibui_runtime.factory.orchestrator import main as orchestrator_main
-from shibui_runtime.factory.orchestrator.core import QUEUED_LEASE
 from shibui_runtime.factory.orchestrator.core import JobRefusedError
 from shibui_runtime.factory.orchestrator.core import Orchestrator
 from shibui_runtime.factory.orchestrator.core import default_db_failure
@@ -49,7 +46,6 @@ from shibui_runtime.factory.orchestrator.main import Config
 from shibui_runtime.factory.orchestrator.main import consume
 from shibui_runtime.factory.orchestrator.main import credentials
 from shibui_runtime.factory.orchestrator.main import run
-from shibui_runtime.factory.orchestrator.main import watch_connection
 from shibui_runtime.factory.orchestrator.questions import invalid_spec_question
 from shibui_runtime.factory.orchestrator.questions import user_words
 from shibui_runtime.factory.orchestrator.sync import create_sync_app
@@ -74,11 +70,11 @@ from tests.factory_fakes import job_spec
 from tests.factory_fakes import make_job
 from tests.factory_http import serve
 from tests.factory_samples import sample
-from tests.factory_world import HB
-from tests.factory_world import LEASE
 from tests.factory_world import PLAYBOOKS
 from tests.factory_world import ROUTER
 from tests.factory_world import World
+from tests.factory_world import ended
+from tests.factory_world import report
 
 # --- helpers ---
 
@@ -133,12 +129,12 @@ async def count_finished(world: World, **task: Any) -> tuple[UUID, JobRow]:
 
 
 async def lose(world: World, job: JobRow) -> None:
-    await world.result(world.started(job))
-    world.clock.advance(LEASE.total_seconds() + 1)
-    await world.orch.tick()
+    """The job's start report, then its end without an outcome: lost at once (R44)."""
+    await world.started(job)
+    await world.lost(job)
 
 
-# --- the commands and replies (R6 to R10a, R12, R41; A1, A5, A11, A14) ---
+# --- the commands and replies (R6 to R10a, R41, R44's repeat of a cancel; A1, A5, A11, A14) ---
 
 
 async def test_task_created_starts_the_templates_job(world: World) -> None:
@@ -391,8 +387,8 @@ async def test_a_resume_names_the_latest_job_that_reported_a_session(world: Worl
     await world.run_job(job)
     await world.reply(task_id)
     second = (await world.jobs(task_id))[-1]
-    await world.result(world.started(second))
-    await world.result(world.failed(second, reason='no_structured_output'))  # with its session
+    await world.started(second)
+    await world.failed(second, reason='no_structured_output')  # with its session
     await world.reply(task_id)
     third_row = (await world.jobs(task_id))[-1]
     third = c.ClaudeJob.model_validate(third_row.spec)
@@ -405,8 +401,8 @@ async def test_a_resume_names_the_latest_job_that_reported_a_session(world: Worl
 
 async def test_without_a_reported_session_the_reply_starts_a_new_one(world: World) -> None:
     task_id, job = await world.submit()
-    await world.result(world.started(job))
-    await world.result(world.failed(job, reason='setup', session=False))
+    await world.started(job)
+    await world.failed(job, reason='setup', session=False)
     await world.reply(task_id, 'Use master.')
     spec = c.ClaudeJob.model_validate((await world.jobs(task_id))[-1].spec)
     assert spec.session.mode == 'new'
@@ -416,7 +412,7 @@ async def test_without_a_reported_session_the_reply_starts_a_new_one(world: Worl
 
 async def test_a_cancel_ends_the_task_and_leaves_its_job(world: World) -> None:
     task_id, job = await world.submit()
-    await world.result(world.started(job))
+    await world.started(job)
     world.publisher.events.clear()
     cancel = c.Cancel(**world.cmd(task_id), reason='not needed')
     await world.command(cancel)
@@ -425,7 +421,7 @@ async def test_a_cancel_ends_the_task_and_leaves_its_job(world: World) -> None:
     assert (await world.job(job.id)).state == 'running'
     assert world.status_events(task_id) == [('task_status', 3, 'cancelled')]
     # R10, R15: the job runs to its end, its result is recorded, nothing follows
-    await world.result(world.finished(job))
+    await world.finished(job)
     assert (await world.job(job.id)).state == 'finished'
     assert (await world.task(task_id)).state == 'cancelled'
     # R6a: a refused cancel is only in `received`
@@ -459,7 +455,7 @@ async def test_a_cancel_for_each_task_state(world: World, state: str, job_state:
     at = world.clock()
     job_fields: dict[str, Any] = {'state': job_state}
     if job_state != 'queued':
-        job_fields |= {'started_at': at, 'worker': 'w1', 'heartbeat_s': HB, 'lease_until': at + LEASE}
+        job_fields |= {'started_at': at, 'worker': 'w1'}
     if job_state == 'finished':
         job_fields |= {'ended_at': world.clock(), 'result': {'answer': 'heron'}, 'reported_session_id': job.session_id}
     elif job_state == 'failed':
@@ -502,32 +498,32 @@ async def test_a_cancel_for_each_task_state(world: World, state: str, job_state:
 
 
 async def test_a_failure_with_the_reason_cancelled_is_taken_like_any_other(world: World) -> None:
-    """contracts D7 and R9: the orchestrator takes `cancelled` before any worker sends it (one image runs both)."""
+    """contracts D7 and R9: the orchestrator takes `cancelled` before any worker sends it (one image runs both); R16,
+    R44: an outcome like any other."""
     task_id, job = await world.submit()
-    await world.result(world.started(job))
+    await world.started(job)
     await world.command(c.Cancel(**world.cmd(task_id)))
-    message = world.failed(job, reason='cancelled', cost_usd=0.02)
-    log = await world.result(message)
-    assert log[-2:] == ['ack', 'commit']  # R30, R38: the decisions due read after the ack
-    assert await world.effect(message) == 'applied'
+    await world.failed(job, reason='cancelled', cost_usd=0.02)
     row = await world.job(job.id)
     assert (row.state, row.failure_reason, row.cost_usd) == ('failed', 'cancelled', 0.02)
     task = await world.task(task_id)
     assert (task.state, task.cost_usd) == ('cancelled', 0.02)
 
 
-async def test_a_started_of_a_cancelled_tasks_job_repeats_the_cancel(world: World) -> None:
+async def test_a_start_report_repeats_a_cancelled_tasks_cancel(world: World) -> None:
+    """A11, A20: R44's start report, D17: a cancelled task's `TaskStatus` (`cancelled`) once more, with the next `seq`
+    and nothing else changed, so the job's worker, subscribed before its ready file, stops the job."""
     task_id, job = await world.submit('question')
     await world.command(c.Cancel(**world.cmd(task_id)))
     world.publisher.events.clear()
-    await world.result(world.started(job))
+    await world.started(job)
     events = [(e.kind, e.seq, e.state) for e, _ in world.publisher.events]  # type: ignore[attr-defined]
     seq = events[0][1]
     assert events == [('job_status', seq, 'running'), ('task_status', seq + 1, 'cancelled')]
     task = await world.task(task_id)
     assert (task.state, task.status_seq) == ('cancelled', seq + 2)
     calls = len(world.router.calls())
-    await world.result(world.failed(job, reason='cancelled'))
+    await world.failed(job, reason='cancelled')
     assert (await world.task(task_id)).state == 'cancelled'
     assert len(world.router.calls()) == calls  # nothing follows
 
@@ -543,11 +539,11 @@ async def test_a_command_for_a_task_without_a_row(world: World) -> None:
 async def test_a_reply_to_an_ended_task_starts_a_stint(world: World, end: str) -> None:
     """A14 (R8, R18, R31, R41, D32): a reply to a `done` or `failed` task at `question`'s limits."""
     task_id, job = await world.submit('question')
-    await world.result(world.started(job))
+    await world.started(job)
     if end == 'done':
-        await world.result(world.finished(job, cost=None, result={'answer': 'a'}))  # the stub's rule: complete
+        await world.finished(job, cost=None, result={'answer': 'a'})  # the stub's rule: complete
     else:
-        await world.result(world.failed(job))  # the stub's rule: fail
+        await world.failed(job)  # the stub's rule: fail
     assert (await world.task(task_id)).state == end
     async with world.store.transaction() as tx:  # the playbook's limits, all reached
         for _ in range(19):
@@ -725,8 +721,8 @@ async def test_a_failed_newest_count_counts_for_nothing(world: World) -> None:
     task_id, _count = await counted(world)
     recount = await recounted(world, task_id)
     world.router.decide(begin('confirm'), ask('The count failed. Again?'))
-    await world.result(world.started(recount))
-    await world.result(world.failed(recount))
+    await world.started(recount)
+    await world.failed(recount)
     rows = await decisions(world, task_id)
     assert rows[-2].verdict.endswith('which is failed')
 
@@ -896,29 +892,13 @@ async def test_a_reply_that_only_asks_is_answered_through_an_ask_job_and_keeps_t
     await approve_after_the_answer(world, task_id, plan)
 
 
-# --- results and costs (R11 to R18; A2) ---
-
-
-async def test_started_runs_the_job_with_a_lease(world: World) -> None:
-    task_id, job = await world.submit()
-    world.publisher.events.clear()
-    started = world.started(job)
-    await world.result(started)
-    row = await world.job(job.id)
-    assert (row.state, row.worker, row.claude_version, row.heartbeat_s) == ('running', 'w1', '2.1.316', HB)
-    assert row.lease_until == row.started_at + LEASE  # type: ignore[operator]
-    assert world.status_events(task_id) == [('job_status', 2, 'running')]
-    await world.result(world.heartbeat(job))
-    renewed = await world.job(job.id)
-    assert renewed.lease_until is not None
-    assert renewed.lease_until > row.lease_until  # type: ignore[operator]
-    assert renewed.last_heartbeat_at is not None
+# --- ends and costs (R15, R16, R18, R44; A2) ---
 
 
 async def test_finished_and_failed_end_the_job_and_the_task(world: World) -> None:
     task_id, job = await world.submit()
-    await world.result(world.started(job))
-    await world.result(world.finished(job, cost=0.25))
+    await world.started(job)
+    await world.finished(job, cost=0.25)
     row = await world.job(job.id)
     assert (row.state, row.result, row.reported_session_id, row.cost_usd) == (
         'finished',
@@ -938,8 +918,8 @@ async def test_finished_and_failed_end_the_job_and_the_task(world: World) -> Non
     assert [e[2] for e in world.status_events(task_id)][-2:] == ['finished', 'done']
 
     other, job2 = await world.submit()
-    await world.result(world.started(job2))
-    await world.result(world.failed(job2, reason='setup', session=False, cost_usd=None))
+    await world.started(job2)
+    await world.failed(job2, reason='setup', session=False, cost_usd=None)
     row2 = await world.job(job2.id)
     assert (row2.state, row2.failure_reason, row2.failure_detail, row2.reported_session_id) == (
         'failed',
@@ -951,172 +931,58 @@ async def test_finished_and_failed_end_the_job_and_the_task(world: World) -> Non
     assert (await world.task(other)).state == 'failed'
 
 
-async def test_messages_that_change_nothing(world: World) -> None:
-    task_id, job = await world.submit()
-    await world.result(world.started(job))
-    stale = world.heartbeat(job).model_copy(update={'attempt': 2})
-    await world.result(stale)
-    assert await world.effect(stale) == 'stale_attempt'  # R11
-    await world.result(world.finished(job))
-    late = world.heartbeat(job)
-    await world.result(late)
-    assert await world.effect(late) == 'after_end'  # R14
-    unknown = c.JobHeartbeat(message_id=uuid4(), job_id=uuid4(), task_id=task_id, attempt=1, sent_at=world.clock())
-    await world.result(unknown)
-    assert await world.effect(unknown) == 'unknown'  # R6
-    again = world.finished(job)
-    await world.result(again)
-    assert await world.effect(again) == 'after_end'  # R17: no second run
-
-
-@pytest.mark.parametrize('end', ['finished', 'failed'])
-async def test_a_final_message_of_a_queued_job_and_a_started_after_it(world: World, end: str) -> None:
-    """A2, R15, R16: a `finished` or `failed` of a job that is still `queued` ends it, its start never recorded; a
-    first `started` after that came late (R12): `after_end`, no `JobStatus`, and the job as it was."""
-    task_id, job = await world.submit()
-    final = world.finished(job) if end == 'finished' else world.failed(job)
-    await world.result(final)
-    assert await world.effect(final) == 'applied'
-    before = await world.job(job.id)
-    assert (before.state, before.started_at, before.worker, before.ended_at is not None) == (end, None, None, True)
-    if end == 'finished':
-        assert before.result == {'answer': 'heron'}
-    else:
-        assert (before.failure_reason, before.failure_detail) == ('claude_error', 'it broke')
-    world.publisher.events.clear()
-    published = len(world.cluster.jobs)
-    world.clock.advance(1)
-    started = world.started(job)
-    await world.result(started)
-    assert await world.effect(started) == 'after_end'
-    assert world.status_events(task_id) == []
-    assert len(world.cluster.jobs) == published
-    assert await world.job(job.id) == before
-
-
 async def test_a_repeat_by_id_changes_nothing(world: World) -> None:
-    """R4, contracts R10: a message takes effect once; a repeat of its ID changes nothing and is acknowledged."""
+    """R4, contracts R10: a command takes effect once; a repeat of its ID changes nothing and is acknowledged."""
     task_id, job = await world.submit()
-    started = world.started(job)
-    await world.result(started)
-    before = await world.job(job.id)
-    log = await world.result(started)
-    assert log == ['commit', 'ack', 'commit']  # R4; R30, R38: the decisions due read after the ack
-    assert await world.job(job.id) == before
     repeat = c.TaskCreated(**world.cmd(task_id))
     await world.command(repeat)
-    await world.command(repeat)
+    assert await world.effect(repeat) == 'refused'  # R7: the task has a job
+    before = await world.job(job.id)
+    log = await world.command(repeat)
+    assert log == ['commit', 'ack', 'commit']  # R4; R30, R38: the decisions due read after the ack
+    assert await world.job(job.id) == before
     assert await world.effect(repeat) == 'refused'
 
 
 async def test_a_late_result_of_a_lost_job(world: World) -> None:
     task_id, job = await world.submit()
-    await world.result(world.started(job))
-    world.clock.advance(LEASE.total_seconds() + 1)
-    await world.orch.tick()  # `job` doesn't retry (playbooks R12): the router has the loss, and fails the task
+    await world.started(job)
+    await world.lost(job)  # `job` doesn't retry (playbooks R12): the router has the loss, and fails the task
     assert (await world.job(job.id)).state == 'lost'
     assert (await world.task(task_id)).state == 'failed'
     # the newest job: its late `finished` is taken; a failed task is only recorded (R15)
-    await world.result(world.finished(job))
+    await world.finished(job)
     assert (await world.job(job.id)).state == 'finished'
     assert (await world.task(task_id)).state == 'failed'
 
 
 async def test_a_late_result_of_a_lost_job_after_the_router_asked(world: World) -> None:
-    """R15: a lost job's late result, after the router asked about the loss, is the trigger of a decision (D5)."""
+    """R15, R44: a lost job's late outcome, after the router asked about the loss, is the trigger of a decision."""
     task_id, job = await world.submit()
-    await world.result(world.started(job))
+    await world.started(job)
     world.router.decide({'action': 'ask_user', 'reason': 'the job was lost', 'question': 'Lost. Again?'})
-    world.clock.advance(LEASE.total_seconds() + 1)
-    await world.orch.tick()
+    await world.lost(job)
     assert (await world.task(task_id)).state == 'waiting'
-    await world.result(world.finished(job))  # the stub's rule: finished, so complete
+    await world.finished(job)  # the stub's rule: finished, so complete
     assert (await world.task(task_id)).state == 'done'
     assert [i['trigger']['kind'] for i in world.router.inputs()] == ['lost', 'finished']
 
 
 async def test_a_late_result_of_a_lost_job_that_is_not_the_newest(world: World) -> None:
     task_id, job = await world.submit()
-    await world.result(world.started(job, worker='w1'))
-    world.clock.advance(LEASE.total_seconds() + 1)
-    await world.orch.tick()
+    await world.started(job, pod='w1')
+    await world.lost(job)
     _, _log = await world.reply(task_id)  # no session reported: a new one (D10)
     second = (await world.jobs(task_id))[-1]
     assert c.ClaudeJob.model_validate(second.spec).session.mode == 'new'
     before = (await world.task(task_id)).updated_at
     world.clock.advance(5)
-    await world.result(world.failed(job, reason='claude_error', cost_usd=0.2))
+    await world.failed(job, reason='claude_error', cost_usd=0.2)
     assert (await world.job(job.id)).state == 'failed'
     task = await world.task(task_id)
-    assert task.state == 'running'  # D5: a reply started another job meanwhile
+    assert task.state == 'running'  # R15: a reply started another job meanwhile
     assert task.cost_usd == pytest.approx(0.2 + 2 * ROUTER)  # R18: the job's, and the router's two calls
     assert task.updated_at > before  # a cost alone is a change (store R6)
-
-
-R13_QUESTION = (
-    'Job {job} attempt 1 was started twice, by w1 and w2, and both runs write its session. `kubectl --context microk8s '
-    "-n factory get pod <worker>` shows whether a run still goes (a worker's name is its pod's name, k8s D11); once "
-    'both have ended, reply, or cancel the task.'
-)
-
-
-async def test_a_job_started_twice_waits_with_r13s_question(world: World) -> None:
-    """R13, R15, R17 (contracts R15): a second `started` records the second worker, and the running task waits with
-    R13's question; the first run's end leaves it waiting, the second run's final message is `after_end` with its cost
-    unrecorded, and a reply resumes the task."""
-    task_id, job = await world.submit()
-    await world.result(world.started(job, worker='w1'))
-    await world.result(world.started(job, worker='w2'))
-    task = await world.task(task_id)
-    assert (task.state, task.question) == ('waiting', R13_QUESTION.format(job=str(job.id)[:8]))
-    assert (await world.messages(task_id))[-1].kind == 'question'
-    assert (await world.job(job.id)).second_worker == 'w2'
-    await world.result(world.finished(job, cost=0.1))
-    task = await world.task(task_id)
-    assert (task.state, task.question, task.decision_due_at) == (
-        'waiting',
-        R13_QUESTION.format(job=str(job.id)[:8]),
-        None,
-    )
-    final = world.failed(job, cost_usd=0.2)
-    await world.result(final)
-    assert await world.effect(final) == 'after_end'
-    assert (await world.task(task_id)).cost_usd == pytest.approx(0.1)
-    assert (await world.job(job.id)).cost_usd == pytest.approx(0.1)
-    await world.reply(task_id)
-    assert (await world.jobs(task_id))[-1].resumes_job_id == job.id
-
-
-async def test_a_second_started_leaves_an_ended_task_as_it_is(world: World) -> None:
-    """R13 (D32): a second `started` of a job of a task that is done records the second worker and leaves the task as
-    it is, so a later reply still starts a stint."""
-    task_id, job = await world.submit()
-    await world.run_job(job)
-    assert (await world.task(task_id)).state == 'done'
-    world.publisher.events.clear()
-    second = world.started(job, worker='w2')
-    await world.result(second)
-    assert await world.effect(second) == 'applied'
-    assert (await world.job(job.id)).second_worker == 'w2'
-    task = await world.task(task_id)
-    assert (task.state, task.question) == ('done', None)
-    assert world.status_events(task_id) == []
-    await world.reply(task_id)
-    assert (await world.task(task_id)).stint_started_at is not None
-
-
-async def test_a_second_started_clears_a_decision_due(world: World) -> None:
-    task_id, job = await world.submit('question')
-    await world.result(world.started(job, worker='w1'))
-    async with world.store.transaction() as tx:
-        await tx.update_task(
-            task_id,
-            decision_due_at=world.clock(),
-            decision_trigger={'kind': 'lost', 'job_id': str(job.id), 'attempt': 1},
-        )
-    await world.result(world.started(job, worker='w2'))
-    task = await world.task(task_id)
-    assert (task.state, task.decision_due_at) == ('waiting', None)
 
 
 async def resumed(world: World, task_id: UUID, text: str = 'And now?') -> JobRow:
@@ -1139,26 +1005,27 @@ async def own_costs(world: World, task_id: UUID) -> list[tuple[float | None, flo
 
 
 async def test_a_jobs_cost_is_the_own_cost_its_stream_gave(world: World) -> None:
-    """R18, D30 (A2): a final message's `own_cost_usd` is the job's cost and is added to the task's; its `cost_usd`,
+    """R18, D30 (A2): an outcome's `own_cost_usd` is the job's cost and is added to the task's; its `cost_usd`,
     for a resume the session's running total, is the job's `session_cost_usd`; a `finished` and a `failed` alike."""
     task_id, job = await world.submit()
-    await world.result(world.started(job))
-    await world.result(world.finished(job, cost=1.0))
+    await world.started(job)
+    await world.finished(job, cost=1.0)
     resume = await resumed(world, task_id)
-    await world.result(world.started(resume))
-    await world.result(world.finished(resume, cost=1.6, own_cost_usd=0.6))
+    await world.started(resume)
+    await world.finished(resume, cost=1.6, own_cost_usd=0.6)
     again = await resumed(world, task_id, 'Again.')
-    await world.result(world.started(again))
-    await world.result(world.failed(again, cost_usd=2.5, own_cost_usd=0.9))
+    await world.started(again)
+    await world.failed(again, cost_usd=2.5, own_cost_usd=0.9)
     assert await own_costs(world, task_id) == [(1.0, 1.0), (1.6, 0.6), (2.5, 0.9)]
 
 
-async def test_a_final_message_without_an_own_cost_records_no_cost(world: World) -> None:
-    """R18 (contracts D14): an older worker's final message, without `own_cost_usd`: the job's total is recorded as
-    `session_cost_usd`, its cost stays unset and the task's cost doesn't change, with no fallback."""
+async def test_an_outcome_without_an_own_cost_records_no_cost(world: World) -> None:
+    """R18 (contracts D14): an outcome without `own_cost_usd`: the job's total is recorded as `session_cost_usd`, its
+    cost stays unset and the task's cost doesn't change, with no fallback."""
     task_id, job = await world.submit()
-    await world.result(world.started(job))
-    await world.result(world.finished(job, cost=1.0).model_copy(update={'own_cost_usd': None}))
+    await world.started(job)
+    outcome = world.outcome(job, cost_usd=1.0, own_cost_usd=None, result_sha256=world.result_file(job))
+    await world.observe(job, ended(outcome))
     assert await own_costs(world, task_id) == [(1.0, None)]
 
 
@@ -1167,8 +1034,8 @@ async def test_a_session_found_missing_is_passed_over(world: World) -> None:
     await world.run_job(job)
     await world.reply(task_id)
     resume = (await world.jobs(task_id))[-1]
-    await world.result(world.started(resume))
-    await world.result(world.failed(resume, reason='session_restore', session=False))
+    await world.started(resume)
+    await world.failed(resume, reason='session_restore', session=False)
     # the only reported session is missing: the next reply starts a new session (D10)
     await world.reply(task_id, 'Try again.')
     latest = c.ClaudeJob.model_validate((await world.jobs(task_id))[-1].spec)
@@ -1203,8 +1070,7 @@ async def test_a_late_result_of_an_older_job_leaves_the_spec(world: World) -> No
     world.router.decide(ask('Do you approve the spec?', newer.id))
     await world.run_job(newer, {**sample('shape'), 'spec': 'the newer spec'})
     calls = len(world.router.calls())
-    late = world.finished(await world.job(lost.id), result={**sample('shape'), 'spec': 'the older spec'})
-    await world.result(late)
+    await world.finished(await world.job(lost.id), result={**sample('shape'), 'spec': 'the older spec'})
     assert (await world.job(lost.id)).result == {**sample('shape'), 'spec': 'the older spec'}
     task = await world.task(task_id)
     assert (task.spec, task.state) == ('the newer spec', 'waiting')
@@ -1225,8 +1091,7 @@ async def test_a_late_result_sets_the_spec_when_no_newer_job_gave_one(world: Wor
     world.router.decide(ask('Research done. Shape again?'))
     await world.run_job(research)  # a newer job that finished, of a template without a `spec_field`
     calls = len(world.router.calls())
-    late = world.finished(await world.job(lost.id), result={**sample('shape'), 'spec': 'the late spec'})
-    await world.result(late)
+    await world.finished(await world.job(lost.id), result={**sample('shape'), 'spec': 'the late spec'})
     task = await world.task(task_id)
     assert (task.spec, task.state) == ('the late spec', 'waiting')
     assert len(world.router.calls()) == calls
@@ -1250,12 +1115,11 @@ async def test_a_newer_shape_that_gave_no_spec_yet_leaves_the_late_one(world: Wo
     world.router.decide(begin('shape'))
     await world.reply(task_id, 'Again.')
     newer = (await world.jobs(task_id))[-1]
-    await world.result(world.started(newer))
-    late = world.finished(await world.job(lost.id), result={**sample('shape'), 'spec': 'the late spec'})
-    await world.result(late)
+    await world.started(newer)
+    await world.finished(await world.job(lost.id), result={**sample('shape'), 'spec': 'the late spec'})
     assert (await world.task(task_id)).spec == 'the late spec'
     world.router.decide(ask('Do you approve the spec?', newer.id))
-    await world.result(world.finished(newer, result={**sample('shape'), 'spec': 'the newer spec'}))
+    await world.finished(newer, result={**sample('shape'), 'spec': 'the newer spec'})
     assert (await world.task(task_id)).spec == 'the newer spec'
 
 
@@ -1290,33 +1154,32 @@ async def test_a_question_with_a_nul_gives_a_status_event_with_u_fffd(world: Wor
     assert (await world.messages(task_id))[-1].text == 'Which count?�'
 
 
-# --- lost jobs and retries (R19, R29; A3, A10) ---
+# --- lost jobs and retries (R29, R44; A10, A17) ---
 
 
-async def test_heartbeats_in_time_keep_the_job_running(world: World) -> None:
-    task_id, job = await world.submit()
-    await world.result(world.started(job))
-    for _ in range(4):
-        world.clock.advance(HB)
-        await world.result(world.heartbeat(job))
-        await world.orch.tick()
-    assert (await world.job(job.id)).state == 'running'
-    world.clock.advance(LEASE.total_seconds() + 1)
-    world.publisher.events.clear()
-    await world.orch.tick()
-    assert (await world.job(job.id)).state == 'lost'
-    assert (await world.task(task_id)).state == 'failed'
-    assert [(e[0], e[2]) for e in world.status_events(task_id)] == [('job_status', 'lost'), ('task_status', 'failed')]
-
-
-async def test_a_lost_job_of_a_waiting_or_cancelled_task(world: World) -> None:
-    task_id, job = await world.submit()
-    await world.result(world.started(job))
-    await world.command(c.Cancel(**world.cmd(task_id)))
-    world.clock.advance(LEASE.total_seconds() + 1)
-    await world.orch.tick()
-    assert (await world.job(job.id)).state == 'lost'
-    assert (await world.task(task_id)).state == 'cancelled'
+@pytest.mark.parametrize('state', ['cancelled', 'waiting'])
+async def test_a_lost_job_of_a_cancelled_or_waiting_task_is_neither_retried_nor_decided(
+    world: World, state: str
+) -> None:
+    """A17, R44, R29, R30: a lost job of a `retry: fresh` template (question's `answer`) whose task is `cancelled` or
+    `waiting` is neither retried nor the trigger of a decision; the task stays as it was."""
+    task_id, job = await world.submit('question')
+    await world.started(job)
+    if state == 'cancelled':
+        await world.command(c.Cancel(**world.cmd(task_id)))
+    else:
+        async with world.store.transaction() as tx:
+            await tx.update_task(task_id, state='waiting', question='Which one?')
+    before = await world.task(task_id)
+    created = list(world.cluster.creates)
+    calls = len(world.router.calls())
+    await world.lost(job, 'OOMKilled', exit_code=137)
+    row = await world.job(job.id)
+    assert (row.state, row.attempt, row.failure_detail) == ('lost', 1, 'OOMKilled, exit 137: ')
+    task = await world.task(task_id)
+    assert (task.state, task.question, task.decision_due_at) == (before.state, before.question, None)
+    assert world.cluster.creates == created
+    assert len(world.router.calls()) == calls
 
 
 async def test_a_fresh_retry(world: World) -> None:
@@ -1330,7 +1193,7 @@ async def test_a_fresh_retry(world: World) -> None:
     assert spec.session.mode == 'new'
     assert spec.session.session_id != count.session_id
     assert row.session_id == spec.session.session_id
-    assert (row.started_at, row.ended_at, row.lease_until, row.worker) == (None,) * 4
+    assert (row.started_at, row.ended_at, row.worker, row.failure_detail) == (None,) * 4
     assert row.published_at is not None  # published after the commit (R20)
     assert world.cluster.jobs[-1] == spec
     assert spec.created_at == world.cluster.jobs[-1].created_at
@@ -1338,10 +1201,10 @@ async def test_a_fresh_retry(world: World) -> None:
     assert states == [('running', 1), ('lost', 1), ('queued', 2)]
     assert (await world.task(task_id)).state == 'running'
     assert len(world.router.calls()) == calls  # code, not the router (D12)
-    # attempt 1's late message is stale; attempt 2 runs on
-    late = world.finished(count, attempt=1, result=COUNT)
-    await world.result(late)
-    assert await world.effect(late) == 'stale_attempt'
+    # attempt 1's late report changes nothing (R44); attempt 2 runs on
+    before = await world.job(count.id)
+    await world.finished(count, attempt=1, result=COUNT)
+    assert await world.job(count.id) == before
     world.router.decide(ask('Approve?', count.id))
     await world.run_job(await world.job(count.id), COUNT)
     assert (await world.task(task_id)).state == 'waiting'
@@ -1374,12 +1237,14 @@ async def test_a_resume_retry_and_attempt_2_lost_goes_to_the_router(world: World
     ],
     ids=['fresh', 'resume'],
 )
-async def test_a_retry_resets_what_attempt_1_left(world: World, playbook: str, text: str, mode: str) -> None:
-    """A10, R29 (R20, R22): attempt 1 left every field R29 names set, a second worker among them (seeded: through
-    messages, a job started twice puts its task into waiting, R13, and R19 retries no waiting task's job). The sweep's
-    retry gives attempt 2, `queued`, with the new spec and session; its publication is attempt 2's own (R20), and the
-    start, end, lease, heartbeat, worker and second worker are gone; `JobStatus` (`queued`, attempt 2), the
-    spec published, the task as it was, the router not called."""
+async def test_a_retry_resets_what_attempt_1_left(
+    world: World, caplog: pytest.LogCaptureFixture, playbook: str, text: str, mode: str
+) -> None:
+    """A10, R29 (R20, R22, R44): attempt 1 left every field R29 names set, a second worker among them (seeded: one
+    started twice before M8's cleanup, store R33), and R44's loss its failure detail. The retry gives attempt 2,
+    `queued`, with the new spec and session; its publication is attempt 2's own (R20), and the start, end, worker,
+    second worker and failure detail are gone; R44's WARNING line keeps attempt 1's detail; `JobStatus` (`queued`,
+    attempt 2), the spec published, the task as it was, the router not called."""
     task_id, job = await world.submit(playbook, text)
     at = world.clock()
     async with world.store.transaction() as tx:
@@ -1388,18 +1253,17 @@ async def test_a_retry_resets_what_attempt_1_left(world: World, playbook: str, t
             state='running',
             published_at=at,
             started_at=at,
-            lease_until=at,
-            last_heartbeat_at=at,
             worker='w1',
-            heartbeat_s=60,
             claude_version='2.1.316',
             second_worker='w2',
         )
-    world.clock.advance(1)  # the lease has passed
+    world.clock.advance(1)
     before = await world.task(task_id)
     calls = len(world.router.calls())
     world.publisher.events.clear()
-    await world.orch.tick()
+    with caplog.at_level(logging.WARNING, logger=CORE_LOG):
+        await world.lost(job, 'Hung', exit_code=137)
+    assert f'the report of {fj(job)} (Hung): the job is lost: Hung, exit 137: ' in caplog.messages
     row = await world.job(job.id)
     spec = c.ClaudeJob.model_validate(row.spec)
     old = c.ClaudeJob.model_validate(job.spec)
@@ -1415,16 +1279,8 @@ async def test_a_retry_resets_what_attempt_1_left(world: World, playbook: str, t
         assert (spec.session.mode, spec.session.source_session_id) == ('resume', job.session_id)
         assert row.session_id == job.session_id
     assert row.published_at is not None
-    assert row.published_at > at  # published again, after the sweep's commit (R20)
-    reset = (
-        row.started_at,
-        row.ended_at,
-        row.lease_until,
-        row.last_heartbeat_at,
-        row.worker,
-        row.second_worker,
-    )
-    assert reset == (None,) * 6
+    assert row.published_at > at  # published again, after the report's commit (R20)
+    assert (row.started_at, row.ended_at, row.worker, row.second_worker, row.failure_detail) == (None,) * 5
     states = [(e.state, e.attempt) for e, _ in world.publisher.events if isinstance(e, c.JobStatus)]
     assert states == [('lost', 1), ('queued', 2)]
     assert world.cluster.jobs[-1] == spec
@@ -1450,26 +1306,7 @@ async def test_retry_none_goes_to_the_router(world: World) -> None:
     assert world.router.inputs()[-1]['trigger']['kind'] == 'lost'
 
 
-async def test_a_job_lost_while_its_task_waits_is_not_retried(world: World) -> None:
-    """R19: unless its task is `cancelled` or `waiting` (here R13's question: the job started twice), a lost job is
-    retried or decided; this one, of a `retry: fresh` template, is neither."""
-    task_id, job = await world.submit('question')
-    await world.result(world.started(job, worker='w1'))
-    await world.result(world.started(job, worker='w2'))
-    assert (await world.task(task_id)).state == 'waiting'
-    world.cluster.jobs.clear()
-    calls = len(world.router.calls())
-    world.clock.advance(LEASE.total_seconds() + 1)
-    await world.orch.tick()
-    row = await world.job(job.id)
-    assert (row.state, row.attempt) == ('lost', 1)
-    task = await world.task(task_id)
-    assert (task.state, task.decision_due_at) == ('waiting', None)
-    assert world.cluster.jobs == []
-    assert len(world.router.calls()) == calls
-
-
-# --- the sweep and the fresh lease (R2 to R5, R19, R19a, R20 to R21a, D8, D9; A3, A4) ---
+# --- the sweep (R2 to R5, R19 to R21a, D9; A3, A4) ---
 
 
 async def test_a_job_not_created_stays_unpublished_for_the_sweep(world: World) -> None:
@@ -1486,9 +1323,8 @@ async def test_a_job_not_created_stays_unpublished_for_the_sweep(world: World) -
 
 
 async def test_a_create_whose_record_fails_goes_out_again_in_the_sweep(world: World) -> None:
-    """R20, D7, R19a: the `FactoryJob` is created, but its creation can't be recorded: the job stays unpublished, the
-    database failure stops the sweep, and once the fresh lease brings the sweep back the create goes out again (D35: one
-    that exists already counts as created)."""
+    """R20, D7, R19: the `FactoryJob` is created, but its creation can't be recorded: the job stays unpublished, and
+    the next sweep creates it again (D35: one that exists already counts as created)."""
     task_id = await world.new_task()
     create = world.cluster.create
 
@@ -1502,8 +1338,6 @@ async def test_a_create_whose_record_fails_goes_out_again_in_the_sweep(world: Wo
     world.store.unavailable = None
     [job] = await world.jobs(task_id)
     assert (job.state, job.published_at, len(world.cluster.jobs)) == ('queued', None, 1)
-    assert world.orch.needs_fresh_lease
-    await world.orch.tick()  # the fresh lease (R19a)
     await world.orch.tick()  # the sweep, which creates it again (R21)
     assert [j.job_id for j in world.cluster.jobs] == [job.id, job.id]
     assert (await world.job(job.id)).published_at is not None
@@ -1637,98 +1471,41 @@ def test_r21as_question_for_a_job_without_a_template() -> None:
     )
 
 
-async def test_the_fresh_lease_at_start(tmp_path: Path) -> None:
-    w = World(tmp_path)
-    await w.start()
-    _task_id, job = await w.submit()
-    await w.result(w.started(job))
-    w.clock.advance(3600)  # the orchestrator was down for an hour
-    restarted = w.orchestrator()
-    await restarted.start()
-    row = await w.job(job.id)
-    assert row.lease_until is not None
-    assert row.lease_until > w.clock.at + LEASE - timedelta(seconds=1)
-    await restarted.tick()
-    assert (await w.job(job.id)).state == 'running'  # never lost for the time it was down (D8)
-
-
-async def test_a_sweep_failure_that_isnt_the_databases_keeps_the_sweep_on(
+async def test_a_sweep_failure_is_logged_and_the_next_sweep_runs(
     world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """R19, R19a: an error in the sweep that isn't a database failure is logged, and the sweep stays on: the next one
-    runs."""
+    """R19: an error in the sweep is logged, and the next sweep runs."""
+    world.cluster.down = True
     _task_id, job = await world.submit()
-    await world.result(world.started(job))
-    sweep = world.orch._sweep
+    world.cluster.down = False
+    publish = world.orch.publish_unpublished
 
-    async def broken(tx: Any, fx: Any) -> None:
+    async def broken() -> None:
         raise RuntimeError('a bug')
 
-    monkeypatch.setattr(world.orch, '_sweep', broken)
-    world.clock.advance(LEASE.total_seconds() + 1)
+    monkeypatch.setattr(world.orch, 'publish_unpublished', broken)
+    caplog.clear()
     with caplog.at_level(logging.ERROR, logger=CORE_LOG):
         await world.orch.tick()
     assert [r.message for r in caplog.records if r.name == CORE_LOG] == ['the sweep failed']
-    assert not world.orch.needs_fresh_lease
-    assert (await world.job(job.id)).state == 'running'
-    monkeypatch.setattr(world.orch, '_sweep', sweep)
+    assert (await world.job(job.id)).published_at is None
+    monkeypatch.setattr(world.orch, 'publish_unpublished', publish)
     await world.orch.tick()
-    assert (await world.job(job.id)).state == 'lost'
-
-
-async def test_no_sweep_during_a_broker_outage_and_back_without_a_message(world: World) -> None:
-    _task_id, job = await world.submit()
-    await world.result(world.started(job))
-    world.publisher.connected = False
-    world.orch.outage('the broker connection was lost')
-    world.clock.advance(LEASE.total_seconds() * 2)
-    await world.orch.tick()  # no sweep while the broker is away
-    assert (await world.job(job.id)).state == 'running'
-    world.publisher.connected = True
-    await world.orch.tick()  # the fresh lease, no sweep yet (R19a)
-    assert not world.orch.needs_fresh_lease
-    assert (await world.job(job.id)).state == 'running'
-    await world.orch.tick()
-    assert (await world.job(job.id)).state == 'running'
-    world.clock.advance(LEASE.total_seconds() + 1)
-    await world.orch.tick()  # the sweep is back, without any message
-    assert (await world.job(job.id)).state == 'lost'
-
-
-async def test_no_sweep_after_a_database_failure_until_a_fresh_lease(world: World) -> None:
-    _task_id, job = await world.submit()
-    await world.result(world.started(job))
-    world.store.unavailable = StoreUnavailableError('down')
-    log = await world.result(world.heartbeat(job))
-    assert log == ['reject requeue=True']  # D9
-    assert world.orch.needs_fresh_lease
-    world.clock.advance(LEASE.total_seconds() * 2)
-    await world.orch.tick()  # the fresh lease fails: still off
-    world.store.unavailable = None
-    await world.orch.tick()  # the fresh lease
-    assert (await world.job(job.id)).state == 'running'
-    assert not world.orch.needs_fresh_lease
-    # a message's unit gives the fresh lease first when it is due
-    world.orch.outage('test')
-    world.clock.advance(LEASE.total_seconds() * 2)
-    await world.result(world.heartbeat(job))
-    assert not world.orch.needs_fresh_lease
-    await world.orch.tick()
-    assert (await world.job(job.id)).state == 'running'
+    assert (await world.job(job.id)).published_at is not None
 
 
 async def test_an_invalid_message_is_dead_lettered(world: World) -> None:
     assert await world.deliver(c.COMMANDS_QUEUE, b'{"type": "task_created"}') == ['reject requeue=False']
     body = json.loads(c.Cancel(**world.cmd(uuid4())).model_dump_json()) | {'version': 2}
     assert await world.deliver(c.COMMANDS_QUEUE, json.dumps(body).encode()) == ['reject requeue=False']
-    assert await world.deliver(c.RESULTS_QUEUE, b'{"type": "paused"}') == ['reject requeue=False']
-    assert await world.deliver(c.RESULTS_QUEUE, b'not json') == ['reject requeue=False']
+    assert await world.deliver(c.COMMANDS_QUEUE, b'{"type": "started"}') == ['reject requeue=False']
+    assert await world.deliver(c.COMMANDS_QUEUE, b'not json') == ['reject requeue=False']
 
 
 async def test_a_lost_database_requeues_and_a_data_error_dead_letters(world: World) -> None:
-    task_id, job = await world.submit()
+    task_id, _job = await world.submit()
     world.store.unavailable = ConnectionError('connection reset')
-    assert await world.result(world.started(job)) == ['reject requeue=True']
+    assert await world.command(c.Cancel(**world.cmd(task_id))) == ['reject requeue=True']
     world.store.unavailable = None
     await world.command(c.Cancel(**world.cmd(task_id)))
     message_id = uuid4()
@@ -1743,12 +1520,14 @@ async def test_a_lost_database_requeues_and_a_data_error_dead_letters(world: Wor
 
 
 async def test_events_follow_the_jobs_and_precede_the_ack_in_seq_order(world: World) -> None:
-    """R2, R30, R38: the unit's commit, its jobs and events, its ack; then the decisions due, read, each under the lock:
-    its read, the transaction that applies it, its job, the job's confirm, its events."""
+    """R2, R30, R38: the unit's commit, its jobs and events, a command's ack or a report's answer; then the decisions
+    due, read, each under the lock: its read, the transaction that applies it, its job, the job's confirm, its
+    events."""
     task_id, job = await world.submit()
-    await world.result(world.started(job))
-    log = await world.result(world.finished(job))
-    assert log == ['commit', 'event job_status 3', 'ack', 'commit', 'commit', 'commit', 'event task_status 4']
+    await world.started(job)
+    log = await world.finished(job)
+    # R46's read of the job's row, the unit's commit and its event, then the decision's reads, its record and event
+    assert log == ['commit', 'commit', 'event job_status 3', 'commit', 'commit', 'commit', 'event task_status 4']
     _, log = await world.reply(task_id)
     new = (await world.jobs(task_id))[-1]
     assert log == [
@@ -1808,13 +1587,13 @@ async def test_the_default_classifier_requeues_a_lost_database_and_dead_letters_
     w = World(tmp_path)
     w.orch = w.orchestrator(is_db_failure=None)  # D9's own classifier
     await w.start()
-    _task_id, job = await w.submit()
+    task_id, _job = await w.submit()
     w.store.unavailable = error  # type: ignore[assignment]
-    assert await w.result(w.started(job)) == log
+    assert await w.command(c.Cancel(**w.cmd(task_id))) == log
 
 
-async def test_a_reconnect_restores_both_consumers(tmp_path: Path) -> None:
-    """R1, R19a: aio-pika's robust channel restores only the queues declared on it: a queue only looked up
+async def test_a_reconnect_restores_the_consumer(tmp_path: Path) -> None:
+    """R1: aio-pika's robust channel restores only the queues declared on it: a queue only looked up
     (`get_queue(ensure=False)`) kept no consumer after a reconnect, and the orchestrator consumed nothing."""
     underlay = MagicMock()
     underlay.basic_qos = AsyncMock()
@@ -1831,18 +1610,17 @@ async def test_a_reconnect_restores_both_consumers(tmp_path: Path) -> None:
             return channel
 
     w = World(tmp_path)
-    for queue in (c.COMMANDS_QUEUE, c.RESULTS_QUEUE):
-        await consume(Connection(), queue, w.orch)  # type: ignore[arg-type]
+    await consume(Connection(), c.COMMANDS_QUEUE, w.orch)  # type: ignore[arg-type]
     for channel in channels:
         await channel._on_open()  # what aio-pika runs on each channel once the connection is back
     consumed = [call.kwargs['queue'] for call in underlay.basic_consume.await_args_list]
-    assert consumed == [c.COMMANDS_QUEUE, c.RESULTS_QUEUE, c.COMMANDS_QUEUE, c.RESULTS_QUEUE]
+    assert consumed == [c.COMMANDS_QUEUE, c.COMMANDS_QUEUE]
     declared = underlay.queue_declare.await_args_list[0].kwargs
     assert (declared['durable'], declared['arguments']) == (True, dict(c.DURABLE_QUEUE_ARGUMENTS))  # contracts R2
 
 
-async def test_the_consumers_channels_outlive_a_garbage_collection(tmp_path: Path) -> None:
-    """R19a: aio-pika's robust connection holds its channels in a WeakSet and restores after a reconnect only those
+async def test_the_consumers_channel_outlives_a_garbage_collection(tmp_path: Path) -> None:
+    """R1: aio-pika's robust connection holds its channels in a WeakSet and restores after a reconnect only those
     still alive. Nothing but the publisher refers to a consumer's channel once the connection drops, so after a broker
     outage long enough for a garbage collection the orchestrator consumed nothing (orchestrator I10's run, Nov 2 2026:
     2 channels of 4 restored, `factory.commands` and `factory.results` without a consumer)."""
@@ -1870,32 +1648,11 @@ async def test_the_consumers_channels_outlive_a_garbage_collection(tmp_path: Pat
     await publisher.consume(w.orch)
     underlay.basic_consume.reset_mock()
     gc.collect()  # the outage: the old connection's references are gone
-    assert len(connection.channels) == 2
+    assert len(connection.channels) == 1  # R1: `factory.commands` alone
     for channel in list(connection.channels):
         await channel._on_open()  # the reconnect
-    consumed = sorted(call.kwargs['queue'] for call in underlay.basic_consume.await_args_list)
-    assert consumed == [c.COMMANDS_QUEUE, c.RESULTS_QUEUE]
-
-
-async def test_a_lost_connection_stops_the_sweep_until_it_is_back(tmp_path: Path) -> None:
-    class Connection:
-        is_closed = False
-
-        def __init__(self) -> None:
-            self.close_callbacks = CallbackCollection(self)
-            self.reconnect_callbacks = CallbackCollection(self)
-
-    w = World(tmp_path)
-    await w.start()
-    connection = Connection()
-    publisher = AmqpPublisher(connection)  # type: ignore[arg-type]
-    watch_connection(connection, publisher, w.orch)  # type: ignore[arg-type]
-    await connection.close_callbacks(ConnectionError('gone'))
-    assert not publisher.connected
-    assert w.orch.needs_fresh_lease
-    await connection.reconnect_callbacks()
-    assert publisher.connected
-    assert w.orch.needs_fresh_lease  # until a unit gives the fresh lease (R19a)
+    consumed = [call.kwargs['queue'] for call in underlay.basic_consume.await_args_list]
+    assert consumed == [c.COMMANDS_QUEUE]
 
 
 # --- decisions (R24 to R38, R41; A7, A8, A12, A13) ---
@@ -1964,8 +1721,8 @@ async def test_test_flow_end_to_end(world: World) -> None:
 async def test_fail_ends_the_task(world: World) -> None:
     task_id, job = await world.submit('question', 'What does the operator do?')
     world.router.decide({'action': 'fail', 'reason': 'the job failed: claude_error'})
-    await world.result(world.started(job))
-    await world.result(world.failed(job))
+    await world.started(job)
+    await world.failed(job)
     task = await world.task(task_id)
     assert (task.state, task.ended_at is not None, task.decision_due_at) == ('failed', True, None)
     [row] = await decisions(world, task_id)
@@ -1998,13 +1755,12 @@ def test_a_user_field_value_as_it_stands() -> None:
 
 
 async def test_each_change_stores_its_triggers_kind(world: World) -> None:
-    """store R18 (orchestrator R8, R9, R15, R19, R26, R30): a result's, a rejection's, a reply's, an approval's and a
-    loss's trigger, each with what it names, as each decision records it."""
+    """store R18 (orchestrator R8, R9, R15, R26, R30, R44): a result's, a rejection's, a reply's, an approval's and a
+    loss's trigger, each with what it names, as each decision records it; a report's names no received message."""
     task_id, count = await count_finished(world)
     world.router.decide(ask('Approve?', count.id), ask('Approve now?', count.id), ask('And now?', count.id))
-    await world.result(world.started(count))
-    finished = world.finished(count, result=COUNT)
-    await world.result(finished)
+    await world.started(count)
+    await world.finished(count, result=COUNT)
     rejection_id, rejection = await answer(world, task_id, approved=False)
     reply_id, _ = await world.reply(task_id, 'Count again?')
     world.router.decide(begin('confirm'))
@@ -2015,7 +1771,7 @@ async def test_each_change_stores_its_triggers_kind(world: World) -> None:
     triggers = [r.trigger for r in await decisions(world, task_id)]
     assert triggers[2].received_id is not None  # the reply's command, which World.reply makes
     assert triggers == [
-        Trigger(kind='result', received_id=finished.message_id, job_id=count.id, attempt=1),
+        Trigger(kind='result', job_id=count.id, attempt=1),
         Trigger(kind='rejection', received_id=rejection.command_id, message_id=rejection_id),
         Trigger(kind='reply', received_id=triggers[2].received_id, message_id=reply_id),
         Trigger(kind='approval', received_id=approval.command_id, message_id=approval_id),
@@ -2262,21 +2018,6 @@ async def test_the_orchestrators_call(world: World) -> None:
     assert world.router.inputs()[0] == (await decisions(world, task_id))[0].input  # the stored input is what was sent
 
 
-async def test_a_decision_extends_the_leases_by_its_hold(world: World) -> None:
-    """D13, R30: every running job's lease moves by the time the decision held the lock."""
-    _running_task, running = await world.submit('question')
-    await world.result(world.started(running))
-    lease = (await world.job(running.id)).lease_until
-    deciding, job = await world.submit('question')
-    world.call_takes = 90
-    await world.run_job(job, {'answer': 'a'})
-    assert lease is not None
-    moved = (await world.job(running.id)).lease_until
-    assert moved is not None
-    assert timedelta(seconds=90) <= moved - lease < timedelta(seconds=91)
-    assert (await world.task(deciding)).state == 'done'
-
-
 async def test_a_decision_due_left_by_a_crash_is_taken_at_start_and_in_the_sweep(world: World) -> None:
     """R38: a decision due found at start (after the consumers start) or in a sweep is taken; one a cancel cleared in
     between is not."""
@@ -2331,46 +2072,6 @@ async def test_a_decision_due_no_longer_due_when_its_turn_comes_is_not_taken(wor
     assert (await world.task(second)).decision_due_at is None
 
 
-async def test_no_decision_due_is_taken_while_the_sweep_is_off(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    """R38, D29: a database failure in one decision due stops the sweep (R19a), and the next decision due waits for the
-    fresh lease, though the database is back at once; so does every decision due while the broker is gone."""
-    started = [await world.submit('question') for _ in range(2)]
-    for (_task_id, job), answer_ in zip(started, ('a', 'b'), strict=True):
-        await world.run_job(job, {'answer': answer_})
-    tasks = []
-    for task_id, job in started:  # both due once both finished: a message's unit takes the decisions due (R30)
-        due = {'kind': 'result', 'received_id': str(uuid4()), 'job_id': str(job.id), 'attempt': 1}
-        async with world.store.transaction() as tx:
-            await tx.update_task(task_id, state='running', decision_due_at=world.clock(), decision_trigger=due)
-        world.clock.advance(1)
-        tasks.append(task_id)
-    calls = len(world.router.calls())
-    world.publisher.connected = False
-    await world.orch.take_due()
-    assert len(world.router.calls()) == calls
-    world.publisher.connected = True
-
-    async def fail_once() -> None:
-        world.during_call = None
-        world.store.unavailable = ConnectionError('gone')
-
-    outage = world.orch.outage
-
-    def back_at_once(what: str) -> None:
-        outage(what)
-        world.store.unavailable = None  # only R19a's switch keeps the next decision out
-
-    monkeypatch.setattr(world.orch, 'outage', back_at_once)
-    world.during_call = fail_once
-    await world.orch.take_due()
-    assert len(world.router.calls()) == calls + 1
-    assert [(await world.task(t)).decision_due_at is not None for t in tasks] == [True, True]
-    await world.orch.tick()  # the fresh lease
-    assert len(world.router.calls()) == calls + 1
-    await world.orch.tick()  # the sweep, then both
-    assert [(await world.task(t)).state for t in tasks] == ['done', 'done']
-
-
 async def test_an_error_in_a_decision_puts_the_task_into_waiting(world: World) -> None:
     """R30: its playbook no longer loaded."""
     task_id, job = await world.submit('question')
@@ -2395,7 +2096,7 @@ async def test_an_error_in_a_decision_puts_the_task_into_waiting(world: World) -
 
 
 async def test_a_database_failure_in_a_decision_leaves_it_due(world: World) -> None:
-    """R30: it counts as an outage (R19a), and R38 takes the decision up again."""
+    """R30: the decision stays due, and R38 takes it up again in the next sweep (R19)."""
     task_id, job = await world.submit('question')
 
     async def fail() -> None:
@@ -2407,8 +2108,6 @@ async def test_a_database_failure_in_a_decision_leaves_it_due(world: World) -> N
     world.during_call = None
     task = await world.task(task_id)
     assert (task.state, task.decision_due_at is not None) == ('running', True)
-    assert world.orch.needs_fresh_lease
-    await world.orch.tick()  # the fresh lease
     await world.orch.tick()  # the sweep, then the decision due
     assert (await world.task(task_id)).state == 'done'
 
@@ -2417,10 +2116,10 @@ async def test_a_failure_to_record_a_failed_decision_is_logged(
     world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """R30: a decision that fails, and whose question can't be recorded since the database failed meanwhile: both are
-    logged, the decision stays due for R38, and the database failure stops the sweep (R19a)."""
+    logged, and the decision stays due for R38."""
     task_id, job = await world.submit('question')
 
-    async def failing(task: UUID, started: datetime) -> None:
+    async def failing(task: UUID) -> None:
         world.store.unavailable = StoreUnavailableError('down')
         raise RuntimeError('a bug in the decision')
 
@@ -2433,7 +2132,6 @@ async def test_a_failure_to_record_a_failed_decision_is_logged(
         'the decision failed',
         'recording the failed decision failed',
     ]
-    assert world.orch.needs_fresh_lease
     task = await world.task(task_id)
     assert (task.state, task.decision_due_at is not None) == ('running', True)
 
@@ -2774,13 +2472,13 @@ def service_account(tmp_path: Path) -> Path:
 
 
 def test_a_jobs_factoryjob() -> None:
-    """R20, operator R4, D35: the name `<job id>-a<attempt>` and no other metadata; `spec.job` the job's spec, its
-    IDs, attempt, repo and pool beside it."""
+    """R20, operator R4, R17b, D35: the name `<job id>-a<attempt>` and the finalizer, no other metadata; `spec.job`
+    the job's spec, its IDs, attempt, repo and pool beside it."""
     job = make_job()
     assert factory_job(job) == {
         'apiVersion': 'shibui-runtime.crichter.io/v1alpha1',
         'kind': 'FactoryJob',
-        'metadata': {'name': f'{job.job_id}-a1'},
+        'metadata': {'name': f'{job.job_id}-a1', 'finalizers': ['shibui-runtime.crichter.io/report']},
         'spec': {
             'job': json.loads(job.model_dump_json()),
             'taskId': str(job.task_id),
@@ -2791,7 +2489,7 @@ def test_a_jobs_factoryjob() -> None:
         },
     }
     retried = make_job(attempt=2)
-    assert factory_job(retried)['metadata'] == {'name': f'{retried.job_id}-a2'}
+    assert factory_job(retried)['metadata']['name'] == f'{retried.job_id}-a2'
     assert factory_job(retried)['spec']['attempt'] == 2
 
 
@@ -2963,8 +2661,8 @@ async def test_a_retry_gets_the_factoryjob_of_attempt_2(world: World) -> None:
 async def test_a_create_answered_already_exists_runs_no_job_twice(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """D35, D7, R19a, R21: the `FactoryJob` is created but its record fails; once the fresh lease brings the sweep back,
-    the create goes out again, the cluster answers that it exists, and that counts as created: one `FactoryJob`."""
+    """D35, D7, R21: the `FactoryJob` is created but its record fails; in the next sweep the create goes out again,
+    the cluster answers that it exists, and that counts as created: one `FactoryJob`."""
     w = world
     task_id = await w.new_task()
     create = w.cluster.create
@@ -2979,7 +2677,6 @@ async def test_a_create_answered_already_exists_runs_no_job_twice(
     w.store.unavailable = None
     [job] = await w.jobs(task_id)
     assert job.published_at is None
-    await w.orch.tick()  # the fresh lease (R19a)
     await w.orch.tick()  # the sweep's creates (R21)
     assert w.cluster.creates == [fj(job), fj(job)]
     assert list(w.cluster.objects) == [fj(job)]
@@ -3028,8 +2725,8 @@ async def test_a_refused_factoryjob_fails_its_job_after_the_events(world: World)
 async def test_a_refused_job_whose_failing_hits_a_database_failure_waits_for_the_sweep(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """R20, D9, R19a: failing a refused job is a unit of its own; a database failure there counts as an outage, the
-    message is still acknowledged, and the job stays not created, so the sweep tries again and fails it then."""
+    """R20, D9: failing a refused job is a unit of its own; a database failure there is logged, the message is still
+    acknowledged, and the job stays not created, so the sweep tries again and fails it then."""
     w = world
     w.cluster.refusal = REFUSAL
     fail = w.orch._fail_unstarted
@@ -3043,9 +2740,7 @@ async def test_a_refused_job_whose_failing_hits_a_database_failure_waits_for_the
     assert 'ack' in log
     [job] = await w.jobs(task_id)
     assert (job.state, job.published_at) == ('queued', None)
-    assert w.orch.needs_fresh_lease
     monkeypatch.setattr(w.orch, '_fail_unstarted', fail)
-    await w.orch.tick()  # the fresh lease (R19a)
     await w.orch.tick()  # the sweep's creates (R21): refused again
     assert (await w.job(job.id)).state == 'failed'
 
@@ -3180,21 +2875,21 @@ async def test_the_round_logs_the_jobs_it_left(world: World, caplog: pytest.LogC
 
 
 async def test_a_units_own_failing_create_ends_nothing_for_its_other_jobs(world: World) -> None:
-    """Orchestrator R21, D41, R20: a sweep that retries two lost jobs (R29) creates the second after the first fails;
-    its round then tries the first again."""
+    """Orchestrator R21, D41, R20: a report's retry of a lost job (R29, R44) whose create fails leaves it for the
+    sweep, and the next unit's create goes out; the sweep's round then tries the first again."""
     w = world
     first, second = [(await w.submit('test-flow'))[1] for _ in range(2)]
-    for job in (first, second):
-        await w.result(w.started(job))
-    w.clock.advance(LEASE.total_seconds() + 1)
     w.cluster.fail.add(first.id)
     w.cluster.creates.clear()
-    w.log.clear()
-    await w.orch.tick()
-    assert w.log.count('factoryjob not created') == 2  # in the unit's creates, then in the round
+    for job in (first, second):
+        await w.started(job)
+        await w.lost(job)
     assert w.cluster.creates == [fj(second, 2)]
     rows = [await w.job(j.id) for j in (first, second)]
     assert [(r.attempt, r.published_at is not None) for r in rows] == [(2, False), (2, True)]
+    w.log.clear()
+    await w.orch.tick()
+    assert w.log.count('factoryjob not created') == 1  # the round's first job, again
 
 
 async def test_a_stale_spec_after_the_failing_create_waits_for_the_next_sweep(world: World) -> None:
@@ -3218,13 +2913,7 @@ async def test_a_stale_spec_after_the_failing_create_waits_for_the_next_sweep(wo
     assert (row.state, row.failure_reason, row.failure_detail) == ('failed', 'invalid_spec', STALE)
 
 
-# --- M7: a FactoryJob's end (R1, R19, R19a, R30, R43, R44, D36, D37; A17) ---
-
-
-def report(reason: str = 'Error', message: str = '', **fields: Any) -> c.JobObserved:
-    """What the operator reports of a `FactoryJob` that ended (contracts R19)."""
-    values: dict[str, Any] = {'phase': 'Failed', 'exit_code': 1, 'reason': reason, 'message': message, 'restarts': 0}
-    return c.JobObserved.model_validate(values | fields)
+# --- M7: a FactoryJob's end (R30, R43, R44, D36, D42; A17) ---
 
 
 NO_CHANGE = ['no parse', 'no row', 'a later attempt', 'an earlier attempt', 'finished', 'failed', 'lost']
@@ -3274,10 +2963,10 @@ async def test_reports_that_change_nothing(
 async def test_a_failed_factoryjob_fails_its_job_and_marks_a_decision_due(
     world: World, reason: str, failure: str, started: bool
 ) -> None:
-    """A17, A20: R44, D37, D42, R16, R30, R38; store R18."""
+    """A17, A20: R44, D42, R16, R30, R38; store R18."""
     task_id, job = await world.submit()
     if started:
-        await world.result(world.started(job))
+        await world.started(job)
     world.publisher.events.clear()
     calls = len(world.router.calls())
     assert await world.orch.observe(fj(job), report(reason, 'the end of its log')) is True
@@ -3297,29 +2986,44 @@ async def test_a_failed_factoryjob_fails_its_job_and_marks_a_decision_due(
     assert (trigger['kind'], trigger['job_id']) == ('failed', str(job.id))  # R31: the result's job, failed
 
 
-@pytest.mark.parametrize('reason', ['Completed', 'Error', 'OOMKilled', 'DeadlineExceeded', 'JobGone', 'Hung'])
-async def test_another_end_of_a_queued_job_gives_it_a_lease(world: World, reason: str) -> None:
-    """A17, A20: R44's last case (until M8's cleanup), D37, R12."""
-    _task_id, job = await world.submit()
+@pytest.mark.parametrize('started', [False, True], ids=['queued', 'running'])
+@pytest.mark.parametrize(
+    ('reason', 'exit_code', 'detail'),
+    [
+        ('Completed', 0, 'Completed, exit 0: the end of its log'),
+        ('Error', 1, 'Error, exit 1: the end of its log'),
+        ('OOMKilled', 137, 'OOMKilled, exit 137: the end of its log'),
+        ('DeadlineExceeded', None, 'DeadlineExceeded: the end of its log'),
+        ('JobGone', None, 'JobGone: the end of its log'),
+        ('Hung', 137, 'Hung, exit 137: the end of its log'),
+    ],
+)
+async def test_an_end_without_an_outcome_makes_the_job_lost(
+    world: World, reason: str, exit_code: int | None, detail: str, started: bool
+) -> None:
+    """A17, A20: R44's last case, D42, R30, R38: the job, `queued` or `running`, is `lost` at once, with
+    `<reason>, exit <code>: <message>` as its detail (no exit code when there is none) and a `JobStatus` (`lost`); the
+    `job` template doesn't retry, so the loss is the trigger of a decision, marked due in the report's unit and taken
+    after it."""
+    task_id, job = await world.submit()
+    if started:
+        await world.started(job)
     world.publisher.events.clear()
-    before = world.clock.at
-    assert await world.orch.observe(fj(job), report(reason)) is False
+    calls = len(world.router.calls())
+    end = report(reason, 'the end of its log', exit_code=exit_code)
+    assert await world.orch.observe(fj(job), end) is True
     row = await world.job(job.id)
-    assert row.state == 'queued'
-    assert row.lease_until is not None
-    assert before < row.lease_until - QUEUED_LEASE <= world.clock.at
-    assert QUEUED_LEASE == timedelta(seconds=300)
-    world.clock.advance(60)
-    assert await world.orch.observe(fj(job), report(reason)) is False  # sent again: nothing more
-    assert await world.job(job.id) == row
-    assert world.publisher.events == []
-    await world.result(world.started(job))
-    running = await world.job(job.id)
-    assert running.state == 'running'
-    assert running.started_at is not None
-    assert running.lease_until == running.started_at + LEASE  # R12
-    await world.orch.observe(fj(job), report(reason))
-    assert await world.job(job.id) == running
+    assert (row.state, row.failure_reason, row.failure_detail) == ('lost', None, detail)
+    assert row.ended_at is not None
+    task = await world.task(task_id)
+    assert task.decision_trigger is not None
+    assert task.decision_trigger.model_dump() == {'kind': 'lost', 'job_id': str(job.id), 'attempt': 1}
+    assert [(e[0], e[2]) for e in world.status_events(task_id)] == [('job_status', 'lost')]
+    assert len(world.router.calls()) == calls
+    world.router.decide({'action': 'fail', 'reason': 'the job was lost'})
+    await world.orch.take_due()
+    assert (await world.task(task_id)).state == 'failed'
+    assert world.router.inputs()[-1]['trigger']['kind'] == 'lost'
 
 
 async def test_a_report_sent_again_changes_nothing_more(world: World) -> None:
@@ -3334,87 +3038,21 @@ async def test_a_report_sent_again_changes_nothing_more(world: World) -> None:
     assert (await world.task(task_id)).decision_due_at is not None
 
 
-async def test_a_queued_jobs_lease_is_renewed_at_start_and_after_an_outage(tmp_path: Path) -> None:
-    """R1, R19a, D8, R44: the fresh lease gives a `queued` job with a lease 300 seconds from now, so a restart or an
-    outage loses none of them; a `queued` job without a lease keeps none."""
-    w = World(tmp_path)
-    await w.start()
-    _task_id, job = await w.submit()
-    _other, unleased = await w.submit()
-    await w.orch.observe(fj(job), report())
-    w.clock.advance(3600)  # the orchestrator was down for an hour
-    restarted = w.orchestrator()
-    await restarted.start()
-    lease = (await w.job(job.id)).lease_until
-    assert lease is not None
-    assert lease > w.clock.at + QUEUED_LEASE - timedelta(seconds=1)
-    assert (await w.job(unleased.id)).lease_until is None
-    await restarted.tick()
-    assert (await w.job(job.id)).state == 'queued'
-    restarted.outage('the broker connection was lost')
-    w.clock.advance(3600)
-    await restarted.tick()  # the fresh lease (R19a)
-    lease = (await w.job(job.id)).lease_until
-    assert lease is not None
-    assert lease > w.clock.at + QUEUED_LEASE - timedelta(seconds=1)
-    await restarted.tick()
-    assert (await w.job(job.id)).state == 'queued'
-
-
-async def test_a_decision_extends_a_queued_jobs_lease(world: World) -> None:
-    """R30, D13, R44: a decision moves a `queued` job's lease by the time it held the lock, as a running job's."""
-    _waiting, queued = await world.submit('question')
-    await world.orch.observe(fj(queued), report())
-    lease = (await world.job(queued.id)).lease_until
-    deciding, job = await world.submit('question')
-    world.call_takes = 90
-    await world.run_job(job, {'answer': 'a'})
-    assert lease is not None
-    moved = (await world.job(queued.id)).lease_until
-    assert moved is not None
-    assert timedelta(seconds=90) <= moved - lease < timedelta(seconds=91)
-    assert (await world.task(deciding)).state == 'done'
-
-
-async def test_a_queued_job_whose_lease_ran_out_is_lost_then_retried_or_decided(world: World) -> None:
-    """R19, R29, D37, R44: a `queued` job whose lease ran out is lost; a template that retries starts attempt 2 without
-    a lease, and any other goes to the router."""
-    job_task, job = await world.submit()  # `job`'s template: no retry
-    flow_task, count = await world.submit('test-flow')  # `count`: a fresh retry
-    for row in (job, count):
-        await world.orch.observe(fj(row), report())
-    world.clock.advance(QUEUED_LEASE.total_seconds() + 1)
-    world.publisher.events.clear()
-    await world.orch.tick()
-    assert ((await world.job(job.id)).state, (await world.task(job_task)).state) == ('lost', 'failed')
-    retried = await world.job(count.id)
-    assert (retried.state, retried.attempt, retried.lease_until) == ('queued', 2, None)
-    assert (await world.task(flow_task)).state == 'running'
-    assert [(e[0], e[2]) for e in world.status_events(flow_task)] == [('job_status', 'lost'), ('job_status', 'queued')]
-
-
-async def test_a_database_failure_in_a_reports_unit_is_an_outage(world: World) -> None:
-    """D9, R19a: a report's unit that hits a database failure raises it and stops the sweep; a report's unit gives the
-    fresh lease first, as a message's does."""
+async def test_a_database_failure_in_a_reports_unit_changes_nothing(world: World) -> None:
+    """D9, R43: a report's unit that hits a database failure raises it and changes nothing; the report sent again is
+    recorded."""
     _task_id, job = await world.submit()
+    before = await world.job(job.id)
     world.store.unavailable = StoreUnavailableError('down')
     with pytest.raises(StoreUnavailableError):
         await world.orch.observe(fj(job), report())
-    assert world.orch.needs_fresh_lease
     world.store.unavailable = None
-    await world.orch.observe(fj(job), report())
-    assert not world.orch.needs_fresh_lease
-    assert (await world.job(job.id)).lease_until is not None
+    assert await world.job(job.id) == before
+    assert await world.orch.observe(fj(job), report()) is True
+    assert (await world.job(job.id)).state == 'lost'
 
 
 # --- M8: a report's outcome and its result (R44, R46, D42; A20) ---
-
-
-def ended(outcome: c.JobOutcome) -> c.JobObserved:
-    """An end report with the worker's outcome (contracts D22): `Succeeded` for a `finished` one, else `Failed`."""
-    if outcome.state == 'finished':
-        return report('Completed', phase='Succeeded', exit_code=0, outcome=outcome)
-    return report('Error', outcome=outcome)
 
 
 @pytest.mark.parametrize('started', [False, True], ids=['queued', 'running'])
@@ -3422,7 +3060,7 @@ async def test_a_finished_outcome_ends_the_job_with_its_result(world: World, sta
     """A20: R44, R46, R15, R18, R30, D42; store R18."""
     task_id, job = await world.submit()
     if started:
-        await world.result(world.started(job))
+        await world.started(job)
     world.publisher.events.clear()
     sha = world.result_file(job, {'answer': 'kestrel'})
     assert await world.orch.observe(fj(job), ended(world.outcome(job, result_sha256=sha))) is True
@@ -3449,7 +3087,7 @@ async def test_a_finished_outcome_ends_the_job_with_its_result(world: World, sta
 async def test_a_failed_outcome_ends_the_job_without_reading_s3(world: World) -> None:
     """A20: R44, R16, R18, R46, D42."""
     task_id, job = await world.submit()
-    await world.result(world.started(job))
+    await world.started(job)
     outcome = world.outcome(job, 'failed', reason='max_turns', detail='error_max_turns')
     assert await world.orch.observe(fj(job), ended(outcome)) is True
     row = await world.job(job.id)
@@ -3472,7 +3110,7 @@ async def test_a_failed_outcome_ends_the_job_without_reading_s3(world: World) ->
 
 @pytest.mark.parametrize('state', ['finished', 'failed'])
 async def test_a_lost_jobs_outcome_ends_it(world: World, state: str) -> None:
-    """A20: R44, R15, R16, D5."""
+    """A20: R44, R15, R16: a lost job's outcome ends it."""
     _task_id, job = await world.submit()
     await lose(world, job)  # `job` doesn't retry: the router has the loss
     assert (await world.job(job.id)).state == 'lost'
@@ -3500,7 +3138,7 @@ async def test_a_lost_jobs_outcome_ends_it(world: World, state: str) -> None:
 async def test_a_result_that_fails_r46s_check_fails_the_job(world: World, case: str, detail: str) -> None:
     """A20: R46, R16, D42; contracts D21."""
     task_id, job = await world.submit()
-    await world.result(world.started(job))
+    await world.started(job)
     key = c.artifact_key(task_id, job.id, 'result.json')
     raw = {
         'not json': b'{"structured_output": ',
@@ -3551,32 +3189,96 @@ async def test_the_result_is_read_by_the_rows_key_outside_the_lock(world: World)
     assert world.s3.calls == [('get_object', c.artifact_key(task_id, job.id, 'result.json'))]
 
 
-@pytest.mark.parametrize('started', [False, True], ids=['queued', 'running'])
-async def test_a_running_report_changes_nothing(world: World, caplog: pytest.LogCaptureFixture, started: bool) -> None:
-    """A20: R44's start report (until M8's cleanup), D42, R46."""
-    _task_id, job = await world.submit()
-    if started:
-        await world.result(world.started(job))
-    before = await world.job(job.id)
+async def test_a_start_report_makes_a_queued_job_running(world: World, caplog: pytest.LogCaptureFixture) -> None:
+    """A20: R44's start report (operator R17a), D42: a `queued` job becomes `running`, with the report's `pod` as its
+    worker and its `started_at` as its start, and a `JobStatus` (`running`); its Claude Code version comes only from
+    its outcome; R46 reads nothing, even for an outcome the report carries."""
+    task_id, job = await world.submit()
     world.publisher.events.clear()
+    at = world.clock()
     outcome = world.outcome(job, result_sha256=world.result_file(job))
-    start_report = report(
-        'Started', phase='Running', exit_code=None, pod='factory-worker-x', started_at=world.clock(), outcome=outcome
-    )
+    start = report('Started', phase='Running', exit_code=None, pod='factory-worker-x', started_at=at, outcome=outcome)
     with caplog.at_level(logging.INFO, logger=CORE_LOG):
-        assert await world.orch.observe(fj(job), start_report) is False
-    assert await world.job(job.id) == before
-    assert world.publisher.events == []
+        assert await world.orch.observe(fj(job), start) is False
+    row = await world.job(job.id)
+    assert (row.state, row.worker, row.started_at, row.claude_version, row.ended_at) == (
+        'running',
+        'factory-worker-x',
+        at,
+        None,
+        None,
+    )
+    assert world.status_events(task_id) == [('job_status', 2, 'running')]
     assert (world.s3.calls, world.s3_builds) == ([], 0)
     assert [(r.levelno, r.getMessage()) for r in caplog.records if r.name == CORE_LOG] == [
-        (logging.INFO, f'the report of {fj(job)} (Started): no change: its phase is Running')
+        (logging.INFO, f'the report of {fj(job)} (Started): the job is running, its worker factory-worker-x')
     ]
+
+
+@pytest.mark.parametrize('state', ['running', 'finished', 'failed', 'lost'])
+async def test_a_start_report_of_a_job_in_any_other_state_changes_nothing(
+    world: World, caplog: pytest.LogCaptureFixture, state: str
+) -> None:
+    """A20: R44's start report of a job that isn't `queued`: no change, logged at INFO."""
+    _task_id, job = await world.submit()
+    async with world.store.transaction() as tx:
+        await tx.update_job(job.id, state=state, started_at=world.clock(), worker='w1')
+    before = await world.job(job.id)
+    world.publisher.events.clear()
+    world.clock.advance(5)
+    start = report('Started', phase='Running', exit_code=None, pod='w2', started_at=world.clock())
+    with caplog.at_level(logging.INFO, logger=CORE_LOG):
+        assert await world.orch.observe(fj(job), start) is False
+    assert await world.job(job.id) == before
+    assert world.publisher.events == []
+    assert [(r.levelno, r.getMessage()) for r in caplog.records if r.name == CORE_LOG] == [
+        (logging.INFO, f'the report of {fj(job)} (Started): no change: the job is {state}')
+    ]
+
+
+async def test_a_report_records_its_pod_and_start_before_the_retry(world: World) -> None:
+    """A20: R44 records a report's `pod` and `started_at`, when the job has none, before anything else it changes, so
+    before R29's retry: attempt 2 has no worker, start or failure detail; a lost job that isn't retried keeps them."""
+    _flow_task, count = await world.submit('test-flow')  # `count`: a fresh retry
+    _job_task, job = await world.submit()  # `job`: no retry
+    at = world.clock()
+    for row in (count, job):
+        await world.lost(row, 'Hung', pod='w9', started_at=at, exit_code=137)
+    retried = await world.job(count.id)
+    assert (retried.attempt, retried.state, retried.worker, retried.started_at, retried.failure_detail) == (
+        2,
+        'queued',
+        None,
+        None,
+        None,
+    )
+    kept = await world.job(job.id)
+    assert (kept.state, kept.worker, kept.started_at, kept.failure_detail) == ('lost', 'w9', at, 'Hung, exit 137: ')
+
+
+@pytest.mark.parametrize('end', ['lost', 'failed'])
+async def test_an_end_report_keeps_the_worker_and_start_the_job_has(world: World, end: str) -> None:
+    """A20: R44 records a report's `pod` and `started_at` only when the job has none: an end report that names another
+    pod and start, with or without an outcome, leaves the start report's worker and start."""
+    _task_id, job = await world.submit()  # `job`: no retry, so the lost job keeps them
+    await world.started(job, pod='w1')
+    first = await world.job(job.id)
+    world.clock.advance(60)
+    fields = {'pod': 'w2', 'started_at': world.clock()}
+    if end == 'lost':
+        await world.lost(job, 'Hung', exit_code=137, **fields)
+    else:
+        await world.observe(job, ended(world.outcome(job, 'failed'), **fields))
+    row = await world.job(job.id)
+    assert (row.state, row.worker, row.started_at) == (end, 'w1', first.started_at)
+    assert first.started_at is not None
+    assert first.started_at < fields['started_at']
 
 
 async def test_a_deleted_factoryjob_is_not_retried(world: World) -> None:
     """A20: R44, D42, R29."""
     task_id, count = await world.submit('test-flow')  # `count`: a fresh retry
-    await world.result(world.started(count))
+    await world.started(count)
     creates = list(world.cluster.creates)
     assert await world.orch.observe(fj(count), report('Deleted', 'deleted by hand')) is True
     row = await world.job(count.id)
@@ -3654,25 +3356,28 @@ async def test_a_body_that_isnt_job_observed_gets_422(world: World, content: str
 
 async def test_a_report_is_answered_200_recorded(world: World) -> None:
     """R43, R2, contracts R19: a valid report is a unit under the lock, answered 200 with `recorded` true once it has
-    committed; one without `exit_code`, which the operator's client leaves out, is taken."""
+    committed; one without `exit_code`, which the operator's client leaves out, is taken: here a start report (R44)."""
     _task_id, job = await world.submit()
     world.log.clear()
-    body = {k: v for k, v in observed('Completed', phase='Succeeded').items() if k != 'exit_code'}
+    start = observed('Started', phase='Running', pod='w1', started_at=world.clock().isoformat())
+    body = {k: v for k, v in start.items() if k != 'exit_code'}
     async with sync_client(world) as client:
         response = await client.post(f'/jobs/{fj(job)}/observed', json=body, headers=BEARER)
     assert (response.status_code, response.json()) == (200, {'version': 1, 'recorded': True})
-    assert world.log == ['commit']
-    assert (await world.job(job.id)).lease_until is not None
+    assert world.log == ['commit', 'event job_status 2']
+    assert ((await world.job(job.id)).state, (await world.job(job.id)).worker) == ('running', 'w1')
 
 
 async def test_a_database_failure_is_answered_503(world: World) -> None:
-    """R43, D9, R19a: a database failure is answered 503, and counts as an outage."""
+    """R43, D9: a database failure is answered 503, and changes nothing."""
     _task_id, job = await world.submit()
+    before = await world.job(job.id)
     world.store.unavailable = StoreUnavailableError('down')
     async with sync_client(world) as client:
         response = await client.post(f'/jobs/{fj(job)}/observed', json=observed(), headers=BEARER)
     assert response.status_code == 503
-    assert world.orch.needs_fresh_lease
+    world.store.unavailable = None
+    assert await world.job(job.id) == before
 
 
 SYNC_LOG = 'shibui_runtime.factory.orchestrator.sync'
@@ -3682,9 +3387,9 @@ SYNC_LOG = 'shibui_runtime.factory.orchestrator.sync'
 async def test_a_failed_read_is_answered_503_and_the_next_report_is_recorded(
     world: World, caplog: pytest.LogCaptureFixture, failure: str
 ) -> None:
-    """A20: R43, R46, R1, R19a."""
+    """A20: R43, R46, R1."""
     task_id, job = await world.submit()
-    await world.result(world.started(job))
+    await world.started(job)
     key = c.artifact_key(task_id, job.id, 'result.json')
     body = ended(world.outcome(job, result_sha256=world.result_file(job))).model_dump(mode='json')
     before = await world.job(job.id)
@@ -3701,7 +3406,6 @@ async def test_a_failed_read_is_answered_503_and_the_next_report_is_recorded(
     world.store.unavailable = None
     world.s3_build_fails = False
     assert await world.job(job.id) == before
-    assert not world.orch.needs_fresh_lease
     what = 'job' if failure == 'database' else 'result'
     [line] = [r.getMessage() for r in caplog.records if r.name == CORE_LOG]
     assert line.startswith(f'the report of {fj(job)}: its {what} could not be read, no change: ')
@@ -3727,7 +3431,7 @@ async def test_a_failed_read_is_answered_503_and_the_next_report_is_recorded(
 async def test_an_outcome_that_is_none_by_d19_is_taken_without_it(
     world: World, caplog: pytest.LogCaptureFixture, outcome: Any
 ) -> None:
-    """A20: R44, D37, R46; contracts D19."""
+    """A20: R44, D42, R46; contracts D19: taken as an end without an outcome, so the job is lost."""
     _task_id, job = await world.submit()
     with caplog.at_level(logging.WARNING, logger=SYNC_LOG):
         async with sync_client(world) as client:
@@ -3735,7 +3439,7 @@ async def test_an_outcome_that_is_none_by_d19_is_taken_without_it(
             response = await client.post(f'/jobs/{fj(job)}/observed', content=content, headers=BEARER)
     assert (response.status_code, response.json()) == (200, {'version': 1, 'recorded': True})
     row = await world.job(job.id)
-    assert (row.state, row.lease_until is not None) == ('queued', True)
+    assert (row.state, row.failure_detail) == ('lost', 'Error, exit 1: ')
     assert world.s3.calls == []
     [line] = [r.getMessage() for r in caplog.records if r.name == SYNC_LOG]
     assert line.startswith(f'the report of {fj(job)}: its ')
@@ -3976,9 +3680,9 @@ def start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Start:
 
 async def test_the_operators_start_in_order(start: Start) -> None:
     """R1, R42, R45, D38: the declarations, the workers' account with its three `PUT`s (contracts R5a, whose read is
-    the events and the workers' own queues alone, contracts D16), the fresh lease and the `FactoryJob`s not yet
-    created, the sync call's server listening with the consumers, the ready file, then the decisions due, a report
-    answered meanwhile; at the stop the server and the management client are closed."""
+    the events and the workers' own queues alone, contracts D16), the `FactoryJob`s not yet created, the sync call's
+    server listening with the consumer, the ready file, then the decisions due, a report answered meanwhile; at the
+    stop the server and the management client are closed."""
     job = await start.unsent_job()
     await start.run(OPERATOR_ENV)
     assert start.steps == [
@@ -3996,10 +3700,17 @@ async def test_the_operators_start_in_order(start: Start) -> None:
         {'exchange': c.EVENTS_EXCHANGE, 'write': c.WORKER_TOPIC_WRITE, 'read': c.WORKER_TOPIC_READ},
         {'configure': c.WORKER_CONFIGURE, 'write': c.WORKER_WRITE, 'read': c.WORKER_READ},
     ]
+    assert not re.match(bodies[-1]['write'], 'factory.results-in')  # R45: no write on it since M8's cleanup
     read = bodies[-1]['read']  # contracts R5a, D16: the events and the workers' own queues, nothing else
     assert re.match(read, c.EVENTS_EXCHANGE)
     assert re.match(read, 'factory.worker.0a1b2c3d.0a1b2c3d')  # worker D23
-    for name in (c.COMMANDS_QUEUE, c.RESULTS_QUEUE, c.RESULTS_EXCHANGE, c.DEAD_LETTER_QUEUE, 'factory.other.default'):
+    for name in (
+        c.COMMANDS_QUEUE,
+        'factory.results',
+        'factory.results-in',
+        c.DEAD_LETTER_QUEUE,
+        'factory.other.default',
+    ):
         assert not re.match(read, name), name
     assert start.orchestrator is not None
     assert start.orchestrator.factory_jobs is start.cluster
@@ -4010,8 +3721,8 @@ async def test_the_operators_start_in_order(start: Start) -> None:
 
 @pytest.mark.parametrize('failure', ['down', 'refused'])
 async def test_a_failing_account_call_fails_the_start(start: Start, failure: str) -> None:
-    """R45, R42: a management API that doesn't answer, or refuses a `PUT`, stops the start before the fresh leases,
-    with no ready file and no password in the message."""
+    """R45, R42: a management API that doesn't answer, or refuses a `PUT`, stops the start before the `FactoryJob`s
+    not yet created, with no ready file and no password in the message."""
     start.management.down = failure == 'down'
     start.management.status = 500
     await start.unsent_job()

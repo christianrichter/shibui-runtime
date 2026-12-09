@@ -169,13 +169,10 @@ class JobView(BaseModel):
     resumes_job_id: UUID | None
     worker: str | None
     claude_version: str | None
-    heartbeat_s: int | None
     created_at: datetime
     published_at: datetime | None
     started_at: datetime | None
     ended_at: datetime | None
-    lease_until: datetime | None
-    last_heartbeat_at: datetime | None
     result: dict[str, Any] | None
     failure_reason: str | None
     failure_detail: str | None

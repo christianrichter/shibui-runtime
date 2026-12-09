@@ -2,7 +2,8 @@
 
 The orchestrator and the API declare, at start, what they use, plus the dead-letter exchange and queue. Declaring is
 idempotent; a queue that exists with other arguments fails the declaration, and that failure is wanted (contracts R3).
-A worker declares only its own status queue: it looks up what the orchestrator declared (contracts R3, R5a).
+A worker declares only its own status queue: it looks up `factory.events`, which the orchestrator declared (contracts
+R3, R5a; worker/broker.py).
 """
 
 from __future__ import annotations
@@ -14,8 +15,6 @@ from shibui_runtime.factory.contracts import DEAD_LETTER_EXCHANGE
 from shibui_runtime.factory.contracts import DEAD_LETTER_QUEUE
 from shibui_runtime.factory.contracts import DURABLE_QUEUE_ARGUMENTS
 from shibui_runtime.factory.contracts import EVENTS_EXCHANGE
-from shibui_runtime.factory.contracts import RESULTS_EXCHANGE
-from shibui_runtime.factory.contracts import RESULTS_QUEUE
 
 
 async def declare_dead_letters(channel: aio_pika.abc.AbstractChannel) -> None:
@@ -34,23 +33,11 @@ async def declare_events_exchange(channel: aio_pika.abc.AbstractChannel) -> aio_
     return await channel.declare_exchange(EVENTS_EXCHANGE, aio_pika.ExchangeType.TOPIC, durable=True)
 
 
-async def find_worker_topology(channel: aio_pika.abc.AbstractChannel) -> aio_pika.abc.AbstractExchange:
-    """A worker's results exchange, looked up and never declared: declaring takes `configure`, which also allows
-    deleting (contracts R3, R5a). A missing one raises (worker R2)."""
-    return await channel.get_exchange(RESULTS_EXCHANGE, ensure=True)
-
-
-async def declare_orchestrator_topology(
-    channel: aio_pika.abc.AbstractChannel,
-) -> tuple[aio_pika.abc.AbstractQueue, aio_pika.abc.AbstractQueue]:
-    """orchestrator R1: `factory.commands`, `factory.results` with the exchange bound to it, `factory.events`, and the
-    dead letters. Returns the commands and the results queue."""
+async def declare_orchestrator_topology(channel: aio_pika.abc.AbstractChannel) -> None:
+    """orchestrator R1: `factory.commands`, `factory.events` and the dead letters, as the API declares them."""
     await declare_dead_letters(channel)
-    commands = await declare_durable_queue(channel, COMMANDS_QUEUE)
-    results = await declare_durable_queue(channel, RESULTS_QUEUE)
-    await results.bind(await channel.declare_exchange(RESULTS_EXCHANGE, aio_pika.ExchangeType.FANOUT, durable=True))
+    await declare_durable_queue(channel, COMMANDS_QUEUE)
     await declare_events_exchange(channel)
-    return commands, results
 
 
 async def declare_api_topology(channel: aio_pika.abc.AbstractChannel) -> None:

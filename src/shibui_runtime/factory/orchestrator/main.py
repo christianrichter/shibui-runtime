@@ -1,5 +1,5 @@
-"""The orchestrator's start (R1) and its broker: the events without confirms (R22), the commands and the results
-consumed with a prefetch of 1 each, and the connection's loss and return (R19a). From M3: the playbooks first, the
+"""The orchestrator's start (R1) and its broker: the events without confirms (R22), and the commands consumed with a
+prefetch of 1. From M3: the playbooks first, the
 router's credential from `FACTORY_ENV_FILE` (R40) and the router's call (R32). From M7: the workers' broker account
 after the declarations (R45, D38), the `FactoryJob`s through the Kubernetes client (D35, D39) and the sync call (R43).
 Once the consumers run and the sync call's server listens, it writes `READY_FILE`, which k8s's readiness probe looks
@@ -144,32 +144,25 @@ class AmqpPublisher:
     """The orchestrator's side of the broker, and the owner of every channel it opens. aio-pika's robust connection
     holds its channels weakly and restores after a reconnect only those still alive; a channel nothing else refers to
     is freed by the garbage collector once the connection drops, so each one is kept here, for the orchestrator's life
-    (R19a; orchestrator I10 found the consumers' channels gone after a broker outage of 6 minutes)."""
+    (orchestrator I10 found the consumers' channels gone after a broker outage of 6 minutes)."""
 
     def __init__(self, connection: aio_pika.abc.AbstractRobustConnection) -> None:
         self.connection = connection
-        self.up = True
         self._topology: aio_pika.abc.AbstractChannel | None = None
         self._events_channel: aio_pika.abc.AbstractChannel | None = None
         self._events: aio_pika.abc.AbstractExchange | None = None
         self._consumers: list[aio_pika.abc.AbstractChannel] = []
 
-    @property
-    def connected(self) -> bool:
-        return self.up and not self.connection.is_closed
-
-    async def setup(self) -> tuple[aio_pika.abc.AbstractQueue, aio_pika.abc.AbstractQueue]:
-        """R1: the declarations (contracts R3). Returns the commands and the results queue."""
+    async def setup(self) -> None:
+        """R1: the declarations (contracts R3)."""
         self._topology = await self.connection.channel(publisher_confirms=False)
-        queues = await declare_orchestrator_topology(self._topology)
+        await declare_orchestrator_topology(self._topology)
         self._events_channel = await self.connection.channel(publisher_confirms=False)
         self._events = await self._events_channel.get_exchange(c.EVENTS_EXCHANGE, ensure=False)
-        return queues
 
     async def consume(self, orchestrator: Orchestrator) -> None:
-        """R1: `factory.commands` and `factory.results`, each on a channel of its own, kept (above)."""
-        for queue_name in (c.COMMANDS_QUEUE, c.RESULTS_QUEUE):
-            self._consumers.append(await consume(self.connection, queue_name, orchestrator))
+        """R1: `factory.commands`, on a channel of its own, kept (above)."""
+        self._consumers.append(await consume(self.connection, c.COMMANDS_QUEUE, orchestrator))
 
     async def publish_event(self, event: BaseModel, routing_key: str) -> None:
         assert self._events is not None
@@ -200,9 +193,9 @@ class AmqpDelivery:
 async def consume(
     connection: aio_pika.abc.AbstractRobustConnection, queue_name: str, orchestrator: Orchestrator
 ) -> aio_pika.abc.AbstractChannel:
-    """R1: each queue on its own channel with a prefetch of 1; the units take turns (D1). The queue is declared on
-    that channel, so the robust channel restores it, and its consumer, after a reconnect (R19a); a queue it only looks
-    up (`get_queue(ensure=False)`) isn't restored, and the orchestrator would consume nothing after a broker outage.
+    """R1: the queue on its own channel with a prefetch of 1; the units take turns (D1). The queue is declared on that
+    channel, so the robust channel restores it, and its consumer, after a reconnect; a queue it only looks up
+    (`get_queue(ensure=False)`) isn't restored, and the orchestrator would consume nothing after a broker outage.
     Returns the channel, which the caller keeps (AmqpPublisher): the connection doesn't."""
     channel = await connection.channel()
     await channel.set_qos(prefetch_count=1)
@@ -213,23 +206,6 @@ async def consume(
 
     await queue.consume(on_message)
     return channel
-
-
-def watch_connection(
-    connection: aio_pika.abc.AbstractRobustConnection, publisher: AmqpPublisher, orchestrator: Orchestrator
-) -> None:
-    """R19a: a lost connection stops the sweep until a fresh lease; once it is back, the next tick gives one."""
-
-    def lost(*_: Any) -> None:
-        publisher.up = False
-        orchestrator.outage('the broker connection was lost')
-
-    def back(*_: Any) -> None:
-        publisher.up = True
-        log.info('the broker connection is back')
-
-    connection.close_callbacks.add(lost)
-    connection.reconnect_callbacks.add(back)
 
 
 async def run(env: Mapping[str, str] | None = None) -> None:
@@ -264,7 +240,7 @@ async def run(env: Mapping[str, str] | None = None) -> None:
         connection = await aio_pika.connect_robust(config.amqp_url, timeout=30)
         publisher = AmqpPublisher(connection)
         await publisher.setup()
-        await workers_account(config, stack)  # R45: after the declarations, before the fresh leases
+        await workers_account(config, stack)  # R45: after the declarations, before the FactoryJobs not yet created
         build = functools.partial(limited_s3_client, config.region, config.role_arn)  # R1: nothing of S3 built yet
         orchestrator = Orchestrator(
             store,
@@ -276,14 +252,13 @@ async def run(env: Mapping[str, str] | None = None) -> None:
             factory_jobs=K8sFactoryJobs(environ=environ),  # D39
             s3=LazyStorage(build, config.bucket),  # R46: its client built at its first read
         )
-        watch_connection(connection, publisher, orchestrator)
         await orchestrator.start()
         await stack.enter_async_context(serving(create_sync_app(orchestrator, config.operator_token), SYNC_PORT))  # R43
         await publisher.consume(orchestrator)
         READY_FILE.touch()  # R42: the start has succeeded; the decisions due may take minutes
         check = asyncio.create_task(check_bucket(build, config.bucket))  # R1, D43: nothing waits for it
         stack.callback(check.cancel)  # kept referenced until the orchestrator stops
-        log.info('consuming %s and %s, a sweep every %.0f s', c.COMMANDS_QUEUE, c.RESULTS_QUEUE, config.sweep_s)
+        log.info('consuming %s, a sweep every %.0f s', c.COMMANDS_QUEUE, config.sweep_s)
         await orchestrator.take_due()  # R1, R38: after the jobs not yet sent, the decisions due
         while True:
             await asyncio.sleep(config.sweep_s)

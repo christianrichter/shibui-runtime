@@ -34,7 +34,7 @@ exception: a workspace's playbook may leave the merge to its repo's CI, on a lab
 
 ## Principles
 
-1. **Postgres holds the truth.** RabbitMQ moves commands, results and events; Kubernetes runs each job as a resource of
+1. **Postgres holds the truth.** RabbitMQ moves commands and events; Kubernetes runs each job as a resource of
    the factory's own, a `FactoryJob` (M7); S3 holds sessions, artifacts and a task's files.
 2. **A job is one run**, of Claude Code or of a command: input in, a structured result out, its session ID chosen
    before it starts, nothing left behind in the container.
@@ -65,7 +65,6 @@ FastAPI: REST for tasks, replies, approvals and cancels; server-sent events (SSE
 | Name | Type | From | To | Carries |
 |---|---|---|---|---|
 | `commands` | durable queue | API | orchestrator | a new task, a reply, an approval, a cancel |
-| `results` | durable queue, fed by an exchange of its own | worker | orchestrator | a job's lifecycle: `started`, `heartbeat`, `finished` with the structured result, `failed`; until M8's cleanup ([specs/contracts.md](specs/contracts.md) D20) |
 | `events` | topic exchange | worker, orchestrator | each API instance's own queue | thinking and text deltas, tool calls, status changes |
 
 - On the broker the names carry a `factory.` prefix ([specs/contracts.md](specs/contracts.md) D4). Until M7 a `jobs`
@@ -80,8 +79,8 @@ FastAPI: REST for tasks, replies, approvals and cancels; server-sent events (SSE
 
 ### Orchestrator
 
-One process: code plus the router. It consumes `commands` and, until M8's cleanup, `results`, owns every state change
-in Postgres, creates a `FactoryJob` for each job it records, and publishes status events. The operator reports each
+One process: code plus the router. It consumes `commands`, owns every state change in Postgres, creates a `FactoryJob`
+for each job it records, and publishes status events. The operator reports each
 `FactoryJob`'s start and end to it through a small HTTP call, the sync call, the end with the worker's outcome, and
 the orchestrator reads the job's structured result from S3 ([specs/orchestrator.md](specs/orchestrator.md) D35,
 D36, D42).
@@ -115,8 +114,7 @@ Starts one worker per job, as Kubernetes runs any workload (M7, [specs/operator.
 The wrapper around `claude -p`: one job per container, then it exits.
 
 1. Reads its job from the file the operator mounts, subscribes to its task's status events and writes its ready
-   file, the job's start ("A job's start, liveness and end"); until M8's cleanup it also publishes `started` to
-   `results` and goes on only once RabbitMQ has confirmed it.
+   file, the job's start ("A job's start, liveness and end").
 2. Makes a full clone of the target repo at the job's ref, at `/home/factory/work/<repo>`. Its `make init` installs
    its dependencies from PyPI ([worker](specs/worker.md) D28). Beside it, the repo's context repos (the workspace's
    `repos.toml`), at master and read-only: Claude Code reads them through its settings' `additionalDirectories`, edits
@@ -125,10 +123,9 @@ The wrapper around `claude -p`: one job per container, then it exits.
 4. For a task with files attached, downloads them from S3 to `local_state/inputs/` and lists them in
    `local_state/manifest.json` ([specs/inputs.md](specs/inputs.md) R13, R14).
 5. Runs Claude Code ("Running Claude Code" below), publishes its stream to `events`, and touches its alive file about
-   every minute (until M8's cleanup it also sends a `heartbeat` to `results`).
+   every minute.
 6. Uploads the session and the job's artifacts to S3, also when the run failed.
-7. Writes its outcome, `finished` or `failed`, as its container's termination message; until M8's cleanup it also
-   publishes it to `results`, `finished` with the result.
+7. Writes its outcome, `finished` or `failed`, as its container's termination message.
 
 It also listens for its task's status events, from before its ready file, and stops the run on a cancel as at its limit
 (decided Nov 3 2026, [specs/worker.md](specs/worker.md) R30): workers take no commands, and the event reaches the
@@ -144,8 +141,8 @@ The tables are in [specs/store.md](specs/store.md); none of them is specific to 
 
 - `tasks`: the repo, the playbook, the spec, the phase (a name from the playbook), the state (`running`, `waiting`,
   `done`, `failed`, `cancelled`), the totals.
-- `jobs`: the template, the session, the job it resumes or forks, the state, until M8's cleanup the lease, the attempt,
-  the result (JSONB, in the template's schema), its own cost and its session's running total, the times.
+- `jobs`: the template, the session, the job it resumes or forks, the state, the attempt, the result (JSONB, in the
+  template's schema), its own cost and its session's running total, the times.
 - `messages`: what Christian said, and the questions the factory asked.
 - `decisions`: every router call: its input, the action, the reason, the guards' verdict, the cost.
 - `outbox` and `received`: the API's commands until the broker confirms them, and the messages already taken.
@@ -198,9 +195,6 @@ round, and it would hand every job everything earlier jobs produced.
 - **The outcome** (M8): the worker's termination message, finished or failed, the reason, the cost, the session ID
   and the SHA-256 of `result.json`, which holds the structured result ([specs/contracts.md](specs/contracts.md)
   D19).
-- **`results`** (until M8's cleanup): the job ID and attempt, and one of `started` (the container or pod),
-  `heartbeat`, `finished` (the structured result, the cost, the session ID) or `failed` (the error, and the session
-  ID if there is one).
 - **`commands`:** the type, the task ID and the payload, such as a reply's text.
 - **`events`:** deltas and status changes, keyed by task and job ID.
 
@@ -210,8 +204,7 @@ From M8 a job's start, liveness and end come back through Kubernetes and S3 ([sp
 D18):
 
 1. The worker reads its job file, subscribes to its task's status events and writes its ready file. A readiness probe
-   sees it and the operator reports the job's start, on which the orchestrator marks the job running from M8's
-   cleanup (until then on `started`, below).
+   sees it and the operator reports the job's start, on which the orchestrator marks the job running.
 2. While the job runs, the worker touches its alive file about every minute. A liveness probe kills a worker whose file
    is five minutes old; with `restartPolicy: Never` its pod fails, and nothing restarts it.
 3. At its end the worker uploads its session and `result.json`, then writes its outcome as its container's termination
@@ -219,18 +212,11 @@ D18):
    3,072 bytes. The operator copies it into the `FactoryJob`'s status and reports the end, and the orchestrator reads
    `result.json` and checks it against the hash ([specs/orchestrator.md](specs/orchestrator.md) R44, R46).
 
-From M8's cleanup an end without an outcome (a crash, the liveness probe, the OOM killer, the deadline, a Job deleted)
-makes a job that may have run lost; until then its final message or its lease decides, below. It is retried once if its
-template allows a retry, resuming its session or starting fresh as the template declares (an `implement` job may already
-have pushed); otherwise it goes to the router as failed. A `FactoryJob` keeps a finalizer until its end is reported, so
-that one deleted by hand still reaches the record; its job fails, without a retry
-([specs/operator.md](specs/operator.md) D23).
-
-Until M8's cleanup the worker also publishes `started`, a `heartbeat` about every minute and `finished` or `failed` to
-`results`, and the orchestrator keeps a lease of five heartbeat intervals from `started`
-([specs/orchestrator.md](specs/orchestrator.md) D5): a sweep marks a running job whose lease ran out lost, and two
-`started` of one attempt flag the job. The cleanup removes them, merged while no job runs
-([specs/contracts.md](specs/contracts.md) D20).
+An end without an outcome (a crash, the liveness probe, the OOM killer, the deadline, a Job deleted) makes a job that
+may have run lost at once. It is retried once if its template allows a retry, resuming its session or starting fresh as
+the template declares (an `implement` job may already have pushed); otherwise it goes to the router as failed. A
+`FactoryJob` keeps a finalizer until its end is reported, so that one deleted by hand still reaches the record; its job
+fails, without a retry ([specs/operator.md](specs/operator.md) D23).
 
 Until M7 the job was a message, acknowledged once `started` was confirmed: a message held unacknowledged for a whole
 run is requeued once RabbitMQ's delivery acknowledgement timeout passes, and a second worker would run the same job.
@@ -238,12 +224,12 @@ Since M7 nothing waits on an acknowledgement: the job waits as a `Pending` `Fact
 its start gets a new pod. One that ends after it never does, and a lost job's retry is a new attempt. An attempt
 runs twice only when the operator missed a start (restarted during its own delete of a pod it took for not started,
 or down for a whole run whose container record the runtime then lost; [specs/operator.md](specs/operator.md) R5,
-R12): until M8's cleanup two `started` flag it, and from the cleanup nothing does.
+R12): nothing flags it.
 
 ### Checking the state
 
 - `GET /tasks`: each task's status and phase, and the question when it waits for Christian.
-- `GET /tasks/{id}`: the task's timeline: its jobs (status, result, cost, and until M8's cleanup the lease), the
+- `GET /tasks/{id}`: the task's timeline: its jobs (status, result, cost), the
   router's decisions with their reasons, and the messages.
 - `GET /tasks/{id}/events`: the live stream.
 - `srt tasks`, `srt show <id>` and the TUI read these endpoints.

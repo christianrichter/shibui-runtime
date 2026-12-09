@@ -1,5 +1,5 @@
-"""The small sync call (docs/specs/orchestrator.md R43, D36): the operator reports each `FactoryJob`'s end, and from
-M8 its start, `POST /jobs/{name}/observed`, and the orchestrator answers whether it has recorded it. FastAPI in the
+"""The small sync call (docs/specs/orchestrator.md R43, D36): the operator reports each `FactoryJob`'s start and end,
+`POST /jobs/{name}/observed`, and the orchestrator answers whether it has recorded it. FastAPI in the
 orchestrator's process, on its event loop, on all interfaces, on port 8020, with no other route (no docs pages, no
 health check). The `Authorization` header is compared in constant time with `Bearer <FACTORY_OPERATOR_TOKEN>`, before
 the body is read; no log line holds the token or the header, uvicorn's access log off. A valid report is a unit under

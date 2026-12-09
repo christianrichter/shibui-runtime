@@ -20,17 +20,20 @@ from shibui_runtime.factory.orchestrator.core import job_name
 API_VERSION = 'shibui-runtime.crichter.io/v1alpha1'
 SERVICE_ACCOUNT = Path('/var/run/secrets/kubernetes.io/serviceaccount')
 TIMEOUT_S = 30.0  # R20: no answer within 30 seconds leaves the job for the next sweep
+# R20, operator R17b: the operator removes it once the FactoryJob's end is reported, so one deleted before the operator
+# first saw it still reports its end
+FINALIZER = 'shibui-runtime.crichter.io/report'
 CREATED = (200, 201, 409)  # R20, D35: 409 (already exists) counts as created
 REFUSED = (400, 422)  # R20: the cluster refuses the object
 
 
 def factory_job(job: c.ClaudeJob) -> dict[str, Any]:
-    """R20, operator R4: the name `<job id>-a<attempt>` and no other metadata; `spec.job` the job's spec, and the
-    fields the operator needs copied beside it."""
+    """R20, operator R4: the name `<job id>-a<attempt>` and the finalizer (operator R17b), no other metadata;
+    `spec.job` the job's spec, and the fields the operator needs copied beside it."""
     return {
         'apiVersion': API_VERSION,
         'kind': 'FactoryJob',
-        'metadata': {'name': job_name(job.job_id, job.attempt)},
+        'metadata': {'name': job_name(job.job_id, job.attempt), 'finalizers': [FINALIZER]},
         'spec': {
             'job': job.model_dump(mode='json'),
             'taskId': str(job.task_id),

@@ -1,4 +1,4 @@
-"""One job, from its job file to the exit code (worker R5 to R22, D42, D43), and from M3 its task's
+"""One job, from its job file to the exit code (worker R5 to R22, D42), and from M3 its task's
 cancel (R30), the workspace file (R31), a job without credentials (R32), its context repos (R33) and its MCP servers'
 line (R34); the task's inputs and their manifest, the preparation's last step (inputs R13, R14); from M8 the ready file
 (R38, D46), the outcome as the termination message (R36, D45), and `upload` for a `result.json` not in S3 (D47)."""
@@ -35,10 +35,6 @@ from shibui_runtime.factory.storage import Storage
 from shibui_runtime.factory.storage import StorageError
 from shibui_runtime.factory.worker.broker import Broker
 from shibui_runtime.factory.worker.broker import EventSink
-from shibui_runtime.factory.worker.broker import Heartbeats
-from shibui_runtime.factory.worker.broker import PublishFailedError
-from shibui_runtime.factory.worker.broker import heartbeat_factory
-from shibui_runtime.factory.worker.broker import job_ids
 from shibui_runtime.factory.worker.command import MCP_CATALOG
 from shibui_runtime.factory.worker.command import build_command
 from shibui_runtime.factory.worker.command import expected_session_id
@@ -48,7 +44,6 @@ from shibui_runtime.factory.worker.config import claude_env
 from shibui_runtime.factory.worker.config import job_env
 from shibui_runtime.factory.worker.outcome import Outcome
 from shibui_runtime.factory.worker.outcome import decide
-from shibui_runtime.factory.worker.outcome import job_outcome
 from shibui_runtime.factory.worker.outcome import outcome_json
 from shibui_runtime.factory.worker.process import Control
 from shibui_runtime.factory.worker.process import run_claude
@@ -69,15 +64,10 @@ from shibui_runtime.factory.worker.stream import StreamParser
 log = logging.getLogger(__name__)
 
 # R22
-EXIT_FINISHED = 0  # the outcome is `finished` (R36); until M8's cleanup `finished` sent
-EXIT_FAILED = 1  # the outcome is `failed` (R36); until M8's cleanup `failed` sent
+EXIT_FINISHED = 0  # the outcome is `finished` (R36)
+EXIT_FAILED = 1  # the outcome is `failed` (R36)
 EXIT_INVALID = 2  # the job file didn't validate (R6); the job didn't run
 EXIT_CONFIG = 3  # the configuration check failed, or the job file is missing (R2, R5); no job was read
-EXIT_BROKER = 4  # the broker didn't confirm `started` (R7); the job didn't run
-EXIT_FINAL = 5  # the broker didn't confirm the final message (R21, D43)
-
-STARTED_CONFIRM_S = 30.0  # R7
-FINAL_PUBLISH_S = 300.0  # R21
 
 ARTIFACTS = ('prompt.md', 'context.json', 'result.json', 'stderr.log', 'stream.jsonl')  # R20
 INPUTS_DIR = 'inputs'  # inputs R13: `local_state/inputs/<name>`
@@ -131,7 +121,7 @@ class JobError(Exception):
 
 
 class JobRun:
-    """Prepare, run, end (R9 to R21's uploads) for one valid job spec. `execute()` never raises."""
+    """Prepare, run, end (R9 to R20's uploads) for one valid job spec. `execute()` never raises."""
 
     def __init__(
         self,
@@ -413,26 +403,28 @@ class JobRun:
             raise JobError('cancelled', 'the task was cancelled during the preparation; claude did not start')
         return preparing.result()
 
-    async def execute(self) -> c.JobFinished | c.JobFailed:
+    async def execute(self) -> c.JobOutcome:
+        """R19's outcome after R20's uploads, as the `JobOutcome` R36 writes (contracts D19): a `finished` with the
+        SHA-256 of `result.json` as uploaded, a `failed` with the session only when its transcript exists."""
         stage = 'setup'
         try:
             mcp_config = await self.prepare_unless_cancelled()
             stage = 'run'
             outcome = await self.run(mcp_config)
         except JobError as e:
-            outcome = Outcome(e.reason, None, e.detail)
+            outcome = Outcome(e.reason, e.detail)
         except SetupError as e:
-            outcome = Outcome('setup', None, str(e))
+            outcome = Outcome('setup', str(e))
         except Exception as e:
             log.exception('the job crashed in %s', stage)
-            outcome = Outcome('setup' if stage == 'setup' else 'claude_error', None, f'{stage} crashed: {e!r}')
+            outcome = Outcome('setup' if stage == 'setup' else 'claude_error', f'{stage} crashed: {e!r}')
         await self.events.close()
 
         keys, problems = await self.upload()
         if outcome.finished and self.result_sha256 is None:  # D47: a `finished` needs its `result.json` in S3
             assert self.result_problem is not None
             problems.remove(self.result_problem)
-            outcome = Outcome('upload', None, self.result_problem)
+            outcome = Outcome('upload', self.result_problem)
         warnings = [self.redactor.text(w) for w in self.parser.state.warnings + problems]
         result_event = self.parser.state.result or {}
         cost = result_event.get('total_cost_usd')
@@ -441,11 +433,11 @@ class JobRun:
         session_id = self.own_session_id()
         if outcome.finished:
             assert session_id is not None  # R17: session_problem() fails a run without its own session
-            assert outcome.result is not None
+            assert self.result_sha256 is not None  # D47: a `finished` without `result.json` in S3 failed above
             duration_ms = result_event.get('duration_ms')
-            return c.JobFinished(
-                **job_ids(self.job),
-                result=outcome.result,
+            return c.JobOutcome(
+                version=1,
+                state='finished',
                 session_id=session_id,
                 cost_usd=cost,  # R19, contracts D10: none when the result event has no total
                 own_cost_usd=own_cost,
@@ -453,18 +445,22 @@ class JobRun:
                 duration_s=max(0.0, float(duration_ms) / 1000) if isinstance(duration_ms, int | float) else 0.0,
                 artifact_keys=tuple(keys),
                 warnings=tuple(warnings),
+                claude_version=self.claude_version,
+                result_sha256=self.result_sha256,  # R36: of `result.json` as uploaded
             )
         transcript_exists = session_id is not None and (self.project_dir / f'{session_id}.jsonl').is_file()
         detail = self.redactor.text('\n'.join([outcome.detail, *warnings]))
         assert outcome.reason is not None
-        return c.JobFailed(
-            **job_ids(self.job),
+        return c.JobOutcome(
+            version=1,
+            state='failed',
             reason=outcome.reason,
             detail=detail,
             session_id=session_id if transcript_exists else None,
             cost_usd=cost,
             own_cost_usd=own_cost,
             artifact_keys=tuple(keys),
+            claude_version=self.claude_version,
         )
 
     def cleanup(self) -> None:
@@ -473,8 +469,7 @@ class JobRun:
 
 
 class Worker:
-    """Reads its job file and runs the job (R5 to R8, R21, R22, D42), with its ready file (R38) and its outcome
-    (R36)."""
+    """Reads its job file and runs the job (R5, R6, R22, D42), with its ready file (R38) and its outcome (R36)."""
 
     def __init__(
         self,
@@ -496,10 +491,9 @@ class Worker:
         self.paths = paths or Paths()
         self.claude_bin = claude_bin
         self.env = env
-        self.heartbeats: Heartbeats | None = None
 
     def read_job(self, path: str) -> c.ClaudeJob | int:
-        """R5, R6, D42: the job from its file, or the exit code; nothing is published."""
+        """R5, R6, D42: the job from its file, or the exit code."""
         try:
             body = Path(path).read_bytes()
         except OSError as e:
@@ -511,21 +505,6 @@ class Worker:
             log.error('the job file does not validate: %s', e)
             return EXIT_INVALID
 
-    async def start(self, job: c.ClaudeJob) -> bool:
-        """R7, contracts R11: `started` confirmed; there is nothing to acknowledge or requeue (D42)."""
-        started = c.JobStarted(
-            **job_ids(job),
-            worker=self.config.worker_name,
-            claude_version=self.claude_version,
-            heartbeat_s=self.config.heartbeat_s,
-        )
-        try:
-            await self.broker.publish_result(started, timeout_s=STARTED_CONFIRM_S, retry=False)
-        except PublishFailedError as e:
-            log.error('%s: the job does not run', e)
-            return False
-        return True
-
     def write_ready(self) -> None:
         """R38: an empty file, never removed; a write that fails is logged, and the job runs on."""
         try:
@@ -533,11 +512,10 @@ class Worker:
         except OSError as e:
             log.warning('writing the ready file %s failed; the job runs on: %s', self.paths.ready_file, e)
 
-    def write_outcome(self, final: c.JobFinished | c.JobFailed, run: JobRun | None) -> None:
-        """R36: the final message's outcome replaces what the termination file holds; a write that fails is logged, and
+    def write_outcome(self, outcome: c.JobOutcome) -> None:
+        """R36: the outcome, cut to fit, replaces what the termination file holds; a write that fails is logged, and
         the exit code stays R22's."""
-        sha256 = run.result_sha256 if run is not None else None
-        body = outcome_json(job_outcome(final, claude_version=self.claude_version, result_sha256=sha256))
+        body = outcome_json(outcome)
         try:
             self.paths.termination_log.write_bytes(body)
         except OSError as e:
@@ -549,15 +527,11 @@ class Worker:
             return job
         log.info('job %s (task %s, attempt %d) in %s at %s', job.job_id, job.task_id, job.attempt, job.repo, job.ref)
         cancelled = asyncio.Event()
-        try:  # R30: before `started`, so the orchestrator's repeat of a cancel (orchestrator R12) reaches it
+        try:  # R30: before the ready file, so the orchestrator's repeat of a cancel (orchestrator R44) reaches it
             await self.broker.watch_task(job.task_id, job.job_id, cancel_watcher(job, cancelled))
         except Exception as e:
             log.warning("watching the task's status failed; the job runs without its cancel: %r", e)
-        if not await self.start(job):
-            return EXIT_BROKER
-        self.heartbeats = Heartbeats(self.broker, heartbeat_factory(job), self.config.heartbeat_s)
-        self.heartbeats.start()  # R8: before the preparation
-        self.write_ready()  # R38: after the watch (R30) and the confirm (R7), before the preparation
+        self.write_ready()  # R38: after the watch (R30), before the preparation
         run: JobRun | None = None
         try:
             try:
@@ -573,21 +547,21 @@ class Worker:
                     env=self.env,
                     cancelled=cancelled,
                 )
-                final = await run.execute()
+                outcome = await run.execute()
             except Exception as e:
-                # a bug in the worker, or no scratch dir: still exactly one final message (contracts R12)
+                # a bug in the worker, or no scratch dir: still exactly one outcome (R36, contracts R20)
                 log.exception('the job crashed')
                 reason: c.FailureReason = 'claude_error' if run is not None else 'setup'
-                final = c.JobFailed(**job_ids(job), reason=reason, detail=f'the worker crashed: {e!r}')
-            log.info('job %s: %s', job.job_id, final.type if isinstance(final, c.JobFinished) else final.reason)
-            self.write_outcome(final, run)  # R36: after the uploads (R20), before the final message (R21)
-            try:
-                await self.broker.publish_result(final, timeout_s=FINAL_PUBLISH_S, retry=True)  # R21
-            except PublishFailedError as e:
-                log.error('%s: the orchestrator finds the job by its lease', e)
-                return EXIT_FINAL  # D43
+                outcome = c.JobOutcome(
+                    version=1,
+                    state='failed',
+                    reason=reason,
+                    detail=f'the worker crashed: {e!r}',
+                    claude_version=self.claude_version,
+                )
+            log.info('job %s: %s', job.job_id, outcome.reason or outcome.state)
+            self.write_outcome(outcome)  # R36: after the uploads (R20)
         finally:
-            await self.heartbeats.stop()
             if run is not None:
                 run.cleanup()
-        return EXIT_FINISHED if isinstance(final, c.JobFinished) else EXIT_FAILED
+        return EXIT_FINISHED if outcome.state == 'finished' else EXIT_FAILED

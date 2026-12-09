@@ -159,13 +159,13 @@ def _job_lines(job: dict[str, Any]) -> list[str]:
         lines.append(f'  started twice: second worker {job["second_worker"]}')
     times = ', '.join(
         f'{name} {clock(job.get(key))}'
-        for name, key in (('started', 'started_at'), ('ended', 'ended_at'), ('lease', 'lease_until'))
+        for name, key in (('started', 'started_at'), ('ended', 'ended_at'))
         if job.get(key)
     )
     if times:
         lines.append(f'  {times}')
     if job.get('cost_usd') is not None:
-        # a `failed` carries a cost but no turns and no duration (contracts' JobFailed): none are shown, not 0
+        # a `failed` carries a cost but no turns and no duration (contracts' JobOutcome): none are shown, not 0
         parts = [f'${job["cost_usd"]:.4f}']
         if job.get('num_turns') is not None:
             parts.append(f'{job["num_turns"]} turns')
