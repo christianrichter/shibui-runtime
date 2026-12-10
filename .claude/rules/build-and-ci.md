@@ -21,7 +21,7 @@ fork's included (nothing else runs it), its jobs on `ubuntu-24.04`:
   its URL (GitHub sets `CI`; store I2). uv and helm come from their release tarballs, each checked against its SHA256.
   A failing `test` stops the run, and a PR is merged only on green checks.
 - **`operator`**, beside `test`: `make operator-check` (`./gradlew check` in `operator/`: the operator's tests,
-  Spotless, javac's lint, Error Prone and the check of the committed definition, operator D19). Its JDK comes from
+  Spotless, javac's lint, Error Prone and the check of the committed definitions, operator D19). Its JDK comes from
   Temurin's release tarball at the workflow's `JDK_VERSION`, checked against `JDK_SHA256`, and the step fails unless
   `java -version` names that Temurin; no setup-java, Gradle action or cache.
 - **`build`**, after `test` and `operator`: `make build` and `make operator-build` (the operator's image, from
