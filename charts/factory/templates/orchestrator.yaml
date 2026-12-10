@@ -1,10 +1,8 @@
 # The orchestrator (k8s R3; orchestrator R23, R40): a StatefulSet of one, `Parallel` (D23), so that a replacement
 # starts only once the old pod is gone; `tini --` first (D18). Its `.env.docker` is the Secret `secrets.envDockerFile`,
 # mounted at the path FACTORY_ENV_FILE names; a changed Secret takes effect at its restart (R9). The passwords and the
-# sync call's token come from `secrets.env` by key, before the URLs (R10); from M8, as for api, the bucket from
-# `secrets.envDocker` by key, and the workers' AWS keys and their role when the Secret holds them, and nothing else of
-# it, with AWS_REGION from `awsRegion` (R10; orchestrator D43). Its pod runs as factory-orchestrator and
-# mounts its token, to create the FactoryJobs (R2, D8; orchestrator D39); the sync call listens on 8020, behind the
+# sync call's token come from `secrets.env` by key, before the URLs (R10); nothing of `secrets.envDocker`, and no
+# AWS_REGION: it uses no S3 (R10; orchestrator D44). Its pod runs as factory-orchestrator and mounts its token, to create the FactoryJobs (R2, D8; orchestrator D39); the sync call listens on 8020, behind the
 # Service orchestrator (R3; orchestrator R43). FACTORY_LINEAR_KEYS only when `orchestrator.linearKeys` is set. Ready
 # once /tmp/ready exists, which it writes when its start has succeeded (D29; orchestrator R42); no liveness or startup
 # probe. The workspace's repos.toml comes from factory-conf, mounted by subPath at the path the code reads, and each
@@ -72,31 +70,6 @@ spec:
               value: amqp://factory-worker:factory-worker@rabbitmq/
             - name: FACTORY_ENV_FILE
               value: /opt/factory/env/.env.docker
-            - name: FACTORY_S3_BUCKET
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.secrets.envDocker }}
-                  key: FACTORY_S3_BUCKET
-            - name: AWS_ACCESS_KEY_ID
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.secrets.envDocker }}
-                  key: AWS_ACCESS_KEY_ID
-                  optional: true
-            - name: AWS_SECRET_ACCESS_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.secrets.envDocker }}
-                  key: AWS_SECRET_ACCESS_KEY
-                  optional: true
-            - name: FACTORY_AWS_ROLE_ARN
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.secrets.envDocker }}
-                  key: FACTORY_AWS_ROLE_ARN
-                  optional: true
-            - name: AWS_REGION
-              value: {{ .Values.awsRegion | quote }}
             {{- with .Values.orchestrator.linearKeys }}
             - name: FACTORY_LINEAR_KEYS
               value: {{ . | quote }}
