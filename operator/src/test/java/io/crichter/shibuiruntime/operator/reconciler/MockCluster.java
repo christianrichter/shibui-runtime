@@ -56,7 +56,7 @@ import tools.jackson.databind.node.ObjectNode;
  */
 public final class MockCluster implements AutoCloseable {
     public static final String NAMESPACE = "test";
-    static final String CONTAINER = "factory-worker";
+    public static final String CONTAINER = "factory-worker";
     public static final Duration WAIT = Duration.ofSeconds(10);
     static final String TEMPLATE_LABEL = "app.kubernetes.io/name";
     private static final File DEFINITION =

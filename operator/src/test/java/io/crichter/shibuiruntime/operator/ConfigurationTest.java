@@ -8,6 +8,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import io.crichter.shibuiruntime.operator.reconciler.MockCluster;
 import io.crichter.shibuiruntime.operator.reconciler.Settings;
 import io.fabric8.kubernetes.api.model.ConfigMapBuilder;
+import io.fabric8.kubernetes.api.model.Container;
+import io.fabric8.kubernetes.api.model.ContainerBuilder;
+import io.fabric8.kubernetes.api.model.VolumeMount;
+import io.fabric8.kubernetes.api.model.VolumeMountBuilder;
+import io.fabric8.kubernetes.api.model.VolumeProjectionBuilder;
 import io.fabric8.kubernetes.api.model.batch.v1.Job;
 import io.fabric8.kubernetes.api.model.batch.v1.JobBuilder;
 import io.fabric8.kubernetes.client.utils.KubernetesSerialization;
@@ -148,6 +153,94 @@ class ConfigurationTest {
                             .build());
             assertEquals(noToken, failure(environment));
         }
+    }
+
+    private static final VolumeMount TOKEN_MOUNT = new VolumeMountBuilder()
+            .withName("token")
+            .withMountPath("/var/run/secrets/kubernetes.io/serviceaccount")
+            .withReadOnly(true)
+            .build();
+
+    private static Container mounting(String name) {
+        return new ContainerBuilder().withName(name).withVolumeMounts(TOKEN_MOUNT).build();
+    }
+
+    /**
+     * The template with a projected volume `token`, whose sources include a service-account token when `token`, mounted
+     * in the worker's container when `inWorker`, and with the containers and init containers given added.
+     */
+    private static Job withTokenVolume(
+            boolean token, boolean inWorker, List<Container> containers, List<Container> initContainers) {
+        VolumeProjectionBuilder source = new VolumeProjectionBuilder();
+        if (token) {
+            source.withNewServiceAccountToken().withPath("token").endServiceAccountToken();
+        } else {
+            source.withNewConfigMap().withName("factory-conf").endConfigMap();
+        }
+        return new JobBuilder(MockCluster.template())
+                .editSpec()
+                .editTemplate()
+                .editSpec()
+                .addNewVolume()
+                .withName("token")
+                .withNewProjected()
+                .withSources(source.build())
+                .endProjected()
+                .endVolume()
+                .editFirstContainer()
+                .addAllToVolumeMounts(inWorker ? List.of(TOKEN_MOUNT) : List.of())
+                .endContainer()
+                .addAllToContainers(containers)
+                .addAllToInitContainers(initContainers)
+                .endSpec()
+                .endTemplate()
+                .endSpec()
+                .build();
+    }
+
+    /**
+     * Operator R2 and k8s D42: a token volume mounted in a container other than the init container `result-sidecar`
+     * fails the start, naming the file; mounted in that init container alone it passes, as a template without one does.
+     */
+    @Test
+    void aTokenMountedOutsideTheSidecarFails() throws Exception {
+        Map<String, String> environment = environment();
+        String named = Configuration.JOB_TEMPLATE + ": " + directory.resolve("worker-job.yaml")
+                + " mounts a service-account token (the volume token) in the ";
+        String only = ": only the init container result-sidecar may";
+
+        templateFile(directory, withTokenVolume(true, true, List.of(), List.of()));
+        assertEquals(named + "container " + MockCluster.CONTAINER + only, failure(environment));
+
+        templateFile(directory, withTokenVolume(true, false, List.of(mounting("other")), List.of()));
+        assertEquals(named + "container other" + only, failure(environment));
+
+        templateFile(directory, withTokenVolume(true, false, List.of(), List.of(mounting("setup"))));
+        assertEquals(named + "init container setup" + only, failure(environment));
+
+        // a regular container named result-sidecar gets no exception
+        templateFile(
+                directory, withTokenVolume(true, false, List.of(mounting(Configuration.RESULT_SIDECAR)), List.of()));
+        assertEquals(named + "container result-sidecar" + only, failure(environment));
+
+        // the init container result-sidecar alone mounts it
+        templateFile(
+                directory, withTokenVolume(true, false, List.of(), List.of(mounting(Configuration.RESULT_SIDECAR))));
+        assertEquals(
+                Configuration.RESULT_SIDECAR,
+                Configuration.read(environment)
+                        .settings()
+                        .template()
+                        .getSpec()
+                        .getTemplate()
+                        .getSpec()
+                        .getInitContainers()
+                        .get(0)
+                        .getName());
+
+        // a projected volume without a token, mounted in the worker's container
+        templateFile(directory, withTokenVolume(false, true, List.of(), List.of()));
+        Configuration.read(environment);
     }
 
     /** Operator R20 and R1: the start reads R1's six variables and no other. */
