@@ -206,14 +206,15 @@ class WorkerJobTest {
         return pod.build();
     }
 
-    /** A pod whose worker container waits with `PodInitializing` beside the init container `result-sidecar`. */
-    private static Pod initializing(ContainerState sidecar) {
-        return new PodBuilder(pod(MockCluster.waiting("PodInitializing"), null, null))
+    private static ContainerStatus initStatus(String name, ContainerState state) {
+        return new ContainerStatusBuilder().withName(name).withState(state).build();
+    }
+
+    /** A pod whose worker container waits with `reason` beside init containers with these statuses, in this order. */
+    private static Pod besideInitContainers(String reason, ContainerStatus... initContainers) {
+        return new PodBuilder(pod(MockCluster.waiting(reason), null, null))
                 .editStatus()
-                .addToInitContainerStatuses(new ContainerStatusBuilder()
-                        .withName("result-sidecar")
-                        .withState(sidecar)
-                        .build())
+                .addToInitContainerStatuses(initContainers)
                 .endStatus()
                 .build();
     }
@@ -233,16 +234,31 @@ class WorkerJobTest {
         assertEquals("Unschedulable", WORKER_JOB.notStartedMessage(Optional.of(pod(null, null, "Unschedulable"))));
         assertEquals("", WORKER_JOB.notStartedMessage(Optional.of(pod(null, null, null))));
         assertEquals("no pod", WORKER_JOB.notStartedMessage(Optional.empty()));
+        ContainerStatus sidecar = initStatus("result-sidecar", MockCluster.waiting("ImagePullBackOff"));
         assertEquals(
                 "result-sidecar: ImagePullBackOff",
-                WORKER_JOB.notStartedMessage(Optional.of(initializing(MockCluster.waiting("ImagePullBackOff")))));
+                WORKER_JOB.notStartedMessage(Optional.of(besideInitContainers("PodInitializing", sidecar))));
         assertEquals(
                 "PodInitializing",
-                WORKER_JOB.notStartedMessage(
-                        Optional.of(initializing(MockCluster.running(Instant.parse("2026-12-10T10:00:00Z"))))));
+                WORKER_JOB.notStartedMessage(Optional.of(besideInitContainers(
+                        "PodInitializing",
+                        initStatus("result-sidecar", MockCluster.running(Instant.parse("2026-12-10T10:00:00Z")))))));
         assertEquals(
                 "PodInitializing",
                 WORKER_JOB.notStartedMessage(Optional.of(pod(MockCluster.waiting("PodInitializing"), null, null))));
+        // only PodInitializing gives way to an init container's reason
+        assertEquals(
+                "ErrImagePull",
+                WORKER_JOB.notStartedMessage(Optional.of(besideInitContainers("ErrImagePull", sidecar))));
+        // the first init container, in list order, that waits with a non-empty reason
+        assertEquals(
+                "result-sidecar: ImagePullBackOff",
+                WORKER_JOB.notStartedMessage(Optional.of(besideInitContainers(
+                        "PodInitializing", initStatus("setup", MockCluster.waiting("")), sidecar))));
+        assertEquals(
+                "result-sidecar: ImagePullBackOff",
+                WORKER_JOB.notStartedMessage(Optional.of(besideInitContainers(
+                        "PodInitializing", sidecar, initStatus("setup", MockCluster.waiting("ErrImagePull"))))));
     }
 
     /** Operator R5: the pods of two Jobs. */
