@@ -527,11 +527,11 @@ A task by hand: a `PlaybookRun` whose name is a new UUID (`uuidgen`, lower case)
 `approval` or `cancel`, is a reply, an approval or a cancel (operator R24). Neither can be changed once created.
 
 Before M9's cleanup is merged, and again after its deploy, no task without a run is `running` or `waiting` and no
-job of one is `queued` or `running` ([specs/contracts.md](specs/contracts.md) D28): `srt tasks --state running --state
-waiting` lists only tasks that `kubectl -n factory get pbr` lists too; the record shows no `queued` or `running` job of
-a task without a run (the query prints no row; `run_uid` exists from M9's step 2); and `factory.commands` is empty:
+job of one is `queued` or `running` ([specs/contracts.md](specs/contracts.md) D28): both queries print no row (a task
+with a run has its `run_uid`, which exists from M9's step 2), and `factory.commands` is empty:
 
 ```bash
+kubectl -n factory exec postgres-0 -- psql -U factory -d factory -c "SELECT id, state FROM tasks WHERE run_uid IS NULL AND state IN ('running', 'waiting')"
 kubectl -n factory exec postgres-0 -- psql -U factory -d factory -c "SELECT j.task_id, j.id, j.state FROM jobs j JOIN tasks t ON t.id = j.task_id WHERE t.run_uid IS NULL AND j.state IN ('queued', 'running')"
 kubectl -n factory exec rabbitmq-0 -- rabbitmqctl list_queues name messages consumers
 ```

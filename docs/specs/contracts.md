@@ -252,20 +252,20 @@ can't express: how messages move, when they are acknowledged, how they may chang
   commands' path until the cleanup ([orchestrator](orchestrator.md) D49, [api](api.md) D24), so the switch needs no
   quiet moment: a task in flight finishes on that path, its inputs through the outbox; and `api.runs` turned off again
   goes back, until the cleanup, as [api](api.md) D30 says. The cleanup is merged after step 5, and only when no task
-  without a run is `running` or `waiting` (`srt tasks`, each such task's run looked for with `kubectl get pbr`), no job
-  of a task without a run is `queued` or `running` (a query of the record's `jobs` and `tasks.run_uid`, which RUNTIME.md
-  gives), and `factory.commands` holds no message (`srt queues`) (Christian, Dec 10 and 11 2026); its MR's description
-  gives the commands that check it, and they run again after its deploy. Why: after it nothing takes the inputs of a
-  task without a run or creates its `FactoryJob`s, so one that runs or waits would stay so, while a `done` or `failed`
-  one only refuses a reply ([api](api.md) D24); and a cancelled task without a run can keep a `queued` job or a
-  `Pending` `FactoryJob`, whose worker no repeated `cancelled` stops after the cleanup ([orchestrator](orchestrator.md)
-  R44), so it would run its whole job. Accepted (Christian, Dec 11 2026): a reply to a `done` task without a run sent
-  between the merge and the end of its deploy goes through the old API's outbox, and its task's next job can stay
-  `queued` for good, which the check after the deploy shows; a `FactoryJob` of such a task that runs is stopped by
-  deleting it by hand ([operator](operator.md) R15b). After its deploy `factory.commands` is deleted by hand, as M7's
-  jobs queue and M8's results queues were, with the commands in RUNTIME.md. Why this order: nothing goes through the new
-  paths before step 5, so each step builds on the one before it (the orchestrator's call on the operator's shapes, the
-  API's stream on the orchestrator's table), and the chart's parts go with the step that needs them, as M8b's did (D24).
+  without a run is `running` or `waiting` and no job of such a task is `queued` or `running` (two queries of the
+  record's `tasks.run_uid` and `jobs`, which RUNTIME.md gives), and `factory.commands` holds no message (`srt queues`)
+  (Christian, Dec 10 and 11 2026); its MR's description gives the commands that check it, and they run again after its
+  deploy. Why: after it nothing takes the inputs of a task without a run or creates its `FactoryJob`s, so one that runs
+  or waits would stay so, while a `done` or `failed` one only refuses a reply ([api](api.md) D24); and a cancelled task
+  without a run can keep a `queued` job or a `Pending` `FactoryJob`, whose worker no repeated `cancelled` stops after
+  the cleanup ([orchestrator](orchestrator.md) R44), so it would run its whole job. Accepted (Christian, Dec 11 2026): a
+  reply to a `done` task without a run sent between the merge and the end of its deploy goes through the old API's
+  outbox, and its task's next job can stay `queued` for good, which the check after the deploy shows; a `FactoryJob` of
+  such a task that runs is stopped by deleting it by hand ([operator](operator.md) R15b). After its deploy
+  `factory.commands` is deleted by hand, as M7's jobs queue and M8's results queues were, with the commands in
+  RUNTIME.md. Why this order: nothing goes through the new paths before step 5, so each step builds on the one before it
+  (the orchestrator's call on the operator's shapes, the API's stream on the orchestrator's table), and the chart's
+  parts go with the step that needs them, as M8b's did (D24).
 - **D29** (M9) What goes at M9's cleanup, D28's step 6 (Christian, Dec 10 2026): the commands `TaskCreated`,
   `UserMessage`, `Approval` and `Cancel`, their queue `factory.commands` (R1), the API's outbox ([api](api.md) R13) and
   the orchestrator's consumer ([orchestrator](orchestrator.md) R1); the status events on the broker, which the
@@ -432,8 +432,9 @@ can't express: how messages move, when they are acknowledged, how they may chang
 
   `RunObserved`'s fields have plain JSON types, the ones the definitions give the resources' fields (strings, a boolean,
   numbers, lists and objects), and none of the contracts' constraints: no `Source` or `type` value list, no `InputFile`
-  pattern, no size; and every field of `spec`, of a message and of a file is optional (absent or null) but those the
-  definitions require (`playbook`; a message's `run` and `type`), so a value missing from a resource fails the
+  pattern, no size; and every field of `spec`, of a message and of a file is optional (absent or null) but
+  `spec.playbook`, and a message's `name`, `type` and `created_at`, which the definition or the message's metadata
+  always gives (a message carries no `run`: the call is its run's), so a value missing from a resource fails the
   orchestrator's checks, not the body's validation. So a body the operator builds from a resource the API server took
   always validates ([orchestrator](orchestrator.md) R47's 422 is for a body that isn't that shape), and every rule of
   the values is the orchestrator's, which refuses an input that breaks one ([orchestrator](orchestrator.md) R48, R50;

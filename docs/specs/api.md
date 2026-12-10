@@ -135,10 +135,13 @@ the status stream included (D24, D27).
   ([inputs](inputs.md) R6, D18) stay as they are, and the API knows the ID before it uploads a task's files. The
   resource's `metadata.uid` as the ID was not taken: the API would learn it only from the create's answer.
 - **D26** (M9) The API reads the record from Postgres. A task Postgres doesn't hold yet, whose run exists, is answered
-  from the run (R29), so a read right after `POST /tasks` finds the task; a message not yet recorded isn't merged into
-  a timeline (Christian, Dec 10 2026). Why: a run reaches the record only at the operator's next call, a second or so
-  later; a write sent again is R25's repeat, and `srt reply --follow` waits for `taken_at` anyway
-  ([clients](clients.md) R2), while merging the run's messages would cost a Kubernetes list on every timeline read.
+  from the run (R29), so a read right after `POST /tasks` finds the task; a message not yet recorded isn't merged into a
+  timeline (Christian, Dec 10 2026). Why: a run reaches the record only at the operator's next call, a second or so
+  later; a write sent again is R25's repeat, and `srt reply --follow` waits for `taken_at` anyway ([clients](clients.md)
+  R2), while merging the run's messages would cost a Kubernetes list on every timeline read. Accepted (the API's checks
+  are advisory, D24): a run the orchestrator refuses after the API's 201, when their checks disagree during a deploy, is
+  never recorded, so the Linear adapter, which follows only the tasks `GET /tasks` lists ([linear](linear.md) R30),
+  shows nothing more of it; the issue is delegated again.
 - **D27** (M9) The status stream comes from Postgres: the API sends a followed task's rows of `status_events`
   ([store](store.md) R34), which the orchestrator writes in the transaction of the change each reports
   ([orchestrator](orchestrator.md) D47), read at least once a second; the job events still come from RabbitMQ, and a
@@ -154,10 +157,10 @@ the status stream included (D24, D27).
   [orchestrator](orchestrator.md) D38 accepted it: from M9's cleanup a broker whose volume is replaced while the API
   runs has no workers' account until the API restarts, which [RUNTIME.md](../RUNTIME.md) says to do.
 - **D29** (M9) The API reaches the Kubernetes API with httpx and the token of its own ServiceAccount, `factory-api`
-  ([k8s](k8s.md) D43), read from its file for each call, as [orchestrator](orchestrator.md) D39 has it; its Role
-  allows `create` and `get` on `playbookruns` and `runmessages` and nothing else ([k8s](k8s.md) R2) (Christian, Dec 9
-  and 10 2026). Why: the API creates the resources and reads one by name (R25, R28, R29), and needs neither a watch nor
-  a patch, since a cancel is a message; it must never hold the workers' ServiceAccount or an admin token. D16's bearer
+  ([k8s](k8s.md) D43), read from its file for each call, as [orchestrator](orchestrator.md) D39 has it; its Role allows
+  `create` and `get` on `playbookruns` and `runmessages` and nothing else ([k8s](k8s.md) R2) (Christian, Dec 9 and 10
+  2026). Why: the API creates the resources and reads one by name (R25, R28 to R30), and needs neither a watch nor a
+  patch, since a cancel is a message; it must never hold the workers' ServiceAccount or an admin token. D16's bearer
   token stays the clients' way into the API.
 - **D30** (M9) `FACTORY_API_RUNS`, from the chart's `api.runs` ([k8s](k8s.md) D46), off by default, decides how a new
   task is made: on, a `PlaybookRun` (R27); off, its rows and an outbox row, as before M9 (R6). An input follows its
@@ -292,12 +295,12 @@ the status stream included (D24, D27).
   unbind failed while the connection was down stays recorded, as aio-pika keeps it to restore, and once the connection
   is back it is unbound if the task still has no stream. (M9) The stream's status events go on from that new state's
   `status_seq` (R30).
-- **R20** Each event is validated against the contracts' `Event` before it is sent; an invalid one is dropped and
-  logged (contracts R8; events are transient, and the API's queue has no dead-letter exchange), and so is a status from
-  anyone but the orchestrator (contracts R4a), and from M9 every status from the broker (R30). A stream doesn't end on
-  its own: the client closes it, or a stop of the API (SIGTERM), which cuts the open streams after 3 seconds so that
-  it exits within the pod's 10-second grace period ([k8s](k8s.md) R2); uvicorn's graceful shutdown would wait for every
-  stream.
+- **R20** Each event is validated against the contracts' `Event` before it is sent; an invalid one is dropped and logged
+  (contracts R8; events are transient, and the API's queue has no dead-letter exchange), and so is a status from anyone
+  but the orchestrator (contracts R4a), and from M9 every status from the broker (R30). A stream doesn't end on its own
+  but at R17's `overflow` and, from M9, R30's close for a run refused or gone: the client closes it, or a stop of the
+  API (SIGTERM), which cuts the open streams after 3 seconds so that it exits within the pod's 10-second grace period
+  ([k8s](k8s.md) R2); uvicorn's graceful shutdown would wait for every stream.
 
 ### Deployment
 
@@ -386,12 +389,12 @@ the status stream included (D24, D27).
   cancel's `reason`), `approved` for an approval, `files` for a reply (as R27's), `source`; with the label
   `shibui-runtime.crichter.io/run`, the task's ID, and an owner reference to the run, with its uid, `controller: true`
   and no `blockOwnerDeletion`, as [operator](operator.md) R25 gives one. It writes nothing in Postgres, and answers 202
-  with the ID. For a task Postgres holds, a run the `get` doesn't find (deleted by hand, [operator](operator.md) D31)
-  or one whose uid isn't the task's `run_uid` (a run applied again under its name, which
-  [orchestrator](orchestrator.md) R49 refuses): 409, saying that the task's run is gone. A task Postgres doesn't hold
-  whose run is `Refused`, also one refused between R12's `get` and R28's, is R29's: 404. The
-  create's answers are R27's. A task without a run takes R9 to R11's writes and R13's outbox until M9's cleanup, and
-  after it a 409 saying that the task was made before runs.
+  with the ID. For a task Postgres holds, a run the `get` doesn't find (deleted by hand, [operator](operator.md) D31) or
+  one whose uid isn't the task's `run_uid` (a run applied again under its name, which [orchestrator](orchestrator.md)
+  R49 refuses): 409, saying that the task's run is gone. A task Postgres doesn't hold whose run R28's `get` finds
+  `Refused` or doesn't find, also when R12's `get` still found it, is R29's: 404. The create's answers are R27's. A task
+  without a run takes R9 to R11's writes and R13's outbox until M9's cleanup, and after it a 409 saying that the task
+  was made before runs.
 - **R29** (M9, D26) A task Postgres doesn't hold is looked for as a run of its ID (a `get`). Found, and its status not
   `Refused` ([operator](operator.md) R29), `GET /tasks/{id}` and R15's `state` answer it from the run: its ID, repo,
   ref, playbook, `linear_issue`, template and source from its spec; state `running`, no phase, question or job, cost
@@ -402,14 +405,14 @@ the status stream included (D24, D27).
   a 429, a 5xx): 503, naming the call. `GET /tasks` lists only the tasks Postgres holds.
 - **R30** (M9, D27) The status stream: R15's binding is `task.<id>.job.#`, the job events alone. After the `state`,
   beside the job events as they arrive, a stream gets each of its task's rows of `status_events` ([store](store.md) R34)
-  whose `seq` is at least that `state`'s `status_seq`, in `seq` order and each once, as R15 sends an event
-  (`event: <the event's kind>`, `data: <the event's JSON>`); the API reads the rows of every task with an open stream
-  at least once a second. A new `state` (R19) moves the stream on to that state's `status_seq`. While the followed
-  task isn't in Postgres, the API also gets its run at most once a second, and closes the stream once the run is
+  whose `seq` is at least that `state`'s `status_seq`, in `seq` order and each once, as R15 sends an event (`event: <the
+  event's kind>`, `data: <the event's JSON>`); the API reads the rows of every task with an open stream at least once a
+  second. A new `state` (R19) moves the stream on to that state's `status_seq`. While the followed task isn't in
+  Postgres, the API also gets its run once a second, with its read of the rows, and closes the stream once the run is
   `Refused` ([operator](operator.md) R29) or gone, so that a client that opens it again gets R29's 404 (`srt submit
-  --follow` then ends with 1, [clients](clients.md) R4). A read that fails is
-  logged and tried again a second later, and the streams stay open. Every `task_status` or `job_status` from the
-  broker is dropped and logged (R20), whoever sent it.
+  --follow` then ends with 1, [clients](clients.md) R4). A read that fails is logged and tried again a second later, and
+  the streams stay open. Every `task_status` or `job_status` from the broker is dropped and logged (R20), whoever sent
+  it.
 - **R31** (M9, D28) At start, after its declarations (R2), the API makes sure the workers' broker account exists, as
   [orchestrator](orchestrator.md) R45 does until M9's cleanup: three idempotent `PUT`s to the management API at
   `RABBITMQ_MANAGEMENT_URL`, through the client it shares with the orchestrator (D20): the user and password of
@@ -420,9 +423,9 @@ the status stream included (D24, D27).
 - **R32** (M9, D29) The Kubernetes client: httpx to the API server that k8s's `KUBERNETES_SERVICE_HOST` and
   `KUBERNETES_SERVICE_PORT` name ([k8s](k8s.md) R3), with the pod's ServiceAccount token, read from
   `/var/run/secrets/kubernetes.io/serviceaccount/token` for each call, and the cluster's CA and the namespace from the
-  same directory; each call times out after 30 seconds. It makes only R25's and R27 to R29's calls: `create` and `get`
-  of `playbookruns` and `runmessages` in that namespace. A missing token file fails the call (R27 to R29's 503), not
-  the start. Neither the token nor the header is logged. The code that talks to Kubernetes is one module behind a small
+  same directory; each call times out after 30 seconds. It makes only R25's and R27 to R30's calls: `create` and `get`
+  of `playbookruns` and `runmessages` in that namespace. A missing token file fails the call (R27 to R29's 503), not the
+  start. Neither the token nor the header is logged. The code that talks to Kubernetes is one module behind a small
   protocol, so that the tests use a fake (A12).
 
 ## Not in scope

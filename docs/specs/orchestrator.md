@@ -732,17 +732,20 @@ which take R7 to R10a's rules for a run's task and messages.
   failure (D9) is answered 503, and the operator asks again ([operator](operator.md) R27).
 - **R48** (D46) A run whose name names no task (and whose call doesn't say `deleted`, R52): its name is a UUID (the
   definition requires one too, [operator](operator.md) R23) and no recorded message's ID (its prompt message takes it,
-  below; [api](api.md) R25 refuses such a `request_id` on `POST /tasks`), and its spec passes the checks [api](api.md)
-  R5 makes of `POST /tasks` ([api](api.md) R4), run by the same code: the playbook loaded; the repo known; for a
-  playbook with `task_template` the template's checks, for another a prompt of at most 64 KiB of UTF-8 and no template;
-  a `linear_issue` of [api](api.md) R5's pattern; a `source` that is one of the contracts' `Source` values, or none; and
-  its files' references as [inputs](inputs.md) R23 checks them, without S3 (D44). A run that fails a check is refused:
-  nothing is written, and the answer carries `refused`, the first failed check's reason in the API's words. Otherwise
-  the unit records the task as [api](api.md) R6 records one from `POST /tasks`, `running`: its ID the run's name,
-  `run_uid` the run's uid ([store](store.md) R35), its `source` the spec's, or `kubectl` when the spec names none
-  ([contracts](contracts.md) D26), its first message (`prompt`) with the task's ID as its own, and an `inputs` row per
-  file, with that message ([inputs](inputs.md) R8); then R7's first job in the same unit, `queued`, without a
-  `FactoryJob` from the orchestrator (R56).
+  below; [api](api.md) R25 refuses such a `request_id` on `POST /tasks`), and its spec, read as [api](api.md) R4's body
+  by the same model (the definition's names mapped to the body's, the body's defaults applied: `ref` `master`, and
+  `source` `kubectl` when it names none), validates as that body does (so a run without a `repo` or, for a playbook
+  without `task_template`, a `prompt`, or with a `ref` the body's pattern refuses, is refused with the validation's
+  reason) and passes the checks [api](api.md) R5 makes of `POST /tasks`, run by the same code: the playbook loaded; the
+  repo known; for a playbook with `task_template` the template's checks, for another a prompt of at most 64 KiB of UTF-8
+  and no template; a `linear_issue` of [api](api.md) R5's pattern; a `source` that is one of the contracts' `Source`
+  values; and its files' references as [inputs](inputs.md) R23 checks them, without S3 (D44). A run that fails a check
+  is refused: nothing is written, and the answer carries `refused`, the first failed check's reason in the API's words.
+  Otherwise the unit records the task as [api](api.md) R6 records one from `POST /tasks`, `running`: its ID the run's
+  name, `run_uid` the run's uid ([store](store.md) R35), its `ref` and `source` as read ([contracts](contracts.md) D26),
+  its first message (`prompt`) with the task's ID as its own, and an `inputs` row per file, with that message
+  ([inputs](inputs.md) R8); then R7's first job in the same unit, `queued`, without a `FactoryJob` from the orchestrator
+  (R56).
 - **R49** (D50) A run whose name names a recorded task: when the task's `run_uid` is the run's uid, the run is that
   task, and its spec is neither checked nor recorded again (it can't change, [operator](operator.md) D27); when it is
   another uid, or none (a task without a run), the run is refused with the reason "the task `<name>` belongs to
@@ -758,9 +761,9 @@ which take R7 to R10a's rules for a run's task and messages.
     reply without a text, a reply whose job fails [api](api.md) R5's checks for a playbook with `task_template`, an
     approval without `approved`; a `source` that isn't one of the contracts' `Source` values; its files' references as
     [inputs](inputs.md) R23 checks them) is refused with that check's reason and recorded as refused (R6a), with its
-    text (empty when it has none, and cut to its first 64 KiB), `source` `kubectl` when its own isn't one of the
-    contracts' values, and without its files' rows, so that the timeline shows it and `srt reply --follow` ends
-    ([clients](clients.md) R2);
+    text (empty when it has none, and cut to its first 64 KiB of UTF-8, no character cut in two), `source` `kubectl`
+    when its own isn't one of the contracts' values, and without its files' rows, so that the timeline shows it and `srt
+    reply --follow` ends ([clients](clients.md) R2);
   - any other is recorded as a message of the task: its ID the name, its kind the `type` (`reply`, `approval` or
     `cancel`, [store](store.md) R8), its text, `approved` and `source` (`kubectl` when it names none), and a reply's
     `inputs` rows ([inputs](inputs.md) R8). Then a reply is taken as R8 takes a `message`, an approval as R9, a cancel
