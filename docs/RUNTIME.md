@@ -14,9 +14,9 @@ run it day to day: [OVERVIEW.md](OVERVIEW.md)'s "What you type".
 Stored in `.env.docker` (not committed). Every worker gets it as its environment, plus `AMQP_URL` and `AWS_REGION`,
 and from the operator `FACTORY_JOB_FILE` (worker R1, R24); the API gets `FACTORY_S3_BUCKET`, and `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and
 `FACTORY_AWS_ROLE_ARN` when the file has them, to put a task's files and read the sessions
-([specs/inputs.md](specs/inputs.md) R2, [specs/api.md](specs/api.md) R26), and from M8 the orchestrator the same
-keys, to read a job's `result.json` ([specs/orchestrator.md](specs/orchestrator.md) D43); the orchestrator gets it
-mounted too (it reads Claude Code's credential,
+([specs/inputs.md](specs/inputs.md) R2, [specs/api.md](specs/api.md) R26), and from M8 until M8b's cleanup the
+orchestrator the same keys, to read a job's `result.json` ([specs/orchestrator.md](specs/orchestrator.md) D43, D44);
+the orchestrator gets it mounted too (it reads Claude Code's credential,
 `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`, from it for the router, [specs/orchestrator.md](specs/orchestrator.md)
 R40), and `srt replay` reads the checkout's copy on the host (or `FACTORY_ENV_FILE`'s) for the router's credential:
 
@@ -121,16 +121,17 @@ have these settings and this policy:
   }
   ```
 
-The worker, the API and from M8 the orchestrator take their AWS credentials from boto3's default chain, and with
-`FACTORY_AWS_ROLE_ARN` assume that role with them ([specs/worker.md](specs/worker.md) D41). So a deployment reaches the
-bucket in one of three ways:
+The worker, the API and from M8 until M8b's cleanup the orchestrator take their AWS credentials from boto3's default
+chain, and with `FACTORY_AWS_ROLE_ARN` assume that role with them ([specs/worker.md](specs/worker.md) D41). So a
+deployment reaches the bucket in one of three ways:
 
 - **Plain keys:** an IAM user with the policy above; its access keys go into `.env.docker` as `AWS_ACCESS_KEY_ID` and
   `AWS_SECRET_ACCESS_KEY`.
 - **A minimal key and a role:** the role holds the policy above, and an IAM user may do nothing but assume it. Its keys
-  go into `.env.docker` as above, and the role's ARN as `FACTORY_AWS_ROLE_ARN`. The worker, the API and from M8 the
-  orchestrator assume the role on their first request to S3, as the session `factory`, for the role's default hour, and
-  again before its credentials expire. The user's only policy, with the role's ARN in place of `ROLE_ARN`:
+  go into `.env.docker` as above, and the role's ARN as `FACTORY_AWS_ROLE_ARN`. The worker, the API and from M8 until
+  M8b's cleanup the orchestrator assume the role on their first request to S3, as the session `factory`, for the
+  role's default hour, and again before its credentials expire. The user's only policy, with the role's ARN in place
+  of `ROLE_ARN`:
 
   ```json
   {
@@ -148,15 +149,17 @@ bucket in one of three ways:
   }
   ```
 
-- **EKS:** the role holds the policy above and reaches the pods of `api` and the workers through the chart's
-  ServiceAccount, and from M8 the orchestrator's through its own, `factory-orchestrator`, which carries the same
-  `serviceAccount.annotations` (k8s D35): `serviceAccount.enabled: true` in the deployment's values, its name
+- **EKS:** the role holds the policy above and reaches the pods of `api` and, until M8b's step 2, the workers through
+  the chart's ServiceAccount; from M8 until M8b's cleanup the orchestrator's through its own, `factory-orchestrator`;
+  and from M8b's step 2 the workers' through theirs, `factory-worker`; each carries the same
+  `serviceAccount.annotations` (k8s D35, D42): `serviceAccount.enabled: true` in the deployment's values, its name
   `serviceAccount.name` (default `factory`), in the release's namespace (k8s D35). `.env.docker` holds no AWS key and no
   `FACTORY_AWS_ROLE_ARN`. Either:
   - IRSA: the role's ARN in `serviceAccount.annotations` as `eks.amazonaws.com/role-arn`, and the role's trust policy
     naming the cluster's OIDC provider (`OIDC_PROVIDER`, the cluster's issuer without `https://`, registered in IAM)
-    and the ServiceAccount, `NAMESPACE` and `NAME` (from M8 both ServiceAccounts: the `sub` condition a list of
-    `system:serviceaccount:NAMESPACE:NAME` and `system:serviceaccount:NAMESPACE:factory-orchestrator`):
+    and the ServiceAccount, `NAMESPACE` and `NAME` (from M8 the `sub` condition a list of every ServiceAccount above:
+    `system:serviceaccount:NAMESPACE:NAME`, `system:serviceaccount:NAMESPACE:factory-orchestrator` until M8b's cleanup,
+    and `system:serviceaccount:NAMESPACE:factory-worker` from M8b's step 2, added before its deploy):
 
     ```json
     {
@@ -168,7 +171,8 @@ bucket in one of three ways:
         "Condition": {"StringEquals": {
           "OIDC_PROVIDER:aud": "sts.amazonaws.com",
           "OIDC_PROVIDER:sub": ["system:serviceaccount:NAMESPACE:NAME",
-                                "system:serviceaccount:NAMESPACE:factory-orchestrator"]
+                                "system:serviceaccount:NAMESPACE:factory-orchestrator",
+                                "system:serviceaccount:NAMESPACE:factory-worker"]
         }}
       }]
     }
@@ -176,8 +180,9 @@ bucket in one of three ways:
 
   - or EKS Pod Identity: no annotation, the cluster's EKS Pod Identity Agent, an association of the role with the
     release's namespace and the ServiceAccount's name (`aws eks create-pod-identity-association --cluster-name CLUSTER
-    --role-arn ROLE_ARN --namespace NAMESPACE --service-account NAME`, and from M8 a second one with
-    `--service-account factory-orchestrator`), and the role's trust policy:
+    --role-arn ROLE_ARN --namespace NAMESPACE --service-account NAME`, from M8 until M8b's cleanup a second one with
+    `--service-account factory-orchestrator`, and from M8b's step 2 one with `--service-account factory-worker`, made
+    before its deploy), and the role's trust policy:
 
     ```json
     {
@@ -191,18 +196,19 @@ bucket in one of three ways:
     ```
 
   The factory relies on EKS mounting its AWS token into a pod that mounts no ServiceAccount token
-  (`automountServiceAccountToken: false`, k8s D8): that token's audience, `sts.amazonaws.com` for IRSA and
-  `pods.eks.amazonaws.com` for Pod Identity, isn't the Kubernetes API's. This is unverified on a live cluster as of
-  Dec 3 2026. The trust policies follow AWS's EKS user guide as read on Dec 3 2026.
+  (`automountServiceAccountToken: false`, k8s D8; from M8b a worker's pod mounts one into its sidecar alone, k8s
+  D42): that token's audience, `sts.amazonaws.com` for IRSA and `pods.eks.amazonaws.com` for Pod Identity, isn't the
+  Kubernetes API's. This is unverified on a live cluster as of Dec 3 2026. The trust policies follow AWS's EKS user
+  guide as read on Dec 3 2026.
 
 Leave a key's line out of `.env.docker` rather than set it empty: boto3 (botocore 1.43.123) takes an empty
 `AWS_ACCESS_KEY_ID` as unset, but a key beside an empty `AWS_SECRET_ACCESS_KEY` stops the start of the worker (exit 3)
-and of the API (`PartialCredentialsError`), and from M8 fails the orchestrator's bucket check
+and of the API (`PartialCredentialsError`), and from M8 until M8b's cleanup fails the orchestrator's bucket check
 ([specs/orchestrator.md](specs/orchestrator.md) R1). A wrong or missing credential, or a role that can't be assumed,
 fails the worker's bucket check (worker R2: it exits with 3 and takes no job), and the API's first put or read, answered
-503 ([specs/inputs.md](specs/inputs.md) R2), and from M8 the orchestrator's bucket check, an ERROR line
-`S3 bucket check failed` in its log after its start, and its read of a `result.json`, answered 503 to the operator
-([specs/orchestrator.md](specs/orchestrator.md) R1, R46).
+503 ([specs/inputs.md](specs/inputs.md) R2), and from M8 until M8b's cleanup the orchestrator's bucket check, an ERROR
+line `S3 bucket check failed` in its log after its start, and its read of a `result.json`, answered 503 to the
+operator ([specs/orchestrator.md](specs/orchestrator.md) R1, R46).
 
 ## The Linear adapter's setup
 
@@ -309,7 +315,7 @@ defaults:
 | Secret (its value) | Keys | Who reads it |
 |---|---|---|
 | `factory-env` (`secrets.env`) | `FACTORY_RABBITMQ_PASSWORD`, `FACTORY_POSTGRES_PASSWORD`, `FACTORY_API_TOKEN`, `FACTORY_OPERATOR_TOKEN`: `docker/.env`'s four | each workload its own keys ("Environment variables", above) |
-| `factory-env-docker` (`secrets.envDocker`) | a key per variable of `.env.docker` | the workers, all of it; `api`, and from M8 `orchestrator`, `FACTORY_S3_BUCKET`, and `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `FACTORY_AWS_ROLE_ARN` when it holds them |
+| `factory-env-docker` (`secrets.envDocker`) | a key per variable of `.env.docker` | the workers, all of it; `api`, and from M8 until M8b's cleanup `orchestrator`, `FACTORY_S3_BUCKET`, and `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `FACTORY_AWS_ROLE_ARN` when it holds them |
 | `factory-env-docker-file` (`secrets.envDockerFile`) | `.env.docker`, the whole file | `orchestrator`, mounted as its `FACTORY_ENV_FILE` |
 | `factory-env-linear` (`secrets.envLinear`), only with `linear.enabled` | a key per variable of `.env.linear` | `linear`, all of it |
 
@@ -423,6 +429,11 @@ the definition gets its own apply, right before it:
 A pull request closed unmerged after its apply leaves its definition in the cluster: master's file is applied again,
 with `REF` `master`.
 
+From M8b the chart's `crds/` also holds the definition of `JobResult`
+(`charts/factory/crds/jobresults.shibui-runtime.crichter.io-v1.yml`, operator D24), applied the same way, with its
+file's name in the command, before the deploy of M8b's step 1 ([specs/contracts.md](specs/contracts.md) D24), and
+again before any deploy that changes it.
+
 ## The operator
 
 The operator ([specs/operator.md](specs/operator.md)) starts a worker for each `FactoryJob`, which the orchestrator
@@ -433,6 +444,12 @@ Before the deploy that brings the operator (k8s R11, D40):
 - the definition of `FactoryJob` is applied, the one of the commit that deploy runs ("The definition of
   `FactoryJob`", above);
 - `factory-env` holds `FACTORY_OPERATOR_TOKEN` ("The Secrets", above).
+
+From M8b the operator starts only on a cluster whose authorization limits each token to its Role, RBAC: it refuses to
+start when it may read the Secrets of its namespace, which its Role doesn't grant (operator D25, R2a), since each
+worker's pod then holds a token in its sidecar (k8s D42). Where RBAC is off, turn it on before the deploy of M8b's
+step 1 (on microk8s `microk8s enable rbac`), and check that the cluster's own parts still work: each kubelet, add-on
+and controller then needs rights of its own, which differ per cluster.
 
 After it, the operator's pod is ready:
 
@@ -478,6 +495,11 @@ with the same `delete_queue` command without `--if-empty`:
 ```bash
 kubectl -n factory exec rabbitmq-0 -- rabbitmqctl delete_queue factory.results
 ```
+
+After the deploy of M8b's cleanup ([specs/contracts.md](specs/contracts.md) D24), the orchestrator uses no AWS
+identity: on EKS, IRSA's trust policy may drop `factory-orchestrator`, and Pod Identity's association with it may be
+deleted (above, "The S3 bucket and the workers' identity"). Its mounted `.env.docker` still holds the workers' AWS
+keys where they use keys (orchestrator D44).
 
 ## Build
 

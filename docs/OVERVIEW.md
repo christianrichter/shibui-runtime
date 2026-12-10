@@ -32,7 +32,8 @@ yours, but for one exception, a workspace's playbook that leaves the merge to it
 
 - **API:** what `srt`, the TUI and the Linear adapter talk to. **Orchestrator:** takes the results and your messages,
   asks the router, applies the decision, and creates a `FactoryJob` for each job. **Operator:** starts one worker
-  container per `FactoryJob`. **Worker:** runs one job and exits.
+  container per `FactoryJob`, and reports its end with its outcome and, from M8b, its result, which the worker's
+  sidecar wrote into the job's `JobResult`. **Worker:** runs one job and exits.
 - **Linear adapter** (`linear`): optional, on with the chart's `linear.enabled` ([specs/k8s.md](specs/k8s.md) D36);
   the one part that talks to Linear. It answers Linear's webhook, which Tailscale Funnel
   publishes, turns an issue delegated to the factory into a `software-change` task, passes your replies, approvals and
@@ -251,7 +252,8 @@ kind of work (a backfill, a QA run) is a new folder, not new code.
   (worker D22), and it can read the worker's own credentials (worker D18). Its pod reaches every pod and Service of
   the cluster, besides the internet, the LAN and the tailnet, and credentials keep it from the factory: the API's
   token, Postgres's password, the broker's accounts (the workers' can't touch the commands, contracts R5a), Linear's
-  signature, and no ServiceAccount token in its pod (k8s R17). These are deferred with the other security items.
+  signature, and no ServiceAccount token in its container (from M8b its pod's sidecar holds one, out of its reach,
+  which may only patch `JobResult`s; k8s R17, D42). These are deferred with the other security items.
 - **The router can't change a template's session mode, tools or model, and can't skip a gate.** It picks only which
   ended job an `ask` forks. Code enforces the rest.
 - **The factory never merges or approves an MR.** The review job runs without the GitLab and GitHub tokens (worker

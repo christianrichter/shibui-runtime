@@ -1,7 +1,8 @@
 # Contracts
 
 - **Milestone:** every milestone; first used by M1; M7 (no jobs queue, the sync call's shapes); M8 (a job's
-  outcome as its termination message, its start and end through the sync call, no results queue).
+  outcome as its termination message, its start and end through the sync call, no results queue); M8b (a job's
+  structured result through the operator's end report, not S3).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/contracts.py` (the fields, the names, the queue arguments, the AMQP properties),
   [schemas/](schemas/) (the JSON Schemas generated from it by `src/shibui_runtime/factory/schemas.py` with
@@ -10,8 +11,8 @@
 ## The task
 
 The messages between the API, the orchestrator and the workers, the shapes of the operator's sync call with the
-orchestrator (M7), the worker's outcome, which the operator reads from its pod (M8), and the names they use on the
-broker and in S3. Every component depends on them, so they come
+orchestrator (M7), the worker's outcome, which the operator reads from its pod (M8), the result the operator sends in
+its end report (M8b), and the names they use on the broker and in S3. Every component depends on them, so they come
 first, and their fields live in code. This document holds the rules the code
 can't express: how messages move, when they are acknowledged, how they may change.
 
@@ -91,16 +92,20 @@ can't express: how messages move, when they are acknowledged, how they may chang
   container's termination message, and the files two probes check ([worker](worker.md) R36 to R38); the operator
   reports the start and the end, the end with the outcome, through the sync call (R19; [operator](operator.md) R17,
   R17a); the orchestrator reads the structured result from the job's `result.json` in S3 and checks it against
-  the outcome's SHA-256 ([orchestrator](orchestrator.md) R46). `started`, `heartbeat`, `finished` and `failed` go,
+  the outcome's SHA-256 ([orchestrator](orchestrator.md) R46), until M8b's cleanup, and from it takes the result from
+  the operator's end report (D23). `started`, `heartbeat`, `finished` and `failed` go,
   and with them `factory.results` and `factory.results-in` (D11), at M8's cleanup (D20). Why: a job's end has one
-  source, its pod's status, which no worker can write for another job (no worker has a Kubernetes token), while
+  source, its pod's status, which no worker can write for another job (a worker's container has no Kubernetes token,
+  and from M8b its sidecar's may only patch `JobResult`s, [k8s](k8s.md) D42), while
   the workers' broker account can send a result for any job whose IDs it knows (R5a); and a `result.json` that
   another job overwrote (the workers may write any key in the bucket, [worker](worker.md) R28) fails the hash.
 - **D19** (M8) `JobOutcome` carries the fields of `JobFinished` and `JobFailed` (R12) but the message's own (`type`,
   `message_id`, `sent_at` and the IDs, which the pod names) and `result`, the structured output, which stays in the
-  job's `result.json` ([worker](worker.md) R20); and `claude_version`, which `started` carried, and for a `finished`
-  `result_sha256`, the SHA-256 of `result.json` as uploaded: `version` 1, `state` (`finished` or `failed`), `reason` (a
-  `failed`'s `FailureReason`), `detail`, `session_id`, `cost_usd`, `own_cost_usd`, `num_turns`, `duration_s`,
+  job's `result.json` ([worker](worker.md) R20), and from M8b's step 2 in its `JobResult` too (D23); and
+  `claude_version`, which `started` carried, and for a `finished` `result_sha256`, the SHA-256 of `result.json` as
+  the worker wrote it ([worker](worker.md) R36): `version` 1, `state` (`finished` or `failed`), `reason` (a `failed`'s
+  `FailureReason`), `detail`,
+  `session_id`, `cost_usd`, `own_cost_usd`, `num_turns`, `duration_s`,
   `artifact_keys`, `warnings`, `claude_version` and `result_sha256`. Its JSON is at most 3,072 bytes in UTF-8, which the
   worker keeps by cutting `detail` and the warnings ([worker](worker.md) R36) (Christian, Dec 8 2026). Why: the
   kubelet keeps a termination message's last 4,096 bytes ([operator](operator.md), "Kubernetes, JOSDK and fabric8 as
@@ -152,19 +157,52 @@ can't express: how messages move, when they are acknowledged, how they may chang
   cleanup's orchestrator no longer takes; that job may end lost, retried or decided as its template says
   ([orchestrator](orchestrator.md) R44), or, when its worker ended without an outcome before the deploy, stay `queued`
   or `running`, its task then cancelled by hand.
-- **D21** (M8) `FailureReason` gains `upload` (the worker couldn't upload `result.json`, [worker](worker.md) D47),
+- **D21** (M8) `FailureReason` gains `upload` (a `finished` job whose artifacts the worker couldn't write, or whose
+  `result.json` it couldn't upload, [worker](worker.md) D47, R20),
   `result_mismatch` (`result.json` missing or not matching the outcome's hash, [orchestrator](orchestrator.md)
   R46) and `deleted` (the job's `FactoryJob` was deleted before its end, [orchestrator](orchestrator.md) R44). As
   D7 asks, the consumers take them before anything sends them (the orchestrator, and in a `JobOutcome` the
   operator too, D19): step 1 (D20) brings them, with the worker that
   sends `upload` in its `failed` and the orchestrator that records it, on one image; `version` stays 1 (Christian,
-  Dec 8 2026).
+  Dec 8 2026). From M8b's step 2 (D24) `upload` is also a `finished` job's result that the worker couldn't hand to
+  its sidecar, or one above 512 KiB ([worker](worker.md) D48), and from M8b's cleanup a failed upload of `result.json`
+  to S3 is no longer one ([worker](worker.md) D47), while a `finished` whose artifacts the worker couldn't write
+  still is ([worker](worker.md) R20).
 - **D22** (M8) `JobObserved` gains the phase `Running`, for the operator's start report ([operator](operator.md)
   R17a); the `reason`s `Started` (the start report's), `Hung` (a liveness probe's kill, [operator](operator.md)
   R15) and `Deleted` ([operator](operator.md) R15b); and three optional fields, `pod` (the worker's pod),
   `started_at` (when its container started) and `outcome` (the worker's `JobOutcome`, when its termination
   message is one). The orchestrator takes them from step 2 (D20), the operator sends them from step 3; `version`
   stays 1 (R9) (Christian, Dec 8 2026).
+- **D23** (M8b) `JobObserved` gains `result`, optional, a string: the text the job's `JobResult` holds, which its
+  worker's sidecar wrote from `result.json` ([worker](worker.md) D48, D49), sent by the operator in an end report
+  whose outcome is a `finished` with `result_sha256` ([operator](operator.md) R17). From M8b's cleanup the
+  orchestrator takes the job's structured result from it, and checks its bytes in UTF-8 against the outcome's
+  `result_sha256` ([orchestrator](orchestrator.md) D44, R46); before, it ignores the field (R9). `version` stays 1
+  (Christian, Dec 10 2026). Why a string: the hash covers `result.json`'s bytes, which an object parsed and written
+  again on the way wouldn't keep.
+- **D24** (M8b) M8b is deployed in three steps, each a factory task and its own MR (Christian, Dec 10 2026):
+  1. the operator creates each `FactoryJob`'s `JobResult`, reads it at the end and sends its text as `result` (D23),
+     and refuses to start where its authorization allows everything ([operator](operator.md) D24, D25, R2, R2a, R8,
+     R9, R17, R22; [k8s](k8s.md) R2), with the definition of `JobResult` applied by hand before its deploy
+     ([operator](operator.md) D15); `JobObserved` gains `result`, which the orchestrator ignores until step 3 (R9);
+  2. the worker hands a `finished` job's `result.json` to a sidecar, which writes it into the `JobResult`, and the
+     chart's worker template gets the sidecar, its token and the workers' ServiceAccount and Role
+     ([worker](worker.md) D48, D49, R36, R39, R40; [k8s](k8s.md) D42, R2, R4, R6); the orchestrator still reads S3;
+  3. the cleanup: the orchestrator takes the result from the end report and reads nothing from S3, without its S3
+     client, bucket, AWS settings and bucket check; the chart gives it no key of `factory-env-docker` and its
+     ServiceAccount no AWS annotations; a failed upload of `result.json` is a warning again
+     ([orchestrator](orchestrator.md) D43, D44, R1, R43, R46; [k8s](k8s.md) D35, R9, R10; [worker](worker.md)
+     D47); and every item these specs, DESIGN.md, RUNTIME.md and OVERVIEW.md mark as holding until M8b's cleanup
+     goes. It is merged after step 2's deploy, and only when every `FactoryJob` is `Reported` ([operator](operator.md)
+     R17): none is `Pending`, `Starting` or `Running`, without a phase yet, or ended with its report not yet recorded.
+     Its MR's description gives the command that checks it, so that no job a worker without a sidecar ran is recorded
+     after it.
+
+  Steps 1 and 2 deploy while jobs run: the orchestrator ignores step 1's `result` (R9), and an operator of step 1
+  sends none while the `JobResult` holds no text, as without a sidecar. Why three steps, not D20's four, each consumer
+  first: the orchestrator, the consumer, ignores the field until the cleanup, so it needs no S3 fallback that the
+  cleanup would remove.
 
 ## Requirements
 
@@ -261,8 +299,9 @@ can't express: how messages move, when they are acknowledged, how they may chang
 - **R20** (M8, D18) A worker reads one job spec from its file ([worker](worker.md) R5) and, once it has subscribed to
   its task's status events, writes its ready file; the operator reports the job's start once the worker's
   container is ready ([worker](worker.md) R38, [operator](operator.md) R17a). From its start the worker touches its
-  alive file every `heartbeat_s`, and at its end, after its uploads, it writes exactly one `JobOutcome` as its
-  termination message ([worker](worker.md) R36, R37).
+  alive file every `heartbeat_s`, and at its end, after its uploads and, from M8b's step 2, its result's handover
+  ([worker](worker.md) R39), it writes exactly one `JobOutcome` as its termination message ([worker](worker.md) R36,
+  R37).
 - **R21** (M8, D18) The operator reports each `FactoryJob`'s end, with the worker's `JobOutcome` when its termination
   message is one ([operator](operator.md) R17). An end with an outcome is the job's end; one without, other than
   `Deleted` (which fails the job), of a job that may have run, makes the job lost from M8's cleanup
@@ -286,7 +325,7 @@ can't express: how messages move, when they are acknowledged, how they may chang
     `Running` for the start report), its `exit_code` (none when the worker container left none), its `reason`, one
     of a closed set ([operator](operator.md) R13 to R15b, R17a): `Completed`, `Error`, `OOMKilled`,
     `DeadlineExceeded`, `InvalidJobFile`, `TooManyRestarts`, `JobGone`, and from M8 `Started`, `Hung` and `Deleted`;
-    its `message` and its `restarts`; from M8 `pod`, `started_at` and `outcome` (D22);
+    its `message` and its `restarts`; from M8 `pod`, `started_at` and `outcome` (D22); from M8b `result` (D23);
   - `JobObservedAnswer`, which the orchestrator gives: `recorded`, true once the report's unit has committed.
 
   R9's rules for changing a field hold for both, the operator being `JobObserved`'s producer and the orchestrator its
@@ -311,6 +350,7 @@ can't express: how messages move, when they are acknowledged, how they may chang
 - **A4** (M8) `tests/test_factory_contracts.py`: R19, D19, D21 and D22, the schemas current, offline.
 - **A5** (M8) `tests/test_factory_worker_job.py`, `tests/test_factory_worker_outcome.py`: R20 on the worker's side,
   offline.
+- **A6** (M8b) `tests/test_factory_contracts.py`: R19's `result` and D23, the schemas current, offline.
 - **I1** (M1) A job spec with `version` 2 lands in `factory.dead-letters`.
 - **I2** R5a on a real RabbitMQ 4.4, by hand: the account refused for the default
   exchange, `amq.direct`, `amq.topic`, a task status, the binding keys `#`, `task.#` and `task.<id>.job.#`, reading the

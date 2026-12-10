@@ -3,15 +3,17 @@
 - **Milestone:** M2 (the minimal orchestrator); M3 (the router, the guards, the retry of a lost job, the cancel of a
   running job); M4 (a task's Linear issue, the MR guard's own issue, [linear](linear.md) R42); M5 (k8s, Postgres's
   password); M7 (a `FactoryJob` per job, the small sync call, the workers' broker account); M8 (a job's start and end
-  from the operator's reports, its result from S3; the lease goes at M8's cleanup).
+  from the operator's reports, its result from S3; the lease goes at M8's cleanup); M8b (the result from the
+  operator's end report; no S3 from M8b's cleanup).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/orchestrator/` (`python -m shibui_runtime.factory.orchestrator`), and from M3
   `src/shibui_runtime/factory/router/` (the router's call, its prompt's frame, the guards and `attempt.py`, which runs
   them, R31 to R33; shared with `srt replay`), `orchestrator/questions.py` (the factory's own questions),
   and `src/shibui_runtime/factory/envfile.py` (R40's credential, read by `srt replay` too, [clients](clients.md) R12).
   From M7 its Kubernetes client and the sync call's server in `orchestrator/` (D39, R43), and the RabbitMQ management
-  API client it shares with the [API](api.md), `src/shibui_runtime/factory/management.py` (R45). From M8 it reads
-  `result.json` through `src/shibui_runtime/factory/storage.py`, shared with the worker and the API (R46). The operator:
+  API client it shares with the [API](api.md), `src/shibui_runtime/factory/management.py` (R45). From M8 until M8b's
+  cleanup it reads `result.json` through `src/shibui_runtime/factory/storage.py`, shared with the worker and the API
+  (R46, D44). The operator:
   [operator.md](operator.md). The store: [store.md](store.md); the contracts: [contracts.md](contracts.md); the worker:
   [worker.md](worker.md); the playbooks: [playbooks.md](playbooks.md).
 
@@ -19,12 +21,12 @@
 
 The orchestrator consumes `factory.commands`, owns every state change in Postgres, creates a `FactoryJob` for each job,
 which the [operator](operator.md) runs, takes each job's start and end from the operator's reports and its result from
-S3 (M8), and publishes the status events (DESIGN.md "Orchestrator"). It keeps the results and, from M8's cleanup, marks
-a job lost whose pod ended without an outcome. After every result of a task's newest job, every lost job that isn't
-retried, and every reply and approval, the router, a Haiku call, picks the next step from a closed set of actions, and
-code checks the pick against the guards before it carries it out (DESIGN.md principle 3). A new task starts its
-playbook's first template, a lost job is retried as its template allows, and a cancel stops a running job. The playbooks
-themselves are [playbooks.md](playbooks.md)'s.
+S3 (M8), from M8b's cleanup from the end report, and publishes the status events (DESIGN.md "Orchestrator"). It
+keeps the results and, from M8's cleanup, marks a job lost whose pod ended without an outcome. After every result of a
+task's newest job, every lost job that isn't retried, and every reply and approval, the router, a Haiku call, picks the
+next step from a closed set of actions, and code checks the pick against the guards before it carries it out
+(DESIGN.md principle 3). A new task starts its playbook's first template, a lost job is retried as its template
+allows, and a cancel stops a running job. The playbooks themselves are [playbooks.md](playbooks.md)'s.
 
 ## Decisions
 
@@ -222,7 +224,8 @@ M7's decisions:
   in PR #9's review), while heartbeats, results, replies and the sync call (R43) waited; the API's outbox ends a task's
   commands for its round the same way ([api](api.md) R13).
 - **D42** (M8) The operator's reports are a job's start and end (Christian, Dec 8 2026). An end with the worker's
-  outcome ends the job as the outcome says, its structured result read from S3 and checked against the outcome's hash
+  outcome ends the job as the outcome says, its structured result read from S3 (from M8b's cleanup taken from the
+  report, D44) and checked against the outcome's hash
   (R46). An end without one, from M8's cleanup ([contracts](contracts.md) D20), which replaces D37: a job that may have
   run is lost, and retried or decided as D18 says. A `FactoryJob` deleted before its end fails its job with `deleted`,
   without a retry, logged as a WARNING, since a delete is someone's deliberate act, and the pre-start ends fail it as
@@ -241,7 +244,15 @@ M7's decisions:
   logs the result (R1), which the cleanup's merge looks for ([contracts](contracts.md) D20) (Christian, Dec 8 2026,
   after the spec check's rounds 4 to 6 found edges in a check that stopped the start, added in round 3). Why: until the
   cleanup the orchestrator seldom reads S3 (R46), so a wrong S3 credential would otherwise show only once the cleanup
-  makes every `finished` job's end report read S3.
+  makes every `finished` job's end report read S3. Until M8b's cleanup, which replaces it with D44.
+- **D44** (M8b) From M8b's cleanup ([contracts](contracts.md) D24) the orchestrator takes a `finished` job's
+  structured result from the operator's end report, `JobObserved`'s `result` ([contracts](contracts.md) D23), checks
+  it against the outcome's `result_sha256` (R46), and reads nothing from S3: it has no S3 client, bucket, AWS settings
+  or bucket check, and uses no AWS identity, though the env file it reads for Claude Code's credential alone (R40) may
+  still hold the workers' AWS keys (Christian, Dec 9 and 10 2026). It replaces D43. Why: its decisions no longer
+  depend on S3, which stays the archive of every artifact ([worker](worker.md) D48); the hash, not the way the bytes
+  come, makes the result the job's own, and the orchestrator checks it as it checks every rule of an outcome
+  ([contracts](contracts.md) D19).
 
 ## Requirements
 
@@ -257,15 +268,16 @@ M7's decisions:
   `FACTORY_OPERATOR_TOKEN` (R43), `RABBITMQ_MANAGEMENT_URL` and `FACTORY_WORKER_AMQP_URL` (R45), these three required; a
   playbook that fails its checks, a credential missing or doubled (R40), or a required variable missing or empty exits
   non-zero; after the `FactoryJob`s, once the consumer runs, the decisions due (R38, D29). Between the consumer and the
-  decisions due it writes its ready file (R42). From M8 also `FACTORY_S3_BUCKET`, required, `AWS_REGION` and the AWS
-  credentials as boto3's default chain finds them, with `FACTORY_AWS_ROLE_ARN`, the role to assume with them, optional,
-  as the worker reads them ([worker](worker.md) R1, D41; D43); and from M8, once its ready file is written (R42), it
-  checks its bucket once with a `HeadBucket`, in the background, and logs the result: the INFO line
-  `S3 bucket check passed` when the `HeadBucket` succeeds, an ERROR line `S3 bucket check failed: <error>` with any
-  error, which covers building the client and its credentials; nothing waits for the check or depends on it (D43).
-  Nothing of S3 is built before the ready file: the check builds its own client, and R46 builds the one it reads with at
-  its first read, and again at the next read after a build that failed, that read answered 503 (R43). The cleanup's
-  merge looks for the INFO line since the orchestrator's last start ([contracts](contracts.md) D20).
+  decisions due it writes its ready file (R42). From M8 until M8b's cleanup (D44) also `FACTORY_S3_BUCKET`, required,
+  `AWS_REGION` and the AWS credentials as boto3's default chain finds them, with `FACTORY_AWS_ROLE_ARN`, the role to
+  assume with them, optional, as the worker reads them ([worker](worker.md) R1, D41; D43); and in that time, once its
+  ready file is written (R42), it checks its bucket once with a `HeadBucket`, in the background, and logs the result:
+  the INFO line `S3 bucket check passed` when the `HeadBucket` succeeds, an ERROR line
+  `S3 bucket check failed: <error>` with any error, which covers building the client and its credentials; nothing
+  waits for the check or depends on it (D43).
+  In that time nothing of S3 is built before the ready file: the check builds its own client, and R46 builds the one it
+  reads with at its first read, and again at the next read after a build that failed, that read answered 503 (R43);
+  M8's cleanup's merge looked for the INFO line since the orchestrator's last start ([contracts](contracts.md) D20).
 - **R2** One change at a time (D1). Handling a command, a sync call (R43) or a sweep is one unit: its
   transaction, then the `FactoryJob`s it creates (R20), then its events, then the message's acknowledgement or the
   call's answer. The next unit starts after it.
@@ -594,10 +606,10 @@ M7's decisions:
   process. A request whose `Authorization` header isn't `Bearer <FACTORY_OPERATOR_TOKEN>`, compared in constant time, is
   answered 401 and changes nothing; a body that doesn't validate as the contracts' `JobObserved`
   ([contracts](contracts.md) R19), 422. A valid one is a unit (R2) under the lock, after R46's read for a `finished`
-  outcome: R44's transaction, then its events, then the answer, 200 with the contracts' `JobObservedAnswer`, `recorded`
-  true. A database failure (D9), and from M8 a read of S3 that fails other than by a missing object (R46), is answered
-  503, and the operator asks again ([operator](operator.md) R17, R17a). The server has no other route, and no log line
-  holds the token.
+  outcome until M8b's cleanup: R44's transaction, then its events, then the answer, 200 with the contracts'
+  `JobObservedAnswer`, `recorded` true. A database failure (D9), and from M8 until M8b's cleanup a read of S3 that fails
+  other than by a missing object (R46), is answered 503, and the operator asks again ([operator](operator.md) R17,
+  R17a). The server has no other route, and no log line holds the token.
 - **R44** What a report changes (D42), by the `FactoryJob`'s name, `<job id>-a<attempt>`; from M8's cleanup
   ([contracts](contracts.md) D20), every report that changes its job also records the report's `pod` and `started_at`
   as the job's worker and start when the job has none, before anything else the report changes, so before R29's
@@ -642,7 +654,8 @@ M7's decisions:
 
 ### M8: the outcome's result
 
-- **R46** (D42, D43) For a report's `finished` outcome (R44), before the report's unit and outside the lock (R43), the
+- **R46** (D42, D43, D44) Until M8b's cleanup: for a report's `finished` outcome (R44), before the report's unit and
+  outside the lock (R43), the
   orchestrator reads the job's row, and only when the row has the report's attempt as its current one and the job hasn't
   ended or is `lost` does it read the job's `result.json` from S3, with connect and read timeouts of 10 seconds and one
   attempt, set as the default client configuration of the orchestrator's boto3 session, so that they hold for every
@@ -659,6 +672,13 @@ M7's decisions:
   answer within the timeouts, a 5xx, a refused access) changes nothing, and the call is answered 503 (R43). A `failed`
   outcome reads nothing.
 
+  From M8b's cleanup (D44), for a report's `finished` outcome, in the report's unit as R44 applies it: the job's result
+  is the report's `result` ([contracts](contracts.md) D23), whose bytes in UTF-8 the orchestrator compares, as SHA-256,
+  with the outcome's `result_sha256`; the job's result is that JSON's `structured_output`. A report without `result`, a
+  hash that differs, an outcome without `result_sha256`, a `result` that isn't JSON, or a `structured_output` that
+  isn't a JSON object: the job is `failed` instead, with the `failure_reason` `result_mismatch`, a `failure_detail`
+  naming which, and the outcome's session ID and costs; R16 follows. Nothing of it reads S3 or answers 503.
+
 ## Not in scope
 
 - The router's own read-only tools (DESIGN.md "The router": later), and the Linear adapter (M4, [linear](linear.md)).
@@ -670,7 +690,7 @@ M7's decisions:
   orchestrator restarts (D38).
 - Deleting a cancelled task's `FactoryJob`s (D17), and the sync call's token rotated without a restart of the
   orchestrator and the operator.
-- A read-only S3 identity of the orchestrator's own (D43).
+- A read-only S3 identity of the orchestrator's own (D43); from M8b's cleanup it uses none (D44).
 
 ## Open checks
 
@@ -718,6 +738,8 @@ M7's, with a fake of the Kubernetes client (D39) and of the management API:
   `apiVersion`, `kind` and `metadata` aside (a JSON Schema check alone allows such fields), offline.
 - **A20** (M8) `tests/test_factory_orchestrator.py`: R1's S3 settings and bucket check, R44's start report, outcomes,
   `Deleted` and ends without an outcome, R46 and D43, with S3 faked, offline.
+- **A21** (M8b) `tests/test_factory_orchestrator.py`: R46 from the report's `result`, R43 without the 503 for S3, R1
+  without S3, and D44, offline.
 
 Integration runs with Haiku, with `srt` ([clients](clients.md)):
 
@@ -775,6 +797,11 @@ D30's, by hand on the host:
 - **I21** After the deploy of D30's own cost: a new job's own cost in `srt show` equals its transcript's, the `costUSD`
   its `result` events' `model_usage_since_last_result` give. (Before it, on Nov 4 2026, a resume and a fork on Haiku
   with a host-only `cost-check` playbook showed each job's own cost equal to that figure.)
+
+M8b's, after its cleanup ([contracts](contracts.md) D24):
+
+- **I22** A `job` task ends `finished`, its result in the record that of its `JobResult`; the orchestrator's
+  environment has no `FACTORY_S3_BUCKET` and no AWS key, and its log no bucket check since its start.
 
 ## Stops
 

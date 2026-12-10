@@ -1,9 +1,10 @@
 # Operator
 
-- **Milestone:** M7; M8 (the worker's outcome from its termination message, the start report, the finalizer).
+- **Milestone:** M7; M8 (the worker's outcome from its termination message, the start report, the finalizer); M8b
+  (each job's `JobResult`, the result in the end report, a cluster whose authorization limits tokens).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `operator/` (a Gradle project in Java, `./gradlew check`), its image `operator/Dockerfile`, and the
-  definition of `FactoryJob` that fabric8's generator writes from its Java classes into
+  definitions of `FactoryJob` and, from M8b, `JobResult` that fabric8's generator writes from its Java classes into
   `charts/factory/crds/` (R22). The chart's objects for it, its Deployment, ServiceAccount and Role, are
   [k8s](k8s.md)'s (R2, R3); the worker's Job template it fills is [k8s](k8s.md) R4's. The small sync call's other side
   is [orchestrator](orchestrator.md)'s (D36, R43, R44), its shapes are [contracts](contracts.md) R19's. The worker it
@@ -15,7 +16,8 @@ The operator starts the factory's workers. Each job attempt is a custom resource
 orchestrator creates after it records the job ([orchestrator](orchestrator.md) D35). The operator reconciles each one:
 it starts a worker's Job for it within a limit per pool, delivers the job to the worker as a file, makes a new pod for
 a worker that ends before it began, writes the `FactoryJob`'s status and events, reports its start and its end to the
-orchestrator, the end with the worker's outcome (M8), holds it with a finalizer until its end is reported (M8), and
+orchestrator, the end with the worker's outcome (M8) and the result its worker's sidecar wrote into the job's
+`JobResult`, which the operator creates (M8b), holds it with a finalizer until its end is reported (M8), and
 deletes it a day later. The `FactoryJob`s waiting for a slot are the job queue (`kubectl get fj`). It replaces the
 starter (DESIGN.md "Operator"); it never touches RabbitMQ, Postgres or S3.
 
@@ -51,6 +53,13 @@ the facts D5, D11, D15, D16, D21 to D23 and R5's `message` and start rest on.
 - At a Job's `activeDeadlineSeconds` the Job controller deletes its pod at once: the pod's last status, with the
   message its container wrote on SIGTERM, is seen only in watch events, never in a pod that can be read afterwards
   (Dec 8 2026).
+- A native sidecar, an init container with `restartPolicy: Always`, starts before the pod's containers, and the
+  kubelet stops it with SIGTERM after the last of them has exited (0.26 to 0.64 seconds after, in six runs): a pod whose
+  worker exited 0 and whose sidecar exited 0 on that SIGTERM is `Succeeded`, its Job `Complete`. The sidecar's status
+  is in `initContainerStatuses`, the worker's stays in `containerStatuses`. At a deadline both get SIGTERM, the
+  worker's container first, and the pod goes as without a sidecar (Dec 10 2026).
+- The API server answers a merge patch of about 100 KB into an object in 48 milliseconds, and refuses a ConfigMap
+  above 1 MiB with 422 `Invalid` (Dec 10 2026).
 
 ## Decisions
 
@@ -177,6 +186,21 @@ the facts D5, D11, D15, D16, D21 to D23 and R5's `message` and start rest on.
   M9, with its run, still reaches the record; a finalizer on the pod would keep the message a worker writes at its
   deadline (as found), at the price of a second finalizer to remove on every path, and the Job's `DeadlineExceeded` says
   enough.
+- **D24** (M8b) A job's structured result reaches the operator as a `JobResult`, a resource of the factory's own in
+  `FactoryJob`'s group and version (D4), namespaced, short name `jr`, whose `spec.result`, a string, is `result.json`'s
+  text, which the worker's sidecar writes ([worker](worker.md) D49). The operator creates it empty before a
+  `FactoryJob`'s first Job, named after the `FactoryJob` and owned by it (R8), reads it at the end and sends its text in
+  the end report (R17; [contracts](contracts.md) D23), and leaves its check against the outcome's hash to the
+  orchestrator ([orchestrator](orchestrator.md) R46). Its definition is generated, committed and applied by hand as
+  `FactoryJob`'s (D15) (Christian, Dec 9 and 10 2026). Why: the orchestrator decides without S3 (DESIGN.md "A job's
+  start, liveness and end"); the operator, not the sidecar, creates it, so that it outlives the worker's Job, which
+  goes an hour after its end (D8); and a kind of its own, not a ConfigMap, so that the workers' Role may patch results
+  and nothing else ([k8s](k8s.md) D42).
+- **D25** (M8b) The operator starts only on a cluster whose authorization limits what a token may do: it refuses to
+  start when it may read the Secrets of its namespace, which its Role doesn't grant (R2a) (Christian, Dec 10 2026). It
+  reverses [k8s](k8s.md) D1's "nor its authorization" for the factory. Why: from M8b each worker's pod holds a token
+  in its sidecar, beside job code ([k8s](k8s.md) D42), and where authorization allows everything that token can do
+  anything; with RBAC on the check costs one call at the start.
 
 ## Requirements
 
@@ -190,11 +214,18 @@ the facts D5, D11, D15, D16, D21 to D23 and R5's `message` and start rest on.
   positive number where one is asked fails the start with a non-zero exit, the message naming the variable and never
   the token's value.
 - **R2** At start it reads the template once: a file that is missing, isn't one Job, or doesn't set
-  `automountServiceAccountToken: false` in its pod's spec ([k8s](k8s.md) D8) fails the start with a non-zero exit. A
+  `automountServiceAccountToken: false` in its pod's spec ([k8s](k8s.md) D8) fails the start with a non-zero exit;
+  from M8b so does one in which a container other than the init container `result-sidecar` mounts a volume whose
+  `projected` sources include a `serviceAccountToken` ([k8s](k8s.md) D42). A template without the sidecar is valid. A
   change to the template takes effect when the operator restarts, which the chart's checksum annotation brings
   ([k8s](k8s.md) D35).
-- **R3** Once its start has succeeded (R1, R2), it answers `GET /ready` on port 8080 with 200, the chart's readiness
-  probe ([k8s](k8s.md) R3); before that nothing listens on the port. A standby (R19) is ready too.
+- **R2a** (M8b, D25) After R2 and before its leader election (R19), the operator creates a `SelfSubjectAccessReview`
+  for `get` on `secrets` in its namespace. An answer with `allowed` true fails the start with a non-zero exit and a
+  message saying that the cluster lets the operator read Secrets its Role doesn't grant, so a worker's sidecar token
+  would reach beyond its Role ([k8s](k8s.md) D1, D42); a review that fails (no answer within 30 seconds, a refusal)
+  fails the start too, and k8s restarts the pod.
+- **R3** Once its start has succeeded (R1, R2, from M8b R2a), it answers `GET /ready` on port 8080 with 200, the
+  chart's readiness probe ([k8s](k8s.md) R3); before that nothing listens on the port. A standby (R19) is ready too.
 
 ### The resource
 
@@ -231,7 +262,8 @@ the facts D5, D11, D15, D16, D21 to D23 and R5's `message` and start rest on.
   more `Starting` and `Running` `FactoryJob`s than the limit, also when more `Pending` ones than it allows are created
   at once. A slot that frees is taken within 5 seconds, and a new `FactoryJob` that finds a slot free is started
   within 5 seconds.
-- **R7** The pause: after a pre-start end (R11, R12) or a refused start (R10), of the ConfigMap's create or the Job's,
+- **R7** The pause: after a pre-start end (R11, R12) or a refused start (R10), of the ConfigMap's create, from M8b
+  the `JobResult`'s, or the Job's,
   the operator creates no Job, for any `FactoryJob`, for 60 seconds, logged and with an event naming the cause and the
   pause. The pause is held in the operator's memory, so a restart ends it: a restarted operator may start Jobs before
   the 60 seconds are over.
@@ -240,6 +272,8 @@ the facts D5, D11, D15, D16, D21 to D23 and R5's `message` and start rest on.
 
 - **R8** Before its first Job, the operator creates a ConfigMap named after the `FactoryJob`, owned by it, with one key,
   `job.json`: `spec.job` as JSON. A ConfigMap that exists already, its own from an earlier reconcile, is used as it is.
+  From M8b (D24), after the ConfigMap and before its first Job, it creates the `JobResult` named after the
+  `FactoryJob`, owned by it, without a `result`; one that exists already is used as it is, whatever it holds.
 - **R9** Each pod's Job is the template (R2) with:
   - the name `factory-worker-<FactoryJob name>-<restarts>`, so a create the operator repeats gets "already exists"
     and makes no second Job;
@@ -247,7 +281,8 @@ the facts D5, D11, D15, D16, D21 to D23 and R5's `message` and start rest on.
   - the labels `shibui-runtime.crichter.io/factoryjob`, `shibui-runtime.crichter.io/task` and
     `shibui-runtime.crichter.io/job`, the `FactoryJob`'s name and its `taskId` and `jobId`, on the Job and its pod,
     beside the template's ([k8s](k8s.md) R4);
-  - the image `FACTORY_WORKER_IMAGE` (D12);
+  - the image `FACTORY_WORKER_IMAGE` (D12), on the worker's container and, from M8b, on every init container of the
+    template (the sidecar, [k8s](k8s.md) R4);
   - `activeDeadlineSeconds` of `FACTORY_OPERATOR_DEADLINE_S` (D9);
   - the ConfigMap (R8) as a volume, mounted read-only at `/opt/factory/job/`, and the variable
     `FACTORY_JOB_FILE=/opt/factory/job/job.json` ([worker](worker.md) R5).
@@ -255,10 +290,10 @@ the facts D5, D11, D15, D16, D21 to D23 and R5's `message` and start rest on.
   It records the Job's name in the status, clears `podName`, `startedAt`, `reason`, `message`, `exitCode` and, from
   M8, `outcome`, so that a new pod's status never carries an earlier pod's outcome (R13 takes the last end's `reason`
   and `message` at that end), and moves the `FactoryJob` to `Starting`.
-- **R10** A refused start: the cluster answers the ConfigMap's create (R8) or the Job's (R9) with a 4xx status other
-  than 409 (R8's or R9's "already exists") and 429. It leaves the `FactoryJob` `Pending`, with an event naming what was
-  refused and why, and pauses the launches (R7). A 429, a 5xx or no answer is no refusal: the reconcile fails and is
-  retried, without the pause or an event.
+- **R10** A refused start: the cluster answers the ConfigMap's create (R8), from M8b the `JobResult`'s (R8), or the
+  Job's (R9) with a 4xx status other than 409 (R8's or R9's "already exists") and 429. It leaves the `FactoryJob`
+  `Pending`, with an event naming what was refused and why, and pauses the launches (R7). A 429, a 5xx or no answer is
+  no refusal: the reconcile fails and is retried, without the pause or an event.
 
 ### Watching a `FactoryJob`
 
@@ -318,7 +353,12 @@ the facts D5, D11, D15, D16, D21 to D23 and R5's `message` and start rest on.
   `POST <FACTORY_ORCHESTRATOR_URL>/jobs/<name>/observed` with the header `Authorization: Bearer <token>` and the
   contracts' `JobObserved` ([contracts](contracts.md) R19): its phase, exit code, `reason` (R13 to R15b), `message`
   and `restarts`, and from M8, each when there is one, `outcome` (D21), `pod`, its last pod's name, and `started_at`,
-  that pod's worker container's `startedAt`.
+  that pod's worker container's `startedAt`; and from M8b `result` ([contracts](contracts.md) D23): for an end whose
+  `outcome` is a `finished` with `result_sha256`, the operator gets the `FactoryJob`'s `JobResult` (D24) from the API
+  server, not from a cache, before each try of the report, and sends its `spec.result` when that is a string that
+  isn't empty. A `JobResult` that is missing (404) or holds no `result` sends none; a get that fails otherwise (no
+  answer, a 5xx, a refusal) sends no report, and is tried again with it, as below. It sends the text as it finds it,
+  without checking it ([orchestrator](orchestrator.md) R46 does).
   A 200 whose `JobObservedAnswer` says `recorded` sets the condition `Reported` true. Anything else (no answer within
   300 seconds, a refusal, a 503) is logged with an event, and the call is tried again, at growing intervals of at most
   a minute, until it is recorded. A `FactoryJob` that is `Reported` is never reported again.
@@ -336,7 +376,7 @@ the facts D5, D11, D15, D16, D21 to D23 and R5's `message` and start rest on.
 ### Cleanup
 
 - **R18** A `FactoryJob` that has been `Reported` (R17) for 24 hours is deleted, and with it, by their owner
-  references, its ConfigMap and the Jobs still left (D18). One not yet `Reported` stays.
+  references, its ConfigMap, from M8b its `JobResult`, and the Jobs still left (D18). One not yet `Reported` stays.
 
 ### Leader election
 
@@ -351,7 +391,8 @@ the facts D5, D11, D15, D16, D21 to D23 and R5's `message` and start rest on.
   credential, and it reaches only the Kubernetes API, with the Role [k8s](k8s.md) R2 gives it, and the sync call (D3).
   The start of its leader election (R19) creates a `SelfSubjectRulesReview`, JOSDK's check of its rights on the Lease,
   which reads no object and which Kubernetes' default ClusterRole `system:basic-user` allows every authenticated
-  identity, outside that Role (the user's decision, Dec 7 2026).
+  identity, outside that Role (the user's decision, Dec 7 2026); from M8b, R2a's `SelfSubjectAccessReview` is allowed
+  the same way.
 
 ### Build and image
 
@@ -366,11 +407,11 @@ the facts D5, D11, D15, D16, D21 to D23 and R5's `message` and start rest on.
   image runs as a non-root user whose uid and gid, 10001, its `USER` gives as numbers, so that a cluster that requires
   `runAsNonRoot` (Pod Security's restricted level) runs it without a change to the chart (the user's decision, Dec 7
   2026).
-- **R22** fabric8's CRD generator writes the definition of `FactoryJob` from its Java classes to
-  `charts/factory/crds/` (D15) when `make operator-crd` runs, and the file is committed; `./gradlew check` fails,
-  naming `make operator-crd`, when the generated file differs from the committed one. The classes of the sync call's
-  shapes, and from M8 `JobOutcome`'s ([contracts](contracts.md) D19), are generated from their JSON Schemas in
-  [schemas/](schemas/) ([contracts](contracts.md) R19), so those shapes keep one home.
+- **R22** fabric8's CRD generator writes the definition of `FactoryJob`, and from M8b `JobResult`'s (D24), from their
+  Java classes to `charts/factory/crds/` (D15) when `make operator-crd` runs, and the files are committed; `./gradlew
+  check` fails, naming `make operator-crd`, when a generated file differs from the committed one. The classes of the
+  sync call's shapes, and from M8 `JobOutcome`'s ([contracts](contracts.md) D19), are generated from their JSON Schemas
+  in [schemas/](schemas/) ([contracts](contracts.md) R19), so those shapes keep one home.
 
 ## Not in scope
 
@@ -384,12 +425,19 @@ the facts D5, D11, D15, D16, D21 to D23 and R5's `message` and start rest on.
 - An end-to-end test on a kind cluster (D17); a definition that Helm upgrades (D15); pools other than `default`
   (M6); a NetworkPolicy for the sync call; rotating the sync call's token without restarting the operator and the
   orchestrator.
+- (M8b) A ServiceAccount, Role or admission policy per job that limits a sidecar to its own `JobResult`
+  ([k8s](k8s.md) D42); checking a `JobResult`'s text, which the orchestrator does
+  ([orchestrator](orchestrator.md) R46); deleting a `JobResult` before its `FactoryJob` (R18).
 
 ## Open checks
 
 - **O1** Answered: see [k8s](k8s.md) R6.
 - **O2** Answered: see R4.
 - **O3** Answered: see R19.
+- **O4** (M8b) The kubelet's terminated states for a worker's pod with its sidecar: "as found" read them for a pod
+  without init containers, which the worker's pod has from M8b's step 2, so R5's start and R12's `NotStarted` may
+  differ for a worker container that never started beside a sidecar. How: I3a again after step 2's deploy, and the
+  kubelet's `TerminatePod` read for a pod with a sidecar. It can change R5 and R12.
 
 ## Acceptance
 
@@ -402,6 +450,8 @@ Offline, in CI's job `operator` ([k8s](k8s.md) D37), with fabric8's mock server 
   (the wrapper's checksum, Java 25, fixed versions, the image): [k8s](k8s.md) A10.
 - **A5** (M8) `operator/src/test/`: R5's `outcome` and `StartReported`, R15's `Hung`, R15b, R17 to R17b and D21 to
   D23, with the sync call's server stubbed, offline.
+- **A6** (M8b) `operator/src/test/`: R2's token check, R2a and R3's readiness after it, R7, R8 and R10's `JobResult`,
+  R9's image on the sidecar, R17's `result` and R18, D24 and D25, with the sync call's server stubbed, offline.
 
 Integration runs on a deployment, by hand:
 
@@ -449,9 +499,19 @@ I11 can run after its third step:
   deleted by hand, a `job` task's job goes `running` at its start report and ends from its outcome, and its pod
   published no `started`.
 
+M8b's ([contracts](contracts.md) D24):
+
+- **I14** After step 1, the definition of `JobResult` applied by hand before it: the operator starts (R2a passes), and
+  a `job` task's `FactoryJob` has a `JobResult` of its name (`kubectl get jr`), owned by it and without a `result`; the
+  job ends as before.
+- **I15** After step 2: a `job` task's `JobResult` holds a text whose SHA-256 is its `FactoryJob`'s
+  `status.outcome.result_sha256`, the worker's pod ended `Succeeded` with its sidecar's container `Completed`, and the
+  `JobResult` goes with its `FactoryJob` (R18). And O4: I3a again.
+
 ## Stops
 
 - An operator that would need RabbitMQ, Postgres, S3 or a contract other than the sync call's shapes and, from M8,
   the worker's outcome.
-- A worker's pod with a ServiceAccount token, or anything that needs a job to reach the Kubernetes API.
+- A ServiceAccount token in a worker's pod outside its sidecar ([k8s](k8s.md) D42), or anything that needs job code
+  to reach the Kubernetes API.
 - A change to the cluster's configuration ([k8s](k8s.md) D1), or a version of the definition other than `v1alpha1`.
