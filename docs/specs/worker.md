@@ -398,10 +398,10 @@ starts it and delivers the job (D42), and `srt` shows what it does.
   ([orchestrator](orchestrator.md) R44), which a start at the container's start wouldn't: the worker's
   configuration check comes first (R2).
 - **D47** (M8) A `finished` needs its `result.json` in S3: when that upload still fails after its three tries
-  (R20), the job is `failed` with the reason `upload` ([contracts](contracts.md) D21), its `detail` naming the
-  upload's error (Christian, Dec 8 2026; for `result.json` it replaces R20's warning). Why: the structured result
-  reaches the record only from there ([orchestrator](orchestrator.md) R46). Until M8b's cleanup, which replaces it with
-  D48.
+  (R20), or the artifacts weren't written (R20), the job is `failed` with the reason `upload`
+  ([contracts](contracts.md) D21), its `detail` naming the error (Christian, Dec 8 2026; for `result.json` it replaces
+  R20's warning). Why: the structured result reaches the record only from there ([orchestrator](orchestrator.md)
+  R46). Until M8b's cleanup, which replaces it with D48.
 - **D48** (M8b) The worker hands a `finished` job's `result.json` to its pod's sidecar (D49), which writes it into
   the job's `JobResult` ([operator](operator.md) D24), after its uploads and before its outcome, and waits for the
   sidecar's answer, at most 90 seconds; an answer that isn't an acknowledgment of its bytes, no answer, or a
@@ -411,12 +411,13 @@ starts it and delivers the job (D42), and `srt` shows what it does.
   M8b's cleanup; from it such a template's `finished` jobs end `result_mismatch`, since their reports carry no
   `result` ([orchestrator](orchestrator.md) R46). From M8b's cleanup ([contracts](contracts.md) D24) it replaces D47:
   a failed upload of `result.json` to S3 is a warning on a `finished`, as any other file's (R20) (Christian, Dec 10
-  2026); a `result.json` the worker couldn't write still fails it (R20). Why: the record takes the result from the
+  2026); artifacts the worker couldn't write still fail it (R20). Why: the record takes the result from the
   operator's end report, not from S3 ([orchestrator](orchestrator.md) D44), and S3 stays the archive; 512 KiB is six
   times the largest `result.json` in a deployment's bucket (84 KB, Dec 6 2026), and keeps a `JobResult` below the
-  limit of the API server's store on one write (etcd's default request limit, 1.5 MiB, not checked on a deployment):
-  the object holds the text as a JSON string, whose escapes of quotes, backslashes and line breaks at most double it,
-  and only a text of which a quarter or more are `<`, `>` or `&` could pass the limit, if the API server writes them
+  limit of the API server's store on one write (1.5 MiB, etcd's default request limit; which store a deployment's
+  microk8s uses, and its limit, not checked): the object holds the text as a JSON string, whose escapes of quotes,
+  backslashes and line breaks at most double it, and with the object's other fields (about a kilobyte, not measured)
+  only a text of which about a quarter or more are `<`, `>` or `&` could pass the limit, if the API server writes them
   as six-byte escapes, as Go's JSON encoder does by default (not checked); the 90 seconds cover the sidecar's 60 of
   retries and its last try's 10.
 - **D49** (M8b) The result sidecar: a native sidecar of the worker's pod ([k8s](k8s.md) D42), `python3 -m
@@ -623,10 +624,11 @@ starts it and delivers the job (D42), and `srt` shows what it does.
   are emptied, before the oldest lines are cut. The transcript isn't the stream (it has no partial deltas and no
   `result` event), so this is what a stream fixture or a debugging session needs. Each upload is tried three times. One
   that still fails becomes a warning on `finished`, or part of `detail` on `failed`; it doesn't turn a finished job into
-  a failed one, but for `result.json`'s from M8 until M8b's cleanup (D47, D48). A `result.json` the worker couldn't
-  write makes a `finished` `failed` with the reason `upload`, its `detail` naming the error: until M8b's cleanup as
-  D47's, and from it on its own, with or without `FACTORY_RESULT_DIR` (D48). Just before each file of the session is
-  uploaded (the transcript, then each file under its directory), the worker redacts it in place (D33): R19's secrets
+  a failed one, but for `result.json`'s from M8 until M8b's cleanup (D47, D48). The worker writes the artifacts in one
+  step: a write that fails leaves the rest unwritten and none of them uploaded, and makes a `finished` `failed` with the
+  reason `upload`, its `detail` `writing the artifacts: <error>`, until M8b's cleanup as D47's and from it on its own,
+  with or without `FACTORY_RESULT_DIR` (D48); on a `failed` it is part of `detail`. Just before each file of the session
+  is uploaded (the transcript, then each file under its directory), the worker redacts it in place (D33): R19's secrets
   become `***`, through a UTF-8 round trip with `surrogateescape`, and the file is written back only when it changed. A
   file whose read or write fails isn't uploaded, and `redacting <path>: <error>` becomes a warning on `finished`, or
   part of `detail` on `failed`, as a failed upload does; the rest of the session is uploaded.

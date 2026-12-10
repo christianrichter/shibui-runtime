@@ -165,7 +165,7 @@ can't express: how messages move, when they are acknowledged, how they may chang
   sends `upload` in its `failed` and the orchestrator that records it, on one image; `version` stays 1 (Christian,
   Dec 8 2026). From M8b's step 2 (D24) `upload` is also a `finished` job's result that the worker couldn't hand to
   its sidecar, or one above 512 KiB ([worker](worker.md) D48), and from M8b's cleanup a failed upload of `result.json`
-  to S3 is no longer one ([worker](worker.md) D47), while a `result.json` the worker couldn't write still is
+  to S3 is no longer one ([worker](worker.md) D47), while artifacts the worker couldn't write still are
   ([worker](worker.md) R20).
 - **D22** (M8) `JobObserved` gains the phase `Running`, for the operator's start report ([operator](operator.md)
   R17a); the `reason`s `Started` (the start report's), `Hung` (a liveness probe's kill, [operator](operator.md)
