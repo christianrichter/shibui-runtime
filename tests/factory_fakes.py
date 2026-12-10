@@ -117,6 +117,7 @@ def config(**overrides: Any) -> Config:
         'worker_name': 'factory-worker-test',
         'git_name': 'Claude',
         'git_email': 'claude@localhost',
+        'result_dir': None,  # worker R39: no handover unless a test gives the directory
     }
     values.update(overrides)
     return Config(**values)

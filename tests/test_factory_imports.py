@@ -40,6 +40,7 @@ ALLOWED: dict[str, frozenset[str]] = {
     'worker': frozenset({'topology', 'repos', 'proc', 'redact', 'storage', 'envfile'}),
     'client': frozenset({'api_client', 'api_models', 'router', 'playbooks', 'envfile', 'repos'}),
     'linear': frozenset({'api_client', 'api_models', 'store', 'repos'}),
+    'sidecar': frozenset(),  # worker D49: the result sidecar
     # the tools
     'schemas': frozenset(),
     # a workspace playbook's tests (playbooks R19); no row lists it

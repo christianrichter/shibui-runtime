@@ -364,7 +364,7 @@ def test_invalid_values(override: dict[str, str]) -> None:
 
 
 def test_claude_env_drops_the_workers_credentials() -> None:
-    """R3, D18, R15; D41: the role, and the variables EKS's IRSA and Pod Identity add."""
+    """R3, D18, R15; D41: the role, and the variables EKS's IRSA and Pod Identity add; R39's FACTORY_RESULT_DIR."""
     env = {
         **ENV,
         'ANTHROPIC_API_KEY': 'sk',
@@ -377,6 +377,7 @@ def test_claude_env_drops_the_workers_credentials() -> None:
         'AWS_CONTAINER_CREDENTIALS_FULL_URI': 'http://169.254.170.23/v1/credentials',
         'AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE': '/var/run/secrets/pods.eks.amazonaws.com/serviceaccount/eks-pod-identity-token',
         'FACTORY_HEARTBEAT_S': '60',
+        'FACTORY_RESULT_DIR': '/opt/factory/result',  # worker R39, D18: the worker's, never the job's
         'HOME': '/home/factory',
         'PATH': '/usr/bin',
     }

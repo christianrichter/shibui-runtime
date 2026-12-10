@@ -1,7 +1,8 @@
 """One job, from its job file to the exit code (worker R5 to R22, D42), and from M3 its task's
 cancel (R30), the workspace file (R31), a job without credentials (R32), its context repos (R33) and its MCP servers'
 line (R34); the task's inputs and their manifest, the preparation's last step (inputs R13, R14); from M8 the ready file
-(R38, D46), the outcome as the termination message (R36, D45), and `upload` for a `result.json` not in S3 (D47)."""
+(R38, D46), the outcome as the termination message (R36, D45), and `upload` for a `result.json` not in S3 (D47); from
+M8b the result's handover to the pod's sidecar before the outcome (R39, D48)."""
 
 from __future__ import annotations
 
@@ -42,6 +43,7 @@ from shibui_runtime.factory.worker.command import select_mcp_servers
 from shibui_runtime.factory.worker.config import Config
 from shibui_runtime.factory.worker.config import claude_env
 from shibui_runtime.factory.worker.config import job_env
+from shibui_runtime.factory.worker.handover import hand_over
 from shibui_runtime.factory.worker.outcome import Outcome
 from shibui_runtime.factory.worker.outcome import decide
 from shibui_runtime.factory.worker.outcome import outcome_json
@@ -173,6 +175,7 @@ class JobRun:
         self.stream_log = StreamLog(self.redactor)
         self.stderr: bytes | None = None  # None: claude never ran
         self.result_sha256: str | None = None  # R36: of `result.json` as uploaded; None while it isn't in S3
+        self.result_bytes: bytes | None = None  # R39: those bytes, which the handover writes
         self.result_problem: str | None = None  # D47: what kept `result.json` out of S3
         self.scratch = paths.scratch or Path(tempfile.mkdtemp(prefix=f'factory-{job.job_id}-'))
 
@@ -379,7 +382,8 @@ class JobRun:
             else:
                 keys.append(key)
                 if path.name == 'result.json':
-                    self.result_sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
+                    self.result_bytes = path.read_bytes()
+                    self.result_sha256 = hashlib.sha256(self.result_bytes).hexdigest()
         session_id = self.own_session_id()
         if session_id is not None:
             problems += await self.storage.upload_session(session_id, self.project_dir, self.redactor)
@@ -404,8 +408,9 @@ class JobRun:
         return preparing.result()
 
     async def execute(self) -> c.JobOutcome:
-        """R19's outcome after R20's uploads, as the `JobOutcome` R36 writes (contracts D19): a `finished` with the
-        SHA-256 of `result.json` as uploaded, a `failed` with the session only when its transcript exists."""
+        """R19's outcome after R20's uploads and, with `FACTORY_RESULT_DIR`, R39's handover, as the `JobOutcome` R36
+        writes (contracts D19): a `finished` with the SHA-256 of `result.json` as uploaded, a `failed` with the session
+        only when its transcript exists."""
         stage = 'setup'
         try:
             mcp_config = await self.prepare_unless_cancelled()
@@ -425,6 +430,11 @@ class JobRun:
             assert self.result_problem is not None
             problems.remove(self.result_problem)
             outcome = Outcome('upload', self.result_problem)
+        if outcome.finished and self.config.result_dir is not None:  # R39, D48: after the uploads and D47's check
+            assert self.result_bytes is not None  # D47: a `finished` has its `result.json` in S3 here
+            problem = await hand_over(self.config.result_dir, self.result_bytes)
+            if problem is not None:
+                outcome = Outcome('upload', problem)
         warnings = [self.redactor.text(w) for w in self.parser.state.warnings + problems]
         result_event = self.parser.state.result or {}
         cost = result_event.get('total_cost_usd')

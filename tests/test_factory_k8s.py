@@ -1,4 +1,5 @@
-"""The factory on k8s (docs/specs/k8s.md A1 to A7, A9 and A10, A11's probes, A12's operator Role): what `helm template`
+"""The factory on k8s (docs/specs/k8s.md A1 to A7, A9 and A10, A11's probes, A12's operator Role, the workers'
+ServiceAccount and Role, and their result sidecar): what `helm template`
 renders of the chart charts/factory/ with the test values (D35), and with other values, checked directly; the
 Dockerfile and the workflows .github/workflows/ci.yml (D37) and .github/workflows/docs.yml (D38); the operator's build
 in operator/ and its definitions in charts/factory/crds/ (operator R21, R22), `FactoryJob`'s, which the orchestrator's
@@ -26,6 +27,7 @@ from shibui_runtime.factory import repos
 from shibui_runtime.factory.orchestrator import main as orchestrator_main
 from shibui_runtime.factory.orchestrator.k8s import factory_job
 from shibui_runtime.factory.orchestrator.sync import SYNC_PORT
+from shibui_runtime.factory.sidecar import main as sidecar_main
 from shibui_runtime.factory.worker import job as worker_job
 from shibui_runtime.factory.worker.command import select_mcp_servers
 from tests.factory_fakes import commit
@@ -53,6 +55,12 @@ MOUNTED = '(mounted)'  # a Secret mounted as files
 OPTIONAL = '(optional)'  # a key taken with `optional: true`, after its name
 # R2, D8: the pods that mount a ServiceAccount token, and their ServiceAccounts
 TOKENS = {'operator': 'factory-operator', 'orchestrator': 'factory-orchestrator'}
+# R2, D42: the pods that run as a ServiceAccount of the chart's: these, and the workers', whose token only their result
+# sidecar mounts, through the volume `token` (R4)
+ACCOUNTS = TOKENS | {WORKER: 'factory-worker'}
+SIDECAR = 'result-sidecar'
+RESULT_DIR = '/opt/factory/result'  # R4: the `emptyDir` `result`, FACTORY_RESULT_DIR (worker R39, R40)
+ACCOUNT_DIR = '/var/run/secrets/kubernetes.io/serviceaccount'  # R4: where the sidecar mounts the volume `token`
 
 # R3's table and A2
 KINDS = dict.fromkeys(WORKLOADS, 'StatefulSet') | {'api': 'Deployment', 'operator': 'Deployment'}
@@ -68,6 +76,7 @@ DATA_NODE = {'kubernetes.io/hostname': 'node-a'}
 WORKER_ENV = {
     'AMQP_URL': 'amqp://factory-worker:factory-worker@rabbitmq/',
     'AWS_REGION': 'eu-central-1',
+    'FACTORY_RESULT_DIR': RESULT_DIR,
     'FACTORY_GIT_NAME': 'Factory Bot',
     'FACTORY_GIT_EMAIL': 'bot@example.com',
 }
@@ -101,6 +110,9 @@ OBJECTS = {
     ('StatefulSet', 'rabbitmq'): 'rabbitmq',
     ('Service', 'rabbitmq'): 'rabbitmq',
     ('Service', 'rabbitmq-pods'): 'rabbitmq',
+    ('ServiceAccount', 'factory-worker'): WORKER,
+    ('Role', 'factory-worker'): WORKER,
+    ('RoleBinding', 'factory-worker'): WORKER,
     ('ConfigMap', 'factory-worker-job'): 'operator',
     ('ConfigMap', 'factory-conf'): 'factory',
     ('Ingress', 'factory-hooks'): 'linear',
@@ -187,8 +199,8 @@ def pods(rendered: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
 
 
 def only_container(pod: dict[str, Any]) -> dict[str, Any]:
-    """Each pod has one container."""
-    assert 'initContainers' not in pod['spec']
+    """Each pod has one container; the workers' has the result sidecar beside it, an init container (R4, D42), which
+    test_no_container_but_the_operators_the_orchestrators_and_the_sidecar_mounts_a_token checks."""
     [container] = pod['spec']['containers']
     return container
 
@@ -211,7 +223,7 @@ def secret_refs(spec: dict[str, Any]) -> set[tuple[str, str]]:
     for container in spec['containers'] + spec.get('initContainers', []):
         for item in container.get('env', []):
             source = item.get('valueFrom', {})
-            assert set(source) <= {'secretKeyRef'}, item['name']
+            assert set(source) <= {'secretKeyRef', 'fieldRef'}, item['name']  # fieldRef: the sidecar's (R4)
             if 'secretKeyRef' in source:
                 ref = source['secretKeyRef']
                 assert set(ref) <= {'name', 'key', 'optional'}, item['name']
@@ -243,8 +255,29 @@ def assert_resources(container: dict[str, Any]) -> None:
 # --- A1: R2 ---
 
 
-def test_no_pod_but_the_operators_and_the_orchestrators_mounts_a_token(rendered: list[dict[str, Any]]) -> None:
-    """k8s A1: R2, D8."""
+def token_mounts(found: Mapping[str, dict[str, Any]]) -> set[tuple[str, str]]:
+    """(pod, container) of each container that mounts a ServiceAccount token: a volume with a `serviceAccountToken`
+    source, or anything at the path where Kubernetes mounts one."""
+    mounts = set()
+    for name, pod in found.items():
+        spec = pod['spec']
+        tokens = {
+            volume['name']
+            for volume in spec.get('volumes', [])
+            if any('serviceAccountToken' in source for source in volume.get('projected', {}).get('sources', []))
+        }
+        for container in spec['containers'] + spec.get('initContainers', []):
+            for mount in container.get('volumeMounts', []):
+                if mount['name'] in tokens or mount['mountPath'].startswith('/var/run/secrets/kubernetes.io'):
+                    mounts.add((name, container['name']))
+    return mounts
+
+
+def test_no_container_but_the_operators_the_orchestrators_and_the_sidecar_mounts_a_token(
+    rendered: list[dict[str, Any]],
+) -> None:
+    """k8s A1: R2, D8; A12: D42: the operator's and the orchestrator's pods mount their tokens; the workers' pod runs
+    as factory-worker without one, and only its init container, the result sidecar, mounts the token's volume."""
     found = pods(rendered)
     assert set(found) == {*WORKLOADS, WORKER}
     for name, pod in found.items():
@@ -252,13 +285,11 @@ def test_no_pod_but_the_operators_and_the_orchestrators_mounts_a_token(rendered:
         assert spec['enableServiceLinks'] is False, name
         assert spec['securityContext'] == {'seccompProfile': {'type': 'RuntimeDefault'}}, name
         assert spec['terminationGracePeriodSeconds'] == 10, name
-        if name in TOKENS:
-            assert spec['serviceAccountName'] == TOKENS[name], name
-            assert spec['automountServiceAccountToken'] is True, name
-        else:
-            assert spec['automountServiceAccountToken'] is False, name
-            assert 'serviceAccountName' not in spec, name
-            assert 'serviceAccount' not in spec, name
+        assert spec['automountServiceAccountToken'] is (name in TOKENS), name
+        assert spec.get('serviceAccountName') == ACCOUNTS.get(name), name
+        assert 'serviceAccount' not in spec, name
+        assert [init['name'] for init in spec.get('initContainers', [])] == ([SIDECAR] if name == WORKER else []), name
+    assert token_mounts(found) == {(WORKER, SIDECAR)}
 
 
 IRSA = 'eks.amazonaws.com/role-arn'  # the annotation of EKS's IRSA (worker D41)
@@ -272,15 +303,16 @@ IRSA = 'eks.amazonaws.com/role-arn'  # the annotation of EKS's IRSA (worker D41)
     ],
     ids=['irsa', 'pod-identity'],
 )
-def test_with_the_service_account_api_and_the_workers_run_as_it(
+def test_with_the_service_account_api_runs_as_it(
     tmp_path: Path, account: dict[str, Any], name: str, annotations: bool
 ) -> None:
-    """k8s A1: R2 and D8, with D35's ServiceAccount on; A2: R1; A3: R4."""
+    """k8s A1: R2 and D8, with D35's ServiceAccount on, still labelled `factory` and named by api's pod alone; A2: R1;
+    A3: R4; A12: D42: the workers still run as factory-worker, its token in their sidecar alone."""
     rendered = helm_template(
         write_values(tmp_path, yaml.safe_load(CHART_VALUES.read_text()) | {'serviceAccount': account})
     )
     accounts = by_kind(rendered, 'ServiceAccount')
-    assert set(accounts) == {*TOKENS.values(), name}
+    assert set(accounts) == {*ACCOUNTS.values(), name}
     metadata = {'name': name, 'namespace': 'factory', 'labels': {NAME: 'factory', PART_OF: 'factory'}}
     if annotations:
         metadata['annotations'] = account['annotations']
@@ -295,11 +327,9 @@ def test_with_the_service_account_api_and_the_workers_run_as_it(
     for pod_name, pod in found.items():
         spec = pod['spec']
         assert spec['automountServiceAccountToken'] is (pod_name in TOKENS), pod_name
-        assert spec.get('serviceAccountName') == (TOKENS | {'api': name, WORKER: name}).get(pod_name)
+        assert spec.get('serviceAccountName') == (ACCOUNTS | {'api': name}).get(pod_name)
         assert 'serviceAccount' not in spec, pod_name
-        for volume in spec.get('volumes', []):
-            for source in volume.get('projected', {}).get('sources', []):
-                assert 'serviceAccountToken' not in source, pod_name
+    assert token_mounts(found) == {(WORKER, SIDECAR)}
 
 
 ROLE = {IRSA: 'arn:aws:iam::123456789012:role/factory'}
@@ -314,16 +344,22 @@ ROLE = {IRSA: 'arn:aws:iam::123456789012:role/factory'}
     ],
     ids=['irsa', 'pod-identity', 'off'],
 )
-def test_the_orchestrators_service_account_carries_the_annotations(
+def test_the_orchestrators_and_the_workers_service_accounts_carry_the_annotations(
     tmp_path: Path, account: dict[str, Any], annotations: dict[str, str] | None
 ) -> None:
-    """k8s A11: D35, R2 (orchestrator D43)."""
+    """k8s A11: D35, R2 (orchestrator D43); A12: D35, D42: factory-worker too, with R1's labels and without a token
+    of its own, whatever `serviceAccount.enabled` says."""
     rendered = helm_template(
         write_values(tmp_path, yaml.safe_load(CHART_VALUES.read_text()) | {'serviceAccount': account})
     )
-    metadata = by_kind(rendered, 'ServiceAccount')['factory-orchestrator']['metadata']
-    assert metadata.get('annotations') == annotations
-    assert set(metadata) == {'name', 'namespace', 'labels', *(['annotations'] if annotations else [])}
+    accounts = by_kind(rendered, 'ServiceAccount')
+    for name in ('factory-orchestrator', 'factory-worker'):
+        metadata = accounts[name]['metadata']
+        assert metadata.get('annotations') == annotations, name
+        assert set(metadata) == {'name', 'namespace', 'labels', *(['annotations'] if annotations else [])}, name
+    worker = accounts['factory-worker']
+    assert worker['metadata']['labels'] == {NAME: WORKER, PART_OF: 'factory'}
+    assert worker['automountServiceAccountToken'] is False
 
 
 # --- A2: R3, R1, R6, R10 ---
@@ -535,7 +571,7 @@ def test_every_reference_names_a_variable_above_it(rendered: list[dict[str, Any]
     """k8s A2's last sentence: R10. The keys an envFrom brings aren't known offline, so a reference has to name an
     `env` entry above it."""
     for name, pod in pods(rendered).items():
-        for container in pod['spec']['containers']:
+        for container in pod['spec']['containers'] + pod['spec'].get('initContainers', []):
             defined: set[str] = set()
             for item in container.get('env', []):
                 value = str(item.get('value', ''))
@@ -550,7 +586,8 @@ def test_every_reference_names_a_variable_above_it(rendered: list[dict[str, Any]
 
 
 def test_the_worker_job_template(rendered: list[dict[str, Any]]) -> None:
-    """k8s A3: R4; worker R24, R25, D25, D40; operator R5's terminated message."""
+    """k8s A3: R4; worker R24, R25, D25, D40; operator R5's terminated message; A12: R4's FACTORY_RESULT_DIR and mount
+    of `result`."""
     configmap = by_kind(rendered, 'ConfigMap')['factory-worker-job']
     assert list(configmap['data']) == ['worker-job.yaml']
     text = template_text(rendered)
@@ -587,9 +624,63 @@ def test_the_worker_job_template(rendered: list[dict[str, Any]]) -> None:
     assert not re.search(r'name: factory-env$', text, re.MULTILINE)
     assert container['securityContext'] == {'capabilities': {'drop': ['NET_RAW']}}
     assert_resources(container)  # R6
-    # its only mounts are D34's, under the conf directory (test_the_workspaces_files_are_mounted_at_their_paths)
-    assert all(under_conf(mount['mountPath']) for mount in container['volumeMounts'])
-    assert {volume['name'] for volume in spec['volumes']} == {mount['name'] for mount in container['volumeMounts']}
+    # its only mounts are D34's, under the conf directory (test_the_workspaces_files_are_mounted_at_their_paths), and
+    # from M8b the directory it shares with its sidecar (test_the_workers_result_sidecar); every volume is mounted
+    assert [mount for mount in container['volumeMounts'] if not under_conf(mount['mountPath'])] == [
+        {'name': 'result', 'mountPath': RESULT_DIR}
+    ]
+    mounted = {mount['name'] for each in spec['containers'] + spec['initContainers'] for mount in each['volumeMounts']}
+    assert {volume['name'] for volume in spec['volumes']} == mounted
+
+
+def test_the_workers_result_sidecar(rendered: list[dict[str, Any]]) -> None:
+    """k8s A12: R4, R6 and D42; worker R39, R40, D49: the sidecar as R4 has it, with no image (operator R9); the
+    `emptyDir` `result` in it and in the worker's container, with FACTORY_RESULT_DIR in both; the volume `token` in it
+    alone, at the path where the sidecar reads it."""
+    spec = pods(rendered)[WORKER]['spec']
+    [sidecar] = spec['initContainers']
+    assert sidecar == {
+        'name': SIDECAR,
+        'restartPolicy': 'Always',
+        'imagePullPolicy': 'IfNotPresent',  # R5
+        'command': [*TINI, 'python3', '-m', 'shibui_runtime.factory.sidecar'],
+        'env': [
+            {'name': 'FACTORY_RESULT_DIR', 'value': RESULT_DIR},
+            {
+                'name': 'FACTORY_RESULT_NAME',
+                'valueFrom': {'fieldRef': {'fieldPath': "metadata.labels['shibui-runtime.crichter.io/factoryjob']"}},
+            },
+        ],
+        'securityContext': {
+            'runAsUser': 1001,
+            'runAsGroup': 1001,
+            'runAsNonRoot': True,
+            'allowPrivilegeEscalation': False,
+            'readOnlyRootFilesystem': True,
+            'capabilities': {'drop': ['ALL']},
+        },
+        'resources': {'requests': {'cpu': '10m', 'memory': '32Mi'}, 'limits': {'cpu': '200m', 'memory': '128Mi'}},
+        'volumeMounts': [
+            {'name': 'result', 'mountPath': RESULT_DIR},
+            {'name': 'token', 'mountPath': ACCOUNT_DIR, 'readOnly': True},
+        ],
+    }
+    assert str(sidecar_main.ACCOUNT_DIR) == ACCOUNT_DIR
+    container = only_container(pods(rendered)[WORKER])
+    assert k8s_env(container)['FACTORY_RESULT_DIR'] == RESULT_DIR
+    assert {'name': 'result', 'mountPath': RESULT_DIR} in container['volumeMounts']
+    volumes = {volume['name']: volume for volume in spec['volumes']}
+    assert volumes['result'] == {'name': 'result', 'emptyDir': {}}
+    assert volumes['token'] == {
+        'name': 'token',
+        'projected': {
+            'sources': [
+                {'serviceAccountToken': {'path': 'token', 'expirationSeconds': 3600}},
+                {'configMap': {'name': 'kube-root-ca.crt', 'items': [{'key': 'ca.crt', 'path': 'ca.crt'}]}},
+                {'downwardAPI': {'items': [{'path': 'namespace', 'fieldRef': {'fieldPath': 'metadata.namespace'}}]}},
+            ]
+        },
+    }
 
 
 # --- A11: R4's probes, D41 ---
@@ -1198,7 +1289,8 @@ def claims(name: str) -> list[dict[str, Any]]:
 def test_the_chart_keeps_the_running_objects_selectors_and_claims(rendered: list[dict[str, Any]]) -> None:
     """k8s A9: D35's takeover: the chart's objects, and each workload's selector, serviceName and claim templates,
     which Kubernetes doesn't let change, as a deployment's running objects have them, written out; A10: the operator's
-    and the orchestrator's Roles and RoleBindings (R2; orchestrator D39); A12: the operator's `jobresults`."""
+    and the orchestrator's Roles and RoleBindings (R2; orchestrator D39); A12: the operator's `jobresults`, and the
+    workers' Role and RoleBinding (R2, D42)."""
     assert {(item['kind'], item['metadata']['name']) for item in rendered} == set(OBJECTS)
     immutable = {
         'api': {'selector': {'matchLabels': {NAME: 'api'}}},
@@ -1242,6 +1334,9 @@ def test_the_chart_keeps_the_running_objects_selectors_and_claims(rendered: list
         ],
         'factory-orchestrator': [
             {'apiGroups': ['shibui-runtime.crichter.io'], 'resources': ['factoryjobs'], 'verbs': ['create']},
+        ],
+        'factory-worker': [  # A12: R2, D42
+            {'apiGroups': ['shibui-runtime.crichter.io'], 'resources': ['jobresults'], 'verbs': ['patch']},
         ],
     }
     assert {name: role['rules'] for name, role in by_kind(rendered, 'Role').items()} == roles
