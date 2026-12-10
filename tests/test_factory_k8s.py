@@ -1462,8 +1462,7 @@ def test_the_factoryjob_definition(rendered: list[dict[str, Any]]) -> None:
 
 
 def test_the_jobresult_definition() -> None:
-    """operator D24, R22: `JobResult`'s committed definition, namespaced in `FactoryJob`'s group and version, its spec's
-    one field `result` an optional string, without a status or printer columns."""
+    """operator D24, R22: `JobResult`'s committed definition."""
     [crd] = [document for document in yaml.safe_load_all((CRDS / f'{JOB_RESULT_CRD}-v1.yml').read_text()) if document]
     assert (crd['apiVersion'], crd['kind'], crd['metadata']['name']) == (
         'apiextensions.k8s.io/v1',
