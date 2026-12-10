@@ -246,11 +246,9 @@ class WorkerJobTest {
         assertEquals(
                 "PodInitializing",
                 WORKER_JOB.notStartedMessage(Optional.of(pod(MockCluster.waiting("PodInitializing"), null, null))));
-        // only PodInitializing gives way to an init container's reason
         assertEquals(
                 "ErrImagePull",
                 WORKER_JOB.notStartedMessage(Optional.of(besideInitContainers("ErrImagePull", sidecar))));
-        // the first init container, in list order, that waits with a non-empty reason
         assertEquals(
                 "result-sidecar: ImagePullBackOff",
                 WORKER_JOB.notStartedMessage(Optional.of(besideInitContainers(
