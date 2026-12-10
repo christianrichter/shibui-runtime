@@ -1425,7 +1425,7 @@ def test_the_operators_image() -> None:
 
 
 def test_the_operators_check_runs_its_gates() -> None:
-    """operator A4: `./gradlew check` runs R22's check of the committed definition, and D19's lint fails the build on
+    """operator A4: `./gradlew check` runs R22's check of the committed definitions, and D19's lint fails the build on
     a warning of the operator's own code."""
     script = (OPERATOR / 'build.gradle.kts').read_text().splitlines()
     assert 'tasks.check { dependsOn(checkCrd) }' in script

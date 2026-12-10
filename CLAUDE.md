@@ -100,7 +100,7 @@ make format-check           # ruff format --check src tests
 make lock-check             # uv.lock up to date with pyproject.toml
 make check                  # what the CI test job runs: lock-check init lint format-check typecheck test
 make schemas                # docs/specs/schemas/ from factory/contracts.py (a test fails when they are stale)
-make operator-check         # the CI operator job: ./gradlew check in operator/ (tests, static checks, the CRD)
+make operator-check         # the CI operator job: ./gradlew check in operator/ (tests, static checks, the CRDs)
 make operator-format        # the operator's Java formatted (Spotless, palantir-java-format)
 make operator-crd           # charts/factory/crds/ from the operator's classes (make operator-check fails when stale)
 uv run srt conf check --values examples/values.yaml examples/  # a workspace checked as the factory reads it (R2)

@@ -1,5 +1,5 @@
 // The operator (docs/specs/operator.md): `./gradlew check` runs its tests, its static checks (Spotless with
-// palantir-java-format, javac's -Xlint:all -Werror, Error Prone) and the check of the committed definition (R21, R22,
+// palantir-java-format, javac's -Xlint:all -Werror, Error Prone) and the check of the committed definitions (R21, R22,
 // D19). Every version is in gradle/libs.versions.toml; the locks and gradle/verification-metadata.xml pin what resolves.
 import net.ltgt.gradle.errorprone.errorprone
 
@@ -35,7 +35,7 @@ application {
     mainClass = "io.crichter.shibuiruntime.operator.Main"
 }
 
-// fabric8's CRD generator (operator D16, R22), run from its CLI on the operator's own classpath, so the definition is
+// fabric8's CRD generator (operator D16, R22), run from its CLI on the operator's own classpath, so the definitions are
 // generated with the fabric8 the operator runs on
 val crdGenerator = configurations.create("crdGenerator") {
     extendsFrom(configurations.runtimeClasspath.get())

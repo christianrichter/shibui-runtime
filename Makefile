@@ -45,7 +45,7 @@ schemas:
 	uv run python -m shibui_runtime.factory.schemas docs/specs/schemas
 
 # the operator's checks (docs/specs/operator.md R21, R22, D19): `./gradlew check` in operator/, its tests, Spotless,
-# javac's lint and Error Prone, and the check of the committed definition; CI's job `operator`, not part of `check`
+# javac's lint and Error Prone, and the check of the committed definitions; CI's job `operator`, not part of `check`
 # (operator D16)
 .PHONY: operator-check
 operator-check:
