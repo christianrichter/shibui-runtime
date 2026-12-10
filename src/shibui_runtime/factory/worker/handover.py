@@ -34,12 +34,13 @@ async def hand_over(directory: Path, body: bytes) -> str | None:
     while True:
         try:
             name = next((name for name in (ACK, ERROR) if (directory / name).exists()), None)
-            text = (directory / name).read_bytes().decode(errors='replace') if name else ''
+            if name is not None:
+                text = (directory / name).read_bytes().decode(errors='replace')
         except OSError as e:
             return f'handing result.json to the sidecar: {e}'
-        if name == ACK and acknowledges(text, sha256):
-            return None
         if name == ACK:
+            if acknowledges(text, sha256):
+                return None
             return f"the result sidecar's ack does not hold result.json's SHA-256: {text}"
         if name == ERROR:
             return f'the result sidecar answered with an error: {text}'
