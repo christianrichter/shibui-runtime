@@ -1,5 +1,5 @@
-"""The worker's configuration, from the environment (worker R1), with from M8 R2's cap on `FACTORY_HEARTBEAT_S`, and
-the environment Claude Code runs in (R3, R15)."""
+"""The worker's configuration, from the environment (worker R1), with from M8 R2's cap on `FACTORY_HEARTBEAT_S` and
+from M8b `FACTORY_RESULT_DIR` (R39), and the environment Claude Code runs in (R3, R15)."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import socket
 from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cached_property
+from pathlib import Path
 
 from shibui_runtime.factory.envfile import EnvFileError
 from shibui_runtime.factory.envfile import claude_credential
@@ -46,6 +47,7 @@ class Config:
     worker_name: str
     git_name: str  # the commit identity git's global config gets (R4, D40)
     git_email: str
+    result_dir: Path | None  # R1, R39: the directory shared with the result sidecar; None: no handover (D48)
 
     @cached_property
     def redactor(self) -> Redactor:
@@ -79,6 +81,8 @@ class Config:
             # R1, D40: the defaults' one home; unset or empty takes them
             git_name=env.get('FACTORY_GIT_NAME') or 'Claude',
             git_email=env.get('FACTORY_GIT_EMAIL') or 'claude@localhost',
+            # R1: optional, an empty value counting as unset; R2 doesn't check the directory (R39 fails the job)
+            result_dir=Path(env['FACTORY_RESULT_DIR']) if env.get('FACTORY_RESULT_DIR') else None,
         )
 
 
