@@ -288,6 +288,55 @@ def test_tries_again_until_60_seconds_then_error(
     assert answered(directory) == {'error': last}
 
 
+def test_a_pause_that_overruns_starts_no_try_after_60_seconds(directory: Path, account: Path) -> None:
+    """A25, R40: each pause 2.5 seconds longer than asked; the try after the one at 43.5 would start at 62."""
+    (directory / 'result.json').write_text(TEXT)
+
+    class Late(Clock):
+        def sleep(self, seconds: float) -> None:
+            super().sleep(seconds + 2.5)
+
+    api = Api(Late(), status(503))
+    assert run(directory, account, api) == 0
+    assert [start - api.starts[0] for start in api.starts] == [0, 3.5, 8, 14.5, 25, 43.5]
+    assert answered(directory) == {'error': {'status': 503, 'body': ''}}
+
+
+def no_namespace(account: Path) -> None:
+    (account / 'namespace').unlink()
+
+
+def not_a_ca(account: Path) -> None:
+    (account / 'ca.crt').write_text('not a certificate')
+
+
+def no_token(account: Path) -> None:
+    (account / 'token').unlink()
+
+
+@pytest.mark.parametrize(
+    ('spoil', 'error'),
+    [
+        (no_namespace, 'reading the account: [Errno 2] No such file or directory'),
+        (not_a_ca, 'reading the account: '),
+        (no_token, 'reading the token: [Errno 2] No such file or directory'),
+    ],
+    ids=['namespace', 'ca', 'token'],
+)
+def test_an_account_it_cannot_read_gives_error_and_no_call(
+    directory: Path, account: Path, spoil: Callable[[Path], None], error: str
+) -> None:
+    """A25, R40: the answer names the cause at once, rather than the worker's 90 seconds without one (R39)."""
+    (directory / 'result.json').write_text(TEXT)
+    spoil(account)
+    api = Api(Clock(), status(200))
+    assert run(directory, account, api) == 0
+    assert api.requests == []
+    [(name, value)] = answered(directory).items()
+    assert (name, set(value)) == ('error', {'error'})
+    assert value['error'].startswith(error)
+
+
 @pytest.mark.parametrize('code', [301, 400, 401, 403, 404, 409, 422])
 def test_any_other_answer_gives_error_at_once(directory: Path, account: Path, code: int) -> None:
     """A25, R40: its status and its body, cut at 2,000 characters."""
