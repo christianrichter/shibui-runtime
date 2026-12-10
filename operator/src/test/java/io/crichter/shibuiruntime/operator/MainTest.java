@@ -201,7 +201,7 @@ class MainTest {
             cluster.refuseTheReview();
             String refused = failedStart(client, port, Main.REVIEW_LIMIT);
             assertTrue(refused.startsWith(REVIEW + " failed: "), refused);
-            assertTrue(refused.contains("the test refuses the review"), refused);
+            assertTrue(refused.contains("the test answers 403"), refused);
             assertThrows(ConnectException.class, () -> status("GET", port, "/ready"));
             assertFalse(cluster.received("POST").contains(MockCluster.RULES_REVIEWS));
         }

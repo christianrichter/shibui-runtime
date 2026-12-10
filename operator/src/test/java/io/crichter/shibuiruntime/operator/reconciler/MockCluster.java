@@ -16,6 +16,7 @@ import io.fabric8.kubernetes.api.model.Event;
 import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
 import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.api.model.PodBuilder;
+import io.fabric8.kubernetes.api.model.Status;
 import io.fabric8.kubernetes.api.model.StatusBuilder;
 import io.fabric8.kubernetes.api.model.authorization.v1.SelfSubjectAccessReview;
 import io.fabric8.kubernetes.api.model.authorization.v1.SelfSubjectAccessReviewBuilder;
@@ -27,6 +28,8 @@ import io.fabric8.kubernetes.client.Config;
 import io.fabric8.kubernetes.client.ConfigBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientBuilder;
+import io.fabric8.kubernetes.client.dsl.base.PatchContext;
+import io.fabric8.kubernetes.client.dsl.base.PatchType;
 import io.fabric8.kubernetes.client.server.mock.KubernetesMixedDispatcher;
 import io.fabric8.kubernetes.client.server.mock.KubernetesMockServer;
 import io.fabric8.kubernetes.client.utils.KubernetesSerialization;
@@ -159,12 +162,7 @@ public final class MockCluster implements AutoCloseable {
                     SERIALIZATION.unmarshal(request.getUtf8Body(), SelfSubjectAccessReview.class);
             accessReviews.add(asked);
             if (review == Review.REFUSED) {
-                return new StatusBuilder()
-                        .withStatus("Failure")
-                        .withCode(403)
-                        .withReason("Forbidden")
-                        .withMessage("the test refuses the review")
-                        .build();
+                return failure(403, "Forbidden");
             }
             return new SelfSubjectAccessReviewBuilder(asked)
                     .withNewStatus()
@@ -378,22 +376,29 @@ public final class MockCluster implements AutoCloseable {
                 .get();
     }
 
-    /** A JobResult made by hand, as the sidecar fills it (D24), holding `result`, which may be null. */
-    JobResult writeJobResult(String name, String result) {
+    /** A JobResult made by hand, before the operator makes one, with `spec`, which may be null; nothing read first. */
+    JobResult createJobResult(String name, JobResultSpec spec) {
+        JobResult jobResult = new JobResult();
+        jobResult.setMetadata(
+                new ObjectMetaBuilder().withName(name).withNamespace(NAMESPACE).build());
+        jobResult.setSpec(spec);
+        return client.resource(jobResult).create();
+    }
+
+    static JobResultSpec resultSpec(String result) {
         JobResultSpec spec = new JobResultSpec();
         spec.setResult(result);
-        JobResult jobResult = jobResult(name);
-        if (jobResult == null) {
-            jobResult = new JobResult();
-            jobResult.setMetadata(new ObjectMetaBuilder()
-                    .withName(name)
-                    .withNamespace(NAMESPACE)
-                    .build());
-            jobResult.setSpec(spec);
-            return client.resource(jobResult).create();
-        }
-        jobResult.setSpec(spec);
-        return client.resource(jobResult).update();
+        return spec;
+    }
+
+    /** `result` written into a JobResult with a merge patch, as the sidecar writes it (D24); nothing read first. */
+    void patchJobResult(String name, String result) {
+        Map<String, Object> spec = new HashMap<>();
+        spec.put("result", result);
+        client.resources(JobResult.class)
+                .inNamespace(NAMESPACE)
+                .withName(name)
+                .patch(PatchContext.of(PatchType.JSON_MERGE), SERIALIZATION.asJson(Map.of("spec", spec)));
     }
 
     public Job job(String name) {
@@ -577,22 +582,33 @@ public final class MockCluster implements AutoCloseable {
                 .toList();
     }
 
-    // error answers to a create, before the CRUD mode takes the request
+    // error answers to a create or a get, before the CRUD mode takes the request
 
     /** The next create under `path` answered with `code`, as the API server answers one it refuses or can't take. */
     void answerNextCreate(String path, int code, String reason) {
         server.expect()
                 .post()
                 .withPath(path)
-                .andReturn(
-                        code,
-                        new StatusBuilder()
-                                .withStatus("Failure")
-                                .withCode(code)
-                                .withReason(reason)
-                                .withMessage("the test answers " + code)
-                                .build())
+                .andReturn(code, failure(code, reason))
                 .once();
+    }
+
+    /** The next get of `path` answered with `code`, as the API server answers one it refuses or can't take. */
+    void answerNextGet(String path, int code, String reason) {
+        server.expect()
+                .get()
+                .withPath(path)
+                .andReturn(code, failure(code, reason))
+                .once();
+    }
+
+    private static Status failure(int code, String reason) {
+        return new StatusBuilder()
+                .withStatus("Failure")
+                .withCode(code)
+                .withReason(reason)
+                .withMessage("the test answers " + code)
+                .build();
     }
 
     static final String CONFIGMAPS = "/api/v1/namespaces/" + NAMESPACE + "/configmaps";

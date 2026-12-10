@@ -203,18 +203,13 @@ class FactoryJobAdmissionTest {
     void anExistingJobResultIsUsedAsItIs() {
         try (MockCluster cluster = MockCluster.started(4)) {
             String name = MockCluster.factoryJob(1).getMetadata().getName();
-            String version = cluster.writeJobResult(name, "{\"made\": \"earlier\"}")
+            String version = cluster.createJobResult(name, MockCluster.resultSpec("{\"made\": \"earlier\"}"))
                     .getMetadata()
                     .getResourceVersion();
-            String path = MockCluster.JOBRESULTS + "/" + name;
-            // the test's own read, before it made the JobResult
-            List<String> reads =
-                    cluster.received("GET").stream().filter(path::equals).toList();
             cluster.create(1);
             cluster.awaitPhase(name, FactoryJobPhase.Starting);
-            assertEquals(
-                    reads, cluster.received("GET").stream().filter(path::equals).toList());
-            for (String method : List.of("PUT", "PATCH")) {
+            String path = MockCluster.JOBRESULTS + "/" + name;
+            for (String method : List.of("GET", "PUT", "PATCH")) {
                 assertFalse(cluster.received(method).contains(path), method);
             }
             JobResult kept = cluster.jobResult(name);

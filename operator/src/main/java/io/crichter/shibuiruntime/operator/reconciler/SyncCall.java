@@ -49,19 +49,25 @@ public final class SyncCall {
                 .build();
     }
 
+    /** R17a: the start, or an end without a `result` (R17). */
+    Optional<String> report(String name, FactoryJobStatus status) {
+        return report(name, status, null);
+    }
+
     /**
      * R17, R17a: sends the end of the FactoryJob `name`, or its start while it is `Running`, its status as
-     * `JobObserved`. Empty once the orchestrator has recorded it (a 200 whose `JobObservedAnswer` says `recorded`),
-     * otherwise what came back instead.
+     * `JobObserved`, an end with `result`, the text of its JobResult, unless that is null (contracts D23). Empty once
+     * the orchestrator has recorded it (a 200 whose `JobObservedAnswer` says `recorded`), otherwise what came back
+     * instead.
      */
-    Optional<String> report(String name, FactoryJobStatus status) {
+    Optional<String> report(String name, FactoryJobStatus status, String result) {
         HttpResponse<String> response;
         try {
             HttpRequest request = HttpRequest.newBuilder(URI.create(orchestratorUrl + "/jobs/" + name + "/observed"))
                     .timeout(timeout)
                     .header("Authorization", "Bearer " + token)
                     .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(SERIALIZATION.asJson(observed(status))))
+                    .POST(HttpRequest.BodyPublishers.ofString(SERIALIZATION.asJson(observed(status, result))))
                     .build();
             response = http.send(request, HttpResponse.BodyHandlers.ofString());
         } catch (HttpTimeoutException e) {
@@ -92,11 +98,11 @@ public final class SyncCall {
     }
 
     /**
-     * Contracts R19: the end as the status holds it (R5, R17), `message` empty when there is none, or for a `Running`
-     * FactoryJob its start (R17a), without an exit code or an outcome; each with its pod and its worker container's
-     * start when the status has them.
+     * Contracts R19: the end as the status holds it (R5, R17), `message` empty when there is none, with `result` when
+     * it isn't null (D23), or for a `Running` FactoryJob its start (R17a), without an exit code, an outcome or a
+     * result; each with its pod and its worker container's start when the status has them.
      */
-    static JobObserved observed(FactoryJobStatus status) {
+    static JobObserved observed(FactoryJobStatus status, String result) {
         JobObserved observed = new JobObserved();
         observed.setPhase(JobObserved.Phase.fromValue(status.getPhase().name()));
         observed.setRestarts(Objects.requireNonNullElse(status.getRestarts(), 0));
@@ -112,6 +118,7 @@ public final class SyncCall {
         observed.setReason(JobObserved.Reason.fromValue(status.getReason()));
         observed.setMessage(Objects.requireNonNullElse(status.getMessage(), ""));
         observed.setOutcome(status.getOutcome());
+        observed.setResult(result);
         return observed;
     }
 
