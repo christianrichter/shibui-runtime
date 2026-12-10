@@ -2,12 +2,12 @@
 # starts only once the old pod is gone; `tini --` first (D18). Its `.env.docker` is the Secret `secrets.envDockerFile`,
 # mounted at the path FACTORY_ENV_FILE names; a changed Secret takes effect at its restart (R9). The passwords and the
 # sync call's token come from `secrets.env` by key, before the URLs (R10); nothing of `secrets.envDocker`, and no
-# AWS_REGION: it uses no S3 (R10; orchestrator D44). Its pod runs as factory-orchestrator and mounts its token, to create the FactoryJobs (R2, D8; orchestrator D39); the sync call listens on 8020, behind the
-# Service orchestrator (R3; orchestrator R43). FACTORY_LINEAR_KEYS only when `orchestrator.linearKeys` is set. Ready
-# once /tmp/ready exists, which it writes when its start has succeeded (D29; orchestrator R42); no liveness or startup
-# probe. The workspace's repos.toml comes from factory-conf, mounted by subPath at the path the code reads, and each
-# playbook of `workspace.playbooks` from its ConfigMap as its folder (D35); the checksums restart it when either
-# changes.
+# AWS_REGION: it uses no S3 (R10; orchestrator D44). Its pod runs as factory-orchestrator and mounts its token, to
+# create the FactoryJobs (R2, D8; orchestrator D39); the sync call listens on 8020, behind the Service orchestrator (R3;
+# orchestrator R43). FACTORY_LINEAR_KEYS only when `orchestrator.linearKeys` is set. Ready once /tmp/ready exists,
+# which it writes when its start has succeeded (D29; orchestrator R42); no liveness or startup probe. The workspace's
+# repos.toml comes from factory-conf, mounted by subPath at the path the code reads, and each playbook of
+# `workspace.playbooks` from its ConfigMap as its folder (D35); the checksums restart it when either changes.
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:

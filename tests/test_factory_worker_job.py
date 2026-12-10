@@ -1312,21 +1312,31 @@ async def test_many_warnings_are_dropped_from_the_last(tmp_path: Path) -> None:
     assert outcome.result_sha256 == hashlib.sha256(s3.objects[result_key(spec)]).hexdigest()
 
 
-async def test_artifacts_that_are_not_written_fail_with_upload(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A24, R20, D48: a write of the artifacts that fails: `failed` with `upload`, its detail the error, the costs and
-    the session as any `failed`, and no hash; exit 1."""
+@pytest.mark.parametrize('where', ['the first', 'after result.json'])
+async def test_artifacts_that_are_not_written_fail_with_upload(
+    tmp_path: Path, where: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A24, R20, D48: a write of the artifacts that fails, at the first or after result.json's: `failed` with `upload`,
+    its detail the error, the costs and the session as any `failed`, and no hash, also when result.json was written;
+    exit 1."""
     spec = job_spec()
     sid = spec['session']['session_id']
+    artifacts = paths(tmp_path).scratch / 'artifacts'
+    if where == 'the first':
 
-    def full(self: Any) -> list[Path]:
-        raise OSError(28, 'No space left on device')
+        def full(self: Any) -> list[Path]:
+            raise OSError(28, 'No space left on device')
 
-    monkeypatch.setattr(job_module.JobRun, 'write_artifacts', full)
+        monkeypatch.setattr(job_module.JobRun, 'write_artifacts', full)
+        error = 'writing the artifacts: [Errno 28] No space left on device'
+    else:
+        (artifacts / 'stderr.log').mkdir(parents=True)  # written after result.json, it fails
+        error = f"writing the artifacts: [Errno 21] Is a directory: '{artifacts / 'stderr.log'}'"
     code, _, s3, _ = await run(tmp_path, spec, lines=success(sid))
     assert code == EXIT_FAILED
     failed = outcome_of(tmp_path)
-    error = 'writing the artifacts: [Errno 28] No space left on device'
     assert (failed.state, failed.reason, failed.detail, failed.result_sha256) == ('failed', 'upload', error, None)
+    assert (artifacts / 'result.json').is_file() == (where == 'after result.json')
     assert (failed.session_id, failed.cost_usd) == (UUID(sid), 0.0062)
     assert failed.artifact_keys == ()
     assert c.session_key(UUID(sid)) in s3.objects

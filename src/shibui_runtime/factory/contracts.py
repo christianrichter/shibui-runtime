@@ -281,7 +281,7 @@ FailureReason = Literal[
     # a finished whose artifacts the worker couldn't write, or whose result it couldn't hand to its sidecar or was above
     # 512 KiB (contracts D21, worker D48, R20)
     'upload',
-    'result_mismatch',  # result.json missing or not matching the outcome's hash (contracts D21, orchestrator R46)
+    'result_mismatch',  # the result missing or not matching the outcome's hash (contracts D21, orchestrator R46)
     'deleted',  # the job's FactoryJob was deleted before its end (contracts D21, orchestrator R44)
 ]
 

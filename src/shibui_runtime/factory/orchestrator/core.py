@@ -116,16 +116,13 @@ def parse_job_name(name: str) -> tuple[UUID, int] | None:
 def check_result(outcome: c.JobOutcome, text: str | None) -> dict[str, Any] | str:
     """R46, D44: a `finished` outcome's result, `text`, the report's `result` (contracts D23), checked against the
     outcome's `result_sha256`. Returns its `structured_output`, or a `result_mismatch`'s detail naming which check
-    failed. A text that has no UTF-8 bytes (a lone surrogate) is a hash that differs, never an error."""
+    failed. A text that can't be encoded as UTF-8 (a lone surrogate) is encoded with `surrogatepass`, into bytes that
+    aren't UTF-8 and so never those a worker wrote: a hash that differs, never an error."""
     if outcome.result_sha256 is None:
         return 'the outcome has no result_sha256'
     if text is None:
         return 'the report has no result'
-    try:
-        data = text.encode()
-    except UnicodeEncodeError:
-        return f"the result is not UTF-8, so its SHA-256 is not the outcome's {outcome.result_sha256}"
-    digest = hashlib.sha256(data).hexdigest()
+    digest = hashlib.sha256(text.encode('utf-8', 'surrogatepass')).hexdigest()
     if digest != outcome.result_sha256:
         return f"the result's SHA-256 is {digest}, not the outcome's {outcome.result_sha256}"
     try:

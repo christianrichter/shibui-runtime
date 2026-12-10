@@ -3134,6 +3134,7 @@ async def test_a_lost_jobs_outcome_ends_it(world: World, state: str) -> None:
 
 
 SURROGATE = '\ud800'  # a lone surrogate: a text without UTF-8 bytes
+NOT_AN_OBJECT = "the result's structured_output is not a JSON object"
 
 
 @pytest.mark.parametrize(
@@ -3141,16 +3142,18 @@ SURROGATE = '\ud800'  # a lone surrogate: a text without UTF-8 bytes
     [
         ('no hash', 'the outcome has no result_sha256'),
         ('no result', 'the report has no result'),
-        ('another hash', "the result's SHA-256 is {sha}, not the outcome's " + 'ab' * 32),
-        ('a lone surrogate', "the result is not UTF-8, so its SHA-256 is not the outcome's {sha}"),
+        ('another hash', "the result's SHA-256 is {sha}, not the outcome's {given}"),
+        ('a lone surrogate', "the result's SHA-256 is {sha}, not the outcome's {given}"),
         ('not json', 'the result is not JSON'),
-        ('not an object', "the result's structured_output is not a JSON object"),
-        ('no structured_output', "the result's structured_output is not a JSON object"),
+        ('not an object', NOT_AN_OBJECT),
+        ('a list document', NOT_AN_OBJECT),
+        ('no structured_output', NOT_AN_OBJECT),
     ],
 )
 async def test_a_result_that_fails_r46s_check_fails_the_job(world: World, case: str, detail: str) -> None:
-    """A21: R46, R16, D42, D44; contracts D21. A lone surrogate fails the hash, even against the SHA-256 of the bytes
-    that `surrogatepass` would give it."""
+    """A21: R46, R16, D42, D44; contracts D21: R46's five cases, a document that isn't an object or is one without
+    `structured_output` among the last. A lone surrogate, which the sync call refuses (422) but `observe` may be
+    handed, is a hash that differs: its `surrogatepass` bytes aren't the UTF-8 a worker wrote."""
     task_id, job = await world.submit()
     await world.started(job)
     text = {
@@ -3158,18 +3161,17 @@ async def test_a_result_that_fails_r46s_check_fails_the_job(world: World, case: 
         'a lone surrogate': SURROGATE,
         'not json': '{"structured_output": ',
         'not an object': '{"structured_output": ["heron"]}',
-        'no structured_output': '["heron"]',
+        'a list document': '["heron"]',
+        'no structured_output': '{"answer": "heron"}',
     }.get(case, result_text())
-    if text == SURROGATE:
-        sha = hashlib.sha256(SURROGATE.encode('utf-8', 'surrogatepass')).hexdigest()
-    else:
-        sha = sha256_of(text or result_text())
-    given = {'another hash': 'ab' * 32, 'no hash': None}.get(case, sha)
-    # model_copy: the report as the sync call would hand it on, without a validation that a lone surrogate might fail
+    sha = hashlib.sha256((text or result_text()).encode('utf-8', 'surrogatepass')).hexdigest()
+    given = {'another hash': 'ab' * 32, 'a lone surrogate': sha256_of(result_text()), 'no hash': None}.get(case, sha)
+    # model_copy: the report as the sync call would hand it on; its validation refuses a lone surrogate (422)
     sent = ended(world.outcome(job, result_sha256=given)).model_copy(update={'result': text})
     assert await world.orch.observe(fj(job), sent) is True
     row = await world.job(job.id)
-    assert (row.state, row.failure_reason, row.failure_detail) == ('failed', 'result_mismatch', detail.format(sha=sha))
+    expected = detail.format(sha=sha, given=given)
+    assert (row.state, row.failure_reason, row.failure_detail) == ('failed', 'result_mismatch', expected)
     assert (row.reported_session_id, row.cost_usd, row.session_cost_usd, row.artifact_keys, row.result) == (
         job.session_id,
         0.02,
