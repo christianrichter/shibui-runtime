@@ -58,7 +58,7 @@ the token and needs no AWS credentials ([specs/clients.md](specs/clients.md) D19
 
 | Variable | What it is | Who gets it |
 |---|---|---|
-| `FACTORY_RABBITMQ_PASSWORD` | The broker's admin password and Erlang cookie ([specs/contracts.md](specs/contracts.md) R5a) | `rabbitmq`, `api` and `orchestrator` |
+| `FACTORY_RABBITMQ_PASSWORD` | The broker's admin password and Erlang cookie ([specs/contracts.md](specs/contracts.md) R5a) | `rabbitmq`, `api` and, until M9's cleanup, `orchestrator` |
 | `FACTORY_POSTGRES_PASSWORD` | Postgres's password for the user `factory` ([specs/store.md](specs/store.md) R23) | `postgres`, and the `DATABASE_URL` of `api`, `linear` and `orchestrator` |
 | `FACTORY_API_TOKEN` | The API's bearer token, which every client sends ([specs/api.md](specs/api.md) R24) | `api` and `linear`; `srt` and the TUI on the host read it from this file ([specs/clients.md](specs/clients.md) D14), so nothing exports it |
 | `FACTORY_OPERATOR_TOKEN` | The token of the orchestrator's sync call, which the operator sends ([specs/orchestrator.md](specs/orchestrator.md) R43, [specs/k8s.md](specs/k8s.md) D40) | `operator` and `orchestrator` |
@@ -426,6 +426,12 @@ From M8b the chart's `crds/` also holds the definition of `JobResult`
 file's name in the command, before the deploy of M8b's step 1 ([specs/contracts.md](specs/contracts.md) D24), and
 again before any deploy that changes it.
 
+From M9 it also holds the definitions of `PlaybookRun` and `RunMessage`
+(`charts/factory/crds/playbookruns.shibui-runtime.crichter.io-v1.yml` and
+`charts/factory/crds/runmessages.shibui-runtime.crichter.io-v1.yml`, operator D27), each applied the same way, with
+its file's name in the command, before the deploy of M9's step 1 ([specs/contracts.md](specs/contracts.md) D28,
+[specs/k8s.md](specs/k8s.md) D45), and again before any deploy that changes it.
+
 ## The operator
 
 The operator ([specs/operator.md](specs/operator.md)) starts a worker for each `FactoryJob`, which the orchestrator
@@ -492,6 +498,45 @@ After the deploy of M8b's cleanup ([specs/contracts.md](specs/contracts.md) D24)
 identity: on EKS, IRSA's trust policy may drop `factory-orchestrator`, and Pod Identity's association with it may be
 deleted (above, "The S3 bucket and the workers' identity"). Its mounted `.env.docker` still holds the workers' AWS
 keys where they use keys (orchestrator D44).
+
+## Runs and messages
+
+From M9 a task is a `PlaybookRun` and each reply, approval or cancel a `RunMessage` (DESIGN.md "Runs and messages"),
+deployed in six steps ([specs/contracts.md](specs/contracts.md) D28). Before the deploy of its step 1, both
+definitions are applied ("The definition of `FactoryJob`", above).
+
+The switch, M9's step 5, by hand: from its step 3 the chart's value `api.runs` (default `false`) chooses the API's
+write path ([specs/k8s.md](specs/k8s.md) D46). Set it to `true` in the deployment's values and deploy: from then on a
+new task is a `PlaybookRun`, and a reply, an approval or a cancel to a task with a run a `RunMessage`; a task from
+before goes on through the commands. `false` again switches back; the runs made meanwhile keep their path. The tasks
+on the cluster, and the input each run took:
+
+```bash
+kubectl -n factory get pbr
+kubectl -n factory get rmsg
+```
+
+A task by hand: a `PlaybookRun` whose name is a new UUID (`uuidgen`, lower case) is the task, and its ID
+([specs/operator.md](specs/operator.md) R23); a `RunMessage` whose `spec.run` names the run, of `type` `reply`,
+`approval` or `cancel`, is a reply, an approval or a cancel (operator R24). Neither can be changed once created.
+
+Before M9's cleanup is merged, no task without a run is `running` or `waiting`
+([specs/contracts.md](specs/contracts.md) D28): `srt tasks --state running --state waiting` lists only tasks that
+`kubectl -n factory get pbr` lists too, and `factory.commands` is empty:
+
+```bash
+kubectl -n factory exec rabbitmq-0 -- rabbitmqctl list_queues name messages consumers
+```
+
+Once, after the deploy of M9's cleanup: delete the queue `factory.commands`, which nothing uses any more, and remove
+`api.runs` from the deployment's values, which the chart no longer reads:
+
+```bash
+kubectl -n factory exec rabbitmq-0 -- rabbitmqctl delete_queue factory.commands --if-empty
+```
+
+From then on the orchestrator's pod holds no ServiceAccount token and no broker password, and a task from before M9
+takes no reply, approval or cancel (the API answers 409; [specs/api.md](specs/api.md) R28).
 
 ## Build
 

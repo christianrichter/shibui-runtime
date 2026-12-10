@@ -1,12 +1,13 @@
 # Inputs
 
-- **Milestone:** none.
+- **Milestone:** none; M9 (a run's and a message's files, D18, R23).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** the [API](api.md) (`api/`, `api_models.py`), the [store](store.md) (migration `0010_inputs.sql`), the
   [contracts](contracts.md) (`InputFile`, `ClaudeJob.inputs`, `input_key`), the render and the router's input
   ([playbooks](playbooks.md), [orchestrator](orchestrator.md)), software-change's `playbook.md`, the
   [worker](worker.md) (`worker/job.py`, `storage.py`), `srt` ([clients](clients.md)), the [Linear adapter](linear.md)
-  (`linear/`), `docker/workspace.md` and the chart's `charts/factory/templates/api.yaml`. This
+  (`linear/`), `docker/workspace.md` and the chart's `charts/factory/templates/api.yaml`; from M9 the orchestrator's
+  record of a run's and a message's files (R23). This
   spec is the one home of the inputs' rules (D13): the docs of those parts point here where they would otherwise say
   something else, as found when it was agreed:
   - [api](api.md) D5, [api](api.md) D9, [api](api.md) R1's variables, [api](api.md) R4's and [api](api.md) R9's
@@ -150,6 +151,16 @@ R18, R20 and R22 rest on, which a job can't look up.
   Markdown links and images, which missed the chat's tag. Accepted: the job sees a tag's JSON with the path where the
   URL was; a refusal names the URL, not the file (R22); a real upload URL quoted anywhere in a text (a code span, an
   example) is downloaded too; an upload at a path of another shape is missed.
+- **D18** (M9) A task with a run gets its files' rows from the orchestrator: the API still checks a request's files
+  and puts them into S3 first (R4 to R6), then names them in the resource it creates, a `PlaybookRun` or a
+  `RunMessage`, as references (`files`: each `name`, `key`, `sha256` and `bytes`; [operator](operator.md) R23, R24),
+  and the orchestrator checks them again and writes their `inputs` rows when it records the run or the message (R23).
+  A run's prompt message's ID is the task's ID, so a run's files go under `inputs/<task id>/<task id>/<name>`, and a
+  reply's under its `RunMessage`'s name (Christian, Dec 10 2026). Why: the orchestrator is the record's only writer
+  ([store](store.md) R36), and the API knows both IDs before its upload, since a resource's name is its ID
+  ([api](api.md) D25). The API's checks of a task's files (R5) read the record, which may not hold a message just
+  created, so they are advisory, as its other checks are ([api](api.md) D24); R23's count. A `kubectl` user's run or
+  message names only keys R23 allows; putting the objects there is that user's.
 
 ## Requirements
 
@@ -182,13 +193,15 @@ R18, R20 and R22 rest on, which a job can't look up.
   limits (D7), the file being the first that takes the task past one, and the detail naming that limit, the 50 files
   before the 100 MiB when one file passes both.
 - **R6** The upload: the API draws the ID of the message the files come with (the task's first message, or the reply,
-  whose `request_id` is its ID, [api](api.md) R25) before it puts each file at `input_key(task, message, name)`,
-  `inputs/<task id>/<message id>/<name>`, after R4's and R5's checks and before its transaction ([api](api.md) R6,
-  [api](api.md) R9), in a thread, each put tried three times as [worker](worker.md) R20's uploads are. A put that still
-  fails: 503, and nothing written; the objects already put stay until the bucket's lifecycle rule removes them
-  ([RUNTIME.md](../RUNTIME.md), 90 days). The transaction writes one `inputs` row per file (R8). A unique violation on
-  the task and the name (two replies at once, D5): 422, nothing written. Two requests at once can pass the task's
-  limits together; accepted.
+  whose `request_id` is its ID, [api](api.md) R25; from M9, for a run, the task's own ID, D18) before it puts each file
+  at `input_key(task, message, name)`, `inputs/<task id>/<message id>/<name>`, after R4's and R5's checks and before its
+  transaction ([api](api.md) R6, [api](api.md) R9), in a thread, each put tried three times as [worker](worker.md) R20's
+  uploads are. A put that still fails: 503, and nothing written; the objects already put stay until the bucket's
+  lifecycle rule removes them ([RUNTIME.md](../RUNTIME.md), 90 days). The transaction writes one `inputs` row per file
+  (R8). A unique violation on the task and the name (two replies at once, D5): 422, nothing written. Two requests at
+  once can pass the task's limits together; accepted. (M9, D18) For a task with a run there is no transaction: after the
+  puts, the API creates the run or the message with the files' references ([api](api.md) R27, R28), and R23 writes the
+  rows; two replies at once with one name both pass the API, and R23 refuses the second.
 - **R7** `GET /tasks/{id}` ([api](api.md) R8): each message with its inputs, each its name, bytes and SHA-256, by name;
   `[]` without.
 
@@ -196,9 +209,20 @@ R18, R20 and R22 rest on, which a job can't look up.
 
 - **R8** `0010_inputs.sql` creates `inputs`: its task and its message (foreign keys), name, S3 key, SHA-256, bytes and
   when it was written; unique on the task and the name. It changes no row. The API writes it, in its message's
-  transaction ([store](store.md) R13 gains it); no component updates or deletes a row ([store](store.md) R12). The
+  transaction ([store](store.md) R13 gains it), and from M9 the orchestrator writes a task with a run's (R23,
+  [store](store.md) R36); no component updates or deletes a row ([store](store.md) R12). The
   memory store behaves as Postgres does ([store](store.md) D11): it refuses a name twice in a task, and checks a row's
   task and message on insert, as [store](store.md) R26 checks the other tables' foreign keys.
+
+- **R23** (M9, D18) When the orchestrator records a run's prompt or a message ([orchestrator](orchestrator.md) R48,
+  R50), it checks the spec's `files`, in their order: each `name` R4's pattern and not one of D10's, no name twice,
+  `sha256` 64 lower-case hex digits, `bytes` 0 to 20 MiB, and `key` exactly `input_key(task, message, name)`, the
+  message's ID being the task's for a run's prompt and the `RunMessage`'s name for a reply; at most 20 files and
+  20 MiB in sum; then R5's two checks against the task's inputs, refused messages' included. A file a check refuses
+  refuses the run or the message, its reason naming the first such file and the check, as R5's detail does, and
+  nothing of it is written; otherwise one `inputs` row per file, in the transaction that records its message. An
+  approval or a cancel with `files` is refused. It reads nothing from S3: an object that isn't there, or holds other
+  bytes, fails the job that downloads it with `setup` (R13).
 
 ### The job spec and the router
 
@@ -330,6 +354,8 @@ the store's tests also on Postgres ([store](store.md) I2):
 - **A4** `tests/test_factory_worker_inputs.py`: R13 to R15, offline.
 - **A5** `tests/test_factory_srt.py`: R16 and R17, offline.
 - **A6** `tests/test_factory_linear_inputs.py`: R18 to R22 and [linear](linear.md) R8, R19 and R21, offline.
+- **A7** (M9) `tests/test_factory_orchestrator.py`, `tests/test_factory_api_inputs.py`: R6, R8, R23 and D18 for a
+  task with a run, offline.
 
 Integration runs on a deployment, after the deploy, their results in the MR's description:
 

@@ -4,14 +4,19 @@
   running job); M4 (a task's Linear issue, the MR guard's own issue, [linear](linear.md) R42); M5 (k8s, Postgres's
   password); M7 (a `FactoryJob` per job, the small sync call, the workers' broker account); M8 (a job's start and end
   from the operator's reports, its result from S3; the lease goes at M8's cleanup); M8b (the result from the
-  operator's end report; no S3).
+  operator's end report; no S3); M9 (a task as a `PlaybookRun` and each reply, approval or cancel as a `RunMessage`,
+  recorded at the operator's run call; the status events in Postgres; from M9's cleanup no commands, Kubernetes or
+  broker).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/orchestrator/` (`python -m shibui_runtime.factory.orchestrator`), and from M3
   `src/shibui_runtime/factory/router/` (the router's call, its prompt's frame, the guards and `attempt.py`, which runs
   them, R31 to R33; shared with `srt replay`), `orchestrator/questions.py` (the factory's own questions),
   and `src/shibui_runtime/factory/envfile.py` (R40's credential, read by `srt replay` too, [clients](clients.md) R12).
   From M7 its Kubernetes client and the sync call's server in `orchestrator/` (D39, R43), and the RabbitMQ management
-  API client it shares with the [API](api.md), `src/shibui_runtime/factory/management.py` (R45). The operator:
+  API client it shares with the [API](api.md), `src/shibui_runtime/factory/management.py` (R45). From M9 the run
+  call's route beside the sync call's (R47), and the checks it shares with the API in a module of
+  `src/shibui_runtime/factory/` both import (D46); its Kubernetes client and the management API's client only until
+  M9's cleanup (D49). The operator:
   [operator.md](operator.md). The store: [store.md](store.md); the contracts: [contracts.md](contracts.md); the worker:
   [worker.md](worker.md); the playbooks: [playbooks.md](playbooks.md).
 
@@ -25,6 +30,13 @@ task's newest job, every lost job that isn't retried, and every reply and approv
 next step from a closed set of actions, and code checks the pick against the guards before it carries it out
 (DESIGN.md principle 3). A new task starts its playbook's first template, a lost job is retried as its template
 allows, and a cancel stops a running job. The playbooks themselves are [playbooks.md](playbooks.md)'s.
+
+From M9 a task is a `PlaybookRun` and each reply, approval or cancel a `RunMessage`, which the
+[operator](operator.md) reconciles: the orchestrator records them when the operator's run call brings them, checks
+each again, and answers which `FactoryJob`s should exist, which the operator creates (D45, D46, R47 to R53); it writes
+the status events into Postgres, where the [API](api.md) reads them (D47, R54). Until M9's cleanup a task without a
+run, one from before the API's switch, keeps the commands' path; from the cleanup the orchestrator has no commands
+consumer, no Kubernetes client or token, no broker connection and no management API (D49).
 
 ## Decisions
 
@@ -89,7 +101,8 @@ M3's decisions:
   of a task cancelled before it started gets the task's `cancelled` status again at its start, the operator's start
   report (R44). An event missed during a broker outage leaves the job running to its end (Christian, Nov 3 2026). The
   same holds with the operator (M7): a cancel deletes no `FactoryJob`, and a pending one still starts its worker, which
-  the repeated status stops (R44) (Christian, Dec 7 2026).
+  the repeated status stops (R44) (Christian, Dec 7 2026). From M9 it holds only for a task without a run, until M9's
+  cleanup; a run's cancel is D48's.
 - **D18** A lost job is retried once, by code, as attempt 2 of the same job, when its template's `retry` is `fresh` or
   `resume` ([playbooks](playbooks.md) D4); a lost job that isn't retried goes to the router (DESIGN.md "A job's start,
   liveness and end") (proposed with this spec; Christian, Nov 3 2026).
@@ -195,22 +208,29 @@ M7's decisions:
   the commit, and the `queued` jobs whose `FactoryJob` isn't created yet are the outbox, created at start and in each
   sweep (R20, R21). A create the cluster answers with "already exists" counts as created, so a crash between the create
   and its record runs no job twice, as D7's publish could (Christian, Dec 6 2026: the operator never touches RabbitMQ,
-  [operator](operator.md) D3; it replaces Nov 11 2026's "the orchestrator needs no Kubernetes token").
+  [operator](operator.md) D3; it replaces Nov 11 2026's "the orchestrator needs no Kubernetes token"). From M9 it
+  holds only for a task without a run, until M9's cleanup (D49, R56): a run's `FactoryJob`s are the operator's, created
+  from the run call's answer ([operator](operator.md) D26).
 - **D36** The small sync call: the operator reports each `FactoryJob`'s end, and from M8 its start (R44), over HTTP, and
   the orchestrator answers whether it has recorded it (R43, R44). The orchestrator serves it with FastAPI, behind a
   bearer token no worker gets ([k8s](k8s.md) R9, R10), its shapes the contracts' ([contracts](contracts.md) R19)
   (Christian, Dec 6 2026). A call is a unit under the orchestrator's lock (D1), so it can wait for a decision, about two
   minutes at most (D13), which the operator's timeout allows for ([operator](operator.md) D14) (Christian, Dec 7 2026).
+  From M9 the run call is a second route of the same server (D45, R47).
 - **D37** Replaced by D42 (M8's cleanup, [contracts](contracts.md) D20): an end without the worker's outcome of a job
   that may have run makes it lost at once (R44).
 - **D38** The orchestrator makes the workers' broker account at its start (R45), with the admin account it holds,
   beside the topology it declares (contracts R3) (Christian, Dec 6 2026; it replaces the starter's D7, before M7, since
   the starter goes). Accepted (Christian, Dec 7 2026): a broker whose volume is replaced while the orchestrator runs has
-  no workers' account until the orchestrator restarts, which [RUNTIME.md](../RUNTIME.md) says to do.
+  no workers' account until the orchestrator restarts, which [RUNTIME.md](../RUNTIME.md) says to do. Until M9's
+  cleanup; from it the [API](api.md) makes the account at its start ([api](api.md) D28), and the orchestrator holds
+  no broker credential (D49).
 - **D39** Its Kubernetes access is the API server through httpx, with its pod's ServiceAccount token, read from its
   file for each call since the kubelet rotates it, and only `factoryjobs` create ([k8s](k8s.md) R2), in one module
   behind a small protocol, so that the orchestrator's logic stays free of Kubernetes and its tests use a fake
-  (Christian, Dec 7 2026). Why httpx: no subprocess, and the image needs no `kubectl` once the starter goes.
+  (Christian, Dec 7 2026). Why httpx: no subprocess, and the image needs no `kubectl` once the starter goes. Until M9's
+  cleanup, for the `FactoryJob`s of tasks without a run (D35); from it the orchestrator has no Kubernetes client or
+  token (D49).
 - **D40** Removed (M7's cleanup): a job reaches its worker only as a `FactoryJob` (D35).
 - **D41** The round of R21 ends at its first failure (Christian, Dec 7 2026): at start and in each sweep, the first job
   whose `FactoryJob` create fails other than by a refusal (R20's any other failure: no answer within 30 seconds, a 403,
@@ -242,6 +262,47 @@ M7's decisions:
   D48); the hash, not the way the bytes come, makes the result the job's own, and the orchestrator checks it as it
   checks every rule of an outcome ([contracts](contracts.md) D19).
 
+M9's decisions:
+
+- **D45** (M9) The run call: the operator calls `POST /runs/<name>/sync` for each `PlaybookRun` ([operator](operator.md)
+  D28, [operator](operator.md) R27) with the run's spec and uid, its messages not yet recorded and its `FactoryJob`s;
+  the orchestrator records a new run as a task and each new message in the call's unit, and answers what should exist
+  ([contracts](contracts.md) R22). It is the record's only writer: the API writes no row of a task with a run
+  ([api](api.md) D24, [store](store.md) R36) (Christian, Dec 10 2026). For a task with a run it replaces the commands
+  the API published through its outbox (R3 to R10's path). Why: a run from the API and one applied with `kubectl` take
+  one path, and the resource is the durable write, so neither an outbox nor a commands queue is needed.
+- **D46** (M9) Every input is checked again at the run call, with the code of the API's checks ([api](api.md) R5,
+  [api](api.md) R9 to R11's 422s), which both run from one module, and the state checks of R8 to R10; the orchestrator's
+  verdict counts, and the API's checks are advisory ([api](api.md) D24). A run that fails them is refused: answered with
+  the reason, and not recorded as a task (Christian, Dec 10 2026). Why: a run applied with `kubectl` passes no check of
+  the API's, and the API reads a record that may not hold an input made a moment before.
+- **D47** (M9) Each status event (R22) is written into the table `status_events` ([store](store.md) R34) in the
+  transaction of the change it reports, and the API sends it to its streams from there ([api](api.md) D27); until
+  M9's cleanup it is also published to `factory.events`, from the cleanup only written (Christian, Dec 10 2026). It
+  replaces R22's publication at the cleanup. Why: the orchestrator then has no broker connection; the events, their
+  `seq` and the clients stay as they are; and a stream reads what is committed, so it misses no event between its
+  `state` and the rows after it.
+- **D48** (M9) A run's cancel is a `RunMessage` of `type` `cancel`, on which the operator deletes the run's
+  `FactoryJob`s at once and creates none after ([operator](operator.md) D29, [operator](operator.md) R30), and their
+  workers stop on SIGTERM without an outcome ([worker](worker.md) D50). The orchestrator records the cancel as R10 says,
+  ends the task's `queued` jobs that have no `FactoryJob`, and records a `Deleted` report of a cancelled task's job as
+  `failed` with `cancelled`, not `deleted` (R55) (Christian, Dec 10 2026). For a task with a run it replaces D17: a
+  cancel deletes `FactoryJob`s, and no `cancelled` is repeated at a start report. Why: the cancel works while the
+  orchestrator is down, reaches a worker without a broker, and stops a job that hasn't started before it runs.
+- **D49** (M9) A task without a run, one recorded from a `task_created` before the API's switch ([api](api.md) D30),
+  keeps today's path until M9's cleanup: its commands from `factory.commands` (R3 to R10), its `FactoryJob`s created by
+  the orchestrator (D35, R20, R21), its cancel through the status events (D17); a task with a run gets its
+  `FactoryJob`s from the operator alone (R56). From M9's cleanup ([contracts](contracts.md) D29) the orchestrator has
+  no commands consumer, no Kubernetes client or token, no broker connection and no management API's credential; the
+  workers' broker account is the API's ([api](api.md) D28) (Christian, Dec 10 2026). Why: the switch needs no quiet
+  moment, since the tasks in flight finish on their own path; and after the cleanup the orchestrator reaches only
+  Postgres, its playbooks and the router's call.
+- **D50** (M9) A task's ID is its run's name, a UUID ([operator](operator.md) D27). The orchestrator records the run's
+  uid on its task (`tasks.run_uid`, [store](store.md) R35) and refuses a run whose name is a task recorded with
+  another uid or with none (R49) (Christian, Dec 10 2026). Why: a name used again, a run applied again after a delete,
+  would otherwise take over another run's record; with the name as the ID, the API's IDs ([api](api.md) R25), the
+  Linear adapter's lookup of its own writes and the inputs' keys stay as they are.
+
 ## Requirements
 
 ### Start
@@ -256,12 +317,18 @@ M7's decisions:
   `FACTORY_OPERATOR_TOKEN` (R43), `RABBITMQ_MANAGEMENT_URL` and `FACTORY_WORKER_AMQP_URL` (R45), these three required; a
   playbook that fails its checks, a credential missing or doubled (R40), or a required variable missing or empty exits
   non-zero; after the `FactoryJob`s, once the consumer runs, the decisions due (R38, D29). Between the consumer and the
-  decisions due it writes its ready file (R42).
-- **R2** One change at a time (D1). Handling a command, a sync call (R43) or a sweep is one unit: its
+  decisions due it writes its ready file (R42). (M9, D49) The broker, the workers' account, the `FactoryJob`s and the
+  consumer hold until M9's cleanup; from it `AMQP_URL`, `RABBITMQ_MANAGEMENT_URL` and `FACTORY_WORKER_AMQP_URL` go, and
+  the start is the migrations, the playbooks and the credential, then the sync calls' server (R43, R47), the ready
+  file and the decisions due.
+- **R2** One change at a time (D1). Handling a command, a sync call (R43, from M9 R47) or a sweep is one unit: its
   transaction, then the `FactoryJob`s it creates (R20), then its events, then the message's acknowledgement or the
   call's answer. The next unit starts after it.
 
 ### Every message
+
+R3 to R10a hold for the commands of `factory.commands` until M9's cleanup (D49); a run call's inputs are R47 to R53's,
+which take R7 to R10a's rules for a run's task and messages.
 
 - **R3** A message that doesn't validate as a `Command` (its model, `version`, type) is rejected without requeue and
   logged (contracts R8).
@@ -276,7 +343,8 @@ M7's decisions:
 - **R6a** A refused `message` marks its message (its `user_message_id`) as refused ([store](store.md) R8), and a
   refused `task_created` the task's `prompt` message, so that the timeline shows it ([api](api.md) R8) and `srt reply
   --follow` ends ([clients](clients.md) R2). A refused `cancel` names no message (the contracts' `Cancel` carries
-  none) and is recorded only in `received`; its task is cancelled already.
+  none) and is recorded only in `received`; its task is cancelled already. (M9) A run's `cancel` is a `RunMessage`,
+  recorded as a message (R50), and its refusal marks it as a reply's does.
 
 ### Commands
 
@@ -288,7 +356,8 @@ M7's decisions:
   becomes the template's (playbooks R10); events: `TaskStatus` (`running`, the phase) and `JobStatus` (`queued`). A
   first job that doesn't render or validate: the task waits with the question "The first job of playbook `<name>`
   couldn't be rendered: `<error>`.", which a reply hands to the router (R8). A `task_created` for a task that has a job
-  already, or that isn't `running` (a cancel overtook it): `refused`.
+  already, or that isn't `running` (a cancel overtook it): `refused`. (M9) A run's task gets its first job the same
+  way, in the run call's unit that records it (R48), without a `FactoryJob` from the orchestrator (R56).
 - **R8** (M3) `message` (D12): a task in `done`, `failed` or `waiting`, with no job queued or running and no decision
   due: the message is the trigger of a decision (R30). The unit marks the decision
   due, marks the message taken ([store](store.md) R19), makes the task `running` and clears its question, with a
@@ -308,8 +377,9 @@ M7's decisions:
   when it names a job (R34's `approve_job`, R35's), so the task's newest `question` message is the one it waits on.
 - **R10** (M3) `cancel` (D17): a task not yet cancelled becomes `cancelled` and ends, its decision due cleared, with a
   `TaskStatus` (`cancelled`), the event the worker of a queued or running job of the task listens for
-  ([worker](worker.md) R30). The jobs' rows stay as they are until their ends arrive, the operator's reports (R44). A
-  cancelled task: `refused`.
+  ([worker](worker.md) R30), until M9's cleanup. The jobs' rows stay as they are until their ends arrive, the
+  operator's reports (R44). A cancelled task: `refused`. (M9) A run's cancel also ends the task's `queued` jobs that
+  have no `FactoryJob` (R55); the operator has deleted the others' ([operator](operator.md) R30).
 - **R10a** A command's check reads the task as it is when the command arrives, not as the API saw it.
 
 ### Results
@@ -344,14 +414,16 @@ M7's decisions:
 
 ### The sweep
 
-- **R19** (M3) Every `FACTORY_SWEEP_S` seconds, the sweep: the `FactoryJob`s not yet created are created (R21), then
-  the decisions due are taken (R38). The sweep never stops: one that fails is logged, and the next one runs.
+- **R19** (M3) Every `FACTORY_SWEEP_S` seconds, the sweep: the `FactoryJob`s not yet created are created (R21; from
+  M9 a task without a run's, until M9's cleanup), then the decisions due are taken (R38). The sweep never stops: one
+  that fails is logged, and the next one runs.
 - **R19a** Removed (M8's cleanup): no lease, so the sweep never stops (R19).
 - **R19b** Removed (Nov 16 2026): the factory no longer tracks a second run's end (R13).
 
 ### Creating the `FactoryJob`s
 
-- **R20** (M7, D35) After its unit's commit, each job the unit recorded `queued` gets its `FactoryJob`
+- **R20** (M7, D35) From M9 for a task without a run only, until M9's cleanup (R56). After its unit's commit, each
+  job the unit recorded `queued` gets its `FactoryJob`
   ([operator](operator.md) R4) in the orchestrator's namespace: the name `<job id>-a<attempt>`; `spec.job` the job's
   stored spec; `taskId`, `jobId`, `attempt`, `repo` and `pool` from it; created with `fieldValidation=Strict`, so a
   field the applied definition doesn't know is refused, not dropped. The creation is recorded as the job's
@@ -365,7 +437,8 @@ M7's decisions:
   ([contracts](contracts.md) D20) the `FactoryJob` is created with the finalizer `shibui-runtime.crichter.io/report`
   in its `metadata.finalizers` ([operator](operator.md) R17b), so that one deleted before the operator first saw it
   still reports its end.
-- **R21** At start and in each sweep the `queued` jobs whose `FactoryJob` isn't created yet are created, oldest first.
+- **R21** At start and in each sweep the `queued` jobs whose `FactoryJob` isn't created yet are created, oldest first;
+  from M9 a task without a run's only, until M9's cleanup (R56).
   The round ends at the first job whose create fails other than by a refusal (R20), and the jobs after it wait for the
   next sweep, which tries that job first (D41).
 - **R21a** Each of R21's jobs is validated as a `ClaudeJob` on its own. A stored spec that no longer validates (one an
@@ -381,7 +454,8 @@ M7's decisions:
   change of a task's state, phase or question (and R44's repeat of `cancelled`), under `task.<task id>.status`
   (contracts R4), transient and without a confirm (contracts R7), after the commit. Each takes its `seq` from the
   task's `status_seq`, which the unit's transaction increments ([store](store.md) R15); an event lost in a crash leaves
-  a gap.
+  a gap. (M9, D47) From M9 each is also written into `status_events` in the unit's transaction (R54), and published
+  only until M9's cleanup.
 
 ### Deployment
 
@@ -395,7 +469,10 @@ M7's decisions:
   `/opt/factory/env/.env.docker`, which `FACTORY_ENV_FILE` names; the orchestrator reads only `CLAUDE_CODE_OAUTH_TOKEN`
   and `ANTHROPIC_API_KEY` from it (R40), and none of `.env.docker`'s other variables is in its environment;
   `FACTORY_LINEAR_KEYS` from the values' `orchestrator.linearKeys`, left out when empty ([k8s](k8s.md) D35).
-  `DATABASE_URL` carries Postgres's password ([store](store.md) R23). k8s restarts it when it exits.
+  `DATABASE_URL` carries Postgres's password ([store](store.md) R23). k8s restarts it when it exits. (M9, D49) The
+  port 8020 serves R47 too. From M9's cleanup ([contracts](contracts.md) D29) its pod mounts no ServiceAccount token
+  and its ServiceAccount has no Role ([k8s](k8s.md) R2), and `AMQP_URL`, `RABBITMQ_MANAGEMENT_URL` and
+  `FACTORY_WORKER_AMQP_URL` go.
 
 ### M3: the router
 
@@ -539,8 +616,9 @@ M7's decisions:
 - **R38** At start, after the `FactoryJob`s not yet created (R1), in each sweep, after its `FactoryJob`s (R19), and
   after each
   message's unit, its jobs, its events and its acknowledgement (R2, R30; not after a message that is dead-lettered or
-  requeued): every task with a decision due, oldest first, gets its decision (R30), each under the lock on its own, so a
-  message waiting meanwhile goes in between (D29). Each is taken only if, when its turn comes, the task is still
+  requeued), and after each sync call's unit and its answer (R43, from M9 R47): every task with a decision due,
+  oldest first, gets its decision (R30), each under the lock on its own, so a message waiting meanwhile goes in
+  between (D29). Each is taken only if, when its turn comes, the task is still
   `running` with its decision due and no job queued or running (a message in between may have changed it: R10 clears a
   decision due). After a message, that costs one read of the
   tasks due (Christian, Nov 16 2026: one way to take a decision instead of two). A decision cut short by a crash or a
@@ -587,7 +665,7 @@ M7's decisions:
   ([contracts](contracts.md) R19), 422. A valid one is a unit (R2) under the lock: R44's transaction, with R46's check
   of a `finished` outcome's result, then its events, then the answer, 200 with the contracts' `JobObservedAnswer`,
   `recorded` true. A database failure (D9) is answered 503, and the operator asks again ([operator](operator.md) R17,
-  R17a). The server has no other route, and no log line holds the token.
+  R17a). The server has no other route but, from M9, the run call's (R47), and no log line holds the token.
 - **R44** What a report changes (D42), by the `FactoryJob`'s name, `<job id>-a<attempt>`; from M8's cleanup
   ([contracts](contracts.md) D20), every report that changes its job also records the report's `pod` and `started_at`
   as the job's worker and start when the job has none, before anything else the report changes, so before R29's
@@ -600,8 +678,8 @@ M7's decisions:
     ([contracts](contracts.md) D20), a `queued` job becomes `running`, with the report's `pod` as
     its worker and its `started_at` as its start, and a `JobStatus` (`running`); when its task is `cancelled`, the
     unit also publishes the task's `TaskStatus` (`cancelled`) once more, with the next `seq` and nothing else
-    changed, so that the job's worker, subscribed by then ([worker](worker.md) R38), stops the job (D17). Of any
-    other job: no change;
+    changed, so that the job's worker, subscribed by then ([worker](worker.md) R38), stops the job (D17); for a task
+    without a run, until M9's cleanup (D48). Of any other job: no change;
   - an end with an `outcome` ([contracts](contracts.md) D19), of a job that hasn't ended or is `lost`: R46's check, then
     R15 for a `finished` outcome and R16 for a `failed` one, with the outcome's fields and its Claude Code version; a
     `queued` job ends as a `running` one does. A report whose outcome isn't one by [contracts](contracts.md) D19 (a
@@ -613,7 +691,7 @@ M7's decisions:
     conditions;
   - the `reason` `TooManyRestarts` ([operator](operator.md) R13): the same, with the `failure_reason` `setup`;
   - the `reason` `Deleted` ([operator](operator.md) R15b): the same, with the `failure_reason` `deleted`
-    ([contracts](contracts.md) D21), and no retry;
+    ([contracts](contracts.md) D21), and no retry; from M9, of a job whose task is `cancelled`, `cancelled` (R55);
   - any other end without an outcome (the worker crashed, or was ended by its liveness probe, the OOM killer or its
     deadline, or its Job went): from M8's cleanup, the job, `queued` or `running`, becomes `lost` and ends, with
     `<reason>, exit <code>: <message>` from the report as its `failure_detail` (without the exit code when there is
@@ -628,7 +706,8 @@ M7's decisions:
   `FACTORY_WORKER_AMQP_URL`, without tags; its permissions; its topic permissions on `factory.events`, which it has
   declared; from M8's cleanup ([contracts](contracts.md) D20), without the write on `factory.results-in`. The URL has to
   name a user and a password, and a user other than the orchestrator's and the management API's, whose rights the `PUT`s
-  would overwrite. Such a URL, or a call that fails, fails the start with a non-zero exit, and k8s restarts it.
+  would overwrite. Such a URL, or a call that fails, fails the start with a non-zero exit, and k8s restarts it. (M9,
+  D49) Until M9's cleanup; from it the [API](api.md) makes the account at its start ([api](api.md) R31).
 
 ### M8: the outcome's result
 
@@ -640,6 +719,83 @@ M7's decisions:
   ([contracts](contracts.md) D21), a `failure_detail` naming which, and the outcome's session ID and costs; R16
   follows. A `failed` outcome ignores `result`. Nothing of it reads S3 or answers 503.
 
+### M9: runs and messages
+
+- **R47** (D45) The run call: `POST /runs/{name}/sync` on port 8020, beside R43's route and served as it is: a request
+  whose `Authorization` header isn't `Bearer <FACTORY_OPERATOR_TOKEN>`, compared in constant time, is answered 401
+  and changes nothing; a body that doesn't validate as the contracts' `RunObserved` ([contracts](contracts.md) R22),
+  422. A valid one is a unit (R2) under the lock: in one transaction the run (R48, R49, or R52's for a name that names
+  no task), its `FactoryJob`s (R51), its messages in order (R50), its deletion (R52), and R53's answer read after
+  them; then its events until M9's cleanup (R22, R54); then the answer, 200 with the contracts' `RunAnswer`; then the
+  decisions due (R38). A run that R48 or R49 refuses ends the transaction there, with nothing written. A database
+  failure (D9) is answered 503, and the operator asks again ([operator](operator.md) R27).
+- **R48** (D46) A run whose name names no task (and whose call doesn't say `deleted`, R52): its name is a UUID (the
+  definition requires one too, [operator](operator.md) R23), and its spec passes the checks [api](api.md) R5 makes of
+  `POST /tasks` ([api](api.md) R4), run by the same code: the playbook loaded; the repo known; for a playbook with
+  `task_template` the template's checks, for another a prompt of at most 64 KiB of UTF-8 and no template; a
+  `linear_issue` of [api](api.md) R5's pattern; and its files' references as [inputs](inputs.md) R23 checks them,
+  without S3 (D44). A run that fails a check is refused: nothing is written, and the answer carries
+  `refused`, the first failed check's reason in the API's words. Otherwise the unit records the task as [api](api.md) R6
+  records one from `POST /tasks`, `running`: its ID the run's name, `run_uid` the run's uid ([store](store.md) R35), its
+  `source` the spec's, or `kubectl` when the spec names none ([contracts](contracts.md) D26), its first message
+  (`prompt`) with the task's ID as its own, and an `inputs` row per file, with that message ([inputs](inputs.md) R8);
+  then R7's first job in the same unit, `queued`, without a `FactoryJob` from the orchestrator (R56).
+- **R49** (D50) A run whose name names a recorded task: when the task's `run_uid` is the run's uid, the run is that
+  task, and its spec is neither checked nor recorded again (it can't change, [operator](operator.md) D27); when it is
+  another uid, or none (a task without a run), the run is refused with the reason "the task `<name>` belongs to
+  another run", and nothing is written.
+- **R50** (D45, D46) The messages, in the order the call sends them (by creation time, then name,
+  [operator](operator.md) R27), each in turn:
+  - one whose ID, its name, is a recorded message of the run's task and of its `type`'s kind is a repeat: no change,
+    and its verdict is the recorded one, `refused` when R6a marked it (with the reason "refused when it was
+    recorded"), else `accepted`; one whose ID is a message of another task or kind is refused, with a reason saying
+    so, and not recorded;
+  - a new one whose name isn't a UUID, or that fails a check the API answers with 422 on its route ([api](api.md) R9
+    to R11, run by the same code: a text above 64 KiB of UTF-8, a reply without a text, a reply whose job fails
+    [api](api.md) R5's checks for a playbook with `task_template`, an approval without `approved`; and its files'
+    references as [inputs](inputs.md) R23 checks them), is refused with that check's reason, and not recorded;
+  - any other is recorded as a message of the task: its ID the name, its kind the `type` (`reply`, `approval` or
+    `cancel`, [store](store.md) R8), its text, `approved` and `source` (`kubectl` when it names none), and a reply's
+    `inputs` rows ([inputs](inputs.md) R8). Then a reply is taken as R8 takes a `message`, an approval as R9, a cancel
+    as R10 with R55, each on the task as the unit has it at that point (R10a). One they refuse is marked refused
+    (R6a), its verdict `refused` with a reason naming the condition it failed (the task's state, a job queued or
+    running, a decision due, a question that names no job); every other one is `accepted`.
+- **R51** (D45) The `FactoryJob`s the call lists ([contracts](contracts.md) R22): a `queued` job of the task whose
+  current attempt's `FactoryJob`, `<job id>-a<attempt>`, is listed gets its publication (`published_at`, as R20
+  records a create), once; one listed with `refused`, the API server's message for a create it refused
+  ([operator](operator.md) R28), fails as R20 fails a job on a 400 or 422, with that message as its `failure_detail`
+  and R20's question. A listed `phase` changes nothing: a job's start and end come from R43's reports alone (R44). A
+  name that doesn't parse, or names no `queued` job's current attempt of the task, changes nothing.
+- **R52** (D45) A call that says `deleted` ([operator](operator.md) R31): for a name that names no task, nothing is
+  recorded (R48 doesn't apply), and the answer is `recorded`; for a run R49 refuses, nothing either; for the run's
+  task (R49), after its messages, a task that hasn't ended (`running` or `waiting`) is cancelled as R10 cancels one,
+  with R55, without a message of its own, and an ended task stays as it is.
+- **R53** (D45) The answer, the contracts' `RunAnswer` ([contracts](contracts.md) R22), read in the unit's transaction
+  after its changes: `recorded` true; for a refused run (R48, R49), `refused` with the reason and nothing else; for a
+  deleted run that names no task (R52), nothing else; otherwise the task's `state`, `phase`, `question` and
+  `cost_usd` (R18's total); each message of the call with its verdict and reason (R50); in `factory_jobs` each of the
+  task's `queued` jobs whose `FactoryJob` the call doesn't list, with its name and its stored spec as a `ClaudeJob`
+  (a stored spec that no longer validates fails as R21a does, in the same unit, and isn't listed); and `deciding`,
+  true while the task has a decision due (R30). A call sent again after its answer was lost changes nothing more, and
+  is answered from the record as it is then.
+- **R54** (D47) `status_events` ([store](store.md) R34): every status event of R22, `JobStatus` and `TaskStatus` and,
+  until M9's cleanup, R44's repeated `cancelled`, is inserted with its task, its `seq` and its JSON in the transaction
+  of the change it reports, for every task, with a run or without, so a committed change has its events and a
+  rolled-back one none; until M9's cleanup each is also published after the commit as R22 says, the same JSON. Its
+  `seq` is the task's `status_seq` (R22), so no two rows of a task share one, and a task's rows leave no gap.
+- **R55** (D48) A cancel of a task with a run (R10, from its `RunMessage` or R52): in the same unit each `queued` job of
+  the task whose `FactoryJob` the call doesn't list (R51) becomes `failed`, with its end, the `failure_reason`
+  `cancelled` and the `failure_detail` "cancelled before its FactoryJob was created", and a `JobStatus` (`failed`);
+  nothing follows, as for any job of a cancelled task (R16). A `Deleted` report (R44) of a job whose task is
+  `cancelled`, with a run or without, fails it with the `failure_reason` `cancelled` in place of `deleted`, without a
+  retry.
+- **R56** (D49) A task with a run (its `run_uid` set) never gets a `FactoryJob` from the orchestrator: R20 after a
+  unit, R21's round, R29's retry and R34's `start_job` leave its `queued` jobs to R53's answer, from which the
+  operator creates them ([operator](operator.md) R28). A task without a run gets them as R20 and R21 say, until M9's
+  cleanup. A `message`, `approval` or `cancel` command (R8 to R10) for a task with a run is `refused` (R6a marks its
+  message), since that task's inputs are `RunMessage`s ([api](api.md) R28). From M9's cleanup no task gets a
+  `FactoryJob` from the orchestrator, and a task without a run takes no input ([api](api.md) R28).
+
 ## Not in scope
 
 - The router's own read-only tools (DESIGN.md "The router": later), and the Linear adapter (M4, [linear](linear.md)).
@@ -649,9 +805,12 @@ M7's decisions:
   them: its fixed name, `rabbitmq-0`, finds its node's data on its claim ([k8s](k8s.md) R3, D13). From M7 the jobs
   waiting to start are `FactoryJob`s, which the broker doesn't hold; the workers' account comes back when the
   orchestrator restarts (D38).
-- Deleting a cancelled task's `FactoryJob`s (D17), and the sync call's token rotated without a restart of the
+- Deleting a cancelled task's `FactoryJob`s: for a task without a run none are deleted (D17); for one with a run the
+  operator deletes them (D48, [operator](operator.md) R30). The sync calls' token rotated without a restart of the
   orchestrator and the operator.
 - An S3 or AWS identity of the orchestrator's: it uses none (D44).
+- (M9) A task from before the API's switch taken over by a run (R49 refuses one named after it); the status events
+  replayed to a client ([contracts](contracts.md) D27); a check that a run's or a message's files are in S3 (R48).
 
 ## Open checks
 
@@ -702,6 +861,8 @@ M7's, with a fake of the Kubernetes client (D39) and of the management API:
   cleanup).
 - **A21** (M8b) `tests/test_factory_orchestrator.py`: R46 from the report's `result`, R43 without the 503 for S3, R1
   without S3, and D44, offline.
+- **A22** (M9) `tests/test_factory_orchestrator.py`: R47 to R56 and D45 to D50, with R7's, R10's, R20's, R21's, R22's,
+  R38's and R44's changes, offline.
 
 Integration runs with Haiku, with `srt` ([clients](clients.md)):
 
@@ -765,12 +926,22 @@ M8b's, after its cleanup ([contracts](contracts.md) D24):
 - **I22** A `job` task ends `finished`, its result in the record that of its `JobResult`; the orchestrator's
   environment has no `FACTORY_S3_BUCKET` and no AWS key, and its log no bucket check since its start.
 
+M9's, after its cleanup ([contracts](contracts.md) D28); the runs themselves are [operator](operator.md) I16 to I23:
+
+- **I23** The orchestrator's pod mounts no ServiceAccount token, its environment has no `AMQP_URL`,
+  `RABBITMQ_MANAGEMENT_URL` or `FACTORY_WORKER_AMQP_URL`, and its log names no broker since its start; a `job` task
+  from `srt submit --follow` runs to `done`, its status events in order, `seq` from 0 without a gap.
+
 ## Stops
 
-- A contract change beyond an added optional field, and beyond [contracts](contracts.md) D7, D9 and D15.
+- A contract change beyond an added optional field, and beyond [contracts](contracts.md) D7, D9 and D15 and, from M9,
+  the run call's shapes and `Source`'s `kubectl` ([contracts](contracts.md) D25, [contracts](contracts.md) D26).
 - Orchestrator code that names a playbook, a template or a result field (DESIGN.md principle 7; M3's third
   acceptance line).
 - A guard the router's decision can get around, or a job that could widen what a later job may do (DESIGN.md
   "Security").
 - An AWS change, or a change to the host's workspace file (Christian's).
-- Kubernetes rights beyond `factoryjobs` create (D39), or a `FactoryJob`'s status written by the orchestrator (D36).
+- Kubernetes rights beyond `factoryjobs` create (D39), and from M9's cleanup any at all (D49); a `FactoryJob`'s or a
+  run's or a message's status written by the orchestrator (D36, D45).
+- (M9) A `FactoryJob` created by the orchestrator for a task with a run (R56), or a run's input recorded outside the
+  run call (D45).

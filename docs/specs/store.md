@@ -3,7 +3,8 @@
 - **Milestone:** M2; M3 (migration 0002: the router's table, a task's playbook); M4 (a task's Linear issue, migration
   0004, [linear](linear.md) R39; the Linear adapter's record, migration 0005, [linear](linear.md) R38); M5 (Postgres's
   password, k8s); M7 (a job's publication is its `FactoryJob`'s creation, a `queued` job's lease); M8 (migration
-  0012, the lease's columns go at M8's cleanup).
+  0012, the lease's columns go at M8's cleanup); M9 (migration 0013: the status events and a task's run; the API writes
+  no row of a task with a run, D16).
 - **Status:** its row in [README.md](README.md) ("The specs").
 - **Code:** `src/shibui_runtime/factory/store/`: the migrations `migrations/NNNN_<name>.sql` (the tables'
   one home), the runner, the queries the API and the orchestrator share, and `database.py`, the Postgres base and the
@@ -72,6 +73,13 @@ express.
   `tasks.decision_trigger` alike: its kind and the IDs it names (R18) (Christian, Nov 16 2026: the review of Nov 15
   found three trigger vocabularies, two mappers between them and an untyped dict built in four places). Migration
   0008 rewrites the kinds stored before it (R29).
+- **D16** (M9) Migration `0013_runs.sql` adds `status_events` (R34) and `tasks.run_uid` (R35). From M9 the
+  orchestrator writes a task that has a run, its messages and their inputs, and every status event; the API writes no
+  row of a task with a run, and from M9's cleanup none at all (R36). `outbox` and `received` stay after M9's cleanup,
+  unused, the record of the commands before it (Christian, Dec 10 2026). It amends D4 for a task with a run. Why: the
+  orchestrator is the record's only writer once a task is a resource ([orchestrator](orchestrator.md) D45), the status
+  stream reads Postgres ([api](api.md) D27), and no component deletes a row (R12), so the two tables keep what they
+  hold.
 
 ## Requirements
 
@@ -120,9 +128,9 @@ M2's first migration creates them. Each holds at least:
   every result message, by its `message_id`): the queue, the type, the task, job and attempt it names, its body
   (JSON), its effect, and when it arrived. The effect is `applied`, or why it changed nothing: `stale_attempt`
   (contracts R14), `after_end`, `unknown` (no such task or job) or `refused` (a command the task's state doesn't
-  allow). It is contracts R10's record.
+  allow). It is contracts R10's record. Written until M9's cleanup (R36); its rows stay.
 - **R10** `outbox`: each command the API accepted: its `command_id`, task and type, its body (the command's JSON), when
-  it was written and when the broker confirmed it.
+  it was written and when the broker confirmed it. Written until M9's cleanup (R36); its rows stay.
 - **R11** `jobs`, `messages` and `outbox` refer to their task by a foreign key; `inputs` its task and its message
   ([inputs](inputs.md) R8). Indexes serve the queries the specs name: tasks by creation, jobs by task, queued jobs not
   yet published (from M7, without a `FactoryJob`), and outbox rows not yet published.
@@ -134,15 +142,18 @@ M2's first migration creates them. Each holds at least:
 
 ### Who writes what
 
-- **R13** The API writes only (D4): a new task, in state `running`, with its first message (`prompt`) and its
-  `TaskCreated` in `outbox`; a reply, an approval or a cancel as a message with its command in `outbox`; a new task's
-  and a reply's `inputs` rows, with their message ([inputs](inputs.md) R8); and an outbox row's publication time. Each
-  of the first two in one transaction. R14's exception holds here too.
-- **R14** Everything else is the orchestrator's: the jobs, every change of a task, the questions, `received`. The one
-  exception is the Linear adapter's tables, the `linear_*` ones (R22): only the adapter reads or writes them, and it
-  touches no other ([linear](linear.md) D14).
+- **R13** Until M9's cleanup, and from M9 only for a task without a run (R36), the API writes only (D4): a new task,
+  in state `running`, with its first message (`prompt`) and its `TaskCreated` in `outbox`; a reply, an approval or a
+  cancel as a message with its command in `outbox`; a new task's and a reply's `inputs` rows, with their message
+  ([inputs](inputs.md) R8); and an outbox row's publication time. Each of the first two in one transaction. R14's
+  exception holds here too.
+- **R14** Everything else is the orchestrator's: the jobs, every change of a task, the questions, `received`, and
+  from M9 a task with a run, its messages and their inputs, and `status_events` (R36). The one exception is the Linear
+  adapter's tables, the `linear_*` ones (R22): only the adapter reads or writes them, and it touches no other
+  ([linear](linear.md) D14).
 - **R15** The orchestrator takes a status event's `seq` from the task's `status_seq` and increments it in the
-  transaction of the change the event reports ([orchestrator](orchestrator.md) R22).
+  transaction of the change the event reports ([orchestrator](orchestrator.md) R22); from M9 it writes the event into
+  `status_events` in that transaction (R34).
 
 ### Deployment
 
@@ -310,6 +321,27 @@ M2's first migration creates them. Each holds at least:
   of the old image reads jobs with `SELECT *` and is unaffected. The cleanup is merged while no job runs
   ([contracts](contracts.md) D20).
 
+### Migration 0013: runs (M9)
+
+- **R34** (D16) `0013_runs.sql` creates `status_events`: its task (a foreign key), its `seq`, the event (a
+  `task_status` or a `job_status`, the contracts' `Event`, as JSON) and when it was written; unique on the task and the
+  `seq`, which serves [api](api.md) R30's read of a task's rows from a `seq` on. The orchestrator inserts one row for
+  each status event, in the transaction of the change it reports, with the `seq` R15 takes
+  ([orchestrator](orchestrator.md) R54); the API only reads it ([api](api.md) R30); no row changes (R12). The status
+  events before it aren't in it. The memory store behaves as Postgres does (D11): it refuses a task's `seq` twice and
+  checks the row's task on insert, as R26 checks the other foreign keys.
+- **R35** (D16) `0013_runs.sql` adds `tasks.run_uid`: the `metadata.uid` of the task's `PlaybookRun`
+  ([operator](operator.md) R23), a UUID, empty for a task without a run (every task before it, and one that came as a
+  command until M9's cleanup). The orchestrator writes it with the task ([orchestrator](orchestrator.md) R48), and
+  nothing changes it afterwards: neither store's update of a task takes it. 0013 changes no row: every task before it
+  reads empty. Pods of the image before it are unaffected: their rows ignore a column they don't know (`extra='ignore'`
+  in `base.py`), and their inserts leave it empty.
+- **R36** (D16) Who writes from M9: the orchestrator writes a task with a run (its `run_uid` set), its prompt and its
+  later messages, with their `inputs` rows ([orchestrator](orchestrator.md) R48, R50; [inputs](inputs.md) R8), and
+  every row of `status_events` (R34). The API writes no row of a task with a run ([api](api.md) D24), so R13 holds
+  only for a task without a run, and from M9's cleanup the API writes no row at all; from then on nothing writes
+  `outbox` or `received`, whose rows stay (R12).
+
 ## Not in scope
 
 - Pruning old tasks; scheduled backups: by hand for now, later the deployment's infrastructure's.
@@ -340,6 +372,7 @@ against Postgres in CI; the others on the migrations' texts, the manifests and t
 - **A13** `tests/test_factory_store.py`: R31 and [inputs](inputs.md) A2, offline and on Postgres in CI.
 - **A14** `tests/test_factory_store.py`: R26 and R32, offline and on Postgres in CI.
 - **A15** (M8's cleanup) `tests/test_factory_store.py`: R26 and R33, offline and on Postgres in CI.
+- **A16** (M9) `tests/test_factory_store.py`: R26, R34 to R36 and D16, offline and on Postgres in CI.
 
 Integration runs:
 
