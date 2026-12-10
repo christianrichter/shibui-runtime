@@ -355,7 +355,7 @@ def assert_failed_with_upload(tmp_path: Path, spec: dict[str, Any], detail: str)
 async def test_no_handover_without_the_result_dir(
     tmp_path: Path, given: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A25, R39, D48: the `finished` as before, its hash that of result.json in S3."""
+    """A25, R39, D48: the `finished` as before, its hash that of result.json as written, which S3 holds."""
     calls: list[Path] = []
 
     async def spy(directory: Path, body: bytes) -> str | None:
@@ -385,18 +385,21 @@ async def test_no_handover_for_a_failed(tmp_path: Path) -> None:
     assert list(directory.iterdir()) == []
 
 
-async def test_no_handover_when_d47_failed_the_job(tmp_path: Path) -> None:
-    """A25, R39, D47: result.json not in S3 fails the job before the handover, which doesn't run."""
-    directory = tmp_path / 'result'
-    directory.mkdir()
+async def test_a_result_json_whose_upload_failed_is_still_handed_over(tmp_path: Path) -> None:
+    """A25, R39, R20, R36, D48: result.json not in S3 is handed over all the same, and the `finished` keeps the
+    failure as a warning and the hash of the bytes the worker wrote, which the sidecar read."""
     spec = job_spec()
     s3 = FakeS3()
     key = result_key(spec)
     s3.failing_uploads.add(key)
-    code, _, _, _ = await run(tmp_path, spec, s3=s3, lines=finished_lines(spec), cfg=config(result_dir=directory))
-    assert code == EXIT_FAILED
-    assert_failed_with_upload(tmp_path, spec, f'upload of {key} failed 3 times: An error occurred (500)')
-    assert list(directory.iterdir()) == []
+    code, s3, body = await handed_over(tmp_path, spec, ack, s3=s3)
+    assert code == EXIT_FINISHED
+    assert key not in s3.objects
+    finished = outcome_of(tmp_path)
+    assert (finished.state, finished.result_sha256) == ('finished', sha256(body))
+    assert finished.warnings == (f'upload of {key} failed 3 times: An error occurred (500)',)
+    assert key not in finished.artifact_keys
+    assert body == (paths(tmp_path).scratch / 'artifacts' / 'result.json').read_bytes()
 
 
 async def test_a_result_above_524288_bytes_fails_with_upload(tmp_path: Path) -> None:
@@ -422,8 +425,8 @@ async def test_a_result_of_524288_bytes_is_handed_over(tmp_path: Path, monkeypat
 
 
 async def test_an_ack_with_the_hash_keeps_the_finished(tmp_path: Path) -> None:
-    """A25, R39, R36, D48: the `finished` carries that hash, of the bytes in S3; result.json is readable by the
-    sidecar's user, also under a umask that would keep it from it (k8s R4)."""
+    """A25, R39, R36, D48: the `finished` carries that hash, of the bytes as written, which S3 holds; result.json is
+    readable by the sidecar's user, also under a umask that would keep it from it (k8s R4)."""
     spec = job_spec()
     umask = os.umask(0o077)
     try:

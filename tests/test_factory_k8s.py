@@ -125,7 +125,7 @@ POSTGRES_PASSWORD = ('factory-env', 'FACTORY_POSTGRES_PASSWORD')
 API_TOKEN = ('factory-env', 'FACTORY_API_TOKEN')
 OPERATOR_TOKEN = ('factory-env', 'FACTORY_OPERATOR_TOKEN')  # the sync call's (D40)
 # inputs R2, D3, worker D41: the bucket by key, the workers' keys and their role by key when the Secret holds them, and
-# nothing else of the workers' Secret; from M8 the orchestrator's too (R10, orchestrator D43)
+# nothing else of the workers' Secret: the API's alone (R10; orchestrator D44)
 API_S3 = {('factory-env-docker', 'FACTORY_S3_BUCKET')} | {
     ('factory-env-docker', f'{key} {OPTIONAL}')
     for key in ('AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'FACTORY_AWS_ROLE_ARN')
@@ -139,7 +139,6 @@ SECRETS = {
         POSTGRES_PASSWORD,
         OPERATOR_TOKEN,
         ('factory-env-docker-file', MOUNTED),
-        *API_S3,
     },
     'linear': {POSTGRES_PASSWORD, API_TOKEN, ('factory-env-linear', ALL)},
     'operator': {OPERATOR_TOKEN},
@@ -344,19 +343,19 @@ ROLE = {IRSA: 'arn:aws:iam::123456789012:role/factory'}
     ],
     ids=['irsa', 'pod-identity', 'off'],
 )
-def test_the_orchestrators_and_the_workers_service_accounts_carry_the_annotations(
+def test_the_workers_service_account_carries_the_annotations_and_the_orchestrators_none(
     tmp_path: Path, account: dict[str, Any], annotations: dict[str, str] | None
 ) -> None:
-    """k8s A11: D35, R2 (orchestrator D43); A12: D35, D42: factory-worker too, with R1's labels and without a token
-    of its own, whatever `serviceAccount.enabled` says."""
+    """k8s A12: D35, R2, D42: factory-worker carries them, with R1's labels and without a token of its own;
+    factory-orchestrator none, whatever `serviceAccount.enabled` says (orchestrator D44)."""
     rendered = helm_template(
         write_values(tmp_path, yaml.safe_load(CHART_VALUES.read_text()) | {'serviceAccount': account})
     )
     accounts = by_kind(rendered, 'ServiceAccount')
-    for name in ('factory-orchestrator', 'factory-worker'):
-        metadata = accounts[name]['metadata']
-        assert metadata.get('annotations') == annotations, name
-        assert set(metadata) == {'name', 'namespace', 'labels', *(['annotations'] if annotations else [])}, name
+    metadata = accounts['factory-worker']['metadata']
+    assert metadata.get('annotations') == annotations
+    assert set(metadata) == {'name', 'namespace', 'labels', *(['annotations'] if annotations else [])}
+    assert set(accounts['factory-orchestrator']['metadata']) == {'name', 'namespace', 'labels'}
     worker = accounts['factory-worker']
     assert worker['metadata']['labels'] == {NAME: WORKER, PART_OF: 'factory'}
     assert worker['automountServiceAccountToken'] is False
@@ -514,7 +513,8 @@ def test_the_workloads_are_r3s(rendered: list[dict[str, Any]]) -> None:
 
 def test_the_variables_a_requirement_names(rendered: list[dict[str, Any]]) -> None:
     """k8s A2: the variables a requirement makes load-bearing, by name (contracts R5a, k8s D35, R10, orchestrator R23,
-    R45, linear R45); the other variables' values go unchecked."""
+    R45, linear R45); the other variables' values go unchecked. A12: R10's `orchestrator`, without S3 or AWS
+    (orchestrator D44)."""
     env = {name: k8s_env(only_container(pod)) for name, pod in pods(rendered).items()}
     for variable in ('RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS', 'RABBITMQ_CTL_ERL_ARGS'):
         assert env['rabbitmq'][variable].startswith('-setcookie $(FACTORY_RABBITMQ_PASSWORD)'), variable
@@ -528,11 +528,6 @@ def test_the_variables_a_requirement_names(rendered: list[dict[str, Any]]) -> No
         'FACTORY_WORKER_AMQP_URL',
         'FACTORY_ENV_FILE',
         'FACTORY_LINEAR_KEYS',
-        'FACTORY_S3_BUCKET',  # from M8 (R10, orchestrator D43)
-        'AWS_ACCESS_KEY_ID',
-        'AWS_SECRET_ACCESS_KEY',
-        'FACTORY_AWS_ROLE_ARN',
-        'AWS_REGION',
     }
     # orchestrator R23, R45: the management API's URL as the API has it, and the workers' login as theirs
     assert env['orchestrator']['RABBITMQ_MANAGEMENT_URL'] == env['api']['RABBITMQ_MANAGEMENT_URL']
@@ -540,7 +535,6 @@ def test_the_variables_a_requirement_names(rendered: list[dict[str, Any]]) -> No
     assert 'AMQP_URL' not in env['linear']
     assert not any('amqp' in value for value in env['linear'].values())  # it never connects to the broker
     assert env['api']['AWS_REGION'] == 'eu-central-1'  # inputs R2
-    assert env['orchestrator']['AWS_REGION'] == env['api']['AWS_REGION']  # D35: `awsRegion`, orchestrator R1
 
 
 def test_the_operators_environment(rendered: list[dict[str, Any]]) -> None:
@@ -1204,7 +1198,8 @@ def test_the_two_ingresses_and_nothing_published(rendered: list[dict[str, Any]])
 
 
 def test_each_pod_gets_r10s_secrets_and_no_other(rendered: list[dict[str, Any]]) -> None:
-    """k8s A6: R10, the sync call's token by key and not optional (D40), and no Secret in the chart (R9, D35);
+    """k8s A6: R10 (A12: `orchestrator` without `factory-env-docker`), the sync call's token by key and not optional
+    (D40), and no Secret in the chart (R9, D35);
     docker/.env, the admin password's file, stays out of the image (contracts R5a)."""
     for name, pod in pods(rendered).items():
         assert secret_refs(pod['spec']) == SECRETS[name], name

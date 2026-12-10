@@ -182,7 +182,7 @@ class FakeS3Error(ClientError):
 
 
 class FakeS3:
-    """The boto3 S3 client calls the worker, the API and the orchestrator make, over a dict of keys."""
+    """The boto3 S3 client calls the worker and the API make, over a dict of keys."""
 
     def __init__(self, objects: Mapping[str, bytes] | None = None) -> None:
         self.objects: dict[str, bytes] = dict(objects or {})

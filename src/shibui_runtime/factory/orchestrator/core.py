@@ -4,12 +4,12 @@ each message's unit, the decisions due, each under the lock on its own (D12, D13
 
 A job goes out as its `FactoryJob` (D35, R20, R21), and a create the cluster refuses fails the job after the unit's
 events. The operator reports each `FactoryJob`'s start and end (R43, R44, D42): the start report makes a `queued` job
-`running`; an end with the worker's outcome ends the job as the outcome says, a `finished` one's result read from S3
-first, outside the lock, and checked against the outcome's hash (R46); an end without one fails the job (its job file,
+`running`; an end with the worker's outcome ends the job as the outcome says, a `finished` one's result taken from the
+report and checked against the outcome's hash in the unit (R46, D44); an end without one fails the job (its job file,
 its restarts, its delete) or makes it lost at once, retried or decided as its template says (R29, R30).
 
-The broker is behind `Publisher` and `Delivery`, Kubernetes behind `FactoryJobs` (D39), S3 behind `LazyStorage` and
-the router's call behind `Call`, so the tests run every unit with fakes and a stub `claude` (orchestrator A1 to A20).
+The broker is behind `Publisher` and `Delivery`, Kubernetes behind `FactoryJobs` (D39) and the router's call behind
+`Call`, so the tests run every unit with fakes and a stub `claude` (orchestrator A1 to A21).
 The code names no playbook, template or result field (DESIGN.md principle 7): what a workflow needs comes from the
 playbooks' front matter.
 """
@@ -71,9 +71,6 @@ from shibui_runtime.factory.router.input import build_input
 from shibui_runtime.factory.router.input import frame_version
 from shibui_runtime.factory.router.input import stint_jobs
 from shibui_runtime.factory.router.input import with_broken
-from shibui_runtime.factory.storage import LazyStorage
-from shibui_runtime.factory.storage import MissingObjectError
-from shibui_runtime.factory.storage import StorageError
 from shibui_runtime.factory.store import DecisionRow
 from shibui_runtime.factory.store import Effect
 from shibui_runtime.factory.store import InputRow
@@ -96,9 +93,6 @@ RETRIED = ('fresh', 'resume')  # R29: the retries a template may declare (playbo
 # each gives
 FAILING_REASONS = {'InvalidJobFile': 'invalid_spec', 'TooManyRestarts': 'setup', 'Deleted': 'deleted'}
 ENDED: tuple[c.JobState, ...] = ('finished', 'failed', 'lost')
-RESULT_FILE = 'result.json'  # R46: the job's artifact that holds its structured result (worker R20)
-# R46: the structured result read from `result.json`, a `result_mismatch`'s detail, or None when nothing was read
-ResultRead = dict[str, Any] | str | None
 _JOB_NAME = re.compile(r'([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-a([1-9][0-9]*)')
 
 COMMANDS: TypeAdapter[Any] = TypeAdapter(c.Command)
@@ -117,6 +111,28 @@ def parse_job_name(name: str) -> tuple[UUID, int] | None:
     """R44: the job and the attempt a `FactoryJob`'s name gives; None for a name that doesn't parse."""
     match = _JOB_NAME.fullmatch(name)
     return (UUID(match[1]), int(match[2])) if match else None
+
+
+def check_result(outcome: c.JobOutcome, text: str | None) -> dict[str, Any] | str:
+    """R46, D44: a `finished` outcome's result, `text`, the report's `result` (contracts D23), checked against the
+    outcome's `result_sha256`. Returns its `structured_output`, or a `result_mismatch`'s detail naming which check
+    failed. A text that can't be encoded as UTF-8 (a lone surrogate) is encoded with `surrogatepass`, into bytes that
+    aren't UTF-8 and so never those a worker wrote: a hash that differs, never an error."""
+    if outcome.result_sha256 is None:
+        return 'the outcome has no result_sha256'
+    if text is None:
+        return 'the report has no result'
+    digest = hashlib.sha256(text.encode('utf-8', 'surrogatepass')).hexdigest()
+    if digest != outcome.result_sha256:
+        return f"the result's SHA-256 is {digest}, not the outcome's {outcome.result_sha256}"
+    try:
+        document = json.loads(text)
+    except ValueError:
+        return 'the result is not JSON'
+    result = document.get('structured_output') if isinstance(document, dict) else None
+    if not isinstance(result, dict):
+        return "the result's structured_output is not a JSON object"
+    return result
 
 
 class JobRefusedError(Exception):
@@ -166,14 +182,11 @@ class Orchestrator:
         db_retry_s: float = DB_RETRY_S,
         is_db_failure: Callable[[BaseException], bool] | None = None,
         factory_jobs: FactoryJobs,
-        s3: LazyStorage,
     ) -> None:
-        """`factory_jobs`: where a job's `FactoryJob` is created (D35, D39); `s3`: where R46 reads a job's
-        `result.json`."""
+        """`factory_jobs`: where a job's `FactoryJob` is created (D35, D39)."""
         self.store = store
         self.publisher = publisher
         self.factory_jobs = factory_jobs
-        self.s3 = s3
         self.playbooks = dict(playbooks)
         self.call = call
         self.claude_version = claude_version
@@ -331,25 +344,15 @@ class Orchestrator:
         await self.take_due()
 
     async def observe(self, name: str, report: c.JobObserved) -> bool:
-        """R43, R44 (D36, D42): the start or the end of the `FactoryJob` `name`: for a `finished` outcome R46's read
-        first, outside the lock; then one unit (R2): its transaction, then its events; the caller answers. Returns
-        whether it ended the job, so that the caller takes the decisions due after its answer (R30, R38). A read that
-        fails, of S3 (StorageError) or of the job's row, changes nothing, is logged and raised; so is a database failure
-        in the unit (D9)."""
-        try:
-            read = await self._read_result(name, report)
-        except StorageError as e:
-            log.error('the report of %s: its result could not be read, no change: %s', name, e)
-            raise
-        except Exception as e:
-            if self.is_db_failure(e):
-                log.error('the report of %s: its job could not be read, no change: %r', name, e)
-            raise
+        """R43, R44 (D36, D42): the start or the end of the `FactoryJob` `name`, as one unit (R2) under the lock: its
+        transaction, with R46's check of a `finished` outcome's result (D44), then its events; the caller answers.
+        Returns whether it ended the job, so that the caller takes the decisions due after its answer (R30, R38). A
+        database failure in the unit changes nothing, and is logged and raised (D9)."""
         async with self.lock:
             effects = Effects()
             try:
                 async with self.store.transaction() as tx:
-                    ended = await self._observed(tx, effects, name, report, read)
+                    ended = await self._observed(tx, effects, name, report)
             except Exception as e:
                 if self.is_db_failure(e):
                     log.error('the report of %s hit a database failure: %r', name, e)
@@ -357,43 +360,9 @@ class Orchestrator:
             await self._after(effects)
         return ended
 
-    async def _read_result(self, name: str, report: c.JobObserved) -> ResultRead:
-        """R46, before the unit and outside the lock: for a `finished` outcome of the job's current attempt, whose job
-        hasn't ended or is `lost`, its `result.json` under the key the row's IDs give, never one the outcome names, read
-        once. Returns its `structured_output`, a `result_mismatch`'s detail, or None when it reads nothing and R44
-        decides. A read of S3 that fails other than by a missing object raises StorageError (R43: 503)."""
-        outcome = report.outcome
-        if report.phase == 'Running' or outcome is None or outcome.state != 'finished':
-            return None
-        parsed = parse_job_name(name)
-        if parsed is None:
-            return None
-        async with self.store.transaction() as tx:
-            job = await tx.get_job(parsed[0])
-        if job is None or job.attempt != parsed[1] or job.state not in ('queued', 'running', 'lost'):
-            return None
-        if outcome.result_sha256 is None:
-            return 'the outcome has no result_sha256'
-        key = c.artifact_key(job.task_id, job.id, RESULT_FILE)
-        try:
-            data = await self.s3.read_bytes(key)
-        except MissingObjectError:
-            return f'{key} is missing'
-        digest = hashlib.sha256(data).hexdigest()
-        if digest != outcome.result_sha256:
-            return f"the SHA-256 of {key} is {digest}, not the outcome's {outcome.result_sha256}"
-        try:
-            document = json.loads(data)
-        except ValueError:  # a JSONDecodeError, or a UnicodeDecodeError
-            return f'{key} is not JSON'
-        result = document.get('structured_output') if isinstance(document, dict) else None
-        if not isinstance(result, dict):
-            return f"{key}'s structured_output is not a JSON object"
-        return result
-
-    async def _observed(self, tx: Tx, fx: Effects, name: str, report: c.JobObserved, read: ResultRead) -> bool:
-        """R44's cases in order, by the name `<job id>-a<attempt>`; `read` is R46's, for a `finished` outcome. A report
-        that changes its job records its pod and start first (`_record_start`), so before R29's retry."""
+    async def _observed(self, tx: Tx, fx: Effects, name: str, report: c.JobObserved) -> bool:
+        """R44's cases in order, by the name `<job id>-a<attempt>`. A report that changes its job records its pod and
+        start first (`_record_start`), so before R29's retry."""
         parsed = parse_job_name(name)
         if parsed is None:
             log.warning('the report of %s (%s): no change: the name does not parse', name, report.reason)
@@ -425,7 +394,7 @@ class Orchestrator:
             return False
         job = await self._record_start(tx, job, report)
         if outcome is not None:
-            state = await self._outcome_end(tx, fx, task, job, outcome, read)
+            state = await self._outcome_end(tx, fx, task, job, outcome, report.result)
             log.info('the report of %s (%s): the job is %s by its outcome', name, report.reason, state)
             return True
         reason = FAILING_REASONS.get(report.reason)
@@ -474,30 +443,29 @@ class Orchestrator:
             await self._mark_due(tx, fx, task, Trigger(kind='lost', job_id=job.id, attempt=job.attempt))
 
     async def _outcome_end(
-        self, tx: Tx, fx: Effects, task: TaskRow, job: JobRow, outcome: c.JobOutcome, read: ResultRead
+        self, tx: Tx, fx: Effects, task: TaskRow, job: JobRow, outcome: c.JobOutcome, text: str | None
     ) -> c.JobState:
-        """R44's end with an outcome (D42): R15 for a `finished` one, its result R46's; R16 for a `failed` one, and for
-        a `finished` one whose `result.json` fails R46's check, as `result_mismatch`; each with the outcome's session
-        ID, costs (R18), artifact keys and Claude Code version. A `queued` job ends as a `running` one does. Returns the
-        job's state."""
+        """R44's end with an outcome (D42): R15 for a `finished` one whose result passes R46's check (D44), the report's
+        `result` its text; R16 for a `failed` one, which ignores `text`, and for a `finished` one whose result fails
+        the check, as `result_mismatch`; each with the outcome's session ID, costs (R18), artifact keys and Claude Code
+        version. A `queued` job ends as a `running` one does. Returns the job's state."""
         fields = self._end_fields(outcome)
         if outcome.claude_version is not None:
             fields['claude_version'] = outcome.claude_version
         result = None
+        checked = check_result(outcome, text) if outcome.state == 'finished' else None
         if outcome.state == 'failed':
             state: c.JobState = 'failed'
             fields |= {'failure_reason': outcome.reason, 'failure_detail': outcome.detail}
-        elif isinstance(read, str):
-            log.error("job %s: its result.json fails R46's check, the job fails: %s", job.id, read)
+        elif isinstance(checked, str):
+            log.error("job %s: its result fails R46's check, the job fails: %s", job.id, checked)
             state = 'failed'
-            fields |= {'failure_reason': 'result_mismatch', 'failure_detail': read}
+            fields |= {'failure_reason': 'result_mismatch', 'failure_detail': checked}
         else:
-            # R46 read it before the unit: a job it found ended, or on another attempt, can't be in case 4 now (R44)
-            assert read is not None
             state = 'finished'
-            result = read
+            result = checked
             fields |= {
-                'result': read,
+                'result': checked,
                 'num_turns': outcome.num_turns,
                 'duration_s': outcome.duration_s,
                 'warnings': list(outcome.warnings),

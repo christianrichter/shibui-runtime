@@ -82,7 +82,7 @@ FastAPI: REST for tasks, replies, approvals and cancels; server-sent events (SSE
 One process: code plus the router. It consumes `commands`, owns every state change in Postgres, creates a `FactoryJob`
 for each job it records, and publishes status events. The operator reports each
 `FactoryJob`'s start and end to it through a small HTTP call, the sync call, the end with the worker's outcome and,
-from M8b, the job's structured result; until M8b's cleanup the orchestrator reads that result from S3
+from M8b, the job's structured result; the orchestrator reads nothing from S3
 ([specs/orchestrator.md](specs/orchestrator.md) D35, D36, D42, D44).
 
 - **Deterministic paths in code,** kept few: a new task starts its playbook's first job; a lost job is
@@ -166,8 +166,7 @@ AWS S3 (decided Nov 1 2026), in eu-central-1: one bucket per environment.
 - A transcript holds everything its session saw. The bucket blocks public access, is encrypted, and expires objects 90
   days after they were written ([RUNTIME.md](RUNTIME.md), "The S3 bucket and the workers' identity"). The workers get
   an IAM identity that reaches this bucket only (since M1), and the API uses the same identity, with none of its own,
-  to put a task's files and to read the sessions that `srt session pull` downloads through it, and from M8 until
-  M8b's cleanup the orchestrator, to read a job's `result.json` and check the bucket once after its start
+  to put a task's files and to read the sessions that `srt session pull` downloads through it
   ([specs/inputs.md](specs/inputs.md) D3, [specs/api.md](specs/api.md) D21), so `srt` needs only the API's URL and
   token. Each deployment has a bucket and an identity of its own: an IAM user, or a role that a minimal key assumes
   or EKS gives the pods ([specs/worker.md](specs/worker.md) D41).
@@ -204,7 +203,7 @@ round, and it would hand every job everything earlier jobs produced.
 
 ### A job's start, liveness and end
 
-From M8 a job's start, liveness and end come back through Kubernetes, and until M8b's cleanup its result through S3
+From M8 a job's start, liveness and end come back through Kubernetes, and from M8b its result too
 ([specs/contracts.md](specs/contracts.md) D18, D24):
 
 1. The worker reads its job file, subscribes to its task's status events and writes its ready file. A readiness probe
@@ -215,10 +214,10 @@ From M8 a job's start, liveness and end come back through Kubernetes, and until 
    to its pod's sidecar, which writes it into the job's `JobResult`, a resource the operator made for the job. Then it
    writes its outcome as its container's termination message: finished or failed, the reason, the cost, the session ID
    and the SHA-256 of `result.json`, in at most 3,072 bytes. The operator copies it into the `FactoryJob`'s status and
-   reports the end, from M8b with the `JobResult`'s text, and the orchestrator checks the result against the hash, until
-   M8b's cleanup reading `result.json` from S3 ([specs/orchestrator.md](specs/orchestrator.md) R44, R46).
+   reports the end, from M8b with the `JobResult`'s text, and the orchestrator checks that text against the hash
+   ([specs/orchestrator.md](specs/orchestrator.md) R44, R46).
 
-The orchestrator decides without S3 from M8b's cleanup (Christian, Dec 9 2026): the hash in the pod's status, which no
+The orchestrator decides without S3 (Christian, Dec 9 2026): the hash in the pod's status, which no
 job can write for another, makes a result the job's own, whichever way its bytes come. The sidecar is the only
 container of the worker's pod with a ServiceAccount token, in a container of its own, as another user, without a
 shared process namespace, so job code can't use it; its Role lets it patch `JobResult`s and nothing else, and a result

@@ -1,19 +1,19 @@
-"""The orchestrator (docs/specs/orchestrator.md A1 to A20): every unit with the in-memory store, a fake publisher and
+"""The orchestrator (docs/specs/orchestrator.md A1 to A21): every unit with the in-memory store, a fake publisher and
 fake deliveries, and the router's call through a stub `claude` (tests/factory_router.py) that records its command line,
 environment and stdin and answers what a test sets, or else by the `job` and `question` playbooks' prose; the
 broker's wiring with aio-pika's robust channel over a mocked one. From M7 the Kubernetes client against httpx's mock
 transport, its fake beside the other fakes (tests/factory_fakes.py), the sync call through httpx's ASGI transport or
-served by uvicorn, and the management API's fake. From M8 S3 through the fake S3 (`FakeS3`)."""
+served by uvicorn, and the management API's fake."""
 
 from __future__ import annotations
 
 import asyncio
 import gc
+import hashlib
 import json
 import logging
 import re
 import socket
-import threading
 import weakref
 from datetime import UTC
 from datetime import datetime
@@ -65,7 +65,6 @@ from shibui_runtime.factory.testing import message_row
 from shibui_runtime.factory.testing import task_row
 from tests.factory_fakes import FakeFactoryJobs
 from tests.factory_fakes import FakeManagement
-from tests.factory_fakes import FakeS3
 from tests.factory_fakes import job_spec
 from tests.factory_fakes import make_job
 from tests.factory_http import serve
@@ -75,6 +74,8 @@ from tests.factory_world import ROUTER
 from tests.factory_world import World
 from tests.factory_world import ended
 from tests.factory_world import report
+from tests.factory_world import result_text
+from tests.factory_world import sha256_of
 
 # --- helpers ---
 
@@ -1024,8 +1025,9 @@ async def test_an_outcome_without_an_own_cost_records_no_cost(world: World) -> N
     cost stays unset and the task's cost doesn't change, with no fallback."""
     task_id, job = await world.submit()
     await world.started(job)
-    outcome = world.outcome(job, cost_usd=1.0, own_cost_usd=None, result_sha256=world.result_file(job))
-    await world.observe(job, ended(outcome))
+    text = result_text()
+    outcome = world.outcome(job, cost_usd=1.0, own_cost_usd=None, result_sha256=sha256_of(text))
+    await world.observe(job, ended(outcome, result=text))
     assert await own_costs(world, task_id) == [(1.0, None)]
 
 
@@ -1526,8 +1528,8 @@ async def test_events_follow_the_jobs_and_precede_the_ack_in_seq_order(world: Wo
     task_id, job = await world.submit()
     await world.started(job)
     log = await world.finished(job)
-    # R46's read of the job's row, the unit's commit and its event, then the decision's reads, its record and event
-    assert log == ['commit', 'commit', 'event job_status 3', 'commit', 'commit', 'commit', 'event task_status 4']
+    # the unit's commit and its event, then the decision's reads, its record and event
+    assert log == ['commit', 'event job_status 3', 'commit', 'commit', 'commit', 'event task_status 4']
     _, log = await world.reply(task_id)
     new = (await world.jobs(task_id))[-1]
     assert log == [
@@ -1960,7 +1962,7 @@ async def test_without_linear_keys_the_mr_guard_finds_no_issue(tmp_path: Path) -
 def test_an_orchestrator_built_without_linear_keys_has_none() -> None:
     """orchestrator D34."""
     orchestrator = Orchestrator(
-        MemoryStore(), MagicMock(), playbooks={}, call=AsyncMock(), factory_jobs=FakeFactoryJobs(), s3=MagicMock()
+        MemoryStore(), MagicMock(), playbooks={}, call=AsyncMock(), factory_jobs=FakeFactoryJobs()
     )
     assert orchestrator.linear_keys == ()
 
@@ -2195,16 +2197,11 @@ def test_exactly_one_credential_is_read_and_never_logged(
 
 
 def test_the_configuration(tmp_path: Path) -> None:
-    """R1, R40: FACTORY_ENV_FILE is required, the defaults as R1 names; D34: no Linear keys by default. A20: R1's S3
-    settings, D43."""
+    """R1, R40: FACTORY_ENV_FILE is required, the defaults as R1 names; D34: no Linear keys by default."""
     base = OPERATOR_ENV | {'FACTORY_ENV_FILE': str(tmp_path / 'env')}
     config = Config.from_env(base)
     assert (config.linear_keys, config.router_timeout_s, config.sweep_s) == ((), 60.0, 30.0)
     assert str(config.playbooks_dir) == '/opt/factory/playbooks'
-    assert (config.bucket, config.region, config.role_arn) == ('factory-test', 'eu-central-1', '')
-    assert Config.from_env(base | {'AWS_REGION': ''}).region == 'eu-central-1'
-    aws = Config.from_env(base | {'AWS_REGION': 'eu-west-1', 'FACTORY_AWS_ROLE_ARN': 'arn:aws:iam::1:role/r'})
-    assert (aws.region, aws.role_arn) == ('eu-west-1', 'arn:aws:iam::1:role/r')
     for none in ('', ' , '):
         assert Config.from_env(base | {'FACTORY_LINEAR_KEYS': none}).linear_keys == (), none
     other = Config.from_env(base | {'FACTORY_LINEAR_KEYS': 'ENG, OPS'})
@@ -2354,13 +2351,6 @@ async def test_the_ready_file_once_the_consumers_run(
     monkeypatch.setattr(orchestrator_main, 'ManagementClient', FakeManagement().client)  # R45
     monkeypatch.setattr(orchestrator_main, 'K8sFactoryJobs', lambda **_: FakeFactoryJobs())  # D39
     monkeypatch.setattr(orchestrator_main, 'SYNC_PORT', free_port())  # R43
-    built: list[bool] = []  # R1: whether the ready file existed at each S3 client's build
-
-    def build(region: str, role_arn: str) -> FakeS3:
-        built.append(ready.exists())
-        return FakeS3()
-
-    monkeypatch.setattr(orchestrator_main, 'limited_s3_client', build)
     env_file = tmp_path / '.env.docker'
     env_file.write_text(f'{credential[0]}={credential[1]}\n')
     no_claude = tmp_path / 'bin'  # `claude --version` can't run: the version is `unknown` (R26)
@@ -2376,7 +2366,6 @@ async def test_the_ready_file_once_the_consumers_run(
     with pytest.raises(RuntimeError, match='ends the run here'):
         await run(env)
     assert seen == {'consume': False, 'take_due': True, 'credential': credential}
-    assert all(built)
     assert credential[1] not in caplog.text
     [started] = [r.getMessage() for r in caplog.records if r.getMessage().startswith('playbooks ')]
     names, read = started.split(', looked up in ', 1)
@@ -2927,7 +2916,7 @@ NO_CHANGE = ['no parse', 'no row', 'a later attempt', 'an earlier attempt', 'fin
 async def test_reports_that_change_nothing(
     world: World, caplog: pytest.LogCaptureFixture, case: str, with_outcome: bool, reason: str
 ) -> None:
-    """A17, A20: R44's first two cases, D42, R46."""
+    """A17, A20, A21: R44's first two cases, D42, R46."""
     _task_id, job = await world.submit()
     name = {'no parse': str(job.id), 'no row': f'{uuid4()}-a1', 'a later attempt': fj(job, 2)}.get(case, fj(job))
     if case in ('finished', 'failed', 'lost'):
@@ -2936,14 +2925,15 @@ async def test_reports_that_change_nothing(
     if case == 'an earlier attempt':
         async with world.store.transaction() as tx:
             await tx.update_job(job.id, attempt=2)
-    outcome = world.outcome(job, result_sha256=world.result_file(job)) if with_outcome else None
+    text = result_text()
+    outcome = world.outcome(job, result_sha256=sha256_of(text)) if with_outcome else None
     before = await world.job(job.id)
     world.publisher.events.clear()
     with caplog.at_level(logging.INFO, logger=CORE_LOG):
-        assert await world.orch.observe(name, report(reason, 'bad', outcome=outcome)) is False
+        sent = report(reason, 'bad', outcome=outcome, result=text if with_outcome else None)
+        assert await world.orch.observe(name, sent) is False
     assert await world.job(job.id) == before
     assert world.publisher.events == []
-    assert world.s3.calls == []
     why = {
         'no parse': 'the name does not parse',
         'no row': 'no such job',
@@ -3071,18 +3061,19 @@ async def test_a_database_failure_in_a_reports_unit_changes_nothing(world: World
     assert (await world.job(job.id)).state == 'lost'
 
 
-# --- M8: a report's outcome and its result (R44, R46, D42; A20) ---
+# --- M8: a report's outcome, and from M8b its result (R44, R46, D42, D44; A20, A21) ---
 
 
 @pytest.mark.parametrize('started', [False, True], ids=['queued', 'running'])
 async def test_a_finished_outcome_ends_the_job_with_its_result(world: World, started: bool) -> None:
-    """A20: R44, R46, R15, R18, R30, D42; store R18."""
+    """A20, A21: R44, R46, R15, R18, R30, D42, D44; store R18."""
     task_id, job = await world.submit()
     if started:
         await world.started(job)
     world.publisher.events.clear()
-    sha = world.result_file(job, {'answer': 'kestrel'})
-    assert await world.orch.observe(fj(job), ended(world.outcome(job, result_sha256=sha))) is True
+    text = result_text({'answer': 'kestrel'})
+    outcome = world.outcome(job, result_sha256=sha256_of(text))
+    assert await world.orch.observe(fj(job), ended(outcome, result=text)) is True
     row = await world.job(job.id)
     assert (row.state, row.result, row.reported_session_id) == ('finished', {'answer': 'kestrel'}, job.session_id)
     assert (row.num_turns, row.duration_s, row.warnings, row.artifact_keys) == (
@@ -3100,15 +3091,14 @@ async def test_a_finished_outcome_ends_the_job_with_its_result(world: World, sta
     assert task.decision_trigger is not None
     assert task.decision_trigger.model_dump() == {'kind': 'result', 'job_id': str(job.id), 'attempt': 1}
     assert [(e[0], e[2]) for e in world.status_events(task_id)] == [('job_status', 'finished')]
-    assert world.s3.calls == [('get_object', c.artifact_key(task_id, job.id, 'result.json'))]
 
 
-async def test_a_failed_outcome_ends_the_job_without_reading_s3(world: World) -> None:
-    """A20: R44, R16, R18, R46, D42."""
+async def test_a_failed_outcome_ignores_the_result(world: World) -> None:
+    """A20, A21: R44, R16, R18, R46, D42: a `failed` outcome ignores a `result` the report carries."""
     task_id, job = await world.submit()
     await world.started(job)
     outcome = world.outcome(job, 'failed', reason='max_turns', detail='error_max_turns')
-    assert await world.orch.observe(fj(job), ended(outcome)) is True
+    assert await world.orch.observe(fj(job), ended(outcome, result='{"structured_output": ')) is True
     row = await world.job(job.id)
     assert (row.state, row.failure_reason, row.failure_detail, row.reported_session_id) == (
         'failed',
@@ -3124,17 +3114,17 @@ async def test_a_failed_outcome_ends_the_job_without_reading_s3(world: World) ->
         None,
     )
     assert (await world.task(task_id)).decision_due_at is not None
-    assert (world.s3.calls, world.s3_builds) == ([], 0)
 
 
 @pytest.mark.parametrize('state', ['finished', 'failed'])
 async def test_a_lost_jobs_outcome_ends_it(world: World, state: str) -> None:
-    """A20: R44, R15, R16: a lost job's outcome ends it."""
+    """A20, A21: R44, R15, R16, R46: a lost job's outcome ends it."""
     _task_id, job = await world.submit()
     await lose(world, job)  # `job` doesn't retry: the router has the loss
     assert (await world.job(job.id)).state == 'lost'
-    outcome = world.outcome(job, state, result_sha256=world.result_file(job))
-    assert await world.orch.observe(fj(job), ended(outcome)) is True
+    text = result_text()
+    outcome = world.outcome(job, state, result_sha256=sha256_of(text))
+    assert await world.orch.observe(fj(job), ended(outcome, result=text)) is True
     row = await world.job(job.id)
     assert (row.state, row.claude_version, row.cost_usd) == (state, '2.1.400', 0.02)
     if state == 'finished':
@@ -3143,38 +3133,43 @@ async def test_a_lost_jobs_outcome_ends_it(world: World, state: str) -> None:
         assert (row.failure_reason, row.failure_detail) == ('claude_error', 'it broke')
 
 
+SURROGATE = '\ud800'  # a lone surrogate: a text without UTF-8 bytes
+NOT_AN_OBJECT = "the result's structured_output is not a JSON object"
+
+
 @pytest.mark.parametrize(
     ('case', 'detail'),
     [
-        ('another hash', "the SHA-256 of {key} is {sha}, not the outcome's " + 'ab' * 32),
-        ('missing', '{key} is missing'),
         ('no hash', 'the outcome has no result_sha256'),
-        ('not json', '{key} is not JSON'),
-        ('not an object', "{key}'s structured_output is not a JSON object"),
-        ('no structured_output', "{key}'s structured_output is not a JSON object"),
+        ('no result', 'the report has no result'),
+        ('another hash', "the result's SHA-256 is {sha}, not the outcome's {given}"),
+        ('a lone surrogate', "the result's SHA-256 is {sha}, not the outcome's {given}"),
+        ('not json', 'the result is not JSON'),
+        ('not an object', NOT_AN_OBJECT),
+        ('a list document', NOT_AN_OBJECT),
+        ('no structured_output', NOT_AN_OBJECT),
     ],
 )
 async def test_a_result_that_fails_r46s_check_fails_the_job(world: World, case: str, detail: str) -> None:
-    """A20: R46, R16, D42; contracts D21."""
+    """A21: R46, R16, D42, D44; contracts D21."""
     task_id, job = await world.submit()
     await world.started(job)
-    key = c.artifact_key(task_id, job.id, 'result.json')
-    raw = {
-        'not json': b'{"structured_output": ',
-        'not an object': b'{"structured_output": ["heron"]}',
-        'no structured_output': b'["heron"]',
-    }.get(case)
-    sha = world.result_file(job, raw=raw)
-    if case == 'missing':
-        del world.s3.objects[key]
-    given = {'another hash': 'ab' * 32, 'no hash': None}.get(case, sha)
-    assert await world.orch.observe(fj(job), ended(world.outcome(job, result_sha256=given))) is True
+    text = {
+        'no result': None,
+        'a lone surrogate': SURROGATE,
+        'not json': '{"structured_output": ',
+        'not an object': '{"structured_output": ["heron"]}',
+        'a list document': '["heron"]',
+        'no structured_output': '{"answer": "heron"}',
+    }.get(case, result_text())
+    sha = hashlib.sha256((text or result_text()).encode('utf-8', 'surrogatepass')).hexdigest()
+    given = {'another hash': 'ab' * 32, 'a lone surrogate': sha256_of(result_text()), 'no hash': None}.get(case, sha)
+    # model_copy: the report as the sync call would hand it on; its validation refuses a lone surrogate (422)
+    sent = ended(world.outcome(job, result_sha256=given)).model_copy(update={'result': text})
+    assert await world.orch.observe(fj(job), sent) is True
     row = await world.job(job.id)
-    assert (row.state, row.failure_reason, row.failure_detail) == (
-        'failed',
-        'result_mismatch',
-        detail.format(key=key, sha=sha),
-    )
+    expected = detail.format(sha=sha, given=given)
+    assert (row.state, row.failure_reason, row.failure_detail) == ('failed', 'result_mismatch', expected)
     assert (row.reported_session_id, row.cost_usd, row.session_cost_usd, row.artifact_keys, row.result) == (
         job.session_id,
         0.02,
@@ -3182,41 +3177,22 @@ async def test_a_result_that_fails_r46s_check_fails_the_job(world: World, case: 
         ['artifacts/x/y/result.json'],
         None,
     )
+    assert row.claude_version == '2.1.400'
     assert (await world.task(task_id)).decision_due_at is not None
-    assert world.s3.calls == ([] if case == 'no hash' else [('get_object', key)])
-
-
-async def test_the_result_is_read_by_the_rows_key_outside_the_lock(world: World) -> None:
-    """A20: R46, R43; contracts R5."""
-    task_id, job = await world.submit()
-    sha = world.result_file(job)
-    forged = c.artifact_key(uuid4(), uuid4(), 'result.json')
-    world.s3.objects[forged] = b'{"structured_output": {"answer": "forged"}}'
-    outcome = world.outcome(job, result_sha256=sha, artifact_keys=(forged,))
-    world.s3.held_gets = threading.Event()
-    observing = asyncio.create_task(world.orch.observe(fj(job), ended(outcome)))
-    for _ in range(500):
-        if world.s3.calls:
-            break
-        await asyncio.sleep(0.01)
-    _other_task, other = await world.submit()  # a unit of its own, under the lock, while the get waits
-    assert other.state == 'queued'
-    assert not observing.done()
-    world.s3.held_gets.set()
-    assert await observing is True
-    assert (await world.job(job.id)).result == {'answer': 'heron'}
-    assert world.s3.calls == [('get_object', c.artifact_key(task_id, job.id, 'result.json'))]
 
 
 async def test_a_start_report_makes_a_queued_job_running(world: World, caplog: pytest.LogCaptureFixture) -> None:
-    """A20: R44's start report (operator R17a), D42: a `queued` job becomes `running`, with the report's `pod` as its
-    worker and its `started_at` as its start, and a `JobStatus` (`running`); its Claude Code version comes only from
-    its outcome; R46 reads nothing, even for an outcome the report carries."""
+    """A20, A21: R44's start report (operator R17a), D42: a `queued` job becomes `running`, with the report's `pod` as
+    its worker and its `started_at` as its start, and a `JobStatus` (`running`); its Claude Code version comes only
+    from its outcome; R46 checks nothing, even for an outcome and a result the report carries."""
     task_id, job = await world.submit()
     world.publisher.events.clear()
     at = world.clock()
-    outcome = world.outcome(job, result_sha256=world.result_file(job))
-    start = report('Started', phase='Running', exit_code=None, pod='factory-worker-x', started_at=at, outcome=outcome)
+    text = result_text()
+    outcome = world.outcome(job, result_sha256=sha256_of(text))
+    start = report(
+        'Started', phase='Running', exit_code=None, pod='factory-worker-x', started_at=at, outcome=outcome, result=text
+    )
     with caplog.at_level(logging.INFO, logger=CORE_LOG):
         assert await world.orch.observe(fj(job), start) is False
     row = await world.job(job.id)
@@ -3228,7 +3204,6 @@ async def test_a_start_report_makes_a_queued_job_running(world: World, caplog: p
         None,
     )
     assert world.status_events(task_id) == [('job_status', 2, 'running')]
-    assert (world.s3.calls, world.s3_builds) == ([], 0)
     assert [(r.levelno, r.getMessage()) for r in caplog.records if r.name == CORE_LOG] == [
         (logging.INFO, f'the report of {fj(job)} (Started): the job is running, its worker factory-worker-x')
     ]
@@ -3402,37 +3377,30 @@ async def test_a_database_failure_is_answered_503(world: World) -> None:
 SYNC_LOG = 'shibui_runtime.factory.orchestrator.sync'
 
 
-@pytest.mark.parametrize('failure', ['S3 500', 'client build', 'database'])
-async def test_a_failed_read_is_answered_503_and_the_next_report_is_recorded(
-    world: World, caplog: pytest.LogCaptureFixture, failure: str
+async def test_a_database_failure_of_a_finished_report_is_answered_503_and_the_next_is_recorded(
+    world: World, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A20: R43, R46, R1."""
-    task_id, job = await world.submit()
+    """A21: R43, D9, D44: a `finished` report is one unit, read nothing before it; a database failure is its only
+    503, changes nothing, and the report sent again is recorded."""
+    _task_id, job = await world.submit()
     await world.started(job)
-    key = c.artifact_key(task_id, job.id, 'result.json')
-    body = ended(world.outcome(job, result_sha256=world.result_file(job))).model_dump(mode='json')
+    text = result_text()
+    body = ended(world.outcome(job, result_sha256=sha256_of(text)), result=text).model_dump(mode='json')
     before = await world.job(job.id)
-    if failure == 'S3 500':
-        world.s3.failing_gets[key] = 1
-    world.s3_build_fails = failure == 'client build'
-    if failure == 'database':
-        world.store.unavailable = StoreUnavailableError('down')
+    world.store.unavailable = StoreUnavailableError('down')
     with caplog.at_level(logging.ERROR, logger=CORE_LOG):
         async with sync_client(world) as client:
             response = await client.post(f'/jobs/{fj(job)}/observed', json=body, headers=BEARER)
-    detail = 'the database failed' if failure == 'database' else 'S3 failed'
-    assert (response.status_code, response.json()) == (503, {'detail': detail})
+    assert (response.status_code, response.json()) == (503, {'detail': 'the database failed'})
     world.store.unavailable = None
-    world.s3_build_fails = False
     assert await world.job(job.id) == before
-    what = 'job' if failure == 'database' else 'result'
     [line] = [r.getMessage() for r in caplog.records if r.name == CORE_LOG]
-    assert line.startswith(f'the report of {fj(job)}: its {what} could not be read, no change: ')
+    assert line.startswith(f'the report of {fj(job)} hit a database failure: ')
     async with sync_client(world) as client:
         response = await client.post(f'/jobs/{fj(job)}/observed', json=body, headers=BEARER)
     assert response.status_code == 200
-    assert (await world.job(job.id)).state == 'finished'
-    assert world.s3_builds == (2 if failure == 'client build' else 1)
+    row = await world.job(job.id)
+    assert (row.state, row.result) == ('finished', {'answer': 'heron'})
 
 
 @pytest.mark.parametrize(
@@ -3450,16 +3418,16 @@ async def test_a_failed_read_is_answered_503_and_the_next_report_is_recorded(
 async def test_an_outcome_that_is_none_by_d19_is_taken_without_it(
     world: World, caplog: pytest.LogCaptureFixture, outcome: Any
 ) -> None:
-    """A20: R44, D42, R46; contracts D19: taken as an end without an outcome, so the job is lost."""
+    """A20, A21: R44, D42, R46; contracts D19: taken as an end without an outcome, so the job is lost, its result
+    ignored."""
     _task_id, job = await world.submit()
     with caplog.at_level(logging.WARNING, logger=SYNC_LOG):
         async with sync_client(world) as client:
-            content = json.dumps(observed(outcome=outcome))
+            content = json.dumps(observed(outcome=outcome, result=result_text()))
             response = await client.post(f'/jobs/{fj(job)}/observed', content=content, headers=BEARER)
     assert (response.status_code, response.json()) == (200, {'version': 1, 'recorded': True})
     row = await world.job(job.id)
-    assert (row.state, row.failure_detail) == ('lost', 'Error, exit 1: ')
-    assert world.s3.calls == []
+    assert (row.state, row.failure_detail, row.result) == ('lost', 'Error, exit 1: ', None)
     [line] = [r.getMessage() for r in caplog.records if r.name == SYNC_LOG]
     assert line.startswith(f'the report of {fj(job)}: its ')
     assert 'taken without it' in line
@@ -3559,7 +3527,6 @@ OPERATOR_ENV = {
     'FACTORY_OPERATOR_TOKEN': OPERATOR_TOKEN,
     'RABBITMQ_MANAGEMENT_URL': 'http://admin:mgmt-pw@rabbitmq:15672',
     'FACTORY_WORKER_AMQP_URL': 'amqp://factory-worker:worker-pw@rabbitmq/',
-    'FACTORY_S3_BUCKET': 'factory-test',  # D43, from M8
 }
 
 
@@ -3576,8 +3543,7 @@ def test_the_operators_variables() -> None:
 @pytest.mark.parametrize('value', [None, ''], ids=['missing', 'empty'])
 @pytest.mark.parametrize('name', list(OPERATOR_ENV))
 def test_each_required_variable_stops_the_start(name: str, value: str | None) -> None:
-    """R1: each required variable, the operator's three among them, missing or empty stops the start, named. A20: R1's
-    S3 settings, D43."""
+    """R1: each required variable, the operator's three among them, missing or empty stops the start, named."""
     env = {k: v for k, v in OPERATOR_ENV.items() if k != name} | ({} if value is None else {name: value})
     with pytest.raises(SystemExit, match=f'^missing configuration: {name}$'):
         Config.from_env(env)
@@ -3612,9 +3578,7 @@ def test_the_workers_url_is_checked(management: str | None, worker: str, message
 
 class Start:
     """`run()` up to the decisions due (R1, R42): the in-memory store, a broker connection that answers, the fake
-    management API and cluster, the sync call on a free port; `steps` records the start's order. From M8 each S3
-    client built (R1, R46) is `s3`, and `builds` records its region, its role and whether the ready file existed;
-    a build waits for `held` when it is set, and fails while `build_fails` is set."""
+    management API and cluster, the sync call on a free port; `steps` records the start's order."""
 
     def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         self.steps: list[str] = []
@@ -3624,10 +3588,6 @@ class Start:
         self.management = FakeManagement(self.steps)
         self.cluster = FakeFactoryJobs(self.steps)
         self.orchestrator: Orchestrator | None = None
-        self.s3 = FakeS3()
-        self.builds: list[tuple[str, str, bool]] = []
-        self.held: threading.Event | None = None
-        self.build_fails = False
         env_file = tmp_path / '.env.docker'
         env_file.write_text('CLAUDE_CODE_OAUTH_TOKEN=oa-1\n')
         no_claude = tmp_path / 'bin'  # `claude --version` can't run: the version is `unknown` (R26)
@@ -3657,17 +3617,8 @@ class Start:
             start.steps.append(f'take_due: ready {start.ready.exists()}, a report answered {status}')
             raise RuntimeError('the test ends the run here')
 
-        def build(region: str, role_arn: str) -> FakeS3:
-            start.builds.append((region, role_arn, start.ready.exists()))
-            if start.held is not None:
-                start.held.wait(10)
-            if start.build_fails:
-                raise RuntimeError('no credentials')
-            return start.s3
-
         monkeypatch.setattr(orchestrator_main, 'READY_FILE', self.ready)
         monkeypatch.setattr(orchestrator_main, 'SYNC_PORT', self.port)
-        monkeypatch.setattr(orchestrator_main, 'limited_s3_client', build)
         monkeypatch.setattr(orchestrator_main, 'ManagementClient', self.management.client)
         monkeypatch.setattr(orchestrator_main, 'K8sFactoryJobs', lambda **_: self.cluster)
         monkeypatch.setattr(PgStore, 'connect', connect)
@@ -3767,50 +3718,27 @@ async def test_a_taken_port_fails_the_start(start: Start) -> None:
     assert not start.ready.exists()
 
 
-# --- M8: the bucket check (R1, D43; A20) ---
-
-ROLE_ARN = 'arn:aws:iam::123456789012:role/factory-s3'
+# --- M8b: the start without S3 (R1, D44; A21) ---
 
 
-@pytest.mark.parametrize('check', ['passed', 'refused', 'no client'])
-async def test_the_bucket_check_after_the_ready_file(
-    start: Start, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, check: str
+async def test_the_start_needs_no_s3(
+    start: Start, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A20: R1's bucket check, R42, R46, D43."""
-    start.s3.head_fails = check == 'refused'
-    start.build_fails = check == 'no client'
-    start.held = threading.Event()
-
-    def checked() -> list[tuple[str, str]]:
-        return [(r.levelname, r.getMessage()) for r in caplog.records if r.getMessage().startswith('S3 bucket check')]
+    """A21: R1, R42, D44: without FACTORY_S3_BUCKET or any AWS variable the start succeeds and its sweeps follow its
+    ready file; its log holds no bucket check."""
 
     async def take_due(self: Orchestrator) -> None:
-        start.steps.append(f'take_due: checked {checked()}')
+        start.steps.append(f'take_due: ready {start.ready.exists()}')
 
     async def tick(self: Orchestrator) -> None:
-        start.steps.append(f'tick: checked {checked()}')
-        assert start.held is not None
-        start.held.set()
-        for _ in range(500):
-            if checked():
-                break
-            await asyncio.sleep(0.01)
+        start.steps.append(f'tick: ready {start.ready.exists()}')
         raise RuntimeError('the test ends the run here')
 
     monkeypatch.setattr(Orchestrator, 'take_due', take_due)
     monkeypatch.setattr(Orchestrator, 'tick', tick)
-    caplog.set_level(logging.INFO, logger=orchestrator_main.__name__)
-    await start.run(
-        OPERATOR_ENV | {'FACTORY_SWEEP_S': '0.01', 'AWS_REGION': 'eu-west-1', 'FACTORY_AWS_ROLE_ARN': ROLE_ARN}
-    )
-    assert start.steps[-2:] == ['take_due: checked []', 'tick: checked []']
-    assert start.builds == [('eu-west-1', ROLE_ARN, True)]  # nothing of S3 before the ready file
-    [(level, line)] = checked()
-    if check == 'passed':
-        assert (level, line) == ('INFO', 'S3 bucket check passed')
-    else:
-        error = (
-            'no credentials' if check == 'no client' else 'bucket factory-test does not answer: An error occurred (403)'
-        )
-        assert (level, line) == ('ERROR', f'S3 bucket check failed: {error}')
-    assert start.s3.calls == ([] if check == 'no client' else [('head_bucket', 'factory-test')])
+    caplog.set_level(logging.INFO)
+    env = OPERATOR_ENV | {'FACTORY_SWEEP_S': '0.01'}
+    assert not [name for name in env | start.env if name.startswith('AWS_') or 'S3' in name]
+    await start.run(env)
+    assert start.steps[-2:] == ['take_due: ready True', 'tick: ready True']
+    assert not [r.getMessage() for r in caplog.records if 'bucket check' in r.getMessage()]
