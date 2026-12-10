@@ -343,8 +343,9 @@ the status stream included (D24, D27).
   Postgres, then the cluster (a `get`, which fails as R29's does), and a create answered "already exists" (R27, R28)
   is looked up the same way and answered as a repeat, so a repeat sent while the first is still under way gets the
   first answer; a repeat of `POST /tasks` whose run is `Refused` ([operator](operator.md) R29) gets 422 with the
-  run's `message`, as its `GET` gets R29's answer. A `request_id` on `POST /tasks` that names a recorded message gets
-  422 saying so, since a run's prompt message takes the task's ID ([orchestrator](orchestrator.md) R48).
+  run's `message`, as its `GET` gets R29's answer. A `request_id` on `POST /tasks` that names no task and no run, but
+  a recorded message, gets 422 saying so, since a run's prompt message takes the task's ID
+  ([orchestrator](orchestrator.md) R48).
 
 ### Sessions
 
@@ -385,9 +386,10 @@ the status stream included (D24, D27).
   cancel's `reason`), `approved` for an approval, `files` for a reply (as R27's), `source`; with the label
   `shibui-runtime.crichter.io/run`, the task's ID, and an owner reference to the run, with its uid, `controller: true`
   and no `blockOwnerDeletion`, as [operator](operator.md) R25 gives one. It writes nothing in Postgres, and answers 202
-  with the ID. A run the `get` doesn't find (deleted by hand, [operator](operator.md) D31), one whose uid isn't the
-  task's `run_uid` (a run applied again under its name, which [orchestrator](orchestrator.md) R49 refuses), or, for a
-  task Postgres doesn't hold, one that is `Refused`: 409, saying that the task's run is gone or was refused. The
+  with the ID. For a task Postgres holds, a run the `get` doesn't find (deleted by hand, [operator](operator.md) D31)
+  or one whose uid isn't the task's `run_uid` (a run applied again under its name, which
+  [orchestrator](orchestrator.md) R49 refuses): 409, saying that the task's run is gone. A task Postgres doesn't hold
+  whose run is `Refused`, also one refused between R12's `get` and R28's, is R29's: 404. The
   create's answers are R27's. A task without a run takes R9 to R11's writes and R13's outbox until M9's cleanup, and
   after it a 409 saying that the task was made before runs.
 - **R29** (M9, D26) A task Postgres doesn't hold is looked for as a run of its ID (a `get`). Found, and its status not
@@ -402,7 +404,10 @@ the status stream included (D24, D27).
   beside the job events as they arrive, a stream gets each of its task's rows of `status_events` ([store](store.md) R34)
   whose `seq` is at least that `state`'s `status_seq`, in `seq` order and each once, as R15 sends an event
   (`event: <the event's kind>`, `data: <the event's JSON>`); the API reads the rows of every task with an open stream
-  at least once a second. A new `state` (R19) moves the stream on to that state's `status_seq`. A read that fails is
+  at least once a second. A new `state` (R19) moves the stream on to that state's `status_seq`. While the followed
+  task isn't in Postgres, the API also gets its run at most once a second, and closes the stream once the run is
+  `Refused` ([operator](operator.md) R29) or gone, so that a client that opens it again gets R29's 404 (`srt submit
+  --follow` then ends with 1, [clients](clients.md) R4). A read that fails is
   logged and tried again a second later, and the streams stay open. Every `task_status` or `job_status` from the
   broker is dropped and logged (R20), whoever sent it.
 - **R31** (M9, D28) At start, after its declarations (R2), the API makes sure the workers' broker account exists, as

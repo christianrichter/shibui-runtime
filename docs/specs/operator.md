@@ -520,10 +520,11 @@ annotations read in their jar on Dec 10 2026.
      has none (D30);
   2. R25's label and owner reference for its messages;
   3. for a run with a `cancel` message that isn't `Refused`, R30's deletes;
-  4. the call (R27), skipped for a run whose `phase` is `Done`, `Failed`, `Cancelled` or `Refused`, that isn't being
-     deleted and has no message without a `phase`: nothing is left for the orchestrator to record, so the reconciles
-     of every run at the operator's start or a Lease's handover call only for the runs that have something; such a
-     run's status keeps its last answer (a late job's cost isn't shown there, only in the record);
+  4. the call (R27), skipped for a run whose `phase` is `Done`, `Failed` or `Cancelled`, that isn't being deleted and
+     has no message without a `phase`: nothing is left for the orchestrator to record, so the reconciles of every run
+     at the operator's start or a Lease's handover call only for the runs that have something; such a run's status
+     keeps its last answer (a late job's cost isn't shown there, only in the record). A `Refused` run that isn't being
+     deleted is never called: its messages without a `phase` become `Refused` with the run's `message` (R29);
   5. the answer made real: R28's creates, then R29's statuses;
   6. while the answer says `deciding`, or a refused create is held (R28), the run is reconciled again after 2
      seconds.
@@ -540,17 +541,20 @@ annotations read in their jar on Dec 10 2026.
 - **R28** (D26) For each `FactoryJob` the answer names that doesn't exist, unless the run is being deleted or has a
   `cancel` message that isn't `Refused` (R30), the operator creates it as [orchestrator](orchestrator.md) R20 has the
   orchestrator create one: the name, `spec.job` the answer's `job` copied as the JSON tree it came as
-  ([contracts](contracts.md) R22), `taskId`, `jobId`, `attempt`, `repo` and `pool` from
-  it, the finalizer `shibui-runtime.crichter.io/report` (R17b), with `fieldValidation=Strict`; and an owner reference to
-  the run, with `controller: true` and without `blockOwnerDeletion`, as R8's and R9's are. "Already exists" counts as
-  created. A 400 or 422 is a refused create, which the
-  operator holds in its memory and sends with the next call (R27); a restarted operator creates it again. Any other
-  failure fails the reconcile. A `FactoryJob` that exists and that the answer doesn't name is left as it is.
-- **R29** From each 200 the operator writes the run's status: `phase` from the answer's `state` (`running` gives
-  `Running`, and so on), or `Refused`, with `reason` `Refused` and the answer's `refused` as `message`, when the answer
-  has one; `playbookPhase`, `question` and `costUsd` from the answer's `phase`, `question` and `cost_usd`; `Recorded`
-  true once an answer says `recorded`; `Deciding` as `deciding` says. Each message the answer names becomes `Accepted`
-  or `Refused` with its `reason`, and keeps it: a message's `phase` never changes after that. Every change of a run's
+  ([contracts](contracts.md) R22), `taskId`, `jobId`, `attempt`, `repo` and `pool` from it, the finalizer
+  `shibui-runtime.crichter.io/report` (R17b), with `fieldValidation=Strict`; and an owner reference to the run, with
+  `controller: true` and without `blockOwnerDeletion`, as the owner references of R8's and R9's objects are. "Already
+  exists" counts as created. A 400 or 422 is a refused create, which the operator holds in its memory and sends with the
+  next call (R27); a restarted operator creates it again. Any other failure fails the reconcile. A `FactoryJob` that
+  exists and that the answer doesn't name is left as it is.
+- **R29** From each 200 the operator writes the run's status first: `phase` from the answer's `state` (`running`
+  gives `Running`, and so on), or `Refused`, with `reason` `Refused` and the answer's `refused` as `message`, when the
+  answer has one; `playbookPhase`, `question` and `costUsd` from the answer's `phase`, `question` and `cost_usd`;
+  `Recorded` true once an answer says `recorded`; `Deciding` as `deciding` says. Then, once that write has succeeded,
+  each message the answer names becomes `Accepted` or `Refused` with its `reason`, and for a refused answer each of
+  the run's messages without a `phase` becomes `Refused` with the run's `message`; a message keeps its `phase`: it
+  never changes after that. So a message without a `phase` always means an answer not yet made real, and R26 calls
+  again. A `Refused` run is final: it is called again only once it is being deleted (R26, R31). Every change of a run's
   `phase`, and every refused run and message, has an event on it.
 - **R30** (D29) A run with a `RunMessage` of `type` `cancel` that isn't `Refused`, `Pending` included, has each of
   its `FactoryJob`s that isn't being deleted deleted in each reconcile, before its call (R26), also when the

@@ -753,13 +753,14 @@ which take R7 to R10a's rules for a run's task and messages.
     and its verdict is the recorded one, `refused` when R6a marked it (with the reason "refused when it was
     recorded"), else `accepted`; one whose ID is a message of another task or kind is refused, with a reason saying
     so, and not recorded;
-  - a new one whose name isn't a UUID is refused, with that reason, and not recorded; a new one that fails a check
-    the API answers with 422 on its route ([api](api.md) R9 to R11, run by the same code: a text above 64 KiB of
-    UTF-8, a reply without a text, a reply whose job fails [api](api.md) R5's checks for a playbook with
-    `task_template`, an approval without `approved`; a `source` that isn't one of the contracts' `Source` values; its
-    files' references as [inputs](inputs.md) R23 checks them) is refused with that check's reason and recorded as
-    refused (R6a), with its text and without its files' rows, so that the timeline shows it and `srt reply --follow`
-    ends ([clients](clients.md) R2);
+  - a new one whose name isn't a UUID is refused, with that reason, and not recorded; a new one that fails a check the
+    API answers with 422 on its route ([api](api.md) R9 to R11, run by the same code: a text above 64 KiB of UTF-8, a
+    reply without a text, a reply whose job fails [api](api.md) R5's checks for a playbook with `task_template`, an
+    approval without `approved`; a `source` that isn't one of the contracts' `Source` values; its files' references as
+    [inputs](inputs.md) R23 checks them) is refused with that check's reason and recorded as refused (R6a), with its
+    text (empty when it has none, and cut to its first 64 KiB), `source` `kubectl` when its own isn't one of the
+    contracts' values, and without its files' rows, so that the timeline shows it and `srt reply --follow` ends
+    ([clients](clients.md) R2);
   - any other is recorded as a message of the task: its ID the name, its kind the `type` (`reply`, `approval` or
     `cancel`, [store](store.md) R8), its text, `approved` and `source` (`kubectl` when it names none), and a reply's
     `inputs` rows ([inputs](inputs.md) R8). Then a reply is taken as R8 takes a `message`, an approval as R9, a cancel
@@ -777,14 +778,13 @@ which take R7 to R10a's rules for a run's task and messages.
   task (R49), after its messages, a task that hasn't ended (`running` or `waiting`) is cancelled as R10 cancels one,
   with R55, without a message of its own, and an ended task stays as it is.
 - **R53** (D45) The answer, the contracts' `RunAnswer` ([contracts](contracts.md) R22), read in the unit's transaction
-  after its changes: for a refused run (R48, R49), `recorded` false and `refused` with the reason, and nothing else,
-  no message's verdict either; for a deleted run that names no task (R52), `recorded` true and nothing else; otherwise
-  `recorded` true, the task's `state`, `phase`, `question` and
-  `cost_usd` (R18's total); each message of the call with its verdict and reason (R50); in `factory_jobs` each of the
-  task's `queued` jobs whose `FactoryJob` the call doesn't list, with its name and its stored spec as a `ClaudeJob`
-  (a stored spec that no longer validates fails as R21a does, in the same unit, and isn't listed); and `deciding`,
-  true while the task has a decision due (R30). A call sent again after its answer was lost changes nothing more, and
-  is answered from the record as it is then.
+  after its changes: for a refused run (R48, R49), `recorded` false and `refused` with the reason, and nothing else, no
+  message's verdict either; for a deleted run that names no task (R52), `recorded` true and nothing else; otherwise
+  `recorded` true, the task's `state`, `phase`, `question` and `cost_usd` (R18's total); each message of the call with
+  its verdict and reason (R50); in `factory_jobs` each of the task's `queued` jobs whose `FactoryJob` the call doesn't
+  list, with its name and its stored spec as a `ClaudeJob` (a stored spec that no longer validates fails as R21a does,
+  in the same unit, and isn't listed); and `deciding`, true while the task has a decision due (R30). A call sent again
+  after its answer was lost changes nothing more, and is answered from the record as it is then.
 - **R54** (D47) `status_events` ([store](store.md) R34): every status event of R22, `JobStatus` and `TaskStatus` and,
   until M9's cleanup, R44's repeated `cancelled`, is inserted with its task, its `seq` and its JSON in the transaction
   of the change it reports, for every task, with a run or without, so a committed change has its events and a

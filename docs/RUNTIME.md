@@ -152,14 +152,15 @@ that role with them ([specs/worker.md](specs/worker.md) D41). So a deployment re
 - **EKS:** the role holds the policy above and reaches the pods of `api` (until M9's step 3) and, until M8b's step 2,
   the workers through the chart's ServiceAccount, from M8b's step 2 the workers' through theirs, `factory-worker`, and
   from M9's step 3 the API's through its own, `factory-api` ([specs/k8s.md](specs/k8s.md) D43); each carries the same
-  `serviceAccount.annotations` (k8s D35, D42): `serviceAccount.enabled: true` in the deployment's values, its name
-  `serviceAccount.name` (default `factory`), in the release's namespace (k8s D35). `.env.docker` holds no AWS key and no
+  `serviceAccount.annotations` (k8s D35, D42): `serviceAccount.enabled: true` in the deployment's values, the chart's
+  own named `serviceAccount.name` (default `factory`) until M9's step 3, which removes it and that value (k8s D43), in
+  the release's namespace (k8s D35). `.env.docker` holds no AWS key and no
   `FACTORY_AWS_ROLE_ARN`. Either:
   - IRSA: the role's ARN in `serviceAccount.annotations` as `eks.amazonaws.com/role-arn`, and the role's trust policy
     naming the cluster's OIDC provider (`OIDC_PROVIDER`, the cluster's issuer without `https://`, registered in IAM)
     and the ServiceAccount, `NAMESPACE` and `NAME` (the `sub` condition a list of every ServiceAccount above:
-    `system:serviceaccount:NAMESPACE:NAME`, `system:serviceaccount:NAMESPACE:factory-worker` from M8b's step 2, and
-    `system:serviceaccount:NAMESPACE:factory-api` from M9's step 3, each added before its deploy):
+    `system:serviceaccount:NAMESPACE:NAME` until M9's step 3, `system:serviceaccount:NAMESPACE:factory-worker` from
+    M8b's step 2, and `system:serviceaccount:NAMESPACE:factory-api` from M9's step 3, each added before its deploy):
 
     ```json
     {
@@ -180,9 +181,9 @@ that role with them ([specs/worker.md](specs/worker.md) D41). So a deployment re
 
   - or EKS Pod Identity: no annotation, the cluster's EKS Pod Identity Agent, an association of the role with the
     release's namespace and the ServiceAccount's name (`aws eks create-pod-identity-association --cluster-name CLUSTER
-    --role-arn ROLE_ARN --namespace NAMESPACE --service-account NAME`, from M8b's step 2 a second one with
-    `--service-account factory-worker`, and from M9's step 3 a third with `--service-account factory-api`, each made
-    before its deploy), and the role's trust policy:
+    --role-arn ROLE_ARN --namespace NAMESPACE --service-account NAME`, until M9's step 3, from M8b's step 2 a second
+    one with `--service-account factory-worker`, and from M9's step 3 a third with `--service-account factory-api`,
+    each made before its deploy), and the role's trust policy:
 
     ```json
     {
@@ -196,10 +197,10 @@ that role with them ([specs/worker.md](specs/worker.md) D41). So a deployment re
     ```
 
   The factory relies on EKS mounting its AWS token into a pod that mounts no ServiceAccount token
-  (`automountServiceAccountToken: false`, k8s D8; from M8b a worker's pod mounts one into its sidecar alone, k8s
-  D42): that token's audience, `sts.amazonaws.com` for IRSA and `pods.eks.amazonaws.com` for Pod Identity, isn't the
-  Kubernetes API's. This is unverified on a live cluster as of Dec 3 2026. The trust policies follow AWS's EKS user
-  guide as read on Dec 3 2026.
+  (`automountServiceAccountToken: false`, k8s D8; from M8b a worker's pod mounts one into its sidecar alone, k8s D42,
+  and from M9's step 3 the API's pod mounts its own, for the Kubernetes API, k8s D43): that token's audience,
+  `sts.amazonaws.com` for IRSA and `pods.eks.amazonaws.com` for Pod Identity, isn't the Kubernetes API's. This is
+  unverified on a live cluster as of Dec 3 2026. The trust policies follow AWS's EKS user guide as read on Dec 3 2026.
 
 Leave a key's line out of `.env.docker` rather than set it empty: boto3 (botocore 1.43.123) takes an empty
 `AWS_ACCESS_KEY_ID` as unset, but a key beside an empty `AWS_SECRET_ACCESS_KEY` stops the start of the worker (exit 3)
@@ -527,12 +528,11 @@ A task by hand: a `PlaybookRun` whose name is a new UUID (`uuidgen`, lower case)
 
 Before M9's cleanup is merged, and again after its deploy, no task without a run is `running` or `waiting` and no
 job of one is `queued` or `running` ([specs/contracts.md](specs/contracts.md) D28): `srt tasks --state running --state
-waiting` lists only tasks that `kubectl -n factory get pbr` lists too; `srt tasks` shows no task outside that list
-whose latest job is `queued` or `running`; every `FactoryJob` that hasn't ended has a `PlaybookRun` as its owner; and
-`factory.commands` is empty:
+waiting` lists only tasks that `kubectl -n factory get pbr` lists too; the record shows no `queued` or `running` job of
+a task without a run (the query prints no row; `run_uid` exists from M9's step 2); and `factory.commands` is empty:
 
 ```bash
-kubectl -n factory get fj -o custom-columns=NAME:.metadata.name,PHASE:.status.phase,OWNER:.metadata.ownerReferences[0].kind
+kubectl -n factory exec postgres-0 -- psql -U factory -d factory -c "SELECT j.task_id, j.id, j.state FROM jobs j JOIN tasks t ON t.id = j.task_id WHERE t.run_uid IS NULL AND j.state IN ('queued', 'running')"
 kubectl -n factory exec rabbitmq-0 -- rabbitmqctl list_queues name messages consumers
 ```
 

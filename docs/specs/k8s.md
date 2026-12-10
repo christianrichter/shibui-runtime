@@ -411,11 +411,13 @@ Christian's, Dec 9 and 10 2026, with M9's spec:
   release's namespace bound to it: `factoryjobs` and `factoryjobs/status` (get, list, watch, create, update, patch,
   delete), `jobs` and `configmaps` (get, list, watch, create, delete), from M8b `jobresults` (create, get), from M9
   `playbookruns` (get, list, watch, update, patch: its finalizer, [operator](operator.md) R26, R31), `runmessages` (get,
-  list, watch, patch: the label and the owner reference of one made without them, [operator](operator.md) R25),
-  `playbookruns/status` and `runmessages/status` (update, patch), no `playbookruns/finalizers` (the owner references
-  it sets carry no `blockOwnerDeletion`, [operator](operator.md) R28, which the cluster checks only on such a
-  reference, as far as I know Kubernetes' docs), `pods` (get, list,
-  watch), `leases` (get, create, update, patch: fabric8's leader election renews and takes the Lease with PATCH) and
+  list, watch, patch: the label and the owner reference of one made without them, [operator](operator.md) R25; and
+  delete, which the admission plugin `OwnerReferencesPermissionEnforcement`, where a cluster has it on, asks of whoever
+  changes an object's owner references, as far as I know its docs; the operator deletes no message),
+  `playbookruns/status` and `runmessages/status` (update, patch), no `playbookruns/finalizers` (the owner references it
+  sets carry no `blockOwnerDeletion`, [operator](operator.md) R28, which the cluster checks only on such a reference, as
+  far as I know Kubernetes' docs), `pods` (get, list, watch), `leases` (get, create, update, patch: fabric8's leader
+  election renews and takes the Lease with PATCH) and
   `events`, in the core group and in `events.k8s.io` (create, patch). The orchestrator's pod runs as the ServiceAccount
   `factory-orchestrator`, with a Role for `factoryjobs` (create) alone ([orchestrator](orchestrator.md) D39), until M9's
   cleanup; from it its pod mounts no token and the chart gives its ServiceAccount no Role

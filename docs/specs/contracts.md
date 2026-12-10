@@ -248,26 +248,24 @@ can't express: how messages move, when they are acknowledged, how they may chang
 
   Steps 1 to 4 deploy while jobs run: the API makes no run before step 5, so their new paths carry nothing until then
   but a run applied by hand ([operator](operator.md) I16), and the operator of step 1 calls the run route only for a
-  run, whose reconcile it retries until the orchestrator of step 2 serves the route. A task
-  without a run keeps the commands' path until the cleanup ([orchestrator](orchestrator.md) D49, [api](api.md) D24),
-  so the switch needs no quiet moment: a task in flight finishes on that path, its inputs through the outbox; and
-  `api.runs` turned off again goes back, until the cleanup, as [api](api.md) D30 says. The cleanup is merged after step
-  5, and only when no task without a run is `running` or `waiting` (`srt tasks`, each such task's run looked for with
-  `kubectl get pbr`), no job of a task without a run is `queued` or `running` (`srt tasks` gives each task's latest
-  job, and `kubectl get fj` each `FactoryJob` with its owner), and `factory.commands` holds no message (`srt
-  queues`) (Christian, Dec 10 and 11 2026); its MR's description gives the commands that check it, and they run again
-  after its deploy. Why: after it nothing takes the inputs of a task without a run or creates its `FactoryJob`s, so
-  one that runs or waits would stay so, while a `done` or `failed` one only refuses a reply ([api](api.md) D24); and a
-  cancelled task without a run can keep a `queued` job or a `Pending` `FactoryJob`, whose worker no repeated
-  `cancelled` stops after the cleanup ([orchestrator](orchestrator.md) R44), so it would run its whole job. Accepted
-  (Christian, Dec 11 2026): a reply to a `done` task without a run sent between the merge and the end of its deploy
-  goes through the old API's outbox, and its task's next job can stay `queued` for good, which the check after the
-  deploy shows; a `FactoryJob` of such a task that runs is stopped by deleting it by hand ([operator](operator.md)
-  R15b). After its
-  deploy `factory.commands` is deleted by hand, as M7's jobs queue and M8's results queues were, with the commands in
-  RUNTIME.md. Why this order: nothing goes through the new paths before step 5, so each step builds
-  on the one before it (the orchestrator's call on the operator's shapes, the API's stream on the orchestrator's
-  table), and the chart's parts go with the step that needs them, as M8b's did (D24).
+  run, whose reconcile it retries until the orchestrator of step 2 serves the route. A task without a run keeps the
+  commands' path until the cleanup ([orchestrator](orchestrator.md) D49, [api](api.md) D24), so the switch needs no
+  quiet moment: a task in flight finishes on that path, its inputs through the outbox; and `api.runs` turned off again
+  goes back, until the cleanup, as [api](api.md) D30 says. The cleanup is merged after step 5, and only when no task
+  without a run is `running` or `waiting` (`srt tasks`, each such task's run looked for with `kubectl get pbr`), no job
+  of a task without a run is `queued` or `running` (a query of the record's `jobs` and `tasks.run_uid`, which RUNTIME.md
+  gives), and `factory.commands` holds no message (`srt queues`) (Christian, Dec 10 and 11 2026); its MR's description
+  gives the commands that check it, and they run again after its deploy. Why: after it nothing takes the inputs of a
+  task without a run or creates its `FactoryJob`s, so one that runs or waits would stay so, while a `done` or `failed`
+  one only refuses a reply ([api](api.md) D24); and a cancelled task without a run can keep a `queued` job or a
+  `Pending` `FactoryJob`, whose worker no repeated `cancelled` stops after the cleanup ([orchestrator](orchestrator.md)
+  R44), so it would run its whole job. Accepted (Christian, Dec 11 2026): a reply to a `done` task without a run sent
+  between the merge and the end of its deploy goes through the old API's outbox, and its task's next job can stay
+  `queued` for good, which the check after the deploy shows; a `FactoryJob` of such a task that runs is stopped by
+  deleting it by hand ([operator](operator.md) R15b). After its deploy `factory.commands` is deleted by hand, as M7's
+  jobs queue and M8's results queues were, with the commands in RUNTIME.md. Why this order: nothing goes through the new
+  paths before step 5, so each step builds on the one before it (the orchestrator's call on the operator's shapes, the
+  API's stream on the orchestrator's table), and the chart's parts go with the step that needs them, as M8b's did (D24).
 - **D29** (M9) What goes at M9's cleanup, D28's step 6 (Christian, Dec 10 2026): the commands `TaskCreated`,
   `UserMessage`, `Approval` and `Cancel`, their queue `factory.commands` (R1), the API's outbox ([api](api.md) R13) and
   the orchestrator's consumer ([orchestrator](orchestrator.md) R1); the status events on the broker, which the
@@ -424,21 +422,23 @@ can't express: how messages move, when they are acknowledged, how they may chang
     `name`, `type`, `text`, `approved`, `files`, `source` and `created_at` ([operator](operator.md) R24); and
     `factory_jobs`: each of its `FactoryJob`s with its `name` and `phase`, and each create of one the cluster refused,
     with the `FactoryJob`'s `name` and `refused`, the API server's message ([operator](operator.md) R28);
-  - `RunAnswer`, which the orchestrator gives: `recorded`, true when the record holds the run's task after the call's
-    unit, or the call said `deleted` and its unit has committed, and false in a refused answer; `refused`, a refused
-    run's reason, none otherwise, and a refused answer carries nothing else; the task's `state`, `phase`, `question`
-    and `cost_usd`; `messages`, each message the call brought, with its `name`, its `verdict`, `accepted` or `refused`,
-    and the `reason` of a refusal; `factory_jobs`, each `queued` job of the task whose `FactoryJob` the request didn't
-    list, with its `FactoryJob`'s `name` and its `job`, the stored `ClaudeJob`; and `deciding`, true while the task has
-    a decision due.
+  - `RunAnswer`, which the orchestrator gives: `recorded`, false in a refused answer, and otherwise true when the record
+    holds the run's task after the call's unit, or the call said `deleted` and its unit has committed; `refused`, a
+    refused run's reason, none otherwise, and a refused answer carries nothing else; the task's `state`, `phase`,
+    `question` and `cost_usd`; `messages`, each message the call brought, with its `name`, its `verdict`, `accepted` or
+    `refused`, and the `reason` of a refusal; `factory_jobs`, each `queued` job of the task whose `FactoryJob` the
+    request didn't list, with its `FactoryJob`'s `name` and its `job`, the stored `ClaudeJob`; and `deciding`, true
+    while the task has a decision due.
 
-  `RunObserved`'s fields have plain JSON types, the ones the definitions give the resources' fields (strings, a
-  boolean, numbers, lists and objects), and none of the contracts' constraints: no `Source` or `type` value list, no
-  `InputFile` pattern, no size. So a body the operator builds from a resource the API server took always validates
-  ([orchestrator](orchestrator.md) R47's 422 is for a body that isn't that shape), and every rule of the values is the
-  orchestrator's, which refuses an input that breaks one ([orchestrator](orchestrator.md) R48, R50; [inputs](inputs.md)
-  R23). `RunAnswer`'s `job` is an object in the JSON Schema, without its fields, so the operator's generated class
-  keeps it whole, as `FactoryJob`'s `spec.job` is kept ([operator](operator.md) D5, R28).
+  `RunObserved`'s fields have plain JSON types, the ones the definitions give the resources' fields (strings, a boolean,
+  numbers, lists and objects), and none of the contracts' constraints: no `Source` or `type` value list, no `InputFile`
+  pattern, no size; and every field of `spec`, of a message and of a file is optional (absent or null) but those the
+  definitions require (`playbook`; a message's `run` and `type`), so a value missing from a resource fails the
+  orchestrator's checks, not the body's validation. So a body the operator builds from a resource the API server took
+  always validates ([orchestrator](orchestrator.md) R47's 422 is for a body that isn't that shape), and every rule of
+  the values is the orchestrator's, which refuses an input that breaks one ([orchestrator](orchestrator.md) R48, R50;
+  [inputs](inputs.md) R23). `RunAnswer`'s `job` is an object in the JSON Schema, without its fields, so the operator's
+  generated class keeps it whole, as `FactoryJob`'s `spec.job` is kept ([operator](operator.md) D5, R28).
 
   R9's rules for changing a field hold for both, as for R19's.
 
@@ -465,14 +465,13 @@ can't express: how messages move, when they are acknowledged, how they may chang
 - **A7** (M9) `tests/test_factory_contracts.py`: R22, D25 and D26, the schemas current, offline.
 - **I1** (M1) A job spec with `version` 2 lands in `factory.dead-letters`.
 - **I2** R5a on a real RabbitMQ 4.4, by hand (and again after M9's cleanup, D29, with the account's narrower rights:
-  also refused reading `factory.events` and binding `task.<id>.status`; and `factory.commands` gone from the broker):
-  the account refused for the default
-  exchange, `amq.direct`, `amq.topic`, a task status, the binding keys `#`, `task.#` and `task.<id>.job.#`, reading the
-  commands, results and dead-letter queues, deleting queues, declaring outside its prefix, a dead-letter or alternate
-  route to the default exchange or `amq.direct`, binding `factory.commands`, reading `task.#` through an exchange of its
-  own, `user_id` set to `admin`, and the management API; and `AmqpBroker`'s whole path working, also after a broker
-  restart, with `admin` unaffected by the worker's topic permissions; and over AMQP 1.0, which the port serves too, the
-  same refusals.
+  also refused reading `factory.events`, binding `task.<id>.status` and declaring a `factory.worker.*` queue; and
+  `factory.commands` gone from the broker): the account refused for the default exchange, `amq.direct`, `amq.topic`, a
+  task status, the binding keys `#`, `task.#` and `task.<id>.job.#`, reading the commands, results and dead-letter
+  queues, deleting queues, declaring outside its prefix, a dead-letter or alternate route to the default exchange or
+  `amq.direct`, binding `factory.commands`, reading `task.#` through an exchange of its own, `user_id` set to `admin`,
+  and the management API; and `AmqpBroker`'s whole path working, also after a broker restart, with `admin` unaffected by
+  the worker's topic permissions; and over AMQP 1.0, which the port serves too, the same refusals.
 
 ## Stops
 
