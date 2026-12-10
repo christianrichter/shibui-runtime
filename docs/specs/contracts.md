@@ -87,18 +87,17 @@ can't express: how messages move, when they are acknowledged, how they may chang
   Schemas generated with `make schemas`, and the operator's Java classes generated from those schemas
   ([operator](operator.md) R22), so the shapes keep one home in two languages (Christian, Dec 6 2026). They come into
   `contracts.py` with the operator's MR, their first consumer (Christian, Dec 7 2026).
-- **D18** (M8) A job's end comes back through Kubernetes and S3, and its liveness through probes (Christian, Dec 8
+- **D18** (M8) A job's end comes back through Kubernetes, and its liveness through probes (Christian, Dec 8
   2026; DESIGN.md "A job's start, liveness and end"): the worker writes its outcome, a `JobOutcome` (D19), as its
   container's termination message, and the files two probes check ([worker](worker.md) R36 to R38); the operator
   reports the start and the end, the end with the outcome, through the sync call (R19; [operator](operator.md) R17,
-  R17a); the orchestrator reads the structured result from the job's `result.json` in S3 and checks it against
-  the outcome's SHA-256 ([orchestrator](orchestrator.md) R46), until M8b's cleanup, and from it takes the result from
-  the operator's end report (D23). `started`, `heartbeat`, `finished` and `failed` go,
-  and with them `factory.results` and `factory.results-in` (D11), at M8's cleanup (D20). Why: a job's end has one
+  R17a); the orchestrator takes the structured result from the operator's end report (D23, from M8b) and checks it
+  against the outcome's SHA-256 ([orchestrator](orchestrator.md) R46). `started`, `heartbeat`, `finished` and `failed`
+  go, and with them `factory.results` and `factory.results-in` (D11), at M8's cleanup (D20). Why: a job's end has one
   source, its pod's status, which no worker can write for another job (a worker's container has no Kubernetes token,
   and from M8b its sidecar's may only patch `JobResult`s, [k8s](k8s.md) D42), while
-  the workers' broker account can send a result for any job whose IDs it knows (R5a); and a `result.json` that
-  another job overwrote (the workers may write any key in the bucket, [worker](worker.md) R28) fails the hash.
+  the workers' broker account can send a result for any job whose IDs it knows (R5a); and a result that another job
+  changed (its `JobResult`, which any job's sidecar may patch, [k8s](k8s.md) D42) fails the hash.
 - **D19** (M8) `JobOutcome` carries the fields of `JobFinished` and `JobFailed` (R12) but the message's own (`type`,
   `message_id`, `sent_at` and the IDs, which the pod names) and `result`, the structured output, which stays in the
   job's `result.json` ([worker](worker.md) R20), and from M8b's step 2 in its `JobResult` too (D23); and
@@ -157,17 +156,15 @@ can't express: how messages move, when they are acknowledged, how they may chang
   cleanup's orchestrator no longer takes; that job may end lost, retried or decided as its template says
   ([orchestrator](orchestrator.md) R44), or, when its worker ended without an outcome before the deploy, stay `queued`
   or `running`, its task then cancelled by hand.
-- **D21** (M8) `FailureReason` gains `upload` (a `finished` job whose artifacts the worker couldn't write, or whose
-  `result.json` it couldn't upload, [worker](worker.md) D47, R20),
-  `result_mismatch` (`result.json` missing or not matching the outcome's hash, [orchestrator](orchestrator.md)
-  R46) and `deleted` (the job's `FactoryJob` was deleted before its end, [orchestrator](orchestrator.md) R44). As
-  D7 asks, the consumers take them before anything sends them (the orchestrator, and in a `JobOutcome` the
-  operator too, D19): step 1 (D20) brings them, with the worker that
+- **D21** (M8) `FailureReason` gains `upload` (a `finished` job whose artifacts the worker couldn't write,
+  [worker](worker.md) R20), `result_mismatch` (the result missing or not matching the outcome's hash,
+  [orchestrator](orchestrator.md) R46) and `deleted` (the job's `FactoryJob` was deleted before its end,
+  [orchestrator](orchestrator.md) R44). As D7 asks, the consumers take them before anything sends them (the
+  orchestrator, and in a `JobOutcome` the operator too, D19): step 1 (D20) brings them, with the worker that
   sends `upload` in its `failed` and the orchestrator that records it, on one image; `version` stays 1 (Christian,
   Dec 8 2026). From M8b's step 2 (D24) `upload` is also a `finished` job's result that the worker couldn't hand to
-  its sidecar, or one above 512 KiB ([worker](worker.md) D48), and from M8b's cleanup a failed upload of `result.json`
-  to S3 is no longer one ([worker](worker.md) D47), while a `finished` whose artifacts the worker couldn't write
-  still is ([worker](worker.md) R20).
+  its sidecar, or one above 512 KiB ([worker](worker.md) D48); a failed upload of `result.json` to S3 isn't one
+  ([worker](worker.md) D48, R20).
 - **D22** (M8) `JobObserved` gains the phase `Running`, for the operator's start report ([operator](operator.md)
   R17a); the `reason`s `Started` (the start report's), `Hung` (a liveness probe's kill, [operator](operator.md)
   R15) and `Deleted` ([operator](operator.md) R15b); and three optional fields, `pod` (the worker's pod),
@@ -176,11 +173,10 @@ can't express: how messages move, when they are acknowledged, how they may chang
   stays 1 (R9) (Christian, Dec 8 2026).
 - **D23** (M8b) `JobObserved` gains `result`, optional, a string: the text the job's `JobResult` holds, which its
   worker's sidecar wrote from `result.json` ([worker](worker.md) D48, D49), sent by the operator in an end report
-  whose outcome is a `finished` with `result_sha256` ([operator](operator.md) R17). From M8b's cleanup the
-  orchestrator takes the job's structured result from it, and checks its bytes in UTF-8 against the outcome's
-  `result_sha256` ([orchestrator](orchestrator.md) D44, R46); before, it ignores the field (R9). `version` stays 1
-  (Christian, Dec 10 2026). Why a string: the hash covers `result.json`'s bytes, which an object parsed and written
-  again on the way wouldn't keep.
+  whose outcome is a `finished` with `result_sha256` ([operator](operator.md) R17). The orchestrator takes the job's
+  structured result from it, and checks its bytes in UTF-8 against the outcome's `result_sha256`
+  ([orchestrator](orchestrator.md) D44, R46). `version` stays 1 (Christian, Dec 10 2026). Why a string: the hash
+  covers `result.json`'s bytes, which an object parsed and written again on the way wouldn't keep.
 - **D24** (M8b) M8b is deployed in three steps, each a factory task and its own MR (Christian, Dec 10 2026):
   1. the operator creates each `FactoryJob`'s `JobResult`, reads it at the end and sends its text as `result` (D23),
      and refuses to start where its authorization allows everything ([operator](operator.md) D24, D25, R2, R2a, R8,

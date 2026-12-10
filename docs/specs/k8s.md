@@ -179,9 +179,9 @@ Christian's, Nov 30 2026:
   - The values, each commented in `charts/factory/values.yaml`, and `examples/values.yaml` a deployment's example: the
     image (`image.repository`, by default the published image `ghcr.io/christianrichter/shibui-runtime`, and
     `image.tag`, by default the chart's `appVersion`, which only the published chart has, D37; both required), the
-    workspace (`workspace`), `awsRegion` (the `AWS_REGION` of `api`, from M8 until M8b's cleanup of `orchestrator`, and
-    of the workers, default `eu-central-1`), `git.name` and `git.email` (the workers' `FACTORY_GIT_NAME` and
-    `FACTORY_GIT_EMAIL`, left out when empty, the worker's defaults then applying, [worker](worker.md) D40), the
+    workspace (`workspace`), `awsRegion` (the `AWS_REGION` of `api` and of the workers, default `eu-central-1`),
+    `git.name` and `git.email` (the workers' `FACTORY_GIT_NAME` and `FACTORY_GIT_EMAIL`, left out when empty, the
+    worker's defaults then applying, [worker](worker.md) D40), the
     Secrets' names (`secrets`, their keys fixed, R10), the Ingresses (`ingress.hooks`, `ingress.api`, R7), `postgres`'s
     and `rabbitmq`'s `nodeSelector` (D13), each workload's and the workers' `resources` (R6's by default),
     `orchestrator.linearKeys` (its `FACTORY_LINEAR_KEYS`, left out when empty, and the orchestrator then has no keys,
@@ -200,13 +200,13 @@ Christian's, Nov 30 2026:
     (default `factory`) in the release's namespace, with `serviceAccount.annotations` (default `{}`: IRSA's
     `eks.amazonaws.com/role-arn`, or none for EKS Pod Identity, which associates a role with the ServiceAccount's
     namespace and name) and `automountServiceAccountToken: false`, and `api`'s pod and, until M8b's step 2, the workers'
-    Job template run as it (R2, R4); from M8 until M8b's cleanup the orchestrator's ServiceAccount
-    `factory-orchestrator` (D40) carries the same `serviceAccount.annotations`, so that the role reaches the
-    orchestrator too ([orchestrator](orchestrator.md) D43). From M8b's step 2 the workers run as `factory-worker` (D42),
-    which carries `serviceAccount.annotations` when `serviceAccount.enabled` is on, so that on EKS the role also has to
-    trust `factory-worker` ([RUNTIME.md](../RUNTIME.md)). Off, nothing of it renders, and the workers' template is as
-    without the value. The chart names no ServiceAccount made outside it. Why: on EKS the workers' AWS role reaches the
-    pods through their ServiceAccount, and `factory-env-docker` then holds no AWS key.
+    Job template run as it (R2, R4); the orchestrator's ServiceAccount `factory-orchestrator` (D40) carries no
+    annotations, since the orchestrator uses no AWS identity ([orchestrator](orchestrator.md) D44). From M8b's step 2
+    the workers run as `factory-worker` (D42), which carries `serviceAccount.annotations` when `serviceAccount.enabled`
+    is on, so that on EKS the role also has to trust `factory-worker` ([RUNTIME.md](../RUNTIME.md)). Off, nothing of
+    it renders, and the workers' template is as without the value. The chart names no ServiceAccount made outside it.
+    Why: on EKS the workers' AWS role reaches the pods through their ServiceAccount, and `factory-env-docker` then
+    holds no AWS key.
   - The workspace's three files are YAML values: `workspace.repos` is rendered into `repos.toml` as its `repos` table
     (Helm's `toToml`, which orders the repos by name), `workspace.mcpServers` into `mcp-servers.json` as its
     `mcpServers` object, `{}` when absent, and `workspace.rules` into `workspace.md`, empty when absent (the worker
@@ -367,8 +367,7 @@ Christian's, Dec 7 2026, with M7's spec:
   k8s's default is 30). The namespace's `default` ServiceAccount sets `automountServiceAccountToken: false` too. With
   `serviceAccount.enabled` (D35), `api`'s pod and, until M8b's step 2, the workers' Job template run as that
   ServiceAccount, still with `automountServiceAccountToken: false`, which the ServiceAccount sets too; no other pod
-  names it. From M8 until M8b's cleanup, with it, the orchestrator's ServiceAccount carries its annotations (D35). The
-  operator's pod runs as the ServiceAccount
+  names it. The operator's pod runs as the ServiceAccount
   `factory-operator`, with a Role in the release's namespace bound to it: `factoryjobs` and `factoryjobs/status` (get,
   list, watch, create, update, patch, delete), `jobs` and `configmaps` (get, list, watch, create, delete), from M8b
   `jobresults` (create, get), `pods` (get, list, watch), `leases` (get, create, update, patch: fabric8's leader election
@@ -511,8 +510,7 @@ Christian's, Dec 7 2026, with M7's spec:
     `FACTORY_API_TOKEN` ([api](api.md) R24) and from M7 `FACTORY_OPERATOR_TOKEN` (the sync call's, D40), the four
     variables of `docker/.env`;
   - `factory-env-docker` holds a key per variable of the deployment's `.env.docker`, for the workers' `envFrom`, of
-    whose keys `api`, and from M8 until M8b's cleanup `orchestrator`, read the bucket's and, when the Secret holds
-    them, the workers' AWS keys and their role
+    whose keys `api` reads the bucket's and, when the Secret holds them, the workers' AWS keys and their role
     ([inputs](inputs.md) R2). Every job gets all of it, so it never holds any of `factory-env`'s four;
   - `factory-env-docker-file` holds the same content as one file under the key `.env.docker`, for the orchestrator's
     mount ([orchestrator](orchestrator.md) R40 reads a file);
@@ -557,14 +555,14 @@ Christian's, Dec 7 2026, with M7's spec:
   | `rabbitmq` | `factory-env`: `FACTORY_RABBITMQ_PASSWORD` (also the Erlang cookie, [contracts](contracts.md) R5a) |
   | `postgres` | `factory-env`: `FACTORY_POSTGRES_PASSWORD` |
   | `api` | `factory-env`: the broker's and Postgres's passwords and the API's token; `factory-env-docker`: `FACTORY_S3_BUCKET`, and, optional, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `FACTORY_AWS_ROLE_ARN` ([inputs](inputs.md) R2) |
-  | `orchestrator` | `factory-env`: the broker's and Postgres's passwords and the sync call's token; `factory-env-docker-file`, mounted read-only by `subPath` at its `FACTORY_ENV_FILE`; from M8 until M8b's cleanup `factory-env-docker`: `FACTORY_S3_BUCKET`, and, optional, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `FACTORY_AWS_ROLE_ARN` ([orchestrator](orchestrator.md) D43) |
+  | `orchestrator` | `factory-env`: the broker's and Postgres's passwords and the sync call's token; `factory-env-docker-file`, mounted read-only by `subPath` at its `FACTORY_ENV_FILE`; nothing of `factory-env-docker` ([orchestrator](orchestrator.md) D44) |
   | `linear`, with `linear.enabled` (D36) | `factory-env`: Postgres's password and the API's token; `factory-env-linear` |
   | `operator` | `factory-env`: the sync call's token |
   | a worker | `factory-env-docker` only |
 
   A pod takes `factory-env`'s variables by key (`secretKeyRef`), only those named; a worker takes all of
-  `factory-env-docker` (`envFrom`), `api`, and from M8 until M8b's cleanup `orchestrator`, only its bucket's key by
-  key and its three optional keys by key with `optional: true`, which a Secret without them satisfies, and `linear`,
+  `factory-env-docker` (`envFrom`), `api` only its bucket's key by key and its three optional keys by key with
+  `optional: true`, which a Secret without them satisfies, and `linear`,
   with `linear.enabled`, all of `factory-env-linear`. A URL that holds a password is built in the pod's environment
   from the Secret's variable (`amqp://admin:$(FACTORY_RABBITMQ_PASSWORD)@rabbitmq/`), so no Secret holds a URL. k8s
   expands `$(X)` only from a variable defined earlier in the same container (in its `env` above, or by its

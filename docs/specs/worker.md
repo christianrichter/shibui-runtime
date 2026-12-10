@@ -397,23 +397,18 @@ starts it and delivers the job (D42), and `srt` shows what it does.
   `started` meant, so that the `cancelled` the orchestrator repeats at a job's start reaches a worker that listens
   ([orchestrator](orchestrator.md) R44), which a start at the container's start wouldn't: the worker's
   configuration check comes first (R2).
-- **D47** (M8) A `finished` needs its `result.json` in S3: when that upload still fails after its three tries
-  (R20), or a write of the artifacts failed (R20), the job is `failed` with the reason `upload`
-  ([contracts](contracts.md) D21), its `detail` naming the error (Christian, Dec 8 2026; for `result.json` it replaces
-  R20's warning). Why: the structured result reaches the record only from there ([orchestrator](orchestrator.md)
-  R46). Until M8b's cleanup, which replaces it with D48.
+- **D47** Replaced by D48 (M8b's cleanup, Dec 10 2026).
 - **D48** (M8b) The worker hands a `finished` job's `result.json` to its pod's sidecar (D49), which writes it into
   the job's `JobResult` ([operator](operator.md) D24), after its uploads and before its outcome, and waits for the
   sidecar's answer, at most 90 seconds; an answer that isn't an acknowledgment of its bytes, no answer, or a
   `result.json` above 512 KiB makes the job `failed` with the reason `upload` ([contracts](contracts.md) D21), its
   `detail` saying which (R39). It hands over only when its template gives it the shared directory
-  (`FACTORY_RESULT_DIR`, [k8s](k8s.md) R4), so that the image also runs with a template without the sidecar until
-  M8b's cleanup; from it such a template's `finished` jobs end `result_mismatch`, since their reports carry no
-  `result` ([orchestrator](orchestrator.md) R46). From M8b's cleanup ([contracts](contracts.md) D24) it replaces D47:
-  a failed upload of `result.json` to S3 is a warning on a `finished`, as any other file's (R20) (Christian, Dec 10
-  2026); artifacts the worker couldn't write still fail it, as they have since M8, so that the worker keeps writing
-  them in one step (R20; from the spec check, Dec 10 2026). Why: the record takes the result from the
-  operator's end report, not from S3 ([orchestrator](orchestrator.md) D44), and S3 stays the archive; 512 KiB is six
+  (`FACTORY_RESULT_DIR`, [k8s](k8s.md) R4); a template without it gives `finished` jobs that end `result_mismatch`,
+  since their reports carry no `result` ([orchestrator](orchestrator.md) R46). It replaces D47, under which a failed
+  upload of `result.json` to S3 failed a `finished`: such an upload is a warning on a `finished`, as any other file's
+  (R20) (Christian, Dec 10 2026); artifacts the worker couldn't write still fail it, as they have since M8, so that the
+  worker keeps writing them in one step (R20; from the spec check, Dec 10 2026). Why: the record takes the result from
+  the operator's end report, not from S3 ([orchestrator](orchestrator.md) D44), and S3 stays the archive; 512 KiB is six
   times the largest `result.json` in a deployment's bucket (84 KB, Dec 6 2026), and keeps a `JobResult` below the
   limit of the API server's store on one write (1.5 MiB, etcd's default request limit; which store a deployment's
   microk8s uses, and its limit, not checked): the object holds the text as a JSON string, whose escapes of quotes,
@@ -603,7 +598,7 @@ starts it and delivers the job (D42), and `srt` shows what it does.
   After a `result` event the worker waits up to `FACTORY_STOP_GRACE_S` for Claude Code to exit, then kills it; that
   doesn't change the outcome. `detail` carries the subtype, the exit code, the result's text (its first 500 characters)
   whenever the job fails, a `success` included (the text says why there's no valid result, O1), and the last 2,000
-  characters of stderr; a `failed` that R20, D47 or R39 makes of a `finished` carries theirs instead. `finished`
+  characters of stderr; a `failed` that R20 or R39 makes of a `finished` carries theirs instead. `finished`
   carries the result event's `num_turns` and `duration_ms` (as seconds), and its
   `total_cost_usd` when there is one, as `failed` does ([contracts](contracts.md) D10), its `structured_output` staying
   in `result.json` (R20, D45); `failed` carries its `total_cost_usd` when there is one, and the job's session ID when
@@ -626,10 +621,10 @@ starts it and delivers the job (D42), and `srt` shows what it does.
   are emptied, before the oldest lines are cut. The transcript isn't the stream (it has no partial deltas and no
   `result` event), so this is what a stream fixture or a debugging session needs. Each upload is tried three times. One
   that still fails becomes a warning on `finished`, or part of `detail` on `failed`; it doesn't turn a finished job into
-  a failed one, but for `result.json`'s from M8 until M8b's cleanup (D47, D48). The worker writes the artifacts in one
-  step: a write that fails leaves the rest unwritten and none of them uploaded, and makes a `finished` `failed` with the
-  reason `upload`, its `detail` `writing the artifacts: <error>` and then the warnings, until M8b's cleanup as D47's and
-  from it on its own, with or without `FACTORY_RESULT_DIR` (D48); on a `failed` it is part of `detail`. Just before each
+  a failed one, `result.json`'s included (D48). The worker writes the artifacts in one step: a write that fails leaves
+  the rest unwritten and none of them uploaded, and makes a `finished` `failed` with the reason `upload`, its `detail`
+  `writing the artifacts: <error>` and then the warnings, with or without `FACTORY_RESULT_DIR` (D48); on a `failed` it
+  is part of `detail`. Just before each
   file of the session is uploaded (the transcript, then each file under its directory), the worker redacts it in place
   (D33): R19's secrets become `***`, through a UTF-8 round trip with `surrogateescape`, and the file is written back
   only when it changed. A file whose read or write fails isn't uploaded, and `redacting <path>: <error>` becomes a
@@ -772,8 +767,8 @@ starts it and delivers the job (D42), and `srt` shows what it does.
 - **R36** The outcome (D45): after the uploads (R20) and, from M8b, the handover (R39), the worker writes R19's
   outcome to `/dev/termination-log` as a
   `JobOutcome` ([contracts](contracts.md) D19), replacing what the file holds, with its Claude Code version (R13's) and,
-  for a `finished`, `result_sha256`, the SHA-256 of `result.json`'s bytes as the worker wrote them (R20), from M8b's
-  cleanup also when their upload failed (D48). When its JSON in UTF-8 is longer
+  for a `finished`, `result_sha256`, the SHA-256 of `result.json`'s bytes as the worker wrote them (R20), also when
+  their upload failed (D48). When its JSON in UTF-8 is longer
   than 3,072 bytes, the worker cuts `detail` in its middle, keeping its start and its end and marking the cut with
   ` […] `, and then, if it still doesn't fit, drops warnings from the last, until it fits. A write that fails is logged,
   and the exit code stays R22's; the operator then finds no outcome ([operator](operator.md) R17). A worker that exits
@@ -789,8 +784,7 @@ starts it and delivers the job (D42), and `srt` shows what it does.
 ### M8b: the result's handover
 
 - **R39** The handover (D48): when `FACTORY_RESULT_DIR` is set and R19's outcome is still a `finished` after the
-  uploads (R20, and until M8b's cleanup D47), before the outcome (R36), the worker takes `result.json`'s bytes as it
-  wrote them (R20), and:
+  uploads (R20), before the outcome (R36), the worker takes `result.json`'s bytes as it wrote them (R20), and:
   - when they are more than 524,288, the outcome is `failed`, with the reason `upload` and the `detail`
     `result.json is <n> bytes, above 524288`;
   - otherwise it writes them to `<dir>/result.json`, through a file of another name in the same directory and a rename,
@@ -882,7 +876,7 @@ Offline, in CI:
 - **A23** `tests/test_factory_worker_start.py`, `tests/test_factory_worker_job.py`,
   `tests/test_factory_worker_broker.py`: R5, R6, R22 and D42, offline.
 - **A24** (M8) `tests/test_factory_worker_job.py`, `tests/test_factory_worker_outcome.py`,
-  `tests/test_factory_worker_start.py`: R20, R22, R36 to R38 and D45 to D47, offline.
+  `tests/test_factory_worker_start.py`: R20, R22, R36 to R38, D45, D46 and D48, offline.
 - **A25** (M8b) `tests/test_factory_worker_outcome.py`, `tests/test_factory_sidecar.py`: R1's `FACTORY_RESULT_DIR`,
   R20, R36's hash, R39, R40 (with a symbolic link, a FIFO and a file above 524,288 bytes at `result.json`), D48 and
   D49, with the Kubernetes API faked, offline.
